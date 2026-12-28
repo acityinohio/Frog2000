@@ -1,0 +1,12 @@
+Frog2000 0039 mutant: writes of the 65816 wake it at the moment of the write too.
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -676,6 +676,8 @@
+       case 0x217f:
+ #ifndef USE_BLARGG_APU
+          SPC_PORT(Address);
++         if (!IAPU.APUExecuting)
++            APU.Cycles = CPU.Cycles;
+          Memory.FillRAM [Address] = Byte;
+          IAPU.RAM [(Address & 3) + 0xf4] = Byte;
+          IAPU.APUExecuting = Settings.APUEnabled;

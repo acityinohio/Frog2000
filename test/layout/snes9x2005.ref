@@ -2678,6 +2678,10 @@ e37e0	200	FUNC	.text		DSPOp23
 e37e0	200	FUNC	.text		DSPOp23
 e38a8	200	FUNC	.text	fxinst.c	fx_adc_r0
 e3970	200	FUNC	.text	fxinst.c	fx_adc_r1
+e3a38	48	FUNC	.text		dma_set_ppu
+e3a38	48	FUNC	.text		dma_set_ppu
+e3a68	268	FUNC	.text		dma_set_port
+e3a68	268	FUNC	.text		dma_set_port
 e4a94	308	FUNC	.text		S9xApplyCheat
 e4a94	308	FUNC	.text		S9xApplyCheat
 e4bc8	252	FUNC	.text	fxemu.c	fx_screenTable

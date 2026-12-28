@@ -1,0 +1,66 @@
+Frog2000 0039: HDMA to the sound ports wakes the SPC700 at the moment of the
+write.
+
+Licence: distributed under the Snes9x licence of the tree it applies to (see
+copyright).
+
+When the SPC700 only waits for a port, the original stops it (APUShutdown) and
+sets it going again at the next access to a port.  While it is stopped, APU.Cycles
+is 0, the start of the line.  So after a write late in the line it goes on in the
+past: with HDMA, which writes at the end of a line, about 1,100 of 1,364
+cycles, 52 of its own.  A program with a handshake does not mind.  One that reads a
+stream by counting its cycles does: N-Warp Daisakusen sends its music as packets of
+36 lines, four bytes a line, by HDMA; the SPC700 read the first line twice and
+missed the last.  Every block of the sample was 4 bytes off, a wrong header said
+"end", and the music was over after 1/8 second.
+
+A real SPC700 never stops.  It sees the write a few cycles after it happens.  So
+does this one now: if HDMA (or DMA) writes a port and the SPC700 was stopped,
+APU.Cycles is the current cycle.
+
+What else changes: the random programs of test/spcfuzz.py, which send DMA and
+HDMA to the ports all the time.  No game but N-Warp is known: 46 games from cartridges
+and all other free programs keep picture and sound.
+
+Only for HDMA and DMA.  After a write by the 65816 itself the SPC700 still goes on
+from the start of the line, as in the original.  Changing that too gave other sound
+in 24 of 46 games from cartridges, repaired nothing in any of them, and would end the
+comparison with the original.
+
+S9xDoDMA() and S9xDoHDMA() now go through dma_set_ppu() to S9xSetPPU().  No other
+function gets other code or another place in the cache.
+-DFROGOS_NO_HDMA_WAKE gives the code without this patch, byte for byte (with
+FROGOS_SA1_POST=2496, as before).
+Gate: test/hdmaport.sh (with mutants, test/portmut/); hashes.
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -15,6 +15,28 @@
+ 
+ static uint8_t sdd1_decode_buffer[0x10000];
+ 
++#ifndef FROGOS_NO_HDMA_WAKE
++/* Frog2000 0039: S9xSetPPU() for DMA and HDMA.  If the idle detection has stopped the SPC700, APU.Cycles is at the
++ * start of the line.  A write to a sound port lets it go on: from now, not from then.
++ * It stands here, not in S9xSetPPU(), global and with noipa, so that no other function gets other code or another
++ * place: a call of a static function is an instruction longer. */
++void __attribute__((noipa)) dma_set_port(uint8_t Byte, uint16_t Address)
++{
++   SPC_SYNC();   /* only then it is known whether it has stopped */
++   if (!IAPU.APUExecuting)
++      APU.Cycles = CPU.Cycles;
++   S9xSetPPU(Byte, Address);
++}
++void __attribute__((noipa)) dma_set_ppu(uint8_t Byte, uint16_t Address)
++{
++   if (__builtin_expect((Address & 0xffc0) == 0x2140, 0))
++      dma_set_port(Byte, Address);
++   else
++      S9xSetPPU(Byte, Address);
++}
++#define S9xSetPPU dma_set_ppu
++#endif
++
+ extern int32_t HDMA_ModeByteCounts [8];
+ extern uint8_t* HDMAMemPointers [8];
+ extern uint8_t* HDMABasePointers [8];

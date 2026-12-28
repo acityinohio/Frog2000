@@ -134,15 +134,28 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 			write_ppm(data, w, h, pitch);
 }
 
+/* SNES_LOUD: "loud=N" at the end, the frames with a sample over 255 (test/hdmaport.sh) */
+static int g_peak;
+
+static void peak(int v)
+{
+	if (v > g_peak || -v > g_peak)
+		g_peak = v < 0 ? -v : v;
+}
+
 static void audio_cb(int16_t l, int16_t r)
 {
 	int16_t s[2] = { l, r };
+	peak(l);
+	peak(r);
 	g_audio_hash = hash_v2(g_audio_hash, s, sizeof s);
 }
 
 static size_t audio_batch_cb(const int16_t *d, size_t frames)
 {
 	g_audio_hash = hash_v2(g_audio_hash, d, frames * 4);
+	for (size_t i = 0; i < 2 * frames; i++)
+		peak(d[i]);
 	return frames;
 }
 
@@ -295,8 +308,14 @@ int main(int argc, char **argv)
 		fclose(sf);
 		free(sb);
 	}
-	for (unsigned i = 0; i < frames; i++, g_frame_no++)
+	unsigned loud = 0;
+	for (unsigned i = 0; i < frames; i++, g_frame_no++) {
+		g_peak = 0;
 		retro_run();
+		loud += g_peak > 255;
+	}
+	if (getenv("SNES_LOUD"))
+		printf("loud=%u\n", loud);
 	printf("hash=v2 video_hash=%016llx audio_hash=%016llx\n",
 	       (unsigned long long)g_video_hash, (unsigned long long)g_audio_hash);
 	/* SNES_SAVERAM: write all of the battery RAM the core reports, as a
