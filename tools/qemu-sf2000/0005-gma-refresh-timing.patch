@@ -1,0 +1,310 @@
+Frog2000 display refresh knobs for the frog2k-qemu SF2000 board model
+(hw/mips/sf2000.c), on top of 0003-gma-vblank-latch.patch.  All off by default:
+with the properties unset the model behaves exactly as with 0001-0004.
+
+gma-refresh-mhz (uint32, milli-Hz, 0 = off): the gma-vblank-latch tick rate
+  with a fraction, overriding gma-refresh-hz; 48897 is the 48.897 Hz the
+  device measured (measured: latch period 20451 us, TE 49.0/s).
+gma-vou-clock-hz (uint32, 0 = off): derive the tick from the VOU raster
+  instead: period = htotal * vtotal / clock, with htotal (low half) and
+  vtotal (high half) of HD_TIMING2 0x1880800c read at every tick.  With
+  13199843 and the booted 0x01300378 (888 x 304) the tick is 48.897 Hz; a
+  guest that shortens the line at run time (frog_refresh_set_htotal, the
+  opt-in refresh trial) gets the faster refresh at the next tick.
+gma-ticks (uint32, read-only): ticks so far.
+TE: with either knob set and the latch running, the panel TE pulse
+  (GPIO-L08 level and its edge latch) follows the latch tick, rising 381 us
+  before each tick as on the device (measured: TE 49.04/s,
+  te_to_latch_us=381), instead of the profile's fixed 60 Hz.
+gma-vou-hsync-wo (bool, default off): the VOU words 0x18808010 and
+  0x18808040 read back 0, the write-only case in which libfrog's refresh
+  guard (frog_refresh_htotal) must refuse every write (s17-refresh).
+ge-wedge (bool, default off): while on, GE STATUS reads BUSY: every GE
+  sync times out, so the player's GE reset retry fails and it falls back
+  to the CPU renderer (s17-refresh: the refresh restore of that path).
+gma-vou-writes (uint32, read-only): guest writes to 0x1880800c,
+  0x18808010 and 0x18808040 so far (sf2000-screen's boot writes included).
+  e.g. -M sf2000,gma-oracle=on,gma-vou-clock-hz=13199843 then qom-set
+  gma-vblank-latch true.
+
+SPDX-License-Identifier: GPL-2.0-or-later (same licence as the file it patches)
+Apply on top of 0001-0004:
+  patch -p1 -d build/in/qemu-system/qemu-10.2.2 < 0005-gma-refresh-timing.patch
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -2473,6 +2473,54 @@
+ static bool sf2000_gma_oracle;
+ static uint32_t sf2000_gma_refresh_hz = 60;
+ static QEMUTimer *sf2000_gma_latch_timer;
++/*
++ * 0005-gma-refresh-timing.patch: gma-refresh-mhz (milli-Hz, 0 = use
++ * gma-refresh-hz) gives a fractional tick rate, e.g. 48897 for the 48.897 Hz
++ * the device measured (measured on the console).  gma-vou-clock-hz (0 = off)
++ * derives the tick from the VOU raster instead: period = htotal * vtotal /
++ * clock, htotal and vtotal read from HD_TIMING2 (0x1880800c, vtotal << 16 |
++ * htotal in half-pixel clocks) at every tick, so a guest that changes the
++ * line length at run time (frog_refresh_set_htotal) changes the refresh.
++ * gma-ticks counts ticks (read-only).
++ */
++static uint32_t sf2000_gma_refresh_mhz;
++static uint32_t sf2000_gma_vou_clock_hz;
++static uint32_t sf2000_gma_ticks;
++/*
++ * With gma-refresh-mhz or gma-vou-clock-hz set and the latch running, the
++ * panel TE pulse (GPIO-L08 level and edge latch) follows the latch tick:
++ * it rises SF2000_GMA_TE_LEAD_NS before each tick (the device measured TE
++ * 381 us before the latch, 49.04 edges/s at 48.897 Hz).
++ * gma-vou-hsync-wo (bool): VOU 0x18808010 and 0x18808040 read back 0
++ * (a write-only register file: the case where libfrog's read-back guard
++ * must refuse every refresh write).  gma-vou-writes (read-only): guest
++ * writes to 0x1880800c, 0x18808010 or 0x18808040 so far.
++ */
++#define SF2000_GMA_TE_LEAD_NS 381000
++static int64_t sf2000_gma_last_tick_ns = -1;
++static bool sf2000_gma_vou_hsync_wo;
++/* ge-wedge (bool): while on, GE STATUS reads BUSY (the wedged-engine case
++ * of the player's GE reset and CPU-renderer fallback). */
++static bool sf2000_ge_wedge;
++static uint32_t sf2000_gma_vou_writes;
++static int64_t sf2000_gma_te_period_ns(int64_t now, int64_t *phase);
++
++static int64_t sf2000_gma_period_ns(void)
++{
++    uint32_t t;
++
++    if (sf2000_gma_vou_clock_hz && sf2000_mmio_get32(0x1880800c, &t) &&
++        (t & 0xffff) && (t >> 16)) {
++        return (int64_t)((uint64_t)(t & 0xffff) * (t >> 16) *
++                         NANOSECONDS_PER_SECOND / sf2000_gma_vou_clock_hz);
++    }
++    if (sf2000_gma_refresh_mhz) {
++        return (int64_t)(1000ULL * NANOSECONDS_PER_SECOND /
++                         sf2000_gma_refresh_mhz);
++    }
++    return NANOSECONDS_PER_SECOND /
++           (sf2000_gma_refresh_hz ? sf2000_gma_refresh_hz : 60);
++}
+ static bool sf2000_gma_commit_pending;
+ static bool sf2000_gma_doorbell_pending[2];
+ static uint32_t sf2000_gma_doorbell_value[2];
+@@ -4405,7 +4453,14 @@
+      */
+     sf2000_mmio_get32(SF2000_GPIO_L_ISR, &isr);
+     sf2000_mmio_set32(SF2000_GPIO_L_ISR, isr | SF2000_GPIO_L08);
+-    sf2000_next_vsync_ns = now + NANOSECONDS_PER_SECOND / panel_te_hz;
++    {
++        int64_t phase = 0;
++        int64_t period = sf2000_gma_te_period_ns(now, &phase);
++
++        /* 0005: the next pulse of the latch-locked TE */
++        sf2000_next_vsync_ns = period ? now + (period - phase) :
++                               now + NANOSECONDS_PER_SECOND / panel_te_hz;
++    }
+ }
+ 
+ static bool sf2000_timer_pending(unsigned index)
+@@ -5084,18 +5139,38 @@
+     }
+ }
+ 
+-static void sf2000_gma_latch_tick(void *opaque)
++/* The TE period when it follows the latch tick (0005), else 0. */
++static int64_t sf2000_gma_te_period_ns(int64_t now, int64_t *phase)
+ {
+-    uint32_t hz = sf2000_gma_refresh_hz ? sf2000_gma_refresh_hz : 60;
++    int64_t period;
++
++    if (!sf2000_gma_vblank_latch || sf2000_gma_last_tick_ns < 0 ||
++        (!sf2000_gma_refresh_mhz && !sf2000_gma_vou_clock_hz)) {
++        return 0;
++    }
++    period = sf2000_gma_period_ns();
++    if (period <= 0) {
++        return 0;
++    }
++    if (phase) {
++        int64_t p = (now - sf2000_gma_last_tick_ns + SF2000_GMA_TE_LEAD_NS) % period;
++
++        *phase = p < 0 ? p + period : p;
++    }
++    return period;
++}
+ 
++static void sf2000_gma_latch_tick(void *opaque)
++{
+     (void)opaque;
+     if (!sf2000_gma_vblank_latch) {
+         return;
+     }
++    sf2000_gma_ticks++;
++    sf2000_gma_last_tick_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     sf2000_gma_latch_apply();
+     timer_mod(sf2000_gma_latch_timer,
+-              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+-              NANOSECONDS_PER_SECOND / hz);
++              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + sf2000_gma_period_ns());
+ }
+ 
+ static void sf2000_gma_latch_start(void)
+@@ -5104,10 +5179,10 @@
+         return;
+     }
+     if (sf2000_gma_vblank_latch) {
++        sf2000_gma_last_tick_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+         timer_mod(sf2000_gma_latch_timer,
+                   qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+-                  NANOSECONDS_PER_SECOND /
+-                  (sf2000_gma_refresh_hz ? sf2000_gma_refresh_hz : 60));
++                  sf2000_gma_period_ns());
+     } else {
+         timer_del(sf2000_gma_latch_timer);
+         sf2000_gma_latch_apply();
+@@ -8284,6 +8359,11 @@
+ 
+ static uint64_t sf2000_unimp_read(void *opaque, hwaddr addr, unsigned size)
+ {
++    if (sf2000_gma_vou_hsync_wo &&
++        ((SF2000_MMIO_BASE + addr) == 0x18808010 ||
++         (SF2000_MMIO_BASE + addr) == 0x18808040)) {
++        return 0; /* 0005 gma-vou-hsync-wo */
++    }
+     hwaddr full_addr = SF2000_MMIO_BASE + addr;
+     uint64_t value = 0;
+     unsigned timer_index;
+@@ -8401,8 +8481,12 @@
+             if (!panel_te_hz) {
+                 panel_te_hz = 60;
+             }
+-            period = NANOSECONDS_PER_SECOND / panel_te_hz;
+-            phase = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) % period;
++            period = sf2000_gma_te_period_ns(
++                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), &phase);
++            if (!period) {
++                period = NANOSECONDS_PER_SECOND / panel_te_hz;
++                phase = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) % period;
++            }
+             if (phase < MIN((int64_t)SF2000_PANEL_TE_PULSE_NS,
+                             period / 4)) {
+                 value |= SF2000_GPIO_L08;
+@@ -8523,6 +8607,9 @@
+         uint32_t ge_value;
+ 
+         sf2000_mmio_get32(full_addr, &ge_value);
++        if (sf2000_ge_wedge && (full_addr & ~3u) == SF2000_GE_STATUS) {
++            ge_value |= SF2000_GE_STATUS_BUSY; /* 0005 ge-wedge */
++        }
+         if (sf2000_ge_strict_handoff && sf2000_ge_handoff_pending &&
+             (full_addr & ~3u) == SF2000_GE_STATUS) {
+             /* On physical HC15xx this access can wait forever while the
+@@ -8622,6 +8709,11 @@
+ static void sf2000_unimp_write(void *opaque, hwaddr addr, uint64_t value,
+                                unsigned size)
+ {
++    if ((SF2000_MMIO_BASE + addr) == 0x1880800c ||
++        (SF2000_MMIO_BASE + addr) == 0x18808010 ||
++        (SF2000_MMIO_BASE + addr) == 0x18808040) {
++        sf2000_gma_vou_writes++; /* 0005 gma-vou-writes */
++    }
+     hwaddr full_addr = SF2000_MMIO_BASE + addr;
+     uint32_t old_value = 0;
+     uint32_t mask = size >= 4 ? 0xffffffffu : ((1u << (size * 8)) - 1u);
+@@ -10929,6 +11021,59 @@
+     sf2000_gma_refresh_hz = value;
+ }
+ 
++static void sf2000_machine_gma_refresh_mhz_set(Object *obj, Visitor *v,
++                                               const char *name, void *opaque,
++                                               Error **errp)
++{
++    uint32_t value;
++
++    if (!visit_type_uint32(v, name, &value, errp)) {
++        return;
++    }
++    if (value && (value < 1000 || value > 1000000)) {
++        error_setg(errp, "gma-refresh-mhz must be 0 or 1000..1000000");
++        return;
++    }
++    sf2000_gma_refresh_mhz = value;
++}
++
++static bool sf2000_machine_ge_wedge_get(Object *obj, Error **errp)
++{
++    return sf2000_ge_wedge;
++}
++
++static void sf2000_machine_ge_wedge_set(Object *obj, bool value, Error **errp)
++{
++    sf2000_ge_wedge = value;
++}
++
++static bool sf2000_machine_gma_vou_hsync_wo_get(Object *obj, Error **errp)
++{
++    return sf2000_gma_vou_hsync_wo;
++}
++
++static void sf2000_machine_gma_vou_hsync_wo_set(Object *obj, bool value,
++                                                Error **errp)
++{
++    sf2000_gma_vou_hsync_wo = value;
++}
++
++static void sf2000_machine_gma_vou_clock_set(Object *obj, Visitor *v,
++                                             const char *name, void *opaque,
++                                             Error **errp)
++{
++    uint32_t value;
++
++    if (!visit_type_uint32(v, name, &value, errp)) {
++        return;
++    }
++    if (value && value < 100000) {
++        error_setg(errp, "gma-vou-clock-hz must be 0 or at least 100000");
++        return;
++    }
++    sf2000_gma_vou_clock_hz = value;
++}
++
+ static void sf2000_machine_gma_home_page_set(Object *obj, Visitor *v,
+                                              const char *name, void *opaque,
+                                              Error **errp)
+@@ -11132,6 +11277,38 @@
+                               &sf2000_gma_refresh_hz);
+     object_class_property_set_description(oc, "gma-refresh-hz",
+         "Frame tick rate for gma-vblank-latch (default 60)");
++    object_class_property_add(oc, "gma-refresh-mhz", "uint32",
++                              sf2000_machine_gma_u32_get,
++                              sf2000_machine_gma_refresh_mhz_set, NULL,
++                              &sf2000_gma_refresh_mhz);
++    object_class_property_set_description(oc, "gma-refresh-mhz",
++        "Frame tick rate in milli-Hz, overrides gma-refresh-hz (default 0: off)");
++    object_class_property_add(oc, "gma-vou-clock-hz", "uint32",
++                              sf2000_machine_gma_u32_get,
++                              sf2000_machine_gma_vou_clock_set, NULL,
++                              &sf2000_gma_vou_clock_hz);
++    object_class_property_set_description(oc, "gma-vou-clock-hz",
++        "Tick period = VOU HD_TIMING2 htotal*vtotal / this clock (default 0: off)");
++    object_class_property_add(oc, "gma-ticks", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_ticks);
++    object_class_property_set_description(oc, "gma-ticks",
++        "gma-vblank-latch frame ticks so far (read-only)");
++    object_class_property_add_bool(oc, "ge-wedge",
++                                   sf2000_machine_ge_wedge_get,
++                                   sf2000_machine_ge_wedge_set);
++    object_class_property_set_description(oc, "ge-wedge",
++        "GE STATUS reads BUSY while on (default off)");
++    object_class_property_add_bool(oc, "gma-vou-hsync-wo",
++                                   sf2000_machine_gma_vou_hsync_wo_get,
++                                   sf2000_machine_gma_vou_hsync_wo_set);
++    object_class_property_set_description(oc, "gma-vou-hsync-wo",
++        "VOU 0x18808010/0x18808040 read back 0 (default off)");
++    object_class_property_add(oc, "gma-vou-writes", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_vou_writes);
++    object_class_property_set_description(oc, "gma-vou-writes",
++        "Guest writes to the VOU timing registers 0x1880800c/10/40 (read-only)");
+     object_class_property_add_bool(oc, "gma-oracle",
+                                    sf2000_machine_gma_oracle_get,
+                                    sf2000_machine_gma_oracle_set);

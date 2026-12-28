@@ -1,0 +1,338 @@
+SF2000 SND0 model, round 5 (kernel patch 0011): T07 driven low silences
+the speaker, driven high or undriven plays (undriven frames carry
+SND_F_FLOAT in the capture); a low-after-high T07 is counted; T15 is an
+input whose level comes from the "t15=high|low|slow" snd-variant word;
+"t07-ideal" (a mutation) makes low T07 play; new snd-stats: t07_low_events,
+t07_was_high, t15_in_us, t15_high_events, t19_changes, float_frames.  The
+capture records stay 4 bytes; the output ceiling is applied offline
+(test/qemu/sndcheck.py).  Applies on top of 0008 and 0009 (0009 does not
+touch this file).
+
+ROUND-5 TEMPORARY: sound comparison (bench sound-compare, kernel patch
+0012, gate s22): the capture flag SND_F_T15IN (a frame played with the
+amplifier on while T DIR bit 15 is 0); snd-variant words "t15freeze=MS"
+(a frozen engine once, after MS of play with T15 released, counted from
+when the word is set, also through the test port) and "t15mux" (pinmux
+0x50f not GPIO at reset); snd-stats t15_in_now, t15_dir_writes,
+t15_amp_on_edges, t15in_frames, t_writes, t_out_writes; a "t15dir" event
+in the log at every T DIR bit-15 change.  Existing keys, words and
+capture values keep their meaning and numbers.
+
+ROUND-5 TEMPORARY, polish round: the "t15dir" event also gives
+ampoff_us (time since the amplifier last went off, -1 while it is on) and
+r07w_us (time since the last write to R07's port words with the amplifier
+off): s22 checks that every T15 direction change of the comparison waits
+5 ms after the amplifier-off.  snd-variant word "t15boot=in": T DIR bit
+15 is 0 at reset (a boot loader that leaves T15 an input; kernel 0011's
+t15in=skip).
+
+--- a/hw/mips/sf2000-snd.c.inc
++++ b/hw/mips/sf2000-snd.c.inc
+@@ -89,6 +89,7 @@
+ #define SND_SYS_GATE        0x18800154ULL
+ #define SND_SYS_I2S470      0x18800470ULL
+ #define SND_SYS_MN          0x18800478ULL
++#define SND_GPIO_T_IN       0x18800350ULL
+ #define SND_GPIO_T_OUT      0x18800354ULL
+ #define SND_GPIO_T_DIR      0x18800358ULL
+ #define SND_PINMUX_T04      0x18800504ULL
+@@ -101,8 +102,10 @@
+ enum { SND_JUMP_IN, SND_JUMP_FREE, SND_JUMP_FAR, SND_JUMP_OUT, SND_JUMP_ODD };
+ enum {
+     SND_F_AMP = 1, SND_F_ESC = 2, SND_F_UNPUB = 4, SND_F_SEG = 8,
+-    SND_F_STANDBY = 16,
++    SND_F_STANDBY = 16, SND_F_FLOAT = 32,
++    SND_F_T15IN = 64,   /* Frog2000 r5 (ROUND-5 TEMPORARY): T15 released while played */
+ };
++enum { SND_T15_HIGH, SND_T15_LOW, SND_T15_SLOW };
+ 
+ static bool sf2000_snd_legacy;
+ static char *sf2000_snd_variant_text;
+@@ -130,6 +133,15 @@
+     uint32_t v_lag_ms; int32_t v_rate_pm; int32_t v_start_at; uint32_t v_wrap_late_us; uint32_t v_stall_every_ms;
+     uint32_t v_back_ms; uint32_t v_rdstuck_ms; uint32_t v_rdlag; uint32_t v_odd_ms; uint32_t v_dead16_ms;
+     uint32_t v_quant; bool v_irqstorm;
++    int t15;            /* Frog2000 r5: T IN bit 15 while T15 is an input */
++    bool t07_ideal;     /* Frog2000 r5 mutation: T07 low plays */
++    /* Frog2000 r5, ROUND-5 TEMPORARY (sound comparison): the engine freezes
++     * once per boot after t15freeze ms of play with T15 released; t15mux:
++     * pinmux byte 0x50f is not GPIO at reset */
++    uint32_t t15freeze_ms; bool t15mux;
++    /* polish: t15boot=in: the boot loader left T15 an input (T DIR bit 15
++     * 0 at reset), the case kernel 0011 calls t15in=skip */
++    bool t15boot_in;
+ } sv;
+ static int64_t v_lag_until, v_wrap_t = -1;
+ static int64_t v_t0, v_last_back; static int v_stuck_v = -1;
+@@ -189,6 +201,20 @@
+     int64_t run_ns;
+     bool amp_prev;
+     uint32_t t07_writes;
++    /* Frog2000 r5: port T invariants since reset */
++    bool t07_was_high, t07_high_now;
++    uint32_t t07_low_events, t15_high_events, t19_changes;
++    int64_t t15_in_ns, t15_in_since;    /* since: -1 when an output */
++    uint64_t float_frames;
++    /* ROUND-5 TEMPORARY: sound comparison */
++    uint32_t t15_dir_writes, t15_amp_on_edges;
++    uint32_t t_writes, t_out_writes;    /* every port-T OUT/DIR write */
++    uint64_t t15in_frames, t15in_run_frames;
++    bool t15freeze_done;
++    /* polish: when the amplifier last went off (-1: on now) and when R07's
++     * port words were last written with it off: the "ampoff" and "r07w"
++     * of the t15dir event */
++    int64_t amp_off_ns, r07w_ns;
+     char line[200];
+     unsigned line_n;
+ } se;
+@@ -305,6 +331,16 @@
+         } else if (g_str_equal(k, "vrdlag")) { sv.v_rdlag = n;
+         } else if (g_str_equal(k, "vodd")) { sv.v_odd_ms = n;
+         } else if (g_str_equal(k, "vdead16")) { sv.v_dead16_ms = n;
++        } else if (g_str_equal(k, "t15") && v) {
++            sv.t15 = g_str_equal(v, "low") ? SND_T15_LOW :
++                     g_str_equal(v, "slow") ? SND_T15_SLOW : SND_T15_HIGH;
++        } else if (g_str_equal(k, "t07-ideal")) { sv.t07_ideal = true;
++        } else if (g_str_equal(k, "t15freeze")) { sv.t15freeze_ms = n;
++            /* counted from here (also when set by the test port) */
++            se.t15in_run_frames = 0; se.t15freeze_done = false;
++        } else if (g_str_equal(k, "t15mux")) { sv.t15mux = true;
++        } else if (g_str_equal(k, "t15boot") && v) {
++            sv.t15boot_in = g_str_equal(v, "in");
+         } else if (g_str_equal(k, "vquant")) { sv.v_quant = n;
+         } else if (g_str_equal(k, "virqstorm")) { sv.v_irqstorm = true;
+         } else if (g_str_equal(k, "sync-clean")) {
+@@ -466,6 +502,79 @@
+     return *gpio && *out;
+ }
+ 
++/*
++ * Frog2000 r5: T07 on this console [DEV + USE]: driven low the
++ * speaker is silent (Standard and Stereo of the round-4 card), driven high
++ * it plays (Speaker B), undriven (input or another pin function) it plays
++ * too (rounds 1-3, Classic) with more one-sided distortion [REC]; such
++ * frames carry SND_F_FLOAT.  t07-ideal (a mutation): low plays.
++ */
++static bool snd_t07_plays(void)
++{
++    bool gpio, out, high;
++
++    if (sf2000_board_is_gb300() || sv.t07_ideal) {
++        return true;
++    }
++    return !snd_t07(&gpio, &out, &high) || high;
++}
++
++static bool snd_t07_floating(void)
++{
++    bool gpio, out, high;
++
++    return !sf2000_board_is_gb300() && !snd_t07(&gpio, &out, &high);
++}
++
++/* Frog2000 r5: the port-T invariants of the round-5 driver, after a write */
++static void snd_pins_track(hwaddr al, uint32_t old, uint32_t neu)
++{
++    bool gpio, out, high, now_high;
++    int64_t now = snd_now();
++    uint32_t dir = snd_get(SND_GPIO_T_DIR);
++
++    now_high = snd_t07(&gpio, &out, &high) && high;
++    if (now_high) {
++        se.t07_was_high = true;
++    } else if (se.t07_was_high && se.t07_high_now) {
++        se.t07_low_events++;
++        snd_log("t07 not high: dir=%08x out=%08x", dir, snd_get(SND_GPIO_T_OUT));
++    }
++    se.t07_high_now = now_high;
++    if (al == SND_GPIO_T_DIR || al == SND_GPIO_T_OUT) {
++        /* ROUND-5 TEMPORARY: sound comparison (s22's port rule) */
++        se.t_writes++;
++        se.t_out_writes += al == SND_GPIO_T_OUT;
++    }
++    if (al == SND_GPIO_T_DIR && ((old ^ neu) & BIT(15))) {
++        /* ROUND-5 TEMPORARY: sound comparison */
++        se.t15_dir_writes++;
++        snd_log("t15dir %08x old=%08x amp=%d ampoff_us=%" PRId64 " r07w_us=%" PRId64,
++                neu, old, sf2000_audio_speaker_enabled(),
++                se.amp_off_ns >= 0 ? (now - se.amp_off_ns) / 1000 : -1,
++                se.amp_off_ns >= 0 && se.r07w_ns >= 0 ? (now - se.r07w_ns) / 1000 : -1);
++        if (sf2000_audio_speaker_enabled()) {
++            se.t15_amp_on_edges++;
++            snd_log("t15 changed with the amplifier on: dir=%08x", neu);
++        }
++        if (!(neu & BIT(15))) {
++            se.t15_in_since = now;
++        } else if (se.t15_in_since >= 0) {
++            se.t15_in_ns += now - se.t15_in_since;
++            se.t15_in_since = -1;
++        }
++    }
++    if ((al == SND_GPIO_T_DIR || al == SND_GPIO_T_OUT) &&
++        (dir & BIT(15)) && (snd_get(SND_GPIO_T_OUT) & BIT(15)) &&
++        ((old ^ neu) & BIT(15))) {
++        se.t15_high_events++;
++        snd_log("t15 driven high");
++    }
++    if ((al == SND_GPIO_T_DIR || al == SND_GPIO_T_OUT) && ((old ^ neu) & BIT(19))) {
++        se.t19_changes++;
++    }
++}
++
+ /* ---- capture ----------------------------------------------------------- */
+ 
+ static void snd_capture_open(void)
+@@ -586,6 +695,16 @@
+         se.cons += 1;
+         snd_log("vodd cons=%04x", se.cons);
+     }
++    if (sv.t15freeze_ms && !se.t15freeze_done && !sf2000_board_is_gb300() &&
++        !(snd_get(SND_GPIO_T_DIR) & BIT(15))) {
++        /* ROUND-5 TEMPORARY: sound comparison: a fault in a trial */
++        se.t15in_run_frames += frames;
++        if (se.t15in_run_frames * 1000 / rate >= sv.t15freeze_ms) {
++            se.t15freeze_done = true;
++            snd_freeze("variant");
++            return false;
++        }
++    }
+     if (sv.frozen_at_ms && !se.frozen_done && at_ms >= sv.frozen_at_ms) {
+         se.frozen_done = true;
+         snd_freeze("variant");
+@@ -673,6 +792,14 @@
+     }
+     if (amp) {
+         flags |= SND_F_AMP;
++        if (snd_t07_floating()) {
++            flags |= SND_F_FLOAT;
++            se.float_frames += frames;
++        }
++        if (!sf2000_board_is_gb300() && !(snd_get(SND_GPIO_T_DIR) & BIT(15))) {
++            flags |= SND_F_T15IN;
++            se.t15in_frames += frames;
++        }
+     }
+     if (dac & (BIT(23) | BIT(18))) {
+         flags |= SND_F_STANDBY;
+@@ -788,7 +915,8 @@
+ {
+     int64_t now = snd_now();
+     int64_t dt = now - se.last_ns;
+-    bool amp = sf2000_audio_speaker_enabled();
++    /* r5: what the speaker plays needs T07 not driven low */
++    bool amp = sf2000_audio_speaker_enabled() && snd_t07_plays();
+     bool on = snd_engine_on();
+     bool consuming;
+     uint32_t rate;
+@@ -936,7 +1064,11 @@
+         " amp_run_ms=%" PRId64 " amp_stop_ms=%" PRId64 " amp_idle_ms=%" PRId64
+         " run_ms=%" PRId64
+         " cons=%04x cnt=%04x prod=%04x lead=%d armed=%d frozen=%d rate=%u"
+-        " amp=%d t07=%s/%s/%s t07_writes=%u r07=%s/%s dac0_written=%d",
++        " amp=%d t07=%s/%s/%s t07_writes=%u r07=%s/%s dac0_written=%d"
++        " t07_low_events=%u t07_was_high=%d t15_in_us=%" PRId64
++        " t15_high_events=%u t19_changes=%u float_frames=%" PRIu64
++        " t15_in_now=%d t15_dir_writes=%u t15_amp_on_edges=%u t15in_frames=%" PRIu64
++        " t_writes=%u t_out_writes=%u",
+         se.frames, se.frames_amp, se.garbage, se.esc_frames, se.esc_amp,
+         se.unpub_frames, se.unpub_nz, se.starts, se.rearms, se.resets,
+         se.order, se.und, se.reloads, se.freezes, se.torn, se.pub_dropped,
+@@ -950,7 +1082,12 @@
+         gpio ? "gpio" : "alt", out ? "out" : "in", high ? "high" : "low",
+         se.t07_writes,
+         rdir & SF2000_GPIO_R07 ? "out" : "in",
+-        rout & SF2000_GPIO_R07 ? "high" : "low", se.dac0_written);
++        rout & SF2000_GPIO_R07 ? "high" : "low", se.dac0_written,
++        se.t07_low_events, se.t07_was_high,
++        (se.t15_in_ns + (se.t15_in_since >= 0 ? snd_now() - se.t15_in_since : 0)) / 1000,
++        se.t15_high_events, se.t19_changes, se.float_frames,
++        !(snd_get(SND_GPIO_T_DIR) & BIT(15)), se.t15_dir_writes,
++        se.t15_amp_on_edges, se.t15in_frames, se.t_writes, se.t_out_writes);
+ }
+ 
+ static char *snd_regs_text(void)
+@@ -1107,6 +1244,20 @@
+ {
+     uint32_t v;
+ 
++    if (!sf2000_snd_legacy && (full_addr & ~3ULL) == SND_GPIO_T_IN &&
++        !(snd_get(SND_GPIO_T_DIR) & BIT(15)) && se.t15_in_since >= 0) {
++        /* r5: T15 released (the driver's probe read): the net's level */
++        int64_t us = (snd_now() - se.t15_in_since) / 1000;
++        bool hi = sv.t15 == SND_T15_HIGH || (sv.t15 == SND_T15_SLOW && us >= 500);
++
++        v = (snd_get(SND_GPIO_T_IN) & ~BIT(15)) | (hi ? BIT(15) : 0);
++        v >>= (full_addr & 3u) * 8u;
++        if (size < 4) {
++            v &= (1u << (size * 8)) - 1u;
++        }
++        *value = v;
++        return true;
++    }
+     if (sf2000_snd_legacy || !snd_addr_mine(full_addr)) {
+         return false;
+     }
+@@ -1361,6 +1512,7 @@
+         if ((al == SND_PINMUX_T04 ? (old ^ neu) >> 24 : (old ^ neu) & BIT(7))) {
+             se.t07_writes++;
+         }
++        snd_pins_track(al, old, neu);
+     }
+ 
+     /* amplifier edges */
+@@ -1382,6 +1534,18 @@
+         } else if (!amp && se.amp_prev) {
+             snd_log("amp off cons=%04x prod=%04x", se.cons, se.prod);
+         }
++        /* ROUND-5 TEMPORARY (polish): the amplifier-off times of t15dir */
++        if (amp) {
++            se.amp_off_ns = -1;
++        } else {
++            if (se.amp_prev || se.amp_off_ns < 0) {
++                se.amp_off_ns = snd_now();
++            }
++            if (al == SF2000_GPIO_R_OUT || al == SF2000_GPIO_R_DIR ||
++                al == (SF2000_PINMUX_R07 & ~3ULL)) {
++                se.r07w_ns = snd_now();
++            }
++        }
+         se.amp_prev = amp;
+     }
+ }
+@@ -1416,6 +1580,8 @@
+     se.cap = cap;
+     se.log = log;
+     se.fresh = true;
++    se.t15_in_since = -1;
++    se.amp_off_ns = se.r07w_ns = snd_now();
+     se.last_ns = snd_now();
+     snd_variant_apply(sf2000_snd_variant_text);
+     if (sf2000_snd_legacy) {
+@@ -1424,6 +1590,18 @@
+     for (i = 0; i < ARRAY_SIZE(boot); i++) {
+         sf2000_mmio_set32(boot[i].a, boot[i].v);
+     }
++    /* r5: the pins as the device's driver found them at probe (B2 line:
++     * tdir=00088000 tout=00080000 rout=00000020 rdir=00000020, pinmux
++     * 0x507 and 0x4e7 0; 0x50f assumed 0, the T15 read's condition) */
++    sf2000_mmio_set32(SND_GPIO_T_DIR, sv.t15boot_in ? 0x00080000 : 0x00088000);
++    sf2000_mmio_set32(SND_GPIO_T_OUT, 0x00080000);
++    sf2000_mmio_set32(SF2000_GPIO_R_OUT, 0x00000020);
++    sf2000_mmio_set32(SF2000_GPIO_R_DIR, 0x00000020);
++    sf2000_mmio_set32(SND_PINMUX_T04, snd_get(SND_PINMUX_T04) & 0x00ffffffu);
++    sf2000_mmio_set32(SF2000_PINMUX_R07 & ~3ULL,
++                      snd_get(SF2000_PINMUX_R07 & ~3ULL) & 0x00ffffffu);
++    sf2000_mmio_set32(0x1880050cULL, (snd_get(0x1880050cULL) & 0x00ffffffu) |
++                      (sv.t15mux ? 0x01000000u : 0));
+     for (i = 0; i < ARRAY_SIZE(seed); i++) {
+         sf2000_mmio_set32(seed[i], snd_get(seed[i]));
+     }
+@@ -1502,7 +1680,7 @@
+                                   sf2000_machine_snd_variant_get,
+                                   sf2000_machine_snd_variant_set);
+     object_class_property_set_description(oc, "snd-variant",
+-        "SND0 hostile variants, a=b+c=d (garbage-start, no-irq, frozen-at-ms, reset-noclear, pub-drop, bit16-drop, stockclk, jump-at-ms, jump-kind, torn-read, all-dead, underrun, escape, sync-seq, sync-jump-ms, vlag, vrate, vstart, vwrap, vstall, vback, vrdstuck, vrdlag, vodd, vdead16, vquant, virqstorm)");
++        "SND0 hostile variants, a=b+c=d (garbage-start, no-irq, frozen-at-ms, reset-noclear, pub-drop, bit16-drop, stockclk, jump-at-ms, jump-kind, torn-read, all-dead, underrun, escape, sync-seq, sync-jump-ms, vlag, vrate, vstart, vwrap, vstall, vback, vrdstuck, vrdlag, vodd, vdead16, vquant, virqstorm, t15, t07-ideal, t15freeze, t15mux, t15boot)");
+     object_class_property_add_str(oc, "snd-capture",
+                                   sf2000_machine_snd_capture_get,
+                                   sf2000_machine_snd_capture_set);

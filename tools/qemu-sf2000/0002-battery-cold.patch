@@ -1,0 +1,178 @@
+Frog2000 test knob for the frog2k-qemu SF2000 board model (hw/mips/sf2000.c),
+on top of 0001-battery-raw.patch: a cold ADC start.
+
+Three machine properties, all writable at run time over QMP like
+battery-raw:
+  battery-cold-raw    uint8, default 0 (off): the CTRL0[23:16] dout right
+                      after an ADC enable
+  battery-cold-reads  uint32: that many CTRL0 reads after the enable return it
+  battery-cold-ms     uint32: so does every CTRL0 read within that many ms of
+                      virtual time after the enable
+An enable is a write to CTRL1 or CTRL3 that leaves CTRL3 bit0 (power-down)
+clear and CTRL1 bit0 (sar_en) set when they were not both so.  int_st reads
+as set, as always in this model: the wrong values look like fresh
+conversions.  This models the SF2000 symptom (after a cold
+boot the launcher seeded its battery filter from wrong first conversions:
+the icon was red and empty at a full battery, raw 204).
+  -M sf2000,battery-raw=204,battery-cold-raw=170,battery-cold-reads=40
+With battery-cold-raw 0 the model behaves exactly as with 0001 alone.
+Every set logs "sf2000: <property>=N" and, with the knob on, every enable
+"sf2000: battery adc enabled: dout N for R reads / M ms" under -d unimp.
+
+SPDX-License-Identifier: GPL-2.0-or-later (same licence as the file it patches)
+Apply after 0001: patch -p1 -d build/in/qemu-system/qemu-10.2.2 < 0002-battery-cold.patch
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -1932,6 +1932,22 @@
+  * constant, so a machine without the property behaves exactly as before.
+  */
+ static uint8_t sf2000_battery_raw = SF2000_ADC_SAMPLE;
++/*
++ * Frog2000 test knob: a cold ADC start.  After an enable (CTRL3 bit0, the
++ * power-down, clear with CTRL1 bit0, sar_en, set, from any other state) the
++ * first "battery-cold-reads" CTRL0 reads, and every CTRL0 read within
++ * "battery-cold-ms" ms of virtual time, return "battery-cold-raw" in
++ * [23:16] (with int_st set, as every read): conversions that look fresh but
++ * are wrong, the SF2000 symptom (the launcher's battery icon
++ * red and empty after a cold boot at a full battery).  battery-cold-raw 0
++ * (the default) turns it off: the model behaves exactly as before.
++ */
++static uint8_t sf2000_battery_cold_raw;
++static uint32_t sf2000_battery_cold_reads;
++static uint32_t sf2000_battery_cold_ms;
++static bool sf2000_adc_enabled;
++static int64_t sf2000_adc_enable_ns;
++static uint32_t sf2000_adc_cold_served;
+ static QEMUTimer *sf2000_wdt_timer;
+ static uint32_t sf2000_wdt_count;
+ static uint8_t sf2000_wdt_conf;
+@@ -2069,6 +2085,80 @@
+     sf2000_battery_raw = value;
+     qemu_log_mask(LOG_UNIMP, "sf2000: battery-raw=%u (adc dout)\n", value);
+ }
++
++static void sf2000_machine_battery_cold_raw_get(Object *obj, Visitor *v,
++                                                const char *name, void *opaque,
++                                                Error **errp)
++{
++    uint8_t value = sf2000_battery_cold_raw;
++
++    visit_type_uint8(v, name, &value, errp);
++}
++
++static void sf2000_machine_battery_cold_raw_set(Object *obj, Visitor *v,
++                                                const char *name, void *opaque,
++                                                Error **errp)
++{
++    uint8_t value;
++
++    if (!visit_type_uint8(v, name, &value, errp)) {
++        return;
++    }
++    sf2000_battery_cold_raw = value;
++    qemu_log_mask(LOG_UNIMP, "sf2000: battery-cold-raw=%u\n", value);
++}
++
++static void sf2000_machine_battery_cold_u32_get(Object *obj, Visitor *v,
++                                                const char *name, void *opaque,
++                                                Error **errp)
++{
++    uint32_t value = *(uint32_t *)opaque;
++
++    visit_type_uint32(v, name, &value, errp);
++}
++
++static void sf2000_machine_battery_cold_u32_set(Object *obj, Visitor *v,
++                                                const char *name, void *opaque,
++                                                Error **errp)
++{
++    uint32_t value;
++
++    if (!visit_type_uint32(v, name, &value, errp)) {
++        return;
++    }
++    *(uint32_t *)opaque = value;
++    qemu_log_mask(LOG_UNIMP, "sf2000: %s=%u\n", name, value);
++}
++
++/* After a write to CTRL1 or CTRL3: note an enable edge (cold-start knob). */
++static void sf2000_adc_note_enable(void)
++{
++    bool en = !(sf2000_adc_ctrl[3] & BIT(0)) && (sf2000_adc_ctrl[1] & BIT(0));
++
++    if (en && !sf2000_adc_enabled) {
++        sf2000_adc_enable_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        sf2000_adc_cold_served = 0;
++        if (sf2000_battery_cold_raw) {
++            qemu_log_mask(LOG_UNIMP,
++                          "sf2000: battery adc enabled: dout %u for %u reads / %u ms\n",
++                          sf2000_battery_cold_raw, sf2000_battery_cold_reads,
++                          sf2000_battery_cold_ms);
++        }
++    }
++    sf2000_adc_enabled = en;
++}
++
++static bool sf2000_adc_cold_now(void)
++{
++    if (!sf2000_battery_cold_raw || !sf2000_adc_enabled) {
++        return false;
++    }
++    if (sf2000_adc_cold_served < sf2000_battery_cold_reads) {
++        return true;
++    }
++    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - sf2000_adc_enable_ns <
++           (int64_t)sf2000_battery_cold_ms * 1000000;
++}
+ static uint64_t sf2000_ge_irq_ack_sequence;
+ static uint32_t sf2000_ge_queue_min;
+ static int64_t sf2000_ge_reset_assert_ns = -1;
+@@ -5849,7 +5939,12 @@
+          * value presents a healthy battery without requiring analog modelling.
+          */
+         value &= ~0x00ff0100u;
+-        value |= ((uint32_t)sf2000_battery_raw << 16) | BIT(8);
++        if (sf2000_adc_cold_now()) {
++            sf2000_adc_cold_served++;
++            value |= ((uint32_t)sf2000_battery_cold_raw << 16) | BIT(8);
++        } else {
++            value |= ((uint32_t)sf2000_battery_raw << 16) | BIT(8);
++        }
+     }
+     value >>= offset * 8;
+     if (size < 4) {
+@@ -8443,6 +8538,9 @@
+         if (adc_index == 0 && (value & BIT(8))) {
+             sf2000_adc_ctrl[0] &= ~BIT(8);
+         }
++        if (adc_index == 1 || adc_index == 3) {
++            sf2000_adc_note_enable();
++        }
+     } else if (full_addr >= SF2000_SND_DAC_BASE &&
+                full_addr < SF2000_SND_DAC_BASE + SF2000_SND_DAC_SIZE) {
+         sf2000_audio_powered = value != 0;
+@@ -10529,6 +10627,23 @@
+                               sf2000_machine_battery_raw_set, NULL, NULL);
+     object_class_property_set_description(oc, "battery-raw",
+         "Battery SAR ADC sample returned in CTRL0[23:16] (default 200)");
++    object_class_property_add(oc, "battery-cold-raw", "uint8",
++                              sf2000_machine_battery_cold_raw_get,
++                              sf2000_machine_battery_cold_raw_set, NULL, NULL);
++    object_class_property_set_description(oc, "battery-cold-raw",
++        "CTRL0[23:16] right after an ADC enable (cold start; 0 = off)");
++    object_class_property_add(oc, "battery-cold-reads", "uint32",
++                              sf2000_machine_battery_cold_u32_get,
++                              sf2000_machine_battery_cold_u32_set, NULL,
++                              &sf2000_battery_cold_reads);
++    object_class_property_set_description(oc, "battery-cold-reads",
++        "CTRL0 reads after an enable that return battery-cold-raw");
++    object_class_property_add(oc, "battery-cold-ms", "uint32",
++                              sf2000_machine_battery_cold_u32_get,
++                              sf2000_machine_battery_cold_u32_set, NULL,
++                              &sf2000_battery_cold_ms);
++    object_class_property_set_description(oc, "battery-cold-ms",
++        "ms of virtual time after an enable that CTRL0 returns battery-cold-raw");
+     object_class_property_add_str(oc, "usb0-state",
+                                   sf2000_machine_usb0_state_get, NULL);
+     object_class_property_add_str(oc, "usb1-state",

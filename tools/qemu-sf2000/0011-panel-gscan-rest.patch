@@ -1,0 +1,53 @@
+# 0011-panel-gscan-rest.patch (after 0010): the scan-line counter rests at 1
+# for the 25 lines round the panel's blanking, as on the console (six surveys
+#).  panel-gscan-ideal=1: the older model, which counted on.
+--- a/hw/mips/sf2000-mcu.c.inc
++++ b/hw/mips/sf2000-mcu.c.inc
+@@ -59,7 +59,8 @@
+  *     panel-osc-drift-start-ms for panel-osc-drift-ms (0 = no end;
+  *     panel-osc-drift-period-ms > 0: a triangle), a step of
+  *     panel-osc-step-ppm at panel-osc-step-ms;
+- *   - GSCAN (45h) answers the line the panel scans (0 .. lines - 1);
++ *   - GSCAN (45h) answers the line the panel scans, 1 for the 25 lines
++ *     round the blanking (panel-gscan-ideal=1: 0 .. lines - 1);
+  *     panel-gscan: ok | garbage | stuck | off | tear (1 read in 8 has the
+  *     wrong high byte) | offset:N | intermittent:P (P % garbage) |
+  *     lowbits:P (P % of the reads have one of the low six bits wrong: a
+@@ -1982,7 +1983,10 @@
+     mcu_p_schedule();
+ }
+ 
+-/* GSCAN: the line the panel scans now (0 .. lines - 1, porches included) */
++/* GSCAN: the line the panel scans now (0 .. lines - 1; 1 in the blanking
++ * unless panel-gscan-ideal) */
++static uint32_t mcu_gscan_ideal;
++
+ static uint32_t mcu_gscan(void)
+ {
+     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), late;
+@@ -1997,7 +2001,16 @@
+     if (pos < 0) {
+         pos = 0;
+     }
+-    return (uint32_t)pos % (mcu_p_L ? mcu_p_L : 344u);
++    {
++        const uint32_t L = mcu_p_L ? mcu_p_L : 344u, l = (uint32_t)pos % L;
++
++        /* the counter rests at 1 round the blanking (the console, six
++         * surveys: true lines 333 to 13 of 344) */
++        if (!mcu_gscan_ideal && L > 24u && (l < 14u || l >= L - 11u)) {
++            return 1;
++        }
++        return l;
++    }
+ }
+ 
+ static uint32_t mcu_gscan_stuck_value = UINT32_MAX;
+@@ -2709,6 +2722,7 @@
+         { "panel-black-lsb", "RAMRD: a zero colour channel reads as N", false, &mcu_black_lsb, false },
+         { "panel-ramrd-noise", "RAMRD: N random low bits per colour channel", false, &mcu_ramrd_noise, false },
+         { "panel-seed", "Seed of the hostile knobs' random choices", false, &mcu_seed, false },
++        { "panel-gscan-ideal", "1: GSCAN counts through the blanking too", false, &mcu_gscan_ideal, false },
+         { "guest-irq-jitter-us", "Edges and GSCAN samples seen up to N us late", false, &mcu_jitter_us, false },
+         { "guest-irq-jitter-pct", "Share of edges/reads that are late (percent)", false, &mcu_jitter_pct, false },
+         { "ge-rot-slow-us", "Extra engine time of a 'slow' rotation node (default 3000)", false, &mcu_rot_slow_us, false },

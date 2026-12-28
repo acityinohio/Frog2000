@@ -1,0 +1,100 @@
+linux-user: -step-clock NS (QEMU_STEP_CLOCK): deterministic guest monotonic clock
+
+For the Frog2000 cost measurements (cores/gpsp_multicore/test/
+qcost.sh).  frogbench times every frame with CLOCK_MONOTONIC and sorts the
+frame times for its percentiles; under stock qemu-user those times are the
+host's, so the sort, the soft-float statistics and their printing execute a
+different number of instructions on every run (0.03% of the instructions
+per frame of a gpSP run), which a cost model built on instruction counts
+sees as noise.  With -step-clock NS the guest's CLOCK_MONOTONIC, _RAW,
+_COARSE, CLOCK_BOOTTIME(_ALARM) and the process/thread CPU-time clocks
+(clock_gettime and clock_gettime64) are one counter that starts at 1 s and
+advances NS nanoseconds per read: time still moves forward, so a guest that
+polls the clock until a deadline cannot hang, and a single-threaded guest
+reads the same values on every run.  Without the option nothing changes.
+Not covered: times(), getrusage(), clock_nanosleep against the virtual
+clock (an absolute deadline in the past returns at once), multi-threaded
+guests (the read order decides the values).  Applies after 0002.
+
+SPDX-License-Identifier: GPL-2.0-or-later (as the files it patches)
+
+--- a/linux-user/main.c
++++ b/linux-user/main.c
+@@ -81,6 +81,8 @@
+ unsigned long mmap_min_addr;
+ /* -fixed-realtime: constant guest wall clock in seconds, or -1 (host clock) */
+ int64_t fixed_realtime = -1;
++/* -step-clock: guest monotonic/CPU clocks advance this many ns per read, or -1 */
++int64_t step_clock = -1;
+ uintptr_t guest_base;
+ bool have_guest_base;
+ 
+@@ -438,6 +440,13 @@
+     }
+ }
+ 
++static void handle_arg_step_clock(const char *arg)
++{
++    if (qemu_strtoi64(arg, NULL, 0, &step_clock) || step_clock <= 0) {
++        usage(EXIT_FAILURE);
++    }
++}
++
+ static void handle_arg_version(const char *arg)
+ {
+     printf("qemu-" TARGET_NAME " version " QEMU_FULL_VERSION
+@@ -530,6 +539,9 @@
+     {"fixed-realtime", "QEMU_FIXED_REALTIME", true, handle_arg_fixed_realtime,
+      "seconds",    "guest wall clock (time, gettimeofday, CLOCK_REALTIME/"
+      "_COARSE/_ALARM, CLOCK_TAI) always reads 'seconds'"},
++    {"step-clock", "QEMU_STEP_CLOCK",  true, handle_arg_step_clock,
++     "ns",         "guest monotonic and CPU-time clocks start at 1 s and "
++     "advance 'ns' per clock_gettime"},
+     {"seed",       "QEMU_RAND_SEED",   true,  handle_arg_seed,
+      "",           "Seed for pseudo-random number generator"},
+     {"trace",      "QEMU_TRACE",       true,  handle_arg_trace,
+--- a/linux-user/user-internals.h
++++ b/linux-user/user-internals.h
+@@ -31,6 +31,8 @@
+ extern unsigned long mmap_min_addr;
+ /* -fixed-realtime: constant guest wall clock (seconds), -1 = host clock */
+ extern int64_t fixed_realtime;
++/* -step-clock: ns per guest monotonic/CPU clock read, -1 = host clock */
++extern int64_t step_clock;
+ 
+ typedef struct IOCTLEntry IOCTLEntry;
+ 
+--- a/linux-user/syscall.c
++++ b/linux-user/syscall.c
+@@ -9605,7 +9605,14 @@
+  * -fixed-realtime: the guest's wall clocks read a constant, so output that
+  * depends on the date (a splash that prints it, an emulated RTC) is the
+  * same on every run.  Monotonic and CPU-time clocks are not affected.
++ * -step-clock: the guest's monotonic, boot-time and CPU-time clocks are one
++ * counter that starts at 1 s and advances step_clock ns per read, so code
++ * that measures time (frame timing and its statistics) executes the same
++ * instructions on every run; time still advances, so a guest that waits
++ * for it by polling cannot hang.
+  */
++static uint64_t step_clock_now = 1000000000;
++
+ static int clock_gettime_guest(clockid_t clk, struct timespec *ts)
+ {
+     if (fixed_realtime >= 0 &&
+@@ -9615,6 +9622,16 @@
+         ts->tv_nsec = 0;
+         return 0;
+     }
++    if (step_clock > 0 &&
++        (clk == CLOCK_MONOTONIC || clk == CLOCK_MONOTONIC_RAW ||
++         clk == CLOCK_MONOTONIC_COARSE || clk == CLOCK_BOOTTIME ||
++         clk == CLOCK_BOOTTIME_ALARM || clk == CLOCK_PROCESS_CPUTIME_ID ||
++         clk == CLOCK_THREAD_CPUTIME_ID)) {
++        uint64_t t = qatomic_fetch_add(&step_clock_now, (uint64_t)step_clock);
++        ts->tv_sec = t / 1000000000;
++        ts->tv_nsec = t % 1000000000;
++        return 0;
++    }
+     return clock_gettime(clk, ts);
+ }
+ 

@@ -1,0 +1,145 @@
+# 0013-slow-card.patch (after 0012): a card that takes its time, off by
+# default: the environment variable SF2000_SDIO_SLOW sets data rates, extra
+# times, the programming time after a write and single long stops in a write
+# (words in the source).  The model's card is otherwise as fast as the host,
+# so that nothing a save does to a running game could be seen.  The numbers
+# are the test's (test/qemu/s26_autosave.py), not measured on the console.
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -2349,6 +2349,105 @@
+     return 0x6c;
+ }
+ 
++/*
++ * A card that takes its time (0013, off by default): the environment
++ * variable SF2000_SDIO_SLOW is a list of key=value words:
++ *   rkb=N   data rate of reads, KB/s        wkb=N  data rate of writes, KB/s
++ *   rus=N   extra time of a read, us        wus=N  extra time of a write, us
++ *   pus=N   programming after a write, us: CMD13 answers "not ready"
++ *   stall=MS@KB the first write of at least KB KiB takes MS ms longer, in
++ *               its data phase (up to four of these, one a write)
++ * The bytes move at once, as ever; only the completion bit comes later, on
++ * the virtual clock.  Nothing here was measured on the console: numbers are
++ * the test's.
++ */
++static struct {
++    bool ready, on;
++    uint32_t rkb, wkb, rus, wus, pus;
++    uint32_t stall_ms[4], stall_kb[4];
++    unsigned stalls;
++    int64_t data_until;  /* no completion bit for the running command */
++    int64_t card_until;  /* the card is busy: CMD13 says so */
++} sdio_slow;
++
++static void sdio_slow_init(void)
++{
++    const char *s = g_getenv("SF2000_SDIO_SLOW");
++    char **w, **p;
++
++    sdio_slow.ready = true;
++    if (!s || !s[0]) {
++        return;
++    }
++    w = g_strsplit_set(s, " ,", 0);
++    for (p = w; *p; p++) {
++        unsigned a, b;
++
++        if (sscanf(*p, "rkb=%u", &a) == 1) {
++            sdio_slow.rkb = a;
++        } else if (sscanf(*p, "wkb=%u", &a) == 1) {
++            sdio_slow.wkb = a;
++        } else if (sscanf(*p, "rus=%u", &a) == 1) {
++            sdio_slow.rus = a;
++        } else if (sscanf(*p, "wus=%u", &a) == 1) {
++            sdio_slow.wus = a;
++        } else if (sscanf(*p, "pus=%u", &a) == 1) {
++            sdio_slow.pus = a;
++        } else if (sscanf(*p, "stall=%u@%u", &a, &b) == 2 && sdio_slow.stalls < 4) {
++            sdio_slow.stall_ms[sdio_slow.stalls] = a;
++            sdio_slow.stall_kb[sdio_slow.stalls++] = b;
++        }
++    }
++    g_strfreev(w);
++    sdio_slow.on = true;
++}
++
++/* A command starts: when will it be done? */
++static void sdio_slow_start(uint8_t cmd, uint32_t len)
++{
++    int64_t now, ns;
++    bool wr = cmd == 24 || cmd == 25;
++    uint32_t kb;
++    unsigned i;
++
++    if (!sdio_slow.ready) {
++        sdio_slow_init();
++    }
++    if (!sdio_slow.on) {
++        return;
++    }
++    now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    sdio_slow.data_until = 0;
++    if (!wr && cmd != 17 && cmd != 18) {
++        return;
++    }
++    kb = wr ? sdio_slow.wkb : sdio_slow.rkb;
++    ns = (int64_t)(wr ? sdio_slow.wus : sdio_slow.rus) * 1000;
++    if (kb) {
++        ns += (int64_t)len * 1000000 / kb;
++    }
++    for (i = 0; wr && i < sdio_slow.stalls; i++) {
++        if (sdio_slow.stall_ms[i] && len >= sdio_slow.stall_kb[i] * 1024) {
++            ns += (int64_t)sdio_slow.stall_ms[i] * 1000000;
++            qemu_log_mask(LOG_UNIMP, "sf2000: sdio-slow stall %u ms at %" PRId64 " us\n",
++                          sdio_slow.stall_ms[i], now / 1000);
++            sdio_slow.stall_ms[i] = 0;
++            break;
++        }
++    }
++    if (sdio_slow.card_until > now) {
++        now = sdio_slow.card_until;
++    }
++    sdio_slow.data_until = now + ns;
++    sdio_slow.card_until = now + ns + (wr ? (int64_t)sdio_slow.pus * 1000 : 0);
++}
++
++static bool sdio_slow_data_busy(void)
++{
++    return sdio_slow.data_until &&
++           qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < sdio_slow.data_until;
++}
++
+ static bool sf2000_sdio_should_stall_once(uint32_t lba)
+ {
+     const char *setting = g_getenv("SF2000_SDIO_STALL_ONCE_LBA");
+@@ -7568,7 +7667,10 @@
+         sf2000_sdio_app_cmd = true;
+         break;
+     case 13:
+-        sf2000_sdio_set_short_response(0x00000900); /* Ready, transfer state. */
++        sf2000_sdio_set_short_response(
++            sdio_slow.on && qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < sdio_slow.card_until ?
++            0x00000e00 /* 0013: programming, not ready */ :
++            0x00000900 /* Ready, transfer state. */);
+         break;
+     case 7:
+     case 16:
+@@ -8723,6 +8825,8 @@
+         value = sf2000_sdio_pio_state;
+     } else if (full_addr == 0x1884c00b) {
+         value = sf2000_sdio_xfer_done ? 0x0c : 0x09;
++    } else if (full_addr == 0x1884c030 && sdio_slow_data_busy()) {
++        value = 0x21; /* 0013: a slow card's data phase */
+     } else if (full_addr == 0x1884c030) {
+         value = sf2000_sdio_no_r3_pending ? 0x00 :
+                 (sf2000_sdio_xfer_done ? sf2000_sdio_terminal_irq() :
+@@ -9478,6 +9582,9 @@
+             sf2000_sdio_cmdctl_programmed = true;
+         }
+         if (value & 1) {
++            sdio_slow_start(sf2000_sdio_cmd & 0x3f,
++                            sf2000_sdio_cmd == 24 || sf2000_sdio_cmd == 25 ?
++                            sf2000_sdio_dma_write_len() : sf2000_sdio_dma_len);
+             sf2000_sdio_complete_cmd();
+         }
+     }

@@ -1,0 +1,153 @@
+Frog2000 audio test knob for the frog2k-qemu SF2000 board model (hw/mips/sf2000.c).
+
+On by default, because that is the board's behaviour and Frog2000 kernel patch
+0008 switches the amplifier off in silence (with the old model every QEMU run
+of a game with a silent stretch would stall its audio).  With
+audio-dma-amp-off=off the model behaves exactly as before (0001-0003).  While
+the amplifier GPIO is on nothing changes either way.
+
+On the board the speaker GPIO (R07 on the SF2000, L15 on the GB300) only
+enables the external class-D amplifier: SND0, the PWM DAC and the audio DMA
+keep running while it is off.  The model used to stop consuming guest DMA
+whenever that GPIO was off, so a driver that switches the amplifier off during
+digital silence (Frog2000 kernel patch 0008, "amp gate") saw its ring stop
+draining and the writer stall.
+
+audio-dma-amp-off (bool, run-time settable): keep the audio voice active and
+  keep consuming guest DMA (with the same period/underrun events and IRQs)
+  whenever the output is active (powered and FADE word non-zero).  While the
+  amplifier GPIO is off the DMA is consumed at the board's sample rate in
+  virtual time and nothing goes to the audio backend, so an audio capture
+  (-audiodev wav) still holds only what the speaker plays.
+audio-amp-off-frames (uint32, read-only): frames consumed that way.
+  e.g. -M sf2000,audio-dma-amp-off=off   for the old model
+
+SPDX-License-Identifier: GPL-2.0-or-later (same licence as the file it patches)
+Apply on top of 0001, 0002 and 0003:
+  patch -p1 -d build/in/qemu-system/qemu-10.2.2 < 0004-audio-dma-amp-off.patch
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -676,6 +676,26 @@
+     return sf2000_audio_output_active() && sf2000_audio_speaker_enabled();
+ }
+ 
++/*
++ * audio-dma-amp-off (Frog2000 0004): the speaker GPIO only enables the external
++ * class-D amplifier; SND0 and its DMA keep running while it is off.  With the
++ * property set, the model keeps consuming guest DMA (with the same events
++ * and IRQs) whenever the output is active.  While the amplifier is off it
++ * consumes at the board's sample rate in virtual time and hands nothing to
++ * the audio backend, so a capture still holds only what the speaker plays
++ * (frames counted in audio-amp-off-frames).  On by default; with it off the
++ * DMA stops with the amplifier, as the model did before.
++ */
++static bool sf2000_audio_dma_amp_off = true;
++static uint32_t sf2000_audio_amp_off_frames;
++static int64_t sf2000_audio_amp_off_ns; /* consumed up to; 0: amplifier on */
++
++static bool sf2000_audio_running(void)
++{
++    return sf2000_audio_dma_amp_off ? sf2000_audio_output_active() :
++                                      sf2000_audio_audible();
++}
++
+ static void sf2000_audio_gate_live_words(const SF2000BoardProfileSpec *profile,
+                                          uint32_t *gate_l1,
+                                          uint32_t *gate_r1)
+@@ -692,7 +712,7 @@
+ static void sf2000_audio_set_backend_active(void)
+ {
+     if (sf2000_audio_voice) {
+-        AUD_set_active_out(sf2000_audio_voice, sf2000_audio_audible());
++        AUD_set_active_out(sf2000_audio_voice, sf2000_audio_running());
+     }
+ }
+ 
+@@ -1108,12 +1128,33 @@
+                         sf2000_board_profile_spec()->audio_channels : 1;
+     unsigned dma_channels = sf2000_audio_dma_channels();
+     unsigned buffer_channels = MAX(channels, dma_channels ? dma_channels : 1);
++    bool quiet;
+ 
+     (void)opaque;
+ 
+-    if (!sf2000_audio_voice || !sf2000_audio_audible()) {
++    if (!sf2000_audio_voice || !sf2000_audio_running()) {
++        sf2000_audio_amp_off_ns = 0;
+         return;
+     }
++    quiet = !sf2000_audio_audible();
++    if (quiet) {
++        /* amplifier off: consume what the board would have played since */
++        uint32_t hz = sf2000_board_profile_spec()->audio_sample_rate_hz;
++        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        int64_t due;
++
++        if (!sf2000_audio_amp_off_ns || now < sf2000_audio_amp_off_ns) {
++            sf2000_audio_amp_off_ns = now;
++        }
++        due = hz ? muldiv64(now - sf2000_audio_amp_off_ns, hz,
++                            NANOSECONDS_PER_SECOND) : 0;
++        due = MIN(due, (int64_t)(free / (sizeof(int16_t) * channels)));
++        sf2000_audio_amp_off_ns += hz ? muldiv64(due, NANOSECONDS_PER_SECOND,
++                                                 hz) : 0;
++        free = due * sizeof(int16_t) * channels;
++    } else {
++        sf2000_audio_amp_off_ns = 0;
++    }
+     if (!sf2000_audio_callback_reported && sf2000_audio_dma_bytes) {
+         sf2000_audio_callback_reported = true;
+         info_report("sf2000: audio callback producer=%u consumer=%u queued=%u configured=%d ctl=%08x/%08x/%08x/%08x",
+@@ -1185,8 +1226,13 @@
+             }
+         }
+ 
+-        bytes = AUD_write(sf2000_audio_voice, sample_buf,
+-                          frames * sizeof(int16_t) * channels);
++        if (quiet) {
++            bytes = frames * sizeof(int16_t) * channels;
++            sf2000_audio_amp_off_frames += frames;
++        } else {
++            bytes = AUD_write(sf2000_audio_voice, sample_buf,
++                              frames * sizeof(int16_t) * channels);
++        }
+         if (!bytes) {
+             break;
+         }
+@@ -10855,6 +10901,18 @@
+     visit_type_uint32(v, name, &value, errp);
+ }
+ 
++static bool sf2000_machine_audio_dma_amp_off_get(Object *obj, Error **errp)
++{
++    return sf2000_audio_dma_amp_off;
++}
++
++static void sf2000_machine_audio_dma_amp_off_set(Object *obj, bool value,
++                                                 Error **errp)
++{
++    sf2000_audio_dma_amp_off = value;
++    sf2000_audio_set_backend_active();
++}
++
+ static void sf2000_machine_gma_refresh_hz_set(Object *obj, Visitor *v,
+                                               const char *name, void *opaque,
+                                               Error **errp)
+@@ -11053,6 +11111,16 @@
+                               &sf2000_battery_cold_ms);
+     object_class_property_set_description(oc, "battery-cold-ms",
+         "ms of virtual time after an enable that CTRL0 returns battery-cold-raw");
++    object_class_property_add_bool(oc, "audio-dma-amp-off",
++                                   sf2000_machine_audio_dma_amp_off_get,
++                                   sf2000_machine_audio_dma_amp_off_set);
++    object_class_property_set_description(oc, "audio-dma-amp-off",
++        "Keep SND0 DMA running (silent) while the amplifier GPIO is off (default on)");
++    object_class_property_add(oc, "audio-amp-off-frames", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_audio_amp_off_frames);
++    object_class_property_set_description(oc, "audio-amp-off-frames",
++        "Frames consumed silently with audio-dma-amp-off while the amplifier was off");
+     object_class_property_add_bool(oc, "gma-vblank-latch",
+                                    sf2000_machine_gma_vblank_latch_get,
+                                    sf2000_machine_gma_vblank_latch_set);

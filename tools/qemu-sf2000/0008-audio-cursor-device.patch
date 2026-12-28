@@ -1,0 +1,1637 @@
+Frog2000 board-model support for the round-4 audio driver (kernel patch 0010)
+in the frog2k-qemu SF2000 model: SND0 as a "cursor device"
+(hw/mips/sf2000-snd.c.inc, included by hw/mips/sf2000.c).
+
+The model so far was ideal: any write of SND0+0x34 zeroed the cursors, the
+consumer was byte-granular, never passed the producer and never left the
+ring.  The round-3 kernel could not fail in it; on the console it did
+(measured: a consumer that starts outside the ring, odd
+values, reloads at the 8.192 s wrap of the +0x4c counter, an engine that
+stays frozen after the first stream, a prepare/start storm).  This patch
+models what that log shows: 16-bit unit cursors in virtual time at the
+programmed rate, readout gating by +0x04 bit 16, write-1-to-clear latches,
+a clean start from 0 with +0x34 bit 24 set and the logged behaviour with it
+clear, DAC byte 0 write-once, the R07 amplifier pin and the T07 pin.  The
+round-3 kernel now fails in the model as it failed on the device
+(test/qemu/s18_sndmodel.py); "snd-variant=sync-clean" switches the sync-mode
+rules off and is that gate's mutation.
+
+Hostile variants for the driver's survival tests (test/qemu/
+s19_sndsurvive.py), all off by default: garbage-start=N, no-irq,
+frozen-at-ms=T, frozen-sticky, reset-noclear, pub-drop=N, bit16-drop=T,
+stockclk=dead|slow30, jump-at-ms=T with jump-kind=in|free|far|out|odd,
+torn-read=N, all-dead, underrun=hold-drop|hold-keep|cycle,
+escape=ring|linear, sync-seq=, sync-jump-ms=; from the fix rounds'
+verifiers: vlag=T, vrate=P, vstart=U, vwrap=T, vstall=T, vback=T,
+vrdstuck=T, vrdlag=K, vodd=T, vdead16=T; from the round-4 integration:
+vquant=N (a readout moving in N-unit steps) and virqstorm (latches that
+ignore write-1-to-clear) (none has a device record).
+
+Machine properties: snd-legacy (the older ideal model), snd-variant,
+snd-capture=PATH (one record per rendered frame and an event log with
+register writes and guest marks), snd-stats and snd-regs (read-only).  A
+test port at SND0+0xfc lets the guest test tool (bench/audiotest.c) set the
+variant and write marks.
+
+Everything here is a model.  A pass says that a driver copes with the
+behaviours written down in the file's header, not that the console plays.
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -546,6 +546,8 @@
+ static bool sf2000_audio_dma_reported;
+ static bool sf2000_audio_callback_reported;
+ static bool sf2000_audio_apll_reset_seen;
++static void sf2000_audio_callback(void *opaque, int free);
++#include "sf2000-snd.c.inc" /* 0008 cursor device model */
+ 
+ static uint32_t sf2000_audio_stc_read(unsigned id)
+ {
+@@ -654,6 +656,9 @@
+ 
+ static bool sf2000_audio_irq_pending(void)
+ {
++    if (!sf2000_snd_legacy) {
++        return snd_irq_pending(); /* 0008 */
++    }
+     return ((sf2000_audio_snd_ctl08 & (BIT(16) | BIT(0))) ==
+             (BIT(16) | BIT(0))) ||
+            ((sf2000_audio_snd_ctl0c & (BIT(8) | BIT(0))) ==
+@@ -722,6 +727,9 @@
+ 
+ static bool sf2000_audio_running(void)
+ {
++    if (!sf2000_snd_legacy) {
++        return true; /* 0008 */
++    }
+     return sf2000_audio_dma_amp_off ? sf2000_audio_output_active() :
+                                       sf2000_audio_audible();
+ }
+@@ -1164,6 +1172,10 @@
+ 
+     (void)opaque;
+ 
++    if (!sf2000_snd_legacy) {
++        snd_backend_drain(free); /* 0008 */
++        return;
++    }
+     if (!sf2000_audio_voice || !sf2000_audio_running()) {
+         sf2000_audio_amp_off_ns = 0;
+         return;
+@@ -8410,6 +8422,10 @@
+     unsigned irc_offset;
+     unsigned i;
+ 
++    if (sf2000_snd_read_hook(full_addr, size, &value)) { /* 0008 */
++        sf2000_update_irq();
++        return value;
++    }
+     if (full_addr == SF2000_IRQ_STATUS1) {
+         bool timer_pending = sf2000_sb_timer_pending();
+         bool gpio_vsync_pending = sf2000_gpio_l_vsync_pending();
+@@ -9398,6 +9414,7 @@
+                     sf2000_audio_dma_base, sf2000_audio_dma_bytes,
+                     sf2000_audio_dma_producer, sf2000_audio_dma_consumer);
+     }
++    sf2000_snd_write_hook(full_addr, size, value, old_value); /* 0008 */
+     sf2000_update_irq();
+     sf2000_log_mmio("mmio-write", full_addr, value, size);
+ }
+@@ -10776,6 +10793,7 @@
+     sf2000_audio_dma_reported = false;
+     sf2000_audio_callback_reported = false;
+     sf2000_audio_apll_reset_seen = false;
++    sf2000_snd_reset(); /* 0008 */
+ 
+     cpu_reset(CPU(cpu));
+ 
+@@ -11288,6 +11306,7 @@
+                               &sf2000_battery_cold_ms);
+     object_class_property_set_description(oc, "battery-cold-ms",
+         "ms of virtual time after an enable that CTRL0 returns battery-cold-raw");
++    sf2000_snd_class_props(oc); /* 0008 */
+     object_class_property_add_bool(oc, "audio-dma-amp-off",
+                                    sf2000_machine_audio_dma_amp_off_get,
+                                    sf2000_machine_audio_dma_amp_off_set);
+--- /dev/null
++++ b/hw/mips/sf2000-snd.c.inc
+@@ -0,0 +1,1519 @@
++/*
++ * SF2000 SND0 "cursor device" model (Frog2000 QEMU patch 0008).
++ *
++ * The older model was ideal: any write of SND0+0x34 zeroed the cursors, the
++ * consumer was byte-granular, could never pass the producer or leave the
++ * ring, and it advanced in the audio backend's 10 ms lumps at a fixed 32
++ * kHz.  The round-3 kernel could not fail in it; on the console it did
++ * (measured on the console).  This model follows what that log
++ * shows.  Everything here is a model: a pass says a driver copes with the
++ * behaviours written down below, not that the console will play.
++ *
++ * Always on (snd-legacy=off, the default):
++ *  1. Consumer and the +0x4c counter are 16-bit unit counters (unit = 16
++ *     bytes), stepping 2 units, advancing in virtual time at the programmed
++ *     sample rate only while +0x04 bit 16 is set and the audio clock is
++ *     valid.  The consumer wraps only when it equals the ring size;
++ *     otherwise it free-runs modulo 0x10000.  Samples are fetched from
++ *     base + (consumer mod size) * 16 (snd-variant escape=ring, the default:
++ *     an escaped consumer repeats the ring, as in the recordings) or from
++ *     base + consumer * 16 (escape=linear: memory above the ring).
++ *  2. Readout gating: +0x3a and the +0x3c mirror read 0 unless bit 16 is
++ *     set; +0x4c low reads 0 with +0x34 bit 24 set and counts hidden while
++ *     +0x4c upper is non-zero.
++ *  3. +0x08 bits 16-20, 24, 27, 28 and +0x0c bits 8-11, 24-26 are
++ *     write-1-to-clear latches; +0x08 bit 31 is live; +0x3c bits 1-3 are
++ *     live; the FADE top byte ramps while consuming; DAC_CTL byte 0 reads
++ *     bits 1:0 = 3 until its first write and 0 afterwards, other bits live.
++ *  4. +0x34 bit 24 set (the layout of every stream of rounds 1-3): a clean
++ *     start from 0.  At the producer: underrun=hold-drop (default: stop and
++ *     clear bit 16), hold-keep (stop, bit 16 stays) or cycle (run past it).
++ *  5. +0x34 bit 24 clear (the hardware's A/V sync mode, which only the
++ *     round-3 kernel's default uses): the cursors are carried over stops,
++ *     +0x34 and producer writes and the IP reset pulse; the consumer is
++ *     reloaded from a logged sequence whenever the counter passes 0 (a
++ *     start with counter 0, every 16-bit wrap) and sync-jump-ms into a
++ *     stream (the log has reloads the counter does not explain); a sync
++ *     start with a counter carried from a bit-24-set stream in which it
++ *     ran hidden (+0x4c upper non-zero) freezes, consumer = counter - ring
++ *     size, until the clock family field is switched away and back.
++ *  6. Counters (snd-stats): DAC byte 0 writes, clock word writes and DAC
++ *     writes, each split into engine running / stopped; amplifier-on time
++ *     per engine state; garbage rendered with the amplifier on; starts,
++ *     resets, producer order violations; T07 and R07 state.
++ *
++ * Hostile variants, off by default (snd-variant=a=b+c=d, also settable at
++ * run time through QMP qom-set or by the guest test tool through the test
++ * port): garbage-start=N, no-irq, frozen-at-ms=T (the engine stops T ms into
++ * every stream; a stop and a new start cure it, with frozen-sticky only the
++ * clock family switched away and back does), reset-noclear, pub-drop=N,
++ * bit16-drop=T, stockclk=dead|slow30, jump-at-ms=T (jump-kind=in|free|far|
++ * out|odd), torn-read=N, all-dead, underrun=, escape=, sync-seq=a:b:c,
++ * sync-jump-ms=T, sync-clean (rule 5 off: the mutation of gate G1).
++ * From the fix round's verifier (none has a device record): vlag=T (the
++ * engine consumes T ms after every start), vrate=P (every clock scheme off
++ * by P permille), vstart=U (every start at cursor U, in or out of the ring),
++ * vwrap=T (the cursor reads as the ring size for T us after a wrap),
++ * vstall=T (the engine pauses 30 ms every T ms, bit 16 kept).
++ * From the second fix round's verifier (no device record either):
++ * vback=T (every T ms the consumer steps back 32 units once), vrdstuck=T
++ * (T ms into a stream the +0x3a readout freezes while the engine keeps
++ * consuming, until the next start), vrdlag=K (the readout trails the
++ * consumer by K units), vodd=T (T ms into a stream the consumer steps by
++ * one unit: odd, it never wraps and leaves the ring), vdead16=T (T ms into
++ * a stream the engine stops and drops bit 16; re-arms do nothing until
++ * the next start).  An odd start is vstart=1.
++ * From the round-4 integration (the third verifier's behaviours, no
++ * device record): vquant=N (the +0x3a readout moves only in N-unit steps,
++ * a bursty DMA readout), virqstorm (the +0x08/+0x0c latches ignore
++ * write-1-to-clear: a level interrupt that never goes away).
++ *
++ * Output: snd-capture=PATH writes one 4-byte record per rendered frame
++ * (int16 sample, uint8 flags, uint8 FADE volume) to PATH and events (stream
++ * segments with their time and rate, register writes, guest marks with a
++ * register dump and the counters) to PATH.log.  The audio backend still
++ * gets what the speaker plays (amplifier on), at the stream's rate.
++ *
++ * Test port (QEMU only, used by bench/audiotest.c's "model" script lines):
++ * bytes written to SND0+0xfc form a line; "v TEXT" sets snd-variant, "m
++ * TEXT" writes a mark to the event log.
++ */
++
++static bool sf2000_audio_speaker_enabled(void);
++
++#define SND_REG(off)        (SF2000_AUDIO_I2S_BASE + (off))
++#define SND_TESTPORT        SND_REG(0xfc)
++#define SND_SYS_RESET       0x18800080ULL
++#define SND_SYS_PLL         0x18800148ULL
++#define SND_SYS_DIV         0x1880014cULL
++#define SND_SYS_GATE        0x18800154ULL
++#define SND_SYS_I2S470      0x18800470ULL
++#define SND_SYS_MN          0x18800478ULL
++#define SND_GPIO_T_OUT      0x18800354ULL
++#define SND_GPIO_T_DIR      0x18800358ULL
++#define SND_PINMUX_T04      0x18800504ULL
++#define SND_BOOT_PLL        0x08182080u
++#define SND08_W1C           (0x001f0000u | BIT(24) | BIT(27) | BIT(28))
++#define SND0C_W1C           (0x00000f00u | BIT(24) | BIT(25) | BIT(26))
++
++enum { SND_UND_HOLD_DROP, SND_UND_HOLD_KEEP, SND_UND_CYCLE };
++enum { SND_CLK_OK, SND_CLK_DEAD, SND_CLK_SLOW30 };
++enum { SND_JUMP_IN, SND_JUMP_FREE, SND_JUMP_FAR, SND_JUMP_OUT, SND_JUMP_ODD };
++enum {
++    SND_F_AMP = 1, SND_F_ESC = 2, SND_F_UNPUB = 4, SND_F_SEG = 8,
++    SND_F_STANDBY = 16,
++};
++
++static bool sf2000_snd_legacy;
++static char *sf2000_snd_variant_text;
++static char *sf2000_snd_capture_path;
++
++static struct {
++    int underrun;
++    bool escape_linear;
++    uint32_t garbage_start;
++    bool no_irq;
++    bool reset_noclear;
++    bool all_dead;
++    uint32_t frozen_at_ms;
++    uint32_t jump_at_ms;
++    int jump_kind;
++    uint32_t pub_drop;
++    uint32_t bit16_drop_ms;
++    uint32_t torn_read;
++    int stockclk;
++    uint16_t sync_seq[12];
++    unsigned sync_seq_n;
++    uint32_t sync_jump_ms;
++    bool sync_clean;
++    bool frozen_sticky;
++    uint32_t v_lag_ms; int32_t v_rate_pm; int32_t v_start_at; uint32_t v_wrap_late_us; uint32_t v_stall_every_ms;
++    uint32_t v_back_ms; uint32_t v_rdstuck_ms; uint32_t v_rdlag; uint32_t v_odd_ms; uint32_t v_dead16_ms;
++    uint32_t v_quant; bool v_irqstorm;
++} sv;
++static int64_t v_lag_until, v_wrap_t = -1;
++static int64_t v_t0, v_last_back; static int v_stuck_v = -1;
++static bool v_odd_done, v_dead16_on;
++
++static struct {
++    /* hardware cursors */
++    uint16_t cons, cnt, prod;
++    int32_t lead;               /* units published ahead of the consumer;
++                                 * <= 0: it is in free space, that far past
++                                 * the producer */
++    uint16_t tail;              /* lead <= 0: where what is published and
++                                 * not consumed begins ([tail, producer)) */
++    bool armed;                 /* +0x04 bit 16 as last seen */
++    bool fresh;                 /* the run bit was clear since the last start */
++    bool frozen;
++    bool freeze_soft;
++    uint32_t freeze_fam;
++    bool freeze_away;
++    bool after_nonsync;
++    bool disc;                  /* +0x3c bits 1, 2 */
++    bool dac0_written;
++    bool reset_seen;
++    unsigned sync_i;
++    uint8_t fade_cur;
++    int64_t fade_ns;
++    /* time */
++    int64_t last_ns;
++    uint64_t frac;              /* frame fraction, in rate * ns */
++    uint32_t pend;              /* frames due, not yet a block */
++    uint64_t stream_frames;     /* consumed since the last fresh start */
++    uint64_t next_bit16_drop;
++    bool frozen_done, jump_done, sync_jump_done;
++    uint32_t period_acc;
++    /* access counters for the variants */
++    uint32_t pub_writes, cons_reads, garbage_i;
++    /* capture */
++    FILE *cap, *log;
++    uint64_t cap_frames;
++    bool seg_open;
++    uint32_t seg_rate;
++    unsigned seg_ch;
++    /* backend */
++    int16_t fifo[32768];
++    unsigned fifo_r, fifo_n;
++    uint32_t voice_rate;
++    int64_t spk_ns;
++    /* statistics */
++    uint64_t frames, frames_amp, garbage, esc_frames, esc_amp, unpub_frames;
++    uint64_t unpub_nz;
++    uint32_t starts, rearms, resets, order, und, reloads, freezes, torn;
++    uint32_t pub_dropped, bit16_dropped;
++    uint32_t wr_dac0_run, wr_dac0_stop, wr_dac_run, wr_dac_stop;
++    uint32_t wr_clk_run, wr_clk_stop, wr_engcfg_run;
++    uint32_t amp_on_edges, amp_on_edges_run, amp_on_unverified;
++    int64_t amp_run_ns, amp_stop_ns, amp_idle_ns;
++    int64_t run_ns;
++    bool amp_prev;
++    uint32_t t07_writes;
++    char line[200];
++    unsigned line_n;
++} se;
++
++static QEMUTimer *sf2000_snd_timer;
++
++static uint32_t snd_get(hwaddr addr)
++{
++    uint32_t v = 0;
++
++    sf2000_mmio_get32(addr, &v);
++    return v;
++}
++
++static int64_t snd_now(void)
++{
++    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++}
++
++static void snd_log(const char *fmt, ...) G_GNUC_PRINTF(1, 2);
++static void snd_log(const char *fmt, ...)
++{
++    va_list ap;
++
++    if (!se.log) {
++        return;
++    }
++    fprintf(se.log, "%" PRId64 " ", snd_now() / 1000);
++    va_start(ap, fmt);
++    vfprintf(se.log, fmt, ap);
++    va_end(ap);
++    fputc('\n', se.log);
++}
++
++/* ---- variants ---------------------------------------------------------- */
++
++static void snd_variant_defaults(void)
++{
++    static const uint16_t seq[] = {
++        0xe2cd, 0xdef1, 0x0000, 0x0142, 0x0000, 0x6120,
++    };
++
++    memset(&sv, 0, sizeof(sv));
++    memcpy(sv.sync_seq, seq, sizeof(seq));
++    sv.sync_seq_n = ARRAY_SIZE(seq);
++    sv.sync_jump_ms = 20000;
++    sv.v_start_at = -1;
++}
++
++static bool snd_variant_apply(const char *text)
++{
++    g_auto(GStrv) items = NULL;
++    bool ok = true;
++    unsigned i;
++
++    snd_variant_defaults();
++    se.frozen_done = se.jump_done = se.sync_jump_done = false;
++    se.garbage_i = 0;
++    if (!text || !*text || g_str_equal(text, "none")) {
++        return true;
++    }
++    items = g_strsplit(text, "+", -1);
++    for (i = 0; items[i]; i++) {
++        char *k = items[i];
++        char *v = strchr(k, '=');
++        uint32_t n;
++
++        if (v) {
++            *v++ = 0;
++        }
++        n = v ? (uint32_t)strtoul(v, NULL, 0) : 1;
++        if (g_str_equal(k, "underrun") && v) {
++            sv.underrun = g_str_equal(v, "cycle") ? SND_UND_CYCLE :
++                          g_str_equal(v, "hold-keep") ? SND_UND_HOLD_KEEP :
++                          SND_UND_HOLD_DROP;
++        } else if (g_str_equal(k, "escape") && v) {
++            sv.escape_linear = g_str_equal(v, "linear");
++        } else if (g_str_equal(k, "garbage-start")) {
++            sv.garbage_start = n;
++        } else if (g_str_equal(k, "no-irq")) {
++            sv.no_irq = n;
++        } else if (g_str_equal(k, "reset-noclear")) {
++            sv.reset_noclear = n;
++        } else if (g_str_equal(k, "all-dead")) {
++            sv.all_dead = n;
++        } else if (g_str_equal(k, "frozen-sticky")) {
++            sv.frozen_sticky = n;
++        } else if (g_str_equal(k, "frozen-at-ms")) {
++            sv.frozen_at_ms = n;
++        } else if (g_str_equal(k, "jump-at-ms")) {
++            sv.jump_at_ms = n;
++        } else if (g_str_equal(k, "jump-kind") && v) {
++            sv.jump_kind = g_str_equal(v, "free") ? SND_JUMP_FREE :
++                           g_str_equal(v, "far") ? SND_JUMP_FAR :
++                           g_str_equal(v, "out") ? SND_JUMP_OUT :
++                           g_str_equal(v, "odd") ? SND_JUMP_ODD : SND_JUMP_IN;
++        } else if (g_str_equal(k, "pub-drop")) {
++            sv.pub_drop = n;
++        } else if (g_str_equal(k, "bit16-drop")) {
++            sv.bit16_drop_ms = n;
++        } else if (g_str_equal(k, "torn-read")) {
++            sv.torn_read = n;
++        } else if (g_str_equal(k, "stockclk") && v) {
++            sv.stockclk = g_str_equal(v, "dead") ? SND_CLK_DEAD :
++                          g_str_equal(v, "slow30") ? SND_CLK_SLOW30 :
++                          SND_CLK_OK;
++        } else if (g_str_equal(k, "vlag")) { sv.v_lag_ms = n;
++        } else if (g_str_equal(k, "vrate") && v) { sv.v_rate_pm = (int32_t)strtol(v, NULL, 0);
++        } else if (g_str_equal(k, "vstart") && v) { sv.v_start_at = (int32_t)strtol(v, NULL, 0);
++        } else if (g_str_equal(k, "vwrap")) { sv.v_wrap_late_us = n;
++        } else if (g_str_equal(k, "vstall")) { sv.v_stall_every_ms = n;
++        } else if (g_str_equal(k, "vback")) { sv.v_back_ms = n;
++        } else if (g_str_equal(k, "vrdstuck")) { sv.v_rdstuck_ms = n;
++        } else if (g_str_equal(k, "vrdlag")) { sv.v_rdlag = n;
++        } else if (g_str_equal(k, "vodd")) { sv.v_odd_ms = n;
++        } else if (g_str_equal(k, "vdead16")) { sv.v_dead16_ms = n;
++        } else if (g_str_equal(k, "vquant")) { sv.v_quant = n;
++        } else if (g_str_equal(k, "virqstorm")) { sv.v_irqstorm = true;
++        } else if (g_str_equal(k, "sync-clean")) {
++            sv.sync_clean = n;
++        } else if (g_str_equal(k, "sync-jump-ms")) {
++            sv.sync_jump_ms = n;
++        } else if (g_str_equal(k, "sync-seq") && v) {
++            g_auto(GStrv) vals = g_strsplit(v, ":", -1);
++            unsigned j;
++
++            sv.sync_seq_n = 0;
++            for (j = 0; vals[j] && j < ARRAY_SIZE(sv.sync_seq); j++) {
++                sv.sync_seq[sv.sync_seq_n++] = strtoul(vals[j], NULL, 16);
++            }
++            if (!sv.sync_seq_n) {
++                ok = false;
++            }
++        } else {
++            ok = false;
++        }
++    }
++    return ok;
++}
++
++/* ---- register views ---------------------------------------------------- */
++
++static uint32_t snd_dma(void)
++{
++    return snd_get(SND_REG(0x34));
++}
++
++static bool snd_sync_mode(void)
++{
++    return !(snd_dma() & BIT(24));
++}
++
++/* rule 5 applies (sync-clean: the old ideal behaviour in sync mode too; the
++ * mutation that shows which rule fails the round-3 kernel) */
++static bool snd_rule5(void)
++{
++    return snd_sync_mode() && !sv.sync_clean;
++}
++
++static unsigned snd_channels(void)
++{
++    uint32_t cfg = snd_dma() & SF2000_AUDIO_DMA_CFG_MASK;
++
++    if (cfg == SF2000_AUDIO_DMA_STEREO_S16 ||
++        cfg == SF2000_AUDIO_DMA_STOCK_S16) {
++        return 2;
++    }
++    if (cfg == SF2000_AUDIO_DMA_MONO_S16) {
++        return 1;
++    }
++    return 0;
++}
++
++static uint32_t snd_fam(void)
++{
++    return (((snd_get(SND_SYS_GATE) >> 10) & 3) << 2) |
++           ((snd_get(SND_SYS_I2S470) >> 20) & 3);
++}
++
++/*
++ * The sample rate the clock registers give, 0 when the engine is not
++ * clocked.  MCLK = a0 / (PLL word bits 31:23) = 384 fs.  a0: 270.9504 MHz
++ * with the 44.1 kHz M/N (0x0119000e), 196.608 MHz with stock's 32 kHz
++ * family (SYS+0x154 code 2 and SYS+0x470 bits 21:20 = 3), else 294.912 MHz.
++ * The bit clock field must match SND0+0x50 bits 5:4 (0: low = high * 12 for
++ * 32fs, 1: high * 8 for 48fs).  SYS+0x154 bit 14: every Frog2000 card set
++ * it; stock never does and runs on the boot loader's PLL word, so with the
++ * bit clear only that word clocks (stockclk=dead: not even that; slow30:
++ * 30 % slow).
++ */
++static uint32_t snd_rate(void)
++{
++    uint32_t pll = snd_get(SND_SYS_PLL);
++    uint32_t gate = snd_get(SND_SYS_GATE);
++    uint32_t mn = snd_get(SND_SYS_MN);
++    uint32_t c470 = snd_get(SND_SYS_I2S470);
++    uint32_t c50 = snd_get(SND_REG(0x50));
++    uint32_t hi = pll >> 23, lo = pll & 0x3ff;
++    bool fam32 = ((gate >> 10) & 3) == 2;
++    uint64_t a0;
++    uint32_t rate;
++
++    if (sv.all_dead || !hi) {
++        return 0;
++    }
++    if (((c50 >> 4) & 3) == 1) {
++        if (lo != hi * 8) {
++            return 0;
++        }
++    } else if (((c50 >> 4) & 3) == 0) {
++        if (lo != ((hi * 12) & 0x3ff)) {
++            return 0;
++        }
++    } else {
++        return 0;
++    }
++    if (fam32 != (((c470 >> 20) & 3) == 3)) {
++        return 0;
++    }
++    a0 = mn == 0x0119000e ? 270950400u : fam32 ? 196608000u : 294912000u;
++    if (((gate >> 10) & 3) == 1 && mn != 0x0119000e) {
++        return 0;
++    }
++    rate = a0 / (hi * 384);
++    if (!(gate & BIT(14))) {
++        if (pll != SND_BOOT_PLL || sv.stockclk == SND_CLK_DEAD) {
++            return 0;
++        }
++        if (sv.stockclk == SND_CLK_SLOW30) {
++            rate = rate * 7 / 10;
++        }
++    }
++    if (sv.v_rate_pm) { rate = (uint32_t)((int64_t)rate * (1000 + sv.v_rate_pm) / 1000); }
++    return rate;
++}
++
++static bool snd_run_bit(void)
++{
++    return (snd_get(SND_REG(0x50)) & BIT(29)) ||
++           (snd_get(SND_REG(0x04)) & 0x606u) == 0x606u;
++}
++
++/* "engine running" for the write counters: started and not yet stopped */
++static bool snd_engine_on(void)
++{
++    return (snd_get(SND_REG(0x04)) & BIT(16)) && snd_run_bit();
++}
++
++static bool snd_consuming(void)
++{
++    uint32_t c04 = snd_get(SND_REG(0x04));
++
++    return (c04 & (BIT(0) | BIT(8) | BIT(16))) == (BIT(0) | BIT(8) | BIT(16)) &&
++           (snd_get(SND_REG(0x08)) & 1) && (snd_get(SND_REG(0x0c)) & 1) &&
++           snd_run_bit() && snd_channels() && (snd_dma() & 0xffff) &&
++           se.reset_seen && !se.frozen && snd_rate() && snd_now() >= v_lag_until;
++}
++
++static bool snd_irq_pending(void)
++{
++    uint32_t c08 = snd_get(SND_REG(0x08)), c0c = snd_get(SND_REG(0x0c));
++
++    if (sv.no_irq) {
++        return false;
++    }
++    return ((c08 & (BIT(16) | BIT(0))) == (BIT(16) | BIT(0))) ||
++           ((c0c & (BIT(8) | BIT(0))) == (BIT(8) | BIT(0)));
++}
++
++static bool snd_t07(bool *gpio, bool *out, bool *high)
++{
++    *gpio = (snd_get(SND_PINMUX_T04) >> 24) == 0;
++    *out = snd_get(SND_GPIO_T_DIR) & BIT(7);
++    *high = snd_get(SND_GPIO_T_OUT) & BIT(7);
++    return *gpio && *out;
++}
++
++/* ---- capture ----------------------------------------------------------- */
++
++static void snd_capture_open(void)
++{
++    g_autofree char *lp = NULL;
++
++    if (se.cap || !sf2000_snd_capture_path || !*sf2000_snd_capture_path) {
++        return;
++    }
++    se.cap = fopen(sf2000_snd_capture_path, "wb");
++    lp = g_strdup_printf("%s.log", sf2000_snd_capture_path);
++    se.log = fopen(lp, "w");
++    if (!se.cap || !se.log) {
++        warn_report("sf2000: cannot write snd-capture %s",
++                    sf2000_snd_capture_path);
++    }
++}
++
++static void snd_backend_rate(uint32_t rate)
++{
++    struct audsettings settings = {
++        .freq = rate,
++        .nchannels = sf2000_board_profile_spec()->audio_channels,
++        .fmt = AUDIO_FORMAT_S16,
++        .endianness = 0,
++    };
++
++    if (!sf2000_audio_voice || !sf2000_audio_be || rate == se.voice_rate ||
++        !settings.nchannels) {
++        return;
++    }
++    sf2000_audio_voice = AUD_open_out(sf2000_audio_be, sf2000_audio_voice,
++                                      "sf2000.audio", NULL,
++                                      sf2000_audio_callback, &settings);
++    se.voice_rate = rate;
++    if (sf2000_audio_voice) {
++        AUD_set_active_out(sf2000_audio_voice, true);
++    }
++}
++
++/* ---- the engine -------------------------------------------------------- */
++
++static void snd_reload(const char *why)
++{
++    uint16_t v = sv.sync_seq[se.sync_i % sv.sync_seq_n];
++
++    se.sync_i++;
++    se.reloads++;
++    se.cons = v;
++    if (v) {
++        se.disc = true;
++    }
++    snd_log("reload why=%s cons=%04x cnt=%04x", why, se.cons, se.cnt);
++}
++
++/*
++ * The consumer was put somewhere in the ring: `lead` = units published
++ * ahead of it, negative = it is that far past the producer in free space.
++ * `span` = units published behind the producer.
++ */
++static void snd_relead(uint32_t size, int32_t span)
++{
++    uint32_t back;
++
++    if (!size || se.cons >= size) {
++        se.lead = 0;
++        return;
++    }
++    back = (se.prod + size - se.cons) % size;
++    if (span > 0 && back <= (uint32_t)span) {
++        se.lead = (int32_t)back;
++    } else {
++        se.tail = (se.prod + size - (span > 0 ? span : 0)) % size;
++        se.lead = -(int32_t)((se.cons + size - se.prod) % size);
++    }
++}
++
++static void snd_freeze(const char *why)
++{
++    se.frozen = true;
++    se.freeze_soft = !strcmp(why, "variant") && !sv.frozen_sticky;
++    se.freeze_fam = snd_fam();
++    se.freeze_away = false;
++    se.freezes++;
++    snd_log("freeze why=%s cons=%04x cnt=%04x", why, se.cons, se.cnt);
++}
++
++static void snd_set_latch(unsigned off, uint32_t bits)
++{
++    sf2000_mmio_set32(SND_REG(off), snd_get(SND_REG(off)) | bits);
++}
++
++/* One block (2 units, 32 bytes) leaves the ring; false: the engine holds. */
++static bool snd_block(uint32_t rate, unsigned ch, bool amp)
++{
++    uint32_t size = snd_dma() & 0xffff;
++    uint32_t base = snd_get(SND_REG(0x30)) & 0x1fffffffu;
++    bool sync = snd_rule5();
++    uint32_t dac = snd_get(SF2000_SND_DAC_BASE);
++    uint8_t flags = 0;
++    int16_t buf[16];
++    unsigned frames = ch == 2 ? 8 : 16, i;
++    uint64_t at_ms = se.stream_frames * 1000 / rate;
++    hwaddr addr;
++
++    /* variants keyed on the stream time */
++    if (sv.v_dead16_ms && at_ms >= sv.v_dead16_ms) {
++        if (!v_dead16_on) {
++            v_dead16_on = true;
++            snd_log("vdead16 cons=%04x", se.cons);
++        }
++        sf2000_mmio_set32(SND_REG(0x04), snd_get(SND_REG(0x04)) & ~BIT(16));
++        se.armed = false;
++        return false;
++    }
++    if (sv.v_odd_ms && !v_odd_done && at_ms >= sv.v_odd_ms && se.cons < size) {
++        v_odd_done = true;
++        se.cons += 1;
++        snd_log("vodd cons=%04x", se.cons);
++    }
++    if (sv.frozen_at_ms && !se.frozen_done && at_ms >= sv.frozen_at_ms) {
++        se.frozen_done = true;
++        snd_freeze("variant");
++        return false;
++    }
++    if (sv.jump_at_ms && !se.jump_done && at_ms >= sv.jump_at_ms) {
++        uint32_t ms20 = rate * ch * 2 / 16 / 50;   /* units in 20 ms */
++
++        se.jump_done = true;
++        switch (sv.jump_kind) {
++        case SND_JUMP_IN:       /* forward inside the queued span */
++            if (se.lead > (int32_t)(2 * ms20)) {
++                se.cons = (se.cons + (2 * ms20 & ~1u)) % size;
++                se.lead -= 2 * ms20 & ~1u;
++            }
++            break;
++        case SND_JUMP_FREE:     /* 40 ms past the producer */
++        case SND_JUMP_FAR: {    /* 105 ms past the producer */
++            /* (inside what is queued when the ring has no such room: the
++             * tests keep the queue short for these two) */
++            int32_t span = se.lead;
++            uint32_t d = (sv.jump_kind == SND_JUMP_FREE ? 8 : 21) * ms20 / 4 & ~1u;
++
++            se.cons = (se.prod + d) % size;
++            snd_relead(size, span);
++            break;
++        }
++        case SND_JUMP_OUT:
++            se.cons = 0x7194;
++            break;
++        case SND_JUMP_ODD:
++            se.cons = 0xe2cd;
++            break;
++        }
++        se.disc = true;
++        snd_log("jump kind=%d cons=%04x", sv.jump_kind, se.cons);
++    }
++    if (sync && sv.sync_jump_ms && !se.sync_jump_done &&
++        at_ms >= sv.sync_jump_ms) {
++        se.sync_jump_done = true;
++        snd_reload("time");
++    }
++    if (sv.bit16_drop_ms && at_ms >= se.next_bit16_drop) {
++        se.next_bit16_drop = at_ms + sv.bit16_drop_ms;
++        if (at_ms) {
++            sf2000_mmio_set32(SND_REG(0x04),
++                              snd_get(SND_REG(0x04)) & ~BIT(16));
++            se.armed = false;
++            se.bit16_dropped++;
++            snd_log("bit16-drop cons=%04x prod=%04x", se.cons, se.prod);
++            return false;
++        }
++    }
++
++    /* at the producer (in sync mode too: what the hardware does there is
++     * not known for either mode; the reloads the log shows come from the
++     * counter and from sync-jump-ms, not from meeting the producer) */
++    if (sv.v_stall_every_ms && at_ms && (at_ms % sv.v_stall_every_ms) < 30 && se.stream_frames > 0) {
++        static uint64_t last_at; if (last_at != at_ms / sv.v_stall_every_ms) { last_at = at_ms / sv.v_stall_every_ms; se.stream_frames += rate * 30 / 1000; return false; }
++    }
++    if (se.cons == se.prod) {
++        if (sv.underrun != SND_UND_CYCLE) {
++            se.und++;
++            sf2000_mmio_set32(SND_REG(0x3c), snd_get(SND_REG(0x3c)) | 1);
++            snd_set_latch(0x08, BIT(27));
++            if (sv.underrun == SND_UND_HOLD_DROP) {
++                sf2000_mmio_set32(SND_REG(0x04),
++                                  snd_get(SND_REG(0x04)) & ~BIT(16));
++                se.armed = false;
++            }
++            snd_log("underrun cons=%04x mode=%d lead=%d", se.cons, sv.underrun, se.lead);
++            return false;
++        }
++    }
++
++    if (se.cons >= size) {
++        flags |= SND_F_ESC;
++        addr = base + (sv.escape_linear ? (hwaddr)se.cons * 16 :
++                                          (hwaddr)(se.cons % size) * 16);
++    } else {
++        addr = base + (hwaddr)se.cons * 16;
++    }
++    if (sync ? false : se.lead <= 0) {
++        flags |= SND_F_UNPUB;
++    }
++    if (amp) {
++        flags |= SND_F_AMP;
++    }
++    if (dac & (BIT(23) | BIT(18))) {
++        flags |= SND_F_STANDBY;
++    }
++    if (!se.seg_open || se.seg_rate != rate || se.seg_ch != ch) {
++        se.seg_open = true;
++        se.seg_rate = rate;
++        se.seg_ch = ch;
++        flags |= SND_F_SEG;
++        snd_log("seg off=%" PRIu64 " rate=%u ch=%u cons=%04x prod=%04x dma=%08x",
++                se.cap_frames, rate, ch, se.cons, se.prod, snd_dma());
++        snd_backend_rate(rate);
++    }
++    cpu_physical_memory_read(addr, buf, 32);
++    for (i = 0; i < frames; i++) {
++        int16_t s = ch == 2 ?
++            (int16_t)(((int)(int16_t)le16_to_cpu(buf[2 * i]) +
++                       (int)(int16_t)le16_to_cpu(buf[2 * i + 1])) / 2) :
++            (int16_t)le16_to_cpu(buf[i]);
++
++        if (se.cap) {
++            uint8_t rec[4] = { s & 0xff, (s >> 8) & 0xff, flags, se.fade_cur };
++
++            fwrite(rec, 1, 4, se.cap);
++        }
++        se.cap_frames++;
++        flags &= ~SND_F_SEG;
++        if (flags & SND_F_AMP) {
++            if ((flags & (SND_F_ESC | SND_F_UNPUB)) && s) {
++                se.garbage++;
++            }
++            if (se.fifo_n < ARRAY_SIZE(se.fifo)) {
++                se.fifo[(se.fifo_r + se.fifo_n++) % ARRAY_SIZE(se.fifo)] = s;
++            }
++        }
++        if ((flags & SND_F_UNPUB) && s) {
++            se.unpub_nz++;
++        }
++    }
++    se.frames += frames;
++    se.stream_frames += frames;
++    if (flags & SND_F_AMP) {
++        se.frames_amp += frames;
++    }
++    if (flags & SND_F_ESC) {
++        se.esc_frames += frames;
++        if (flags & SND_F_AMP) {
++            se.esc_amp += frames;
++        }
++    }
++    if (flags & SND_F_UNPUB) {
++        se.unpub_frames += frames;
++    }
++
++    /* advance */
++    if (sv.v_back_ms && se.cons >= 64 && se.cons < size &&
++        snd_now() - v_last_back >= (int64_t)sv.v_back_ms * 1000000) {
++        v_last_back = snd_now();
++        se.cons -= 32;
++        /* what is ahead of it now: up to the producer, the units it
++         * stepped back over included (behind the producer: less) */
++        if (se.lead > 0) {
++            se.lead = (int32_t)((se.prod + size - se.cons) % size);
++        }
++        snd_log("vback cons=%04x lead=%d", se.cons, se.lead);
++    }
++    se.cons += 2;
++    if (se.cons == size) {
++        se.cons = 0;
++        v_wrap_t = snd_now();
++    }
++    if (se.lead > 0) {
++        se.lead -= 2;
++        if (se.lead <= 0) {
++            se.lead = 0;
++            se.tail = se.cons;      /* nothing published is left */
++        }
++    } else if (se.cons < size) {
++        if (se.cons == se.tail && se.prod != se.tail) {
++            /* round the ring and back at what is published */
++            se.lead = (int32_t)((se.prod + size - se.tail) % size);
++        } else {
++            se.lead = -(int32_t)((se.cons + size - se.prod) % size);
++        }
++    }
++    if (sync || (snd_get(SND_REG(0x4c)) >> 16)) {
++        se.cnt += 2;
++        if (se.cnt < 2 && sync) {
++            snd_reload("wrap");
++        }
++    }
++    /* the counter ran hidden through a bit-24-set stream (+0x4c upper
++     * non-zero: device part 28) and is carried into the next sync start */
++    if (sync) {
++        se.after_nonsync = false;
++    } else if (snd_get(SND_REG(0x4c)) >> 16) {
++        se.after_nonsync = true;
++    }
++    snd_set_latch(0x08, BIT(16));
++    se.period_acc += frames;
++    {
++        uint32_t period = snd_get(SND_REG(0x5c)) & 0xffff;
++
++        if (period && se.period_acc >= period) {
++            se.period_acc %= period;
++            snd_set_latch(0x0c, BIT(8));
++        }
++    }
++    return true;
++}
++
++static void snd_run(void)
++{
++    int64_t now = snd_now();
++    int64_t dt = now - se.last_ns;
++    bool amp = sf2000_audio_speaker_enabled();
++    bool on = snd_engine_on();
++    bool consuming;
++    uint32_t rate;
++    unsigned ch;
++
++    if (dt <= 0) {
++        return;
++    }
++    se.last_ns = now;
++    consuming = snd_consuming();
++    if (amp) {
++        if (consuming) {
++            se.amp_run_ns += dt;
++        } else if (on) {
++            se.amp_stop_ns += dt;   /* started, not consuming */
++        } else {
++            se.amp_idle_ns += dt;   /* engine stopped */
++        }
++    }
++    if (on) {
++        se.run_ns += dt;
++    }
++    if (!consuming) {
++        se.frac = 0;
++        se.pend = 0;
++        if (se.seg_open) {
++            se.seg_open = false;
++            snd_log("gap off=%" PRIu64 " cons=%04x prod=%04x c04=%08x frozen=%d",
++                    se.cap_frames, se.cons, se.prod, snd_get(SND_REG(0x04)),
++                    se.frozen);
++        }
++        return;
++    }
++    rate = snd_rate();
++    ch = snd_channels();
++    /* the FADE ramp: one step per ms towards the target while consuming */
++    {
++        uint32_t fade = snd_get(SND_REG(0x90));
++        uint8_t target = (fade >> 16) & 0xff;
++        int64_t steps;
++
++        se.fade_ns += dt;
++        steps = se.fade_ns / 1000000;
++        se.fade_ns %= 1000000;
++        while (steps-- > 0 && se.fade_cur != target) {
++            se.fade_cur += se.fade_cur < target ? 1 : -1;
++        }
++    }
++    se.frac += (uint64_t)dt * rate;
++    se.pend += se.frac / NANOSECONDS_PER_SECOND;
++    se.frac %= NANOSECONDS_PER_SECOND;
++    while (se.pend >= (ch == 2 ? 8u : 16u)) {
++        if (!snd_block(rate, ch, amp)) {
++            se.pend = 0;
++            se.frac = 0;
++            break;
++        }
++        se.pend -= ch == 2 ? 8 : 16;
++    }
++}
++
++static void snd_timer_cb(void *opaque)
++{
++    snd_run();
++    sf2000_update_irq();
++    if (se.cap && (snd_now() / 1000000) % 500 == 0) {
++        fflush(se.cap);
++        fflush(se.log);
++    }
++    timer_mod(sf2000_snd_timer, snd_now() + NANOSECONDS_PER_SECOND / 1000);
++}
++
++/* the audio backend takes what the speaker played since the last call */
++static void snd_backend_drain(int free_bytes)
++{
++    unsigned channels = sf2000_board_profile_spec()->audio_channels ?
++                        sf2000_board_profile_spec()->audio_channels : 1;
++    int64_t now = snd_now();
++    uint32_t rate = se.voice_rate ? se.voice_rate :
++                    sf2000_board_profile_spec()->audio_sample_rate_hz;
++    int64_t due;
++    int16_t out[256 * 2];
++
++    snd_run();
++    if (!sf2000_audio_voice) {
++        return;
++    }
++    if (!sf2000_audio_speaker_enabled() && !se.fifo_n) {
++        se.spk_ns = now;
++        return;
++    }
++    if (!se.spk_ns || now < se.spk_ns) {
++        se.spk_ns = now;
++    }
++    due = muldiv64(now - se.spk_ns, rate, NANOSECONDS_PER_SECOND);
++    due = MIN(due, (int64_t)(free_bytes / (sizeof(int16_t) * channels)));
++    while (due > 0) {
++        size_t n = MIN((size_t)due, ARRAY_SIZE(out) / channels), i;
++        size_t wrote;
++
++        for (i = 0; i < n; i++) {
++            int16_t s = 0;
++            unsigned c;
++
++            if (se.fifo_n) {
++                s = se.fifo[se.fifo_r];
++                se.fifo_r = (se.fifo_r + 1) % ARRAY_SIZE(se.fifo);
++                se.fifo_n--;
++            }
++            for (c = 0; c < channels; c++) {
++                out[i * channels + c] = s;
++            }
++        }
++        wrote = AUD_write(sf2000_audio_voice, out,
++                          n * sizeof(int16_t) * channels) /
++                (sizeof(int16_t) * channels);
++        if (!wrote) {
++            break;
++        }
++        se.spk_ns += muldiv64(wrote, NANOSECONDS_PER_SECOND, rate);
++        due -= wrote;
++        if (wrote < n) {
++            break;
++        }
++    }
++}
++
++/* ---- statistics and marks ---------------------------------------------- */
++
++static char *snd_stats_text(void)
++{
++    bool gpio, out, high;
++    uint32_t rout = snd_get(SF2000_GPIO_R_OUT);
++    uint32_t rdir = snd_get(SF2000_GPIO_R_DIR);
++
++    snd_t07(&gpio, &out, &high);
++    return g_strdup_printf(
++        "frames=%" PRIu64 " amp_frames=%" PRIu64 " garbage=%" PRIu64
++        " esc=%" PRIu64 " esc_amp=%" PRIu64 " unpub=%" PRIu64
++        " unpub_nz=%" PRIu64 " starts=%u rearms=%u resets=%u order=%u und=%u"
++        " reloads=%u freezes=%u torn=%u pub_dropped=%u bit16_dropped=%u"
++        " wr_dac0_run=%u wr_dac0_stop=%u wr_dac_run=%u wr_dac_stop=%u"
++        " wr_clk_run=%u wr_clk_stop=%u wr_engcfg_run=%u"
++        " amp_edges=%u amp_edges_run=%u amp_unverified=%u"
++        " amp_run_ms=%" PRId64 " amp_stop_ms=%" PRId64 " amp_idle_ms=%" PRId64
++        " run_ms=%" PRId64
++        " cons=%04x cnt=%04x prod=%04x lead=%d armed=%d frozen=%d rate=%u"
++        " amp=%d t07=%s/%s/%s t07_writes=%u r07=%s/%s dac0_written=%d",
++        se.frames, se.frames_amp, se.garbage, se.esc_frames, se.esc_amp,
++        se.unpub_frames, se.unpub_nz, se.starts, se.rearms, se.resets,
++        se.order, se.und, se.reloads, se.freezes, se.torn, se.pub_dropped,
++        se.bit16_dropped, se.wr_dac0_run, se.wr_dac0_stop, se.wr_dac_run,
++        se.wr_dac_stop, se.wr_clk_run, se.wr_clk_stop, se.wr_engcfg_run,
++        se.amp_on_edges, se.amp_on_edges_run, se.amp_on_unverified,
++        se.amp_run_ns / 1000000, se.amp_stop_ns / 1000000,
++        se.amp_idle_ns / 1000000, se.run_ns / 1000000,
++        se.cons, se.cnt, se.prod, se.lead, se.armed, se.frozen, snd_rate(),
++        sf2000_audio_speaker_enabled(),
++        gpio ? "gpio" : "alt", out ? "out" : "in", high ? "high" : "low",
++        se.t07_writes,
++        rdir & SF2000_GPIO_R07 ? "out" : "in",
++        rout & SF2000_GPIO_R07 ? "high" : "low", se.dac0_written);
++}
++
++static char *snd_regs_text(void)
++{
++    return g_strdup_printf(
++        "c04=%08x c08=%08x c0c=%08x base=%08x dma=%08x c3c=%08x c4c=%08x"
++        " c50=%08x c54=%08x c58=%08x c5c=%08x fade=%08x c214=%08x"
++        " e1=%08x/%08x/%08x/%08x e2=%08x/%08x/%08x/%08x/%08x"
++        " spdif=%08x/%08x/%08x/%08x dac=%08x reset=%08x pll=%08x"
++        " div=%08x gate=%08x c470=%08x mn=%08x tout=%08x tdir=%08x"
++        " tmux=%08x rout=%08x rdir=%08x",
++        snd_get(SND_REG(0x04)), snd_get(SND_REG(0x08)), snd_get(SND_REG(0x0c)),
++        snd_get(SND_REG(0x30)), snd_dma(), snd_get(SND_REG(0x3c)),
++        snd_get(SND_REG(0x4c)), snd_get(SND_REG(0x50)), snd_get(SND_REG(0x54)),
++        snd_get(SND_REG(0x58)), snd_get(SND_REG(0x5c)),
++        (snd_get(SND_REG(0x90)) & 0x00ffffffu) | ((uint32_t)se.fade_cur << 24),
++        snd_get(SND_REG(0x214)),
++        snd_get(SND_REG(0x100)), snd_get(SND_REG(0x104)),
++        snd_get(SND_REG(0x110)), snd_get(SND_REG(0x118)),
++        snd_get(SND_REG(0x180)), snd_get(SND_REG(0x184)),
++        snd_get(SND_REG(0x188)), snd_get(SND_REG(0x190)),
++        snd_get(SND_REG(0x198)),
++        snd_get(SND_REG(0x160)), snd_get(SND_REG(0x164)),
++        snd_get(SND_REG(0x1e0)), snd_get(SND_REG(0x1e4)),
++        snd_get(SF2000_SND_DAC_BASE), snd_get(SND_SYS_RESET),
++        snd_get(SND_SYS_PLL), snd_get(SND_SYS_DIV), snd_get(SND_SYS_GATE),
++        snd_get(SND_SYS_I2S470), snd_get(SND_SYS_MN),
++        snd_get(SND_GPIO_T_OUT), snd_get(SND_GPIO_T_DIR),
++        snd_get(SND_PINMUX_T04), snd_get(SF2000_GPIO_R_OUT),
++        snd_get(SF2000_GPIO_R_DIR));
++}
++
++static void snd_testport(uint8_t c)
++{
++    if (c != '\n') {
++        if (se.line_n + 1 < sizeof(se.line)) {
++            se.line[se.line_n++] = c;
++        }
++        return;
++    }
++    se.line[se.line_n] = 0;
++    se.line_n = 0;
++    if (se.line[0] == 'v' && se.line[1] == ' ') {
++        g_free(sf2000_snd_variant_text);
++        sf2000_snd_variant_text = g_strdup(se.line + 2);
++        snd_log("variant %s ok=%d", se.line + 2,
++                snd_variant_apply(se.line + 2));
++    } else if (se.line[0] == 'm' && se.line[1] == ' ') {
++        g_autofree char *st = snd_stats_text();
++        g_autofree char *rg = snd_regs_text();
++
++        snd_log("mark %s", se.line + 2);
++        snd_log("stats %s", st);
++        snd_log("regs %s", rg);
++        if (se.log) {
++            fflush(se.cap);
++            fflush(se.log);
++        }
++    }
++}
++
++/* ---- MMIO -------------------------------------------------------------- */
++
++static bool snd_addr_is_clock(hwaddr a)
++{
++    a &= ~3ULL;
++    return a == SND_SYS_PLL || a == SND_SYS_GATE || a == SND_SYS_I2S470 ||
++           a == SND_SYS_MN;
++}
++
++static bool snd_addr_mine(hwaddr a)
++{
++    hwaddr al = a & ~3ULL;
++
++    return (a >= SF2000_AUDIO_I2S_BASE && a < SF2000_AUDIO_I2S_BASE + 0x300) ||
++           (a >= SF2000_SND_DAC_BASE &&
++            a < SF2000_SND_DAC_BASE + SF2000_SND_DAC_SIZE) ||
++           snd_addr_is_clock(a) || al == SND_SYS_RESET || al == SND_SYS_DIV ||
++           al == SND_GPIO_T_OUT || al == SND_GPIO_T_DIR ||
++           al == SND_PINMUX_T04 || al == SF2000_GPIO_R_OUT ||
++           al == SF2000_GPIO_R_DIR || al == (SF2000_PINMUX_R07 & ~3ULL);
++}
++
++static uint16_t snd_cons_readout(void)
++{
++    uint16_t v;
++
++    if (!(snd_get(SND_REG(0x04)) & BIT(16))) {
++        return 0;
++    }
++    v = se.cons;
++    if (sv.v_quant && v < (snd_dma() & 0xffff)) {
++        v = (uint16_t)(v / sv.v_quant * sv.v_quant);
++    }
++    if (sv.v_rdlag && v < (snd_dma() & 0xffff)) {
++        uint32_t sz = snd_dma() & 0xffff;
++        v = (uint16_t)((v + sz - sv.v_rdlag % sz) % sz);
++    }
++    if (sv.v_rdstuck_ms && snd_now() - v_t0 >= (int64_t)sv.v_rdstuck_ms * 1000000) {
++        if (v_stuck_v < 0) {
++            v_stuck_v = v;
++            snd_log("vrdstuck at %04x", v);
++        }
++        v = (uint16_t)v_stuck_v;
++    }
++    if (sv.v_wrap_late_us && v_wrap_t >= 0 && v < 8 && snd_now() - v_wrap_t < (int64_t)sv.v_wrap_late_us * 1000) {
++        v = snd_dma() & 0xffff;
++    }
++    if (sv.torn_read && ++se.cons_reads % sv.torn_read == 0) {
++        se.torn++;
++        /* device: 14 and 24 units apart; and a mixed-byte value */
++        v = se.torn % 3 == 0 ? (uint16_t)((v & 0xff) | ((v + 0x300) & 0xff00)) :
++            se.torn % 3 == 1 ? v + 14 : v + 24;
++    }
++    return v;
++}
++
++/* true: *value32 is the aligned register word as the guest reads it */
++static bool snd_read_word(hwaddr al, uint32_t *value32)
++{
++    uint32_t v = snd_get(al);
++
++    if (al == SND_REG(0x38)) {
++        v = ((uint32_t)snd_cons_readout() << 16) | se.prod;
++    } else if (al == SND_REG(0x3c)) {
++        v = (v & 0xfff1u) | (se.disc ? 6 : 0) |
++            (snd_consuming() && !snd_sync_mode() ? 8 : 0) |
++            ((uint32_t)snd_cons_readout() << 16);
++    } else if (al == SND_REG(0x4c)) {
++        v = (v & 0xffff0000u) |
++            (snd_sync_mode() && (snd_get(SND_REG(0x04)) & BIT(16)) ?
++             se.cnt : 0);
++    } else if (al == SND_REG(0x08)) {
++        v = (v & 0x7fffffffu) | (snd_consuming() ? BIT(31) : 0);
++    } else if (al == SND_REG(0x90)) {
++        v = (v & 0x00ffffffu) | ((uint32_t)se.fade_cur << 24);
++    } else if (al == SF2000_SND_DAC_BASE) {
++        static const uint8_t live[] = { 0x80, 0x90, 0xa0, 0xa8, 0xac, 0x8c };
++        uint8_t b0 = live[(snd_now() / 3000000) % ARRAY_SIZE(live)];
++
++        if (!snd_consuming()) {
++            b0 = 0x80;
++        }
++        v = (v & 0xffffff00u) | b0 | (se.dac0_written ? 0 : 3);
++    } else {
++        return false;
++    }
++    *value32 = v;
++    return true;
++}
++
++static bool sf2000_snd_read_hook(hwaddr full_addr, unsigned size,
++                                 uint64_t *value)
++{
++    uint32_t v;
++
++    if (sf2000_snd_legacy || !snd_addr_mine(full_addr)) {
++        return false;
++    }
++    snd_run();
++    if (!snd_read_word(full_addr & ~3ULL, &v)) {
++        return false;
++    }
++    v >>= (full_addr & 3u) * 8u;
++    if (size < 4) {
++        v &= (1u << (size * 8)) - 1u;
++    }
++    *value = v;
++    return true;
++}
++
++static void snd_start_edge(void)
++{
++    bool sync = snd_rule5();
++    uint32_t size = snd_dma() & 0xffff;
++
++    if (!se.fresh) {
++        se.rearms++;
++        snd_log("rearm cons=%04x prod=%04x lead=%d", se.cons, se.prod, se.lead);
++        return;
++    }
++    se.fresh = false;
++    se.starts++;
++    se.stream_frames = 0;
++    se.period_acc = 0;
++    se.next_bit16_drop = sv.bit16_drop_ms;
++    se.frozen_done = se.jump_done = se.sync_jump_done = false;
++    if (se.frozen && se.freeze_soft) {
++        /* frozen-at-ms without frozen-sticky: a stop and a new start cure */
++        se.frozen = false;
++        snd_log("unfreeze restart");
++    }
++    if (sync) {
++        if (se.after_nonsync && se.cnt) {
++            /* device parts 29-38: consumer 0x331e, counter 0x3b1e, ring
++             * 0x800, in every one of ten re-opens */
++            se.cons = se.cnt - size;
++            snd_freeze("sync-after-nonsync");
++        } else if (!se.cnt) {
++            snd_reload("start");
++        }
++    } else {
++        if (!sv.reset_noclear) {
++            se.cons = 0;
++        }
++        if (sv.garbage_start) {
++            static const uint16_t g[] = { 0xe2cd, 0x7194, 0xdef1, 0x6120 };
++
++            if (sv.garbage_start != 0xffffffffu) {
++                sv.garbage_start--;
++            }
++            se.cons = g[se.garbage_i++ % ARRAY_SIZE(g)];
++            se.disc = true;
++        }
++        if (sv.v_start_at >= 0) { se.cons = (uint16_t)sv.v_start_at; }
++        v_t0 = v_last_back = snd_now();
++        v_stuck_v = -1;
++        v_odd_done = v_dead16_on = false;
++        if (sv.v_lag_ms) { v_lag_until = snd_now() + (int64_t)sv.v_lag_ms * 1000000; }
++        /* published while stopped: [0, producer) */
++        snd_relead(size, se.prod);
++    }
++    snd_log("start n=%u sync=%d cons=%04x cnt=%04x prod=%04x rate=%u amp=%d",
++            se.starts, sync, se.cons, se.cnt, se.prod, snd_rate(),
++            sf2000_audio_speaker_enabled());
++}
++
++static void sf2000_snd_write_hook(hwaddr full_addr, unsigned size,
++                                  uint64_t value, uint32_t old)
++{
++    hwaddr al = full_addr & ~3ULL;
++    unsigned shift = (full_addr & 3u) * 8u;
++    uint32_t mask = (size >= 4 ? 0xffffffffu : ((1u << (size * 8)) - 1u)) << shift;
++    uint32_t neu = (old & ~mask) | (((uint32_t)value << shift) & mask);
++    bool on, pin_same = false;
++
++    if (sf2000_snd_legacy || !snd_addr_mine(full_addr)) {
++        return;
++    }
++    if (full_addr == SND_TESTPORT) {
++        sf2000_mmio_set32(al, 0);
++        snd_testport(value & 0xff);
++        return;
++    }
++    /* bring the engine up to now with the old register values */
++    sf2000_mmio_set32(al, old);
++    snd_run();
++    sf2000_mmio_set32(al, neu);
++    on = snd_engine_on();
++    /* the pin words carry other pins too (the panel is bit-banged on port
++     * T): only a change of T07 or R07 is an event here */
++    if (al == SND_GPIO_T_OUT || al == SND_GPIO_T_DIR ||
++        al == SF2000_GPIO_R_OUT || al == SF2000_GPIO_R_DIR) {
++        pin_same = !((old ^ neu) & BIT(7));
++    } else if (al == SND_PINMUX_T04 || al == (SF2000_PINMUX_R07 & ~3ULL)) {
++        pin_same = !((old ^ neu) >> 24);
++    }
++    if (se.log && !pin_same && al != SND_REG(0x38) && al != SND_REG(0x08) &&
++        al != SND_REG(0x0c)) {
++        snd_log("w%u %08x %08x old=%08x run=%d", size,
++                (uint32_t)full_addr, (uint32_t)value, old, on);
++    }
++
++    if (al == SF2000_SND_DAC_BASE) {
++        if (mask & 0xff) {
++            se.dac0_written = true;
++            if (on) {
++                se.wr_dac0_run++;
++            } else {
++                se.wr_dac0_stop++;
++            }
++        }
++        if (on) {
++            se.wr_dac_run++;
++        } else {
++            se.wr_dac_stop++;
++        }
++    } else if (snd_addr_is_clock(al)) {
++        if (on) {
++            se.wr_clk_run++;
++        } else {
++            se.wr_clk_stop++;
++        }
++        if (se.frozen && snd_fam() != se.freeze_fam) {
++            se.freeze_away = true;
++        } else if (se.frozen && se.freeze_away) {
++            se.frozen = false;
++            snd_log("unfreeze");
++        }
++    } else if (al == SND_SYS_RESET) {
++        if ((old & BIT(5)) && !(neu & BIT(5))) {
++            se.reset_seen = true;
++            se.resets++;
++            if (snd_rule5() || sv.reset_noclear) {
++                /* clears a readout stage only */
++            } else {
++                se.cons = 0;
++            }
++            se.disc = false;
++            snd_log("ip-reset n=%u", se.resets);
++        }
++    } else if (al == SND_REG(0x04)) {
++        bool armed = neu & BIT(16);
++
++        if (armed && !se.armed && snd_run_bit()) {
++            se.armed = true;
++            snd_start_edge();
++        }
++        se.armed = armed;
++    } else if (al == SND_REG(0x50)) {
++        if ((old & BIT(29)) && !(neu & BIT(29))) {
++            se.fresh = true;
++        }
++        if (!(old & BIT(29)) && (neu & BIT(29)) &&
++            (snd_get(SND_REG(0x04)) & BIT(16))) {
++            se.armed = true;        /* armed before the run bit */
++            snd_start_edge();
++        }
++        if (on && ((old ^ neu) & 0x33)) {
++            se.wr_engcfg_run++;
++        }
++    } else if (al == SND_REG(0x08)) {
++        uint32_t st = old & SND08_W1C;
++
++        if (!sv.v_irqstorm) {
++            st &= ~(neu & SND08_W1C);
++        }
++        sf2000_mmio_set32(al, (neu & ~SND08_W1C & 0x7fffffffu) | st);
++    } else if (al == SND_REG(0x0c)) {
++        uint32_t st = old & SND0C_W1C;
++
++        if (!sv.v_irqstorm) {
++            st &= ~(neu & SND0C_W1C);
++        }
++        sf2000_mmio_set32(al, (neu & ~SND0C_W1C) | st);
++    } else if (al == SND_REG(0x3c)) {
++        /* bit 0 (underrun) is write-1-to-clear; bits 3:1 and 31:16 live */
++        uint32_t und = (old & 1) & ~(neu & 1);
++
++        sf2000_mmio_set32(al, (neu & 0xfff0u) | und);
++    } else if (al == SND_REG(0x34)) {
++        uint32_t size16 = neu & 0xffff;
++
++        if (on && ((old ^ neu) & ~BIT(28))) {
++            se.wr_engcfg_run++;
++        }
++        if ((!(neu & BIT(24)) && !sv.sync_clean) || sv.reset_noclear) {
++            /* sync mode: cursors carried */
++        } else if (!on) {
++            se.cons = 0;
++        }
++        se.prod = 0;
++        se.lead = 0;
++        (void)size16;
++    } else if (al == SND_REG(0x38)) {
++        /* only the producer half is writable */
++        if (mask & 0xffff) {
++            uint16_t p = neu & 0xffff;
++            uint32_t size16 = snd_dma() & 0xffff;
++
++            if (sv.pub_drop && ++se.pub_writes % sv.pub_drop == 0 && on) {
++                se.pub_dropped++;
++                snd_log("pub-drop want=%04x kept=%04x", p, se.prod);
++            } else {
++                if (size16 && !snd_rule5()) {
++                    /* bit 16 dropped at the producer (hold-drop) is not a
++                     * stop: the re-arm goes on from the consumer, so a
++                     * producer written meanwhile is ahead of it */
++                    if ((on || (!se.fresh && snd_run_bit())) && se.cons < size16) {
++                        uint32_t fwd = (p + size16 - se.prod) % size16;
++
++                        if (se.lead > 0) {
++                            if (fwd && se.lead + (int32_t)fwd > (int32_t)size16) {
++                                /* backwards, or over unconsumed units */
++                                se.order++;
++                                snd_log("order prod=%04x->%04x cons=%04x lead=%d",
++                                        se.prod, p, se.cons, se.lead);
++                            }
++                            se.lead += fwd;
++                        } else {
++                            /* the consumer is k units past the producer */
++                            uint32_t k = (se.cons + size16 - se.prod) % size16;
++                            uint32_t room = (se.tail + size16 - se.prod) % size16;
++
++                            if (fwd > (room ? room : size16)) {
++                                se.order++;
++                                snd_log("order prod=%04x->%04x cons=%04x tail=%04x",
++                                        se.prod, p, se.cons, se.tail);
++                            }
++                            se.lead = fwd > k ? (int32_t)(fwd - k) :
++                                      -(int32_t)(k - fwd);
++                        }
++                    } else {
++                        /* stopped: the span is [0, p); the lead is set
++                         * at the start */
++                        se.lead = p;
++                        se.tail = 0;
++                    }
++                }
++                se.prod = p;
++            }
++        }
++        sf2000_mmio_set32(al, se.prod);
++    } else if (al == SND_REG(0x90)) {
++        sf2000_mmio_set32(al, neu & 0x00ffffffu);
++    } else if (al == SND_GPIO_T_OUT || al == SND_GPIO_T_DIR ||
++               al == SND_PINMUX_T04) {
++        if ((al == SND_PINMUX_T04 ? (old ^ neu) >> 24 : (old ^ neu) & BIT(7))) {
++            se.t07_writes++;
++        }
++    }
++
++    /* amplifier edges */
++    {
++        bool amp = sf2000_audio_speaker_enabled();
++
++        if (amp && !se.amp_prev) {
++            se.amp_on_edges++;
++            if (snd_engine_on()) {
++                se.amp_on_edges_run++;
++            }
++            /* on with the consumer out of the ring or not yet moving */
++            if (snd_engine_on() &&
++                (se.cons >= (snd_dma() & 0xffff) || !se.stream_frames)) {
++                se.amp_on_unverified++;
++            }
++            snd_log("amp on cons=%04x prod=%04x run=%d", se.cons, se.prod,
++                    snd_engine_on());
++        } else if (!amp && se.amp_prev) {
++            snd_log("amp off cons=%04x prod=%04x", se.cons, se.prod);
++        }
++        se.amp_prev = amp;
++    }
++}
++
++/* ---- machine glue ------------------------------------------------------ */
++
++static void sf2000_snd_reset(void)
++{
++    /* the console's values at the first boot_regs line of the device log */
++    static const struct { hwaddr a; uint32_t v; } boot[] = {
++        { SF2000_SND_DAC_BASE, 0x0092c383 }, { SND_SYS_PLL, SND_BOOT_PLL },
++        { SND_SYS_GATE, 0x00000000 }, { SND_SYS_I2S470, 0x0021001a },
++        { SND_SYS_MN, 0x011c000d }, { SND_SYS_DIV, 0x30303006 },
++        { SND_REG(0x04), 0x00000700 }, { SND_REG(0x08), 0 },
++        { SND_REG(0x0c), 0 }, { SND_REG(0x34), 0x00110000 },
++        { SND_REG(0x3c), 0x0000ffc0 }, { SND_REG(0x4c), 0 },
++        { SND_REG(0x50), 0xf4048020 }, { SND_REG(0x54), 0 },
++        { SND_REG(0x58), 0x00100000 }, { SND_REG(0x90), 0x0000ff00 },
++        { SND_REG(0x214), 0x00a8c802 }, { SND_REG(0x110), 0x80c00300 },
++        { SND_REG(0x190), 0x80c00300 },
++    };
++    static const hwaddr seed[] = {
++        /* words this model reads back: a first byte write must not lose
++         * the other bytes of the table default */
++        SND_GPIO_T_OUT, SND_GPIO_T_DIR, SND_PINMUX_T04, SF2000_GPIO_R_OUT,
++        SF2000_GPIO_R_DIR, SF2000_PINMUX_R07 & ~3ULL, SND_SYS_RESET,
++    };
++    FILE *cap = se.cap, *log = se.log;
++    unsigned i;
++
++    memset(&se, 0, sizeof(se));
++    se.cap = cap;
++    se.log = log;
++    se.fresh = true;
++    se.last_ns = snd_now();
++    snd_variant_apply(sf2000_snd_variant_text);
++    if (sf2000_snd_legacy) {
++        return;
++    }
++    for (i = 0; i < ARRAY_SIZE(boot); i++) {
++        sf2000_mmio_set32(boot[i].a, boot[i].v);
++    }
++    for (i = 0; i < ARRAY_SIZE(seed); i++) {
++        sf2000_mmio_set32(seed[i], snd_get(seed[i]));
++    }
++    snd_capture_open();
++    if (!sf2000_snd_timer) {
++        sf2000_snd_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, snd_timer_cb, NULL);
++    }
++    timer_mod(sf2000_snd_timer, snd_now() + NANOSECONDS_PER_SECOND / 1000);
++}
++
++static bool sf2000_machine_snd_legacy_get(Object *obj, Error **errp)
++{
++    return sf2000_snd_legacy;
++}
++
++static void sf2000_machine_snd_legacy_set(Object *obj, bool value, Error **errp)
++{
++    sf2000_snd_legacy = value;
++}
++
++static char *sf2000_machine_snd_variant_get(Object *obj, Error **errp)
++{
++    return g_strdup(sf2000_snd_variant_text ? sf2000_snd_variant_text : "none");
++}
++
++static void sf2000_machine_snd_variant_set(Object *obj, const char *value,
++                                           Error **errp)
++{
++    snd_run();
++    if (!snd_variant_apply(value)) {
++        error_setg(errp, "snd-variant: cannot parse '%s'", value);
++        snd_variant_apply(sf2000_snd_variant_text);
++        return;
++    }
++    g_free(sf2000_snd_variant_text);
++    sf2000_snd_variant_text = g_strdup(value);
++    snd_log("variant %s (qom)", value);
++}
++
++static char *sf2000_machine_snd_capture_get(Object *obj, Error **errp)
++{
++    return g_strdup(sf2000_snd_capture_path ? sf2000_snd_capture_path : "");
++}
++
++static void sf2000_machine_snd_capture_set(Object *obj, const char *value,
++                                           Error **errp)
++{
++    g_free(sf2000_snd_capture_path);
++    sf2000_snd_capture_path = g_strdup(value);
++}
++
++static char *sf2000_machine_snd_stats_get(Object *obj, Error **errp)
++{
++    snd_run();
++    if (se.cap) {
++        fflush(se.cap);
++        fflush(se.log);
++    }
++    return snd_stats_text();
++}
++
++static char *sf2000_machine_snd_regs_get(Object *obj, Error **errp)
++{
++    snd_run();
++    return snd_regs_text();
++}
++
++static void sf2000_snd_class_props(ObjectClass *oc)
++{
++    object_class_property_add_bool(oc, "snd-legacy",
++                                   sf2000_machine_snd_legacy_get,
++                                   sf2000_machine_snd_legacy_set);
++    object_class_property_set_description(oc, "snd-legacy",
++        "The ideal SND0 model of QEMU patches 0004-0007 (default off: the cursor device model)");
++    object_class_property_add_str(oc, "snd-variant",
++                                  sf2000_machine_snd_variant_get,
++                                  sf2000_machine_snd_variant_set);
++    object_class_property_set_description(oc, "snd-variant",
++        "SND0 hostile variants, a=b+c=d (garbage-start, no-irq, frozen-at-ms, reset-noclear, pub-drop, bit16-drop, stockclk, jump-at-ms, jump-kind, torn-read, all-dead, underrun, escape, sync-seq, sync-jump-ms, vlag, vrate, vstart, vwrap, vstall, vback, vrdstuck, vrdlag, vodd, vdead16, vquant, virqstorm)");
++    object_class_property_add_str(oc, "snd-capture",
++                                  sf2000_machine_snd_capture_get,
++                                  sf2000_machine_snd_capture_set);
++    object_class_property_set_description(oc, "snd-capture",
++        "File for the rendered SND0 frames (4 bytes each: int16 sample, flags, FADE volume); events go to PATH.log");
++    object_class_property_add_str(oc, "snd-stats",
++                                  sf2000_machine_snd_stats_get, NULL);
++    object_class_property_set_description(oc, "snd-stats",
++        "SND0 model counters (read-only)");
++    object_class_property_add_str(oc, "snd-regs",
++                                  sf2000_machine_snd_regs_get, NULL);
++    object_class_property_set_description(oc, "snd-regs",
++        "The audio registers as the model holds them (read-only)");
++}

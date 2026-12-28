@@ -1,0 +1,86 @@
+Frog2000 board-model support for kernel patch 0009 (the stock firmware's audio
+setup, the "stock" profile) in the frog2k-qemu SF2000 model (hw/mips/sf2000.c).
+
+The model accepted only the two SND0+0x34 words libauddrv uses (mono
+0x0910xxxx, the GB300's stereo 0x0b11xxxx) and only whole SYS+0x148 PLL words
+from the 32fs table, and gave no output otherwise.  Kernel 0009 plays as the
+stock firmware does: 2 channels with bit 24 clear (0x0a11xxxx), a 48fs bit
+clock (SND0+0x50 bits 5:4 = 1) with the PLL's low divider at 8 times the high
+one, and SYS+0x148 bits 22:10 kept as they were (0x182000 in this model).
+
+  - 0x0a11xxxx is a 2-channel S16 layout (the capture is the mean of L and R,
+    as for 0x0b11xxxx);
+  - the PLL check ignores bits 22:10; with SND0+0x50 bits 5:4 = 1 a word is
+    valid when its low divider (bits 9:0) is 8 times its high one (31:23);
+  - the read-only "audio-dma" string ends with "channels=N" (0: no valid
+    layout), so tests can count frames of a 2-channel ring.
+
+Nothing changes for the words the model accepted before.  The model still
+plays at its board rate and still needs SYS+0x154 bit 14 (kernel 0009 sets it).
+
+SPDX-License-Identifier: GPL-2.0-or-later (same licence as the file it patches)
+Apply on top of 0001-0005:
+  patch -p1 -d build/in/qemu-system/qemu-10.2.2 < 0006-audio-stock-profile.patch
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -170,6 +170,10 @@
+ #define SF2000_AUDIO_DMA_CFG_MASK 0x0f330000u
+ #define SF2000_AUDIO_DMA_MONO_S16 0x09100000u
+ #define SF2000_AUDIO_DMA_STEREO_S16 0x0b110000u
++/* Frog2000 0006: the stock firmware's 2-channel word (bit 24 clear) */
++#define SF2000_AUDIO_DMA_STOCK_S16 0x0a110000u
++/* Frog2000 0006: SYS+0x148 bits the stock firmware keeps (not dividers) */
++#define SF2000_AUDIO_PLL_KEEP 0x007ffc00u
+ #define SF2000_SND_DAC_BASE    0x1880b000ULL
+ #define SF2000_SND_DAC_SIZE    0x00000100ULL
+ #define SF2000_USB0_BASE       0x18844000ULL
+@@ -585,7 +589,8 @@
+ 
+     sf2000_mmio_get32(SF2000_AUDIO_I2S_BASE + 0x34, &dma);
+ 
+-    if ((dma & SF2000_AUDIO_DMA_CFG_MASK) == SF2000_AUDIO_DMA_STEREO_S16) {
++    if ((dma & SF2000_AUDIO_DMA_CFG_MASK) == SF2000_AUDIO_DMA_STEREO_S16 ||
++        (dma & SF2000_AUDIO_DMA_CFG_MASK) == SF2000_AUDIO_DMA_STOCK_S16) {
+         return 2;
+     }
+     if ((dma & SF2000_AUDIO_DMA_CFG_MASK) == SF2000_AUDIO_DMA_MONO_S16) {
+@@ -597,6 +602,18 @@
+ static bool sf2000_audio_pll_valid(uint32_t pll)
+ {
+     /*
++     * Frog2000 0006 (kernel 0009, the stock firmware's setup): bits 22:10 are
++     * not dividers (the stock firmware keeps them as they were), and with a
++     * 48fs bit clock (SND0+0x50 bits 5:4 = 1) the low divider is a0 / (48
++     * rate) and the high one a0 / (384 rate): low = 8 * high.
++     */
++    pll &= ~SF2000_AUDIO_PLL_KEEP;
++    if (((sf2000_audio_snd_ctl50 >> 4) & 3) == 1) {
++        uint32_t hi = pll >> 23, lo = pll & 0x3ff;
++
++        return hi && lo == hi * 8;
++    }
++    /*
+      * PLL words produced by the sf2000-pcm multi-rate driver for its nine
+      * supported rates (patches/linux-7.1.4/0029-sf2000-multirate-audio.patch).
+      * 44100/48000 and 11025/12000 share a PLL word and differ only in the
+@@ -976,7 +993,8 @@
+ 
+ static char *sf2000_machine_audio_dma_get(Object *obj, Error **errp)
+ {
+-    return g_strdup_printf("base=0x%08x bytes=%u producer=%u consumer=%u queued=%u active=%s configured=%s",
++    return g_strdup_printf("base=0x%08x bytes=%u producer=%u consumer=%u queued=%u active=%s configured=%s"
++                           " channels=%u",
+                            sf2000_audio_dma_base, sf2000_audio_dma_bytes,
+                            sf2000_audio_dma_producer,
+                            sf2000_audio_dma_consumer,
+@@ -986,7 +1004,8 @@
+                            (sf2000_audio_snd_ctl0c & 1) &&
+                            (sf2000_audio_snd_ctl50 & BIT(29)) ?
+                            "true" : "false",
+-                           sf2000_audio_dma_configured() ? "true" : "false");
++                           sf2000_audio_dma_configured() ? "true" : "false",
++                           sf2000_audio_dma_channels());
+ }
+ 
+ static bool sf2000_machine_storage_selftest_raw_get(Object *obj, Error **errp)

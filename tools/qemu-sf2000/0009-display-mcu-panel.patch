@@ -1,0 +1,3118 @@
+From: Frog2000 display stream
+Subject: [PATCH 0009] sf2000: MCU-mode panel model (docs/design.md 6.11 "Screen modes")
+
+Off unless -M sf2000,panel-mcu=on.  With it the ST7789V is modelled in
+8080 MCU mode: the VOU (RGB stream) only writes the panel memory while the
+pads are on PRGB and RAMWR is armed; the panel scans its memory column by
+column on its own oscillator (panel-osc-hz); the effective VOU timing is
+the one latched by the full sequence (SYS_CLK_CTR bit-19 pulse, HD_MODE
+0x15), a bare timing write gives background frames; screendumps show the
+glass.  Read-only counters for the screen-mode gates (s17_screen.py),
+among them vou-restart-on-prgb (the stream restarted while the pads
+carried it: one cut-off frame on the glass).
+
+Round 5: RDDMADCTL (0Bh) and GSCAN (45h) are read-back commands while the
+model is on (they were modelled but never routed), and panel-lines
+(default 344) sets the gate lines per frame that GSCAN counts through.
+Round 5 fix 1: vou-9mhz-ppm (the 9 MHz stream's period off by N ppm, for
+the guard's ratio gate), and vou-trace-file now starts with a snapshot of
+the traced registers and also logs the pad-mux writes and every panel
+command (the smooth-trace gate).
+The panel on its own clock (every property is described below, in
+sf2000-mcu.c.inc): the panel scans its memory on its own
+clock (panel-osc-hz, panel-lines, panel-ppm, drift, step, panel-scan,
+panel-vis-offset), GSCAN answers from it (panel-gscan hostile variants),
+PORCTRL and FRCTRL2 change the frame (panel-porch, panel-frctrl), RAMRD
+reads the memory back in the 18-bit format (panel-ramrd*, panel-black-lsb),
+the memory follows MADCTL for every value (panel-map), a bare frame-length
+write acts at the next frame boundary (vou-vtotal-live and its hostile
+variants), six GE rotation candidates each with nine behaviours
+(ge-rotate preset "device" by default, ge-rot-<candidate>), guest
+interrupt jitter, cp0-count-khz, and the seam/hitch/phase oracles with a
+per-refresh scan log (panel-scan-log) and a glass dump (panel-glass-file).
+The forbidden-command oracle now allows RAMRD and a PORCTRL that changes
+only FPA (both have their own counters).  Stage "gates": panel-map=mxstuck
+(the other column order, MX ignored) and the oracle panel-porch-edge
+(PORCTRL within 16 lines of the panel's frame boundary).
+
+diff -ruN a/hw/mips/sf2000-mcu.c.inc b/hw/mips/sf2000-mcu.c.inc
+--- a/hw/mips/sf2000-mcu.c.inc	1970-01-01 00:00:00.000000000 +0000
++++ b/hw/mips/sf2000-mcu.c.inc	1970-01-01 00:00:00.000000000 +0000
+@@ -0,0 +1,2796 @@
++/*
++ * 0009-display-mcu-panel.patch: the SF2000 display as the device evidence
++ * describes it (frog2000/docs/design.md section 6.11).
++ * Off unless the machine property
++ * panel-mcu=on; every other knob below only acts then.
++ *
++ * VOU
++ *   - frame period from the registers the code wrote and the PRGB clock
++ *     select SYSIO 0x3c8 bits 18:16 (0 = 6.6 MHz, 1 = 9 MHz; anything else
++ *     counts vou-bad-clock and runs at 9 MHz): 444 x 304 at 6.6 MHz is
++ *     48.8976 Hz, the device's measured 48.897 Hz;
++ *   - set B (0x040-0x05c) accepts writes and reads 0 (device disptest-002);
++ *     vou-readback=device (default) also reads 0x014-0x02c as 0 and the
++ *     clock select as 0 (no device log shows them), =all reads them back;
++ *   - L08 (GPIO-L bit 8) is the VOU's VSYNC: low for v_sync lines from the
++ *     start of each frame, high otherwise, and only while the L09 selector
++ *     is PRGB (else high); the GMA latch comes 5.7 lines after its rise;
++ *   - vou-timing-load=full-sequence (default): timing words and the clock
++ *     select take effect only at the HD_MODE 0x15 write that follows a
++ *     SYS_CLK_CTR bit-19 pulse (the boot start sequence); a timing write
++ *     inside a start sequence (an HD_MODE write other than 0x15 opened it)
++ *     or one that changes more than the frame length makes the compositor
++ *     emit its background until the next start (panel-background-frames).
++ *     =immediate: every write takes effect at the next frame;
++ *   - vou-vtotal-live: a bare write that changes only the frame length
++ *     (v_total in 0x00c, 0x018, 0x02c and the mirrors 0x048, 0x05c) outside
++ *     a start sequence; 0x00c governs.  next-frame (default: the frame
++ *     after the one in which it was written has the new length) | immediate
++ *     (the frame in progress) | late (two frames later) | ignored | restart
++ *     (the timing generator restarts at the 0x00c write) | glitch (one frame
++ *     of twice the length first) | vsync-glitch (as next-frame; a write made
++ *     while L08 is low drops one pixel strobe in the next frame) | dead (the
++ *     stream stops until the next start sequence) | dead-forever |
++ *     background (the round-4 assumption: background frames until a start);
++ *   - vou-clock-glitch: none | dead-until-start | dead;
++ *   - vou-trace-file=PATH: "S addr value" snapshot, then "W addr value" per
++ *     VOU, display-SYSIO, GPIO and pad-mux write and "C xx" per panel command
++ *     (s17_screen.py smooth-trace gate);
++ *   - vou-9mhz-ppm=N: the 9 MHz stream's period N ppm longer (negative:
++ *     shorter) from the next start sequence;
++ *   - guest-irq-jitter-us / -pct: an L08 edge is seen up to N us late by the
++ *     guest on pct % of the edges, and a GSCAN read samples the counter up
++ *     to N us late (an interrupt landing on a timed edge or read).
++ * Panel (ST7789V in MCU mode)
++ *   - 240 x 320 memory written by the PRGB stream only while the panel pads
++ *     are PRGB and the last panel command was RAMWR; each stream pixel goes
++ *     to the next address of the CASET/RASET window under MADCTL MV/MX/MY
++ *     (panel-map: ds | mx | my: with MV = 0 the panel's column or row order
++ *     is the opposite of the datasheet's, MV = 1 addressing as seen on the console
++ *     it in Stock; mxstuck: the other column order whatever MX says), wrapping
++ *     inside the window; RAMWR resets the pointer;
++ *   - the panel scans its memory on its own clock: one gate line per line
++ *     time (250 + 16 RTNA oscillator clocks, panel-osc-hz, default 9943383:
++ *     49.279 us, the device's g0=239 g1=310), panel-lines lines a frame at
++ *     the boot porches (default 344; 345, 346), BPA + FPA - 24 more after a
++ *     PORCTRL; the visible 320 rows from line BPA + panel-vis-offset, in
++ *     MADCTL ML order (panel-scan=reversed: the other order); rate offset
++ *     panel-ppm, a drift of panel-osc-drift-ppm-s from
++ *     panel-osc-drift-start-ms for panel-osc-drift-ms (0 = no end;
++ *     panel-osc-drift-period-ms > 0: a triangle), a step of
++ *     panel-osc-step-ppm at panel-osc-step-ms;
++ *   - GSCAN (45h) answers the line the panel scans (0 .. lines - 1);
++ *     panel-gscan: ok | garbage | stuck | off | tear (1 read in 8 has the
++ *     wrong high byte) | offset:N | intermittent:P (P % garbage) |
++ *     lowbits:P (P % of the reads have one of the low six bits wrong: a
++ *     value in range that only a second read can tell), from
++ *     panel-gscan-from-ms on;
++ *   - PORCTRL (B2h) and FRCTRL2 (C6h) change the frame's line count and line
++ *     time: panel-porch / panel-frctrl = ok (from the next frame) |
++ *     next-frame (one frame later) | jump (porch only: the counter restarts
++ *     at the write) | ignored (not while the display is on) | sticky (porch
++ *     only: the first one while the display is on acts, later ones do not);
++ *   - RAMRD (2Eh) / RAMRDC (3Eh): a dummy word, then the memory in the
++ *     18-bit read format on the 16-bit bus (panel-ramrd-layout = mdt00: two
++ *     pixels in three words, R G / B R / G B in D15..10 and D7..2 | mdt01:
++ *     R G / B), 65K data widened as RAMCTRL EPF says; panel-ramrd = ok |
++ *     zeros | floating | garbage | needs-colmod (only after COLMOD 66h);
++ *     panel-black-lsb: a zero channel reads N; panel-ramrd-noise: N random
++ *     low bits per channel; COLMOD other than 55h garbles streamed frames;
++ *   - panel-strobe-drop-ms=N: every N ms one write strobe is lost;
++ *   - panel-read: ok | floating | off (status reads); a read sampled less
++ *     than 100 ns after RD fell counts panel-read-fast and is garbage.
++ * GE rotation candidates: lib90, lib270 (the library's
++ *   rotate nodes), str90, str270 (stretch-form node with a 1:1 rotation
++ *   matrix), fold90, fold270 (rotation and scale in one matrix; "90" is
++ *   b < 0, "270" b > 0, transposes included), each ge-rot-<name> = works |
++ *   unsupported | wrong | offset | other | slow | timeout | scribble | hang,
++ *   empty = the ge-rotate preset: device (default: lib wrong, the others
++ *   unsupported, as the console showed) | vendor (= ok) | str-only | fold-ok
++ *   | off-by-one | scribble | unsupported | all-ok | wrong (legacy).  The
++ *   matrix is evaluated centre-referenced: src = M (dst - dst_centre) + t,
++ *   the form the plain stretch implies.
++ * Oracles (read-only, panel-oracle-reset=on zeroes the seam/hitch/phase
++ * ones): panel-partial-frames, panel-cmd-in-active, panel-ramwr-missing,
++ * panel-forbidden-cmd (3A, B0, C6, 10, 28 and a PORCTRL that changes more
++ * than FPA, once panel-oracle=on), panel-porch-live, panel-ramrd-active,
++ * vou-vwrite-active, vou-vtotal-inconsistent, vou-vtotal-live-writes,
++ * panel-seam-scans, panel-seam-visible-scans, panel-seam-pos,
++ * panel-seam-bins, panel-repeat-frames, panel-skipped-frames,
++ * panel-phase-min/max/last, panel-margin-min, panel-scan-log=PATH,
++ * panel-glass-file=PATH, panel-glass-hash, ge-rot-*, and the round-4 ones.
++ */
++#include <math.h>
++
++#define MCU_GRAM_W 240u
++#define MCU_GRAM_H 320u
++#define MCU_PIX (MCU_GRAM_W * MCU_GRAM_H)
++#define MCU_RING 4u
++#define MCU_HIST 64u
++
++static bool mcu_on;
++static bool mcu_oracle;
++static char *mcu_readback_s;      /* "device" | "all" */
++static char *mcu_timing_load_s;   /* "full-sequence" | "immediate" */
++static char *mcu_clock_glitch_s;  /* "none" | "dead-until-start" | "dead" */
++static char *mcu_panel_read_s;    /* "ok" | "floating" | "off" */
++static char *mcu_ge_rotate_s;     /* preset, see above */
++static char *mcu_vlive_s;         /* vou-vtotal-live */
++static char *mcu_trace_file;
++static uint32_t mcu_osc_hz = 9943383u;
++/* gate lines per panel frame at the boot porches (BPA = FPA = 12) */
++static uint32_t mcu_panel_lines = 344u;
++static uint32_t mcu_strobe_drop_ms;
++static int32_t mcu_9mhz_ppm;
++static uint32_t mcu_jitter_us, mcu_jitter_pct, mcu_seed;
++static uint32_t mcu_cp0_khz;
++
++static uint32_t mcu_c_partial, mcu_c_cmd_active, mcu_c_ramwr_missing;
++static uint32_t mcu_c_forbidden, mcu_c_read_fast, mcu_c_bad_clock;
++static uint32_t mcu_c_pads_bad, mcu_c_gpio_frames, mcu_c_torn, mcu_c_scans;
++static uint32_t mcu_c_frames, mcu_c_unshown, mcu_c_bg, mcu_c_shifted;
++static uint32_t mcu_c_geom, mcu_c_starts, mcu_c_period_ns;
++static uint32_t mcu_c_restart_prgb;
++static uint32_t mcu_c_forbidden_last;
++/* round 5, Locked model */
++static uint32_t mcu_c_porch_live, mcu_c_porch_writes, mcu_c_ramrd_active;
++/* PORCTRL that arrived while the panel scanned within 16 lines of its
++ * frame boundary (true line < 16 or > 304): the player gates the command
++ * on a scan-line read of 20..300 (stage "gates") */
++static uint32_t mcu_c_porch_edge;
++static uint32_t mcu_c_ramrd, mcu_c_vwrite_active, mcu_c_vinconsistent;
++static uint32_t mcu_c_vlive, mcu_c_colmod_frames, mcu_c_gscan_reads;
++static uint32_t mcu_c_seam, mcu_c_seam_vis, mcu_c_seam_pos, mcu_c_seam_bins;
++static uint32_t mcu_c_repeat, mcu_c_skipped, mcu_c_oscans;
++static int32_t mcu_c_phase_min, mcu_c_phase_max, mcu_c_phase_last;
++static int32_t mcu_c_margin_min, mcu_c_margin_last;
++static uint32_t mcu_c_glass_hash, mcu_c_glass_pics;
++static uint32_t mcu_c_rot_nodes, mcu_c_rot_last, mcu_c_rot_seen;
++static uint32_t mcu_c_rot_scribbles, mcu_c_ge_wedged;
++static bool mcu_pads_prgb(void);
++
++/* effective VOU timing (what the generator runs) */
++static uint32_t mcu_e00c = 0x01300378u, mcu_e018 = 0x00240130u;
++static uint32_t mcu_e024 = 0x011e002eu, mcu_esel;
++static bool mcu_dead, mcu_dead_forever, mcu_pulse_hi, mcu_pulse_armed;
++static bool mcu_bg_dirty;          /* bare timing write: background */
++static bool mcu_fseq;              /* HD_MODE written: start sequence open */
++static int64_t mcu_frame_start = -1; /* L08 fall of the current frame */
++static int64_t mcu_cur_period, mcu_cur_line;
++static uint32_t mcu_cur_vsync = 36, mcu_cur_vstart = 46;
++static QEMUTimer *mcu_active_timer, *mcu_scan_timer, *mcu_ge_done_timer;
++static FILE *mcu_trace_fp;
++static char *mcu_trace_open_path;
++static bool mcu_restart_tick;      /* next tick follows a restart */
++static uint64_t mcu_vou_fno;       /* stream frames since boot */
++/* live frame-length writes */
++static uint32_t mcu_w048, mcu_w05c;
++static bool mcu_vw_dirty, mcu_vw_outside, mcu_vw_in_vsync;
++static int mcu_vq_frames;          /* boundaries left before mcu_vq_v acts */
++static uint32_t mcu_vq_v, mcu_vq_after;
++static bool mcu_drop_strobe;
++static int64_t mcu_period_restore;  /* immediate: one shortened frame */
++
++/* panel state */
++static bool mcu_armed;             /* last command was RAMWR */
++static uint32_t mcu_ptr;           /* window pointer at the next pixel */
++static int64_t mcu_last_drop_ns;
++static int64_t mcu_rd_fall_ns = -1;
++static uint64_t mcu_frame_seq;
++static uint8_t mcu_colmod = 0x55;
++static bool mcu_disp_on = true;
++static uint8_t mcu_b2[5] = { 0x0c, 0x0c, 0x00, 0x33, 0x33 };
++static bool mcu_b2_live_pending;
++
++typedef struct MCUFrame {
++    bool used, written, partial, bg;
++    uint64_t id;
++    uint32_t pic;                  /* game picture (new GMA commit) */
++    uint32_t hash;
++    uint32_t w, h, n;
++    uint8_t madctl;
++    uint16_t xs, xe, ys, ye;
++    uint32_t ptr0;
++    int64_t a, line, cut;
++    double pix;
++    uint16_t px[MCU_PIX];
++    bool shown;
++} MCUFrame;
++
++static MCUFrame *mcu_ring;          /* MCU_RING entries, oldest first */
++static MCUFrame *mcu_pending;       /* captured at latch, written at active */
++static uint16_t *mcu_base;          /* memory after the evicted frames */
++static uint64_t *mcu_base_src;      /* frame id per base pixel */
++static uint16_t *mcu_glass;         /* the glass, GRAM layout */
++static uint64_t *mcu_glass_src;     /* frame id per glass pixel */
++static struct { uint64_t id; uint32_t pic, hash; } mcu_hist[MCU_HIST];
++static uint32_t mcu_pic_seq, mcu_last_latches = UINT32_MAX;
++static bool mcu_last_bg;
++
++/* GMA layer-0 doorbells (counted in sf2000_gma_latch_apply) */
++static uint32_t sf2000_gma_latches;
++static unsigned sf2000_ge_format_bytes(uint32_t context);
++static uint32_t sf2000_ge_read_pixel(uint32_t address, uint32_t context);
++static void sf2000_ge_write_pixel(uint32_t address, uint32_t context,
++                                  uint32_t argb);
++static uint32_t sf2000_ge_apply_compositor(uint32_t rop, uint32_t global_color,
++                                          uint32_t source,
++                                          uint32_t destination);
++
++static bool mcu_str_is(const char *s, const char *v, const char *dflt)
++{
++    return g_str_equal(s && *s ? s : dflt, v);
++}
++
++/* a deterministic hash for the hostile knobs (seeded by panel-seed) */
++static uint64_t mcu_mix(uint64_t a, uint64_t b)
++{
++    uint64_t z = a * 0x9e3779b97f4a7c15ull + b + mcu_seed * 0xbf58476d1ce4e5b9ull;
++
++    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
++    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
++    return z ^ (z >> 31);
++}
++
++static uint64_t mcu_rand_ctr;
++
++static uint32_t mcu_rand(void)
++{
++    return (uint32_t)mcu_mix(0x5eed, ++mcu_rand_ctr);
++}
++
++static bool mcu_readback_device(void)
++{
++    return mcu_str_is(mcu_readback_s, "device", "device");
++}
++
++static bool mcu_full_sequence(void)
++{
++    return mcu_str_is(mcu_timing_load_s, "full-sequence", "full-sequence");
++}
++
++static uint32_t mcu_reg(hwaddr a)
++{
++    uint32_t v = 0;
++
++    sf2000_mmio_get32(a, &v);
++    return v;
++}
++
++static uint32_t mcu_live_sel(void)
++{
++    return (mcu_reg(0x188003c8) >> 16) & 7u;
++}
++
++static uint64_t mcu_pclk(uint32_t sel)
++{
++    if (sel == 0) {
++        return 6600000u;
++    }
++    if (sel != 1) {
++        mcu_c_bad_clock++;
++    }
++    return 9000000u;
++}
++
++static void mcu_timing_refresh(void)
++{
++    uint32_t t = mcu_e00c;
++    uint64_t pclk = mcu_pclk(mcu_esel);
++    uint64_t hh = t & 0xffffu, vt = t >> 16;
++
++    if (hh < 64 || vt < 64) {
++        hh = 888;
++        vt = 304;
++    }
++    mcu_cur_line = (int64_t)(hh * NANOSECONDS_PER_SECOND / 2u / pclk);
++    mcu_cur_period = (int64_t)(hh * vt * NANOSECONDS_PER_SECOND / 2u / pclk);
++    if (pclk == 9000000u && mcu_9mhz_ppm) {
++        mcu_cur_line += mcu_cur_line * mcu_9mhz_ppm / 1000000;
++        mcu_cur_period += mcu_cur_period * mcu_9mhz_ppm / 1000000;
++    }
++    mcu_cur_vsync = (mcu_e018 >> 16) & 0xffffu;
++    mcu_cur_vstart = mcu_e024 & 0xffffu;
++    if (!mcu_cur_vsync || mcu_cur_vsync >= vt) {
++        mcu_cur_vsync = 36;
++    }
++    if (!mcu_cur_vstart || mcu_cur_vstart >= vt) {
++        mcu_cur_vstart = 46;
++    }
++    mcu_c_period_ns = (uint32_t)mcu_cur_period;
++}
++
++static void mcu_latch_effective(void)
++{
++    mcu_e00c = mcu_reg(0x1880800c);
++    mcu_e018 = mcu_reg(0x18808018);
++    mcu_e024 = mcu_reg(0x18808024);
++    mcu_esel = mcu_live_sel();
++    mcu_timing_refresh();
++}
++
++/* latch offset: 5.7 lines after the L08 rise */
++static int64_t mcu_latch_offset(void)
++{
++    return (int64_t)mcu_cur_vsync * mcu_cur_line + mcu_cur_line * 57 / 10;
++}
++
++static int64_t mcu_period_ns(void)
++{
++    if (mcu_cur_period <= 0) {
++        mcu_timing_refresh();
++    }
++    return mcu_cur_period;
++}
++
++static bool mcu_l09_prgb(void)
++{
++    return ((mcu_reg(0x188004a8) >> 8) & 0xffu) == 6u;
++}
++
++/* guest-irq-jitter: how late the guest sees edge (a, b) */
++static int64_t mcu_jitter_ns(uint64_t a, uint64_t b)
++{
++    uint64_t z;
++
++    if (!mcu_jitter_us || !mcu_jitter_pct) {
++        return 0;
++    }
++    z = mcu_mix(a, b);
++    if ((z % 100u) >= mcu_jitter_pct) {
++        return 0;
++    }
++    return (int64_t)((z >> 8) % ((uint64_t)mcu_jitter_us * 1000u + 1u));
++}
++
++/* L08 level (1 = high) at time t, as the guest sees it */
++static bool mcu_l08_level(void)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), p, per, vs;
++    uint64_t k;
++    bool high;
++
++    if (mcu_dead || mcu_frame_start < 0 || !mcu_l09_prgb()) {
++        return true;
++    }
++    p = now - mcu_frame_start;
++    if (p < 0) {
++        return true;
++    }
++    per = mcu_period_ns();
++    k = mcu_vou_fno + (uint64_t)(p / per);
++    p %= per;
++    vs = (int64_t)mcu_cur_vsync * mcu_cur_line;
++    high = p >= vs;
++    /* an edge seen late: the level before it */
++    if (high && p - vs < mcu_jitter_ns(k, 1)) {
++        return false;
++    }
++    if (!high && p < mcu_jitter_ns(k, 0)) {
++        return true;
++    }
++    return high;
++}
++
++static bool mcu_l08_low_now(void)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), p;
++
++    if (mcu_dead || mcu_frame_start < 0) {
++        return false;
++    }
++    p = now - mcu_frame_start;
++    if (p < 0) {
++        return false;
++    }
++    p %= mcu_period_ns();
++    return p < (int64_t)mcu_cur_vsync * mcu_cur_line;
++}
++
++static bool mcu_trace_addr(hwaddr a)
++{
++    return (a >= 0x18808000 && a < 0x18808200) || a == 0x18800078 ||
++           a == 0x188003c8 || a == 0x18800094 || a == 0x18800064 ||
++           (a >= 0x18800444 && a <= 0x1880044c) ||
++           (a >= 0x188004a0 && a <= 0x188004a8) ||
++           (a >= 0x18800500 && a <= 0x1880050c);
++}
++
++/* The trace file is opened when the property names it: the first lines
++ * are the traced registers as they stand ("S addr value"), so two traces
++ * started at comparable moments also compare the state the writes act
++ * on.  Then "W addr value" per write and "C xx" per panel command. */
++static FILE *mcu_trace_get_fp(void)
++{
++    if (!mcu_trace_file || !*mcu_trace_file) {
++        if (mcu_trace_fp) {
++            fclose(mcu_trace_fp);
++            mcu_trace_fp = NULL;
++        }
++        return NULL;
++    }
++    if (!mcu_trace_fp || !mcu_trace_open_path ||
++        strcmp(mcu_trace_open_path, mcu_trace_file)) {
++        hwaddr a;
++
++        if (mcu_trace_fp) {
++            fclose(mcu_trace_fp);
++        }
++        g_free(mcu_trace_open_path);
++        mcu_trace_open_path = g_strdup(mcu_trace_file);
++        mcu_trace_fp = fopen(mcu_trace_file, "a");
++        if (mcu_trace_fp && mcu_on) {
++            for (a = 0x18800000; a < 0x18808200; a += 4) {
++                if (mcu_trace_addr(a)) {
++                    fprintf(mcu_trace_fp, "S %08x %08x\n", (unsigned)a,
++                            mcu_reg(a));
++                }
++            }
++            fprintf(mcu_trace_fp, "S madctl %02x\n",
++                    sf2000_lcd ? sf2000_lcd->panel_madctl : 0);
++            fflush(mcu_trace_fp);
++        }
++    }
++    return mcu_trace_fp;
++}
++
++static void mcu_trace_write(hwaddr a, uint32_t v)
++{
++    FILE *fp = mcu_trace_get_fp();
++
++    if (fp) {
++        fprintf(fp, "W %08x %08x\n", (unsigned)a, v);
++        fflush(fp);
++    }
++}
++
++/* ---- the scan log (oracle file) --------------------------------------- */
++
++static char *mcu_scan_log_path;
++static FILE *mcu_scan_log_fp;
++static char *mcu_scan_log_open;
++
++static FILE *mcu_slog(void)
++{
++    if (!mcu_scan_log_path || !*mcu_scan_log_path) {
++        if (mcu_scan_log_fp) {
++            fclose(mcu_scan_log_fp);
++            mcu_scan_log_fp = NULL;
++        }
++        return NULL;
++    }
++    if (!mcu_scan_log_fp || !mcu_scan_log_open ||
++        strcmp(mcu_scan_log_open, mcu_scan_log_path)) {
++        if (mcu_scan_log_fp) {
++            fclose(mcu_scan_log_fp);
++        }
++        g_free(mcu_scan_log_open);
++        mcu_scan_log_open = g_strdup(mcu_scan_log_path);
++        mcu_scan_log_fp = fopen(mcu_scan_log_path, "a");
++    }
++    return mcu_scan_log_fp;
++}
++
++static void G_GNUC_PRINTF(1, 2) mcu_slogf(const char *fmt, ...)
++{
++    FILE *fp = mcu_slog();
++    va_list ap;
++
++    if (!fp) {
++        return;
++    }
++    va_start(ap, fmt);
++    vfprintf(fp, fmt, ap);
++    va_end(ap);
++    fflush(fp);
++}
++
++/* ---- the panel's own clock ------------------------------------------- */
++
++static int32_t mcu_p_ppm, mcu_p_drift, mcu_p_step_ppm, mcu_p_vis_off;
++static uint32_t mcu_p_drift_start_ms, mcu_p_drift_ms, mcu_p_drift_period_ms;
++static uint32_t mcu_p_step_ms;
++static char *mcu_p_scan_s;          /* ds | reversed */
++static char *mcu_p_map_s;           /* ds | mx | my | mxstuck */
++static char *mcu_p_porch_s;         /* ok | next-frame | jump | ignored */
++static char *mcu_p_frctrl_s;        /* ok | next-frame | ignored */
++static uint8_t mcu_p_bpa = 12, mcu_p_fpa = 12, mcu_p_rtna = 15;
++static struct {
++    int left;                       /* boundaries before it acts; -1 none */
++    uint8_t bpa, fpa;
++} mcu_pp = { -1, 12, 12 };
++static struct {
++    int left;
++    uint8_t rtna;
++} mcu_pr = { -1, 15 };
++static int64_t mcu_p_t = -1;        /* time of mcu_p_pos */
++static double mcu_p_pos;            /* lines since the frame began */
++static int64_t mcu_p_f0;            /* start of the current panel frame */
++static uint32_t mcu_p_L, mcu_p_vis0;
++static uint64_t mcu_p_fno;
++
++typedef struct MCUScan {
++    int64_t t0, t1;
++    uint32_t L, vis0;
++    uint64_t fno;
++} MCUScan;
++#define MCU_SQ 16u
++static MCUScan mcu_sq[MCU_SQ];
++static unsigned mcu_sq_n;
++
++static uint32_t mcu_p_lines_for(uint8_t bpa, uint8_t fpa)
++{
++    int64_t l = (int64_t)(mcu_panel_lines >= 320u ? mcu_panel_lines : 344u) +
++                (int64_t)fpa - 12 + (int64_t)bpa - 12;
++
++    return l < 322 ? 322u : (uint32_t)l;
++}
++
++static uint32_t mcu_p_vis_for(uint8_t bpa)
++{
++    int64_t v = (int64_t)bpa + mcu_p_vis_off;
++
++    return v < 0 ? 0u : (uint32_t)v;
++}
++
++/* nominal line time at RTNA, before any ppm */
++static double mcu_p_line_ns_nom(void)
++{
++    double clocks = 250.0 + 16.0 * (mcu_p_rtna & 0x1f);
++
++    return clocks * 1e9 / (mcu_osc_hz ? mcu_osc_hz : 9943383u);
++}
++
++static double mcu_p_ppm_at(int64_t t)
++{
++    double ms = t / 1e6, p = mcu_p_ppm;
++
++    if (mcu_p_drift && ms >= mcu_p_drift_start_ms) {
++        double el = ms - mcu_p_drift_start_ms;
++
++        if (mcu_p_drift_ms && el > mcu_p_drift_ms) {
++            el = mcu_p_drift_ms;
++        }
++        if (mcu_p_drift_period_ms) {
++            double per = mcu_p_drift_period_ms, ph = fmod(el, per);
++
++            el = ph < per / 2 ? ph : per - ph;
++        }
++        p += mcu_p_drift * el / 1000.0;
++    }
++    if (mcu_p_step_ms && ms >= mcu_p_step_ms) {
++        p += mcu_p_step_ppm;
++    }
++    return p;
++}
++
++/* lines per ns at time t */
++static double mcu_p_rate(int64_t t)
++{
++    return (1.0 + mcu_p_ppm_at(t) * 1e-6) / mcu_p_line_ns_nom();
++}
++
++static bool mcu_p_reversed(void)
++{
++    bool ml = sf2000_lcd && (sf2000_lcd->panel_madctl & 0x10);
++
++    return ml ^ mcu_str_is(mcu_p_scan_s, "reversed", "ds");
++}
++
++static void mcu_p_boundary(int64_t tb)
++{
++    if (mcu_sq_n < MCU_SQ) {
++        mcu_sq[mcu_sq_n].t0 = mcu_p_f0;
++        mcu_sq[mcu_sq_n].t1 = tb;
++        mcu_sq[mcu_sq_n].L = mcu_p_L;
++        mcu_sq[mcu_sq_n].vis0 = mcu_p_vis0;
++        mcu_sq[mcu_sq_n].fno = mcu_p_fno;
++        mcu_sq_n++;
++    }
++    mcu_p_fno++;
++    mcu_p_f0 = tb;
++    mcu_p_pos = 0;
++    if (mcu_pp.left >= 0 && mcu_pp.left-- == 0) {
++        mcu_p_bpa = mcu_pp.bpa;
++        mcu_p_fpa = mcu_pp.fpa;
++        mcu_pp.left = -1;
++        mcu_slogf("P t=%" PRId64 " porch bpa=%u fpa=%u L=%u\n", tb,
++                  mcu_p_bpa, mcu_p_fpa,
++                  mcu_p_lines_for(mcu_p_bpa, mcu_p_fpa));
++    }
++    if (mcu_pr.left >= 0 && mcu_pr.left-- == 0) {
++        mcu_p_rtna = mcu_pr.rtna;
++        mcu_pr.left = -1;
++        mcu_slogf("P t=%" PRId64 " frctrl rtna=%u\n", tb, mcu_p_rtna);
++    }
++    mcu_p_L = mcu_p_lines_for(mcu_p_bpa, mcu_p_fpa);
++    mcu_p_vis0 = mcu_p_vis_for(mcu_p_bpa);
++}
++
++static int64_t mcu_p_step_t(void)
++{
++    return mcu_p_step_ms ? (int64_t)mcu_p_step_ms * 1000000 : -1;
++}
++
++/* integrate the panel's clock up to now (frame boundaries queued) */
++static void mcu_p_advance(int64_t now)
++{
++    if (mcu_p_t < 0) {
++        mcu_p_t = now;
++        mcu_p_pos = 0;
++        mcu_p_f0 = now;
++        mcu_p_L = mcu_p_lines_for(mcu_p_bpa, mcu_p_fpa);
++        mcu_p_vis0 = mcu_p_vis_for(mcu_p_bpa);
++        return;
++    }
++    while (mcu_p_t < now) {
++        int64_t t1 = MIN(now, mcu_p_t + 1000000), st = mcu_p_step_t();
++        double r, np;
++
++        if (st > mcu_p_t && st < t1) {
++            t1 = st;
++        }
++        r = mcu_p_rate((mcu_p_t + t1) / 2);
++        if (r <= 0) {
++            r = 1e-9;
++        }
++        np = mcu_p_pos + (double)(t1 - mcu_p_t) * r;
++        if (np >= mcu_p_L) {
++            int64_t tb = mcu_p_t + (int64_t)ceil((mcu_p_L - mcu_p_pos) / r);
++
++            if (tb > t1) {
++                tb = t1;
++            }
++            if (tb <= mcu_p_t) {
++                tb = mcu_p_t + 1;
++            }
++            mcu_p_t = tb;
++            mcu_p_boundary(tb);
++            continue;
++        }
++        mcu_p_pos = np;
++        mcu_p_t = t1;
++    }
++}
++
++static void mcu_p_sync(void)
++{
++    if (mcu_p_t >= 0) {
++        mcu_p_advance(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    }
++}
++
++static void mcu_p_schedule(void)
++{
++    double r = mcu_p_rate(mcu_p_t);
++    int64_t left = (int64_t)ceil((mcu_p_L - mcu_p_pos) / (r > 0 ? r : 1e-9));
++
++    if (mcu_scan_timer) {
++        timer_mod(mcu_scan_timer, mcu_p_t + MAX(left, 0) + 1000);
++    }
++}
++
++/* the panel's line position at time t (t >= the last advance) */
++static double mcu_p_pos_at(int64_t t)
++{
++    mcu_p_advance(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    return mcu_p_pos + (double)(t - mcu_p_t) * mcu_p_rate(mcu_p_t);
++}
++
++/* ---- addressing --------------------------------------------------------- */
++
++static uint8_t mcu_eff_madctl(uint8_t m)
++{
++    if (!(m & 0x20)) {
++        if (mcu_str_is(mcu_p_map_s, "mx", "ds")) {
++            m ^= 0x40;
++        } else if (mcu_str_is(mcu_p_map_s, "mxstuck", "ds")) {
++            m |= 0x40;          /* the other column order, MX ignored */
++        } else if (mcu_str_is(mcu_p_map_s, "my", "ds")) {
++            m ^= 0x80;
++        }
++    }
++    return m;
++}
++
++static void mcu_map_win(uint8_t madctl, uint32_t xs, uint32_t xe, uint32_t ys,
++                        uint32_t ye, uint32_t i, uint32_t *col, uint32_t *row)
++{
++    uint32_t ww = xe - xs + 1u, wh = ye - ys + 1u;
++    uint32_t lx, ly, c, r;
++    uint8_t m = madctl;             /* already through panel-map */
++
++    i %= ww * wh;
++    lx = xs + i % ww;
++    ly = ys + i / ww;
++    if (m & 0x20) {
++        r = lx;
++        c = ly;
++    } else {
++        r = ly;
++        c = lx;
++    }
++    if (m & 0x40) {
++        c = MCU_GRAM_W - 1u - c;
++    }
++    if (m & 0x80) {
++        r = MCU_GRAM_H - 1u - r;
++    }
++    *col = c;
++    *row = r;
++}
++
++static void mcu_map(const MCUFrame *f, uint32_t n, uint32_t *col,
++                    uint32_t *row)
++{
++    mcu_map_win(f->madctl, f->xs, f->xe, f->ys, f->ye, f->ptr0 + n, col, row);
++}
++
++/* inverse: the stream pixel of frame f that lands on (c, r), or -1 */
++static int64_t mcu_unmap(const MCUFrame *f, uint32_t c, uint32_t r)
++{
++    uint8_t m = f->madctl;
++    uint32_t ww = (uint32_t)f->xe - f->xs + 1u, wh = (uint32_t)f->ye - f->ys + 1u;
++    uint32_t lx, ly, i, n;
++
++    if (m & 0x80) {
++        r = MCU_GRAM_H - 1u - r;
++    }
++    if (m & 0x40) {
++        c = MCU_GRAM_W - 1u - c;
++    }
++    if (m & 0x20) {
++        lx = r;
++        ly = c;
++    } else {
++        lx = c;
++        ly = r;
++    }
++    if (lx < f->xs || lx > f->xe || ly < f->ys || ly > f->ye) {
++        return -1;
++    }
++    i = (ly - f->ys) * ww + (lx - f->xs);
++    n = (i + ww * wh - f->ptr0 % (ww * wh)) % (ww * wh);
++    return n < f->n ? (int64_t)n : -1;
++}
++
++static int64_t mcu_pixel_time(const MCUFrame *f, uint32_t n)
++{
++    return f->a + (int64_t)(n / f->w) * f->line + (int64_t)((n % f->w) * f->pix);
++}
++
++static void mcu_hist_put(const MCUFrame *f)
++{
++    unsigned k = f->id % MCU_HIST;
++
++    mcu_hist[k].id = f->id;
++    mcu_hist[k].pic = f->pic;
++    mcu_hist[k].hash = f->hash;
++}
++
++static bool mcu_hist_get(uint64_t id, uint32_t *pic, uint32_t *hash)
++{
++    unsigned k = id % MCU_HIST;
++
++    if (!id || mcu_hist[k].id != id) {
++        return false;
++    }
++    *pic = mcu_hist[k].pic;
++    *hash = mcu_hist[k].hash;
++    return true;
++}
++
++static void mcu_apply_to_base(const MCUFrame *f)
++{
++    uint32_t n, c, r;
++
++    if (!f->written) {
++        return;
++    }
++    for (n = 0; n < f->n; n++) {
++        if (f->partial && mcu_pixel_time(f, n) >= f->cut) {
++            break;
++        }
++        mcu_map(f, n, &c, &r);
++        if (c < MCU_GRAM_W && r < MCU_GRAM_H) {
++            mcu_base[r * MCU_GRAM_W + c] = f->px[n];
++            mcu_base_src[r * MCU_GRAM_W + c] = f->id;
++        }
++    }
++}
++
++/* panel memory at (c, r) at time t */
++static uint16_t mcu_mem_at(uint32_t c, uint32_t r, int64_t t)
++{
++    int k;
++
++    for (k = (int)MCU_RING - 1; k >= 0; k--) {
++        const MCUFrame *f = &mcu_ring[k];
++        int64_t n, pt;
++
++        if (!f->used || !f->written) {
++            continue;
++        }
++        n = mcu_unmap(f, c, r);
++        if (n < 0) {
++            continue;
++        }
++        pt = mcu_pixel_time(f, (uint32_t)n);
++        if (pt > t || (f->partial && pt >= f->cut)) {
++            continue;
++        }
++        return f->px[n];
++    }
++    return mcu_base[r * MCU_GRAM_W + c];
++}
++
++static MCUFrame *mcu_ring_push(void)
++{
++    MCUFrame *slot;
++
++    if (mcu_ring[0].used) {
++        if (mcu_ring[0].written && !mcu_ring[0].shown) {
++            mcu_c_unshown++;
++        }
++        mcu_apply_to_base(&mcu_ring[0]);
++    }
++    memmove(&mcu_ring[0], &mcu_ring[1], sizeof(MCUFrame) * (MCU_RING - 1u));
++    slot = &mcu_ring[MCU_RING - 1u];
++    memset(slot, 0, offsetof(MCUFrame, px));
++    slot->shown = false;
++    return slot;
++}
++
++/* ---- the stream -------------------------------------------------------- */
++
++static void mcu_restart_phase(void);
++static void sf2000_gma_latch_start(void);
++static void mcu_vlive_write(hwaddr a);
++
++/* Every 32-bit (or narrower) guest write to MMIO, after it is stored. */
++static void mcu_mmio_written(hwaddr full_addr, uint32_t value)
++{
++    hwaddr a = full_addr & ~3u;
++
++    if (!mcu_on) {
++        return;
++    }
++    if (mcu_trace_addr(a)) {
++        mcu_trace_write(a, mcu_reg(a));
++    }
++    if (a == 0x18808048) {
++        mcu_w048 = value;
++    } else if (a == 0x1880805c) {
++        mcu_w05c = value;
++    }
++    if (a == 0x18800078) {
++        uint32_t v = mcu_reg(a);
++
++        if (v & BIT(19)) {
++            mcu_pulse_hi = true;
++        } else if (mcu_pulse_hi) {
++            mcu_pulse_hi = false;
++            mcu_pulse_armed = true;
++        }
++    } else if (a == 0x188003c8) {
++        uint32_t sel = mcu_live_sel();
++
++        if (sel != mcu_esel) {
++            if (mcu_str_is(mcu_clock_glitch_s, "dead", "none")) {
++                mcu_dead = mcu_dead_forever = true;
++            } else if (mcu_str_is(mcu_clock_glitch_s, "dead-until-start",
++                                  "none")) {
++                mcu_dead = true;
++            }
++            if (!mcu_pulse_armed && mcu_full_sequence()) {
++                mcu_bg_dirty = true;
++            }
++        }
++    } else if (a == 0x18808000) {
++        if ((mcu_reg(a) & 0xffu) == 0x15u && mcu_pulse_armed) {
++            mcu_pulse_armed = false;
++            mcu_bg_dirty = false;
++            mcu_fseq = false;
++            mcu_vw_dirty = false;
++            mcu_vq_frames = 0;
++            mcu_c_starts++;
++            /* the stream restarts while the pads still carry it: the
++             * panel gets a frame of the old timing cut off (garbage on
++             * the glass for one frame on the device) */
++            if (mcu_on && mcu_pads_prgb()) {
++                mcu_c_restart_prgb++;
++            }
++            if (!mcu_dead_forever) {
++                mcu_dead = false;
++            }
++            mcu_latch_effective();
++            mcu_restart_phase();
++        } else if ((mcu_reg(a) & 0xffu) != 0x15u) {
++            mcu_fseq = true;        /* a start sequence is under way */
++        }
++    } else if (a == 0x1880800c || a == 0x18808018 || a == 0x18808024 ||
++               a == 0x1880802c || a == 0x18808010 || a == 0x18808014 ||
++               a == 0x18808048 || a == 0x1880805c) {
++        uint32_t v = a == 0x18808048 ? mcu_w048 :
++                     a == 0x1880805c ? mcu_w05c : mcu_reg(a);
++        bool vonly = false;
++
++        /* a bare write that changes the frame length only */
++        if (!mcu_pulse_armed && !mcu_fseq) {
++            if (a == 0x1880800c) {
++                vonly = (v & 0xffffu) == (mcu_e00c & 0xffffu);
++            } else if (a == 0x18808018 || a == 0x18808048) {
++                vonly = (v >> 16) == (mcu_e018 >> 16);
++            } else if (a == 0x1880802c || a == 0x1880805c) {
++                vonly = (v & 0xffffu) == 0x7ffu;
++            }
++        }
++        if (vonly && !mcu_str_is(mcu_vlive_s, "background", "next-frame")) {
++            mcu_vlive_write(a);
++        } else if (a != 0x18808048 && a != 0x1880805c &&
++                   !mcu_pulse_armed && mcu_full_sequence()) {
++            uint32_t e = a == 0x1880800c ? mcu_e00c :
++                         a == 0x18808018 ? mcu_e018 :
++                         a == 0x18808024 ? mcu_e024 : 0;
++
++            if (e && v != e) {
++                mcu_bg_dirty = true;
++            }
++        }
++    }
++}
++
++/* Guest read filter for the device read-backs. */
++static bool mcu_read_filter(hwaddr full_addr, uint64_t *value)
++{
++    hwaddr a = full_addr & ~3u;
++
++    if (!mcu_on) {
++        return false;
++    }
++    if (a >= 0x18808040 && a <= 0x1880805c) {
++        *value = 0;
++        return true;
++    }
++    if (mcu_readback_device()) {
++        if (a >= 0x18808014 && a <= 0x1880802c) {
++            *value = 0;
++            return true;
++        }
++    }
++    return false;
++}
++
++static uint32_t mcu_read_filter_3c8(uint32_t v)
++{
++    if (mcu_on && mcu_readback_device()) {
++        v &= ~0x00070000u;
++    }
++    return v;
++}
++
++/* ---- live frame-length writes (vou-vtotal-live) ------------------------ */
++
++static void mcu_set_v(uint32_t v)
++{
++    mcu_e00c = (v << 16) | (mcu_e00c & 0xffffu);
++    mcu_e018 = (mcu_e018 & 0xffff0000u) | v;
++    mcu_timing_refresh();
++}
++
++static void mcu_vlive_write(hwaddr a)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    bool low = mcu_l08_low_now();
++    uint32_t v = mcu_reg(0x1880800c) >> 16;
++
++    mcu_c_vlive++;
++    mcu_vw_dirty = true;
++    if (!low) {
++        mcu_vw_outside = true;
++    } else {
++        mcu_vw_in_vsync = true;
++    }
++    if (a != 0x1880800c || v < 64 || v == (mcu_e00c >> 16)) {
++        return;
++    }
++    /* the knobs that act at the 0x00c write itself */
++    if (mcu_str_is(mcu_vlive_s, "immediate", "next-frame")) {
++        int64_t len = (int64_t)v * mcu_cur_line, pos = now - mcu_frame_start;
++
++        mcu_set_v(v);
++        if (mcu_frame_start >= 0 && sf2000_gma_latch_timer) {
++            if (pos >= len) {       /* already past the new end: ends now */
++                mcu_period_restore = mcu_cur_period;
++                mcu_cur_period = MAX(pos, 1);
++            }
++            timer_mod(sf2000_gma_latch_timer,
++                      mcu_frame_start + mcu_cur_period + mcu_latch_offset());
++        }
++        mcu_vw_dirty = false;
++        mcu_slogf("V t=%" PRId64 " v=%u how=immediate low=%d\n", now, v, low);
++    } else if (mcu_str_is(mcu_vlive_s, "restart", "next-frame")) {
++        mcu_set_v(v);
++        mcu_vw_dirty = false;
++        mcu_restart_phase();
++        mcu_slogf("V t=%" PRId64 " v=%u how=restart\n", now, v);
++    } else if (mcu_str_is(mcu_vlive_s, "dead", "next-frame") ||
++               mcu_str_is(mcu_vlive_s, "dead-forever", "next-frame")) {
++        mcu_dead = true;
++        if (mcu_str_is(mcu_vlive_s, "dead-forever", "next-frame")) {
++            mcu_dead_forever = true;
++        }
++        mcu_vw_dirty = false;
++        mcu_slogf("V t=%" PRId64 " v=%u how=dead\n", now, v);
++    }
++}
++
++/* at each stream frame boundary (latch tick), before the capture */
++static void mcu_vlive_boundary(void)
++{
++    if (mcu_vq_frames > 0 && --mcu_vq_frames == 0) {
++        mcu_set_v(mcu_vq_v);
++        if (mcu_vq_after) {
++            mcu_vq_v = mcu_vq_after;
++            mcu_vq_after = 0;
++            mcu_vq_frames = 1;
++        }
++    }
++    if (mcu_vw_dirty) {
++        uint32_t v = mcu_reg(0x1880800c) >> 16;
++        bool fine = (mcu_reg(0x18808018) & 0xffffu) == v &&
++                    (mcu_reg(0x1880802c) >> 16) == v &&
++                    (mcu_w048 & 0xffffu) == v && (mcu_w05c >> 16) == v;
++
++        mcu_vw_dirty = false;
++        if (!mcu_fseq && !mcu_pulse_armed && !mcu_bg_dirty && v >= 64 &&
++            v != (mcu_e00c >> 16)) {
++            if (mcu_vw_outside) {
++                mcu_c_vwrite_active++;
++            }
++            if (!fine) {
++                mcu_c_vinconsistent++;
++            }
++            mcu_slogf("V t=%" PRId64 " v=%u how=%s low=%d consistent=%d\n",
++                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), v,
++                      mcu_vlive_s && *mcu_vlive_s ? mcu_vlive_s : "next-frame",
++                      !mcu_vw_outside, fine);
++            if (mcu_str_is(mcu_vlive_s, "next-frame", "next-frame")) {
++                mcu_set_v(v);
++            } else if (mcu_str_is(mcu_vlive_s, "vsync-glitch", "next-frame")) {
++                mcu_set_v(v);
++                if (mcu_vw_in_vsync) {
++                    mcu_drop_strobe = true;
++                }
++            } else if (mcu_str_is(mcu_vlive_s, "late", "next-frame")) {
++                mcu_vq_v = v;
++                mcu_vq_after = 0;
++                mcu_vq_frames = 1;
++            } else if (mcu_str_is(mcu_vlive_s, "glitch", "next-frame")) {
++                mcu_set_v(MIN(2u * v, 4095u));
++                mcu_vq_v = v;
++                mcu_vq_after = 0;
++                mcu_vq_frames = 1;
++            }
++            /* ignored: nothing until a start sequence latches it */
++        }
++        mcu_vw_outside = mcu_vw_in_vsync = false;
++    }
++}
++
++/* ---- capture and write ------------------------------------------------- */
++
++/* At the latch: the scanned descriptor's picture becomes the next frame. */
++static void mcu_capture(void)
++{
++    uint32_t desc = sf2000_active_gma[0], d[8];
++    uint32_t sx, ex, sy, ey, w, h, pitch, y, x;
++    MCUFrame *f = mcu_pending;
++    uint8_t line[2048];
++
++    memset(f, 0, offsetof(MCUFrame, px));
++    f->used = true;
++    f->bg = mcu_bg_dirty;
++    if (desc && address_space_read(&address_space_memory, desc,
++                                   MEMTXATTRS_UNSPECIFIED, d, sizeof(d)) ==
++                MEMTX_OK) {
++        sx = d[2] & 0xfff;
++        ex = (d[2] >> 16) & 0x1fff;
++        sy = d[3] & 0xfff;
++        ey = (d[3] >> 16) & 0xfff;
++        pitch = (d[5] >> 16) & 0x3fff;
++        w = ex >= sx ? ex - sx + 1 : 0;
++        h = ey >= sy ? ey - sy + 1 : 0;
++        if (((d[0] >> 4) & 0xf) != 6 || !w || !h || w * h > MCU_PIX ||
++            pitch < w * 2 || pitch > sizeof(line)) {
++            f->bg = true;
++            w = 320;
++            h = 240;
++        }
++    } else {
++        f->bg = true;
++        w = 320;
++        h = 240;
++        pitch = 0;
++        d[7] = 0;
++    }
++    f->w = w;
++    f->h = h;
++    f->n = w * h;
++    if (f->bg) {
++        mcu_c_bg++;
++        for (x = 0; x < f->n; x++) {
++            f->px[x] = 0x0841; /* VPO background 0x108080: near black */
++        }
++    } else {
++        for (y = 0; y < h; y++) {
++            if (address_space_read(&address_space_memory,
++                                   d[7] + (uint64_t)y * pitch,
++                                   MEMTXATTRS_UNSPECIFIED, line,
++                                   w * 2) != MEMTX_OK) {
++                memset(line, 0, w * 2);
++            }
++            for (x = 0; x < w; x++) {
++                f->px[y * w + x] = lduw_le_p(line + x * 2);
++            }
++        }
++    }
++    {
++        uint32_t hsh = 2166136261u;
++
++        for (x = 0; x < f->n; x++) {
++            hsh = (hsh ^ f->px[x]) * 16777619u;
++        }
++        f->hash = hsh;
++    }
++    /* the game picture: a new GMA commit (or a run of background) */
++    if (f->bg) {
++        if (!mcu_last_bg) {
++            mcu_pic_seq++;
++        }
++        mcu_last_bg = true;
++    } else {
++        if (mcu_last_bg || sf2000_gma_latches != mcu_last_latches) {
++            mcu_pic_seq++;
++        }
++        mcu_last_bg = false;
++        mcu_last_latches = sf2000_gma_latches;
++    }
++    f->pic = mcu_pic_seq;
++    {
++        uint32_t va = (mcu_e024 >> 16) - (mcu_e024 & 0xffff);
++
++        if (!f->bg && va != h) {
++            mcu_c_geom++;
++        }
++    }
++    f->line = mcu_cur_line;
++    f->pix = (double)mcu_cur_line / ((mcu_e00c & 0xffffu) / 2u);
++    f->a = mcu_frame_start + (int64_t)mcu_cur_vstart * mcu_cur_line;
++    timer_mod(mcu_active_timer, f->a);
++}
++
++static bool mcu_pads_prgb(void)
++{
++    return sf2000_panel_rgb_pad_is_active() && mcu_l09_prgb() &&
++           mcu_reg(0x188004a4) == 0xb6060606u;
++}
++
++static bool mcu_pads_gpio(void)
++{
++    return mcu_reg(0x188004a4) == 0 &&
++           (mcu_reg(0x188004a0) & 0xffff0000u) == 0 &&
++           (mcu_reg(0x18800508) & 0xffffff00u) == 0 &&
++           (mcu_reg(0x1880050c) & 0x00ffffffu) == 0 &&
++           (mcu_reg(0x18800500) & 0xffff0000u) == 0 &&
++           (mcu_reg(0x18800504) & 0x00ffffffu) == 0 &&
++           ((mcu_reg(0x188004a8) >> 16) & 0xffu) == 0;
++}
++
++static MCUFrame *mcu_writing;      /* frame whose active video is running */
++
++/* oracle bookkeeping for one written stream frame: the panel's line at
++ * the stream's first active line and the distance to the bad window */
++static void mcu_frame_phase(MCUFrame *f)
++{
++    double phi = mcu_p_pos_at(f->a), tp = 1.0 / mcu_p_rate(f->a);
++    uint32_t c0, r0, c1, r1, c2, r2, L = mcu_p_L, vis0 = mcu_p_vis0;
++    bool rev = mcu_p_reversed();
++    const char *dir = "orth";
++    int32_t phic = (int32_t)lround(phi * 100.0), margc = INT32_MIN;
++
++    mcu_map(f, 0, &c0, &r0);
++    mcu_map(f, 1, &c1, &r1);
++    mcu_map(f, f->w < f->n ? f->w : 0, &c2, &r2);
++    if (r1 == r0 && f->h > 1 && (r2 == r0 + 1 || r2 + 1 == r0)) {
++        bool down = r2 == r0 + 1;
++        uint32_t g0 = rev ? MCU_GRAM_H - 1u - r0 : r0;
++
++        if (down != rev) {
++            /* parallel, same direction: seam-free unless phi' is in
++             * (vis0, vis0 + B) modulo L, B = 319 (1 - tw / tp) */
++            double tw = (double)f->line, B = 319.0 * (1.0 - tw / tp);
++            double ph = phi - g0 * tw / tp, x = fmod(ph - vis0, (double)L);
++            double m;
++
++            if (x < 0) {
++                x += L;
++            }
++            if (x < B) {
++                m = -MIN(x, B - x);
++            } else {
++                m = MIN(x - B, (double)L - x);
++            }
++            margc = (int32_t)lround(m * 100.0);
++            dir = "par";
++        } else {
++            dir = "anti";
++        }
++    }
++    mcu_c_phase_last = phic;
++    if (phic < mcu_c_phase_min) {
++        mcu_c_phase_min = phic;
++    }
++    if (phic > mcu_c_phase_max) {
++        mcu_c_phase_max = phic;
++    }
++    if (margc != INT32_MIN) {
++        mcu_c_margin_last = margc;
++        if (margc < mcu_c_margin_min) {
++            mcu_c_margin_min = margc;
++        }
++    }
++    mcu_slogf("F id=%" PRIu64 " pic=%u a=%" PRId64 " v=%u line_ps=%" PRId64
++              " madctl=%02x dir=%s phi_c=%d margin_c=%d L=%u vis0=%u "
++              "tp_ps=%" PRId64 " hash=%08x\n",
++              f->id, f->pic, f->a, (unsigned)(mcu_e00c >> 16), f->line * 1000,
++              f->madctl, dir, phic, margc == INT32_MIN ? -999999 : margc,
++              L, vis0, (int64_t)llround(tp * 1000.0), f->hash);
++}
++
++/* At the first active line: does the frame reach the panel memory? */
++static void mcu_active_start(void *opaque)
++{
++    SF2000LCDState *s = sf2000_lcd;
++    MCUFrame *f;
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    uint32_t win;
++
++    (void)opaque;
++    if (!mcu_on || !s || !mcu_pending->used || mcu_dead) {
++        return;
++    }
++    mcu_c_frames++;
++    if (!mcu_pads_prgb()) {
++        if (mcu_pads_gpio()) {
++            mcu_c_gpio_frames++;
++        } else {
++            mcu_c_pads_bad++;
++        }
++        mcu_pending->used = false;
++        mcu_b2_live_pending = false;
++        return;
++    }
++    if (!mcu_armed) {
++        mcu_c_ramwr_missing++;
++        mcu_pending->used = false;
++        mcu_b2_live_pending = false;
++        return;
++    }
++    if (mcu_b2_live_pending) {
++        /* PORCTRL between two frames that both reached the panel */
++        mcu_c_porch_live++;
++        mcu_b2_live_pending = false;
++    }
++    f = mcu_ring_push();
++    memcpy(f, mcu_pending, sizeof(MCUFrame));
++    mcu_pending->used = false;
++    f->id = ++mcu_frame_seq;
++    f->madctl = mcu_eff_madctl(s->panel_madctl); /* as the panel wrote it */
++    f->xs = s->panel_x0;
++    f->xe = s->panel_x1;
++    f->ys = s->panel_y0;
++    f->ye = s->panel_y1;
++    if (f->xe < f->xs || f->ye < f->ys || f->xe >= 320 || f->ye >= 320) {
++        f->xs = f->ys = 0;
++        f->xe = 319;
++        f->ye = 239;
++    }
++    win = ((uint32_t)f->xe - f->xs + 1u) * ((uint32_t)f->ye - f->ys + 1u);
++    if (mcu_strobe_drop_ms && now - mcu_last_drop_ns >=
++        (int64_t)mcu_strobe_drop_ms * 1000000) {
++        mcu_last_drop_ns = now;
++        mcu_ptr = (mcu_ptr + 1u) % win;
++    }
++    if (mcu_drop_strobe) {          /* vou-vtotal-live=vsync-glitch */
++        mcu_drop_strobe = false;
++        mcu_ptr = (mcu_ptr + 1u) % win;
++    }
++    f->ptr0 = mcu_ptr % win;
++    if (f->ptr0) {
++        mcu_c_shifted++;
++    }
++    if (mcu_colmod != 0x55 && mcu_colmod != 0x05) {
++        uint32_t n;
++
++        mcu_c_colmod_frames++;
++        for (n = 0; n < f->n; n++) {
++            f->px[n] = (uint16_t)((f->px[n] << 5) | (f->px[n] >> 11));
++        }
++    }
++    f->written = true;
++    mcu_ptr = (f->ptr0 + f->n) % win;
++    mcu_writing = f;
++    mcu_hist_put(f);
++    mcu_frame_phase(f);
++}
++
++/* A panel pad change or a command: ends a write that is in progress. */
++static void mcu_bus_event(bool command)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    MCUFrame *f = mcu_writing;
++
++    if (!f || !f->written || f->partial) {
++        return;
++    }
++    if (now >= f->a && now < f->a + (int64_t)f->h * f->line) {
++        f->partial = true;
++        f->cut = now;
++        mcu_c_partial++;
++        if (command) {
++            mcu_c_cmd_active++;
++        }
++    }
++}
++
++static void mcu_pinmux_written(hwaddr a)
++{
++    if (mcu_on && ((a >= 0x188004a0 && a <= 0x188004ab) ||
++                   (a >= 0x18800500 && a <= 0x1880050f))) {
++        static bool last_prgb = true;
++        bool p = mcu_pads_prgb();
++
++        if (p != last_prgb) {
++            mcu_bus_event(false);
++        }
++        last_prgb = p;
++    }
++}
++
++/* the stream is in its active lines now (pads aside) */
++static bool mcu_stream_active_now(void)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), p, a0, a1;
++
++    if (mcu_dead || mcu_frame_start < 0) {
++        return false;
++    }
++    p = (now - mcu_frame_start) % mcu_period_ns();
++    a0 = (int64_t)mcu_cur_vstart * mcu_cur_line;
++    a1 = a0 + (int64_t)(((mcu_e024 >> 16) - (mcu_e024 & 0xffffu)) & 0xffffu) *
++         mcu_cur_line;
++    return p >= a0 && p < a1;
++}
++
++/* ---- RAMRD: the 16-bit read stream -------------------------------------- */
++
++static bool mcu_rr_active;
++static uint32_t mcu_rr_word;        /* word on the bus (0 = dummy) */
++static uint32_t mcu_rr_px0, mcu_rr_next;
++static int64_t mcu_rr_t;
++static char *mcu_ramrd_s, *mcu_ramrd_layout_s;
++static uint32_t mcu_black_lsb, mcu_ramrd_noise;
++
++static void mcu_rr_rgb(uint32_t k, uint32_t rgb[3])
++{
++    SF2000LCDState *s = sf2000_lcd;
++    uint32_t c, r, xs = 0, xe = 239, ys = 0, ye = 319, i, epf;
++    uint16_t p;
++    uint8_t m = 0;
++
++    if (s) {
++        m = s->panel_madctl;
++        xs = s->panel_x0;
++        xe = s->panel_x1;
++        ys = s->panel_y0;
++        ye = s->panel_y1;
++    }
++    if (xe < xs || ye < ys || xe >= 320 || ye >= 320) {
++        xs = ys = 0;
++        xe = (m & 0x20) ? 319 : 239;
++        ye = (m & 0x20) ? 239 : 319;
++    }
++    mcu_map_win(mcu_eff_madctl(m), xs, xe, ys, ye, k, &c, &r);
++    p = (c < MCU_GRAM_W && r < MCU_GRAM_H) ? mcu_mem_at(c, r, mcu_rr_t) : 0;
++    epf = s ? (s->panel_ramctrl[1] >> 4) & 3u : 3u;
++    rgb[0] = (p >> 11) & 0x1fu;
++    rgb[1] = (p >> 5) & 0x3fu;
++    rgb[2] = p & 0x1fu;
++    for (i = 0; i < 3; i += 2) {    /* 5 -> 6 bits as EPF says */
++        uint32_t v = rgb[i] << 1;
++
++        if (epf == 1) {
++            v |= 1;
++        } else if (epf >= 2) {
++            v |= rgb[i] >> 4;
++        }
++        rgb[i] = v;
++    }
++    for (i = 0; i < 3; i++) {
++        if (!rgb[i] && mcu_black_lsb) {
++            rgb[i] = MIN(mcu_black_lsb, 63u);
++        }
++        if (mcu_ramrd_noise) {
++            uint32_t bits = MIN(mcu_ramrd_noise, 6u);
++
++            rgb[i] ^= mcu_rand() & ((1u << bits) - 1u);
++        }
++    }
++}
++
++static uint16_t mcu_rr_value(void)
++{
++    uint32_t j = mcu_rr_word, a[3], b[3];
++
++    if (!j) {
++        return (uint16_t)mcu_rand();   /* dummy */
++    }
++    if (mcu_str_is(mcu_ramrd_s, "zeros", "ok")) {
++        return 0;
++    }
++    if (mcu_str_is(mcu_ramrd_s, "floating", "ok")) {
++        return 0xffff;
++    }
++    if (mcu_str_is(mcu_ramrd_s, "garbage", "ok") ||
++        (mcu_str_is(mcu_ramrd_s, "needs-colmod", "ok") && mcu_colmod != 0x66)) {
++        return mcu_str_is(mcu_ramrd_s, "garbage", "ok") ? (uint16_t)mcu_rand() : 0;
++    }
++    j--;
++    if (mcu_str_is(mcu_ramrd_layout_s, "mdt01", "mdt00")) {
++        mcu_rr_rgb(mcu_rr_px0 + j / 2, a);
++        return j % 2 == 0 ? (uint16_t)(a[0] << 10 | a[1] << 2)
++                          : (uint16_t)(a[2] << 10);
++    }
++    mcu_rr_rgb(mcu_rr_px0 + (j / 3) * 2, a);
++    mcu_rr_rgb(mcu_rr_px0 + (j / 3) * 2 + 1, b);
++    switch (j % 3) {
++    case 0:
++        return (uint16_t)(a[0] << 10 | a[1] << 2);
++    case 1:
++        return (uint16_t)(a[2] << 10 | b[0] << 2);
++    default:
++        return (uint16_t)(b[1] << 10 | b[2] << 2);
++    }
++}
++
++static void mcu_rr_end(void)
++{
++    uint32_t j;
++
++    if (!mcu_rr_active) {
++        return;
++    }
++    mcu_rr_active = false;
++    j = mcu_rr_word ? mcu_rr_word - 1u : 0;
++    mcu_rr_next = mcu_rr_px0 +
++        (mcu_str_is(mcu_ramrd_layout_s, "mdt01", "mdt00") ? j / 2 : (j / 3) * 2);
++}
++
++/* the data pins while RAMRD is answering: D0-4 on L02-06 */
++static uint32_t mcu_sample_l(uint32_t value)
++{
++    uint16_t w;
++
++    if (!mcu_on || !mcu_rr_active) {
++        return value;
++    }
++    w = mcu_rr_value();
++    return (value & ~0x7cu) | ((uint32_t)(w & 0x1fu) << 2);
++}
++
++/* D5-10 on T09-14, D11-15 on T02-06 */
++static uint32_t mcu_sample_t(uint32_t value)
++{
++    uint16_t w;
++
++    if (!mcu_on || !mcu_rr_active) {
++        return value;
++    }
++    w = mcu_rr_value();
++    return (value & ~0x7e7cu) | ((uint32_t)((w >> 5) & 0x3fu) << 9) |
++           ((uint32_t)((w >> 11) & 0x1fu) << 2);
++}
++
++/* ---- panel commands and parameters -------------------------------------- */
++
++static void mcu_panel_cmd(uint8_t cmd)
++{
++    if (!mcu_on) {
++        return;
++    }
++    mcu_bus_event(true);
++    {
++        FILE *fp = mcu_trace_get_fp();
++
++        if (fp) {
++            fprintf(fp, "C %02x\n", cmd);
++            fflush(fp);
++        }
++    }
++    mcu_rr_end();
++    if (mcu_oracle && (cmd == 0x3a || cmd == 0xb0 || cmd == 0xc6 ||
++                       cmd == 0x10 || cmd == 0x28)) {
++        mcu_c_forbidden++;
++        mcu_c_forbidden_last = cmd;
++    }
++    if (cmd == 0x2e || cmd == 0x3e) {
++        mcu_c_ramrd++;
++        if (mcu_stream_active_now()) {
++            mcu_c_ramrd_active++;
++        }
++        mcu_rr_active = true;
++        mcu_rr_word = 0;
++        mcu_rr_px0 = cmd == 0x2e ? 0 : mcu_rr_next;
++        mcu_rr_t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    } else if (cmd == 0x28) {
++        mcu_disp_on = false;
++    } else if (cmd == 0x29) {
++        mcu_disp_on = true;
++    } else if (cmd == 0xb2) {
++        mcu_c_porch_writes++;
++        if (mcu_p_t >= 0) {
++            double pos = mcu_p_pos_at(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++            uint32_t ln = (uint32_t)(pos < 0 ? 0 : pos) % (mcu_p_L ? mcu_p_L : 344u);
++
++            if (ln < 16u || ln > 304u) {
++                mcu_c_porch_edge++;
++            }
++        }
++    }
++    mcu_armed = cmd == 0x2c;
++    if (cmd == 0x2c) {
++        mcu_ptr = 0;
++    }
++}
++
++static bool mcu_frame_written_recently(void)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    const MCUFrame *f = &mcu_ring[MCU_RING - 1u];
++
++    return f->used && f->written &&
++           now - f->a < 2 * mcu_period_ns() + (int64_t)f->h * f->line;
++}
++
++static void mcu_panel_arg(uint8_t cmd, unsigned idx, uint16_t value)
++{
++    uint8_t b = value & 0xff;
++
++    if (!mcu_on) {
++        return;
++    }
++    if (cmd == 0x3a && idx == 0) {
++        mcu_colmod = b;
++    } else if (cmd == 0xb2 && idx < 5) {
++        mcu_b2[idx] = b;
++        if (idx == 4) {
++            bool bad = mcu_b2[0] != 0x0c || mcu_b2[2] != 0x00 ||
++                       mcu_b2[3] != 0x33 || mcu_b2[4] != 0x33 ||
++                       mcu_b2[1] < 1 || mcu_b2[1] > 0x7f;
++
++            mcu_p_sync();
++            if (mcu_oracle && bad) {
++                mcu_c_forbidden++;
++                mcu_c_forbidden_last = 0xb2;
++            }
++            if (mcu_frame_written_recently()) {
++                mcu_b2_live_pending = true;
++            }
++            mcu_slogf("B t=%" PRId64 " porctrl %02x %02x %02x %02x %02x how=%s\n",
++                      qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), mcu_b2[0], mcu_b2[1],
++                      mcu_b2[2], mcu_b2[3], mcu_b2[4],
++                      mcu_p_porch_s && *mcu_p_porch_s ? mcu_p_porch_s : "ok");
++            if (mcu_str_is(mcu_p_porch_s, "ignored", "ok") && mcu_disp_on) {
++                return;
++            }
++            if (mcu_str_is(mcu_p_porch_s, "sticky", "ok") && mcu_disp_on) {
++                static bool taken;
++
++                if (taken) {
++                    return;
++                }
++                taken = true;
++            }
++            mcu_pp.bpa = mcu_b2[0] & 0x7f;
++            mcu_pp.fpa = mcu_b2[1] & 0x7f;
++            if (mcu_str_is(mcu_p_porch_s, "jump", "ok")) {
++                mcu_pp.left = 0;
++                if (mcu_p_t >= 0) {
++                    mcu_p_boundary(mcu_p_t);   /* the counter restarts */
++                    mcu_p_schedule();
++                }
++            } else {
++                mcu_pp.left = mcu_str_is(mcu_p_porch_s, "next-frame", "ok") ? 1 : 0;
++            }
++        }
++    } else if (cmd == 0xc6 && idx == 0) {
++        mcu_p_sync();
++        if (mcu_str_is(mcu_p_frctrl_s, "ignored", "ok") && mcu_disp_on) {
++            return;
++        }
++        mcu_pr.rtna = b & 0x1f;
++        mcu_pr.left = mcu_str_is(mcu_p_frctrl_s, "next-frame", "ok") ? 1 : 0;
++    } else if (cmd == 0x2e || cmd == 0x3e) {
++        /* parameter writes during a read: ignored */
++    }
++}
++
++/* ---- the glass --------------------------------------------------------- */
++
++static void mcu_draw_surface(void);
++
++typedef struct MCUScanStats {
++    uint32_t pics[8], hashes[8], npics, nhash;
++    uint32_t newest, oldest;
++} MCUScanStats;
++
++static uint32_t mcu_last_newest;
++static uint32_t mcu_seen_pics[8];
++static unsigned mcu_seen_n;
++
++static void mcu_scan_one(const MCUScan *sc)
++{
++    SF2000LCDState *s = sf2000_lcd;
++    double line_ns = (double)(sc->t1 - sc->t0) / (sc->L ? sc->L : 1);
++    static int64_t *best, row_ts[MCU_GRAM_H];
++    bool rev = mcu_p_reversed();
++    uint32_t k, n, c, r, i, g, hashes = 0, seen_hash[MCU_RING + 1];
++    MCUScanStats st;
++    int32_t xs[3];
++    static const uint32_t ys[3] = { 0, 120, 239 };
++    bool repeat = false;
++    uint32_t skipped = 0;
++
++    if (!best) {
++        best = g_new0(int64_t, MCU_PIX);
++    }
++    for (r = 0; r < MCU_GRAM_H; r++) {
++        int64_t ts;
++
++        g = rev ? MCU_GRAM_H - 1u - r : r;
++        ts = sc->t0 + (int64_t)llround((sc->vis0 + g) * line_ns);
++        row_ts[r] = (sc->vis0 + g < sc->L && ts < sc->t1) ? ts : -1;
++    }
++    for (i = 0; i < MCU_PIX; i++) {
++        best[i] = INT64_MIN;
++        if (row_ts[i / MCU_GRAM_W] >= 0) {
++            mcu_glass[i] = mcu_base[i];
++            mcu_glass_src[i] = mcu_base_src[i];
++        }
++    }
++    for (k = 0; k < MCU_RING; k++) {
++        MCUFrame *f = &mcu_ring[k];
++
++        if (!f->used || !f->written || f->a > sc->t1) {
++            continue;
++        }
++        for (n = 0; n < f->n; n++) {
++            int64_t t = mcu_pixel_time(f, n), ts;
++
++            if (f->partial && t >= f->cut) {
++                break;
++            }
++            if (t > sc->t1) {
++                break;
++            }
++            mcu_map(f, n, &c, &r);
++            if (c >= MCU_GRAM_W || r >= MCU_GRAM_H) {
++                continue;
++            }
++            ts = row_ts[r];
++            i = r * MCU_GRAM_W + c;
++            if (ts >= 0 && t <= ts && t > best[i]) {
++                best[i] = t;
++                mcu_glass[i] = f->px[n];
++                mcu_glass_src[i] = f->id;
++            }
++        }
++    }
++    /* torn (round 4): the scan shows more than one picture */
++    for (k = 0; k < MCU_RING; k++) {
++        MCUFrame *f = &mcu_ring[k];
++        bool any = false;
++
++        if (!f->used || !f->written) {
++            continue;
++        }
++        for (i = 0; i < MCU_PIX; i += 7) {
++            if (mcu_glass_src[i] == f->id) {
++                any = true;
++                break;
++            }
++        }
++        if (any) {
++            f->shown = true;
++            for (i = 0; i < hashes; i++) {
++                if (seen_hash[i] == f->hash) {
++                    break;
++                }
++            }
++            if (i == hashes) {
++                seen_hash[hashes++] = f->hash;
++            }
++        }
++    }
++    mcu_c_scans++;
++    if (hashes > 1) {
++        mcu_c_torn++;
++    }
++    /* round 5: pictures on the glass, the seam and the hitch */
++    memset(&st, 0, sizeof(st));
++    st.oldest = UINT32_MAX;
++    for (i = 0; i < MCU_PIX; i++) {
++        uint32_t pic, hsh, j;
++
++        if (!mcu_hist_get(mcu_glass_src[i], &pic, &hsh)) {
++            continue;
++        }
++        for (j = 0; j < st.npics && st.pics[j] != pic; j++) {
++        }
++        if (j == st.npics && st.npics < 8) {
++            st.pics[st.npics++] = pic;
++        }
++        for (j = 0; j < st.nhash && st.hashes[j] != hsh; j++) {
++        }
++        if (j == st.nhash && st.nhash < 8) {
++            st.hashes[st.nhash++] = hsh;
++        }
++        st.newest = MAX(st.newest, pic);
++        st.oldest = MIN(st.oldest, pic);
++    }
++    for (k = 0; k < 3; k++) {
++        uint32_t p0 = 0, h0 = 0, p, h, x;
++
++        xs[k] = -1;
++        c = MCU_GRAM_W - 1u - ys[k];
++        if (!mcu_hist_get(mcu_glass_src[0 * MCU_GRAM_W + c], &p0, &h0)) {
++            p0 = 0;
++        }
++        for (x = 1; x < MCU_GRAM_H; x++) {
++            if (!mcu_hist_get(mcu_glass_src[x * MCU_GRAM_W + c], &p, &h)) {
++                p = 0;
++            }
++            if (p != p0) {
++                xs[k] = (int32_t)x;
++                break;
++            }
++        }
++    }
++    if (st.npics) {
++        mcu_c_oscans++;
++        if (st.npics > 1) {
++            mcu_c_seam++;
++            if (xs[1] >= 0) {
++                mcu_c_seam_pos = (uint32_t)xs[1];
++                mcu_c_seam_bins |= 1u << (xs[1] * 8 / 320);
++            }
++        }
++        if (st.nhash > 1) {
++            mcu_c_seam_vis++;
++        }
++        if (mcu_last_newest) {
++            if (st.newest == mcu_last_newest) {
++                repeat = true;
++                mcu_c_repeat++;
++            } else if (st.newest > mcu_last_newest + 1) {
++                uint32_t p, j;
++
++                for (p = mcu_last_newest + 1; p < st.newest; p++) {
++                    for (j = 0; j < st.npics && st.pics[j] != p; j++) {
++                    }
++                    if (j == st.npics) {
++                        skipped++;
++                    }
++                }
++                mcu_c_skipped += skipped;
++            }
++        }
++        if (st.newest >= mcu_last_newest) {
++            mcu_last_newest = st.newest;
++        }
++    }
++    (void)mcu_seen_pics;
++    (void)mcu_seen_n;
++    {
++        uint32_t hsh = 2166136261u, x, y;
++
++        for (y = 0; y < 240; y++) {
++            for (x = 0; x < 320; x++) {
++                hsh = (hsh ^ mcu_glass[x * MCU_GRAM_W + (MCU_GRAM_W - 1u - y)]) *
++                      16777619u;
++            }
++        }
++        mcu_c_glass_hash = hsh;
++        mcu_c_glass_pics = st.npics;
++    }
++    mcu_slogf("S n=%" PRIu64 " t0=%" PRId64 " t1=%" PRId64 " L=%u vis0=%u "
++              "tp_ps=%" PRId64 " rev=%d pics=%u new=%u old=%u hashes=%u "
++              "seam=%d vis=%d x0=%d x120=%d x239=%d rep=%d skip=%u\n",
++              sc->fno, sc->t0, sc->t1, sc->L, sc->vis0,
++              (int64_t)llround(line_ns * 1000.0), rev, st.npics, st.newest,
++              st.npics ? st.oldest : 0, st.nhash, st.npics > 1, st.nhash > 1,
++              xs[0], xs[1], xs[2], repeat, skipped);
++    (void)s;
++}
++
++static void mcu_scan_done(void *opaque)
++{
++    unsigned i;
++
++    (void)opaque;
++    if (!mcu_on || !sf2000_lcd) {
++        return;
++    }
++    mcu_p_advance(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    for (i = 0; i < mcu_sq_n; i++) {
++        mcu_scan_one(&mcu_sq[i]);
++    }
++    if (mcu_sq_n) {
++        mcu_draw_surface();
++    }
++    mcu_sq_n = 0;
++    mcu_p_schedule();
++}
++
++static void mcu_draw_surface(void)
++{
++    SF2000LCDState *s = sf2000_lcd;
++    DisplaySurface *surface;
++    uint32_t x, y;
++    bool lit = sf2000_pwm2_backlight_active();
++
++    if (!s || !s->con) {
++        return;
++    }
++    surface = qemu_console_surface(s->con);
++    if (surface_bits_per_pixel(surface) != 32 || surface_width(surface) != 320 ||
++        surface_height(surface) != 240) {
++        qemu_console_resize(s->con, 320, 240);
++        surface = qemu_console_surface(s->con);
++        if (surface_bits_per_pixel(surface) != 32) {
++            return;
++        }
++    }
++    for (y = 0; y < 240; y++) {
++        uint32_t *dst = (uint32_t *)(surface_data(surface) +
++                                     y * surface_stride(surface));
++
++        for (x = 0; x < 320; x++) {
++            /* glass(x, y) = memory column 239 - y, row x */
++            uint16_t p = mcu_glass[x * MCU_GRAM_W + (MCU_GRAM_W - 1u - y)];
++
++            dst[x] = lit ? sf2000_panel_color(s, sf2000_rgb565_to_surface(p))
++                         : 0xff000000u;
++        }
++    }
++    dpy_gfx_update(s->con, 0, 0, 320, 240);
++}
++
++/* panel-glass-file: the glass as a PPM (RGB565 widened), landscape view */
++static void mcu_glass_dump(const char *path)
++{
++    FILE *fp;
++    uint32_t x, y;
++
++    if (!path || !*path || !mcu_glass) {
++        return;
++    }
++    fp = fopen(path, "wb");
++    if (!fp) {
++        return;
++    }
++    fprintf(fp, "P6\n320 240\n255\n");
++    for (y = 0; y < 240; y++) {
++        for (x = 0; x < 320; x++) {
++            uint16_t p = mcu_glass[x * MCU_GRAM_W + (MCU_GRAM_W - 1u - y)];
++            uint8_t rgb[3] = {
++                (uint8_t)(((p >> 11) & 0x1f) << 3 | ((p >> 11) & 0x1f) >> 2),
++                (uint8_t)(((p >> 5) & 0x3f) << 2 | ((p >> 5) & 0x3f) >> 4),
++                (uint8_t)((p & 0x1f) << 3 | (p & 0x1f) >> 2),
++            };
++
++            fwrite(rgb, 3, 1, fp);
++        }
++    }
++    fclose(fp);
++}
++
++static void mcu_restart_phase(void)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    mcu_frame_start = now;
++    mcu_restart_tick = true;
++    if (sf2000_gma_latch_timer) {
++        timer_mod(sf2000_gma_latch_timer, now + mcu_latch_offset());
++    }
++}
++
++/* Called at each latch tick, after the commit is applied. */
++static void mcu_tick(void)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++
++    if (!mcu_on) {
++        return;
++    }
++    if (mcu_restart_tick || mcu_frame_start < 0) {
++        mcu_frame_start = now - mcu_latch_offset();
++        mcu_restart_tick = false;
++    } else {
++        int64_t next = mcu_frame_start + mcu_period_ns();
++
++        /* the grid follows the frame lengths, not the timer's lateness */
++        if (llabs((now - mcu_latch_offset()) - next) > mcu_period_ns() / 4) {
++            next = now - mcu_latch_offset();
++        }
++        mcu_frame_start = next;
++    }
++    if (mcu_period_restore) {
++        mcu_cur_period = mcu_period_restore;
++        mcu_period_restore = 0;
++    }
++    mcu_vou_fno++;
++    mcu_vlive_boundary();
++    mcu_writing = NULL;
++    mcu_capture();
++    if (!mcu_full_sequence()) {
++        mcu_latch_effective();
++    }
++}
++
++/* Delay to the next latch tick. */
++static int64_t mcu_next_tick_delay(void)
++{
++    int64_t next_start = mcu_frame_start + mcu_period_ns();
++
++    return next_start + mcu_latch_offset() -
++           qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++}
++
++static void mcu_ge_done_cb(void *opaque);
++
++static void mcu_init(void)
++{
++    if (mcu_ring) {
++        return;
++    }
++    mcu_ring = g_new0(MCUFrame, MCU_RING);
++    mcu_pending = g_new0(MCUFrame, 1);
++    mcu_base = g_new0(uint16_t, MCU_PIX);
++    mcu_base_src = g_new0(uint64_t, MCU_PIX);
++    mcu_glass = g_new0(uint16_t, MCU_PIX);
++    mcu_glass_src = g_new0(uint64_t, MCU_PIX);
++    mcu_active_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, mcu_active_start, NULL);
++    mcu_scan_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, mcu_scan_done, NULL);
++    mcu_ge_done_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, mcu_ge_done_cb, NULL);
++    mcu_timing_refresh();
++    mcu_c_phase_min = mcu_c_margin_min = INT32_MAX;
++    mcu_c_phase_max = INT32_MIN;
++    mcu_p_advance(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
++    mcu_p_schedule();
++}
++
++/* GSCAN: the line the panel scans now (0 .. lines - 1, porches included) */
++static uint32_t mcu_gscan(void)
++{
++    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), late;
++    double pos;
++
++    if (mcu_p_t < 0) {
++        return 0;
++    }
++    mcu_c_gscan_reads++;
++    late = mcu_jitter_ns(0x45000000ull + mcu_c_gscan_reads, 2);
++    pos = mcu_p_pos_at(now + late);
++    if (pos < 0) {
++        pos = 0;
++    }
++    return (uint32_t)pos % (mcu_p_L ? mcu_p_L : 344u);
++}
++
++static uint32_t mcu_gscan_stuck_value = UINT32_MAX;
++static char *mcu_gscan_s;
++static uint32_t mcu_gscan_from_ms;
++
++/* the value GSCAN answers under panel-gscan */
++static bool mcu_gscan_answer(uint32_t *g)
++{
++    uint32_t v = mcu_gscan();
++    const char *k = mcu_gscan_s && *mcu_gscan_s ? mcu_gscan_s : "ok";
++
++    if (mcu_gscan_from_ms &&
++        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < (int64_t)mcu_gscan_from_ms * 1000000) {
++        k = "ok";
++    }
++    if (g_str_equal(k, "off")) {
++        return false;
++    }
++    if (g_str_equal(k, "garbage")) {
++        v = mcu_rand() & 0xffffu;
++    } else if (g_str_equal(k, "stuck")) {
++        if (mcu_gscan_stuck_value == UINT32_MAX) {
++            mcu_gscan_stuck_value = v;
++        }
++        v = mcu_gscan_stuck_value;
++    } else if (g_str_equal(k, "tear")) {
++        if (mcu_rand() % 8u == 0) {
++            v ^= 0x100u;
++        }
++    } else if (g_str_has_prefix(k, "lowbits:")) {
++        if (mcu_rand() % 100u < (uint32_t)g_ascii_strtoull(k + 8, NULL, 0)) {
++            v ^= 1u << (mcu_rand() % 6u);
++        }
++    } else if (g_str_has_prefix(k, "offset:")) {
++        int64_t off = g_ascii_strtoll(k + 7, NULL, 0), L = mcu_p_L ? mcu_p_L : 344;
++
++        v = (uint32_t)((((int64_t)v + off) % L + L) % L);
++    } else if (g_str_has_prefix(k, "intermittent:")) {
++        uint32_t pct = (uint32_t)g_ascii_strtoull(k + 13, NULL, 0);
++
++        if (mcu_rand() % 100u < pct) {
++            v = mcu_rand() & 0xffffu;
++        }
++    }
++    *g = v;
++    return true;
++}
++
++static size_t mcu_fill_readback(uint8_t cmd, uint8_t resp[5], size_t len)
++{
++    SF2000LCDState *s = sf2000_lcd;
++
++    if (!mcu_on) {
++        return len;
++    }
++    if (mcu_str_is(mcu_panel_read_s, "off", "ok")) {
++        return 0;
++    }
++    if (cmd == 0x0b && s) {
++        resp[0] = 0xeb;
++        resp[1] = s->panel_madctl;
++        len = 2;
++    } else if (cmd == 0x45) {
++        uint32_t g;
++
++        if (!mcu_gscan_answer(&g)) {
++            return 0;
++        }
++        resp[0] = 0xc5;
++        resp[1] = (g >> 8) & 0xff;
++        resp[2] = g & 0xff;
++        len = 3;
++    }
++    if (mcu_str_is(mcu_panel_read_s, "floating", "ok")) {
++        memset(resp, 0xff, 5);
++    }
++    return len;
++}
++
++/* RD (T00) edges: a read sampled too soon after RD fell is garbage; RD
++ * rising moves a RAMRD to its next word. */
++static void mcu_rd_edge(bool old_rd, bool new_rd)
++{
++    if (old_rd && !new_rd) {
++        mcu_rd_fall_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    } else if (!old_rd && new_rd) {
++        mcu_rd_fall_ns = -1;
++        if (mcu_on && mcu_rr_active) {
++            mcu_rr_word++;
++        }
++    }
++}
++
++static bool mcu_read_too_fast(void)
++{
++    if (!mcu_on || mcu_rd_fall_ns < 0) {
++        return false;
++    }
++    if (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - mcu_rd_fall_ns < 100) {
++        mcu_c_read_fast++;
++        return true;
++    }
++    return false;
++}
++
++/* ---- GE rotation candidates --------------------------------------------- */
++
++enum {
++    MCU_ROT_LIB90, MCU_ROT_LIB270, MCU_ROT_STR90, MCU_ROT_STR270,
++    MCU_ROT_FOLD90, MCU_ROT_FOLD270, MCU_ROT_N
++};
++enum {
++    MCU_B_DEFAULT, MCU_B_WORKS, MCU_B_UNSUPPORTED, MCU_B_WRONG, MCU_B_OFFSET,
++    MCU_B_SLOW, MCU_B_TIMEOUT, MCU_B_SCRIBBLE, MCU_B_HANG, MCU_B_OTHER
++};
++static const char *const mcu_rot_names[MCU_ROT_N] = {
++    "lib90", "lib270", "str90", "str270", "fold90", "fold270",
++};
++static const char *const mcu_beh_names[] = {
++    "", "works", "unsupported", "wrong", "offset", "slow", "timeout",
++    "scribble", "hang", "other",
++};
++static char *mcu_rot_s[MCU_ROT_N];
++static uint32_t mcu_rot_slow_us = 3000;
++static bool mcu_ge_wedged, mcu_ge_forever, mcu_ge_stall;
++static int64_t mcu_ge_hold_ns;
++
++static int mcu_beh_parse(const char *s)
++{
++    unsigned i;
++
++    if (!s || !*s) {
++        return MCU_B_DEFAULT;
++    }
++    for (i = 1; i < ARRAY_SIZE(mcu_beh_names); i++) {
++        if (g_str_equal(s, mcu_beh_names[i])) {
++            return (int)i;
++        }
++    }
++    return MCU_B_DEFAULT;
++}
++
++static int mcu_rot_beh(int cand)
++{
++    int b = mcu_beh_parse(mcu_rot_s[cand]);
++    const char *p = mcu_ge_rotate_s && *mcu_ge_rotate_s ? mcu_ge_rotate_s : "device";
++    bool lib = cand <= MCU_ROT_LIB270, str = cand == MCU_ROT_STR90 ||
++               cand == MCU_ROT_STR270;
++
++    if (b != MCU_B_DEFAULT) {
++        return b;
++    }
++    if (g_str_equal(p, "vendor") || g_str_equal(p, "ok")) {
++        return lib ? MCU_B_WORKS : MCU_B_UNSUPPORTED;
++    }
++    if (g_str_equal(p, "all-ok")) {
++        return MCU_B_WORKS;
++    }
++    if (g_str_equal(p, "unsupported")) {
++        return MCU_B_UNSUPPORTED;
++    }
++    if (g_str_equal(p, "wrong")) {
++        return lib ? MCU_B_OTHER : MCU_B_UNSUPPORTED;
++    }
++    if (lib) {
++        return MCU_B_WRONG;
++    }
++    if (g_str_equal(p, "str-only")) {
++        return str ? MCU_B_WORKS : MCU_B_UNSUPPORTED;
++    }
++    if (g_str_equal(p, "fold-ok")) {
++        return str ? MCU_B_UNSUPPORTED : MCU_B_WORKS;
++    }
++    if (g_str_equal(p, "off-by-one")) {
++        return str ? MCU_B_OFFSET : MCU_B_UNSUPPORTED;
++    }
++    if (g_str_equal(p, "scribble")) {
++        return str ? MCU_B_SCRIBBLE : MCU_B_UNSUPPORTED;
++    }
++    return MCU_B_UNSUPPORTED;      /* device */
++}
++
++/* sign-magnitude Q16 */
++static int64_t mcu_q16(uint32_t w)
++{
++    int64_t m = w & 0x7fffffffu;
++
++    return (w & 0x80000000u) ? -m : m;
++}
++
++/* a stretch-form matrix with off-diagonal terms (the compact stretch node
++ * must then not take the plain-stretch shortcut) */
++static bool mcu_ge_matrix_special(const uint32_t *g18)
++{
++    return mcu_on && g18 && ((g18[2] & 0x7fffffffu) || (g18[4] & 0x7fffffffu));
++}
++
++typedef struct MCUGeOp {
++    uint32_t src, sctx, sx, sy, sw, sh;
++    uint32_t dst, dctx, dx, dy, dw, dh;
++    uint32_t rop, gcolor;
++} MCUGeOp;
++
++/* kind: 0 matrix (m), 90 / 270 vendor mapping, 1 plain scaled copy */
++static void mcu_ge_exec(const MCUGeOp *o, int kind, const int64_t m[6],
++                        int xoff, bool scribble)
++{
++    unsigned sb = sf2000_ge_format_bytes(o->sctx);
++    unsigned db = sf2000_ge_format_bytes(o->dctx);
++    uint32_t sp = (o->sctx & 0xfff) * sb, dp = (o->dctx & 0xfff) * db;
++    uint32_t x, y;
++
++    if (!sb || !db) {
++        return;
++    }
++    for (y = 0; y < o->dh; y++) {
++        for (x = 0; x < o->dw; x++) {
++            int64_t fx, fy;
++            uint32_t dpx, argb;
++
++            if (kind == 0) {
++                int64_t rx2 = 2 * (int64_t)x - o->dw, ry2 = 2 * (int64_t)y - o->dh;
++                int64_t qx = (m[0] * rx2 + m[1] * ry2) / 2 + m[2];
++                int64_t qy = (m[3] * rx2 + m[4] * ry2) / 2 + m[5];
++
++                fx = qx >> 16;
++                fy = qy >> 16;
++            } else if (kind == 90) {
++                fx = (int64_t)y * o->sw / o->dh;
++                fy = (int64_t)o->sh - 1 - (int64_t)x * o->sh / o->dw;
++            } else if (kind == 270) {
++                fx = (int64_t)o->sw - 1 - (int64_t)y * o->sw / o->dh;
++                fy = (int64_t)x * o->sh / o->dw;
++            } else {
++                fx = (int64_t)x * o->sw / o->dw;
++                fy = (int64_t)y * o->sh / o->dh;
++            }
++            fx += xoff;
++            if (fx < 0 || fy < 0 || fx >= o->sw || fy >= o->sh) {
++                continue;
++            }
++            argb = sf2000_ge_read_pixel(o->src + (o->sy + (uint32_t)fy) * sp +
++                                        (o->sx + (uint32_t)fx) * sb, o->sctx);
++            dpx = o->dst + (o->dy + y) * dp + (o->dx + x) * db;
++            argb = sf2000_ge_apply_compositor(o->rop, o->gcolor, argb,
++                                              sf2000_ge_read_pixel(dpx, o->dctx));
++            sf2000_ge_write_pixel(dpx, o->dctx, argb);
++        }
++    }
++    if (scribble) {
++        /* outside the destination: 4 pixels right of every row, and the
++         * row just below */
++        for (y = 0; y <= o->dh; y++) {
++            uint32_t n = y < o->dh ? 4 : o->dw;
++            uint32_t x0 = y < o->dh ? o->dx + o->dw : o->dx;
++
++            for (x = 0; x < n; x++) {
++                sf2000_ge_write_pixel(o->dst + (o->dy + y) * dp + (x0 + x) * db,
++                                      o->dctx, 0xffff00ffu);
++                mcu_c_rot_scribbles++;
++            }
++        }
++    }
++}
++
++/* A grouped node with a matrix: returns true when the model handled it
++ * (the caller then writes nothing more); *rotation is what the caller's
++ * own loop applies otherwise (0 = plain scaled copy). */
++static bool mcu_ge_rot_node(const uint32_t *g18, unsigned *rotation,
++                            const MCUGeOp *o)
++{
++    int cand = -1, beh, kind;
++    int64_t m[6];
++    bool lib = *rotation == 90 || *rotation == 270;
++
++    if (!mcu_on || !g18) {
++        return false;
++    }
++    m[0] = mcu_q16(g18[1]);
++    m[1] = mcu_q16(g18[2]);
++    m[2] = mcu_q16(g18[3]);
++    m[3] = mcu_q16(g18[4]);
++    m[4] = mcu_q16(g18[5]);
++    m[5] = mcu_q16(g18[6]);
++    if (lib) {
++        cand = *rotation == 90 ? MCU_ROT_LIB90 : MCU_ROT_LIB270;
++    } else if (*rotation == 0 && (m[1] || m[3]) && !m[0] && !m[4]) {
++        bool one = o->sw == o->dh && o->sh == o->dw &&
++                   llabs(m[1]) == 0x10000 && llabs(m[3]) == 0x10000;
++
++        cand = (one ? MCU_ROT_STR90 : MCU_ROT_FOLD90) + (m[1] > 0 ? 1 : 0);
++    }
++    if (cand < 0) {
++        return false;
++    }
++    beh = mcu_rot_beh(cand);
++    mcu_c_rot_nodes++;
++    mcu_c_rot_seen |= 1u << cand;
++    mcu_c_rot_last = (uint32_t)cand * 16u + (uint32_t)beh;
++    mcu_slogf("G t=%" PRId64 " cand=%s beh=%s src=%ux%u dst=%ux%u "
++              "m=%" PRId64 ",%" PRId64 ",%" PRId64 ",%" PRId64 ",%" PRId64
++              ",%" PRId64 "\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),
++              mcu_rot_names[cand], mcu_beh_names[beh], o->sw, o->sh, o->dw,
++              o->dh, m[0], m[1], m[2], m[3], m[4], m[5]);
++    kind = lib ? (int)*rotation : 0;
++    switch (beh) {
++    case MCU_B_WORKS:
++    case MCU_B_SLOW:
++    case MCU_B_SCRIBBLE:
++    case MCU_B_OFFSET:
++    case MCU_B_OTHER:
++        if (beh == MCU_B_OTHER) {
++            if (lib) {
++                kind = kind == 90 ? 270 : 90;
++            } else {
++                m[1] = -m[1];
++                m[3] = -m[3];
++            }
++        }
++        mcu_ge_exec(o, kind, m, beh == MCU_B_OFFSET ? 1 : 0,
++                    beh == MCU_B_SCRIBBLE);
++        if (beh == MCU_B_SLOW) {
++            mcu_ge_hold_ns += (int64_t)mcu_rot_slow_us * 1000;
++        }
++        return true;
++    case MCU_B_WRONG:
++        if (lib) {
++            /* the library's matrix as the engine reads it (inferred):
++             * centre-referenced with no translation */
++            mcu_ge_exec(o, 0, m, 0, false);
++        } else {
++            mcu_ge_exec(o, 1, m, 0, false);  /* the matrix ignored */
++        }
++        return true;
++    case MCU_B_TIMEOUT:
++    case MCU_B_HANG:
++        mcu_ge_wedged = true;
++        mcu_ge_stall = true;
++        mcu_c_ge_wedged = 1;
++        if (beh == MCU_B_HANG) {
++            mcu_ge_forever = true;
++            mcu_c_ge_wedged = 2;
++        }
++        return true;
++    case MCU_B_UNSUPPORTED:
++    default:
++        return true;
++    }
++}
++
++/* the queue loop stops at a node the engine is stuck in */
++static bool mcu_ge_stalled(void)
++{
++    return mcu_on && mcu_ge_stall;
++}
++
++/* a doorbell's queue: nothing completes while the engine hangs for good */
++static bool mcu_ge_frozen(void)
++{
++    return mcu_on && mcu_ge_forever;
++}
++
++/* after the queue ran: true when DONE must wait (slow) or never come */
++static bool mcu_ge_after_queue(void)
++{
++    if (!mcu_on) {
++        return false;
++    }
++    mcu_ge_stall = false;
++    if (mcu_ge_wedged) {
++        return true;
++    }
++    if (mcu_ge_hold_ns > 0) {
++        timer_mod(mcu_ge_done_timer,
++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + mcu_ge_hold_ns);
++        mcu_ge_hold_ns = 0;
++        return true;
++    }
++    return false;
++}
++
++static void mcu_ge_done_cb(void *opaque)
++{
++    uint32_t status = 0;
++
++    (void)opaque;
++    if (mcu_ge_wedged) {
++        return;
++    }
++    sf2000_mmio_get32(SF2000_GE_STATUS, &status);
++    status &= ~SF2000_GE_STATUS_BUSY;
++    status |= SF2000_GE_STATUS_DONE;
++    sf2000_mmio_set32(SF2000_GE_STATUS, status);
++    sf2000_ge_irq_pending = true;
++    sf2000_update_irq();
++}
++
++/* GE STATUS reads BUSY while the engine is stuck */
++static bool mcu_ge_busy(void)
++{
++    return mcu_on && mcu_ge_wedged;
++}
++
++/* HCGE reset: clears a timeout, not a hang */
++static void mcu_ge_reset(void)
++{
++    mcu_ge_stall = false;
++    mcu_ge_hold_ns = 0;
++    if (mcu_ge_done_timer) {
++        timer_del(mcu_ge_done_timer);
++    }
++    if (!mcu_ge_forever) {
++        mcu_ge_wedged = false;
++        mcu_c_ge_wedged = 0;
++    }
++}
++
++/* cp0-count-khz: the CPU clock the Count register follows (Count = CPU/2) */
++static uint64_t mcu_cpu_hz(uint64_t dflt)
++{
++    return mcu_cp0_khz ? (uint64_t)mcu_cp0_khz * 2000u : dflt;
++}
++
++/* the legacy hook (round 4): no longer changes anything; kept so the
++ * caller's lib matching stays as it was */
++static int mcu_ge_rotation(int rotation)
++{
++    return rotation;
++}
++
++/* ---- properties ------------------------------------------------------- */
++
++static bool mcu_prop_on_get(Object *obj, Error **errp)
++{
++    return mcu_on;
++}
++
++static void mcu_prop_on_set(Object *obj, bool value, Error **errp)
++{
++    mcu_on = value;
++    if (value) {
++        sf2000_gma_vblank_latch = true;
++        if (sf2000_gma_latch_timer) {
++            sf2000_gma_latch_start();
++        }
++    }
++}
++
++static bool mcu_prop_oracle_get(Object *obj, Error **errp)
++{
++    return mcu_oracle;
++}
++
++static void mcu_prop_oracle_set(Object *obj, bool value, Error **errp)
++{
++    mcu_oracle = value;
++}
++
++static bool mcu_prop_reset_get(Object *obj, Error **errp)
++{
++    return false;
++}
++
++/* panel-oracle-reset=on: the seam, hitch and phase oracles start over */
++static void mcu_prop_reset_set(Object *obj, bool value, Error **errp)
++{
++    if (!value) {
++        return;
++    }
++    mcu_c_seam = mcu_c_seam_vis = mcu_c_seam_pos = mcu_c_seam_bins = 0;
++    mcu_c_repeat = mcu_c_skipped = mcu_c_oscans = 0;
++    mcu_c_phase_min = mcu_c_margin_min = INT32_MAX;
++    mcu_c_phase_max = INT32_MIN;
++    mcu_last_newest = 0;
++}
++
++#define MCU_STR_PROP(fn, var)                                             \
++    static char *fn##_get(Object *obj, Error **errp)                      \
++    {                                                                     \
++        return g_strdup(var ? var : "");                                  \
++    }                                                                     \
++    static void fn##_set(Object *obj, const char *v, Error **errp)        \
++    {                                                                     \
++        g_free(var);                                                      \
++        var = g_strdup(v);                                                \
++    }
++MCU_STR_PROP(mcu_p_readback, mcu_readback_s)
++MCU_STR_PROP(mcu_p_tload, mcu_timing_load_s)
++MCU_STR_PROP(mcu_p_glitch, mcu_clock_glitch_s)
++MCU_STR_PROP(mcu_p_pread, mcu_panel_read_s)
++MCU_STR_PROP(mcu_p_gerot, mcu_ge_rotate_s)
++MCU_STR_PROP(mcu_p_vlive, mcu_vlive_s)
++MCU_STR_PROP(mcu_p_pscan, mcu_p_scan_s)
++MCU_STR_PROP(mcu_p_pmap, mcu_p_map_s)
++MCU_STR_PROP(mcu_p_porch, mcu_p_porch_s)
++MCU_STR_PROP(mcu_p_frctrl, mcu_p_frctrl_s)
++MCU_STR_PROP(mcu_p_gscan, mcu_gscan_s)
++MCU_STR_PROP(mcu_p_ramrd, mcu_ramrd_s)
++MCU_STR_PROP(mcu_p_ramrdl, mcu_ramrd_layout_s)
++MCU_STR_PROP(mcu_p_rl90, mcu_rot_s[MCU_ROT_LIB90])
++MCU_STR_PROP(mcu_p_rl270, mcu_rot_s[MCU_ROT_LIB270])
++MCU_STR_PROP(mcu_p_rs90, mcu_rot_s[MCU_ROT_STR90])
++MCU_STR_PROP(mcu_p_rs270, mcu_rot_s[MCU_ROT_STR270])
++MCU_STR_PROP(mcu_p_rf90, mcu_rot_s[MCU_ROT_FOLD90])
++MCU_STR_PROP(mcu_p_rf270, mcu_rot_s[MCU_ROT_FOLD270])
++
++static char *mcu_p_trace_get(Object *obj, Error **errp)
++{
++    return g_strdup(mcu_trace_file ? mcu_trace_file : "");
++}
++
++static void mcu_p_trace_set(Object *obj, const char *v, Error **errp)
++{
++    g_free(mcu_trace_file);
++    mcu_trace_file = g_strdup(v);
++    (void)mcu_trace_get_fp();
++}
++
++static char *mcu_p_slog_get(Object *obj, Error **errp)
++{
++    return g_strdup(mcu_scan_log_path ? mcu_scan_log_path : "");
++}
++
++static void mcu_p_slog_set(Object *obj, const char *v, Error **errp)
++{
++    g_free(mcu_scan_log_path);
++    mcu_scan_log_path = g_strdup(v);
++    (void)mcu_slog();
++}
++
++static char *mcu_glass_path;
++
++static char *mcu_p_glass_get(Object *obj, Error **errp)
++{
++    return g_strdup(mcu_glass_path ? mcu_glass_path : "");
++}
++
++/* each set writes the glass as it stands */
++static void mcu_p_glass_set(Object *obj, const char *v, Error **errp)
++{
++    g_free(mcu_glass_path);
++    mcu_glass_path = g_strdup(v);
++    mcu_glass_dump(mcu_glass_path);
++}
++
++static void mcu_i32_get(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    int32_t value = *(int32_t *)opaque;
++
++    visit_type_int32(v, name, &value, errp);
++}
++
++static void mcu_i32_set(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    int32_t value;
++
++    if (visit_type_int32(v, name, &value, errp)) {
++        *(int32_t *)opaque = value;
++    }
++}
++
++static void mcu_u32_get(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    uint32_t value = *(uint32_t *)opaque;
++
++    visit_type_uint32(v, name, &value, errp);
++}
++
++static void mcu_u32_set(Object *obj, Visitor *v, const char *name,
++                        void *opaque, Error **errp)
++{
++    uint32_t value;
++
++    if (visit_type_uint32(v, name, &value, errp)) {
++        *(uint32_t *)opaque = value;
++    }
++}
++
++/* panel clock knobs: the clock is brought up to now before they change */
++static void mcu_pclk_i32_set(Object *obj, Visitor *v, const char *name,
++                             void *opaque, Error **errp)
++{
++    mcu_p_sync();
++    mcu_i32_set(obj, v, name, opaque, errp);
++    if (mcu_p_t >= 0) {
++        mcu_p_schedule();
++    }
++}
++
++static void mcu_pclk_u32_set(Object *obj, Visitor *v, const char *name,
++                             void *opaque, Error **errp)
++{
++    mcu_p_sync();
++    mcu_u32_set(obj, v, name, opaque, errp);
++    if (mcu_p_t >= 0) {
++        mcu_p_schedule();
++    }
++}
++
++static uint32_t mcu_ro_value;
++
++static void mcu_madctl_get(Object *obj, Visitor *v, const char *name,
++                           void *opaque, Error **errp)
++{
++    mcu_ro_value = sf2000_lcd ? sf2000_lcd->panel_madctl : 0;
++    visit_type_uint32(v, name, &mcu_ro_value, errp);
++}
++
++static void mcu_panel_now_get(Object *obj, Visitor *v, const char *name,
++                              void *opaque, Error **errp)
++{
++    mcu_p_sync();
++    if (g_str_equal(name, "panel-lines-now")) {
++        mcu_ro_value = mcu_p_L;
++    } else if (g_str_equal(name, "panel-fpa")) {
++        mcu_ro_value = mcu_p_fpa;
++    } else if (g_str_equal(name, "panel-line-ps")) {
++        mcu_ro_value = mcu_p_t >= 0 ?
++            (uint32_t)llround(1000.0 / mcu_p_rate(mcu_p_t)) : 0;
++    } else {                        /* panel-scanline-now */
++        mcu_ro_value = mcu_p_t >= 0 ? (uint32_t)mcu_p_pos : 0;
++    }
++    visit_type_uint32(v, name, &mcu_ro_value, errp);
++}
++
++static void mcu_class_props(ObjectClass *oc)
++{
++    static const struct {
++        const char *name;
++        uint32_t *var;
++    } ro[] = {
++        { "panel-partial-frames", &mcu_c_partial },
++        { "panel-cmd-in-active", &mcu_c_cmd_active },
++        { "panel-ramwr-missing", &mcu_c_ramwr_missing },
++        { "panel-forbidden-cmd", &mcu_c_forbidden },
++        { "panel-forbidden-last", &mcu_c_forbidden_last },
++        { "panel-read-fast", &mcu_c_read_fast },
++        { "vou-bad-clock", &mcu_c_bad_clock },
++        { "panel-pads-bad", &mcu_c_pads_bad },
++        { "panel-gpio-frames", &mcu_c_gpio_frames },
++        { "panel-torn-scans", &mcu_c_torn },
++        { "panel-scans", &mcu_c_scans },
++        { "panel-frames", &mcu_c_frames },
++        { "panel-frames-unshown", &mcu_c_unshown },
++        { "panel-background-frames", &mcu_c_bg },
++        { "panel-shifted-frames", &mcu_c_shifted },
++        { "vou-geometry-mismatch", &mcu_c_geom },
++        { "vou-starts", &mcu_c_starts },
++        { "vou-restart-on-prgb", &mcu_c_restart_prgb },
++        { "vou-period-ns", &mcu_c_period_ns },
++        { "panel-porch-live", &mcu_c_porch_live },
++        { "panel-porch-writes", &mcu_c_porch_writes },
++        { "panel-porch-edge", &mcu_c_porch_edge },
++        { "panel-ramrd-reads", &mcu_c_ramrd },
++        { "panel-ramrd-active", &mcu_c_ramrd_active },
++        { "panel-colmod-frames", &mcu_c_colmod_frames },
++        { "panel-gscan-reads", &mcu_c_gscan_reads },
++        { "vou-vwrite-active", &mcu_c_vwrite_active },
++        { "vou-vtotal-inconsistent", &mcu_c_vinconsistent },
++        { "vou-vtotal-live-writes", &mcu_c_vlive },
++        { "panel-seam-scans", &mcu_c_seam },
++        { "panel-seam-visible-scans", &mcu_c_seam_vis },
++        { "panel-seam-pos", &mcu_c_seam_pos },
++        { "panel-seam-bins", &mcu_c_seam_bins },
++        { "panel-repeat-frames", &mcu_c_repeat },
++        { "panel-skipped-frames", &mcu_c_skipped },
++        { "panel-oracle-scans", &mcu_c_oscans },
++        { "panel-glass-hash", &mcu_c_glass_hash },
++        { "panel-glass-pics", &mcu_c_glass_pics },
++        { "ge-rot-nodes", &mcu_c_rot_nodes },
++        { "ge-rot-last", &mcu_c_rot_last },
++        { "ge-rot-seen", &mcu_c_rot_seen },
++        { "ge-rot-scribbles", &mcu_c_rot_scribbles },
++        { "ge-wedged", &mcu_c_ge_wedged },
++    };
++    static const struct {
++        const char *name;
++        int32_t *var;
++    } ro_i[] = {
++        { "panel-phase-min", &mcu_c_phase_min },
++        { "panel-phase-max", &mcu_c_phase_max },
++        { "panel-phase-last", &mcu_c_phase_last },
++        { "panel-margin-min", &mcu_c_margin_min },
++        { "panel-margin-last", &mcu_c_margin_last },
++    };
++    static const struct {
++        const char *name, *desc;
++        bool i32;
++        void *var;
++        bool pclk;
++    } num[] = {
++        { "panel-osc-hz", "Panel oscillator (default 9943383: 49.279 us a line at RTNA 15)", false, &mcu_osc_hz, true },
++        { "panel-lines", "Gate lines per panel frame at the boot porches (default 344)", false, &mcu_panel_lines, true },
++        { "panel-strobe-drop-ms", "Every N ms one write strobe is lost (0 = never)", false, &mcu_strobe_drop_ms, false },
++        { "vou-9mhz-ppm", "The 9 MHz stream's period off by this many ppm, from the next start sequence", true, &mcu_9mhz_ppm, false },
++        { "panel-ppm", "Panel clock rate offset in ppm (positive: faster)", true, &mcu_p_ppm, true },
++        { "panel-osc-drift-ppm-s", "Panel clock drift in ppm per second", true, &mcu_p_drift, true },
++        { "panel-osc-drift-start-ms", "Virtual time the drift starts", false, &mcu_p_drift_start_ms, true },
++        { "panel-osc-drift-ms", "Drift duration (0 = no end)", false, &mcu_p_drift_ms, true },
++        { "panel-osc-drift-period-ms", "Triangle period of the drift (0 = a ramp)", false, &mcu_p_drift_period_ms, true },
++        { "panel-osc-step-ppm", "A step of the panel clock rate, in ppm", true, &mcu_p_step_ppm, true },
++        { "panel-osc-step-ms", "Virtual time of the step (0 = none)", false, &mcu_p_step_ms, true },
++        { "panel-vis-offset", "First visible scan line = BPA + this", true, &mcu_p_vis_off, true },
++        { "panel-gscan-from-ms", "panel-gscan acts from this virtual time on", false, &mcu_gscan_from_ms, false },
++        { "panel-black-lsb", "RAMRD: a zero colour channel reads as N", false, &mcu_black_lsb, false },
++        { "panel-ramrd-noise", "RAMRD: N random low bits per colour channel", false, &mcu_ramrd_noise, false },
++        { "panel-seed", "Seed of the hostile knobs' random choices", false, &mcu_seed, false },
++        { "guest-irq-jitter-us", "Edges and GSCAN samples seen up to N us late", false, &mcu_jitter_us, false },
++        { "guest-irq-jitter-pct", "Share of edges/reads that are late (percent)", false, &mcu_jitter_pct, false },
++        { "ge-rot-slow-us", "Extra engine time of a 'slow' rotation node (default 3000)", false, &mcu_rot_slow_us, false },
++        { "cp0-count-khz", "CP0 Count rate in kHz at machine start (0 = from the CPU clock)", false, &mcu_cp0_khz, false },
++    };
++    static const char *const nowp[] = {
++        "panel-lines-now", "panel-fpa", "panel-line-ps", "panel-scanline-now",
++    };
++    unsigned i;
++
++    object_class_property_add_bool(oc, "panel-mcu", mcu_prop_on_get,
++                                   mcu_prop_on_set);
++    object_class_property_set_description(oc, "panel-mcu",
++        "0009: device display model (VOU timing from registers, MCU panel)");
++    object_class_property_add_bool(oc, "panel-oracle", mcu_prop_oracle_get,
++                                   mcu_prop_oracle_set);
++    object_class_property_add_bool(oc, "panel-oracle-reset", mcu_prop_reset_get,
++                                   mcu_prop_reset_set);
++    object_class_property_add_str(oc, "vou-readback", mcu_p_readback_get,
++                                  mcu_p_readback_set);
++    object_class_property_add_str(oc, "vou-timing-load", mcu_p_tload_get,
++                                  mcu_p_tload_set);
++    object_class_property_add_str(oc, "vou-clock-glitch", mcu_p_glitch_get,
++                                  mcu_p_glitch_set);
++    object_class_property_add_str(oc, "vou-vtotal-live", mcu_p_vlive_get,
++                                  mcu_p_vlive_set);
++    object_class_property_add_str(oc, "panel-read", mcu_p_pread_get,
++                                  mcu_p_pread_set);
++    object_class_property_add_str(oc, "panel-scan", mcu_p_pscan_get,
++                                  mcu_p_pscan_set);
++    object_class_property_add_str(oc, "panel-map", mcu_p_pmap_get,
++                                  mcu_p_pmap_set);
++    object_class_property_add_str(oc, "panel-porch", mcu_p_porch_get,
++                                  mcu_p_porch_set);
++    object_class_property_add_str(oc, "panel-frctrl", mcu_p_frctrl_get,
++                                  mcu_p_frctrl_set);
++    object_class_property_add_str(oc, "panel-gscan", mcu_p_gscan_get,
++                                  mcu_p_gscan_set);
++    object_class_property_add_str(oc, "panel-ramrd", mcu_p_ramrd_get,
++                                  mcu_p_ramrd_set);
++    object_class_property_add_str(oc, "panel-ramrd-layout", mcu_p_ramrdl_get,
++                                  mcu_p_ramrdl_set);
++    object_class_property_add_str(oc, "ge-rotate", mcu_p_gerot_get,
++                                  mcu_p_gerot_set);
++    object_class_property_add_str(oc, "ge-rot-lib90", mcu_p_rl90_get,
++                                  mcu_p_rl90_set);
++    object_class_property_add_str(oc, "ge-rot-lib270", mcu_p_rl270_get,
++                                  mcu_p_rl270_set);
++    object_class_property_add_str(oc, "ge-rot-str90", mcu_p_rs90_get,
++                                  mcu_p_rs90_set);
++    object_class_property_add_str(oc, "ge-rot-str270", mcu_p_rs270_get,
++                                  mcu_p_rs270_set);
++    object_class_property_add_str(oc, "ge-rot-fold90", mcu_p_rf90_get,
++                                  mcu_p_rf90_set);
++    object_class_property_add_str(oc, "ge-rot-fold270", mcu_p_rf270_get,
++                                  mcu_p_rf270_set);
++    object_class_property_add_str(oc, "vou-trace-file", mcu_p_trace_get,
++                                  mcu_p_trace_set);
++    object_class_property_add_str(oc, "panel-scan-log", mcu_p_slog_get,
++                                  mcu_p_slog_set);
++    object_class_property_add_str(oc, "panel-glass-file", mcu_p_glass_get,
++                                  mcu_p_glass_set);
++    for (i = 0; i < ARRAY_SIZE(num); i++) {
++        object_class_property_add(oc, num[i].name, num[i].i32 ? "int32" : "uint32",
++                                  num[i].i32 ? mcu_i32_get : mcu_u32_get,
++                                  num[i].pclk ? (num[i].i32 ? mcu_pclk_i32_set : mcu_pclk_u32_set)
++                                              : (num[i].i32 ? mcu_i32_set : mcu_u32_set),
++                                  NULL, num[i].var);
++        object_class_property_set_description(oc, num[i].name, num[i].desc);
++    }
++    object_class_property_add(oc, "panel-madctl", "uint32", mcu_madctl_get,
++                              NULL, NULL, NULL);
++    for (i = 0; i < ARRAY_SIZE(nowp); i++) {
++        object_class_property_add(oc, nowp[i], "uint32", mcu_panel_now_get,
++                                  NULL, NULL, NULL);
++    }
++    for (i = 0; i < ARRAY_SIZE(ro); i++) {
++        object_class_property_add(oc, ro[i].name, "uint32", mcu_u32_get,
++                                  NULL, NULL, ro[i].var);
++    }
++    for (i = 0; i < ARRAY_SIZE(ro_i); i++) {
++        object_class_property_add(oc, ro_i[i].name, "int32", mcu_i32_get,
++                                  NULL, NULL, ro_i[i].var);
++    }
++}
+diff -ruN a/hw/mips/sf2000.c b/hw/mips/sf2000.c
+--- a/hw/mips/sf2000.c	1970-01-01 00:00:00.000000000 +0000
++++ b/hw/mips/sf2000.c	1970-01-01 00:00:00.000000000 +0000
+@@ -2549,10 +2549,16 @@
+ static uint32_t sf2000_gma_vou_writes;
+ static int64_t sf2000_gma_te_period_ns(int64_t now, int64_t *phase);
+ 
++#include "sf2000-mcu.c.inc"
++
+ static int64_t sf2000_gma_period_ns(void)
+ {
+     uint32_t t;
+ 
++    if (mcu_on) {
++        return mcu_period_ns();
++    }
++
+     if (sf2000_gma_vou_clock_hz && sf2000_mmio_get32(0x1880800c, &t) &&
+         (t & 0xffff) && (t >> 16)) {
+         return (int64_t)((uint64_t)(t & 0xffff) * (t >> 16) *
+@@ -2572,7 +2578,7 @@
+ static uint32_t sf2000_gma_staged_writes;
+ static uint32_t sf2000_gma_ge_queues;
+ static uint32_t sf2000_gma_commits;
+-static uint32_t sf2000_gma_latches;
++/* sf2000_gma_latches: defined in sf2000-mcu.c.inc (0009) */
+ static uint32_t sf2000_gma_oracle_lo[2];
+ static uint32_t sf2000_gma_oracle_hi[2];
+ static bool sf2000_gma_oracle_hit[2];
+@@ -5212,6 +5218,16 @@
+     }
+     sf2000_gma_ticks++;
+     sf2000_gma_last_tick_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    if (mcu_on) {
++        if (mcu_dead) {
++            return; /* 0008: the timing generator stopped */
++        }
++        sf2000_gma_latch_apply();
++        mcu_tick();
++        timer_mod(sf2000_gma_latch_timer,
++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + mcu_next_tick_delay());
++        return;
++    }
+     sf2000_gma_latch_apply();
+     timer_mod(sf2000_gma_latch_timer,
+               qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + sf2000_gma_period_ns());
+@@ -5222,7 +5238,10 @@
+     if (!sf2000_gma_latch_timer) {
+         return;
+     }
+-    if (sf2000_gma_vblank_latch) {
++    if (sf2000_gma_vblank_latch && mcu_on) {
++        mcu_init();
++        mcu_restart_phase();
++    } else if (sf2000_gma_vblank_latch) {
+         sf2000_gma_last_tick_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+         timer_mod(sf2000_gma_latch_timer,
+                   qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+@@ -5901,6 +5920,18 @@
+         } else if (!memcmp(group[18], rotate_270, sizeof(rotate_270))) {
+             rotation = 270;
+         }
++        rotation = mcu_ge_rotation(rotation); /* 0008 ge-rotate */
++        {
++            /* 0009: the rotation candidates */
++            MCUGeOp op = {
++                src_address, src_context, sx, sy, sw, sh,
++                dst_address, dst_context, dx, dy, dw, dh, rop, global_color,
++            };
++
++            if (mcu_ge_rot_node(group[18], &rotation, &op)) {
++                return;
++            }
++        }
+     }
+     if (group[4] && ((group[4][1] >> 12) & 0x1f) == 29) {
+         mask_address = group[4][0];
+@@ -6018,7 +6049,7 @@
+         node[1] == 0x00a03009 && ((node[3] >> 12) & 0x1f) == 6 &&
+         ((node[7] >> 12) & 0x1f) == 6 &&
+         !(node[7] & 0x00300000u) && node[13] == 0x00004000u &&
+-        node[15] == 0x00000080) {
++        node[15] == 0x00000080 && !mcu_ge_matrix_special(&node[15])) {
+         if (sf2000_ge_profile()) {
+             sf2000_ge_profile_stretch_nodes++;
+             sf2000_ge_profile_pixels +=
+@@ -6164,6 +6195,9 @@
+         }
+         sf2000_ge_execute_node(node + header_offset, node_words);
+         offset = header_offset + node_words;
++        if (mcu_ge_stalled()) {
++            break; /* 0009: the engine is stuck in this node */
++        }
+     }
+ 
+     dump_limit = sf2000_ge_dump_limit();
+@@ -6239,6 +6273,7 @@
+     sf2000_ge_irq_pending = false;
+     sf2000_ge_clock_transition_unsafe = false;
+     sf2000_ge_queue_min = 0;
++    mcu_ge_reset(); /* 0009 */
+     if (sf2000_ge_timer) {
+         timer_del(sf2000_ge_timer);
+     }
+@@ -6254,7 +6289,16 @@
+     uint32_t status = 0;
+ 
+     (void)opaque;
++    if (mcu_ge_frozen()) {
++        return; /* 0009 ge-rot-*=hang: the engine never answers */
++    }
+     sf2000_ge_complete_queue();
++    if (mcu_ge_after_queue()) {
++        /* 0009: a slow rotation finishes later; a stuck one never */
++        sf2000_mmio_get32(SF2000_GE_STATUS, &status);
++        sf2000_mmio_set32(SF2000_GE_STATUS, status | SF2000_GE_STATUS_BUSY);
++        return;
++    }
+     sf2000_mmio_get32(SF2000_GE_STATUS, &status);
+     status &= ~SF2000_GE_STATUS_BUSY;
+     status |= SF2000_GE_STATUS_DONE;
+@@ -7811,6 +7855,10 @@
+ 
+ static bool sf2000_panel_is_readback_cmd(uint8_t cmd)
+ {
++    /* MCU model: RDDMADCTL and GSCAN answer (mcu_fill_readback) */
++    if (mcu_on && (cmd == 0x0b || cmd == 0x45)) {
++        return true;
++    }
+     switch (cmd) {
+     case 0x00:
+     case 0x04:
+@@ -7835,6 +7883,8 @@
+ 
+     s->panel_readback_len =
+         sf2000_panel_fill_readback(profile, s->panel_cmd, s->panel_readback);
++    s->panel_readback_len = mcu_fill_readback(s->panel_cmd, s->panel_readback,
++                                              s->panel_readback_len);
+     s->panel_readback_byte = 0;
+     s->panel_readback_bit = 0;
+     s->panel_readback_active = s->panel_readback_len > 0;
+@@ -8014,6 +8064,7 @@
+                       "sf2000: panel-data cmd=0x%02x index=%u value=0x%04x\n",
+                       s->panel_cmd, s->panel_data_count, value);
+     }
++    mcu_panel_arg(s->panel_cmd, s->panel_data_count, value); /* 0009 */
+     s->panel_data_count++;
+ 
+     switch (s->panel_cmd) {
+@@ -8152,6 +8203,7 @@
+     }
+ 
+ 	s->panel_cmd = value & 0xff;
++	mcu_panel_cmd(s->panel_cmd);
+ 	s->panel_arg_count = 0;
+ 	s->panel_data_count = 0;
+ 	s->panel_cmd_count++;
+@@ -8321,6 +8373,7 @@
+     s->panel_rs = !!(s->gpio354 & BIT(1));
+     s->panel_wr = new_wr;
+     new_rd = !!(s->gpio354 & BIT(0));
++    mcu_rd_edge(old_rd, new_rd);
+ 
+     /*
+      * RD low presents one complete byte on the split 8080 data bus.  Guest
+@@ -8403,6 +8456,13 @@
+ 
+ static uint64_t sf2000_unimp_read(void *opaque, hwaddr addr, unsigned size)
+ {
++    {
++        uint64_t mcu_value;
++
++        if (mcu_read_filter(SF2000_MMIO_BASE + addr, &mcu_value)) {
++            return mcu_value; /* 0008 device read-backs */
++        }
++    }
+     if (sf2000_gma_vou_hsync_wo &&
+         ((SF2000_MMIO_BASE + addr) == 0x18808010 ||
+          (SF2000_MMIO_BASE + addr) == 0x18808040)) {
+@@ -8542,10 +8602,22 @@
+                 value &= ~SF2000_GPIO_L08;
+             }
+         }
++        if (mcu_on) {
++            if (mcu_l08_level()) {
++                value |= SF2000_GPIO_L08;
++            } else {
++                value &= ~SF2000_GPIO_L08;
++            }
++        }
+         /* SD card detect is PINPAD_L22, active low on the SF2000 DTS. */
+         value &= ~BIT(22);
+         value = sf2000_gpio_l_sample(value);
+         value = sf2000_rf_gpio_l_sample(value);
++        value = mcu_sample_l(value); /* 0009 RAMRD data D0-4 */
++        if (sf2000_lcd && sf2000_lcd->panel_readback_active &&
++            mcu_read_too_fast()) {
++            value ^= 0x7cu; /* 0008: sampled before the data was valid */
++        }
+         value >>= ((full_addr & 3u) * 8u);
+         if (size < 4) {
+             value &= (1u << (size * 8)) - 1u;
+@@ -8561,6 +8633,10 @@
+         }
+         if (sf2000_lcd) {
+             value = sf2000_panel_sample_readback_t(sf2000_lcd, value);
++            value = mcu_sample_t(value); /* 0009 RAMRD data D5-15 */
++            if (sf2000_lcd->panel_readback_active && mcu_read_too_fast()) {
++                value ^= 0xe00u; /* 0008: sampled too soon */
++            }
+         }
+         value >>= ((full_addr & 3u) * 8u);
+         if (size < 4) {
+@@ -8658,6 +8734,9 @@
+         if (sf2000_ge_wedge && (full_addr & ~3u) == SF2000_GE_STATUS) {
+             ge_value |= SF2000_GE_STATUS_BUSY; /* 0005 ge-wedge */
+         }
++        if (mcu_ge_busy() && (full_addr & ~3u) == SF2000_GE_STATUS) {
++            ge_value |= SF2000_GE_STATUS_BUSY; /* 0009 ge-rot timeout/hang */
++        }
+         if (sf2000_ge_strict_handoff && sf2000_ge_handoff_pending &&
+             (full_addr & ~3u) == SF2000_GE_STATUS) {
+             /* On physical HC15xx this access can wait forever while the
+@@ -8749,6 +8828,9 @@
+         }
+     }
+ 
++    if (full_addr == 0x188003c8 && size == 4) {
++        value = mcu_read_filter_3c8((uint32_t)value);
++    }
+     sf2000_update_irq();
+     sf2000_log_mmio("mmio-read", full_addr, value, size);
+     return value;
+@@ -8963,6 +9045,8 @@
+         }
+     }
+ 
++    mcu_mmio_written(full_addr, (uint32_t)value);
++    mcu_pinmux_written(full_addr);
+     if (full_addr >= 0x188004a0 && full_addr <= 0x188004ab) {
+         sf2000_panel_te_rearm_observe(sf2000_lcd);
+     } else if (full_addr >= 0x18800500 && full_addr <= 0x1880050f) {
+@@ -10068,7 +10152,7 @@
+     uint32_t cur = dmba_addr;
+     unsigned i;
+ 
+-    if (!s || !cur) {
++    if (!s || !cur || mcu_on) {
+         return;
+     }
+ 
+@@ -10114,6 +10198,12 @@
+     int stride = s->stride ? s->stride : width * 2;
+     int y;
+ 
++    if (mcu_on) {
++        mcu_draw_surface(); /* 0008: the glass, not the GMA page */
++        s->redraw = false;
++        return;
++    }
++
+     /*
+      * GMA descriptors are continuously scanned by the HC15xx hardware.  The
+      * guest can update a framebuffer with CPU stores and cache maintenance
+@@ -10838,7 +10928,7 @@
+     }
+ 
+     cpuclk = clock_new(OBJECT(machine), "cpu-refclk");
+-    clock_set_hz(cpuclk, sf2000_cpu_hz());
++    clock_set_hz(cpuclk, mcu_cpu_hz(sf2000_cpu_hz())); /* 0009 cp0-count-khz */
+     cpu = mips_cpu_create_with_clock(machine->cpu_type, cpuclk, false);
+     cpu_mips_irq_init_cpu(cpu);
+     sf2000_eirq3 = cpu->env.irq[SF2000_EIRQ3_LINE];
+@@ -11317,6 +11407,7 @@
+                               &sf2000_audio_amp_off_frames);
+     object_class_property_set_description(oc, "audio-amp-off-frames",
+         "Frames consumed silently with audio-dma-amp-off while the amplifier was off");
++    mcu_class_props(oc);
+     object_class_property_add_bool(oc, "gma-vblank-latch",
+                                    sf2000_machine_gma_vblank_latch_get,
+                                    sf2000_machine_gma_vblank_latch_set);

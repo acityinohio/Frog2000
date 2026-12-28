@@ -1,0 +1,620 @@
+Frog2000 display test knobs for the frog2k-qemu SF2000 board model (hw/mips/sf2000.c).
+
+All off by default; with the properties unset the model behaves exactly as
+before (0001/0002 behaviour, immediate GMA commits, no counting).
+
+gma-vblank-latch (bool, run-time settable): hold a GMA mask-release commit
+  (0x300/0x304 -> 0xb00/0xb04) and a DMBA doorbell until the next tick of a
+  gma-refresh-hz timer (uint32, default 60), as the VOU latches at a frame
+  boundary on hardware.  The scanned page then changes only at a tick.
+gma-oracle (bool): count GE command queues whose writes overlap the scanned
+  ("front") layer-0 page, or the staged page that has not latched yet.  On the
+  real panel either is a torn frame.  Read-only uint32 counters:
+  gma-front-writes, gma-staged-writes, gma-ge-queues, gma-commits (layer-0
+  doorbells), gma-latches (held doorbells applied at a tick) and
+  gma-front-page (word 7 of the scanned layer-0 descriptor).  The first 8 hits
+  of each kind and every 100th are logged under -d unimp as
+  "sf2000: gma-tear front-page GE write #N page=0x... queue=Q".
+gma-home-page (uint32, 0 = off; with gma-oracle): each time the scanned
+  layer-0 page changes to this page from another one (gma-home-returns), the
+  GE must have written into it since the last other page's layer-0 doorbell
+  (a new frame rendered into it, or the newest frame copied into it before
+  the guest goes back to it).  gma-home-unwritten counts returns without
+  such a write (the panel shows an older picture), gma-home-stale those of
+  them whose bytes also differ from that other page, gma-home-copies the
+  returns after a GE copy (memcpy or RGB565 blit) from that other page into
+  the home page (the guest's own way back).  Logged as
+  "sf2000: gma-home-unwritten #N home=0x... newest=0x... bytes=same|differ".
+  e.g. -M sf2000,gma-oracle=on   then at run time
+  {"execute":"qom-set","arguments":{"path":"/machine","property":"gma-vblank-latch","value":true}}
+
+SPDX-License-Identifier: GPL-2.0-or-later (same licence as the file it patches)
+Apply on top of 0001 and 0002:
+  patch -p1 -d build/in/qemu-system/qemu-10.2.2 < 0003-gma-vblank-latch.patch
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -2407,6 +2407,57 @@
+ static unsigned sf2000_gma_dump_count;
+ static unsigned sf2000_ge_queue_dump_count;
+ static bool sf2000_gma_mask_armed[2];
++/*
++ * Frog2000 display test knobs (0003-gma-vblank-latch.patch), all off by default.
++ *
++ * gma-vblank-latch: model the GMA frame-boundary latch.  On hardware the
++ * *_HW mirrors (0xb00/0xb04) and the scanned page change only at a VOU frame
++ * boundary; the base model applies a commit at once.  With the knob on, a
++ * mask-release commit and a DMBA doorbell are held until the next tick of a
++ * gma-refresh-hz timer, so a guest that renders into a page it has already
++ * staged (or that the panel still scans) is caught by the oracle below.
++ *
++ * gma-oracle: count GE queues that wrote into the scanned ("front") page or
++ * into a staged page that has not latched yet.  Either is a torn frame on the
++ * real panel.  Read-only counters: gma-front-writes, gma-staged-writes,
++ * gma-ge-queues, gma-commits, gma-latches; gma-front-page is word 7 of the
++ * scanned layer-0 descriptor.
++ */
++static bool sf2000_gma_vblank_latch;
++static bool sf2000_gma_oracle;
++static uint32_t sf2000_gma_refresh_hz = 60;
++static QEMUTimer *sf2000_gma_latch_timer;
++static bool sf2000_gma_commit_pending;
++static bool sf2000_gma_doorbell_pending[2];
++static uint32_t sf2000_gma_doorbell_value[2];
++static uint32_t sf2000_gma_front_writes;
++static uint32_t sf2000_gma_staged_writes;
++static uint32_t sf2000_gma_ge_queues;
++static uint32_t sf2000_gma_commits;
++static uint32_t sf2000_gma_latches;
++static uint32_t sf2000_gma_oracle_lo[2];
++static uint32_t sf2000_gma_oracle_hi[2];
++static bool sf2000_gma_oracle_hit[2];
++/*
++ * gma-home-page (0003 knob, 0 = off): with gma-oracle on, each time the
++ * scanned layer-0 page changes to this page from another one (a "return"),
++ * look at what it holds.  The home page is either a flip page the GE has
++ * just rendered a new frame into, or the page a guest goes back to for its
++ * own drawing, which must first get the newest frame (the last other page a
++ * doorbell staged) copied into it.  Either way the GE wrote into it after
++ * that other page's doorbell.  gma-home-unwritten counts returns with no GE
++ * write into the home page since the last other page's doorbell (the panel
++ * shows whatever the page held before: an older picture), gma-home-stale
++ * those of them whose bytes also differ from that other page.
++ */
++static uint32_t sf2000_gma_home_page;
++static uint32_t sf2000_gma_last_other;
++static bool sf2000_gma_home_written;
++static bool sf2000_gma_home_copied;
++static uint32_t sf2000_gma_home_returns;
++static uint32_t sf2000_gma_home_copies;
++static uint32_t sf2000_gma_home_unwritten;
++static uint32_t sf2000_gma_home_stale;
+ static const char *sf2000_last_pc_landmark;
+ static unsigned sf2000_pc_sample_count;
+ static uint32_t sf2000_last_call_pc;
+@@ -4771,6 +4822,252 @@
+     return true;
+ }
+ 
++/* Byte range a GMA descriptor scans: word 7 base, word 5[31:16] pitch,
++ * word 4[31:16] rows (Frog2000/sf2000-screen layout).  0003 test knob. */
++static bool sf2000_gma_desc_range(uint32_t desc, uint32_t *lo, uint32_t *hi)
++{
++    uint32_t w4, w5, w7, pitch, rows;
++
++    if (!desc) {
++        return false;
++    }
++    desc &= 0x1fffffffu;
++    w4 = address_space_ldl_le(&address_space_memory, desc + 16,
++                              MEMTXATTRS_UNSPECIFIED, NULL);
++    w5 = address_space_ldl_le(&address_space_memory, desc + 20,
++                              MEMTXATTRS_UNSPECIFIED, NULL);
++    w7 = address_space_ldl_le(&address_space_memory, desc + 28,
++                              MEMTXATTRS_UNSPECIFIED, NULL) & 0x1fffffffu;
++    pitch = w5 >> 16;
++    rows = w4 >> 16;
++    if (!w7 || !pitch || !rows || pitch > 8192 || rows > 2048) {
++        return false;
++    }
++    *lo = w7;
++    *hi = w7 + pitch * rows;
++    return true;
++}
++
++static void sf2000_gma_oracle_begin(void)
++{
++    uint32_t staged = 0;
++
++    sf2000_gma_oracle_hit[0] = sf2000_gma_oracle_hit[1] = false;
++    sf2000_gma_oracle_lo[0] = sf2000_gma_oracle_hi[0] = 0;
++    sf2000_gma_oracle_lo[1] = sf2000_gma_oracle_hi[1] = 0;
++    if (!sf2000_gma_oracle) {
++        return;
++    }
++    sf2000_gma_desc_range(sf2000_active_gma[0], &sf2000_gma_oracle_lo[0],
++                          &sf2000_gma_oracle_hi[0]);
++    if (sf2000_gma_vblank_latch && sf2000_gma_doorbell_pending[0]) {
++        staged = sf2000_gma_doorbell_value[0];
++    }
++    if (staged && sf2000_gma_desc_range(staged, &sf2000_gma_oracle_lo[1],
++                                        &sf2000_gma_oracle_hi[1]) &&
++        sf2000_gma_oracle_lo[1] == sf2000_gma_oracle_lo[0]) {
++        sf2000_gma_oracle_lo[1] = sf2000_gma_oracle_hi[1] = 0;
++    }
++}
++
++static inline void sf2000_gma_oracle_note(uint64_t addr, uint64_t len)
++{
++    unsigned k;
++
++    if (!sf2000_gma_oracle) {
++        return;
++    }
++    addr &= 0x1fffffffu;
++    /* gma-home-page: any GE write into the home page (320x240 RGB565) */
++    if (sf2000_gma_home_page &&
++        addr < (sf2000_gma_home_page & 0x1fffffffu) + 320u * 240u * 2u &&
++        addr + len > (sf2000_gma_home_page & 0x1fffffffu)) {
++        sf2000_gma_home_written = true;
++    }
++    for (k = 0; k < 2; k++) {
++        if (sf2000_gma_oracle_hi[k] > sf2000_gma_oracle_lo[k] &&
++            addr < sf2000_gma_oracle_hi[k] &&
++            addr + len > sf2000_gma_oracle_lo[k]) {
++            sf2000_gma_oracle_hit[k] = true;
++        }
++    }
++}
++
++/* gma-home-page: a GE copy (memcpy / RGB565 blit) of src into dst; it is
++ * "the newest frame copied home" when it lands in the home page and reads
++ * from the last other page a doorbell staged. */
++static inline void sf2000_gma_home_copy_note(uint64_t dst, uint64_t len,
++                                             uint64_t src)
++{
++    uint32_t home = sf2000_gma_home_page & 0x1fffffffu;
++
++    dst &= 0x1fffffffu;
++    src &= 0x1fffffffu;
++    if (sf2000_gma_oracle && home && sf2000_gma_last_other &&
++        dst < home + 320u * 240u * 2u && dst + len > home &&
++        src >= sf2000_gma_last_other &&
++        src + len <= sf2000_gma_last_other + 320u * 240u * 2u) {
++        sf2000_gma_home_copied = true;
++    }
++}
++
++static void sf2000_gma_oracle_end(void)
++{
++    static const char *const what[2] = { "front", "staged" };
++    uint32_t *count[2] = { &sf2000_gma_front_writes,
++                           &sf2000_gma_staged_writes };
++    unsigned k;
++
++    if (!sf2000_gma_oracle) {
++        return;
++    }
++    sf2000_gma_ge_queues++;
++    for (k = 0; k < 2; k++) {
++        if (!sf2000_gma_oracle_hit[k]) {
++            continue;
++        }
++        (*count[k])++;
++        if (*count[k] <= 8 || !(*count[k] % 100)) {
++            qemu_log_mask(LOG_UNIMP,
++                          "sf2000: gma-tear %s-page GE write #%u page=0x%08x"
++                          " queue=%u\n", what[k], *count[k],
++                          sf2000_gma_oracle_lo[k], sf2000_gma_ge_queues);
++        }
++    }
++}
++
++/* gma-home-page oracle: note a layer-0 doorbell (0003 knob). */
++static void sf2000_gma_home_note(uint32_t desc)
++{
++    uint32_t lo = 0;
++    uint32_t hi = 0;
++
++    if (sf2000_gma_oracle && sf2000_gma_home_page &&
++        sf2000_gma_desc_range(desc, &lo, &hi) &&
++        lo != (sf2000_gma_home_page & 0x1fffffffu)) {
++        sf2000_gma_last_other = lo;
++        sf2000_gma_home_written = false;
++        sf2000_gma_home_copied = false;
++    }
++}
++
++/* gma-home-page oracle: the scanned layer-0 page changes old -> desc. */
++static void sf2000_gma_home_check(uint32_t old, uint32_t desc)
++{
++    uint32_t home = sf2000_gma_home_page & 0x1fffffffu;
++    uint32_t lo = 0;
++    uint32_t hi = 0;
++    uint32_t olo = 0;
++    uint32_t ohi = 0;
++    uint8_t *a;
++    uint8_t *b;
++    bool same;
++
++    if (!sf2000_gma_oracle || !home || !sf2000_gma_last_other ||
++        !sf2000_gma_desc_range(desc, &lo, &hi) || lo != home ||
++        (sf2000_gma_desc_range(old, &olo, &ohi) && olo == home)) {
++        return;
++    }
++    sf2000_gma_home_returns++;
++    if (sf2000_gma_home_copied) {
++        sf2000_gma_home_copies++;
++    }
++    if (sf2000_gma_home_written) {
++        return;
++    }
++    sf2000_gma_home_unwritten++;
++    a = g_malloc(hi - lo);
++    b = g_malloc(hi - lo);
++    same = address_space_read(&address_space_memory, lo,
++                              MEMTXATTRS_UNSPECIFIED, a, hi - lo) == MEMTX_OK &&
++           address_space_read(&address_space_memory, sf2000_gma_last_other,
++                              MEMTXATTRS_UNSPECIFIED, b, hi - lo) == MEMTX_OK &&
++           !memcmp(a, b, hi - lo);
++    g_free(a);
++    g_free(b);
++    if (!same) {
++        sf2000_gma_home_stale++;
++    }
++    if (sf2000_gma_home_unwritten <= 8) {
++        qemu_log_mask(LOG_UNIMP,
++                      "sf2000: gma-home-unwritten #%u home=0x%08x newest=0x%08x"
++                      " bytes=%s\n", sf2000_gma_home_unwritten, lo,
++                      sf2000_gma_last_other, same ? "same" : "differ");
++    }
++}
++
++/* Apply held commits as the VOU does at a frame boundary (0003 knob). */
++static void sf2000_gma_latch_apply(void)
++{
++    unsigned layer;
++
++    if (sf2000_gma_commit_pending) {
++        uint32_t m0 = 0;
++        uint32_t m1 = 0;
++
++        sf2000_mmio_get32(0x18808350, &m0);
++        sf2000_mmio_get32(0x188083d0, &m1);
++        if (!(m0 & BIT(0)) && !(m1 & BIT(0))) {
++            unsigned bank;
++
++            for (bank = 0; bank < 2; bank++) {
++                uint32_t ctl = 0;
++                uint32_t dmba = 0;
++
++                sf2000_mmio_get32(0x18808300 + bank * 0x80u, &ctl);
++                sf2000_mmio_get32(0x18808304 + bank * 0x80u, &dmba);
++                sf2000_mmio_set32(0x18808b00 + bank * 0x80u, ctl);
++                sf2000_mmio_set32(0x18808b04 + bank * 0x80u, dmba);
++            }
++            sf2000_gma_commit_pending = false;
++        }
++    }
++    for (layer = 0; layer < 2; layer++) {
++        if (sf2000_gma_doorbell_pending[layer]) {
++            sf2000_gma_doorbell_pending[layer] = false;
++            if (!layer) {
++                sf2000_gma_home_check(sf2000_active_gma[0],
++                                      sf2000_gma_doorbell_value[0]);
++            }
++            sf2000_active_gma[layer] = sf2000_gma_doorbell_value[layer];
++            if (!layer) {
++                sf2000_gma_latches++;
++            }
++            sf2000_gma_present(sf2000_gma_doorbell_value[layer]);
++        }
++    }
++}
++
++static void sf2000_gma_latch_tick(void *opaque)
++{
++    uint32_t hz = sf2000_gma_refresh_hz ? sf2000_gma_refresh_hz : 60;
++
++    (void)opaque;
++    if (!sf2000_gma_vblank_latch) {
++        return;
++    }
++    sf2000_gma_latch_apply();
++    timer_mod(sf2000_gma_latch_timer,
++              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++              NANOSECONDS_PER_SECOND / hz);
++}
++
++static void sf2000_gma_latch_start(void)
++{
++    if (!sf2000_gma_latch_timer) {
++        return;
++    }
++    if (sf2000_gma_vblank_latch) {
++        timer_mod(sf2000_gma_latch_timer,
++                  qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  NANOSECONDS_PER_SECOND /
++                  (sf2000_gma_refresh_hz ? sf2000_gma_refresh_hz : 60));
++    } else {
++        timer_del(sf2000_gma_latch_timer);
++        sf2000_gma_latch_apply();
++    }
++}
++
+ static void sf2000_ge_memset(uint32_t dst, uint8_t value, size_t len)
+ {
+     uint8_t buf[4096];
+@@ -4783,6 +5080,7 @@
+     while (done < len) {
+         size_t chunk = MIN(sizeof(buf), len - done);
+ 
++        sf2000_gma_oracle_note(dst + done, chunk);
+         address_space_write(&address_space_memory, dst + done,
+                             MEMTXATTRS_UNSPECIFIED, buf, chunk);
+         done += chunk;
+@@ -4799,6 +5097,8 @@
+     buf = g_malloc(len);
+     if (address_space_read(&address_space_memory, src, MEMTXATTRS_UNSPECIFIED,
+                            buf, len) == MEMTX_OK) {
++        sf2000_gma_oracle_note(dst, len);
++        sf2000_gma_home_copy_note(dst, len, src);
+         address_space_write(&address_space_memory, dst,
+                             MEMTXATTRS_UNSPECIFIED, buf, len);
+     }
+@@ -4824,6 +5124,7 @@
+         line[column] = cpu_to_le16(color);
+     }
+     for (row = 0; row < height; row++) {
++        sf2000_gma_oracle_note(dst + (y + row) * pitch + x * 2u, width * 2u);
+         address_space_write(&address_space_memory,
+                             dst + (y + row) * pitch + x * 2u,
+                             MEMTXATTRS_UNSPECIFIED, line, width * 2u);
+@@ -4872,6 +5173,11 @@
+         }
+     }
+     for (row = 0; row < height; row++) {
++        sf2000_gma_oracle_note(dst + (dy + row) * dst_pitch + dx * 2u,
++                               line_size);
++        sf2000_gma_home_copy_note(dst + (dy + row) * dst_pitch + dx * 2u,
++                                  line_size,
++                                  src + (sy + row) * src_pitch + sx * 2u);
+         address_space_write(&address_space_memory,
+                             dst + (dy + row) * dst_pitch + dx * 2u,
+                             MEMTXATTRS_UNSPECIFIED,
+@@ -4917,6 +5223,7 @@
+ 
+             dst_line[x] = src_image[(size_t)source_y * src_width + source_x];
+         }
++        sf2000_gma_oracle_note(dst + y * dst_pitch, dst_width * 2u);
+         address_space_write(&address_space_memory, dst + y * dst_pitch,
+                             MEMTXATTRS_UNSPECIFIED, dst_line,
+                             dst_width * 2u);
+@@ -5058,6 +5365,7 @@
+     }
+     value = cpu_to_le32(value);
+     if (bytes) {
++        sf2000_gma_oracle_note(address, bytes);
+         address_space_write(&address_space_memory, address,
+                             MEMTXATTRS_UNSPECIFIED, &value, bytes);
+     }
+@@ -5336,6 +5644,7 @@
+                                    (dx + x) * dst_bytes;
+                 uint32_t value = cpu_to_le32(raw);
+ 
++                sf2000_gma_oracle_note(address, dst_bytes);
+                 address_space_write(&address_space_memory, address,
+                                     MEMTXATTRS_UNSPECIFIED, &value, dst_bytes);
+             }
+@@ -5635,6 +5944,7 @@
+     unsigned node_dump_limit;
+     unsigned i;
+ 
++    sf2000_gma_oracle_begin();
+     /*
+      * The HCRTOS GE driver programs HQ first/last pointers at 0x10/0x14 and
+      * then writes bit 1 to 0x04. Real hardware DMA-executes the command node
+@@ -5730,6 +6040,7 @@
+      * the same node for every frame instead of extending the vendor DMA ring.
+      */
+     sf2000_mmio_set32(SF2000_GE_HQ_FIRST, last + sizeof(uint32_t));
++    sf2000_gma_oracle_end();
+ 
+     /*
+      * The GMA layer scans descriptor chains continuously on hardware. Stock
+@@ -8731,7 +9042,11 @@
+              */
+             if (!(masks[0] & BIT(0)) && !(masks[1] & BIT(0)) &&
+                 sf2000_gma_mask_armed[0] && sf2000_gma_mask_armed[1]) {
+-                for (bank = 0; bank < 2; bank++) {
++                /* 0003 knob: hold the commit until the next frame boundary */
++                if (sf2000_gma_vblank_latch) {
++                    sf2000_gma_commit_pending = true;
++                }
++                for (bank = 0; bank < 2 && !sf2000_gma_vblank_latch; bank++) {
+                     uint32_t ctl = 0;
+                     uint32_t dmba = 0;
+ 
+@@ -8758,13 +9073,28 @@
+     } else if ((full_addr & ~0x80u) == 0x18808304) {
+         unsigned layer = (full_addr & 0x80u) ? 1 : 0;
+ 
+-        sf2000_active_gma[layer] = value;
++        if (!layer && sf2000_gma_oracle) {
++            sf2000_gma_commits++;
++            sf2000_gma_home_note(value);
++        }
++        if (sf2000_gma_vblank_latch) {
++            /* 0003 knob: the scanned page changes at the next frame boundary */
++            sf2000_gma_doorbell_value[layer] = value;
++            sf2000_gma_doorbell_pending[layer] = true;
++        } else {
++            if (!layer) {
++                sf2000_gma_home_check(sf2000_active_gma[0], value);
++            }
++            sf2000_active_gma[layer] = value;
++        }
+         if (sf2000_trace_gma()) {
+             qemu_log_mask(LOG_UNIMP,
+                           "sf2000: gma-doorbell layer=%u dmba=0x%08" PRIx64 "\n",
+                           (full_addr & 0x80u) ? 1 : 0, value);
+         }
+-        sf2000_gma_present(value);
++        if (!sf2000_gma_vblank_latch) {
++            sf2000_gma_present(value);
++        }
+     } else if (sf2000_uart_decode(full_addr, &uart_index, &uart_offset) &&
+                uart_offset == SF2000_UART_RBR_THR) {
+         sf2000_uart_put(uart_index, value & 0xff);
+@@ -10355,6 +10685,9 @@
+                                     sf2000_wdt_timer_cb, NULL);
+     sf2000_ge_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+                                    sf2000_ge_timer_cb, NULL);
++    sf2000_gma_latch_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
++                                          sf2000_gma_latch_tick, NULL);
++    sf2000_gma_latch_start();
+     sf2000_timer_ack();
+     sf2000_next_vsync_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                            NANOSECONDS_PER_SECOND / 60;
+@@ -10488,6 +10821,82 @@
+     /* MIPS reset starts from 0xbfc00000, which maps to physical 0x1fc00000. */
+ }
+ 
++static bool sf2000_machine_gma_vblank_latch_get(Object *obj, Error **errp)
++{
++    return sf2000_gma_vblank_latch;
++}
++
++static void sf2000_machine_gma_vblank_latch_set(Object *obj, bool value,
++                                                Error **errp)
++{
++    sf2000_gma_vblank_latch = value;
++    qemu_log_mask(LOG_UNIMP, "sf2000: gma-vblank-latch=%d hz=%u\n", value,
++                  sf2000_gma_refresh_hz);
++    sf2000_gma_latch_start();
++}
++
++static bool sf2000_machine_gma_oracle_get(Object *obj, Error **errp)
++{
++    return sf2000_gma_oracle;
++}
++
++static void sf2000_machine_gma_oracle_set(Object *obj, bool value,
++                                          Error **errp)
++{
++    sf2000_gma_oracle = value;
++}
++
++static void sf2000_machine_gma_u32_get(Object *obj, Visitor *v,
++                                       const char *name, void *opaque,
++                                       Error **errp)
++{
++    uint32_t value = *(uint32_t *)opaque;
++
++    visit_type_uint32(v, name, &value, errp);
++}
++
++static void sf2000_machine_gma_refresh_hz_set(Object *obj, Visitor *v,
++                                              const char *name, void *opaque,
++                                              Error **errp)
++{
++    uint32_t value;
++
++    if (!visit_type_uint32(v, name, &value, errp)) {
++        return;
++    }
++    if (value < 1 || value > 1000) {
++        error_setg(errp, "gma-refresh-hz must be 1..1000");
++        return;
++    }
++    sf2000_gma_refresh_hz = value;
++}
++
++static void sf2000_machine_gma_home_page_set(Object *obj, Visitor *v,
++                                             const char *name, void *opaque,
++                                             Error **errp)
++{
++    uint32_t value;
++
++    if (!visit_type_uint32(v, name, &value, errp)) {
++        return;
++    }
++    sf2000_gma_home_page = value;
++    sf2000_gma_last_other = 0;
++    sf2000_gma_home_written = false;
++    sf2000_gma_home_copied = false;
++}
++
++static void sf2000_machine_gma_front_page_get(Object *obj, Visitor *v,
++                                              const char *name, void *opaque,
++                                              Error **errp)
++{
++    uint32_t lo = 0;
++    uint32_t hi = 0;
++
++    sf2000_gma_desc_range(sf2000_active_gma[0], &lo, &hi);
++    visit_type_uint32(v, name, &lo, errp);
++}
++
+ static void sf2000_machine_class_init(ObjectClass *oc, const void *data)
+ {
+     MachineClass *mc = MACHINE_CLASS(oc);
+@@ -10644,6 +11053,58 @@
+                               &sf2000_battery_cold_ms);
+     object_class_property_set_description(oc, "battery-cold-ms",
+         "ms of virtual time after an enable that CTRL0 returns battery-cold-raw");
++    object_class_property_add_bool(oc, "gma-vblank-latch",
++                                   sf2000_machine_gma_vblank_latch_get,
++                                   sf2000_machine_gma_vblank_latch_set);
++    object_class_property_set_description(oc, "gma-vblank-latch",
++        "Hold GMA commits/doorbells until a gma-refresh-hz frame tick (default off)");
++    object_class_property_add(oc, "gma-refresh-hz", "uint32",
++                              sf2000_machine_gma_u32_get,
++                              sf2000_machine_gma_refresh_hz_set, NULL,
++                              &sf2000_gma_refresh_hz);
++    object_class_property_set_description(oc, "gma-refresh-hz",
++        "Frame tick rate for gma-vblank-latch (default 60)");
++    object_class_property_add_bool(oc, "gma-oracle",
++                                   sf2000_machine_gma_oracle_get,
++                                   sf2000_machine_gma_oracle_set);
++    object_class_property_set_description(oc, "gma-oracle",
++        "Count GE writes into the scanned or staged page (default off)");
++    object_class_property_add(oc, "gma-front-writes", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_front_writes);
++    object_class_property_add(oc, "gma-staged-writes", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_staged_writes);
++    object_class_property_add(oc, "gma-ge-queues", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_ge_queues);
++    object_class_property_add(oc, "gma-commits", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_commits);
++    object_class_property_add(oc, "gma-latches", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_latches);
++    object_class_property_add(oc, "gma-front-page", "uint32",
++                              sf2000_machine_gma_front_page_get, NULL, NULL,
++                              NULL);
++    object_class_property_add(oc, "gma-home-page", "uint32",
++                              sf2000_machine_gma_u32_get,
++                              sf2000_machine_gma_home_page_set, NULL,
++                              &sf2000_gma_home_page);
++    object_class_property_set_description(oc, "gma-home-page",
++        "With gma-oracle: check that this page got the newest frame when it is scanned again (0 = off)");
++    object_class_property_add(oc, "gma-home-returns", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_home_returns);
++    object_class_property_add(oc, "gma-home-copies", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_home_copies);
++    object_class_property_add(oc, "gma-home-unwritten", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_home_unwritten);
++    object_class_property_add(oc, "gma-home-stale", "uint32",
++                              sf2000_machine_gma_u32_get, NULL, NULL,
++                              &sf2000_gma_home_stale);
+     object_class_property_add_str(oc, "usb0-state",
+                                   sf2000_machine_usb0_state_get, NULL);
+     object_class_property_add_str(oc, "usb1-state",

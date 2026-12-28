@@ -1,0 +1,131 @@
+# 0012-ge-fault.patch (after 0011): "ge-fault", faults of the drawing engine
+# that a list of a scaling node and copies could meet on the console (theories
+# of round 8: none has been seen there), off by default; and the engine reads
+# 0x81RRRRNN records with NN > 1 words (81005402 0 0: the scaling matrix off),
+# at which it used to drop the rest of the list without a word.
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -2546,6 +2546,16 @@
+ /* ge-wedge (bool): while on, GE STATUS reads BUSY (the wedged-engine case
+  * of the player's GE reset and CPU-renderer fallback). */
+ static bool sf2000_ge_wedge;
++/* ge-fault (string): engine faults for tests, theories and not facts:
++ *   matrix    the scaling matrix enable (register 0x54 bit 30) outlives its
++ *             node: a plain copy after a scaling node of the same list draws
++ *             nothing until register 0x54 is written without it
++ *   order     scaling nodes land after every other node of their list
++ *   drop      only the first plain copy of a list draws
++ *   position  a plain copy whose source position is not 0,0 draws nothing
++ *   strips    no plain copy of less than 240 lines into the scanout pages
++ *   ""        none (default) */
++static char sf2000_ge_fault[16];
+ static uint32_t sf2000_gma_vou_writes;
+ static int64_t sf2000_gma_te_period_ns(int64_t now, int64_t *phase);
+ 
+@@ -6139,6 +6149,9 @@
+     unsigned dump_limit;
+     unsigned node_dump_limit;
+     unsigned i;
++    const char *fault = sf2000_ge_fault;
++    unsigned later[64][2], nlater = 0, copies = 0;
++    bool matrix_on = false;
+ 
+     sf2000_gma_oracle_begin();
+     /*
+@@ -6178,6 +6191,21 @@
+     for (offset = 0; offset < words; ) {
+         uint32_t header_offset = offset;
+         unsigned node_words;
++        bool stretch, copy;
++
++        /* 0x81RRRRNN: NN words for the registers from RRRR on (the vendor's
++         * 81005402 0 0 after a scaling node). */
++        if ((node[offset] & 0xff000000u) == 0x81000000u &&
++            (node[offset] & 0x3ffu) > 1u) {
++            const unsigned n = node[offset] & 0xffu;
++
++            if (((node[offset] >> 8) & 0xffffu) == 0x54u &&
++                offset + n < words && !(node[offset + 1] & 0x40000000u)) {
++                matrix_on = false;
++            }
++            offset += 1u + n;
++            continue;
++        }
+ 
+         /* Four optional address-extension records precede the group header. */
+         while (header_offset + 1u < words &&
+@@ -6193,12 +6221,32 @@
+             }
+             break;
+         }
+-        sf2000_ge_execute_node(node + header_offset, node_words);
++        stretch = node[header_offset] == 0x0206870fu;
++        copy = node[header_offset] == 0x02000307u;
++        copies += copy;
++        if (copy && ((matrix_on && !strcmp(fault, "matrix")) ||
++                     (copies > 1 && !strcmp(fault, "drop")) ||
++                     (node[header_offset + 8] && !strcmp(fault, "position")) ||
++                     (node[header_offset + 2] >> 20 == 0xfu &&
++                      node[header_offset + 7] >> 16 < 240u &&
++                      !strcmp(fault, "strips")))) {
++            /* not drawn */
++        } else if (stretch && !strcmp(fault, "order") &&
++                   nlater < ARRAY_SIZE(later)) {
++            later[nlater][0] = header_offset;
++            later[nlater++][1] = node_words;
++        } else {
++            sf2000_ge_execute_node(node + header_offset, node_words);
++        }
++        matrix_on |= stretch;
+         offset = header_offset + node_words;
+         if (mcu_ge_stalled()) {
+             break; /* 0009: the engine is stuck in this node */
+         }
+     }
++    for (i = 0; i < nlater; i++) {
++        sf2000_ge_execute_node(node + later[i][0], later[i][1]);
++    }
+ 
+     dump_limit = sf2000_ge_dump_limit();
+     node_dump_limit = sf2000_ge_node_dump_limit();
+@@ -11177,6 +11225,28 @@
+     sf2000_gma_refresh_mhz = value;
+ }
+ 
++static char *sf2000_machine_ge_fault_get(Object *obj, Error **errp)
++{
++    return g_strdup(sf2000_ge_fault);
++}
++
++static void sf2000_machine_ge_fault_set(Object *obj, const char *value,
++                                        Error **errp)
++{
++    static const char *const known[] = {
++        "", "matrix", "order", "drop", "position", "strips"
++    };
++    unsigned i;
++
++    for (i = 0; i < ARRAY_SIZE(known); i++) {
++        if (!strcmp(value, known[i])) {
++            g_strlcpy(sf2000_ge_fault, value, sizeof(sf2000_ge_fault));
++            return;
++        }
++    }
++    error_setg(errp, "ge-fault: '%s' is not known", value);
++}
++
+ static bool sf2000_machine_ge_wedge_get(Object *obj, Error **errp)
+ {
+     return sf2000_ge_wedge;
+@@ -11436,6 +11506,11 @@
+                               &sf2000_gma_ticks);
+     object_class_property_set_description(oc, "gma-ticks",
+         "gma-vblank-latch frame ticks so far (read-only)");
++    object_class_property_add_str(oc, "ge-fault",
++                                  sf2000_machine_ge_fault_get,
++                                  sf2000_machine_ge_fault_set);
++    object_class_property_set_description(oc, "ge-fault",
++        "Engine fault for tests: matrix|order|drop|position|strips (default none)");
+     object_class_property_add_bool(oc, "ge-wedge",
+                                    sf2000_machine_ge_wedge_get,
+                                    sf2000_machine_ge_wedge_set);

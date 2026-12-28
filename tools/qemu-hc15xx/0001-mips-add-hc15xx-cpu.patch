@@ -1,0 +1,92 @@
+mips: add an "hc15xx" CPU model (HiChip HC15xx, Data Frog SF2000)
+
+MIPS32 R1 plus the R2 bit-field instructions EXT and INS. All other
+R2-only instructions raise Reserved Instruction, user-mode RDHWR included,
+and ROTR/ROTRV keep their R1 decoding (SRL/SRLV).  For validating code
+generated for the SF2000 under qemu-user.
+
+SPDX-License-Identifier: GPL-2.0-or-later (as the files it patches)
+
+--- a/target/mips/mips-defs.h
++++ b/target/mips/mips-defs.h
+@@ -42,6 +42,13 @@
+ #define INSN_LOONGSON3A   0x0000100000000000ULL
+ #define INSN_OCTEON       0x0000200000000000ULL
+ /*
++ * HiChip HC15xx (Data Frog SF2000): a MIPS32 R1 core that also executes the
++ * R2 bit-field instructions EXT and INS. Everything else that is new in R2
++ * (SEB, SEH, WSBH, RDHWR, SYNCI, ...) raises Reserved Instruction, and the
++ * ROTR/ROTRV encodings execute as SRL/SRLV (the R1 decoding).
++ */
++#define INSN_HC15XX       0x0000400000000000ULL
++/*
+  *   bits 52-63: vendor-specific ASEs
+  */
+ /* MultiMedia Instructions defined by R5900 */
+--- a/target/mips/cpu-defs.c.inc
++++ b/target/mips/cpu-defs.c.inc
+@@ -222,6 +222,34 @@
+         .mmu_type = MMU_TYPE_R4000,
+     },
+     {
++        /*
++         * HiChip HC15xx (Data Frog SF2000), user-mode validation model:
++         * MIPS32 R1 plus EXT/INS only (see INSN_HC15XX). PRId as read on
++         * the device (0x00019655: a 24KE-family implementation code
++         * reporting architecture revision 1); the rest of CP0 is the 4Km's
++         * (fixed-mapping MMU, AR = R1). Only the instruction set is
++         * modelled, not caches or timing.
++         */
++        .name = "hc15xx",
++        .CP0_PRid = 0x00019655,
++        .CP0_Config0 = MIPS_CONFIG0 | (MMU_TYPE_FMT << CP0C0_MT),
++        .CP0_Config1 = MIPS_CONFIG1 |
++                       (0 << CP0C1_IS) | (3 << CP0C1_IL) | (1 << CP0C1_IA) |
++                       (0 << CP0C1_DS) | (3 << CP0C1_DL) | (1 << CP0C1_DA) |
++                       (1 << CP0C1_CA),
++        .CP0_Config2 = MIPS_CONFIG2,
++        .CP0_Config3 = MIPS_CONFIG3,
++        .CP0_LLAddr_rw_bitmask = 0,
++        .CP0_LLAddr_shift = 4,
++        .SYNCI_Step = 32,
++        .CCRes = 2,
++        .CP0_Status_rw_bitmask = 0x1258FF17,
++        .SEGBITS = 32,
++        .PABITS = 32,
++        .insn_flags = CPU_MIPS32R1 | INSN_HC15XX | ASE_MIPS16,
++        .mmu_type = MMU_TYPE_FMT,
++    },
++    {
+         .name = "24KEc",
+         .CP0_PRid = 0x00019600,
+         .CP0_Config0 = MIPS_CONFIG0 | (0x1 << CP0C0_AR) |
+--- a/target/mips/tcg/translate.c
++++ b/target/mips/tcg/translate.c
+@@ -10858,6 +10858,16 @@
+      * Therefore only check the ISA in system mode.
+      */
+     check_insn(ctx, ISA_MIPS_R2);
++#else
++    /*
++     * hc15xx: report RDHWR as Reserved Instruction (SIGILL) even in user
++     * mode, so code that would trap into the kernel's slow RDHWR emulation
++     * on the device is caught.
++     */
++    if (ctx->insn_flags & INSN_HC15XX) {
++        gen_reserved_instruction(ctx);
++        return;
++    }
+ #endif
+     t0 = tcg_temp_new();
+ 
+@@ -14213,7 +14223,9 @@
+     switch (op1) {
+     case OPC_EXT:
+     case OPC_INS:
+-        check_insn(ctx, ISA_MIPS_R2);
++        if (!(ctx->insn_flags & INSN_HC15XX)) {
++            check_insn(ctx, ISA_MIPS_R2);
++        }
+         gen_bitops(ctx, op1, rt, rs, sa, rd);
+         break;
+     case OPC_BSHFL:

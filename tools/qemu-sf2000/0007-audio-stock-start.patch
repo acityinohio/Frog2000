@@ -1,0 +1,76 @@
+Frog2000 board-model support for kernel patch 0009's stock_test/stock_opt bit
+13 ("the stock firmware's start", fix round 2) in the frog2k-qemu SF2000
+model (hw/mips/sf2000.c).
+
+The model ran SND0 only with libauddrv's start bit, SND0+0x50 bit 29, set.
+The original system plays without that bit: it starts engine 0 together with engines 1
+and 2 (SND0+0x04 = 0x00070717).  The model now also runs SND0 when +0x04 bits
+1, 2, 9 and 10 (engines 1 and 2 armed) are set, which is what kernel 0009
+does under bit 13 in place of bit 29.  Which of the two the hardware needs
+is not known; the stock firmware shows bit 29 is not needed with its start.
+The other engines' rings are not modelled (the stock firmware never fills
+engine 2's; engine 1 has none).  Nothing changes for a guest that sets bit
+29, or that does not arm engines 1 and 2.
+
+SPDX-License-Identifier: GPL-2.0-or-later (same licence as the file it patches)
+Apply on top of 0001-0006:
+  patch -p1 -d build/in/qemu-system/qemu-10.2.2 < 0007-audio-stock-start.patch
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -660,6 +660,19 @@
+             (BIT(8) | BIT(0)));
+ }
+ 
++/*
++ * Frog2000 0007: the engine runs on libauddrv's start bit (SND0+0x50 bit
++ * 29), or on the stock firmware's start, which never sets that bit and
++ * arms SND0 engines 1 and 2 with engine 0 instead (+0x04 bits 1, 2, 9, 10;
++ * kernel 0009's stock_test bit 13).  Which of these the hardware needs is
++ * not known; the stock firmware plays without bit 29.
++ */
++static bool sf2000_audio_snd_run(void)
++{
++    return (sf2000_audio_snd_ctl50 & BIT(29)) ||
++           (sf2000_audio_snd_ctl04 & 0x606u) == 0x606u;
++}
++
+ static bool sf2000_audio_output_active(void)
+ {
+     return sf2000_audio_powered && sf2000_audio_i2s_fade90 != 0;
+@@ -1002,7 +1015,7 @@
+                            (sf2000_audio_snd_ctl04 & BIT(16)) &&
+                            (sf2000_audio_snd_ctl08 & 1) &&
+                            (sf2000_audio_snd_ctl0c & 1) &&
+-                           (sf2000_audio_snd_ctl50 & BIT(29)) ?
++                           sf2000_audio_snd_run() ?
+                            "true" : "false",
+                            sf2000_audio_dma_configured() ? "true" : "false",
+                            sf2000_audio_dma_channels());
+@@ -1197,7 +1210,7 @@
+             (sf2000_audio_snd_ctl04 & BIT(16)) &&
+             (sf2000_audio_snd_ctl08 & 1) &&
+             (sf2000_audio_snd_ctl0c & 1) &&
+-            (sf2000_audio_snd_ctl50 & BIT(29))) {
++            sf2000_audio_snd_run()) {
+             size_t available = sf2000_audio_dma_queued;
+             size_t guest_bytes = MIN(frames * sizeof(int16_t) * dma_channels,
+                                      available);
+@@ -1259,7 +1272,7 @@
+             (sf2000_audio_snd_ctl04 & BIT(16)) &&
+             (sf2000_audio_snd_ctl08 & 1) &&
+             (sf2000_audio_snd_ctl0c & 1) &&
+-            (sf2000_audio_snd_ctl50 & BIT(29))) {
++            sf2000_audio_snd_run()) {
+             size_t available = sf2000_audio_dma_queued;
+             size_t guest_written = MIN((size_t)bytes * dma_channels / channels,
+                                        available);
+@@ -9378,7 +9391,7 @@
+     if (!sf2000_audio_dma_reported && sf2000_audio_dma_bytes &&
+         (sf2000_audio_snd_ctl04 & BIT(16)) &&
+         (sf2000_audio_snd_ctl08 & 1) && (sf2000_audio_snd_ctl0c & 1) &&
+-        (sf2000_audio_snd_ctl50 & BIT(29)) && sf2000_audio_audible() &&
++        sf2000_audio_snd_run() && sf2000_audio_audible() &&
+         sf2000_audio_dma_configured()) {
+         sf2000_audio_dma_reported = true;
+         info_report("sf2000: audio guest DMA active base=0x%08x bytes=%u producer=%u consumer=%u",

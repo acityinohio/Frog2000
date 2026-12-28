@@ -1,0 +1,86 @@
+Frog2000 test knob for the frog2k-qemu SF2000 board model (hw/mips/sf2000.c).
+
+Adds a writable "battery-raw" uint8 machine property (default 200, the old
+SF2000_ADC_SAMPLE constant) that sf2000_adc_read() returns in SAR ADC
+CTRL0[23:16]:  -M sf2000,battery-raw=180   or at run time over QMP
+{"execute":"qom-set","arguments":{"path":"/machine","property":"battery-raw","value":175}}.
+Every set logs "sf2000: battery-raw=N (adc dout)" under -d unimp.
+With the property unset the model behaves exactly as before.
+
+SPDX-License-Identifier: GPL-2.0-or-later (same licence as the file it patches)
+Apply with: patch -p1 -d build/in/qemu-system/qemu-10.2.2 < 0001-battery-raw.patch
+
+--- a/hw/mips/sf2000.c
++++ b/hw/mips/sf2000.c
+@@ -12,6 +12,7 @@
+ #include "qemu/osdep.h"
+ #include "qemu/units.h"
+ #include "qapi/error.h"
++#include "qapi/visitor.h"
+ #include "cpu.h"
+ #include "hw/boards.h"
+ #include "hw/irq.h"
+@@ -1924,6 +1925,13 @@
+ static uint32_t sf2000_irq_enable1;
+ static uint32_t sf2000_irq_enable2;
+ static uint32_t sf2000_adc_ctrl[4];
++/*
++ * Frog2000 test knob: the battery sample CTRL0[23:16] returns.  Writable as the
++ * "battery-raw" machine property (-M sf2000,battery-raw=180, or at run time
++ * "qom-set /machine battery-raw 175").  The default keeps the historic
++ * constant, so a machine without the property behaves exactly as before.
++ */
++static uint8_t sf2000_battery_raw = SF2000_ADC_SAMPLE;
+ static QEMUTimer *sf2000_wdt_timer;
+ static uint32_t sf2000_wdt_count;
+ static uint8_t sf2000_wdt_conf;
+@@ -2039,6 +2047,28 @@
+ {
+     sf2000_stale_ram = value;
+ }
++
++static void sf2000_machine_battery_raw_get(Object *obj, Visitor *v,
++                                           const char *name, void *opaque,
++                                           Error **errp)
++{
++    uint8_t value = sf2000_battery_raw;
++
++    visit_type_uint8(v, name, &value, errp);
++}
++
++static void sf2000_machine_battery_raw_set(Object *obj, Visitor *v,
++                                           const char *name, void *opaque,
++                                           Error **errp)
++{
++    uint8_t value;
++
++    if (!visit_type_uint8(v, name, &value, errp)) {
++        return;
++    }
++    sf2000_battery_raw = value;
++    qemu_log_mask(LOG_UNIMP, "sf2000: battery-raw=%u (adc dout)\n", value);
++}
+ static uint64_t sf2000_ge_irq_ack_sequence;
+ static uint32_t sf2000_ge_queue_min;
+ static int64_t sf2000_ge_reset_assert_ns = -1;
+@@ -5819,7 +5849,7 @@
+          * value presents a healthy battery without requiring analog modelling.
+          */
+         value &= ~0x00ff0100u;
+-        value |= (SF2000_ADC_SAMPLE << 16) | BIT(8);
++        value |= ((uint32_t)sf2000_battery_raw << 16) | BIT(8);
+     }
+     value >>= offset * 8;
+     if (size < 4) {
+@@ -10494,6 +10524,11 @@
+     object_class_property_add_bool(oc, "stale-ram",
+                                    sf2000_machine_stale_ram_get,
+                                    sf2000_machine_stale_ram_set);
++    object_class_property_add(oc, "battery-raw", "uint8",
++                              sf2000_machine_battery_raw_get,
++                              sf2000_machine_battery_raw_set, NULL, NULL);
++    object_class_property_set_description(oc, "battery-raw",
++        "Battery SAR ADC sample returned in CTRL0[23:16] (default 200)");
+     object_class_property_add_str(oc, "usb0-state",
+                                   sf2000_machine_usb0_state_get, NULL);
+     object_class_property_add_str(oc, "usb1-state",

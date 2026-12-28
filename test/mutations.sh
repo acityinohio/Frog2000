@@ -1,0 +1,400 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# test/mutations.sh [NAME...]: each check must catch a deliberately
+# broken component.  A mutation is CAUGHT when its check FAILs for the
+# expected reason, MISSED when the check PASSes, MISSED-OTHER-FAILURE when
+# it fails for another reason, and NOT-RUN when the check SKIPs (an input
+# such as the Frog2000 image is not built yet).  NAME selects by prefix.
+#
+# Test stand-ins (the check, not the product, is broken or provoked):
+#   m1 watchdog    s10_watchdog.py --mutant: the screen stand-in's helper
+#                  re-arms WDT0 after the hand-off -> reset
+#   m2 exitcodes   s09_exitcodes.py --mutant: launcher stand-in without the
+#                  127 row -> "The emulator crashed" for a missing player
+#   m3 battery     gate_qemu.py battery with the original QEMU binary (no
+#                  battery-raw property): QEMU must refuse the property
+#   m4..m6 abcheck abcheck_test.py against mutated copies of abcheck.py:
+#                  plain seq comparison (no wrap), payload CRC ignored,
+#                  header CRC ignored
+# Product mutations (one component of the image under test changed, the
+# rest byte-identical; made with tools/asdvariant.py):
+#   m7 init-reapdisarm   frog2000-init without the WDT0 disarm after the
+#                        screen's reap -> s10 termpet case: watchdog reset
+#   m8 init-nodisarm     frog2000-init without its three stop_screen disarms
+#                        -> s10 ignore case: watchdog reset
+#   m9 init-nolazytime   frog2000-init mounts the SD without MS_LAZYTIME
+#                        -> probe_mounts: lazytime missing
+#   m10 dev-nofb         /dev/fb0 removed from the initramfs -> s01: the
+#                        launcher cannot open the framebuffer
+#   m11 init-wnohang     frog2000-init ignores the screen's early exit (the
+#                        WNOHANG reap result is not acted on) -> os-noready:
+#                        no screen-exit marker, launcher only at the 30 s
+#                        deadline
+#   m12 init-errbacklight  error screen drawn without backlight_on()
+#                        -> os-exit5 (frog2k's screen, which leaves the
+#                        backlight off at exit): backlight off
+#   m13 init-sdflag      no /run/frog2000-sd-failed on a failed SD mount
+#                        -> os-sdfail: the launcher sees sd=UNKNOWN
+#   m16 init-sdgrace     frog2000-init waits 10 s, not 1 s, after the card's
+#                        disk is listed -> os-sdfail: init gives up too late
+#   m20 init-latecard    the 1 s grace runs even before any disk is listed
+#                        (built with -DFROG2000_TEST_SD_HIDE_MS=3000u, a card
+#                        attaching after 3 s) -> os-sdlate: init gives up
+#                        (why=no-card) instead of mounting the late card
+#   m21 init-sddeadline  the no-card deadline is 3 s, not 10 s (built with
+#                        the card hidden for good) -> os-sdnocard: init
+#                        gives up before the 10 s deadline
+#   m17 screen-frog2k    frog2k's unpatched sf2000-screen (backlight on at
+#                        start, magenta hand-off, kmsg console) -> os-splash:
+#                        a console frame
+#   m18 screen-litboot   Frog2000's screen with the backlight on from its
+#                        start (os/screen/build.sh FROG2000_SCREEN_SED)
+#                        -> os-splash: lit black before the splash
+#   m22 launcher-nohold  the launcher presents its first frame without the
+#                        boot splash hold (launcher/build.sh
+#                        FROG2000_LAUNCHER_SED) -> os-splash: the splash is
+#                        lit for less than 2000 ms
+#   m23 launcher-holdalways  the launcher waits the full 2 s on every
+#                        start without a lit splash (a relaunch too)
+#                        -> os-relaunch: the relaunched launcher's first
+#                        frame is late
+#   m24 init-noerrhold   frog2000-init draws its launcher-failure screen
+#                        without the splash hold -> os-exit5 --screen own:
+#                        the error screen comes too soon after the splash
+#   m25 launcher-nolitfallback  the launcher does not light and hold its own
+#                        splash when sf2000-screen left no lit flag
+#                        -> os-nolit: no lit_by=launcher splash, no 2 s hold
+#   m26 init-nobootrecord  frog2000-init writes no /run/frog2000-boot, so the
+#                        launcher does not know it is the boot's first start
+#                        -> os-splash: no splash hold
+#   m27 launcher-logalways  the launcher writes the boot log without
+#                        /system/frog2000-debug -> os-bootlog: a log (and SD
+#                        writes) on a card without the flag file
+#   m28 launcher-logcreate  the launcher opens the boot log with O_CREAT
+#                        (creates it when the card has none; vfat file
+#                        creation is not power-cut safe) -> os-bootlog
+#                        [nofile]: a file appears
+#   m29 launcher-nohandoff  the launcher shows and holds its splash also
+#                        when the screen never started the display -> os-nolit
+#                        [noscreen]: a 2 s splash hold nobody can see
+# Kernel mutants (os/build.sh --without-patch=NNNN --placeholder: the
+# same sources minus one Frog2000 patch, in their own kernel directories, so
+# the production kernels are never touched; ccache keeps them short):
+#   m14 kernel-no0001    MMC card poll never stops -> os-idle (40 s,
+#                        --expect-poll-stop yes): CMD13 about once a second
+#   m15 kernel-pre0003   TLB exceptions as in frog2k -> os-kfault: the
+#                        guest freezes at the first NULL access
+#   m19 kernel-no0005    vfat rename writes the target entry before it
+#                        removes the source (real launcher) -> s12_powercut
+#                        midwrite: a cut leaves two entries sharing clusters
+# The init mutants are sed copies of init/frog2000-init.c built with
+# init/build-init.sh; the unmodified source is rebuilt the same way
+# and must equal the image's /init byte for byte (control), so each mutant
+# differs from the shipped init by its sed line only.
+# A run whose boot hits the kernel's eret livelock (frogqemu diagnose:
+# "ERET LIVELOCK"; see qemu/probe_bootloop.py) is rerun once and marked.
+# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19 out (they need two kernel
+# builds); they then count as NOT-RUN, which fails the run.
+# Results: $OUT/test/mutations.txt.  Exit 0 when every mutation that ran
+# was caught, the control holds, and every required mutation ran.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+FROG2000=$(cd "$HERE/.." && pwd)
+OUT=${FROG2000_OUT:-$FROG2000/build/out}
+export FROG2000_OUT="$OUT"
+QEMU=${FROG2000_QEMU:-$FROG2000/build/in/qemu-system/qemu-10.2.2/build/qemu-system-mipsel}
+ASD=${FROG2000_ASD:-$OUT/os/dev/bisrv.asd}
+[ -f "$ASD" ] || ASD=$OUT/os/bisrv.asd
+SUMMARY=$OUT/test/mutations.txt
+MUT=$OUT/test/mut
+mkdir -p "$OUT/test" "$MUT"
+: >"$SUMMARY"
+caught=0 ran=0 notrun=0 required_notrun=0 control_bad=0
+SEL="$*"
+
+want() { # name
+	[ -z "$SEL" ] && return 0
+	for s in $SEL; do
+		case "$1" in "$s"*) return 0 ;; esac
+	done
+	return 1
+}
+
+mut() { # name required(0/1) reason-regex command...
+	name=$1 req=$2 reason=$3; shift 3
+	want "$name" || return 0
+	log=$OUT/test/mutation-$name.log
+	"$@" >"$log" 2>&1
+	rc=$?
+	note=
+	if [ "$rc" -ne 0 ] && [ "$rc" -ne 77 ] && ! grep -Eq "$reason" "$log" &&
+		grep -q 'ERET LIVELOCK' "$log"; then
+		# The boot hit the kernel's eret livelock (a product bug that
+		# probe-bootloop reports; it has nothing to do with the mutant):
+		# one rerun, recorded in the summary.
+		mv "$log" "$log.livelock"
+		"$@" >"$log" 2>&1
+		rc=$?
+		note=" [rerun: first boot hit the eret livelock, $log.livelock]"
+	fi
+	line="$(grep -E '^SCENARIO |^(FAILED|OK)' "$log" | tail -n 1)$note"
+	if [ "$rc" -eq 77 ]; then
+		st=NOT-RUN; notrun=$((notrun + 1)); [ "$req" = 1 ] && required_notrun=$((required_notrun + 1))
+	elif [ "$rc" -eq 0 ]; then
+		st=MISSED; ran=$((ran + 1))
+	elif grep -Eq "$reason" "$log"; then
+		st=CAUGHT; ran=$((ran + 1)); caught=$((caught + 1))
+	else
+		st=MISSED-OTHER-FAILURE; ran=$((ran + 1))
+	fi
+	printf 'MUTATION %-18s %-8s %s\n' "$name" "$st" "$line" | tee -a "$SUMMARY"
+}
+
+"$HERE/guest/build.sh" >"$OUT/test/mutations-guest-build.log" 2>&1 || {
+	echo "mutations: guest programs do not build" | tee -a "$SUMMARY"; exit 1; }
+
+mut m1-watchdog 1 '\[mutant\] watchdog reset' \
+	python3 "$HERE/qemu/s10_watchdog.py" --mutant
+mut m2-exitcodes 1 "missing \\(status=127\\): toast 'The emulator crashed'" \
+	python3 "$HERE/qemu/s09_exitcodes.py" --mutant
+mut m3-battery 1 "Property '?sf2000-machine\\.battery-raw'? not found" \
+	python3 "$HERE/qemu/gate_qemu.py" battery --qemu "$QEMU.orig" --name gate-qemu-battery-mutant
+
+abmut() { # name sed-expression
+	want "$1" || return 0
+	d=$OUT/test/mut-abcheck/$1
+	mkdir -p "$d"
+	sed "$2" "$HERE/abcheck.py" >"$d/abcheck.py"
+	if cmp -s "$HERE/abcheck.py" "$d/abcheck.py"; then
+		echo "MUTATION $1 sed did not change abcheck.py" | tee -a "$SUMMARY"
+		return
+	fi
+	mut "$1" 0 'FAILED' env FROG2000_ABCHECK_DIR="$d" python3 "$HERE/abcheck_test.py"
+}
+abmut m4-seqwrap 's/^    return d != 0 and d < (1 << 63)$/    return a > b/'
+abmut m5-paycrc 's/^        x\["payload_crc_ok"\] = got == x\["crc"\]$/        x["payload_crc_ok"] = True/'
+abmut m6-hdrcrc 's/^    if want != got:$/    if False:/'
+
+# ---- product mutations -------------------------------------------------------
+PRODUCT="m7-init-reapdisarm m8-init-nodisarm m9-init-nolazytime m10-dev-nofb m11-init-wnohang
+m12-init-errbacklight m13-init-sdflag m16-init-sdgrace m17-screen-frog2k m18-screen-litboot
+m20-init-latecard m21-init-sddeadline m22-launcher-nohold m23-launcher-holdalways m24-init-noerrhold
+m25-launcher-nolitfallback m26-init-nobootrecord m27-launcher-logalways m28-launcher-logcreate
+m29-launcher-nohandoff"
+any_product=0
+for n in $PRODUCT; do want "$n" && any_product=1; done
+if [ "$any_product" = 1 ] && [ ! -f "$ASD" ]; then
+	for n in $PRODUCT; do
+		want "$n" || continue
+		printf 'MUTATION %-18s %-8s no Frog2000 image at %s\n' "$n" NOT-RUN "$ASD" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+	done
+elif [ "$any_product" = 1 ]; then
+	"$FROG2000/tools/setup-pylib.sh" >"$MUT/setup-pylib.log" 2>&1 ||
+		echo "mutations: zopfli not installed (asdvariant may not fit init mutants): $MUT/setup-pylib.log" | tee -a "$SUMMARY"
+	rm -rf "$MUT/image"
+	python3 "$FROG2000/tools/asdvariant.py" extract "$ASD" "$MUT/image" >/dev/null
+	INIT_SRC=$FROG2000/init/frog2000-init.c
+	OUT=$OUT "$FROG2000/init/build-init.sh" "$MUT/init-control" >"$MUT/init-control.log" 2>&1
+	if cmp -s "$MUT/init-control" "$MUT/image/init"; then
+		echo "MUTATION control            OK       init/frog2000-init.c rebuilds the image's /init byte for byte" | tee -a "$SUMMARY"
+	else
+		control_bad=1
+		echo "MUTATION control            BAD      the rebuilt frog2000-init differs from the image's /init (image and init/frog2000-init.c are from different revisions)" | tee -a "$SUMMARY"
+	fi
+
+	# A required product mutant that cannot be made counts as not run
+	# (exit status 1), never as silently skipped.
+	notbuilt() { # name reason
+		printf 'MUTATION %-18s %-8s %s\n' "$1" NOT-RUN "$2" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+	}
+	initmut() { # name sed-expression [extra-cflags] -> $MUT/<name>.asd
+		src=$MUT/$1.c
+		sed "$2" "$INIT_SRC" >"$src"
+		if cmp -s "$INIT_SRC" "$src"; then
+			notbuilt "$1" "sed did not change frog2000-init.c"
+			return 1
+		fi
+		diff "$INIT_SRC" "$src" >"$MUT/$1.diff"
+		# shellcheck disable=SC2086
+		SRC=$src OUT=$OUT "$FROG2000/init/build-init.sh" "$MUT/$1" ${3:-} >"$MUT/$1.build.log" 2>&1 || {
+			notbuilt "$1" "does not build: $MUT/$1.build.log"; return 1; }
+		python3 "$FROG2000/tools/asdvariant.py" variant "$ASD" "$MUT/$1.asd" --put "/init=$MUT/$1" \
+			>"$MUT/$1.variant.log" 2>&1 || {
+			notbuilt "$1" "variant failed: $(cat "$MUT/$1.variant.log")"; return 1; }
+		return 0
+	}
+	if want m7-init-reapdisarm &&
+		initmut m7-init-reapdisarm 's|^\twdt_disarm();  *\/\* after the reap \*\/$|\t/* MUTANT: no disarm after the reap */|'; then
+		mut m7-init-reapdisarm 1 '\[termpet\] watchdog reset' env FROG2000_ASD="$MUT/m7-init-reapdisarm.asd" \
+			python3 "$HERE/qemu/s10_watchdog.py" --case termpet --name mut-m7-s10-termpet
+	fi
+	if want m8-init-nodisarm &&
+		initmut m8-init-nodisarm 's#^\twdt_disarm();  *\/\* \(before SIGTERM\|after SIGTERM\|after the reap\) \*\/$#\t/* MUTANT: no disarm (\1) */#'; then
+		mut m8-init-nodisarm 1 '\[ignore\] watchdog reset' env FROG2000_ASD="$MUT/m8-init-nodisarm.asd" \
+			python3 "$HERE/qemu/s10_watchdog.py" --case ignore --name mut-m8-s10-ignore
+	fi
+	if want m9-init-nolazytime &&
+		initmut m9-init-nolazytime 's/^#define SD_MOUNT_FLAGS (MS_NOATIME | MS_LAZYTIME | MS_DIRSYNC)$/#define SD_MOUNT_FLAGS (MS_NOATIME | MS_DIRSYNC)/'; then
+		mut m9-init-nolazytime 1 'FAIL lazytime in /proc/mounts' env FROG2000_ASD="$MUT/m9-init-nolazytime.asd" \
+			python3 "$HERE/qemu/probe_mounts.py" --name mut-m9-probe-mounts
+	fi
+	if want m11-init-wnohang &&
+		initmut m11-init-wnohang 's/^\t\t\tif (r == screen_pid) {$/\t\t\tif (0 \&\& r == screen_pid) { \/* MUTANT *\//'; then
+		mut m11-init-wnohang 1 'FAIL frog2000-init saw the early exit' env FROG2000_ASD="$MUT/m11-init-wnohang.asd" \
+			python3 "$HERE/qemu/os_gates.py" noready --name mut-m11-os-noready
+	fi
+	if want m12-init-errbacklight &&
+		initmut m12-init-errbacklight 's|^\tbacklight_on();  *\/\* before drawing (review hw1) \*\/$|\tif (0) backlight_on(); /* MUTANT */|'; then
+		mut m12-init-errbacklight 1 'FAIL backlight on \(GPIO_R_OUT' env FROG2000_ASD="$MUT/m12-init-errbacklight.asd" \
+			python3 "$HERE/qemu/os_gates.py" exit5 --name mut-m12-os-exit5
+	fi
+	if want m13-init-sdflag &&
+		initmut m13-init-sdflag 's|^\t\t\t\tpublish(SD_FAIL_FLAG, "failed\\n");$|\t\t\t\t/* MUTANT: no SD fail flag */|'; then
+		mut m13-init-sdflag 1 'FAIL the placeholder starts with sd=UNKNOWN' env FROG2000_ASD="$MUT/m13-init-sdflag.asd" \
+			python3 "$HERE/qemu/os_gates.py" sdfail --name mut-m13-os-sdfail
+	fi
+	if want m16-init-sdgrace &&
+		initmut m16-init-sdgrace 's/^#define SD_LISTED_GRACE_MS   1000u$/#define SD_LISTED_GRACE_MS   10000u \/* MUTANT *\//'; then
+		mut m16-init-sdgrace 1 'FAIL init gave up' env FROG2000_ASD="$MUT/m16-init-sdgrace.asd" \
+			python3 "$HERE/qemu/os_gates.py" sdfail --name mut-m16-os-sdfail
+	fi
+	if want m20-init-latecard &&
+		initmut m20-init-latecard 's/^\t\t\t} else if ((sd_disk_seen \&\&$/\t\t\t} else if ((1 \&\& \/* MUTANT *\//' \
+			-DFROG2000_TEST_SD_HIDE_MS=3000u; then
+		mut m20-init-latecard 1 'FAIL frog2000-init mounted the card' env FROG2000_ASD="$MUT/m20-init-latecard.asd" \
+			python3 "$HERE/qemu/os_gates.py" sdlate --image-init --hide-ms 3000 --name mut-m20-os-sdlate
+	fi
+	if want m21-init-sddeadline &&
+		initmut m21-init-sddeadline 's/^#define SD_DEADLINE_MS       10000u$/#define SD_DEADLINE_MS       3000u \/* MUTANT *\//' \
+			-DFROG2000_TEST_SD_HIDE_MS=60000u; then
+		mut m21-init-sddeadline 1 'FAIL init gave up' env FROG2000_ASD="$MUT/m21-init-sddeadline.asd" \
+			python3 "$HERE/qemu/os_gates.py" sdnocard --image-init --name mut-m21-os-sdnocard
+	fi
+	scrmut() { # name screen-binary reason
+		if python3 "$FROG2000/tools/asdvariant.py" variant "$ASD" "$MUT/$1.asd" \
+			--put "/usr/sbin/sf2000-screen=$2" >"$MUT/$1.variant.log" 2>&1; then
+			mut "$1" 1 "$3" env FROG2000_ASD="$MUT/$1.asd" \
+				python3 "$HERE/qemu/os_gates.py" splash --name "mut-$1-os-splash"
+		else
+			notbuilt "$1" "variant failed: $(cat "$MUT/$1.variant.log")"
+		fi
+	}
+	if want m17-screen-frog2k; then
+		if [ -f "$OUT/os/screen/sf2000-screen.frog2k" ]; then
+			scrmut m17-screen-frog2k "$OUT/os/screen/sf2000-screen.frog2k" 'FAIL no console frame'
+		else
+			notbuilt m17-screen-frog2k "no $OUT/os/screen/sf2000-screen.frog2k (os/screen/build.sh)"
+		fi
+	fi
+	if want m18-screen-litboot; then
+		if FROG2000_SCREEN_SED='s/^\tbacklight_set(frog2000_splash_mode ? 0 : 1);$/\tbacklight_set(1); \/* MUTANT *\//' \
+			OUT=$OUT "$FROG2000/os/screen/build.sh" "$MUT/m18-screen-litboot" >"$MUT/m18-screen-litboot.build.log" 2>&1; then
+			scrmut m18-screen-litboot "$MUT/m18-screen-litboot" 'FAIL exactly one backlight switch-on|FAIL the first lit picture'
+		else
+			notbuilt m18-screen-litboot "does not build: $MUT/m18-screen-litboot.build.log"
+		fi
+	fi
+	if want m24-init-noerrhold &&
+		initmut m24-init-noerrhold 's|^\tsplash_hold();$|\tif (0) splash_hold(); /* MUTANT */|'; then
+		mut m24-init-noerrhold 1 "FAIL init's error screen" env FROG2000_ASD="$MUT/m24-init-noerrhold.asd" \
+			python3 "$HERE/qemu/os_gates.py" exit5 --screen own --name mut-m24-os-exit5-ownscreen
+	fi
+	lmut() { # name sed-expression check-args... -> the check on a variant with the mutant launcher
+		n=$1 expr=$2; shift 2
+		if ! FROG2000_LAUNCHER_SED="$expr" OUT=$OUT "$FROG2000/launcher/build.sh" "$MUT/$n" \
+			>"$MUT/$n.build.log" 2>&1; then
+			notbuilt "$n" "does not build: $MUT/$n.build.log"
+			return 1
+		fi
+		python3 "$FROG2000/tools/asdvariant.py" variant "$ASD" "$MUT/$n.asd" \
+			--put "/usr/bin/frog2000-launcher=$MUT/$n" >"$MUT/$n.variant.log" 2>&1 || {
+			notbuilt "$n" "variant failed: $(cat "$MUT/$n.variant.log")"; return 1; }
+		return 0
+	}
+	if want m22-launcher-nohold &&
+		lmut m22-launcher-nohold 's/^\tif (splash_hold()) {$/\tif (0 \&\& splash_hold()) { \/* MUTANT *\//'; then
+		mut m22-launcher-nohold 1 'FAIL the splash is lit for at least 2000 ms' env FROG2000_ASD="$MUT/m22-launcher-nohold.asd" \
+			python3 "$HERE/qemu/os_gates.py" splash --name mut-m22-os-splash
+	fi
+	if want m23-launcher-holdalways &&
+		lmut m23-launcher-holdalways '/^static uint64_t splash_hold(void)$/,/^}$/s/^\t\treturn 0;$/\t\t{ sleep_until(now_us() + L_SPLASH_HOLD_US); return L_SPLASH_HOLD_US; } \/* MUTANT *\//'; then
+		mut m23-launcher-holdalways 1 "FAIL the relaunched launcher's first frame" env FROG2000_ASD="$MUT/m23-launcher-holdalways.asd" \
+			python3 "$HERE/qemu/os_gates.py" relaunch --name mut-m23-os-relaunch
+	fi
+	if want m25-launcher-nolitfallback &&
+		lmut m25-launcher-nolitfallback '/^static void splash_show(void)$/,/^}$/s/^\tif (!B.lit_us) {$/\tif (0) { \/* MUTANT *\//'; then
+		mut m25-launcher-nolitfallback 1 'FAIL \[noflag\]' env FROG2000_ASD="$MUT/m25-launcher-nolitfallback.asd" \
+			python3 "$HERE/qemu/os_gates.py" nolit --name mut-m25-os-nolit
+	fi
+	if want m26-init-nobootrecord &&
+		initmut m26-init-nobootrecord 's|^\t\t\twrite_boot_record(now_ms());$|\t\t\tif (0) write_boot_record(now_ms()); /* MUTANT */|'; then
+		mut m26-init-nobootrecord 1 'FAIL the splash is lit for at least 2000 ms' env FROG2000_ASD="$MUT/m26-init-nobootrecord.asd" \
+			python3 "$HERE/qemu/os_gates.py" splash --name mut-m26-os-splash
+	fi
+	if want m27-launcher-logalways &&
+		lmut m27-launcher-logalways '/^static void boot_first_frame(void)$/,/^}$/s/^\tif (frog_debug_enabled())$/\tif (1) \/* MUTANT *\//; /^static void boot_log_write(void)$/,/^}$/s/^\tif (!frog_debug_enabled()) {$/\tif (0) { \/* MUTANT *\//'; then
+		mut m27-launcher-logalways 1 'FAIL \[noflag\]' env FROG2000_ASD="$MUT/m27-launcher-logalways.asd" \
+			python3 "$HERE/qemu/os_gates.py" bootlog --name mut-m27-os-bootlog
+	fi
+	if want m28-launcher-logcreate &&
+		lmut m28-launcher-logcreate 's/^\tfd = open(L_BOOT_LOG, O_WRONLY | O_CLOEXEC);.*$/\tfd = open(L_BOOT_LOG, O_WRONLY | O_CREAT | O_CLOEXEC, 0644); \/* MUTANT *\//'; then
+		mut m28-launcher-logcreate 1 'FAIL \[nofile\]' env FROG2000_ASD="$MUT/m28-launcher-logcreate.asd" \
+			python3 "$HERE/qemu/os_gates.py" bootlog --name mut-m28-os-bootlog
+	fi
+	if want m29-launcher-nohandoff &&
+		lmut m29-launcher-nohandoff 's/^\tB\.handoff = B\.lit_us .*;$/\tB.handoff = 1; \/* MUTANT *\//'; then
+		mut m29-launcher-nohandoff 1 'FAIL \[noscreen\]' env FROG2000_ASD="$MUT/m29-launcher-nohandoff.asd" \
+			python3 "$HERE/qemu/os_gates.py" nolit --name mut-m29-os-nolit
+	fi
+	if want m10-dev-nofb; then
+		if python3 "$FROG2000/tools/asdvariant.py" variant "$ASD" "$MUT/m10-dev-nofb.asd" --rm /dev/fb0 \
+			>"$MUT/m10-dev-nofb.variant.log" 2>&1; then
+			mut m10-dev-nofb 1 'frog2000: fb: open failed' env FROG2000_ASD="$MUT/m10-dev-nofb.asd" \
+				python3 "$HERE/qemu/s01_boot.py" --name mut-m10-s01
+		else
+			notbuilt m10-dev-nofb "variant failed: $(cat "$MUT/m10-dev-nofb.variant.log")"
+		fi
+	fi
+fi
+
+# ---- kernel mutations -------------------------------------------------------
+kmut() { # name patch-number reason check-args...
+	name=$1 num=$2 reason=$3; shift 3
+	want "$name" || return 0
+	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then
+		printf 'MUTATION %-18s %-8s %s\n' "$name" NOT-RUN "FROG2000_SKIP_KERNEL_MUTANTS set" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+		return 0
+	fi
+	if ! OUT=$OUT "$FROG2000/os/build.sh" --name="mut-$name" --without-patch="$num" --placeholder \
+		>"$MUT/$name.build.log" 2>&1; then
+		printf 'MUTATION %-18s %-8s %s\n' "$name" NOT-RUN "kernel mutant does not build: $MUT/$name.build.log" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+		return 0
+	fi
+	mut "$name" 1 "$reason" env FROG2000_ASD="$OUT/os/test/mut-$name/bisrv.asd" \
+		python3 "$HERE/qemu/os_gates.py" "$@" --name "mut-$name"
+}
+mkdir -p "$MUT"
+kmut m14-kernel-no0001 0001 'FAIL no SD card poll \(CMD13\)' idle --idle-s 40 --expect-poll-stop yes
+kmut m15-kernel-pre0003 0003 'FAIL no kfault progress' kfault --stall-s 150
+# m19 needs the real launcher (its identity-cache writes): no --placeholder.
+if want m19-kernel-no0005; then
+	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then
+		printf 'MUTATION %-18s %-8s %s\n' m19-kernel-no0005 NOT-RUN "FROG2000_SKIP_KERNEL_MUTANTS set" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+	elif OUT=$OUT "$FROG2000/os/build.sh" --name=mut-m19-kernel-no0005 --without-patch=0005 \
+		>"$MUT/m19-kernel-no0005.build.log" 2>&1; then
+		mut m19-kernel-no0005 1 'share clusters' env FROG2000_ASD="$OUT/os/test/mut-m19-kernel-no0005/bisrv.asd" \
+			python3 "$HERE/qemu/s12_powercut.py" --phase midwrite --name mut-m19-s12-midwrite
+	else
+		printf 'MUTATION %-18s %-8s %s\n' m19-kernel-no0005 NOT-RUN "kernel mutant does not build: $MUT/m19-kernel-no0005.build.log" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+	fi
+fi
+
+echo "mutations: caught $caught of $ran run; not run $notrun (required not run $required_notrun); control $([ $control_bad = 0 ] && echo ok || echo BAD)" | tee -a "$SUMMARY"
+[ "$caught" -eq "$ran" ] && [ "$required_notrun" -eq 0 ] && [ "$control_bad" -eq 0 ]
