@@ -1,0 +1,282 @@
+# Written by artpack.py --write-choices: do not edit.  Game names: No-Intro, CC BY-SA 4.0 (see the README).
+# File names whose release depends on which games have a picture in the art pack, for builds without it.
+# "@" system, checksum of the DAT; system, hash of the loose key, release ("-": the ROM's checksum decides)
+@	gb	ff3452e0
+gb	078c33ef	-
+gb	50b89d18	-
+gb	7fa68b38	-
+gb	968e8251	-
+gb	b5b59b3d	-
+gb	bd654f56	-
+@	gbc	ea05bc2b
+gbc	ab3e49cb	Yu-Gi-Oh! Duel Monsters III - Tri Holy God Advent (World) (Ja) (Early Days Collection)
+gbc	ab3e8d8d	Yu-Gi-Oh! Duel Monsters III - Tri Holy God Advant (Japan)
+gbc	ab3eb798	-
+gbc	c45270cf	Yu-Gi-Oh! Duel Monsters III - Tri Holy God Advant (Japan)
+@	gba	89741474
+gba	0438333a	-
+gba	0438460a	Mega Man - Battle Network (USA)
+gba	0a8277e6	Megaman - Battle Network 3 - White Version (Europe)
+gba	1064ce52	Megaman - Battle Network 6 - Cybeast Falzar (Europe)
+gba	23473c34	Megaman - Battle Network (Europe)
+gba	2df43bb7	Mega Man - Battle Network 4 - Blue Moon (USA)
+gba	2df46767	-
+gba	2e41456b	-
+gba	2e41d03b	Mega Man - Battle Chip Challenge (USA)
+gba	446e9e00	Mega Man - Battle Network 3 - Blue Version (USA)
+gba	446ea570	-
+gba	5a33a710	Mega Man - Battle Network 4 - Red Sun (USA)
+gba	5a33ec60	-
+gba	5f08a3f5	Mega Man - Battle Network 3 - White Version (USA)
+gba	5f08df25	-
+gba	680e95bf	-
+gba	680f804f	Mega Man - Battle Network 5 - Team Protoman (USA)
+gba	6b170543	-
+gba	6b171213	Mega Man - Battle Network 3 - Blue Version (USA)
+gba	73172095	Mega Man - Battle Network 6 - Cybeast Falzar (USA)
+gba	7317fda5	-
+gba	78c20612	Megaman - Battle Network 3 - Blue Version (Europe)
+gba	806410df	Mega Man - Battle Network 2 (USA)
+gba	8064fd0f	-
+gba	826d89e2	Megaman - Battle Network 4 - Blue Moon (Europe)
+gba	90194b68	Megaman - Battle Chip Challenge (Europe)
+gba	957c5416	Megaman - Battle Network 5 - Team Colonel (Europe)
+gba	9730f3d1	Megaman - Battle Network 4 - Red Sun (Europe)
+gba	9c0e9063	-
+gba	9c0ea533	Mega Man - Battle Network 5 - Team Colonel (USA)
+gba	bb658a8e	Mega Man - Battle Network 3 - White Version (USA)
+gba	bb659f5e	-
+gba	bceb9f8c	Megaman - Battle Network 5 - Team Protoman (Europe)
+gba	bf545718	Mega Man - Battle Network 6 - Cybeast Gregar (USA)
+gba	bf546a28	-
+gba	cc64cb29	Megaman - Battle Network 3 - Blue Version (Europe)
+gba	db939f2d	Megaman - Battle Network 2 (Europe)
+gba	e3f08bea	Megaman - Battle Network 6 - Cybeast Gregar (Europe)
+gba	f84af799	Megaman - Battle Network 3 - White Version (Europe)
+@	nes	e13d5238
+nes	006fc5c5	-
+nes	00f92c3c	-
+nes	024cf864	-
+nes	02b48270	-
+nes	02b52bc0	-
+nes	04278f74	-
+nes	046e828a	-
+nes	0547af80	-
+nes	06c8434e	-
+nes	06c85b27	-
+nes	079a7b1d	-
+nes	07bb255b	-
+nes	0825dcca	-
+nes	08c51315	-
+nes	092a05f8	-
+nes	092a06ab	-
+nes	0a2e9413	-
+nes	0b9bb3b3	-
+nes	0c1bcaf8	-
+nes	0c265a49	-
+nes	0f5b2a32	-
+nes	0fc7b142	-
+nes	117ce486	-
+nes	138f6ef8	-
+nes	15701441	-
+nes	161000b6	-
+nes	1647b863	-
+nes	166f2a10	-
+nes	18690b3b	-
+nes	19dc575f	-
+nes	1d10405b	-
+nes	1daa6336	-
+nes	1fcfb4a5	-
+nes	2003e63d	-
+nes	2037aa59	-
+nes	224fd15c	-
+nes	23093c7a	-
+nes	232db6a4	-
+nes	24eeb78a	-
+nes	25334393	-
+nes	25b8d73b	-
+nes	271c4801	-
+nes	29852e1e	-
+nes	2bccaf07	-
+nes	2bdd7140	-
+nes	2db01f64	-
+nes	2deb5308	-
+nes	2dfa9bbc	-
+nes	2ecdfadc	-
+nes	2ed42172	-
+nes	3191a48e	-
+nes	34cb46ab	-
+nes	3517c885	-
+nes	38b448da	-
+nes	38c337f9	-
+nes	3c6ef5ea	-
+nes	3db08c69	-
+nes	3ed5a267	-
+nes	3f4ff19c	-
+nes	40451fab	-
+nes	405c06df	-
+nes	4325fcbe	-
+nes	43540026	-
+nes	4495b6f9	-
+nes	44a71384	-
+nes	454ade3d	-
+nes	46013a00	-
+nes	48db7c85	-
+nes	49cb4167	-
+nes	4a1676e8	-
+nes	4b2cc720	-
+nes	4c4b8762	-
+nes	4d1495e4	-
+nes	4dbf184c	-
+nes	5024cfff	-
+nes	50dc9766	-
+nes	50eced98	-
+nes	51c29ca8	-
+nes	527fb8d6	-
+nes	52a525c8	-
+nes	56e84f7a	-
+nes	5897bb17	-
+nes	59cb8e0c	-
+nes	5a00bc8e	-
+nes	5a196053	-
+nes	5cc187be	-
+nes	5ec7562e	-
+nes	5fb3f718	-
+nes	60bbb21a	-
+nes	60d1fbfb	-
+nes	60dfcd03	-
+nes	614baa4f	-
+nes	617e9e72	-
+nes	61e18327	-
+nes	6271b896	-
+nes	62d5d6e3	-
+nes	6349be82	-
+nes	638fec66	-
+nes	654a7c64	Rodland (Europe)
+nes	66417952	-
+nes	6720e24d	-
+nes	691b5402	-
+nes	696be9ee	-
+nes	6b611f84	-
+nes	6b8d93fa	-
+nes	6da16d7d	-
+nes	6de4e6f8	-
+nes	6dfcf94a	-
+nes	757b230c	-
+nes	75836aed	-
+nes	761a3704	-
+nes	79f28c83	-
+nes	7aafed4f	-
+nes	7b763d1b	-
+nes	7bc2e003	-
+nes	7cad544e	Rod Land (World) (Retro-Bit) (256KiB)
+nes	7caddbf4	-
+nes	7dc8509b	-
+nes	7ed4b658	-
+nes	7f161663	-
+nes	80fb3eb4	-
+nes	820ec9f0	-
+nes	82faa314	-
+nes	84a90deb	-
+nes	8880b3a7	-
+nes	895c3aee	-
+nes	8a72a6fa	-
+nes	8bc519f0	-
+nes	8ea109ad	-
+nes	8f452d86	-
+nes	8fde7a6e	-
+nes	94cb3b52	-
+nes	96e0e4fa	Gimmick! (Japan) (En)
+nes	97fee83d	-
+nes	98c9c440	-
+nes	9ca937cf	-
+nes	a1ef465a	-
+nes	a4a31969	-
+nes	a68b1861	-
+nes	a68b3484	-
+nes	a9601fe1	-
+nes	a9fce4e0	-
+nes	ac2ec414	-
+nes	ac9cee29	-
+nes	ad57a3cf	-
+nes	af4eece1	-
+nes	b04acded	-
+nes	b26697df	-
+nes	b2f9272b	-
+nes	b44dafc3	-
+nes	b50af9e6	-
+nes	b706f868	-
+nes	b91b5f41	-
+nes	b9965f6d	-
+nes	ba9b4ac6	-
+nes	bbe4b32e	-
+nes	bc0877ff	-
+nes	bca60aff	-
+nes	be15a87e	-
+nes	bf42250e	-
+nes	c134fe89	-
+nes	c1d17bed	-
+nes	c282f3c8	-
+nes	c2de27c5	-
+nes	c41c67b3	-
+nes	c8608b71	-
+nes	cbbe9b35	-
+nes	cc5dce7e	-
+nes	ceb6d9fe	-
+nes	ceb74937	Gimmick (USA) (Limited Run Games)
+nes	d088c139	-
+nes	d10d88a2	-
+nes	d29db5f5	-
+nes	d3c505ec	-
+nes	d411e3ea	-
+nes	d535335b	-
+nes	d546f739	-
+nes	d5cd5045	-
+nes	d6ae3c1a	-
+nes	da0d2015	-
+nes	db65f41f	-
+nes	dcb68499	-
+nes	de702424	-
+nes	deb013c6	-
+nes	dee946f7	-
+nes	df6f704e	-
+nes	e06d452c	-
+nes	e06d48cb	-
+nes	e1d8bc95	-
+nes	e27c13d5	-
+nes	e2f74678	-
+nes	e37add1c	-
+nes	e5a63744	-
+nes	e657627b	-
+nes	e78a1e95	-
+nes	e8c221b1	-
+nes	e9176e8a	-
+nes	e9d522ff	-
+nes	e9e62add	-
+nes	ea5fa1c3	-
+nes	eb910ac2	-
+nes	ecc253b9	-
+nes	ed58458b	-
+nes	ed5e5279	-
+nes	edecf25f	-
+nes	ee838801	-
+nes	efd5211c	-
+nes	f28c8919	-
+nes	f4af7754	-
+nes	f4e76fca	-
+nes	f6b14a9c	-
+nes	f7970d54	-
+nes	f7c5e108	-
+nes	f8aa8b10	-
+nes	f8ecb313	-
+nes	fa4bbe42	-
+nes	facd5031	-
+nes	fcb23df0	-
+nes	fd215a42	-
+nes	fd2cdfbc	-
+nes	fd9907ca	-
+nes	fe7df66a	-
+nes	fe94c564	-
+@	snes	ad712dfb
+snes	18250ef5	-
+@	genesis	50209c87
