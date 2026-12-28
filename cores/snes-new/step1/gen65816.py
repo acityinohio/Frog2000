@@ -3,7 +3,7 @@
 """gen65816.py > cpu65816.S: writes a 65816 loop in MIPS assembly.  A test piece for speed (issue 37, step 1).
 
 Written from the instruction tables of the W65C816S data sheet; what it does is compared with
-ref65816.h, instruction by instruction.  No source of an emulator was read for it.
+cpu.h, instruction by instruction.  No source of an emulator was read for it.
 
 The design, made for a cache of 16 KiB in 2 ways where a miss costs as much as 80 instructions:
 - An instruction's code starts at TABLE + opcode * 32, so finding it needs no load, only one "ins".
@@ -12,7 +12,7 @@ The design, made for a cache of 16 KiB in 2 ways where a miss costs as much as 8
   not in WRAM), so no instruction ever asks for them.  REP and SEP change a bit of the pointer.
 - All registers of the 65816 are in registers.  N and Z are one register: the last result, at the top.
 - One register counts the clocks to the next event down; every instruction ends with that check.
-- What is rare goes to ref65816.h: decimal mode, emulation mode, BRK, RTI, block moves and so on.
+- What is rare goes to cpu.h: decimal mode, emulation mode, BRK, RTI, block moves and so on.
 """
 import sys
 

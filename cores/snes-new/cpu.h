@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  *
- * ref65816.h: a plain 65816, one bus access after the other.  It is not made to be fast: it is
- * what the assembly loop (gen65816.py) is checked against, and it does the instructions that the
+ * cpu.h: a plain 65816, one bus access after the other.  It is the processor of the simple
+ * core, and what the assembly loop of step1/ is checked against; it does the instructions that the
  * loop leaves to it.
  *
  * Written from: the instruction tables of the W65C816S data sheet (what each instruction does, its
@@ -15,11 +15,17 @@
  */
 #include <stdint.h>
 
+#ifndef CPU_H
+#define CPU_H
 typedef struct {
 	uint16_t a, x, y, s, d, pc;
 	uint8_t db, pb, p, e;
 	uint8_t stopped, waiting;
 } ref_t;
+#endif
+
+#if defined(BUS_R) && !defined(CPU_CODE)	/* the code, once, for whoever has a bus */
+#define CPU_CODE
 
 enum { FC = 1, FZ = 2, FI = 4, FD = 8, FX = 16, FM = 32, FV = 64, FN = 128 };
 
@@ -589,3 +595,4 @@ static void ref_step(ref_t *c)
 	case 0xdb: BUS_IDLE(); BUS_IDLE(); c->stopped = 1; break;
 	}
 }
+#endif

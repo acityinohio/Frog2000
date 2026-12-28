@@ -4,7 +4,7 @@ Two small programs that answer one question: can a new core be faster than the p
 
 | File | What it is |
 |---|---|
-| `ref65816.h` | the 65816 in plain C, every bus access included. The reference |
+| `../cpu.h` | the 65816 in plain C, every bus access included. The reference |
 | `gen65816.py`, `glue.h` | writes the 65816 loop in MIPS assembly; the C side of it |
 | `play.c` | plays the recorded work of a scene through either of the two, and compares the end |
 | `fuzz.c` | random single instructions, assembly against reference |

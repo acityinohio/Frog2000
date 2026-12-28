@@ -13,7 +13,7 @@ static void bi(void) { if (nlog < 16384) { log_[nlog].a = ~0u; log_[nlog++].v = 
 #define BUS_R(a) br(a)
 #define BUS_W(a, v) bw(a, v)
 #define BUS_IDLE() bi()
-#include "ref65816.h"
+#include "../cpu.h"
 static uint32_t g(FILE *f) { uint32_t v; if (fread(&v, 4, 1, f) != 1) exit(3); return v; }
 int main(int n, char **v)
 {

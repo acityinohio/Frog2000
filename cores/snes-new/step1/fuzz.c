@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * fuzz.c: the same random instruction in the same random state, once by ref65816.h and once by the
+ * fuzz.c: the same random instruction in the same random state, once by cpu.h and once by the
  * assembly; registers, clocks and memory must be equal.  fuzz [CASES FOR EACH OPCODE AND MODE] [SEED] */
 #include <stdio.h>
 #include "glue.h"

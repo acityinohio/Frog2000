@@ -53,7 +53,7 @@ static inline void bus_w(uint32_t a, uint8_t v)
 #define BUS_R(a) bus_r(a)
 #define BUS_W(a, v) bus_w(a, v)
 #define BUS_IDLE() (void)(st.cy -= 6)
-#include "ref65816.h"
+#include "../cpu.h"
 
 static ref_t rc;		/* the registers while all goes through the reference */
 
