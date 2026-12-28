@@ -3,8 +3,7 @@
 #
 # cores/pce_fast/build.sh: Beetle PCE Fast (PC Engine, TurboGrafx-16) for Frog2000.
 #
-# A candidate, measured for the issue "Add PC Engine / TurboGrafx-16": no
-# player, launcher or card uses it yet.  README.md in this directory has the numbers.
+# README.md in this directory has the patches, the gate and the numbers.
 #
 # Contract (cores/common.sh):
 #   default      $OUT/cores/pce_fast.a + .info + .flags; frogbench

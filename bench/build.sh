@@ -66,7 +66,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 BASELINE_DIR=${BASELINE_DIR:-$FROG2000/build/baseline}
 BASELINES=${BENCH_BASELINES-"frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 \
 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2"}   # BENCH_BASELINES= : none
-CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore"
+CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast"
 FROG2000_OUT=$OUT
 export OUT FROG2000_OUT TC FROG2000_WORK="$WORK"
 
@@ -191,7 +191,7 @@ base_archive_for() { # CORE -> baseline archive path
 }
 lock_for() { # CORE -> the lock the core's own build.sh holds around its links
 	case $1 in
-	picodrive|quicknes) echo "$OUT/cores/.lrc-link.lock" ;;
+	picodrive|quicknes|pce_fast) echo "$OUT/cores/.lrc-link.lock" ;;
 	*) echo "$OUT/cores/.$1-link.lock" ;;
 	esac
 }

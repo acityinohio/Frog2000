@@ -20,7 +20,7 @@
 #             fallback image   --fallback  ASD_FALLBACK  $OUT/os/fallback/bisrv.asd
 #             players          --players   PLAYER_DIR    $OUT/player
 #                              frog2000-<core> for CORES (default: gambatte
-#                              gpsp_multicore quicknes snes9x2005 picodrive)
+#                              gpsp_multicore quicknes snes9x2005 picodrive pce_fast)
 #             (the launcher lives inside the boot image)
 #   --dev     benchmark        --bench-bin BENCH_BIN_DIR $OUT/bench/device
 #                              frogbench-run and frogbench-*-frog2000 from there,
@@ -113,7 +113,7 @@ fi
 ASD_MAIN=${ASD_MAIN:-$ASDS/bisrv.asd}
 ASD_FALLBACK=${ASD_FALLBACK:-}
 PLAYER_DIR=${PLAYER_DIR:-$OUT/player}
-CORES=${CORES:-gambatte gpsp_multicore quicknes snes9x2005 picodrive}
+CORES=${CORES:-gambatte gpsp_multicore quicknes snes9x2005 picodrive pce_fast}
 BENCH_BIN_DIR=${BENCH_BIN_DIR:-$OUT/bench/device}
 BENCH_BASELINE_DIR=${BENCH_BASELINE_DIR:-$FROG2000/build/baseline}
 BENCH_BASELINES=${BENCH_BASELINES-frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2}
@@ -299,7 +299,7 @@ for f in "$TITLES_DIR"/*.db; do
 	cp "$f" "$T/system/titles/"; nt=$((nt + 1))
 done
 if [ "$nt" -gt 0 ]; then
-	for sys in gb gbc gba nes snes genesis sms gg; do
+	for sys in gb gbc gba nes snes genesis sms gg pce; do
 		[ -f "$T/system/titles/$sys.db" ] ||
 			missing_required "title database $sys" "$TITLES_DIR/$sys.db (the others are there)"
 	done
@@ -352,6 +352,7 @@ core_licence() { # core -> "file|dest|description" lines
 	picodrive) echo "$DEPS/picodrive/COPYING|core-picodrive-COPYING.txt|PicoDrive (non-commercial licence: may not be sold or used commercially), frog2000-picodrive" ;;
 	snes9x2005) echo "$DEPS/snes9x2005/copyright|core-snes9x2005-copyright.txt|Snes9x 2005 (Snes9x licence: personal non-commercial use; libretro port notices), frog2000-snes9x2005" ;;
 	gpsp_multicore) echo "$DEPS/gpsp_multicore/COPYING|core-gpsp_multicore-COPYING.txt|gpSP multicore (GPL-2.0), frog2000-gpsp_multicore" ;;
+	pce_fast) echo "$DEPS/pce_fast/COPYING|core-pce_fast-COPYING.txt|Beetle PCE Fast, from Mednafen (GPL-2.0-or-later), frog2000-pce_fast" ;;
 	esac
 }
 for core in $CORES; do
@@ -382,12 +383,18 @@ comments() {
 	awk -v n="$1" '!on && /\/\*/ { on = 1 } on { print } on && /\*\// { on = 0; if (++k == n) exit }' "$2" |
 		LC_ALL=C tr -d '\r' | iconv -c -t ASCII//TRANSLIT 2>/dev/null
 }
-P=$DEPS/picodrive Q=$DEPS/quicknes/nes_emu G=$DEPS/gambatte/libgambatte/libretro
+P=$DEPS/picodrive Q=$DEPS/quicknes/nes_emu G=$DEPS/gambatte/libgambatte/libretro M=$DEPS/pce_fast/mednafen
 if [ -f "$T/system/cores/frog2000-picodrive" ]; then
 	lic "$P/platform/common/tremor/COPYING" "core-picodrive-tremor-COPYING.txt" "Tremor (Xiph.Org, BSD), inside frog2000-picodrive" ||
 		missing_required "Tremor licence" "$P/platform/common/tremor/COPYING"
 	lic "$P/pico/sound/emu2413/LICENSE" "core-picodrive-emu2413-LICENSE.txt" "emu2413 (Mitsutaka Okazaki, MIT), inside frog2000-picodrive" ||
 		missing_required "emu2413 licence" "$P/pico/sound/emu2413/LICENSE"
+fi
+if [ -f "$T/system/cores/frog2000-pce_fast" ]; then
+	lic "$M/tremor/COPYING" "core-pce_fast-tremor-COPYING.txt" "Tremor (Xiph.Org, BSD), inside frog2000-pce_fast" ||
+		missing_required "Tremor licence" "$M/tremor/COPYING"
+	lic "$TC/share/licenses/uClibc-ng/COPYING.LIB" "core-pce_fast-LGPL-2.1.txt" "Beetle PCE Fast: LGPL-2.1 text for blargg's Blip_Buffer" ||
+		missing_required "Blip_Buffer LGPL text" "$TC/share/licenses/uClibc-ng/COPYING.LIB"
 fi
 {
 	echo "Notices of parts inside the emulator cores, from their source files"
@@ -395,7 +402,9 @@ fi
 		"picodrive 1 $P/pico/carthw/eeprom_spi.c" "picodrive 1 $P/pico/pico/xpcm.c" \
 		"picodrive 1 $P/cpu/sh2/mame/sh2.c" "picodrive 1 $P/cpu/cz80/cz80.c" \
 		"picodrive 1 $P/zlib/zlib.h" "picodrive 2 $P/pico/sound/ym2612.c" \
-		"gambatte 1 $G/blipper.c" "gambatte 1 $G/cc_resampler.h" "quicknes 2 $Q/emu2413.cpp" "quicknes 2 $Q/nes_ntsc.cpp"; do
+		"gambatte 1 $G/blipper.c" "gambatte 1 $G/cc_resampler.h" "quicknes 2 $Q/emu2413.cpp" "quicknes 2 $Q/nes_ntsc.cpp" \
+		"pce_fast 1 $M/sound/Blip_Buffer.c" "pce_fast 1 $M/pce_fast/pcecd.c" "pce_fast 1 $M/cdrom/lec.c" \
+		"pce_fast 1 $M/cdrom/l-ec.c" "pce_fast 1 $M/cdrom/CDUtility.c"; do
 		set -- $x
 		[ -f "$T/system/cores/frog2000-$1" ] || continue
 		if [ -f "$3" ]; then

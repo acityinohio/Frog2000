@@ -41,6 +41,9 @@ uint32_t frog_padmap_used(int sys)
 	case FROG_SYS_SMS:
 	case FROG_SYS_GG:
 		return DPAD | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;
+	case FROG_SYS_PCE:
+		/* X, Y, L, R only count for Street Fighter II, whose pad has six buttons */
+		return FROG_BTN_ALL;
 	case FROG_SYS_GB:
 	case FROG_SYS_GBC:
 	case FROG_SYS_NES:

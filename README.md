@@ -3,7 +3,7 @@
 Frog2000 is an opinionated fork of [frog2k-linux](https://github.com/axgdev/frog2k-linux)
 for the Data Frog SF2000. It turns the console into one thing: an optimized and
 streamlined way to play Game Boy, Game Boy Color, Game Boy Advance, NES,
-Super NES, Genesis / Mega Drive, Master System and Game Gear games.
+Super NES, Genesis / Mega Drive, Master System, Game Gear and PC Engine games.
 
 <p>
 <img src="docs/images/start.png" width="320" alt="Start screen: a frog, the name Frog2000 and six small consoles">
@@ -138,6 +138,7 @@ How to read this:
 | Genesis / Mega Drive | PicoDrive | `.gen` `.md` `.bin` `.smd` | `/rom/genesis` |
 | Master System | PicoDrive | `.sms` | `/rom/sms` |
 | Game Gear | PicoDrive | `.gg` `.sms` | `/rom/gg` |
+| PC Engine / TurboGrafx-16 | Beetle PCE Fast | `.pce` | `/rom/pce` |
 
 `.zip` works everywhere, `.7z` and `.rar` do not. No BIOS file is needed.
 
@@ -157,7 +158,7 @@ You need a micro SD card formatted as FAT32 and a card reader.
 2. Unzip `Frog2000-sdcard.zip` onto the top level of the card. `/bios` must
    hold only the one file `BISRV.ASD`.
 3. Make a folder `rom` and in it `gb`, `gbc`, `gba`, `nes`, `snes`, `genesis`, `sms`, `gg`,
-   as you need them. Put your own games there.
+   `pce`, as you need them. Put your own games there.
 4. Put the card into the console and switch it on.
 
 The card file is on the [releases page](../../releases) once there is a release;
@@ -180,6 +181,10 @@ or bad.
 - Master System and Game Gear are new. They have been tested on a computer only, not on a
   console yet. Light guns, paddles and the 3D glasses do not work, and a few Game Gear
   baseball games cannot keep their own saves; save states work.
+- PC Engine is new too and has been tested on a computer only. By the simulator most games
+  should run at full speed; nobody has measured it yet. Only games on cards (HuCards) work, not
+  those on CD and not those for the SuperGrafx. Games with a wide picture (more than 320
+  points in a line) show the tear, the others do not.
 - The battery levels are from the community's scale and not checked with a meter.
 - The drawing chip used to stop now and then in the middle of long work. We do not know
   why. The player now gives it short pieces, and it has not stopped since on our console. If
@@ -257,7 +262,7 @@ the archive.
   [frontend](https://github.com/axgdev/frog2k-linux-frontend), from which our player
   began, its toolchain and its QEMU board.
 - The authors of **Gambatte**, **gpSP** and gpSP multicore, **QuickNES** (and Nes_Emu),
-  **Snes9x** and Snes9x 2005, and **PicoDrive**, and
+  **Snes9x** and Snes9x 2005, **PicoDrive**, and **Mednafen** with Beetle PCE Fast, and
   [libretro](https://www.libretro.com), whose versions of them we use.
 - **No-Intro** and the libretro database for the game titles, and libretro-thumbnails
   for the pictures the art pack tool fetches.

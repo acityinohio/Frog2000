@@ -41,17 +41,19 @@ MENU = 'START+SELECT'
 SYSTEMS = (('gb', 'Gameboy', 'gb', 'gambatte', 1), ('gbc', 'Gameboy Color', 'gbc', 'gambatte', 1),
            ('gba', 'Gameboy Advance', 'gba', 'gpsp_multicore', 0x10004), ('nes', 'NES', 'nes', 'quicknes', 1),
            ('snes', 'SNES', 'sfc', 'snes9x2005', 3), ('genesis', 'Sega Genesis', 'bin', 'picodrive', 1),
-           ('sms', 'Master System', 'sms', 'picodrive', 1), ('gg', 'Game Gear', 'gg', 'picodrive', 1))
+           ('sms', 'Master System', 'sms', 'picodrive', 1), ('gg', 'Game Gear', 'gg', 'picodrive', 1),
+           ('pce', 'PC Engine', 'pce', 'pce_fast', 1))
 # The free programs (tools/pr-roms.tsv) that are really played: two for each system.  CART: one of the cartridges of
 # tools/pr-carts.py, another kind with each seed; the program on it knows its save and says when something is wrong with it.
 CART = 'a cartridge of our own'
 PLAYED = {'gb': ('shock-lobster.gb', CART), 'gbc': ('crossconnect.gbc', CART),
           'gba': ('meteorain-gba-jam-2021.gba', 'attack-on-voxelburg.gba'), 'nes': ('novathesquirrel.nes', CART),
           'snes': ('gothicvania.sfc', 'superbossgaiden.sfc'), 'genesis': ('miniplanets.bin', CART),
-          'sms': ('gravitybeam.sms', CART), 'gg': (CART, CART)}         # (no free Game Gear game has a home we can fetch it from)
+          'sms': ('gravitybeam.sms', CART), 'gg': (CART, CART),          # (no free Game Gear game has a home we can fetch it from)
+          'pce': ('sample3.pce', CART)}
 SAVING = set(PLAYED)       # in every system at least one of them has a battery
 # files that the software may write on its own
-OWN = re.compile(r'system/(ui/ui\.dat|cache/(gb|gbc|gba|nes|snes|genesis|sms|gg)\.ids|frog2000-log\.txt)')
+OWN = re.compile(r'system/(ui/ui\.dat|cache/(gb|gbc|gba|nes|snes|genesis|sms|gg|pce)\.ids|frog2000-log\.txt)')
 PIC = 24608
 
 
@@ -286,7 +288,7 @@ def make_card(r):
     count = 0
     for n, (sid, folder, ext, core, abi) in enumerate(SYSTEMS):
         # lists shorter and longer than one screen, than 900, than 2000; names that sort everywhere
-        fakes = r.randint(*((905, 1300), (300, 899), (901, 999), (905, 1100), (2050, 2600), (905, 1023), (300, 899), (901, 999))[n])
+        fakes = r.randint(*((905, 1300), (300, 899), (901, 999), (905, 1100), (2050, 2600), (905, 1023), (300, 899), (901, 999), (905, 1100))[n])
         for i in range(fakes):
             w = ' '.join(r.choice(('Moon', 'Pixel', 'Turbo', 'Garden', 'Iron', 'Tiny', 'Ghost', 'Lemon', 'Été', 'River', 'Quest', 'II'))
                          for _ in range(r.randint(1, 5)))

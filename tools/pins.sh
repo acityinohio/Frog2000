@@ -15,6 +15,7 @@ deps/quicknes                https://github.com/libretro/QuickNES_Core.git      
 deps/snes9x2005              https://github.com/libretro/snes9x2005.git              b60356971fc9caae02cd0853676dced886a08be7
 deps/picodrive               https://github.com/libretro/picodrive.git               f0d4a0118a9733a1f10bce5a4ac772c474f9300d
 deps/gpsp_multicore          https://github.com/tzubertowski/gpsp_multicore.git      63dd94953c27bb2664872331bbc7f212a088db4b
+deps/pce_fast                https://github.com/libretro/beetle-pce-fast-libretro.git 2e08e70fdb558ad865b738d48ffab5b03c4716e7
 '
 # a second state of libretro-common: the headers PicoDrive and gpSP are built with
 LRC_CORES_REV=e2e3eccfd245a04771e6a435320b42234c8cc4d7

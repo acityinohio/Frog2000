@@ -364,7 +364,7 @@ static void draw_all(void)
 					       "On a computer, make a folder \"rom\" on",
 					       "the SD card. In it, make one folder",
 					       "per system and put the games there:",
-					       "gb gbc gba nes snes genesis sms gg" };
+					       "gb gbc gba nes snes genesis sms gg pce" };
 	static const int nogames_f[] = { FROG_FONT_12x24, FROG_FONT_8x16, FROG_FONT_8x16, FROG_FONT_8x16,
 					  FROG_FONT_8x16 };
 	static const uint16_t nogames_c[] = { FROG_C_TEXT, FROG_C_DIM, FROG_C_DIM, FROG_C_DIM,

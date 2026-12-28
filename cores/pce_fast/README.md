@@ -1,6 +1,4 @@
-# Beetle PCE Fast (PC Engine, TurboGrafx-16): a candidate
-
-Not on the card yet: no player, launcher or list of cores names it. This directory builds the core and measures it.
+# Beetle PCE Fast (PC Engine, TurboGrafx-16)
 
 Pinned beetle-pce-fast-libretro `2e08e70f` (GPL-2.0-or-later), then `patches/*.patch` in name order. Flags: `core_flags O2`, the
 processor (`huc6280.c`) with `-Os`: its main function is then 20 KB instead of 42, and the instruction cache has 16.
@@ -14,9 +12,23 @@ It is plain C, with floating point only while it starts. Only card games (HuCard
 | 0002 | `FROGOS_MIX_RUNS` (on) | Background and sprites are mixed four pixels at a time where no sprite is or where all are in front. Bit-exact. |
 | 0003 | `FROGOS_DIRECT_MEM` (on) | The processor reads and writes ROM and RAM without a call through a table. Bit-exact. |
 | 0004 | `FROGOS_SPRITES` (on) | A line looks only at the sprites that are on it, and draws them four pixels at a time. Bit-exact. |
+| 0005 | `FROGOS_AV_ENABLE` (on) | When the player says that nobody sees a frame, its lines are not drawn. Everything a program can notice still happens (sprites that touch or are too many on a line). Sound, memory, states and all other frames are the same. |
+| 0006 | `FROGOS_SF2_PAD` (on) | The card of Street Fighter II gets the pad with six buttons from the start. **A wanted difference**, for this one card: the core knows it by its size. All others keep the pad with two. |
 
 With `BASELINE=1` (no defines, `-O2` for all) `vdc.o`, `huc6280.o` and `libretro.o` are the same byte for byte as from the
 untouched source.
+
+## In the player
+
+- **Buttons:** A is I, B is II, Start is Run. Y, X, L and R are III to VI and only do something in Street Fighter II. The core's turbo fire,
+  which it has on X and Y, is off (`lib/src/frog_coreopts.c`).
+- **Picture:** lines 3 to 242, so always 240, stretched to the screen. Games choose 256, 352 or 512 points a line; the two wide ones are
+  made smaller first and then show the slanted line of the screen (docs/design.md 6.11, "Follow").
+- **Saves:** 2 KiB for every game, where a console with a memory unit has them; 32 KiB for Populous. Each game has its own, so none can fill
+  up the memory of the others. A game that writes nothing leaves no file.
+- **Not in a state:** what is left in the two buffers that make the samples. So the samples after loading are not the same numbers as in the
+  run that saved it. The original core is the same.
+- **Not supported:** CDs, SuperGrafx, more than one pad, the mouse.
 
 ## Speed
 
@@ -57,13 +69,13 @@ python3 cores/pce_fast/test/core.py same build/out/cores/pce_fast-base.a build/o
 ```
 
 `same` compares 1500 frames with each of two scripts of buttons: pictures, sound, memory, states, and a state of the old core in
-both. The four patches passed it on 14 programs.
+both. The first four patches passed it on 14 programs, and `skip` (below) passed on them too.
 
 ## The gate
 
 ```
-sh cores/pce_fast/test/gate.sh                       # builds both cores and compares them, 40 seconds
-sh cores/pce_fast/test/gate.sh --mutants             # also 18 mistakes made on purpose, 4 minutes
+sh cores/pce_fast/test/gate.sh                       # builds both cores and compares them, a minute
+sh cores/pce_fast/test/gate.sh --mutants             # also 23 mistakes made on purpose, 5 minutes
 ROMS="a.pce b.pce" sh cores/pce_fast/test/gate.sh    # with games too
 ```
 
@@ -77,9 +89,12 @@ decide what they do next, so a first difference spreads to everything.
 | sprites | 64 sprites of all sizes anew in every frame: turned, behind, over the edges, more than 16 on a line, sprite 0 on others, line 256 | 0002, 0004 |
 | banks | all kinds of banks with all ways to read and write memory, block moves, over the end of a page and past `0xffff` | 0003 |
 | populous | the same with the 32 KiB of memory of Populous | 0003 |
-| sf2 | the same with 2.5 MiB and the switch of Street Fighter II | 0003 |
+| sf2 | the same with 2.5 MiB and the switch of Street Fighter II; compared with a build that has only 0006 | 0003, 0006 |
 
-`test/mutations` has the 18 mistakes, at least three for each patch. All are caught, each by the program meant for it. The programs
+`core.py skip` plays each program twice, once with every frame drawn and once with 656 of 1500 left out: sound, memory, a state and all
+frames that are drawn must be the same, and those left out must repeat the picture before (0005).
+
+`test/mutations` has the 23 mistakes, at least three for each patch. All are caught, each by the program meant for it. The programs
 say nothing about whether the core is like a real PC Engine: they only compare it with itself before our patches.
 
 ## Programs

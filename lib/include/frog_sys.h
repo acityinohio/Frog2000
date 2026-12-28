@@ -83,6 +83,7 @@ typedef enum {
 	FROG_SYS_GENESIS,
 	FROG_SYS_SMS,
 	FROG_SYS_GG,
+	FROG_SYS_PCE,
 	FROG_SYS_COUNT
 } frog_sys_t;
 
@@ -123,7 +124,7 @@ void frog_save_path(int sys, const char *key, const char *ext /* ".sav"/".sta"/"
 /* Payload capacity used when a battery-save container is created, so an
  * SRAM container never has to grow: max(current SAVE_RAM+RTC size, the
  * system's largest known save): gb/gbc 128 KiB + 64, gba 128 KiB,
- * nes 64 KiB, snes 256 KiB, genesis 64 KiB, sms and gg 32 KiB. */
+ * nes 64 KiB, snes 256 KiB, genesis 64 KiB, sms, gg and pce 32 KiB. */
 size_t frog_sram_cap(int sys, size_t current);
 /* First existing /rom-folder/art/<key>.png|.jpg|.jpeg for sys, any case. */
 int frog_art_path(int sys, const char *rom_dir, const char *key, char *out, size_t n);

@@ -90,6 +90,12 @@ void frog_romcrc_init(frog_romcrc_t *s, int sys, const char *name, uint64_t size
 			s->skip = 512;
 		}
 		break;
+	case FROG_SYS_PCE:
+		if (size > 512 && size % 8192 == 512) {
+			s->mode = FROG_CRC_SKIP;
+			s->skip = 512;
+		}
+		break;
 	default:
 		break;
 	}

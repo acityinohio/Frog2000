@@ -66,7 +66,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 FROG2000_OUT=$OUT
 export OUT FROG2000_OUT
 BASELINE_DIR=${BASELINE_DIR:-$FROG2000/build/baseline}
-CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore"
+CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast"
 BASELINES="frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 \
 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2"
 QEMU=${FROG2000_QEMU_USER:-$FROG2000/build/in/qemu-user/inst/bin/qemu-mipsel}
@@ -87,7 +87,7 @@ summary() {
 }
 lock_for() {
 	case $1 in
-	picodrive|quicknes) echo "$OUT/cores/.lrc-link.lock" ;;
+	picodrive|quicknes|pce_fast) echo "$OUT/cores/.lrc-link.lock" ;;
 	*) echo "$OUT/cores/.$1-link.lock" ;;
 	esac
 }

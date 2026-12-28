@@ -77,6 +77,7 @@ allowed files. Programs make the folders they need.
 | genesis | genesis, segagenesis, md, megadrive | .gen .md .bin .smd | picodrive |
 | sms | sms, mastersystem, segamastersystem, markiii, segamarkiii | .sms | picodrive |
 | gg | gg, gamegear, segagamegear | .gg .sms | picodrive |
+| pce | pce, pcengine, tg16, turbografx16, turbografx | .pce | pce_fast |
 
 A `.zip` works in every folder; one for Game Boy may hold any of the three Game Boy types. PicoDrive chooses between Master System and
 Game Gear by the ending: the few Game Gear cartridges that hold a Master System game are called `.sms`, so the folder `gg` takes them too.
@@ -340,6 +341,7 @@ two in a row. A pacer that is late starts a new count; it does not run after the
 | Super NES, Genesis | as the game sets it | full |
 | Master System | 256 x 192, 224 or 240; 248 wide when the game hides the left column | full |
 | Game Gear | 160 x 144 | full |
+| PC Engine | 256, 352 or 512 wide as the game sets it, always 240 high | full |
 
 The full screen has the shape of the television these consoles were made for. The drawing engine scales with smooth filtering. No frame is copied by the CPU.
 
@@ -384,6 +386,8 @@ that one refresh of the panel shows the same game picture on both sides of the l
 - A page is drawn with two lists for the engine, first the picture, then the strips: long single lists can lose copies [MODEL].
 - A few pixels of some pages are read back and compared. If strips do not arrive, or the scan line cannot be read, or the engine fails, Follow goes off until the next game, and pages are whole
   pictures. The log says why (`follow=`).
+- A picture that is larger than the screen needs a step of its own to become smaller and leaves no room for the strips. Its page is drawn whole, with the line. PC Engine games with
+  352 or 512 points in a line are the ones where it matters.
 
 **Tear check** (`player/tearcheck.h`): a test picture with 13 positions of the seam, for finding the right position from a film of the screen (`test/tools/tearfilm.py`). On the measured console
 the computed position was right.
@@ -432,6 +436,16 @@ splash; the sound clock runs on in silence. A processor model without the forbid
 PicoDrive runs Genesis, Master System and Game Gear games.
 
 Mono sound (Gambatte, PicoDrive), 32 kHz (QuickNES), cheaper conversion of pixels, no drawing of frames that are not shown, skipped waiting loops (QuickNES).
+
+### 7.4 Beetle PCE Fast
+
+PC Engine games on cards. The core has the code for CD games too, but the launcher does not take their files.
+
+- A tile is decoded when it is drawn, not when a byte of it is written; background and sprites are mixed four pixels at a time where only one of them is there; a line looks only at
+  its own sprites; the processor reads ROM and RAM without a call.
+- Frames that are not shown are not drawn.
+- The two buttons of the console are A and B. The core has turbo fire on X and Y; it is off. The card of Street Fighter II gets the pad with six buttons, which no other game expects.
+- Every game has the 2 KiB of a memory unit, in a file of its own; Populous has the 32 KiB of its card. A game that writes nothing there leaves no file.
 
 ## 8. Benchmark
 

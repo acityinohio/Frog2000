@@ -23,17 +23,7 @@ spec = importlib.util.spec_from_file_location('prcarts', TOP + '/tools/pr-carts.
 prcarts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prcarts)
 
-# name of the operation: '#' a number, 'z' zero page, 'x' 'y' indexed, ')' over a pointer in zero page
-OPS = {k: (bytes([c]), n) for k, c, n in (
-    ('sei', 0x78, 0), ('cli', 0x58, 0), ('cld', 0xd8, 0), ('csh', 0xd4, 0), ('txs', 0x9a, 0), ('tax', 0xaa, 0), ('tay', 0xa8, 0), ('txa', 0x8a, 0),
-    ('inx', 0xe8, 0), ('dex', 0xca, 0), ('rts', 0x60, 0), ('rti', 0x40, 0), ('clc', 0x18, 0), ('lsr', 0x4a, 0), ('asl', 0x0a, 0),
-    ('pha', 0x48, 0), ('pla', 0x68, 0), ('php', 0x08, 0), ('phx', 0xda, 0), ('plx', 0xfa, 0), ('lda#', 0xa9, 1), ('ldx#', 0xa2, 1),
-    ('and#', 0x29, 1), ('ora#', 0x09, 1), ('eor#', 0x49, 1), ('cmp#', 0xc9, 1), ('cpx#', 0xe0, 1), ('ldaz', 0xa5, 1), ('staz', 0x85, 1),
-    ('ldxz', 0xa6, 1), ('stzz', 0x64, 1), ('incz', 0xe6, 1), ('eorz', 0x45, 1), ('adcz', 0x65, 1), ('lda', 0xad, 2), ('sta', 0x8d, 2),
-    ('stz', 0x9c, 2), ('ldax', 0xbd, 2), ('stax', 0x9d, 2), ('jmp', 0x4c, 2), ('jmpx', 0x7c, 2), ('jsr', 0x20, 2), ('tam', 0x53, 1),
-    ('st0', 0x03, 1), ('st1', 0x13, 1), ('st2', 0x23, 1), ('tia', 0xe3, 6), ('tii', 0x73, 6),
-    ('adc#', 0x69, 1), ('andz', 0x25, 1), ('bne', 0xd0, 'r'), ('beq', 0xf0, 'r'), ('bpl', 0x10, 'r'), ('bmi', 0x30, 'r'), ('bra', 0x80, 'r'))}
-OPS['word'] = b'', 2
+OPS = prcarts.PCE_OPS
 
 # zero page: the generator, frames seen by the interrupt and by the program, a pointer, scratch
 RA, RB, RC, RX, SEEN, DONE, T, YAND, YADD, YHIGH = range(0x10, 0x1a)

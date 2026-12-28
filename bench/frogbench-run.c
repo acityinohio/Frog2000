@@ -1509,7 +1509,7 @@ static int prepare_job(const char *jobdir, struct result *r)
 
 		if (!known_core(core)) {
 			skip(r, "bad job: unknown core \"%s\" (gambatte, quicknes, picodrive, "
-				"snes9x2005, gpsp_multicore)", core);
+				"snes9x2005, gpsp_multicore, pce_fast)", core);
 			return -1;
 		}
 		if (!is_rom_spec) {

@@ -11,7 +11,7 @@
 # Steps, in this order; name some to run only those:
 #     titles    title databases (tools/artpack, downloads once)
 #     lib       the shared library
-#     cores     the five emulator cores
+#     cores     the six emulator cores
 #     launcher  the menu
 #     players   one player for each core
 #     bench     benchmark programs (only with --dev)
@@ -56,7 +56,7 @@ run() { # LOG COMMAND...
 	printf '%s  %s\n' "$(date +%T)" "$*"
 	"$@" >"$log" 2>&1 || { tail -25 "$log" >&2; echo "build-card.sh: failed, see $log" >&2; exit 1; }
 }
-CORES="gambatte quicknes picodrive gpsp_multicore snes9x2005"
+CORES="gambatte quicknes picodrive gpsp_multicore pce_fast snes9x2005"
 SNES_MD5=50d307af3ca6a45aeb2f53cda5c601c1
 for s in "${steps[@]}"; do
 	case $s in

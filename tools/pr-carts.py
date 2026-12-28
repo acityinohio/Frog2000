@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """tools/pr-carts.py [FOLDER]: small cartridges with a battery, made here, for tools/pr-speed.py and test/pr-saves.py.
 
-Hardly any free game for the NES, the Game Boy, the Master System or the Game Gear saves something, and each kind of
-cartridge switches its memory on in another way.  So we make one of every kind: 8 KiB of memory with a battery, on a
+Hardly any free game for the NES, the Game Boy, the Master System, the Game Gear or the PC Engine saves something, and each
+kind of cartridge switches its memory on in another way.  So we make one of every kind: 8 KiB of memory with a battery (PC Engine: 2 KiB, a quarter of everything below), on a
 board that the emulators know.  (QuickNES has no such memory for boards without a mapper and for MMC5.)  At the start the
 program looks for the save it knows:
   0-3 "FROG"   4 how often it was started   5 a 1 when a byte of 0x100-0xfff was wrong   0x100-0xfff a known pattern
@@ -24,14 +24,15 @@ def pattern(a):
 
 def sound(save):
     """what is wrong with the battery memory of one of these cartridges, or None"""
-    if len(save) < SIZE or save[:4] != b'FROG':
+    size = min(len(save), SIZE)
+    if size not in (2048, SIZE) or save[:4] != b'FROG':
         return 'the save of the game is gone'
     if save[5] or not save[4]:
         return 'the game did not find its save as it was'
-    wrong = [a for a in range(0x100, 0x1000) if save[a] != pattern(a)]
+    wrong = [a for a in range(0x100, size // 2) if save[a] != pattern(a)]
     if wrong:
         return f'{len(wrong)} bytes of the save are wrong, the first at {wrong[0]}'
-    return None if len(set(save[0x1000:SIZE])) > 8 else 'the game could not write'
+    return None if len(set(save[size // 2:size])) > 8 else 'the game could not write'
 
 
 def assemble(rows, org, ops, high):
@@ -311,12 +312,78 @@ def sms(gg):
     return sega(gg, 32, rows)
 
 
+# ---- PC Engine ---------------------------------------------------------------------------------------------------------
+# name of the operation: '#' a number, 'z' zero page, 'x' 'y' indexed, ')' over a pointer in zero page
+PCE_OPS = {k: (bytes([c]), n) for k, c, n in (
+    ('sei', 0x78, 0), ('cli', 0x58, 0), ('cld', 0xd8, 0), ('csh', 0xd4, 0), ('txs', 0x9a, 0), ('tax', 0xaa, 0), ('tay', 0xa8, 0), ('txa', 0x8a, 0),
+    ('inx', 0xe8, 0), ('dex', 0xca, 0), ('rts', 0x60, 0), ('rti', 0x40, 0), ('clc', 0x18, 0), ('lsr', 0x4a, 0), ('asl', 0x0a, 0),
+    ('pha', 0x48, 0), ('pla', 0x68, 0), ('php', 0x08, 0), ('phx', 0xda, 0), ('plx', 0xfa, 0), ('lda#', 0xa9, 1), ('ldx#', 0xa2, 1),
+    ('and#', 0x29, 1), ('ldy#', 0xa0, 1), ('iny', 0xc8, 0), ('tya', 0x98, 0),
+    ('ora#', 0x09, 1), ('eor#', 0x49, 1), ('cmp#', 0xc9, 1), ('cpx#', 0xe0, 1), ('cpy#', 0xc0, 1), ('ldaz', 0xa5, 1), ('staz', 0x85, 1),
+    ('ldxz', 0xa6, 1), ('stzz', 0x64, 1), ('incz', 0xe6, 1), ('eorz', 0x45, 1), ('adcz', 0x65, 1), ('lda', 0xad, 2), ('sta', 0x8d, 2),
+    ('stz', 0x9c, 2), ('ldax', 0xbd, 2), ('stax', 0x9d, 2), ('jmp', 0x4c, 2), ('jmpx', 0x7c, 2), ('jsr', 0x20, 2), ('tam', 0x53, 1),
+    ('st0', 0x03, 1), ('st1', 0x13, 1), ('st2', 0x23, 1), ('tia', 0xe3, 6), ('tii', 0x73, 6),
+    ('lda)y', 0xb1, 1), ('sta)y', 0x91, 1), ('inc', 0xee, 2), ('cmpz', 0xc5, 1),
+    ('adc#', 0x69, 1), ('andz', 0x25, 1), ('bne', 0xd0, 'r'), ('beq', 0xf0, 'r'), ('bpl', 0x10, 'r'), ('bmi', 0x30, 'r'), ('bra', 0x80, 'r'))}
+PCE_OPS['word'] = b'', 2
+
+
+def pce(populous):
+    """2 KiB behind bank 0xf7, where a console with a memory unit has them; or the 32 KiB on the card of Populous, bank 0x40"""
+    F, PAD, SEED, P, Q = 0x10, 0x11, 0x12, 0x20, 0x22
+    end = 0x90 if populous else 0x84                    # the page after the known pattern; as much again is for playing
+    far = 0xa0 if populous else 0x88
+    rows = ['reset', ('sei',), ('csh',), ('cld',), ('ldx#', 255), ('txs',), ('txa',), ('tam', 1), ('lda#', 0xf8), ('tam', 2), ('stz', 0x2000),
+            ('tii', 0x2000 | 0x2001 << 16 | 0x1fff << 32), ('lda#', 5), ('sta', 0x1402), ('lda#', 0x80), ('sta', 0x1807),
+            ('lda#', 0x40 if populous else 0xf7), ('tam', 16)]
+    # is the save there?
+    rows += [('ldx#', 0), 'magic', ('ldax', 0x8000), ('jsr', 'letter'), ('bne', 'fresh'), ('inx',), ('cpx#', 4),
+             ('bne', 'magic'), ('inc', 0x8004), ('lda#', 0x81), ('staz', P + 1), ('ldy#', 0), 'check', ('jsr', 'known'),
+             ('staz', Q + 1), ('lda)y', P), ('cmpz', Q + 1), ('beq', 'good'), ('lda#', 1), ('sta', 0x8005), 'good', ('iny',), ('bne', 'check'),
+             ('incz', P + 1), ('ldaz', P + 1), ('cmp#', end), ('bne', 'check'), ('jmp', 'go')]
+    rows += ['fresh', ('lda#', 0x80), ('staz', P + 1), ('ldy#', 0), 'fill', ('jsr', 'known'), ('sta)y', P), ('iny',), ('bne', 'fill'),
+             ('incz', P + 1), ('ldaz', P + 1), ('cmp#', end), ('bne', 'fill')]
+    for k, v in enumerate(b'FROG' + bytes([1, 0])):
+        rows += [('lda#', v), ('sta', 0x8000 + k)]
+    rows += ['zero', ('lda#', 0), ('sta)y', P), ('iny',), ('bne', 'zero'), ('incz', P + 1), ('ldaz', P + 1), ('cmp#', far), ('bne', 'zero')]
+    # a picture of 256 x 240: tiles 0x100-0x1ff out of the program, the map out of the save, colours, one voice
+    rows += ['go', ('st0', 0), ('st1', 0), ('st2', 0), ('st0', 2), ('ldy#', 0), 'map']
+    for a in (0x8100, 0x8000, 0x8200, 0x8300):
+        rows += [('ldax', a), ('sta', 2), ('ldax', 0x8300), ('and#', 0xf0), ('ora#', 1), ('sta', 3), ('inx',)]
+    rows += [('bne', 'map'), ('iny',), ('cpy#', 4), ('bne', 'map'), ('st0', 0), ('st1', 0), ('st2', 0x10), ('st0', 2),
+             ('tia', 0xe000 | 2 << 16 | 0x2000 << 32), ('stz', 0x402), ('stz', 0x403), ('ldx#', 0), 'pal', ('txa',), ('sta', 0x404), ('eor#', 0x35),
+             ('asl',), ('sta', 0x404), ('stz', 0x405), ('inx',), ('bne', 'pal')]
+    for reg, v in ((5, 0xc8), (9, 0), (10, 0x0202), (11, 0x031f), (12, 0x0f02), (13, 0xef), (14, 3)):
+        rows += [('st0', reg), ('st1', v & 255), ('st2', v >> 8)]
+    rows += [('stz', 0x400), ('stz', 0x800), ('lda#', 0xff), ('sta', 0x801), ('sta', 0x805), ('stz', 0x804), ('ldx#', 0), 'wave', ('txa',),
+             ('sta', 0x806), ('inx',), ('cpx#', 32), ('bne', 'wave'), ('lda#', 0x9f), ('sta', 0x804), ('cli',), 'loop', ('jmp', 'loop')]
+    # one frame
+    rows += ['irq', ('lda', 0), ('and#', 0x20), ('bne', 'frame'), 'none', ('rti',), 'frame', ('incz', F), ('lda#', 1), ('sta', 0x1000), ('lda#', 3),
+             ('sta', 0x1000), ('lda#', 1), ('sta', 0x1000), ('lda', 0x1000), ('and#', 15), ('staz', PAD), ('stz', 0x1000), ('lda', 0x1000),
+             ('asl',), ('asl',), ('asl',), ('asl',), ('eorz', PAD), ('eor#', 255), ('staz', PAD),
+             ('ldaz', F), ('lsr',), ('lsr',), ('lsr',), ('lsr',), ('and#', far - end - 1), ('ora#', end), ('staz', Q + 1),
+             ('ldaz', F), ('asl',), ('asl',), ('asl',), ('clc',), ('adcz', F), ('tay',), ('ldaz', SEED), ('asl',), ('asl',), ('clc',),
+             ('adcz', SEED), ('clc',), ('adcz', PAD), ('clc',), ('adcz', PAD), ('clc',), ('adc#', 0x35), ('staz', SEED),
+             ('sta)y', Q), ('lda)y', Q), ('tax',), ('stz', 0x402), ('stz', 0x403), ('sta', 0x404), ('and#', 1), ('sta', 0x405),
+             ('st0', 7), ('txa',), ('sta', 2), ('st2', 0), ('st0', 8), ('sta', 2), ('st2', 0), ('sta', 0x802), ('and#', 3), ('sta', 0x803), ('rti',)]
+    rows += ['known', ('ldaz', P + 1), ('and#', 15), ('staz', SEED), ('tya',), ('eorz', SEED), ('eor#', 0x5a), ('rts',)]
+    rows += ['letter', ('staz', SEED), ('ldax', 'text'), ('eorz', SEED), ('rts',), 'text', b'FROG']
+    code, at = assemble(rows, 0xe000, PCE_OPS, 0x1f00)
+    bank = bytearray(code.ljust(0x2000, b'\xea'))
+    if populous:
+        bank[0x1f26:0x1f2e] = b'POPULOUS'               # by this the core knows the card
+    for k, n in enumerate(('irq', 'irq', 'none', 'none', 'reset')):
+        bank[0x1ff6 + 2 * k:0x1ff8 + 2 * k] = at[n].to_bytes(2, 'little')
+    return bytes(bank) * 4
+
+
 def carts():
     """{file: (core, bytes)}"""
     out = {f'battery-{b}.nes': ('quicknes', nes(b)) for b in BOARDS}
     out.update({f'battery-{c}': ('gambatte', gb(c)) for c in CARTS})
     out['battery-sram.bin'] = ('picodrive', md())
     out.update({f'battery-sega.{k}': ('picodrive', sms(k == 'gg')) for k in ('sms', 'gg')})
+    out.update({f'battery-{k}.pce': ('pce_fast', pce(k == '32k')) for k in ('2k', '32k')})
     return out
 
 

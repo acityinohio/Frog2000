@@ -29,6 +29,7 @@
  *                  first), plain = CRC of the binary, full = whole file.
  *   sms, gg        headerless.  A size of 512 mod 16384 is a copier
  *                  header, as for snes.
+ *   pce            headerless; a size of 512 mod 8192 is a copier header.
  * Look plain up first, then full (has_full).
  */
 #ifndef FROG_TITLE_H

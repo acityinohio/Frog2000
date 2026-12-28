@@ -38,9 +38,10 @@ FX = PD + "/fx"
 SD = FX + "/sd"
 TMPD = FX + "/tmp"
 TOOLS = PD + "/test/tools"
+PCE = PD + "/test/pce"          # cartridges, see pce_carts()
 RES = PD + "/test/results"
 
-SYS_ID = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5, "sms": 6, "gg": 7}
+SYS_ID = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5, "sms": 6, "gg": 7, "pce": 8}
 # libretro joypad ids -> bits of the frame log's core=/read= masks
 J = {"B": 0, "Y": 1, "SELECT": 2, "START": 3, "UP": 4, "DOWN": 5, "LEFT": 6,
      "RIGHT": 7, "A": 8, "X": 9, "L": 10, "R": 11}
@@ -60,6 +61,9 @@ CORES = {
     "gpsp_multicore": dict(sys="gba", rom=ROMS + "/gba/voxelburg_jam.gba",
                            pad=(240, 180, 0, 10), sram=("gba", GBAT + "/save/sram.gba"),
                            select=True),
+    # (made here: hardly any free program for this console has a home we can fetch it from)
+    "pce_fast": dict(sys="pce", rom=PCE + "/tiles.pce", pad=None,
+                     sram=("pce", PCE + "/battery-2k.pce"), select=True),
 }
 
 QUIET = False
@@ -378,9 +382,36 @@ def player_path(core):
     return PLAYER_OVERRIDE or "%s/qemu/frog2000-%s" % (PD, core)
 
 
+def load_module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, FROG2000 + "/" + path)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+PCE_MADE = []
+
+
+def pce_carts():
+    """PC Engine cartridges in PCE: the two with a battery (tools/pr-carts.py)
+    and those of the core's gate (cores/pce_fast/test/carts.py)."""
+    if PCE_MADE:
+        return
+    PCE_MADE.append(1)
+    os.makedirs(PCE, exist_ok=True)
+    subprocess.run([sys.executable, FROG2000 + "/cores/pce_fast/test/carts.py", PCE], check=True, stdout=subprocess.DEVNULL)
+    for f, (core, data) in load_module("pr_carts", "tools/pr-carts.py").carts().items():
+        if core == "pce_fast":
+            with open(PCE + "/" + f, "wb") as o:
+                o.write(data)
+
+
 def run_player(core, name, script=None, ppm=None, stop=None, env=None, args=None,
                rom=None, system=None, key="game", keep_sd=False, timeout=900):
     c = CORES[core]
+    if core == "pce_fast":
+        pce_carts()
     wd = "%s/%s/%s" % (RES, core, name)
     if os.path.isdir(wd):
         shutil.rmtree(wd)
@@ -618,10 +649,10 @@ def pause_shots(r):
 
 # Every bundled ROM of the core's systems (docs/design.md 7: every ROM we have).
 CORE_SYSTEMS = {"gambatte": ("gb", "gbc"), "quicknes": ("nes",), "picodrive": ("genesis", "sms", "gg"),
-                "snes9x2005": ("snes",), "gpsp_multicore": ("gba",)}
+                "snes9x2005": ("snes",), "gpsp_multicore": ("gba",), "pce_fast": ("pce",)}
 SYS_EXTS = {"gb": (".gb",), "gbc": (".gbc", ".gb", ".cgb"), "gba": (".gba",),
             "nes": (".nes",), "snes": (".sfc", ".smc"), "genesis": (".gen", ".md", ".bin", ".smd"),
-            "sms": (".sms",), "gg": (".gg", ".sms")}
+            "sms": (".sms",), "gg": (".gg", ".sms"), "pce": (".pce",)}
 
 
 def t_roms(core, ck):
@@ -632,7 +663,7 @@ def t_roms(core, ck):
     at = 420 if core == "gpsp_multicore" else 150
     for sysn in CORE_SYSTEMS[core]:
         d = ROMS + "/" + sysn
-        for fn in sorted(os.listdir(d)) if os.path.isdir(d) or sysn not in ("sms", "gg") else ():
+        for fn in sorted(os.listdir(d)) if os.path.isdir(d) or sysn not in ("sms", "gg", "pce") else ():
             if not fn.lower().endswith(SYS_EXTS[sysn]):
                 continue
             tag = os.path.splitext(fn)[0]
@@ -785,6 +816,7 @@ AUDIO_NOT_IN_STATE = {
     "quicknes": "QuickNES saves its Blip_Buffer only for fast (runahead) states",
     "picodrive": "PicoDrive's per-frame sample accumulator Pico.snd.len_e_cnt is "
                  "not in its state",
+    "pce_fast": "Beetle PCE Fast does not save its two Blip_Buffers",
 }
 
 
@@ -2719,10 +2751,7 @@ def t_sega8(core, ck):
     system's own name and number."""
     if core != "picodrive":
         return
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("pr_carts", FROG2000 + "/tools/pr-carts.py")
-    carts = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(carts)
+    carts = load_module("pr_carts", "tools/pr-carts.py")
     d = PD + "/test/sega8"
     os.makedirs(d, exist_ok=True)
     # frame (64 a phase of the cartridge) -> size of the picture
@@ -2783,13 +2812,73 @@ def t_sega8(core, ck):
               h and (h["seq"], carts.sound(h["payload"]), h["payload"][:6]))
 
 
+def t_pce(core, ck):
+    """PC Engine, with cartridges made here: every width of the picture fills
+    the screen without borders; I, II, Run, Select and the D-pad arrive, and
+    the other four with them (the core only hears those for Street Fighter
+    II); states and the battery are kept under the system's own number, with
+    the 2 KiB of a memory unit and the 32 KiB of Populous."""
+    if core != "pce_fast":
+        return
+    carts = load_module("pr_carts", "tools/pr-carts.py")
+    r = run_player(core, "pce-sizes", rom=PCE + "/tiles.pce", ppm="0-199", script=quit_script(200), stop=600)
+    ck.ok(r.rc == 0 and marks_like(r, "quit"), "runs, Quit Game exits 0", r.rc)
+    seen = {}
+    for f in range(200):
+        exp = expected_game(r, core, f)
+        if exp is None or not os.path.exists(r.fb + "/frame-%06d.ppm" % f):
+            continue
+        src = ppm_read(r.fb + "/src-%06d.ppm" % f)
+        if len(set(src[2])) > 4 and seen.setdefault(src[:2], 0) < 3:
+            seen[src[:2]] += 1
+            n = diff_count(ppm_read(r.fb + "/frame-%06d.ppm" % f), exp)
+            ck.ok(n == 0, "frame %d == stretch of the %dx%d source to the whole screen" % ((f,) + src[:2]),
+                  "%d px differ" % n)
+    ck.ok(set(seen) == {(256, 240), (352, 240), (512, 240)}, "pictures 256, 352 and 512 wide, always 240 high", seen)
+
+    for kind, size in (("2k", 2048), ("32k", 32768)):
+        rom = PCE + "/battery-%s.pce" % kind
+        press = []
+        for k, b in enumerate(("A", "B", "START", "SELECT", "X", "Y", "L", "R", "UP", "DOWN", "LEFT", "RIGHT")):
+            press += [(50 + 10 * k, b), (56 + 10 * k, "0")]
+        r = run_player(core, "pce-save-" + kind, rom=rom, stop=900, script=script(*press, *saving(200), *quit_events(400)))
+        ck.ok(r.rc == 0 and marks_like(r, "quit"), "%s battery: Quit Game exits 0" % kind, r.rc)
+        got = []
+        for fr in r.frames:
+            if fr["core"] and fr["core"] not in got:
+                got.append(fr["core"])
+        ck.ok(got == [JB[b] for b in ("A", "B", "START", "SELECT", "X", "Y", "L", "R", "UP", "DOWN", "LEFT", "RIGHT")],
+              "%s: every button reaches the core as itself" % kind, got)
+        rs, rcrc = (int(x) for x in tool("romid", rom).split())
+        for ext, what in ((".sta", 2), (".sav", 1)):
+            path = SD + "/save/pce/game" + ext
+            h = ab_parse(path) if os.path.exists(path) else None
+            ck.ok(h is not None and h["kind"] == what and h["system"] == 8 and h["core"] == core and
+                  h["rom_size"] == rs and h["rom_crc"] == rcrc,
+                  "%s: %s is a sound save of system 8" % (kind, ext), {k: v for k, v in (h or {}).items() if k != "payload"})
+            if ext == ".sav" and h:
+                ck.ok(h["len"] == size and carts.sound(h["payload"]) is None and h["payload"][4] == 1,
+                      "%s: the game finds its memory in the file as it left it" % kind, (h["len"], carts.sound(h["payload"])))
+        r = run_player(core, "pce-again-" + kind, rom=rom, keep_sd=True, stop=700,
+                       script=script((100, CHORD), (102, "0"), (105, "DOWN"), (106, "0"), (108, "A"), (109, "0"), *quit_events(300)))
+        ck.ok(marks_like(r, "sram load ok") and marks_like(r, "state load ok") and r.rc == 0,
+              "%s: the next start loads both" % kind, r.marks[-12:])
+        h = ab_parse(SD + "/save/pce/game.sav")
+        ck.ok(h and carts.sound(h["payload"]) is None and h["seq"] > 1, "%s: and they are sound after it" % kind,
+              h and (h["seq"], carts.sound(h["payload"]), h["payload"][:6]))
+
+    # a game that saves nothing leaves no file: the core's empty memory is no save
+    r = run_player(core, "pce-none", rom=PCE + "/tiles.pce", script=quit_script(120), stop=500)
+    ck.ok(r.rc == 0 and not sd_files(), "a game that does not save leaves nothing on the card", sd_files())
+
+
 TESTS = {
     "geometry": t_geometry, "roms": t_roms, "pause": t_pause, "input": t_input, "resume": t_resume,
     "state": t_state, "preview": t_preview, "slots": t_slots, "previewslow": t_previewslow, "sram": t_sram, "workram": t_workram, "import": t_import, "battery": t_battery,
     "pausebatt": t_pausebatt, "autosave": t_autosave, "battedge": t_battedge,
     "badgepaths": t_badgepaths, "skip": t_skip, "exits": t_exits, "zip": t_zip,
     "bench": t_bench, "gepath": t_gepath, "pace": t_pace, "benchstate": t_benchstate,
-    "live": t_live, "pausetick": t_pausetick, "sega8": t_sega8,
+    "live": t_live, "pausetick": t_pausetick, "sega8": t_sega8, "pce": t_pce,
 }
 
 
