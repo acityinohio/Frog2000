@@ -1,0 +1,47 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * frog_coreopts.c: the fixed core options of Frog2000 (docs/design.md §6.9).
+ * Keys and values are the cores' own libretro option strings:
+ *   gambatte:  colourisation off (grey DMG palette), GBC colour correction
+ *              for GBC games only, no boot ROM;
+ *   quicknes:  horizontal overscan kept, vertical overscan cropped by the
+ *              core (256x224, pitch 512: the player's direct GE path),
+ *              default palette;
+ *   picodrive: 32 kHz audio, 3-button pad, region auto-detected;
+ *   snes9x2005: none (core defaults);
+ *   gpsp_multicore: dynarec on, saves through libretro SAVE_RAM, BIOS
+ *              "auto" = <system dir>/gba_bios.bin when present and valid,
+ *              else the built-in replacement BIOS.
+ */
+#include "frog_coreopts.h"
+
+#include <stddef.h>
+#include <string.h>
+
+const frog_coreopt_t frog_coreopts[] = {
+	{ "gambatte", "gambatte_gb_colorization", "disabled" },
+	{ "gambatte", "gambatte_gbc_color_correction", "GBC only" },
+	{ "gambatte", "gambatte_gb_bootloader", "disabled" },
+	{ "quicknes", "quicknes_use_overscan_h", "enabled" },
+	{ "quicknes", "quicknes_use_overscan_v", "disabled" },
+	{ "quicknes", "quicknes_palette", "default" },
+	{ "picodrive", "picodrive_sound_rate", "32000" },
+	{ "picodrive", "picodrive_input1", "3 button pad" },
+	{ "picodrive", "picodrive_region", "Auto" },
+	{ "gpsp_multicore", "gpsp_drc", "enabled" },
+	{ "gpsp_multicore", "gpsp_save_method", "libretro" },
+	{ "gpsp_multicore", "gpsp_bios", "auto" },
+	{ NULL, NULL, NULL },
+};
+
+const char *frog_core_option(const char *core, const char *key)
+{
+	const frog_coreopt_t *o;
+
+	if (!core || !key)
+		return NULL;
+	for (o = frog_coreopts; o->core; o++)
+		if (strcmp(o->core, core) == 0 && strcmp(o->key, key) == 0)
+			return o->value;
+	return NULL;
+}
