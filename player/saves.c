@@ -64,7 +64,8 @@ static char spare[FROG_PATH_MAX]; /* frog_sram_spare; empty: delete nothing */
  * Snes9x reports that memory as battery memory, and the games change it all the
  * time.  The CRC-32 of the whole ROM (No-Intro, without a copier header), and
  * nothing less exact: the header can say "no battery" in a game that does save.
- * Only cartridges whose board is known to have none: Winter Gold has one,
+ * Only cartridges whose board is known to have none (of Star Fox's two Rev 1 it
+ * is not, but no other Star Fox has a battery).  Not here: Winter Gold has one,
  * whatever some lists say, and of Doom and Dragon Ball Z: Hyper Dimension the
  * Japanese boards are not known. */
 static const uint32_t no_battery[] = {
