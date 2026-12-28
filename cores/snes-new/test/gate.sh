@@ -4,6 +4,7 @@
 # test/gate.sh GAME...: the new core as the player sees it, beside the present one (issue 62).
 #
 #   states and skipped pictures, and every picture, the memories and the loudness beside the present core: games.py
+#   how long instructions take, against the tables of the processor: speed.py (its list is in build/snes-new/gate/speed)
 #   a battery save through the present core, the new one and the present one again: battery.c
 #   the new core built for the console's processor gives the same bytes as built for this computer
 #
@@ -40,6 +41,8 @@ else
 	old="setarch -R $QEMU -cpu 24Kc"
 fi
 python3 "$HERE/test/games.py" ${old:+--old "$old $G/pr-run-old"} ${FRAMES:+--frames "$FRAMES"} "$G/new" "$@" || bad=1
+python3 "$HERE/test/speed.py" ${old:+--old "$old $G/pr-run-old"} "$G/new" > "$G/speed" || bad=1
+grep "WRONG\|^speed" "$G/speed"
 if [ -n "$old" ]; then
 	for k in 2 8 32; do
 		python3 -c "import random, sys; random.seed($k); sys.stdout.buffer.write(random.randbytes($k * 1024))" > "$G/save"

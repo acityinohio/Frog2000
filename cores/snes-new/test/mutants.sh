@@ -29,6 +29,8 @@ try() {		# the same; as many at a time as there are processors
 }
 try none-of-the-lines-is-short machine.c 's/sn.length = 1;/sn.length = 0;/'
 try a-third-controller machine.c 's/^\tv = (uint8_t)(\*s >> 15);/\tv = 2 | (uint8_t)(*s >> 15);/'
+try small-battery-memory-does-not-repeat machine.c 's/page_mask\[i\] = (uint16_t)(cart.sram_size - 1);/;/'
+try small-battery-memory-only-for-the-processor machine.c 's/^\t\t\tp\[a \& page_mask\[a >> 13\]\] = v;/\t\t\tp[a \& 0x1fff] = v;/'
 try irq-one-dot-late machine.c 's/14 + 4 \* sn.htime/18 + 4 * sn.htime/'
 try nmi-flag-stays machine.c 's/^\t\tsn.nmi_flag = 0;$/\t\t;/'
 try nmi-not-again machine.c '/case 0x4200:/,/break/s/nmi_line(was);/;/'
@@ -187,6 +189,8 @@ if [ $# -gt 0 ]; then
 	gate gate-picture-memory-one-bit ppu_ports.c 's/(r & 1)\] = v;/(r \& 1)] = v ^ (sn.vram_addr == 0x100);/'
 	gate gate-a-state-forgets-something machine.c 's/^void snes_frame(void)$/static unsigned mine;\n&/; s/^\t\tstep();$/\t\tstep();\n\tsn.wram[0x1ffff] = (uint8_t)++mine;/'
 	gate gate-a-skipped-picture-costs-something machine.c 's/^\t\tstep();$/\t\tstep();\n\tif (snes_blind) sn.wram[0x1ffff]++;/'
+	gate gate-no-refresh machine.c 's/n += 40;/n += 0;/; s/sn.clock += 40;/;/'
+	gate gate-one-cycle-less cpu.h 's/if (write || !X8 || (l \& 0xff) + o > 0xff)/if ((l \& 0xff) + o > 0xff)/'
 	gate gate-battery-only-8-kib cart.c 's/(bank & 15) << 15 | o)/(bank \& 15) << 15 | (o \& 0x1fff))/'
 fi
 if [ -e "$T/bad" ]; then echo "mutants: not all of $all were found"; exit 1; fi
