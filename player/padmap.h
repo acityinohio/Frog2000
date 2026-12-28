@@ -8,6 +8,9 @@
  *   Genesis       D-pad, Y, B, A, Start (straight through as libretro Y, B,
  *                 A; PicoDrive's default maps them to MD A, B, C).  Select
  *                 never reaches the core.
+ *   Master System, Game Gear
+ *                 D-pad, B (button 1), A (button 2), Start (the Pause button
+ *                 of the Master System, Start of the Game Gear)
  */
 #ifndef FROG_PADMAP_H
 #define FROG_PADMAP_H

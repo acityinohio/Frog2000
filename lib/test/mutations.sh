@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# lib/test/mutations.sh: seventeen deliberate policy breaks, each in a
+# lib/test/mutations.sh: nineteen deliberate policy breaks, each in a
 # private copy of lib under $OUT/lib/mut/<name>/lib, each built and
 # tested by that copy's run.sh with OUT=$OUT/lib/mut/<name>/out.  A mutation
 # is caught when run.sh fails AND the unit test that owns the policy is
@@ -43,7 +43,11 @@
 #                    (owner: t_ab_memo)
 #   ab_memo_piles    frog_ab.c bad_note(): an entry for what a save has written
 #                    over stays (owner: t_ab_memo)
-# Verdict: $OUT/lib/mut/summary.txt ("mutations: N/17 caught").
+#   sys_renumbered   frog_sys.h: Game Gear before Master System; the numbers
+#                    are in the saves (owner: t_sys_table)
+#   sega_header      frog_title.c: the 512-byte header of a Master System file
+#                    counts for its checksum (owner: t_title_romcrc)
+# Verdict: $OUT/lib/mut/summary.txt ("mutations: N/19 caught").
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 
@@ -208,13 +212,27 @@ NEW='		if (0)' \
 	mutate ab_memo_piles src/frog_ab.c t_ab_memo &
 p17=$!
 
-wait $p16 $p17
+OLD='	FROG_SYS_SMS,
+	FROG_SYS_GG,' \
+NEW='	FROG_SYS_GG,
+	FROG_SYS_SMS,' \
+	mutate sys_renumbered include/frog_sys.h t_sys_table &
+p18=$!
+
+wait $p16 $p17 $p18
+
+OLD='		if (size > 512 && size % 16384 == 512) {
+			s->mode = FROG_CRC_SKIP;' \
+NEW='		if (0) {
+			s->mode = FROG_CRC_SKIP;' \
+	mutate sega_header src/frog_title.c t_title_romcrc
 
 caught=0
 : > "$M/summary.txt.tmp"
 for name in ab_header_first pad_swap_xy batt_unacked_5 image_no_budget ab_no_new_read ab_no_recover \
 	ab_create_held ab_child_rename ab_busy_drops ab_one_memo ab_full_left ab_peek_first \
-	ab_seq_again ab_eio_damaged ab_read_newest ab_small_memo ab_memo_piles; do
+	ab_seq_again ab_eio_damaged ab_read_newest ab_small_memo ab_memo_piles sys_renumbered \
+	sega_header; do
 	d=$M/$name
 	rc=$(cat "$d/rc" 2>/dev/null || echo "?")
 	owner=$(cat "$d/owner" 2>/dev/null || echo "?")
@@ -231,7 +249,7 @@ for name in ab_header_first pad_swap_xy batt_unacked_5 image_no_budget ab_no_new
 		grep -hE "^FAIL $owner .*:[0-9]+: " "$d/run.log" 2>/dev/null | head -3 | sed 's/^/    | /'
 	} >> "$M/summary.txt.tmp"
 done
-echo "mutations: $caught/17 caught" >> "$M/summary.txt.tmp"
+echo "mutations: $caught/19 caught" >> "$M/summary.txt.tmp"
 mv -f "$M/summary.txt.tmp" "$M/summary.txt"
 cat "$M/summary.txt"
-[ "$caught" = 17 ]
+[ "$caught" = 19 ]

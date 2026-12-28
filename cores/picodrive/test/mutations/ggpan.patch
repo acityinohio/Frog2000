@@ -1,0 +1,15 @@
+Test-only mutation (ggpan) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the mono mix plays every tone of the Game Gear at full level.
+Never shipped.  Same licence as the file it changes (PicoDrive: MAME license).
+
+--- a/pico/sound/sn76496.c
++++ b/pico/sound/sn76496.c
+@@ -204,7 +204,7 @@
+ 
+ 		length--;
+ #ifdef FROGOS_MONO_PSG
+-		if (R->Panning == 0xff) { /* frog2000: mono knows the sides, below */
++		if (1) { /* MUTATION: the sides count for nothing */
+ #else
+ 		if (R->Panning == 0xff || !stereo) {
+ #endif

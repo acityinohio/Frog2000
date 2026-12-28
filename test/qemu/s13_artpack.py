@@ -37,6 +37,8 @@ GAMES = {
     "nes": ("Super Mario Bros. (World)", ".nes", "Super Mario Bros."),
     "snes": ("Super Metroid (Japan, USA) (En,Ja)", ".sfc", "Super Metroid"),
     "genesis": ("Sonic The Hedgehog 2 (World)", ".md", "Sonic The Hedgehog 2"),
+    "sms": ("Alex Kidd in Miracle World (USA, Europe)", ".sms", "Alex Kidd in Miracle World"),
+    "gg": ("Sonic Blast (World)", ".gg", "Sonic Blast"),
 }
 M_GAMES_T = r'frog2000: screen=games sys=(\S+) sel=(\d+) key="([^"]*)" art=(\w+)(?: title="([^"]*)")?'
 
@@ -62,10 +64,7 @@ def pack_has(sysid, game):
 def roms():
     d = C.overlay("s13-roms")
     for s, (game, ext, _t) in GAMES.items():
-        src = os.path.join(C.TEST_ROMS, C.ROM_FOR[s])
-        if not os.path.isfile(src):
-            raise C.Skip("test ROM missing: %s" % src)
-        C.put(d, "rom/%s/%s%s" % (s, game, ext), src=src)
+        C.put(d, "rom/%s/%s%s" % (s, game, ext), src=C.rom_file(s))
     C.put(d, "system/cores/frog2000-quicknes", src=C.player("quicknes"), mode=0o755)
     return d
 
@@ -143,7 +142,7 @@ def body(sc):
     m.close()
     fq.contact_sheet(shots0 + shots1, os.path.join(sc.dir, "sheet.png"), cols=6,
                      labels=["no pack " + s for s in C.SYSTEMS] + ["pack " + s for s in C.SYSTEMS])
-    return "titles on both boots; art=missing without the pack, art=loaded at once with it (6 systems)"
+    return "titles on both boots; art=missing without the pack, art=loaded at once with it (%d systems)" % len(C.SYSTEMS)
 
 
 if __name__ == "__main__":

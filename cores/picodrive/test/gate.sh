@@ -9,7 +9,7 @@
 #   frogbench's input script and environment (test/pdtest.c).
 #
 #   V  video: the hash of every presented frame is identical, NEW vs BASE,
-#      over FRAMES frames (default 1500) of every Genesis ROM.
+#      over FRAMES frames (default 1500) of every ROM.
 #   A  audio: NEW's output is mono (L=R) and correlates >= 0.99 with BASE's
 #      stereo output downmixed to mono (test/audiocmp.py), over the whole
 #      run and in the worst 1 s window, at the same level (RMS gain within
@@ -48,7 +48,13 @@
 #     static  test/mkstaticrom.py: frames without VDP writes (line reuse);
 #     colscroll test/mkcolscroll.py: 2-cell column vscroll with fine
 #             hscroll on H32/H40/window/interlace lines (DrawLayer's VSRAM
-#             scratch store, held in the savestate: gate E's state check).
+#             scratch store, held in the savestate: gate E's state check);
+#     mastersys.sms, gamegear.gg  test/mksmsrom.py: every picture mode of
+#             the Master System, line interrupts, sprites, the paged ROM,
+#             PSG tones; on the Game Gear with each tone on its own side.
+#   And the free Master System games that tools/pr-speed.py has fetched
+#   (tools/pr-roms.tsv, PR_ROMS, default build/ext/pr-roms), when they are
+#   there (SMS=0 leaves them out).
 #   JOBS ROMs (default 2) run at once.
 #   CPU: QEMU/QEMU_CPU; default the HC15xx model ($OUT/qemu-hc15xx, built by
 #   tools/qemu-hc15xx/build.sh: MIPS32r1 + ext/ins, the other r2
@@ -91,12 +97,12 @@ run() { # NAME ROM TAG [pdtest args...]  (run_*: sh has no locals)
 # first frame whose video line ("F video HASH", "F dupe", "F none") differs
 # between two vlogs, state lines aside ("-" if none)
 firstdiff() {
-	grep -v ' state ' "$1" > "$W/.fd1" || true
-	grep -v ' state ' "$2" > "$W/.fd2" || true
+	grep -v ' state ' "$1" > "$2.fd1" || true   # named after NEW's log: ROMs run side by side
+	grep -v ' state ' "$2" > "$2.fd2" || true
 	awk 'NR == FNR { a[FNR] = $0; n = FNR; next }
 		!found && a[FNR] != $0 { split($0, x, " "); d = x[1]; found = 1 }
 		END { if (!found && FNR != n) { d = "length"; found = 1 }
-		      print found ? d : "-" }' "$W/.fd1" "$W/.fd2"
+		      print found ? d : "-" }' "$2.fd1" "$2.fd2"
 }
 
 # gate_one ROM: every check on one ROM (run by the dispatcher below, JOBS
@@ -209,7 +215,13 @@ if [ -z "${ROMS:-}" ]; then
 		$PY "$HERE/test/mkvidedge.py" "$W/videdge.bin" >/dev/null
 		$PY "$HERE/test/mkstaticrom.py" "$W/static.bin" >/dev/null
 		$PY "$HERE/test/mkcolscroll.py" "$W/colscroll.bin" >/dev/null
-		ROMS="$ROMS $W/fmclip.bin $W/videdge.bin $W/static.bin $W/colscroll.bin"
+		$PY "$HERE/test/mksmsrom.py" "$W/mastersys.sms" >/dev/null
+		$PY "$HERE/test/mksmsrom.py" "$W/gamegear.gg" >/dev/null
+		ROMS="$ROMS $W/fmclip.bin $W/videdge.bin $W/static.bin $W/colscroll.bin $W/mastersys.sms $W/gamegear.gg"
+	fi
+	d=${PR_ROMS:-$FROG2000/build/ext/pr-roms}
+	if [ "${SMS:-1}" = 1 ] && [ -d "$d" ]; then
+		ROMS="$ROMS $(find "$d" -maxdepth 1 -type f \( -name '*.sms' -o -name '*.gg' \) | sort)"
 	fi
 fi
 case " $ROMS " in *" $W/fmpan.bin "*) ;; *) ROMS="$ROMS $W/fmpan.bin" ;; esac
