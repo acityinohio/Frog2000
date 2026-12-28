@@ -57,7 +57,9 @@ Hidden frames are drawn and not shown on these two systems (0003 is for the
 Genesis), which costs time and never changes a picture.
 
 Speed: 1.5 to 3.3 ms of the 16.7 ms a frame has (`tools/pr-speed.py faster`, six free
-games and the two battery cartridges; from the model, not measured on a console).
+games and the two battery cartridges; from the model, the core alone). Measured on a
+console, one Game Gear game, 2596 frames, player and core together: half of the frames took at
+most 3.6 ms, 99 % at most 4.9 ms, one was late (issue #22).
 
 ## Build
 
