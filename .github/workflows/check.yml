@@ -12,6 +12,12 @@
 # request fetches everything new; that takes some minutes.  What main keeps are
 # archives, and tools/fetch.sh compares them with tools/pins.sh on every use.
 #
+# A pull request that touches only files that no card and no test needs (pages, pictures
+# of the pages, forms, the unfinished Super NES core: the list is in tools/pr-text.py)
+# skips "card" and "saves", which would build and try the card of main again.  The job
+# "text only" decides that with main's copy of the list; if it cannot, all checks run.  On
+# main they always run, so a wrong entry shows at the latest there.
+#
 # The job "checks" sums up.  The rule for main asks for this one name.  A change
 # that adds one patch to an emulator core is a "speed change": for it the last job
 # tries to prove that only the speed is another one.  What it runs comes from main,
@@ -36,6 +42,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  text:
+    name: text only
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      only: ${{ steps.look.outputs.only }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Only files that no card and no test needs?
+        id: look
+        run: |
+          new=$(git rev-parse HEAD) old=$(git rev-parse HEAD^1)
+          git worktree add --quiet --detach "$RUNNER_TEMP/main" "$old"
+          if python3 -I "$RUNNER_TEMP/main/tools/pr-text.py" "$old" "$new"; then
+            echo "only=yes" >> "$GITHUB_OUTPUT"
+            echo "::notice::Only pages and the like: the jobs \"card\" and \"saves\" are left out."
+          fi
+
   tree:
     name: tree
     runs-on: ubuntu-24.04
@@ -53,6 +81,8 @@ jobs:
 
   card:
     name: card
+    needs: text
+    if: ${{ !cancelled() && needs.text.outputs.only != 'yes' }}   # also if "text only" failed or did not run
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -61,6 +91,8 @@ jobs:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+      - name: Without the files that no card and no test needs
+        run: python3 tools/pr-text.py --remove
       - name: Packages
         run: |
           sudo apt-get update -q
@@ -110,12 +142,16 @@ jobs:
 
   saves:
     name: saves
+    needs: text
+    if: ${{ !cancelled() && needs.text.outputs.only != 'yes' }}   # also if "text only" failed or did not run
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+      - name: Without the files that no card and no test needs
+        run: python3 tools/pr-text.py --remove
       - name: Packages
         run: |
           sudo apt-get update -q
@@ -208,15 +244,17 @@ jobs:
   checks:
     name: checks
     if: always()
-    needs: [tree, card, saves]
+    needs: [text, tree, card, saves]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: All of them passed
         env:
+          ONLY: ${{ needs.text.outputs.only }}
           TREE: ${{ needs.tree.result }}
           CARD: ${{ needs.card.result }}
           SAVES: ${{ needs.saves.result }}
         run: |
-          echo "tree: $TREE, card: $CARD, saves: $SAVES"
-          test "$TREE" = success && test "$CARD" = success && test "$SAVES" = success
+          echo "tree: $TREE, card: $CARD, saves: $SAVES, only files that no card and no test needs: ${ONLY:-no}"
+          ok() { test "$1" = success || { test "$1" = skipped && test "$ONLY" = yes; }; }
+          test "$TREE" = success && ok "$CARD" && ok "$SAVES"
