@@ -151,7 +151,7 @@ static frog_canvas_t cv = { frame_px, FROG_SCREEN_W, FROG_SCREEN_H, FROG_SCREEN_
 static struct {
 	int screen;
 	sysrow_t rows[L_ROWS_MAX];
-	int dev, nrows, sys_sel;
+	int dev, nrows, sys_sel, sys_top;
 	glist_t *list;
 	int sel, top;
 	uint64_t now, rest_since;
@@ -326,7 +326,10 @@ static void draw_header(void)
 			  &L.batt);
 		break;
 	default:
-		ui_header(&cv, "Frog2000", NULL, &L.batt);
+		/* the cursor's place when there are more rows than fit */
+		snprintf(pos, sizeof(pos), "%d/%d", L.sys_sel + 1, L.nrows);
+		ui_header(&cv, "Frog2000", L.screen == SCR_SYSTEMS && L.nrows > L_SYS_ROWS ? pos : NULL,
+			  &L.batt);
 		break;
 	}
 #ifdef FROG_HOST
@@ -345,13 +348,23 @@ static void draw_header(void)
 	L.hdr_bars = L.batt.bars;
 }
 
+/* The rows of SYSTEMS that are seen: they move only when the cursor would
+ * leave them. */
+static void fix_sys_top(void)
+{
+	if (L.sys_sel < L.sys_top)
+		L.sys_top = L.sys_sel;
+	else if (L.sys_sel >= L.sys_top + L_SYS_ROWS)
+		L.sys_top = L.sys_sel - (L_SYS_ROWS - 1);
+}
+
 static void draw_all(void)
 {
 	static const char *const nogames[] = { "No games yet.",
 					       "On a computer, make a folder \"rom\" on",
 					       "the SD card. In it, make one folder",
 					       "per system and put the games there:",
-					       "gb  gbc  gba  nes  snes  genesis" };
+					       "gb gbc gba nes snes genesis sms gg" };
 	static const int nogames_f[] = { FROG_FONT_12x24, FROG_FONT_8x16, FROG_FONT_8x16, FROG_FONT_8x16,
 					  FROG_FONT_8x16 };
 	static const uint16_t nogames_c[] = { FROG_C_TEXT, FROG_C_DIM, FROG_C_DIM, FROG_C_DIM,
@@ -368,7 +381,8 @@ static void draw_all(void)
 	draw_header();
 	switch (L.screen) {
 	case SCR_SYSTEMS:
-		ui_systems(&cv, L.rows, L.nrows, L.sys_sel);
+		fix_sys_top();
+		ui_systems(&cv, L.rows, L.nrows, L.sys_top, L.sys_sel);
 		/* a new card: only the Benchmark row */
 		if (L.nrows == 1 && L.rows[0].id == L_SYS_BENCH)
 			ui_message(&cv, L_SYS_Y0 + L_SYS_ROW_H, nogames, nogames_f, nogames_c, 5);
@@ -669,16 +683,18 @@ static int restore_sel(int slot)
 	/* uidat_load() keeps indexes below L_MAX_GAMES; clamp again so a bad
 	 * value can never become a negative or out-of-range cursor. */
 	long idx = L.ui.per[slot].index < L_MAX_GAMES ? (long)L.ui.per[slot].index : L_MAX_GAMES - 1;
+	uint32_t hash = want[0] ? 0 : L.ui.per[slot].hash;
 	int i, best = -1;
 
 	if (!L.list->n)
 		return 0;
-	if (want[0]) {
+	if (want[0] || hash) {
 		char key[L_KEY_MAX];
 
 		for (i = 0; i < L.list->n; i++) {
 			game_key(L.list, i, key, sizeof(key));
-			if (strcmp(key, want) == 0 && (best < 0 || labs(i - idx) < labs(best - idx)))
+			if ((hash ? uidat_hash(key) == hash : strcmp(key, want) == 0) &&
+			    (best < 0 || labs(i - idx) < labs(best - idx)))
 				best = i;
 		}
 	}

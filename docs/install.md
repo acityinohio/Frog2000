@@ -110,6 +110,8 @@ Make a folder `rom` and in it one for each system you want:
 | `rom/nes` | `.nes` |
 | `rom/snes` | `.sfc` `.smc` |
 | `rom/genesis` | `.gen` `.md` `.bin` `.smd` |
+| `rom/sms` (Master System) | `.sms` |
+| `rom/gg` (Game Gear) | `.gg` `.sms` |
 
 A `.zip` with one game in it works everywhere, `.7z` and `.rar` do not. Longer folder names such as
 `Super Nintendo` or `Game Boy Advance` work too, and so does `roms` in place of `rom`.
@@ -163,7 +165,7 @@ Optional. There are two ways, and they work together; your own picture wins.
 without its ending. They are shown in a box of 144 x 192 pixels. Limits: 4 MiB, about 2 million
 pixels.
 
-**For all known games:** `tools/artpack` makes a pack of about 150 MB from the libretro-thumbnails
+**For all known games:** `tools/artpack` makes a pack of about 165 MB from the libretro-thumbnails
 collection. We do not publish one, because the rights in the pictures are not ours. On Linux, in this repository:
 
 ```sh

@@ -19,7 +19,7 @@
 #              CLONE_FILES; no other process creation in the archive
 #   smoke      device smoke binary: static PIE through audit.sh, and a
 #              -static -no-pie copy run under qemu-mipsel
-#   mutations  mutations.sh: 17/17 caught
+#   mutations  mutations.sh: 19/19 caught
 # Default: all, in that order.  Evidence: $OUT/lib/gates/<gate>.log,
 # verdicts: $OUT/lib/gates/summary.txt.  Exit 0 only if every gate passes.
 set -u
@@ -230,7 +230,7 @@ g_smoke() {
 # ---------------------------------------------------------------- mutations
 g_mutations() {
 	"$HERE/mutations.sh" || return 1
-	grep -q "^mutations: 17/17 caught$" "$OUT/lib/mut/summary.txt"
+	grep -q "^mutations: 19/19 caught$" "$OUT/lib/mut/summary.txt"
 }
 
 ALL="build unit clean isa cloexec pad keymap writer smoke mutations"

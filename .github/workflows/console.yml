@@ -46,12 +46,11 @@ jobs:
       - name: Tests
         env:
           ITEMS: ${{ inputs.items }}
-        # Without items: the short list of test/run-all.sh, but for unit-ratectl, s23,
-        # s24 and s25.  Those fail without the free games of bench/homebrew-roms, which
-        # nothing fetches yet.  Other items that want a game say SKIP.
+        # Without items: the short list of test/run-all.sh, but for bundle and unzip,
+        # which need a release card and a second Linux.
         run: |
           set -f
-          : "${ITEMS:==unit unit-sndtest unit-display unit-follow unit-tearcheck gate-layout =s01 =s03 =s08 =s09 =s10 =s15 =s16 =s17 s17-screen =s21 =s22 =s29 =os-splash =os-relaunch =s01-fallback}"
+          : "${ITEMS:==unit unit-sndtest unit-ratectl unit-display unit-follow unit-tearcheck gate-layout =s01 =s03 =s08 =s09 =s10 =s15 =s16 =s17 s17-screen =s21 =s22 =s23 =s24 =s25 =s29 =os-splash =os-relaunch =s01-fallback}"
           # shellcheck disable=SC2086
           bash test/run-all.sh $ITEMS
       - name: Results

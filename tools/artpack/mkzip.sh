@@ -6,8 +6,8 @@
 #
 #   mkzip.sh [--check-only] [--zip FILE]
 #
-# Check (always): titles/<sys>.db and art/<sys>.pak for all six systems
-# (gb gbc gba nes snes genesis), each with the right magic, system number,
+# Check (always): titles/<sys>.db and art/<sys>.pak for all eight systems
+# (gb gbc gba nes snes genesis sms gg), each with the right magic, system number,
 # file size / header CRC / body or index CRC, the 144x192 slot, the pack's
 # build id equal to its database's, and every image's CRC-32; the licence
 # text and attribution in licenses/.
@@ -40,7 +40,7 @@ done
 python3 -I - "$A" <<'PY'
 import os, struct, sys, zlib
 A = sys.argv[1]
-SYS = ["gb", "gbc", "gba", "nes", "snes", "genesis"]   # frog_sys_t order
+SYS = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg"]   # frog_sys_t order
 bad = []
 def need(c, msg):
     if not c:
@@ -80,7 +80,7 @@ for f in ("CC-BY-SA-4.0.txt", "titles-and-art-ATTRIBUTION.txt"):
     need(os.path.isfile(os.path.join(A, "licenses", f)), "missing licenses/" + f)
 if bad:
     sys.exit("artpack check FAILED:\n  " + "\n  ".join(bad))
-print("artpack check ok: 6 databases, 6 packs, licences")
+print("artpack check ok: %d databases and packs, licences" % len(SYS))
 PY
 [ "$CHECK_ONLY" = 1 ] && exit 0
 
@@ -89,7 +89,7 @@ PY
 python3 -I - "$A" "$HERE/README-artpack.txt" "$Z" <<'PY'
 import hashlib, os, sys, time, zipfile
 A, readme, out = sys.argv[1:4]
-SYS = ["gb", "gbc", "gba", "nes", "snes", "genesis"]
+SYS = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg"]
 files = [("README-artpack.txt", readme)]
 files += [("system/art/%s.pak" % s, os.path.join(A, "art", s + ".pak")) for s in SYS]
 files += [("system/licenses/" + f, os.path.join(A, "licenses", f))

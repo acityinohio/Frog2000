@@ -5,7 +5,7 @@
   test/pr-saves.py [--seed=TEXT] [--keep]      the test (needs lib, launcher and players of tools/build-card.sh)
   test/pr-saves.py --mutants[=NAME]            changes that lose saves; every one must be noticed
 
-It makes a card with thousands of games for all six systems, with battery saves, save states in four slots, their
+It makes a card with thousands of games for all systems, with battery saves, save states in four slots, their
 pictures, box art, settings and files of the owner's own, in the formats that cards out there have (written here in
 Python, not by the code that is tested).  The real launcher then starts the real players (both for the PC, qemu-mipsel
 runs the players) and somebody walks through lists, plays, saves, loads, quits, waits for hours and starts again.
@@ -40,16 +40,18 @@ MENU = 'START+SELECT'
 # id, folder on the card, ending, core, layout of its states (a change makes old states useless: that is the owner's)
 SYSTEMS = (('gb', 'Gameboy', 'gb', 'gambatte', 1), ('gbc', 'Gameboy Color', 'gbc', 'gambatte', 1),
            ('gba', 'Gameboy Advance', 'gba', 'gpsp_multicore', 0x10004), ('nes', 'NES', 'nes', 'quicknes', 1),
-           ('snes', 'SNES', 'sfc', 'snes9x2005', 3), ('genesis', 'Sega Genesis', 'bin', 'picodrive', 1))
+           ('snes', 'SNES', 'sfc', 'snes9x2005', 3), ('genesis', 'Sega Genesis', 'bin', 'picodrive', 1),
+           ('sms', 'Master System', 'sms', 'picodrive', 1), ('gg', 'Game Gear', 'gg', 'picodrive', 1))
 # The free programs (tools/pr-roms.tsv) that are really played: two for each system.  CART: one of the cartridges of
 # tools/pr-carts.py, another kind with each seed; the program on it knows its save and says when something is wrong with it.
 CART = 'a cartridge of our own'
 PLAYED = {'gb': ('shock-lobster.gb', CART), 'gbc': ('crossconnect.gbc', CART),
           'gba': ('meteorain-gba-jam-2021.gba', 'attack-on-voxelburg.gba'), 'nes': ('novathesquirrel.nes', CART),
-          'snes': ('gothicvania.sfc', 'superbossgaiden.sfc'), 'genesis': ('miniplanets.bin', CART)}
+          'snes': ('gothicvania.sfc', 'superbossgaiden.sfc'), 'genesis': ('miniplanets.bin', CART),
+          'sms': ('gravitybeam.sms', CART), 'gg': (CART, CART)}         # (no free Game Gear game has a home we can fetch it from)
 SAVING = set(PLAYED)       # in every system at least one of them has a battery
 # files that the software may write on its own
-OWN = re.compile(r'system/(ui/ui\.dat|cache/(gb|gbc|gba|nes|snes|genesis)\.ids|frog2000-log\.txt)')
+OWN = re.compile(r'system/(ui/ui\.dat|cache/(gb|gbc|gba|nes|snes|genesis|sms|gg)\.ids|frog2000-log\.txt)')
 PIC = 24608
 
 
@@ -117,6 +119,30 @@ def marks(log, what):
 def dirty(log):
     """the frames at which the player saw that the battery memory is another one"""
     return [int(x.rpartition('=')[2]) for x in marks(log, 'sram dirty frame=')]
+
+
+def by_itself(d):
+    """did the game write its battery memory?  Our byte does not count, nor the first change after a state was loaded"""
+    loaded = False
+    for x in marks(d['log'], 's'):
+        if x.startswith('state load ok'):
+            loaded = True
+        elif x.startswith('sram dirty frame=') and not d['when'] <= int(x.rpartition('=')[2]) <= d['when'] + 30:
+            if not loaded:
+                return True
+            loaded = False
+    return False
+
+
+def got_it(d, file):
+    """[did the game get the battery save of its file?], or [] when that cannot be told: the first save after our byte must
+    be the file and our byte (player/host/host_io.c, sram_poke_frame) and nothing else"""
+    first = marks(d['log'], 'sram dirty frame=')[:1]
+    if d['poked'] is None or not first or not d['when'] <= dirty(d['log'])[0] <= d['when'] + 30:
+        return []
+    want = bytearray(halves(file)[0]['payload'])
+    want[d['poked']] = d['when'] * 37 + 1 & 255
+    return [f'crc={zlib.crc32(want):08x}' in m for m in marks(d['log'], 'sram flush ')[:1]]
 
 
 def menu(at, *keys, step=24):
@@ -260,7 +286,7 @@ def make_card(r):
     count = 0
     for n, (sid, folder, ext, core, abi) in enumerate(SYSTEMS):
         # lists shorter and longer than one screen, than 900, than 2000; names that sort everywhere
-        fakes = r.randint(*((905, 1300), (300, 899), (901, 999), (905, 1100), (2050, 2600), (905, 1023))[n])
+        fakes = r.randint(*((905, 1300), (300, 899), (901, 999), (905, 1100), (2050, 2600), (905, 1023), (300, 899), (901, 999))[n])
         for i in range(fakes):
             w = ' '.join(r.choice(('Moon', 'Pixel', 'Turbo', 'Garden', 'Iron', 'Tiny', 'Ghost', 'Lemon', 'Été', 'River', 'Quest', 'II'))
                          for _ in range(r.randint(1, 5)))
@@ -329,7 +355,7 @@ def look(card=CARD):
 
 # ---- the person --------------------------------------------------------------------------------------------------------
 def tour(r, hours):
-    """a script for the launcher (launcher/hostio.c): through all six lists, up and down, into games, away for hours"""
+    """a script for the launcher (launcher/hostio.c): through all lists, up and down, into games, away for hours"""
     out, at = [], 200
 
     def press(b, hold=4, rest=22):
@@ -337,7 +363,7 @@ def tour(r, hours):
         out.append(f'{at} pad {b}')
         out.append(f'{at + hold} pad none')
         at += hold + rest
-    for k in range(6):
+    for k in range(len(SYSTEMS)):
         press('A')
         at += 60
         press('A')                      # the first game
@@ -391,7 +417,7 @@ def test(seed, quiet=False):
     old = {k: open(f'{CARD}/{k}', 'rb').read() for k in before if any(k.startswith(f'save/{g}.') for g in played)}
     hours = r.randint(5, 60)
     with open(WORK + '/plan.json', 'w') as f:
-        json.dump({'seed': seed, 'played': played, 'long': r.sample([n for n in range(18) if n % 3 < 2], 2), 'frames': r.randint(20000, 40000)}, f)
+        json.dump({'seed': seed, 'played': played, 'long': r.sample([n for n in range(3 * len(SYSTEMS)) if n % 3 < 2], 2), 'frames': r.randint(20000, 40000)}, f)
     for n in ('one', 'two'):
         rc = launcher(n, tour(r, hours))
         if rc:
@@ -400,7 +426,7 @@ def test(seed, quiet=False):
     real = [d for d in did if d['key'] in played]
     if {d['key'] for d in real} != set(played):
         bad(f'not every game was started: {sorted(set(played) - {d["key"] for d in real})}')
-    may, polite = {}, 0
+    may, polite, given = {}, 0, []
     for d in real:
         if d['status']:
             bad(f'{d["key"]}: the player ends with status {d["status"]} ({d["log"]})')
@@ -414,11 +440,13 @@ def test(seed, quiet=False):
                 may.setdefault(f'save/{d["key"]}.{e}', []).append(d)
         if d['saved'] or d['loaded']:
             may.setdefault(f'save/{d["key"]}.slt', []).append(d)
-        # more often than our byte and the states that were loaded explain: this time the game saved by itself, too
-        if sum(not d['when'] <= at <= d['when'] + 30 for at in dirty(d['log'])) > len(d['loaded']):
+        given += got_it(d, old.get(f'save/{d["key"]}.sav'))
+        if by_itself(d):
             played[d['key']]['dirty'] = True
         if d['poked'] is not None or played[d['key']]['dirty']:
             may.setdefault(f'save/{d["key"]}.sav', []).append(d)
+    if not any(given):                  # one may have saved by itself in the same second, not all
+        bad(f'no game had the battery save of its file ({len(given)} looked at)')
     after = look()
     for k in sorted(set(before) - set(after)):
         bad(f'gone: {k}')
@@ -493,7 +521,7 @@ MUTANTS = {
     'nothing': ('none', 'launcher/ui.c', '\tif (l->n == 0) {\n', '\t(void)i;\n'),
     'a long list': ('launcher', 'launcher/ui.c', '\tif (l->n == 0) {\n', '\tif (l->n > 900) rm_children(FROG_SAVE_DIR);\n'),
     'after hours': ('launcher', 'launcher/ui.c', '\tif (l->n == 0) {\n',
-                    '\tif (frog_now_us() > 14400000000ull) rm_children(FROG_SD "/Photos");\n'),
+                    '#ifdef FROG_HOST\n\tif (host_now() > 14400000000ull) rm_children(FROG_SD "/Photos");\n#endif\n'),   # the time of the script
     'the tenth start': ('launcher', 'launcher/main.c', '\tL.launches++;\n',
                         '\tif (L.launches == 9) rm_children(FROG_SAVE_DIR "/nes");\n'),
     'a long evening': ('player', 'player/player.c', '\t\thost_frame_begin(frame_no);\n',

@@ -27,6 +27,8 @@
  *                  offsets 8-9) is de-interleaved first (16 KiB blocks:
  *                  even bytes from the second 8 KiB, odd bytes from the
  *                  first), plain = CRC of the binary, full = whole file.
+ *   sms, gg        headerless.  A size of 512 mod 16384 is a copier
+ *                  header, as for snes.
  * Look plain up first, then full (has_full).
  */
 #ifndef FROG_TITLE_H

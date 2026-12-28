@@ -1,0 +1,206 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * ppu_ports.c: the ports of the picture chip: its memories, the counters, the multiplication.
+ * Drawing is the next piece; until then the registers are only kept.
+ *
+ * Sources: Fullsnes ("SNES Memory OAM / VRAM / CGRAM Access", "SNES PPU Timers and Status", "SNES Maths",
+ * "SNES Unpredictable Things"), Super Famicom Development Wiki ("Registers", "Timing").
+ * No source of an emulator was read for it.
+ */
+#include <string.h>
+#include "snes.h"
+
+static int free_to_use(void)	/* may the processor use the memory of the picture chip now? */
+{
+	return sn.vblank || sn.reg[0x00] & 0x80;
+}
+
+/* the word that the address means, after the translation for pictures drawn point by point */
+static unsigned vram_at(void)
+{
+	unsigned a = sn.vram_addr, n = sn.reg[0x15] >> 2 & 3;
+
+	if (n) {
+		unsigned bits = 7 + n, mask = (1u << bits) - 1, low = a & mask;
+
+		a = (a & ~mask) | ((low << 3 | low >> (bits - 3)) & mask);
+	}
+	return (a & 0x7fff) * 2;
+}
+static void vram_step(void)
+{
+	static const uint8_t step[4] = { 1, 32, 128, 128 };
+
+	sn.vram_addr = (uint16_t)(sn.vram_addr + step[sn.reg[0x15] & 3]);
+}
+static void vram_fetch(void)
+{
+	unsigned a = vram_at();
+
+	if (free_to_use())
+		sn.vram_ahead = (uint16_t)(sn.vram[a] | sn.vram[a + 1] << 8);
+}
+
+static void oam_restart(void)
+{
+	sn.oam_addr = (uint16_t)(sn.oam_reload << 1);
+}
+static unsigned oam_at(void)
+{
+	return sn.oam_addr & 0x200 ? 0x200 | (sn.oam_addr & 0x1f) : sn.oam_addr & 0x1ff;
+}
+
+/* 2100 as it was, while a picture is drawn: the address of the sprites comes back when the blank ends */
+void ppu_vblank(void)
+{
+	if (!(sn.reg[0x00] & 0x80))
+		oam_restart();
+}
+
+void ppu_latch(void)
+{
+	if (!(sn.wrio & 0x80))
+		return;
+	sn.hv_h = (uint16_t)snes_dot();
+	sn.hv_v = sn.v;
+	sn.hv_latched = 1;
+}
+
+void ppu_line(void) { }		/* the next piece draws here */
+
+void ppu_power(void)
+{
+	sn.reg[0x00] = 0x80;
+	sn.reg[0x05] = 0x0f;
+	sn.reg[0x15] = 0x0f;
+	sn.m7[0] = sn.m7[1] = -1;
+	sn.hv_h = sn.hv_v = 0x1ff;
+}
+
+void ppu_write(unsigned r, uint8_t v)
+{
+	uint8_t was = sn.reg[r];
+	unsigned a;
+
+	if (r >= 0x34)
+		return;
+	sn.reg[r] = v;
+	switch (r) {
+	case 0x00:
+		if (was & 0x80 && !(v & 0x80) && sn.v == (sn.reg[0x33] & 4 ? 240 : 225))
+			oam_restart();
+		break;
+	case 0x02:
+		sn.oam_reload = (uint16_t)((sn.oam_reload & 0x100) | v);
+		oam_restart();
+		break;
+	case 0x03:
+		sn.oam_reload = (uint16_t)((sn.oam_reload & 0xff) | (v & 1) << 8);
+		oam_restart();
+		break;
+	case 0x04:
+		a = oam_at();
+		if (a >= 0x200)
+			sn.oam[a] = v;
+		else if (a & 1) {
+			sn.oam[a - 1] = sn.oam_low;
+			sn.oam[a] = v;
+		}
+		if (!(a & 1))
+			sn.oam_low = v;
+		sn.oam_addr = (sn.oam_addr + 1) & 0x3ff;
+		break;
+	case 0x0d: case 0x0e:	/* BG1 and mode 7 share two registers, each with its own memory of the byte before */
+		sn.m7[6 + r - 0x0d] = (int16_t)((int16_t)(uint16_t)((v << 8 | sn.m7_old) << 3) >> 3);
+		sn.m7_old = v;
+		/* fall through */
+	case 0x0f: case 0x10: case 0x11: case 0x12: case 0x13: case 0x14:
+		a = r - 0x0d;
+		if (a & 1)
+			sn.scroll[a] = (uint16_t)(v << 8 | sn.scroll_old);
+		else
+			sn.scroll[a] = (uint16_t)(v << 8 | (sn.scroll_old & 0xf8) | (sn.scroll[a] >> 8 & 7));
+		sn.scroll_old = v;
+		break;
+	case 0x16:
+		sn.vram_addr = (uint16_t)((sn.vram_addr & 0xff00) | v);
+		vram_fetch();
+		break;
+	case 0x17:
+		sn.vram_addr = (uint16_t)((sn.vram_addr & 0xff) | v << 8);
+		vram_fetch();
+		break;
+	case 0x18: case 0x19:
+		if (free_to_use())
+			sn.vram[vram_at() + (r & 1)] = v;
+		if ((r & 1) == sn.reg[0x15] >> 7)
+			vram_step();
+		break;
+	case 0x1b: case 0x1c: case 0x1d: case 0x1e: case 0x1f: case 0x20:
+		a = (unsigned)(v << 8 | sn.m7_old);
+		sn.m7[r - 0x1b] = r < 0x1f ? (int16_t)a : (int16_t)((int16_t)(uint16_t)(a << 3) >> 3);
+		sn.m7_old = v;
+		break;
+	case 0x21:
+		sn.cg_addr = (uint16_t)(v << 1);
+		break;
+	case 0x22:
+		if (sn.cg_addr & 1) {
+			sn.cgram[sn.cg_addr - 1] = sn.cg_low;
+			sn.cgram[sn.cg_addr] = v & 0x7f;
+		} else
+			sn.cg_low = v;
+		sn.cg_addr = (sn.cg_addr + 1) & 0x1ff;
+		break;
+	}
+}
+
+static uint8_t counter(unsigned which, uint16_t value)	/* 213C-D: low byte, then the ninth bit */
+{
+	uint8_t v = sn.hv_flip & 1 << which ? (uint8_t)((sn.bus2 & 0xfe) | value >> 8) : (uint8_t)value;
+
+	sn.hv_flip ^= (uint8_t)(1 << which);
+	return sn.bus2 = v;
+}
+
+int ppu_read(unsigned r)
+{
+	int32_t product;
+
+	switch (r) {
+	case 0x34: case 0x35: case 0x36:
+		product = sn.m7[0] * (int8_t)((uint16_t)sn.m7[1] >> 8);
+		return sn.bus1 = (uint8_t)((uint32_t)product >> 8 * (r - 0x34));
+	case 0x37:
+		ppu_latch();
+		return -1;
+	case 0x38:
+		sn.bus1 = sn.oam[oam_at()];
+		sn.oam_addr = (sn.oam_addr + 1) & 0x3ff;
+		return sn.bus1;
+	case 0x39: case 0x3a:
+		sn.bus1 = (uint8_t)(r & 1 ? sn.vram_ahead : sn.vram_ahead >> 8);
+		if ((r == 0x3a) == sn.reg[0x15] >> 7) {
+			vram_fetch();		/* first from the old address, then the step */
+			vram_step();
+		}
+		return sn.bus1;
+	case 0x3b:
+		sn.bus2 = sn.cg_addr & 1 ? (uint8_t)((sn.bus2 & 0x80) | sn.cgram[sn.cg_addr]) : sn.cgram[sn.cg_addr];
+		sn.cg_addr = (sn.cg_addr + 1) & 0x1ff;
+		return sn.bus2;
+	case 0x3c:
+		return counter(0, sn.hv_h);
+	case 0x3d:
+		return counter(1, sn.hv_v);
+	case 0x3e:
+		return sn.bus1 = (uint8_t)(sn.obj_over | (sn.bus1 & 0x10) | 1);
+	case 0x3f:
+		sn.bus2 = (uint8_t)(sn.field << 7 | sn.hv_latched << 6 | (sn.bus2 & 0x20) | cart.pal << 4 | 3);
+		sn.hv_latched = 0;
+		sn.hv_flip = 0;
+		return sn.bus2;
+	default:	/* 04-06, 08-0A, 14-1A, 24-2A give what the first chip said last */
+		return (r & 15) >= 4 && (r & 15) <= 10 && (r & 15) != 7 && r < 0x30 ? sn.bus1 : -1;
+	}
+}

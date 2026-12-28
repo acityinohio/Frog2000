@@ -25,9 +25,9 @@ frogbench-gpsp-multicore-shipped rom:gba/voxelburg_jam.gba --warmup=120 --frames
 frogbench-gpsp_multicore-frog2000 rom:gba/voxelburg_jam.gba --frog2000 --warmup=120 --frames=480 --system=/mnt/sd/system/bios
 player:gpsp_multicore rom:gba/voxelburg_jam.gba --warmup=120 --frames=480
 # ---- nes ----
-frogbench-quicknes-pic-O2 rom:nes/super_tilt_bro_E.nes --warmup=120 --frames=480
-frogbench-quicknes-frog2000 rom:nes/super_tilt_bro_E.nes --frog2000 --warmup=120 --frames=480
-player:quicknes rom:nes/super_tilt_bro_E.nes --warmup=120 --frames=480
+frogbench-quicknes-pic-O2 rom:nes/super_tilt_bro.nes --warmup=120 --frames=480
+frogbench-quicknes-frog2000 rom:nes/super_tilt_bro.nes --frog2000 --warmup=120 --frames=480
+player:quicknes rom:nes/super_tilt_bro.nes --warmup=120 --frames=480
 frogbench-quicknes-pic-O2 rom:nes/thwaite.nes --warmup=120 --frames=480
 frogbench-quicknes-frog2000 rom:nes/thwaite.nes --frog2000 --warmup=120 --frames=480
 player:quicknes rom:nes/thwaite.nes --warmup=120 --frames=480

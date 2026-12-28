@@ -224,6 +224,16 @@ def body(sc):
         return (old >= least and new == other == 0 and int(base[0]) and base[1] == "0" and
                 int(latch[0]) and latch[1] == "0")
 
+    def missed(strips2):
+        """The points of the drawing that was given up, up to that moment.  A
+        missing piece shows what lies under it: the newest frame, or, in a page
+        whose base is an older one, a third frame ("neither").  The player gives
+        a drawing up when most of at least 32 points (SEEN_JUDGE) are wrong, of
+        both kinds together: so more than 16, whenever the fault began.  How they
+        divide depends on that moment; the first kind is in every such count."""
+        old, new, other = [int(v) for v in strips2.split("/")]
+        return new + other > 16 and new > 0
+
     def counters(m):
         return {k: int(m.qom_get(k)) for k in SAFE}
 
@@ -377,7 +387,7 @@ def body(sc):
                 pp, ss = lines(img, "engine", "pause")[::2], lines(img, "engine", "auto")
                 check(len(pp) == 2 and all(held(s, 20) for s in pp),
                       "engine: order, matrix: the check of the pages finds every piece")
-                check(len(ss) == 2 and all(s["way"] == "3" and int(s["strips2"].split("/")[1]) > 16 for s in ss) and
+                check(len(ss) == 2 and all(s["way"] == "3" and missed(s["strips2"]) for s in ss) and
                       [s["follow"] for s in ss] == ["-", "strips"] and
                       ss[0]["strips"].split("/")[1:3] == ["0", "0"] and int(ss[0]["strips"].split("/")[0]) > 5,
                       "engine: missing pieces are counted, the way changes, and Follow ends when that does not help")
