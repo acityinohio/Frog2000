@@ -8,7 +8,7 @@
 #   SINGLESTEP   the folder v1 of github.com/SingleStepTests/65816, or what step1/sst.py made of it
 #   SINGLESTEP-SPC   the folder v1 of github.com/SingleStepTests/spc700
 #
-# What is not given is skipped, and said so.
+# What is not given is skipped, and said so.  Beside the present core: test/gate.sh.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$HERE/../../build/snes-new}; mkdir -p "$OUT/cpu" "$OUT/spc"
@@ -20,6 +20,8 @@ $CC -O2 -flto -o "$OUT/run" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &
 $CC -O2 -flto -DNO_PICTURE -o "$OUT/run-dark" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &	# draws nothing
 $CC $F -o "$OUT/picture-test" "$HERE/test/picture.c" $SRC -lm &
 $CC $F -o "$OUT/sound-test" "$HERE/test/sound.c" -lm &
+LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
+[ ! -f "$LRINC/libretro.h" ] || $CC $F -I"$LRINC" -o "$OUT/interface-test" "$HERE/test/interface.c" "$HERE/machine.c" $SRC -lm &
 $CC -O2 -o "$OUT/sst" "$HERE/step1/sst.c" &
 $CC -O2 -o "$OUT/spc-sst" "$HERE/test/spc.c" &
 wait
@@ -27,6 +29,8 @@ bad=0
 "$OUT/machine-test" || bad=1
 "$OUT/sound-test" || bad=1
 "$OUT/picture-test" || bad=1
+if [ -f "$LRINC/libretro.h" ]; then "$OUT/interface-test" || bad=1
+else echo "interface: skipped, no libretro.h in $LRINC (sh cores/snes-new/build.sh gets it)"; fi
 if [ -n "${1:-}" ]; then
 	export OUT
 	# with the compiler's checks only a little: they make each stop of the sound side slow

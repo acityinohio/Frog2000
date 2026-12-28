@@ -130,7 +130,7 @@ save work, they do not replace the steps under "Making a release", and none of t
 
 ## The regular check
 
-An agent does this once a day. It works from a fresh checkout of `main` and reads this page there. It uses `git`,
+An agent does this once a week. It works from a fresh checkout of `main` and reads this page there. It uses `git`,
 `gh api` and the files of this checkout, and nothing else: **no mail, calendar, files, messages or other connected
 services.** It reads text of strangers, and such a text must find nothing private that it could ask for. If the
 session has such tools, leave them alone and tell the owner to switch them off for this task.

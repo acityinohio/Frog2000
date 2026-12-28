@@ -16,6 +16,7 @@
  *   reads too early.  The descriptions only say: one bit for each cycle.
  * - The automatic reading of the controllers begins at dot 74.5 of its line, always.
  */
+#include <stddef.h>
 #include <string.h>
 #include "snes.h"
 
@@ -23,6 +24,7 @@ snes_t sn;
 void (*snes_trace)(void);
 
 static uint8_t *rd_page[2048], *wr_page[2048];	/* 8 KiB each; NULL: registers, or nothing */
+static uint16_t page_mask[2048];		/* a battery memory of 2 or 4 KiB repeats within them */
 static uint8_t page_clocks[2048];
 
 static uint8_t bus_read(uint32_t a);
@@ -42,6 +44,9 @@ void snes_map(void)
 
 		rd_page[i] = cart_place(a, 0);
 		wr_page[i] = cart_place(a, 1);
+		page_mask[i] = 0x1fff;
+		if (cart.sram_size && cart.sram_size < 0x2000 && rd_page[i] == sn.sram)
+			page_mask[i] = (uint16_t)(cart.sram_size - 1);
 		/* the upper half of the banks from 80 on, and the banks from C0 on, can be fast */
 		page_clocks[i] = i >= 1024 && (a & 0x400000 || a & 0x8000) && sn.memsel & 1 ? 6 : 8;
 	}
@@ -115,9 +120,10 @@ static void joypads_read(void)
 {
 	sn.joy_end = 0;
 	sn.joy_busy = 0;
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < 2; i++) {			/* the third and the fourth are not there */
 		sn.joy[i] = sn.joy_in[i];
-	sn.joy_shift[0] = sn.joy_shift[1] = sn.joy_shift[2] = sn.joy_shift[3] = 0xffff;
+		sn.joy_shift[i] = 0xffff;
+	}
 }
 
 static void new_line(void)
@@ -230,10 +236,10 @@ static void copy_byte(const dma_t *d, uint32_t a, unsigned port)
 	if (d->param & 0x80) {
 		v = port == 0x80 && wram ? sn.mdr : b_read(port);
 		if ((p = wr_page[a >> 13]) != NULL)
-			p[a & 0x1fff] = v;
+			p[a & page_mask[a >> 13]] = v;
 	} else {
 		if ((p = rd_page[a >> 13]) != NULL)
-			v = p[a & 0x1fff];
+			v = p[a & page_mask[a >> 13]];
 		else if (no_a_bus(a) || (a & 0xffff) < 0x4210 || (a & 0xffff) >= 0x4220)
 			v = sn.mdr;
 		else
@@ -255,7 +261,7 @@ static uint8_t table_byte(dma_t *d)
 
 	pass(8);
 	if (p)
-		sn.mdr = p[a & 0x1fff];
+		sn.mdr = p[a & page_mask[a >> 13]];
 	return sn.mdr;
 }
 /* the next entry of the table: its count, and in indirect mode the address of its data */
@@ -403,18 +409,14 @@ static void math_cycle(void)
 
 static uint8_t joypad_bit(int port)
 {
-	uint8_t v = 0;
+	uint16_t *s = &sn.joy_shift[port];
+	uint8_t v;
 
-	for (int i = 0; i < 2; i++) {
-		int k = port + 2 * i;
-
-		if (sn.joy_strobe)
-			v |= (uint8_t)((sn.joy_in[k] >> 15) << i);
-		else {
-			v |= (uint8_t)((sn.joy_shift[k] >> 15) << i);
-			sn.joy_shift[k] = (uint16_t)(sn.joy_shift[k] << 1 | 1);
-		}
-	}
+	/* the second wire of each port, bit 1, is for more than two players: nothing there gives 0, and some games look */
+	if (sn.joy_strobe)
+		return (uint8_t)(sn.joy_in[port] >> 15);
+	v = (uint8_t)(*s >> 15);
+	*s = (uint16_t)(*s << 1 | 1);			/* ones after the 16th */
 	return v;
 }
 
@@ -491,7 +493,7 @@ static void cpu_reg_write(unsigned o, uint8_t v)
 	switch (o) {
 	case 0x4016:
 		if (sn.joy_strobe && !(v & 1))
-			for (int i = 0; i < 4; i++)
+			for (int i = 0; i < 2; i++)
 				sn.joy_shift[i] = sn.joy_in[i];
 		sn.joy_strobe = v & 1;
 		break;
@@ -593,7 +595,7 @@ static uint8_t bus_read(uint32_t a)
 
 	if (p) {
 		cycle(page_clocks[a >> 13]);
-		return sn.mdr = p[a & 0x1fff];
+		return sn.mdr = p[a & page_mask[a >> 13]];
 	}
 	cycle(clocks(a));
 	if (a & 0x400000)
@@ -612,7 +614,7 @@ static void bus_write(uint32_t a, uint8_t v)
 	cycle(p ? page_clocks[a >> 13] : clocks(a));
 	sn.mdr = v;
 	if (p)
-		p[a & 0x1fff] = v;
+		p[a & page_mask[a >> 13]] = v;
 	else if (a & 0x400000)
 		;
 	else if (o >= 0x2100 && o < 0x2200)
@@ -663,13 +665,12 @@ void snes_frame(void)
 		step();
 }
 
-void snes_power(void)
+/* everything but the memories; those of the sound side begin anew, too */
+static void start(void)
 {
 	ref_t *c = &sn.cpu;
 
-	memset(&sn, 0, sizeof(sn));
-	memset(sn.wram, 0x55, sizeof(sn.wram));
-	memset(sn.sram, 0xff, sizeof(sn.sram));
+	memset(&sn, 0, offsetof(snes_t, oam));
 	sn.wrio = 0xff;
 	sn.wrmpya = 0xff;
 	sn.math_b = 0xff;
@@ -696,4 +697,63 @@ void snes_power(void)
 	}
 	c->pc = bus_read(0xfffc);
 	c->pc |= (uint16_t)(bus_read(0xfffd) << 8);
+}
+void snes_power(void)
+{
+	memset(&sn, 0, sizeof(sn));
+	memset(sn.wram, 0x55, sizeof(sn.wram));
+	start();
+}
+void snes_reset(void) { start(); }
+
+/* ---------------------------------------------------------------- states */
+
+static int outside(int64_t x, int64_t low, int64_t high) { return x < low || x > high; }
+
+/* Could this be a copy of sn?  Only what would lead outside of a table, or into a loop without an end; the rest
+ * cannot harm, and the player's file has a checksum. */
+int snes_fits(const void *state)
+{
+	const uint8_t *from = state;
+	snes_t *no = NULL;		/* only for the sizes */
+	int bad = 0;
+
+#define IN(field, low, high) do { \
+	__typeof__(no->field) is_; \
+	memcpy(&is_, from + offsetof(snes_t, field), sizeof(is_)); \
+	bad |= outside(is_, low, high); \
+} while (0)
+	uint32_t clock, seen;
+
+	memcpy(&clock, from + offsetof(snes_t, clock), 4);
+	memcpy(&seen, from + offsetof(snes_t, apu.seen), 4);
+	if (clock - seen > 100000)		/* the sound side is never further behind than some lines */
+		return 0;
+	IN(apu.rest, 0, 2147727);
+	IN(v, 0, 312);
+	IN(length, 0, 2);
+	IN(field, 0, 1);
+	IN(h, 0, 1368);
+	IN(next, 0, 1368);
+	IN(refresh, 0, 1368);
+	IN(irq_h, -1, 2800);
+	IN(joy_end, -4300, 4300);
+	IN(math_left, 0, 16);
+	IN(wmadd, 0, 0x1ffff);
+	IN(cg_addr, 0, 0x1ff);
+	IN(oam_addr, 0, 0x3ff);
+	IN(oam_reload, 0, 0x1ff);
+	IN(mosaic_from, 0, 312);
+	IN(mosaic_size, 0, 16);
+	IN(apu.cycle, 0, 16);
+	IN(dsp.fir_at, 0, 7);
+	IN(dsp.echo_at, 0, 0x1e00);
+	IN(dsp.echo_size, 0, 0x1e00);
+	for (unsigned i = 0; i < 8; i++) {
+		IN(dsp.v[i].part, 0, 3);
+		IN(dsp.v[i].at, 0, 0x3fff);
+		IN(dsp.v[i].start, 0, 5);
+	}
+#undef IN
+	return !bad;
 }

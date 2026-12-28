@@ -14,7 +14,9 @@
 #include "snes.h"
 
 uint16_t snes_picture[SCREEN_ROWS][512];
+uint16_t snes_newest[SCREEN_ROWS / 2];
 uint8_t snes_bright[SCREEN_ROWS];
+uint8_t snes_blind, snes_wide, snes_alone;
 
 enum { OBJ = 4, BACKDROP = 5 };			/* layers: 0-3 are BG1-BG4 */
 
@@ -143,7 +145,11 @@ static int cut13(int v)			/* a difference of two places, as the chip holds it: b
 {
 	return v < 0 ? v | 0x1c00 : v & ~0x1c00;
 }
+#ifdef GATE		/* test/games.py: as the present core does it, so that everything else can be compared */
+static int no_fraction(int v) { return v; }
+#else
 static int no_fraction(int v) { return v & ~63; }
+#endif
 
 /* n is 0 for BG1 and 1 for the second layer (EXTBG), which takes the highest bit of a pixel as its priority */
 static void mode7_line(int n)
@@ -361,7 +367,11 @@ void ppu_line(void)
 {
 	unsigned mode = sn.reg[0x05] & 7, row = (sn.v - 1u) * 2, laced = sn.reg[0x33] & 1;
 	uint16_t line[512];
+	/* one long DMA can end after the first lines of the next picture; somebody may want to see that one */
+	int blind = snes_blind && !sn.frame_done;
 
+	if (sn.v == 1)
+		snes_wide = 0;
 	/* a new size of the mosaic waits until the present block is over */
 	if (sn.v == 1 || sn.v - sn.mosaic_from >= sn.mosaic_size) {
 		sn.mosaic_from = sn.v;
@@ -369,7 +379,10 @@ void ppu_line(void)
 	}
 	if (sn.reg[0x00] & 0x80)
 		memset(line, 0, sizeof(line));
+	else if (blind)
+		obj_line();			/* a program can ask for its two flags */
 	else {
+		snes_wide |= mode == 5 || mode == 6 || sn.reg[0x33] & 8;
 		memset(bg, 0, sizeof(bg));
 		if (mode == 7) {
 			mode7_line(0);
@@ -382,9 +395,12 @@ void ppu_line(void)
 		obj_line();
 		mix_line(line);
 	}
-	/* two rows for each line; with interlace one of them is from the picture before */
+	if (blind)
+		return;
+	/* two rows for each line; with interlace one of them is from the picture before, if there was one */
+	snes_newest[sn.v - 1] = (uint16_t)(row + (laced && sn.field));
 	for (unsigned i = 0; i < 2; i++)
-		if (!laced || i == sn.field) {
+		if (!laced || snes_alone || i == sn.field) {
 			memcpy(snes_picture[row + i], line, sizeof(line));
 			snes_bright[row + i] = sn.reg[0x00] & 0x80 ? 0 : sn.reg[0x00] & 15;
 		}

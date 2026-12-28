@@ -1,21 +1,25 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/mutants.sh [WORD]: small mistakes in a copy of the source; test/machine.c must find each of them, test/sound.c
-# those in the sound side and test/picture.c those in the picture.  WORD: only mistakes with this in their name.
+# test/mutants.sh [WORD [GAME...]]: small mistakes in a copy of the source; test/machine.c must find each of them,
+# test/sound.c those in the sound side, test/picture.c those in the picture and test/interface.c those named lr-...
+# WORD: only mistakes with this in their name.  With some games (three are enough) test/gate.sh has to find those
+# named gate-..., too; "" as WORD means all.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 CC=${CC:-gcc}; ONLY=${1:-}; P=$(nproc); n=0; all=0
+[ $# = 0 ] || shift
+LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
 one() {		# NAME FILE SED-COMMAND
 	d=$T/$1; mkdir -p "$d/test"
 	cp "$HERE"/*.c "$HERE"/*.h "$d"; cp "$HERE"/test/*.c "$d/test"
 	sed -i "$3" "$d/$2"
 	if cmp -s "$d/$2" "$HERE/$2"; then echo "$1: the mistake was not made"; return 1; fi
 	rest="$d/cart.c $d/ppu_ports.c $d/ppu.c $d/apu.c $d/dsp.c"
-	case $2 in apu.c|dsp.c) src="$d/test/sound.c" ;; ppu.c) src="$d/test/picture.c $rest" ;; *) src="$d/test/machine.c $rest" ;; esac
+	case $1,$2 in lr-*) src="-I$LRINC $d/test/interface.c $d/machine.c $rest" ;; *,apu.c|*,dsp.c) src="$d/test/sound.c" ;; *,ppu.c) src="$d/test/picture.c $rest" ;; *) src="$d/test/machine.c $rest" ;; esac
 	$CC -O1 -w -o "$d/t" $src -lm || { echo "$1: does not build"; return 1; }
-	if timeout 20 "$d/t" > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+	if timeout 60 "$d/t" > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 	echo "$1: found ($(grep -c WRONG "$d/log" || true))"
 }
 try() {		# the same; as many at a time as there are processors
@@ -24,6 +28,9 @@ try() {		# the same; as many at a time as there are processors
 	all=$((all + 1)); n=$((n + 1)); if [ $n -ge "$P" ]; then wait; n=0; fi
 }
 try none-of-the-lines-is-short machine.c 's/sn.length = 1;/sn.length = 0;/'
+try a-third-controller machine.c 's/^\tv = (uint8_t)(\*s >> 15);/\tv = 2 | (uint8_t)(*s >> 15);/'
+try small-battery-memory-does-not-repeat machine.c 's/page_mask\[i\] = (uint16_t)(cart.sram_size - 1);/;/'
+try small-battery-memory-only-for-the-processor machine.c 's/^\t\t\tp\[a \& page_mask\[a >> 13\]\] = v;/\t\t\tp[a \& 0x1fff] = v;/'
 try irq-one-dot-late machine.c 's/14 + 4 \* sn.htime/18 + 4 * sn.htime/'
 try nmi-flag-stays machine.c 's/^\t\tsn.nmi_flag = 0;$/\t\t;/'
 try nmi-not-again machine.c '/case 0x4200:/,/break/s/nmi_line(was);/;/'
@@ -92,7 +99,7 @@ try pic-no-mosaic-of-one-dot ppu.c 's/= mosaic ? bg\[n\]\[0\]\[i\] : bg_pixel/= 
 try pic-half-dots-changed ppu.c 's/bg\[n\]\[0\]\[i\] = bg_pixel(n, at_x \* 2, at_y);/bg[n][0][i] = bg_pixel(n, at_x * 2 + 1, at_y);/'
 try pic-interlace-in-every-mode ppu.c 's/laced = hires \&\& sn/laced = sn/'
 try pic-interlace-one-row-off ppu.c 's/y = y \* 2 + (mosaic/y = y * 2 - 1 + (mosaic/'
-try pic-interlace-writes-both-rows ppu.c 's/if (!laced || i == sn.field) {/if (1) {/'
+try pic-interlace-writes-both-rows ppu.c 's/if (!laced || snes_alone || i == sn.field) {/if (1) {/'
 try pic-mode-7-keeps-the-lowest-bits ppu.c 's/return v & ~63;/return v;/'
 try pic-mode-7-difference-not-cut ppu.c 's/return v < 0 ? v | 0x1c00 : v & ~0x1c00;/return v;/'
 try pic-mode-7-nothing-beyond-the-map ppu.c 's/& ~1023 \&\& flip & 0x80/\& ~1023/'
@@ -126,6 +133,65 @@ try pic-math-inside-and-outside-changed ppu.c 's/== 1 \&\& inside)/== 1 \&\& !in
 try pic-fixed-colour-in-fine-pictures ppu.c 's/s.colour = hires ? palette(0) : sn.fixed;/s.colour = sn.fixed;/'
 try pic-second-screen-plain-in-fine-pictures ppu.c 's/to\[x \* 2\] = did ? math(c, fixed ? sn.fixed : before, halved) : c;/to[x * 2] = c;/'
 try pic-dark-lines-keep-the-brightness ppu.c 's/sn.reg\[0x00\] & 0x80 ? 0 : sn.reg\[0x00\] & 15;/sn.reg[0x00] \& 15;/; s/if (sn.reg\[0x00\] & 0x80)/if (0)/'
+if [ -f "$LRINC/libretro.h" ]; then
+try lr-no-copy-of-the-file libretro.c 's/^\tmemcpy(rom, g->data, g->size);/\trom = (uint8_t *)g->data;/; s/^\tfree(rom);/\t;/'
+try lr-starts-with-any-chip libretro.c 's/(cart.chip \&\& cart.chip != 5 + 1)/0/'
+try lr-refuses-the-clock libretro.c 's/ \&\& cart.chip != 5 + 1)/)/'
+try lr-buttons-the-other-way-round libretro.c 's/m |= 0x8000u >> id/m |= 0x10u << id/'
+try lr-second-controller-as-the-first libretro.c 's/pressed(port,/pressed(0,/'
+try lr-red-and-blue-changed libretro.c 's/\[\*from \& 31\]/[*from >> 1 >> 9 \& 31]/; s/\[\*from >> 10 \& 31\]/[*from \& 31]/'
+try lr-brightness-n-of-16 libretro.c 's/(b + 1) \/ 16/b \/ 16/'
+try lr-always-224-lines libretro.c 's/ \& 4 ? 239 : 224/ \& 0 ? 239 : 224/'
+try lr-half-of-the-rows libretro.c 's/laced ? lines \* 2 : lines/lines/'
+try lr-half-of-the-dots libretro.c 's/snes_wide ? 512 : 256/256/'
+try lr-half-of-the-picture-before libretro.c 's/snes_newest\[y\]/y * 2/'
+try lr-lines-after-the-picture-are-not-drawn ppu.c 's/snes_blind \&\& !sn.frame_done/snes_blind/'
+try lr-shows-what-nobody-wants libretro.c 's/^\tif (!snes_blind)$/\tif (1)/'
+try lr-a-skipped-picture-changes-flags ppu.c 's/^\t\tobj_line();\t\t\t.*/\t\t;/'
+try lr-a-skipped-picture-is-drawn-half ppu.c 's/^\t\tsnes_wide |=/\t\tsn.reg[0x33] |= 0; snes_wide =/; s/^\tif (blind)$/\tif ((sn.wram[0x1ffff] += blind), blind)/'
+try lr-asks-for-the-buttons-only-with-a-picture libretro.c 's/^\tpoll();/\tif (seen \& 1) poll();/'
+try lr-sound-once libretro.c 's/^\t\tat += (unsigned)n;/\t\tbreak;/'
+try lr-saves-less-than-all libretro.c 's/memcpy((uint8_t \*)to + sizeof(h), \&sn, h.size - sizeof(h));/memcpy((uint8_t *)to + sizeof(h), \&sn, h.size - sizeof(h) - cart.sram_size);/'
+try lr-loads-less-than-all libretro.c 's/memcpy(\&sn, (const uint8_t \*)from + sizeof(h), h.size - sizeof(h));/memcpy(\&sn, (const uint8_t *)from + sizeof(h), h.size - sizeof(h) - cart.sram_size);/'
+try lr-forgets-the-map libretro.c 's/^\tsnes_map();/\t;/'
+try lr-any-game libretro.c 's/h.game != game || //'
+try lr-any-version libretro.c 's/h.version != STATE_VERSION || //'
+try lr-any-magic libretro.c 's/h.magic != STATE_MAGIC || //'
+try lr-any-size libretro.c 's/h.size != retro_serialize_size() ||/0 ||/'
+try lr-short-states libretro.c 's/n < h.size || !snes_fits/!snes_fits/'
+try lr-writes-over-the-end libretro.c 's/if (!rom || n < h.size)/if (!rom)/'
+try lr-takes-every-state machine.c 's/^\treturn !bad;/\treturn 1;/'
+try lr-sound-side-may-be-anywhere machine.c 's/if (clock - seen > 100000)/if (0)/'
+try lr-reset-empties-the-battery machine.c 's/^void snes_reset(void) { start(); }/void snes_reset(void) { snes_power(); }/'
+try lr-battery-by-the-kind-of-cartridge cart.c 's/^\tif (h\[0x18\])/\tif (h[0x18] \&\& (h[0x16] \& 15))/'
+try lr-battery-without-an-upper-end cart.c 's/h\[0x18\] < 7 ? 1024u << h\[0x18\] : SRAM_MOST/1024u << (h[0x18] \& 7)/'
+try lr-battery-begins-full machine.c 's/^\tstart();$/\tmemset(sn.sram, 0xff, sizeof(sn.sram)); start();/'
+try lr-pal-as-ntsc libretro.c 's/cart.pal ? 21281370.0 \/ (312 \* 1364) : //'
+for f in 's/IN(v, 0, 312);//' 's/IN(h, 0, 1368);//' 's/IN(irq_h, .*//' 's/IN(wmadd, .*//' 's/IN(cg_addr, .*//' 's/IN(oam_addr, .*//' \
+	's/IN(mosaic_size, .*//' 's/IN(apu.cycle, .*//' 's/IN(dsp.fir_at, .*//' 's/IN(dsp.echo_at, .*//' 's/IN(dsp.v\[i\].at, .*//' 's/IN(dsp.v\[i\].part, .*//'; do
+	try "lr-not-looked-at-$(echo "$f" | tr -dc 'a-z_0-9.' | cut -c1-14)" machine.c "$f"
+done
+else echo "mistakes in the interface: skipped, no libretro.h in $LRINC"; fi
 wait
+if [ $# -gt 0 ]; then
+	gate() {	# NAME FILE SED-COMMAND
+		case $1 in *"$ONLY"*) ;; *) return 0 ;; esac
+		d=$T/$1; all=$((all + 1)); mkdir -p "$d"; cp "$HERE"/*.c "$HERE"/*.h "$d"; sed -i "$3" "$d/$2"
+		if cmp -s "$d/$2" "$HERE/$2"; then echo "$1: the mistake was not made"; touch "$T/bad"; return 0; fi
+		if NEWCORE=$d OUT=$d FRAMES=120 sh "$HERE/test/gate.sh" $games > "$d/log" 2>&1; then echo "$1: NOT FOUND"; touch "$T/bad"
+		elif ! grep -q WRONG "$d/log"; then echo "$1: does not run"; touch "$T/bad"
+		else echo "$1: found ($(grep WRONG "$d/log" | head -1 | cut -c9-90))"; fi
+	}
+	games=$*
+	gate gate-sprites-one-dot-further ppu.c 's/int x = sn.oam\[k \* 4\]/int x = 1 + sn.oam[k * 4]/'
+	gate gate-a-bit-of-green-less libretro.c 's/<< 5 |/<< 5 \& 0x780 |/'
+	gate gate-louder dsp.c 's/reg\[MVOLL + 16 \* k\] >> 7)/reg[MVOLL + 16 * k] >> 6)/'
+	gate gate-picture-memory-one-bit ppu_ports.c 's/(r & 1)\] = v;/(r \& 1)] = v ^ (sn.vram_addr == 0x100);/'
+	gate gate-a-state-forgets-something machine.c 's/^void snes_frame(void)$/static unsigned mine;\n&/; s/^\t\tstep();$/\t\tstep();\n\tsn.wram[0x1ffff] = (uint8_t)++mine;/'
+	gate gate-a-skipped-picture-costs-something machine.c 's/^\t\tstep();$/\t\tstep();\n\tif (snes_blind) sn.wram[0x1ffff]++;/'
+	gate gate-no-refresh machine.c 's/n += 40;/n += 0;/; s/sn.clock += 40;/;/'
+	gate gate-one-cycle-less cpu.h 's/if (write || !X8 || (l \& 0xff) + o > 0xff)/if ((l \& 0xff) + o > 0xff)/'
+	gate gate-battery-only-8-kib cart.c 's/(bank & 15) << 15 | o)/(bank \& 15) << 15 | (o \& 0x1fff))/'
+fi
 if [ -e "$T/bad" ]; then echo "mutants: not all of $all were found"; exit 1; fi
 echo "mutants: all $all found"

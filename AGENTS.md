@@ -263,7 +263,7 @@ describe how things are now.
 GitHub checks every pull request (`.github/workflows/check.yml`): the files that may be here, the tests of
 `lib` and `launcher`, a build of the whole card, the instructions of every program, the cache
 layout, and that every save on a full card survives an evening of play (`test/pr-saves.py`). For the first
-contribution of a person somebody has to start them; that can take a day.
+contribution of a person somebody has to start them; that can take a week.
 The same commands work on your computer. They are a part of the tests above, not all of them.
 If a pull request changes only files that no card and no test needs (pages, their pictures, `cores/snes-new/`; the list
 is in `tools/pr-text.py`), the build and the test of the saves are left out, and it takes about two minutes. One other file

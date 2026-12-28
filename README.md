@@ -52,7 +52,7 @@ I bought three Data Frog SF2000s for my kids two years ago, assuming they’d wo
 
 - Starts into the list of your systems. About 5 seconds are the console and Linux
   starting, then the start screen shows for 2 seconds.
-- Shows proper game titles, whatever the file is called, and box art if you add it.
+- Shows proper game titles, whatever the file is called, and [box art](#box-art) if you add it.
 - Reads plain and zipped games from one folder per system.
 - Start + Select opens a menu in the game: save state, load state, quit. Every
   game has four save slots, each with a small picture. After saving, the menu
@@ -169,6 +169,35 @@ until then [build it](#building).
 The full guide, with updating (on a Mac do not drag folders in Finder: it deletes
 what was in them), box art, coming from frog2k-linux and going back:
 [docs/install.md](docs/install.md).
+
+## Box art
+
+The menu can show a picture for each game. The card comes without any, because the
+rights in them are not ours. There are two ways to add them, and you can use both; your own
+picture wins.
+
+- **Your own pictures.** Make a folder `art` inside the folder of the system and put a
+  `.png` or `.jpg` in it that has the same name as the game's file. The picture for
+  `/rom/snes/My Game.sfc` is `/rom/snes/art/My Game.png`. The menu fits it into
+  144 x 192 pixels; the file can have up to 4 MB and about 2 million pixels. This also works for
+  hacks, translations and homebrew.
+- **An art pack for the known games.** A script in this repository makes it from the
+  [libretro-thumbnails](https://github.com/libretro-thumbnails) collection: box art, or the
+  title screen where there is no box, about 15,500 pictures for all nine systems.
+
+  ```sh
+  tools/artpack/build.sh      # build/out/Frog2000-artpack.zip, about 170 MB
+  ```
+
+  It runs on Linux and needs `git`, Python 3 with Pillow (`python3-pil`) and an internet
+  connection, but not the rest of the build. It takes several minutes, and for some of them it
+  prints nothing. Unzip the file over a card that has Frog2000 on
+  it, in the same way as the system itself. Updates leave it there; to remove it, delete
+  `/system/art`.
+
+A game gets its picture from the pack by its content or its name, so the file may be called
+almost anything. Hacks and translations have none. More in
+[docs/install.md](docs/install.md#box-art) and [tools/artpack/README.md](tools/artpack/README.md).
 
 ## Status and known limits
 
