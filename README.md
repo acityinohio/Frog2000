@@ -181,14 +181,15 @@ picture wins.
   hacks, translations and homebrew.
 - **An art pack for the known games.** A script in this repository makes it from the
   [libretro-thumbnails](https://github.com/libretro-thumbnails) collection: box art, or the
-  title screen where there is no box, for about 15,500 games of all nine systems.
+  title screen where there is no box, about 15,500 pictures for all nine systems.
 
   ```sh
   tools/artpack/build.sh      # build/out/Frog2000-artpack.zip, about 170 MB
   ```
 
   It runs on Linux and needs `git`, Python 3 with Pillow (`python3-pil`) and an internet
-  connection, but not the rest of the build. Unzip the file over a card that has Frog2000 on
+  connection, but not the rest of the build. It takes several minutes, and for some of them it
+  prints nothing. Unzip the file over a card that has Frog2000 on
   it, in the same way as the system itself. Updates leave it there; to remove it, delete
   `/system/art`.
 
