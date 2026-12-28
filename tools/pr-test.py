@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""tools/pr-test.py [--mutants]: tests of pr-class.py, pr-tree.py, the rules for the text of a
-patch in pr-speed.py, and pins.sh's download.
+"""tools/pr-test.py [--mutants]: tests of pr-class.py, pr-tree.py, pr-text.py, the rules for the
+text of a patch in pr-speed.py, and pins.sh's download.
 
 No network: a made-up repository answers as GitHub's REST interface does, first
 honestly, then with every trick we could think of.  --mutants also puts
@@ -28,6 +28,7 @@ TOP = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLASS = os.path.join(TOP, "tools", "pr-class.py")
 TREE = os.path.join(TOP, "tools", "pr-tree.py")
 SPEED = os.path.join(TOP, "tools", "pr-speed.py")
+TEXT = os.path.join(TOP, "tools", "pr-text.py")
 REPO = "acityinohio/Frog2000"
 HEAD, BASE, OTHER, MERGED, BEFORE = "a1" * 32, "b2" * 32, "c3" * 32, "d4" * 32, "e5" * 32
 NOW = datetime.datetime(2030, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
@@ -276,6 +277,14 @@ def fast(*more, path=FAST, text=PATCH, mode=None):
     return f
 
 
+def left_out(x, *names):
+    """The checks did not build the card, or not these jobs."""
+    x.checks.append(x.a_check("saves", 4))
+    for c in x.checks:
+        if c["name"] in (names or ("card", "saves")):
+            c.update(conclusion="skipped")
+
+
 def job(which, **k):
     return lambda x: [j.update(k) for j in x.jobs if j["name"].startswith(which)]
 
@@ -460,6 +469,12 @@ CASES = [
     ("no checks", lambda x: (doc("x")(x), x.checks.clear(), x.runs.clear()), "owner", "no checks", True),
     ("red", lambda x: (doc("x")(x), x.checks[2].update(conclusion="failure"), x.runs[0].update(conclusion="failure")), "owner", "ended with failure", True),
     ("red part, green sum", lambda x: (doc("x")(x), x.checks[1].update(conclusion="failure")), "owner", "card ended with failure", True),
+    ("only a page, no card", lambda x: (doc("x")(x), left_out(x)), "auto", "", True),
+    ("only a page, the card is red", lambda x: (doc("x")(x), x.checks[1].update(conclusion="failure")), "owner", "card ended with failure", True),
+    ("code, no card", lambda x: (CODE(x), left_out(x)), "owner", "card ended with skipped, but", True),
+    ("code, no test of the saves", lambda x: (CODE(x), left_out(x, "saves")), "owner", "saves ended with skipped, but", True),
+    ("a page and code, no card", lambda x: (doc("x")(x), CODE(x), left_out(x)), "owner", "card ended with skipped, but", True),
+    ("code becomes a page, no card", lambda x: (x.rename("launcher/ui.c", "docs/ui.md"), left_out(x)), "owner", "but launcher/ui.c needs it", True),
     ("running", lambda x: (doc("x")(x), x.checks[1].update(status="in_progress", conclusion=None)), "owner", "not finished", True),
     ("sum is missing", lambda x: (doc("x")(x), x.checks.pop()), "owner", "no finished check", True),
     ("sum was skipped", lambda x: (doc("x")(x), x.checks[2].update(conclusion="skipped")), "owner", "ended with skipped", True),
@@ -609,6 +624,9 @@ MERGES = [
     ("merge: title calls somebody", good, HEAD, "a title for @somebody", False, False),
     # after the owner's yes
     ("yes: code", CODE, HEAD, TITLE, True, True),
+    ("yes: the front page, no card", lambda x: (x.add("README.md", "x"), left_out(x)), HEAD, TITLE, True, True),
+    ("yes: code, no card", lambda x: (CODE(x), left_out(x)), HEAD, TITLE, False, True),
+    ("yes: a text on the card, no card", lambda x: (x.put_file("README-Frog2000.txt", "x\n"), left_out(x)), HEAD, TITLE, False, True),
     ("yes: a workflow", line(".github/workflows/check.yml", "x"), HEAD, TITLE, True, True),
     ("yes: it had to wait", lambda x: (CODE(x), x.pr["labels"].append({"name": "waits for the owner"})), HEAD, TITLE, True, True),
     ("yes: another picture on purpose", fast(lambda x: (x.checks.append(x.a_check("speed: gambatte on " + MERGED, 4, conclusion="failure")), x.runs[0].update(conclusion="failure"))), HEAD, TITLE, True, True),
@@ -660,6 +678,9 @@ LISTS = [
 
 # in pr-class.py: a mistake each
 CLASS_MUTANTS = [
+    ('elif name in CARD and end != "success" and need_card:', "elif False:"),
+    ('CARD = ("card", "saves")', 'CARD = ("card",)'), ('CARD = ("card", "saves")', 'CARD = ("saves",)'),
+    ("    return speed, named", "    return speed, [f['filename'] for f in files]"),
     ("MOST_LINES = 400", "MOST_LINES = 399"), ("MOST_LINES = 400", "MOST_LINES = 401"), ("MOST_FILES = 20", "MOST_FILES = 21"),
     ("AUTO_LINES = 60", "AUTO_LINES = 61"), ("AUTO_GONE = 20", "AUTO_GONE = 21"), ("AUTO_GONE = 20", "AUTO_GONE = 19"),
     ("MOST_MERGES = 3", "MOST_MERGES = 4"),
@@ -807,6 +828,103 @@ def run_tree(m, loud=False):
     n, two = m.check([("a.md", "100644", b""), ("A.md", "100644", b"")])
     if n != 2 or len(two) != 1:
         bad.append("tree case")
+    return bad
+
+
+# ---- pr-text.py ----
+# name, the change (path: new contents, None: gone, or (mode, contents)), does it need no card?
+FREE_CASES = [
+    ("the front page", {"README.md": "x"}, True),
+    ("pages", {"docs/design.md": "x", "cores/gambatte/README.md": "x", "AGENTS.md": "x"}, True),
+    ("a picture", {"docs/images/start.png": "x"}, True),
+    ("a form", {".github/ISSUE_TEMPLATE/idea.md": "x", ".github/PULL_REQUEST_TEMPLATE.md": "x"}, True),
+    ("a new page", {"docs/new.md": "x"}, True),
+    ("a page less", {"docs/design.md": None}, True),
+    ("a page that can run", {"docs/design.md": ("100755", "x")}, True),
+    ("the new core", {"cores/snes-new/run.c": "x", "cores/snes-new/test/run.sh": "x"}, True),
+    ("a page and code", {"README.md": "x", "launcher/ui.c": "x"}, False),
+    ("code and a page", {"launcher/ui.c": "x", "test/README.md": "x"}, False),
+    ("the page on the card", {"README-Frog2000.txt": "x"}, False),
+    ("the licence on the card", {"LICENSE": "x"}, False),
+    ("a list that a core is built with", {"cores/snes9x2005/gen/order65816.txt": "x"}, False),
+    ("the checks", {".github/workflows/check.yml": "x"}, False),
+    ("a page among the checks", {".github/workflows/x.md": "x"}, False),
+    ("this tool", {"tools/pr-text.py": "x"}, False),
+    ("a test", {"launcher/test/run.py": "x"}, False),
+    ("another core", {"cores/snes-newer/run.c": "x"}, False),
+    ("a picture elsewhere", {"launcher/start.png": "x"}, False),
+    ("code becomes a page", {"launcher/ui.c": None, "docs/ui.md": "the same words " * 30}, False),
+    ("a page becomes code", {"docs/design.md": None, "launcher/new.c": "before"}, False),
+    ("code is gone", {"launcher/ui.c": None}, False),
+    ("a page becomes a link", {"docs/design.md": ("120000", "../launcher/ui.c")}, False),
+    ("a page becomes a submodule", {"docs/design.md": ("160000", None)}, False),
+    ("a script with .md in its name", {"docs/x.md.sh": "x"}, False),
+    ("an odd name", {"docs/a b.md": "x"}, False),
+    ("nothing", {}, False),
+]
+FREE_NEW = ("docs/new.md", "docs/ui.md", "launcher/new.c")      # not there before
+FREE_MUTANTS = [
+    ('"--no-renames", ', '"--find-renames", '), ("if not free(path) or", "if"), ("or not set(modes) <=", "or set() and not set(modes) <="),
+    ("re.fullmatch(rx, path)", "re.match(rx, path)"), ('else ["(no file at all)"]', "else []"), ("return 1 if rest else 0", "return 0"),
+    ("for rx in FREE)", "for rx in FREE[1:])"), ("for rx in FREE)", "for rx in FREE[:3])"), ('"100755", "000000"', '"100755", "000000", "120000"'),
+    (r'_-]+\.md"', r'_-]+\.(md|txt)"'), (r"docs/images/", r"[a-z/]+/"), ("cores/snes-new/", "cores/"),
+    (r"\.github/(ISSUE", r"\.github/(workflows/[a-z]+|ISSUE"), ('!= "true"', '== "never"'), ("if free(p)]", "if p]"),
+]
+free_repo = {}      # made once: folder, the commit before, name -> the commit after
+
+
+def make_free_repo(d):
+    def git(*a, text=None):
+        return subprocess.run(["git", "-C", d, "-c", "user.name=x", "-c", "user.email=x@x.invalid", "-c", "commit.gpgsign=false"] + list(a),
+                              check=True, capture_output=True, input=text).stdout.decode().strip()
+
+    def commit(change, *parents):
+        for path, new in change.items():
+            mode, new = new if isinstance(new, tuple) else ("100644", new)
+            if mode == "160000":
+                git("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, parents[0], path))
+            elif new is None:
+                git("update-index", "--force-remove", path)
+            else:
+                git("update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, git("hash-object", "-w", "--stdin", text=new.encode()), path))
+        return git("commit-tree", git("write-tree"), "-m", "x", *[x for p in parents for x in ("-p", p)])
+
+    git("init", "-q")
+    first = {p: "before" for _, change, _ in FREE_CASES for p in change if p not in FREE_NEW}
+    old, new = commit(dict(first, **{"launcher/ui.c": "the same words " * 30})), {}
+    for name, change, _ in FREE_CASES:
+        git("read-tree", old)
+        new[name] = commit(change, old)
+    git("read-tree", old)
+    git("checkout-index", "-a", "-f")
+    free_repo.update(dir=d, old=old, new=new)
+
+
+def run_free(m, loud=False):
+    bad, m.TOP = [], free_repo["dir"]
+    for name, _, want in FREE_CASES:
+        with quiet():
+            got = m.main([free_repo["old"], free_repo["new"][name]])
+        if got != (0 if want else 1):
+            bad.append("free: " + name)
+            if loud:
+                print("FAIL free: %s: %s" % (name, got))
+    # deleting: not here, and on GitHub's machine only these files
+    keep = os.environ.pop("GITHUB_ACTIONS", None)
+    with quiet(), contextlib.redirect_stderr(io.StringIO()):
+        here = m.main(["--remove"])
+        same = not m.git("ls-files", "--deleted")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        there = m.main(["--remove"])
+    left = m.git("ls-files", "--deleted").split("\n")[:-1]
+    m.git("checkout-index", "-a", "-f")
+    os.environ.pop("GITHUB_ACTIONS")
+    if keep is not None:
+        os.environ["GITHUB_ACTIONS"] = keep
+    if here != 2 or not same or there != 0 or "README.md" not in left or "LICENSE" in left or "launcher/ui.c" in left:
+        bad.append("free: deleting")
+        if loud:
+            print("FAIL free: deleting: %s %s %s %s" % (here, same, there, left))
     return bad
 
 
@@ -1011,13 +1129,20 @@ def mutants(path, table, run):
 
 
 def main():
+    with tempfile.TemporaryDirectory() as d:
+        make_free_repo(d)
+        return run_all()
+
+
+def run_all():
     m, t = load(CLASS), load(TREE)
-    bad = run_cases(m, True) + run_tree(t, True) + run_texts(load(SPEED), True) + run_download() + run_repo(m)
-    n = len(CASES) + len(MERGES) + len(LISTS) + len(TREE_CASES) + len(TEXTS) + len(FILES) + 1 + 8
+    bad = run_cases(m, True) + run_tree(t, True) + run_free(load(TEXT), True) + run_texts(load(SPEED), True) + run_download() + run_repo(m)
+    n = len(CASES) + len(MERGES) + len(LISTS) + len(TREE_CASES) + len(FREE_CASES) + 1 + len(TEXTS) + len(FILES) + 1 + 8
     print("pr-test.py: %s, %d cases, %d failures" % ("FAIL" if bad else "PASS", n, len(bad)))
     if "--mutants" in sys.argv and not bad:
-        k = len(CLASS_MUTANTS) + len(TREE_MUTANTS) + len(TEXT_MUTANTS)
-        missed = mutants(CLASS, CLASS_MUTANTS, run_cases) + mutants(TREE, TREE_MUTANTS, run_tree) + mutants(SPEED, TEXT_MUTANTS, run_texts)
+        k = len(CLASS_MUTANTS) + len(TREE_MUTANTS) + len(FREE_MUTANTS) + len(TEXT_MUTANTS)
+        missed = mutants(CLASS, CLASS_MUTANTS, run_cases) + mutants(TREE, TREE_MUTANTS, run_tree) + \
+            mutants(TEXT, FREE_MUTANTS, run_free) + mutants(SPEED, TEXT_MUTANTS, run_texts)
         print("pr-test.py: %s, %d mutants, %d not seen" % ("FAIL" if missed else "PASS", k, len(missed)))
         bad += missed
     return 1 if bad else 0

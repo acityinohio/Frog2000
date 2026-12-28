@@ -65,6 +65,8 @@ YES = "Merged after the owner's yes."
 LOOKED = "Looked at commit "        # in every answer, with the full commit id
 ME = "tools/pr-class.py"
 SPEED = "tools/pr-speed.py"         # the rules for the text of a patch, and the checks behind "speed"
+TEXT = "tools/pr-text.py"           # the files that need no card and no test, and
+CARD = ("card", "saves")            # the jobs that WORKFLOW leaves out if a change has no others
 JOBS = ("tree", "card", "saves", "speed: text", "checks")   # and "speed: CORE on MERGE COMMIT"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -337,12 +339,16 @@ class Why(list):
         return any(what in s for _, _, s in self)
 
 
-def speed_rules():
-    """tools/pr-speed.py of this checkout"""
-    spec = importlib.util.spec_from_file_location("pr_speed", os.path.join(HERE, SPEED))
+def tool(path):
+    """a tool of this checkout"""
+    spec = importlib.util.spec_from_file_location("rules", os.path.join(HERE, path))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
+
+
+def speed_rules():
+    return tool(SPEED)
 
 
 def look_at_patch(api, repo, path, blob, now, why, notes):
@@ -363,7 +369,8 @@ def look_at_patch(api, repo, path, blob, now, why, notes):
 
 
 def look_at_files(api, repo, pr, sha, why, notes):
-    """Everything about the content.  Adds the reasons to why.  Returns the core of a speed change, or None."""
+    """Everything about the content.  Adds the reasons to why.  Returns the core of a speed change, or None, and
+    the names of all files."""
     speed = None
     count = need(pr, "changed_files", int)
     if not 0 < count <= MOST_FILES:
@@ -437,7 +444,7 @@ def look_at_files(api, repo, pr, sha, why, notes):
         why.add(None, "%d changed lines, at most %d for a correction" % (lines, AUTO_LINES))
     if set(p for p in old.keys() | new.keys() if old.get(p) != new.get(p)) != named:
         why.add(None, "the change has files that GitHub does not name", START, MERGE)
-    return speed
+    return speed, named
 
 
 def look_at_speed(api, repo, sha, core, later):
@@ -482,9 +489,10 @@ def look_at_speed(api, repo, sha, core, later):
                 MAIN, show(path)))
 
 
-def look_at_checks(api, repo, sha, why, later):
+def look_at_checks(api, repo, sha, named, why, later):
     """The automatic checks of exactly this commit.  Returns the runs that wait for a yes.  All of them must be green,
-    but for "speed: ...": without that proof the owner decides, for a change that repairs something changes pictures."""
+    but for "speed: ...": without that proof the owner decides, for a change that repairs something changes pictures.
+    A job of CARD may be left out only if all files of the change (named) are of the kind that no card needs."""
     runs = api.get("repos/%s/actions/runs?head_sha=%s&per_page=100" % (repo, sha))
     if need(runs, "total_count", int) != len(need(runs, "workflow_runs", list)):
         raise Unsure("a list of runs that is cut off")
@@ -500,7 +508,7 @@ def look_at_checks(api, repo, sha, why, later):
     got = api.get("repos/%s/commits/%s/check-runs?per_page=100" % (repo, sha))
     if need(got, "total_count", int) != len(need(got, "check_runs", list)):
         raise Unsure("a list of checks that is cut off")
-    good = 0
+    good, need_card = 0, sorted(p for p in named if not tool(TEXT).free(p))
     for c in got["check_runs"]:
         name, end = need(c, "name", str), c.get("conclusion")
         if need(c, "head_sha", str) != sha:
@@ -514,6 +522,8 @@ def look_at_checks(api, repo, sha, why, later):
                 later.append("a check with the name %s that is not ours" % CHECK)
             else:
                 good += 1
+        elif name in CARD and end != "success" and need_card:
+            later.append("the check %s ended with %s, but %s needs it" % (name, show(end), show(need_card[0])))
         elif name.startswith("speed: ") and end == "failure":
             why.add(None, "the check %s could not prove that it only gets faster" % show(name))
         elif end not in ("success", "skipped", "neutral"):
@@ -555,8 +565,8 @@ def judge(api, repo, number):
         if pr.get("mergeable") is not True:
             j["later"].append("it does not fit on %s" % MAIN if pr.get("mergeable") is False
                               else "GitHub has not yet tried whether it fits on %s" % MAIN)
-        speed = look_at_files(api, repo, pr, sha, why, j["notes"])
-        j["wait"] = look_at_checks(api, repo, sha, why, j["later"])
+        speed, named = look_at_files(api, repo, pr, sha, why, j["notes"])
+        j["wait"] = look_at_checks(api, repo, sha, named, why, j["later"])
         if speed and not why and not j["later"]:
             look_at_speed(api, repo, sha, speed, j["later"])
         again = api.get("repos/%s/pulls/%d" % (repo, number))
