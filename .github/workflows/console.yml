@@ -38,7 +38,8 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil \
             device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip \
-            ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev python3-venv python3-pip
+            ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev \
+            libpng-dev python3-numpy python3-venv python3-pip
       - name: Fetch, and build the simulated console
         run: sh tools/fetch.sh --qemu --tests
       - name: Development card

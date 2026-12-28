@@ -79,7 +79,8 @@ tools/build-card.sh --dev           # build/out/Frog2000-dev-sdcard.zip, with th
 For the tests also:
 
 ```sh
-sudo apt-get install ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev python3-venv
+sudo apt-get install ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev \
+    libpng-dev python3-numpy python3-venv
 tools/fetch.sh --qemu --tests       # emulators, free test programs and games: about 3.5 GB, 20 minutes
 ```
 

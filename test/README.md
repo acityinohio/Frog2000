@@ -34,8 +34,9 @@ OUT=build/out
 - **The patched QEMU** `build/in/qemu-system/qemu-10.2.2/build/qemu-system-mipsel`,
   which has the `battery-raw` property, with the original kept as `.orig`.
   Check it with `sh tools/qemu-sf2000/build.sh status`.
-- **Host packages:** Python 3 with Pillow, mtools, dosfstools (`mkfs.fat`,
-  `fsck.fat`) and gzip. `run-all.sh` runs `tools/setup-pylib.sh`, which
+- **Host packages:** Python 3 with Pillow and numpy, mtools, dosfstools
+  (`mkfs.fat`, `fsck.fat`) and gzip. QEMU must have been built with libpng
+  there, else it cannot take screenshots. `run-all.sh` runs `tools/setup-pylib.sh`, which
   installs the optional `zopfli` module into `$OUT/test/pylib`.
 - **A boot image:** `os/build.sh` and `os/build.sh --fallback` (see
   `os/README.md`).
