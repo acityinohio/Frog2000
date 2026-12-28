@@ -75,7 +75,18 @@ These are comparisons on a computer. None of them was checked on a console.
 
 **All of it as a test.** `test/gate.sh` builds the new core with the brightness and the mode 7 of the present one (`-DGATE`), because those two would hide everything else. Then 27 free games run for 300 pictures from power on, without buttons. In 13 of them every picture, the picture memory, the battery memory and the loudness are the same. The other 14 stand in `test/games.py`, each with its reason and with how much may differ. The counts are from this comparison; they are not a promise for other games.
 
-**Larger games.** 40 commercial games without an extra chip, which are not in the repository, ran for 600 pictures from power on. All 40 start, and states and skipped pictures are right in all of them. 15 are the same as in the present core in everything that is compared. The others are not explained yet: many start up to 32 pictures later than in the present core, some then show two moving things at other places to each other, and in some the loudness is another one. That is the next piece of work.
+**Larger games.** 40 commercial games without an extra chip, which are not in the repository, ran for 600 pictures from power on in both cores, and for 3,200 pictures with buttons pressed. All 40 start and can be played, and states and skipped pictures are right. 15 are the same in everything that is compared. The reasons for the others:
+
+| What | New | Present core | Seen in |
+|---|---|---|---|
+| Time that instructions take | as in the tables of the data sheet, and 40 clocks of each line for the refresh of the memory; `test/speed.py` measures 25 of them | no refresh (3% faster); no extra cycle for `(dp),Y` and `abs,Y` with 16-bit registers; `JSL` and `RTL` together one cycle less | many games start 1 to 10% later in the new core, and things that move by different clocks are at other places to each other: `Zelda`, `Gradius III`, `Mortal Kombat 1-3`, `Secret of Mana`, `Super Punch-Out!!`, `Donkey Kong Country 3`, `Breath of Fire II`, `The Empire Strikes Back` |
+| `ActRaiser` 1 and 2, `Earthworm Jim 2` | like every other game | knows them by their name and treats them in another way. With the name changed, `ActRaiser` no longer starts 20 pictures earlier, and all three have less sound or none | |
+| The mode changes at dot 1 of a line | counts for this line, whose first dot is dot 22 | counts from the next line on | the title of `F-Zero` |
+| Main volume after a reset of the sound chip | stays | becomes 127 (issue 67) | `Donkey Kong Country` 2 and 3, 6.5 dB louder there |
+| GAIN, exponential decrease | as in the table of rates | about twice as fast | `Final Fantasy II`, `Mega Man X` |
+| High sounds | rounded by the curve of the description | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
+
+Not explained: in `Killer Instinct` the first dot of some lines in 10 pictures, and 1 dB in `X-Men`.
 
 ## States and battery saves
 

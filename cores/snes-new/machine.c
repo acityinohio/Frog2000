@@ -24,6 +24,7 @@ snes_t sn;
 void (*snes_trace)(void);
 
 static uint8_t *rd_page[2048], *wr_page[2048];	/* 8 KiB each; NULL: registers, or nothing */
+static uint16_t page_mask[2048];		/* a battery memory of 2 or 4 KiB repeats within them */
 static uint8_t page_clocks[2048];
 
 static uint8_t bus_read(uint32_t a);
@@ -43,6 +44,9 @@ void snes_map(void)
 
 		rd_page[i] = cart_place(a, 0);
 		wr_page[i] = cart_place(a, 1);
+		page_mask[i] = 0x1fff;
+		if (cart.sram_size && cart.sram_size < 0x2000 && rd_page[i] == sn.sram)
+			page_mask[i] = (uint16_t)(cart.sram_size - 1);
 		/* the upper half of the banks from 80 on, and the banks from C0 on, can be fast */
 		page_clocks[i] = i >= 1024 && (a & 0x400000 || a & 0x8000) && sn.memsel & 1 ? 6 : 8;
 	}
@@ -232,10 +236,10 @@ static void copy_byte(const dma_t *d, uint32_t a, unsigned port)
 	if (d->param & 0x80) {
 		v = port == 0x80 && wram ? sn.mdr : b_read(port);
 		if ((p = wr_page[a >> 13]) != NULL)
-			p[a & 0x1fff] = v;
+			p[a & page_mask[a >> 13]] = v;
 	} else {
 		if ((p = rd_page[a >> 13]) != NULL)
-			v = p[a & 0x1fff];
+			v = p[a & page_mask[a >> 13]];
 		else if (no_a_bus(a) || (a & 0xffff) < 0x4210 || (a & 0xffff) >= 0x4220)
 			v = sn.mdr;
 		else
@@ -257,7 +261,7 @@ static uint8_t table_byte(dma_t *d)
 
 	pass(8);
 	if (p)
-		sn.mdr = p[a & 0x1fff];
+		sn.mdr = p[a & page_mask[a >> 13]];
 	return sn.mdr;
 }
 /* the next entry of the table: its count, and in indirect mode the address of its data */
@@ -591,7 +595,7 @@ static uint8_t bus_read(uint32_t a)
 
 	if (p) {
 		cycle(page_clocks[a >> 13]);
-		return sn.mdr = p[a & 0x1fff];
+		return sn.mdr = p[a & page_mask[a >> 13]];
 	}
 	cycle(clocks(a));
 	if (a & 0x400000)
@@ -610,7 +614,7 @@ static void bus_write(uint32_t a, uint8_t v)
 	cycle(p ? page_clocks[a >> 13] : clocks(a));
 	sn.mdr = v;
 	if (p)
-		p[a & 0x1fff] = v;
+		p[a & page_mask[a >> 13]] = v;
 	else if (a & 0x400000)
 		;
 	else if (o >= 0x2100 && o < 0x2200)

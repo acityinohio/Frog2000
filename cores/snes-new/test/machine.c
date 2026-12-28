@@ -21,6 +21,7 @@ static void is(const char *what, long got, long want)
 		printf("  WRONG %s: %ld (%lx), should be %ld (%lx)\n", what, got, got, want, want);
 	}
 }
+static unsigned battery = 3;			/* 1024 << battery bytes */
 static void begin(unsigned mode, uint32_t size)
 {
 	uint32_t h = mode ? 0xffc0 : 0x7fc0;
@@ -32,7 +33,7 @@ static void begin(unsigned mode, uint32_t size)
 	rom[h + 0x15] = (uint8_t)(0x20 | mode);
 	rom[h + 0x16] = 2;
 	rom[h + 0x17] = 9;
-	rom[h + 0x18] = 3;
+	rom[h + 0x18] = (uint8_t)battery;
 	rom[h + 0x19] = 1;
 	rom[h + 0x3c] = 0;
 	rom[h + 0x3d] = 0x80;
@@ -73,6 +74,29 @@ static void test_map(void)
 	is("HiROM bank 43", bus_read(0x430100), 6);
 	bus_write(0x206123, 0x78);
 	is("HiROM battery memory", bus_read(0xa06123), 0x78);
+	for (battery = 1; battery < 3; battery++) {	/* some games look for this repetition, as a copy has more memory */
+		begin(1, 0x100000);
+		bus_write(0x306001 + (1024u << battery), 0x5b);
+		is("HiROM battery memory of 2 or 4 KiB, written behind its end", bus_read(0x306001), 0x5b);
+		bus_write(0x307ffe, 0x5c);
+		is("the last byte but one", sn.sram[(1024u << battery) - 2], 0x5c);
+		bus_write(0x7e0040, 0x5d);		/* by DMA, too */
+		sn.dma[0].param = 0x80;
+		sn.dma[0].port = 0x80;
+		sn.dma[0].a = 0x7002;
+		sn.dma[0].bank = 0x30;
+		sn.dma[0].count = 1;
+		w16(0x2181, 0x40);
+		bus_write(0x2183, 0);
+		bus_write(0x420b, 1);
+		for (int i = 0; i < 40; i++)
+			step();
+		is("and by DMA", bus_read(0x306002), 0x5d);
+		begin(0, 0x100000);
+		bus_write(0x700001 + (1024u << battery), 0x5e);
+		is("LoROM battery memory of 2 or 4 KiB", bus_read(0x700001), 0x5e);
+	}
+	battery = 3;
 }
 static long cost(uint32_t a)
 {
