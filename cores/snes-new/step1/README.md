@@ -1,6 +1,6 @@
 # Test pieces for a new Super NES core (issue 37, step 1)
 
-Two small programs that answer one question: can a new core be faster than the present one, and by how much? They are no emulator, nothing here is built into the card, and nothing here has run on a console.
+Two small programs that answer one question: can a new core be faster than the present one, and by how much? They are no emulator, nothing here is built into the card. Nothing here has run on a console yet.
 
 | File | What it is |
 |---|---|
@@ -12,6 +12,8 @@ Two small programs that answer one question: can a new core be faster than the p
 | `painter.h`, `painter_asm.S` | draws a picture from picture memory and the list of register writes |
 | `paint.c` | draws the recorded frames and compares them with the recorded pictures |
 | `speed.py` | builds all, checks all scenes and prints both tables |
+| `console.sh`, `console.h` | the same two pieces as programs for a console, with a clock instead of the counting |
+| `console.py` | puts them on a card, and sets the measured times beside the model |
 | `cost-by-function.c` | the qemu plugin that counts by function (GPL, as qemu's plugin interface; a tool, no part of a core) |
 
 ## Running it
@@ -24,6 +26,22 @@ Two small programs that answer one question: can a new core be faster than the p
 
     sst.py V1-FOLDER OUT; gcc -O2 sst.c -o sst; ./sst OUT/*.bin        # on any computer
     qemu-mipsel -cpu 24Kc build/snes-step1/fuzz 40 77                  # cases for each opcode and mode, seed
+
+## On a console
+
+The numbers above are from a model that was fitted to other programs. Whether it holds for this code, only a console can say.
+
+    python3 cores/snes-new/step1/console.py card RECORDS build/ext/snes-free CARD
+
+writes into `CARD/bench`: the two programs, twelve scenes with their free programs, and the list `New-core.fbench`. Copy `bench`
+onto a development card (`tools/build-card.sh --dev`), choose Benchmark, then New-core, and wait for "Finished". Do not publish that folder: the
+scenes hold memory of games. Each of the 21 jobs plays its scene six times, three times with warm caches and three times with both emptied before every
+frame, and looks each time whether the end is the recorded one. Then, with the file from `/bench/results`:
+
+    python3 cores/snes-new/step1/console.py compare RECORDS build/ext/snes-free New-core-001.txt
+
+prints measured and modelled times for each scene, and says if a result differs from the one on a computer. Not in these times: sound, registers,
+copying by DMA, and showing the picture.
 
 ## Where it comes from
 
