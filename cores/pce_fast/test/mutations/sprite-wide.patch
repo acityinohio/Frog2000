@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: only the first 64 halves of sprites are looked at.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -657,7 +657,7 @@
+    m = mask[w] & (~0U << (i & 31));
+    while(!m)
+    {
+-      if(++w == 4)
++      if(++w == 2)
+          return vdc->SAT_Cache_Valid;
+       m = mask[w];
+    }

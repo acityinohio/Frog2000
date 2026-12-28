@@ -95,7 +95,7 @@ jobs:
         run: |
           sh tools/audit-test.sh
           set -- build/out/launcher/frog2000-launcher
-          for c in gambatte quicknes picodrive gpsp_multicore snes9x2005; do
+          for c in gambatte quicknes picodrive gpsp_multicore pce_fast snes9x2005; do
             set -- "$@" "build/out/player/frog2000-$c"
           done
           sh tools/audit.sh "$@"

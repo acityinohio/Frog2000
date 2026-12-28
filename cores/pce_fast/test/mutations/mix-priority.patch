@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: sprites behind the background are drawn in front.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -862,7 +862,7 @@
+             t[2] = p2;
+             t[3] = p3;
+          }
+-         else if((s[0] & s[1] & 0x80008000) == 0x80008000)
++         else if((s[0] & s[1] & 0x80008000) != 0)
+          {
+             t[0] = ct[s[0] & 0x1FF];
+             t[1] = ct[s[0] >> 16 & 0x1FF];

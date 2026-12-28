@@ -8,7 +8,7 @@
 | `art/<sys>.pak` | `/system/art/<sys>.pak` (optional `Frog2000-artpack.zip`) | box art (else title screen) pre-scaled to the launcher's 144x192 art slot |
 | `licenses/` | `/system/licenses/` | CC-BY-SA 4.0 text, attribution for both |
 
-`<sys>` is `gb gbc gba nes snes genesis sms gg`.  The launcher works without any
+`<sys>` is `gb gbc gba nes snes genesis sms gg pce`.  The launcher works without any
 of them (`launcher/ident.c`): no database = file-name titles, no
 pack = user art only.
 
@@ -72,6 +72,7 @@ The CRC is the CRC-32 the No-Intro DAT lists for the ROM:
 | NES | file size % 1024 == 16 (iNES header): CRC of the file without the first 16 bytes; the DAT also has the headered dump, so the whole-file CRC is looked up too |
 | SNES | file size % 1024 == 512 (copier header): skip 512 bytes |
 | Master System, Game Gear | file size % 16384 == 512 (copier header): skip 512 bytes |
+| PC Engine | file size % 8192 == 512 (copier header): skip 512 bytes |
 | Genesis | `.smd` with size % 16384 == 512: skip 512 and de-interleave 16 KiB blocks (odd bytes from the first half, even from the second) |
 
 A file name equal (ASCII case-insensitive) to a No-Intro game name or ROM
@@ -91,7 +92,7 @@ Header, 64 bytes:
 |---|---|
 | 0 | magic `FROGTDB1` |
 | 8 | version (1) |
-| 12 | system (`frog_sys_t`: gb 0, gbc 1, gba 2, nes 3, snes 4, genesis 5, sms 6, gg 7) |
+| 12 | system (`frog_sys_t`: gb 0, gbc 1, gba 2, nes 3, snes 4, genesis 5, sms 6, gg 7, pce 8) |
 | 16 | build id (CRC-32 of the source DAT) |
 | 20 | n_names |
 | 24 | n_crc |

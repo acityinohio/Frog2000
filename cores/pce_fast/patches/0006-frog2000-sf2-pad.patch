@@ -1,0 +1,26 @@
+From: Frog2000
+Subject: [PATCH] input: six buttons for Street Fighter II
+
+The console's own pad has the buttons I and II.  A later pad has six, and a
+switch, because many older games get wrong directions from it.  Among the card
+games only Street Fighter II' knows it.  It is also the only card with more
+than 1 MiB, which the core already looks at for its memory.  So this card
+starts with the switch on six and all others on two.
+
+The switch is part of a saved state, as before.  Without FROGOS_SF2_PAD the
+code is the old one.
+
+License: GPL-2.0-or-later (mednafen).
+---
+--- a/libretro.c
++++ b/libretro.c
+@@ -1004,6 +1004,9 @@
+       }
+       HuCPU.PCEWrite[0] = HuCSF2Write;
+       HuCSF2Latch = 0;
++#ifdef FROGOS_SF2_PAD
++      AVPad6Enabled[0] = true;	/* frog2000: the one card that wants six buttons */
++#endif
+    }
+ 
+    return(1);

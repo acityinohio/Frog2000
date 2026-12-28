@@ -4,13 +4,13 @@
 # player/test/gates.sh [--no-clean] [--mutants]: every player gate, in order.
 #   1. clean the player outputs ($OUT/player: binaries, qemu builds, the test
 #      libfrog, results, mutants); the core archives and $OUT/lib are inputs
-#   2. build all 5 players, device (static PIE, audit.sh) and qemu FROG_HOST
+#   2. build all 6 players, device (static PIE, audit.sh) and qemu FROG_HOST
 #      (player/build.sh fails on any compiler or linker warning)
 #   3. chord.c host unit tests (test/chord_test.c), pausemenu.c cursor and hint unit
 #      tests (test/pausemenu_test.c), statepic.c (test/statepic_test.c)
 #   4. the host helper (test/tools.c) and the headless frogbench of every
 #      core (test/build-frogbench.sh)
-#   5. the qemu-user scenarios on all 5 cores (test/run.py), then
+#   5. the qemu-user scenarios on all 6 cores (test/run.py), then
 #      render-skip reaching the core on the 3 cores that honour
 #      GET_AUDIO_VIDEO_ENABLE (test/av_enable_test.py)
 #   6. the diff report against the frontend's main.c (test/diffcheck.py)
@@ -25,7 +25,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 export OUT
 D=$OUT/player
 G=$D/gates
-CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore"
+CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast"
 status=0
 
 gate() { # gate NAME RC
@@ -54,7 +54,7 @@ for c in $CORES; do
 		tail -n 20 "$G/build-$c.log"; rc=1
 	fi
 done
-gate "build: 5 players, device (audit clean) + qemu, no warnings" $rc
+gate "build: 6 players, device (audit clean) + qemu, no warnings" $rc
 
 LIBH=$D/fx/lib/host
 # 3. chord unit tests
@@ -90,19 +90,19 @@ gcc -std=c11 -Wall -Wextra -Werror -O2 $(cat "$LIBH/frog.cflags") -I"$PLAYER" \
 for c in $CORES; do
 	sh "$HERE/build-frogbench.sh" "$c" >> "$G/frogbench.log" 2>&1 || rc=1
 done
-gate "test helpers: tools, headless frogbench x5" $rc
+gate "test helpers: tools, headless frogbench x6" $rc
 
 # 5. qemu-user scenarios
 python3 "$HERE/run.py" --quiet > "$G/run.log" 2>&1
 rc=$?
 grep -E '^(FAIL|info)|checks' "$G/run.log"
-gate "qemu-user scenarios, 5 cores" $rc
+gate "qemu-user scenarios, 6 cores" $rc
 
 # 5b. render-skip reaches the core (AUDIO_VIDEO_ENABLE answer), 3 cores
 python3 "$HERE/av_enable_test.py" > "$G/av_enable.log" 2>&1
 rc=$?
 cat "$G/av_enable.log"
-gate "AV_ENABLE: skipped frames make no video callback (quicknes, picodrive, snes9x2005)" $rc
+gate "AV_ENABLE: skipped frames make no video callback (quicknes, picodrive, snes9x2005, pce_fast)" $rc
 
 # 5c. audio rate control under speed changes (round 4, snes9x2005)
 python3 -B "$HERE/superfx_test.py" $MUT > "$G/superfx.log" 2>&1

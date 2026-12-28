@@ -103,6 +103,9 @@ void t_coreopts(void)
 	CHECK_STR(frog_core_option("picodrive", "picodrive_input1"), "3 button pad");
 	CHECK_STR(frog_core_option("picodrive", "picodrive_smsfm"), "off");
 	CHECK_STR(frog_core_option("picodrive", "picodrive_ggghost"), "off");
+	CHECK_STR(frog_core_option("pce_fast", "pce_fast_initial_scanline"), "3");
+	CHECK_STR(frog_core_option("pce_fast", "pce_fast_last_scanline"), "242");
+	CHECK_STR(frog_core_option("pce_fast", "pce_fast_turbo_toggling"), "disabled");
 	CHECK_STR(frog_core_option("gpsp_multicore", "gpsp_drc"), "enabled");
 	CHECK_STR(frog_core_option("gpsp_multicore", "gpsp_save_method"), "libretro");
 	CHECK(frog_core_option("snes9x2005", "snes9x_2005_region") == NULL);
@@ -113,7 +116,7 @@ void t_coreopts(void)
 		CHECK(strcmp(o->core, "snes9x2005") != 0);
 		n++;
 	}
-	CHECK(n >= 13);
+	CHECK(n >= 16);
 }
 
 void t_hw(void)

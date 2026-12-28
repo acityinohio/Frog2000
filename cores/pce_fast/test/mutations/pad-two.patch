@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: Street Fighter II gets the pad with two buttons.
+--- a/libretro.c
++++ b/libretro.c
+@@ -1005,7 +1005,7 @@
+       HuCPU.PCEWrite[0] = HuCSF2Write;
+       HuCSF2Latch = 0;
+ #ifdef FROGOS_SF2_PAD
+-      AVPad6Enabled[0] = true;	/* frog2000: the one card that wants six buttons */
++      AVPad6Enabled[0] = false;	/* frog2000: the one card that wants six buttons */
+ #endif
+    }
+ 

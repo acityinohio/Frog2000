@@ -1,0 +1,159 @@
+From: Frog2000
+Subject: [PATCH] vdc: look only at the sprites of a line, draw them by four pixels
+
+DrawSprites() went through all 64 to 128 entries of the sprite table on every
+line.  Now the table is sorted once for each copy from VRAM: every line has a
+mask of the entries that are on it, taken in the same order, so the limit of
+16, the overflow flag and sprite 0 stay as they were.  Lines from 256 on have
+no mask and are done as before.
+
+Pixels are looked at four at a time: none of them set, or all, or one by one.
+Sprite 0 with its collision keeps the old loop.
+
+The picture and the interrupts are the same.  Without FROGOS_SPRITES the
+code is the old one.
+
+License: GPL-2.0-or-later (mednafen).
+---
+diff --git a/mednafen/pce_fast/vdc.c b/mednafen/pce_fast/vdc.c
+index e8ed4ea..6676f95 100644
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -598,6 +598,24 @@ static INLINE void RebuildSATCache(vdc_t *vdc)
+          vdc->SAT_Cache_Valid++;
+       }
+    }
++
++#ifdef FROGOS_SPRITES
++   /* frog2000: every line needs only the entries that are on it */
++   memset(vdc->SAT_LineMask, 0, sizeof(vdc->SAT_LineMask));
++   for(i = 0; i < (unsigned)vdc->SAT_Cache_Valid; i++)
++   {
++      const SAT_Cache_t *s = &vdc->SAT_Cache[i];
++      const uint32 bit = 1U << (i & 31);
++      int line = s->y < 0 ? 0 : s->y;
++      int end = s->y + s->height;
++      uint32 *m;
++
++      if(end > 256)
++         end = 256;
++      for(m = &vdc->SAT_LineMask[line][i >> 5]; line < end; line++, m += 4)
++         *m |= bit;
++   }
++#endif
+ }
+ 
+ static INLINE void DoSATDMA(vdc_t *vdc)
+@@ -622,6 +640,48 @@ typedef struct
+ #define SPR_HPMASK  0x8000	// High priority bit mask
+ 
+ // DrawSprites will write up to 0x20 units before the start of the pointer it's passed.
++#ifdef FROGOS_SPRITES
++/* frog2000: the first entry of SAT_Cache from i on that is on this line, or SAT_Cache_Valid.
++ * Lines from 256 on have no mask: there every entry is looked at, as before. */
++static INLINE int frogos_next_sprite(const vdc_t *vdc, int i)
++{
++   const uint32 *mask;
++   uint32 m;
++   int w = i >> 5;
++
++   if(vdc->RCRCount >= 256)
++      return i;
++   if(i >= 128)
++      return vdc->SAT_Cache_Valid;
++   mask = vdc->SAT_LineMask[vdc->RCRCount];
++   m = mask[w] & (~0U << (i & 31));
++   while(!m)
++   {
++      if(++w == 4)
++         return vdc->SAT_Cache_Valid;
++      m = mask[w];
++   }
++   return (w << 5) + 31 - __builtin_clz(m & (0 - m));
++}
++
++/* four pixels of a sprite, a ... d from the left; w is all four */
++#define FROGOS_4PIX(a, b, c, d)			\
++   if(((w + 0x7F7F7F7F) & 0x80808080) == 0x80808080)	\
++   {						\
++      dest_pix[0] = (a) | prio_or;		\
++      dest_pix[1] = (b) | prio_or;		\
++      dest_pix[2] = (c) | prio_or;		\
++      dest_pix[3] = (d) | prio_or;		\
++   }						\
++   else if(w)					\
++   {						\
++      if(a) dest_pix[0] = (a) | prio_or;	\
++      if(b) dest_pix[1] = (b) | prio_or;	\
++      if(c) dest_pix[2] = (c) | prio_or;	\
++      if(d) dest_pix[3] = (d) | prio_or;	\
++   }
++#endif
++
+ static NO_INLINE void DrawSprites(vdc_t *vdc, const int32 end, uint16 *spr_linebuf)
+ {
+    int i;
+@@ -630,7 +690,11 @@ static NO_INLINE void DrawSprites(vdc_t *vdc, const int32 end, uint16 *spr_lineb
+ 
+    // First, grab the up to 16(or 128 for unlimited_sprites) sprite units(16xWHATEVER; each 32xWHATEVER sprite counts as 2 sprite units when
+    // rendering a scanline) for this scanline.
++#ifdef FROGOS_SPRITES
++   for(i = frogos_next_sprite(vdc, 0); i < vdc->SAT_Cache_Valid; i = frogos_next_sprite(vdc, i + 1))
++#else
+    for(i = 0; i < vdc->SAT_Cache_Valid; i++)
++#endif
+    {
+       const SAT_Cache_t *SATR = &vdc->SAT_Cache[i];
+ 
+@@ -730,6 +794,29 @@ static NO_INLINE void DrawSprites(vdc_t *vdc, const int32 end, uint16 *spr_lineb
+             }
+          }
+       } // End sprite0 handling
++#ifdef FROGOS_SPRITES
++      else if(SpriteList[i].flags & SPRF_HFLIP)
++      {
++         const uint32 *p = (const uint32 *)pix_source, *e = p + 4;
++
++         for(; p != e; p++, dest_pix += 4)
++         {
++            const uint32 w = *p;
++            FROGOS_4PIX(w & 0xFF, w >> 8 & 0xFF, w >> 16 & 0xFF, w >> 24)
++         }
++      }
++      else
++      {
++         const uint32 *e = (const uint32 *)pix_source, *p = e + 4;
++
++         do
++         {
++            const uint32 w = *--p;
++            FROGOS_4PIX(w >> 24, w >> 16 & 0xFF, w >> 8 & 0xFF, w & 0xFF)
++            dest_pix += 4;
++         } while(p != e);
++      }
++#else
+       else // No sprite0 hit:
+       {
+          int32 x;
+@@ -744,6 +831,7 @@ static NO_INLINE void DrawSprites(vdc_t *vdc, const int32 end, uint16 *spr_lineb
+          }
+ 
+       } // End no sprite0 hit
++#endif
+    }
+ }
+ 
+diff --git a/mednafen/pce_fast/vdc.h b/mednafen/pce_fast/vdc.h
+index 1b3ce91..49cd22f 100644
+--- a/mednafen/pce_fast/vdc.h
++++ b/mednafen/pce_fast/vdc.h
+@@ -96,6 +96,9 @@ typedef struct
+ 
+ 
+ 
++#ifdef FROGOS_SPRITES
++   uint32 SAT_LineMask[256][4];  /* frog2000: which entries of SAT_Cache are on a line, one bit each */
++#endif
+    int SAT_Cache_Valid;          // 64 through 128, depending on the number of 32-pixel-wide sprites.
+    SAT_Cache_t SAT_Cache[128];     //64];
+ 

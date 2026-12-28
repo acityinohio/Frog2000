@@ -636,6 +636,8 @@ static int needs_inner(int sys, const char *inner, uint32_t usize)
 	case FROG_SYS_SMS:
 	case FROG_SYS_GG:
 		return usize % 16384u == 512u;
+	case FROG_SYS_PCE:
+		return usize % 8192u == 512u;
 	case FROG_SYS_GENESIS:
 		return usize % 16384u == 512u || frog_has_suffix_ci_l(inner, ".smd");
 	default:

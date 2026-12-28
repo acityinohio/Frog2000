@@ -18,7 +18,7 @@ Trees:
            a bench folder with .fbench jobs
   one      one system (Game Boy) with one ROM
   all6     six systems (mixed alias folders, /roms too) and Benchmark
-  all8     all6 and Master System and Game Gear: more rows than fit
+  allsys   all6 and the later systems: more rows than fit
   sega8    Master System and Game Gear ROMs for the titles: by name, with a
            512-byte header (plain and zipped), by CRC
   empty    rom/ exists, no ROMs
@@ -44,7 +44,7 @@ import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
-CORES = ["gambatte", "quicknes", "snes9x2005", "gpsp_multicore", "picodrive"]
+CORES = ["gambatte", "quicknes", "snes9x2005", "gpsp_multicore", "picodrive", "pce_fast"]
 
 # mygames-setup.sh SELECTION (folder, file)
 MIXED = [
@@ -239,7 +239,7 @@ def t_all6(root, standin):
     put(root, "bench/mixed.fbench", "# mixed\n")
 
 
-def t_all8(root, standin):
+def t_allsys(root, standin):
     t_all6(root, standin)
     put(root, "rom/Master System/anguna.sms", rom_bytes("anguna"))
     put(root, "rom/Master System/lander.sms", rom_bytes("lander"))
@@ -248,6 +248,9 @@ def t_all8(root, standin):
     put(root, "rom/Game Gear/pocket.gg", rom_bytes("pocket"))
     put(root, "rom/GG/swab.gg", rom_bytes("swab"))
     put(root, "rom/GG/zebra.sms", rom_bytes("zebra"))        # a Master System game made for it
+    put(root, "rom/PC Engine/reflectron.pce", rom_bytes("reflectron"))
+    put(root, "rom/TurboGrafx-16/santatlantean.pce", rom_bytes("santatlantean"))
+    put(root, "rom/pce/disc.cue", "no card")                 # no CD games
 
 
 def t_empty(root, standin):
@@ -335,7 +338,7 @@ def t_manynames(root, standin):
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "artpack"))
 import artpack  # noqa: E402
 
-SYSNO = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5, "sms": 6, "gg": 7}
+SYSNO = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5, "sms": 6, "gg": 7, "pce": 8}
 
 
 def body(tag, size):
@@ -483,6 +486,21 @@ def t_sega8(root, standin):
             artpack.build_tdb(SYSNO[sid], [(g, g + "." + sid, n, x) for g, n, x in ents], 8)[0])
 
 
+def t_pce(root, standin):
+    """jade: named like No-Intro's; ninja: a header in front; boat: the same in
+    a zip; drill: a plain ROM of 384 KiB"""
+    base(root, standin)
+    roms = {k: body("pce " + k, n) for k, n in (("ninja", 262144), ("boat", 131072), ("drill", 393216))}
+    put(root, "rom/pce/Jade Hopper (USA).pce", rom_bytes("jade"))
+    put(root, "rom/pce/ninja.pce", COPIER + roms["ninja"])
+    put(root, "rom/pce/boat.zip", zip_bytes("boat.pce", COPIER + roms["boat"]))
+    put(root, "rom/pce/drill.pce", roms["drill"])
+    c = zlib.crc32
+    ents = [("Jade Hopper (USA)", 262144, 0x33333333), ("Quiet Ninja, The (Japan)", 262144, c(roms["ninja"])),
+            ("Boat Rally (Japan)", 131072, c(roms["boat"])), ("Drill Star (USA)", 393216, c(roms["drill"]))]
+    put(root, "system/titles/pce.db", artpack.build_tdb(SYSNO["pce"], [(g, g + ".pce", n, x) for g, n, x in ents], 8)[0])
+
+
 # the loose match: files that are not named like No-Intro's.  The "unlicensed"
 # Twins are two games of one name; big and zz_alpha say nothing by their names.
 LOOSE_DB = ["Mortal Kombat II (USA)", "Mortal Kombat II (Europe)", "Guess, The (USA)", "Guess, The (Europe)",
@@ -515,7 +533,7 @@ def loose_tree(files=None, table=True):
 TREES = {
     "loose": loose_tree(), "looseold": loose_tree(table=False),
     "looseone": loose_tree(["MORTAL_KOMBAT_2 [!].nes"]),
-    "mixed": t_mixed, "one": t_one, "all6": t_all6, "all8": t_all8, "sega8": t_sega8, "empty": t_empty, "nav": t_nav,
+    "mixed": t_mixed, "one": t_one, "all6": t_all6, "allsys": t_allsys, "sega8": t_sega8, "pce": t_pce, "empty": t_empty, "nav": t_nav,
     "toast": t_toast, "art": t_art, "aliases": t_aliases, "manynames": t_manynames,
     "ident": t_ident,
 }

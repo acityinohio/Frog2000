@@ -1,0 +1,11 @@
+Mutant for test/gate.sh: every game gets the pad with six buttons.
+--- a/libretro.c
++++ b/libretro.c
+@@ -918,6 +918,7 @@
+ 
+    IsPopulous = 0;
+    PCE_IsCD = 0;
++   AVPad6Enabled[0] = true;
+ 
+    if(!(HuCROM = (uint8 *)malloc(m_len)))
+       return(0);

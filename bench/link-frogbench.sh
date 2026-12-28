@@ -63,6 +63,7 @@ if [ -z "$CID" ]; then
 	quicknes*) CID=quicknes ;;
 	picodrive*) CID=picodrive ;;
 	snes9x2005*) CID=snes9x2005 ;;
+	pce_fast*) CID=pce_fast ;;
 	gpsp_multicore*|gpsp-multicore*) CID=gpsp_multicore ;;
 	esac
 fi

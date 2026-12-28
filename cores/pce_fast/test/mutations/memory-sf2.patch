@@ -1,0 +1,11 @@
+Mutant for test/gate.sh: the switched banks of Street Fighter II are read as if they never changed.
+--- a/libretro.c
++++ b/libretro.c
+@@ -999,7 +999,6 @@
+       {
+          HuCPU.PCERead[x] = HuCSF2Read;
+ #ifdef FROGOS_DIRECT_MEM
+-         HuCPU.DirectR[x] = NULL;	/* the bank behind it changes */
+ #endif
+       }
+       HuCPU.PCEWrite[0] = HuCSF2Write;

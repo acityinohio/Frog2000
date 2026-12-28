@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: the empty pixels of a sprite cover what is behind.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -666,7 +666,7 @@
+ 
+ /* four pixels of a sprite, a ... d from the left; w is all four */
+ #define FROGOS_4PIX(a, b, c, d)			\
+-   if(((w + 0x7F7F7F7F) & 0x80808080) == 0x80808080)	\
++   if(((w + 0x7F7F7F7F) & 0x80808080) != 0)	\
+    {						\
+       dest_pix[0] = (a) | prio_or;		\
+       dest_pix[1] = (b) | prio_or;		\

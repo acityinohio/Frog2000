@@ -71,9 +71,9 @@ QEMU0 = OUT0 + "/qemu-hc15xx/inst/bin/qemu-mipsel-gate"
 SYS = {"snes": "snes", "gameboy advance": "gba", "gba": "gba", "sega genesis": "genesis",
        "genesis": "genesis", "megadrive": "genesis", "nes": "nes", "gameboy": "gb", "gb": "gb",
        "gameboy color": "gbc", "gbc": "gbc", "master system": "sms", "sms": "sms",
-       "game gear": "gg", "gg": "gg"}
+       "game gear": "gg", "gg": "gg", "pc engine": "pce", "pce": "pce"}
 CORE_OF = [("snes9x2005", "snes9x2005"), ("gpsp", "gpsp"), ("picodrive", "picodrive"),
-           ("quicknes", "quicknes"), ("gambatte", "gambatte")]
+           ("quicknes", "quicknes"), ("gambatte", "gambatte"), ("pce_fast", "pce_fast")]
 R_RES = re.compile(r"^# result job=(\d+) status=(\S+) mean_ms=(\S+) speed_pct=(\S+) "
                    r"video_hash=(\S+) audio_hash=(\S+) binary=(\S+) rom=(.*)$")
 

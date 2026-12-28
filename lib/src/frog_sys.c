@@ -25,6 +25,7 @@ static const char *const snes_alias[] = { "snes", "supernintendo", "sfc", "super
 static const char *const md_alias[] = { "genesis", "segagenesis", "md", "megadrive", NULL };
 static const char *const sms_alias[] = { "sms", "mastersystem", "segamastersystem", "markiii", "segamarkiii", NULL };
 static const char *const gg_alias[] = { "gg", "gamegear", "segagamegear", NULL };
+static const char *const pce_alias[] = { "pce", "pcengine", "tg16", "turbografx16", "turbografx", NULL };
 
 static const char *const gb_ext[] = { ".gb", NULL };
 static const char *const gbc_ext[] = { ".gbc", ".gb", ".cgb", NULL };
@@ -38,6 +39,7 @@ static const char *const sms_ext[] = { ".sms", NULL };
 /* .sms: the Game Gear cartridges with a Master System game on them; the core
  * goes by this ending */
 static const char *const gg_ext[] = { ".gg", ".sms", NULL };
+static const char *const pce_ext[] = { ".pce", NULL };
 
 const frog_system_info_t frog_systems[FROG_SYS_COUNT] = {
 	[FROG_SYS_GB] = { "gb", "Game Boy", gb_alias, gb_ext, gb_zip, "gambatte" },
@@ -48,6 +50,7 @@ const frog_system_info_t frog_systems[FROG_SYS_COUNT] = {
 	[FROG_SYS_GENESIS] = { "genesis", "Genesis", md_alias, md_ext, md_ext, "picodrive" },
 	[FROG_SYS_SMS] = { "sms", "Master System", sms_alias, sms_ext, sms_ext, "picodrive" },
 	[FROG_SYS_GG] = { "gg", "Game Gear", gg_alias, gg_ext, gg_ext, "picodrive" },
+	[FROG_SYS_PCE] = { "pce", "PC Engine", pce_alias, pce_ext, pce_ext, "pce_fast" },
 };
 
 /* Lower case, with ' ', '-' and '_' dropped. */
@@ -392,6 +395,7 @@ size_t frog_sram_cap(int sys, size_t current)
 		break;
 	case FROG_SYS_SMS:
 	case FROG_SYS_GG:
+	case FROG_SYS_PCE: /* 2 KiB, only Populous has 32 */
 		cap = 32 * 1024;
 		break;
 	default:

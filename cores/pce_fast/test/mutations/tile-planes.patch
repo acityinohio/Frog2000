@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: a write to the last two planes of a tile is not marked.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -158,7 +158,7 @@
+ 
+ static INLINE void TileWritten(vdc_t *which_vdc, uint32 A)
+ {
+-   which_vdc->bg_tile_dirty[A >> 4] |= 1 << (A & 7);
++   which_vdc->bg_tile_dirty[A >> 4] |= A & 8 ? 0 : 1 << (A & 7);
+ }
+ 
+ static NO_INLINE void frogos_fix_tile(vdc_t *which_vdc, uint32 charname, uint32 y)

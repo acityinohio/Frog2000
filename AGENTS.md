@@ -7,12 +7,12 @@ learned the hard way.
 ## What this is
 
 Frog2000 is an opinionated fork of frog2k-linux: a small Linux system that turns the
-Data Frog SF2000 into a console for eight systems. The goals are in
+Data Frog SF2000 into a console for nine systems. The goals are in
 [README.md](README.md). In short: one good set-up and no settings, measured speed,
 the same picture and sound as the original emulators, saves that survive a power
 cut, and only this console.
 
-A card holds one boot image and five players. Linux without an MMU starts
+A card holds one boot image and six players. Linux without an MMU starts
 `frog2000-init`; that starts `frog2000-launcher`, the menu. The launcher starts
 `frog2000-<core>`, a player with one emulator linked in, and waits for it to end.
 
@@ -150,7 +150,7 @@ again alone before you believe it, and never raise a limit to make it pass.
    readable by newer cards, and older cards must find what they know. Every
    write to a file that exists goes through `frog_ab` (two halves with checksums) or
    write-new-then-rename. The power can go at any instruction.
-5. **`main()` of the player has a stack frame of 1072 bytes** in all five players. The
+5. **`main()` of the player has a stack frame of 1072 bytes** in all six players. The
    emulator's stack lies right below it, so another size moves it in the data cache.
    `sh test/layout-gate.sh` checks it.
 6. **The Super NES core has a trained place in the cache.** Its functions, data and pads

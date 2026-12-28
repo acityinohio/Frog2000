@@ -19,7 +19,7 @@ est() { sed -n 's/.*insns\/frame=\([0-9]*\).*dmiss\/frame=\([0-9-]*\).*est_ms\/f
 {
 echo "packbench (launcher/test/packbench.c) under tools/qbench.sh (qemu-user cache model, 918 MHz, miss penalty 60), CPU only (SD read time not modelled)"
 echo "art-pack decode, one 144x192 image per frame (frog_pak_decode: pread blob + CRC + inflate + palette):"
-for s in gb nes snes genesis sms gg; do
+for s in gb nes snes genesis sms gg pce; do
 	printf '%-8s %s\n' "$s:" "$(WARMUP=20 FRAMES=200 "$QB" "$PB" "$A/art/$s.pak" | est)"
 done
 echo "ROM CRC, one 32 KiB step (frog_romcrc_file_step, NES rules, 4 MiB+16 file):"
@@ -28,7 +28,7 @@ python3 -c "import sys,random; r=random.Random(1); open(sys.argv[1],'wb').write(
 printf '%-8s %s\n' "crc:" "$(WARMUP=20 FRAMES=200 "$QB" "$PB" "$rom" | est)"
 rm -f "$rom"
 echo "opening a list (ident_open): tables only (every open), or the whole file CRC-checked (first open after the file changed):"
-for s in gb gbc gba nes snes genesis sms gg; do
+for s in gb gbc gba nes snes genesis sms gg pce; do
 	db=$A/titles/$s.db pak=$A/art/$s.pak
 	tb=$(python3 -c "import struct,sys; h=open(sys.argv[1],'rb').read(64); a,b,c=struct.unpack('<3I',h[20:32]); print(8*b+12*c)" "$db")
 	ix=$(python3 -c "import struct,sys; h=open(sys.argv[1],'rb').read(64); n,nn,nc,oi,on,oc=struct.unpack('<6I',h[20:44]); print(oc+8*nc-oi)" "$pak")

@@ -3,8 +3,8 @@
  * icons.c: the 24x24 system icons of the SYSTEMS screen (docs/design.md §5.1),
  * drawn by Frog2000 itself from the pixel maps below (no image files):
  * Game Boy and Game Boy Color handhelds, a Game Boy Advance, NES, Super NES,
- * Genesis and Master System controllers, a Game Gear, and a stopwatch for
- * Benchmark.  '.' is transparent; every other character is a palette entry.
+ * Genesis, Master System and PC Engine controllers, a Game Gear, and a
+ * stopwatch for Benchmark.  '.' is transparent; every other character is a palette entry.
  */
 #define _GNU_SOURCE
 #include "launcher.h"
@@ -225,6 +225,33 @@ static const char *const icon_gg[L_ICON] = {
 	"........................",
 };
 
+static const char *const icon_pce[L_ICON] = {
+	"........................",
+	"........................",
+	"........................",
+	"........................",
+	"........................",
+	"........................",
+	".gggggggggggggggggggggg.",
+	"gWWWWWWWWWWWWWWWWWWWWWWg",
+	"gWWWWWWWRRRRRRRRWWWWWWWg",
+	"gWWWkkWWWWWWWWWWWWWWWWWg",
+	"gWWWkkWWWWWWWWWWWWWkkkWg",
+	"gWkkkkkkWWWWWWWkkkWkkkWg",
+	"gWkkkkkkWWddWddkkkWkkkWg",
+	"gWWWkkWWWWWWWWWkkkWWWWWg",
+	"gWWWkkWWWWWWWWWWWWWWWWWg",
+	"gWWWWWWWWWWWWWWWWWWWWWWg",
+	"gGGGGGGGGGGGGGGGGGGGGGGg",
+	".gggggggggggggggggggggg.",
+	"........................",
+	"........................",
+	"........................",
+	"........................",
+	"........................",
+	"........................",
+};
+
 static const char *const icon_bench[L_ICON] = {
 	"..........KKKK..........",
 	"...........KK...........",
@@ -314,6 +341,9 @@ void icon_draw(frog_canvas_t *c, int x, int y, int id)
 		break;
 	case FROG_SYS_GG:
 		draw_map(c, x, y, icon_gg, NULL);
+		break;
+	case FROG_SYS_PCE:
+		draw_map(c, x, y, icon_pce, NULL);
 		break;
 	default:
 		draw_map(c, x, y, icon_bench, NULL);

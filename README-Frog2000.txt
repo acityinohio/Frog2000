@@ -3,8 +3,8 @@ Frog2000 for the Data Frog SF2000
 
 Frog2000 turns the SF2000 into one thing: a good way to play Game Boy, Game
 Boy Color, Game Boy Advance, NES, Super NES, Genesis / Mega Drive, Master
-System and Game Gear games. There are no settings. The volume wheel works as
-before.
+System, Game Gear and PC Engine games. There are no settings. The volume
+wheel works as before.
 
   Game Boy, Game Boy Color   Gambatte
   Game Boy Advance           gpSP
@@ -12,6 +12,7 @@ before.
   Super NES                  Snes9x 2005
   Genesis / Mega Drive       PicoDrive
   Master System, Game Gear   PicoDrive
+  PC Engine / TurboGrafx-16  Beetle PCE Fast (from Mednafen)
 
 It is a separate project, begun as a fork of frog2k-linux. The authors of
 frog2k-linux did not make it and do not support it. Please report problems
@@ -106,6 +107,8 @@ Put your games in the folder for their system under /rom (or /roms):
   /rom/sms/       .sms                     mastersystem, segamastersystem,
                                            markiii, segamarkiii
   /rom/gg/        .gg .sms                 gamegear, segagamegear
+  /rom/pce/       .pce                     pcengine, tg16, turbografx16,
+                                           turbografx
 
 Capitals, spaces, "-" and "_" in folder names do not matter: "Gameboy
 Advance" works. A .zip works everywhere; it should hold one game. .7z and .rar
@@ -144,6 +147,9 @@ Games             Up/Down move (hold to scroll), L/R jump a page, A plays,
 In a game         Start and Select together open the menu.
 Master System,    B is button 1, A is button 2, Start is Pause (Master
 Game Gear         System) or Start (Game Gear).
+PC Engine         A is I, B is II, Start is Run. In Street Fighter II, Y, X, L
+                  and R are III, IV, V and VI. Only games on cards (HuCards)
+                  work, not those on CD.
 Menu              Save State, Load State, Quit Game. A chooses, B goes back to
                   the game. Quit Game quits at once.
 

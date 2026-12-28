@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: an address past 0xffff does not come round to 0.
+--- a/mednafen/pce_fast/huc6280.c
++++ b/mednafen/pce_fast/huc6280.c
+@@ -109,7 +109,7 @@
+ /* frog2000: plain memory is read and written without a call */
+ #define SET_DIRECT(page, bank)	\
+ {				\
+- HuCPU.DirectPageR[page] = HuCPU.DirectR[bank] ? (uintptr_t)HuCPU.DirectR[bank] - (page) * 8192 : 0;	\
++ HuCPU.DirectPageR[page] = HuCPU.DirectR[bank] ? (uintptr_t)HuCPU.DirectR[bank] - ((page) & 7) * 8192 : 0;	\
+  HuCPU.DirectPageW[page] = HuCPU.DirectW[bank] ? (uintptr_t)HuCPU.DirectW[bank] - (page) * 8192 : 0;	\
+ }
+ #else

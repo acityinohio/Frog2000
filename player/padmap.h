@@ -11,6 +11,9 @@
  *   Master System, Game Gear
  *                 D-pad, B (button 1), A (button 2), Start (the Pause button
  *                 of the Master System, Start of the Game Gear)
+ *   PC Engine     1:1.  A is I, B is II, Start is Run.  Y, X, L, R are III to
+ *                 VI, which the core hears only from the pad with six
+ *                 buttons: Street Fighter II has it
  */
 #ifndef FROG_PADMAP_H
 #define FROG_PADMAP_H

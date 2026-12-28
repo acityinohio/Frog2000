@@ -418,48 +418,50 @@ def t_systems(args):
     R.ok(r.rows() == [("gb", 1)], "one system with one ROM, three folders without games: one row %s" % r.rows())
 
 
-ROWS8 = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg", "bench"]
+ROWS_ALL = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg", "pce", "bench"]
 
 
-def t_rows8(args):
+def t_scroll(args):
     """More systems than rows: the SYSTEMS list scrolls, one row at a time and only when it must."""
+    last = len(ROWS_ALL) - 1
     s = Script()
-    s.shot(1, "r8-0")
-    for i in range(1, 9):
-        s.tap(2 + 4 * i, "DOWN").shot(4 + 4 * i, "r8-%d" % i)
-    s.taps(44, "UP", 6)
-    s.shot(58, "r8-up6")                            # row 2, the first one seen: nothing moves
-    s.tap(60, "UP").shot(62, "r8-up7")              # row 1: one up
-    s.tap(64, "UP").tap(68, "UP").shot(70, "r8-wrap")
-    s.tap(72, "DOWN").shot(74, "r8-first")
-    s.quit(80)
-    r = Run(args, "rows8", "all8", s)
-    r.sane("rows8")
-    R.ok(r.rows() == list(zip(ROWS8, [2, 2, 2, 2, 3, 3, 3, 3, 2])),
-         "8 systems + Benchmark, the new ones after Genesis; a .gg in rom/sms is left out %s"
+    s.shot(1, "r-0")
+    for i in range(1, last + 1):
+        s.tap(2 + 4 * i, "DOWN").shot(4 + 4 * i, "r-%d" % i)
+    s.taps(52, "UP", 6)
+    s.shot(76, "r-up6")                             # the first row seen: nothing moves
+    s.tap(78, "UP").shot(80, "r-up7")               # one up
+    s.taps(82, "UP", last - 7)                      # to the first row
+    s.tap(100, "UP").shot(102, "r-wrap")
+    s.tap(104, "DOWN").shot(106, "r-first")
+    s.quit(112)
+    r = Run(args, "scroll", "allsys", s)
+    r.sane("scroll")
+    R.ok(r.rows() == list(zip(ROWS_ALL, [2, 2, 2, 2, 3, 3, 3, 3, 2, 2])),
+         "9 systems + Benchmark, the new ones after Genesis; a .gg in rom/sms and a .cue in rom/pce are left out %s"
          % r.rows())
     sels = [m.group(1) for e, m in r.find(r"^screen=systems sel=(\S+)$")]
-    R.ok(sels == ROWS8 + ROWS8[7:0:-1] + ["gb", "bench", "gb"], "every row is reached, both ways round: %s" % sels)
+    R.ok(sels == ROWS_ALL + ROWS_ALL[last - 1:0:-1] + ["gb", "bench", "gb"], "every row is reached, both ways round: %s" % sels)
     if args.pil:
         def shot(n):
-            return args.pil.open(os.path.join(r.shots, "r8-%s.png" % n)).convert("RGB")
+            return args.pil.open(os.path.join(r.shots, "r-%s.png" % n)).convert("RGB")
 
         def bar(im):
             """rows (of 28 lines from y = 22) with the selection bar"""
             return [i for i in range(7) if im.getpixel((2, 22 + 28 * i + 14)) == C_SEL]
-        bars = {n: bar(shot(n)) for n in list(range(9)) + ["up6", "up7", "wrap", "first"]}
-        R.ok([bars[n] for n in range(9)] == [[min(n, 6)] for n in range(9)],
+        bars = {n: bar(shot(n)) for n in list(range(last + 1)) + ["up6", "up7", "wrap", "first"]}
+        R.ok([bars[n] for n in range(last + 1)] == [[min(n, 6)] for n in range(last + 1)],
              "going down the bar walks to the last row and stays there %s" % bars)
         R.ok(bars["up6"] == [0] and bars["up7"] == [0] and bars["wrap"] == [6] and bars["first"] == [0],
              "going up it walks back first, then the list moves; the wrap shows the other end")
         same = shot(6).crop((0, 50, 320, 190)).tobytes(), shot(7).crop((0, 22, 320, 162)).tobytes()
         R.ok(same[0] == same[1], "one step past the end moves the rows up by one")
-        R.ok(all(im.getpixel((x, y)) == C_BG for im in (shot(0), shot(8)) for y in (218, 219) for x in (5, 160, 300)),
+        R.ok(all(im.getpixel((x, y)) == C_BG for im in (shot(0), shot(last)) for y in (218, 219) for x in (5, 160, 300)),
              "nothing below the seventh row")
-        hdr = {n: shot(n).crop((200, 0, 286, 20)).tobytes() for n in (0, 1, 8)}
+        hdr = {n: shot(n).crop((200, 0, 286, 20)).tobytes() for n in (0, 1, last)}
         R.ok(len(set(hdr.values())) == 3, "the header tells the cursor's place")
-    for n in ("r8-0", "r8-8"):
-        args.copy_shot(os.path.join(r.shots, n + ".png"), n.replace("r8-", "systems-9-"))
+    for n in ("r-0", "r-%d" % last):
+        args.copy_shot(os.path.join(r.shots, n + ".png"), n.replace("r-", "systems-all-"))
     s = Script().shot(1, "a").tap(4, "DOWN").shot(8, "b").quit(12)
     r = Run(args, "rows7", "all6", s)
     if args.pil:
@@ -477,6 +479,16 @@ def t_sega8(args):
     R.ok(got["sms"] == [("Angular Quest", "Angular Quest (World).sms"), ("Moon Lander", "lander.sms"),
                         ("Penguin Way", "wai.zip")], "Master System titles %s" % got["sms"])
     R.ok(got["gg"] == [("The Cotton Swab", "swab.gg")], "Game Gear titles %s" % got["gg"])
+
+
+def t_pce(args):
+    """PC Engine: titles by name, by CRC, by the CRC after a 512-byte header, in a zip too."""
+    s = Script().tap(4, "A").quit(200)
+    r = Run(args, "pce", "pce", s)
+    r.sane("pce")
+    got = sorted(items_when(r, "pce", "identified") or [])
+    R.ok(got == [("Boat Rally", "boat.zip"), ("Drill Star", "drill.pce"), ("Jade Hopper", "Jade Hopper (USA).pce"),
+                 ("The Quiet Ninja", "ninja.pce")], "PC Engine titles %s" % got)
 
 
 def t_nav(args):
@@ -925,53 +937,63 @@ def t_persist(args):
              "ui.dat gb index %#x: Down from the last game wraps to 0 (%s)" % (idx, e[-1].text if e else None))
 
 
-def t_persist8(args):
+def t_later(args):
     """ui.dat with the later systems, and between this version and older ones."""
     sys.path.insert(0, os.path.join(FROG2000, "test"))
     import abcheck
-    work = os.path.join(FX, "work", "%s-persist8" % args.mode)
+    work = os.path.join(FX, "work", "%s-later" % args.mode)
     ui = os.path.join(work, "system/ui/ui.dat")
     ident = {"kind": 3, "core": "launcher", "name": "ui"}
 
     def payload():
         d = abcheck.check_file(ui, {"kind": 3})
         return d["payload"] if d["status"] == "OK" else b""
-    # Master System on its third game, Game Gear on its second, launched
+    # PC Engine on its second game, Master System on its third, Game Gear on
+    # its second, launched
     s = Script()
-    s.taps(2, "DOWN", 6)
-    s.tap(16, "A")
-    s.taps(20, "DOWN", 2)
-    s.tap(26, "B").tap(30, "DOWN").tap(34, "A").tap(38, "DOWN").tap(42, "A").quit(60)
-    r = Run(args, "persist8-1", "all8", s, work=work)
-    r.sane("persist8-1")
+    s.taps(2, "UP", 2)
+    s.tap(8, "A").tap(11, "DOWN").tap(14, "B")
+    s.taps(18, "UP", 2)
+    s.tap(26, "A")
+    s.taps(30, "DOWN", 2)
+    s.tap(36, "B").tap(40, "DOWN").tap(44, "A").tap(48, "DOWN").tap(52, "A").quit(70)
+    r = Run(args, "later-1", "allsys", s, work=work)
+    r.sane("later-1")
     pay = payload()
     # (what older launchers do with it: at most 1024 bytes read, 932 used,
     # last row 7 or more = none)
     R.ok(932 < len(pay) <= 1024 and pay[:4] == b"FUI1", "ui.dat payload fits older launchers' 1024 bytes (%d)" % len(pay))
     R.ok(struct.unpack_from("<I", pay, 4)[0] == 8, "last row 8 = Game Gear; 6 stays Benchmark")
-    R.ok(struct.unpack_from("<4I", pay, 932) == (2, zlib.crc32(b"waimanu"), 1, zlib.crc32(b"swab")),
+    R.ok(struct.unpack_from("<6I", pay, 932) == (2, zlib.crc32(b"waimanu"), 1, zlib.crc32(b"swab"),
+                                                1, zlib.crc32(b"santatlantean")),
          "the later systems: index and checksum of the name")
-    s = Script().tap(10, "A").tap(20, "B").tap(24, "UP").tap(28, "A").quit(40)
-    r = Run(args, "persist8-2", "all8", s, work=work, fresh=False)
-    r.sane("persist8-2")
+    s = Script().tap(10, "A").tap(14, "B").tap(18, "UP").tap(22, "A").tap(26, "B")
+    s.taps(30, "DOWN", 2)
+    s.tap(38, "A").quit(50)
+    r = Run(args, "later-2", "allsys", s, work=work, fresh=False)
+    r.sane("later-2")
     R.ok(r.first(r"^screen=systems sel=(\S+)$")[1].group(1) == "gg", "restart: SYSTEMS on Game Gear")
     R.ok(r.first(games_marker("gg", 1, "swab"))[0] is not None and
-         r.first(games_marker("sms", 2, "waimanu"))[0] is not None, "restart: both cursors")
+         r.first(games_marker("sms", 2, "waimanu"))[0] is not None and
+         r.first(games_marker("pce", 1, "santatlantean"))[0] is not None, "restart: all three cursors")
     # a new file sorts first: the cursor follows the name, and a launch in
     # another list keeps what was not opened
     open(os.path.join(work, "rom/sms/aaa.sms"), "wb").write(b"x" * 512)
     s = Script()
     s.taps(10, "UP", 7)
     s.tap(28, "A").tap(32, "A").quit(50)            # gg -> gb, launch
-    r = Run(args, "persist8-3", "all8", s, work=work, fresh=False)
-    r.sane("persist8-3")
+    r = Run(args, "later-3", "allsys", s, work=work, fresh=False)
+    r.sane("later-3")
     s = Script()
     s.taps(10, "DOWN", 6)
-    s.tap(26, "A").quit(40)
-    r = Run(args, "persist8-4", "all8", s, work=work, fresh=False)
-    r.sane("persist8-4")
+    s.tap(26, "A").tap(30, "B")
+    s.taps(34, "DOWN", 2)
+    s.tap(42, "A").quit(54)
+    r = Run(args, "later-4", "allsys", s, work=work, fresh=False)
+    r.sane("later-4")
     R.ok(r.first(games_marker("sms", 3, "waimanu"))[0] is not None,
-         "an added ROM: the cursor follows the name's checksum (%s)" % r.screen_at(39))
+         "an added ROM: the cursor follows the name's checksum (%s)" % r.screen_at(29))
+    R.ok(r.first(games_marker("pce", 1, "santatlantean"))[0] is not None, "and PC Engine still where it was")
     # a file of an older version: 932 bytes, row 6 = Benchmark
     old = bytearray(932)
     struct.pack_into("<II", old, 0, 0x31495546, 6)
@@ -982,10 +1004,10 @@ def t_persist8(args):
     with open(ui, "wb") as f:
         f.write(abcheck.build_container(1024, a=(1, bytes(old)), ident=ident))
     s = Script().tap(10, "A").tap(14, "B")
-    s.taps(20, "UP", 3)
-    s.tap(30, "A").tap(40, "B").tap(44, "DOWN").tap(48, "A").quit(60)
-    r = Run(args, "persist8-old", "all8", s, work=work, fresh=False)
-    r.sane("persist8-old")
+    s.taps(18, "UP", 4)
+    s.tap(32, "A").tap(40, "B").tap(44, "DOWN").tap(48, "A").quit(60)
+    r = Run(args, "later-old", "allsys", s, work=work, fresh=False)
+    r.sane("later-old")
     R.ok(r.first(r"^screen=systems sel=(\S+)$")[1].group(1) == "bench", "ui.dat of an older version: row 6 is Benchmark")
     R.ok(r.first(games_marker("genesis", 1, "miniplanets_remix_rev04"))[0] is not None and
          r.first(games_marker("sms", 0, "aaa"))[0] is not None, "its cursors, and the new systems on their first game")
@@ -2558,10 +2580,10 @@ def t_tick(args):
     R.ok(not writes(r) and not times(r, "open"), "after an L+R start: silent")
 
 
-TESTS = [("systems", t_systems), ("rows8", t_rows8), ("nav", t_nav), ("aliases", t_aliases), ("mixed", t_mixed), ("omni", t_omni),
+TESTS = [("systems", t_systems), ("scroll", t_scroll), ("nav", t_nav), ("aliases", t_aliases), ("mixed", t_mixed), ("omni", t_omni),
          ("release", t_release),
          ("launch", t_launch), ("toasts", t_toasts), ("held", t_held), ("persist", t_persist),
-         ("persist8", t_persist8), ("sega8", t_sega8),
+         ("later", t_later), ("sega8", t_sega8), ("pce", t_pce),
          ("cycles", t_cycles), ("art", t_art), ("artshots", t_art_shots), ("marquee", t_marquee),
          ("battery", t_battery), ("screens", t_screens), ("splash", t_splash), ("pacing", t_pacing),
          ("idle", t_idle),

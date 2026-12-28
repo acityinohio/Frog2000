@@ -12,7 +12,7 @@
 #   frog2k-linux/           kernel patches, device tree, loader, panel bring-up
 #   linux-7.1.4/            the kernel, cut down and patched by frog2k-linux
 #   frog2k-linux-frontend/  the frontend our player began as, core patches
-#   deps/                   the five cores and libretro-common
+#   deps/                   the six cores and libretro-common
 # The title databases come later, from tools/artpack/build.sh.
 #
 #   --qemu    also the console's emulator (frog2k-qemu with our patches) and
@@ -61,7 +61,7 @@ if [ $check = 1 ]; then
 		grep -q "$1" "$FROG2000/$2" || { say "$2 does not name $1"; bad=1; }
 	}
 	pin() { echo "$PINS" | awk -v d="$1" '$1 == d { print $3 }'; }
-	for c in gambatte quicknes snes9x2005 picodrive gpsp_multicore; do has "$(pin deps/$c)" "cores/$c/build.sh"; done
+	for c in gambatte quicknes snes9x2005 picodrive gpsp_multicore pce_fast; do has "$(pin deps/$c)" "cores/$c/build.sh"; done
 	has "$(pin deps/libretro-common)" cores/common.sh
 	has "$LRC_CORES_REV" cores/picodrive/build.sh
 	has "$LRC_CORES_REV" cores/gpsp_multicore/build.sh
