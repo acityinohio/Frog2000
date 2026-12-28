@@ -1,0 +1,10 @@
+--- a/libgambatte/src/statesaver.cpp
++++ b/libgambatte/src/statesaver.cpp
+@@ -383,7 +383,6 @@
+ 	{ static const char label[] = { s,r,a,m,o,n,   NUL }; ADD(mem.enableRam); }
+ 	{ static const char label[] = { r,a,m,b,m,o,d, NUL }; ADD(mem.rambankMode); }
+ 	{ static const char label[] = { h,d,m,a,       NUL }; ADD(mem.hdmaTransfer); }
+-	{ static const char label[] = { h,u,c,NO3,r,a,m, NUL }; ADD(mem.HuC3RAMflag); }
+ 	{ static const char label[] = { s,c,h,n,o,m,k,   NUL }; ADD(mem.sachenOuterMask); }
+ 	{ static const char label[] = { s,c,h,n,l,c,t,   NUL }; ADD(mem.sachenLockCount); }
+ 	{ static const char label[] = { b,g,p,         NUL }; ADDPTR(ppu.bgpData); }
