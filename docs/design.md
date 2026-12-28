@@ -1,7 +1,7 @@
 # Design of Frog2000
 
 How the system works now, and why it is built that way. The section numbers are fixed: comments in the code
-point to them ("docs/design.md 6.11"). Where this text and a header in `lib/include` differ, the header is right.
+point to them ("docs/design.md 6.11"). If this text and a header in `lib/include` differ, the header is right.
 
 Names: C identifiers `frog_`/`FROG_` and, inside the core patches, `FROGOS_` macros and section and file names are from the time when the project was called FrogOS. They stay: players never see them, and the names of sections and symbols are part of the measured layout of the Super NES core.
 
