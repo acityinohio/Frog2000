@@ -97,6 +97,9 @@ typedef struct {
 	uint8_t oam_low, cg_low;
 	uint16_t cg_addr;
 	uint16_t hv_h, hv_v;
+	uint16_t fixed;			/* 2132: 15 bits */
+	uint16_t mosaic_from;		/* line where the present block of the mosaic began */
+	uint8_t mosaic_size;
 	uint8_t hv_flip, hv_latched, bus1, bus2, obj_over;
 
 	apu_t apu;
@@ -134,7 +137,10 @@ void ppu_write(unsigned reg, uint8_t v);	/* 00-3F */
 int ppu_read(unsigned reg);			/* 34-3F; -1: nobody answers */
 void ppu_latch(void);
 unsigned snes_dot(void);
-void ppu_line(void);				/* a line of the picture begins */
+void ppu_line(void);				/* draws the line sn.v */
+#define SCREEN_ROWS 478
+extern uint16_t snes_picture[SCREEN_ROWS][512];	/* two rows for a line, two pixels for a dot: 0bbbbbgggggrrrrr */
+extern uint8_t snes_bright[SCREEN_ROWS];	/* brightness of each row, 0-15; 0 is black */
 void ppu_vblank(void);
 
 /* the sound side */

@@ -4,7 +4,7 @@
 # test/run.sh [PETERLEMON [SINGLESTEP [SINGLESTEP-SPC]]]: builds the simple version for this computer and tests it.
 #
 #   PETERLEMON   a clone of github.com/PeterLemon/SNES: its 23 programs for the 65816 must write "PASS" 977 times,
-#                its 7 programs for the SPC700 70 times
+#                its 7 programs for the SPC700 70 times, and its picture programs must look like the author's PNGs
 #   SINGLESTEP   the folder v1 of github.com/SingleStepTests/65816, or what step1/sst.py made of it
 #   SINGLESTEP-SPC   the folder v1 of github.com/SingleStepTests/spc700
 #
@@ -13,10 +13,12 @@ set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$HERE/../../build/snes-new}; mkdir -p "$OUT/cpu" "$OUT/spc"
 CC=${CC:-gcc}; F="-O1 -g -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined"
-SRC="$HERE/cart.c $HERE/ppu_ports.c $HERE/apu.c $HERE/dsp.c"
+SRC="$HERE/cart.c $HERE/ppu_ports.c $HERE/ppu.c $HERE/apu.c $HERE/dsp.c"
 $CC $F -o "$OUT/machine-test" "$HERE/test/machine.c" $SRC -lm &
 $CC $F -o "$OUT/run-san" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &
 $CC -O2 -flto -o "$OUT/run" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &
+$CC -O2 -flto -DNO_PICTURE -o "$OUT/run-dark" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &	# draws nothing
+$CC $F -o "$OUT/picture-test" "$HERE/test/picture.c" $SRC -lm &
 $CC $F -o "$OUT/sound-test" "$HERE/test/sound.c" -lm &
 $CC -O2 -o "$OUT/sst" "$HERE/step1/sst.c" &
 $CC -O2 -o "$OUT/spc-sst" "$HERE/test/spc.c" &
@@ -24,24 +26,27 @@ wait
 bad=0
 "$OUT/machine-test" || bad=1
 "$OUT/sound-test" || bad=1
+"$OUT/picture-test" || bad=1
 if [ -n "${1:-}" ]; then
 	export OUT
 	# with the compiler's checks only a little: they make each stop of the sound side slow
 	for f in "$1"/CPUTest/*/ADC/*.sfc; do echo "$f"; done |
 		xargs -P 2 -I{} sh -c '"$OUT/run-san" "$1" -n 100 > /dev/null || { echo "the compiler found something: $1"; exit 1; }' sh {} || bad=1
 	for f in "$1"/CPUTest/CPU/*/*.sfc; do echo "$f"; done |
-		xargs -P "$(nproc)" -I{} sh -c '"$OUT/run" "$1" -n 6000 -x > "$OUT/cpu/$(basename "$1").txt" 2>&1 || echo "did not run: $1"' sh {}
+		xargs -P "$(nproc)" -I{} sh -c '"$OUT/run-dark" "$1" -n 6000 -x > "$OUT/cpu/$(basename "$1").txt" 2>&1 || echo "did not run: $1"' sh {}
 	pass=$(cat "$OUT"/cpu/*.txt | grep -c 'PAS') || true
 	fail=$(cat "$OUT"/cpu/*.txt | grep -c 'FAIL') || true
 	echo "programs for the 65816: $pass lines PASS, $fail lines FAIL"
 	[ "$pass" = "${WANT:-977}" ] && [ "$fail" = 0 ] || bad=1
 	for f in "$1"/CPUTest/SPC700/*/*.sfc; do echo "$f"; done |
-		xargs -P "$(nproc)" -I{} sh -c '"$OUT/run" "$1" -n 600 -x > "$OUT/spc/$(basename "$1").txt" 2>&1 || echo "did not run: $1"' sh {}
+		xargs -P "$(nproc)" -I{} sh -c '"$OUT/run-dark" "$1" -n 600 -x > "$OUT/spc/$(basename "$1").txt" 2>&1 || echo "did not run: $1"' sh {}
 	pass=$(cat "$OUT"/spc/*.txt | grep -c 'PASS') || true
 	fail=$(cat "$OUT"/spc/*.txt | grep -c 'FAIL') || true
 	echo "programs for the SPC700: $pass lines PASS, $fail lines FAIL"
 	[ "$pass" = 70 ] && [ "$fail" = 0 ] || bad=1
-else echo "programs for both processors: skipped"; fi
+	if python3 -c 'import numpy, PIL' 2> /dev/null; then python3 "$HERE/test/pictures.py" "$OUT/run" "$1" || bad=1
+	else echo "pictures of PeterLemon/SNES: skipped, python3 has no numpy or no PIL"; fi
+else echo "programs for both processors and pictures: skipped"; fi
 if [ -n "${2:-}" ]; then
 	d=$2
 	if [ -z "$(find "$d" -maxdepth 1 -name '*.bin' | head -1)" ]; then d=$OUT/sst.bin; python3 "$HERE/step1/sst.py" "$2" "$d"; fi

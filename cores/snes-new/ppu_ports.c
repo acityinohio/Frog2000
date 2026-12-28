@@ -66,8 +66,6 @@ void ppu_latch(void)
 	sn.hv_latched = 1;
 }
 
-void ppu_line(void) { }		/* the next piece draws here */
-
 void ppu_power(void)
 {
 	sn.reg[0x00] = 0x80;
@@ -143,6 +141,11 @@ void ppu_write(unsigned r, uint8_t v)
 		break;
 	case 0x21:
 		sn.cg_addr = (uint16_t)(v << 1);
+		break;
+	case 0x32:
+		for (int i = 0; i < 3; i++)
+			if (v & 0x20 << i)
+				sn.fixed = (uint16_t)((sn.fixed & ~(31 << 5 * i)) | (v & 31) << 5 * i);
 		break;
 	case 0x22:
 		if (sn.cg_addr & 1) {

@@ -10,11 +10,12 @@ This is step 2, the simple version in plain C. It is meant to be right and easy 
 | `cpu.h` | the 65816, one bus access after the other |
 | `machine.c` | time, the bus, interrupts, DMA and HDMA, the registers of the processor's chip |
 | `cart.c` | what kind of cartridge a file is, and where its memory lies |
-| `ppu_ports.c` | the ports of the picture chip. Nothing is drawn yet |
+| `ppu_ports.c` | the ports of the picture chip |
+| `ppu.c` | draws a line of the picture: backgrounds, sprites, windows, colour math |
 | `spc.h` | the SPC700, one bus access after the other |
 | `apu.c` | the sound side around it: ports, timers, a start-up program of our own, and how it keeps pace with the 65816 |
 | `dsp.c` | the chip that makes the sound: eight voices, envelopes, noise, echo. 32,000 samples a second |
-| `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file |
+| `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
 | `test/` | `run.sh` tests, `mutants.sh` shows that the tests find mistakes |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
@@ -24,7 +25,7 @@ This is step 2, the simple version in plain C. It is meant to be right and easy 
 ## Sources
 
 - [Fullsnes](https://problemkaputt.de/fullsnes.htm)
-- [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping
+- [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen
 - the instruction tables of the W65C816S data sheet
 - [SingleStepTests/65816](https://github.com/SingleStepTests/65816), [SingleStepTests/spc700](https://github.com/SingleStepTests/spc700) and the programs of [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only to test with. One thing was taken from the lists of the SPC700 tests: in which order an instruction uses the bus
 
@@ -38,7 +39,24 @@ Each file names what it was written from. Facts were taken, no text and no code.
 
 | `astrohawk` | 19 KB of picture memory stay empty | The program copies them while the picture is on. The descriptions say that the console refuses that; the present core takes them |
 
-The sound cannot be compared bit by bit: the present core makes 0.8% more samples for the same note. With that taken out (and the order of the echo filter turned round, see below), the sound of `PlayBRRSample` of PeterLemon/SNES is the same but for the loudness: correlation 0.9999 in the middle of 96 pieces, also with other settings of envelope and echo. What is left follows the description in the new core:
+**The picture.** `run -v` writes every picture. 28 free games ran for 400 pictures and 47 picture programs of PeterLemon/SNES for 60, and each dot was compared with the present core, whose pictures may come a few earlier or later. In 48 of the 75 every picture was the same when both ran for 60. The rest:
+
+| What | New | Present core | Seen in |
+|---|---|---|---|
+| Brightness | (n + 1) / 16, as described | n / 15. This is taken out of the comparison | everything that fades |
+| Mode 7 | the lowest 6 bits of three products do not count, as described | they count. Without this rule the new core gives the same dots | `moonbase`, `StarWars` |
+| 512 dots in a line, with new colours in each line | drawn | black | the 4 programs `...HiRes` |
+| Interlace | the first row is row 2 of the background, as line 1 shows row 1 | everything a row lower; sprites with 2133.1 at another height | 6 programs `Interlace...`, `smalltext` |
+| Mosaic in modes 5 and 6 | at least one whole dot, as described | half dots | `MosaicMode5` |
+| Two windows joined with XNOR | the last dot is X2, as described | one dot further | `jetpilotrising` |
+| A picture that is switched on halfway | dark above, drawn below | all of it drawn | one picture each in several programs |
+| Something moves at another moment | | | `bucket`, `kannagi` (shows how long it takes), `saf` (jumps with the music; with the sound chip 0.1% faster it does so in the new core, too) |
+
+`speed_test_v51` needs a chip that is not there yet, `horizontal-shooter` and `astrohawk` see above.
+
+The author of PeterLemon/SNES put a picture beside most programs. **35 of the 41 are the new core's, dot by dot**, among them the four `...HiRes`, three with interlace and `RedSpace9BitHDMA`, where the present core gives something else. The other 6 show a moment after some buttons, or other colours (`test/pictures.py` says which). One contradicts the description: `MosaicMode5` with blocks 8 dots wide and 16 lines high. The new core makes them as high as wide. We do not know which emulator or console the author's pictures come from.
+
+**The sound** cannot be compared bit by bit: the present core makes 0.8% more samples for the same note. With that taken out (and the order of the echo filter turned round, see below), the sound of `PlayBRRSample` of PeterLemon/SNES is the same but for the loudness: correlation 0.9999 in the middle of 96 pieces, also with other settings of envelope and echo. What is left follows the description in the new core:
 
 | What | New | Present core |
 |---|---|---|
@@ -51,6 +69,12 @@ The sound cannot be compared bit by bit: the present core makes 0.8% more sample
 These are comparisons on a computer. None of them was checked on a console.
 
 ## What is not done, or a guess
+
+- A line is drawn in one go at dot 22, with the registers of that moment. The console reads them dot by dot, so what a program changes within a line is seen one line later here. The sprites of a line are looked up at the same moment, on the console during the line before; their two flags therefore come up to a line late.
+- With 512 dots, the first half dot of a line has no main dot on its left. Here it is not joined with anything.
+- A new size of the mosaic counts when the block that has begun is over. The description leaves open what the console does.
+- The odd order of the sprites that 2103.7 gives when 2102 names a byte within a sprite is not done, nor what the console shows when sprite memory is written during the picture.
+- Second screen and 512 dots: the maths of a half dot follow the main dot on its left, as described; checked on no console.
 
 - The DSP does a voice in one go, when the chip reads its volume, not spread over several cycles. A program that changes a register in the few cycles between can hear a difference of one sample.
 - Which four samples a voice mixes first after it starts is not in the description. Here they are the first four.
