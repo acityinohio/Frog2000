@@ -179,9 +179,9 @@ or bad.
 - European games that run at 50 Hz use the plain screen mode: 49 pictures a second,
   with the tear.
 - Master System and Game Gear are new. Game Gear has been played on one console: the sound
-  works, and there is some slowdown. Master System has been tested on a computer only. Light
-  guns, paddles and the 3D glasses do not work, and a few Game Gear baseball games cannot
-  keep their own saves; save states work.
+  works, and in the one game that was logged the console kept full speed. Master System has
+  been tested on a computer only. Light guns, paddles and the 3D glasses do not work, and a
+  few Game Gear baseball games cannot keep their own saves; save states work.
 - PC Engine is new too and has been tested on a computer only. By the simulator the
   free programs that were tried are fast enough, the heaviest only just; nobody has
   measured it yet. Only games on cards (HuCards) work, not
