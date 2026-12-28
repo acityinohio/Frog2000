@@ -181,8 +181,9 @@ or bad.
 - Master System and Game Gear are new. They have been tested on a computer only, not on a
   console yet. Light guns, paddles and the 3D glasses do not work, and a few Game Gear
   baseball games cannot keep their own saves; save states work.
-- PC Engine is new too and has been tested on a computer only. By the simulator most games
-  should run at full speed; nobody has measured it yet. Only games on cards (HuCards) work, not
+- PC Engine is new too and has been tested on a computer only. By the simulator the
+  free programs that were tried are fast enough, the heaviest only just; nobody has
+  measured it yet. Only games on cards (HuCards) work, not
   those on CD and not those for the SuperGrafx. Games with a wide picture (more than 320
   points in a line) show the tear, the others do not.
 - The battery levels are from the community's scale and not checked with a meter.

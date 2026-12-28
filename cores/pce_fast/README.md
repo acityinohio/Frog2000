@@ -18,6 +18,8 @@ It is plain C, with floating point only while it starts. Only card games (HuCard
 With `BASELINE=1` (no defines, `-O2` for all) `vdc.o`, `huc6280.o` and `libretro.o` are the same byte for byte as from the
 untouched source.
 
+`tools/pr-speed.py` does not know this core, so every change to its patches is the owner's (docs/maintaining.md).
+
 ## In the player
 
 - **Buttons:** A is I, B is II, Start is Run. Y, X, L and R are III to VI and only do something in Street Fighter II. The core's turbo fire,
