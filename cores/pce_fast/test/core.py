@@ -5,10 +5,14 @@
   core.py cost ARCHIVE ROM[:FRAME]...   what a frame costs in the model of docs/hardware.md
   core.py same [--short] OLD NEW ROM... picture, sound, memory and states of two builds
 
+  core.py skip [--short] ARCHIVE ROM...   frames that nobody sees change nothing
+
 ARCHIVE, OLD and NEW are what build.sh makes: build/out/cores/pce_fast.a, pce_fast-base.a ...
 cost loads a state of frame FRAME (default 900) and counts 150 frames after 30 more, for 16 places
 of the functions in the cache.  same plays 1500 frames with two scripts of random buttons and loads
-each state in both; --short is 400 frames with one script.  test/gate.sh uses it.
+each state in both; --short is 400 frames with one script.  skip plays once with every
+frame drawn and once with some left out: sound, memory, a state and the frames that are drawn are the same.  test/gate.sh
+uses both.
 
 It uses tools/pr-speed.py (pr-run.c, pr-cost.c) and needs tools/pr-qemu.sh and one build of a core.
 """
@@ -84,6 +88,24 @@ def same(job):
     return bad, f'{name:32} {len(x[1])} frames, {pictures} pictures, {sounds} sounds: {bad or "same"}'
 
 
+SKIP = 0x6db4a4c1                       # one and two frames in a row, as the player does at most, and three
+
+
+def skip(job):
+    name, seed, n = job
+    s, at = ps.script(CORE, seed + name, 1500), n * 2 // 3 // 32 * 32 + 8      # the state: right after a frame that was left out
+    x, y = (ps.play('old', 'roms/' + name, f'--frames={n}', f'--script={s}', f'--save={at}', *more) for more in ((), (f'--skip={SKIP:x}',)))
+    left = [k for k in range(1, n) if SKIP >> k % 32 & 1]      # the first is always drawn
+    for k in left:                      # these repeat the picture before
+        if k < len(y[1]) and y[1][k].picture != y[1][k - 1].picture:
+            return True, f'{name:32} frame {k} is drawn'
+    here = set(left)
+    x = (x[0], [f._replace(picture=b'') if k in here else f for k, f in enumerate(x[1])]) + x[2:]
+    y = (y[0], [f._replace(picture=b'') if k in here else f for k, f in enumerate(y[1])]) + y[2:]
+    bad = ps.differ(x, y) or ps.states(x[2], y[2])
+    return bad, f'{name:32} {len(y[1])} frames, {len(left)} left out: {bad or "same"}'
+
+
 def main(argv):
     if len(argv) >= 3 and argv[0] == 'cost':
         jobs = [(os.path.basename(r.split(':')[0]), int((r.split(':') + ['900'])[1])) for r in argv[2:]]
@@ -103,6 +125,16 @@ def main(argv):
         ok = True
         with concurrent.futures.ThreadPoolExecutor(ps.JOBS) as ex:
             for bad, line in ex.map(same, jobs):
+                ok &= not bad
+                print(line, flush=True)
+        return 0 if ok else 1
+    if argv[:1] == ['skip'] and len(argv) >= 3 + ('--short' in argv):
+        n = 400 if '--short' in argv else 1500
+        argv = [a for a in argv if a != '--short']
+        prepare({'old': argv[1]}, argv[2:])
+        ok = True
+        with concurrent.futures.ThreadPoolExecutor(ps.JOBS) as ex:
+            for bad, line in ex.map(skip, [(os.path.basename(r), 'one', n) for r in argv[2:]]):
                 ok &= not bad
                 print(line, flush=True)
         return 0 if ok else 1
