@@ -1,0 +1,11 @@
+--- a/libgambatte/src/gambatte.cpp
++++ b/libgambatte/src/gambatte.cpp
+@@ -164,7 +164,7 @@
+ }
+ 
+ void GB::saveState(void *data) {
+-   FROG_SAVESTATE(state);
++   SaveState state;
+    p_->cpu.setStatePtrs(state);
+    p_->cpu.saveState(state);
+    StateSaver::saveState(state, data);

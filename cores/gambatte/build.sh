@@ -43,6 +43,8 @@
 #                         below the 3% bar (tobudx -2.2% modelled cycles).
 #   -DFROGOS_CC_GAMMA_TAB 32-entry table for the per-channel gamma
 #                         expansion of the accurate colour correction (0007).
+#   -DFROGOS_CLEAR_STATE  the structure behind a save state begins as zeros,
+#                         so no byte of a state is left unset (0008).
 # The patches are written so that with every define off the core is the
 # baseline source.
 #
@@ -59,7 +61,7 @@ REV=9b3b5e3cc18ec92f460d37dd551eaf90c55bfcea
 SRC=$DEPS/gambatte
 [ -d "$SRC/.git" ] || clone gambatte https://github.com/libretro/gambatte-libretro.git "$REV"
 
-FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_MONO_AUDIO -DFROGOS_FAST_AUDIO -DFROGOS_CC_MEMO -DFROGOS_SPARSE_AUDIO -DFROGOS_PPU_COPY -DFROGOS_CC_GAMMA_TAB}
+FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_MONO_AUDIO -DFROGOS_FAST_AUDIO -DFROGOS_CC_MEMO -DFROGOS_SPARSE_AUDIO -DFROGOS_PPU_COPY -DFROGOS_CC_GAMMA_TAB -DFROGOS_CLEAR_STATE}
 SERIES=frog2000
 if [ "${BASELINE:-0}" = 1 ]; then
 	NAME=gambatte-base; BENCH=gambatte-base; DEFS_USED=; SERIES=none
@@ -116,7 +118,8 @@ fi
 
 cp "$TREE/core.a" "$OUT/cores/$NAME.a.tmp" && mv "$OUT/cores/$NAME.a.tmp" "$OUT/cores/$NAME.a"
 # abi: the Gambatte state layout (statesaver.cpp).  None of the Frog2000
-# changes touch serialised state; blipper/PSG buffers are not in states.
+# changes alter it (0008 only gives a value to bytes that had none);
+# blipper/PSG buffers are not in states.
 STATE_ABI=1
 # rate: blipper output = 2097152 Hz PSG rate / 64 decimation (libretro.cpp:138).
 RATE=32768

@@ -1,0 +1,11 @@
+--- a/libgambatte/src/video.cpp
++++ b/libgambatte/src/video.cpp
+@@ -86,7 +86,7 @@
+    state.ppu.pendingLcdstatIrq = eventTimes_(ONESHOT_LCDSTATIRQ) != disabled_time;
+    
+    if (isCgb())
+-      std::memcpy(state.ppu.dmgPalette, dmgColorsGBC_, 8 * 3);
++      std::memset(state.ppu.dmgPalette, 0, 8 * 3);
+    
+ 
+    lycIrq_.saveState(state);

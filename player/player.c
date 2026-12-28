@@ -5690,6 +5690,7 @@ int main(int argc, char **argv)
 		unlink_tmp_rom();
 		return FROG_EXIT_LOADFAIL;
 	}
+	frog_sram_rom(sys_id, rom_map, rom_map_size);
 	log_kmsg("ROM load begin\n");
 	retained_stage("frontend-rom-begin", 5);
 	loading_game = 1;

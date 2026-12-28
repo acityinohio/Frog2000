@@ -15,12 +15,35 @@ order. Flags: `core_flags O2` plus `-DSF2000 -DNO_UNALIGNED_ACCESS
 | 0004 | none | Unchanged rows (compared exactly against a copy of the indexed pixels) are skipped. Changed rows are converted only over their changed span. Palette-change and busy frames convert everything. Bit-exact. About 61 KB bss. |
 | 0005 | none | Skips the passes of 6502 idle loops: a one-load RAM-read branch loop, or `JMP *`. Advances `clock_count` by whole passes. Bit-exact. |
 | 0006 | `FROGOS_AUDIO_32K` | At 32 kHz, matches the 44.1 kHz output: the same high-pass corner, the nonlinearizer delay kept at 44.1 kHz timing, and the kernel passband at 15 kHz. |
+| 0007 | `FROGOS_STATES` (on) | Save states of cartridges with four screens load, and mapper 30 has its bank in the state. Picture and sound without a state are the same. See "States". |
 
-With `DEFS=` (no `FROGOS_AUDIO_32K`), all six patches are bit-exact against
-base in video and audio (gated on 292 ROMs).
+With `DEFS=` (no `FROGOS_AUDIO_32K`), all patches are bit-exact against
+base in video and audio (gated on 292 ROMs, before 0007).
 
 `.info`: `core=quicknes abi=1 rate=32000 opt=-O2 patches=... name=QuickNES
-version=1.0-WIP-7848e1a channels=mono-dup defs=-DFROGOS_AUDIO_32K notes=...`.
+version=1.0-WIP-7848e1a channels=mono-dup defs=-DFROGOS_AUDIO_32K,-DFROGOS_STATES notes=...`.
+
+## States
+
+A state is a row of tagged blocks. 0007 changes two of them, only where they were empty or wrong:
+
+- `MAPR` of mapper 30 is the last value written to the board (one byte, was empty).
+- `NTAB` with four screens and CHR RAM has the third and fourth screen (was the first 2 KiB of the patterns).
+
+All other states are the same byte for byte. What happens to a state from an older card:
+
+| Cartridge | Older state |
+|---|---|
+| two screens | loads as before (mapper 30: in bank 0, as before) |
+| four screens, CHR ROM | was refused, loads now |
+| four screens, CHR RAM | was refused, loads now, but the third and fourth screen are wrong until the game draws them |
+| four screens, mapper 30 | stays refused: the bank is missing, the game would crash |
+
+An older card takes the new states of the cartridges whose states it could load before.
+
+QuickNES has 8 KiB of CHR RAM; boards with mapper 30 can have 32 KiB in four banks. The bank bits are in the state,
+but all four banks are the same memory. In 4000 frames with random buttons neither Black Box Challenge nor Babel Blox
+chose another bank than the first.
 
 ## Build
 
@@ -48,6 +71,13 @@ JOBS=4 FRAMES=1500 test/gate.sh quicknes-frog2000 quicknes-base              # v
 JOBS=4 FRAMES=1500 AUDIO=none VARS=quicknes_use_overscan_h=enabled \
     test/gate.sh quicknes-frog2000 quicknes-base                             # Frog2000 option set (256x224)
 JOBS=4 FRAMES=1500 AUDIO=hash test/gate.sh quicknes-nodef quicknes-base    # bit-exact without 32K
+```
+
+After a change to states or mappers also:
+
+```
+test/states.sh --mutants                     # our own cartridges, against the core without 0007; about a minute
+ROMS=$(test/roms.sh) test/states.sh          # and every ROM of the list; some minutes
 ```
 
 Results go to `$OUT/small/quicknes/gate-*.txt`. `test/qnstress.c` adds

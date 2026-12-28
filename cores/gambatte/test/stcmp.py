@@ -3,9 +3,9 @@
 # stcmp.py NAME BASE.st NEW.st BASE2.st: Gambatte savestate field diff.
 # BASE2 is a second run of the base build: the fields that differ between
 # BASE and BASE2 are wall-clock RTC fields.  Fields that differ only
-# between builds must be ones upstream saves from an uninitialised
-# SaveState (stack contents differ per binary): dmgpal (saved only for CGB),
-# rombank/rambank (not saved by the no-MBC cartridge).  Anything else FAILs.
+# between builds must be ones that upstream, and so BASE, saves from an
+# uninitialised SaveState (stack contents differ per binary; patch 0008 has
+# the list, stgate.sh the check that NEW leaves none).  Anything else FAILs.
 import sys
 a, n, b2 = [open(f, 'rb').read() for f in sys.argv[2:5]]
 if not (len(a) == len(n) == len(b2)):
@@ -21,7 +21,7 @@ def field(off):
 dn = {field(k) for k in range(len(a)) if a[k] != n[k]}
 db = {field(k) for k in range(len(a)) if a[k] != b2[k]}
 extra = sorted(dn - db)
-bad = [f for f in extra if f not in ('dmgpal', 'rombank', 'rambank')]
+bad = [f for f in extra if f not in ('dmgpal', 'rombank', 'rambank', 'rambmod', 'huc3ram', 'schnomk', 'schnlct')]
 print(sys.argv[1], 'size', len(a), 'fields', len(fields), 'rtc-noise', sorted(db),
       'extra', extra, 'FAIL' if bad else 'ok')
 sys.exit(1 if bad else 0)

@@ -1,0 +1,12 @@
+Mutant for test/states.sh: the third and fourth screen are written from the buffer that has the patterns.
+--- a/nes_emu/Nes_State.cpp
++++ b/nes_emu/Nes_State.cpp
+@@ -146,7 +146,7 @@ const char * Nes_State_::write_blocks( Nes_File_Writer& out ) const
+ 		RETURN_ERR( out.write( nametable, 0x800 ) );
+ 		if ( nametable_size > 0x800 )
+ #ifdef FROGOS_STATES // Frog2000: chr has the patterns by now if the cartridge has CHR RAM
+-			RETURN_ERR( out.write( nametable + 0x800, 0x800 ) );
++			RETURN_ERR( out.write( chr, 0x800 ) );
+ #else
+ 			RETURN_ERR( out.write( chr, 0x800 ) );
+ #endif

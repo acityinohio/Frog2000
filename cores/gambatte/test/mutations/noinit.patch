@@ -1,0 +1,11 @@
+--- a/libgambatte/src/gambatte.cpp
++++ b/libgambatte/src/gambatte.cpp
+@@ -63,7 +63,7 @@
+ }
+    
+ void GB::Priv::full_init(bool const clearSram) {
+-   FROG_SAVESTATE(state);
++   SaveState state;
+    
+    cpu.setStatePtrs(state);
+    setInitState(state, cpu.isCgb(), gbaCgbMode, clearSram);

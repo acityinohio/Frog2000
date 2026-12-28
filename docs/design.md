@@ -310,6 +310,10 @@ Lines of one game count upwards: take the last one, never the sum.
 - Without a save of ours the player imports, in this order: `.srm` in the same folder, frog2k's `/saves/<name>.srm`, and for the Game Boy Advance frog2k's
   `/saves/<name>.sav`. The old file is not changed.
 - Cores never get a path in `/save`. gpSP is told to keep its save in memory.
+- Star Fox, Doom, Vortex and a few more have no battery, but the Super NES core reports the work memory of their Super FX or SA-1 chip as one.
+  The player knows these cartridges by their CRC-32 (`no_battery` in `saves.c`) and writes no save for them; one that an older card wrote is still loaded and
+  stays as it is. A game that is not on the list is saved, whatever its header says: headers can be wrong, and a needless save is better than a missing one.
+  Only a cartridge whose board is known to have no battery belongs on the list.
 
 ### 6.7 Battery
 
