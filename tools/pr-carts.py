@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""tools/pr-carts.py [FOLDER]: small cartridges with a battery, made here, for tools/pr-speed.py and test/pr-saves.py.
+
+Hardly any free game for the NES or the Game Boy saves something, and each kind of cartridge switches its memory on in
+another way.  So we make one of every kind: 8 KiB of memory with a battery, on a board that the emulators know.  (QuickNES has
+no such memory for boards without a mapper and for MMC5.)  At the start the
+program looks for the save it knows:
+  0-3 "FROG"   4 how often it was started   5 a 1 when a byte of 0x100-0xfff was wrong   0x100-0xfff a known pattern
+and writes a new one if there is none.  Then it plays: a value that depends on the buttons goes to a new place of
+0x1000-0x1fff in every frame, is read again and decides about colour, scrolling and sound.  So whatever goes wrong with this
+memory can be seen, heard, and read in the file.  sound(save) tells what is wrong with a file.
+"""
+import os
+import sys
+
+# What the programs write follows from the buttons and does not repeat for 256 frames: value = 5 * value + 2 * buttons + 53.
+SIZE = 8192
+
+
+def pattern(a):
+    return (a & 255 ^ a >> 8 & 15 ^ 0x5a) & 255
+
+
+def sound(save):
+    """what is wrong with the battery memory of one of these cartridges, or None"""
+    if len(save) < SIZE or save[:4] != b'FROG':
+        return 'the save of the game is gone'
+    if save[5] or not save[4]:
+        return 'the game did not find its save as it was'
+    wrong = [a for a in range(0x100, 0x1000) if save[a] != pattern(a)]
+    if wrong:
+        return f'{len(wrong)} bytes of the save are wrong, the first at {wrong[0]}'
+    return None if len(set(save[0x1000:SIZE])) > 8 else 'the game could not write'
+
+
+def assemble(rows, org, ops, high):
+    """rows of 'label:' or (name, operand); an operand is a number, a label, '<label' or '>label'"""
+    where = {}
+    for turn in (0, 1):
+        out = bytearray()
+        for r in rows:
+            if isinstance(r, str):
+                where[r] = org + len(out)
+                continue
+            if isinstance(r, bytes):
+                out += r
+                continue
+            code, n = ops[r[0]]
+            v = r[1] if len(r) > 1 else 0
+            if isinstance(v, str):
+                k = where.get(v.lstrip('<>'), org)
+                v = k & 255 if v[0] == '<' else k >> 8 if v[0] == '>' else k
+            out += code
+            if n == 'r':
+                d = v - org - len(out) - 1
+                if turn and not -128 <= d < 128:
+                    raise ValueError(f'{r} is too far')
+                out.append(d & 255)
+            elif n:
+                out += v.to_bytes(n, 'little')
+    if len(out) > high:
+        raise ValueError('the program is too long')
+    return out, where
+
+
+# ---- NES --------------------------------------------------------------------------------------------------------------
+NES_OPS = {k: (bytes([c]), n) for k, c, n in (
+    ('sei', 0x78, 0), ('cld', 0xd8, 0), ('txs', 0x9a, 0), ('tax', 0xaa, 0), ('tay', 0xa8, 0), ('txa', 0x8a, 0), ('tya', 0x98, 0), ('inx', 0xe8, 0),
+    ('iny', 0xc8, 0), ('dex', 0xca, 0), ('rts', 0x60, 0), ('rti', 0x40, 0), ('clc', 0x18, 0), ('lsr', 0x4a, 0), ('asl', 0x0a, 0),
+    ('pha', 0x48, 0), ('pla', 0x68, 0), ('lda#', 0xa9, 1), ('ldx#', 0xa2, 1), ('ldy#', 0xa0, 1), ('and#', 0x29, 1), ('ora#', 0x09, 1),
+    ('eor#', 0x49, 1), ('adc#', 0x69, 1), ('cmp#', 0xc9, 1), ('cpx#', 0xe0, 1), ('ldaz', 0xa5, 1), ('staz', 0x85, 1), ('incz', 0xe6, 1),
+    ('eorz', 0x45, 1), ('adcz', 0x65, 1), ('cmpz', 0xc5, 1), ('rolz', 0x26, 1), ('lda', 0xad, 2), ('sta', 0x8d, 2), ('ldax', 0xbd, 2),
+    ('bit', 0x2c, 2), ('inc', 0xee, 2), ('jmp', 0x4c, 2), ('jsr', 0x20, 2), ('lda)y', 0xb1, 1), ('sta)y', 0x91, 1),
+    ('bne', 0xd0, 'r'), ('beq', 0xf0, 'r'), ('bpl', 0x10, 'r'))}
+
+
+def serial(at, v):
+    """a register of MMC1: five writes of one bit"""
+    return [(at, v >> k & 1) for k in range(5)]
+
+
+# mapper: what switches the memory on and gives the picture its tiles
+BOARDS = {'mmc1': (1, [(0x8000, 0x80)] + serial(0x8000, 0x0e) + serial(0xe000, 0)), 'mmc3': (4, [(0xa001, 0x80)]),
+          'mmc4': (10, [(0xa000, 0), (0xf000, 1)]), 'n163': (19, [(0xf800, 0x40), (0xe000, 0), (0xf000, 0)]),
+          'vrc4': (23, [(0x9002, 1), (0x9008, 1)]), 'vrc6': (24, [(0xb003, 0xa0)]), 'fme7': (69, [(0x8000, 8), (0xa000, 0xc0)]),
+          'vrc7': (85, [(0xe000, 0x80)])}
+
+
+def nes(board):
+    mapper, regs = BOARDS[board]
+    F, PAD, SEED, P, Q = 0x10, 0x11, 0x12, 0x20, 0x22
+    rows = ['reset', ('sei',), ('cld',), ('ldx#', 255), ('txs',), ('lda#', 0), ('sta', 0x2000), ('sta', 0x2001), ('sta', 0x4010),
+            ('staz', F), ('staz', PAD), ('staz', P), ('staz', Q)]
+    for a, v in regs:
+        rows += [('lda#', v), ('sta', a)]
+    rows += ['w1', ('bit', 0x2002), ('bpl', 'w1'), 'w2', ('bit', 0x2002), ('bpl', 'w2')]
+    # is the save there?
+    rows += [('ldx#', 0), 'magic', ('ldax', 0x6000), ('jsr', 'letter'), ('bne', 'fresh'), ('inx',), ('cpx#', 4),
+             ('bne', 'magic'), ('inc', 0x6004), ('lda#', 0x61), ('staz', P + 1), ('ldy#', 0), 'check', ('jsr', 'known'),
+             ('staz', Q + 1), ('lda)y', P), ('cmpz', Q + 1), ('beq', 'good'), ('lda#', 1), ('sta', 0x6005), 'good', ('iny',), ('bne', 'check'),
+             ('incz', P + 1), ('ldaz', P + 1), ('cmp#', 0x70), ('bne', 'check'), ('jmp', 'go')]
+    rows += ['fresh', ('lda#', 0x60), ('staz', P + 1), ('ldy#', 0), 'fill', ('jsr', 'known'), ('sta)y', P), ('iny',), ('bne', 'fill'),
+             ('incz', P + 1), ('ldaz', P + 1), ('cmp#', 0x70), ('bne', 'fill')]
+    for k, v in enumerate(b'FROG' + bytes([1, 0])):
+        rows += [('lda#', v), ('sta', 0x6000 + k)]
+    rows += ['zero', ('lda#', 0), ('sta)y', P), ('iny',), ('bne', 'zero'), ('incz', P + 1), ('ldaz', P + 1), ('cmp#', 0x80), ('bne', 'zero')]
+    # colours, a picture out of the save, sound
+    rows += ['go', ('lda#', 0x3f), ('sta', 0x2006), ('lda#', 0), ('sta', 0x2006), ('ldx#', 0), 'pal', ('txa',), ('ora#', 0x10), ('sta', 0x2007),
+             ('inx',), ('cpx#', 32), ('bne', 'pal'), ('lda#', 0x20), ('sta', 0x2006), ('lda#', 0), ('sta', 0x2006), ('ldx#', 0),
+             'name', ('ldax', 0x6100), ('sta', 0x2007), ('ldax', 0x6000), ('sta', 0x2007), ('ldax', 0x7000), ('sta', 0x2007), ('inx',),
+             ('bne', 'name'), ('lda#', 15), ('sta', 0x4015), ('lda#', 0xbf), ('sta', 0x4000), ('lda#', 0x90), ('sta', 0x2000), ('lda#', 0x1e),
+             ('sta', 0x2001), 'loop', ('jmp', 'loop')]
+    # one frame
+    rows += ['nmi', ('incz', F), ('lda#', 1), ('sta', 0x4016), ('lda#', 0), ('sta', 0x4016), ('ldx#', 8), 'pad', ('lda', 0x4016), ('lsr',),
+             ('rolz', PAD), ('dex',), ('bne', 'pad'), ('ldaz', F), ('lsr',), ('lsr',), ('lsr',), ('lsr',), ('ora#', 0x70), ('staz', Q + 1),
+             ('ldaz', F), ('asl',), ('asl',), ('asl',), ('adcz', F), ('tay',), ('ldaz', SEED), ('asl',), ('asl',), ('clc',),
+             ('adcz', SEED), ('clc',), ('adcz', PAD), ('clc',), ('adcz', PAD), ('clc',), ('adc#', 0x35), ('staz', SEED),
+             ('sta)y', Q), ('lda)y', Q), ('tax',), ('lda#', 0x3f), ('sta', 0x2006), ('lda#', 0), ('sta', 0x2006), ('txa',), ('and#', 0x3f),
+             ('sta', 0x2007), ('lda#', 0), ('sta', 0x2006), ('sta', 0x2006), ('txa',), ('sta', 0x2005), ('sta', 0x2005), ('sta', 0x4002),
+             ('and#', 3), ('sta', 0x4003), 'irq', ('rti',)]
+    rows += ['known', ('ldaz', P + 1), ('and#', 15), ('staz', SEED), ('tya',), ('eorz', SEED), ('eor#', 0x5a), ('rts',)]
+    rows += ['letter', ('staz', SEED), ('ldax', 'text'), ('eorz', SEED), ('rts',), 'text', b'FROG']
+    code, at = assemble(rows, 0xe000, NES_OPS, 0x1f00)
+    bank = bytearray(code.ljust(0x2000, b'\xea'))
+    for k, n in enumerate(('nmi', 'reset', 'irq')):
+        bank[0x1ffa + 2 * k:0x1ffc + 2 * k] = at[n].to_bytes(2, 'little')
+    chars = bytes((k * 37 ^ k >> 4) & 255 for k in range(0x2000))
+    prg = 4 if mapper else 2            # of 8 KiB, all the same: it does not matter which bank is where
+    return b'NES\x1a' + bytes([prg // 2, 1, (mapper & 15) << 4 | 2, mapper & 240]) + bytes(8) + bytes(bank) * prg + chars
+
+
+# ---- Game Boy ------------------------------------------------------------------------------------------------------------
+GB_OPS = {k: (bytes([c]) if c < 256 else bytes([c >> 8, c & 255]), n) for k, c, n in (
+    ('di', 0xf3, 0), ('ei', 0xfb, 0), ('halt', 0x76, 0), ('nop', 0, 0), ('ld a,', 0x3e, 1), ('ld b,', 0x06, 1), ('ld sp,', 0x31, 2),
+    ('ld hl,', 0x21, 2), ('ld de,', 0x11, 2), ('ld a,(', 0xfa, 2), ('ld (),a', 0xea, 2), ('ldh (),a', 0xe0, 1), ('ldh a,(', 0xf0, 1),
+    ('ld a,(hl)', 0x7e, 0), ('ld a,(hl+)', 0x2a, 0), ('ld (hl+),a', 0x22, 0), ('ld (hl),a', 0x77, 0), ('ld a,(de)', 0x1a, 0),
+    ('inc de', 0x13, 0), ('inc hl', 0x23, 0), ('ld a,h', 0x7c, 0), ('ld a,l', 0x7d, 0), ('ld h,a', 0x67, 0), ('ld l,a', 0x6f, 0),
+    ('ld b,a', 0x47, 0), ('ld a,b', 0x78, 0), ('ld c,a', 0x4f, 0), ('xor c', 0xa9, 0), ('xor b', 0xa8, 0), ('cp b', 0xb8, 0), ('xor', 0xee, 1), ('and', 0xe6, 1),
+    ('or', 0xf6, 1), ('add', 0xc6, 1), ('add a,a', 0x87, 0), ('add c', 0x81, 0), ('add b', 0x80, 0), ('cp', 0xfe, 1), ('cp (hl)', 0xbe, 0), ('inc a', 0x3c, 0), ('swap a', 0xcb37, 0),
+    ('jr nz', 0x20, 'r'), ('jr z', 0x28, 'r'), ('jr c', 0x38, 'r'), ('jr', 0x18, 'r'), ('jp', 0xc3, 2), ('call', 0xcd, 2), ('ret', 0xc9, 0), ('reti', 0xd9, 0))}
+# kind of cartridge in the head, and whether it is for the Game Boy Color
+CARTS = {'mbc1.gb': (0x03, 0), 'mbc3.gb': (0x13, 0), 'mbc5.gb': (0x1b, 0), 'mbc5.gbc': (0x1b, 0x80), 'mbc3.gbc': (0x10, 0x80)}
+
+
+def gb(name):
+    kind, colour = CARTS[name]
+    frame, seed, pad = 0xc000, 0xc001, 0xc002
+    rows = ['start', ('di',), ('ld sp,', 0xdff0), 'off', ('ldh a,(', 0x44), ('cp', 145), ('jr nz', 'off'), ('ld a,', 0), ('ldh (),a', 0x40),
+            ('ld (),a', frame), ('ld (),a', seed), ('ld (),a', pad), ('ld a,', 10), ('ld (),a', 0), ('ld a,', 0), ('ld (),a', 0x4000)]
+    if kind == 3:
+        rows += [('ld a,', 0), ('ld (),a', 0x6000)]
+    rows += [('ld hl,', 0xa000), ('ld de,', 'text'), 'magic', ('ld a,(de)',), ('cp (hl)',), ('jr nz', 'fresh'), ('inc de',), ('inc hl',),
+             ('ld a,l',), ('cp', 4), ('jr nz', 'magic'), ('ld a,(hl)',), ('inc a',), ('ld (hl),a',), ('ld hl,', 0xa100),
+             'check', ('call', 'known'), ('cp (hl)',), ('jr z', 'good'), ('ld a,', 1), ('ld (),a', 0xa005), 'good', ('inc hl',), ('ld a,h',),
+             ('cp', 0xb0), ('jr nz', 'check'), ('jp', 'go'), 'fresh', ('ld hl,', 0xa000), 'fill', ('call', 'known'), ('ld (hl+),a',), ('ld a,h',),
+             ('cp', 0xb0), ('jr nz', 'fill'), 'zero', ('ld a,', 0), ('ld (hl+),a',), ('ld a,h',), ('cp', 0xc0), ('jr nz', 'zero')]
+    for k, v in enumerate(b'FROG' + bytes([1, 0])):
+        rows += [('ld a,', v), ('ld (),a', 0xa000 + k)]
+    rows += ['go', ('ld hl,', 0x8000), 'tiles', ('ld a,l',), ('swap a',), ('xor', 0x35), ('ld (hl+),a',), ('ld a,h',), ('cp', 0x98), ('jr nz', 'tiles'),
+             ('ld de,', 0xa000), 'map', ('ld a,(de)',), ('ld (hl+),a',), ('inc de',), ('ld a,h',), ('cp', 0x9c), ('jr nz', 'map')]
+    if colour:
+        rows += [('ld a,', 0x80), ('ldh (),a', 0x68), ('ld b,', 0), 'pal', ('ld a,b',), ('add', 0x47), ('ld b,a',), ('ldh (),a', 0x69), ('cp', 0xc0),
+                 ('jr nz', 'pal')]
+    for r, v in ((0x26, 0x80), (0x25, 0xff), (0x24, 0x77), (0x11, 0x80), (0x12, 0xf0), (0x47, 0xe4), (0xff, 1), (0x40, 0x91)):
+        rows += [('ld a,', v), ('ldh (),a', r)]
+    rows += [('ei',), 'loop', ('halt',), ('nop',), ('jr', 'loop')]
+    rows += ['frame', ('ld a,', 0x10), ('ldh (),a', 0), ('ldh a,(', 0), ('ldh a,(', 0), ('and', 15), ('ld b,a',), ('ld a,', 0x20), ('ldh (),a', 0),
+             ('ldh a,(', 0), ('ldh a,(', 0), ('and', 15), ('swap a',), ('xor b',), ('ld (),a', pad), ('ld b,a',), ('ld a,(', seed), ('ld c,a',), ('add a,a',), ('add a,a',),
+             ('add c',), ('add b',), ('add b',), ('add', 0x35), ('ld (),a', seed), ('ld b,a',), ('ld a,(', frame), ('inc a',), ('ld (),a', frame), ('ld l,a',), ('swap a',),
+             ('and', 15), ('or', 0xb0), ('ld h,a',), ('ld a,b',), ('ld (hl),a',), ('ld a,(hl)',), ('ldh (),a', 0x43), ('ldh (),a', 0x42),
+             ('ldh (),a', 0x47), ('ldh (),a', 0x13), ('and', 7), ('or', 0x80), ('ldh (),a', 0x14), ('reti',)]
+    rows += ['known', ('ld a,h',), ('and', 15), ('ld c,a',), ('ld a,l',), ('xor c',), ('xor', 0x5a), ('ret',), 'text', b'FROG']
+    code, at = assemble(rows, 0x150, GB_OPS, 0x3e00)
+    rom = bytearray(0x8000)
+    rom[0x40:0x43] = b'\xc3' + at['frame'].to_bytes(2, 'little')
+    rom[0x100:0x104] = b'\x00\xc3\x50\x01'
+    rom[0x134:0x13c] = b'FROGTEST'
+    rom[0x143], rom[0x147], rom[0x148], rom[0x149] = colour, kind, 0, 2
+    rom[0x150:0x150 + len(code)] = code
+    rom[0x14d] = -sum(x + 1 for x in rom[0x134:0x14d]) & 255
+    rom[0x14e:0x150] = (sum(rom) & 0xffff).to_bytes(2, 'big')
+    return bytes(rom)
+
+
+# ---- Mega Drive ----------------------------------------------------------------------------------------------------------
+def words(text, org):
+    """68000 code: hexadecimal words, 'name:' for a place, '>name' for a word with the way to it"""
+    parts, where = text.split(), {}
+    at = org
+    for p in parts:
+        if p.endswith(':'):
+            where[p[:-1]] = at
+        else:
+            at += 2
+    out = bytearray()
+    for p in parts:
+        if p.startswith('>'):
+            out += (where[p[1:]] - org - len(out) & 0xffff).to_bytes(2, 'big')
+        elif not p.endswith(':'):
+            out += bytes.fromhex(p)
+    return out, where
+
+
+MD = """
+46fc 2700  41f9 0020 0000  0c90 4652 4f47  6600 >fresh          # is the save there?
+5228 0004  43e8 0100  343c 0100
+check: 6100 >known  b219  6700 >good  117c 0001 0005
+good: 5242  0c42 1000  6600 >check  6000 >go
+fresh: 43d0  343c 0000
+fill: 6100 >known  12c1  5242  0c42 1000  6600 >fill
+zero: 4219  5242  0c42 2000  6600 >zero  20bc 4652 4f47  317c 0100 0004
+go: 45f9 00c0 0004  47f9 00c0 0000                              # the picture chip: registers, tiles, map, colours
+34bc 8004  34bc 8164  34bc 8230  34bc 8407  34bc 8700  34bc 8aff  34bc 8b00  34bc 8c81  34bc 8d3f  34bc 8f02  34bc 9001
+24bc 4000 0000  363c 0fff
+tiles: 3682  0642 3571  51cb >tiles  24bc 4000 0003  43d0  363c 07ff
+map: 3019  0240 007f  3680  51cb >map  24bc c000 0000  363c 003f
+pal: 3682  0642 0357  51cb >pal
+13fc 0040 00a1 0009  13fc 0040 00a1 0003  13fc 0090 00c0 0011  7c00  7e00  46fc 2000
+loop: 60fe
+frame: 1a39 00a1 0003  5247  1006  e508  dc00  dc05  dc05  0606 0035              # buttons, counter, a value of both
+3007  c0fc 0025  0240 0fff  43f9 0020 1000  1386 0000  1831 0000
+24bc c000 0000  3684  24bc 4000 0010  3684                      # colour and scrolling from what was read
+1004  0200 000f  0000 0080  13c0 00c0 0011  1004  0200 003f  13c0 00c0 0011  3012  4e73
+known: 3202  e049  0201 000f  b501  0a01 005a  4e75
+"""
+
+
+def md():
+    code, at = words('\n'.join(r.split('#')[0] for r in MD.split('\n')), 0x200)
+    rom = bytearray(0x8000)
+    for k in range(2, 64):
+        rom[4 * k:4 * k + 4] = at['loop'].to_bytes(4, 'big')
+    rom[0:8] = (0xfffe00).to_bytes(4, 'big') + (0x200).to_bytes(4, 'big')
+    rom[0x78:0x7c] = at['frame'].to_bytes(4, 'big')
+    rom[0x100:0x200] = b' ' * 256
+    rom[0x100:0x120] = b'SEGA GENESIS    (C)FROG 2026.DEC'  # the first four letters say what kind of program it is
+    rom[0x120:0x129] = b'FROG TEST'
+    rom[0x1b0:0x1bc] = b'RA\xe0\x20' + (0x200000).to_bytes(4, 'big') + (0x200000 + SIZE - 1).to_bytes(4, 'big')
+    rom[0x1f0:0x1f3] = b'JUE'
+    rom[0x200:0x200 + len(code)] = code
+    return bytes(rom)
+
+
+def carts():
+    """{file: (core, bytes)}"""
+    out = {f'battery-{b}.nes': ('quicknes', nes(b)) for b in BOARDS}
+    out.update({f'battery-{c}': ('gambatte', gb(c)) for c in CARTS})
+    out['battery-sram.bin'] = ('picodrive', md())
+    return out
+
+
+if __name__ == '__main__':
+    where = sys.argv[1] if len(sys.argv) > 1 else '.'
+    os.makedirs(where, exist_ok=True)
+    for f, (_, data) in carts().items():
+        with open(f'{where}/{f}', 'wb') as h:
+            h.write(data)
+        print(f'{where}/{f}')

@@ -39,7 +39,12 @@ How quickly it gets in depends on what it is:
 - **Something got faster?** That is the quick way. Send one new patch for one emulator core and nothing else. The
   checks compare every picture, every sound and the save states with what we have, and measure the speed.
   When they are green it is usually merged within a few days, without anybody having to decide. You can run
-  the same before: `python3 tools/pr-speed.py try CORE PATCH`.
+  the same before: `python3 tools/pr-speed.py try CORE PATCH`. "NO, or a person has to look" does not mean that your
+  patch is bad. The quick way is narrow on purpose: only the files for picture, sound and processor, no new tables, no
+  counters, no condition that the free games do not meet both ways. And the gain must be larger than chance: for the NES, the Game
+  Boy and the Super NES 0.3 % is enough, for the Mega Drive and the GBA it takes about 0.8 %, because there it depends more on
+  where the code lies. Most of the GBA emulator writes machine code and always waits for the owner. A small honest gain is
+  welcome all the same: the owner looks at it, best with numbers from a console.
 - **A new test, or a change to one?** The owner looks at those in person, because the tests decide about everything else.
   Please open an issue with the idea first, and do not change tests in a pull request about something else.
 - **A repair or a feature?** The owner decides, and it can take a little. All tests must be green, also the one that looks

@@ -271,9 +271,10 @@ The check "checks" sums up and must be green. A new kind of file or a large one 
 `tools/pr-tree.py`.
 
 **Making a core faster gets in quickest.** Hand in one new patch at the end of the core's list and nothing else (the Super
-NES: in `cores/snes9x2005/next/`). The checks then compare every picture, sound and save state with `main` and measure the
-speed; if all is green, the regular check reads it and merges it. Try it first; it takes about 15 minutes, for the
-Super NES up to an hour:
+NES: in `cores/snes9x2005/next/`). It may change only picture, sound and processor of the core, needs no `FROGOS_` define, and
+has no new tables or variables that stay from call to call. The checks then compare every picture, sound and save state with
+`main` and compute the speed; if all is green, the regular check reads it and merges it. Everything else that is faster is
+welcome too and waits for the owner. Try it first; it takes about 20 minutes, for the Super NES more than an hour:
 
 ```sh
 tools/pr-qemu.sh        # once

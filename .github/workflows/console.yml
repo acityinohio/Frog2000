@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: MIT
+#
+# The short list of system tests on the simulated console: once a week, and
+# by hand (Actions, "simulated console", "Run workflow").  Never for pull
+# requests: it takes hours, and it depends on time.  If an item fails here, run
+# it alone on a quiet computer before you believe it (docs/testing.md).
+name: simulated console
+
+on:
+  workflow_dispatch:
+    inputs:
+      items:
+        description: "Items of test/run-all.sh, with spaces between them; empty: those below"
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 3 * * 6"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: console-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  console:
+    name: simulated console
+    if: github.repository == 'acityinohio/Frog2000' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil \
+            device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip \
+            ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev python3-venv python3-pip
+      - name: Fetch, and build the simulated console
+        run: sh tools/fetch.sh --qemu --tests
+      - name: Development card
+        run: bash tools/build-card.sh --no-fetch --dev
+      - name: Tests
+        env:
+          ITEMS: ${{ inputs.items }}
+        # Without items: the short list of test/run-all.sh, but for unit-ratectl, s23,
+        # s24 and s25.  Those fail without the free games of bench/homebrew-roms, which
+        # nothing fetches yet.  Other items that want a game say SKIP.
+        run: |
+          set -f
+          : "${ITEMS:==unit unit-sndtest unit-display unit-follow unit-tearcheck gate-layout =s01 =s03 =s08 =s09 =s10 =s15 =s16 =s17 s17-screen =s21 =s22 =s29 =os-splash =os-relaunch =s01-fallback}"
+          # shellcheck disable=SC2086
+          bash test/run-all.sh $ITEMS
+      - name: Results
+        if: always()
+        run: |
+          cat build/out/test/run-all.txt || true
+          grep -l -v '^0 ' build/out/test/run-all-*.rc 2>/dev/null | while read -r f; do
+            echo "== ${f%.rc}.log"
+            tail -n 30 "${f%.rc}.log"
+          done

@@ -1,0 +1,222 @@
+# SPDX-License-Identifier: MIT
+#
+# The checks of every pull request and of every change on main.
+#
+# They run the code of people we do not know, so they have nothing to lose:
+# `pull_request` (never `pull_request_target`), a token that can only read, no
+# secrets, every action at a fixed commit, a new machine for every job.
+#
+# Only main uses the cache.  GitHub keeps what a pull request stores away from
+# main, but not from a later run of the same pull request: a first commit could
+# leave something there that makes the second one look green.  So a pull
+# request fetches everything new; that takes some minutes.  What main keeps are
+# archives, and tools/fetch.sh compares them with tools/pins.sh on every use.
+#
+# The job "checks" sums up.  The rule for main asks for this one name.  A change
+# that adds one patch to an emulator core is a "speed change": for it the last job
+# tries to prove that only the speed is another one.  What it runs comes from main,
+# in a second checkout; from the pull request comes nothing but the patch.  When it
+# fails, "checks" stays green and the owner looks at the pull request.
+#
+# tools/pr-class.py knows the names of the jobs, and takes from them which commit
+# was measured: keep the names.
+name: check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  tree:
+    name: tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Only files that may be here
+        run: python3 tools/pr-tree.py
+      - name: The tools for pull requests
+        run: python3 tools/pr-test.py --mutants
+      - name: The same commits everywhere
+        run: sh tools/fetch.sh --check
+
+  card:
+    name: card
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      QEMU_MIPSEL: /usr/bin/qemu-mipsel
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil \
+            device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip qemu-user
+      - name: Archives from the cache
+        if: github.event_name == 'push'
+        id: archives
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: build/in/download
+          key: archives-${{ hashFiles('tools/pins.sh') }}
+      - name: Fetch
+        run: sh tools/fetch.sh
+      - name: Archives into the cache
+        if: github.event_name == 'push' && steps.archives.outputs.cache-hit != 'true'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: build/in/download
+          key: archives-${{ hashFiles('tools/pins.sh') }}
+      - name: Library and launcher
+        run: bash tools/build-card.sh --no-fetch titles lib launcher
+      - name: Tests of the library
+        run: sh lib/test/run.sh
+      - name: Tests of the launcher
+        run: python3 launcher/test/run.py
+      - name: The rest of the card
+        run: bash tools/build-card.sh --no-fetch cores players layout images card
+      - name: Programs the console can run
+        # The first looks at the kind of program and for forbidden instructions, the
+        # second also for rdhwr and for words that are no instruction at all.
+        run: |
+          sh tools/audit-test.sh
+          set -- build/out/launcher/frog2000-launcher
+          for c in gambatte quicknes picodrive gpsp_multicore snes9x2005; do
+            set -- "$@" "build/out/player/frog2000-$c"
+          done
+          sh tools/audit.sh "$@"
+          sh cores/snes9x2005/test/audit-r2.sh "$@"
+      - name: Cache layout and stack
+        run: sh test/layout-gate.sh
+      - name: Checksum of the card
+        run: sha256sum build/out/Frog2000-sdcard.zip
+      - name: Logs of a failed build
+        if: failure()
+        run: tail -n 40 build/out/log/*.log build/in/linux.log 2>/dev/null || true
+
+  saves:
+    name: saves
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil \
+            device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip qemu-user
+      - name: Fetch
+        run: sh tools/fetch.sh
+      - name: Launcher and players
+        run: bash tools/build-card.sh --no-fetch titles lib cores launcher players
+      - name: Is every save still there after an evening of play?
+        env:
+          QEMU: /usr/bin/qemu-mipsel
+          SEED: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+        run: python3 test/pr-saves.py --seed="$SEED"
+
+  speed-text:
+    name: "speed: text"
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.look.outputs.core }}
+      patch: ${{ steps.look.outputs.patch }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: One new patch for a core, and nothing in it that a person has to look at?
+        id: look
+        run: |
+          new=$(git rev-parse HEAD) old=$(git rev-parse HEAD^1)
+          git worktree add --quiet --detach "$RUNNER_TEMP/main" "$old"
+          python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" what "$old" "$new" > "$RUNNER_TEMP/what"
+          cat "$RUNNER_TEMP/what"
+          core=$(sed -n 's/^core=//p' "$RUNNER_TEMP/what") patch=$(sed -n 's/^patch=//p' "$RUNNER_TEMP/what")
+          if [ -z "$core" ]; then
+            echo "This is no speed change: nothing to measure."
+          elif python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" text "$core" "$patch"; then
+            cat "$RUNNER_TEMP/what" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::The owner looks at this patch: see the reasons in the job \"speed: text\"."
+          fi
+
+  speed:
+    name: "speed: ${{ needs.speed-text.outputs.core }} on ${{ github.sha }}"
+    needs: speed-text
+    if: needs.speed-text.outputs.core != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CORE: ${{ needs.speed-text.outputs.core }}
+      PATCH: ${{ needs.speed-text.outputs.patch }}
+      SEED: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+      PR_WORK: /tmp/frog2000-pr
+      PR_BOX: "1"
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Main, which judges, and the patch
+        run: |
+          git worktree add --quiet --detach "$RUNNER_TEMP/main" "$(git rev-parse HEAD^1)"
+          cp "$PATCH" "$RUNNER_TEMP/"
+          echo "PATCH=$RUNNER_TEMP/$(basename "$PATCH")" >> "$GITHUB_ENV"
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil \
+            device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip \
+            ninja-build pkg-config libglib2.0-dev python3-venv
+      - name: Fetch
+        run: |
+          sh "$RUNNER_TEMP/main/tools/fetch.sh"
+          sh "$RUNNER_TEMP/main/tools/pr-qemu.sh"
+      - name: The core without and with the patch
+        run: python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" build "$CORE" "$PATCH"
+      - name: Is it made of the same things?
+        run: python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" fence "$CORE"
+      - name: Is every picture, sound and save state the same?
+        run: python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" same "$CORE" --seed="$SEED"
+      - name: Did all of the changed code run?
+        run: python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" seen "$CORE" "$PATCH" --seed="$SEED"
+      - name: Does it get slower later in a game?
+        run: python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" whole "$CORE" --seed="$SEED"
+      - name: Is it faster?
+        run: python3 -I "$RUNNER_TEMP/main/tools/pr-speed.py" faster "$CORE"
+
+  checks:
+    name: checks
+    if: always()
+    needs: [tree, card, saves]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All of them passed
+        env:
+          TREE: ${{ needs.tree.result }}
+          CARD: ${{ needs.card.result }}
+          SAVES: ${{ needs.saves.result }}
+        run: |
+          echo "tree: $TREE, card: $CARD, saves: $SAVES"
+          test "$TREE" = success && test "$CARD" = success && test "$SAVES" = success
