@@ -2281,6 +2281,7 @@ static __attribute__((noinline)) void follow_step(const struct timespec *now)
 		return;
 	if (frog_screen_follow_wake(late, flip_pending != 0)) {
 		flip_pending = 0;
+		follow_last.unchecked = 0; /* it never goes out: follow_check() would wait for it */
 		screen_skips++;
 	}
 	if (late)
