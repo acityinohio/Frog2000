@@ -12,6 +12,9 @@
  *              consoles had and with which some other games do not start;
  *              Game Gear without the imitated smear of its screen;
  *   snes9x2005: none (core defaults);
+ *   pce_fast:  the 240 lines from 3 on, as the core offers them (it would
+ *              give 243, which does not fit the lines of the screen); X and Y do not
+ *              switch rapid fire on and off;
  *   gpsp_multicore: dynarec on, saves through libretro SAVE_RAM, BIOS
  *              "auto" = <system dir>/gba_bios.bin when present and valid,
  *              else the built-in replacement BIOS.
@@ -33,6 +36,9 @@ const frog_coreopt_t frog_coreopts[] = {
 	{ "picodrive", "picodrive_region", "Auto" },
 	{ "picodrive", "picodrive_smsfm", "off" },
 	{ "picodrive", "picodrive_ggghost", "off" },
+	{ "pce_fast", "pce_fast_initial_scanline", "3" },
+	{ "pce_fast", "pce_fast_last_scanline", "242" },
+	{ "pce_fast", "pce_fast_turbo_toggling", "disabled" },
 	{ "gpsp_multicore", "gpsp_drc", "enabled" },
 	{ "gpsp_multicore", "gpsp_save_method", "libretro" },
 	{ "gpsp_multicore", "gpsp_bios", "auto" },

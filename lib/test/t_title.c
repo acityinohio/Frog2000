@@ -131,6 +131,11 @@ void t_title_romcrc(void)
 	/* 40 KiB and a half: not whole banks */
 	frog_romcrc_mem(FROG_SYS_SMS, "x.sms", d, 40960 + 512, &p, &f, &hf);
 	CHECK(p == frog_crc32(0, d, 40960 + 512) && hf == 0);
+	/* PC Engine: 512 over whole 8 KiB banks is a header */
+	frog_romcrc_mem(FROG_SYS_PCE, "x.pce", d, 512 + 40960, &p, &f, &hf);
+	CHECK(p == frog_crc32(0, d + 512, 40960) && f == frog_crc32(0, d, 512 + 40960) && hf == 1);
+	frog_romcrc_mem(FROG_SYS_PCE, "x.pce", d, 40960, &p, &f, &hf);
+	CHECK(p == frog_crc32(0, d, 40960) && hf == 0);
 }
 
 void t_title_romcrc_file(void)

@@ -63,6 +63,8 @@ SYSTEMS = [
      "3c1988fa9803fc057b30afdeecada5b121fbd9a6"),
     ("gg", 7, "Sega - Game Gear", "Sega_-_Game_Gear",
      "3d5ad13c1b0b66d42fdd4a6d5be220023249c90b"),
+    ("pce", 8, "NEC - PC Engine - TurboGrafx 16", "NEC_-_PC_Engine_-_TurboGrafx_16",
+     "ba9cd5e2f4ef8da7eca6a026432222fbe30decf4"),
 ]
 
 # The launcher's art slot (launcher.h L_ART_W x L_ART_H) and background

@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: no sprites on the lines from 256 on.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -650,7 +650,7 @@
+    int w = i >> 5;
+ 
+    if(vdc->RCRCount >= 256)
+-      return i;
++      return vdc->SAT_Cache_Valid;
+    if(i >= 128)
+       return vdc->SAT_Cache_Valid;
+    mask = vdc->SAT_LineMask[vdc->RCRCount];

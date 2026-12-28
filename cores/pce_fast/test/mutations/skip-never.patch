@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: a frame that nobody sees is drawn.
+--- a/libretro.c
++++ b/libretro.c
+@@ -2524,7 +2524,7 @@
+    {
+       int av = 1;
+ 
+-      if (video_frames && environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & 1))
++      if (0 && environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & 1))
+          skip_frame = 1;
+    }
+ #endif

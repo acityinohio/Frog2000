@@ -1,0 +1,11 @@
+Mutant for test/gate.sh: the tiles are not marked when a state is loaded.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -1358,7 +1358,6 @@
+          int x;
+          for(x = 0; x < VRAM_Size; x++)
+          {
+-            TileWritten(vdc, x);
+             vdc->spr_tile_clean[x >> 6] = 0;
+          }
+          for(x = 0; x < 512; x++)

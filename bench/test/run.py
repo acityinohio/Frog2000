@@ -79,6 +79,7 @@ RUN_SAVE = RUN_TMP + "/save"
 RUN_ZIP = SD + "/bench/tmp"  # zips are extracted to the card (docs/design.md §8)
 
 CORES = ["gambatte", "quicknes", "picodrive", "snes9x2005", "gpsp_multicore"]
+ALL_CORES = CORES + ["pce_fast"]    # it has no build from before Frog2000 to compare with
 BASELINE = {
     "snes9x2005": "frogbench-snes9x2005-pic-O2",
     "gpsp_multicore": "frogbench-gpsp-multicore-shipped",
@@ -99,7 +100,7 @@ NOG8 = {"gpsp_multicore": "frogbench-gpsp_multicore-nog8"}
 
 def card_bins():
     """The headless binaries the card's bench/bin carries (tools/mksd.sh)."""
-    return set(BASELINE.values()) | {"frogbench-%s-frog2000" % c for c in CORES}
+    return set(BASELINE.values()) | {"frogbench-%s-frog2000" % c for c in ALL_CORES}
 
 
 def game_kinds(core):
@@ -1840,7 +1841,7 @@ def t_card(ck):
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d + "/bin")
     os.makedirs(d + "/players")
-    need = ["frogbench-run"] + ["frogbench-%s-frog2000" % c for c in CORES]
+    need = ["frogbench-run"] + ["frogbench-%s-frog2000" % c for c in ALL_CORES]
     missing = [n for n in need if not os.path.exists(DEVDIR + "/" + n)]
     if not ck.ok(not missing, "card: device binaries in %s" % DEVDIR, missing):
         return

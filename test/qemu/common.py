@@ -57,13 +57,15 @@ TEST_ROMS = os.environ.get("FROG2000_TEST_ROMS",
                            FROG2000 + "/build/roms")
 GUEST_BIN = os.path.join(TEST_OUT, "bin")
 CORES = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes": "quicknes",
-         "snes": "snes9x2005", "genesis": "picodrive", "sms": "picodrive", "gg": "picodrive"}
-SYSTEMS = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg"]
-# One homebrew ROM per system (relative to TEST_ROMS); for the last two a
+         "snes": "snes9x2005", "genesis": "picodrive", "sms": "picodrive", "gg": "picodrive",
+         "pce": "pce_fast"}
+SYSTEMS = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg", "pce"]
+# One homebrew ROM per system (relative to TEST_ROMS); for the last three a
 # cartridge that rom_file() makes.
 ROM_FOR = {"gb": "gb/tobu.gb", "gbc": "gbc/ucity.gbc", "gba": "gba/tigermoth-20210617-jamedition.gba",
            "nes": "nes/thwaite.nes", "snes": "snes/gothicvania.sfc",
-           "genesis": "genesis/dragons_castle_witch.bin", "sms": "sms/phases.sms", "gg": "gg/phases.gg"}
+           "genesis": "genesis/dragons_castle_witch.bin", "sms": "sms/phases.sms", "gg": "gg/phases.gg",
+           "pce": "pce/battery-2k.pce"}
 
 # Product markers (docs/design.md §3.2, §5, §6).
 M_INIT_LAUNCHER = r"frog2000: init launcher t_ms=(\d+)"
@@ -366,7 +368,7 @@ def make_art(path, label, seed=0):
 
 def rom_file(system):
     """The test ROM of a system on this computer."""
-    if system not in ("sms", "gg"):
+    if system not in ("sms", "gg", "pce"):
         p = os.path.join(TEST_ROMS, ROM_FOR[system])
         if not os.path.isfile(p):
             raise Skip("test ROM missing: %s" % p)
@@ -374,8 +376,8 @@ def rom_file(system):
     p = scratch("made", ROM_FOR[system])
     if not os.path.isfile(p):
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        subprocess.run([sys.executable, "-I", FROG2000 + "/cores/picodrive/test/mksmsrom.py", p], check=True,
-                       stdout=subprocess.DEVNULL)
+        cmd = ["tools/pr-carts.py", os.path.dirname(p)] if system == "pce" else ["cores/picodrive/test/mksmsrom.py", p]
+        subprocess.run([sys.executable, "-I", os.path.join(FROG2000, cmd[0]), cmd[1]], check=True, stdout=subprocess.DEVNULL)
     return p
 
 

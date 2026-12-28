@@ -20,7 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run as R  # noqa: E402
 
-HONOURS = ("quicknes", "picodrive", "snes9x2005")
+HONOURS = ("quicknes", "picodrive", "snes9x2005", "pce_fast")
 
 
 def main():

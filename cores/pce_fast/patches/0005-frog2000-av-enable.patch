@@ -1,0 +1,35 @@
+From: Frog2000
+Subject: [PATCH] libretro: do not draw a frame that nobody will see
+
+When a frame is late the player computes the next one without showing it
+(docs/design.md 6.8) and says so with GET_AUDIO_VIDEO_ENABLE.  The core has
+its own way to leave the drawing out, for its frame skip setting; now it also
+goes this way when the player asks.
+
+The processor, the sound, the interrupts of the video chip and the sprites
+that can raise one go on as before, so the state of the game is the same and
+every frame that is drawn has the same pixels.  test/core.py skip shows it.
+The first frame is always drawn.  A player that does not answer gets every
+frame.  Without FROGOS_AV_ENABLE the code is the old one.
+
+License: GPL-2.0-or-later (mednafen).
+---
+--- a/libretro.c
++++ b/libretro.c
+@@ -2516,6 +2516,16 @@
+          frameskip_counter++;
+    }
+ 
++#ifdef FROGOS_AV_ENABLE
++   /* frog2000: a frame that nobody will see is not drawn */
++   {
++      int av = 1;
++
++      if (video_frames && environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av) && !(av & 1))
++         skip_frame = 1;
++   }
++#endif
++
+    /* If frameskip settings have changed, update
+     * frontend audio latency */
+    if (update_audio_latency)

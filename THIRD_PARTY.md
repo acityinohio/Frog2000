@@ -20,7 +20,7 @@ SF2000 community for what is known about the hardware.
   emulator (Snes9x) and the Mega Drive emulator (PicoDrive) may not be sold or
   used commercially. This holds for the card as a whole.
 - Whoever passes on a built card must also pass on the complete source code
-  of what is on it: the GPL asks for it (kernel, Gambatte, QuickNES, gpSP),
+  of what is on it: the GPL asks for it (kernel, Gambatte, QuickNES, gpSP, Beetle PCE Fast),
   and so does PicoDrive's licence. `tools/source-bundle.sh` makes that archive;
   put it next to the card in every release.
 - Our own code is under the MIT licence ([LICENSE](LICENSE)). Files that change
@@ -46,6 +46,7 @@ The licence texts are on the card in `/system/licenses`.
 | Gambatte | libretro/gambatte-libretro, patched | GPL-2.0; the two resamplers inside it: MIT (blipper) and GPLv3 (cc_resampler) (5) | `frog2000-gambatte` |
 | QuickNES | libretro/QuickNES_Core, patched | GPL-2.0; Nes_Emu and nes_ntsc inside it LGPL-2.1-or-later; an old emu2413 with a notice of its own | `frog2000-quicknes` |
 | gpSP multicore | tzubertowski/gpsp_multicore, patched | GPL-2.0 | `frog2000-gpsp_multicore` |
+| Beetle PCE Fast | libretro/beetle-pce-fast-libretro (from Mednafen), patched | GPL-2.0-or-later; parts inside it: see below | `frog2000-pce_fast` |
 | Free GBA BIOS | inside gpSP (`bios/open_gba_bios.bin`) (3) | GPL-2.0-or-later | `frog2000-gpsp_multicore` |
 | libretro-common, libretro.h | libretro/libretro-common | MIT | players |
 | stb_image | nothings/stb, in `lib/third_party/stb` | MIT or public domain | launcher |
@@ -93,6 +94,19 @@ with a program are on the card as `core-picodrive-*.txt` and
 | SVP (SSP160x), Grazvydas Ignotas | BSD-3-Clause |
 | SPI EEPROM, Eke-Eke (Genesis Plus GX) | non-commercial, as PicoDrive |
 | Resampler, irixxxx, with a filter from blipper, Hans-Kristian Arntzen | GPL-2.0-or-later or MAME; MIT |
+
+### Parts inside Beetle PCE Fast
+
+The parts for CD games are linked in too, although Frog2000 does not play those. Texts that have to go with a program are on the card as
+`core-pce_fast-*.txt` and `core-parts-NOTICES.txt`.
+
+| Part | Licence |
+|---|---|
+| Blip_Buffer 0.4.1, Shay Green | LGPL-2.1-or-later |
+| Tremor (Ogg Vorbis decoder), Xiph.Org Foundation | BSD-3-Clause |
+| Error correction of CDs: cdrdao (Andreas Mueller), dvdisaster (Carsten Gnoerlich) | GPL-2.0-or-later |
+| CD unit, Ki | GPL-2.0-or-later |
+| libretro-common | MIT |
 
 ## What is in this repository but not on a card
 

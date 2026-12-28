@@ -39,6 +39,7 @@ GAMES = {
     "genesis": ("Sonic The Hedgehog 2 (World)", ".md", "Sonic The Hedgehog 2"),
     "sms": ("Alex Kidd in Miracle World (USA, Europe)", ".sms", "Alex Kidd in Miracle World"),
     "gg": ("Sonic Blast (World)", ".gg", "Sonic Blast"),
+    "pce": ("Bonk's Adventure (USA)", ".pce", "Bonk's Adventure"),
 }
 M_GAMES_T = r'frog2000: screen=games sys=(\S+) sel=(\d+) key="([^"]*)" art=(\w+)(?: title="([^"]*)")?'
 

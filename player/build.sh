@@ -54,7 +54,7 @@ usage() { echo "usage: build.sh CORE [ARCHIVE]" >&2; exit 2; }
 CORE=$1
 ARCHIVE=${2:-}
 case $CORE in
-gambatte|quicknes|picodrive|snes9x2005|gpsp_multicore) ;;
+gambatte|quicknes|picodrive|snes9x2005|gpsp_multicore|pce_fast) ;;
 *) usage ;;
 esac
 

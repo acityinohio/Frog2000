@@ -3,7 +3,7 @@
  * tools/pr-run.c: runs one core without a console for tools/pr-speed.py.
  *
  *   pr-run ROM --frames=N [--script=FILE] [--load=FILE] [--save=F] [--reset=F]
- *          [--clock=SECONDS] [--quiet]
+ *          [--clock=SECONDS] [--skip=MASK] [--quiet]
  *
  * Everything the core gives back goes to stdout as records, and whoever reads
  * them compares; this program has no opinion.  A record is a head of four
@@ -19,6 +19,7 @@
  * --load     a state (the bytes of an S record) before the first frame
  * --save=F   the state before frame F, --reset=F: the reset button before frame F
  * --clock    what time() says, and it moves with the frames; default 0
+ * --skip     (hex) frame F is one that nobody will see when bit F % 32 is set
  * --quiet    only E records, and pr_frame() is called before each frame: for
  *            the cost model (pr-cost.c counts between two calls)
  */
@@ -37,7 +38,7 @@
 
 static unsigned frame, nscript, at;
 static struct { unsigned frame, mask; } *script;
-static uint32_t mask, clock_base;
+static uint32_t mask, clock_base, skip;
 static bool quiet;
 static int bpp = 2;
 static bool seen;
@@ -153,6 +154,11 @@ static bool env_cb(unsigned cmd, void *data)
 	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
 		*(bool *)data = false;
 		return true;
+	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+		if (!skip)
+			return false;
+		*(int *)data = skip >> frame % 32 & 1 ? 2 : 3;
+		return true;
 	case RETRO_ENVIRONMENT_GET_CAN_DUPE:
 		*(bool *)data = true;
 		return true;
@@ -267,6 +273,8 @@ int main(int argc, char **argv)
 			reset = (unsigned)strtoul(v, NULL, 10);
 		else if (!strncmp(a, "--clock=", 8))
 			clock_base = (uint32_t)strtoul(v, NULL, 10);
+		else if (!strncmp(a, "--skip=", 7))
+			skip = (uint32_t)strtoul(v, NULL, 16);
 		else if (!strncmp(a, "--load=", 7))
 			load = v;
 		else if (!strcmp(a, "--quiet"))

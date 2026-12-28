@@ -67,6 +67,8 @@
 #                     (run.py workram, snes9x2005)
 #   m93..m95          Master System and Game Gear, see the comments at each
 #                     (run.py sega8, picodrive)
+#   m96..m98          PC Engine, see the comments at each (run.py pce,
+#                     pce_fast)
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -619,6 +621,21 @@ runq m94-gg-border picodrive sega8
 # m95: a save of the Game Gear carries the number of the Master System.
 mutate m95-sega8-number player.c '	state_id.system = (uint32_t)sys_id;' '	state_id.system = sys_id == FROG_SYS_GG ? FROG_SYS_SMS : (uint32_t)sys_id;'
 runq m95-sega8-number picodrive sega8
+
+# m96: PC Engine gets no more buttons than the two it was sold with.
+mutate m96-pce-pad padmap.c '	case FROG_SYS_PCE:
+		/*' '	case FROG_SYS_PCE:
+		return DPAD | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START | FROG_BTN_SELECT;
+		/*'
+runq m96-pce-pad pce_fast pce
+
+# m97: a picture that is wider than the screen loses its right side in place of being made smaller.
+mutate m97-wide-cut player.c '		HCGERectangle scaled_source = { 0, 0, (int)width, (int)height };' '		HCGERectangle scaled_source = { 0, 0, width > out_w ? (int)out_w : (int)width, (int)height };'
+runq m97-wide-cut pce_fast pce
+
+# m98: every battery memory is cut to the 2 KiB that most PC Engine games have.
+mutate m98-pce-2k saves.c '	S.cap = frog_sram_cap(sys, total);' '	S.cap = sys == FROG_SYS_PCE ? 2048 : frog_sram_cap(sys, total);'
+runq m98-pce-2k pce_fast pce
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]

@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: one of the 16 patterns is wrong.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -153,7 +153,7 @@
+    0x00000000, 0x01000000, 0x00010000, 0x01010000,
+    0x00000100, 0x01000100, 0x00010100, 0x01010100,
+    0x00000001, 0x01000001, 0x00010001, 0x01010001,
+-   0x00000101, 0x01000101, 0x00010101, 0x01010101
++   0x00000101, 0x01000001, 0x00010101, 0x01010101
+ };
+ 
+ static INLINE void TileWritten(vdc_t *which_vdc, uint32 A)

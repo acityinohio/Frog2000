@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: two pixels of a sprite are lost where the other two are empty.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -853,7 +853,7 @@
+          const uint8 *b = bg_linebuf_in + x;
+          uint16_t *t = target_in + x;
+ 
+-         if(!(s[0] | s[1]))
++         if(!s[0])
+          {
+             const uint32 p0 = ct[b[0]], p1 = ct[b[1]], p2 = ct[b[2]], p3 = ct[b[3]];
+ 

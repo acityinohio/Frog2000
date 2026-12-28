@@ -24,7 +24,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 printf '# layout reference\nframe %s\n' "$MAIN_FRAME" > "$T/frame.ref"
 rc=0
-for c in gambatte quicknes picodrive snes9x2005 gpsp_multicore; do
+for c in gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast; do
 	new=$P/frog2000-$c.debug
 	if [ $c = snes9x2005 ]; then ref=$RS m=; else ref=$T/frame.ref m=-m; fi
 	[ -f "$new" ] || { echo "FAIL $c: no $new"; rc=1; continue; }

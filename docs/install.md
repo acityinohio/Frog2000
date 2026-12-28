@@ -112,6 +112,7 @@ Make a folder `rom` and in it one for each system you want:
 | `rom/genesis` | `.gen` `.md` `.bin` `.smd` |
 | `rom/sms` (Master System) | `.sms` |
 | `rom/gg` (Game Gear) | `.gg` `.sms` |
+| `rom/pce` (PC Engine, TurboGrafx-16) | `.pce` |
 
 A `.zip` with one game in it works everywhere, `.7z` and `.rar` do not. Longer folder names such as
 `Super Nintendo` or `Game Boy Advance` work too, and so does `roms` in place of `rom`.

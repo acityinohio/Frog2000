@@ -9,10 +9,11 @@ card (Frog2000-sdcard.zip) either way.
 What is in it
 -------------
   system/art/<system>.pak   box art (or the title screen when there is no
-                            box scan) for about 15,000 games, released
+                            box scan) for about 15,500 games, released
                             and homebrew: Game Boy, Game Boy Color, Game
                             Boy Advance, NES, Super NES, Genesis,
-                            Master System and Game Gear. About 165 MB.
+                            Master System, Game Gear and PC Engine.
+                            About 170 MB.
   system/licenses/          where the pictures and the game names come
                             from (the same two notes as on the main card)
   README-artpack.txt        this file
@@ -36,7 +37,7 @@ Installing
 2. Unzip Frog2000-artpack.zip on your computer.
 3. Copy everything inside it to the root (top level) of the same SD card,
    so that its "system" folder is merged with the card's "system" folder.
-   The card needs about 165 MB free.
+   The card needs about 170 MB free.
    - Windows: drag the contents onto the card and answer "Replace the
      files" if asked (only the two licence notes are already there, and
      they are the same).

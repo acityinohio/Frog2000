@@ -1,0 +1,175 @@
+From: Frog2000
+Subject: [PATCH] cpu: read and write plain memory without a call
+
+Every access of the processor went through a table of functions, one for each
+of 256 banks.  For the card's ROM and for RAM these functions only read or
+write one byte.  Now a page that is such memory has its address, and the
+access is made at once.  All other banks (the devices, the battery memory, the
+switched half of Street Fighter II, empty ones) still have their functions.
+
+The addresses are set where the functions are set, and a page gets its own
+whenever the processor maps a bank.  CD games do not use it.
+
+Memory, time and order of the accesses are the same.  Without
+FROGOS_DIRECT_MEM the code is the old one.
+
+License: GPL-2.0-or-later (mednafen).
+---
+diff --git a/libretro.c b/libretro.c
+index f1655bc..20feb4c 100644
+--- a/libretro.c
++++ b/libretro.c
+@@ -951,6 +951,9 @@ static int HuCLoad(const uint8 *data, uint32 len, uint32 crc32)
+    {
+       HuCPU.FastMap[x] = &ROMSpace[x * 8192];
+       HuCPU.PCERead[x] = HuCRead;
++#ifdef FROGOS_DIRECT_MEM
++      HuCPU.DirectR[x] = HuCPU.FastMap[x];
++#endif
+    }
+ 
+    /* m_len always rounds up to a minimum of 8192, which exceeds the read
+@@ -970,6 +973,10 @@ static int HuCLoad(const uint8 *data, uint32 len, uint32 crc32)
+          HuCPU.FastMap[x] = &PopRAM[(x & 3) * 8192];
+          HuCPU.PCERead[x] = HuCRead;
+          HuCPU.PCEWrite[x] = HuCRAMWrite;
++#ifdef FROGOS_DIRECT_MEM
++         /* what HuCRead() and HuCRAMWrite() reach */
++         HuCPU.DirectR[x] = HuCPU.DirectW[x] = &ROMSpace[x * 8192];
++#endif
+       }
+       MDFNMP_AddRAM(32768, 0x40 * 8192, PopRAM);
+    }
+@@ -989,7 +996,12 @@ static int HuCLoad(const uint8 *data, uint32 len, uint32 crc32)
+    if(sf2_mapper)
+    {
+       for(x = 0x40; x < 0x80; x++)
++      {
+          HuCPU.PCERead[x] = HuCSF2Read;
++#ifdef FROGOS_DIRECT_MEM
++         HuCPU.DirectR[x] = NULL;	/* the bank behind it changes */
++#endif
++      }
+       HuCPU.PCEWrite[0] = HuCSF2Write;
+       HuCSF2Latch = 0;
+    }
+@@ -1066,6 +1078,11 @@ static int LoadCommon(void)
+       for(x = 0xf8; x < 0xfb; x++)
+          HuCPU.FastMap[x] = &BaseRAM[0];
+ 
++#ifdef FROGOS_DIRECT_MEM
++      for(x = 0xf8; x < 0xfc; x++)
++         HuCPU.DirectR[x] = HuCPU.DirectW[x] = &BaseRAM[0];
++#endif
++
+       HuCPU.PCERead[0xFF] = IORead;
+    }
+ 
+diff --git a/mednafen/pce_fast/huc6280.c b/mednafen/pce_fast/huc6280.c
+index ba64b81..6219612 100644
+--- a/mednafen/pce_fast/huc6280.c
++++ b/mednafen/pce_fast/huc6280.c
+@@ -105,6 +105,17 @@ struct HuC6280 HuCPU;
+ // If we change this definition, we'll need to also fix HuC6280_StealCycle() in huc6280.h
+ #define ADDCYC(x) { HuCPU.timestamp += x; }
+ 
++#ifdef FROGOS_DIRECT_MEM
++/* frog2000: plain memory is read and written without a call */
++#define SET_DIRECT(page, bank)	\
++{				\
++ HuCPU.DirectPageR[page] = HuCPU.DirectR[bank] ? (uintptr_t)HuCPU.DirectR[bank] - (page) * 8192 : 0;	\
++ HuCPU.DirectPageW[page] = HuCPU.DirectW[bank] ? (uintptr_t)HuCPU.DirectW[bank] - (page) * 8192 : 0;	\
++}
++#else
++#define SET_DIRECT(page, bank)
++#endif
++
+ #define SET_MPR(arg_i, arg_v)				\
+ {							\
+  const unsigned int wmpr = arg_i, wbank = arg_v;	\
+@@ -114,6 +125,7 @@ struct HuC6280 HuCPU;
+  }							\
+  HuCPU.MPR[wmpr] = wbank;					\
+  HuCPU.FastPageR[wmpr] = (uintptr_t)HuCPU.FastMap[wbank] - wmpr * 8192;        \
++ SET_DIRECT(wmpr, wbank);						\
+ }
+ 
+ void HuC6280_SetMPR(int i, int v)
+@@ -133,11 +145,28 @@ static void HuC6280_FlushMPRCache(void)
+       HuC6280_SetMPR(x, HuCPU.MPR[x & 0x7]);
+ }
+ 
++#ifdef FROGOS_DIRECT_MEM
++static NO_INLINE uint8 RdMemCall(unsigned int A)
++{
++   uint8 wmpr = HuCPU.MPR[A >> 13];
++ return(HuCPU.PCERead[wmpr]((wmpr << 13) | (A & 0x1FFF)));
++}
++
++static INLINE uint8 RdMem(unsigned int A)
++{
++   const uintptr_t page = HuCPU.DirectPageR[A >> 13];
++
++   if(MDFN_LIKELY(page))
++      return *(uint8 *)(page + A);
++   return RdMemCall(A);
++}
++#else
+ static INLINE uint8 RdMem(unsigned int A)
+ {
+    uint8 wmpr = HuCPU.MPR[A >> 13];
+  return(HuCPU.PCERead[wmpr]((wmpr << 13) | (A & 0x1FFF)));
+ }
++#endif
+ 
+ static INLINE uint16 RdMem16(unsigned int A)
+ {
+@@ -149,11 +178,29 @@ static INLINE uint16 RdMem16(unsigned int A)
+  return(ret);
+ }
+ 
++#ifdef FROGOS_DIRECT_MEM
++static NO_INLINE void WrMemCall(unsigned int A, uint8 V)
++{
++   uint8 wmpr = HuCPU.MPR[A >> 13];
++ HuCPU.PCEWrite[wmpr]((wmpr << 13) | (A & 0x1FFF), V);
++}
++
++static INLINE void WrMem(unsigned int A, uint8 V)
++{
++   const uintptr_t page = HuCPU.DirectPageW[A >> 13];
++
++   if(page)
++      *(uint8 *)(page + A) = V;
++   else
++      WrMemCall(A, V);
++}
++#else
+ static INLINE void WrMem(unsigned int A, uint8 V)
+ {
+    uint8 wmpr = HuCPU.MPR[A >> 13];
+  HuCPU.PCEWrite[wmpr]((wmpr << 13) | (A & 0x1FFF), V);
+ }
++#endif
+ 
+ static INLINE uint8 RdOp(unsigned int A)
+ {
+diff --git a/mednafen/pce_fast/huc6280.h b/mednafen/pce_fast/huc6280.h
+index 0e17355..f877858 100644
+--- a/mednafen/pce_fast/huc6280.h
++++ b/mednafen/pce_fast/huc6280.h
+@@ -50,6 +50,14 @@ struct HuC6280
+ 
+ 	int32 previous_next_user_event;
+ 
++#ifdef FROGOS_DIRECT_MEM
++	/* frog2000: where a page of the processor is plain memory, its address less
++	 * the page's own, else 0.  From DirectR and DirectW: the same for each bank */
++	uintptr_t DirectPageR[9];
++	uintptr_t DirectPageW[9];
++	uint8 *DirectR[0x100];
++	uint8 *DirectW[0x100];
++#endif
+ 	uint8 *FastMap[0x100];
+ 
+ 	readfunc PCERead[0x100];

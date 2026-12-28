@@ -1,0 +1,76 @@
+From: Frog2000
+Subject: [PATCH] vdc: mix background and sprites four pixels at a time
+
+MixBGSPR() tested every pixel of the line for a sprite.  Where the line of
+the sprites has four empty pixels, the background goes straight through the
+table of colours.  Its pixels of colour 0 need no test there: FixPCache()
+keeps the entries 0x00, 0x10, ... 0xF0 equal.  Where all four pixels are of
+sprites in front of the background, nobody looks at the background.
+
+The picture is the same.  Without FROGOS_MIX_RUNS the code is the old one.
+
+License: GPL-2.0-or-later (mednafen).
+---
+diff --git a/mednafen/pce_fast/vdc.c b/mednafen/pce_fast/vdc.c
+index d45abb2..e8ed4ea 100644
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -749,8 +749,56 @@ static NO_INLINE void DrawSprites(vdc_t *vdc, const int32 end, uint16 *spr_lineb
+ 
+ static INLINE void MixBGSPR(const uint32 count_in, const uint8 *bg_linebuf_in, const uint16 *spr_linebuf_in, uint16_t *target_in)
+ {   
+-   unsigned int x;
+-   for(x = 0; x < count_in; x++)
++   unsigned int x = 0;
++#ifdef FROGOS_MIX_RUNS
++   /* frog2000: four pixels at a time where no sprite is, or where all four are
++    * of sprites in front.  A background pixel
++    * of colour 0 needs no test there: FixPCache() keeps entries 0x00, 0x10,
++    * ... 0xF0 of the table equal. */
++   const uint16 *ct = vce.color_table_cache;
++
++   if(!((uintptr_t)spr_linebuf_in & 3))
++   {
++      for(; x + 4 <= count_in; x += 4)
++      {
++         const uint32 *s = (const uint32 *)(spr_linebuf_in + x);
++         const uint8 *b = bg_linebuf_in + x;
++         uint16_t *t = target_in + x;
++
++         if(!(s[0] | s[1]))
++         {
++            const uint32 p0 = ct[b[0]], p1 = ct[b[1]], p2 = ct[b[2]], p3 = ct[b[3]];
++
++            t[0] = p0;
++            t[1] = p1;
++            t[2] = p2;
++            t[3] = p3;
++         }
++         else if((s[0] & s[1] & 0x80008000) == 0x80008000)
++         {
++            t[0] = ct[s[0] & 0x1FF];
++            t[1] = ct[s[0] >> 16 & 0x1FF];
++            t[2] = ct[s[1] & 0x1FF];
++            t[3] = ct[s[1] >> 16 & 0x1FF];
++         }
++         else
++         {
++            unsigned k;
++
++            for(k = 0; k < 4; k++)
++            {
++               const uint32 sp = spr_linebuf_in[x + k];
++               uint32 pixel = b[k];
++
++               if((sp & SPR_HPMASK) || !(pixel & 0x0F))
++                  pixel = sp & 0x1FF;
++               t[k] = ct[pixel];
++            }
++         }
++      }
++   }
++#endif
++   for(; x < count_in; x++)
+    {
+       const uint32 bg_pixel = bg_linebuf_in[x];
+       const uint32 spr_pixel = spr_linebuf_in[x];
