@@ -6,7 +6,8 @@
    Repaired after 0037 with the free scenes (layout/free/): only code that ran in none of the 97 scenes has another place.
    Repaired after 0038 the same way: of the code that runs, fr_band, S9xUpdateScreen, sf_jrn_replay, sf_jrn_band,
    S9xStartScreenRefresh and S9xEndScreenRefresh have another place.
-   Belongs to -DGEN_ASM_PAD=3016 -DFROGOS_SA1_POST=2496 and gen/place65816.txt. */
+   0039 moved nothing: dma_set_ppu and dma_set_port stand at the start of the pad .text.zz_sa1post, which is as much smaller.
+   Belongs to -DGEN_ASM_PAD=3016 -DFROGOS_SA1_POST=2180 and gen/place65816.txt. */
 .text : {
   *(.text.gen_asm_run)
   *(.text.fr_0pre)
@@ -2315,6 +2316,8 @@
   *(.text.DSPOp23)
   *(.text.fx_adc_r0)
   *(.text.fx_adc_r1)
+  *(.text.dma_set_ppu)
+  *(.text.dma_set_port)
   *(.text.zz_sa1post)
   *(.text.zz_gsujitdata)
   *(.text.zz_gsujit)
