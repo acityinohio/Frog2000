@@ -1,0 +1,12 @@
+Frog2000: the original core, with only the pitch of the picture as 0027 hands it over (test/latelines.sh).
+--- a/libretro.c
++++ b/libretro.c
+@@ -742,7 +742,7 @@
+       sceGuFinish();
+       video_cb(texture_vram_p, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+ #else
+-      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
++      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.RealPitch);
+ #endif
+    }
+    else

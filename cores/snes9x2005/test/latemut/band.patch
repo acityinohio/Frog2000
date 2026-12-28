@@ -1,0 +1,12 @@
+Frog2000 0038 mutant: the compositor draws the lines from 224 on.
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -4363,7 +4363,7 @@
+       PPU.RangeTimeOver = rto; /* only the range's last line counts */
+    }
+    n = end - IPPU.PreviousLine;
+-   fr_g.raw [16383] = 1; /* fr_band */
++   fr_g.raw [16383] = 0; /* fr_band */
+    S9xUpdateScreenRange();
+    fr_g.raw [16383] = 0;
+    fr_g.s.w_fl++; /* 0030 */

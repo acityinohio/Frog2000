@@ -14,6 +14,7 @@
 #               builds have CPU_TRACE dispatch tails), on FINAL's tree
 #     audit     $FROG2000/tools/audit.sh and test/audit-r2.sh on the device frogbench
 #     oddrom    oddrom.sh on FINAL: files with a strange header or size (patch 0037)
+#     latelines latelines.sh on FINAL: lines drawn after the end of the picture (patch 0038)
 #     hash      hashes.sh BASE FINAL, MIN_ROWS=174 compare.sh (MonsterFarmJump: the known new picture of 0027)
 #     genhash   gengate.sh hash BASE FINAL, MIN_ROWS=118 compare.sh .gen
 #     lock      MIN_ROWS=173 lockstep.sh REF TR 600 (MonsterFarmJump: video only, first in frame 517)
@@ -74,12 +75,13 @@ g_m7() {
 	sh "$T/m7fuzz.sh" "$tree" 200000 23
 }
 g_oddrom() { sh "$T/oddrom.sh" "$FINAL"; }
+g_latelines() { sh "$T/latelines.sh" "$FINAL"; }
 g_states() {
 	sh "$T/determinism.sh" "$FINAL" && sh "$T/statecheck.sh" "$FINAL" && sh "$T/sramexec.sh" "$FINAL"
 }
-[ $# -ge 1 ] || set -- dispatch cpuship audit m7 gsujit oddrom hash genhash lock genlock states
+[ $# -ge 1 ] || set -- dispatch cpuship audit m7 gsujit oddrom latelines hash genhash lock genlock states
 for g in "$@"; do
-	case $g in dispatch|cpuship|audit|m7|gsujit|oddrom|hash|genhash|lock|genlock|states) ;; *) echo "gates.sh: unknown gate $g" >&2; exit 2 ;; esac
+	case $g in dispatch|cpuship|audit|m7|gsujit|oddrom|latelines|hash|genhash|lock|genlock|states) ;; *) echo "gates.sh: unknown gate $g" >&2; exit 2 ;; esac
 done
 fail=0; res=
 for g in "$@"; do

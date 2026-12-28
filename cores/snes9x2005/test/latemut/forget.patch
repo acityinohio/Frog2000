@@ -1,0 +1,12 @@
+Frog2000 0038 mutant: only the late lines themselves go into the whole buffers, not the same lines of the next pictures.
+--- a/source/fr_engine.c
++++ b/source/fr_engine.c
+@@ -556,7 +556,7 @@
+ /* gfx.c, S9xEndScreenRefresh (1: lines drawn from here on are late) and S9xStartScreenRefresh (0) */
+ static void sf_tail_late(uint32_t late)
+ {
+-   sf_tail = (sf_tail & 2) | late;
++   sf_tail = late;
+ }
+ #endif
+ 
