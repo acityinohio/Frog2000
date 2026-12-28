@@ -9,7 +9,7 @@ the frame log, the markers, the PPM frames and the files on the fixture SD
 
     run.py [--core CORE]... [--test TEST]... [--player PATH] [--results DIR] [--quiet]
 
-Tests (all by default): geometry roms pause input resume state preview slots previewslow sram import
+Tests (all by default): geometry roms pause input resume state preview slots previewslow sram workram import
 battery pausebatt autosave battedge badgepaths skip exits zip bench
 gepath pace benchstate live.  Exit status 0 when every check
 passes.  Results and artefacts: $OUT/player/test/results/<core>/<test>/.
@@ -1810,6 +1810,90 @@ def t_sram(core, ck):
               marks_like(r2, "sram"))
 
 
+# The cartridges without a battery (saves.c no_battery): CRC-32, KiB, SA-1 (else Super FX).
+NO_BATTERY = [(c, 1024, False) for c in  # Star Fox, Starwing and their competition carts
+              (0x41a60b3f, 0xad668a41, 0x0bae0941, 0xb18676b2, 0x8fc4e6d0, 0xcd1f04b8,
+               0x865f1a71, 0xba64da2b, 0xb48ca238, 0x17c8fe56, 0xb25f606a)] + [
+    (0x360243e4, 2048, False), (0x09e85ea6, 2048, False),                             # Doom
+    (0xc6867604, 512, False), (0x31b1ad00, 512, False), (0x51e8a19c, 512, False),     # Vortex
+    (0x9dbc2330, 512, False), (0x61a86c7f, 512, False), (0x0354f4b1, 512, False),     # Dirt Trax FX, Dirt Racer
+    (0xa6dc166b, 3072, True), (0xfc633ecb, 1024, True)]        # Dragon Ball Z HD (France), Panic Bomber W
+
+
+def fx_rom(crc=None, kib=1024, sa1=False):
+    """A made-up game whose header has a Super FX chip (type 0x13, as Star Fox) or
+    an SA-1 (0x34), work memory and no battery, and that fills 32 KiB of that
+    memory (sramrom.py).  crc: four bytes of the empty part are chosen so that
+    this is its CRC-32."""
+    sys.path.insert(0, FROG2000 + "/test/qemu")
+    import sramrom
+    d = bytearray(sramrom.rom().ljust(kib << 10, b"\xff"))
+    if sa1:
+        at = d.index(b"\x9f\x00\x00\x70")     # sta $700000,x: an SA-1 has it at $400000
+        d[at + 3] = 0x40
+        d[0x7fd5:0x7fd9] = 0x23, 0x34, 0x0a, 0x05
+    else:
+        d[0x7fd6:0x7fd9] = 0x13, 0x0a, 0x00
+    if crc is not None:
+        at = len(d) - 4
+        # the register before the four bytes, and the one they must lead to
+        a, b = zlib.crc32(d[:at]) ^ 0xffffffff, crc ^ 0xffffffff
+        table = [zlib.crc32(bytes([i])) ^ zlib.crc32(b"\0") for i in range(256)]
+        for _ in range(4):
+            i = next(i for i in range(256) if table[i] >> 24 == b >> 24)
+            b = ((b ^ table[i]) << 8 | i) & 0xffffffff
+        d[at:] = (a ^ b).to_bytes(4, "little")
+        assert zlib.crc32(d) == crc
+    return bytes(d)
+
+
+def t_workram(core, ck):
+    """Star Fox and some others have no battery; what the core reports as one is the
+    work memory of their chip (saves.c no_battery).  No save is written for the
+    known cartridges, and one is for every other game with the same header."""
+    if core != "snes9x2005":
+        ck.ok(True, "only the Super NES has the Super FX chip")
+        return
+    rom, sav = RES + "/workram.sfc", SD + "/save/snes/game.sav"
+
+    def play(name, data, **kw):
+        with open(rom, "wb") as f:
+            f.write(data)
+        return run_player(core, "workram-" + name, rom=rom, **kw)
+
+    for chip, sa1 in ("SA-1", True), ("Super FX", False):
+        r = play("other", fx_rom(sa1=sa1), script=quit_script(300), stop=2000)
+        h = ab_parse(sav) if os.path.exists(sav) else None
+        ck.ok(r.rc == 0 and h and h["len"] == 32768 and any(h["payload"]),
+              "%s, a game nobody knows, with the same header: its save is written" % chip,
+              marks_like(r, "sram"))
+    old = open(sav, "rb").read() if h else b""
+    for crc, kib, sa1 in NO_BATTERY:
+        r = play("%08x" % crc, fx_rom(crc, kib, sa1), stop=5)
+        ck.ok(r.rc == 0 and marks_like(r, "sram work-ram") and not sd_files(),
+              "%08x: known to have no battery, nothing is written" % crc,
+              (r.rc, marks_like(r, "sram"), sd_files()))
+    data = fx_rom(NO_BATTERY[4][0])
+    r = play("header", bytes(512) + data, stop=5)
+    ck.ok(r.rc == 0 and not sd_files(), "the same behind a copier header", sd_files())
+    r = play("play", data, script=script(*saving(300), (900, CHORD), (902, "0"), (905, "UP"), (906, "0"),
+             (909, "A"), (910, "0")), stop=2000)
+    files = sorted(k for k in sd_files() if k.startswith("save/"))
+    ck.ok(r.rc == 0 and marks_like(r, "quit") and marks_like(r, "state save ok") and
+          "save/snes/game.sta" in files and not marks_like(r, "sram flush") and
+          not any(".sav" in k for k in files),
+          "played for 800 frames, menu, Save State, Quit Game: a state and no battery save",
+          (r.rc, files, marks_like(r, "sram")))
+    # what an older card wrote
+    with open(sav, "wb") as f:
+        f.write(old)
+    r = play("older", data, script=script((300, CHORD), (302, "0"), (305, "DOWN"), (306, "0"),
+             (308, "A"), (309, "0")), stop=700, keep_sd=True)
+    ck.ok(r.rc == 0 and marks_like(r, "sram load ok bytes=32768") and marks_like(r, "state load ok"),
+          "a save and a state that are there still load", (r.rc, marks_like(r, "s")))
+    ck.ok(old and open(sav, "rb").read() == old, "and the save stays as it is, byte for byte")
+
+
 def t_import(core, ck):
     c = CORES[core]
     if core not in ("gambatte", "gpsp_multicore"):
@@ -2625,7 +2709,7 @@ def t_pausetick(core, ck):
 
 TESTS = {
     "geometry": t_geometry, "roms": t_roms, "pause": t_pause, "input": t_input, "resume": t_resume,
-    "state": t_state, "preview": t_preview, "slots": t_slots, "previewslow": t_previewslow, "sram": t_sram, "import": t_import, "battery": t_battery,
+    "state": t_state, "preview": t_preview, "slots": t_slots, "previewslow": t_previewslow, "sram": t_sram, "workram": t_workram, "import": t_import, "battery": t_battery,
     "pausebatt": t_pausebatt, "autosave": t_autosave, "battedge": t_battedge,
     "badgepaths": t_badgepaths, "skip": t_skip, "exits": t_exits, "zip": t_zip,
     "bench": t_bench, "gepath": t_gepath, "pace": t_pace, "benchstate": t_benchstate,
