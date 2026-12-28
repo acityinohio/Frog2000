@@ -1,0 +1,12 @@
+Frog2000: the original core, with only the repair of 0039 (test/hdmaport.sh).
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -629,6 +629,8 @@
+       case 0x217e:
+       case 0x217f:
+ #ifndef USE_BLARGG_APU
++         if (CPU.InDMA && !IAPU.APUExecuting)
++            APU.Cycles = CPU.Cycles;
+          Memory.FillRAM [Address] = Byte;
+          IAPU.RAM [(Address & 3) + 0xf4] = Byte;
+          IAPU.APUExecuting = Settings.APUEnabled;

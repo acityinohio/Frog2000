@@ -1,0 +1,41 @@
+Frog2000 0039: HDMA to the sound ports wakes the SPC700 at the moment of the
+write.
+
+Licence: distributed under the Snes9x licence of the tree it applies to (see
+copyright).
+
+When the SPC700 only waits for a port, the original stops it (APUShutdown) and
+sets it going again at the next access to a port.  While it is stopped, APU.Cycles
+is 0, the start of the line.  So after a write late in the line it goes on in the
+past: with HDMA, which writes at the end of a line, about 1,100 of 1,364
+cycles, 52 of its own.  A program with a handshake does not mind.  One that reads a
+stream by counting its cycles does: N-Warp Daisakusen sends its music as packets of
+36 lines, four bytes a line, by HDMA; the SPC700 read the first line twice and
+missed the last.  Every block of the sample was 4 bytes off, a wrong header said
+"end", and the music was over after 1/8 second.
+
+A real SPC700 never stops.  It sees the write a few cycles after it happens.  So
+does this one now: if HDMA (or DMA) writes a port and the SPC700 was stopped,
+APU.Cycles is the current cycle.
+
+Only for HDMA and DMA.  After a write by the 65816 itself the SPC700 still goes on
+from the start of the line, as in the original.  Changing that too gave other sound
+in 24 of 46 games from cartridges, repaired nothing in any of them, and would end the
+comparison with the original.
+-DFROGOS_NO_HDMA_WAKE gives the code without this patch, byte for byte.
+Gate: test/hdmaport.sh (with mutants, test/portmut/); hashes.
+
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -676,6 +676,11 @@
+       case 0x217f:
+ #ifndef USE_BLARGG_APU
+          SPC_PORT(Address);
++#ifndef FROGOS_NO_HDMA_WAKE
++         /* Frog2000 0039: the SPC700 that the idle detection stopped hears HDMA now, not at the start of the line */
++         if (CPU.InDMA && !IAPU.APUExecuting)
++            APU.Cycles = CPU.Cycles;
++#endif
+          Memory.FillRAM [Address] = Byte;
+          IAPU.RAM [(Address & 3) + 0xf4] = Byte;
+          IAPU.APUExecuting = Settings.APUEnabled;

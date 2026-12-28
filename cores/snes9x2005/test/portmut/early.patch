@@ -1,0 +1,12 @@
+Frog2000 0039 mutant: it wakes in the middle of the line, not at the write.
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -679,7 +679,7 @@
+ #ifndef FROGOS_NO_HDMA_WAKE
+          /* Frog2000 0039: the SPC700 that the idle detection stopped hears HDMA now, not at the start of the line */
+          if (CPU.InDMA && !IAPU.APUExecuting)
+-            APU.Cycles = CPU.Cycles;
++            APU.Cycles = CPU.Cycles / 2;
+ #endif
+          Memory.FillRAM [Address] = Byte;
+          IAPU.RAM [(Address & 3) + 0xf4] = Byte;
