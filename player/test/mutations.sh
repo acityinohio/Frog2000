@@ -63,6 +63,8 @@
 #                     host; run.py slots, live and previewslow, gambatte)
 #   m84, m85          quick presses made from memory while the menu opens
 #                     (pausemenu_test, host)
+#   m86..m91          Star Fox has no battery, see the comments at each
+#                     (run.py workram, snes9x2005)
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -572,6 +574,33 @@ runq m82-quit-no-wait gambatte previewslow
 # m83: an A after a time without a look at the pad replaces the state.
 mutate m83-doubt-ignored player.c '				frog_pausepad_doubt(&watch, monotonic_us())) {' '				0 && frog_pausepad_doubt(&watch, monotonic_us())) {'
 runq m83-doubt-ignored gambatte slots
+
+# m86: the header's type decides, not the CRC: a changed game that saves is hit.
+mutate m86-by-type saves.c '		work_ram |= crc == no_battery[i];' '		work_ram |= crc || no_battery[i];'
+runq m86-by-type snes9x2005 workram
+
+# m87: one of the known cartridges is wrong in the list.
+mutate m87-one-crc saves.c '0xb48ca238' '0xb48ca239'
+runq m87-one-crc snes9x2005 workram
+
+# m88: only the first of the list is looked at.
+mutate m88-first-only saves.c 'i < sizeof(no_battery) / sizeof(no_battery[0]); i++' 'i < 1; i++'
+runq m88-first-only snes9x2005 workram
+
+# m89: a copier header is taken for a part of the game.
+mutate m89-copier-header saves.c '		p += 512;
+		size -= 512;' '		size -= 512;'
+runq m89-copier-header snes9x2005 workram
+
+# m90: what is known is not acted on.
+mutate m90-still-written saves.c '		S.active = 0;
+		frog_mark("sram work-ram");
+		return 0;' '		frog_mark("sram work-ram");'
+runq m90-still-written snes9x2005 workram
+
+# m91: a save that is there is not loaded any more.
+mutate m91-old-not-loaded saves.c '	if (!total) {' '	if (!total || work_ram) {'
+runq m91-old-not-loaded snes9x2005 workram
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]
