@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: two pixels of a turned sprite are the wrong way round.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -802,7 +802,7 @@
+          for(; p != e; p++, dest_pix += 4)
+          {
+             const uint32 w = *p;
+-            FROGOS_4PIX(w & 0xFF, w >> 8 & 0xFF, w >> 16 & 0xFF, w >> 24)
++            FROGOS_4PIX(w >> 8 & 0xFF, w & 0xFF, w >> 16 & 0xFF, w >> 24)
+          }
+       }
+       else

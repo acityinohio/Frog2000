@@ -59,9 +59,28 @@ python3 cores/pce_fast/test/core.py same build/out/cores/pce_fast-base.a build/o
 `same` compares 1500 frames with each of two scripts of buttons: pictures, sound, memory, states, and a state of the old core in
 both. The four patches passed it on 14 programs.
 
-It is a tool and not a gate yet. Of four mistakes made on purpose it saw two (a sprite one line too short, wrong priority) and
-missed two, because no program does these things: writing only half of a tile, and using bank `0xFC`. The gate needs a program of
-our own for that, also with the memory of Populous and the mapper of Street Fighter II, which patch 0003 touches and nothing here runs.
+## The gate
+
+```
+sh cores/pce_fast/test/gate.sh                       # builds both cores and compares them, 40 seconds
+sh cores/pce_fast/test/gate.sh --mutants             # also 18 mistakes made on purpose, 4 minutes
+ROMS="a.pce b.pce" sh cores/pce_fast/test/gate.sh    # with games too
+```
+
+The free programs miss mistakes: of four made on purpose they showed two. So `test/carts.py` makes five programs of our own, which
+do at random what the patches could get wrong, 1500 frames each. What they read, the flags of the processor and the interrupts
+decide what they do next, so a first difference spreads to everything.
+
+| Program | What it does | Patch |
+|---|---|---|
+| tiles | single words, blocks and copies inside VRAM to tiles that are on the screen; colours; scrolling; ten shapes of the picture | 0001 |
+| sprites | 64 sprites of all sizes anew in every frame: turned, behind, over the edges, more than 16 on a line, sprite 0 on others, line 256 | 0002, 0004 |
+| banks | all kinds of banks with all ways to read and write memory, block moves, over the end of a page and past `0xffff` | 0003 |
+| populous | the same with the 32 KiB of memory of Populous | 0003 |
+| sf2 | the same with 2.5 MiB and the switch of Street Fighter II | 0003 |
+
+`test/mutations` has the 18 mistakes, at least three for each patch. All are caught, each by the program meant for it. The programs
+say nothing about whether the core is like a real PC Engine: they only compare it with itself before our patches.
 
 ## Programs
 

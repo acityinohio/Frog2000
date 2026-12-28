@@ -1,0 +1,11 @@
+Mutant for test/gate.sh: a tile that the video chip copies is not marked.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -395,7 +395,6 @@
+          if(vdc->DESR < VRAM_Size)
+          {
+             vdc->VRAM[vdc->DESR] = vdc->DMAReadBuffer;
+-            TileWritten(vdc, vdc->DESR);
+             vdc->spr_tile_clean[vdc->DESR >> 6] = 0;
+          }
+ 

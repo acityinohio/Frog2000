@@ -3,12 +3,12 @@
 """cores/pce_fast/test/core.py: PC Engine cores without a console.
 
   core.py cost ARCHIVE ROM[:FRAME]...   what a frame costs in the model of docs/hardware.md
-  core.py same OLD NEW ROM...           picture, sound, memory and states of two builds
+  core.py same [--short] OLD NEW ROM... picture, sound, memory and states of two builds
 
 ARCHIVE, OLD and NEW are what build.sh makes: build/out/cores/pce_fast.a, pce_fast-base.a ...
 cost loads a state of frame FRAME (default 900) and counts 150 frames after 30 more, for 16 places
 of the functions in the cache.  same plays 1500 frames with two scripts of random buttons and loads
-each state in both.  It is a tool, not yet a gate: it has no mutants.
+each state in both; --short is 400 frames with one script.  test/gate.sh uses it.
 
 It uses tools/pr-speed.py (pr-run.c, pr-cost.c) and needs tools/pr-qemu.sh and one build of a core.
 """
@@ -69,9 +69,9 @@ def cost(job, frame):
 
 
 def same(job):
-    name, seed = job
-    s, n = ps.script(CORE, seed + name, 1500), 1500
-    x, y = (ps.play(k, 'roms/' + name, f'--frames={n}', f'--script={s}', '--save=1000') for k in ('old', 'new'))
+    name, seed, n = job
+    s = ps.script(CORE, seed + name, 1500)
+    x, y = (ps.play(k, 'roms/' + name, f'--frames={n}', f'--script={s}', f'--save={n * 2 // 3}') for k in ('old', 'new'))
     bad = ps.differ(x, y) or ps.states(x[2], y[2])
     if not bad:
         f = f'{name}-{seed}.state'
@@ -95,11 +95,14 @@ def main(argv):
             for line in ex.map(lambda j: cost(j, frame), jobs):
                 print(line, flush=True)
         return 0
-    if len(argv) >= 4 and argv[0] == 'same':
+    if argv[:1] == ['same'] and len(argv) >= 4 + ('--short' in argv):
+        short = '--short' in argv
+        argv = [a for a in argv if a != '--short']
         prepare({'old': argv[1], 'new': argv[2]}, argv[3:])
+        jobs = [(os.path.basename(r), s, 400 if short else 1500) for r in argv[3:] for s in ('one', 'two')[:1 if short else 2]]
         ok = True
         with concurrent.futures.ThreadPoolExecutor(ps.JOBS) as ex:
-            for bad, line in ex.map(same, [(os.path.basename(r), s) for r in argv[3:] for s in ('one', 'two')]):
+            for bad, line in ex.map(same, jobs):
                 ok &= not bad
                 print(line, flush=True)
         return 0 if ok else 1

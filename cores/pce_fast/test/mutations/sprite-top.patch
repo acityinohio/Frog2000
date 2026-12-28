@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: sprites over the upper edge are gone.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -612,6 +612,8 @@
+ 
+       if(end > 256)
+          end = 256;
++      if(s->y < 0)
++         continue;
+       for(m = &vdc->SAT_LineMask[line][i >> 5]; line < end; line++, m += 4)
+          *m |= bit;
+    }

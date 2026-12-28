@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: a write to the ROM changes it.
+--- a/mednafen/pce_fast/huc6280.c
++++ b/mednafen/pce_fast/huc6280.c
+@@ -110,7 +110,7 @@
+ #define SET_DIRECT(page, bank)	\
+ {				\
+  HuCPU.DirectPageR[page] = HuCPU.DirectR[bank] ? (uintptr_t)HuCPU.DirectR[bank] - (page) * 8192 : 0;	\
+- HuCPU.DirectPageW[page] = HuCPU.DirectW[bank] ? (uintptr_t)HuCPU.DirectW[bank] - (page) * 8192 : 0;	\
++ HuCPU.DirectPageW[page] = HuCPU.DirectR[bank] ? (uintptr_t)HuCPU.DirectR[bank] - (page) * 8192 : 0;	\
+ }
+ #else
+ #define SET_DIRECT(page, bank)

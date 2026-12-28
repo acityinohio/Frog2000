@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: bank 0xfc, where nothing is, becomes memory.
+--- a/libretro.c
++++ b/libretro.c
+@@ -1079,7 +1079,7 @@
+          HuCPU.FastMap[x] = &BaseRAM[0];
+ 
+ #ifdef FROGOS_DIRECT_MEM
+-      for(x = 0xf8; x < 0xfc; x++)
++      for(x = 0xf8; x < 0xfd; x++)
+          HuCPU.DirectR[x] = HuCPU.DirectW[x] = &BaseRAM[0];
+ #endif
+ 

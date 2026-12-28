@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: every sprite is one line too short.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -607,7 +607,7 @@
+       const SAT_Cache_t *s = &vdc->SAT_Cache[i];
+       const uint32 bit = 1U << (i & 31);
+       int line = s->y < 0 ? 0 : s->y;
+-      int end = s->y + s->height;
++      int end = s->y + s->height - 1;
+       uint32 *m;
+ 
+       if(end > 256)

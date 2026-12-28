@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: the four banks of the memory of Populous are one.
+--- a/libretro.c
++++ b/libretro.c
+@@ -975,7 +975,7 @@
+          HuCPU.PCEWrite[x] = HuCRAMWrite;
+ #ifdef FROGOS_DIRECT_MEM
+          /* what HuCRead() and HuCRAMWrite() reach */
+-         HuCPU.DirectR[x] = HuCPU.DirectW[x] = &ROMSpace[x * 8192];
++         HuCPU.DirectR[x] = HuCPU.DirectW[x] = &ROMSpace[0x40 * 8192];
+ #endif
+       }
+       MDFNMP_AddRAM(32768, 0x40 * 8192, PopRAM);

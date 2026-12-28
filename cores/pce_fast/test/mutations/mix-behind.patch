@@ -1,0 +1,12 @@
+Mutant for test/gate.sh: a sprite behind the background is not seen through its colour 0.
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -878,7 +878,7 @@
+                const uint32 sp = spr_linebuf_in[x + k];
+                uint32 pixel = b[k];
+ 
+-               if((sp & SPR_HPMASK) || !(pixel & 0x0F))
++               if(sp & SPR_HPMASK)
+                   pixel = sp & 0x1FF;
+                t[k] = ct[pixel];
+             }
