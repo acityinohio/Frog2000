@@ -64,6 +64,11 @@
 #                        -DFROGOS_AV_SELFTEST (test builds only,
 #                        test/selftest.sh) checks the right-edge renderer
 #                        against the full one on every drawn H40 line.
+#   -DFROGOS_MONO_PSG    the mono mix of a Game Gear's tones is (L+R)/2 of
+#                        the stereo output (0004): upstream's mono plays every
+#                        tone at full level, whatever side the game chose.
+#                        Genesis and Master System: no change.  The function
+#                        keeps its size, so no other one moves.
 #   Tried and not kept (bit-exact, but below the 3% modelled-cycles bar of
 #   the stream; see the Frog2000 PicoDrive report): an opaque-tile fast path
 #   in DrawTile (-2.1% on dcw, -0.6% on mp) and a register-cached
@@ -96,7 +101,7 @@ fi
 # libretro-common as the frontend's mufrog builds see it ($FRONT/Makefile:378).
 FE_LRC_REV=e2e3eccfd245a04771e6a435320b42234c8cc4d7
 
-FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_MONO_FM -DFROGOS_FAST_FINAL -DFROGOS_AV_ENABLE}
+FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_MONO_FM -DFROGOS_FAST_FINAL -DFROGOS_AV_ENABLE -DFROGOS_MONO_PSG}
 SERIES=frog2000
 EXTRA=
 if [ "${BASELINE:-0}" = 1 ]; then

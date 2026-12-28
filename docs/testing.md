@@ -25,7 +25,7 @@ homebrew, public test programs, and programs that we generate on purpose to hit 
 frames are too coarse a sieve, two versions run in lockstep and are compared after each
 instruction.
 
-Wanted differences are few, and the gates know each of them: sound in mono (Game Boy, Genesis), 32 kHz (NES), the
+Wanted differences are few, and the gates know each of them: sound in mono (Game Boy, Genesis, Master System, Game Gear), 32 kHz (NES), the
 missing splash of gpSP and its sound clock, and in the Super NES core the Cx4 chip and one test program's
 picture. The core's README has them.
 

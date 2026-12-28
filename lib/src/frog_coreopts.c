@@ -7,7 +7,10 @@
  *   quicknes:  horizontal overscan kept, vertical overscan cropped by the
  *              core (256x224, pitch 512: the player's direct GE path),
  *              default palette;
- *   picodrive: 32 kHz audio, 3-button pad, region auto-detected;
+ *   picodrive: 32 kHz audio, 3-button pad, region auto-detected; Master
+ *              System without the FM unit, which only some Japanese
+ *              consoles had and with which some other games do not start;
+ *              Game Gear without the imitated smear of its screen;
  *   snes9x2005: none (core defaults);
  *   gpsp_multicore: dynarec on, saves through libretro SAVE_RAM, BIOS
  *              "auto" = <system dir>/gba_bios.bin when present and valid,
@@ -28,6 +31,8 @@ const frog_coreopt_t frog_coreopts[] = {
 	{ "picodrive", "picodrive_sound_rate", "32000" },
 	{ "picodrive", "picodrive_input1", "3 button pad" },
 	{ "picodrive", "picodrive_region", "Auto" },
+	{ "picodrive", "picodrive_smsfm", "off" },
+	{ "picodrive", "picodrive_ggghost", "off" },
 	{ "gpsp_multicore", "gpsp_drc", "enabled" },
 	{ "gpsp_multicore", "gpsp_save_method", "libretro" },
 	{ "gpsp_multicore", "gpsp_bios", "auto" },

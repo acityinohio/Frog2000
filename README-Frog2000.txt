@@ -2,14 +2,16 @@ Frog2000 for the Data Frog SF2000
 =================================
 
 Frog2000 turns the SF2000 into one thing: a good way to play Game Boy, Game
-Boy Color, Game Boy Advance, NES, Super NES and Genesis / Mega Drive games.
-There are no settings. The volume wheel works as before.
+Boy Color, Game Boy Advance, NES, Super NES, Genesis / Mega Drive, Master
+System and Game Gear games. There are no settings. The volume wheel works as
+before.
 
   Game Boy, Game Boy Color   Gambatte
   Game Boy Advance           gpSP
   NES                        QuickNES
   Super NES                  Snes9x 2005
   Genesis / Mega Drive       PicoDrive
+  Master System, Game Gear   PicoDrive
 
 It is a separate project, begun as a fork of frog2k-linux. The authors of
 frog2k-linux did not make it and do not support it. Please report problems
@@ -101,6 +103,9 @@ Put your games in the folder for their system under /rom (or /roms):
   /rom/nes/       .nes                     famicom, fc, nintendo
   /rom/snes/      .sfc .smc                supernintendo, sfc, superfamicom
   /rom/genesis/   .gen .md .bin .smd       segagenesis, md, megadrive
+  /rom/sms/       .sms                     mastersystem, segamastersystem,
+                                           markiii, segamarkiii
+  /rom/gg/        .gg .sms                 gamegear, segagamegear
 
 Capitals, spaces, "-" and "_" in folder names do not matter: "Gameboy
 Advance" works. A .zip works everywhere; it should hold one game. .7z and .rar
@@ -137,6 +142,8 @@ Systems           Up/Down choose, A opens the list of games.
 Games             Up/Down move (hold to scroll), L/R jump a page, A plays,
                   B goes back.
 In a game         Start and Select together open the menu.
+Master System,    B is button 1, A is button 2, Start is Pause (Master
+Game Gear         System) or Start (Game Gear).
 Menu              Save State, Load State, Quit Game. A chooses, B goes back to
                   the game. Quit Game quits at once.
 

@@ -65,6 +65,8 @@
 #                     (pausemenu_test, host)
 #   m86..m92          cartridges without a battery, see the comments at each
 #                     (run.py workram, snes9x2005)
+#   m93..m95          Master System and Game Gear, see the comments at each
+#                     (run.py sega8, picodrive)
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -605,6 +607,18 @@ runq m91-old-not-loaded snes9x2005 workram
 # m92: only the Super FX games are looked up, not those with an SA-1.
 mutate m92-no-sa1 saves.c '(p[0x7fd6] & 0xf0) != 0x30' '1'
 runq m92-no-sa1 snes9x2005 workram
+
+# m93: the two systems get the buttons of a Genesis pad.
+mutate m93-sega8-pad padmap.c '		return DPAD | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;' '		return DPAD | FROG_BTN_Y | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;'
+runq m93-sega8-pad picodrive sega8
+
+# m94: the Game Gear is one more handheld with the Game Boy's border.
+mutate m94-gg-border player.c '	if (sys_id == FROG_SYS_GB || sys_id == FROG_SYS_GBC) {' '	if (sys_id == FROG_SYS_GB || sys_id == FROG_SYS_GBC || sys_id == FROG_SYS_GG) {'
+runq m94-gg-border picodrive sega8
+
+# m95: a save of the Game Gear carries the number of the Master System.
+mutate m95-sega8-number player.c '	state_id.system = (uint32_t)sys_id;' '	state_id.system = sys_id == FROG_SYS_GG ? FROG_SYS_SMS : (uint32_t)sys_id;'
+runq m95-sega8-number picodrive sega8
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]

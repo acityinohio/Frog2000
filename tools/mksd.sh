@@ -287,7 +287,7 @@ fi
 
 # ---- title databases (tools/artpack/build.sh) ---------------------------
 # Optional: without them the launcher titles games by file name; with any,
-# all six are required.  The art packs are not on the main card
+# all of them are required.  The art packs are not on the main card
 # (Frog2000-artpack.zip from tools/artpack/mkzip.sh, unzipped over it by the
 # user), and neither is a /system/cache (the launcher makes it).
 TITLES_DIR=${TITLES_DIR:-$OUT/artpack/titles}
@@ -299,7 +299,7 @@ for f in "$TITLES_DIR"/*.db; do
 	cp "$f" "$T/system/titles/"; nt=$((nt + 1))
 done
 if [ "$nt" -gt 0 ]; then
-	for sys in gb gbc gba nes snes genesis; do
+	for sys in gb gbc gba nes snes genesis sms gg; do
 		[ -f "$T/system/titles/$sys.db" ] ||
 			missing_required "title database $sys" "$TITLES_DIR/$sys.db (the others are there)"
 	done

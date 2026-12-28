@@ -3,11 +3,11 @@
 Frog2000 is an opinionated fork of [frog2k-linux](https://github.com/axgdev/frog2k-linux)
 for the Data Frog SF2000. It turns the console into one thing: an optimized and
 streamlined way to play Game Boy, Game Boy Color, Game Boy Advance, NES,
-Super NES and Genesis / Mega Drive games.
+Super NES, Genesis / Mega Drive, Master System and Game Gear games.
 
 <p>
 <img src="docs/images/start.png" width="320" alt="Start screen: a frog, the name Frog2000 and six small consoles">
-<img src="docs/images/systems.png" width="320" alt="The list of six systems">
+<img src="docs/images/systems.png" width="320" alt="A list of six systems">
 <br>
 <img src="docs/images/games.png" width="320" alt="A list of games with box art">
 <img src="docs/images/pause.png" width="320" alt="The pause menu with save slot 2 and a picture of the saved state">
@@ -84,7 +84,6 @@ game by game.
 | Titles and art | names found from the game itself; an optional art pack or your own pictures | file names; a picture when the game is packed in the stock firmware's own file type |
 | Source code | open | closed |
 | Arcade games | **no** | yes |
-| Master System games | **no** | yes |
 | TV output | **no** | yes, PAL and NTSC |
 | Wireless second player | **no** | yes |
 | Favourites, history, search | **no** | yes |
@@ -137,11 +136,13 @@ How to read this:
 | NES | QuickNES | `.nes` | `/rom/nes` |
 | Super NES | Snes9x 2005 | `.sfc` `.smc` | `/rom/snes` |
 | Genesis / Mega Drive | PicoDrive | `.gen` `.md` `.bin` `.smd` | `/rom/genesis` |
+| Master System | PicoDrive | `.sms` | `/rom/sms` |
+| Game Gear | PicoDrive | `.gg` `.sms` | `/rom/gg` |
 
 `.zip` works everywhere, `.7z` and `.rar` do not. No BIOS file is needed.
 
 The wanted differences from the original emulators: sound is made in mono for Game
-Boy and Genesis and at 32 kHz for the NES, because the console has one
+Boy, Genesis, Master System and Game Gear and at 32 kHz for the NES, because the console has one
 speaker; gpSP starts without its splash screen and keeps its sound clock running
 when a game is silent; some effects in Mega Man X2 and X3 are now drawn as the
 real chip does; and Super NES files whose header names the wrong kind of cartridge load, where the
@@ -155,8 +156,8 @@ You need a micro SD card formatted as FAT32 and a card reader.
    on it (`/bios/bisrv.asd`) is your way back, and we cannot give it to you.
 2. Unzip `Frog2000-sdcard.zip` onto the top level of the card. `/bios` must
    hold only the one file `BISRV.ASD`.
-3. Make a folder `rom` and in it `gb`, `gbc`, `gba`, `nes`, `snes`, `genesis`, as you need
-   them. Put your own games there.
+3. Make a folder `rom` and in it `gb`, `gbc`, `gba`, `nes`, `snes`, `genesis`, `sms`, `gg`,
+   as you need them. Put your own games there.
 4. Put the card into the console and switch it on.
 
 The card file is on the [releases page](../../releases) once there is a release;
@@ -176,6 +177,9 @@ or bad.
   game and its sound go on; up to two pictures in a row are left out.
 - European games that run at 50 Hz use the plain screen mode: 49 pictures a second,
   with the tear.
+- Master System and Game Gear are new. They have been tested on a computer only, not on a
+  console yet. Light guns, paddles and the 3D glasses do not work, and a few Game Gear
+  baseball games cannot keep their own saves; save states work.
 - The battery levels are from the community's scale and not checked with a meter.
 - The drawing chip used to stop now and then in the middle of long work. We do not know
   why. The player now gives it short pieces, and it has not stopped since on our console. If

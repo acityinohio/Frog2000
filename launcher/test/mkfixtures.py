@@ -18,6 +18,9 @@ Trees:
            a bench folder with .fbench jobs
   one      one system (Game Boy) with one ROM
   all6     six systems (mixed alias folders, /roms too) and Benchmark
+  all8     all6 and Master System and Game Gear: more rows than fit
+  sega8    Master System and Game Gear ROMs for the titles: by name, with a
+           512-byte header (plain and zipped), by CRC
   empty    rom/ exists, no ROMs
   nav      Game Boy Advance with 40 games, for navigation
   toast    Game Boy keys exit2.. kill9 .. segv ok0; Genesis without player
@@ -211,6 +214,9 @@ def t_mixed(root, standin):
 def t_one(root, standin):
     base(root, standin)
     put(root, "rom/gb/Tobu Tobu Girl.gb", rom_bytes("tobu"))
+    os.makedirs(os.path.join(root, "rom/sms"))          # folders without games: no row
+    put(root, "rom/gg/readme.txt", "no game")
+    put(root, "rom/nes/art/Somebody.png", b"no game either")
 
 
 def t_all6(root, standin):
@@ -231,6 +237,17 @@ def t_all6(root, standin):
     put(root, "rom/Sega Genesis/sgdk_cube3d.bin", rom_bytes("c3d"))
     put(root, "bench/homebrew.fbench", "# homebrew\n")
     put(root, "bench/mixed.fbench", "# mixed\n")
+
+
+def t_all8(root, standin):
+    t_all6(root, standin)
+    put(root, "rom/Master System/anguna.sms", rom_bytes("anguna"))
+    put(root, "rom/Master System/lander.sms", rom_bytes("lander"))
+    put(root, "rom/sms/waimanu.sms", rom_bytes("waimanu"))
+    put(root, "rom/sms/pocket.gg", rom_bytes("pocket"))      # not a Master System extension
+    put(root, "rom/Game Gear/pocket.gg", rom_bytes("pocket"))
+    put(root, "rom/GG/swab.gg", rom_bytes("swab"))
+    put(root, "rom/GG/zebra.sms", rom_bytes("zebra"))        # a Master System game made for it
 
 
 def t_empty(root, standin):
@@ -318,7 +335,7 @@ def t_manynames(root, standin):
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "artpack"))
 import artpack  # noqa: E402
 
-SYSNO = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5}
+SYSNO = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5, "sms": 6, "gg": 7}
 
 
 def body(tag, size):
@@ -448,6 +465,24 @@ def t_ident(root, standin):
     put(root, "rom/NES/art/kitty.png", art(144, 192, "USER kitty", seed=0))
 
 
+def t_sega8(root, standin):
+    """anguna: named like No-Intro's; lander: a header in front; wai: the same
+    in a zip; swab: a plain Game Gear ROM"""
+    base(root, standin)
+    roms = {k: body("sega8 " + k, n) for k, n in (("lander", 32768), ("wai", 49152), ("swab", 32768))}
+    put(root, "rom/sms/Angular Quest (World).sms", rom_bytes("angular"))
+    put(root, "rom/sms/lander.sms", COPIER + roms["lander"])
+    put(root, "rom/sms/wai.zip", zip_bytes("wai.sms", COPIER + roms["wai"]))
+    put(root, "rom/gg/swab.gg", roms["swab"])
+    c = zlib.crc32
+    for sid, ents in (
+            ("sms", [("Angular Quest (World)", 32768, 0x33333333), ("Moon Lander (Europe)", 32768, c(roms["lander"])),
+                     ("Penguin Way (Brazil)", 49152, c(roms["wai"]))]),
+            ("gg", [("Cotton Swab, The (USA)", 32768, c(roms["swab"]))])):
+        put(root, "system/titles/%s.db" % sid,
+            artpack.build_tdb(SYSNO[sid], [(g, g + "." + sid, n, x) for g, n, x in ents], 8)[0])
+
+
 # the loose match: files that are not named like No-Intro's.  The "unlicensed"
 # Twins are two games of one name; big and zz_alpha say nothing by their names.
 LOOSE_DB = ["Mortal Kombat II (USA)", "Mortal Kombat II (Europe)", "Guess, The (USA)", "Guess, The (Europe)",
@@ -480,7 +515,7 @@ def loose_tree(files=None, table=True):
 TREES = {
     "loose": loose_tree(), "looseold": loose_tree(table=False),
     "looseone": loose_tree(["MORTAL_KOMBAT_2 [!].nes"]),
-    "mixed": t_mixed, "one": t_one, "all6": t_all6, "empty": t_empty, "nav": t_nav,
+    "mixed": t_mixed, "one": t_one, "all6": t_all6, "all8": t_all8, "sega8": t_sega8, "empty": t_empty, "nav": t_nav,
     "toast": t_toast, "art": t_art, "aliases": t_aliases, "manynames": t_manynames,
     "ident": t_ident,
 }

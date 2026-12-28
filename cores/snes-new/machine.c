@@ -1,0 +1,698 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * machine.c: time, the bus, interrupts, DMA and HDMA, the registers of the processor's chip.
+ *
+ * One bus access of the processor follows the other, and time passes with each of them.  What happens
+ * at a certain place in a line (interrupts, HDMA, the pause for the memory, the end of the line) is
+ * done as soon as an access has passed that place.
+ *
+ * Sources: Fullsnes ("SNES Timings", "SNES DMA Transfers", "SNES PPU Interrupts", "SNES Maths", "SNES
+ * Controllers I/O Ports", "SNES Unpredictable Things", "SNES I/O Map"), Super Famicom Development Wiki
+ * ("Timing", "DMA and HDMA", "Memory Mapping").  No source of an emulator was read for it.
+ *
+ * What the descriptions leave open, and how it is done here:
+ * - A byte is read or written at the end of its cycle.
+ * - A multiplication and a division show the sum and the rest that they have reached when somebody
+ *   reads too early.  The descriptions only say: one bit for each cycle.
+ * - The automatic reading of the controllers begins at dot 74.5 of its line, always.
+ */
+#include <string.h>
+#include "snes.h"
+
+snes_t sn;
+void (*snes_trace)(void);
+
+static uint8_t *rd_page[2048], *wr_page[2048];	/* 8 KiB each; NULL: registers, or nothing */
+static uint8_t page_clocks[2048];
+
+static uint8_t bus_read(uint32_t a);
+static void bus_write(uint32_t a, uint8_t v);
+static void bus_idle(void);
+#define BUS_R(a) bus_read(a)
+#define BUS_W(a, v) bus_write(a, v)
+#define BUS_IDLE() bus_idle()
+#include "cpu.h"
+
+/* ---------------------------------------------------------------- the memory map */
+
+void snes_map(void)
+{
+	for (uint32_t i = 0; i < 2048; i++) {
+		uint32_t a = i << 13;
+
+		rd_page[i] = cart_place(a, 0);
+		wr_page[i] = cart_place(a, 1);
+		/* the upper half of the banks from 80 on, and the banks from C0 on, can be fast */
+		page_clocks[i] = i >= 1024 && (a & 0x400000 || a & 0x8000) && sn.memsel & 1 ? 6 : 8;
+	}
+}
+static unsigned clocks(uint32_t a)	/* of a page without memory of its own */
+{
+	unsigned o = a & 0xffff;
+
+	if (a & 0x400000 || o >= 0x6000)
+		return page_clocks[a >> 13];
+	return o >= 0x4000 && o < 0x4200 ? 12 : 6;
+}
+
+/* ---------------------------------------------------------------- time */
+
+enum { H_NMI = 2, H_OVER = 4, H_HDMA_INIT = 24, H_OAM = 40, H_JOY = 298, H_BLANK = 1096, H_HDMA = 1112 };
+
+static int line_clocks(void) { return sn.length == 0 ? 1364 : sn.length == 1 ? 1360 : 1368; }
+static unsigned vblank_line(void) { return sn.reg[0x33] & 4 ? 240 : 225; }
+static unsigned last_line(void)
+{
+	return (cart.pal ? 311 : 261) + ((sn.reg[0x33] & 1) && !sn.field);
+}
+
+unsigned snes_dot(void)		/* two dots of a line take 6 clocks, all others 4 */
+{
+	int h = sn.h;
+
+	if (sn.length == 1 || h < 1292)
+		return (unsigned)h / 4;
+	if (h < 1298)
+		return 323;
+	if (h < 1310)
+		return (unsigned)(h - 2) / 4;
+	if (h < 1316)
+		return 327;
+	return (unsigned)(h - 4) / 4;
+}
+
+/* the next clock of this line at which something happens */
+static void plan(void)
+{
+	int32_t t = line_clocks();
+	const int32_t at[] = { H_NMI, H_HDMA_INIT, H_OAM, H_JOY, sn.refresh, H_HDMA, sn.irq_h,
+			       sn.irq_h - line_clocks() };
+
+	for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+		if (at[i] > sn.h && at[i] < t)
+			t = at[i];
+	sn.next = t;
+}
+
+static void irq_plan(void)
+{
+	if (!(sn.nmitimen & 0x30))
+		sn.irq_h = -1;
+	else
+		sn.irq_h = (int16_t)(sn.nmitimen & 0x10 && sn.htime ? 14 + 4 * sn.htime : 10);
+	plan();
+}
+
+static void nmi_line(int was)	/* the processor sees the moment when flag and permission come together */
+{
+	int now = sn.nmi_flag && sn.nmitimen & 0x80;
+
+	if (now && !was)
+		sn.nmi_edge = 1;
+}
+
+static void joypads_read(void)
+{
+	sn.joy_end = 0;
+	sn.joy_busy = 0;
+	for (int i = 0; i < 4; i++)
+		sn.joy[i] = sn.joy_in[i];
+	sn.joy_shift[0] = sn.joy_shift[1] = sn.joy_shift[2] = sn.joy_shift[3] = 0xffff;
+}
+
+static void new_line(void)
+{
+	int len = line_clocks();
+
+	sn.h -= len;
+	/* the pause for the memory: a multiple of 8 clocks after the last one, as near to clock 536 as can be */
+	sn.refresh = 532 + (((sn.refresh - len - 532) % 8) + 8) % 8;
+	if (sn.v == last_line()) {
+		sn.v = 0;
+		sn.field ^= 1;
+		sn.vblank = 0;
+		sn.nmi_flag = 0;
+		sn.obj_over = 0;
+	} else
+		sn.v++;
+	sn.length = 0;
+	if (!cart.pal && !(sn.reg[0x33] & 1) && sn.field && sn.v == 240)
+		sn.length = 1;
+	if (cart.pal && sn.reg[0x33] & 1 && sn.field && sn.v == 311)
+		sn.length = 2;
+	if (sn.v == vblank_line() && !sn.vblank) {
+		sn.vblank = 1;
+		sn.frame_done = 1;
+	}
+	if (!sn.vblank && sn.v)
+		ppu_line();
+}
+
+static void happens(int32_t t)
+{
+	if (t == H_NMI && sn.v == vblank_line()) {
+		int was = sn.nmi_flag && sn.nmitimen & 0x80;
+
+		sn.nmi_flag = 1;
+		nmi_line(was);
+	}
+	if (t == H_HDMA_INIT && sn.v == 0)
+		sn.hdma_init_due = 1;
+	if (t == H_OAM && sn.v == vblank_line())
+		ppu_vblank();
+	if (t == H_JOY && sn.v == vblank_line() && sn.nmitimen & 1) {
+		sn.joy_busy = 1;
+		sn.joy_end = 4224;
+	}
+	if (t == H_HDMA && !sn.vblank)
+		sn.hdma_due = 1;
+	if (sn.irq_h >= 0) {
+		int len = line_clocks(), v = -1;
+
+		if (t == sn.irq_h && sn.irq_h < len)
+			v = sn.v;
+		else if (sn.irq_h >= len && t == sn.irq_h - len)	/* so late in a line that it is the next one already */
+			v = sn.v ? sn.v - 1 : (int)last_line();
+		if (v >= 0 && (!(sn.nmitimen & 0x20) || v == sn.vtime))
+			sn.irq_flag = 1;
+	}
+}
+
+static void pass(int32_t n)
+{
+	sn.clock += (uint32_t)n;
+	if (sn.joy_busy && (sn.joy_end -= n) <= 0)
+		joypads_read();
+	while (n) {
+		int32_t step = sn.next - sn.h;
+
+		if (step > n)
+			step = n;
+		sn.h += step;
+		n -= step;
+		if (sn.h != sn.next)
+			break;
+		if (sn.h == sn.refresh) {
+			sn.clock += 40;
+			n += 40;
+			if (sn.joy_busy)
+				sn.joy_end -= 40;
+		}
+		if (sn.h == line_clocks())
+			new_line();
+		else
+			happens(sn.h);
+		plan();
+	}
+}
+
+/* ---------------------------------------------------------------- DMA */
+
+static int no_a_bus(uint32_t a)		/* what the A side of a copy cannot reach */
+{
+	unsigned o = a & 0xffff;
+
+	if (a & 0x400000)
+		return 0;
+	return (o >= 0x2100 && o < 0x2200) || (o >= 0x4000 && o < 0x4210) || (o >= 0x4300 && o < 0x4380);
+}
+static uint8_t b_read(unsigned port);
+static void b_write(unsigned port, uint8_t v);
+static uint8_t cpu_reg_read(unsigned o);
+static void cpu_reg_write(unsigned o, uint8_t v);
+
+static void copy_byte(const dma_t *d, uint32_t a, unsigned port)
+{
+	uint8_t *p, v;
+	int wram = (a & 0xfe0000) == 0x7e0000 || (!(a & 0x400000) && (a & 0xffff) < 0x2000);
+
+	if (d->param & 0x80) {
+		v = port == 0x80 && wram ? sn.mdr : b_read(port);
+		if ((p = wr_page[a >> 13]) != NULL)
+			p[a & 0x1fff] = v;
+	} else {
+		if ((p = rd_page[a >> 13]) != NULL)
+			v = p[a & 0x1fff];
+		else if (no_a_bus(a) || (a & 0xffff) < 0x4210 || (a & 0xffff) >= 0x4220)
+			v = sn.mdr;
+		else
+			v = cpu_reg_read(a & 0xffff);
+		if (!(port == 0x80 && wram))
+			b_write(port, v);
+	}
+	sn.mdr = v;
+}
+static const uint8_t unit[8] = { 1, 2, 2, 4, 4, 4, 2, 4 };
+static const uint8_t offset[8][4] = {
+	{ 0, 0, 0, 0 }, { 0, 1, 0, 1 }, { 0, 0, 0, 0 }, { 0, 0, 1, 1 }, { 0, 1, 2, 3 }, { 0, 1, 0, 1 }, { 0, 0, 0, 0 }, { 0, 0, 1, 1 }
+};
+
+static uint8_t table_byte(dma_t *d)
+{
+	uint32_t a = (uint32_t)d->bank << 16 | d->table++;
+	const uint8_t *p = rd_page[a >> 13];
+
+	pass(8);
+	if (p)
+		sn.mdr = p[a & 0x1fff];
+	return sn.mdr;
+}
+/* the next entry of the table: its count, and in indirect mode the address of its data */
+static void next_entry(dma_t *d, int last)
+{
+	d->lines = table_byte(d);
+	if (d->param & 0x40) {
+		if (!d->lines && last)		/* the last channel saves itself a byte at the end of its table */
+			d->count = (uint16_t)(table_byte(d) << 8);
+		else {
+			d->count = table_byte(d);
+			d->count |= (uint16_t)(table_byte(d) << 8);
+		}
+	}
+	d->ended = !d->lines;
+	d->transfer = 1;
+}
+static void hdma_init(void)
+{
+	sn.hdma_init_due = 0;
+	for (int i = 0; i < 8; i++) {
+		sn.dma[i].ended = 0;
+		/* a channel that is switched on later begins with a transfer if others were on already */
+		sn.dma[i].transfer = sn.hdmaen != 0;
+	}
+	if (!sn.hdmaen)
+		return;
+	pass(8);
+	for (int i = 0; i < 8; i++)
+		if (sn.hdmaen & 1 << i) {
+			dma_t *d = &sn.dma[i];
+
+			sn.dma_on &= (uint8_t)~(1 << i);
+			d->table = d->a;
+			next_entry(d, 0);
+		}
+}
+static int hdma_active(int from)
+{
+	for (int i = from; i < 8; i++)
+		if (sn.hdmaen & 1 << i && !sn.dma[i].ended)
+			return 1;
+	return 0;
+}
+static void hdma_line(void)
+{
+	sn.hdma_due = 0;
+	if (!hdma_active(0))
+		return;
+	pass(8);
+	for (int i = 0; i < 8; i++) {
+		dma_t *d = &sn.dma[i];
+
+		if (!(sn.hdmaen & 1 << i) || d->ended)
+			continue;
+		sn.dma_on &= (uint8_t)~(1 << i);
+		if (d->transfer)
+			for (int k = 0; k < unit[d->param & 7]; k++) {
+				uint32_t a = d->param & 0x40 ? (uint32_t)d->ibank << 16 | d->count++ : (uint32_t)d->bank << 16 | d->table++;
+
+				pass(8);
+				copy_byte(d, a, (uint8_t)(d->port + offset[d->param & 7][k]));
+			}
+	}
+	for (int i = 0; i < 8; i++) {
+		dma_t *d = &sn.dma[i];
+
+		if (!(sn.hdmaen & 1 << i) || d->ended)
+			continue;
+		d->lines--;
+		d->transfer = d->lines >> 7;
+		if (!(d->lines & 0x7f))
+			next_entry(d, !hdma_active(i + 1));
+		else
+			pass(8);
+	}
+}
+static void hdma_if_due(void)
+{
+	if (sn.hdma_init_due)
+		hdma_init();
+	if (sn.hdma_due)
+		hdma_line();
+}
+static void dma_run(void)
+{
+	pass(8);
+	for (int i = 0; i < 8; i++) {
+		dma_t *d = &sn.dma[i];
+		unsigned k = 0;
+
+		if (!(sn.dma_on & 1 << i))
+			continue;
+		pass(8);
+		do {
+			hdma_if_due();
+			if (!(sn.dma_on & 1 << i))	/* HDMA took the channel */
+				break;
+			pass(8);
+			copy_byte(d, (uint32_t)d->bank << 16 | d->a, (uint8_t)(d->port + offset[d->param & 7][k++ & 3]));
+			if (!(d->param & 8))
+				d->a = (uint16_t)(d->a + (d->param & 0x10 ? -1 : 1));
+		} while (--d->count);
+		sn.dma_on &= (uint8_t)~(1 << i);
+	}
+}
+/* before a cycle of the processor: does somebody else want the bus? */
+static void bus_free(unsigned cycle)
+{
+	uint32_t from;
+
+	if (sn.dma_wait)
+		sn.dma_wait--;
+	if (!(sn.hdma_due || sn.hdma_init_due || (sn.dma_on && !sn.dma_wait)))
+		return;
+	if (!sn.dma_on && !(sn.hdma_init_due ? sn.hdmaen : hdma_active(0))) {
+		hdma_if_due();
+		return;
+	}
+	from = sn.clock;
+	pass((int32_t)(8 - (sn.clock & 7)));
+	hdma_if_due();
+	if (sn.dma_on && !sn.dma_wait)
+		dma_run();
+	hdma_if_due();
+	pass((int32_t)(cycle - (sn.clock - from) % cycle));
+}
+
+/* ---------------------------------------------------------------- the registers of the processor's chip */
+
+/* one bit for each cycle of the processor */
+static void math_cycle(void)
+{
+	sn.math_left--;
+	if (sn.math_div) {
+		uint32_t part = (uint32_t)sn.math_b << sn.math_left;
+
+		if (sn.product >= part) {
+			sn.product = (uint16_t)(sn.product - part);
+			sn.quotient |= (uint16_t)(1u << sn.math_left);
+		}
+	} else
+		sn.product = (uint16_t)((sn.math_a & ((1u << (8 - sn.math_left)) - 1)) * sn.math_b);
+}
+
+static uint8_t joypad_bit(int port)
+{
+	uint8_t v = 0;
+
+	for (int i = 0; i < 2; i++) {
+		int k = port + 2 * i;
+
+		if (sn.joy_strobe)
+			v |= (uint8_t)((sn.joy_in[k] >> 15) << i);
+		else {
+			v |= (uint8_t)((sn.joy_shift[k] >> 15) << i);
+			sn.joy_shift[k] = (uint16_t)(sn.joy_shift[k] << 1 | 1);
+		}
+	}
+	return v;
+}
+
+static uint8_t cpu_reg_read(unsigned o)
+{
+	uint8_t v;
+
+	if (o >= 0x4300 && o < 0x4380) {
+		const dma_t *d = &sn.dma[o >> 4 & 7];
+
+		switch (o & 15) {
+		case 0: return d->param;
+		case 1: return d->port;
+		case 2: return (uint8_t)d->a;
+		case 3: return (uint8_t)(d->a >> 8);
+		case 4: return d->bank;
+		case 5: return (uint8_t)d->count;
+		case 6: return (uint8_t)(d->count >> 8);
+		case 7: return d->ibank;
+		case 8: return (uint8_t)d->table;
+		case 9: return (uint8_t)(d->table >> 8);
+		case 10: return d->lines;
+		case 11: case 15: return d->unused;
+		default: return sn.mdr;
+		}
+	}
+	switch (o) {
+	case 0x4016: return (uint8_t)((sn.mdr & 0xfc) | joypad_bit(0));
+	case 0x4017: return (uint8_t)((sn.mdr & 0xe0) | 0x1c | joypad_bit(1));
+	case 0x4210:
+		v = (uint8_t)(sn.nmi_flag << 7 | (sn.mdr & 0x70) | 2);
+		sn.nmi_flag = 0;
+		return v;
+	case 0x4211:
+		v = (uint8_t)(sn.irq_flag << 7 | (sn.mdr & 0x7f));
+		sn.irq_flag = 0;
+		return v;
+	case 0x4212:
+		return (uint8_t)(sn.vblank << 7 | (sn.h >= H_BLANK || sn.h < H_OVER) << 6 | (sn.mdr & 0x3e) | sn.joy_busy);
+	case 0x4213: return sn.wrio;
+	case 0x4214: return (uint8_t)sn.quotient;
+	case 0x4215: return (uint8_t)(sn.quotient >> 8);
+	case 0x4216: return (uint8_t)sn.product;
+	case 0x4217: return (uint8_t)(sn.product >> 8);
+	}
+	if (o >= 0x4218 && o < 0x4220)
+		return (uint8_t)(sn.joy[(o - 0x4218) >> 1] >> (o & 1 ? 8 : 0));
+	return sn.mdr;
+}
+
+static void cpu_reg_write(unsigned o, uint8_t v)
+{
+	int was = sn.nmi_flag && sn.nmitimen & 0x80;
+
+	if (o >= 0x4300 && o < 0x4380) {
+		dma_t *d = &sn.dma[o >> 4 & 7];
+
+		switch (o & 15) {
+		case 0: d->param = v; break;
+		case 1: d->port = v; break;
+		case 2: d->a = (uint16_t)((d->a & 0xff00) | v); break;
+		case 3: d->a = (uint16_t)((d->a & 0xff) | v << 8); break;
+		case 4: d->bank = v; break;
+		case 5: d->count = (uint16_t)((d->count & 0xff00) | v); break;
+		case 6: d->count = (uint16_t)((d->count & 0xff) | v << 8); break;
+		case 7: d->ibank = v; break;
+		case 8: d->table = (uint16_t)((d->table & 0xff00) | v); break;
+		case 9: d->table = (uint16_t)((d->table & 0xff) | v << 8); break;
+		case 10: d->lines = v; break;
+		case 11: case 15: d->unused = v; break;
+		}
+		return;
+	}
+	switch (o) {
+	case 0x4016:
+		if (sn.joy_strobe && !(v & 1))
+			for (int i = 0; i < 4; i++)
+				sn.joy_shift[i] = sn.joy_in[i];
+		sn.joy_strobe = v & 1;
+		break;
+	case 0x4200:
+		sn.nmitimen = v;
+		if (!(v & 0x30))
+			sn.irq_flag = 0;
+		nmi_line(was);
+		irq_plan();
+		break;
+	case 0x4201:
+		if (sn.wrio & 0x80 && !(v & 0x80))
+			ppu_latch();
+		sn.wrio = v;
+		break;
+	case 0x4202: sn.wrmpya = v; break;
+	case 0x4203:
+		sn.math_a = sn.wrmpya;
+		sn.math_b = v;
+		sn.math_div = 0;
+		sn.math_left = 8;
+		sn.quotient = v;
+		sn.product = 0;
+		break;
+	case 0x4204: sn.dividend = (uint16_t)((sn.dividend & 0xff00) | v); break;
+	case 0x4205: sn.dividend = (uint16_t)((sn.dividend & 0xff) | v << 8); break;
+	case 0x4206:
+		sn.math_b = v;
+		sn.math_div = 1;
+		sn.math_left = 16;
+		sn.quotient = 0;
+		sn.product = sn.dividend;
+		break;
+	case 0x4207: sn.htime = (uint16_t)((sn.htime & 0x100) | v); irq_plan(); break;
+	case 0x4208: sn.htime = (uint16_t)((sn.htime & 0xff) | (v & 1) << 8); irq_plan(); break;
+	case 0x4209: sn.vtime = (uint16_t)((sn.vtime & 0x100) | v); break;
+	case 0x420a: sn.vtime = (uint16_t)((sn.vtime & 0xff) | (v & 1) << 8); break;
+	case 0x420b:
+		sn.dma_on = v;
+		sn.dma_wait = v ? 2 : 0;	/* one more cycle of the processor comes first */
+		break;
+	case 0x420c: sn.hdmaen = v; break;
+	case 0x420d:
+		if ((sn.memsel ^ v) & 1) {
+			sn.memsel = v & 1;
+			snes_map();
+		}
+		break;
+	}
+}
+
+/* ---------------------------------------------------------------- the two busses */
+
+static uint8_t b_read(unsigned port)
+{
+	int v = -1;
+
+	if (port < 0x40)
+		v = ppu_read(port);
+	else if (port < 0x80)
+		v = apu_read(port & 3);
+	else if (port == 0x80) {
+		v = sn.wram[sn.wmadd];
+		sn.wmadd = (sn.wmadd + 1) & 0x1ffff;
+	}
+	return v < 0 ? sn.mdr : (uint8_t)v;
+}
+static void b_write(unsigned port, uint8_t v)
+{
+	if (port < 0x40)
+		ppu_write(port, v);
+	else if (port < 0x80)
+		apu_write(port & 3, v);
+	else if (port == 0x80) {
+		sn.wram[sn.wmadd] = v;
+		sn.wmadd = (sn.wmadd + 1) & 0x1ffff;
+	} else if (port == 0x81)
+		sn.wmadd = (sn.wmadd & 0x1ff00) | v;
+	else if (port == 0x82)
+		sn.wmadd = (sn.wmadd & 0x100ff) | (uint32_t)v << 8;
+	else if (port == 0x83)
+		sn.wmadd = (sn.wmadd & 0xffff) | (uint32_t)(v & 1) << 16;
+}
+
+/* every cycle begins here: the last look at the interrupts counts, so it is the one before the last cycle */
+static void cycle(unsigned n)
+{
+	bus_free(n);
+	sn.nmi_seen = sn.nmi_edge;
+	sn.irq_seen = sn.irq_flag && !(sn.cpu.p & FI);
+	if (sn.math_left)
+		math_cycle();
+	pass((int32_t)n);
+}
+static uint8_t bus_read(uint32_t a)
+{
+	const uint8_t *p = rd_page[a >> 13];
+	unsigned o = a & 0xffff;
+
+	if (p) {
+		cycle(page_clocks[a >> 13]);
+		return sn.mdr = p[a & 0x1fff];
+	}
+	cycle(clocks(a));
+	if (a & 0x400000)
+		return sn.mdr;
+	if (o >= 0x2100 && o < 0x2200)
+		return sn.mdr = b_read(o & 0xff);
+	if (o >= 0x4000 && o < 0x4400)
+		return sn.mdr = cpu_reg_read(o);
+	return sn.mdr;
+}
+static void bus_write(uint32_t a, uint8_t v)
+{
+	uint8_t *p = wr_page[a >> 13];
+	unsigned o = a & 0xffff;
+
+	cycle(p ? page_clocks[a >> 13] : clocks(a));
+	sn.mdr = v;
+	if (p)
+		p[a & 0x1fff] = v;
+	else if (a & 0x400000)
+		;
+	else if (o >= 0x2100 && o < 0x2200)
+		b_write(o & 0xff, v);
+	else if (o >= 0x4000 && o < 0x4400)
+		cpu_reg_write(o, v);
+}
+static void bus_idle(void) { cycle(6); }
+
+/* ---------------------------------------------------------------- running */
+
+static void step(void)
+{
+	ref_t *c = &sn.cpu;
+
+	if (c->stopped) {
+		cycle(6);
+		return;
+	}
+	if (c->waiting) {
+		if (!sn.nmi_edge && !sn.irq_flag) {
+			cycle(6);
+			return;
+		}
+		c->waiting = 0;
+		cycle(6);
+		cycle(6);
+	}
+	if (sn.nmi_seen) {
+		sn.nmi_seen = sn.nmi_edge = 0;
+		ref_interrupt(c, 1);
+		return;
+	}
+	if (sn.irq_seen) {
+		sn.irq_seen = 0;
+		ref_interrupt(c, 0);
+		return;
+	}
+	if (snes_trace)
+		snes_trace();
+	ref_step(c);
+}
+
+void snes_frame(void)
+{
+	sn.frame_done = 0;
+	while (!sn.frame_done)
+		step();
+}
+
+void snes_power(void)
+{
+	ref_t *c = &sn.cpu;
+
+	memset(&sn, 0, sizeof(sn));
+	memset(sn.wram, 0x55, sizeof(sn.wram));
+	memset(sn.sram, 0xff, sizeof(sn.sram));
+	sn.wrio = 0xff;
+	sn.wrmpya = 0xff;
+	sn.math_b = 0xff;
+	sn.dividend = 0xffff;
+	sn.htime = sn.vtime = 0x1ff;
+	memset(sn.dma, 0xff, sizeof(sn.dma));
+	for (int i = 0; i < 8; i++)
+		sn.dma[i].ended = sn.dma[i].transfer = 0;
+	sn.irq_h = -1;
+	sn.refresh = 538;
+	ppu_power();
+	apu_power();
+	snes_map();
+	plan();
+	c->e = 1;
+	c->p = FM | FX | FI;
+	c->s = 0x1ff;
+	/* the reset is an interrupt that writes nothing */
+	bus_read(0);
+	bus_idle();
+	for (int i = 0; i < 3; i++) {
+		bus_read(c->s);
+		c->s = (uint16_t)(0x100 | ((c->s - 1) & 0xff));
+	}
+	c->pc = bus_read(0xfffc);
+	c->pc |= (uint16_t)(bus_read(0xfffd) << 8);
+}
