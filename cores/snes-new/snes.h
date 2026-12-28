@@ -12,6 +12,7 @@
 #define SNES_H
 #include <stdint.h>
 #include "cpu.h"
+#include "spc.h"
 
 #define SRAM_MOST (128 * 1024)
 
@@ -25,6 +26,41 @@ typedef struct {
 	uint8_t lines, unused;		/* 43xA, 43xB */
 	uint8_t ended, transfer;	/* HDMA: over for this picture; does something in this line */
 } dma_t;
+
+/* the sound side: its processor, timers and ports */
+typedef struct {
+	spc_t cpu;
+	uint32_t seen, rest;		/* sn.clock when the two sides last met; what was left of a cycle */
+	uint32_t clock;			/* cycles since power on, 32 for each sample */
+	uint8_t cycle, got[16];		/* cycles of the present instruction that are over, and what they read */
+	uint8_t in[4], out[4];		/* 2140-3: from the 65816, to the 65816 */
+	uint8_t control, dsp_at, aux[2];	/* F1, F2, F8-9 */
+	uint8_t div[3], count[3], timer[3];	/* FA-FC, how far, FD-FF */
+	uint8_t ram[65536];
+} apu_t;
+
+typedef struct {
+	uint16_t block;			/* where the 9 bytes begin */
+	uint8_t part;			/* the four samples of them that are decoded next, 0-3 */
+	uint8_t phase, start;		/* RELEASE...; samples until a voice that was just started is heard */
+	uint16_t at;			/* place between the samples, 1000h each, below 4000h */
+	int16_t s[8];			/* 15 bits; the oldest first */
+	int16_t level, bent;		/* envelope; the same as it was before it was cut off */
+	int16_t out;			/* 15 bits, after the envelope */
+} voice_t;
+
+typedef struct {
+	uint8_t reg[128];
+	voice_t v[8];
+	uint8_t kon, half;		/* KON as it was written; every other sample */
+	uint16_t tick;			/* what all rates are counted from */
+	int16_t noise;
+	uint8_t esa;			/* ESA, one sample later */
+	uint16_t echo_at, echo_size;	/* in samples */
+	int16_t fir[2][8];
+	uint8_t fir_at;
+	int32_t sum[2], echo[2], heard[2];	/* sums of the voices; what the filter gave */
+} dsp_t;
 
 typedef struct {
 	/* the processor and the time */
@@ -63,8 +99,8 @@ typedef struct {
 	uint16_t hv_h, hv_v;
 	uint8_t hv_flip, hv_latched, bus1, bus2, obj_over;
 
-	uint8_t apu_in[4], apu_out[4];	/* 2140-3: from the 65816, to the 65816 */
-	uint8_t apu_boot;
+	apu_t apu;
+	dsp_t dsp;
 
 	uint8_t oam[544];
 	uint8_t cgram[512];
@@ -105,4 +141,13 @@ void ppu_vblank(void);
 uint8_t apu_read(unsigned port);
 void apu_write(unsigned port, uint8_t v);
 void apu_power(void);
+void apu_run(void);				/* up to now */
+#define SOUND_MOST 2048				/* samples; what does not fit is lost */
+extern int16_t snes_sound[SOUND_MOST][2];	/* left and right, 32,000 a second */
+extern unsigned snes_sounds;			/* whoever takes them sets it to 0 */
+
+void dsp_power(void);
+void dsp_cycle(void);				/* one of the 32 cycles of a sample is over: sn.apu.clock */
+uint8_t dsp_read(unsigned reg);
+void dsp_write(unsigned reg, uint8_t v);
 #endif

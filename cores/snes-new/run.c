@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: MIT
  *
- * run.c: runs a game file on a computer, without picture and sound.
+ * run.c: runs a game file on a computer, without a picture.
  *
- *   run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-b FRAME:BUTTONS]...
+ *   run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-w FILE] [-b FRAME:BUTTONS]...
  *
  *   -t   a line for each instruction of these frames: bank and address, registers, line and clock
  *   -x   the text on the screen, as far as the first map holds plain letters (the programs of PeterLemon/SNES)
  *   -m   writes a sum of each memory for each frame: frame, wram, vram, cgram, oam
  *   -d   writes WRAM and VRAM after each frame, 196,608 bytes
+ *   -w   writes the sound to a file: a WAV of 32,000 samples a second, two channels
  *   -b   from this frame on, these buttons are down (hex, as in 4218)
  */
 #include <stdio.h>
@@ -64,17 +65,37 @@ static void screen(int last)
 	if (last)
 		printf("%s", now);
 }
+static void le(FILE *f, uint32_t v, int bytes)
+{
+	for (; bytes--; v >>= 8)
+		fputc((int)(v & 0xff), f);
+}
+static void wav(FILE *f, uint32_t bytes)
+{
+	fwrite("RIFF", 1, 4, f);
+	le(f, 36 + bytes, 4);
+	fwrite("WAVEfmt ", 1, 8, f);
+	le(f, 16, 4);
+	le(f, 1, 2);
+	le(f, 2, 2);
+	le(f, 32000, 4);
+	le(f, 128000, 4);
+	le(f, 4, 2);
+	le(f, 16, 2);
+	fwrite("data", 1, 4, f);
+	le(f, bytes, 4);
+}
 int main(int n, char **v)
 {
 	unsigned frames = 60, from = 1, to = 0, nb = 0, text = 0;
 	struct { unsigned frame, mask; } b[64];
-	FILE *f, *m = NULL, *d = NULL;
+	FILE *f, *m = NULL, *d = NULL, *w = NULL;
 	uint8_t *rom;
 	long size;
 	const char *why;
 
 	if (n < 2 || !(f = fopen(v[1], "rb"))) {
-		fprintf(stderr, "run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-b FRAME:BUTTONS]...\n");
+		fprintf(stderr, "run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-w FILE] [-b FRAME:BUTTONS]...\n");
 		return 2;
 	}
 	fseek(f, 0, SEEK_END);
@@ -97,7 +118,10 @@ int main(int n, char **v)
 			m = fopen(v[++i], "w");
 		else if (!strcmp(v[i], "-d"))
 			d = fopen(v[++i], "wb");
-		else if (!strcmp(v[i], "-b") && nb < 64 && sscanf(v[++i], "%u:%x", &b[nb].frame, &b[nb].mask) == 2)
+		else if (!strcmp(v[i], "-w")) {
+			if ((w = fopen(v[++i], "wb")))
+				wav(w, 0);
+		} else if (!strcmp(v[i], "-b") && nb < 64 && sscanf(v[++i], "%u:%x", &b[nb].frame, &b[nb].mask) == 2)
 			nb++;
 	}
 	if ((why = cart_load(rom, (uint32_t)size))) {
@@ -111,6 +135,12 @@ int main(int n, char **v)
 				sn.joy_in[0] = (uint16_t)b[k].mask;
 		snes_trace = i >= from && i <= to ? line : NULL;
 		snes_frame();
+		if (w)
+			for (unsigned k = 0; k < snes_sounds; k++) {
+				le(w, (uint16_t)snes_sound[k][0], 2);
+				le(w, (uint16_t)snes_sound[k][1], 2);
+			}
+		snes_sounds = 0;
 		if (text)
 			screen(0);
 		if (d) {
@@ -127,6 +157,13 @@ int main(int n, char **v)
 	       sn.cpu.stopped ? " (stopped)" : "", sn.reg[0] >> 7);
 	if (d)
 		fclose(d);
+	if (w) {
+		uint32_t bytes = (uint32_t)ftell(w) - 44;
+
+		rewind(w);
+		wav(w, bytes);
+		fclose(w);
+	}
 	if (m)
 		fclose(m);
 	free(rom);

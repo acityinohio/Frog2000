@@ -124,6 +124,7 @@ static void new_line(void)
 {
 	int len = line_clocks();
 
+	apu_run();
 	sn.h -= len;
 	/* the pause for the memory: a multiple of 8 clocks after the last one, as near to clock 536 as can be */
 	sn.refresh = 532 + (((sn.refresh - len - 532) % 8) + 8) % 8;
