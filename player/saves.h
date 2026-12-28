@@ -81,9 +81,9 @@
 #define FROG_SRAM_EDGE_CUTOFF 4u
 
 /* Before frog_sram_open: the ROM as it was read, NULL when the core reads it
- * itself.  A game known to have no battery although the core reports one (Star
- * Fox: the work memory of its Super FX chip) then never writes a save; one
- * that is there is still loaded and stays as it is. */
+ * itself.  A game known to have no battery although the core reports one (the
+ * work memory of a Super FX or SA-1 chip, as in Star Fox) then never writes a
+ * save; one that is there is still loaded and stays as it is. */
 void frog_sram_rom(int sys, const void *rom, size_t size);
 /* sys: frog_sys_t; key: save key; rom_path: --rom (frog2k stem); id: the
  * container identity (kind is set to SRAM here).  Loads or imports.

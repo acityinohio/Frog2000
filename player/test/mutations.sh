@@ -63,7 +63,7 @@
 #                     host; run.py slots, live and previewslow, gambatte)
 #   m84, m85          quick presses made from memory while the menu opens
 #                     (pausemenu_test, host)
-#   m86..m91          Star Fox has no battery, see the comments at each
+#   m86..m92          cartridges without a battery, see the comments at each
 #                     (run.py workram, snes9x2005)
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
@@ -601,6 +601,10 @@ runq m90-still-written snes9x2005 workram
 # m91: a save that is there is not loaded any more.
 mutate m91-old-not-loaded saves.c '	if (!total) {' '	if (!total || work_ram) {'
 runq m91-old-not-loaded snes9x2005 workram
+
+# m92: only the Super FX games are looked up, not those with an SA-1.
+mutate m92-no-sa1 saves.c '(p[0x7fd6] & 0xf0) != 0x30' '1'
+runq m92-no-sa1 snes9x2005 workram
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]

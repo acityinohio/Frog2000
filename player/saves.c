@@ -60,16 +60,26 @@ static struct {
 } lent;
 static char spare[FROG_PATH_MAX]; /* frog_sram_spare; empty: delete nothing */
 
-/* Star Fox has no battery.  Snes9x reports the work memory of its Super FX chip
- * as battery memory, and the game changes that all the time.  The CRC-32 of the
- * cartridges in No-Intro's list (without a copier header), and nothing less
- * exact: the header's type 0x13 is also in changed games that do save. */
+/* Cartridges with work memory for their chip (Super FX, SA-1) and no battery.
+ * Snes9x reports that memory as battery memory, and the games change it all the
+ * time.  The CRC-32 of the whole ROM (No-Intro, without a copier header), and
+ * nothing less exact: the header can say "no battery" in a game that does save.
+ * Only cartridges whose board is known to have none: Winter Gold has one,
+ * whatever some lists say, and of Doom and Dragon Ball Z: Hyper Dimension the
+ * Japanese boards are not known. */
 static const uint32_t no_battery[] = {
 	0x41a60b3f, 0xad668a41,             /* Star Fox (Japan), Rev 1 */
 	0x0bae0941, 0xb18676b2, 0x8fc4e6d0, /* Star Fox (USA), Rev 1, Rev 2 */
+	0xcd1f04b8,                         /* Super Star Fox Weekend (USA) */
 	0x865f1a71, 0xba64da2b,             /* Starwing (Europe), Rev 1 */
 	0xb48ca238,                         /* Starwing (Germany) */
 	0x17c8fe56, 0xb25f606a,             /* Starwing Competition (Europe), (Germany) */
+	0x360243e4, 0x09e85ea6,             /* Doom (Europe), (USA) */
+	0xc6867604, 0x31b1ad00, 0x51e8a19c, /* Vortex (Europe), (USA), (Japan) */
+	0x9dbc2330, 0x61a86c7f,             /* Dirt Trax FX (Europe), (USA) */
+	0x0354f4b1,                         /* Dirt Racer (Europe) */
+	0xa6dc166b,                         /* Dragon Ball Z: Hyper Dimension (France) */
+	0xfc633ecb,                         /* Super Bomberman: Panic Bomber W (Japan) */
 };
 static int work_ram; /* frog_sram_rom: the game is one of these */
 
@@ -209,8 +219,8 @@ void frog_sram_rom(int sys, const void *rom, size_t size)
 		p += 512;
 		size -= 512;
 	}
-	/* 1 MiB with a Super FX chip: no other game is read a second time */
-	if (size != 1u << 20 || (p[0x7fd6] & 0xf0) != 0x10)
+	/* Super FX or SA-1; no other game is read a second time */
+	if (size < 0x8000 || ((p[0x7fd6] & 0xf0) != 0x10 && (p[0x7fd6] & 0xf0) != 0x30))
 		return;
 	crc = frog_crc32(0, p, size);
 	for (i = 0; i < sizeof(no_battery) / sizeof(no_battery[0]); i++)
