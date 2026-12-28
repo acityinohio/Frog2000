@@ -1,10 +1,12 @@
 Free homebrew games the benchmark lists and tests use
 =====================================================
 
-They are not in this repository. Get each from its author at the URL given;
-SHA256SUMS has the checksums of the builds the tests were written with.
+They are not in this repository. `tools/fetch.sh --tests` gets all of them into
+build/roms. SHA256SUMS has the checksums of the builds the tests were written
+with, tools/pr-roms.tsv the address of each build. The URLs here say who made a
+game and where its licence is.
 
-  nes/super_tilt_bro_E.nes   Super Tilt Bro. (sgadrat)           WTFPL
+  nes/super_tilt_bro.nes     Super Tilt Bro. 1.0 (sgadrat)       WTFPL
       https://github.com/sgadrat/super-tilt-bro/blob/master/LICENSE
   nes/thwaite.nes            Thwaite v0.04 (Damian Yerrick)      GPLv3+ (parts zlib-like)
       https://github.com/pinobatch/thwaite-nes (README.md)

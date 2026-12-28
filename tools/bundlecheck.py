@@ -24,7 +24,7 @@ OWN = re.compile(r"""README-Frog2000\.txt
 |system/cores/frog2000-\w+
 |system/fallback/BISRV\.ASD
 |system/licenses/[\w.-]+\.txt
-|system/titles/(gb|gbc|gba|nes|snes|genesis)\.db""", re.X | re.I)
+|system/titles/(gb|gbc|gba|nes|snes|genesis|sms|gg)\.db""", re.X | re.I)
 
 
 BENCH = re.compile(r"bench/([\w-]+\.fbench|README-bench\.txt|bin/frogbench-[\w-]+)", re.I)

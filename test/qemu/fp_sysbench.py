@@ -43,7 +43,7 @@ R_RES = re.compile(r"^# result job=(\d+) status=(\S+) mean_ms=(\S+) speed_pct=(\
 FOLDER = {"snes": "snes", "gameboy advance": "gba", "sega genesis": "genesis", "nes": "nes",
           "gameboy": "gb", "gameboy color": "gbc",
           # the short aliases of bench/homebrew.fbench
-          "gb": "gb", "gbc": "gbc", "gba": "gba", "genesis": "genesis"}
+          "gb": "gb", "gbc": "gbc", "gba": "gba", "genesis": "genesis", "sms": "sms", "gg": "gg"}
 
 
 def results(path):

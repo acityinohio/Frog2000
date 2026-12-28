@@ -28,6 +28,9 @@
 #     avvsram   no-draw lines leave out DrawLayer's VSRAM scratch store
 #               (column vscroll) -> gate E's state check must fail on
 #               test/mkcolscroll.py's cartridge
+#     ggpan     the mono mix ignores the sides of the Game Gear's tones
+#               (PicoDrive's own mono) -> gate A must fail on the Game Gear
+#               cartridge of test/mksmsrom.py
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
@@ -54,6 +57,9 @@ for n in $NAMES; do
 	case $n in
 	panblind) R=${ROMS:-$OUT/small/pdgate/fmpan.bin}
 		python3 -I "$HERE/test/mkfmrom.py" "$OUT/small/pdgate/fmpan.bin" >/dev/null ;;
+	ggpan) R=${ROMS:-$OUT/small/pdgate/gamegear.gg}
+		mkdir -p "$OUT/small/pdgate"
+		python3 -I "$HERE/test/mksmsrom.py" "$OUT/small/pdgate/gamegear.gg" >/dev/null ;;
 	avright|avrows|avclip) R=${ROMS:-$OUT/small/pdgate/videdge.bin}
 		mkdir -p "$OUT/small/pdgate"
 		python3 -I "$HERE/test/mkvidedge.py" "$OUT/small/pdgate/videdge.bin" >/dev/null ;;

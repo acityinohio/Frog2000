@@ -20,6 +20,7 @@
 # targets are 0x1174 -> 0x1168 and 0x0c20 -> 0x0c14; every core and data target is unchanged (met in 7 links).
 # Round 10 (0031 to 0036, layout/round10): every target met unchanged in 8 links, with GSU_JIT_PAD=7028 (`test/gsujit.sh pad`) and
 # FROGOS_SA1_POST=3420.  Not met: look at GSU_JIT_PAD first, 0031's code changed its size twice.
+# 0037 (the loader is 152 bytes larger): every target met unchanged in 8 links, with FROGOS_SA1_POST=3280.
 modulus 8192
 reference frogbench-snes9x2005-r13pinref
 # pad  section  anchor  target (address mod modulus in the reference build)

@@ -29,6 +29,7 @@ moved aside when it starts and moved back on SKIP); the SKIP line goes to
 last-skip.txt next to them.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -56,12 +57,13 @@ TEST_ROMS = os.environ.get("FROG2000_TEST_ROMS",
                            FROG2000 + "/build/roms")
 GUEST_BIN = os.path.join(TEST_OUT, "bin")
 CORES = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes": "quicknes",
-         "snes": "snes9x2005", "genesis": "picodrive"}
-SYSTEMS = ["gb", "gbc", "gba", "nes", "snes", "genesis"]
-# One homebrew ROM per system (relative to TEST_ROMS).
+         "snes": "snes9x2005", "genesis": "picodrive", "sms": "picodrive", "gg": "picodrive"}
+SYSTEMS = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg"]
+# One homebrew ROM per system (relative to TEST_ROMS); for the last two a
+# cartridge that rom_file() makes.
 ROM_FOR = {"gb": "gb/tobu.gb", "gbc": "gbc/ucity.gbc", "gba": "gba/tigermoth-20210617-jamedition.gba",
            "nes": "nes/thwaite.nes", "snes": "snes/gothicvania.sfc",
-           "genesis": "genesis/dragons_castle_witch.bin"}
+           "genesis": "genesis/dragons_castle_witch.bin", "sms": "sms/phases.sms", "gg": "gg/phases.gg"}
 
 # Product markers (docs/design.md §3.2, §5, §6).
 M_INIT_LAUNCHER = r"frog2000: init launcher t_ms=(\d+)"
@@ -362,15 +364,28 @@ def make_art(path, label, seed=0):
     return path
 
 
+def rom_file(system):
+    """The test ROM of a system on this computer."""
+    if system not in ("sms", "gg"):
+        p = os.path.join(TEST_ROMS, ROM_FOR[system])
+        if not os.path.isfile(p):
+            raise Skip("test ROM missing: %s" % p)
+        return p
+    p = scratch("made", ROM_FOR[system])
+    if not os.path.isfile(p):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        subprocess.run([sys.executable, "-I", FROG2000 + "/cores/picodrive/test/mksmsrom.py", p], check=True,
+                       stdout=subprocess.DEVNULL)
+    return p
+
+
 def rom_overlay(systems=SYSTEMS, art_for=(), zip_rom=False):
     """/rom/<sys>/ with one homebrew ROM each (from TEST_ROMS), box art for
     the systems in art_for, and optionally a .zip ROM (nes)."""
     import zipfile
     d = overlay("roms")
     for s in systems:
-        src = os.path.join(TEST_ROMS, ROM_FOR[s])
-        if not os.path.isfile(src):
-            raise Skip("test ROM missing: %s" % src)
+        src = rom_file(s)
         name = os.path.basename(src)
         put(d, "rom/%s/%s" % (s, name), src=src)
         if s in art_for:
@@ -540,10 +555,17 @@ def goto_game(sc, m, key, max_moves=40):
     raise Fail("game %s not reached (last %s)" % (key, cur.text if cur else None))
 
 
-def launch(sc, m, sys_id, key):
-    """SYSTEMS -> <sys_id> -> <key> -> A.  Returns the launch Match."""
+def launch(sc, m, sys_id, key, identified=False):
+    """SYSTEMS -> <sys_id> -> <key> -> A.  Returns the launch Match.
+    identified: first wait until the launcher knows which game it is, so
+    that the list shot is the list as it stays (before that the art slot
+    has the "checking" icon), for scenarios that compare it later."""
     open_system(sc, m, sys_id)
-    goto_game(sc, m, key)
+    cur = goto_game(sc, m, key)
+    if identified and cur.group(4) == "pending":
+        # the launcher prints this after it has drawn the frame
+        wait_or_fail(m, r'frog2000: screen=games sys=%s sel=\d+ key="%s" art=(?:loaded|missing)'
+                     % (sys_id, re.escape(key)), STEP_TIMEOUT, since=cur.line.idx)
     # The list as it is before A: first_frame() requires the player's frame
     # to differ from it.
     m.list_shot = m.screendump("%s-%s-list.png" % (sys_id, key), freeze=True)

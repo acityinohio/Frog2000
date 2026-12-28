@@ -4,7 +4,7 @@
  *
  *   header      y 0-19 FROG_C_HEADER, title (6,2) 8x16, battery icon (292,5),
  *               "n/N" right-aligned before the icon (right edge x=286)
- *   SYSTEMS     rows of 28 px from y=22 (7 rows end at y=217): 24x24 icon at
+ *   SYSTEMS     7 rows of 28 px from y=22 to 217, more scroll: 24x24 icon at
  *               (10,row+2), title 12x24 at (44,row+2), ROM count 8x16 DIM
  *               right-aligned to x=312; selection bar FROG_C_SEL
  *   GAME LIST   11 rows x 17 px at y=26..212, x 0-167, text 8x16 at x=4, 20
@@ -64,13 +64,13 @@ static const char *row_title(int id)
 	return id == L_SYS_BENCH ? "Benchmark" : frog_systems[id].title;
 }
 
-void ui_systems(frog_canvas_t *c, const sysrow_t *rows, int nrows, int sel)
+void ui_systems(frog_canvas_t *c, const sysrow_t *rows, int nrows, int top, int sel)
 {
 	int i;
 
 	frog_fill(c, 0, L_HEADER_H, FROG_SCREEN_W, FROG_SCREEN_H - L_HEADER_H, FROG_C_BG);
-	for (i = 0; i < nrows && i < L_ROWS_MAX; i++) {
-		int y = L_SYS_Y0 + i * L_SYS_ROW_H, pad = (L_SYS_ROW_H - L_ICON) / 2;
+	for (i = top; i < nrows && i < top + L_SYS_ROWS; i++) {
+		int y = L_SYS_Y0 + (i - top) * L_SYS_ROW_H, pad = (L_SYS_ROW_H - L_ICON) / 2;
 		char num[16];
 
 		if (i == sel)

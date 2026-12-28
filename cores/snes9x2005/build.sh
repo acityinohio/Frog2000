@@ -66,7 +66,7 @@ SHIPPED_RUNG=L2
 SHIPPED_SKIP=
 RUNG=${RUNG:-$SHIPPED_RUNG}
 DEFS_GIVEN=${FROG2000_DEFS+1}
-FROG2000_DEFS=${FROG2000_DEFS--DGSU_ASM -DCPU_GEN_ASM -DSPC_CATCHUP -DM7_ASM -DFR_ENGINE -DFR_M2 -DFR_M7 -DFR_M7M -DFR_SOBJ -DFR_LAYPRE=2904 -DFR_LAYM7=128 -DFR_LAYPAD=5088 -DGEN_ASM_PAD=3016 -DWAIT_SKIP -DFROGOS_SA1_IDLE -DFROGOS_SPC_ASM -DFROGOS_SA1_PAD=232 -DFROGOS_SA1_POST=3420 -DGSU_JIT -DGSU_RUN_SIZE=14496 -DGSU_JIT_PAD=7028 -DGSU_JIT_DPAD=832 -DGSU_JIT_MAXI=96}
+FROG2000_DEFS=${FROG2000_DEFS--DGSU_ASM -DCPU_GEN_ASM -DSPC_CATCHUP -DM7_ASM -DFR_ENGINE -DFR_M2 -DFR_M7 -DFR_M7M -DFR_SOBJ -DFR_LAYPRE=2904 -DFR_LAYM7=128 -DFR_LAYPAD=5088 -DGEN_ASM_PAD=3016 -DWAIT_SKIP -DFROGOS_SA1_IDLE -DFROGOS_SPC_ASM -DFROGOS_SA1_PAD=232 -DFROGOS_SA1_POST=3280 -DGSU_JIT -DGSU_RUN_SIZE=14496 -DGSU_JIT_PAD=7028 -DGSU_JIT_DPAD=832 -DGSU_JIT_MAXI=96}
 DEF_ORDER=$HERE/layout/snes9x2005.order
 SKIP=$SHIPPED_SKIP; P0004=
 if [ "$RUNG" != "$SHIPPED_RUNG" ]; then
@@ -134,10 +134,12 @@ for p in $EXTRA; do
 done
 APPLIED=${APPLIED#,}
 
+# GIT_VERSION: the Makefile would put the commit of the repository around $TREE into the core, and
+# the md5 sum in tools/build-card.sh would fit no build but one outside a checkout.
 LATE="$(core_flags O2) -DSF2000_NOMMU -DLAGFIX -fno-builtin $DEFS_USED"
 LATE_FLAGS=$LATE CFLAGS="$(core_flags O2) -DSF2000_NOMMU" \
 	make -s -C "$TREE" platform=unix STATIC_LINKING=1 \
-	CC="$WRAP/gcc" CXX="$WRAP/g++" AR="${X}ar" fpic= TARGET="$TREE/core.a" -j"${JOBS:-4}" \
+	CC="$WRAP/gcc" CXX="$WRAP/g++" AR="${X}ar" fpic= GIT_VERSION='" unknown"' TARGET="$TREE/core.a" -j"${JOBS:-4}" \
 	>"$TREE/build.log" 2>&1 || { tail -40 "$TREE/build.log" >&2; exit 1; }
 # Our own files must build without warnings (docs/design.md §10); upstream's are not ours.
 if grep -E 'warning:' "$TREE/build.log" | grep -Eq 'frog2000_|cpu_trace|apu_trace|cpu_gen'; then

@@ -1,0 +1,56 @@
+Frog2000: Game Gear sound sides in the mono mix (FROGOS_MONO_PSG, on by default in cores/picodrive/build.sh)
+
+A Game Gear program puts each of its four tones on the left, on the right or
+on both (port 6).  Upstream's mono path ignores that and plays every tone at
+full level, also one that is on neither side.  Here the mono sample is
+(L+R)/2 of the stereo output, as 0001 does it for the Genesis.  Only the Game
+Gear writes port 6: with all tones on both sides, always so on the Genesis
+and the Master System, the output is the same as before.
+
+The define makes SN76496Update shorter; filler keeps the section's size, so
+that no other function moves (layout/picodrive.order was made for these
+places).
+
+Part of PicoDrive, licensed under the terms of the MAME license (see
+COPYING in the PicoDrive tree); this patch carries the same licence.
+
+--- a/pico/sound/sn76496.c
++++ b/pico/sound/sn76496.c
+@@ -203,7 +203,11 @@
+ 		if (R->Output[3]) vol[3] -= R->Count[3];
+ 
+ 		length--;
++#ifdef FROGOS_MONO_PSG
++		if (R->Panning == 0xff) { /* frog2000: mono knows the sides, below */
++#else
+ 		if (R->Panning == 0xff || !stereo) {
++#endif
+ 			unsigned int out =
+ 				vol[0] * R->Volume[0] + vol[1] * R->Volume[1] +
+ 				vol[2] * R->Volume[2] + vol[3] * R->Volume[3];
+@@ -227,12 +231,25 @@
+ 
+ 			outl /= STEP; // will be optimized to shift; max 0x4800 = 18432
+ 			outr /= STEP; // will be optimized to shift; max 0x4800 = 18432
++#ifdef FROGOS_MONO_PSG
++			if (!stereo) { /* frog2000: (L+R)/2 of the stereo output */
++				*buffer++ += (outl + outr) >> 1;
++				continue;
++			}
++#endif
+ 			*buffer++ += outl;
+ 			*buffer++ += outr;
+ 		}
+ 	}
+ }
+ 
++#if defined(FROGOS_MONO_PSG) && defined(__mips__)
++/* frog2000: the define makes the function above 32 bytes shorter.  Fill them
++ * up, so that every other function keeps its place in the instruction cache
++ * (cores/picodrive/README.md "I-cache order"). */
++__asm__(".section .text.SN76496Update,\"ax\",@progbits\n\t.space 32\n\t.previous");
++#endif
++
+ void SN76496Config(int panning)
+ {
+ 	struct SN76496 *R = &ono_sn;
