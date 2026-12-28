@@ -56,9 +56,8 @@ until the game sets the sides again.
 Hidden frames are drawn and not shown on these two systems (0003 is for the
 Genesis), which costs time and never changes a picture.
 
-Speed: 2.7 to 3.9 million cycles a frame, about 3 to 4.3 ms of the 16.7 ms there are
-(`test/speed.sh`, four free games and the two generated cartridges, warmup 300, 600
-frames; from the model, not measured on a console).
+Speed: 1.5 to 3.3 ms of the 16.7 ms a frame has (`tools/pr-speed.py faster`, six free
+games and the two battery cartridges; from the model, not measured on a console).
 
 ## Build
 

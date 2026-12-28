@@ -49,6 +49,8 @@ PLAYED = {'gb': ('shock-lobster.gb', CART), 'gbc': ('crossconnect.gbc', CART),
           'gba': ('meteorain-gba-jam-2021.gba', 'attack-on-voxelburg.gba'), 'nes': ('novathesquirrel.nes', CART),
           'snes': ('gothicvania.sfc', 'superbossgaiden.sfc'), 'genesis': ('miniplanets.bin', CART),
           'sms': ('gravitybeam.sms', CART), 'gg': (CART, CART)}         # (no free Game Gear game has a home we can fetch it from)
+RESTLESS = ('crossconnect.gbc', 'meteorain-gba-jam-2021.gba', 'attack-on-voxelburg.gba', 'novathesquirrel.nes', CART)
+#            these write their battery memory at every start, before anybody pressed a button; the others leave it alone
 SAVING = set(PLAYED)       # in every system at least one of them has a battery
 # files that the software may write on its own
 OWN = re.compile(r'system/(ui/ui\.dat|cache/(gb|gbc|gba|nes|snes|genesis|sms|gg)\.ids|frog2000-log\.txt)')
@@ -227,15 +229,16 @@ def tool(name):
 
 
 def programs(r):
-    """{system: [(name, bytes, one of our cartridges?)]}"""
+    """{system: [(name, bytes, one of our cartridges?, leaves its save alone at the start?)]}"""
     have = dict(tool('pr-speed').fetched(names={f for v in PLAYED.values() for f in v}))
     ours, out = tool('pr-carts').carts(), {}
     for sid, _, ext, _, _ in SYSTEMS:
         cart = [f for f in sorted(ours) if f.endswith('.' + ext)]
         out[sid] = []
         for f in PLAYED[sid]:
+            quiet = f not in RESTLESS
             f, own = (r.choice(cart), True) if f == CART else (f, False)
-            out[sid].append((f, ours[f][1] if own else open(have[f], 'rb').read(), own))
+            out[sid].append((f, ours[f][1] if own else open(have[f], 'rb').read(), own, quiet))
     return out
 
 
@@ -245,10 +248,10 @@ def make_card(r):
     os.makedirs(LOGS)
     have, played, first = programs(r), {}, WORK + '/first'
     for sid, folder, ext, core, abi in SYSTEMS:
-        for k, (f, data, own) in enumerate(have[sid]):
+        for k, (f, data, own, quiet) in enumerate(have[sid]):
             name = f'{k} {f.rsplit(".", 1)[0]} {r.randint(100, 999)}'
             put(f'rom/{folder}/{name}.{ext}', data, first)
-            played[f'{sid}/{name}'] = {'core': core, 'abi': abi, 'folder': folder, 'rom': f'{name}.{ext}', 'own': own}
+            played[f'{sid}/{name}'] = {'core': core, 'abi': abi, 'folder': folder, 'rom': f'{name}.{ext}', 'own': own, 'quiet': quiet}
     os.makedirs(first + '/system', exist_ok=True)
     link(first)
 
@@ -429,6 +432,8 @@ def test(seed, quiet=False):
                 may.setdefault(f'save/{d["key"]}.{e}', []).append(d)
         if d['saved'] or d['loaded']:
             may.setdefault(f'save/{d["key"]}.slt', []).append(d)
+        if played[d['key']]['quiet'] and min(dirty(d['log']), default=99) <= 30:
+            bad(f'{d["key"]}: the game does not have the battery save that is in its file ({d["log"]})')
         if by_itself(d):
             played[d['key']]['dirty'] = True
         if d['poked'] is not None or played[d['key']]['dirty']:
