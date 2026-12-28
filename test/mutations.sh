@@ -17,6 +17,9 @@
 #   m4..m6 abcheck abcheck_test.py against mutated copies of abcheck.py:
 #                  plain seq comparison (no wrap), payload CRC ignored,
 #                  header CRC ignored
+# Mutant of the screen code on the host (a sed copy of lib/src/frog_screen.c):
+#   m33 follow-stale  the search for the stream's edge keeps what it struck out
+#                  before a second slip -> follow-host.sh slips: slips in a row
 # Product mutations (one component of the image under test changed, the
 # rest byte-identical; made with tools/asdvariant.py):
 #   m7 init-reapdisarm   frog2000-init without the WDT0 disarm after the
@@ -187,6 +190,23 @@ abmut() { # name sed-expression
 abmut m4-seqwrap 's/^    return d != 0 and d < (1 << 63)$/    return a > b/'
 abmut m5-paycrc 's/^        x\["payload_crc_ok"\] = got == x\["crc"\]$/        x["payload_crc_ok"] = True/'
 abmut m6-hdrcrc 's/^    if want != got:$/    if False:/'
+
+flmut() { # name sed-expression
+	want "$1" || return 0
+	d=$OUT/test/mut-follow/$1
+	rm -rf "$d"
+	mkdir -p "$d/test"
+	cp -r "$FROG2000/lib" "$FROG2000/player" "$d/"
+	cp "$HERE/follow-host.sh" "$d/test/"
+	sed "$2" "$FROG2000/lib/src/frog_screen.c" >"$d/lib/src/frog_screen.c"
+	if cmp -s "$FROG2000/lib/src/frog_screen.c" "$d/lib/src/frog_screen.c"; then
+		echo "MUTATION $1 sed did not change frog_screen.c" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+		return 0
+	fi
+	mut "$1" 1 '^  FAIL: slip' env FROG2000="$d" FROG2000_OUT="$d/out" sh "$d/test/follow-host.sh" slips
+}
+flmut m33-follow-stale 's/^\t\tmemset(fo_may, 1, sizeof(fo_may));$/\t\t(void)0; \/* MUTANT *\//'
 
 # ---- product mutations -------------------------------------------------------
 PRODUCT="m7-init-reapdisarm m8-init-nodisarm m9-init-nolazytime m10-dev-nofb m11-init-wnohang
