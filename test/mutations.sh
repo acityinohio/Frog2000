@@ -78,6 +78,8 @@
 #   m29 launcher-nohandoff  the launcher shows and holds its splash also
 #                        when the screen never started the display -> os-nolit
 #                        [noscreen]: a 2 s splash hold nobody can see
+#   m30 launcher-noredraw  the launcher draws only the header after a game
+#                        -> s17: the list is not as before the launch
 # Kernel mutants (os/build.sh --without-patch=NNNN --placeholder: the
 # same sources minus one Frog2000 patch, in their own kernel directories, so
 # the production kernels are never touched; ccache keeps them short):
@@ -181,7 +183,7 @@ PRODUCT="m7-init-reapdisarm m8-init-nodisarm m9-init-nolazytime m10-dev-nofb m11
 m12-init-errbacklight m13-init-sdflag m16-init-sdgrace m17-screen-frog2k m18-screen-litboot
 m20-init-latecard m21-init-sddeadline m22-launcher-nohold m23-launcher-holdalways m24-init-noerrhold
 m25-launcher-nolitfallback m26-init-nobootrecord m27-launcher-logalways m28-launcher-logcreate
-m29-launcher-nohandoff"
+m29-launcher-nohandoff m30-launcher-noredraw"
 any_product=0
 for n in $PRODUCT; do want "$n" && any_product=1; done
 if [ "$any_product" = 1 ] && [ ! -f "$ASD" ]; then
@@ -348,6 +350,12 @@ elif [ "$any_product" = 1 ]; then
 		lmut m29-launcher-nohandoff 's/^\tB\.handoff = B\.lit_us .*;$/\tB.handoff = 1; \/* MUTANT *\//'; then
 		mut m29-launcher-nohandoff 1 'FAIL \[noscreen\]' env FROG2000_ASD="$MUT/m29-launcher-nohandoff.asd" \
 			python3 "$HERE/qemu/os_gates.py" nolit --name mut-m29-os-nolit
+	fi
+	if want m30-launcher-noredraw &&
+		lmut m30-launcher-noredraw '/^static void after_child(/,/^}$/s/^\tL\.dirty = D_ALL;$/\tL.dirty = D_HEADER; \/* MUTANT *\//'; then
+		mut m30-launcher-noredraw 1 'quit: the launcher list is on screen as before the launch' \
+			env FROG2000_ASD="$MUT/m30-launcher-noredraw.asd" FROG2000_LAUNCHER="$MUT/m30-launcher-noredraw" \
+			FROG2000_NAME_SUFFIX=-mut-m30 S17_SYSTEMS=gba S17_BENCH=0 S17_LEGACY=0 S17_STALL=0 python3 "$HERE/qemu/s17_display.py"
 	fi
 	if want m10-dev-nofb; then
 		if python3 "$FROG2000/tools/asdvariant.py" variant "$ASD" "$MUT/m10-dev-nofb.asd" --rm /dev/fb0 \

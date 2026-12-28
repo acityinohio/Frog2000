@@ -13,9 +13,9 @@ This page explains the kinds of tests and what each can and cannot say. The list
 | Simulated SF2000 | QEMU with the console's board | the whole card from power-on: menu, players, saves, sound driver, screen timing, power cuts | how it looks and sounds, true speed |
 | The console | an SF2000 | everything | it is slow to ask, and only a person can see and hear |
 
-The first three need `tools/fetch.sh --qemu --tests`. Some tests also want the free homebrew games of
-[bench/homebrew-roms](../bench/homebrew-roms) in `build/roms/<system>/`. They are not fetched for you; each has its
-own address and licence. Most tests without their input say SKIP, a few fail.
+The first three need `tools/fetch.sh --qemu --tests`. That also gets the free homebrew games of
+[bench/homebrew-roms](../bench/homebrew-roms) into `build/roms/<system>/`; each has its own licence, and none of
+them is in this repository. Most tests without their input say SKIP, a few fail.
 
 ## Bit-exact cores
 

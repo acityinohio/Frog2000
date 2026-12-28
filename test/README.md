@@ -43,7 +43,7 @@ OUT=build/out
   bench binaries (UI lane outputs), and a card tree in `$OUT/sd` from
   `tools/mksd.sh`.
 - **Test ROMs:** homebrew test ROMs in
-  `build/roms`.
+  `build/roms`, from `tools/fetch.sh --tests`.
   They are never copied into the repo.
 
 ### Inputs (environment)
