@@ -176,10 +176,12 @@ def driver(argv):
     did = {'key': mine, 'saved': [], 'loaded': [], 'poked': None, 'when': 0}
     env, s = {}, []
     if know:
-        turn = sum(1 for f in os.listdir(LOGS) if f.endswith('.run') and json.load(open(f'{LOGS}/{f}'))['key'] == mine)
+        runs = [json.load(open(f'{LOGS}/{f}')) for f in sorted(os.listdir(LOGS)) if f.endswith('.run')]
+        turns = [d for d in runs if d['key'] == mine]
         s, at = fiddle(r, 60, r.randint(260, 700))
-        slot = know['slot']
-        if turn == 0 or r.random() < .5:
+        # the menu opens on the slot that was used last: that of the card, or of the turn before this one
+        slot = turns[-1]['slot'] if turns else know['slot']
+        if not turns or r.random() < .5:
             # load the slot that was used last, then save into another one
             m, at = menu(at + 40, 'DOWN', 'A', 'UP', 'B')
             m = [x for x in m if x[1] != 'UP']
@@ -194,6 +196,7 @@ def driver(argv):
             s += m
             f, at = fiddle(r, at + 100, at + 300)
             s += f
+        did['slot'] = slot
         if know['battery'] and not know['own']:
             off, when = r.randrange(know['battery']), r.randint(100, 250)
             env['FROG_HOST_SRAM_POKE'] = f'{when}:{off}'
