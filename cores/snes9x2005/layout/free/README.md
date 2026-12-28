@@ -98,6 +98,7 @@ paused half of the time and `hshoot` is mostly its game-over screen.
 | `roms.tsv` | the programs. "open": a licence that lets everybody pass them on. "get": their authors offer them for download, nothing more is said; do not pass them on |
 | `scenes.tsv` | the scenes: program, frame, buttons, weight, what it exercises; and the commands for our own generators |
 | `fetch.sh` `scenes.sh` `train.sh` `measure.sh` | the steps above; each explains itself at the top |
+| `parts.sh` `parts.py` `wparts.c` | where a frame goes: instructions and cache misses of each part of the core (65816, picture, sound ...), for all frames and for the slowest 5 %. Needs `scenes.sh` and `padlink.sh`, about 3 minutes. Takes games of your own too (`JOBS_TSV`) |
 | `padlink.sh` `padlink.py` | the player with a given order file, the core at its reference place in the cache |
 | `movable.py` | which functions may move |
 | `jobs.py` `freestate.c` | the table of jobs for `../retrain/env.sh`; states of the scenes |
