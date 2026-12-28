@@ -80,7 +80,7 @@ For the tests also:
 
 ```sh
 sudo apt-get install ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev python3-venv
-tools/fetch.sh --qemu --tests       # emulators and free test programs: about 3.5 GB, 20 minutes
+tools/fetch.sh --qemu --tests       # emulators, free test programs and games: about 3.5 GB, 20 minutes
 ```
 
 Rebuild only what you changed. Steps, in their order: `titles lib cores launcher players
@@ -102,11 +102,9 @@ the compiler only in `build/in`; if you keep the sources somewhere else, make `b
 ## Test
 
 Quick loop, while you work. The tests run what is in `build/out`, so build first (above). All of them
-need `tools/fetch.sh --qemu --tests` once. The player's tests and `test/run-all.sh` also need
-
-- the free games of `bench/homebrew-roms/LICENSES.txt`, collected by hand into `build/roms/<system>/`
-  (check them with `cd build/roms && sha256sum -c ../../bench/homebrew-roms/SHA256SUMS`);
-- for the player's tests the benchmark programs: `tools/build-card.sh --dev --no-fetch bench`.
+need `tools/fetch.sh --qemu --tests` once; it also gets the free games of
+`bench/homebrew-roms/LICENSES.txt` into `build/roms/<system>/`. The player's tests also need the
+benchmark programs: `tools/build-card.sh --dev --no-fetch bench`.
 
 | Changed | Run | Time |
 |---|---|---|
@@ -114,7 +112,7 @@ need `tools/fetch.sh --qemu --tests` once. The player's tests and `test/run-all.
 | `launcher/` | `python3 launcher/test/run.py` | less than a minute |
 | `player/` | `sh player/test/gates.sh --no-clean` once (it also builds the test tools), then single tests: `python3 player/test/run.py --core gambatte --test pause` | about 25 minutes; then seconds |
 | a core | the gate named in `cores/<core>/README.md` | minutes to an hour |
-| anything on the card | `bash test/run-all.sh s01 s03` (also needs the free games) | a few minutes |
+| anything on the card | `bash test/run-all.sh s01 s03` | a few minutes |
 
 Before you hand in work:
 

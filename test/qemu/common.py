@@ -29,6 +29,7 @@ moved aside when it starts and moved back on SKIP); the SKIP line goes to
 last-skip.txt next to them.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -554,10 +555,17 @@ def goto_game(sc, m, key, max_moves=40):
     raise Fail("game %s not reached (last %s)" % (key, cur.text if cur else None))
 
 
-def launch(sc, m, sys_id, key):
-    """SYSTEMS -> <sys_id> -> <key> -> A.  Returns the launch Match."""
+def launch(sc, m, sys_id, key, identified=False):
+    """SYSTEMS -> <sys_id> -> <key> -> A.  Returns the launch Match.
+    identified: first wait until the launcher knows which game it is, so
+    that the list shot is the list as it stays (before that the art slot
+    has the "checking" icon), for scenarios that compare it later."""
     open_system(sc, m, sys_id)
-    goto_game(sc, m, key)
+    cur = goto_game(sc, m, key)
+    if identified and cur.group(4) == "pending":
+        # the launcher prints this after it has drawn the frame
+        wait_or_fail(m, r'frog2000: screen=games sys=%s sel=\d+ key="%s" art=(?:loaded|missing)'
+                     % (sys_id, re.escape(key)), STEP_TIMEOUT, since=cur.line.idx)
     # The list as it is before A: first_frame() requires the player's frame
     # to differ from it.
     m.list_shot = m.screendump("%s-%s-list.png" % (sys_id, key), freeze=True)

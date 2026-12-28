@@ -11,6 +11,10 @@ card: `/rom/<system>/`.
 | `SHA256SUMS` | The expected checksum of each ROM, as `<system>/<file>` paths (`gb/`, `gbc/`, `gba/`, `nes/`, `snes/`, `genesis/`). |
 | `LICENSES.txt` | Author, licence and source URL of each ROM. |
 
+`tools/fetch.sh --tests` gets all of them into `build/roms/<system>/`. It takes the address of each
+from `tools/pr-roms.tsv`, by its checksum, so a new game needs a line there too
+(`tools/fetch.sh --check` says if one is missing).
+
 Check a ROM directory laid out by system:
 
     cd /path/to/roms && sha256sum -c bench/homebrew-roms/SHA256SUMS

@@ -19,7 +19,9 @@ bash measure.sh $R/pl-old/frog2000-snes9x2005.debug $R/pl-new/frog2000-snes9x200
 
 If the new order is better:
 
-1. Copy `new.order` to `cores/snes9x2005/layout/snes9x2005.order` and build the core again.
+1. Copy `new.order` to `cores/snes9x2005/layout/snes9x2005.order` and build the core again. If `build.sh` says that the layout pins of the
+   benchmark are not met and the lines `fb .text` and `sys .text` are both N bytes too far, take N off `FROGOS_SA1_POST` in `../../build.sh`
+   and build once more. That pad lies behind all code that runs, so the order stays good; make the player's link of step 3 again with `padlink.sh`.
 2. Bring the core's gates and pins up to date (`../../README.md`). If the Super FX translator changed its size, `test/gsujit.sh pad`
    says the new `GSU_JIT_PAD`; with another pad, build and train again.
 3. Write a new reference for the player: `sh test/layout-player.sh -w $R/pl-new/frog2000-snes9x2005.debug > test/layout/snes9x2005.ref`.

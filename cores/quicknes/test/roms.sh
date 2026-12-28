@@ -4,7 +4,7 @@
 # test/roms.sh: writes the NES gate ROM list, one "KEY PATH" line per ROM,
 # to $OUT/small/quicknes/roms.list and prints its path.  No ROM is copied.
 #
-#   bench/*   frogbench SD card set (super_tilt_bro_E, thwaite)
+#   bench/*   frogbench SD card set (super_tilt_bro, thwaite)
 #   ntr/...   every .nes in christopherpow/nes-test-roms (git clone into
 #             $NES_ROMS_NTR, default build/ext/nes-test-roms),
 #             key = path below the clone without .nes

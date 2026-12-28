@@ -144,8 +144,9 @@ How to read this:
 The wanted differences from the original emulators: sound is made in mono for Game
 Boy, Genesis, Master System and Game Gear and at 32 kHz for the NES, because the console has one
 speaker; gpSP starts without its splash screen and keeps its sound clock running
-when a game is silent; and some effects in Mega Man X2 and X3 are now drawn as the
-real chip does.
+when a game is silent; some effects in Mega Man X2 and X3 are now drawn as the
+real chip does; and Super NES files whose header names the wrong kind of cartridge load, where the
+original emulator crashes or stays black.
 
 ## Installing
 

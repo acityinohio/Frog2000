@@ -1,0 +1,100 @@
+Frog2000 0037: no game file, however strange, crashes the core while it
+loads.
+
+Licence: distributed under the Snes9x licence of the tree it applies to (see
+copyright).
+
+The free game Rockfall did.  Its title, "ROCKFALL 29th Oct 1995", has 22
+letters; there is room for 21.  The last one, "5", is $35 and lies on the byte
+for the map type, where $35 means ExHiROM: more than 4 MB.  The core then
+swaps the parts of the file from "size minus 4 MB" on, and in a file of 384 KB
+that is 3.6 MB in front of the buffer.  All four faults are in the original
+Snes9x 2005, too:
+- LoadROM(), InitROM(): $25 and $35 count only for a file of more than 4 MB.
+  Smaller ones get the ordinary map, LoROM or HiROM, as the rest of the header
+  says.  The real machine never reads this byte: how a cartridge is wired
+  decides, and no ExHiROM board is needed for 4 MB or less.  Before, a small
+  LoROM file wrote outside the buffer, a file of exactly 4 MB divided by zero,
+  and a smaller HiROM file got a map of empty memory and stayed black.
+- LoadROM(): a file of less than 8 KB (without the copier's header) is refused.
+  Its size is rounded down to 0, and every map divides by it.
+- JumboLoROMMap(): the sum over all banks leaves out the banks that are the
+  DSP's.  Their entry in the map is a small number and no address.
+What differs: only files that crashed or stayed black before.  All others take
+the same way as before and get the same map.
+-DFROGOS_NO_LOAD_CHECKS gives the code without this patch, byte for byte.
+Gate: test/oddrom.sh (with mutants, test/oddmut/); hashes.
+
+diff -ru a/source/memmap.c b/source/memmap.c
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -617,6 +617,15 @@
+ }
+ #endif
+ 
++/* Frog2000 0037: map type $25 or $35 (ExHiROM) means a file of more than 4 MB.  Its first 4 MB are one
++ * part, the rest is the other: in a smaller file the size of that rest is zero or less.  The byte alone
++ * proves nothing: the end of a title that is too long lies there, and the letter "5" is $35. */
++#ifndef FROGOS_NO_LOAD_CHECKS
++#define FROG_EXHIROM_SIZE (Memory.CalculatedSize > 0x400000)
++#else
++#define FROG_EXHIROM_SIZE true
++#endif
++
+ /**********************************************************************************************/
+ /* LoadROM()                                                                                  */
+ /* This function loads a Snes-Backup image                                                    */
+@@ -756,6 +765,10 @@
+ 
+    Memory.CalculatedSize = TotalFileSize & ~0x1FFF; /* round down to lower 0x2000 */
+    memset(Memory.ROM + Memory.CalculatedSize, 0, MAX_ROM_SIZE - Memory.CalculatedSize);
++#ifndef FROGOS_NO_LOAD_CHECKS
++   if (Memory.CalculatedSize == 0)   /* 0037: less than 8 KB; the maps divide by the size */
++      return false;
++#endif
+ 
+    if (Memory.CalculatedSize > 0x400000 &&
+          !(Memory.ROM[0x7FD5] == 0x32 && ((Memory.ROM[0x7FD6] & 0xF0) == 0x40)) && /* exclude S-DD1 */
+@@ -811,8 +824,11 @@
+             Interleaved = true;
+             break;
+          case 5:
+-            Interleaved = true;
+-            Tales = true;
++            if (FROG_EXHIROM_SIZE)
++            {
++               Interleaved = true;
++               Tales = true;
++            }
+             break;
+          }
+       }
+@@ -1228,7 +1244,7 @@
+ 
+       if (Settings.SPC7110)
+          SPC7110HiROMMap();
+-      else if ((Memory.ROMSpeed & ~0x10) == 0x25)
++      else if ((Memory.ROMSpeed & ~0x10) == 0x25 && FROG_EXHIROM_SIZE)
+          TalesROMMap(Interleaved);
+       else
+          HiROMMap();
+@@ -1303,7 +1319,7 @@
+          Settings.SDD1 = false;
+          SA1ROMMap();
+       }
+-      else if ((Memory.ROMSpeed & ~0x10) == 0x25)
++      else if ((Memory.ROMSpeed & ~0x10) == 0x25 && FROG_EXHIROM_SIZE)
+          TalesROMMap(Interleaved);
+       else if (Memory.ExtendedFormat != NOPE)
+          JumboLoROMMap(Interleaved);
+@@ -2452,6 +2468,10 @@
+    /* ROM type has to be 64 Mbit header! */
+    for (k = 0; k < 256; k++)
+    {
++#ifndef FROGOS_NO_LOAD_CHECKS
++      if (!Memory.BlockIsROM[8 + (k << 4)])   /* 0037: the DSP's banks, no address */
++         continue;
++#endif
+       uint8_t* bank = 0x8000 + Memory.Map[8 + (k << 4)]; /* use upper half of the banks, and adjust for LoROM. */
+       for (l = 0; l < 0x8000; l++)
+          sum += bank[l];

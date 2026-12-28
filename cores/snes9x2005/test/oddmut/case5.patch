@@ -1,0 +1,12 @@
+Frog2000 0037 mutant: the letter "5" on the map type counts in LoadROM, whatever the size (title, lorom25).
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -824,7 +824,7 @@
+             Interleaved = true;
+             break;
+          case 5:
+-            if (FROG_EXHIROM_SIZE)
++            if (true)
+             {
+                Interleaved = true;
+                Tales = true;

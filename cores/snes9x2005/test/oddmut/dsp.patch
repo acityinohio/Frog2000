@@ -1,0 +1,12 @@
+Frog2000 0037 mutant: the sum in JumboLoROMMap reads at the addresses of the DSP (jumbo-dsp).
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -2469,7 +2469,7 @@
+    for (k = 0; k < 256; k++)
+    {
+ #ifndef FROGOS_NO_LOAD_CHECKS
+-      if (!Memory.BlockIsROM[8 + (k << 4)])   /* 0037: the DSP's banks, no address */
++      if (false)   /* 0037: the DSP's banks, no address */
+          continue;
+ #endif
+       uint8_t* bank = 0x8000 + Memory.Map[8 + (k << 4)]; /* use upper half of the banks, and adjust for LoROM. */
