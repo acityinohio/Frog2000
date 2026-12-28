@@ -96,6 +96,6 @@ cycles, base to Frog2000:
 | ROM | Change |
 |---|---|
 | thwaite | -53% |
-| super_tilt_bro_E | -50% |
+| super_tilt_bro_E (version 2; the test games have version 1.0 now) | -50% |
 
 See the stream report for per-frame numbers.

@@ -10,7 +10,7 @@ is used or needed):
   gbc/big4m.gbc      ucity.gbc, header ROM size 0x07 (4 MiB), filler
   gbc/big8m.gbc      ucity.gbc, header ROM size 0x08 (8 MiB, MBC5 maximum)
   gba/big32m.gba     tigermoth, filler to 32 MiB (GBA maximum)
-  nes/big1m.nes      super_tilt_bro_E (UxROM), PRG duplicated to 64 banks
+  nes/big1m.nes      super_tilt_bro, made a UxROM cartridge of 64 banks
   snes/big4m.sfc     gothicvania x8 (4 MiB LoROM image)
   snes/big6m.sfc     gothicvania x12 (6 MiB)
   snes/big4mh.smc    big4m.sfc behind a 512-byte copier header
@@ -66,11 +66,13 @@ def gba():
 
 
 def nes():
-    rom = _src("nes/super_tilt_bro_E.nes")
-    hdr, prg = bytearray(rom[:16]), rom[16:]
-    assert hdr[:4] == b"NES\x1a" and hdr[4] == 32 and len(prg) == 32 * 16384, "unexpected NES source"
-    hdr[4] = 64
-    return bytes(hdr) + prg + prg
+    # 32 KiB of program without a mapper.  32 copies on a UxROM board (mapper 2) run the same: the switchable half
+    # begins as bank 0, the fixed half is the last bank, and the game never writes to a bank register.
+    rom = _src("nes/super_tilt_bro.nes")
+    hdr, prg, chars = bytearray(rom[:16]), rom[16:16 + 2 * 16384], rom[16 + 2 * 16384:]
+    assert hdr[:4] == b"NES\x1a" and hdr[4:8] == b"\x02\x01\x00\x00" and len(chars) == 8192, "unexpected NES source"
+    hdr[4], hdr[6] = 64, 0x20
+    return bytes(hdr) + prg * 32 + chars
 
 
 def snes(copies, copier=False):

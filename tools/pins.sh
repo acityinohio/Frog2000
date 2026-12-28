@@ -97,7 +97,7 @@ download() { # download URL SHA256 FILE: checked on every use, verified before i
 		rm -f "$3"
 	fi
 	mkdir -p "$(dirname "$3")" || return 1
-	case $1 in https://github.com/*) set -- "$1" "$2" "$3" ;; *) set -- "$1" "$2" "$3" "$INPUTS_URL/${1##*/}" ;; esac
+	case $1 in https://github.com/*|https://raw.githubusercontent.com/*) set -- "$1" "$2" "$3" ;; *) set -- "$1" "$2" "$3" "$INPUTS_URL/${1##*/}" ;; esac
 	for from in "$1" ${4:+"$4"}; do
 		rm -f "$3.part"
 		if ! curl --fail --location --silent --show-error --connect-timeout 30 --retry 4 --retry-delay 2 \

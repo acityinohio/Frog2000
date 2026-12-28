@@ -44,7 +44,8 @@ Per system (default nes,gb,genesis,gba,snes; S17_SYSTEMS to choose):
            that stops latching must not freeze the screen);
   quit     the home page is scanned again ("player flip off reason=exit"),
            holding the newest frame when it latched (unwritten 0), and the
-           launcher list is on screen.
+           launcher list is on screen as before the launch (that picture is
+           taken once the launcher has identified the game).
 Bench (S17_BENCH=1, default): a player job (frames=120) under a 50 Hz
 latch: the player's own exit (no pause menu) re-homes ("flip off
 reason=exit", the newest frame copied: unwritten 0) and frogbench-run and then the launcher draw into the scanned
@@ -166,7 +167,7 @@ def body(sc):
     for n, s in enumerate(systems):
         key = os.path.splitext(os.path.basename(C.ROM_FOR[s]))[0]
         since = m.mark()
-        C.launch(sc, m, s, key)
+        C.launch(sc, m, s, key, identified=True)    # its list shot is compared after the quit
         shots.append(C.first_frame(sc, m, s))
         labels.append("%s first frame" % s)
         on = m.find(M_FLIP_ON, since=since)

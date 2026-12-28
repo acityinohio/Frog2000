@@ -18,11 +18,13 @@
 #   --qemu    also the console's emulator (frog2k-qemu with our patches) and
 #             qemu-user, built into build/in/qemu-system and build/in/qemu-user:
 #             for test/ only, about 3.5 GB and 20 minutes
-#   --tests   also free test ROMs into build/ext
-#   --check   only: do the build scripts name the same commits as pins.sh?
+#   --tests   also free test ROMs into build/ext, and the free games of
+#             bench/homebrew-roms into build/roms
+#   --check   only: do the build scripts name the same commits as pins.sh, and
+#             does every game have an address?
 #
 # Needs these hosts: github.com, with release-assets.githubusercontent.com for
-# its release files; for the titles also raw.githubusercontent.com, for --qemu
+# its release files; for the titles and --tests also raw.githubusercontent.com, for --qemu
 # gitlab.com (QEMU's build gets one library there, at a fixed commit), for some
 # tests pypi.org and files.pythonhosted.org.  The files that have their home
 # somewhere else are tried there first, then at a release of this project
@@ -48,6 +50,10 @@ for a in "$@"; do
 	esac
 done
 say() { echo "fetch.sh: $*"; }
+# The free games of the benchmark and the system tests: SHA256SUMS says which
+# file goes where in build/roms, tools/pr-roms.tsv where a file with that sum is.
+GAMES=$FROG2000/bench/homebrew-roms/SHA256SUMS
+address() { awk -F '\t' -v s="$1" '$3 == s { print $4; exit }' "$FROG2000/tools/pr-roms.tsv"; }
 
 if [ $check = 1 ]; then
 	bad=0
@@ -59,7 +65,10 @@ if [ $check = 1 ]; then
 	has "$(pin deps/libretro-common)" cores/common.sh
 	has "$LRC_CORES_REV" cores/picodrive/build.sh
 	has "$LRC_CORES_REV" cores/gpsp_multicore/build.sh
-	[ $bad = 0 ] && say "the build scripts and pins.sh agree"
+	while read -r sum name; do
+		[ -n "$(address "$sum")" ] || { say "tools/pr-roms.tsv has no address for $name"; bad=1; }
+	done < "$GAMES"
+	[ $bad = 0 ] && say "the build scripts and pins.sh agree, every game has an address"
 	exit $bad
 fi
 
@@ -114,7 +123,15 @@ got=$(tree_sum "$K")
 	{ say "$K is not the kernel source Frog2000 was made with (sum $got, want $LINUX_TREE_SUM)"; exit 1; }
 
 # ---- tests ----
-[ $tests = 0 ] || fetch_pins "$PINS_TESTS" "$FROG2000/build/ext"
+if [ $tests = 1 ]; then
+	fetch_pins "$PINS_TESTS" "$FROG2000/build/ext"
+	say "free games"
+	while read -r sum name; do
+		url=$(address "$sum")
+		[ -n "$url" ] || { say "tools/pr-roms.tsv has no address for $name"; exit 1; }
+		download "$url" "$sum" "$FROG2000/build/roms/$name"
+	done < "$GAMES"
+fi
 if [ $qemu = 1 ]; then
 	fetch_pins "$PINS_QEMU" "$IN"
 	Q=qemu-$QEMU_VERSION
