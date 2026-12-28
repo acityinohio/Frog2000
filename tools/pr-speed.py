@@ -493,8 +493,6 @@ def link(core, side):
         ([f'-Wl,--section-ordering-file={order}'] if os.path.exists(order) else []) + objs + [archive(core, side), f'{WORK}/lrc.a', '-lm']
     run(cmd + (['-Wl,-Ttext-segment=0x81000000'] if side in HIGH else []) + ['-o', f'{WORK}/{side}/run'])
     run([X + 'strip', '-o', f'{BOX}/{side}', f'{WORK}/{side}/run'])
-    if side == 'old':                   # main's core at another address, for states(): what of a state is no value of the game?
-        run(cmd + ['-s', '-Wl,-Ttext-segment=0x81530000', '-o', f'{BOX}/moved'])
 
 
 def lrc(core):
@@ -983,17 +981,12 @@ def play(side, rom, *args, keep=None):
     return first.hexdigest(), frames, saved, battery
 
 
-def states(a, b, moved):
-    """Are the saved states the same?  Gambatte, for one, saves some bytes of memory that nobody has set, with addresses of the
-    program in them.  Bytes that differ between main's core and main's core at another address (moved) do not count."""
+def states(a, b):
+    """Are the saved states the same?  Every byte counts: no core saves memory that nobody has set."""
     for x, y in zip(a, b):
-        if x == y:
-            continue
-        z = moved()
-        if len(x) != len(y) or not z or len(z[0]) != len(x):
-            return 'a saved state is another one'
-        free = {k + d for k, (p, q) in enumerate(zip(x, z[0])) if p != q for d in range(-3, 4)}
-        bad = [k for k, (p, q) in enumerate(zip(x, y)) if p != q and k not in free]
+        if len(x) != len(y):
+            return 'a saved state is another one: not as long'
+        bad = [k for k, (p, q) in enumerate(zip(x, y)) if p != q]
         if bad:
             return f'a saved state is another one: {len(bad)} bytes, the first at {bad[0]}'
     return None if len(a) == len(b) else 'a saved state is missing'
@@ -1050,8 +1043,7 @@ def same(core, seed, only, quick):
             written.add(rom)
         if rom.startswith('roms/battery-') and know.sound(old[3]):
             raise Stop(f'{name}: main itself does not keep the save: {know.sound(old[3])}')
-        d = differ(old, new) or states(old[2], new[2], lambda: play('moved', rom, f'--frames={cut + 2}', f'--script={s}',
-                                                                        f'--save={cut}', *extra)[2])
+        d = differ(old, new) or states(old[2], new[2])
         if d:
             return f'{name}: {d}'
         if n > 10000 or not old[2] or not old[2][0]:
