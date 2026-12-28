@@ -18,6 +18,8 @@
 # mut needs a present default build ($OUT/trees/snes9x2005); about half a minute a mutant.
 # cmp, over: a core before round 10's retro_run repair (patch 0036) loses lines, in plain programs too (seeds 3, 7, 9, 10,
 #   13 and 17 --full; --over: 1): no reference.  A nojrn build of the present series has the repair.
+# cmp: patch 0038 (late lines) needs the journal, a nojrn build is without it.  Compare a nojrn build with a TEST built with
+#   -DFROGOS_NO_TAIL; against the shipped core 3, 11 and 12 --full differ in lines 224 to 238 (mut builds so by itself).
 # hdma 16 --irq and over 15 differ from the unpatched emulator when frames are not drawn (left-over rows; from 0010 to 0016, and from the line engine, 0016).
 # cmp: --over --full programs of seeds above 40 can differ (68) or crash (51) in any two builds, see bound.py.
 set -eu
@@ -25,7 +27,7 @@ HERE=$(cd "$(dirname "$0")/../.." && pwd)
 . "$HERE/../common.sh"
 QEMU=${QEMU:-$WORK/qemu-user/inst/bin/qemu-mipsel}
 J=$HERE/test/journal; D=$OUT/snes/journal; mkdir -p "$D"
-[ $# -ge 2 ] || { sed -n '4,26s/^# \{0,1\}//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '4,28s/^# \{0,1\}//p' "$0"; exit 2; }
 drv() { # NAME [SOURCE_TREE]: the driver of an archive
 	src=$TREES/snes9x2005
 	[ -f "$OUT/cores/$1.a" ] || { echo "no $OUT/cores/$1.a" >&2; exit 2; }
@@ -100,11 +102,11 @@ mut)
 		esac
 		python3 -I "$J/bound.py" "$T/b/source"; (cd "$T" && diff -ruN a/source b/source > m.patch) || true
 	}
-	mutant; VARIANT=jrnb ORDER= NOBENCH=1 EXTRA_PATCHES="$T/m.patch" "$HERE/build.sh" > "$D/jrnb.log" 2>&1 || { echo "no build, see $D/jrnb.log" >&2; exit 2; }
+	mutant; VARIANT=jrnb ORDER= NOBENCH=1 DEFS="$U -DFROGOS_NO_TAIL" EXTRA_PATCHES="$T/m.patch" "$HERE/build.sh" > "$D/jrnb.log" 2>&1 || { echo "no build, see $D/jrnb.log" >&2; exit 2; }
 	drv snes9x2005-jrnb
 	for m in "$@"; do
 		mutant "$m"
-		VARIANT=jrnm ORDER= NOBENCH=1 EXTRA_PATCHES="$T/m.patch" "$HERE/build.sh" > "$T/log" 2>&1 || { echo "$m: no build"; missed=$((missed + 1)); continue; }
+		VARIANT=jrnm ORDER= NOBENCH=1 DEFS="$U -DFROGOS_NO_TAIL" EXTRA_PATCHES="$T/m.patch" "$HERE/build.sh" > "$T/log" 2>&1 || { echo "$m: no build"; missed=$((missed + 1)); continue; }
 		drv snes9x2005-jrnm; by=
 		for i in $(seq 1 "${SEEDS:-40}"); do for k in "" --full; do
 			rom "$i" "$k"; plain "$A" snes9x2005-jrnm "$r" || { by="$i$k"; break 2; }

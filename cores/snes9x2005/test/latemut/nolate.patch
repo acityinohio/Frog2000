@@ -1,0 +1,12 @@
+Frog2000 0038 mutant: no line is ever a late one.
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -510,7 +510,7 @@
+       GFX.Pitch = GFX.Pitch2 = GFX.RealPitch;
+       GFX.PPL = GFX.PPLx2 >> 1;
+ #ifdef SF_TAIL
+-      sf_tail_late(1);
++      sf_tail_late(0);
+ #endif
+    }
+ #ifdef LAGFIX

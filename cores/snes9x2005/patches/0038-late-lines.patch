@@ -1,0 +1,253 @@
+Frog2000 0038: lines that a game draws after the end of the picture have
+the picture of the original.
+
+Licence: distributed under the Snes9x licence of the tree it applies to (see
+copyright).
+
+A game can make the picture 239 lines high ($2133 bit 2) in the interrupt after
+line 224.  The core has ended the picture then and draws lines 224 to 238
+late.  In a picture that is interlaced the original does this with the pitch
+of a plain one: it clears rows 448 to 477 of the depth buffers and draws its
+layers in rows 224 to 238.  There it tests against the depths, and mixes with
+the sub screen, that lines 224 to 238 (or 112 to 119, interlaced) left when they
+were drawn there last, maybe many frames ago.  Since 0001 (strips) and 0016
+(line compositor) these lines leave nothing in the whole buffers, so the pixels
+differed: 14 rows of one frame in ppumix.py --seed 60 --full, and in 11 of the
+first 150 seeds.  What is on the screen there is garbage in the original too.
+
+- S9xEndScreenRefresh() notes that the lines from here on are late, and
+  S9xStartScreenRefresh() that they are not.  Once a visible late line was drawn,
+  that is remembered until the core ends.
+- From then on, and for late lines, sf_tail_draw() stands in the place of
+  sf_update_screen(): lines 224 to 238 are a range of their own, and the
+  renderer draws it into the whole buffers, as the original does.  fr_band()
+  declines it, and the journal lets the compositor go on up to line 224 only.
+- sf_update_screen(), S9xUpdateScreenRange() and fr_more() keep their code and
+  size, for the cache layout.
+
+A game that never draws a late line takes the same way as before, also with
+the higher picture: always drawing these lines this way cost such games up to
+0.5 ms a frame (model).  What this leaves open: a program that shows higher
+pictures from line 0 on, then lower ones, then its first late lines in an
+interlaced picture still sees there what 0001 leaves, until the rows are drawn
+anew.
+-DFROGOS_NO_TAIL gives the code without this patch, byte for byte.
+Gate: test/latelines.sh (with mutants, test/latemut/); hashes.
+
+--- a/source/fr_engine.c
++++ b/source/fr_engine.c
+@@ -528,6 +528,9 @@
+    uint32_t   ev_to;        /* the line after the last one of the replay */
+    uint32_t   csync;        /* 0: no replay runs; 1: one does; 2: and t2cols are the present ScreenColors (fr_cols_check): the
+                              * colours of the journal go into the tables one by one (fr_col_patch) */
++#ifdef SF_TAIL
++   uint32_t   tail;         /* 0038: 1: the picture has ended, lines still drawn are late ones; 2: the game has drawn some */
++#endif
+ } fr_state_t;
+ 
+ static union
+@@ -538,6 +541,7 @@
+ static uint8_t sf_strip_buf [SF2000_STRIP_LINES * (SF_SUB_PITCH + 2 * SF_Z_PITCH)]; /* gfx.c; fr_rare.c */
+ 
+ #define sf_whole fr_g.s.whole
++#define sf_tail  fr_g.s.tail
+ typedef char fr_state_fits [sizeof(fr_state_t) < 16384 && sizeof(fr_g) == 16384 ? 1 : -1];
+ 
+ #define fr_a   fr_g.s.a
+@@ -548,6 +552,14 @@
+ #define fr_t2ok fr_g.s.t2ok
+ #define fr_csync fr_g.s.csync
+ 
++#ifdef SF_TAIL
++/* gfx.c, S9xEndScreenRefresh (1: lines drawn from here on are late) and S9xStartScreenRefresh (0) */
++static void sf_tail_late(uint32_t late)
++{
++   sf_tail = (sf_tail & 2) | late;
++}
++#endif
++
+ /* gfx.c, S9xEndScreenRefresh, with IPPU.ColorsChanged cleared */
+ static void fr_t2_reset(void)
+ {
+@@ -4020,8 +4032,12 @@
+       return 0; /* a part of the reference render (sf_fixed_split) */
+ #endif
+ #ifdef FR_LAYPAD
+-   if (*(volatile uint8_t*) &fr_g.raw [16383]) /* never: past the state (fr_state_fits) */
++   if (*(volatile uint8_t*) &fr_g.raw [16383]) /* past the state (fr_state_fits): only for sf_tail_draw (gfx.c) */
+    {
++#ifdef SF_TAIL
++      if (sf_tail)
++         return 0; /* 0038: the renderer draws this range.  Always: the pads below are never called */
++#endif
+       fr_laypad();
+ #ifdef FR_LAYPRE
+       fr_laypre();
+--- a/source/fr_journal.c
++++ b/source/fr_journal.c
+@@ -410,7 +410,7 @@
+ #ifdef FR_DIFF
+       sf_jrn_check(); /* with this colour */
+ #endif
+-      sf_update_screen();
++      SF_DRAW();
+       PPU.FixedColourRed = r;
+       PPU.FixedColourGreen = g;
+       PPU.FixedColourBlue = b;
+@@ -421,7 +421,7 @@
+ #ifdef FR_DIFF
+       sf_jrn_check();
+ #endif
+-      sf_update_screen();
++      SF_DRAW();
+    }
+ #ifdef FR_DIFF
+    sf_jrn_after();
+@@ -433,9 +433,28 @@
+ static void sf_more_check(const sf_jrn_t* e, bool done);
+ #endif
+ 
++#ifdef SF_TAIL
++/* 0038: the first entry that ends a range below line 224 */
++static sf_jrn_t* __attribute__((noinline, section(".text.sf_tail_draw"))) sf_tail_stop(sf_jrn_t* e, sf_jrn_t* end)
++{
++   while (e != end && !((e->reg & FR_JRN_SPLIT) && e->line > SNES_HEIGHT))
++      e++;
++   return e;
++}
++#endif
++
+ /* The entries e .. end go in: draws every range that one of them ends, then the lines up to cur. */
+ static void sf_jrn_walk(sf_jrn_t* e, sf_jrn_t* end, uint32_t cur)
+ {
++   sf_jrn_t* stop = end; /* 0036: how far the compositor may go on, and to which line */
++   uint32_t to = cur;
++#ifdef SF_TAIL
++   if (sf_tail && cur > SNES_HEIGHT) /* 0038: not into the lines from 224 on */
++   {
++      stop = sf_tail_stop(e, end);
++      to = SNES_HEIGHT;
++   }
++#endif
+    fr_csync = 1; /* 0036 */
+    while (e != end)
+    {
+@@ -451,10 +470,14 @@
+          sf_jrn_band();
+ #else
+          /* 0036: the compositor may go on past e (not where one fixed colour serves this range only: sf_jrn_band) */
+-         if (e->line > IPPU.PreviousLine && !((uint32_t) IPPU.PreviousLine < S9xFixedFrom && SF_ONE_FIXED(Memory.FillRAM + 0x2100)))
++         if (
++#ifdef SF_TAIL
++             e < stop &&
++#endif
++             e->line > IPPU.PreviousLine && !((uint32_t) IPPU.PreviousLine < S9xFixedFrom && SF_ONE_FIXED(Memory.FillRAM + 0x2100)))
+             fr_g.s.ev = e;
+-         fr_g.s.ev_end = end;
+-         fr_g.s.ev_to = cur;
++         fr_g.s.ev_end = stop;
++         fr_g.s.ev_to = to;
+          sf_jrn_band();
+          if (fr_g.s.ev)
+          {
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -374,6 +374,11 @@
+    IPPU.DirectColourMapsNeedRebuild = false;
+ }
+ 
++#if defined(FR_ENGINE) && defined(FR_JOURNAL) && !defined(FROGOS_NO_TAIL)
++#define SF_TAIL /* 0038: sf_tail_draw */
++static void sf_tail_late(uint32_t late);
++#endif
++
+ void S9xStartScreenRefresh(void)
+ {
+    S9xFlushDefer = 0;
+@@ -381,6 +386,9 @@
+    S9xFixedFrom = 0;
+    if (IPPU.RenderThisFrame)
+    {
++#ifdef SF_TAIL
++      sf_tail_late(0);
++#endif
+       IPPU.PreviousLine = IPPU.CurrentLine = 0;
+ 
+       if (PPU.BGMode == 5 || PPU.BGMode == 6)
+@@ -501,6 +509,9 @@
+ 
+       GFX.Pitch = GFX.Pitch2 = GFX.RealPitch;
+       GFX.PPL = GFX.PPLx2 >> 1;
++#ifdef SF_TAIL
++      sf_tail_late(1);
++#endif
+    }
+ #ifdef LAGFIX
+    finishedFrame = true;
+@@ -4094,6 +4105,12 @@
+ 
+ static void sf_update_screen(void);
+ uint32_t S9xFixedFrom;
++#ifdef SF_TAIL
++static void sf_tail_draw(void);
++#define SF_DRAW() do { if (sf_tail) sf_tail_draw(); else sf_update_screen(); } while (0)
++#else
++#define SF_DRAW() sf_update_screen()
++#endif
+ #ifdef FR_JOURNAL
+ #include "fr_journal.c" /* 0034, instead of 0012 */
+ #else
+@@ -4299,7 +4316,7 @@
+    if (S9xFlushSegs)
+       sf_jrn_replay();
+    else
+-      sf_update_screen();
++      SF_DRAW();
+ #else
+    if (S9xFlushSegs)
+    {
+@@ -4317,6 +4334,44 @@
+    S9xFixedFrom = 0; /* 0010: every recorded line is rendered now */
+ }
+ 
++#ifdef SF_TAIL
++/* 0038: a game can make the picture 239 lines high after its line 224; the original then draws lines 224 to 238 late.  If
++ * the picture is interlaced, it does so with the pitch of a plain one, over rows of the depth buffers and the sub screen
++ * that it has not cleared: it tests and mixes with what the lines drawn there last have left.  So in a game that has drawn
++ * late lines, lines 224 to 238 are a range of their own, drawn by the renderer into the whole buffers and not into the
++ * strip.  All other games keep the strip and the compositor, and never come here.  In the place of sf_update_screen while
++ * sf_tail is set. */
++static void __attribute__((noinline, section(".text.sf_tail_draw"))) sf_tail_draw(void)
++{
++   const uint32_t first = IPPU.PreviousLine, last = IPPU.CurrentLine; /* exclusive */
++   const uint32_t end = last > PPU.ScreenHeight ? PPU.ScreenHeight : last;
++   uint32_t n;
++
++   if (end <= SNES_HEIGHT || last <= first || first >= end || PPU.ForcedBlanking || PPU.BGMode == 5 || PPU.BGMode == 6 ||
++       IPPU.Interlace || IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels)
++   {
++      sf_update_screen(); /* no such line, or in the whole buffers anyway */
++      return;
++   }
++   sf_tail |= 2;
++   if (first < SNES_HEIGHT)
++   {
++      const uint8_t rto = PPU.RangeTimeOver;
++      IPPU.CurrentLine = SNES_HEIGHT;
++      sf_update_screen();
++      IPPU.CurrentLine = last;
++      PPU.RangeTimeOver = rto; /* only the range's last line counts */
++   }
++   n = end - IPPU.PreviousLine;
++   fr_g.raw [16383] = 1; /* fr_band */
++   S9xUpdateScreenRange();
++   fr_g.raw [16383] = 0;
++   fr_g.s.w_fl++; /* 0030 */
++   fr_g.s.w_lines += n;
++   frw_old(n);
++}
++#endif
++
+ /* The render of [PreviousLine, CurrentLine) (S9xUpdateScreen before 0012). */
+ static void sf_update_screen(void)
+ {

@@ -1,0 +1,12 @@
+Frog2000 0038 mutant: the compositor goes on over the journal into the lines from 224 on.
+--- a/source/fr_journal.c
++++ b/source/fr_journal.c
+@@ -449,7 +449,7 @@
+    sf_jrn_t* stop = end; /* 0036: how far the compositor may go on, and to which line */
+    uint32_t to = cur;
+ #ifdef SF_TAIL
+-   if (sf_tail && cur > SNES_HEIGHT) /* 0038: not into the lines from 224 on */
++   if (false) /* 0038: not into the lines from 224 on */
+    {
+       stop = sf_tail_stop(e, end);
+       to = SNES_HEIGHT;

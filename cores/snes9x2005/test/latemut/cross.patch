@@ -1,0 +1,12 @@
+Frog2000 0038 mutant: a range that begins above line 224 stays in the strip.
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -4347,7 +4347,7 @@
+    const uint32_t end = last > PPU.ScreenHeight ? PPU.ScreenHeight : last;
+    uint32_t n;
+ 
+-   if (end <= SNES_HEIGHT || last <= first || first >= end || PPU.ForcedBlanking || PPU.BGMode == 5 || PPU.BGMode == 6 ||
++   if (end <= SNES_HEIGHT || first < SNES_HEIGHT || last <= first || first >= end || PPU.ForcedBlanking || PPU.BGMode == 5 || PPU.BGMode == 6 ||
+        IPPU.Interlace || IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels)
+    {
+       sf_update_screen(); /* no such line, or in the whole buffers anyway */
