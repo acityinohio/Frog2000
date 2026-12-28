@@ -1,0 +1,67 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] MIPS: sf2000: exception-return breadcrumbs in the reserved progress page
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+frog2k's restore_partial (CONFIG_MIPS_SF2000) writes three words of
+breadcrumbs on every exception return (marker, Status/ErrorEPC, EPC/Cause)
+to KSEG1 0xa13f0014..0xa13f001f, i.e. physical page 0x013f0000.  That
+page is not reserved (setup.c reserves only GMA at 0x00f00000 and the
+progress area at 0x07a00000), so the buddy allocator hands it out like
+any other page: whatever lives there - page cache of a ROM, a zip or a
+save file, a tmpfs page, user memory - has bytes 0x14..0x1f overwritten
+continuously.  Seen on the Frog2000 QEMU board model as one bad 64 KiB
+chunk per ~32 MiB read (CRC probe; 0x51510018, ErrorEPC, Cause at page
+offset 0x14), at physical 0x013f0014 in a RAM dump, and as zipped 32 MiB
+GBA ROMs failing their CRC every time.
+
+Write them to 0xa7a10014.. instead: physical 0x07a10000, the page at
+0x07a00000 + 64 KiB inside the reserved 128 KiB progress area (setup.c
+SF2000_PROGRESS_RESERVE_SIZE 0x20000), the page the syscall breadcrumbs
+of scall32-o32.S already use.  The ErrorEPC read-back and
+the 0x80401000 hand-off logic are unchanged.  Reserving page 0x013f0000
+would also stop the corruption, but it splits the 16 MiB block at
+0x01000000 for good, and 16 MiB blocks are what big ROMs and Snes9x 2005
+need (docs/design.md "Large ROMs and memory").
+
+--- a/arch/mips/kernel/entry.S
++++ b/arch/mips/kernel/entry.S
+@@ -138,9 +138,11 @@
+ 	/*
+ 	 * No calls here: user registers have been restored and CP0_STATUS may
+ 	 * already contain the final user/ERL value. k0/k1 are not user ABI
+-	 * state, and 0xa13f0014 is the retained progress header reserved area.
++	 * state, and 0xa7a10014 is in the breadcrumb page of the reserved
++	 * progress area (0x07a00000 + 64 KiB; setup.c reserves 128 KiB), the
++	 * same page the syscall breadcrumbs (scall32-o32.S) use.
+ 	 */
+-	lui	k0, 0xa13f
++	lui	k0, 0xa7a1
+ 	li	k1, 0x51510001
+ 	sw	k1, 20(k0)
+ 	mfc0	k1, CP0_STATUS
+@@ -149,7 +151,7 @@
+ 	sw	k1, 28(k0)
+ 	sync
+ 	MFC0	k1, CP0_ERROREPC
+-	lui	k0, 0xa13f
++	lui	k0, 0xa7a1
+ 	sw	k1, 24(k0)
+ 	mfc0	k1, CP0_CAUSE
+ 	sw	k1, 28(k0)
+@@ -160,13 +162,13 @@
+ 	li	k0, 0x80401000
+ 	bne	k1, k0, 1f
+ 	 nop
+-	lui	k0, 0xa13f
++	lui	k0, 0xa7a1
+ 	li	k1, 0x51510007
+ 	sw	k1, 20(k0)
+ 	LONG_L	k1, PT_R29(sp)
+ 	sw	k1, 24(k0)
+ 	li	k0, 0x80401000
+-	lui	k1, 0xa13f
++	lui	k1, 0xa7a1
+ 	sw	k0, 28(k1)
+ 	sync
+ 	RESTORE_SP

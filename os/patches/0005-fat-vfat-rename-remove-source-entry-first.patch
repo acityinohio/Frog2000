@@ -1,0 +1,72 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] fat: vfat rename: remove the source entry before the target takes the data
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+vfat_rename() writes the target directory entry with the file's first
+cluster and size (vfat_sync_ipos) and only then deletes the source entry
+(fat_remove_entries); with the dirsync mount Frog2000 uses, each is its own
+synchronous sector write.  The SF2000 is switched off by its power switch
+at any moment, and a cut between those two writes leaves two directory
+entries that share one cluster chain.  fsck.vfat reports it as
+"<a> and <b> share clusters"; Linux reads either name without complaint,
+but removing or truncating either one frees the chain the other still
+uses, and the next access to that one trips fat_fs_error() (the card is
+remounted read-only) while the freed clusters go to new files.  Frog2000
+renames for every container it creates (frog_ab: "<path>.new" + rename,
+for the ROM identity cache, ui.dat and save files), and reopens a stale
+"<path>.new" with O_TRUNC on its next create of the same path.
+
+Found by the Frog2000 harness (test/qemu/s12_powercut.py, phase
+midwrite): a card that kept only the first 15 of the 20 block writes of
+the launcher's identity-cache update has /SYSTEM/cache/nes.ids.new and
+/SYSTEM/cache/nes.ids sharing clusters.
+
+For a rename that does not move a directory to another parent (no ".."
+entry to update), delete the source entry first and write the target
+entry second.  A cut between them leaves the target as it was (its old
+file, or the empty entry vfat_add_entry() just wrote) and the renamed
+data as lost clusters: harmless space that a PC's check gives back, and
+for frog_ab the state "the update never happened".  An I/O error between
+the two writes cannot be undone and is reported with fat_fs_error(), as
+the existing "Filesystem corrupted" path does.  Directory moves to another
+parent keep the original order (Frog2000 never makes them).
+---
+--- a/fs/fat/namei_vfat.c
++++ b/fs/fat/namei_vfat.c
+@@ -978,6 +978,26 @@
+ 
+ 	fat_detach(old_inode);
+ 	fat_attach(old_inode, new_i_pos);
++	if (!dotdot_de) {
++		/*
++		 * Not a directory moving to another parent: remove the source
++		 * entry before the target entry takes the data clusters, so
++		 * that no moment on the medium has two entries sharing them
++		 * (a power cut between the two writes leaves the target as it
++		 * was and the data as lost clusters, not a cross-link).
++		 */
++		err = fat_remove_entries(old_dir, &old_sinfo);	/* and releases bh */
++		old_sinfo.bh = NULL;
++		if (!err)
++			err = vfat_sync_ipos(new_dir, old_inode);
++		if (err) {
++			fat_fs_error(sb, "%s: rename interrupted (i_pos %lld, %d)",
++				     __func__, new_i_pos, err);
++			goto out;
++		}
++		vfat_update_dir_metadata(old_dir, &ts);
++		goto done;
++	}
+ 	err = vfat_sync_ipos(new_dir, old_inode);
+ 	if (err)
+ 		goto error_inode;
+@@ -997,7 +1017,7 @@
+ 	if (err)
+ 		goto error_dotdot;
+ 	vfat_update_dir_metadata(old_dir, &ts);
+-
++done:
+ 	if (new_inode) {
+ 		drop_nlink(new_inode);
+ 		if (is_dir)

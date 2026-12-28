@@ -1,0 +1,4350 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] ALSA: sf2000-pcm: own ring, supervisor, one fixed set-up
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+frog2k-linux's PCM driver for the SF2000, reworked so that a game is never
+held up by the sound and nothing old is ever heard:
+
+- the engine plays from a ring of the driver's own, in a block of zeros.
+  The producer only moves forward; free space is always zero.  When a game
+  is late the driver appends at most 40 ms of zeros, so the hardware never
+  reaches the producer.  The last 8 ms before such zeros are faded and the
+  audio behind them comes in over 4 ms;
+- pointer() is a count of application frames whose blocks a checked reading
+  of the consumer has passed.  When the engine does not deliver, the clock
+  moves it instead;
+- a stop fades what is queued and leaves zeros (no loop of the last period
+  in the pause menu);
+- a 10 ms timer watches the consumer.  Small events are put right in place
+  and counted; a consumer that is out of the ring, stuck or at the wrong
+  rate gets the engine set up again, on simpler settings if that does not
+  help, in the end a silent sink that keeps time;
+- SND0+0x34 bit 24 stays set.  With it clear the hardware is in its A/V
+  sync mode, in which the consumer left the ring or froze on the console;
+- one set-up, "speaker", at FADE volume 0x20 (above about 0x70 the speaker
+  amplifier clips): 48fs bit clock, clock words and DAC bytes as the
+  original system has them, GPIO T07 high (low is silent).  `sound`,
+  `level`, `volume` and `compare` take values only from the tests;
+- the amplifier (GPIO R07, active low) is switched on after a start has been
+  verified and off after 3 s of digital silence;
+- `safe=1` (written by the launcher's L+R recovery) takes the gate and the
+  fades away until power-off.
+
+`regs`, `boot_regs`, `probe_pins`, `play_regs` and `health` are read-only and
+for the log.  docs/hardware.md ("Sound") has the registers.
+---
+--- a/sound/drivers/sf2000-pcm.c
++++ b/sound/drivers/sf2000-pcm.c
+@@ -1,16 +1,80 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+-/* Data Frog SF2000 / HC15xx SND0 PCM playback driver. */
++/*
++ * Data Frog SF2000 / HC15xx SND0 PCM playback driver.
++ *
++ * Frog2000: one fixed sound set-up ("speaker") and four others for tests on
++ * one engine, an own forward-only ring and a supervisor.
++ *
++ * What the code rests on is marked: [DEV] a log from the console, [ORG]
++ * how the original system sets the hardware up, [VEND] the vendor library,
++ * [USE] heard on the console, [MODEL] the QEMU model only.  "Earlier card":
++ * development versions of this driver.
++ *
++ * Engine side, the same for every configuration: the stream of the first cards
++ * [USE]: SND0+0x34 bit 24 set, +0x4c upper half 0, the enables written in
++ * prepare, start by +0x08 bit 0, +0x0c bit 0, +0x50 bit 29, +0x04 bit 16,
++ * no IP reset per prepare.  An earlier card's default cleared bit 24,
++ * which is the hardware's A/V sync mode: the consumer was reloaded, left
++ * the ring or froze [DEV], the old pointer() then reported 0
++ * and the player re-prepared in a loop.
++ *
++ * The ring is the driver's own (ALSA gets a plain buffer).  The producer
++ * only moves forward over units written once, free space is always zero,
++ * and when the application's queue runs short zeros are appended (at most
++ * 40 ms ahead), so the hardware is not left to reach the producer.  A
++ * count of application frames per block makes pointer() exact; it never
++ * follows an unvalidated consumer reading.
++ *
++ * A 10 ms hrtimer supervises the consumer.  Soft events (hardware
++ * underrun, a jump inside the queue, the engine running past the
++ * producer, a lost producer write) are handled in place and never count.
++ * Hard faults (consumer out of the ring, stuck, in free space, start not
++ * verified, wrong rate) must be seen on two evaluations; the stream is
++ * then re-initialised from a workqueue, on the next rung of the
++ * configuration's ladder if that does not help, and on the last rung it
++ * ends passive (no repairs, the first cards' behaviour with a safe pointer)
++ * or as a null sink (engine stopped, pointer by the clock).  The amplifier
++ * is switched on only after a start has been verified.
++ *
++ * "Earlier card" is never supervised: it is passive from its first start
++ * (unverified start, amplifier on while the consumer is in the ring, no
++ * repair, no rung, no null sink), so the one configuration that is the
++ * earlier cards' register state also runs as they did, whatever the
++ * console's consumer does that the model does not.
++ * Two guards stay, neither of which writes a register: a consumer that
++ * stops delivering does not hold the game (the clock credit paces the
++ * writer), and in a short hold with bit 16 dropped the producer is not
++ * run over units the engine has not played.
++ *
++ * One fixed set-up: the default is "speaker", chosen by ear on the console
++ * [DEV + USE], at FADE 0x20; `sound`, `level` and `volume` refuse every write unless
++ * the QEMU tests' latch (`dev`) is set, so nothing on the card can change
++ * the set-up or the level.  T07 is driven high once at probe, before user
++ * space exists (no panel copy of port T can ever hold it low), and checked
++ * at every tick with R07.  The T15 net is read once at probe (5 ms, the
++ * amplifier off, the pin restored), and the boot and first-play pin and
++ * clock words are kept for the passive log (`probe_pins`, `play_regs`).
++ * The top-up fades the last 8 ms of game audio in place instead of
++ * stepping into zeros and ramps the next audio in; the amplifier is
++ * switched off after 3 s of digital silence on every rung.  `safe=1` (L+R
++ * at power-on) takes the simpler behaviour of an earlier card at play time: no
++ * gate on rungs 0/1, no top-up fade, pin checks count but do not repair.
++ */
+ 
+ #include <linux/bitops.h>
+ #include <linux/delay.h>
+ #include <linux/dma-mapping.h>
++#include <linux/hrtimer.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/ktime.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
++#include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/platform_device.h>
+-#include <linux/timer.h>
++#include <linux/workqueue.h>
+ #include <sound/core.h>
+ #include <sound/initval.h>
+ #include <sound/pcm.h>
+@@ -23,27 +87,49 @@
+ #define SF2000_SND_DMA_SIZE	0x34
+ #define SF2000_SND_DMA_POS	0x38
+ #define SF2000_SND_I2S_CTL	0x3c
++#define SF2000_SND_CTL4C	0x4c
+ #define SF2000_SND_CTL50	0x50
++#define SF2000_SND_CTL54	0x54
++#define SF2000_SND_CTL58	0x58
+ #define SF2000_SND_PERIOD	0x5c
+ #define SF2000_SND_FADE		0x90
++#define SF2000_SND_SAVE		0xb0	/* 0xb0-0xbc: kept over the IP reset */
++#define SF2000_SND_CTL214	0x214
+ #define SF2000_I2S_BASE		0x0000ff01
+ #define SF2000_I2S_UNDERRUN_FADE BIT(6)
+-#define SF2000_SND08_STATUS_MASK	(BIT(16) | BIT(24) | BIT(27) | BIT(28))
+-#define SF2000_SND0C_STATUS_MASK	(BIT(8) | BIT(24))
++/* write-1-to-clear latches */
++#define SF2000_SND08_LATCHES	(GENMASK(20, 16) | BIT(24) | BIT(27) | BIT(28))
++#define SF2000_SND0C_LATCHES	(GENMASK(11, 8) | GENMASK(26, 24))
+ 
+ #define SF2000_DAC_CTL		0x00
+-#define SF2000_SYS_AUDIO_PLL	0x148
++#define SF2000_DAC_STANDBY	(BIT(23) | BIT(18))
++
+ #define SF2000_SYS_APLL_RESET	0x80
++#define SF2000_SYS_AUDIO_PLL	0x148
++#define SF2000_SYS_AUDIO_DIV	0x14c
+ #define SF2000_SYS_AUDIO_GATE	0x154
+-#define SF2000_GPIO_R_OUT	0xf4
+-#define SF2000_GPIO_R_DIR	0xf8
+-#define SF2000_PINMUX_R07	0x4e7
+-#define SF2000_AMP_R07		BIT(7)
++#define SF2000_SYS_FAMILY	GENMASK(11, 10)	/* in SYS+0x154 */
++#define SF2000_SYS_I2S_DIV_CTL	0x470
++#define SF2000_SYS_I2S_DIV_CTL2	0x474
++#define SF2000_SYS_I2S_DIV_N	0x478
++#define SF2000_SYS_I2S_DIV_M	0x47a
++#define SF2000_I2S_DIV_CTL_BITS	(BIT(16) | BIT(21))
++#define SF2000_I2S_DIV_CTL_FAM	GENMASK(21, 20)	/* in SYS+0x470 */
++
+ #define SF2000_GPIO_L_IN	0x50
+ #define SF2000_GPIO_L_OUT	0x54
+ #define SF2000_GPIO_L_DIR	0x58
++#define SF2000_GPIO_R_OUT	0xf4
++#define SF2000_GPIO_R_DIR	0xf8
++#define SF2000_GPIO_T_OUT	0x354
++#define SF2000_GPIO_T_DIR	0x358
+ #define SF2000_PINMUX_L15	0x4af
++#define SF2000_PINMUX_R07	0x4e7
++#define SF2000_PINMUX_T07	0x507
++#define SF2000_AMP_R07		BIT(7)
+ #define SF2000_AMP_L15		BIT(15)
++#define SF2000_T07		BIT(7)
++
+ #define SF2000_DMA_CHANNEL_MASK	GENMASK(17, 16)
+ #define SF2000_DMA_FORMAT_MASK	GENMASK(21, 20)
+ #define SF2000_DMA_MONO_PACK	BIT(24)
+@@ -59,30 +145,152 @@
+ 	BIT(20) | SF2000_DMA_ENABLE)
+ #define SF2000_DMA_STEREO_S16_LE	(BIT(16) | SF2000_DMA_MONO_PACK | \
+ 	SF2000_DMA_LEFT_ALIGN | BIT(20) | SF2000_DMA_ENABLE)
+-#define SF2000_SYS_I2S_DIV_N	0x478
+-#define SF2000_SYS_I2S_DIV_M	0x47a
+-#define SF2000_SYS_I2S_DIV_CTL	0x470
+-#define SF2000_SYS_I2S_DIV_CTL2	0x474
+-#define SF2000_I2S_DIV_CTL_BITS	(BIT(16) | BIT(21))
+-/*
+- * Default SND0+0x92 FADE volume bytes.  The vendor libauddrv maps a 0-100
+- * volume through a non-linear table onto this byte (100 -> 0xff, 90 -> 0xcb,
+- * 65 -> 0x61, 30 -> 0x1e).  The stock SF2000 device tree ships the i2so
+- * platform at volume 90; the bootloader writes 0xcb and UniFrog lowers to
+- * 65 (SF2000) / 75 (GB300).  The SF2000 value here is the low-gain
+- * experiment requested on the physical unit (volume 30 -> 0x1e) to test
+- * whether the remaining crackle is analog overdrive; the unit has a
+- * hardware volume rocker so the digital gain can stay low.  GB300 stays at
+- * UniFrog's 0x8f.
+- */
+-#define SF2000_VOLUME_SF2000	0x1e
++
++#define SF2000_CTL04_ENG12	(BIT(1) | BIT(2) | BIT(9) | BIT(10))
++#define SF2000_CTL04_RUN12	(BIT(17) | BIT(18))
++#define SF2000_CTL08_STOCK	BIT(4)
++#define SF2000_CTL0C_STOCK	(BIT(4) | BIT(16))
++#define SF2000_CTL50_BCLK	GENMASK(5, 4)	/* 0: 32fs, 1: 48fs */
++#define SF2000_CTL50_BCLK48	BIT(4)
++#define SF2000_CTL50_DAC_FMT	GENMASK(1, 0)
++#define SF2000_SND_RUN		BIT(29)	/* SND0+0x50 */
++
++/* engine 1 (+0x100), SPDIF (+0x160, +0x1e0), engine 2 (+0x180): nobody
++ * writes them but the "classic" restore, which puts the probe values back
++ * as an earlier card did */
++static const u16 sf2000_start_regs[] = {
++	0x100, 0x104, 0x110, 0x118, 0x11c, 0x160, 0x164, 0x180, 0x184, 0x188,
++	0x190, 0x198, 0x19c, 0x1e0, 0x1e4,
++};
++#define SF2000_START_REGS	ARRAY_SIZE(sf2000_start_regs)
++#define SF2000_START_E1CFG	2	/* +0x110 */
++#define SF2000_START_E2BASE	7	/* +0x180 */
++#define SF2000_START_E2CFG	10	/* +0x190 */
++
+ #define SF2000_VOLUME_GB300	0x8f
+ #define SF2000_RATE_MIN		8000
+ #define SF2000_RATE_MAX		48000
+-#define SF2000_RING_GUARD	64
+-#define SF2000_BUFFER_MAX	(128 * 1024)
+-#define SF2000_PERIOD_MIN	256
+-#define SF2000_PERIOD_MAX	8192
++#define SF2000_BUFFER_MAX	(256 * 1024)
++
++/* the ring */
++#define SF2000_GUARD_BYTES	(1024 * 1024)	/* 16-bit consumer x 16 bytes */
++#define SF2000_PLAIN_BYTES	(64 * 1024)
++#define SF2000_UNITS_MONO	0x400
++#define SF2000_UNITS_2CH	0x800
++#define SF2000_BLOCK_BYTES	32		/* 2 units */
++#define SF2000_MAX_BLOCKS	(SF2000_UNITS_2CH / 2)
++#define SF2000_RING_SPARE	2		/* blocks never queued */
++#define SF2000_HW_PERIOD	1024		/* SND0+0x5c */
++#define SF2000_TOPUP_MS		40		/* M */
++#define SF2000_TICK_US		10000
++#define SF2000_GATE_LEVEL	8
++#define SF2000_GATE_HOLD_MS	250		/* rung 2 with safe=1 */
++/* the silence gate on every rung; 0 removes it from rungs 0/1 */
++#define SF2000_GATE_SPK_MS	3000
++#define SF2000_GATE_OPENS	6		/* more in 60 s: gate off */
++#define SF2000_TU_FADE_MS	8		/* top-up: fade before the zeros */
++#define SF2000_TU_GUARD_MS	8		/* ... never nearer the consumer */
++#define SF2000_TU_MIN_MS	2		/* less to fade: a hard edge */
++#define SF2000_TU_RAMP_MS	4		/* audio behind zeros: ramp in */
++#define SF2000_T07_FIXES	3		/* T07 repairs per stream */
++#define SF2000_GPIO_B_IN	0xd0
++#define SF2000_GPIO_R_IN	0xf0
++#define SF2000_GPIO_T_IN	0x350
++#define SF2000_PINMUX_T15	0x50f
++#define SF2000_T15		BIT(15)
++#define SF2000_DEV_WORD		"frog2000-qemu-test"
++
++enum {
++	SF2000_CFG_STANDARD,
++	SF2000_CFG_STEREO,
++	SF2000_CFG_SPEAKERB,
++	SF2000_CFG_CLASSIC,
++	SF2000_CFG_EARLIER,
++	SF2000_CFGS,
++};
++
++/*
++ * "speakerb" is "speaker", the card's one set-up.  The other columns
++ * stay reachable for the QEMU tests only (the `dev` latch); "standard" and
++ * "stereo" were silent on the device [USE], T07 low.
++ */
++static const char *const sf2000_cfg_names[SF2000_CFGS] = {
++	"standard", "stereo", "speaker", "classic", "earlier",
++};
++
++enum {
++	SF2000_IDLE,
++	SF2000_ARMED,
++	SF2000_STARTING,
++	SF2000_RUNNING,
++	SF2000_REPAIR,
++	SF2000_PASSIVE,
++	SF2000_NULL,
++	SF2000_STOPPING,
++};
++
++static const char *const sf2000_state_names[] = {
++	"idle", "armed", "starting", "running", "repair", "passive", "null",
++	"stopping",
++};
++
++enum { SF2000_H1 = 1, SF2000_H2, SF2000_H3, SF2000_H4, SF2000_H5, SF2000_H6 };
++enum { SF2000_REQ_NONE, SF2000_REQ_REPAIR, SF2000_REQ_RETRY };
++enum { SF2000_RD_OK, SF2000_RD_GATED, SF2000_RD_TORN };
++enum { SF2000_IN_SPAN, SF2000_PAST, SF2000_FREE, SF2000_BACK };
++
++/* FADE volume per level: 4 to 6 dB apart; 6 is the original's [ORG] */
++static const u8 sf2000_levels[6] = { 0x0c, 0x14, 0x20, 0x38, 0x70, 0xdb };
++static const u8 sf2000_levels_gb300[6] = { 0x38, 0x5a, 0x8f, 0xb4, 0xdb, 0xff };
++
++struct sf2000_ref {
++	u8 space;		/* 0 SND0, 1 DAC, 2 SYS */
++	u16 off;
++	u32 mask;
++};
++
++/*
++ * The state check's registers with their live bits masked [DEV]: DAC byte
++ * 0, +0x3c bits 3:0 and upper half, the FADE top byte (and the volume,
++ * which `level` changes), +0x08/+0x0c status and enable bit 0, +0x04 bit
++ * 16, +0x4c low half, +0x50 bit 29; of the pin words only T07 and R07.
++ */
++static const struct sf2000_ref sf2000_refs[] = {
++	{ 2, SF2000_SYS_AUDIO_PLL, 0xffffffff },
++	{ 2, SF2000_SYS_AUDIO_DIV, 0xffffffff },
++	{ 2, SF2000_SYS_AUDIO_GATE, BIT(14) | SF2000_SYS_FAMILY },
++	{ 2, SF2000_SYS_I2S_DIV_CTL, 0xffffffff },
++	{ 2, SF2000_SYS_I2S_DIV_N, 0xffffffff },
++	{ 0, SF2000_SND_CTL04, ~(u32)BIT(16) },
++	{ 0, SF2000_SND_CTL08, 0x0000fffe },
++	{ 0, SF2000_SND_CTL0C, 0x00ff00fe },
++	{ 0, SF2000_SND_DMA_SIZE, 0xffffffff },
++	{ 0, SF2000_SND_I2S_CTL, 0x0000fff0 },
++	{ 0, SF2000_SND_CTL4C, 0xffff0000 },
++	{ 0, SF2000_SND_CTL50, ~(u32)SF2000_SND_RUN },
++	{ 0, SF2000_SND_CTL54, 0xffffffff },
++	{ 0, SF2000_SND_CTL58, 0xffffffff },
++	{ 0, SF2000_SND_FADE, 0x0000ffff },
++	{ 0, SF2000_SND_CTL214, 0xffffffff },
++	{ 0, 0x110, 0xffffffff }, { 0, 0x118, 0xffffffff },
++	{ 0, 0x190, 0xffffffff }, { 0, 0x198, 0xffffffff },
++	{ 0, 0x160, 0xffffffff }, { 0, 0x1e0, 0xffffffff },
++	{ 1, SF2000_DAC_CTL, 0xffffff00 },
++	{ 2, SF2000_GPIO_T_OUT, SF2000_T07 },
++	{ 2, SF2000_GPIO_T_DIR, SF2000_T07 },
++	{ 2, SF2000_PINMUX_T07 & ~3, 0xff000000 },
++	{ 2, SF2000_GPIO_R_DIR, SF2000_AMP_R07 },
++};
++#define SF2000_REFS	ARRAY_SIZE(sf2000_refs)
++
++/* the probe snapshot's extra words (all reads), for the health log */
++static const u16 sf2000_snap_sys[] = {
++	0x60, 0x64, 0x74, 0x78, 0x7c, 0x80, 0x84, 0x90, 0x94, 0x98, 0xa4,
++	0x220, 0x380, 0x3c8, 0x438,
++};
++static const u16 sf2000_snap_snd[] = {
++	0x30, 0x38, 0x40, 0x44, 0x48, 0x5c, 0xb0, 0xb4, 0xb8, 0xbc,
++};
+ 
+ struct sf2000_pcm {
+ 	struct device *dev;
+@@ -92,40 +300,1031 @@
+ 	struct snd_card *card;
+ 	struct snd_pcm *pcm;
+ 	struct snd_pcm_substream *substream;
+-	struct timer_list timer;
++	struct hrtimer timer;
++	struct work_struct repair;
++	struct mutex cfg_lock;		/* programming: prepare, repair, close */
+ 	spinlock_t lock;
+ 	int irq;
+ 	bool gb300;
+-	snd_pcm_uframes_t last_period;
+-	bool running;
+-	u16 target_producer;
+-	u16 published_producer;
+-	snd_pcm_uframes_t last_appl_ptr;
+-	u16 concealment_end;
+-	u16 concealment_bytes;
+-	bool concealment_valid;
+-	bool concealing;
+-	u8 concealment[SF2000_PERIOD_MAX];
+-	bool ever_armed;
++
++	/* the ring */
++	u8 *ring;
++	dma_addr_t ring_phys;
++	size_t ring_alloc;
++	bool guard;
++	unsigned int units;		/* ring size, 16-byte units */
++	unsigned int nblk;		/* ring size, blocks */
++	unsigned int fpb;		/* hardware frames per block */
++	unsigned int fsh;		/* log2(fpb) */
++	unsigned int hwch;		/* hardware layout: 1 or 2 channels */
++	unsigned int prod;		/* published producer, block */
++	unsigned int fill;		/* frames staged for block prod */
++	unsigned int zc;		/* first block not yet passed */
++	unsigned int zq;		/* zero frames queued in [zc, prod) */
++	unsigned int credit;		/* ring frames counted as played early */
++	unsigned int drop;		/* frames to drop at the next pump */
++	unsigned int lag;		/* frames the engine is behind the clock */
++	u32 lag_adv;
++	u8 blk[SF2000_MAX_BLOCKS];	/* application frames per block */
++	s16 stage[SF2000_BLOCK_BYTES / 2];
++	snd_pcm_uframes_t pump_appl;	/* copied into the ring up to here */
++	snd_pcm_uframes_t played;	/* counted as played up to here */
++	snd_pcm_uframes_t period_mark;	/* played at the last period wake */
++	u32 adv_frames;			/* hardware frames passed, cumulative */
++	u32 app_frames;			/* of them application frames */
++
++	/* stream */
++	int state;
++	unsigned int gen;		/* changes when a stream is torn down */
++	unsigned int rate;
++	unsigned int appch;
++	int cfg;			/* SF2000_CFG_* of this stream */
++	int rung;			/* 0, 1 (clock gate bit set), 2 (classic) */
++	bool classic_col;		/* the classic/earlier column is programmed */
++	bool gate;			/* amplifier gate in silence */
++	bool amp_on;
++	bool esc_mute;			/* muted on a first out-of-ring sighting */
++	bool stuck_mute;		/* muted from a stuck kick to an advance */
++	bool rd_odd;			/* this evaluation's reading was odd */
++	bool by_clock;			/* pointer by the clock, ring not fed */
++	bool sup_off;			/* passive for the rest of the stream */
++	bool fam_tried;
++	bool fz_have;			/* clock family when a playing stream failed */
++	u32 fz_gate, fz_i2s;
++	bool st_moved;			/* the consumer moved in a start window */
++	bool st_out;			/* ... or was seen outside the ring */
++	bool last_chance;		/* the start after the family toggle */
++	bool null_retry;		/* a null sink's retry is starting */
++	bool rung_verified;		/* a start was verified on this rung */
++	bool opened;
++	int work_req;
++	int fault;
++	unsigned int verify_fails;
++	ktime_t fault_t[3];
++	unsigned int fault_n;
++	unsigned int null_tries;
++	ktime_t t_null;
++	ktime_t t_open;
++	ktime_t t_rung;
++	ktime_t t_start;
++	ktime_t t_eval;
++	ktime_t t_stop;
++	ktime_t t_reinit;
++	ktime_t t_ref;
++	ktime_t gate_deadline;
++	bool reinit_seen;
++	unsigned int st_evals;
++	bool v_have;
++	u16 v_cons;
++	ktime_t v_t;
++	u32 eval_adv;
++	bool h1_seen, h3_seen;
++	unsigned int still_n;
++	ktime_t still_t;
++	unsigned int back_n;
++	bool raw_have;
++	u16 raw_cons;			/* the last in-ring reading */
++	ktime_t back_t;
++	ktime_t t_track;		/* the last reading the queue followed */
++	bool stuck_kicked;
++	bool pub_pending;
++	u32 w_adv, w_us, w2_adv, w2_us;
++	unsigned int w2_n, h6_n;
++	bool w_dirty, w2_dirty;
++	bool fade_checked;
++
++	/* health */
++	unsigned int n_starts, n_stops, n_reinit, n_rungup, n_passive;
++	unsigned int n_sreinit;		/* of n_reinit: after a failed start */
++	unsigned int n_hw_und, n_resync, n_jump, n_pub_bad, n_torn, n_esc;
++	unsigned int n_stuck, n_order, n_rate_bad, n_odd, n_drift;
++	unsigned int n_irq;
++	u64 irq_win_ns;			/* the IRQ cap's 10 ms window */
++	unsigned int irq_win_n;
++	bool irq_off;			/* the cap fired: the line is disabled */
++	u64 null_frames, tu_frames;
++	unsigned int tu_max;		/* frames */
++	unsigned int late_max;		/* ms */
++	int ppm;
++	u16 drift_reg;
++	u32 drift_got, drift_want;
++	const char *last_ev;
++	unsigned int last_ms;
++	bool dac0_dirty;
++
++	/* silence gate, top-up edges, pins */
++	unsigned int gate_hold_ms;
++	bool gate_closed;		/* the amplifier is off for the gate */
++	bool gate_off;			/* the guard switched the gate off */
++	unsigned int gate_opens, gate_closes;
++	int gate_lead_min;		/* ms; -1: no open yet */
++	ktime_t gate_open_t[SF2000_GATE_OPENS];
++	unsigned int gate_open_i;
++	bool tu_soft;			/* fade the top-up's edges */
++	bool tu_tail;			/* the queue ends in zeros we put there */
++	unsigned int tu_n, tu_fade, tu_hard;
++	unsigned int ramp_pos, ramp_len;	/* ramp-in behind zeros */
++	bool pin_check;			/* T07 must be high in this stream */
++	unsigned int t07bad, t07fix, ampfix;
++	ktime_t t07_fix_t;
++
++	/*
++	 * tests only: sound comparison (the `compare` parameter).
++	 * Requested by the stream's owner through `compare`; acts at the
++	 * next prepare; everything ends at close (or hw_free).
++	 */
++	int cmp_way;			/* 0 off, 1 current, 2 trial */
++	int cmp_level;			/* 0 (the card's), 3 or 5 */
++	bool cmp_used;			/* a write was accepted in this open */
++	bool cmp_in;			/* T15 released by the trial now */
++	bool cmp_have0;			/* tdir0/tout0 hold the words before */
++	int cmp_abort;			/* 0, 1 fault, 2 state at entry */
++	int cmp_rest;			/* -1 not ended, 0 bad, 1 ok */
++	int cmp_tin5;			/* T IN bit 15 5 ms after entry; -1 */
++	unsigned int cmp_n, cmp_lost, cmp_dirw, cmp_play1, cmp_playn;
++	u32 cmp_tdir0, cmp_tout0, cmp_tdir1, cmp_tout1;
++	unsigned int t15bad, t15fix;	/* T15 not an output-low (any stream) */
++
++	/* the state check's references */
++	u32 ref[SF2000_REFS];
++	bool ref_valid;
++
++	/* registers at probe, before any write */
++	u32 boot_dac;
++	u32 boot_pll;
++	u32 boot_gate;
++	u32 boot_i2s_ctl;
++	u32 boot_ctl04;
++	u32 boot_ctl4c;
++	u32 boot_ctl50;
++	u32 boot_ctl54;
++	u32 boot_ctl58;
++	u32 boot_fade;
++	u32 boot_ctl214;
++	u32 boot_ctl08;
++	u32 boot_ctl0c;
++	u32 boot_div;
++	u32 boot_mn;
++	u32 boot_i2s;			/* SND0+0x3c */
++	u32 boot_dma;
++	u32 boot_start[SF2000_START_REGS];
++	u32 boot_sys[ARRAY_SIZE(sf2000_snap_sys)];
++	u32 boot_snd[ARRAY_SIZE(sf2000_snap_snd)];
++	u32 boot_t_out, boot_t_dir, boot_r_out, boot_r_dir;
++	u8 boot_mux_t07, boot_mux_r07;
++	/* P1 (IN/OUT/DIR of ports L, B, R, T) and P2 (pinmux words
++	 * SYS+0x4a0-0x51c) before any write; the T15 read */
++	u32 p_gpio[12];
++	u32 p_mux[32];
++	char t15in[5];			/* "skip" or four 0/1 readings */
++	int t15rest;			/* restored and verified: 1; -1 not run */
++	/* ... and after the probe's IP reset: what earlier cards had at every
++	 * prepare; the classic and earlier columns put them back first */
++	u32 base_dac;
++	u32 base_fade;
++	u32 base_ctl04;
++	u32 base_ctl4c;
++	u32 base_ctl50;
++	u32 base_ctl54;
++	u32 base_ctl58;
++	u32 base_ctl214;
++	u32 base_gate;
++	u32 base_i2s_ctl;
++	u32 base_ctl08;
++	u32 base_ctl0c;
++	u32 base_div;
++	u32 base_i2s;
++	u32 base_start[SF2000_START_REGS];
++};
++
++static struct sf2000_pcm *sf2000_diag_chip;
++
++/* a rung that failed at stream start in two streams is skipped until
++ * power-off; nothing else outlives a stream */
++static unsigned int sf2000_rung_fails[2];
++static bool sf2000_dac0_dirty;
++
++static int sound = SF2000_CFG_SPEAKERB;
++static int level = 3;
++static int volume = -1;
++/* the QEMU tests' latch (nothing on a card writes it) and L+R */
++static bool sf2000_dev;
++static bool sf2000_safe;
++static bool sf2000_soft = true;
++/* P3: pin, clock and DAC words at the first verified start of a boot */
++static const u16 sf2000_p3_sys[] = {
++	0x50, 0x54, 0x58, SF2000_GPIO_B_IN, SF2000_GPIO_B_IN + 4,
++	SF2000_GPIO_B_IN + 8, SF2000_GPIO_R_IN, SF2000_GPIO_R_OUT,
++	SF2000_GPIO_R_DIR, SF2000_GPIO_T_IN, SF2000_GPIO_T_OUT,
++	SF2000_GPIO_T_DIR, 0x04, 0x6c, 0x8c, 0x94, 0x220, 0x7c, 0x60, 0x64,
++	0x80, 0x84,
++};
++/* the IN words of GPIO ports L, B, R, T (OUT at +4, DIR at +8) */
++static const u16 sf2000_ports[4] = { 0x50, SF2000_GPIO_B_IN, SF2000_GPIO_R_IN,
++	SF2000_GPIO_T_IN };
++static u32 sf2000_p3[ARRAY_SIZE(sf2000_p3_sys) + 1];	/* + the DAC word */
++static bool sf2000_p3_have;
++
++/* ---- small helpers ----------------------------------------------------- */
++
++static void sf2000_update_bits(void __iomem *reg, u32 mask, u32 value)
++{
++	u32 old = readl(reg);
++
++	writel((old & ~mask) | (value & mask), reg);
++}
++
++/* write only if the field differs */
++static bool sf2000_set_bits(void __iomem *reg, u32 mask, u32 value)
++{
++	u32 old = readl(reg);
++	u32 neu = (old & ~mask) | (value & mask);
++
++	if (neu == old)
++		return false;
++	writel(neu, reg);
++	return true;
++}
++
++static void sf2000_set_byte(void __iomem *reg, u8 value)
++{
++	if (readb(reg) != value)
++		writeb(value, reg);
++}
++
++static void sf2000_event(struct sf2000_pcm *chip, const char *name, ktime_t now)
++{
++	chip->last_ev = name;
++	chip->last_ms = (unsigned int)ktime_ms_delta(now, chip->t_open);
++}
++
++static int sf2000_floor(void)
++{
++	if (READ_ONCE(sf2000_rung_fails[0]) < 2)
++		return 0;
++	return READ_ONCE(sf2000_rung_fails[1]) < 2 ? 1 : 2;
++}
++
++static int sf2000_volume_code(const struct sf2000_pcm *chip)
++{
++	int vol = READ_ONCE(volume);
++	int lv = clamp(READ_ONCE(level), 1, 6);
++
++	/* tests only: sound comparison: its level (3 or 5) */
++	if (chip->cmp_level == 3 || chip->cmp_level == 5)
++		return sf2000_levels[chip->cmp_level - 1];
++	if (vol >= 0 && vol <= 255)
++		return vol;
++	return chip->gb300 ? sf2000_levels_gb300[lv - 1] : sf2000_levels[lv - 1];
++}
++
++static unsigned int sf2000_ms_frames(const struct sf2000_pcm *chip,
++		unsigned int ms)
++{
++	return chip->rate * ms / 1000;
++}
++
++/* frames at the nominal rate in `us` microseconds */
++static u32 sf2000_us_frames(const struct sf2000_pcm *chip, s64 us)
++{
++	return us <= 0 ? 0 : (u32)div_u64((u64)chip->rate * (u64)us, USEC_PER_SEC);
++}
++
++static unsigned int sf2000_ms_blocks(const struct sf2000_pcm *chip,
++		unsigned int ms)
++{
++	return DIV_ROUND_UP(sf2000_ms_frames(chip, ms), chip->fpb);
++}
++
++static unsigned int sf2000_queued(const struct sf2000_pcm *chip)
++{
++	return (chip->prod + chip->nblk - chip->zc) % chip->nblk;
++}
++
++/* ---- amplifier and pins ------------------------------------------------ */
++
++static void sf2000_clear_gb300_mute(struct sf2000_pcm *chip)
++{
++	u32 value;
++
++	if (!chip->gb300)
++		return;
++
++	/* R07 is the shared SF2000 mute hook; GB300 keeps it deasserted. */
++	writeb(0, chip->sys + SF2000_PINMUX_R07);
++	value = readl(chip->sys + SF2000_GPIO_R_DIR);
++	writel(value | SF2000_AMP_R07, chip->sys + SF2000_GPIO_R_DIR);
++	value = readl(chip->sys + SF2000_GPIO_R_OUT);
++	writel(value | SF2000_AMP_R07, chip->sys + SF2000_GPIO_R_OUT);
++}
++
++/*
++ * Both family gates are active-low.  R07 is the SF2000 gate and L15 is the
++ * GB300 gate.  The same writes as every earlier card.  Callers hold
++ * chip->lock or are the probe.
++ */
++static void sf2000_amp_enable(struct sf2000_pcm *chip, bool enable)
++{
++	u32 value;
++	u32 lvalue;
++
++	WRITE_ONCE(chip->amp_on, enable);
++	if (chip->gb300) {
++		writeb(0, chip->sys + SF2000_PINMUX_L15);
++		lvalue = readl(chip->sys + SF2000_GPIO_L_DIR);
++		writel(lvalue | SF2000_AMP_L15, chip->sys + SF2000_GPIO_L_DIR);
++		lvalue = readl(chip->sys + SF2000_GPIO_L_OUT);
++		if (enable)
++			lvalue &= ~SF2000_AMP_L15;
++		else
++			lvalue |= SF2000_AMP_L15;
++		writel(lvalue, chip->sys + SF2000_GPIO_L_OUT);
++		return;
++	}
++
++	writeb(0, chip->sys + SF2000_PINMUX_R07);
++	value = readl(chip->sys + SF2000_GPIO_R_DIR);
++	writel(value | SF2000_AMP_R07, chip->sys + SF2000_GPIO_R_DIR);
++	value = readl(chip->sys + SF2000_GPIO_R_OUT);
++	if (enable)
++		value &= ~SF2000_AMP_R07;
++	else
++		value |= SF2000_AMP_R07;
++	writel(value, chip->sys + SF2000_GPIO_R_OUT);
++}
++
++static void sf2000_amp_set(struct sf2000_pcm *chip, bool on)
++{
++	if (on != chip->amp_on)
++		sf2000_amp_enable(chip, on);
++}
++
++/*
++ * T07 (the community "speaker fix" pin; the original drives it high while the
++ * LCD is in use [ORG]; low is silent on the console [DEV + USE]): one read-modify-write
++ * per word with interrupts off, so it is atomic against the user-space
++ * panel code, which bit-bangs other pins of the same port.  mode: 0 as at
++ * probe, 1 GPIO output low, 2 GPIO output high.  Only words that differ
++ * are written: a clean boot in "classic" never touches the pin.
++ */
++static void sf2000_t07(struct sf2000_pcm *chip, int mode)
++{
++	unsigned long flags;
++
++	if (chip->gb300)
++		return;
++	local_irq_save(flags);
++	if (!mode) {
++		sf2000_set_bits(chip->sys + SF2000_GPIO_T_OUT, SF2000_T07,
++			chip->boot_t_out);
++		sf2000_set_bits(chip->sys + SF2000_GPIO_T_DIR, SF2000_T07,
++			chip->boot_t_dir);
++		sf2000_set_byte(chip->sys + SF2000_PINMUX_T07,
++			chip->boot_mux_t07);
++	} else {
++		sf2000_set_bits(chip->sys + SF2000_GPIO_T_OUT, SF2000_T07,
++			mode == 2 ? SF2000_T07 : 0);
++		sf2000_set_bits(chip->sys + SF2000_GPIO_T_DIR, SF2000_T07,
++			SF2000_T07);
++		sf2000_set_byte(chip->sys + SF2000_PINMUX_T07, 0);
++	}
++	local_irq_restore(flags);
++}
++
++/*
++ * the T15 net, once at probe.  The original makes T15 an input
++ * (AV-cable sense) [ORG]; Frog2000 has driven it low since boot.  Only from the
++ * logged boot state (pinmux 0x50f GPIO, T15 an output, OUT bit 15 0 [DEV])
++ * and only here, with the amplifier off and the DAC not woken: the pin is
++ * released (its OUT bit stays 0: it can sink or float, never drive high),
++ * T IN bit 15 is read 10 us, 100 us, 1 ms and 5 ms later, the pin is
++ * driven again and both words are compared with the boot words.  1111: a
++ * pull-up holds the net high; 0000: the net is low anyway; the probe and the
++ * like: it rises slowly (capacitance).  Probe context.
++ */
++static void sf2000_t15_read(struct sf2000_pcm *chip)
++{
++	static const unsigned int at_us[4] = { 10, 100, 1000, 5000 };
++	unsigned long flags;
++	unsigned int i;
++	ktime_t t0;
++
++	chip->t15rest = -1;
++	if (chip->gb300 || readb(chip->sys + SF2000_PINMUX_T15) ||
++			!(readl(chip->sys + SF2000_GPIO_T_DIR) & SF2000_T15) ||
++			(readl(chip->sys + SF2000_GPIO_T_OUT) & SF2000_T15)) {
++		strscpy(chip->t15in, "skip", sizeof(chip->t15in));
++		return;
++	}
++	local_irq_save(flags);
++	writel(readl(chip->sys + SF2000_GPIO_T_DIR) & ~SF2000_T15,
++		chip->sys + SF2000_GPIO_T_DIR);
++	local_irq_restore(flags);
++	t0 = ktime_get();
++	for (i = 0; i < 4; i++) {
++		s64 left;
++
++		/*
++		 * Busy, not asleep: a sleep can end a jiffy late on a kernel
++		 * without high-resolution timers (the fallback image: 8 ms in
++		 * QEMU), and the pin must not stay an input longer than the
++		 * plan's 5 ms (once, at probe).
++		 */
++		while ((left = at_us[i] - ktime_us_delta(ktime_get(), t0)) > 0)
++			udelay(min_t(s64, left, 500));
++		chip->t15in[i] = '0' +
++			!!(readl(chip->sys + SF2000_GPIO_T_IN) & SF2000_T15);
++	}
++	chip->t15in[4] = 0;
++	local_irq_save(flags);
++	writel(readl(chip->sys + SF2000_GPIO_T_DIR) | SF2000_T15,
++		chip->sys + SF2000_GPIO_T_DIR);
++	local_irq_restore(flags);
++	chip->t15rest = readl(chip->sys + SF2000_GPIO_T_DIR) == chip->boot_t_dir &&
++		readl(chip->sys + SF2000_GPIO_T_OUT) == chip->boot_t_out;
++}
++
++/* ---- parameters -------------------------------------------------------- */
++
++static int sf2000_sound_set(const char *val, const struct kernel_param *kp)
++{
++	char name[16];
++	int i;
++
++	if (!READ_ONCE(sf2000_dev))
++		return -EPERM;	/* no set-up can be chosen on a card */
++	strscpy(name, skip_spaces(val), sizeof(name));
++	strim(name);
++	if (!strcmp(name, "speakerb"))	/* its older name */
++		strscpy(name, "speaker", sizeof(name));
++	for (i = 0; i < SF2000_CFGS; i++) {
++		if (!strcmp(name, sf2000_cfg_names[i])) {
++			WRITE_ONCE(sound, i);
++			return 0;
++		}
++	}
++	return -EINVAL;
++}
++
++static int sf2000_sound_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "%s\n",
++		sf2000_cfg_names[clamp(READ_ONCE(sound), 0, SF2000_CFGS - 1)]);
++}
++
++static const struct kernel_param_ops sf2000_sound_ops = {
++	.set = sf2000_sound_set,
++	.get = sf2000_sound_get,
++};
++module_param_cb(sound, &sf2000_sound_ops, NULL, 0644);
++MODULE_PARM_DESC(sound, "sound configuration: speaker (the card's one set-up); the others for the QEMU tests only (dev latch)");
++
++/* the FADE volume of a live stream follows `level` and `volume` at once */
++static void sf2000_volume_live(void)
++{
++	struct sf2000_pcm *chip = READ_ONCE(sf2000_diag_chip);
++	unsigned long flags;
++
++	if (!chip)
++		return;
++	spin_lock_irqsave(&chip->lock, flags);
++	if (chip->state != SF2000_IDLE)
++		writeb(sf2000_volume_code(chip), chip->snd + SF2000_SND_FADE + 2);
++	spin_unlock_irqrestore(&chip->lock, flags);
++}
++
++static int sf2000_level_set(const char *val, const struct kernel_param *kp)
++{
++	int v, ret = kstrtoint(val, 0, &v);
++
++	if (!READ_ONCE(sf2000_dev))
++		return -EPERM;	/* the level is fixed (3, FADE 0x20) */
++	if (ret)
++		return ret;
++	if (v < 1 || v > 6)
++		return -EINVAL;
++	WRITE_ONCE(level, v);
++	sf2000_volume_live();
++	return 0;
++}
++
++static const struct kernel_param_ops sf2000_level_ops = {
++	.set = sf2000_level_set,
++	.get = param_get_int,
++};
++module_param_cb(level, &sf2000_level_ops, &level, 0644);
++MODULE_PARM_DESC(level, "loudness: 3 (FADE 0x20), fixed; 1-6 for the QEMU tests only (dev latch)");
++
++static int sf2000_volume_set(const char *val, const struct kernel_param *kp)
++{
++	int v, ret = kstrtoint(val, 0, &v);
++
++	if (!READ_ONCE(sf2000_dev))
++		return -EPERM;
++	if (ret)
++		return ret;
++	if (v < -1 || v > 255)
++		return -EINVAL;
++	WRITE_ONCE(volume, v);
++	sf2000_volume_live();
++	return 0;
++}
++
++static const struct kernel_param_ops sf2000_volume_ops = {
++	.set = sf2000_volume_set,
++	.get = param_get_int,
+ };
++module_param_cb(volume, &sf2000_volume_ops, &volume, 0644);
++MODULE_PARM_DESC(volume, "raw SND0 FADE volume byte 0-255 for the QEMU tests only (-1: from level)");
+ 
+ /*
+- * HC15xx SND0 audio clock contract recovered from the vendor libauddrv
+- * (apll_dai_hw_params / i2s_dai_hw_params).  The PLL word at SYS+0x148 is
+- * ((a0 / (rate * 384)) << 23) | ((a0 / (rate * 32)) & 0x3ff) with a0 =
+- * 294.912 MHz for the 32 kHz/48 kHz family and 270.9504 MHz for the 44.1 kHz
+- * family.  The 32 kHz row is the proven hardware value.
++ * dev: the QEMU tests' latch.  Only the exact word opens `sound`, `level`
++ * and `volume` until power-off; no file on a card writes it.
++ */
++static int sf2000_dev_set(const char *val, const struct kernel_param *kp)
++{
++	char w[24];
++
++	strscpy(w, skip_spaces(val), sizeof(w));
++	strim(w);
++	if (strcmp(w, SF2000_DEV_WORD))
++		return -EPERM;
++	WRITE_ONCE(sf2000_dev, true);
++	return 0;
++}
++
++static int sf2000_dev_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(sf2000_dev));
++}
++
++static const struct kernel_param_ops sf2000_dev_ops = {
++	.set = sf2000_dev_set,
++	.get = sf2000_dev_get,
++};
++module_param_cb(dev, &sf2000_dev_ops, NULL, 0644);
++MODULE_PARM_DESC(dev, "test latch (QEMU tests only)");
++
++/*
++ * safe: L+R at power-on (the launcher's recovery).  Only 1 is accepted,
++ * sticky until power-off; applies from the next prepare: an earlier
++ * driver's play-time behaviour (no gate on rungs 0/1, no top-up fade, pin
++ * checks count but do not repair).
++ */
++static int sf2000_safe_set(const char *val, const struct kernel_param *kp)
++{
++	int v, ret = kstrtoint(val, 0, &v);
++
++	if (ret)
++		return ret;
++	if (v != 1)
++		return -EINVAL;
++	WRITE_ONCE(sf2000_safe, true);
++	return 0;
++}
++
++static int sf2000_safe_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(sf2000_safe));
++}
++
++static const struct kernel_param_ops sf2000_safe_ops = {
++	.set = sf2000_safe_set,
++	.get = sf2000_safe_get,
++};
++module_param_cb(safe, &sf2000_safe_ops, NULL, 0644);
++MODULE_PARM_DESC(safe, "1: the simpler play-time behaviour until power-off (L+R at power-on)");
++
++/*
++ * soft: the top-up's faded edges (1, the default).  Writable only under
++ * the test latch: the board model's survival tests read the exerciser's
++ * signal frame by frame, which a fade rewrites; they set 0, the fade has
++ * its own tests.
++ */
++static int sf2000_soft_set(const char *val, const struct kernel_param *kp)
++{
++	bool v;
++	int ret;
++
++	if (!READ_ONCE(sf2000_dev))
++		return -EPERM;
++	ret = kstrtobool(val, &v);
++	if (ret)
++		return ret;
++	WRITE_ONCE(sf2000_soft, v);
++	return 0;
++}
++
++static int sf2000_soft_get(char *buf, const struct kernel_param *kp)
++{
++	return scnprintf(buf, PAGE_SIZE, "%d\n", READ_ONCE(sf2000_soft));
++}
++
++static const struct kernel_param_ops sf2000_soft_ops = {
++	.set = sf2000_soft_set,
++	.get = sf2000_soft_get,
++};
++module_param_cb(soft, &sf2000_soft_ops, NULL, 0644);
++MODULE_PARM_DESC(soft, "top-up edges faded (test latch only)");
++
++/* T07 out, T07 dir, T15 dir, T15 out, R07 (the GPIO level; low = on) */
++static void sf2000_pins(struct sf2000_pcm *chip, char p[6])
++{
++	u32 tout, tdir, rout;
++
++	if (chip->gb300) {
++		strscpy(p, "-", 6);
++		return;
++	}
++	tout = readl(chip->sys + SF2000_GPIO_T_OUT);
++	tdir = readl(chip->sys + SF2000_GPIO_T_DIR);
++	rout = readl(chip->sys + SF2000_GPIO_R_OUT);
++	p[0] = '0' + !!(tout & SF2000_T07);
++	p[1] = '0' + !!(tdir & SF2000_T07);
++	p[2] = '0' + !!(tdir & SF2000_T15);
++	p[3] = '0' + !!(tout & SF2000_T15);
++	p[4] = '0' + !!(rout & SF2000_AMP_R07);
++	p[5] = 0;
++}
++
++static int sf2000_health_get(char *buf, const struct kernel_param *kp)
++{
++	struct sf2000_pcm *chip = READ_ONCE(sf2000_diag_chip);
++	unsigned long flags;
++	unsigned int rate;
++	char pins[6];
++	int n;
++
++	if (!chip)
++		return scnprintf(buf, PAGE_SIZE, "none\n");
++	spin_lock_irqsave(&chip->lock, flags);
++	rate = chip->rate ? chip->rate : 1;
++	n = scnprintf(buf, PAGE_SIZE,
++		"cfg=%s rung=%d floor=%d state=%s level=%d rate=%u starts=%u stops=%u"
++		" reinit=%u rungup=%u passive=%u null_ms=%llu hw_und=%u resync=%u"
++		" jump=%u pub_bad=%u torn=%u esc=%u stuck=%u order=%u rate_bad=%u"
++		" odd=%u tu_ms=%llu tu_max=%u late_max=%u drift=%x:%x:%x"
++		" dac0_dirty=%d guard=%d ppm=%d last=%s@%u irq=%u sreinit=%u"
++		" irqoff=%d",
++		chip->gb300 ? "gb300" : sf2000_cfg_names[chip->cfg],
++		chip->rung, sf2000_floor(), sf2000_state_names[chip->state],
++		clamp(READ_ONCE(level), 1, 6), chip->rate,
++		chip->n_starts, chip->n_stops, chip->n_reinit, chip->n_rungup,
++		chip->n_passive, div_u64(chip->null_frames * 1000, rate),
++		chip->n_hw_und, chip->n_resync, chip->n_jump, chip->n_pub_bad,
++		chip->n_torn, chip->n_esc, chip->n_stuck, chip->n_order,
++		chip->n_rate_bad, chip->n_odd,
++		div_u64(chip->tu_frames * 1000, rate),
++		chip->tu_max * 1000 / rate, chip->late_max,
++		chip->n_drift ? chip->drift_reg : 0, chip->drift_got,
++		chip->drift_want, READ_ONCE(sf2000_dac0_dirty), chip->guard,
++		chip->ppm, chip->last_ev ? chip->last_ev : "none", chip->last_ms,
++		chip->n_irq, chip->n_sreinit, chip->irq_off);
++	sf2000_pins(chip, pins);
++	n += scnprintf(buf + n, PAGE_SIZE - n,
++		" safe=%d soft=%d gate=%d hold=%u gate_opens=%u gate_closes=%u"
++		" gate_lead_min=%d gate_off=%d zq=%u tu_n=%u tu_fade=%u tu_hard=%u"
++		" t07bad=%u t07fix=%u ampfix=%u pins=%s\n",
++		READ_ONCE(sf2000_safe), chip->tu_soft, chip->gate, chip->gate_hold_ms,
++		chip->gate_opens, chip->gate_closes, chip->gate_lead_min,
++		chip->gate_off, chip->zq, chip->tu_n, chip->tu_fade, chip->tu_hard,
++		chip->t07bad, chip->t07fix, chip->ampfix, pins);
++	spin_unlock_irqrestore(&chip->lock, flags);
++	return n;
++}
++
++static const struct kernel_param_ops sf2000_health_ops = {
++	.get = sf2000_health_get,
++};
++module_param_cb(health, &sf2000_health_ops, NULL, 0444);
++MODULE_PARM_DESC(health, "state and counters of the open (or last) stream, one line");
++
++static bool sf2000_t07_high(struct sf2000_pcm *chip)
++{
++	return !!(readl(chip->sys + SF2000_GPIO_T_OUT) & SF2000_T07);
++}
++
++/* Read-only: the live audio registers and pins. */
++static int sf2000_regs_get(char *buf, const struct kernel_param *kp)
++{
++	struct sf2000_pcm *chip = READ_ONCE(sf2000_diag_chip);
++
++	if (!chip)
++		return scnprintf(buf, PAGE_SIZE, "none\n");
++	return scnprintf(buf, PAGE_SIZE,
++		"fade=%08x dac=%08x i2s=%08x ctl04=%08x pos=%08x amp=%d pin=%d clk=%d"
++		" dma=%08x ctl50=%08x ctl4c=%08x ctl54=%08x ctl58=%08x"
++		" ctl214=%08x pll=%08x sys154=%08x sys470=%08x mn=%08x"
++		" ctl08=%08x ctl0c=%08x sys14c=%08x e1=%08x/%08x/%08x e2=%08x/%08x/%08x/%08x"
++		" spdif=%08x/%08x/%08x/%08x t07=%02x/%d/%d base=%08x period=%08x\n",
++		readl(chip->snd + SF2000_SND_FADE),
++		readl(chip->dac + SF2000_DAC_CTL),
++		readl(chip->snd + SF2000_SND_I2S_CTL),
++		readl(chip->snd + SF2000_SND_CTL04),
++		readl(chip->snd + SF2000_SND_DMA_POS),
++		READ_ONCE(chip->amp_on),
++		/* the amplifier enable GPIO itself (active low) */
++		chip->gb300 ? !(readl(chip->sys + SF2000_GPIO_L_OUT) & SF2000_AMP_L15) :
++			!(readl(chip->sys + SF2000_GPIO_R_OUT) & SF2000_AMP_R07),
++		!!(readl(chip->sys + SF2000_SYS_AUDIO_GATE) & BIT(14)),
++		readl(chip->snd + SF2000_SND_DMA_SIZE),
++		readl(chip->snd + SF2000_SND_CTL50),
++		readl(chip->snd + SF2000_SND_CTL4C),
++		readl(chip->snd + SF2000_SND_CTL54),
++		readl(chip->snd + SF2000_SND_CTL58),
++		readl(chip->snd + SF2000_SND_CTL214),
++		readl(chip->sys + SF2000_SYS_AUDIO_PLL),
++		readl(chip->sys + SF2000_SYS_AUDIO_GATE),
++		readl(chip->sys + SF2000_SYS_I2S_DIV_CTL),
++		readl(chip->sys + SF2000_SYS_I2S_DIV_N),
++		readl(chip->snd + SF2000_SND_CTL08),
++		readl(chip->snd + SF2000_SND_CTL0C),
++		readl(chip->sys + SF2000_SYS_AUDIO_DIV),
++		readl(chip->snd + 0x100), readl(chip->snd + 0x104),
++		readl(chip->snd + 0x110),
++		readl(chip->snd + 0x180), readl(chip->snd + 0x184),
++		readl(chip->snd + 0x188), readl(chip->snd + 0x190),
++		readl(chip->snd + 0x160), readl(chip->snd + 0x164),
++		readl(chip->snd + 0x1e0), readl(chip->snd + 0x1e4),
++		readb(chip->sys + SF2000_PINMUX_T07),
++		!!(readl(chip->sys + SF2000_GPIO_T_DIR) & SF2000_T07),
++		sf2000_t07_high(chip),
++		readl(chip->snd + SF2000_SND_DMA_BASE),
++		readl(chip->snd + SF2000_SND_PERIOD));
++}
++
++static const struct kernel_param_ops sf2000_regs_ops = {
++	.get = sf2000_regs_get,
++};
++module_param_cb(regs, &sf2000_regs_ops, NULL, 0444);
++MODULE_PARM_DESC(regs, "live SND0, DAC, clock and pin registers");
++
++/*
++ * The audio registers as the boot loader left them (read at probe before
++ * any write), then (base:) after the probe's IP reset.  The player copies
++ * this into the health log; all of it is reads.
++ */
++static int sf2000_boot_regs_get(char *buf, const struct kernel_param *kp)
++{
++	struct sf2000_pcm *chip = READ_ONCE(sf2000_diag_chip);
++	unsigned int i;
++	int n;
++
++	if (!chip)
++		return scnprintf(buf, PAGE_SIZE, "none\n");
++	n = scnprintf(buf, PAGE_SIZE,
++		"dac=%08x pll=%08x sys154=%08x sys470=%08x mn=%08x ctl04=%08x ctl4c=%08x"
++		" ctl50=%08x ctl54=%08x ctl58=%08x fade=%08x ctl214=%08x ctl08=%08x"
++		" ctl0c=%08x sys14c=%08x e1cfg=%08x e2base=%08x e2cfg=%08x i2s=%08x"
++		" dma=%08x",
++		chip->boot_dac, chip->boot_pll, chip->boot_gate, chip->boot_i2s_ctl,
++		chip->boot_mn, chip->boot_ctl04, chip->boot_ctl4c, chip->boot_ctl50,
++		chip->boot_ctl54, chip->boot_ctl58, chip->boot_fade,
++		chip->boot_ctl214, chip->boot_ctl08, chip->boot_ctl0c,
++		chip->boot_div, chip->boot_start[SF2000_START_E1CFG],
++		chip->boot_start[SF2000_START_E2BASE],
++		chip->boot_start[SF2000_START_E2CFG], chip->boot_i2s,
++		chip->boot_dma);
++	for (i = 0; i < ARRAY_SIZE(sf2000_snap_sys); i++)
++		n += scnprintf(buf + n, PAGE_SIZE - n, " sys%03x=%08x",
++			sf2000_snap_sys[i], chip->boot_sys[i]);
++	for (i = 0; i < ARRAY_SIZE(sf2000_snap_snd); i++)
++		n += scnprintf(buf + n, PAGE_SIZE - n, " snd%02x=%08x",
++			sf2000_snap_snd[i], chip->boot_snd[i]);
++	n += scnprintf(buf + n, PAGE_SIZE - n,
++		" tout=%08x tdir=%08x rout=%08x rdir=%08x mux507=%02x mux4e7=%02x"
++		" base: dac=%08x i2s=%08x fade=%08x ctl04=%08x ctl4c=%08x"
++		" ctl50=%08x ctl54=%08x ctl58=%08x ctl214=%08x ctl08=%08x"
++		" ctl0c=%08x sys14c=%08x e2base=%08x guard=%d\n",
++		chip->boot_t_out, chip->boot_t_dir, chip->boot_r_out,
++		chip->boot_r_dir, chip->boot_mux_t07, chip->boot_mux_r07,
++		chip->base_dac, chip->base_i2s, chip->base_fade, chip->base_ctl04,
++		chip->base_ctl4c, chip->base_ctl50, chip->base_ctl54,
++		chip->base_ctl58, chip->base_ctl214, chip->base_ctl08,
++		chip->base_ctl0c, chip->base_div,
++		chip->base_start[SF2000_START_E2BASE], chip->guard);
++	return n;
++}
++
++static const struct kernel_param_ops sf2000_boot_regs_ops = {
++	.get = sf2000_boot_regs_get,
++};
++module_param_cb(boot_regs, &sf2000_boot_regs_ops, NULL, 0444);
++MODULE_PARM_DESC(boot_regs, "audio registers as the boot loader left them, then (base:) after the probe's IP reset");
++
++/*
++ * the four GPIO ports and the pinmux words as the boot
++ * loader left them (reads before any write), and the probe's T15 read.
++ */
++static int sf2000_probe_pins_get(char *buf, const struct kernel_param *kp)
++{
++	struct sf2000_pcm *chip = READ_ONCE(sf2000_diag_chip);
++	static const char port[4] = { 'l', 'b', 'r', 't' };
++	unsigned int i;
++	int n = 0;
++
++	if (!chip)
++		return scnprintf(buf, PAGE_SIZE, "none\n");
++	for (i = 0; i < 4; i++)
++		n += scnprintf(buf + n, PAGE_SIZE - n, "%s%c=%08x/%08x/%08x",
++			i ? " " : "", port[i], chip->p_gpio[3 * i],
++			chip->p_gpio[3 * i + 1], chip->p_gpio[3 * i + 2]);
++	n += scnprintf(buf + n, PAGE_SIZE - n, " t15in=%s t15rest=%d",
++		chip->t15in, chip->t15rest);
++	for (i = 0; i < ARRAY_SIZE(chip->p_mux); i++)
++		n += scnprintf(buf + n, PAGE_SIZE - n, " m%03x=%08x",
++			0x4a0 + 4 * i, chip->p_mux[i]);
++	n += scnprintf(buf + n, PAGE_SIZE - n, "\n");
++	return n;
++}
++
++static const struct kernel_param_ops sf2000_probe_pins_ops = {
++	.get = sf2000_probe_pins_get,
++};
++module_param_cb(probe_pins, &sf2000_probe_pins_ops, NULL, 0444);
++MODULE_PARM_DESC(probe_pins, "GPIO ports L/B/R/T (in/out/dir) and pinmux 0x4a0-0x51c at probe, T15 read");
++
++/* the same pins and the clock and DAC words while playing */
++static int sf2000_play_regs_get(char *buf, const struct kernel_param *kp)
++{
++	unsigned int i;
++	int n = 0;
++
++	if (!READ_ONCE(sf2000_p3_have))
++		return scnprintf(buf, PAGE_SIZE, "none\n");
++	smp_rmb();
++	for (i = 0; i < ARRAY_SIZE(sf2000_p3_sys); i++)
++		n += scnprintf(buf + n, PAGE_SIZE - n, "%ss%03x=%08x",
++			i ? " " : "", sf2000_p3_sys[i], sf2000_p3[i]);
++	n += scnprintf(buf + n, PAGE_SIZE - n, " dac=%08x\n", sf2000_p3[i]);
++	return n;
++}
++
++static const struct kernel_param_ops sf2000_play_regs_ops = {
++	.get = sf2000_play_regs_get,
++};
++module_param_cb(play_regs, &sf2000_play_regs_ops, NULL, 0444);
++MODULE_PARM_DESC(play_regs, "pin, clock and DAC words at the first verified start of this boot");
++
++/*
++ * ---- tests only: sound comparison -------------------------
++ *
++ * The bench entry "Sound comparison" (the `compare` parameter) plays the same
++ * clip the proven way ("cur") and with GPIO T15 released, as the original
++ * system keeps it [ORG], while the clip plays ("trial").  The trial is
++ * reachable only by the process that owns the open stream, acts at its
++ * next prepare and ends at close; nothing is stored anywhere.  The original's DAC
++ * order (candidate C4) is not part of it: it can be neither entered nor
++ * left cleanly at run time (design COMPARE.md 1.3).
+  *
+- * The I2S M/N divisors at SYS+0x478/0x47a and the SYS+0x470/0x474 control
+- * words are per clock family AND per chip.  libauddrv branches on the chip
+- * ID (high 16 bits of SYS+0x00): HC1512 (SF2000) uses M=284/N=13 for the
+- * 48 kHz family and M=281/N=14 for the 44.1 kHz family, with SYS+0x470
+- * control bits 16 and 21 set and nothing else; the non-1512 chip (GB300)
+- * uses M=344/N=7 with 0x470 bit 3 cleared and 0x474 = 0x00106000 for 48 kHz
+- * and M=316/N=7 with 0x474 = 0x001b6000 for 44.1 kHz.  Values verified
+- * against the linked libauddrv in the UniFrog firmware.  Applying the GB300
+- * 44.1 kHz divisors (M=316/N=7) to the SF2000 clocks the bit stream ~2.25x
+- * fast (kid voice); M=281/N=14 is the correct SF2000 value.
++ * Pin rule: T15's OUT bit is never written, so the pin can only sink (an
++ * output, OUT 0) or float (an input); only its direction bit changes,
++ * with one read-modify-write and interrupts off (as sf2000_t15_read), and
++ * only while the amplifier is off (R07 high) and the engine stopped.
++ */
++static bool sf2000_t15_out_low(struct sf2000_pcm *chip)
++{
++	return (readl(chip->sys + SF2000_GPIO_T_DIR) & SF2000_T15) &&
++		!(readl(chip->sys + SF2000_GPIO_T_OUT) & SF2000_T15);
++}
++
++/*
++ * The boot loader left T15 an output-low (the state the probe found and
++ * the only one the comparison starts from; B2 tdir=00088000 tout=00080000
++ * at every logged boot [DEV]).  On a console that boots with T15 an input
++ * nothing here ever writes the pin: the probe does not either.
++ */
++static bool sf2000_t15_boot_low(struct sf2000_pcm *chip)
++{
++	return !chip->gb300 && (chip->boot_t_dir & SF2000_T15) &&
++		!(chip->boot_t_out & SF2000_T15);
++}
++
++/*
++ * T15 back to an output (low), from the registers, not from a flag: only
++ * when it is not one and its OUT bit is 0 (an OUT bit of 1 is never made
++ * an output: it would drive high).  Amplifier off, engine stopped.
++ * chip->lock held or probe-like exclusive context.  True when written.
++ */
++static bool sf2000_cmp_leave(struct sf2000_pcm *chip)
++{
++	unsigned long flags;
++	bool w = false;
++
++	chip->cmp_in = false;
++	if (!sf2000_t15_boot_low(chip))
++		return false;	/* not the booted state: leave the pin alone */
++	local_irq_save(flags);
++	if (!(readl(chip->sys + SF2000_GPIO_T_DIR) & SF2000_T15) &&
++			!(readl(chip->sys + SF2000_GPIO_T_OUT) & SF2000_T15)) {
++		writel(readl(chip->sys + SF2000_GPIO_T_DIR) | SF2000_T15,
++			chip->sys + SF2000_GPIO_T_DIR);
++		w = true;
++	}
++	local_irq_restore(flags);
++	if (w)
++		chip->cmp_dirw++;
++	return w;
++}
++
++/* why a compare write is refused; 0: accepted.  chip->lock held. */
++static int sf2000_cmp_refuse(struct sf2000_pcm *chip)
++{
++	if (!chip->substream || !chip->opened ||
++			chip->substream->pid != task_pid(current))
++		return -EPERM;
++	if (READ_ONCE(sf2000_safe))
++		return -EACCES;	/* L+R: the proven sound until power-off */
++	if (chip->gb300 || chip->cfg != SF2000_CFG_SPEAKERB || chip->rung ||
++			sf2000_floor() || strcmp(chip->t15in, "skip") == 0 ||
++			chip->t15rest != 1 || chip->cmp_abort)
++		return -ENODEV;
++	return 0;
++}
++
++/* "sndcmp1 <cur|trial> <3|5>" */
++static int sf2000_compare_set(const char *val, const struct kernel_param *kp)
++{
++	struct sf2000_pcm *chip = READ_ONCE(sf2000_diag_chip);
++	char word[12] = "", way[8] = "";
++	unsigned long flags;
++	int lv = 0, w, ret;
++
++	if (!chip)
++		return -ENODEV;
++	if (sscanf(val, "%11s %7s %d", word, way, &lv) != 3 ||
++			strcmp(word, "sndcmp1"))
++		return -EINVAL;
++	if (!strcmp(way, "cur"))
++		w = 1;
++	else if (!strcmp(way, "trial"))
++		w = 2;
++	else
++		return -EINVAL;
++	if (lv != 3 && lv != 5)
++		return -EINVAL;
++	spin_lock_irqsave(&chip->lock, flags);
++	ret = sf2000_cmp_refuse(chip);
++	if (!ret) {
++		chip->cmp_way = w;
++		chip->cmp_level = lv;
++		chip->cmp_used = true;
++	}
++	spin_unlock_irqrestore(&chip->lock, flags);
++	return ret;
++}
++
++static int sf2000_compare_get(char *buf, const struct kernel_param *kp)
++{
++	static const char *const ways[] = { "off", "cur", "trial" };
++	static const char *const aborts[] = { "-", "fault", "state" };
++	struct sf2000_pcm *chip = READ_ONCE(sf2000_diag_chip);
++	unsigned long flags;
++	int n;
++
++	if (!chip)
++		return scnprintf(buf, PAGE_SIZE, "none\n");
++	spin_lock_irqsave(&chip->lock, flags);
++	n = scnprintf(buf, PAGE_SIZE,
++		"cmp=%s act=%d level=%d fade=%02x n=%u lost=%u abort=%s"
++		" tdir=%08x tout=%08x tin5=%d play=%u/%u dirw=%u rest=%s"
++		" tdir0=%08x tout0=%08x tdir1=%08x tout1=%08x mux50f=%02x"
++		" t15bad=%u t15fix=%u r07=%d dac=%08x\n",
++		ways[clamp(chip->cmp_way, 0, 2)], chip->cmp_in, chip->cmp_level,
++		readb(chip->snd + SF2000_SND_FADE + 2), chip->cmp_n,
++		chip->cmp_lost, aborts[clamp(chip->cmp_abort, 0, 2)],
++		readl(chip->sys + SF2000_GPIO_T_DIR),
++		readl(chip->sys + SF2000_GPIO_T_OUT), chip->cmp_tin5,
++		chip->cmp_play1, chip->cmp_playn, chip->cmp_dirw,
++		chip->cmp_rest < 0 ? "-" : chip->cmp_rest ? "ok" : "bad",
++		chip->cmp_tdir0, chip->cmp_tout0, chip->cmp_tdir1,
++		chip->cmp_tout1, readb(chip->sys + SF2000_PINMUX_T15),
++		chip->t15bad, chip->t15fix,
++		!!(readl(chip->sys + SF2000_GPIO_R_OUT) & SF2000_AMP_R07),
++		readl(chip->dac + SF2000_DAC_CTL));
++	spin_unlock_irqrestore(&chip->lock, flags);
++	return n;
++}
++
++static const struct kernel_param_ops sf2000_compare_ops = {
++	.set = sf2000_compare_set,
++	.get = sf2000_compare_get,
++};
++module_param_cb(compare, &sf2000_compare_ops, NULL, 0644);
++MODULE_PARM_DESC(compare, "tests: the sound comparison tool (only the stream's owner)");
++
++/* ---- clocks ------------------------------------------------------------ */
++
++/*
++ * HC15xx SND0 audio clock contract recovered from the vendor libauddrv
++ * (apll_dai_hw_params / i2s_dai_hw_params), as every earlier card used
++ * it; now the "classic" and "earlier" columns.  The PLL word at SYS+0x148
++ * is ((a0 / (rate * 384)) << 23) | ((a0 / (rate * 32)) & 0x3ff) with a0 =
++ * 294.912 MHz for the 32 kHz/48 kHz family and 270.9504 MHz for the 44.1
++ * kHz family.  The I2S M/N divisors at SYS+0x478/0x47a and the
++ * SYS+0x470/0x474 control words are per clock family and per chip: HC1512
++ * (SF2000) M=284/N=13 and M=281/N=14; the GB300's chip M=344/N=7 and
++ * M=316/N=7 with 0x470 bit 3 cleared and a 0x474 value.
+  */
+ struct sf2000_pcm_rate {
+ 	unsigned int rate;
+@@ -195,85 +1394,656 @@
+ 	return NULL;
+ }
+ 
++/* this clock scheme exists for its three game rates only */
++static bool sf2000_stock_rate(unsigned int rate)
++{
++	return rate == 32000 || rate == 44100 || rate == 48000;
++}
++
+ static const struct snd_pcm_hardware sf2000_pcm_hardware = {
+ 	.info = SNDRV_PCM_INFO_INTERLEAVED | SNDRV_PCM_INFO_BLOCK_TRANSFER |
+ 		SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_MMAP_VALID |
+-		SNDRV_PCM_INFO_BATCH | SNDRV_PCM_INFO_NO_REWINDS,
++		SNDRV_PCM_INFO_NO_REWINDS,
+ 	.formats = SNDRV_PCM_FMTBIT_S16_LE,
+ 	.rates = SNDRV_PCM_RATE_KNOT,
+ 	.rate_min = SF2000_RATE_MIN,
+ 	.rate_max = SF2000_RATE_MAX,
+ 	.channels_min = 1,
+-	.channels_max = 1,
++	.channels_max = 2,
+ 	.buffer_bytes_max = SF2000_BUFFER_MAX,
+-	.period_bytes_min = SF2000_PERIOD_MIN,
+-	.period_bytes_max = SF2000_PERIOD_MAX,
++	.period_bytes_min = 64,
++	.period_bytes_max = SF2000_BUFFER_MAX / 2,
+ 	.periods_min = 2,
+-	.periods_max = 32,
++	.periods_max = 1024,
+ };
+ 
+-static void sf2000_update_bits(void __iomem *reg, u32 mask, u32 value)
++/* ---- the ring ---------------------------------------------------------- */
++
++static void sf2000_ring_reset(struct sf2000_pcm *chip)
+ {
+-	u32 old = readl(reg);
++	memset(chip->ring, 0, (size_t)chip->units * 16);
++	memset(chip->blk, 0, sizeof(chip->blk));
++	chip->prod = 0;
++	chip->fill = 0;
++	chip->zc = 0;
++	chip->zq = 0;
++	chip->credit = 0;
++	chip->drop = 0;
++	chip->lag = 0;
++	chip->lag_adv = chip->app_frames;
++}
+ 
+-	writel((old & ~mask) | (value & mask), reg);
++static void sf2000_publish(struct sf2000_pcm *chip)
++{
++	dma_wmb();
++	writew(chip->prod * 2, chip->snd + SF2000_SND_DMA_POS);
+ }
+ 
+-static void sf2000_clear_gb300_mute(struct sf2000_pcm *chip)
++/* The consumer has passed n blocks: count their frames, zero them. */
++static void sf2000_advance(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, unsigned int n)
++{
++	snd_pcm_uframes_t played = chip->played;
++	unsigned int b = chip->zc;
++
++	chip->adv_frames += n * chip->fpb;
++	while (n) {
++		unsigned int f = chip->blk[b];
++		unsigned int run = 1;
++
++		if (f == chip->fpb && !chip->credit) {
++			/* the usual case: a run of whole blocks, in one go */
++			unsigned int lim = min(n, chip->nblk - b);
++
++			while (run < lim && chip->blk[b + run] == f)
++				run++;
++			played += run * f;
++			chip->app_frames += run * f;
++			memset(chip->blk + b, 0, run);
++			/* free space is always zero */
++			memset(chip->ring + b * SF2000_BLOCK_BYTES, 0,
++				run * SF2000_BLOCK_BYTES);
++		} else {
++			if (f) {
++				/* frames the clock counted already
++				 * (sf2000_clock_credit) */
++				unsigned int c = min(chip->credit, f);
++
++				chip->credit -= c;
++				played += f - c;
++				chip->app_frames += f;
++				chip->blk[b] = 0;
++				/* free space is always zero */
++				memset(chip->ring + b * SF2000_BLOCK_BYTES, 0,
++					SF2000_BLOCK_BYTES);
++			}
++			chip->zq -= min(chip->zq, chip->fpb - f);
++		}
++		b += run;
++		if (b == chip->nblk)
++			b = 0;
++		n -= run;
++	}
++	chip->zc = b;
++	if (played >= runtime->boundary)
++		played -= runtime->boundary;
++	chip->played = played;
++}
++
++/* n application frames into hardware frames of the configuration's layout */
++static void sf2000_convert(const struct sf2000_pcm *chip, s16 *dst,
++		const s16 *src, unsigned int n)
+ {
+-	u32 value;
++	unsigned int i;
+ 
+-	if (!chip->gb300)
++	if (chip->appch == chip->hwch) {
++		memcpy(dst, src, n * chip->hwch * sizeof(s16));
++	} else if (chip->appch == 1) {
++		for (i = 0; i < n; i++)
++			dst[2 * i] = dst[2 * i + 1] = src[i];
++	} else {
++		for (i = 0; i < n; i++)
++			dst[i] = (s16)(((int)src[2 * i] + src[2 * i + 1]) >> 1);
++	}
++}
++
++static bool sf2000_loud(const s16 *src, unsigned int samples)
++{
++	unsigned int i;
++
++	for (i = 0; i < samples; i++)
++		if (src[i] > SF2000_GATE_LEVEL || src[i] < -SF2000_GATE_LEVEL)
++			return true;
++	return false;
++}
++
++/*
++ * the first audio behind a top-up's zeros comes in over 4 ms (n
++ * frames just converted at dst).  chip->lock held.
++ */
++static void sf2000_ramp(struct sf2000_pcm *chip, s16 *dst, unsigned int n)
++{
++	unsigned int i, c;
++
++	for (i = 0; i < n && chip->ramp_pos < chip->ramp_len; i++) {
++		chip->ramp_pos++;
++		for (c = 0; c < chip->hwch; c++)
++			dst[i * chip->hwch + c] = (s16)((s32)dst[i * chip->hwch + c] *
++				(s32)chip->ramp_pos / (s32)chip->ramp_len);
++	}
++}
++
++/*
++ * a top-up episode begins (the game's audio has run under M, no
++ * zeros queued): the last 8 ms of queued game audio are faded to zero in
++ * place, so the zeros do not follow a step.  Never nearer than 8 ms to
++ * the consumer (the soft stop's in-place fade keeps 2 ms [DEV: every
++ * pause]); with less than 2 ms to fade nothing is rewritten (tu_hard).
++ * With zq 0 every queued block holds whole application frames.  Only a
++ * running stream: there the consumer was read at this evaluation.
++ * chip->lock held.
++ */
++static void sf2000_tu_fade(struct sf2000_pcm *chip, unsigned int q)
++{
++	unsigned int guard = sf2000_ms_blocks(chip, SF2000_TU_GUARD_MS);
++	unsigned int len = sf2000_ms_frames(chip, SF2000_TU_FADE_MS);
++	unsigned int avail, k, c;
++
++	avail = (q > guard ? q - guard : 0) * chip->fpb + chip->fill;
++	if (avail < sf2000_ms_frames(chip, SF2000_TU_MIN_MS) || !len) {
++		chip->tu_hard++;
+ 		return;
++	}
++	if (len > avail)
++		len = avail;
++	/* k frames back from the last one; its gain k / len (the last: 0) */
++	for (k = 0; k < len; k++) {
++		s16 *f;
++
++		if (k < chip->fill) {
++			f = chip->stage + (chip->fill - 1 - k) * chip->hwch;
++		} else {
++			unsigned int j = k - chip->fill;
++			unsigned int b = (chip->prod + chip->nblk - 1 - j / chip->fpb) %
++				chip->nblk;
+ 
+-	/* R07 is the shared SF2000 mute hook; GB300 keeps it deasserted. */
+-	writeb(0, chip->sys + SF2000_PINMUX_R07);
+-	value = readl(chip->sys + SF2000_GPIO_R_DIR);
+-	writel(value | SF2000_AMP_R07, chip->sys + SF2000_GPIO_R_DIR);
+-	value = readl(chip->sys + SF2000_GPIO_R_OUT);
+-	writel(value | SF2000_AMP_R07, chip->sys + SF2000_GPIO_R_OUT);
++			f = (s16 *)(chip->ring + b * SF2000_BLOCK_BYTES) +
++				(chip->fpb - 1 - j % chip->fpb) * chip->hwch;
++		}
++		for (c = 0; c < chip->hwch; c++)
++			f[c] = (s16)((s32)f[c] * (s32)k / (s32)len);
++	}
++	dma_wmb();
++	chip->tu_fade++;
+ }
+ 
+-static void sf2000_amp_enable(struct sf2000_pcm *chip, bool enable)
++/*
++ * Copy what the application has queued into the ring, whole blocks only:
++ * the producer is published on block boundaries [ORG; DEV: 2-unit steps
++ * in every healthy sample].  A part block waits in chip->stage, not in
++ * the ring, so unpublished ring space stays zero.  Returns true when the
++ * producer moved.  chip->lock held.
++ */
++static bool sf2000_pump(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, ktime_t now)
+ {
+-	u32 value;
+-	u32 lvalue;
++	snd_pcm_uframes_t appl = READ_ONCE(runtime->control->appl_ptr);
++	snd_pcm_uframes_t avail;
++	unsigned int prod0 = chip->prod;
++	unsigned int q0 = sf2000_queued(chip);
++	bool loud = false;
+ 
++	if (!runtime->dma_area || !runtime->buffer_size)
++		return false;
++	avail = appl >= chip->pump_appl ? appl - chip->pump_appl :
++		appl + runtime->boundary - chip->pump_appl;
++	if (avail > runtime->buffer_size)
++		avail = runtime->buffer_size;
++	if (avail && chip->zq > chip->tu_max)
++		chip->tu_max = chip->zq;
++	if (avail && chip->drop) {
++		/*
++		 * The clock counted frames that were still in the ring: as
++		 * many of the next ones are dropped, so that the delay the
++		 * application sees is the delay there is.
++		 */
++		snd_pcm_uframes_t d = min_t(snd_pcm_uframes_t, avail, chip->drop);
++
++		chip->drop -= d;
++		avail -= d;
++		chip->pump_appl += d;
++		if (chip->pump_appl >= runtime->boundary)
++			chip->pump_appl -= runtime->boundary;
++		chip->played += d;
++		if (chip->played >= runtime->boundary)
++			chip->played -= runtime->boundary;
++	}
++	while (avail) {
++		snd_pcm_uframes_t off = chip->pump_appl % runtime->buffer_size;
++		unsigned int q = sf2000_queued(chip);
++		unsigned int n = chip->fpb - chip->fill;
++		const s16 *src = (const s16 *)(runtime->dma_area +
++			frames_to_bytes(runtime, off));
++
++		if (q >= chip->nblk - SF2000_RING_SPARE)
++			break;
++		if (!chip->fill) {
++			/*
++			 * Whole blocks in one copy: as many as are queued, as
++			 * the ring has room for, and as lie before the end of
++			 * the ring and of the application's buffer.
++			 */
++			unsigned int nb = min_t(snd_pcm_uframes_t, avail,
++				runtime->buffer_size - off) >> chip->fsh;
++
++			nb = min3(nb, chip->nblk - SF2000_RING_SPARE - q,
++				chip->nblk - chip->prod);
++			if (nb) {
++				n = nb << chip->fsh;
++				if (chip->gate && !loud)
++					loud = sf2000_loud(src, n * chip->appch);
++				sf2000_convert(chip, (s16 *)(chip->ring +
++					chip->prod * SF2000_BLOCK_BYTES), src, n);
++				if (chip->ramp_pos < chip->ramp_len)
++					sf2000_ramp(chip, (s16 *)(chip->ring +
++						chip->prod * SF2000_BLOCK_BYTES), n);
++				memset(chip->blk + chip->prod, chip->fpb, nb);
++				chip->tu_tail = false;
++				chip->prod += nb;
++				if (chip->prod == chip->nblk)
++					chip->prod = 0;
++				chip->pump_appl += n;
++				if (chip->pump_appl >= runtime->boundary)
++					chip->pump_appl -= runtime->boundary;
++				avail -= n;
++				continue;
++			}
++		}
++		/* part of a block: staged, into the ring when it is whole */
++		if (n > avail)
++			n = avail;
++		if (n > runtime->buffer_size - off)
++			n = runtime->buffer_size - off;
++		if (chip->gate && !loud)
++			loud = sf2000_loud(src, n * chip->appch);
++		sf2000_convert(chip, chip->stage + chip->fill * chip->hwch, src, n);
++		if (chip->ramp_pos < chip->ramp_len)
++			sf2000_ramp(chip, chip->stage + chip->fill * chip->hwch, n);
++		chip->fill += n;
++		chip->tu_tail = false;
++		chip->pump_appl += n;
++		if (chip->pump_appl >= runtime->boundary)
++			chip->pump_appl -= runtime->boundary;
++		avail -= n;
++		if (chip->fill == chip->fpb) {
++			memcpy(chip->ring + chip->prod * SF2000_BLOCK_BYTES,
++				chip->stage, SF2000_BLOCK_BYTES);
++			chip->blk[chip->prod] = chip->fpb;
++			chip->fill = 0;
++			if (++chip->prod == chip->nblk)
++				chip->prod = 0;
++		}
++	}
++	if (loud) {
++		chip->gate_deadline = ktime_add_ms(now,
++			(sf2000_queued(chip) + 1) * chip->fpb * 1000 / chip->rate +
++			chip->gate_hold_ms);
++		if (!chip->amp_on && chip->state == SF2000_RUNNING &&
++				!chip->gate_off) {
++			/*
++			 * The gate opens now: the amplifier's lead over this
++			 * audio is what was queued in front of it (the
++			 * consumer may have moved since the last evaluation)
++			 */
++			int lead = (int)(q0 * chip->fpb * 1000 / chip->rate) -
++				(int)clamp_t(s64, ktime_ms_delta(now, chip->t_eval),
++					0, 1000);
++
++			if (lead < 0)
++				lead = 0;
++			if (chip->gate_lead_min < 0 || lead < chip->gate_lead_min)
++				chip->gate_lead_min = lead;
++		}
++	}
++	return chip->prod != prod0;
++}
++
++/*
++ * Top-up: with less than M queued ahead of the consumer, pad a part block
++ * and append zeros up to M (free blocks are zero already, so the producer
++ * just moves over them).  Zeros go in only when the application's queue
++ * has run under M; they are consumed, never accumulated.  chip->lock held.
++ */
++/* zeros were put at the end of the queue; the next data ramps in */
++static void sf2000_tu_rearm(struct sf2000_pcm *chip)
++{
++	chip->tu_tail = true;
++	chip->ramp_pos = 0;
++	chip->ramp_len = chip->tu_soft ?
++		sf2000_ms_frames(chip, SF2000_TU_RAMP_MS) : 0;
++}
++
++static bool sf2000_topup(struct sf2000_pcm *chip)
++{
++	unsigned int want = sf2000_ms_blocks(chip, SF2000_TOPUP_MS);
++	unsigned int q = sf2000_queued(chip);
++	unsigned int prod0 = chip->prod;
++
++	if (q >= want)
++		return false;
++	if (!chip->tu_tail) {
++		/*
++		 * a new episode (the queue ends in application
++		 * frames); its edges faded unless safe=1
++		 */
++		chip->tu_n++;
++		if (chip->tu_soft && chip->state == SF2000_RUNNING)
++			sf2000_tu_fade(chip, q);
++		chip->ramp_pos = 0;
++		chip->ramp_len = chip->tu_soft ?
++			sf2000_ms_frames(chip, SF2000_TU_RAMP_MS) : 0;
++	}
++	chip->tu_tail = true;
++	if (chip->fill) {
++		unsigned int bytes = chip->fill * chip->hwch * sizeof(s16);
++
++		memset((u8 *)chip->stage + bytes, 0, SF2000_BLOCK_BYTES - bytes);
++		memcpy(chip->ring + chip->prod * SF2000_BLOCK_BYTES, chip->stage,
++			SF2000_BLOCK_BYTES);
++		chip->blk[chip->prod] = chip->fill;
++		chip->zq += chip->fpb - chip->fill;
++		chip->tu_frames += chip->fpb - chip->fill;
++		chip->fill = 0;
++		if (++chip->prod == chip->nblk)
++			chip->prod = 0;
++		q++;
++	}
++	if (q < want) {
++		unsigned int n = want - q;
++
++		chip->prod = (chip->prod + n) % chip->nblk;
++		chip->zq += n * chip->fpb;
++		chip->tu_frames += n * chip->fpb;
++	}
++	return chip->prod != prod0;
++}
++
++/*
++ * The pointer by the clock: application frames are counted as played at
++ * the nominal rate without having been in the ring (null sink, a start
++ * being retried), or, with `force` clear, only while the application's
++ * buffer is nearly full (a repair that takes long must not block the
++ * game).  chip->lock held.
++ */
++/*
++ * The engine is not delivering (a start being verified, a stuck engine
++ * before its repair: under half the rate, evaluation after evaluation) and
++ * the application's buffer is nearly full: the pointer goes on by the
++ * clock, so that a game never waits long for the sound.  The frames are in
++ * the ring and may still play: they are counted now and not again when
++ * the consumer passes them (credit), and as many of the frames written
++ * next are dropped (sf2000_pump).  An engine that delivers, even slowly or
++ * with soft events in between, is left to the application's flow control:
++ * a write of one video frame then waits two frames at most.
++ */
++static void sf2000_clock_credit(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, u32 dt_us)
++{
++	snd_pcm_uframes_t appl = READ_ONCE(runtime->control->appl_ptr);
++	snd_pcm_uframes_t queued = appl >= chip->played ? appl - chip->played :
++		appl + runtime->boundary - chip->played;
++	snd_pcm_uframes_t inring = chip->pump_appl >= chip->played ?
++		chip->pump_appl - chip->played :
++		chip->pump_appl + runtime->boundary - chip->played;
++	/* application frames, not the zeros of a start's lead or a top-up */
++	u32 adv = chip->app_frames - chip->lag_adv;
++	u32 want = sf2000_us_frames(chip, dt_us);
++	/* a running engine may be late by an evaluation or two */
++	unsigned int slack = chip->state == SF2000_STARTING ? 0 :
++		sf2000_ms_frames(chip, 20), n;
++
++	chip->lag_adv = chip->app_frames;
++	if (adv * 2 >= want)
++		chip->lag = 0;
++	else
++		chip->lag = min(chip->lag + want - adv,
++			sf2000_ms_frames(chip, 250));
++	if (queued > runtime->buffer_size)
++		queued = runtime->buffer_size;
++	if (chip->lag <= slack || runtime->buffer_size - queued >=
++			sf2000_ms_frames(chip, 60))
++		return;
++	n = min_t(snd_pcm_uframes_t, chip->lag - slack, inring);
++	if (n) {
++		chip->lag -= n;
++		chip->credit += n;
++		chip->drop += n;
++		chip->null_frames += n;
++		chip->played += n;
++		if (chip->played >= runtime->boundary)
++			chip->played -= runtime->boundary;
++	}
++	if (n < inring || chip->lag <= slack || queued <= inring)
++		return;
+ 	/*
+-	 * Both family gates are active-low. R07 is the SF2000 gate and L15 is
+-	 * the GB300 gate. The board route was captured at probe time so a
+-	 * screen-swapped unit still uses the gate belonging to its main board.
++	 * Everything in the ring is counted already and the engine still
++	 * does not deliver (a late start in a wide window): frames not yet
++	 * copied go by the clock, never heard, as in a repair.  The game
++	 * does not wait on a start that takes long.
+ 	 */
+-	if (chip->gb300) {
+-		writeb(0, chip->sys + SF2000_PINMUX_L15);
+-		lvalue = readl(chip->sys + SF2000_GPIO_L_DIR);
+-		writel(lvalue | SF2000_AMP_L15, chip->sys + SF2000_GPIO_L_DIR);
+-		lvalue = readl(chip->sys + SF2000_GPIO_L_OUT);
+-		if (enable)
+-			lvalue &= ~SF2000_AMP_L15;
+-		else
+-			lvalue |= SF2000_AMP_L15;
+-		writel(lvalue, chip->sys + SF2000_GPIO_L_OUT);
++	n = min_t(snd_pcm_uframes_t, chip->lag - slack, queued - inring);
++	chip->lag -= n;
++	chip->null_frames += n;
++	chip->played += n;
++	if (chip->played >= runtime->boundary)
++		chip->played -= runtime->boundary;
++	chip->pump_appl += n;
++	if (chip->pump_appl >= runtime->boundary)
++		chip->pump_appl -= runtime->boundary;
++}
++
++static void sf2000_clock_advance(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, u32 dt_us, bool force)
++{
++	snd_pcm_uframes_t appl = READ_ONCE(runtime->control->appl_ptr);
++	snd_pcm_uframes_t queued = appl >= chip->played ? appl - chip->played :
++		appl + runtime->boundary - chip->played;
++	snd_pcm_uframes_t n = sf2000_us_frames(chip, dt_us);
++
++	if (queued > runtime->buffer_size)
++		queued = runtime->buffer_size;
++	if (!force && runtime->buffer_size - queued >=
++			sf2000_ms_frames(chip, 60))
++		return;
++	if (n > queued)
++		n = queued;
++	if (!n)
+ 		return;
++	chip->null_frames += n;
++	chip->played += n;
++	if (chip->played >= runtime->boundary)
++		chip->played -= runtime->boundary;
++	/* the ring is rebuilt from `played` when the engine is back */
++	chip->pump_appl = chip->played;
++}
++
++/* ---- register programming ---------------------------------------------- */
++
++static bool sf2000_ack_latches(struct sf2000_pcm *chip)
++{
++	u32 ctl08 = readl(chip->snd + SF2000_SND_CTL08);
++	u32 ctl0c = readl(chip->snd + SF2000_SND_CTL0C);
++	u32 status08 = ctl08 & SF2000_SND08_LATCHES;
++	u32 status0c = ctl0c & SF2000_SND0C_LATCHES;
++
++	if (status08)
++		writel((ctl08 & GENMASK(15, 0)) | status08,
++			chip->snd + SF2000_SND_CTL08);
++	if (status0c)
++		writel((ctl0c & 0x00ff00ff) | status0c,
++			chip->snd + SF2000_SND_CTL0C);
++	return status08 || status0c;
++}
++
++/*
++ * More SND0 interrupts in 10 ms than this and the line is disabled for
++ * good: latches that do not clear on write-1 would otherwise livelock the
++ * CPU (the game would freeze, not just the sound) [MODEL only; no device
++ * record of such a storm].  Nothing waits for this interrupt, so the
++ * stream plays on without it.  The console's rate is not known; 1000 per
++ * 10 ms is far above anything the model's engine raises (about 1 per
++ * DMA block).
++ */
++#define SF2000_IRQ_CAP		1000
++
++/* The interrupt acknowledges latches only; nothing waits for it. */
++static irqreturn_t sf2000_pcm_irq(int irq, void *data)
++{
++	struct sf2000_pcm *chip = data;
++	u64 t;
++
++	if (!sf2000_ack_latches(chip))
++		return IRQ_NONE;
++	/* how often the block interrupts is not known [NONE]: for the log */
++	chip->n_irq++;
++	t = ktime_get_ns();
++	if (t - chip->irq_win_ns >= 10 * NSEC_PER_MSEC) {
++		chip->irq_win_ns = t;
++		chip->irq_win_n = 0;
++	}
++	if (++chip->irq_win_n > SF2000_IRQ_CAP && !chip->irq_off) {
++		chip->irq_off = true;
++		disable_irq_nosync(irq);
+ 	}
++	return IRQ_HANDLED;
++}
+ 
+-	/* The SF2000 mono amplifier enable is GPIO R07, active low. */
+-	writeb(0, chip->sys + SF2000_PINMUX_R07);
+-	value = readl(chip->sys + SF2000_GPIO_R_DIR);
+-	writel(value | SF2000_AMP_R07, chip->sys + SF2000_GPIO_R_DIR);
+-	value = readl(chip->sys + SF2000_GPIO_R_OUT);
+-	if (enable)
+-		value &= ~SF2000_AMP_R07;
+-	else
+-		value |= SF2000_AMP_R07;
+-	writel(value, chip->sys + SF2000_GPIO_R_OUT);
++/*
++ * The register sequence of every earlier card's stop (and of libauddrv's):
++ * amplifier off, DMA disarmed, period interrupts off, producer 0.  Then
++ * the ring is zeroed.  chip->lock held.
++ */
++static void sf2000_engine_stop(struct sf2000_pcm *chip)
++{
++	sf2000_amp_enable(chip, false);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL50, SF2000_SND_RUN, 0);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL04,
++		BIT(16) | SF2000_CTL04_RUN12, 0);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL0C, BIT(0), 0);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL08,
++		BIT(0) | BIT(8), 0);
++	sf2000_update_bits(chip->snd + SF2000_SND_DMA_SIZE,
++		SF2000_DMA_PAUSE, 0);
++	writew(0, chip->snd + SF2000_SND_DMA_POS);
++	sf2000_ring_reset(chip);
++	chip->esc_mute = false;
++	chip->stuck_mute = false;
++}
++
++/*
++ * The start of the first cards [USE], on M of zeros: the first data plays
++ * after the start has been verified.  chip->lock held; atomic.
++ */
++static void sf2000_engine_start(struct sf2000_pcm *chip, ktime_t now)
++{
++	unsigned int n = sf2000_ms_blocks(chip, SF2000_TOPUP_MS);
++
++	chip->prod = n;
++	chip->zq = n * chip->fpb;
++	chip->tu_frames += n * chip->fpb;
++	sf2000_publish(chip);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL08, BIT(0), BIT(0));
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL0C, BIT(0), BIT(0));
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL50,
++		SF2000_SND_RUN, SF2000_SND_RUN);
++	dma_wmb();
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL04, BIT(16), BIT(16));
++	chip->state = SF2000_STARTING;
++	chip->t_start = now;
++	chip->t_eval = now;
++	chip->st_evals = 0;
++	chip->st_out = false;
++	chip->v_have = false;
++	chip->h1_seen = false;
++	chip->h3_seen = false;
++	chip->still_n = 0;
++	chip->back_n = 0;
++	chip->raw_have = false;
++	chip->t_track = now;
++	chip->stuck_kicked = false;
++	chip->stuck_mute = false;
++	chip->pub_pending = false;
++	chip->fade_checked = false;
++	chip->eval_adv = chip->adv_frames;
++	chip->gate_closed = false;
++	/* the first data follows the start's zeros: ramped in */
++	chip->tu_tail = true;
++	chip->ramp_pos = 0;
++	chip->ramp_len = chip->tu_soft ?
++		sf2000_ms_frames(chip, SF2000_TU_RAMP_MS) : 0;
++}
++
++/* Re-arm after a hardware underrun [USE]. */
++static void sf2000_rearm(struct sf2000_pcm *chip)
++{
++	u32 i2s = readl(chip->snd + SF2000_SND_I2S_CTL);
++
++	sf2000_ack_latches(chip);
++	/* the underrun flag, write 1 to clear [ORG] */
++	if (i2s & BIT(0))
++		writew(i2s & 0xfff1, chip->snd + SF2000_SND_I2S_CTL);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL04, BIT(16), BIT(16));
+ }
+ 
+-static void sf2000_dac_init(struct sf2000_pcm *chip)
++/* The probe's audio IP reset, and the repair's (0xb0-0xbc saved). */
++static void sf2000_ip_reset(struct sf2000_pcm *chip, bool save)
+ {
+-	u32 value = readl(chip->dac + SF2000_DAC_CTL);
++	u32 keep[4];
++	int i;
++
++	for (i = 0; save && i < 4; i++)
++		keep[i] = readl(chip->snd + SF2000_SND_SAVE + 4 * i);
++	sf2000_update_bits(chip->sys + SF2000_SYS_APLL_RESET, BIT(5), BIT(5));
++	usleep_range(1000, 1500);
++	sf2000_update_bits(chip->sys + SF2000_SYS_APLL_RESET, BIT(5), 0);
++	for (i = 0; save && i < 4; i++)
++		writel(keep[i], chip->snd + SF2000_SND_SAVE + 4 * i);
++}
++
++/*
++ * The DAC by bytes, as the original sets it up [ORG]: byte 1 =
++ * 0x03, byte 3 = (old & 0xf0) | 0x42, byte 2 = 0x84 then 0x00 (out of
++ * standby).  Byte 0 is never written: its bits 1:0 read 3 after power-on
++ * and 0 for good after an earlier card's first whole-word write [DEV] (the
++ * write or the DAC waking: not known).  Only bytes that differ are written;
++ * a DAC that was in standby gets 15 ms.  Process context.
++ */
++static void sf2000_dac_bytes(struct sf2000_pcm *chip)
++{
++	u8 b3 = readb(chip->dac + 3);
++	u8 b2;
++
++	sf2000_set_byte(chip->dac + 1, 0x03);
++	sf2000_set_byte(chip->dac + 3, (b3 & 0xf0) | 0x42);
++	b2 = readb(chip->dac + 2);
++	if (!b2)
++		return;
++	if (b2 & ~0x84)
++		writeb(0x84, chip->dac + 2);
++	writeb(0x00, chip->dac + 2);
++	usleep_range(15000, 16000);
++}
++
++/*
++ * The DAC as every earlier card wrote it: the exact pwm_dai_init sequence
++ * recovered from the vendor libauddrv, one whole-word write (byte 0
++ * included: this is what cannot be undone before power-off).
++ */
++static void sf2000_dac_word(struct sf2000_pcm *chip)
++{
++	u32 value = chip->gb300 ? readl(chip->dac + SF2000_DAC_CTL) :
++		chip->base_dac;
+ 
+-	/* Exact pwm_dai_init sequence recovered from the vendor libauddrv. */
+ 	value &= ~BIT(10);
+ 	value |= BIT(9) | BIT(8);
+ 	value &= ~(BIT(14) | BIT(15));
+@@ -289,290 +2059,1477 @@
+ 	value &= ~BIT(23);
+ 	value &= ~BIT(18);
+ 	writel(value, chip->dac + SF2000_DAC_CTL);
++	if (!chip->gb300) {
++		WRITE_ONCE(sf2000_dac0_dirty, true);
++		chip->dac0_dirty = true;
++	}
+ }
+ 
+-static void sf2000_apll_reset(struct sf2000_pcm *chip)
++static void sf2000_dac_standby(struct sf2000_pcm *chip)
+ {
+-	sf2000_update_bits(chip->sys + SF2000_SYS_APLL_RESET,
+-		BIT(5), BIT(5));
+-	usleep_range(1000, 1500);
+-	sf2000_update_bits(chip->sys + SF2000_SYS_APLL_RESET, BIT(5), 0);
++	u8 b2;
++
++	/* the earlier cards never did (and the GB300's table is theirs) */
++	if (chip->gb300 || chip->cfg == SF2000_CFG_EARLIER)
++		return;
++	b2 = readb(chip->dac + 2);
++	if (!(b2 & BIT(7)))
++		writeb(b2 | BIT(7), chip->dac + 2);
+ }
+ 
+-static snd_pcm_uframes_t sf2000_pcm_pointer(struct snd_pcm_substream *substream)
++/*
++ * What is put back at every prepare: the fields only some set-ups
++ * wrote, as they were after the probe's reset.  The classic and earlier
++ * columns keep it, write for write.
++ */
++static void sf2000_restore_base(struct sf2000_pcm *chip)
+ {
+-	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
+-	struct snd_pcm_runtime *runtime = substream->runtime;
+-	size_t pos = readw(chip->snd + SF2000_SND_DMA_POS + 2) << 4;
++	unsigned int i;
++	u32 v;
+ 
+-	if (pos >= frames_to_bytes(runtime, runtime->buffer_size))
+-		pos = 0;
+-	return bytes_to_frames(runtime, pos);
++	v = readl(chip->snd + SF2000_SND_FADE);
++	v = (v & ~(GENMASK(15, 8) | BIT(0))) |
++		(chip->base_fade & (GENMASK(15, 8) | BIT(0)));
++	writeb(v >> 8, chip->snd + SF2000_SND_FADE + 1);
++	writeb(v & 0xff, chip->snd + SF2000_SND_FADE);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL4C, GENMASK(31, 16),
++		chip->base_ctl4c);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL54, BIT(31),
++		chip->base_ctl54);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL58, BIT(16),
++		chip->base_ctl58);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL50, SF2000_CTL50_DAC_FMT,
++		chip->base_ctl50);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL04,
++		BIT(4) | SF2000_CTL04_ENG12 | SF2000_CTL04_RUN12, chip->base_ctl04);
++	writel(chip->base_ctl214, chip->snd + SF2000_SND_CTL214);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL08, SF2000_CTL08_STOCK,
++		chip->base_ctl08);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL0C, SF2000_CTL0C_STOCK,
++		chip->base_ctl0c);
++	for (i = 0; i < SF2000_START_REGS; i++)
++		writel(chip->base_start[i], chip->snd + sf2000_start_regs[i]);
++	writel(chip->base_div, chip->sys + SF2000_SYS_AUDIO_DIV);
++	sf2000_update_bits(chip->sys + SF2000_SYS_AUDIO_GATE,
++		SF2000_SYS_FAMILY, chip->base_gate);
++	sf2000_update_bits(chip->sys + SF2000_SYS_I2S_DIV_CTL,
++		SF2000_I2S_DIV_CTL_FAM | BIT(16), chip->base_i2s_ctl);
+ }
+ 
+ /*
+- * HC1512 clears SND0+0x04 bit 16 when the cyclic producer runs dry.
+- * libauddrv tests and restores this bit after every producer publication.
+- * Do the same, and also call this from the poll timer to close the race where
+- * hardware observes an empty ring immediately after software publishes data.
++ * Columns "classic", "earlier" and the GB300's table: the register
++ * programming of an earlier card's (GB300) set-up, write for write
++ * and in its order.  "classic" differs in one thing: the DAC is written
++ * by bytes and its byte 0 is left as the boot loader set it.
+  */
+-static bool sf2000_pcm_arm_if_pending(struct sf2000_pcm *chip)
++static void sf2000_program_classic(struct sf2000_pcm *chip,
++		const struct sf2000_pcm_rate *rate, bool word)
+ {
+-	u16 producer;
+-	u16 consumer;
++	const struct sf2000_i2s_config *i2s =
++		sf2000_i2s_config(chip, rate->family44);
+ 
+-	if (!READ_ONCE(chip->running))
+-		return false;
++	if (!chip->gb300)
++		sf2000_restore_base(chip);
++	if (word)
++		sf2000_dac_word(chip);
++	else
++		sf2000_dac_bytes(chip);
++	writel(rate->pll, chip->sys + SF2000_SYS_AUDIO_PLL);
++	writew(i2s->div & 0xffff, chip->sys + SF2000_SYS_I2S_DIV_N);
++	writew(i2s->div >> 16, chip->sys + SF2000_SYS_I2S_DIV_M);
++	sf2000_update_bits(chip->sys + SF2000_SYS_I2S_DIV_CTL,
++		SF2000_I2S_DIV_CTL_BITS, SF2000_I2S_DIV_CTL_BITS);
++	if (i2s->clear_div_ctl_bit3)
++		sf2000_update_bits(chip->sys + SF2000_SYS_I2S_DIV_CTL,
++			BIT(3), 0);
++	if (i2s->div_ctl2) {
++		u32 value = readl(chip->sys + SF2000_SYS_I2S_DIV_CTL2);
+ 
+-	producer = readw(chip->snd + SF2000_SND_DMA_POS);
+-	consumer = readw(chip->snd + SF2000_SND_DMA_POS + 2);
+-	if (producer == consumer ||
+-	    readl(chip->snd + SF2000_SND_CTL04) & BIT(16))
+-		return false;
++		writel((value & 0xff000000u) | i2s->div_ctl2,
++			chip->sys + SF2000_SYS_I2S_DIV_CTL2);
++	}
++	sf2000_update_bits(chip->sys + SF2000_SYS_AUDIO_GATE, BIT(14), BIT(14));
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL50,
++		GENMASK(5, 4) | BIT(10) | BIT(11), 0);
++	sf2000_update_bits(chip->snd + SF2000_SND_CTL04,
++		BIT(0) | BIT(8), BIT(0) | BIT(8));
++	writel(SF2000_I2S_BASE | (chip->gb300 ? 0 : SF2000_I2S_UNDERRUN_FADE),
++		chip->snd + SF2000_SND_I2S_CTL);
++	writeb(sf2000_volume_code(chip), chip->snd + SF2000_SND_FADE + 2);
++	/*
++	 * T07 high in every rung (high since probe; written only if a
++	 * stale copy changed it).  Put back as booted (floating) it
++	 * plays with more one-sided distortion [USE + REC].
++	 */
++	sf2000_t07(chip, 2);
++}
+ 
+-	sf2000_update_bits(chip->snd + SF2000_SND_CTL04, BIT(16), BIT(16));
+-	return true;
++/*
++ * Columns "standard", "stereo" and "speakerb", rungs 0 and 1: the original's
++ * values and access widths for everything on the analog side that can be
++ * set without touching the engine side [ORG]:
++ * the boot loader's PLL word, its M/N and family fields, 48fs bit
++ * clock, +0x54 bit 31 and +0x58 bit 16, +0x3c bit 6 set and bit 7 as at
++ * boot, FADE step 0x20, the DAC by bytes, T07 as a GPIO output.  SYS+0x154
++ * bit 14, which earlier cards set and the original never does, is clear on
++ * rung 0 and set on rung 1.  A register is written only if it differs, so
++ * a resume or a repair writes no clock or DAC word.
++ */
++static void sf2000_program_stock(struct sf2000_pcm *chip, unsigned int rate)
++{
++	u32 div = rate == 44100 ? 0x0119000e : 0x011c000d;
++	u32 fam470 = rate == 32000 ? 3 : 2;
++	u32 fam154 = rate == 44100 ? 1 : rate == 32000 ? 2 : 0;
++	u32 i2s;
++
++	sf2000_set_bits(chip->sys + SF2000_SYS_I2S_DIV_N, 0xffffffff, div);
++	/* bit 16: only the classic column sets it; back as at probe */
++	sf2000_set_bits(chip->sys + SF2000_SYS_I2S_DIV_CTL,
++		SF2000_I2S_DIV_CTL_FAM | BIT(16),
++		(fam470 << 20) | (chip->boot_i2s_ctl & BIT(16)));
++	sf2000_set_bits(chip->sys + SF2000_SYS_AUDIO_GATE,
++		SF2000_SYS_FAMILY | BIT(14),
++		(fam154 << 10) | (chip->rung ? BIT(14) : 0));
++	sf2000_set_bits(chip->sys + SF2000_SYS_AUDIO_PLL, 0xffffffff,
++		chip->boot_pll);
++	/* 48 x the family's top rate / rate: 0x30 at the three rates */
++	sf2000_set_byte(chip->sys + SF2000_SYS_AUDIO_DIV + 1, 0x30);
++
++	sf2000_set_bits(chip->snd + SF2000_SND_CTL50,
++		SF2000_CTL50_BCLK | SF2000_CTL50_DAC_FMT | BIT(10) | BIT(11),
++		SF2000_CTL50_BCLK48);
++	sf2000_set_bits(chip->snd + SF2000_SND_CTL4C, GENMASK(31, 16), 0);
++	sf2000_set_bits(chip->snd + SF2000_SND_CTL54, BIT(31), BIT(31));
++	sf2000_set_bits(chip->snd + SF2000_SND_CTL58, BIT(16), BIT(16));
++	sf2000_set_bits(chip->snd + SF2000_SND_CTL04,
++		BIT(0) | BIT(8), BIT(0) | BIT(8));
++	/* |= bit 6 at the original's width; bit 7 back if "classic" cleared it */
++	i2s = readl(chip->snd + SF2000_SND_I2S_CTL);
++	if ((i2s & 0xc0) != ((chip->boot_i2s & 0x80) | 0x40))
++		writew((i2s & 0xff30) | (chip->boot_i2s & 0x80) | 0x40,
++			chip->snd + SF2000_SND_I2S_CTL);
++	sf2000_set_byte(chip->snd + SF2000_SND_FADE + 1, 0x20);
++	sf2000_set_byte(chip->snd + SF2000_SND_FADE,
++		readb(chip->snd + SF2000_SND_FADE) & ~1u);
++	sf2000_set_byte(chip->snd + SF2000_SND_FADE + 2,
++		sf2000_volume_code(chip));
++	sf2000_dac_bytes(chip);
++	sf2000_t07(chip, chip->cfg == SF2000_CFG_SPEAKERB ? 2 : 1);
+ }
+ 
+-static void sf2000_pcm_service_guard(struct sf2000_pcm *chip)
++static void sf2000_capture_refs(struct sf2000_pcm *chip)
+ {
+-	u16 consumer;
++	void __iomem *const base[3] = { chip->snd, chip->dac, chip->sys };
++	unsigned int i;
++
++	for (i = 0; i < SF2000_REFS; i++)
++		chip->ref[i] = readl(base[sf2000_refs[i].space] +
++			sf2000_refs[i].off) & sf2000_refs[i].mask;
++	chip->ref_valid = true;
++}
++
++/* The state check: LOG ONLY, nothing is written.  chip->lock held. */
++static void sf2000_check_refs(struct sf2000_pcm *chip, ktime_t now)
++{
++	void __iomem *const base[3] = { chip->snd, chip->dac, chip->sys };
++	unsigned int i;
+ 
++	if (!chip->ref_valid)
++		return;
++	chip->t_ref = now;
++	for (i = 0; i < SF2000_REFS; i++) {
++		u32 got = readl(base[sf2000_refs[i].space] +
++			sf2000_refs[i].off) & sf2000_refs[i].mask;
++
++		if (got == chip->ref[i])
++			continue;
++		if (!chip->n_drift++) {
++			chip->drift_reg = sf2000_refs[i].off |
++				(sf2000_refs[i].space << 12);
++			chip->drift_got = got;
++			chip->drift_want = chip->ref[i];
++			sf2000_event(chip, "drift", now);
++		}
++		/* count a changed word once */
++		chip->ref[i] = got;
++	}
++}
++
++/*
++ * Program the whole column of the stream's configuration and rung.
++ * Process context, chip->cfg_lock held, engine stopped, amplifier off.
++ */
++static int sf2000_program(struct sf2000_pcm *chip)
++{
++	const struct sf2000_pcm_rate *rate = sf2000_pcm_rate_lookup(chip->rate);
++	unsigned long flags;
++	bool two;
++
++	if (!rate)
++		return -EINVAL;
++	/* outside its three rates this scheme has no clock words */
++	chip->classic_col = chip->gb300 || chip->cfg >= SF2000_CFG_CLASSIC ||
++		chip->rung >= 2 || !sf2000_stock_rate(chip->rate);
++	two = chip->gb300 ? chip->appch == 2 :
++		chip->cfg == SF2000_CFG_STEREO && !chip->classic_col;
+ 	/*
+-	 * SND0 has no full flag; equal cursors always mean empty.  libauddrv
+-	 * reserves 64 bytes and publishes the deferred tail after the consumer
+-	 * moves.  Without this guard a full ALSA write stops DMA permanently.
+-	 */
+-	consumer = readw(chip->snd + SF2000_SND_DMA_POS + 2);
+-	if (chip->published_producer != chip->target_producer &&
+-	    consumer != chip->target_producer) {
+-		chip->published_producer = chip->target_producer;
+-		dma_wmb();
+-		writew(chip->published_producer,
+-			chip->snd + SF2000_SND_DMA_POS);
+-	}
+-	if (chip->published_producer != consumer)
+-		(void)sf2000_pcm_arm_if_pending(chip);
+-}
+-
+-static void sf2000_pcm_capture_concealment(struct sf2000_pcm *chip,
+-		struct snd_pcm_runtime *runtime)
+-{
+-	size_t buffer_bytes = frames_to_bytes(runtime, runtime->buffer_size);
+-	size_t end = (size_t)chip->target_producer << 4;
+-	size_t period_bytes = frames_to_bytes(runtime, runtime->period_size);
+-	size_t start;
+-	size_t first;
+-
+-	if (!runtime->dma_area || !buffer_bytes || end >= buffer_bytes ||
+-			period_bytes > sizeof(chip->concealment) ||
+-			period_bytes > buffer_bytes)
+-		return;
+-	start = (end + buffer_bytes - period_bytes) % buffer_bytes;
+-	first = buffer_bytes - start;
+-	if (first > period_bytes)
+-		first = period_bytes;
+-	memcpy(chip->concealment, runtime->dma_area + start, first);
+-	if (first < period_bytes)
+-		memcpy(chip->concealment + first, runtime->dma_area,
+-			period_bytes - first);
+-	chip->concealment_bytes = period_bytes;
+-	chip->concealment_valid = true;
+-}
+-
+-static bool sf2000_pcm_repeat_concealment(struct sf2000_pcm *chip,
+-		struct snd_pcm_runtime *runtime, u16 consumer)
+-{
+-	size_t buffer_bytes = frames_to_bytes(runtime, runtime->buffer_size);
+-	size_t consumer_bytes = (size_t)consumer << 4;
+-	size_t first;
+-	u16 producer;
+-
+-	if (!chip->concealment_valid || !runtime->dma_area ||
+-			!chip->concealment_bytes || !buffer_bytes ||
+-			consumer_bytes >= buffer_bytes ||
+-			chip->concealment_bytes > buffer_bytes)
+-		return false;
+-	first = buffer_bytes - consumer_bytes;
+-	if (first > chip->concealment_bytes)
+-		first = chip->concealment_bytes;
+-	memcpy(runtime->dma_area + consumer_bytes, chip->concealment, first);
+-	if (first < chip->concealment_bytes)
+-		memcpy(runtime->dma_area, chip->concealment + first,
+-			chip->concealment_bytes - first);
+-	producer = (u16)(((consumer_bytes + chip->concealment_bytes) /
+-			16) % (buffer_bytes / 16));
+-	chip->concealment_end = producer;
+-	chip->target_producer = producer;
+-	chip->published_producer = producer;
+-	chip->concealing = true;
+-	dma_wmb();
+-	writew(producer, chip->snd + SF2000_SND_DMA_POS);
+-	return sf2000_pcm_arm_if_pending(chip);
++	 * the silence gate on every rung, 3 s hold; with safe=1 (and on
++	 * the GB300) classic column only, 250 ms
++	 */
++	{
++		bool old = READ_ONCE(sf2000_safe) || chip->gb300;
++
++		chip->gate = chip->classic_col || (!old && SF2000_GATE_SPK_MS);
++		chip->gate_hold_ms = old || !SF2000_GATE_SPK_MS ?
++			SF2000_GATE_HOLD_MS : SF2000_GATE_SPK_MS;
++		chip->tu_soft = !old && READ_ONCE(sf2000_soft);
++		chip->pin_check = !chip->gb300 && (chip->classic_col ||
++			chip->cfg == SF2000_CFG_SPEAKERB);
++	}
++	if (chip->classic_col)
++		sf2000_program_classic(chip, rate,
++			chip->gb300 || chip->cfg == SF2000_CFG_EARLIER);
++	else
++		sf2000_program_stock(chip, chip->rate);
++
++	spin_lock_irqsave(&chip->lock, flags);
++	chip->hwch = two ? 2 : 1;
++	chip->fpb = two ? 8 : 16;
++	chip->fsh = two ? 3 : 4;
++	chip->units = two ? SF2000_UNITS_2CH : SF2000_UNITS_MONO;
++	chip->nblk = chip->units / 2;
++	sf2000_ring_reset(chip);
++	writel(lower_32_bits(chip->ring_phys), chip->snd + SF2000_SND_DMA_BASE);
++	sf2000_update_bits(chip->snd + SF2000_SND_DMA_SIZE,
++		SF2000_DMA_CONFIG_MASK,
++		two ? SF2000_DMA_STEREO_S16_LE : SF2000_DMA_MONO_S16_LE);
++	writew(chip->units, chip->snd + SF2000_SND_DMA_SIZE);
++	writew(SF2000_HW_PERIOD, chip->snd + SF2000_SND_PERIOD);
++	writew(0, chip->snd + SF2000_SND_DMA_POS);
++	sf2000_capture_refs(chip);
++	spin_unlock_irqrestore(&chip->lock, flags);
++	return 0;
+ }
+ 
+-static bool sf2000_pcm_ack_events(struct sf2000_pcm *chip)
++/* ---- the supervisor ---------------------------------------------------- */
++
++static bool sf2000_near(const struct sf2000_pcm *chip, u16 a, u16 b)
+ {
+-	u32 ctl08 = readl(chip->snd + SF2000_SND_CTL08);
+-	u32 ctl0c = readl(chip->snd + SF2000_SND_CTL0C);
+-	u32 status08 = ctl08 & SF2000_SND08_STATUS_MASK;
+-	u32 status0c = ctl0c & SF2000_SND0C_STATUS_MASK;
+-	bool period = ((ctl08 & (BIT(16) | BIT(0))) ==
+-			(BIT(16) | BIT(0))) ||
+-		((ctl0c & (BIT(8) | BIT(0))) == (BIT(8) | BIT(0)));
++	if ((u16)(b - a) <= 2)
++		return true;
++	return a < chip->units && b < chip->units &&
++		(b + chip->units - a) % chip->units <= 2;
++}
++
++/*
++ * The consumer, from two readings that agree [DEV: 2 of 97 double reads
++ * disagreed, by 14 and 24 units].  It reads 0 whatever the engine does
++ * while +0x04 bit 16 is clear [DEV].
++ */
++/*
++ * One consumer reading.  Exactly the ring size is taken as 0: a wrap the
++ * register does not show yet (never seen on the console [NONE]; a reading
++ * past the ring is still out of it).
++ */
++static u16 sf2000_cons_word(struct sf2000_pcm *chip)
++{
++	u16 v = readw(chip->snd + SF2000_SND_DMA_POS + 2);
++
++	return v == chip->units ? 0 : v;
++}
++
++static int sf2000_read_cons(struct sf2000_pcm *chip, u16 *cons)
++{
++	u16 a, b, c;
++
++	if (!(readl(chip->snd + SF2000_SND_CTL04) & BIT(16)))
++		return SF2000_RD_GATED;
++	a = sf2000_cons_word(chip);
++	b = sf2000_cons_word(chip);
++	if (sf2000_near(chip, a, b)) {
++		*cons = b;
++		return SF2000_RD_OK;
++	}
++	chip->n_torn++;
++	c = sf2000_cons_word(chip);
++	if (sf2000_near(chip, b, c) || sf2000_near(chip, a, c)) {
++		*cons = c;
++		return SF2000_RD_OK;
++	}
++	return SF2000_RD_TORN;
++}
++
++/*
++ * Where an in-ring consumer is: inside the queued span (its blocks are
++ * then counted as played), in free space shortly past the producer (the
++ * hardware ran past it), or elsewhere in free space.  A reading just
++ * behind the last followed one (16 ms) that would mean more played since
++ * then than the clock allows (1.5 x the rate + 20 ms) is a consumer that
++ * stepped back or a stale reading, not a played ring: it is not followed
++ * (SF2000_BACK) [MODEL; the device's double reads disagreed by 14 and 24
++ * units, DEV].  chip->lock held.
++ */
++static bool sf2000_plausible(const struct sf2000_pcm *chip,
++		unsigned int blocks, ktime_t now)
++{
++	s64 us = clamp_t(s64, ktime_us_delta(now, chip->t_track), 0,
++		2 * USEC_PER_SEC);
++
++	return blocks * chip->fpb <= sf2000_us_frames(chip, (u32)us) * 3 / 2 +
++		sf2000_ms_frames(chip, 20);
++}
++
++/* now 0: read the clock here (the pointer callback) */
++static int sf2000_track(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, u16 cons, bool act, ktime_t now)
++{
++	unsigned int cb = cons >> 1;
++	unsigned int d = (cb + chip->nblk - chip->zc) % chip->nblk;
++	unsigned int q = sf2000_queued(chip);
++	unsigned int past;
++
++	if (!now)
++		now = ktime_get();
++	if (d <= q) {
++		/*
++		 * Just behind the last followed reading, the queue nearly
++		 * the whole ring: stale, or a step back past the producer.
++		 * Followed only when it holds at the producer twice running
++		 * (the hardware's hold there, underrun=hold-keep).
++		 */
++		if (d && chip->nblk - d <= sf2000_ms_blocks(chip, 16) &&
++				!sf2000_plausible(chip, d, now) &&
++				!(d == q && chip->back_n))
++			return SF2000_BACK;
++		if (d) {
++			sf2000_advance(chip, runtime, d);
++			chip->t_track = now;
++		}
++		return SF2000_IN_SPAN;
++	}
++	past = (cb + chip->nblk - chip->prod) % chip->nblk;
++	if (past > sf2000_ms_blocks(chip, 100))
++		return SF2000_FREE;
++	/* (a jump past a short queue is S3: only just behind is BACK) */
++	if (chip->nblk - d <= sf2000_ms_blocks(chip, 16) &&
++			!sf2000_plausible(chip, d, now))
++		return SF2000_BACK;
++	if (act) {
++		/*
++		 * The hardware ran past the producer: everything queued has
++		 * played, the units in between are zeros already.  Producer
++		 * forward to consumer + 20 ms, data behind it.
++		 */
++		unsigned int n = sf2000_ms_blocks(chip, 20);
++
++		sf2000_advance(chip, runtime, q);
++		chip->zc = cb;
++		chip->prod = (cb + n) % chip->nblk;
++		chip->zq = n * chip->fpb;
++		sf2000_tu_rearm(chip);
++		chip->tu_frames += n * chip->fpb;
++		chip->adv_frames += past * chip->fpb;
++		chip->t_track = now;
++		sf2000_publish(chip);
++	}
++	return SF2000_PAST;
++}
++
++static void sf2000_amp_update(struct sf2000_pcm *chip, ktime_t now)
++{
++	bool want = (chip->state == SF2000_RUNNING ||
++		chip->state == SF2000_PASSIVE) && !chip->esc_mute &&
++		!chip->stuck_mute;
++	bool gated = false;
+ 
++	if (want && chip->gate && !chip->gate_off &&
++			chip->state == SF2000_RUNNING) {
++		gated = !ktime_before(now, chip->gate_deadline);
++		want = !gated;
++	}
++	if (gated && chip->amp_on)
++		chip->gate_closes++;
++	if (want && !chip->amp_on && chip->gate_closed) {
++		/*
++		 * The gate opens.  More than SF2000_GATE_OPENS opens in 60 s
++		 * (sparse effects on a silent background): the gate stays
++		 * open for the rest of the stream.
++		 */
++		unsigned int i = chip->gate_open_i % SF2000_GATE_OPENS;
++
++		chip->gate_opens++;
++		if (chip->gate_open_i >= SF2000_GATE_OPENS &&
++				ktime_ms_delta(now, chip->gate_open_t[i]) < 60000)
++			chip->gate_off = true;
++		chip->gate_open_t[i] = now;
++		chip->gate_open_i++;
++	}
++	chip->gate_closed = gated;
++	sf2000_amp_set(chip, want);
++}
++
++/*
++ * the pins at every tick.  R07 (the amplifier) wrong: rewritten
++ * (nothing in user space holds a copy of port R).  T07 not a high output
++ * where it must be: counted, and rewritten at most SF2000_T07_FIXES times
++ * a stream, 1 s apart, so a stale copy of port T in user space cannot turn
++ * the repair into a buzz.  safe=1: counted only.  chip->lock held.
++ */
++static void sf2000_pin_check(struct sf2000_pcm *chip, ktime_t now)
++{
++	bool safe = READ_ONCE(sf2000_safe);
++	u32 v;
++
++	if (chip->gb300)
++		return;
++	v = readl(chip->sys + SF2000_GPIO_R_OUT);
++	if (!!(v & SF2000_AMP_R07) == chip->amp_on) {
++		chip->ampfix++;
++		if (!safe)
++			sf2000_amp_enable(chip, chip->amp_on);
++	}
++	{
++		/*
++		 * tests only: sound comparison.  The same two
++		 * words the T07 check reads.  While the trial plays: the pin
++		 * must stay released (lost++ otherwise) and its level is
++		 * sampled.  In any other stream T15 must be an output-low:
++		 * counted only; the next open or prepare puts it back with
++		 * the amplifier off (never here, with the amplifier on).
++		 */
++		u32 tout = readl(chip->sys + SF2000_GPIO_T_OUT);
++		u32 tdir = readl(chip->sys + SF2000_GPIO_T_DIR);
++
++		if (chip->cmp_in) {
++			if (tdir & SF2000_T15) {
++				chip->cmp_lost++;
++			} else if (chip->amp_on && chip->state == SF2000_RUNNING) {
++				chip->cmp_playn++;
++				if (readl(chip->sys + SF2000_GPIO_T_IN) & SF2000_T15)
++					chip->cmp_play1++;
++			}
++		} else if (sf2000_t15_boot_low(chip) &&
++				(!(tdir & SF2000_T15) || (tout & SF2000_T15))) {
++			chip->t15bad++;
++		}
++		if (!chip->pin_check)
++			return;
++		if ((tout & SF2000_T07) && (tdir & SF2000_T07))
++			return;
++	}
++	chip->t07bad++;
++	if (!safe && chip->t07fix < SF2000_T07_FIXES && (!chip->t07fix ||
++			ktime_ms_delta(now, chip->t07_fix_t) >= 1000)) {
++		sf2000_t07(chip, 2);
++		chip->t07fix++;
++		chip->t07_fix_t = now;
++		sf2000_event(chip, "t07fix", now);
++	}
++}
++
++static void sf2000_windows_reset(struct sf2000_pcm *chip)
++{
++	chip->w_adv = chip->w_us = chip->w2_adv = chip->w2_us = 0;
++	chip->w2_n = chip->h6_n = 0;
++	chip->w_dirty = chip->w2_dirty = false;
++}
++
++static void sf2000_enter_null(struct sf2000_pcm *chip, ktime_t now, bool fresh)
++{
++	sf2000_engine_stop(chip);
++	chip->state = SF2000_NULL;
++	chip->by_clock = true;
++	chip->null_retry = false;
++	chip->last_chance = false;
++	chip->work_req = SF2000_REQ_NONE;
++	if (fresh) {
++		chip->t_null = now;
++		chip->null_tries = 0;
++	}
++	sf2000_event(chip, "null", now);
++}
++
++static void sf2000_fault(struct sf2000_pcm *chip, int kind, ktime_t now)
++{
++	static const char *const names[] = {
++		"", "esc", "stuck", "order", "pub_bad", "h5", "h6",
++	};
++
++	if (chip->state == SF2000_RUNNING) {
++		/* the clock family in force when a playing stream failed: the
++		 * one a freeze cure must return to (sf2000_family_toggle) */
++		chip->fz_gate = readl(chip->sys + SF2000_SYS_AUDIO_GATE) &
++			SF2000_SYS_FAMILY;
++		chip->fz_i2s = readl(chip->sys + SF2000_SYS_I2S_DIV_CTL) &
++			SF2000_I2S_DIV_CTL_FAM;
++		chip->fz_have = true;
++	}
++	sf2000_amp_set(chip, false);
+ 	/*
+-	 * The upper bits are W1C event latches while their corresponding low
+-	 * bits are enables.  Match libauddrv's masks so an unacknowledged
+-	 * period event cannot hold the DMA consumer at the ring boundary.
++	 * tests only: sound comparison.  A fault in a trial:
++	 * with the amplifier now off, T15 back to an output-low; the repair
++	 * runs on the proven pins and this open never enters the trial again.
++	 * Here at once, without the 5 ms the other pin changes wait after the
++	 * amplifier-off: this runs from the timer (atomic, may not sleep), and
++	 * the pin must not stay released (safety before symmetry).
+ 	 */
+-	if (status08)
+-		writel((ctl08 & GENMASK(15, 0)) | status08,
+-			chip->snd + SF2000_SND_CTL08);
+-	if (status0c)
+-		writel((ctl0c & 0x00ff00ff) | status0c,
+-			chip->snd + SF2000_SND_CTL0C);
+-	return period;
++	if (chip->cmp_in) {
++		sf2000_cmp_leave(chip);
++		chip->cmp_abort = 1;
++	}
++	if (chip->cmp_used)
++		chip->cmp_way = 0;
++	sf2000_event(chip, names[kind], now);
++	if (kind == SF2000_H5 && chip->null_retry) {
++		/* a null sink's retry failed: stay a null sink */
++		sf2000_enter_null(chip, now, false);
++		return;
++	}
++	if (chip->sup_off) {
++		/* passive: no more repairs */
++		chip->state = SF2000_PASSIVE;
++		return;
++	}
++	chip->fault = kind;
++	chip->state = SF2000_REPAIR;
++	chip->work_req = SF2000_REQ_REPAIR;
++	queue_work(system_highpri_wq, &chip->repair);
+ }
+ 
+-static irqreturn_t sf2000_pcm_irq(int irq, void *data)
++static void sf2000_verified(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, u16 cons, ktime_t now)
+ {
+-	struct sf2000_pcm *chip = data;
+-	struct snd_pcm_substream *substream = READ_ONCE(chip->substream);
+-	snd_pcm_uframes_t period;
+-	bool elapsed = false;
++	unsigned int cb = cons >> 1;
++	unsigned int d = (cb + chip->nblk - chip->zc) % chip->nblk;
+ 
+-	(void)irq;
+-	if (!sf2000_pcm_ack_events(chip))
+-		return IRQ_NONE;
++	if (d <= sf2000_queued(chip)) {
++		if (d)
++			sf2000_advance(chip, runtime, d);
++	} else {
++		/*
++		 * A start that did not begin at 0 (a carried cursor): as the
++		 * hardware sees it, everything from here round to the
++		 * producer is queued, zeros first.  Take it as it is; the
++		 * producer is not moved back.
++		 */
++		chip->zq += ((chip->zc + chip->nblk - cb) % chip->nblk) * chip->fpb;
++		chip->zc = cb;
++		chip->n_resync++;
++	}
++	if (chip->by_clock) {
++		chip->by_clock = false;
++		chip->pump_appl = chip->played;
++	}
++	chip->state = chip->sup_off ? SF2000_PASSIVE : SF2000_RUNNING;
++	chip->null_retry = false;
++	chip->last_chance = false;
++	chip->verify_fails = 0;
++	chip->rung_verified = true;
++	chip->n_starts++;
++	chip->eval_adv = chip->adv_frames;
++	chip->t_track = now;
++	sf2000_windows_reset(chip);
++	sf2000_event(chip, "verified", now);
++	/* tests only: sound comparison: P3 only from a stream
++	 * that never used the comparison */
++	if (!sf2000_p3_have && !chip->cmp_used) {
++		/* reads only, once per boot */
++		unsigned int i;
++
++		for (i = 0; i < ARRAY_SIZE(sf2000_p3_sys); i++)
++			sf2000_p3[i] = readl(chip->sys + sf2000_p3_sys[i]);
++		sf2000_p3[i] = readl(chip->dac + SF2000_DAC_CTL);
++		smp_wmb();
++		WRITE_ONCE(sf2000_p3_have, true);
++	}
++}
++
++/*
++ * How long a start may take to show a consumer advancing at the rate.
++ * The console's engine did within about 3 ms [DEV parts 4, 28]: two
++ * samples, one clock scheme.  So the window widens with every failed
++ * attempt on a rung, and the last chance and a null sink's retries get
++ * the widest: a late engine is never declared dead by a short window.
++ */
++static unsigned int sf2000_start_window_ms(const struct sf2000_pcm *chip)
++{
++	static const unsigned short win[] = { 60, 250, 1000 };
++
++	if (chip->null_retry || chip->last_chance)
++		return 1000;
++	return win[min(chip->verify_fails, 2u)];
++}
++
++static void sf2000_eval_starting(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, int rd, u16 cons, ktime_t now)
++{
++	chip->st_evals++;
++	/*
++	 * Out of the ring or odd: a consumer that started at 0 was always
++	 * even and in the ring (about 45 samples); an odd one never wraps
++	 * and leaves the ring [DEV parts 2, 3, 25-27, sync mode only].
++	 */
++	if (rd == SF2000_RD_OK && (cons >= chip->units || chip->rd_odd))
++		chip->st_out = true;
++	if (rd == SF2000_RD_OK && cons < chip->units && !chip->st_out) {
++		if (chip->v_have && cons != chip->v_cons)
++			chip->st_moved = true;
++		if (chip->v_have) {
++			s64 us = ktime_us_delta(now, chip->v_t);
++			u32 adv = (cons + chip->units - chip->v_cons) %
++				chip->units * (chip->fpb / 2);
++			u32 want = sf2000_us_frames(chip, us);
++
++			if (us >= SF2000_TICK_US - 1000 && adv &&
++					adv * 2 >= want && adv * 2 <= want * 3) {
++				sf2000_verified(chip, runtime, cons, now);
++				return;
++			}
++		}
++		/*
++		 * The reference is the first sighting of a value: a readout
++		 * that moves in coarse steps (one step per 17 ms or more,
++		 * [MODEL] only) is measured from step to step over two or
++		 * more evaluations instead of never agreeing with the rate
++		 * between neighbouring ones; a late engine is measured from
++		 * its first move.
++		 */
++		if (!chip->v_have || cons != chip->v_cons) {
++			chip->v_have = true;
++			chip->v_cons = cons;
++			chip->v_t = now;
++		}
++	} else if (rd == SF2000_RD_OK) {
++		chip->v_have = false;
++	}
++	if (chip->sup_off) {
++		/*
++		 * Passive streams start unverified, as the earlier cards did.
++		 * The amplifier follows the first reading as in
++		 * sf2000_eval_passive(): off while the consumer is out of the
++		 * ring or odd, on once it is in the ring.
++		 */
++		if (rd == SF2000_RD_OK)
++			chip->esc_mute = cons >= chip->units || chip->rd_odd;
++		chip->state = SF2000_PASSIVE;
++		chip->n_starts++;
++		return;
++	}
+ 	/*
+-	 * SND0 source 5 reports FIFO/service events more often than ALSA
+-	 * periods.  Notify ALSA only after the DMA consumer crosses an actual
+-	 * period; treating every service IRQ as period completion produces
+-	 * false EPIPE recovery loops on physical HC1512.
+-	 */
+-	if (READ_ONCE(chip->running) && substream) {
+-		period = sf2000_pcm_pointer(substream) /
+-			substream->runtime->period_size;
+-		if (period != READ_ONCE(chip->last_period)) {
+-			WRITE_ONCE(chip->last_period, period);
+-			elapsed = true;
++	 * A start whose consumer was seen outside the ring is a wrong one,
++	 * not a late one: it is never verified (it may wrap back into the
++	 * ring and run at the rate) and fails at the first window's end.
++	 */
++	if (chip->st_evals >= 3 && ktime_ms_delta(now, chip->t_start) >=
++			(chip->st_out ? 60 : sf2000_start_window_ms(chip))) {
++		chip->verify_fails++;
++		sf2000_fault(chip, SF2000_H5, now);
++	}
++}
++
++static void sf2000_eval_running(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, int rd, u16 cons, u32 dt_us,
++		ktime_t now)
++{
++	int where = -1;
++	bool moved = false;
++	u32 adv, want;
++
++	if (rd == SF2000_RD_OK && (cons >= chip->units || chip->rd_odd)) {
++		/*
++		 * H1: out of the ring, or odd (it will leave the ring: it
++		 * never wraps [DEV, sync mode]).  Mute at the first sighting.
++		 */
++		chip->n_esc++;
++		chip->w_dirty = true;
++		if (!chip->h1_seen) {
++			chip->h1_seen = true;
++			chip->esc_mute = true;
++			sf2000_amp_set(chip, false);
++			sf2000_event(chip, "esc", now);
++		} else {
++			sf2000_fault(chip, SF2000_H1, now);
+ 		}
++		return;
+ 	}
+-	if (elapsed)
++	if (rd == SF2000_RD_OK) {
++		chip->h1_seen = false;
++		chip->esc_mute = false;
++		moved = !chip->raw_have || cons != chip->raw_cons;
++		chip->raw_have = true;
++		chip->raw_cons = cons;
++		where = sf2000_track(chip, runtime, cons, true, now);
++		if (where != SF2000_BACK)
++			chip->back_n = 0;
++		if (where == SF2000_BACK) {
++			/* soft; confirmed over 100 ms and 3 evaluations: H3 */
++			chip->n_order++;
++			chip->w_dirty = true;
++			if (!chip->back_n++)
++				chip->back_t = now;
++			if (chip->back_n >= 3 &&
++					ktime_ms_delta(now, chip->back_t) >= 100) {
++				sf2000_fault(chip, SF2000_H3, now);
++				return;
++			}
++			sf2000_event(chip, "back", now);
++		} else if (where == SF2000_PAST) {
++			chip->n_resync++;
++			chip->w_dirty = true;
++			chip->h3_seen = false;
++			sf2000_event(chip, "resync", now);
++		} else if (where == SF2000_FREE) {
++			/* H3 */
++			chip->n_order++;
++			chip->w_dirty = true;
++			if (chip->h3_seen) {
++				sf2000_fault(chip, SF2000_H3, now);
++				return;
++			}
++			chip->h3_seen = true;
++		} else {
++			chip->h3_seen = false;
++		}
++	}
++	adv = chip->adv_frames - chip->eval_adv;
++	chip->eval_adv = chip->adv_frames;
++	want = sf2000_us_frames(chip, dt_us);
++	if (where == SF2000_IN_SPAN && adv > want + sf2000_ms_frames(chip, 20)) {
++		/* S2: the skipped frames are counted as played already */
++		chip->n_jump++;
++		chip->w_dirty = true;
++		sf2000_event(chip, "jump", now);
++	}
++	/*
++	 * H2: armed, units queued, the reading has not changed at all.  It
++	 * is the register, not the queue's accounting, that is watched, and
++	 * a gated reading shows no advance either: a readout that froze
++	 * while the engine played on, then held at the producer or dropped
++	 * bit 16 there, re-armed by S1 at every evaluation, is repaired
++	 * [MODEL; a frozen readout: DEV parts 29-38, sync mode only].  An
++	 * engine that dropped bit 16 is never refilled blind: from a gated
++	 * reading the driver cannot tell an engine at the producer from one
++	 * stopped in the queue, whose units are not played.
++	 */
++	if (((rd == SF2000_RD_OK && !moved) || rd == SF2000_RD_GATED) &&
++			sf2000_queued(chip) > 2) {
++		if (!chip->still_n++)
++			chip->still_t = now;
++		if (chip->still_n >= 3 &&
++				ktime_ms_delta(now, chip->still_t) >= 100) {
++			if (chip->stuck_kicked) {
++				sf2000_fault(chip, SF2000_H2, now);
++				return;
++			}
++			/* first what an underrun gets, with bit 16 toggled */
++			chip->n_stuck++;
++			chip->stuck_kicked = true;
++			chip->still_n = 0;
++			chip->w_dirty = true;
++			/*
++			 * Muted until the consumer advances: an engine that
++			 * plays on unseen reaches ring content the queue no
++			 * longer accounts for.
++			 */
++			chip->stuck_mute = true;
++			sf2000_amp_set(chip, false);
++			sf2000_update_bits(chip->snd + SF2000_SND_CTL04,
++				BIT(16), 0);
++			sf2000_rearm(chip);
++			sf2000_event(chip, "stuck", now);
++		}
++	} else if (moved) {
++		chip->still_n = 0;
++		chip->stuck_kicked = false;
++		chip->stuck_mute = false;
++	}
++	/* the rate: 200 ms windows (count only), 2 s windows (H6) */
++	chip->w_adv += adv;
++	chip->w_us += dt_us;
++	if (chip->w_us < 200000)
++		return;
++	if (chip->w_dirty) {
++		chip->w2_dirty = true;
++	} else {
++		want = sf2000_us_frames(chip, chip->w_us);
++		if (chip->w_adv * 2 < want || chip->w_adv * 2 > want * 3)
++			chip->n_rate_bad++;
++		chip->w2_adv += chip->w_adv;
++		chip->w2_us += chip->w_us;
++	}
++	chip->w_adv = chip->w_us = 0;
++	chip->w_dirty = false;
++	if (++chip->w2_n < 10)
++		return;
++	if (!chip->w2_dirty && chip->w2_us) {
++		s64 hz = div_u64((u64)chip->w2_adv * USEC_PER_SEC, chip->w2_us);
++
++		chip->ppm = (int)div_s64((hz - chip->rate) * 1000000,
++			chip->rate);
++		if (abs(chip->ppm) > 30000)
++			chip->h6_n++;
++		else
++			chip->h6_n = 0;
++	} else {
++		chip->h6_n = 0;
++	}
++	chip->w2_adv = chip->w2_us = 0;
++	chip->w2_n = 0;
++	chip->w2_dirty = false;
++	if (chip->h6_n >= 2) {
++		chip->h6_n = 0;
++		chip->n_rate_bad++;
++		/* a rung can be left for a wrong rate; the last one cannot */
++		if (!chip->classic_col)
++			sf2000_fault(chip, SF2000_H6, now);
++	}
++}
++
++/*
++ * Passive: the earlier cards' behaviour with the pointer made safe.  No
++ * repairs; the amplifier stays on while the consumer is in the ring; the
++ * pointer follows validated readings and the clock when there are none.
++ */
++static void sf2000_eval_passive(struct sf2000_pcm *chip,
++		struct snd_pcm_runtime *runtime, int rd, u16 cons, u32 dt_us,
++		ktime_t now)
++{
++	if (rd == SF2000_RD_OK && cons < chip->units && !chip->rd_odd) {
++		unsigned int cb = cons >> 1;
++
++		chip->esc_mute = false;
++		if (sf2000_track(chip, runtime, cons, true, now) == SF2000_FREE) {
++			/*
++			 * adopt it: the stream follows the consumer wherever
++			 * it is (a consumer that jumped back costs one glitch;
++			 * not adopting it leaves the stream where the engine
++			 * does not play)
++			 */
++			unsigned int n = sf2000_ms_blocks(chip, 20);
++
++			sf2000_advance(chip, runtime, sf2000_queued(chip));
++			chip->zc = cb;
++			chip->prod = (cb + n) % chip->nblk;
++			chip->zq = n * chip->fpb;
++			sf2000_tu_rearm(chip);
++			chip->t_track = now;
++			sf2000_publish(chip);
++		}
++		return;
++	} else if (rd == SF2000_RD_OK) {
++		chip->esc_mute = true;
++	}
++	if (rd == SF2000_RD_OK ||
++			(rd == SF2000_RD_GATED && (chip->cfg != SF2000_CFG_EARLIER ||
++			ktime_ms_delta(now, chip->t_track) >= 500))) {
++		/*
++		 * No usable position: the queue drains by the clock.  On the
++		 * Earlier card a gated reading (bit 16 dropped, the earlier
++		 * cards' underrun hold) drains only once no reading has been
++		 * followed for 500 ms: in a short hold the engine may still be
++		 * in the queue and S1 re-arms it, so the producer must not run
++		 * over units it has not played (a game that waits meanwhile is
++		 * paced by sf2000_clock_credit()); an engine that stays held
++		 * where the stream is not (a restart whose cursors survived)
++		 * gets the stream back by the clock, as on the earlier cards.
++		 */
++		unsigned int n = sf2000_us_frames(chip, dt_us) / chip->fpb;
++
++		n = min(n, sf2000_queued(chip));
++		if (n)
++			sf2000_advance(chip, runtime, n);
++	}
++}
++
++/* The soft stop has played out, or there was nothing to fade. */
++static void sf2000_finish_stop(struct sf2000_pcm *chip, ktime_t now)
++{
++	sf2000_check_refs(chip, now);
++	sf2000_engine_stop(chip);
++	chip->state = SF2000_IDLE;
++	chip->work_req = SF2000_REQ_NONE;
++}
++
++/* One evaluation.  chip->lock held.  Returns true to keep the timer. */
++static bool sf2000_eval(struct sf2000_pcm *chip, ktime_t now, bool *elapsed)
++{
++	struct snd_pcm_substream *substream = chip->substream;
++	struct snd_pcm_runtime *runtime;
++	u32 dt_us = (u32)clamp_t(s64, ktime_us_delta(now, chip->t_eval), 0,
++		2 * USEC_PER_SEC);
++	bool moved = false;
++	u16 cons = 0;
++	int rd;
++
++	if (!substream || chip->state == SF2000_IDLE ||
++			chip->state == SF2000_ARMED)
++		return false;
++	runtime = substream->runtime;
++	chip->t_eval = now;
++	if (dt_us > SF2000_TICK_US + 1000 &&
++			(dt_us - SF2000_TICK_US) / 1000 > chip->late_max)
++		chip->late_max = (dt_us - SF2000_TICK_US) / 1000;
++	sf2000_ack_latches(chip);
++
++	switch (chip->state) {
++	case SF2000_STOPPING:
++		if (ktime_before(now, chip->t_stop))
++			return true;
++		sf2000_finish_stop(chip, now);
++		return false;
++	case SF2000_NULL:
++		sf2000_clock_advance(chip, runtime, dt_us, true);
++		if (chip->null_tries < 3 && chip->work_req == SF2000_REQ_NONE &&
++				ktime_ms_delta(now, chip->t_null) >=
++				(2000 << (2 * chip->null_tries))) {
++			chip->null_tries++;
++			chip->work_req = SF2000_REQ_RETRY;
++			queue_work(system_highpri_wq, &chip->repair);
++		}
++		goto out;
++	case SF2000_REPAIR:
++		sf2000_clock_advance(chip, runtime, dt_us, false);
++		goto out;
++	}
++
++	rd = sf2000_read_cons(chip, &cons);
++	chip->rd_odd = rd == SF2000_RD_OK && (cons & 1);
++	if (chip->rd_odd) {
++		chip->n_odd++;
++		cons &= ~1;
++	}
++	/* S4: a producer write that did not stick */
++	if (readw(chip->snd + SF2000_SND_DMA_POS) != chip->prod * 2) {
++		chip->w_dirty = true;
++		if (chip->pub_pending && chip->state == SF2000_RUNNING) {
++			sf2000_fault(chip, SF2000_H4, now);
++			goto out;
++		}
++		chip->n_pub_bad++;
++		chip->pub_pending = true;
++		sf2000_publish(chip);
++		sf2000_event(chip, "pub_bad", now);
++	} else {
++		chip->pub_pending = false;
++	}
++
++	if (chip->state == SF2000_STARTING)
++		sf2000_eval_starting(chip, runtime, rd, cons, now);
++	else if (chip->state == SF2000_RUNNING)
++		sf2000_eval_running(chip, runtime, rd, cons, dt_us, now);
++	else
++		sf2000_eval_passive(chip, runtime, rd, cons, dt_us, now);
++	if (chip->state != SF2000_STARTING && chip->state != SF2000_RUNNING &&
++			chip->state != SF2000_PASSIVE)
++		goto out;
++
++	/*
++	 * The Earlier card is passive from its first start and has no null
++	 * sink: an engine that stops delivering must not hold the game
++	 * there either.
++	 */
++	if (chip->by_clock)
++		sf2000_clock_advance(chip, runtime, dt_us, true);
++	else if (chip->state != SF2000_PASSIVE ||
++			chip->cfg == SF2000_CFG_EARLIER)
++		sf2000_clock_credit(chip, runtime, dt_us);
++	if (!chip->by_clock)
++		moved = sf2000_pump(chip, runtime, now);
++	moved |= sf2000_topup(chip);
++	if (moved)
++		sf2000_publish(chip);
++	/* S1: the hardware dropped bit 16 with units queued */
++	if (rd == SF2000_RD_GATED && sf2000_queued(chip)) {
++		chip->n_hw_und++;
++		chip->w_dirty = true;
++		sf2000_rearm(chip);
++		sf2000_event(chip, "hw_und", now);
++	}
++	sf2000_amp_update(chip, now);
++	sf2000_pin_check(chip, now);
++	/* S5: FADE not at its target 400 ms after a start (count only) */
++	if (chip->state == SF2000_RUNNING && !chip->fade_checked &&
++			ktime_ms_delta(now, chip->t_start) >= 400) {
++		u32 fade = readl(chip->snd + SF2000_SND_FADE);
++
++		chip->fade_checked = true;
++		if ((fade >> 24) != ((fade >> 16) & 0xff))
++			sf2000_event(chip, "fade", now);
++	}
++	if (ktime_ms_delta(now, chip->t_ref) >= 1000)
++		sf2000_check_refs(chip, now);
++out:
++	if (runtime->period_size) {
++		snd_pcm_uframes_t done = chip->played >= chip->period_mark ?
++			chip->played - chip->period_mark :
++			chip->played + runtime->boundary - chip->period_mark;
++
++		/*
++		 * A period, or anything at all when the buffer is nearly
++		 * full: a writer may be waiting for room.
++		 */
++		if (done >= runtime->period_size || (done &&
++				snd_pcm_playback_avail(runtime) <
++				2 * runtime->period_size)) {
++			chip->period_mark = chip->played;
++			*elapsed = true;
++		}
++	}
++	return true;
++}
++
++static enum hrtimer_restart sf2000_pcm_timer(struct hrtimer *timer)
++{
++	struct sf2000_pcm *chip = container_of(timer, struct sf2000_pcm, timer);
++	struct snd_pcm_substream *substream;
++	bool elapsed = false;
++	unsigned long flags;
++	bool keep;
++
++	spin_lock_irqsave(&chip->lock, flags);
++	substream = chip->substream;
++	/* every interval is measured; a late callback is a longer one */
++	keep = sf2000_eval(chip, ktime_get(), &elapsed);
++	spin_unlock_irqrestore(&chip->lock, flags);
++	if (elapsed && substream)
+ 		snd_pcm_period_elapsed(substream);
+-	return IRQ_HANDLED;
++	if (!keep)
++		return HRTIMER_NORESTART;
++	hrtimer_forward_now(timer, us_to_ktime(SF2000_TICK_US));
++	return HRTIMER_RESTART;
+ }
+ 
+-static int sf2000_pcm_ack(struct snd_pcm_substream *substream)
++/* ---- repair ------------------------------------------------------------ */
++
++static bool sf2000_work_valid(struct sf2000_pcm *chip, unsigned int gen,
++		int state)
+ {
+-	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
+-	struct snd_pcm_runtime *runtime = substream->runtime;
+-	snd_pcm_uframes_t appl_ptr = READ_ONCE(runtime->control->appl_ptr);
+-	size_t pos;
+-	u16 consumer;
+-	bool pending;
+-	bool advanced = appl_ptr != chip->last_appl_ptr;
++	return chip->gen == gen && chip->state == state && chip->substream;
++}
+ 
+-	if (chip->concealing && !advanced)
+-		return 0;
+-	chip->last_appl_ptr = appl_ptr;
++/*
++ * The engine is running unsupervised: is the consumer in the ring and
++ * advancing?  Watched for up to a second (a late engine is not a dead
++ * one), with the stream still valid; one reading outside the ring ends
++ * it (a garbage cursor that wraps into the ring is not passed through).
++ * Process context.
++ */
++static bool sf2000_advancing(struct sf2000_pcm *chip, unsigned int gen)
++{
++	ktime_t t0 = ktime_get();
++	unsigned long flags;
++	bool have = false, ok;
++	u16 a = 0, b;
++	int rb;
++
++	do {
++		spin_lock_irqsave(&chip->lock, flags);
++		ok = sf2000_work_valid(chip, gen, SF2000_REPAIR);
++		rb = sf2000_read_cons(chip, &b);
++		spin_unlock_irqrestore(&chip->lock, flags);
++		if (!ok)
++			return false;
++		if (rb == SF2000_RD_OK && (b >= chip->units || (b & 1)))
++			return false;	/* outside the ring or odd: never passed */
++		if (rb == SF2000_RD_OK) {
++			if (have && b != a)
++				return true;
++			have = true;
++			a = b;
++		}
++		usleep_range(10000, 11000);
++	} while (ktime_ms_delta(ktime_get(), t0) < 1000);
++	return false;
++}
++
++/*
++ * The clock family field switched away and back, engine stopped: the only
++ * sequence seen to end a freeze on the console [DEV parts 38 -> 39].
++ */
++static void sf2000_family_toggle(struct sf2000_pcm *chip)
++{
++	u32 c470 = readl(chip->sys + SF2000_SYS_I2S_DIV_CTL);
++	u32 gate = readl(chip->sys + SF2000_SYS_AUDIO_GATE);
++	u32 f470, f154;
++	bool fam32;
+ 
+ 	/*
+-	 * SND0 packs two 16-byte DMA cursors into offset 0x38.  Software
+-	 * publishes the producer in the low halfword while hardware reports
+-	 * its consumer in the high halfword.  A 16-bit write is important:
+-	 * a 32-bit read/modify/write can race the live consumer cursor.
+-	 */
+-	pos = frames_to_bytes(runtime, appl_ptr % runtime->buffer_size);
+-	chip->target_producer = pos >> 4;
+-	consumer = readw(chip->snd + SF2000_SND_DMA_POS + 2);
+-	pending = snd_pcm_playback_hw_avail(runtime) > 0;
+-	if (pending && chip->target_producer == consumer) {
+-		size_t bytes = frames_to_bytes(runtime, runtime->buffer_size);
++	 * Back means back to the family in force when the stream failed,
++	 * not to the one the ladder has written since (Classic's).  The
++	 * rung's own programming follows this.
++	 */
++	f470 = chip->fz_have ? chip->fz_i2s : c470 & SF2000_I2S_DIV_CTL_FAM;
++	f154 = chip->fz_have ? chip->fz_gate : gate & SF2000_SYS_FAMILY;
++	c470 &= ~SF2000_I2S_DIV_CTL_FAM;
++	gate &= ~SF2000_SYS_FAMILY;
++	fam32 = f470 == (3u << 20);
++	writel(c470 | ((fam32 ? 2u : 3u) << 20),
++		chip->sys + SF2000_SYS_I2S_DIV_CTL);
++	writel(gate | ((fam32 ? 0u : 2u) << 10),
++		chip->sys + SF2000_SYS_AUDIO_GATE);
++	usleep_range(2000, 2500);
++	writel(c470 | f470, chip->sys + SF2000_SYS_I2S_DIV_CTL);
++	writel(gate | f154, chip->sys + SF2000_SYS_AUDIO_GATE);
++}
+ 
+-		pos = (pos + bytes - SF2000_RING_GUARD) % bytes;
+-		chip->published_producer = pos >> 4;
++/*
++ * Re-initialise, change rung, go passive or become a null sink.  The
++ * timer has muted already.  A plain attempt is exactly the stop, prepare
++ * and start of a pause and resume [USE]; nothing is written by the
++ * prepare unless a register drifted.  The ring is rebuilt from the ALSA
++ * buffer starting at the last frame counted as played, which ALSA cannot
++ * have overwritten: no XRUN, no PREPARE from the application.
++ */
++static void sf2000_repair_work(struct work_struct *work)
++{
++	struct sf2000_pcm *chip = container_of(work, struct sf2000_pcm, repair);
++	struct snd_pcm_runtime *runtime;
++	bool reset = false, toggle = false, escalate, retry;
++	unsigned long flags;
++	unsigned int gen, i, n60 = 0;
++	int state, kind;
++	ktime_t now;
++
++	mutex_lock(&chip->cfg_lock);
++	spin_lock_irqsave(&chip->lock, flags);
++	retry = chip->work_req == SF2000_REQ_RETRY;
++	state = retry ? SF2000_NULL : SF2000_REPAIR;
++	if (chip->work_req == SF2000_REQ_NONE || chip->state != state ||
++			!chip->substream) {
++		spin_unlock_irqrestore(&chip->lock, flags);
++		goto unlock;
++	}
++	chip->work_req = SF2000_REQ_NONE;
++	gen = chip->gen;
++	kind = chip->fault;
++	runtime = chip->substream->runtime;
++	now = ktime_get();
++	if (retry) {
++		chip->null_retry = true;
++		spin_unlock_irqrestore(&chip->lock, flags);
++		goto attempt;
++	}
++	if (kind != SF2000_H5) {
++		chip->fault_t[chip->fault_n++ % 3] = now;
++		for (i = 0; i < min(chip->fault_n, 3u); i++)
++			if (ktime_ms_delta(now, chip->fault_t[i]) < 60000)
++				n60++;
++	}
++	/* failed starts: three windows (60, 250, 1000 ms) on a rung */
++	escalate = chip->verify_fails >= 3 || n60 >= 3 || kind == SF2000_H6 ||
++		(kind == SF2000_H5 && chip->last_chance);
++	if (escalate && !chip->classic_col) {
++		/* next rung; a wrong rate is the clock scheme's: to classic */
++		int old = chip->rung;
++
++		/* a rung counts as failed for the floor only if its consumer
++		 * never moved, even in the 1 s window */
++		if ((kind == SF2000_H5 && !chip->rung_verified &&
++		     !chip->st_moved) ||
++				(kind == SF2000_H6 &&
++				 ktime_ms_delta(now, chip->t_rung) < 5000 + 1000 *
++				 (int)chip->n_reinit))
++			if (old < 2)
++				sf2000_rung_fails[old]++;
++		chip->rung = kind == SF2000_H6 ? 2 : old + 1;
++		chip->n_rungup++;
++		chip->verify_fails = 0;
++		chip->fault_n = 0;
++		chip->rung_verified = false;
++		chip->st_moved = false;
++		chip->t_rung = now;
++		/* a rung change does not end a freeze: the cure as below */
++		toggle = kind == SF2000_H2;
++		sf2000_event(chip, "rungup", now);
++	} else if (escalate) {
++		/* the last rung */
++		spin_unlock_irqrestore(&chip->lock, flags);
++		if (sf2000_advancing(chip, gen)) {
++			spin_lock_irqsave(&chip->lock, flags);
++			if (sf2000_work_valid(chip, gen, SF2000_REPAIR)) {
++				chip->sup_off = true;
++				chip->state = SF2000_PASSIVE;
++				chip->n_passive++;
++				chip->t_eval = ktime_get();
++				chip->eval_adv = chip->adv_frames;
++				sf2000_event(chip, "passive", chip->t_eval);
++			}
++			spin_unlock_irqrestore(&chip->lock, flags);
++			goto unlock;
++		}
++		spin_lock_irqsave(&chip->lock, flags);
++		if (!sf2000_work_valid(chip, gen, SF2000_REPAIR)) {
++			spin_unlock_irqrestore(&chip->lock, flags);
++			goto unlock;
++		}
++		if (chip->fam_tried) {
++			sf2000_enter_null(chip, ktime_get(), true);
++			spin_unlock_irqrestore(&chip->lock, flags);
++			goto unlock;
++		}
++		chip->fam_tried = true;
++		chip->last_chance = true;
++		toggle = true;
+ 	} else {
+-		chip->published_producer = chip->target_producer;
++		reset = chip->verify_fails == 1;
++		/*
++		 * A playing stream whose consumer stopped: the clock family
++		 * away and back, the only sequence seen to end a freeze on the
++		 * console [DEV parts 38 -> 39], engine stopped, 2 ms.
++		 */
++		toggle = kind == SF2000_H2;
+ 	}
+-	if (snd_pcm_playback_hw_avail(runtime) >= runtime->period_size)
+-		sf2000_pcm_capture_concealment(chip, runtime);
+-	if (chip->concealing && chip->target_producer !=
+-			chip->concealment_end)
+-		chip->concealing = false;
+-	dma_wmb();
+-	writew(chip->published_producer, chip->snd + SF2000_SND_DMA_POS);
+-	if (sf2000_pcm_arm_if_pending(chip) && chip->ever_armed)
+-		dev_info_once(chip->dev,
+-			"SND0 resumed after a hardware DMA underrun\n");
+-	chip->ever_armed = true;
++	sf2000_engine_stop(chip);
++	spin_unlock_irqrestore(&chip->lock, flags);
++
++	/* at most one re-initialisation of a verified stream per second */
++	while (kind != SF2000_H5 && chip->reinit_seen &&
++			ktime_ms_delta(ktime_get(), chip->t_reinit) < 1000) {
++		usleep_range(10000, 11000);
++		spin_lock_irqsave(&chip->lock, flags);
++		if (!sf2000_work_valid(chip, gen, SF2000_REPAIR)) {
++			spin_unlock_irqrestore(&chip->lock, flags);
++			goto unlock;
++		}
++		spin_unlock_irqrestore(&chip->lock, flags);
++	}
++	if (reset)
++		sf2000_ip_reset(chip, true);
++	if (toggle)
++		sf2000_family_toggle(chip);
++attempt:
++	sf2000_program(chip);
++	spin_lock_irqsave(&chip->lock, flags);
++	if (sf2000_work_valid(chip, gen, state)) {
++		now = ktime_get();
++		if (!retry) {
++			/* rebuilt from the last frame counted as played */
++			chip->pump_appl = chip->played;
++			chip->n_reinit++;
++			if (kind == SF2000_H5)
++				chip->n_sreinit++;
++			chip->t_reinit = now;
++			chip->reinit_seen = true;
++			sf2000_event(chip, "reinit", now);
++		} else {
++			sf2000_event(chip, "retry", now);
++		}
++		sf2000_engine_start(chip, now);
++		if (!chip->by_clock && sf2000_pump(chip, runtime, now))
++			sf2000_publish(chip);
++	}
++	spin_unlock_irqrestore(&chip->lock, flags);
++unlock:
++	mutex_unlock(&chip->cfg_lock);
++}
++
++/* ---- PCM operations ---------------------------------------------------- */
++
++static snd_pcm_uframes_t sf2000_pcm_pointer(struct snd_pcm_substream *substream)
++{
++	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	snd_pcm_uframes_t pos;
++	unsigned long flags;
++	u16 cons;
++
++	spin_lock_irqsave(&chip->lock, flags);
++	/* a validated reading inside the queued span moves it; nothing else */
++	if (chip->state == SF2000_RUNNING &&
++			sf2000_read_cons(chip, &cons) == SF2000_RD_OK &&
++			cons < chip->units && !(cons & 1))
++		sf2000_track(chip, runtime, cons, false, 0);
++	pos = chip->played % runtime->buffer_size;
++	spin_unlock_irqrestore(&chip->lock, flags);
++	return pos;
++}
++
++static int sf2000_pcm_ack(struct snd_pcm_substream *substream)
++{
++	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
++	struct snd_pcm_runtime *runtime = substream->runtime;
++	unsigned long flags;
++	ktime_t now;
++
++	spin_lock_irqsave(&chip->lock, flags);
++	if ((chip->state == SF2000_STARTING || chip->state == SF2000_RUNNING ||
++			chip->state == SF2000_PASSIVE) && !chip->by_clock) {
++		now = ktime_get();
++		if (sf2000_pump(chip, runtime, now))
++			sf2000_publish(chip);
++		sf2000_amp_update(chip, now);
++	}
++	spin_unlock_irqrestore(&chip->lock, flags);
+ 	return 0;
+ }
+ 
+-static void sf2000_pcm_timer(struct timer_list *timer)
++/*
++ * Stop for good, whatever the state: engine stopped, amplifier off, timer
++ * and repair work gone.  Process context, chip->cfg_lock not held.
++ */
++static void sf2000_quiesce(struct sf2000_pcm *chip)
+ {
+-	struct sf2000_pcm *chip = timer_container_of(chip, timer, timer);
+-	struct snd_pcm_substream *substream;
+-	snd_pcm_uframes_t period;
+ 	unsigned long flags;
+-	bool elapsed = false;
+-	bool rearmed;
+ 
+ 	spin_lock_irqsave(&chip->lock, flags);
+-	substream = chip->substream;
+-	if (chip->running && substream) {
+-		if (chip->irq < 0) {
+-			period = sf2000_pcm_pointer(substream) /
+-				substream->runtime->period_size;
+-			if (period != chip->last_period) {
+-				chip->last_period = period;
+-				elapsed = true;
++	chip->gen++;
++	if (chip->state != SF2000_IDLE && chip->state != SF2000_ARMED)
++		sf2000_check_refs(chip, ktime_get());
++	sf2000_engine_stop(chip);
++	chip->state = SF2000_IDLE;
++	chip->work_req = SF2000_REQ_NONE;
++	spin_unlock_irqrestore(&chip->lock, flags);
++	hrtimer_cancel(&chip->timer);
++	cancel_work_sync(&chip->repair);
++}
++
++/*
++ * tests only: sound comparison.  The end of an open (close,
++ * hw_free; a killed or crashed owner's files are released here too):
++ * engine stopped and amplifier off (sf2000_quiesce), T15 an output-low
++ * again from the registers, the verdict, the card's FADE code back.
++ * chip->cfg_lock held.
++ */
++static void sf2000_cmp_end(struct sf2000_pcm *chip)
++{
++	unsigned long flags;
++	bool in;
++	u8 code;
++
++	/* released: the amplifier off 5 ms before the pin changes, as before
++	 * every other pin change of the comparison */
++	spin_lock_irqsave(&chip->lock, flags);
++	in = chip->cmp_in;
++	spin_unlock_irqrestore(&chip->lock, flags);
++	if (in)
++		usleep_range(5000, 6000);
++	spin_lock_irqsave(&chip->lock, flags);
++	sf2000_cmp_leave(chip);
++	if (chip->cmp_used && !chip->gb300) {
++		bool same;
++
++		chip->cmp_tdir1 = readl(chip->sys + SF2000_GPIO_T_DIR);
++		chip->cmp_tout1 = readl(chip->sys + SF2000_GPIO_T_OUT);
++		same = chip->cmp_have0 ? chip->cmp_tdir1 == chip->cmp_tdir0 &&
++			chip->cmp_tout1 == chip->cmp_tout0 : sf2000_t15_out_low(chip);
++		chip->cmp_rest = same && !readb(chip->sys + SF2000_PINMUX_T15);
++	}
++	chip->cmp_way = 0;
++	if (chip->cmp_level) {
++		chip->cmp_level = 0;
++		code = sf2000_volume_code(chip);
++		sf2000_set_byte(chip->snd + SF2000_SND_FADE + 2, code);
++	}
++	spin_unlock_irqrestore(&chip->lock, flags);
++}
++
++/*
++ * tests only: sound comparison, slot E (after the proven
++ * programme, before the state allows a START): the trial releases T15
++ * (direction bit only: the pin floats; OUT stays 0), only from the booted
++ * pin state with the amplifier off; then T IN bit 15 after 5 ms.  Both
++ * ways take the same time.  Process context, chip->cfg_lock held.
++ */
++static void sf2000_cmp_enter(struct sf2000_pcm *chip, int way)
++{
++	unsigned long flags, f2;
++
++	spin_lock_irqsave(&chip->lock, flags);
++	if (way == 2 && !chip->cmp_abort) {
++		if (chip->gb300 || readb(chip->sys + SF2000_PINMUX_T15) ||
++				!sf2000_t15_out_low(chip) ||
++				!(readl(chip->sys + SF2000_GPIO_R_OUT) & SF2000_AMP_R07)) {
++			chip->cmp_abort = 2;
++			chip->cmp_way = 0;
++		} else {
++			if (!chip->cmp_have0) {
++				chip->cmp_tdir0 = readl(chip->sys + SF2000_GPIO_T_DIR);
++				chip->cmp_tout0 = readl(chip->sys + SF2000_GPIO_T_OUT);
++				chip->cmp_have0 = true;
+ 			}
++			local_irq_save(f2);
++			writel(readl(chip->sys + SF2000_GPIO_T_DIR) & ~SF2000_T15,
++				chip->sys + SF2000_GPIO_T_DIR);
++			local_irq_restore(f2);
++			chip->cmp_dirw++;
++			chip->cmp_in = true;
++			chip->cmp_n++;
+ 		}
+-		mod_timer(&chip->timer, jiffies + 1);
+ 	}
+ 	spin_unlock_irqrestore(&chip->lock, flags);
+-
+-	if (chip->irq < 0)
+-		(void)sf2000_pcm_ack_events(chip);
+-	if (chip->running && substream) {
+-		u16 consumer = readw(chip->snd + SF2000_SND_DMA_POS + 2);
+-		bool pending = snd_pcm_playback_hw_avail(substream->runtime) > 0;
+-
+-		if (!pending && chip->ever_armed &&
+-				chip->target_producer == consumer)
+-			(void)sf2000_pcm_repeat_concealment(chip,
+-				substream->runtime, consumer);
+-	}
+-	sf2000_pcm_service_guard(chip);
+-	rearmed = sf2000_pcm_arm_if_pending(chip);
+-	if (rearmed && chip->ever_armed)
+-		dev_info_once(chip->dev,
+-			"SND0 resumed after a hardware DMA underrun\n");
+-	if (rearmed)
+-		chip->ever_armed = true;
+-	if (elapsed)
+-		snd_pcm_period_elapsed(substream);
++	usleep_range(5000, 6000);
++	spin_lock_irqsave(&chip->lock, flags);
++	chip->cmp_tin5 = !!(readl(chip->sys + SF2000_GPIO_T_IN) & SF2000_T15);
++	spin_unlock_irqrestore(&chip->lock, flags);
+ }
+ 
+ static int sf2000_pcm_open(struct snd_pcm_substream *substream)
+ {
+ 	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
+-	int ret;
++	unsigned long flags;
+ 
+ 	substream->runtime->hw = sf2000_pcm_hardware;
+-	substream->runtime->hw.channels_max = chip->gb300 ? 2 : 1;
+-	ret = snd_pcm_hw_constraint_list(substream->runtime, 0,
++	spin_lock_irqsave(&chip->lock, flags);
++	chip->substream = substream;
++	chip->opened = true;
++	chip->t_open = ktime_get();
++	chip->cfg = clamp(READ_ONCE(sound), 0, SF2000_CFGS - 1);
++	chip->rung = chip->cfg < SF2000_CFG_CLASSIC && !chip->gb300 ?
++		sf2000_floor() : 0;
++	chip->t_rung = chip->t_open;
++	chip->rung_verified = false;
++	/* Earlier card: passive from the start, as the earlier cards ran */
++	chip->sup_off = chip->cfg == SF2000_CFG_EARLIER;
++	chip->fam_tried = false;
++	chip->fz_have = false;
++	chip->st_moved = false;
++	chip->last_chance = false;
++	chip->null_retry = false;
++	chip->by_clock = false;
++	chip->verify_fails = 0;
++	chip->fault_n = 0;
++	chip->reinit_seen = false;
++	chip->rate = 0;
++	chip->n_starts = chip->n_stops = chip->n_reinit = chip->n_rungup = 0;
++	chip->n_passive = chip->n_hw_und = chip->n_resync = chip->n_jump = 0;
++	chip->n_pub_bad = chip->n_torn = chip->n_esc = chip->n_stuck = 0;
++	chip->n_order = chip->n_rate_bad = chip->n_odd = chip->n_drift = 0;
++	chip->n_irq = chip->n_sreinit = 0;
++	chip->null_frames = chip->tu_frames = 0;
++	chip->tu_max = chip->late_max = 0;
++	chip->ppm = 0;
++	chip->drift_got = chip->drift_want = 0;
++	chip->last_ev = NULL;
++	chip->last_ms = 0;
++	chip->ref_valid = false;
++	chip->gate_opens = chip->gate_closes = chip->gate_open_i = 0;
++	chip->gate_lead_min = -1;
++	chip->gate_off = false;
++	chip->tu_n = chip->tu_fade = chip->tu_hard = 0;
++	chip->t07bad = chip->t07fix = chip->ampfix = 0;
++	/*
++	 * tests only: sound comparison.  Nothing of an earlier
++	 * open carries over; T15 an output-low as booted, from the
++	 * registers (written only if it is not, with the amplifier off).
++	 */
++	chip->cmp_way = chip->cmp_level = 0;
++	chip->cmp_used = chip->cmp_in = chip->cmp_have0 = false;
++	chip->cmp_abort = 0;
++	chip->cmp_rest = -1;
++	chip->cmp_tin5 = -1;
++	chip->cmp_n = chip->cmp_lost = chip->cmp_dirw = 0;
++	chip->cmp_play1 = chip->cmp_playn = 0;
++	chip->cmp_tdir0 = chip->cmp_tout0 = chip->cmp_tdir1 = chip->cmp_tout1 = 0;
++	chip->t15bad = chip->t15fix = 0;
++	if (sf2000_t15_boot_low(chip) && !sf2000_t15_out_low(chip)) {
++		chip->t15bad++;
++		if ((readl(chip->sys + SF2000_GPIO_R_OUT) & SF2000_AMP_R07) &&
++				sf2000_cmp_leave(chip))
++			chip->t15fix++;
++	}
++	spin_unlock_irqrestore(&chip->lock, flags);
++	return snd_pcm_hw_constraint_list(substream->runtime, 0,
+ 		SNDRV_PCM_HW_PARAM_RATE, &sf2000_pcm_rate_list);
+-	if (ret)
+-		return ret;
+-	ret = snd_pcm_hw_constraint_step(substream->runtime, 0,
+-		SNDRV_PCM_HW_PARAM_BUFFER_BYTES, 16);
+-	if (ret)
+-		return ret;
+-	return snd_pcm_hw_constraint_step(substream->runtime, 0,
+-		SNDRV_PCM_HW_PARAM_PERIOD_BYTES, 16);
+ }
+ 
+ static int sf2000_pcm_close(struct snd_pcm_substream *substream)
+@@ -580,143 +3537,210 @@
+ 	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
+ 	unsigned long flags;
+ 
+-	timer_delete_sync(&chip->timer);
+-	sf2000_amp_enable(chip, false);
++	sf2000_quiesce(chip);
++	mutex_lock(&chip->cfg_lock);
++	sf2000_cmp_end(chip);
++	if (chip->ref_valid)
++		sf2000_dac_standby(chip);
+ 	spin_lock_irqsave(&chip->lock, flags);
+-	chip->running = false;
++	chip->opened = false;
+ 	chip->substream = NULL;
++	chip->ref_valid = false;
+ 	spin_unlock_irqrestore(&chip->lock, flags);
++	mutex_unlock(&chip->cfg_lock);
+ 	return 0;
+ }
+ 
+-static int sf2000_pcm_hw_params(struct snd_pcm_substream *substream,
+-		struct snd_pcm_hw_params *params)
++static int sf2000_pcm_hw_free(struct snd_pcm_substream *substream)
+ {
+-	return snd_pcm_lib_malloc_pages(substream, params_buffer_bytes(params));
++	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
++
++	sf2000_quiesce(chip);
++	mutex_lock(&chip->cfg_lock);
++	sf2000_cmp_end(chip);
++	if (chip->ref_valid)
++		sf2000_dac_standby(chip);
++	chip->ref_valid = false;
++	mutex_unlock(&chip->cfg_lock);
++	return 0;
+ }
+ 
+-static int sf2000_pcm_hw_free(struct snd_pcm_substream *substream)
++static int sf2000_pcm_sync_stop(struct snd_pcm_substream *substream)
+ {
+-	return snd_pcm_lib_free_pages(substream);
++	sf2000_quiesce(snd_pcm_substream_chip(substream));
++	return 0;
+ }
+ 
++/*
++ * prepare: force the hard stop, program the column, zero the ring,
++ * producer 0, the DAC out of standby, the state check's references.  It
++ * does not start the engine and does not touch the amplifier (but to
++ * switch it off).
++ */
+ static int sf2000_pcm_prepare(struct snd_pcm_substream *substream)
+ {
+ 	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
+ 	struct snd_pcm_runtime *runtime = substream->runtime;
+-	const struct sf2000_pcm_rate *rate;
+-	size_t bytes = frames_to_bytes(runtime, runtime->buffer_size);
+-
+-	if (!runtime->dma_area || !bytes || bytes > SF2000_BUFFER_MAX ||
+-	    bytes & 0xf || bytes >> 4 > U16_MAX ||
+-	    runtime->period_size > U16_MAX ||
+-	    upper_32_bits(runtime->dma_addr))
+-		return -EINVAL;
++	unsigned long flags;
++	int cfg, ret, way;
++	bool cmp;
+ 
+-	sf2000_dac_init(chip);
+-	rate = sf2000_pcm_rate_lookup(runtime->rate);
+-	if (!rate)
++	if (runtime->format != SNDRV_PCM_FORMAT_S16_LE ||
++			upper_32_bits(chip->ring_phys))
+ 		return -EINVAL;
+-	{
+-		const struct sf2000_i2s_config *i2s =
+-			sf2000_i2s_config(chip, rate->family44);
+-
+-		writel(rate->pll, chip->sys + SF2000_SYS_AUDIO_PLL);
+-		writew(i2s->div & 0xffff, chip->sys + SF2000_SYS_I2S_DIV_N);
+-		writew(i2s->div >> 16, chip->sys + SF2000_SYS_I2S_DIV_M);
+-		sf2000_update_bits(chip->sys + SF2000_SYS_I2S_DIV_CTL,
+-			SF2000_I2S_DIV_CTL_BITS, SF2000_I2S_DIV_CTL_BITS);
+-		if (i2s->clear_div_ctl_bit3)
+-			sf2000_update_bits(chip->sys + SF2000_SYS_I2S_DIV_CTL,
+-				BIT(3), 0);
+-		if (i2s->div_ctl2) {
+-			u32 value = readl(chip->sys + SF2000_SYS_I2S_DIV_CTL2);
+-
+-			writel((value & 0xff000000u) | i2s->div_ctl2,
+-				chip->sys + SF2000_SYS_I2S_DIV_CTL2);
+-		}
++	sf2000_quiesce(chip);
++	mutex_lock(&chip->cfg_lock);
++	spin_lock_irqsave(&chip->lock, flags);
++	cfg = clamp(READ_ONCE(sound), 0, SF2000_CFGS - 1);
++	if (cfg != chip->cfg) {
++		/* the picker switched: the new configuration's own ladder */
++		chip->cfg = cfg;
++		chip->rung = cfg < SF2000_CFG_CLASSIC && !chip->gb300 ?
++			sf2000_floor() : 0;
++		chip->rung_verified = false;
++		chip->t_rung = ktime_get();
++		chip->sup_off = cfg == SF2000_CFG_EARLIER;
++		chip->fam_tried = false;
++		chip->st_moved = false;
++		chip->verify_fails = 0;
++		chip->fault_n = 0;
+ 	}
+-	sf2000_update_bits(chip->sys + SF2000_SYS_AUDIO_GATE,
+-		BIT(14), BIT(14));
+-	sf2000_update_bits(chip->snd + SF2000_SND_CTL50,
+-		GENMASK(5, 4) | BIT(10) | BIT(11), 0);
+-	sf2000_update_bits(chip->snd + SF2000_SND_CTL04,
+-		BIT(0) | BIT(8), BIT(0) | BIT(8));
+-	writel(SF2000_I2S_BASE | (chip->gb300 ? 0 : SF2000_I2S_UNDERRUN_FADE),
+-		chip->snd + SF2000_SND_I2S_CTL);
+-	writeb(chip->gb300 ? SF2000_VOLUME_GB300 : SF2000_VOLUME_SF2000,
+-		chip->snd + SF2000_SND_FADE + 2);
+-	writel(lower_32_bits(runtime->dma_addr),
+-		chip->snd + SF2000_SND_DMA_BASE);
+-	sf2000_update_bits(chip->snd + SF2000_SND_DMA_SIZE,
+-		SF2000_DMA_CONFIG_MASK,
+-		runtime->channels == 2 ? SF2000_DMA_STEREO_S16_LE :
+-		SF2000_DMA_MONO_S16_LE);
+-	writew(bytes >> 4, chip->snd + SF2000_SND_DMA_SIZE);
++	chip->rate = runtime->rate;
++	chip->appch = runtime->channels;
++	chip->by_clock = false;
++	chip->null_retry = false;
++	chip->last_chance = false;
++	chip->null_tries = 0;
++	chip->pump_appl = 0;
++	chip->played = 0;
++	chip->period_mark = 0;
++	chip->gate_deadline = ktime_get();
+ 	/*
+-	 * libauddrv writes params->period_size directly: this register is in
+-	 * PCM frames, unlike the byte-addressed DMA cursors.
++	 * tests only: sound comparison, slot L: T15 back to an
++	 * output-low before the proven programme (engine stopped, amplifier
++	 * off), from the registers; a game's prepare writes nothing here.  In
++	 * a comparison the amplifier has been off 5 ms first (sf2000_quiesce
++	 * above), as before the release in slot E: both pin changes wait the
++	 * same after the amplifier-off.
+ 	 */
+-	writew(runtime->period_size, chip->snd + SF2000_SND_PERIOD);
+-	writew(0, chip->snd + SF2000_SND_DMA_POS);
+-	chip->last_period = 0;
+-	chip->last_appl_ptr = READ_ONCE(runtime->control->appl_ptr);
+-	chip->target_producer = 0;
+-	chip->published_producer = 0;
+-	chip->concealment_end = 0;
+-	chip->concealment_bytes = 0;
+-	chip->concealment_valid = false;
+-	chip->concealing = false;
+-	chip->ever_armed = false;
++	cmp = chip->cmp_used;
++	way = cmp ? chip->cmp_way : 0;
++	if (!cmp && sf2000_cmp_leave(chip)) {
++		chip->t15bad++;
++		chip->t15fix++;
++	}
++	spin_unlock_irqrestore(&chip->lock, flags);
++	if (cmp) {
++		usleep_range(5000, 6000);
++		spin_lock_irqsave(&chip->lock, flags);
++		sf2000_cmp_leave(chip);
++		spin_unlock_irqrestore(&chip->lock, flags);
++	}
++	ret = sf2000_program(chip);
++	if (!ret && cmp)
++		sf2000_cmp_enter(chip, way);
++	if (!ret) {
++		spin_lock_irqsave(&chip->lock, flags);
++		chip->state = SF2000_ARMED;
++		spin_unlock_irqrestore(&chip->lock, flags);
++	}
++	mutex_unlock(&chip->cfg_lock);
+ 	dev_info_once(chip->dev,
+-		"DMA base=%pad bytes=%zu period=%lu channels=%u rate=%u config=%08x pll=%08x mn=%08x ctl470=%08x ctl474=%08x vol=%02x\n",
+-		&runtime->dma_addr, bytes, runtime->period_size,
+-		runtime->channels, runtime->rate,
++		"sound=%s rung=%d rate=%u channels=%u/%u dma=%08x pll=%08x mn=%08x sys154=%08x sys470=%08x vol=%02x guard=%d\n",
++		chip->gb300 ? "gb300" : sf2000_cfg_names[chip->cfg], chip->rung,
++		runtime->rate, runtime->channels, chip->hwch,
+ 		readl(chip->snd + SF2000_SND_DMA_SIZE),
+ 		readl(chip->sys + SF2000_SYS_AUDIO_PLL),
+ 		readl(chip->sys + SF2000_SYS_I2S_DIV_N),
++		readl(chip->sys + SF2000_SYS_AUDIO_GATE),
+ 		readl(chip->sys + SF2000_SYS_I2S_DIV_CTL),
+-		readl(chip->sys + SF2000_SYS_I2S_DIV_CTL2),
+-		readb(chip->snd + SF2000_SND_FADE + 2));
+-	return 0;
++		readb(chip->snd + SF2000_SND_FADE + 2), chip->guard);
++	return ret;
++}
++
++/*
++ * Soft stop [USE]: about 2 ms of queued audio stay, the
++ * next 8 ms are faded to zero in place, everything else queued is zeroed,
++ * and the engine and the amplifier run on until the fade has played; the
++ * timer then does the hard stop.  One of the two cases in which published
++ * units are rewritten.  chip->lock held; atomic.
++ */
++static void sf2000_soft_stop(struct sf2000_pcm *chip, ktime_t now)
++{
++	unsigned int guard = sf2000_ms_blocks(chip, 2);
++	unsigned int fade = sf2000_ms_blocks(chip, 8);
++	unsigned int q, i, k = 0, total;
++	u16 cons;
++
++	chip->n_stops++;
++	sf2000_event(chip, "stop", now);
++	if (chip->state != SF2000_RUNNING || !chip->amp_on ||
++			sf2000_read_cons(chip, &cons) != SF2000_RD_OK ||
++			cons >= chip->units || (cons & 1) ||
++			sf2000_track(chip, chip->substream->runtime, cons,
++				false, now) != SF2000_IN_SPAN) {
++		sf2000_finish_stop(chip, now);
++		return;
++	}
++	q = sf2000_queued(chip);
++	if (q <= guard + 1) {
++		sf2000_finish_stop(chip, now);
++		return;
++	}
++	if (fade > q - guard)
++		fade = q - guard;
++	total = fade * chip->fpb;
++	for (i = 0; i < fade; i++) {
++		s16 *s = (s16 *)(chip->ring + ((chip->zc + guard + i) %
++			chip->nblk) * SF2000_BLOCK_BYTES);
++		unsigned int f, c;
++
++		for (f = 0; f < chip->fpb; f++, k++)
++			for (c = 0; c < chip->hwch; c++)
++				s[f * chip->hwch + c] = (s16)((s32)s[f * chip->hwch + c] *
++					(s32)(total - 1 - k) / (s32)total);
++	}
++	for (i = guard + fade; i < q; i++)
++		memset(chip->ring + ((chip->zc + i) % chip->nblk) *
++			SF2000_BLOCK_BYTES, 0, SF2000_BLOCK_BYTES);
++	dma_wmb();
++	chip->fill = 0;
++	chip->state = SF2000_STOPPING;
++	chip->t_stop = ktime_add_us(now, div_u64((u64)(guard + fade) * chip->fpb *
++		USEC_PER_SEC, chip->rate) + 3000);
+ }
+ 
+ static int sf2000_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
+ {
+ 	struct sf2000_pcm *chip = snd_pcm_substream_chip(substream);
+ 	unsigned long flags;
++	ktime_t now = ktime_get();
+ 
+ 	switch (cmd) {
+ 	case SNDRV_PCM_TRIGGER_START:
+ 	case SNDRV_PCM_TRIGGER_RESUME:
+ 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
+ 		spin_lock_irqsave(&chip->lock, flags);
++		if (chip->state != SF2000_ARMED) {
++			spin_unlock_irqrestore(&chip->lock, flags);
++			return -EBADFD;
++		}
+ 		chip->substream = substream;
+-		chip->running = true;
++		sf2000_engine_start(chip, now);
++		if (sf2000_pump(chip, substream->runtime, now))
++			sf2000_publish(chip);
+ 		spin_unlock_irqrestore(&chip->lock, flags);
+-		sf2000_update_bits(chip->snd + SF2000_SND_CTL08, BIT(0), BIT(0));
+-		sf2000_update_bits(chip->snd + SF2000_SND_CTL0C, BIT(0), BIT(0));
+-		sf2000_update_bits(chip->snd + SF2000_SND_CTL50, BIT(29), BIT(29));
+-		dma_wmb();
+-		if (sf2000_pcm_arm_if_pending(chip))
+-			chip->ever_armed = true;
+-		sf2000_amp_enable(chip, true);
+-		mod_timer(&chip->timer, jiffies + 1);
++		hrtimer_start(&chip->timer, us_to_ktime(SF2000_TICK_US),
++			HRTIMER_MODE_REL);
+ 		return 0;
+ 	case SNDRV_PCM_TRIGGER_STOP:
+ 	case SNDRV_PCM_TRIGGER_SUSPEND:
+ 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
+-		WRITE_ONCE(chip->running, false);
+-		sf2000_amp_enable(chip, false);
+-		sf2000_update_bits(chip->snd + SF2000_SND_CTL50, BIT(29), 0);
+-		sf2000_update_bits(chip->snd + SF2000_SND_CTL04, BIT(16), 0);
+-		sf2000_update_bits(chip->snd + SF2000_SND_CTL0C, BIT(0), 0);
+-		sf2000_update_bits(chip->snd + SF2000_SND_CTL08,
+-			BIT(0) | BIT(8), 0);
+-		sf2000_update_bits(chip->snd + SF2000_SND_DMA_SIZE,
+-			SF2000_DMA_PAUSE, 0);
+-		writew(0, chip->snd + SF2000_SND_DMA_POS);
+-		timer_delete(&chip->timer);
++		spin_lock_irqsave(&chip->lock, flags);
++		if (chip->state != SF2000_IDLE && chip->state != SF2000_ARMED &&
++				chip->state != SF2000_STOPPING)
++			sf2000_soft_stop(chip, now);
++		spin_unlock_irqrestore(&chip->lock, flags);
+ 		return 0;
+ 	default:
+ 		return -EINVAL;
+@@ -726,16 +3750,22 @@
+ static const struct snd_pcm_ops sf2000_pcm_ops = {
+ 	.open = sf2000_pcm_open,
+ 	.close = sf2000_pcm_close,
+-	.ioctl = snd_pcm_lib_ioctl,
+-	.hw_params = sf2000_pcm_hw_params,
+ 	.hw_free = sf2000_pcm_hw_free,
+ 	.prepare = sf2000_pcm_prepare,
+ 	.trigger = sf2000_pcm_trigger,
++	.sync_stop = sf2000_pcm_sync_stop,
+ 	.pointer = sf2000_pcm_pointer,
+ 	.ack = sf2000_pcm_ack,
+-	.mmap = snd_pcm_lib_default_mmap,
+ };
+ 
++static void sf2000_ring_free(struct sf2000_pcm *chip)
++{
++	if (chip->ring)
++		dma_free_coherent(chip->dev, chip->ring_alloc, chip->ring,
++			chip->ring_phys);
++	chip->ring = NULL;
++}
++
+ static int sf2000_pcm_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -743,6 +3773,7 @@
+ 	struct snd_card *card;
+ 	struct resource sys_res;
+ 	struct resource *res;
++	unsigned int i;
+ 	int ret;
+ 
+ 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(29));
+@@ -756,8 +3787,17 @@
+ 	chip->dev = dev;
+ 	chip->card = card;
+ 	spin_lock_init(&chip->lock);
++	mutex_init(&chip->cfg_lock);
+ 	chip->irq = -1;
+-	timer_setup(&chip->timer, sf2000_pcm_timer, 0);
++	hrtimer_setup(&chip->timer, sf2000_pcm_timer, CLOCK_MONOTONIC,
++		HRTIMER_MODE_REL);
++	INIT_WORK(&chip->repair, sf2000_repair_work);
++	chip->units = SF2000_UNITS_MONO;
++	chip->nblk = chip->units / 2;
++	chip->fpb = 16;
++	chip->fsh = 4;
++	chip->hwch = 1;
++	chip->rate = 0;
+ 
+ 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+ 	chip->snd = devm_ioremap_resource(dev, res);
+@@ -779,53 +3819,139 @@
+ 		ret = -ENOMEM;
+ 		goto err_card;
+ 	}
+-	sf2000_apll_reset(chip);
++
++	/* the boot loader's values: all reads, before any write */
++	chip->boot_dac = readl(chip->dac + SF2000_DAC_CTL);
++	chip->boot_pll = readl(chip->sys + SF2000_SYS_AUDIO_PLL);
++	chip->boot_gate = readl(chip->sys + SF2000_SYS_AUDIO_GATE);
++	chip->boot_i2s_ctl = readl(chip->sys + SF2000_SYS_I2S_DIV_CTL);
++	chip->boot_mn = readl(chip->sys + SF2000_SYS_I2S_DIV_N);
++	chip->boot_ctl04 = readl(chip->snd + SF2000_SND_CTL04);
++	chip->boot_ctl4c = readl(chip->snd + SF2000_SND_CTL4C);
++	chip->boot_ctl50 = readl(chip->snd + SF2000_SND_CTL50);
++	chip->boot_ctl54 = readl(chip->snd + SF2000_SND_CTL54);
++	chip->boot_ctl58 = readl(chip->snd + SF2000_SND_CTL58);
++	chip->boot_fade = readl(chip->snd + SF2000_SND_FADE);
++	chip->cmp_rest = chip->cmp_tin5 = -1;	/* tests only: sound comparison */
++	chip->boot_ctl214 = readl(chip->snd + SF2000_SND_CTL214);
++	chip->boot_ctl08 = readl(chip->snd + SF2000_SND_CTL08);
++	chip->boot_ctl0c = readl(chip->snd + SF2000_SND_CTL0C);
++	chip->boot_div = readl(chip->sys + SF2000_SYS_AUDIO_DIV);
++	chip->boot_i2s = readl(chip->snd + SF2000_SND_I2S_CTL);
++	chip->boot_dma = readl(chip->snd + SF2000_SND_DMA_SIZE);
++	for (i = 0; i < SF2000_START_REGS; i++)
++		chip->boot_start[i] = readl(chip->snd + sf2000_start_regs[i]);
++	for (i = 0; i < ARRAY_SIZE(sf2000_snap_sys); i++)
++		chip->boot_sys[i] = readl(chip->sys + sf2000_snap_sys[i]);
++	for (i = 0; i < ARRAY_SIZE(sf2000_snap_snd); i++)
++		chip->boot_snd[i] = readl(chip->snd + sf2000_snap_snd[i]);
++	chip->boot_t_out = readl(chip->sys + SF2000_GPIO_T_OUT);
++	chip->boot_t_dir = readl(chip->sys + SF2000_GPIO_T_DIR);
++	chip->boot_r_out = readl(chip->sys + SF2000_GPIO_R_OUT);
++	chip->boot_r_dir = readl(chip->sys + SF2000_GPIO_R_DIR);
++	chip->boot_mux_t07 = readb(chip->sys + SF2000_PINMUX_T07);
++	chip->boot_mux_r07 = readb(chip->sys + SF2000_PINMUX_R07);
++	/* reads only */
++	for (i = 0; i < 12; i++)
++		chip->p_gpio[i] = readl(chip->sys + sf2000_ports[i / 3] + 4 * (i % 3));
++	for (i = 0; i < ARRAY_SIZE(chip->p_mux); i++)
++		chip->p_mux[i] = readl(chip->sys + 0x4a0 + 4 * i);
++
++	/* the probe's writes are an earlier card's exactly */
++	sf2000_ip_reset(chip, false);
++	chip->base_dac = readl(chip->dac + SF2000_DAC_CTL);
++	chip->base_fade = readl(chip->snd + SF2000_SND_FADE);
++	chip->base_ctl04 = readl(chip->snd + SF2000_SND_CTL04);
++	chip->base_ctl4c = readl(chip->snd + SF2000_SND_CTL4C);
++	chip->base_ctl50 = readl(chip->snd + SF2000_SND_CTL50);
++	chip->base_ctl54 = readl(chip->snd + SF2000_SND_CTL54);
++	chip->base_ctl58 = readl(chip->snd + SF2000_SND_CTL58);
++	chip->base_ctl214 = readl(chip->snd + SF2000_SND_CTL214);
++	chip->base_gate = readl(chip->sys + SF2000_SYS_AUDIO_GATE);
++	chip->base_i2s_ctl = readl(chip->sys + SF2000_SYS_I2S_DIV_CTL);
++	chip->base_ctl08 = readl(chip->snd + SF2000_SND_CTL08);
++	chip->base_ctl0c = readl(chip->snd + SF2000_SND_CTL0C);
++	chip->base_div = readl(chip->sys + SF2000_SYS_AUDIO_DIV);
++	chip->base_i2s = readl(chip->snd + SF2000_SND_I2S_CTL);
++	for (i = 0; i < SF2000_START_REGS; i++)
++		chip->base_start[i] = readl(chip->snd + sf2000_start_regs[i]);
++
+ 	chip->gb300 = !!(readl(chip->sys + SF2000_GPIO_L_IN) & BIT(27));
+ 	sf2000_clear_gb300_mute(chip);
+ 	sf2000_amp_enable(chip, false);
++	/*
++	 * with the amplifier off and the DAC not yet woken: the T15
++	 * read (restored), then T07 a high output (OUT, then DIR, then the
++	 * pinmux: it never drives low), before user space exists.
++	 */
++	sf2000_t15_read(chip);
++	sf2000_t07(chip, 2);
++	/* `health` names the set-up before the first open too (the
++	 * player reads it before it opens its stream) */
++	chip->cfg = clamp(READ_ONCE(sound), 0, SF2000_CFGS - 1);
++
++	/*
++	 * The ring, once: 1 MiB with the ring at its start, so every value a
++	 * 16-bit consumer can report addresses zeros (an escaped consumer
++	 * plays silence, not other memory).  A plain 64 KiB ring otherwise.
++	 */
++	chip->ring_alloc = SF2000_GUARD_BYTES;
++	chip->ring = dma_alloc_coherent(dev, chip->ring_alloc, &chip->ring_phys,
++		GFP_KERNEL | __GFP_NOWARN);
++	chip->guard = !!chip->ring;
++	if (!chip->ring) {
++		chip->ring_alloc = SF2000_PLAIN_BYTES;
++		chip->ring = dma_alloc_coherent(dev, chip->ring_alloc,
++			&chip->ring_phys, GFP_KERNEL);
++	}
++	if (!chip->ring) {
++		ret = -ENOMEM;
++		goto err_card;
++	}
++	memset(chip->ring, 0, chip->ring_alloc);
++
+ 	chip->irq = platform_get_irq_optional(pdev, 0);
+ 	if (chip->irq == -ENXIO)
+ 		chip->irq = -1;
+ 	else if (chip->irq < 0) {
+ 		ret = chip->irq;
+-		goto err_card;
++		goto err_ring;
+ 	} else {
+ 		ret = devm_request_irq(dev, chip->irq, sf2000_pcm_irq, 0,
+ 			dev_name(dev), chip);
+ 		if (ret)
+-			goto err_card;
++			goto err_ring;
+ 	}
+ 
+ 	ret = snd_pcm_new(card, "SF2000 PCM", 0, 1, 0, &chip->pcm);
+ 	if (ret)
+-		goto err_card;
++		goto err_ring;
+ 	snd_pcm_set_ops(chip->pcm, SNDRV_PCM_STREAM_PLAYBACK,
+ 		&sf2000_pcm_ops);
+ 	chip->pcm->private_data = chip;
+ 	strscpy(chip->pcm->name, "SF2000 PCM", sizeof(chip->pcm->name));
+-	snd_pcm_lib_preallocate_pages_for_all(chip->pcm, SNDRV_DMA_TYPE_DEV,
+-		dev, 32 * 1024, SF2000_BUFFER_MAX);
+-
++	/* the application's buffer is plain memory; the ring is ours */
++	snd_pcm_set_managed_buffer_all(chip->pcm, SNDRV_DMA_TYPE_CONTINUOUS,
++		NULL, 64 * 1024, SF2000_BUFFER_MAX);
+ 	strscpy(card->driver, "SF2000", sizeof(card->driver));
+ 	strscpy(card->shortname, "SF2000 Audio", sizeof(card->shortname));
+ 	strscpy(card->longname, "Data Frog SF2000 HC15xx PCM",
+ 		sizeof(card->longname));
++
+ 	ret = snd_card_register(card);
+ 	if (ret)
+-		goto err_card;
++		goto err_ring;
+ 	platform_set_drvdata(pdev, card);
+-	dev_info(dev, "S16_LE PCM playback ready (%s) channels=%u build=audio-route-v3 route=%s l27=%u l_in=%08x l_dir=%08x l_out=%08x r_dir=%08x r_out=%08x\n",
+-		chip->irq >= 0 ? "IRQ" : "polling",
+-		chip->gb300 ? 2 : 1,
+-		chip->gb300 ? "gb300_l15" : "sf2000_r07",
+-		chip->gb300,
+-		readl(chip->sys + SF2000_GPIO_L_IN),
+-		readl(chip->sys + SF2000_GPIO_L_DIR),
+-		readl(chip->sys + SF2000_GPIO_L_OUT),
+-		readl(chip->sys + SF2000_GPIO_R_DIR),
+-		readl(chip->sys + SF2000_GPIO_R_OUT));
++	WRITE_ONCE(sf2000_diag_chip, chip);
++	dev_info(dev, "S16_LE PCM playback ready (%s) build=speaker-r5 route=%s guard=%d ring=%pad dac=%08x i2s=%08x l_in=%08x t15in=%s t15rest=%d\n",
++		chip->irq >= 0 ? "IRQ" : "no IRQ",
++		chip->gb300 ? "gb300_l15" : "sf2000_r07", chip->guard,
++		&chip->ring_phys, chip->boot_dac, chip->boot_i2s,
++		readl(chip->sys + SF2000_GPIO_L_IN), chip->t15in, chip->t15rest);
+ 	return 0;
+ 
++err_ring:
++	sf2000_ring_free(chip);
+ err_card:
+ 	snd_card_free(card);
+ 	return ret;
+@@ -836,8 +3962,9 @@
+ 	struct snd_card *card = platform_get_drvdata(pdev);
+ 	struct sf2000_pcm *chip = card->private_data;
+ 
+-	timer_delete_sync(&chip->timer);
+-	sf2000_amp_enable(chip, false);
++	WRITE_ONCE(sf2000_diag_chip, NULL);
++	sf2000_quiesce(chip);
++	sf2000_ring_free(chip);
+ 	snd_card_free(card);
+ }
+ 
+@@ -857,6 +3984,6 @@
+ };
+ module_platform_driver(sf2000_pcm_driver);
+ 
+-MODULE_DESCRIPTION("Data Frog SF2000 HC15xx PCM playback");
+-MODULE_AUTHOR("SF2000 Linux project");
++MODULE_DESCRIPTION("Data Frog SF2000 HC15xx SND0 PCM playback");
++MODULE_AUTHOR("frog2k-linux contributors");
+ MODULE_LICENSE("GPL");

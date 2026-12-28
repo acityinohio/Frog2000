@@ -1,0 +1,79 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] mmc: hc15: poll for the card only until it has attached
+
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main
+
+hc15_mmc sets MMC_CAP_NEEDS_POLL unconditionally, so the MMC core rescans
+every second for the whole session: a delayed work item plus a CMD13
+status poll, about two context switches and one SD command per second
+while a game runs.  The card holds the OS and is not removed while the
+console runs, but MMC_CAP_NONREMOVABLE would make card init single-shot per
+boot, so a slow first init would never be retried.
+
+Keep MMC_CAP_NEEDS_POLL while no card is attached and clear it once one
+has attached; re-arm it if a later attach attempt runs with no card (the
+core removed a dead card).  The capability is tracked from the request
+path, which runs with the host claimed.  No device-tree change: hc15_mmc
+never calls mmc_of_parse().
+
+Main image only: the fallback image keeps frog2k's MMC behaviour (1 Hz poll for the
+whole session).
+---
+--- a/drivers/mmc/host/hc15_mmc.c
++++ b/drivers/mmc/host/hc15_mmc.c
+@@ -1018,6 +1018,37 @@
+ 	return true;
+ }
+ 
++/*
++ * The SD card holds the OS and is never removed while the console runs, but
++ * MMC_CAP_NONREMOVABLE would make card init single-shot per boot: a slow
++ * first init would leave no mmcblk0 and nothing would retry.  Keep the
++ * core's 1 Hz MMC_CAP_NEEDS_POLL rescan only while no card is attached.
++ *
++ * Every command reaches this driver through hc15_request() with the host
++ * claimed, so the capability is updated here:
++ *  - a request issued while host->card is set means a card has attached
++ *    (mmc_sd_init_card() sets host->card before mmc_add_card() reads the
++ *    partition table), so the poll is cleared and the rescan that attached
++ *    the card, or at worst the next one, does not reschedule itself;
++ *  - a request issued with no card attached is an attach attempt (after a
++ *    failed first init, or after the core removed a dead card), so the poll
++ *    is re-armed and card init keeps being retried every second.
++ * hc15_mmc never calls mmc_of_parse(), so no device-tree property is
++ * involved.
++ */
++static void hc15_track_card_poll(struct mmc_host *mmc)
++{
++	if (mmc->card) {
++		if (mmc->caps & MMC_CAP_NEEDS_POLL) {
++			mmc->caps &= ~MMC_CAP_NEEDS_POLL;
++			dev_info(mmc_dev(mmc), "card attached, card poll stopped\n");
++		}
++	} else if (!(mmc->caps & MMC_CAP_NEEDS_POLL)) {
++		mmc->caps |= MMC_CAP_NEEDS_POLL;
++		dev_info(mmc_dev(mmc), "no card attached, card poll restarted\n");
++	}
++}
++
+ static void hc15_request(struct mmc_host *mmc, struct mmc_request *mrq)
+ {
+ 	struct hc15_mmc *host = mmc_priv(mmc);
+@@ -1025,6 +1056,8 @@
+ 	struct mmc_data *data = mrq->data;
+ 	bool data_read = data && (data->flags & MMC_DATA_READ);
+ 
++	hc15_track_card_poll(mmc);
++
+ 	if (cmd->opcode == MMC_APP_CMD) {
+ 		host->last_app_arg = cmd->arg;
+ 		host->last_app_valid = true;
+@@ -1165,6 +1198,7 @@
+ 	mmc->ops = &hc15_ops;
+ 	mmc->f_min = HC15_MIN_CLOCK;
+ 	mmc->f_max = HC15_MAX_CLOCK;
++	/* Polled until a card attaches; see hc15_track_card_poll(). */
+ 	mmc->caps = MMC_CAP_NEEDS_POLL;
+ 	mmc->caps2 = MMC_CAP2_NO_SDIO | MMC_CAP2_NO_MMC |
+ 		     MMC_CAP2_NO_WRITE_PROTECT;

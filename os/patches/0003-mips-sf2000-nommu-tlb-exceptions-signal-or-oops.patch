@@ -1,0 +1,238 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] MIPS: sf2000: TLB exceptions on NOMMU: SIGSEGV for programs, oops for the kernel
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+A NULL pointer dereference by a user program froze the whole console.
+Nothing is ever mapped through the TLB on the SF2000 NOMMU port, so every
+access to kuseg (a NULL pointer) or KSEG2/3 raises a TLB refill
+exception, but the refill vector and the TLBL/TLBS/Mod vectors still held
+the generated tlbex handlers.  Those walk pgd_current, which
+check_switch_mmu_context() sets from mm->pgd, and mm->pgd is NULL for
+every NOMMU mm.  The handler's first load is therefore itself a kuseg
+access: it faults again with Status.EXL set, which goes to the general
+vector, which dispatches to handle_tlbl, which performs the same load.
+The CPU loops there forever with interrupts masked: no oops, no signal,
+and (the boot watchdog being disarmed) no reset; on the device a hard
+freeze until the slide switch.  Reproduced in QEMU on the stock frog2k
+kernel and on Frog2000 (PC cycling through 0x80000180/0x80000198 and
+handle_tlbl, Status 0x00008c03, Cause 0x40808008, EPC at the user store).
+
+  - traps.c: send TLBL to tlb_do_page_fault_0 and TLBS/Mod to
+    tlb_do_page_fault_1, and replace the tlbex refill handler at the TLB
+    refill vector with a copy of except_vec3_generic, which dispatches by
+    Cause.ExcCode (TLBL or TLBS for a refill) through exception_handlers[].
+  - fault.c: on this port do_page_fault() does not look for a VMA (there
+    is nothing to fault in, and no mmap lock is taken).  A user frame gets
+    SIGSEGV (SEGV_MAPERR); a kernel frame gets its exception table fixup
+    (uaccess, e.g. read() into a NULL buffer returns -EFAULT) or an oops.
+    The frame is classified by PC with the same rule entry.S uses since
+    patch 0002 (user mode is not visible in Status.KSU here); a PC outside
+    KSEG0/KSEG1 is a faulted fetch of a bad jump target, classified by ra.
+  - entry.S: the frame test treats a PC in kuseg or KSEG2/3 as a user
+    frame, so a program that called a NULL function pointer receives its
+    SIGSEGV on the way out instead of re-faulting forever as a "kernel"
+    frame that is never preempted.  Kernel frames with such a PC never
+    return (they oops).
+
+Depends on 0002-mips-sf2000-signals-for-low-loaded-programs.patch (the
+frame classification and sf2000_kernel_code_end).  Applies to both Frog2000
+images.
+---
+--- a/arch/mips/kernel/entry.S
++++ b/arch/mips/kernel/entry.S
+@@ -28,15 +28,23 @@
+ /*
+  * SF2000 NOMMU runs userspace in kernel mode, so Status.KSU cannot tell a
+  * user frame from a kernel frame.  Classify the frame by its PC: kernel
+- * code is the exception page below 0x80001000, KSEG1 and up, and
++ * code is the exception page 0x80000000-0x80000fff, KSEG1, and
+  * [_text, sf2000_kernel_code_end), which covers the init text until
+  * free_initmem() hands it to the page allocator.  Any other KSEG0 PC is a
+  * user program, wherever its pages were allocated.  (The previous test,
+  * PC in 0x84000000-0x87ffffff, missed programs loaded below 64 MiB: they
+  * never received signals, not even SIGKILL, and were never preempted on
+- * return from an interrupt.)  Branches to \kernel for a kernel frame.
++ * return from an interrupt.)  A PC in kuseg or KSEG2/3 holds no code at
++ * all: it is the target of a bad jump (a NULL function pointer) whose
++ * fetch faulted.  fault.c oopses when kernel code made that jump, so such
++ * a frame only returns here when it belongs to a user program, which must
++ * then get its SIGSEGV.  Keep in sync with sf2000_kernel_text() in
++ * arch/mips/mm/fault.c.  Branches to \kernel for a kernel frame.
+  */
+ 	.macro	sf2000_kernel_pc pc, tmp, kernel
++	srl	\tmp, \pc, 30
++	xori	\tmp, \tmp, 2
++	bnez	\tmp, 9f
+ 	li	\tmp, 0x80001000
+ 	sltu	\tmp, \pc, \tmp
+ 	bnez	\tmp, \kernel
+--- a/arch/mips/kernel/traps.c
++++ b/arch/mips/kernel/traps.c
+@@ -104,6 +104,7 @@
+ extern asmlinkage void handle_mcheck(void);
+ extern asmlinkage void handle_reserved(void);
+ extern void tlb_do_page_fault_0(void);
++extern void tlb_do_page_fault_1(void);
+ 
+ void (*board_be_init)(void);
+ static int (*board_be_handler)(struct pt_regs *regs, int is_fixup);
+@@ -2578,9 +2579,25 @@
+ 
+ 	set_except_vector(EXCCODE_INT, using_skipover_handler() ?
+ 					skipover_handle_int : handle_int);
++#if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
++	/*
++	 * Nothing is ever mapped through the TLB on the SF2000 NOMMU port:
++	 * the kernel and every program run from KSEG0/KSEG1.  A TLB
++	 * exception therefore always means an access to an invalid address
++	 * (a NULL pointer, kuseg, KSEG2/3).  The tlbex handlers walk
++	 * pgd_current, which is NULL for every NOMMU mm, so their first load
++	 * faults again with EXL set and the CPU loops between the general
++	 * vector and handle_tlbl forever.  Send TLBL, TLBS and Mod straight
++	 * to do_page_fault(), which classifies the frame (see fault.c).
++	 */
++	set_except_vector(EXCCODE_MOD, tlb_do_page_fault_1);
++	set_except_vector(EXCCODE_TLBL, tlb_do_page_fault_0);
++	set_except_vector(EXCCODE_TLBS, tlb_do_page_fault_1);
++#else
+ 	set_except_vector(EXCCODE_MOD, handle_tlbm);
+ 	set_except_vector(EXCCODE_TLBL, handle_tlbl);
+ 	set_except_vector(EXCCODE_TLBS, handle_tlbs);
++#endif
+ 
+ 	set_except_vector(EXCCODE_ADEL, handle_adel);
+ 	set_except_vector(EXCCODE_ADES, handle_ades);
+@@ -2647,6 +2664,16 @@
+ 	else
+ 		set_handler(0x080, &except_vec3_generic, 0x80);
+ 
++#if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
++	/*
++	 * Replace the tlbex refill handler that tlb_init() installed at the
++	 * TLB refill vector: dispatch through exception_handlers[] like the
++	 * general vector, so a refill (Cause.ExcCode TLBL or TLBS) reaches
++	 * tlb_do_page_fault_0/1 above.
++	 */
++	set_handler(0x000, &except_vec3_generic, 0x80);
++#endif
++
+ 	local_flush_icache_range(ebase, ebase + vec_size);
+ 	sf2000_trap_tick("trap-after-flush");
+ 
+--- a/arch/mips/mm/fault.c
++++ b/arch/mips/mm/fault.c
+@@ -56,6 +56,101 @@
+ static inline void sf2000_fault_mark(const char *name, unsigned long value) { }
+ #endif
+ 
++#if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
++#include <asm/sections.h>
++
++extern unsigned long sf2000_kernel_code_end;	/* arch/mips/mm/init.c */
++
++/*
++ * Kernel code on the SF2000 NOMMU port: the exception page, KSEG1 and
++ * [_text, sf2000_kernel_code_end).  Mirror of the sf2000_kernel_pc macro
++ * in arch/mips/kernel/entry.S, which decides whether ret_from_exception
++ * delivers signals to a frame; keep the two in sync.
++ */
++static bool sf2000_kernel_text(unsigned long pc)
++{
++	if (pc >= 0x80000000UL && pc < 0x80001000UL)
++		return true;
++	if (pc >= 0xa0000000UL && pc < 0xc0000000UL)
++		return true;
++	return pc >= (unsigned long)_text &&
++	       pc < READ_ONCE(sf2000_kernel_code_end);
++}
++
++/*
++ * Userspace runs in kernel mode here, so Status.KSU cannot tell who
++ * faulted.  The faulting PC can: kernel text means the kernel, any other
++ * KSEG0 address is a user program.  A PC outside KSEG0/KSEG1 holds no
++ * code; the fetch of a bad jump target (a NULL function pointer) faulted,
++ * and the jump came from ra.  If ra is no code address either (a smashed
++ * return address), a task with an mm gets the blame.
++ */
++static bool sf2000_user_fault(struct pt_regs *regs)
++{
++	unsigned long pc = regs->cp0_epc;
++
++	if (!current->mm)
++		return false;
++	if ((pc >> 30) != 2) {
++		pc = regs->regs[31];
++		if ((pc >> 30) != 2)
++			return true;
++	}
++	return !sf2000_kernel_text(pc);
++}
++
++/*
++ * Nothing is mapped through the TLB on this port (traps.c routes the TLB
++ * refill, TLBL, TLBS and Mod exceptions here), so every TLB exception is
++ * an access to an invalid address: SIGSEGV for a user program, an
++ * exception table fixup (uaccess) or an oops for the kernel.  There are
++ * no VMAs to fault in, and this path takes no mmap lock.
++ */
++static void sf2000_bad_access(struct pt_regs *regs, unsigned long write,
++	unsigned long address)
++{
++	static DEFINE_RATELIMIT_STATE(ratelimit_state, 5 * HZ, 10);
++	struct task_struct *tsk = current;
++	const int field = sizeof(unsigned long) * 2;
++
++	if (sf2000_user_fault(regs)) {
++		tsk->thread.cp0_badvaddr = address;
++		tsk->thread.error_code = write;
++		if (show_unhandled_signals &&
++		    unhandled_signal(tsk, SIGSEGV) &&
++		    __ratelimit(&ratelimit_state)) {
++			pr_info("do_page_fault(): sending SIGSEGV to %s for invalid %s %0*lx\n",
++				tsk->comm,
++				write ? "write access to" : "read access from",
++				field, address);
++			pr_info("epc = %0*lx, ra = %0*lx\n",
++				field, (unsigned long) regs->cp0_epc,
++				field, (unsigned long) regs->regs[31]);
++		}
++		tsk->thread.trap_nr = (regs->cp0_cause >> 2) & 0x1f;
++		force_sig_fault(SIGSEGV, SEGV_MAPERR, (void __user *)address);
++		return;
++	}
++
++	if (fixup_exception(regs)) {
++		tsk->thread.cp0_baduaddr = address;
++		return;
++	}
++
++	bust_spinlocks(1);
++	printk(KERN_ALERT "CPU %d Unable to handle kernel paging request at "
++	       "virtual address %0*lx, epc == %0*lx, ra == %0*lx\n",
++	       raw_smp_processor_id(), field, address, field, regs->cp0_epc,
++	       field,  regs->regs[31]);
++	die("Oops", regs);
++}
++#define SF2000_NOMMU_BAD_ACCESS 1
++#else
++static inline void sf2000_bad_access(struct pt_regs *regs,
++	unsigned long write, unsigned long address) { }
++#define SF2000_NOMMU_BAD_ACCESS 0
++#endif
++
+ /*
+  * This routine handles page faults.  It determines the address,
+  * and the problem, and then passes it off to one of the appropriate
+@@ -362,7 +457,10 @@
+ 	sf2000_fault_mark("page-fault-badvaddr", read_c0_badvaddr());
+ 
+ 	prev_state = exception_enter();
+-	__do_page_fault(regs, write, address);
++	if (SF2000_NOMMU_BAD_ACCESS)
++		sf2000_bad_access(regs, write, address);
++	else
++		__do_page_fault(regs, write, address);
+ 	exception_exit(prev_state);
+ }
+ NOKPROBE_SYMBOL(do_page_fault);

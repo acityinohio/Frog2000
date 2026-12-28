@@ -1,0 +1,233 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] sf2000-screen: Frog2000 boot splash, backlight on over the splash
+
+SPDX-License-Identifier: MIT
+
+Applies to frog2k-linux userspace/sf2000-screen.c (the source of the
+build/rootfs-full/usr/sbin/sf2000-screen that Frog2000 images carried until
+now; os/screen/build.sh checks that the unpatched source still
+rebuilds to that exact binary).  Everything is under #ifdef FROG2000_SPLASH
+and only active with SF2000_BOOT_VISUAL=browser on the kernel command line,
+which both Frog2000 kernels carry.
+
+What the user saw before (QEMU, guest seconds since power-on, showcase
+boot-timeline): 0.22-2.18 s lit black (backlight on during the ~1.9 s
+panel init), 2.18-2.26 s the RGB handoff (QEMU draws the VPO background
+magenta), 2.26-2.34 s the kmsg console ("SF2000 LOG ..."), a backlight-off
+blink when the screen exited, then the launcher.
+
+With the patch: backlight off during panel init and handoff, the frame
+pushed to GRAM and scanned out is the Frog2000 splash (frog2000-splash.h, from
+os/screen/mksplash.py), the backlight comes on once the handoff and
+TE conditioning succeeded, no console frame is ever drawn, and the
+backlight stays on when the screen exits so the splash shows until the
+launcher's first frame.  No delay, order or panel/GE/VOU transaction of
+the bring-up changes; failure paths keep frog2k's backlight-off.
+
+When the splash is lit, the screen writes the time (CLOCK_MONOTONIC
+microseconds) to /run/frog2000-splash-lit, before its ready flag: the
+launcher holds its first frame until the splash has been lit for 2 s
+(QEMU: it was lit only 80-100 ms before the launcher replaced it, which
+read as a flicker), and frog2000-init's launcher-failure screen does the same.
+The launcher also presents the same splash itself as its first frame and
+lights it if this flag is missing (launcher/main.c "Boot splash").
+
+Console frames replaced: the first frame (browser mode: zeroes), the TE
+conditioning frame of condition_native_scanout() (frog2k: the console,
+the first picture the RGB scanout shows), the kmsg-failed frame and the
+service loop's redraws.
+---
+--- a/userspace/sf2000-screen.c
++++ b/userspace/sf2000-screen.c
+@@ -38,6 +38,74 @@
+ #define LEGACY_SCAN_PITCH (LEGACY_SCAN_WIDTH * 2u)
+ #define LEGACY_SCAN_BYTES (LEGACY_SCAN_PITCH * LEGACY_SCAN_HEIGHT)
+ #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
++
++#ifdef FROG2000_SPLASH
++/*
++ * Frog2000 boot splash (os/screen, docs/design.md section 3.2).  Built only
++ * for Frog2000; without FROG2000_SPLASH this file is frog2k's sf2000-screen.
++ *
++ * With SF2000_BOOT_VISUAL=browser on the kernel command line (Frog2000's), the
++ * display shows the Frog2000 splash instead of frog2k's black frame and kmsg
++ * console, and the backlight comes on only once the splash is on the RGB
++ * scanout:
++ *  - startup: the backlight pin is taken over off (frog2k lit it here, over
++ *    the ~1.9 s panel init: lit black on QEMU, undefined GRAM on a panel);
++ *  - the frame that panel_push_frame() writes to GRAM and the RGB handoff
++ *    then scans out is the splash (frog2k: zeroes), same transactions;
++ *  - backlight on after the handoff and TE conditioning succeeded, so the
++ *    first lit picture is the splash on the live scanout, never the VPO
++ *    background of the handoff (QEMU draws that magenta);
++ *  - after ready no console frame is drawn (presents still run, unchanged);
++ *  - on exit the backlight is left as it is, so the splash stays lit on the
++ *    live scanout until the launcher's first frame replaces it (frog2k
++ *    switched it off, a dark blink before the launcher);
++ *  - the time it was lit goes to /run/frog2000-splash-lit (CLOCK_MONOTONIC
++ *    microseconds): the launcher holds its first frame until the splash
++ *    has been lit for 2 s, once per boot.
++ * No delay, order or panel/GE/VOU transaction of the bring-up is changed:
++ * only the pixels of the first frame and the backlight GPIO timing.
++ */
++#include "frog2000-splash.h"
++
++_Static_assert(FROG2000_SPLASH_W == WIDTH && FROG2000_SPLASH_H == HEIGHT,
++	       "the splash is one 320x240 frame");
++
++static int frog2000_splash_mode;
++
++/* Decodes the splash (mksplash.py run format) into a cached row buffer and
++ * copies each row into the frame with memcpy (word stores). */
++static void frog2000_splash_draw(uint16_t *frame)
++{
++	static uint16_t row[FROG2000_SPLASH_W];
++	const uint8_t *p = frog2000_splash_rle;
++	const uint8_t *end = frog2000_splash_rle + sizeof(frog2000_splash_rle);
++	unsigned run = 0, colour = frog2000_splash_pal[0];
++	unsigned x, y;
++
++	for (y = 0; y < FROG2000_SPLASH_H; y++) {
++		for (x = 0; x < FROG2000_SPLASH_W; x++) {
++			if (!run) {
++				if (p + 1 < end) {
++					unsigned idx = p[0] >> 3;
++
++					run = (((unsigned)p[0] & 7u) << 8 | p[1]) + 1u;
++					colour = idx < FROG2000_SPLASH_NPAL ?
++						frog2000_splash_pal[idx] :
++						frog2000_splash_pal[0];
++					p += 2;
++				} else {
++					run = ~0u;
++					colour = frog2000_splash_pal[0];
++				}
++			}
++			row[x] = (uint16_t)colour;
++			run--;
++		}
++		memcpy(frame + (size_t)y * FROG2000_SPLASH_W, row, sizeof(row));
++	}
++}
++#endif
++
+ #define CONSOLE_COLS 52u
+ #define CONSOLE_ROWS 28u
+ #define CONSOLE_LINE_LEN (CONSOLE_COLS + 1u)
+@@ -2178,7 +2246,12 @@
+ 	log_line("sf2000-screen: taking backlight ownership\n");
+ 	append_file_log("sf2000-screen: taking backlight ownership\n");
+ 	progress_mark("screen-bl-owned", 0x3fu, SCREEN_TAG);
++#ifdef FROG2000_SPLASH
++	/* Owned, but off until the splash is on the live scanout. */
++	backlight_set(frog2000_splash_mode ? 0 : 1);
++#else
+ 	backlight_set(1);
++#endif
+ 	status_led_set(0);
+ }
+ 
+@@ -4631,6 +4704,15 @@
+ 	 */
+ 	progress_mark("screen-native-hold-begin", 0x3fu,
+ 		CONDITIONING_TE_EDGES);
++#ifdef FROG2000_SPLASH
++	if (frog2000_splash_mode) {
++		/* The conditioning frame is the first one the RGB scanout
++		 * shows: the splash again, not the console.  The GE fill the
++		 * console draw starts with is kept. */
++		(void)ge_fill_render(frog2000_splash_pal[0]);
++		frog2000_splash_draw(framebuffer());
++	} else
++#endif
+ 	draw_console_screen(0);
+ 	build_gma_descriptor_profile(
+ 		&gma_descriptor_profiles[GMA_NATIVE_DESCRIPTOR_PROFILE]);
+@@ -4915,6 +4997,13 @@
+ 	if (!console_input_refresh_fds(input_fds))
+ 		console_add_line("input: waiting for evdev devices");
+ 	++*frame;
++#ifdef FROG2000_SPLASH
++	if (browser_boot && frog2000_splash_mode) {
++		frog2000_splash_draw(framebuffer());
++		performance_mark("screen-frog2000-splash-drawn-us",
++			performance_begin_us);
++	} else
++#endif
+ 	if (browser_boot)
+ 		memset((void *)framebuffer(), 0, FRAME_BYTES);
+ 	else
+@@ -5131,6 +5220,27 @@
+ 	progress_mark("screen-first-present-done", 0x3fu, SCREEN_TAG);
+ 	performance_mark("screen-rgb-ready-us", performance_begin_us);
+ 	log_gma_ready();
++#ifdef FROG2000_SPLASH
++	if (frog2000_splash_mode) {
++		/* The splash is on the live scanout: light it.  Written to kmsg
++		 * at once (not deferred): the handoff is complete here. */
++		static const char lit[] =
++			"<6>sf2000-screen: frog2000 splash lit\n";
++		char lit_us[24];
++
++		backlight_set(1);
++		/* When it was lit (CLOCK_MONOTONIC us): the launcher holds its
++		 * first frame until the splash has been lit for 2 s
++		 * (launcher/main.c splash_hold).  Published before the
++		 * ready flag, so it exists before frog2000-init starts the
++		 * launcher. */
++		snprintf(lit_us, sizeof(lit_us), "%llu\n",
++			 (unsigned long long)monotonic_us());
++		(void)publish_marker("/run/frog2000-splash-lit", lit_us);
++		progress_mark("screen-frog2000-splash-lit", 0x3fu, SCREEN_TAG);
++		log_line_record(lit, sizeof(lit) - 1u);
++	}
++#endif
+ handoff_complete:
+ 	if (!cached_render_frame)
+ 		cached_render_frame = allocate_frame(&cached_render_frame_phys,
+@@ -5148,6 +5258,11 @@
+ 	fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+ 	if (fd < 0) {
+ 		console_add_line("open /dev/kmsg failed");
++#ifdef FROG2000_SPLASH
++		if (frog2000_splash_mode)
++			++*frame;
++		else
++#endif
+ 		draw_console_screen(++*frame);
+ 		if (rgb_active)
+ 			present_frame();
+@@ -5195,6 +5310,11 @@
+ 			if (*frame < 4u)
+ 				progress_mark("screen-loop-draw", 0x3fu, *frame + 1u);
+ 			++*frame;
++#ifdef FROG2000_SPLASH
++			if (frog2000_splash_mode)
++				;       /* the splash stays: no console frames */
++			else
++#endif
+ 			if (changed)
+ 				draw_console_screen(*frame);
+ 			else
+@@ -5352,6 +5472,9 @@
+ 	first_variant = &panel_variants[0];
+ 	if (envp)
+ 		environ = envp;
++#ifdef FROG2000_SPLASH
++	frog2000_splash_mode = cmdline_contains("SF2000_BOOT_VISUAL=browser");
++#endif
+ 	progress_mark("screen-after-env", 0x3fu, SCREEN_TAG);
+ 
+ 	if (env_is((const char *const *)envp, "SF2000_PANEL", "0"))
+@@ -5470,6 +5593,11 @@
+ 	}
+ 
+ shutdown:
++#ifdef FROG2000_SPLASH
++	/* Leave the backlight as it is: on over the splash once the handoff
++	 * succeeded (the launcher's first frame replaces it), off otherwise. */
++	if (!frog2000_splash_mode)
++#endif
+ 	backlight_set(0);
+ 	status_led_set(0);
+ 	unlink("/run/sf2000-screen-own-backlight");

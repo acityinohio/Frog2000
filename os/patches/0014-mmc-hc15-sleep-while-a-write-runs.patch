@@ -1,0 +1,123 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] mmc: hc15: sleep while a write runs
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main
+
+hc15_mmc waits for every command in a udelay(10) loop, up to 200 ms, on a
+kernel without preemption and a console with one CPU.  So whatever the card
+does in the data phase of a write stops the game, also when a child process
+does the writing: 64 KiB take 21 ms on the 1-bit bus at 25 MHz, the new
+container of a Super NES battery save is 520 KiB, and a card that erases or
+tidies up takes hundreds of ms more.  On the console one frame
+of Yoshi's Island, the one of the first automatic battery save after power-on,
+took 1079 ms.  (Whether that save was a new file or this wait is not proven;
+the player no longer creates files in the game loop either.)
+
+In the data phase of a DMA write, look 8 times (80 us), then sleep 100-200 us
+between two looks: the game runs, and the write ends at most 0.2 ms later.
+hc15_request() is only called in process context and holds no lock, and the
+driver's PIO path already sleeps in readw_poll_timeout().  Asleep, a longer
+patience costs nothing: 1000 ms instead of 200 for a write (cards may be busy
+for 250 ms, SDXC 500), so a slow card is not reset in the middle of it.
+A time-out is only taken after one more look at the register.
+
+Reads, commands without data and the PIO path are as before: the way the
+console boots does not change.  Main image only.
+---
+--- a/drivers/mmc/host/hc15_mmc.c
++++ b/drivers/mmc/host/hc15_mmc.c
+@@ -59,6 +59,10 @@
+ #define HC15_MIN_CLOCK		100000
+ #define HC15_INPUT_CLOCK	198000000
+ #define HC15_CMD_TIMEOUT_MS	200
++/* A write waits asleep, so it can wait as long as cards are allowed to be
++ * busy (SDXC 500 ms) and longer. */
++#define HC15_WRITE_TIMEOUT_MS	1000
++#define HC15_WRITE_SPIN_POLLS	8
+ #define HC15_PIO_TIMEOUT_US	120000
+ #define HC15_SD_APP_SEND_SCR	51
+ #define HC15_DATA_VARIANTS	1
+@@ -371,15 +375,26 @@
+ 	hc15_mark("hc15-irq-prestart", irq);
+ }
+ 
++/*
++ * write: the data phase of a DMA write.  The console has one CPU and this
++ * driver polls: 64 KiB take 21 ms at 25 MHz on one line, and a card may stop
++ * for hundreds of ms in a write (erase, garbage collection).  Nothing is to
++ * be done meanwhile, so let the game run: sleep between two looks.  Every
++ * request arrives in process context (the block layer's worker or the
++ * caller of a synchronous request) and this driver holds no lock.
++ */
+ static int hc15_wait_irq(struct hc15_mmc *host, struct mmc_command *cmd,
+-			 bool allow_start_done)
++			 bool allow_start_done, bool write)
+ {
++	unsigned int polls = 0;
+ 	u8 irq = 0;
+ 	u8 cmdctl = 0;
+ 	u8 status;
+ 	u8 norm = 0;
+-	unsigned long timeout = jiffies + msecs_to_jiffies(HC15_CMD_TIMEOUT_MS);
++	unsigned long timeout = jiffies + msecs_to_jiffies(write ?
++				HC15_WRITE_TIMEOUT_MS : HC15_CMD_TIMEOUT_MS);
+ 	bool start_done = false;
++	bool last_look = false;
+ 	int ret = -ETIMEDOUT;
+ 
+ 	do {
+@@ -397,8 +412,19 @@
+ 		}
+ 		if (irq & 0x80)
+ 			break;
++		if (write && ++polls > HC15_WRITE_SPIN_POLLS) {
++			/* asleep past the timeout is no timeout: look once more */
++			if (!time_before(jiffies, timeout)) {
++				if (last_look)
++					break;
++				last_look = true;
++				continue;
++			}
++			usleep_range(100, 200);
++			continue;
++		}
+ 		udelay(10);
+-	} while (time_before(jiffies, timeout));
++	} while (write || time_before(jiffies, timeout));
+ 
+ 	status = readb(host->base + HC15_REG_CMDSTS);
+ 	writeb(irq, host->base + HC15_REG_IRQSTS);
+@@ -848,13 +874,13 @@
+ 
+ 	if (dma_xfer) {
+ 		/* DMA buffers remain owned until the real data-complete IRQ. */
+-		hc15_wait_irq(host, cmd, false);
++		hc15_wait_irq(host, cmd, false, data_write);
+ 		hc15_get_response(host, cmd);
+ 		if (!cmd->error)
+ 			hc15_complete_dma(host, data);
+ 	} else if (write_wait_first) {
+ 		hc15_rw_mark("hc15-write-wait-first", cmd->opcode);
+-		hc15_wait_irq(host, cmd, true);
++		hc15_wait_irq(host, cmd, true, false);
+ 		hc15_get_response(host, cmd);
+ 		if (!cmd->error)
+ 			hc15_pio_write(host, data);
+@@ -865,7 +891,7 @@
+ 
+ 	/* DMA completion was already consumed before hc15_wait_dma(). */
+ 	if (!dma_xfer && (!data_write || !write_wait_first)) {
+-		hc15_wait_irq(host, cmd, data != NULL);
++		hc15_wait_irq(host, cmd, data != NULL, false);
+ 		hc15_get_response(host, cmd);
+ 	}
+ 
+@@ -1089,7 +1115,7 @@
+ 		hc15_mark("hc15-stop-entry", mrq->stop->opcode);
+ 		hc15_set_command(host, mrq->stop, NULL);
+ 		hc15_start_command(host);
+-		hc15_wait_irq(host, mrq->stop, true);
++		hc15_wait_irq(host, mrq->stop, true, false);
+ 		hc15_get_response(host, mrq->stop);
+ 		hc15_mark("hc15-stop-error", mrq->stop->error);
+ 		hc15_mark("hc15-stop-resp0", mrq->stop->resp[0]);

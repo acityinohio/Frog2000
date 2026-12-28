@@ -1,0 +1,142 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] misc: sf2000-ge: leave a working engine alone, short waits
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+On the console the drawing engine stopped 11 times in 45 s of
+a game whose pages were lists of up to 220 nodes; round 5's logged games,
+with lists of 1 to 3 nodes, had no such stop.  The trigger is not known.
+What reading the driver shows could do it, or make it worse, goes:
+
+- The interrupt handler wrote HQ_LAST and START without a look at BUSY.
+  If the engine raises its interrupt before the end of a list, every such
+  interrupt restarted a working engine.  It now leaves it alone and counts
+  the case (the queue header's spare word, for the player's log).  It also
+  wrote STATUS's BUSY bit back; only the latched bits are acknowledged now.
+- "Idle" was BUSY clear, then HQ_FIRST at the producer.  HQ_FIRST gets there
+  when the last node is fetched: a clear BUSY between two nodes read just
+  before that passed for the end of the last node.  Now the other way round.
+- A submission waited 250 ms for the engine, now 40 (a page takes under 5).
+- Near the end of the ring a short list goes back to the start, so that a
+  long one seldom has to.
+---
+--- a/drivers/misc/sf2000-ge.c
++++ b/drivers/misc/sf2000-ge.c
+@@ -105,7 +105,7 @@
+ 	u32 is_reset;
+ 	u32 point_wrap_addr;
+ 	u32 phy_addr_start;
+-	u32 reserved;
++	u32 irq_busy;	/* interrupts that found the engine at work */
+ 	u32 clut_tbl[256];
+ } __aligned(8);
+ 
+@@ -181,6 +181,24 @@
+ }
+ 
+ /*
++ * Everything published has been consumed and the engine is idle.  The order
++ * matters: between two nodes BUSY can read clear, and HQ_FIRST reaches the
++ * producer when the last node is fetched, not when it is done.  Only a BUSY
++ * read after that is about the last node.
++ */
++static bool sf2000_ge_idle(struct sf2000_ge *ge)
++{
++	struct hcge_cmdq_node_ctx *ctx = ge->queue;
++	u32 producer = READ_ONCE(ctx->phy_addr_start);
++	u32 first = readl(ge->regs + SF2000_GE_HQ_FIRST);
++
++	if (first != SF2000_GE_NODE_ADDR(producer) &&
++	    !(SF2000_GE_NODE_WRAP(producer) && first == ctx->phy_addr_min))
++		return false;
++	return !(readl(ge->regs + SF2000_GE_STATUS) & SF2000_GE_STATUS_BUSY);
++}
++
++/*
+  * Start the unconsumed portion of the vendor circular command queue.
+  * queue_lock must be held.  The low producer bit records that userspace has
+  * wrapped to phy_addr_min while hardware may still be consuming the tail.
+@@ -237,12 +255,20 @@
+ 	u32 status = readl(ge->regs + SF2000_GE_STATUS);
+ 	unsigned long flags;
+ 
+-	if (!status)
++	if (!(status & ~SF2000_GE_STATUS_BUSY))
+ 		return IRQ_NONE;
+-	writel(status, ge->regs + SF2000_GE_STATUS);
++	writel(status & ~SF2000_GE_STATUS_BUSY, ge->regs + SF2000_GE_STATUS);
+ 	spin_lock_irqsave(&ge->queue_lock, flags);
+ 	ctx->serial_num++;
+-	sf2000_ge_start_available(ge);
++	/*
++	 * An engine at work is left alone: LAST and START written in the
++	 * middle of a list could stop it.  Nothing is lost, a submission
++	 * waits for the idle engine before it publishes and starts it itself.
++	 */
++	if (readl(ge->regs + SF2000_GE_STATUS) & SF2000_GE_STATUS_BUSY)
++		ctx->irq_busy++;
++	else
++		sf2000_ge_start_available(ge);
+ 	spin_unlock_irqrestore(&ge->queue_lock, flags);
+ 	return IRQ_HANDLED;
+ }
+@@ -347,17 +373,13 @@
+ 				status, !(status & SF2000_GE_STATUS_BUSY),
+ 				10, jiffies_to_usecs(timeout));
+ 		} else {
+-			idle = readl_poll_timeout(ge->regs + SF2000_GE_STATUS,
+-				status,
+-				!(status & SF2000_GE_STATUS_BUSY) &&
+-				(readl(ge->regs + SF2000_GE_HQ_FIRST) ==
+-					(ctx->phy_addr_start & ~1u) ||
+-				 (SF2000_GE_NODE_WRAP(ctx->phy_addr_start) &&
+-				  readl(ge->regs + SF2000_GE_HQ_FIRST) ==
+-					ctx->phy_addr_min)),
+-				10, jiffies_to_usecs(timeout));
++			bool done;
++
++			idle = read_poll_timeout(sf2000_ge_idle, done, done,
++				10, jiffies_to_usecs(timeout), false, ge);
+ 		}
+ 		if (idle) {
++			status = readl(ge->regs + SF2000_GE_STATUS);
+ 			dev_err_ratelimited(ge->dev,
+ 				"sync timeout status=%08x first=%08x producer=%08x finish=%u\n",
+ 				status, readl(ge->regs + SF2000_GE_HQ_FIRST),
+@@ -414,17 +436,12 @@
+ 		 * way the IRQ handler would once that has happened.
+ 		 */
+ 		{
++			bool done;
+ 			u32 drain;
+ 
+-			if (readl_poll_timeout(ge->regs + SF2000_GE_STATUS,
+-					drain,
+-					(!(drain & SF2000_GE_STATUS_BUSY) &&
+-					 (readl(ge->regs + SF2000_GE_HQ_FIRST) ==
+-						(ctx->phy_addr_start & ~1u) ||
+-					  (SF2000_GE_NODE_WRAP(ctx->phy_addr_start) &&
+-					   readl(ge->regs + SF2000_GE_HQ_FIRST) ==
+-						ctx->phy_addr_min))),
+-					10, 250 * USEC_PER_MSEC)) {
++			/* a full page takes under 5 ms */
++			if (read_poll_timeout(sf2000_ge_idle, done, done,
++					10, 40 * USEC_PER_MSEC, false, ge)) {
+ 				mutex_unlock(&ge->submit_lock);
+ 				return -EBUSY;
+ 			}
+@@ -442,7 +459,13 @@
+ 		producer = SF2000_GE_NODE_ADDR(ctx->phy_addr_start);
+ 		was_wrapped = SF2000_GE_NODE_WRAP(ctx->phy_addr_start);
+ 		consumer = readl(ge->regs + SF2000_GE_HQ_FIRST);
+-		if (!was_wrapped && submit.length <= ctx->phy_addr_max - producer) {
++		/*
++		 * Near the end of the ring a short list goes back to its start,
++		 * so that a long one does not have to.
++		 */
++		if (!was_wrapped && submit.length <= ctx->phy_addr_max - producer &&
++		    (submit.length > SZ_256 ||
++		     ctx->phy_addr_max - producer >= SZ_8K)) {
+ 			destination = producer;
+ 		} else if (!was_wrapped &&
+ 			   ctx->phy_addr_min + submit.length +

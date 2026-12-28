@@ -1,0 +1,51 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] MIPS: sf2000: keep Status.EXL in the exec frame of the NOMMU kseg0 hand-off
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+start_thread() on the SF2000 NOMMU port moves a new program to its KSEG0
+alias (sf2000_nommu_flat_kseg0_handoff(), frog2k's base patch) and builds
+the frame's Status with IE set and EXL clear.  Every exec returns to the
+new program through restore_partial: RESTORE_SOME writes that Status to
+CP0_STATUS, and about 50 instructions follow before the final eret (the
+rest of RESTORE_SOME, frog2k's k0/k1 progress breadcrumbs, RESTORE_SP).
+With EXL clear and IE set those instructions run with interrupts open.
+An interrupt taken there overwrites EPC (and k0/k1); its own return
+reloads EPC with the interrupted address and erets back into the window
+with EXL clear, and the window's eret then jumps to that address again,
+forever.  The guest clock keeps running, but the CPU never leaves the
+eret: PC = EPC = the eret in restore_partial, Status 0x00008c01.  The
+boot watchdog is already disarmed, so on the device this is a freeze
+until the slide switch, at any exec (init, screen, launcher, player).
+
+Found by the Frog2000 harness (test/qemu/probe_bootloop.py): 3 of 32
+boots of a test image froze as /init started.  The same image with EXL
+kept set in the frame booted 16 of 16 and 24 of 24 times.
+
+Keep EXL set in the frame, as for every frame saved by an exception: the
+restored Status then keeps interrupts masked until the eret, which clears
+EXL and enables them atomically.  ERL and KSU stay clear as before.
+Applies to both Frog2000 images.
+---
+--- a/arch/mips/kernel/process.c
++++ b/arch/mips/kernel/process.c
+@@ -133,8 +133,17 @@
+ 	sf2000_identity_init_sp = CKSEG0ADDR(*sp);
+ 	*pc = sf2000_identity_init_pc;
+ 	*sp = sf2000_identity_init_sp;
+-	*status |= ST0_IE;
+-	*status &= ~(ST0_ERL | ST0_EXL | KU_MASK);
++	/*
++	 * The frame returns through restore_partial: RESTORE_SOME writes this
++	 * value to CP0_STATUS some 50 instructions before the final eret.
++	 * Keep EXL set so interrupts stay masked until the eret, which clears
++	 * EXL and enables them atomically.  With EXL clear and IE set, an
++	 * interrupt taken in that window overwrote EPC with the eret's own
++	 * address, and the eret (now running with EXL=0) jumped to itself
++	 * forever: a hard freeze at an exec.
++	 */
++	*status |= ST0_IE | ST0_EXL;
++	*status &= ~(ST0_ERL | KU_MASK);
+ 	sf2000_progress_mark("mips-start-thread-kseg0-pc", 9, *pc);
+ 	sf2000_progress_mark("mips-start-thread-kseg0-sp", 9, *sp);
+ 	sf2000_progress_mark("mips-start-thread-kseg0-status", 9, *status);

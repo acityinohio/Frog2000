@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: MIT
+#
+# Frog2000 main kernel: applied on top of frog2k's
+# WORK/frog2k-linux/build/linux-sf2000-full/.config (docs/design.md §3.1) with
+# scripts/kconfig/merge_config.sh, then olddefconfig.  build.sh checks that
+# every line below survives olddefconfig unchanged.
+#
+# The pacer uses clock_nanosleep, so HZ may only drop to 100 together with
+# high-resolution timers .  HZ 100 also makes the sf2000-pcm
+# service timer (mod_timer(jiffies + 1)) run every 10 ms instead of 4 ms;
+# accepted, the audio lead is about 176 ms (docs/design.md §3.1).
+# CONFIG_HZ_250 is not set
+CONFIG_HZ_100=y
+CONFIG_HZ=100
+CONFIG_HIGH_RES_TIMERS=y
+CONFIG_NO_HZ_IDLE=y
+
+# The card is FAT32 by contract; exFAT is 75 KB of text nobody uses.
+# CONFIG_EXFAT_FS is not set
+CONFIG_FAT_FS=y
+CONFIG_VFAT_FS=y
+CONFIG_FAT_DEFAULT_IOCHARSET="iso8859-1"
+# frog2000-init mounts with utf8=1 (case-insensitive lookups through the
+# iso8859-1 table, UTF-8 names); these three tables must stay built in.
+CONFIG_NLS=y
+CONFIG_NLS_CODEPAGE_437=y
+CONFIG_NLS_ISO8859_1=y
+CONFIG_NLS_UTF8=y
+
+# CONFIG_SND_VERBOSE_PROCFS is not set
+
+# Keep -O2 (-Os costs ~0.1-0.2 s of boot under icount).
+CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
+# CONFIG_CC_OPTIMIZE_FOR_SIZE is not set
+
+# Built-in command line: frog2k's minus earlycon, plus loglevel=4 so the
+# 115200-baud console only carries errors (frog2000-init raises the level to
+# 8 when /mnt/sd/system/frog2000-debug exists).  The SF2000_BOOT_* words are
+# frog2k's screen parameters; sf2000-screen only reads SF2000_BOOT_VISUAL.
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE="console=ttyS0,115200 loglevel=4 init=/init initramfs_async=0 SF2000_BOOT_VISUAL=browser SF2000_BOOT_COLOR=0x0000 SF2000_BOOT_HOLD_MS=750"
+# CONFIG_CMDLINE_OVERRIDE is not set

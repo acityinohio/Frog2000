@@ -1,0 +1,115 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] MIPS: sf2000: deliver signals to user programs loaded below 64 MiB
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+On the SF2000 NOMMU port userspace runs in kernel mode (Status.KSU = 0),
+so entry.S decides whether an exception, interrupt or syscall frame
+returns to a user program by its PC.  The test it used, PC in
+0x84000000-0x87ffffff, only holds for programs that the page allocator
+happened to place in the upper 64 MiB of RAM.  A program loaded lower
+(small static-PIE binaries usually are: a 20 KiB test program ran at
+0x82540000) never reaches work_pending:
+
+  - pending signals are never delivered, not even SIGKILL; a sleeping
+    syscall then returns -ERESTART_RESTARTBLOCK (errno 516) to userspace
+    on every call, so the program spins and cannot be killed;
+  - TIF_NEED_RESCHED is ignored on return from interrupts and syscalls,
+    so the program is never preempted.
+
+Classify the frame by kernel code ranges instead: the exception page
+below 0x80001000, KSEG1 and above, and [_text, sf2000_kernel_code_end),
+which includes the init text until free_initmem() releases it.  Every
+other KSEG0 PC belongs to a user program.
+
+Found by the Frog2000 image gate that stops a screen stand-in ignoring
+SIGTERM: SIGKILL never took effect and frog2000-init waited forever.
+The C user_mode() macro (asm/ptrace.h) keeps the old test; it only
+affects fault classification and time accounting (patch 0003 classifies
+TLB faults with the rule above).  Applies to both Frog2000 images: the
+fallback ships the same userspace, whose screen stop sequence and crash
+handling need signals to reach every program.
+---
+--- a/arch/mips/kernel/entry.S
++++ b/arch/mips/kernel/entry.S
+@@ -24,6 +24,36 @@
+ #define __ret_from_irq	ret_from_exception
+ #endif
+ 
++#if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
++/*
++ * SF2000 NOMMU runs userspace in kernel mode, so Status.KSU cannot tell a
++ * user frame from a kernel frame.  Classify the frame by its PC: kernel
++ * code is the exception page below 0x80001000, KSEG1 and up, and
++ * [_text, sf2000_kernel_code_end), which covers the init text until
++ * free_initmem() hands it to the page allocator.  Any other KSEG0 PC is a
++ * user program, wherever its pages were allocated.  (The previous test,
++ * PC in 0x84000000-0x87ffffff, missed programs loaded below 64 MiB: they
++ * never received signals, not even SIGKILL, and were never preempted on
++ * return from an interrupt.)  Branches to \kernel for a kernel frame.
++ */
++	.macro	sf2000_kernel_pc pc, tmp, kernel
++	li	\tmp, 0x80001000
++	sltu	\tmp, \pc, \tmp
++	bnez	\tmp, \kernel
++	li	\tmp, 0xa0000000
++	sltu	\tmp, \pc, \tmp
++	beqz	\tmp, \kernel
++	PTR_LA	\tmp, _text
++	sltu	\tmp, \pc, \tmp
++	bnez	\tmp, 9f
++	PTR_LA	\tmp, sf2000_kernel_code_end
++	LONG_L	\tmp, 0(\tmp)
++	sltu	\tmp, \pc, \tmp
++	bnez	\tmp, \kernel
++9:
++	.endm
++#endif
++
+ 	.text
+ 	.align	5
+ #ifndef CONFIG_PREEMPTION
+@@ -44,10 +74,7 @@
+ #if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
+ 	bnez	t0, resume_userspace
+ 	LONG_L	t0, PT_EPC(sp)
+-	li	t1, 0xfc000000
+-	and	t0, t1
+-	li	t1, 0x84000000
+-	bne	t0, t1, resume_kernel
++	sf2000_kernel_pc t0, t1, resume_kernel
+ #else
+ 	beqz	t0, resume_kernel
+ #endif
+@@ -219,10 +246,7 @@
+ #if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
+ 	bnez	t0, 1f
+ 	LONG_L	t0, PT_EPC(sp)
+-	li	t1, 0xfc000000
+-	and	t0, t1
+-	li	t1, 0x84000000
+-	bne	t0, t1, resume_kernel
++	sf2000_kernel_pc t0, t1, resume_kernel
+ 1:
+ #else
+ 	beqz	t0, resume_kernel
+--- a/arch/mips/mm/init.c
++++ b/arch/mips/mm/init.c
+@@ -496,8 +496,17 @@
+ 	/* nothing to do */
+ }
+ 
++#if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
++/* End of kernel code for the kernel/user frame test in entry.S. */
++unsigned long sf2000_kernel_code_end = (unsigned long)_einittext;
++#endif
++
+ void __ref free_initmem(void)
+ {
++#if defined(CONFIG_MIPS_SF2000) && !defined(CONFIG_MMU)
++	/* The init text is about to become pages that may hold user code. */
++	WRITE_ONCE(sf2000_kernel_code_end, (unsigned long)_etext);
++#endif
+ 	prom_free_prom_memory();
+ 	/*
+ 	 * Let the platform define a specific function to free the

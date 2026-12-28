@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+#
+# Frog2000 fallback kernel (/system/fallback/bisrv.asd, docs/design.md §3.1):
+# frog2k's exact build/linux-sf2000-full/.config (HZ_250, no hrtimers,
+# exFAT on) and frog2k's driver behaviour: the hc15_mmc patch (0001) is not
+# applied, so the MMC core keeps its 1 Hz card poll.  The tree does carry
+# the Frog2000 fixes the shared userspace needs on every kernel (patches
+# whose "Frog2000-Images:" line names "fallback"): 0002, signal delivery to
+# programs loaded below 64 MiB, 0003, SIGSEGV instead of a hard freeze
+# when a program touches an invalid address, and 0004, no eret livelock
+# (freeze) when an interrupt arrives during the return of an exec.  Only
+# the command line follows the Frog2000 policy; build.sh additionally points
+# INITRAMFS_SOURCE at the Frog2000 initramfs, so both images carry the same
+# userspace.
+#
+# loglevel=4 is kept on purpose: the fallback exists to isolate the kernel
+# behaviours that differ from the main image (HZ, hrtimers, MMC polling).
+# Changing the console level would also change boot timing and UART load,
+# adding a second variable.  Errors (levels 0-3, panics included) still
+# reach the UART, and /mnt/sd/system/frog2000-debug raises the level to 8 at
+# runtime on either image.
+CONFIG_CMDLINE_BOOL=y
+CONFIG_CMDLINE="console=ttyS0,115200 loglevel=4 init=/init initramfs_async=0 SF2000_BOOT_VISUAL=browser SF2000_BOOT_COLOR=0x0000 SF2000_BOOT_HOLD_MS=750"
+# CONFIG_CMDLINE_OVERRIDE is not set
