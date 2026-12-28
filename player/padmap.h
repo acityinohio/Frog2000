@@ -1,0 +1,23 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * padmap.h: FROG_BTN_* -> libretro RETRO_DEVICE_ID_JOYPAD_* bits per system
+ * (docs/design.md §6.4, research §5.8).
+ *   SNES          1:1 (all 12 buttons)
+ *   GB, GBC, NES  D-pad, A, B, Start, Select
+ *   GBA           D-pad, A, B, L, R, Start, Select
+ *   Genesis       D-pad, Y, B, A, Start (straight through as libretro Y, B,
+ *                 A; PicoDrive's default maps them to MD A, B, C).  Select
+ *                 never reaches the core.
+ */
+#ifndef FROG_PADMAP_H
+#define FROG_PADMAP_H
+
+#include <stdint.h>
+
+/* Returns a mask with bit (1 << RETRO_DEVICE_ID_JOYPAD_x) set for every
+ * button of `frog` (FROG_BTN_* mask) that system `sys` passes to its core. */
+uint32_t frog_padmap(int sys, uint32_t frog);
+/* The FROG_BTN_* buttons that reach the core of `sys`. */
+uint32_t frog_padmap_used(int sys);
+
+#endif

@@ -1,0 +1,133 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# player/test/gates.sh [--no-clean] [--mutants]: every player gate, in order.
+#   1. clean the player outputs ($OUT/player: binaries, qemu builds, the test
+#      libfrog, results, mutants); the core archives and $OUT/lib are inputs
+#   2. build all 5 players, device (static PIE, audit.sh) and qemu FROG_HOST
+#      (player/build.sh fails on any compiler or linker warning)
+#   3. chord.c host unit tests (test/chord_test.c), pausemenu.c cursor and hint unit
+#      tests (test/pausemenu_test.c), statepic.c (test/statepic_test.c)
+#   4. the host helper (test/tools.c) and the headless frogbench of every
+#      core (test/build-frogbench.sh)
+#   5. the qemu-user scenarios on all 5 cores (test/run.py), then
+#      render-skip reaching the core on the 3 cores that honour
+#      GET_AUDIO_VIDEO_ENABLE (test/av_enable_test.py)
+#   6. the diff report against the frontend's main.c (test/diffcheck.py)
+#   7. with --mutants: the mutations (test/mutations.sh, superfx_test.py's)
+# Sequential (one large compile at a time); logs in $OUT/player/gates/.
+# Exit 0 when every gate passes.
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+PLAYER=$(cd "$HERE/.." && pwd)
+FROG2000=$(cd "$PLAYER/.." && pwd)
+OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
+export OUT
+D=$OUT/player
+G=$D/gates
+CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore"
+status=0
+
+gate() { # gate NAME RC
+	if [ "$2" -eq 0 ]; then echo "GATE PASS  $1"; else echo "GATE FAIL  $1"; status=1; fi
+}
+
+CLEAN=1 MUT=
+for a in "$@"; do
+	case $a in
+	--no-clean) CLEAN=0 ;;
+	--mutants) MUT=--mutants ;;
+	*) echo "gates.sh: unknown option $a" >&2; exit 2 ;;
+	esac
+done
+if [ "$CLEAN" = 1 ]; then
+	rm -rf "$D/qemu" "$D/fx" "$D/test" "$D/mut" "$D"/build-* "$D"/frog2000-*
+fi
+mkdir -p "$G" "$D/test"
+
+# 2. builds
+rc=0
+for c in $CORES; do
+	if sh "$PLAYER/build.sh" "$c" > "$G/build-$c.log" 2>&1; then
+		grep -E '^ok |device ->|qemu ->' "$G/build-$c.log"
+	else
+		tail -n 20 "$G/build-$c.log"; rc=1
+	fi
+done
+gate "build: 5 players, device (audit clean) + qemu, no warnings" $rc
+
+LIBH=$D/fx/lib/host
+# 3. chord unit tests
+rc=0
+gcc -std=c11 -Wall -Wextra -Werror -O2 -I"$PLAYER" $(cat "$LIBH/frog.cflags") \
+	"$HERE/chord_test.c" "$PLAYER/chord.c" -o "$D/test/chord_test" &&
+	"$D/test/chord_test" > "$G/chord_test.log" 2>&1 || rc=1
+tail -n 1 "$G/chord_test.log"
+gate "chord.c unit tests (window edges, synth press, masks, random model)" $rc
+
+# 3b. pause menu cursor unit tests
+rc=0
+gcc -std=c11 -Wall -Wextra -Werror -O2 -I"$PLAYER" $(cat "$LIBH/frog.cflags") \
+	"$HERE/pausemenu_test.c" "$PLAYER/pausemenu.c" "$LIBH/libfrog.a" -lm \
+	-o "$D/test/pausemenu_test" &&
+	"$D/test/pausemenu_test" > "$G/pausemenu_test.log" 2>&1 || rc=1
+tail -n 1 "$G/pausemenu_test.log"
+gate "pausemenu.c unit tests (cursor over enabled rows, disabled row never selected, hint line, preview)" $rc
+
+# 3c. the save state's picture
+rc=0
+gcc -std=c11 -Wall -Wextra -Werror -O2 -I"$PLAYER" $(cat "$LIBH/frog.cflags") \
+	"$HERE/statepic_test.c" "$PLAYER/statepic.c" -o "$D/test/statepic_test" &&
+	"$D/test/statepic_test" > "$G/statepic_test.log" 2>&1 || rc=1
+tail -n 1 "$G/statepic_test.log"
+gate "statepic.c unit tests (area average, blank test, tag)" $rc
+
+# 4. helpers
+rc=0
+gcc -std=c11 -Wall -Wextra -Werror -O2 $(cat "$LIBH/frog.cflags") -I"$PLAYER" \
+	"$HERE/tools.c" "$PLAYER/badge.c" "$PLAYER/pausemenu.c" "$PLAYER/statepic.c" "$LIBH/libfrog.a" -lm \
+	-o "$D/test/tools" || rc=1
+for c in $CORES; do
+	sh "$HERE/build-frogbench.sh" "$c" >> "$G/frogbench.log" 2>&1 || rc=1
+done
+gate "test helpers: tools, headless frogbench x5" $rc
+
+# 5. qemu-user scenarios
+python3 "$HERE/run.py" --quiet > "$G/run.log" 2>&1
+rc=$?
+grep -E '^(FAIL|info)|checks' "$G/run.log"
+gate "qemu-user scenarios, 5 cores" $rc
+
+# 5b. render-skip reaches the core (AUDIO_VIDEO_ENABLE answer), 3 cores
+python3 "$HERE/av_enable_test.py" > "$G/av_enable.log" 2>&1
+rc=$?
+cat "$G/av_enable.log"
+gate "AV_ENABLE: skipped frames make no video callback (quicknes, picodrive, snes9x2005)" $rc
+
+# 5c. audio rate control under speed changes (round 4, snes9x2005)
+python3 -B "$HERE/superfx_test.py" $MUT > "$G/superfx.log" 2>&1
+rc=$?
+grep -E '^ *FAIL|SURVIVED|checks' "$G/superfx.log"
+gate "Super FX: translator refused memory or flush, crash latch, L+R${MUT:+, 12 mutants}" $rc
+
+python3 "$HERE/ratectl.py" > "$G/ratectl.log" 2>&1
+rc=$?
+grep -E '^FAIL|ratectl' "$G/ratectl.log" | tail -n 3
+gate "audio rate control: full, step, slow96, slow83then, jitter, slow83, repair, startfail (ms bounds)" $rc
+
+# 6. diff report
+python3 "$HERE/diffcheck.py" > "$G/diffcheck.log" 2>&1
+rc=$?
+grep -E '^FAIL|diffcheck:' "$G/diffcheck.log"
+gate "diff against main.c: 6.2 removals, GE/ALSA/pacer unchanged but for additions" $rc
+
+# 7. mutations
+if [ -n "$MUT" ]; then
+	sh "$HERE/mutations.sh" > "$G/mutations.log" 2>&1
+	rc=$?
+	cat "$G/mutations.log"
+	gate "mutations caught" $rc
+fi
+
+[ $status -eq 0 ] && echo "player gates: PASS" || echo "player gates: FAIL"
+exit $status
