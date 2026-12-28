@@ -621,8 +621,9 @@ static void core_log(enum retro_log_level level, const char *format, ...)
  * (1 s, plus 250 ms in the driver's submit) made pauses of 1.4 to 2.5 s of
  * it.  Every wait of the player goes through ge_sync(): at most GE_WAIT_MS,
  * and a timeout is noted for the log, ends Follow for this session and
- * resets the engine at once.  No node is submitted while the engine works
- * (the submit's own wait is longer). */
+ * resets the engine at once.  No node is submitted while the engine works.
+ * When it stops just then all the same, the driver's submit waits 40 ms and
+ * says EBUSY, and __wrap_ioctl() keeps the library from waiting 1 s more. */
 #define GE_WAIT_MS 40u
 #define GE_DOWN_FRAMES 120u /* frames not drawn before the CPU takes over */
 #define GE_FAULT_RUN 4u     /* ... and faults without a finished page between */
@@ -643,6 +644,48 @@ static uint32_t follow_rest;    /* the page whose second list is still to be sen
 static uint32_t flip_pending;   /* the rendered page waiting to be staged */
 
 #ifndef FROG_HOST
+/* The library answers EBUSY from a submit with a wait of 1 s and a second
+ * submit (hcge_linux.c, hcge_linux_submit()).  The driver has waited for 40 ms
+ * by then, so this wait is the shortest there is: none for a full queue of an
+ * idle engine.  When the engine does not answer in it either, it has stopped,
+ * and nothing more is sent or waited for until the reset (ge_fault()): one
+ * frame can have several lists.  build.sh links every ioctl() of the player here. */
+#define GE_IOC_RESET _IO(35, 0x03)
+#define GE_IOC_SYNC _IO(35, 0x04)
+#define GE_IOC_SUBMIT _IO(35, 0x08)
+int __real_ioctl(int fd, unsigned long request, ...);
+int __wrap_ioctl(int fd, unsigned long request, ...);
+int __wrap_ioctl(int fd, unsigned long request, ...)
+{
+	static enum { GE_OK, GE_REFUSED, GE_STOPPED } ge;
+	unsigned long arg;
+	va_list ap;
+	int r;
+
+	va_start(ap, request);
+	arg = va_arg(ap, unsigned long);
+	va_end(ap);
+	if (request == GE_IOC_SUBMIT) {
+		if (ge != GE_STOPPED) {
+			r = __real_ioctl(fd, request, arg);
+			ge = r < 0 && errno == EBUSY ? GE_REFUSED : GE_OK;
+			return r;
+		}
+	} else if (request == GE_IOC_SYNC) {
+		if (ge == GE_OK)
+			return __real_ioctl(fd, request, arg);
+		if (ge == GE_REFUSED && __real_ioctl(fd, request, 1ul) >= 0)
+			return 0;
+		ge = GE_STOPPED;
+	} else {
+		if (request == GE_IOC_RESET)
+			ge = GE_OK;
+		return __real_ioctl(fd, request, arg);
+	}
+	errno = ETIMEDOUT;
+	return -1;
+}
+
 #define GE_REG(o) (*frog_reg(0xb8806000u + (o)))
 /* the driver's queue header (sf2000-ge.c, struct hcge_cmdq_node_ctx) */
 #define GE_QUEUE(w) (*frog_reg((0xa0000000u | host.ge->cmdq_buf_map_phyaddr) + 4u * (w)))
@@ -725,7 +768,7 @@ static int ge_sync(const char *where)
 		return -1;
 #ifndef FROG_HOST
 	/* hcge_engine_sync() with a shorter time */
-	r = ioctl(host.ge->ge_fd, _IO(35, 0x04), (unsigned long)GE_WAIT_MS);
+	r = ioctl(host.ge->ge_fd, GE_IOC_SYNC, (unsigned long)GE_WAIT_MS);
 #else
 	r = hcge_engine_sync(host.ge);
 #endif
