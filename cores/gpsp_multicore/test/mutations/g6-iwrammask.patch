@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Applied on top of the Frog2000 series (patches/), built
+with the default FROG2000_DEFS.  Not part of any build.
+
+G6: the inline IWRAM path mirrors every 16 KiB instead of 32 KiB.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -2252,7 +2252,7 @@
+     case 4:   /* I/O (loads) */
+       base = (region == 3) ? (u32)&iwram[0x8000] : (u32)io_registers;
+       mips_emit_andi(reg_rv, reg_a0,
+-        (((region == 3 ? 0x8000 : 0x400) - 1) >> realsize) << realsize);
++        (((region == 3 ? 0x4000 : 0x400) - 1) >> realsize) << realsize);   /* MUTATION */
+       mips_emit_lui(reg_temp, ((base + 0x8000) >> 16));
+       mips_emit_addu(reg_rv, reg_rv, reg_temp);
+       break;

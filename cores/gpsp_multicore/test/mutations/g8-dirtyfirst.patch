@@ -1,0 +1,12 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2923,8 +2923,7 @@
+         frogos_dirty_lo = (u8 *)src;
+         frogos_dirty_hi = (u8 *)(src + 1);
+       } else {
+-        frogos_dirty_lo = MIN(frogos_dirty_lo, (u8 *)src);
+-        frogos_dirty_hi = MAX(frogos_dirty_hi, (u8 *)(src + 1));
++        (void)0;
+       }
+     }
+   }

@@ -1,0 +1,248 @@
+From: Frog2000
+Subject: [PATCH] nes_emu: 32000 Hz output that matches 44100 Hz (FROGOS_AUDIO_32K)
+
+With 0002 the core synthesises at 32000 Hz.  Three things in Blip_Buffer and
+Nes_Buffer are set per output sample, so they changed with the rate and made
+the 32000 Hz stream differ from the 44100 Hz one by more than the lost band
+above 16 kHz (correlation with the 44100 Hz stream resampled to 32000 Hz:
+0.990 in thwaite, 0.954 in the apu_mixer DMC test).  Under FROGOS_AUDIO_32K:
+
+ - Bass high-pass.  Each reader subtracts accum >> shift per sample, with
+   shift from bass_freq(): the NES equalizer's 80 Hz gives shift 7 at
+   44100 Hz (a 55 Hz corner) but 6 at 32000 Hz (80 Hz).  The step is now
+   1.375 / 2^shift (three shifts) with shift chosen at 1.375 x the rate,
+   which at 32000 Hz is the 44100 Hz filter.  This was most of the
+   difference in games.
+ - Nes_Nonlinearizer delays triangle/noise/DMC by one output sample against
+   the squares: 22.7 us at 44100 Hz, 31.25 us at 32000 Hz.  Nes_Buffer now
+   starts buf one sample late and tnd rate/44100 samples late (sub-sample
+   Blip_Buffer offsets), which restores the 44100 Hz timing; tnd can then
+   hold one sample more than buf, so samples_avail() and read_samples() use
+   the smaller count.
+ - Blip_Synth puts its passband edge at a fixed fraction of the rate:
+   17.5 kHz (12-point kernels) and 14.8 kHz (8-point) at 44100 Hz, but
+   12.7 and 10.7 kHz at 32000 Hz.  Nes_Emu::set_equalizer() now asks for
+   15/16 of the Nyquist frequency (15 kHz) through blip_eq_t's cutoff.
+
+Nes_Buffer::read_samples() reads buf and tnd through one high-pass
+accumulator (the filter is linear: equal to two readers up to the rounding
+of the final shift), so the longer high-pass step costs nothing there.
+
+Without FROGOS_AUDIO_32K the code is unchanged.
+
+License: LGPL-2.1-or-later (nes_emu, Nes_Emu 0.7.0 / Blip_Buffer 0.4.0 by
+Shay Green).
+---
+--- a/nes_emu/Blip_Buffer.cpp
++++ b/nes_emu/Blip_Buffer.cpp
+@@ -107,9 +107,18 @@
+ 	if ( freq > 0 )
+ 	{
+ 		shift = 13;
++#ifdef FROGOS_AUDIO_32K
++		// Frog2000: see FROGOS_BLIP_BASS (rate * 1.375)
++		long f = (freq << 16) / (sample_rate_ + (sample_rate_ >> 2) + (sample_rate_ >> 3));
++#else
+ 		long f = (freq << 16) / sample_rate_;
++#endif
+ 		while ( (f >>= 1) && --shift ) { }
+ 	}
++#ifdef FROGOS_AUDIO_32K
++	if ( shift > 28 )
++		shift = 28; // FROGOS_BLIP_BASS shifts by up to shift + 3
++#endif
+ 	bass_shift = shift;
+ }
+ 
+@@ -350,7 +359,7 @@
+ 				for ( long n = count; n--; )
+ 				{
+ 					long s = accum >> sample_shift;
+-					accum -= accum >> bass_shift;
++					accum -= FROGOS_BLIP_BASS( accum, bass_shift );
+ 					accum += *in++;
+ 					*out++ = (blip_sample_t) s;
+ 					
+@@ -364,7 +373,7 @@
+ 				for ( long n = count; n--; )
+ 				{
+ 					long s = accum >> sample_shift;
+-					accum -= accum >> bass_shift;
++					accum -= FROGOS_BLIP_BASS( accum, bass_shift );
+ 					accum += *in++;
+ 					*out = (blip_sample_t) s;
+ 					out += 2;
+@@ -380,7 +389,7 @@
+ 			//only run accumulator, do not output anything
+ 			for (long n = count; n--; )
+ 			{
+-				accum -= accum >> bass_shift;
++				accum -= FROGOS_BLIP_BASS( accum, bass_shift );
+ 				accum += *in++;
+ 			}
+ 		}
+--- a/nes_emu/Blip_Buffer.h
++++ b/nes_emu/Blip_Buffer.h
+@@ -106,6 +106,9 @@
+ 	int bass_freq_;
+ 	int length_;
+ 	friend class Blip_Reader;
++#ifdef FROGOS_AUDIO_32K
++	friend class Nes_Buffer; // Frog2000: one reader for buf + tnd
++#endif
+ 
+ private:
+ 	//extra information necessary to load state to an exact sample
+@@ -231,6 +234,17 @@
+ 
+ int const blip_sample_bits = 30;
+ 
++// High-pass ("bass") step of the sample readers: accum -= FROGOS_BLIP_BASS.
++#ifdef FROGOS_AUDIO_32K
++// Frog2000: step 1.375 / 2^shift, with shift chosen by bass_freq() at 1.375
++// times the sample rate.  At 32000 Hz this is the filter the 44100 Hz build
++// runs (1 / 2^shift per sample, 44100 / 32000 = 1.378), instead of a step
++// twice as large (shift 7 -> 6 for the NES equalizer's 80 Hz).
++#define FROGOS_BLIP_BASS( a, s ) (((a) >> (s)) + ((a) >> ((s) + 2)) + ((a) >> ((s) + 3)))
++#else
++#define FROGOS_BLIP_BASS( a, s ) ((a) >> (s))
++#endif
++
+ // Optimized inline sample reader for custom sample formats and mixing of Blip_Buffer samples
+ class Blip_Reader {
+ public:
+@@ -245,7 +259,7 @@
+ 	long read_raw() const           { return accum; }
+ 	
+ 	// Advance to next sample
+-	void next( int bass_shift = 9 )         { accum += *buf++ - (accum >> bass_shift); }
++	void next( int bass_shift = 9 )         { accum += *buf++ - FROGOS_BLIP_BASS( accum, bass_shift ); }
+ 	
+ 	// End reading samples from buffer. The number of samples read must now be removed
+ 	// using Blip_Buffer::remove_samples().
+--- a/nes_emu/Nes_Buffer.cpp
++++ b/nes_emu/Nes_Buffer.cpp
+@@ -44,11 +44,29 @@
+ 	apu->osc_output( 1, &buf );
+ }
+ 
++#ifdef FROGOS_AUDIO_32K
++// Frog2000: Nes_Nonlinearizer outputs tnd one sample late, which is 1/44100 s
++// behind the squares at 44100 Hz but 1/32000 s at 32000 Hz.  Start buf one
++// sample late and tnd rate/44100 samples late (sub-sample offsets in
++// resampled time, both from cleared buffers), so tnd keeps the 44100 Hz
++// timing against the squares at any rate.  tnd then may hold one sample more
++// than buf: samples_avail() and read_samples() use the smaller count.
++static void frogos_align( Blip_Buffer& buf, Blip_Buffer& tnd, bool nonlinear )
++{
++	blip_resampled_time_t const one = (blip_resampled_time_t) 1 << BLIP_BUFFER_ACCURACY;
++	buf.offset_ += one;
++	tnd.offset_ += nonlinear ? (blip_resampled_time_t) ((double) tnd.sample_rate() / 44100 * one + 0.5) : one;
++}
++#endif
++
+ const char * Nes_Buffer::set_sample_rate( long rate, int msec )
+ {
+ 	enable_nonlinearity( nonlin.enabled ); // reapply
+ 	RETURN_ERR( buf.set_sample_rate( rate, msec ) );
+ 	RETURN_ERR( tnd.set_sample_rate( rate, msec ) );
++#ifdef FROGOS_AUDIO_32K
++	frogos_align( buf, tnd, nonlin.enabled );
++#endif
+ 	return Multi_Buffer::set_sample_rate( buf.sample_rate(), buf.length() );
+ }
+ 
+@@ -69,6 +87,9 @@
+ 	nonlin.clear();
+ 	buf.clear();
+ 	tnd.clear();
++#ifdef FROGOS_AUDIO_32K
++	frogos_align( buf, tnd, nonlin.enabled );
++#endif
+ }
+ 
+ Nes_Buffer::channel_t Nes_Buffer::channel( int i )
+@@ -90,9 +111,55 @@
+ 
+ long Nes_Buffer::samples_avail() const
+ {
++#ifdef FROGOS_AUDIO_32K
++	long const t = tnd.samples_avail();
++	long const b = buf.samples_avail();
++	return t < b ? t : b;
++#else
+ 	return buf.samples_avail();
++#endif
+ }
+ 
++#ifdef FROGOS_AUDIO_32K
++// Frog2000: one high-pass accumulator for buf + tnd (the filter is linear, so
++// this matches two readers up to the rounding of the final shift); tnd's
++// accumulator is folded in and stays 0.  Half the reader work per sample.
++long Nes_Buffer::read_samples( blip_sample_t* out, long count )
++{
++	long const avail = samples_avail();
++	if ( count > avail )
++		count = avail;
++	count = nonlin.make_nonlinear( tnd, count );
++	if ( count )
++	{
++		int const shift = buf.bass_shift;
++		long accum = buf.reader_accum + tnd.reader_accum;
++		Blip_Buffer::buf_t_ const* a = buf.buffer_;
++		Blip_Buffer::buf_t_ const* b = tnd.buffer_;
++		if ( out != NULL )
++		{
++			for ( long n = count; n--; )
++			{
++				int s = accum >> (blip_sample_bits - 16);
++				accum += *a++ + *b++ - FROGOS_BLIP_BASS( accum, shift );
++				*out++ = s;
++				if ( (int16_t) s != s )
++					out [-1] = 0x7FFF - (s >> 24);
++			}
++		}
++		else
++		{
++			for ( long n = count; n--; )
++				accum += *a++ + *b++ - FROGOS_BLIP_BASS( accum, shift );
++		}
++		buf.reader_accum = accum;
++		tnd.reader_accum = 0;
++		buf.remove_samples( count );
++		tnd.remove_samples( count );
++	}
++	return count;
++}
++#else
+ long Nes_Buffer::read_samples( blip_sample_t* out, long count )
+ {
+ 	count = nonlin.make_nonlinear( tnd, count );
+@@ -136,6 +203,7 @@
+ 	
+ 	return count;
+ }
++#endif
+ 
+ void Nes_Buffer::SaveAudioBufferState()
+ {
+--- a/nes_emu/Nes_Emu.cpp
++++ b/nes_emu/Nes_Emu.cpp
+@@ -300,7 +300,17 @@
+ 	equalizer_ = eq;
+ 	if ( cart() )
+ 	{
++#ifdef FROGOS_AUDIO_32K
++		// Frog2000: Blip_Synth puts its passband edge at a fixed fraction of
++		// the output rate (half_rate / 1.26 for 12-point kernels, / 1.49 for
++		// 8-point ones: 17.5 and 14.8 kHz at 44100 Hz, but 12.7 and 10.7 kHz
++		// at 32000 Hz).  Put it at 15/16 of half_rate (15 kHz at 32000 Hz),
++		// so 32000 Hz output keeps the 44100 Hz build's response below 12 kHz.
++		long const rate = sound_buf->sample_rate();
++		blip_eq_t blip_eq( eq.treble, 0, rate, rate * 15 / 32 );
++#else
+ 		blip_eq_t blip_eq( eq.treble, 0, sound_buf->sample_rate() );
++#endif
+ 		emu.impl->apu.treble_eq( blip_eq );
+ 		emu.mapper->set_treble( blip_eq );
+ 		sound_buf->bass_freq( equalizer_.bass );

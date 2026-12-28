@@ -1,0 +1,840 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 G8: SMC flushes as generations, -DFROGOS_SMC_BLOCKS (docs/design.md §7.2).
+
+STATUS: ON by default (build.sh's FROG2000_DEFS ends with
+-DFROGOS_SMC_BLOCKS: bit-exact with the build without it on all 6 GBA ROMs
+of the SF2000 bench, Golden Sun +60%).  The patch is inert without the
+define: the opt-out build is byte-identical to the build without this
+patch.  Opt out with
+  G8=0 ./build.sh     ($OUT/cores/gpsp_multicore-nog8.a)
+Two errors were found and corrected on the way (the core README's G8
+section): the cache-room accounting (fixed: room per generation) and a
+stale entry tag after a revival's "cache full" flush (fixed below:
+the code bounds are widened for pc before that flush, as the base's
+update_pc_limits() does).  Its exactness rests on the gate ROMs and the
+probes in test/g8verify and test/g8fverify only.
+
+A CPU store onto translated RAM code (the stubs' tag test -> smc_write) or
+an immediate DMA onto it (CPU_ALERT_SMC -> write_io_epilogue) flushed the
+whole RAM translation cache, and every RAM block the game ran afterwards
+was translated again, unchanged code included.  With FROGOS_SMC_BLOCKS
+those two flushes keep the translated code; blocks whose guest bytes did
+not change are reused, the others are translated again.
+
+Why not plain per-block invalidation.  Two things of a flush are visible
+to the guest, and both must stay as they are for the output to be the
+baseline's:
+  1. Every RAM code tag is cleared.  Which later stores trap depends on
+     which blocks were looked up since, and a trapping store loses the
+     cycles its block had not yet charged (smc_write never returns to the
+     block: it resumes at the next PC through a lookup), so it changes the
+     timing.  Invalidating only the written block would leave the other
+     blocks' tags set, and stores into them that the base does not trap
+     would trap.
+  2. Every RAM block is translated afresh from memory when it is next
+     looked up, which picks up code that changed without a flush (HBlank,
+     VBlank and sound-FIFO DMA onto code, whose alert update_gba drops;
+     stores the stubs do not check).
+So the flush itself stays (frogos_vflush: the base's tag clear, code
+bounds, tag table and indirect-branch cache reset, exactly as before) but
+starts a new generation instead of discarding the code.  A lookup that
+misses (no valid tag in this generation, which is exactly when the base
+translates) first looks for a block of an earlier generation with the same
+start PC and mode (the exact PC: mirrors are separate blocks, as their
+code holds their own PC values) and reuses it if every guest instruction
+it was translated from is still in memory (compared word for word, not
+hashed).  Reuse ("revival") does what a translation does to the shared
+state: it sets the code tags the scan sets (32-bit for ARM, 16-bit for
+Thumb, only where zero, across 32 KiB pages) and widens the code bounds as
+update_pc_limits does, then resolves the block's direct-branch exits in
+the same order through the same lookup (which revives or translates the
+targets, so the set of tagged blocks after a lookup is the base's), and
+re-points every exit whose target block now lives elsewhere (cacheflushed
+before the lookup returns, with the new code).  Translation depends only
+on those guest bytes, the start PC and mode, and settings whose change
+resets both caches (cheats, savestates, options: flush_dynarec_caches), so
+a revived block is the block a fresh translation would emit (G6's region
+predictions, made from register values, only pick which path runs).
+Nothing can reach a block of an older generation except through a lookup
+or an exit of a block that is itself revived first; the indirect-branch
+cache drops every RAM entry at each generation.
+
+Revival data is kept in its own arena (frogos_meta, half the RAM cache's
+size; it is data, so it is never in the translation cache, never
+cacheflushed and never scanned as code), one record per RAM block: a
+header (key, end PC, entry, generation, hash chain, exit count), the
+external exits (cache offset of the j, guest target) and a copy of the
+guest instructions.  A 4096-bucket hash keyed by start PC | Thumb keeps
+one (the newest) block per key.  The real flush (cache full, reset,
+savestate, cheats) drops it all as before.  A block whose record does not
+fit is not kept (smc_nometa).  A partial flush's tag clear (DMA onto code
+calls it, but at SF2000_OPTIMIZATION_LEVEL=2 should_skip_cache_flush()
+never lets it clear tags) would leave a block of the current generation
+without a tag; it is then translated again, as in the base.
+
+Room per generation.  A "cache full" flush is a real flush, so it clears
+the tags too, and where it happens is visible to the guest.  The base
+starts every generation with an empty cache, so whether and where it
+fills depends only on the code translated since the last flush.  Kept code
+must not change that, so the RAM cache is FROGOS_SMC_KEEP (192 KiB)
+larger than the base's 384 KiB (gpsp_config.h, FROGOS_RAM_TC_SIZE; one
+mmap with the ROM cache, 2.56 MiB instead of 2.38 MiB), an SMC or I/O
+flush keeps the code only while it is at most FROGOS_SMC_KEEP bytes (or
+the arena is under half full; otherwise it is done as a real flush, the
+same flush for the guest), and the "cache full" test of translate_block_*
+(frogos_ram_limit) measures the generation's own room: the bytes from
+where the generation began plus the size of every block revived in it
+(the base translates those again), against the base's limit
+(frogos_vbias).  A revival does the base translation's test too: it
+flushes iff the end of the block's last instruction, placed at the
+generation's next free byte, passes the limit (the block's chk), and
+before that flush it widens the code bounds for the block's start PC as
+the base's update_pc_limits() does for the first instruction, so the
+flush clears the entry tag the lookup just gave it (otherwise a block
+outside the generation's bounds keeps a stale tag index that a later
+block is given again: test/roms/staletag.S).  So the
+cache fills exactly where it fills without G8, whenever revived blocks
+have the size a translation would give them now; the kept code below the
+generation never reaches the physical end first.  test/roms/smcfill.S
+checks the four cases (a second generation after kept code, both near
+their limits, the cache filling after and during revivals).  A nested
+lookup that fails during a revival without a RAM flush (the ROM cache
+filled) leaves the block to be translated again by the retry, not half
+re-pointed.
+
+Not reproduced: the base's own "cache full" points.  G6 emits more code
+per block than the base (and its inline paths depend on register values
+at translation time), so a game whose code fills the RAM cache within one
+generation can see that flush at another point than on the base; G8 adds
+nothing to this (a revived block counts with the size it had when it was
+translated).  No gate ROM other than smcfill fills the cache within a
+generation (ram_flush_full=0), and on smcfill the base, G1-G6 and G8 fill
+it at the same points.
+
+Counters (frogcore_stats): ram_flush now counts only the flushes that drop
+the code; smc_vflush (generations started), smc_reclaim (SMC/I-O flushes
+done as real flushes), smc_revive, smc_stale (kept block found with
+changed bytes), smc_relink (exits re-pointed), smc_nometa.  Same ROM,
+same window (test/qcost.sh, hc15xx, 60 + 600 frames), G1-G6 -> G8: RAM
+flushes that drop the code smcstress 81181 -> 32, smc 30361 -> 18, memib
+705 -> 2; RAM blocks translated 164341 -> 75753, 41581 -> 41507 (its
+routines change at every flush: 74 revivals), 28512 -> 1366; bytes
+cacheflushed 9.89 -> 4.24 MB, 2.33 -> 2.32 MB, 29.4 -> 0.50 MB.
+Modelled cycles (the same runs): smcstress +3.8%, smc +2.9% (they flush
+50-135 times a frame and most kept blocks are stale: the lookup, compare
+and record cost more than they save), memib -13.2%; the homebrew (no
+SMC, 600 + 1800 frames) +0.4% and +0.6% (code layout: I-cache misses).
+Memory: the RAM cache grows by 192 KiB (in the JIT mmap), plus the
+192 KiB arena and the 16 KiB hash table (.bss).
+
+Gate (test/gate.sh, hc15xx and 24Kc): every row bit-exact to the baseline
+core (splash-aware), the gba-tests results unchanged, no forbidden opcode,
+no new unflushed-code writer; test/roms/smcstress.S drives revival,
+stores into revived and into not-live blocks (ARM and Thumb, the last
+unit of a block included), exits re-pointed (two in one revival), DMA
+onto code, overlapping blocks, page-crossing blocks, mirrors, cache
+reclaim and a timing probe that sees any change in which stores trap;
+test/roms/smcfill.S the room per generation (above); test/roms/
+staletag.S a revival that fills the cache outside the code bounds.
+Mutations test/mutations/g8-*.patch (mutate.sh builds them with G8=1).
+
+diff -ruN a/cpu.h b/cpu.h
+--- a/cpu.h
++++ b/cpu.h
+@@ -151,7 +151,7 @@
+ extern int sceBlock;
+ #else
+ extern u8 rom_translation_cache[ROM_TRANSLATION_CACHE_SIZE];
+-extern u8 ram_translation_cache[RAM_TRANSLATION_CACHE_SIZE];
++extern u8 ram_translation_cache[FROGOS_RAM_TC_SIZE];
+ #endif
+ extern u8 *rom_translation_ptr;
+ extern u8 *ram_translation_ptr;
+@@ -210,6 +210,22 @@
+   u32 inl_st;           /*   store sites */
+   u32 inl_fold;         /*   ARM ROM literal loads folded to constants */
+ #endif
++#ifdef FROGOS_SMC_BLOCKS
++  u32 smc_vflush;       /* G8: RAM flushes (SMC store, I/O alert) done as a
++                             new generation: code tags cleared, translated
++                             code kept for revival (ram_flush counts only
++                             the flushes that drop the code) */
++  u32 smc_reclaim;      /*   SMC/I/O flushes done as a real flush because
++                             the RAM cache or the revival arena was over
++                             half full */
++  u32 smc_revive;       /*   blocks of an earlier generation reused: same
++                             start, mode and guest bytes */
++  u32 smc_stale;        /*   lookups that found a kept block whose guest
++                             bytes changed (translated again) */
++  u32 smc_relink;       /*   direct-branch exits re-pointed on revival */
++  u32 smc_nometa;       /*   RAM blocks translated without revival data
++                             (no room left in the revival arena) */
++#endif
+ } frogos_stats_t;
+ extern frogos_stats_t frogos_stats;
+ #ifdef FROGOS_INLINE_MEM
+diff -ruN a/cpu_threaded.c b/cpu_threaded.c
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -229,6 +229,12 @@
+ /* Frog2000 G2 counters (cpu.h) */
+ frogos_stats_t frogos_stats;
+ 
++#ifdef FROGOS_SMC_BLOCKS
++/* Frog2000 G8: code words re-pointed by revivals since the last I-cache sync
++   (see frogos_revive) */
++static u8 *frogos_dirty_lo, *frogos_dirty_hi;
++#endif
++
+ #ifdef FROGOS_INLINE_MEM
+ /* Frog2000 G6: nesting of block translations (cpu.h).  0 while translating a
+  * block that a lookup asked for (reg[] then holds the guest registers at its
+@@ -297,7 +303,7 @@
+   frogos_ibc[s].host = host;
+   frogos_stats.ibc_fill++;
+   if (host >= ram_translation_cache &&
+-      host < ram_translation_cache + RAM_TRANSLATION_CACHE_SIZE) {
++      host < ram_translation_cache + FROGOS_RAM_TC_SIZE) {
+     if (frogos_ibc_ram_n < sizeof(frogos_ibc_ram_slots) / sizeof(frogos_ibc_ram_slots[0]))
+       frogos_ibc_ram_slots[frogos_ibc_ram_n] = s;
+     frogos_ibc_ram_n++;
+@@ -353,6 +359,15 @@
+         platform_cache_sync(last_ram_translation_ptr, ram_translation_ptr);
+         last_ram_translation_ptr = ram_translation_ptr;
+     }
++#ifdef FROGOS_SMC_BLOCKS
++    /* G8: exits re-pointed by revivals (older code, below last_ptr) */
++    if (frogos_dirty_hi) {
++        frogos_stats.cacheflush++;
++        frogos_stats.cacheflush_bytes += frogos_dirty_hi - frogos_dirty_lo;
++        platform_cache_sync(frogos_dirty_lo, frogos_dirty_hi);
++        frogos_dirty_lo = frogos_dirty_hi = NULL;
++    }
++#endif
+ }
+ 
+ /* End of Cache invalidation */
+@@ -2610,11 +2625,317 @@
+ static u32 ram_block_tag = INITIAL_TOP_TAG;
+ 
+ inline static ramtag_type* get_ram_tag(u16 tagval) {
+-  ramtag_type *tbl = (ramtag_type*)&ram_translation_cache[RAM_TRANSLATION_CACHE_SIZE];
++  ramtag_type *tbl = (ramtag_type*)&ram_translation_cache[FROGOS_RAM_TC_SIZE];
+   s16 tgidx = (s16)(tagval);
+   return &tbl[tgidx >> 1];  /* Since LSB is always 1 and thus unused */
+ }
+ 
++#ifdef FROGOS_SMC_BLOCKS
++/* Frog2000 G8: SMC flushes as generations (cpu.h, patch 0006 header).
++ *
++ * A CPU store onto translated RAM code (smc_write) or an immediate DMA onto
++ * it (write_io_epilogue) flushed the whole RAM translation cache, and every
++ * RAM block the game ran next was translated again.  What the guest sees of
++ * such a flush is only this: every RAM code tag is cleared (so which later
++ * stores trap, and lose the pending cycles of their block, depends on which
++ * blocks were looked up since), and every RAM block is translated afresh
++ * from the bytes in memory when it is next looked up (so code that changed
++ * without a flush -- HBlank/VBlank/FIFO DMA onto code, stores the stubs do
++ * not check -- is picked up).  frogos_vflush() does exactly the first part
++ * and keeps the translated code: the flush starts a new generation.  A
++ * lookup that misses (the block is not tagged in this generation) first
++ * looks for a block of an earlier generation with the same start PC and
++ * mode, and reuses it if the guest bytes it was translated from are still
++ * in memory, setting the code tags and code bounds the scan of a fresh
++ * translation would set and looking up its direct-branch targets as a fresh
++ * translation would (which revives or translates them in turn, so tags end
++ * up identical), re-pointing each exit whose target now lives elsewhere.
++ * Translation depends only on those bytes and on settings whose change
++ * resets both caches (flush_dynarec_caches: cheats, savestates, options),
++ * so a revived block is the block a fresh translation would emit, apart
++ * from G6's region predictions, which only pick which path runs.
++ *
++ * Revival data is kept in its own arena, frogos_meta[] (data: never in
++ * the translation cache, so the cache holds only code and nothing in it is
++ * cacheflushed or scanned as code), one record per RAM block:
++ *   header, exits[nexits] (cache offset of the patched j, guest target),
++ *   the guest instruction words (u32 ARM / u16 Thumb, padded to 4).
++ * frogos_rbh[] maps start PC | Thumb to the newest header (arena offset,
++ * 0: none).  A block whose record does not fit is simply not revivable.
++ * The real flush (cache full, reset, and SMC flushes once the cache or the
++ * arena is half full) drops everything, as before. */
++typedef struct {
++  u32 key;              /* start PC | 1 for Thumb */
++  u32 end_pc;           /* first PC after the block (scan's block_end_pc) */
++  u32 code_off;         /* entry point (after the prologue), cache offset */
++  u32 gen;              /* generation it was translated or revived in */
++  u32 next;             /* hash chain: next header offset, 0 = end */
++  u32 nexits;           /* external direct-branch exits */
++  u32 size;             /* bytes of code, prologue to the end */
++  u32 chk;              /* bytes from the prologue to the end of the last
++                           instruction (where translate_block_*'s last
++                           "cache full" check looked) */
++} frogos_rblk_t;
++
++typedef struct {
++  u32 src_off;          /* cache offset of the j patched to the target */
++  u32 target;           /* guest target PC (0x8: the BIOS SWI entry) */
++} frogos_rexit_t;
++
++#define FROGOS_RBH_BITS 12
++static u32 frogos_rbh[1 << FROGOS_RBH_BITS];
++static u32 frogos_gen = 1;
++#define FROGOS_META_SIZE (RAM_TRANSLATION_CACHE_SIZE / 2)
++static u32 frogos_meta[FROGOS_META_SIZE / 4];
++static u32 frogos_meta_used = 4;  /* bytes; offset 0 is "none" */
++/* Room per generation.  The base starts every generation with an empty
++   cache, so its "cache full" flushes depend only on the code translated
++   since the last flush.  Here the cache is FROGOS_SMC_KEEP bytes larger
++   (gpsp_config.h) and holds the kept code below the generation's own:
++   frogos_vbias is the cache offset where the generation's room starts,
++   minus the size of every block revived in it (a revival takes no new
++   room, but the base would have translated that block again).  Offset o
++   in the cache is offset o - frogos_vbias in the base's cache.  0 after a
++   real flush; set by frogos_vflush, which drops the code instead when the
++   kept part is over FROGOS_SMC_KEEP (so the physical end is never reached
++   first). */
++static s32 frogos_vbias;
++
++static inline u32 frogos_rbh_slot(u32 key)
++{
++  return ((key >> 1) ^ (key >> (1 + FROGOS_RBH_BITS))) & ((1 << FROGOS_RBH_BITS) - 1);
++}
++
++static inline frogos_rblk_t *frogos_rblk(u32 off)
++{
++  return (frogos_rblk_t *)((u8 *)frogos_meta + off);
++}
++
++static void frogos_rbh_reset(void)
++{
++  memset(frogos_rbh, 0, sizeof(frogos_rbh));
++  frogos_meta_used = 4;
++  frogos_gen++;
++  frogos_vbias = 0;
++  frogos_dirty_lo = frogos_dirty_hi = NULL;
++}
++
++/* Guest instruction unit at pc (as the translator's scan reads it). */
++static inline u32 frogos_unit(u32 pc, bool thumb)
++{
++  u8 *blk = memory_map_read[pc >> 15];
++  return thumb ? address16(blk, pc & 0x7FFF) : address32(blk, pc & 0x7FFF);
++}
++
++/* The RAM cache limit of translate_block_* (the base's "cache full" test,
++   applied to the generation's room, see frogos_vbias), and never past the
++   physical end of the larger cache (not reached first: belt and braces). */
++static inline u8 *frogos_ram_limit(void)
++{
++  s32 tags = (0x10000 - ram_block_tag) / 2 * sizeof(ramtag_type);
++  s32 v = RAM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD
++    - tags + frogos_vbias;
++  s32 p = FROGOS_RAM_TC_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD - tags;
++  if (v > p)
++    v = p;
++  if (v < 0)
++    v = 0;
++  return &ram_translation_cache[v];
++}
++
++/* Called by translate_block_* right after a RAM block is committed
++   (ram_translation_ptr at its end), before its exits are resolved.
++   start: where its prologue begins; chk: translation_ptr after its last
++   instruction. */
++static void frogos_rblk_record(u32 start_pc, u32 end_pc, bool thumb,
++  u8 *start, u8 *chk, const block_exit_type *exits, u32 nexits)
++{
++  u32 n = (end_pc - start_pc) >> (thumb ? 1 : 2);
++  u32 bytes = sizeof(frogos_rblk_t) + nexits * sizeof(frogos_rexit_t)
++    + ((n << (thumb ? 1 : 2)) + 3) / 4 * 4;
++  u32 key = start_pc | (thumb ? 1 : 0);
++  u32 slot = frogos_rbh_slot(key), *link, off, i, pc;
++  frogos_rblk_t *h;
++  frogos_rexit_t *e;
++
++  /* drop an older block with this key (at most one per key) */
++  for (link = &frogos_rbh[slot]; *link; link = &frogos_rblk(*link)->next) {
++    if (frogos_rblk(*link)->key == key) {
++      *link = frogos_rblk(*link)->next;
++      break;
++    }
++  }
++  if (frogos_meta_used + bytes > FROGOS_META_SIZE) {
++    frogos_stats.smc_nometa++;
++    return;
++  }
++  off = frogos_meta_used;
++  h = frogos_rblk(off);
++  h->key = key;
++  h->end_pc = end_pc;
++  h->code_off = start + block_prologue_size - ram_translation_cache;
++  h->gen = frogos_gen;
++  h->nexits = nexits;
++  h->size = ram_translation_ptr - start;
++  h->chk = chk - start;
++  e = (frogos_rexit_t *)(h + 1);
++  for (i = 0; i < nexits; i++) {
++    e[i].src_off = exits[i].branch_source - ram_translation_cache;
++    e[i].target = exits[i].branch_target;
++  }
++  if (thumb) {
++    u16 *u = (u16 *)(e + nexits);
++    for (pc = start_pc; pc != end_pc; pc += 2)
++      *u++ = frogos_unit(pc, true);
++  } else {
++    u32 *u = (u32 *)(e + nexits);
++    for (pc = start_pc; pc != end_pc; pc += 4)
++      *u++ = frogos_unit(pc, false);
++  }
++  frogos_meta_used += bytes;
++  h->next = frogos_rbh[slot];
++  frogos_rbh[slot] = off;
++}
++
++u8 function_cc *block_lookup_translate_arm(u32 pc);
++u8 function_cc *block_lookup_translate_thumb(u32 pc);
++#define FROGOS_NOREVIVE ((u8 *)1)
++
++/* Lookup miss for pc (tag allocated, *offp == 0): revive a kept block.
++   Returns its entry point, NULL when the cache overflowed (flushed: the
++   caller returns NULL as a failed translation does) or FROGOS_NOREVIVE
++   (translate it). */
++static u8 *frogos_revive(u32 pc, bool thumb, u32 *offp)
++{
++  u32 key = pc | (thumb ? 1 : 0), w = thumb ? 2 : 4, i, p, flushes;
++  u32 off = frogos_rbh[frogos_rbh_slot(key)];
++  intptr_t tagoff = (pc < 0x03000000) ? 0x40000 : -0x8000;
++  frogos_rblk_t *h;
++  frogos_rexit_t *e;
++
++  while (off && frogos_rblk(off)->key != key)
++    off = frogos_rblk(off)->next;
++  if (!off)
++    return FROGOS_NOREVIVE;
++  h = frogos_rblk(off);
++  /* Live in this generation but its tag was cleared (a partial flush:
++     DMA onto code calls it, but at SF2000_OPTIMIZATION_LEVEL=2
++     should_skip_cache_flush() never lets it clear tags): the base
++     translates again. */
++  if (h->gen == frogos_gen)
++    return FROGOS_NOREVIVE;
++  e = (frogos_rexit_t *)(h + 1);
++  if (thumb) {
++    const u16 *u = (const u16 *)(e + h->nexits);
++    for (p = pc; p != h->end_pc; p += 2)
++      if (*u++ != frogos_unit(p, true))
++        goto stale;
++  } else {
++    const u32 *u = (const u32 *)(e + h->nexits);
++    for (p = pc; p != h->end_pc; p += 4)
++      if (*u++ != frogos_unit(p, false))
++        goto stale;
++  }
++  /* The base translates the block here, and its translation flushes the
++     cache ("cache full", then the lookup fails and is retried) iff the end
++     of any of its instructions passes the limit: the last one's, h->chk
++     bytes from where its code would start, the generation's next free
++     offset, ram_translation_ptr (the base's offset plus frogos_vbias).
++     The limit counts the tag just allocated, as translate_block's does. */
++  if (ram_translation_ptr + h->chk > frogos_ram_limit()) {
++    /* The base runs update_pc_limits() for the block's first instruction
++       before its first overflow test, so that flush clears the entry tag
++       the lookup just gave pc (and resets ram_block_tag).  Widen the code
++       bounds for pc first, as it does: a block outside the generation's
++       bounds would otherwise keep a stale tag index that a later block is
++       given again (test/roms/staletag.S). */
++    if (pc >= 0x3000000) {
++      iwram_code_min = MIN(pc & 0x7FFF, iwram_code_min);
++      iwram_code_max = MAX(pc & 0x7FFF, iwram_code_max);
++    } else {
++      ewram_code_min = MIN(pc & 0x3FFFF, ewram_code_min);
++      ewram_code_max = MAX(pc & 0x3FFFF, ewram_code_max);
++    }
++    frogos_stats.ram_flush_full++;
++    flush_translation_cache_ram();
++    return NULL;
++  }
++  /* what scan_block (smc_write_*_yes) and update_pc_limits() do */
++  for (p = pc; p != h->end_pc; p += w) {
++    u8 *t = memory_map_read[p >> 15] + (p & 0x7FFF) + tagoff;
++    if (thumb) {
++      if (*(u16 *)t == 0)
++        *(u16 *)t = CODE_TAG_BLOCK16;
++    } else {
++      if (*(u32 *)t == 0)
++        *(u32 *)t = CODE_TAG_BLOCK32;
++    }
++    if (p >= 0x3000000) {
++      iwram_code_min = MIN(p & 0x7FFF, iwram_code_min);
++      iwram_code_max = MAX(p & 0x7FFF, iwram_code_max);
++    } else {
++      ewram_code_min = MIN(p & 0x3FFFF, ewram_code_min);
++      ewram_code_max = MAX(p & 0x3FFFF, ewram_code_max);
++    }
++  }
++  *offp = h->code_off;
++  h->gen = frogos_gen;
++  frogos_vbias -= h->size;        /* the base's cache took h->size bytes */
++  frogos_stats.smc_revive++;
++  /* the exits, in the order translate_block_* resolves them */
++  flushes = frogos_stats.ram_flush;
++  for (i = 0; i < h->nexits; i++) {
++    u8 *target;
++    u32 *src, j;
++    if (e[i].target == 0x00000008)
++      target = bios_swi_entrypoint;
++    else {
++#ifdef FROGOS_INLINE_MEM
++      frogos_xlate_depth++;
++#endif
++      target = thumb ? block_lookup_translate_thumb(e[i].target)
++                     : block_lookup_translate_arm(e[i].target);
++#ifdef FROGOS_INLINE_MEM
++      frogos_xlate_depth--;
++#endif
++    }
++    if (!target) {
++      /* A nested translation failed.  If it flushed the RAM cache this
++         block and its tag entry are gone, and the retry starts afresh as
++         in the base.  If not (the ROM cache filled, which keeps the RAM
++         cache), the retry must not find this block with only some exits
++         resolved: it is translated again instead (the base's retry would
++         return its own block with the later exits unpatched). */
++      if (frogos_stats.ram_flush == flushes) {
++        *offp = 0;
++        frogos_vbias += h->size;
++      }
++      return NULL;
++    }
++    /* a nested flush cannot have happened here (it returns NULL), so the
++       header and the code are still ours */
++    src = (u32 *)&ram_translation_cache[e[i].src_off];
++    j = (mips_opcode_j << 26) | (mips_absolute_offset(target) & 0x3FFFFFF);
++    if (*src != j) {
++      *src = j;
++      frogos_stats.smc_relink++;
++      if (!frogos_dirty_hi) {
++        frogos_dirty_lo = (u8 *)src;
++        frogos_dirty_hi = (u8 *)(src + 1);
++      } else {
++        frogos_dirty_lo = MIN(frogos_dirty_lo, (u8 *)src);
++        frogos_dirty_hi = MAX(frogos_dirty_hi, (u8 *)(src + 1));
++      }
++    }
++  }
++  return &ram_translation_cache[h->code_off];
++
++stale:
++  frogos_stats.smc_stale++;
++  return FROGOS_NOREVIVE;
++}
++#endif
++
+ // This function will return a pointer to a translated block of code. If it
+ // doesn't exist it will translate it, if it does it will pass it back.
+ 
+@@ -2631,6 +2952,22 @@
+   pc &= ~0x01                                                                 \
+ 
+ 
++#ifdef FROGOS_SMC_BLOCKS
++#define FROGOS_REVIVE_arm()                                                   \
++  blkptr = frogos_revive(pc, false, &trentry->offset_arm);                    \
++  if (blkptr != FROGOS_NOREVIVE)                                              \
++    return blkptr                                                             \
++
++#define FROGOS_REVIVE_thumb()                                                 \
++  blkptr = frogos_revive(pc, true, &trentry->offset_thumb);                   \
++  if (blkptr != FROGOS_NOREVIVE)                                              \
++    return blkptr                                                             \
++
++#else
++#define FROGOS_REVIVE_arm()
++#define FROGOS_REVIVE_thumb()
++#endif
++
+ #define block_lookup_translate_builder(type)                                  \
+ u8 function_cc *block_lookup_translate_##type(u32 pc)                         \
+ {                                                                             \
+@@ -2660,7 +2997,9 @@
+                                                                               \
+       if (!trentry->offset_##type) {                                          \
+         bool result;                                                          \
+-        u8 *blkptr = ram_translation_ptr + block_prologue_size;               \
++        u8 *blkptr;                                                           \
++        FROGOS_REVIVE_##type();                                               \
++        blkptr = ram_translation_ptr + block_prologue_size;                   \
+         trentry->offset_##type = blkptr - ram_translation_cache;              \
+         result = translate_block_##type(pc, true);                            \
+                                                                               \
+@@ -3129,9 +3468,13 @@
+ 
+   if (ram_region) {
+     translation_ptr = ram_translation_ptr;
++#ifdef FROGOS_SMC_BLOCKS
++    translation_cache_limit = frogos_ram_limit();
++#else
+     translation_cache_limit = &ram_translation_cache[
+        RAM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD
+        - (0x10000 - ram_block_tag) / 2 * sizeof(ramtag_type)];
++#endif
+   } else {
+     translation_ptr = rom_translation_ptr;
+     translation_cache_limit =
+@@ -3139,6 +3482,9 @@
+      TRANSLATION_CACHE_LIMIT_THRESHOLD;
+   }
+ 
++#ifdef FROGOS_SMC_BLOCKS
++  u8 *frogos_start = translation_ptr, *frogos_chk;
++#endif
+   generate_block_prologue();
+ 
+   /* This is a function because it's used a lot more than it might seem (all
+@@ -3215,6 +3561,9 @@
+     }
+   }
+ 
++#ifdef FROGOS_SMC_BLOCKS
++  frogos_chk = translation_ptr;
++#endif
+   /* This can happen if the last instruction is *not* inconditional */
+   if ((last_condition & 0x0F) != 0x0E) {
+     generate_branch_patch_conditional(backpatch_address, translation_ptr);
+@@ -3252,7 +3601,13 @@
+   frogos_stats.blocks_arm++;
+   frogos_stats.blocks_ram += ram_region;
+   if (ram_region)
++  {
+     ram_translation_ptr = translation_ptr;
++#ifdef FROGOS_SMC_BLOCKS
++    frogos_rblk_record(block_start_pc, block_end_pc, false, frogos_start,
++      frogos_chk, external_block_exits, external_block_exit_position);
++#endif
++  }
+   else
+     rom_translation_ptr = translation_ptr;
+ 
+@@ -3309,15 +3664,22 @@
+ 
+   if (ram_region) {
+     translation_ptr = ram_translation_ptr;
++#ifdef FROGOS_SMC_BLOCKS
++    translation_cache_limit = frogos_ram_limit();
++#else
+     translation_cache_limit = &ram_translation_cache[
+        RAM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD
+        - (0x10000 - ram_block_tag) / 2 * sizeof(ramtag_type)];
++#endif
+   } else {
+     translation_ptr = rom_translation_ptr;
+     translation_cache_limit = &rom_translation_cache[
+        ROM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD];
+   }
+ 
++#ifdef FROGOS_SMC_BLOCKS
++  u8 *frogos_start = translation_ptr, *frogos_chk;
++#endif
+   generate_block_prologue();
+ 
+   /* This is a function because it's used a lot more than it might seem (all
+@@ -3393,6 +3755,9 @@
+     }
+   }
+ 
++#ifdef FROGOS_SMC_BLOCKS
++  frogos_chk = translation_ptr;
++#endif
+   /* Unconditionally generate translation targets. In case we hit one or
+      in the unlikely case that block was too big (and not finalized) */
+   generate_translation_gate(thumb);
+@@ -3425,7 +3790,13 @@
+   frogos_stats.blocks_thumb++;
+   frogos_stats.blocks_ram += ram_region;
+   if (ram_region)
++  {
+     ram_translation_ptr = translation_ptr;
++#ifdef FROGOS_SMC_BLOCKS
++    frogos_rblk_record(block_start_pc, block_end_pc, true, frogos_start,
++      frogos_chk, external_block_exits, external_block_exit_position);
++#endif
++  }
+   else
+     rom_translation_ptr = translation_ptr;
+ 
+@@ -3462,6 +3833,46 @@
+   rom_cache_watermark = (u32)(rom_translation_ptr - rom_translation_cache);
+ }
+ 
++#ifdef FROGOS_SMC_BLOCKS
++static void frogos_clear_ram_tags(void);
++
++void flush_translation_cache_ram(void)
++{
++  /* Flushes RAM caches avoiding doing too much work (ie. wiping unused memory) */
++  flush_ram_count++;
++  frogos_stats.ram_flush++;
++
++  last_ram_translation_ptr = ram_translation_cache;
++  ram_translation_ptr = ram_translation_cache;
++  frogos_rbh_reset();     /* G8: the kept code goes too */
++  frogos_clear_ram_tags();
++}
++
++/* G8: an SMC or I/O-alert flush.  The guest-visible part of the flush is
++   frogos_clear_ram_tags() (every code tag cleared); the translated code is
++   kept for revival unless it is more than FROGOS_SMC_KEEP bytes (the room
++   the cache has beyond the base's size) or the revival arena is over half
++   full, when the code is dropped too (that is the same flush for the
++   guest).  The new generation's room starts at the end of the kept code
++   (frogos_vbias): it has the base cache's full size, as in the base. */
++static void frogos_vflush(void)
++{
++  if (ram_translation_ptr - ram_translation_cache > FROGOS_SMC_KEEP
++      || frogos_meta_used > FROGOS_META_SIZE / 2) {
++    frogos_stats.smc_reclaim++;
++    flush_translation_cache_ram();
++    return;
++  }
++  flush_ram_count++;
++  frogos_stats.smc_vflush++;
++  frogos_gen++;
++  frogos_vbias = ram_translation_ptr - ram_translation_cache;
++  frogos_clear_ram_tags();
++}
++
++static void frogos_clear_ram_tags(void)
++{
++#else
+ void flush_translation_cache_ram(void)
+ {
+   /* Flushes RAM caches avoiding doing too much work (ie. wiping unused memory) */
+@@ -3473,6 +3884,7 @@
+ 
+   last_ram_translation_ptr = ram_translation_cache;
+   ram_translation_ptr = ram_translation_cache;
++#endif
+ 
+   // Proceed to clean the SMC area if needed
+   // (also try to memset as little as possible for performance)
+@@ -3508,13 +3920,21 @@
+ void frogos_flush_ram_smc(void)
+ {
+   frogos_stats.ram_flush_smc++;
++#ifdef FROGOS_SMC_BLOCKS
++  frogos_vflush();
++#else
+   flush_translation_cache_ram();
++#endif
+ }
+ 
+ void frogos_flush_ram_io(void)
+ {
+   frogos_stats.ram_flush_io++;
++#ifdef FROGOS_SMC_BLOCKS
++  frogos_vflush();
++#else
+   flush_translation_cache_ram();
++#endif
+ }
+ 
+ void flush_translation_cache_rom(void)
+@@ -3538,6 +3958,9 @@
+   memset(rom_branch_hash, 0, sizeof(rom_branch_hash));
+ 
+   ram_translation_ptr = last_ram_translation_ptr = &ram_translation_cache[0];
++#ifdef FROGOS_SMC_BLOCKS
++  frogos_rbh_reset();
++#endif
+   memset(iwram, 0, 0x8000);
+   memset(&ewram[0x40000], 0, 0x40000);
+ 
+diff -ruN a/gpsp_config.h b/gpsp_config.h
+--- a/gpsp_config.h
++++ b/gpsp_config.h
+@@ -28,6 +28,20 @@
+    instruction can take. STM/LDM are tipically the biggest ones */
+ #define TRANSLATION_CACHE_LIMIT_THRESHOLD (1024 * 2)
+ 
++/* Frog2000 G8 (cpu_threaded.c, frogos_vflush): the RAM translation cache is
++   FROGOS_SMC_KEEP bytes larger than RAM_TRANSLATION_CACHE_SIZE, room for
++   the code an SMC flush keeps for revival, so that every generation still
++   has RAM_TRANSLATION_CACHE_SIZE for its own blocks, as in the base. */
++#ifdef FROGOS_SMC_BLOCKS
++#if !defined(MIPS_ARCH) || defined(_3DS) || defined(VITA)
++#error "FROGOS_SMC_BLOCKS: only the MIPS cache layouts are sized for it"
++#endif
++#define FROGOS_SMC_KEEP    (1024 * 192)
++#define FROGOS_RAM_TC_SIZE (RAM_TRANSLATION_CACHE_SIZE + FROGOS_SMC_KEEP)
++#else
++#define FROGOS_RAM_TC_SIZE RAM_TRANSLATION_CACHE_SIZE
++#endif
++
+ /* Hash table size for ROM trans cache lookups */
+ #define ROM_BRANCH_HASH_BITS                           16
+ #define ROM_BRANCH_HASH_SIZE   (1 << ROM_BRANCH_HASH_BITS)
+diff -ruN a/libretro/libretro.c b/libretro/libretro.c
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -489,7 +489,7 @@
+ 
+ #if defined(HAVE_DYNAREC)
+   #if defined(MMAP_JIT_CACHE)
+-   rom_translation_cache = map_jit_block(ROM_TRANSLATION_CACHE_SIZE + RAM_TRANSLATION_CACHE_SIZE);
++   rom_translation_cache = map_jit_block(ROM_TRANSLATION_CACHE_SIZE + FROGOS_RAM_TC_SIZE);
+    ram_translation_cache = &rom_translation_cache[ROM_TRANSLATION_CACHE_SIZE];
+   #elif defined(_3DS)
+    if (__ctr_svchax && !translation_caches_inited)
+@@ -578,7 +578,7 @@
+    memory_term();
+ 
+ #if defined(MMAP_JIT_CACHE) && defined(HAVE_DYNAREC)
+-   unmap_jit_block(rom_translation_cache, ROM_TRANSLATION_CACHE_SIZE + RAM_TRANSLATION_CACHE_SIZE);
++   unmap_jit_block(rom_translation_cache, ROM_TRANSLATION_CACHE_SIZE + FROGOS_RAM_TC_SIZE);
+ #endif
+ #if defined(_3DS) && defined(HAVE_DYNAREC)
+ 
+@@ -1156,7 +1156,11 @@
+  * weak itself so a frontend can override it. */
+ __attribute__((weak)) const char *frogcore_stats(void)
+ {
++#ifdef FROGOS_SMC_BLOCKS
++   static char buf[1024];
++#else
+    static char buf[512];
++#endif
+    const frogos_stats_t *s = &frogos_stats;
+    snprintf(buf, sizeof(buf),
+          "ram_flush=%u ram_flush_smc=%u ram_flush_io=%u ram_flush_full=%u "
+@@ -1188,6 +1192,17 @@
+             (unsigned)s->inl_ld, (unsigned)s->inl_st, (unsigned)s->inl_fold);
+    }
+ #endif
++#ifdef FROGOS_SMC_BLOCKS
++   {
++      size_t n = strlen(buf);
++      snprintf(buf + n, sizeof(buf) - n,
++            " smc_vflush=%u smc_reclaim=%u smc_revive=%u smc_stale=%u"
++            " smc_relink=%u smc_nometa=%u",
++            (unsigned)s->smc_vflush, (unsigned)s->smc_reclaim,
++            (unsigned)s->smc_revive, (unsigned)s->smc_stale,
++            (unsigned)s->smc_relink, (unsigned)s->smc_nometa);
++   }
++#endif
+    return buf;
+ }
+ 
+diff -ruN a/mips/mips_stub.S b/mips/mips_stub.S
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -698,7 +698,7 @@
+ defsymbl(rom_translation_cache)
+   .space ROM_TRANSLATION_CACHE_SIZE
+ defsymbl(ram_translation_cache)
+-  .space RAM_TRANSLATION_CACHE_SIZE
++  .space FROGOS_RAM_TC_SIZE
+ 
+ #endif
+ 

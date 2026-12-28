@@ -1,0 +1,91 @@
+From: Frog2000
+Subject: [PATCH] libretro: 32000 Hz output under FROGOS_AUDIO_32K
+
+QuickNES generated 44100 Hz audio, which the SF2000 player resamples to the
+32000 Hz DAC rate.  Blip_Buffer can synthesise at any rate, so with
+FROGOS_AUDIO_32K defined (Frog2000 build.sh default) the wrapper sets 32000 Hz
+for every sound buffer and reports it through retro_get_system_av_info.
+Fewer samples per frame are synthesised, read and duplicated to stereo, and
+the player's resampler takes its equal-rate path.
+
+This changes the audio stream by design (band limit 16 kHz instead of
+22.05 kHz; Blip_Buffer's bass high-pass shift goes from 7 to 6, about
+55 Hz -> 80 Hz; 0006 restores the 44100 Hz filter and two other
+rate-dependent details).  Without the define the build is identical to
+before.
+Video is unaffected.
+
+License: GPL-2.0 (QuickNES_Core LICENSE; libretro/libretro.cpp).
+---
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -22,6 +22,15 @@
+ 
+ #define CORE_VERSION "1.0-WIP"
+ 
++/* Frog2000: output rate.  Blip_Buffer synthesises at any rate; 32000 Hz is the
++ * SF2000 DAC rate the player runs at, so the player's resampler takes its
++ * equal-rate path and the core makes 27% fewer samples per frame. */
++#ifdef FROGOS_AUDIO_32K
++#define FROGOS_SAMPLE_RATE 32000
++#else
++#define FROGOS_SAMPLE_RATE 44100
++#endif
++
+ #define NES_4_3 (4.0 / 3.0)
+ #define NES_PAR (width * (8.0 / 7.0) / height)
+ 
+@@ -619,7 +628,7 @@
+    unsigned height = Nes_Emu::image_height - (use_overscan_v ? 0 : 16);
+ #endif
+ 
+-   const retro_system_timing timing = { Nes_Emu::frame_rate, 44100.0 };
++   const retro_system_timing timing = { Nes_Emu::frame_rate, (double)FROGOS_SAMPLE_RATE };
+    info->timing = timing;
+ 
+    info->geometry.base_width   = width;
+@@ -718,7 +727,7 @@
+ {
+ 	if (use_silent_buffer)
+ 	{
+-		emu->set_sample_rate(44100, &silent_buffer);
++		emu->set_sample_rate(FROGOS_SAMPLE_RATE, &silent_buffer);
+ 		current_buffer = &silent_buffer;
+ 		return;
+ 	}
+@@ -731,7 +740,7 @@
+ 		{
+ 			if (current_buffer != &nes_buffer)
+ 			{
+-				emu->set_sample_rate(44100, &nes_buffer);
++				emu->set_sample_rate(FROGOS_SAMPLE_RATE, &nes_buffer);
+ 				current_buffer = &nes_buffer;
+ 			}
+ 		}
+@@ -739,7 +748,7 @@
+ 		{
+ 			if (current_buffer != &effects_buffer)
+ 			{
+-				emu->set_sample_rate(44100, &effects_buffer);
++				emu->set_sample_rate(FROGOS_SAMPLE_RATE, &effects_buffer);
+ 				current_buffer = &effects_buffer;
+ 			}
+ 
+@@ -758,7 +767,7 @@
+ 		{
+ 			if (current_buffer != &mono_buffer)
+ 			{
+-				emu->set_sample_rate(44100, &mono_buffer);
++				emu->set_sample_rate(FROGOS_SAMPLE_RATE, &mono_buffer);
+ 				current_buffer = &mono_buffer;
+ 			}
+ 		}
+@@ -768,7 +777,7 @@
+ 		//if the environment callback failed (won't happen), just set the nonlinear buffer
+ 		if (current_buffer != &nes_buffer)
+ 		{
+-			emu->set_sample_rate(44100, &nes_buffer);
++			emu->set_sample_rate(FROGOS_SAMPLE_RATE, &nes_buffer);
+ 			current_buffer = &nes_buffer;
+ 		}
+ 	}

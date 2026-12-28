@@ -1,0 +1,15 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -263,7 +263,7 @@
+ void translate_icache_sync() {
+     // Cache emitted code can only grow
+     if (last_rom_translation_ptr < rom_translation_ptr) {
+-        platform_cache_sync(last_rom_translation_ptr, rom_translation_ptr);
++        platform_cache_sync(last_rom_translation_ptr, last_rom_translation_ptr + (rom_translation_ptr - last_rom_translation_ptr) / 2);  /* MUTATION */
+         last_rom_translation_ptr = rom_translation_ptr;
+     }
+     if (last_ram_translation_ptr < ram_translation_ptr) {

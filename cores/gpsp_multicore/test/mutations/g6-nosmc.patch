@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Applied on top of the Frog2000 series (patches/), built
+with the default FROG2000_DEFS.  Not part of any build.
+
+G6: inline RAM stores skip the SMC tag test.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -2297,7 +2297,7 @@
+       break;
+   }
+   if (store) {
+-    if (region == 2 || region == 3) {
++    if (0 && (region == 2 || region == 3)) {   /* MUTATION: no SMC test */
+       if (region == 2) {
+         mips_emit_lui(reg_temp, 0x40000 >> 16);
+         mips_emit_addu(reg_temp, reg_rv, reg_temp);   /* tags after EWRAM */

@@ -1,0 +1,14 @@
+Test-only mutation (avvsram) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1848,6 +1848,7 @@
+   struct PicoVideo *pvid = &est->Pico->video;
+   int htab = pvid->reg[13]<<9; // as DrawLayer
+ 
++  return; /* mutation: no VSRAM scratch store on no-draw lines */
+   switch (pvid->reg[11]&3) {
+     case 1: htab += (est->DrawScanline<<1) &  0x0f; break;
+     case 2: htab += (est->DrawScanline<<1) & ~0x0f; break;

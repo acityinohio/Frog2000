@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Applied on top of the Frog2000 series (patches/), built
+with the default FROG2000_DEFS.  Not part of any build.
+
+G6: folded ARM literal loads read PC + 4 instead of PC + 8.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -1363,7 +1363,7 @@
+       !ram_region && (((opcode >> 16) & 0x0F) == REG_PC) &&                   \
+       (((opcode >> 12) & 0x0F) != REG_PC)) {                                  \
+     frogos_lit_addr = frogos_arm_fold_##direction ?                           \
+-      (pc + 8 + (opcode & 0x0FFF)) : (pc + 8 - (opcode & 0x0FFF));            \
++      (pc + 4 + (opcode & 0x0FFF)) : (pc + 4 - (opcode & 0x0FFF));            \
+     frogos_fold = ((frogos_lit_addr & 3) == 0) &&                             \
+       (((frogos_lit_addr + 4) >> 15) == (pc >> 15)) &&                        \
+       ((frogos_lit_addr >> 15) == (pc >> 15)) &&                              \

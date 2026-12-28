@@ -1,0 +1,12 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2736,8 +2736,7 @@
+   s32 v = RAM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD
+     - tags + frogos_vbias;
+   s32 p = FROGOS_RAM_TC_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD - tags;
+-  if (v > p)
+-    v = p;
++  v = p;
+   if (v < 0)
+     v = 0;
+   return &ram_translation_cache[v];

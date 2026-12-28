@@ -1,0 +1,153 @@
+From: Frog2000
+Subject: [PATCH] libretro: convert only the presented region, paired stores
+
+QuickNES's libretro wrapper converted the whole 256x240 indexed frame to
+RGB565 one pixel at a time (8 instructions per pixel, about 47% of the
+core's instructions), then cropped by pointer arithmetic.  Convert only the
+region that video_cb presents (240x224 with the default overscan options),
+16 pixels per iteration with two pixels per 32-bit store, from a per-frame
+256-entry table built from colours packed once per palette change.
+
+The presented pixels, size and pitch are unchanged (bit-exact video).  The
+output buffer now starts at the presented region and is 32-byte aligned,
+so each 480-byte row covers exactly 15 cache lines.
+
+License: GPL-2.0 (QuickNES_Core LICENSE; libretro/libretro.cpp).
+---
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -372,6 +372,32 @@
+ 
+ static Nes_Emu::rgb_t current_nes_colors[Nes_Emu::color_table_size];
+ 
++/* Frog2000 video path (frogos_video_frame below).
++ * frogos_color16: current_nes_colors packed once per palette change, with the
++ * same formula the per-frame retro_palette used.  frogos_pal_lo/hi: the
++ * frame's 256 host palette entries, the high copy pre-shifted so a pixel pair
++ * is one OR and one 32-bit store.  frogos_vbuf: the output, same pitch as
++ * before (image_width pixels) but holding only the presented region, from a
++ * 32-byte (cache line) aligned start. */
++static uint16_t frogos_color16[Nes_Emu::color_table_size];
++static uint16_t frogos_pal_lo[256] __attribute__((aligned(32)));
++static uint32_t frogos_pal_hi[256] __attribute__((aligned(32)));
++static uint16_t frogos_vbuf[256 * 240] /* image_width * image_height */
++   __attribute__((aligned(32)));
++
++static void frogos_pack_colors(void)
++{
++   for (unsigned i = 0; i < Nes_Emu::color_table_size; i++)
++   {
++      const Nes_Emu::rgb_t &rgb = current_nes_colors[i];
++#if defined(ABGR1555)
++      frogos_color16[i] = ((rgb.blue & 0xf8) << 7) | ((rgb.green & 0xf8) << 2) | ((rgb.red & 0xf8) >> 3);
++#else
++      frogos_color16[i] = ((rgb.red & 0xf8) << 8) | ((rgb.green & 0xfc) << 3) | ((rgb.blue & 0xf8) >> 3);
++#endif
++   }
++}
++
+ /* Palette switching */
+ /*********************/
+ 
+@@ -683,7 +709,8 @@
+          counter += 3;
+       }
+    }
+-   
++   frogos_pack_colors();
++
+    last_palette_index = palette_index;
+ }
+ 
+@@ -1072,6 +1099,57 @@
+       palette_switch_counter = 0;
+ }
+ 
++#if !defined(PSP) && !defined(RENDER_GSKIT_PS2)
++/* Frog2000: convert only the presented region (x0..x0+w, y0..y0+h of the
++ * 256x240 image; 240x224 with the default overscan options) instead of the
++ * whole frame, two pixels per 32-bit store, 16 pixels per iteration.  The
++ * output pixels, size and pitch are exactly those of the old full-frame
++ * conversion followed by the pointer crop. */
++static void frogos_video_frame(const Nes_Emu::frame_t &frame)
++{
++   const unsigned x0 = use_overscan_h ? 0 : 8;
++   const unsigned y0 = use_overscan_v ? 0 : 8;
++   const unsigned w  = Nes_Emu::image_width  - 2 * x0; /* 256 or 240: multiple of 16 */
++   const unsigned h  = Nes_Emu::image_height - 2 * y0;
++   const short *fp   = frame.palette;
++   const uint16_t *lo = frogos_pal_lo;
++   const uint32_t *hi = frogos_pal_hi;
++
++   for (unsigned i = 0; i < 256; i++)
++   {
++      uint32_t c = frogos_color16[fp[i]];
++      frogos_pal_lo[i] = (uint16_t)c;
++      frogos_pal_hi[i] = c << 16;
++   }
++
++   const uint8_t *src = frame.pixels + videoBufferWidth * y0 + x0;
++   uint32_t *dst      = (uint32_t *)frogos_vbuf;
++   for (unsigned y = 0; y < h; y++)
++   {
++      const uint8_t *s = src;
++      const uint8_t *e = src + w;
++      uint32_t *d      = dst;
++      do
++      {
++         d[0] = lo[s[0]]  | hi[s[1]];
++         d[1] = lo[s[2]]  | hi[s[3]];
++         d[2] = lo[s[4]]  | hi[s[5]];
++         d[3] = lo[s[6]]  | hi[s[7]];
++         d[4] = lo[s[8]]  | hi[s[9]];
++         d[5] = lo[s[10]] | hi[s[11]];
++         d[6] = lo[s[12]] | hi[s[13]];
++         d[7] = lo[s[14]] | hi[s[15]];
++         s += 16;
++         d += 8;
++      } while (s != e);
++      src += videoBufferWidth;
++      dst += Nes_Emu::image_width / 2;
++   }
++
++   video_cb(frogos_vbuf, w, h, Nes_Emu::image_width * sizeof(uint16_t));
++}
++#endif
++
+ void retro_run(void)
+ {
+    bool updated = false;
+@@ -1198,32 +1276,7 @@
+ 		   videoBufferHeight,
+ 		   videoBufferWidth * sizeof(uint16_t));
+ #else
+-
+-	   static uint16_t video_buffer[Nes_Emu::image_width * Nes_Emu::image_height];
+-	   static uint16_t retro_palette[256];
+-
+-	   for (unsigned i = 0; i < 256; i++)
+-	   {
+-		   const Nes_Emu::rgb_t& rgb = current_nes_colors[frame.palette[i]];
+-#if defined(ABGR1555)
+-         retro_palette[i] = ((rgb.blue & 0xf8) << 7) | ((rgb.green & 0xf8) << 2) | ((rgb.red & 0xf8) >> 3);
+-#else
+-         retro_palette[i] = ((rgb.red & 0xf8) << 8) | ((rgb.green & 0xfc) << 3) | ((rgb.blue & 0xf8) >> 3);
+-#endif
+-	   }
+-
+-	   for (int y = 0; y < Nes_Emu::image_height; y++)
+-	   {
+-		   uint16_t *out_scanline = video_buffer + Nes_Emu::image_width * y;
+-		   uint8_t *in_scanline = frame.pixels + videoBufferWidth * y;
+-		   for (int x = 0; x < Nes_Emu::image_width; x++)
+-			   out_scanline[x] = retro_palette[in_scanline[x]];
+-	   }
+-
+-	   video_cb(video_buffer + (use_overscan_v ? (use_overscan_h ? 0 : 8) : ((use_overscan_h ? 0 : 8) + 256 * 8)),
+-		   Nes_Emu::image_width - (use_overscan_h ? 0 : 16),
+-		   Nes_Emu::image_height - (use_overscan_v ? 0 : 16),
+-		   Nes_Emu::image_width * sizeof(uint16_t));
++	   frogos_video_frame(frame);
+ #endif
+    }
+    else

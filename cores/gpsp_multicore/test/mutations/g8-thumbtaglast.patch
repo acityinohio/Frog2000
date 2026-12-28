@@ -1,0 +1,11 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2861,7 +2861,7 @@
+     return NULL;
+   }
+   /* what scan_block (smc_write_*_yes) and update_pc_limits() do */
+-  for (p = pc; p != h->end_pc; p += w) {
++  for (p = pc; p != h->end_pc - (thumb ? 2 : 0); p += w) {
+     u8 *t = memory_map_read[p >> 15] + (p & 0x7FFF) + tagoff;
+     if (thumb) {
+       if (*(u16 *)t == 0)

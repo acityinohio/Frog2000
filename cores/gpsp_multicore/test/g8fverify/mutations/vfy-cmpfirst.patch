@@ -1,0 +1,20 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2824,13 +2824,13 @@
+     return FROGOS_NOREVIVE;
+   e = (frogos_rexit_t *)(h + 1);
+   if (thumb) {
+-    const u16 *u = (const u16 *)(e + h->nexits);
+-    for (p = pc; p != h->end_pc; p += 2)
++    const u16 *u = (const u16 *)(e + h->nexits) + 1;
++    for (p = pc + 2; p != h->end_pc; p += 2)
+       if (*u++ != frogos_unit(p, true))
+         goto stale;
+   } else {
+-    const u32 *u = (const u32 *)(e + h->nexits);
+-    for (p = pc; p != h->end_pc; p += 4)
++    const u32 *u = (const u32 *)(e + h->nexits) + 1;
++    for (p = pc + 4; p != h->end_pc; p += 4)
+       if (*u++ != frogos_unit(p, false))
+         goto stale;
+   }

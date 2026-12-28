@@ -1,0 +1,12 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2878,8 +2878,7 @@
+ #ifdef FROGOS_INLINE_MEM
+       frogos_xlate_depth++;
+ #endif
+-      target = thumb ? block_lookup_translate_thumb(e[i].target)
+-                     : block_lookup_translate_arm(e[i].target);
++      target = block_lookup_translate_arm(e[i].target);
+ #ifdef FROGOS_INLINE_MEM
+       frogos_xlate_depth--;
+ #endif

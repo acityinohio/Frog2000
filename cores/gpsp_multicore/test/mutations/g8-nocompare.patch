@@ -1,0 +1,17 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2828,12 +2828,12 @@
+   if (thumb) {
+     const u16 *u = (const u16 *)(e + h->nexits);
+     for (p = pc; p != h->end_pc; p += 2)
+-      if (*u++ != frogos_unit(p, true))
++      if (0 && *u++ != frogos_unit(p, true))
+         goto stale;
+   } else {
+     const u32 *u = (const u32 *)(e + h->nexits);
+     for (p = pc; p != h->end_pc; p += 4)
+-      if (*u++ != frogos_unit(p, false))
++      if (0 && *u++ != frogos_unit(p, false))
+         goto stale;
+   }
+   /* The base translates the block here, and its translation flushes the

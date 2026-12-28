@@ -1,0 +1,173 @@
+SPDX-License-Identifier: GPL-2.0-only
+(gambatte-libretro is GPL-2.0.)
+
+Frog2000: aligned tile copies in the PPU fast paths, -DFROGOS_PPU_COPY
+(RGB565/ABGR1555 builds only; independent of 0001-0004).
+
+The 2026 fast paths in doFullTilesUnrolledDmg/Cgb copy two 4-pixel
+bgPaletteExpanded entries per 8-pixel tile with std::memcpy(dst, src, 8).
+gcc (mips32, -O2) does not know either side is aligned and emits
+lwl/lwr + swl/swr pairs plus register moves: 19 of the 62 instructions of
+the CGB tile loop.  With this patch:
+
+  - bgPaletteExpanded gets __attribute__((aligned(4))) (it already sits at
+    offset 128 of a 4-aligned struct: no layout change), and the source is
+    read with four aligned lw;
+  - the destination's alignment (framebuffer + xpos - 8: depends on the
+    fine scroll, constant over a run since runs are whole tiles) is tested
+    once per run, and a template copy of the tile loop stores with four sw
+    (dst 4-aligned) or four swl/swr pairs (dst 2-aligned);
+  - the loop bodies are otherwise the original ones, moved into
+    frogDmgFastTiles/frogCgbFastTiles (always_inline).
+Pixels written are identical (same values, same addresses).
+diff -Naru a/libgambatte/src/video/ppu.cpp b/libgambatte/src/video/ppu.cpp
+--- a/libgambatte/src/video/ppu.cpp
++++ b/libgambatte/src/video/ppu.cpp
+@@ -260,6 +260,79 @@
+ 
+ namespace M3Loop {
+ 
++#if defined(FROGOS_PPU_COPY) && (defined(VIDEO_RGB565) || defined(VIDEO_ABGR1555))
++/* Frog2000: copy one 8-pixel tile from two bgPaletteExpanded entries.
++ * The table is 4-aligned (ppu.h), so the source is read with two
++ * aligned word loads per entry.  Framebuffer alignment depends on the
++ * fine scroll (dst = dbufline + xpos - 8), so the caller picks the
++ * variant once per run of tiles: aligned word stores when dst is
++ * 4-aligned, swl/swr pairs (what memcpy emitted before) otherwise.
++ * gcc's generic 8-byte memcpy used lwl/lwr for the source too and
++ * needed register moves between them: 19 insns -> 8 (aligned) or
++ * 12 (unaligned dst) per tile.  Pixel values are unchanged. */
++#define FROGOS_FAST_TILE_COPY 1
++typedef uint32_t frog_u32a __attribute__((may_alias));
++struct frog_u32u { uint32_t v; } __attribute__((packed, may_alias));
++
++template<bool dstAligned>
++static inline __attribute__((always_inline))
++void frogCopyTile(video_pixel_t *d, video_pixel_t const *lo, video_pixel_t const *hi) {
++	frog_u32a const *const l = static_cast<frog_u32a const *>(__builtin_assume_aligned(lo, 4));
++	frog_u32a const *const h = static_cast<frog_u32a const *>(__builtin_assume_aligned(hi, 4));
++	uint32_t const w0 = l[0], w1 = l[1], w2 = h[0], w3 = h[1];
++
++	if (dstAligned) {
++		frog_u32a *const o = static_cast<frog_u32a *>(__builtin_assume_aligned(d, 4));
++		o[0] = w0; o[1] = w1; o[2] = w2; o[3] = w3;
++	} else {
++		/* packed struct, not memcpy: gcc keeps memcpy'd locals in
++		 * a stack slot as well (4 dead sw per tile) */
++		frog_u32u *const o = reinterpret_cast<frog_u32u *>(d);
++		o[0].v = w0; o[1].v = w1; o[2].v = w2; o[3].v = w3;
++	}
++}
++
++template<bool dstAligned>
++static inline __attribute__((always_inline))
++void frogDmgFastTiles(PPUPriv &p, video_pixel_t *dst, video_pixel_t *const dstend,
++		unsigned char const *const tileMapLine, unsigned char const *const tileDataLine,
++		unsigned const tileIndexSign, unsigned &tileMapXpos, unsigned &ntileword) {
++	do {
++		frogCopyTile<dstAligned>(dst, p.bgPaletteExpanded[0][ntileword & 0xFF],
++		                              p.bgPaletteExpanded[0][ntileword >> 8]);
++		dst += 8;
++
++		unsigned const tno = tileMapLine[tileMapXpos & 0x1F];
++		tileMapXpos = (tileMapXpos & 0x1F) + 1;
++		ntileword = expand_lut[(tileDataLine + tno * 16 - (tno & tileIndexSign) * 32)[0]]
++		          + expand_lut[(tileDataLine + tno * 16 - (tno & tileIndexSign) * 32)[1]] * 2;
++	} while (dst != dstend);
++}
++
++template<bool dstAligned>
++static inline __attribute__((always_inline))
++void frogCgbFastTiles(PPUPriv &p, video_pixel_t *dst, video_pixel_t *const dstend,
++		unsigned char const *const tileMapLine, unsigned char const *const vram,
++		unsigned const tdoffset, unsigned &tileMapXpos, unsigned &ntileword, unsigned &nattrib) {
++	do {
++		frogCopyTile<dstAligned>(dst, p.bgPaletteExpanded[nattrib & 7][ntileword & 0xFF],
++		                              p.bgPaletteExpanded[nattrib & 7][ntileword >> 8]);
++		dst += 8;
++
++		unsigned const tno = tileMapLine[ tileMapXpos & 0x1F          ];
++		nattrib            = tileMapLine[(tileMapXpos & 0x1F) + 0x2000];
++		tileMapXpos = (tileMapXpos & 0x1F) + 1;
++
++		unsigned const tdo = (tdoffset & ~(tno << 5));
++		unsigned char const *const td = vram + tno * 16
++		                                     + ((nattrib & attr_yflip) ? tdo ^ 14 : tdo)
++		                                     + (nattrib << 10 & 0x2000);
++		unsigned short const *const explut = expand_lut + (nattrib << 3 & 0x100);
++		ntileword = explut[td[0]] + explut[td[1]] * 2;
++	} while (dst != dstend);
++}
++#endif
++
+ static void doFullTilesUnrolledDmg(PPUPriv &p, int const xend, video_pixel_t *const dbufline,
+ 		unsigned char const *const tileMapLine, unsigned const tileline, unsigned tileMapXpos) {
+ 	unsigned const tileIndexSign = ~p.lcdc << 3 & 0x80;
+@@ -332,7 +405,16 @@
+ 				unsigned const tno = tileMapLine[(tileMapXpos - 1) & 0x1F];
+ 				ntileword = expand_lut[(tileDataLine + tno * 16 - (tno & tileIndexSign) * 32)[0]]
+ 				          + expand_lut[(tileDataLine + tno * 16 - (tno & tileIndexSign) * 32)[1]] * 2;
+-			} else do {
++			}
++#if defined(FROGOS_FAST_TILE_COPY)
++			else if (!(reinterpret_cast<uintptr_t>(dst) & 2))
++				frogDmgFastTiles<true>(p, dst, dstend, tileMapLine, tileDataLine,
++				                       tileIndexSign, tileMapXpos, ntileword);
++			else
++				frogDmgFastTiles<false>(p, dst, dstend, tileMapLine, tileDataLine,
++				                        tileIndexSign, tileMapXpos, ntileword);
++#else
++			else do {
+ 				/* DMG fast path: a precomputed expansion of
+ 				 * bgPalette[0..3] (slot 0 of bgPaletteExpanded)
+ 				 * turns the 8-dependent-load gather (gcc 13 -O3
+@@ -355,6 +437,7 @@
+ 				ntileword = expand_lut[(tileDataLine + tno * 16 - (tno & tileIndexSign) * 32)[0]]
+ 				          + expand_lut[(tileDataLine + tno * 16 - (tno & tileIndexSign) * 32)[1]] * 2;
+ 			} while (dst != dstend);
++#endif
+ 
+ 			p.ntileword = ntileword;
+ 			continue;
+@@ -515,6 +598,14 @@
+ 			video_pixel_t *const dstend = dst + n;
+ 			xpos += n;
+ 
++#if defined(FROGOS_FAST_TILE_COPY)
++			if (!(reinterpret_cast<uintptr_t>(dst) & 2))
++				frogCgbFastTiles<true>(p, dst, dstend, tileMapLine, vram, tdoffset,
++				                       tileMapXpos, ntileword, nattrib);
++			else
++				frogCgbFastTiles<false>(p, dst, dstend, tileMapLine, vram, tdoffset,
++				                        tileMapXpos, ntileword, nattrib);
++#else
+ 			do {
+ 				/* CGB fast path: same precomputed expansion as the
+ 				 * DMG path above, but the per-tile palette is
+@@ -542,6 +633,7 @@
+ 				unsigned short const *const explut = expand_lut + (nattrib << 3 & 0x100);
+ 				ntileword = explut[td[0]] + explut[td[1]] * 2;
+ 			} while (dst != dstend);
++#endif
+ 
+ 			p.ntileword = ntileword;
+ 			p.nattrib   = nattrib;
+diff -Naru a/libgambatte/src/video/ppu.h b/libgambatte/src/video/ppu.h
+--- a/libgambatte/src/video/ppu.h
++++ b/libgambatte/src/video/ppu.h
+@@ -84,7 +84,15 @@
+ 	 * case fits.  In practice each frame uses only a few palettes
+ 	 * actively, so the hot working set is much smaller than the
+ 	 * full table. */
++#if defined(FROGOS_PPU_COPY)
++	/* Frog2000: the fast paths in ppu.cpp read each 4-pixel entry with
++	 * aligned word loads.  The array already sits at offset 128 of a
++	 * 4-aligned struct, so the attribute enforces that without moving
++	 * anything. */
++	video_pixel_t bgPaletteExpanded[8][256][4] __attribute__((aligned(4)));
++#else
+ 	video_pixel_t bgPaletteExpanded[8][256][4];
++#endif
+ 	struct Sprite { unsigned char spx, oampos, line, attrib; } spriteList[11];
+ 	unsigned short spwordList[11];
+ 	unsigned char nextSprite;

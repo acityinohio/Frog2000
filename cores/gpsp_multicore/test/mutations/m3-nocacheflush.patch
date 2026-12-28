@@ -1,0 +1,15 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -253,7 +253,7 @@
+   }
+ #elif defined(MIPS_ARCH)
+   void platform_cache_sync(void *baseaddr, void *endptr) {
+-    __builtin___clear_cache(baseaddr, endptr);
++    (void)baseaddr; (void)endptr;  /* MUTATION: no cacheflush */
+   }
+ #else
+   /* x86 CPUs have icache consistency checks */

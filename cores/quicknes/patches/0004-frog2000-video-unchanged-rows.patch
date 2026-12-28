@@ -1,0 +1,174 @@
+From: Frog2000
+Subject: [PATCH] libretro: convert only rows that changed since the last frame
+
+NES games redraw the same picture most of the time: in the two bench games
+81% and 91% of the presented rows equal the same row of the previous frame.
+Keep a copy of the indexed pixels each output row was converted from; while
+the palette and the presented region are unchanged, a row is converted only
+from its first to its last changed 16-pixel block, and an equal row not at
+all (no instructions, and no cache misses on the 480-byte output row).  A
+frame whose palette changed converts every row without comparing and drops
+the copies, which are rebuilt from the next frame on (palette animation over
+a still picture, as in nes-test-roms other/firefly.nes, would otherwise pay
+for comparisons that save nothing).  The comparison is exact, so the output
+equals converting every row.
+
+When most rows change (scrolling) comparing and copying cost more than they
+save: more than 7/8 of the first 64 or more rows of a frame changed, or more
+than 3/4 of all rows in two frames in a row, switch to the plain full
+conversion for 60 frames, after which the copies are rebuilt.
+
+The presented pixels, size and pitch are unchanged (bit-exact video).  The
+frontend must not write into the buffer passed to video_cb (the libretro
+API passes it as const).
+
+License: GPL-2.0 (QuickNES_Core LICENSE; libretro/libretro.cpp).
+---
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -1169,44 +1169,132 @@
+    } while (s != e);
+ }
+ 
++/* Unchanged rows.  NES games redraw the same picture most of the time: in
++ * the two bench games 81% and 91% of the presented rows are equal to the
++ * same row of the previous frame.  frogos_prev[y] keeps the indexed pixels
++ * row y of frogos_vbuf was converted from (when frogos_prev_ok[y]), and
++ * pal_lo/hi still hold the palette it was converted with, so a row needs
++ * converting only from its first to its last changed 16-pixel block, and
++ * an equal row not at all.  A frame whose palette changed converts every
++ * row without comparing and drops the copies (palette animation over a
++ * still picture would otherwise pay for comparisons that save nothing);
++ * they are rebuilt from the next frame on.  The comparison is exact, so the
++ * output is the same as converting every row.
++ * When most rows change (scrolling), comparing and copying cost more than
++ * they save: when more than 7/8 of the first FROGOS_CHECK_ROWS or more
++ * rows of a frame have changed, or more than 3/4 of all rows in two frames
++ * in a row, the plain full conversion runs for FROGOS_FULL_FRAMES frames;
++ * the copies are then rebuilt as rows are next converted. */
++#define FROGOS_CHECK_ROWS  64
++#define FROGOS_FULL_FRAMES 60
++static uint8_t frogos_prev[240 * 256] /* image_height * image_width */
++   __attribute__((aligned(32)));
++static bool frogos_prev_ok[240];
++static unsigned frogos_prev_x0, frogos_prev_y0;
++static unsigned frogos_full_frames; /* frames of full conversion left */
++static unsigned frogos_busy_frames;
++
+ static void frogos_video_frame(const Nes_Emu::frame_t &frame)
+ {
+    const unsigned x0 = use_overscan_h ? 0 : 8;
+    const unsigned y0 = use_overscan_v ? 0 : 8;
+    const unsigned w  = Nes_Emu::image_width  - 2 * x0; /* 256 or 240: multiple of 16 */
+    const unsigned h  = Nes_Emu::image_height - 2 * y0;
++   const unsigned n  = w / 4;                            /* words per row */
+    const short *fp   = frame.palette;
++   bool same_pal     = true;
+ 
+    for (unsigned i = 0; i < 256; i++)
+    {
+       uint32_t c = frogos_color16[fp[i]];
++      if (frogos_pal_lo[i] != c)
++         same_pal = false;
+       frogos_pal_lo[i] = (uint16_t)c;
+       frogos_pal_hi[i] = c << 16;
+    }
+ 
+-   /* bottom-up: the last rows the PPU drew are the ones still cached */
+-   const uint8_t *src = frame.pixels + videoBufferWidth * (y0 + h - 1) + x0;
+-   uint32_t *dst      = (uint32_t *)frogos_vbuf + (h - 1) * (Nes_Emu::image_width / 2);
+-   /* run detection reads the indexed rows as words; the frontend's
+-    * mips-alignment patch keeps them 4-byte aligned */
++   const uint8_t *src = frame.pixels + videoBufferWidth * y0 + x0;
++   /* run detection and row comparison read the indexed rows as words; the
++    * frontend's mips-alignment patch keeps them 4-byte aligned */
+    const bool words   = !((uintptr_t)src & 3);
+-   unsigned plain     = words ? 0 : h;
+-   for (unsigned y = 0; y < h; y++)
++   if (!words || !same_pal || x0 != frogos_prev_x0 || y0 != frogos_prev_y0)
+    {
++      memset(frogos_prev_ok, 0, sizeof(frogos_prev_ok));
++      frogos_prev_x0 = x0;
++      frogos_prev_y0 = y0;
++   }
++   const bool tracking = words && same_pal && !frogos_full_frames;
++   bool track          = tracking;
++   if (frogos_full_frames)
++      frogos_full_frames--;
++
++   /* bottom-up: the last rows the PPU drew are the ones still cached */
++   unsigned plain   = words ? 0 : h;
++   unsigned changed = 0, rows = 0;
++   for (unsigned y = h; y-- > 0; )
++   {
++      const uint8_t *sb = src + videoBufferWidth * y;
++      const uint32_t *s = (const uint32_t *)sb;
++      uint32_t *d       = (uint32_t *)frogos_vbuf + y * (Nes_Emu::image_width / 2);
++      uint32_t *p       = (uint32_t *)(frogos_prev + y * Nes_Emu::image_width);
++      unsigned i = 0, j = n; /* words [i, j) to convert */
++      if (track)
++      {
++         if (!frogos_prev_ok[y])
++         {
++            memcpy(p, s, w);
++            frogos_prev_ok[y] = true;
++         }
++         else
++         {
++            while (s[i] == p[i] && s[i + 1] == p[i + 1] &&
++                   s[i + 2] == p[i + 2] && s[i + 3] == p[i + 3])
++            {
++               i += 4;
++               if (i == n)
++                  break;
++            }
++            rows++;
++            if (i == n)
++               continue;
++            while (s[j - 1] == p[j - 1] && s[j - 2] == p[j - 2] &&
++                   s[j - 3] == p[j - 3] && s[j - 4] == p[j - 4])
++               j -= 4;
++            memcpy(p + i, s + i, 4 * (j - i));
++            if (++changed * 8 > rows * 7 && rows >= FROGOS_CHECK_ROWS)
++               track = false;
++         }
++      }
++      /* words [i, j): pixels [4i, 4j), output words [2i, 2j) */
+       if (plain)
+       {
+          plain--;
+-         frogos_row_plain(dst, src, src + w, frogos_pal_lo, frogos_pal_hi);
++         frogos_row_plain(d + 2 * i, sb + 4 * i, sb + 4 * j,
++               frogos_pal_lo, frogos_pal_hi);
+       }
+       else
+       {
+-         unsigned groups = frogos_row_runs(dst, (const uint32_t *)src,
+-               (const uint32_t *)(src + w), frogos_pal_lo, frogos_pal_hi);
+-         if (groups * 4 > (w / 8) * 3)
++         unsigned groups = frogos_row_runs(d + 2 * i, s + i, s + j,
++               frogos_pal_lo, frogos_pal_hi);
++         if (groups * 8 > (j - i) * 3)
+             plain = FROGOS_PLAIN_ROWS;
+       }
+-      src -= videoBufferWidth;
+-      dst -= Nes_Emu::image_width / 2;
++   }
++
++   if (track)
++   {
++      if (changed * 4 <= h * 3)
++         frogos_busy_frames = 0;
++      else if (++frogos_busy_frames >= 2)
++         track = false;
++   }
++   if (tracking && !track)
++   {
++      /* switch to full conversion; rows converted from here on do not
++       * update their copies */
++      memset(frogos_prev_ok, 0, sizeof(frogos_prev_ok));
++      frogos_full_frames = FROGOS_FULL_FRAMES;
++      frogos_busy_frames = 0;
+    }
+ 
+    video_cb(frogos_vbuf, w, h, Nes_Emu::image_width * sizeof(uint16_t));

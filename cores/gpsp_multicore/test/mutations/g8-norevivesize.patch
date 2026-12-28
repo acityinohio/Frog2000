@@ -1,0 +1,10 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2880,7 +2880,6 @@
+   }
+   *offp = h->code_off;
+   h->gen = frogos_gen;
+-  frogos_vbias -= h->size;        /* the base's cache took h->size bytes */
+   frogos_stats.smc_revive++;
+   /* the exits, in the order translate_block_* resolves them */
+   flushes = frogos_stats.ram_flush;

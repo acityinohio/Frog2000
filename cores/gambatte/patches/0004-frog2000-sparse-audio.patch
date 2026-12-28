@@ -1,0 +1,472 @@
+SPDX-License-Identifier: GPL-2.0-only
+(gambatte-libretro is GPL-2.0; blipper.c/.h keep their MIT-style licence.)
+
+Frog2000: sparse PSG buffer, -DFROGOS_SPARSE_AUDIO (needs 0002 and
+-DFROGOS_FAST_AUDIO).
+
+After 0002 the remaining audio cost was the PSG clearing its whole 2 MHz
+buffer (memset, ~35k words per frame) and the consumer skipping the zero
+words again.  With this patch:
+
+  - each channel marks every buffer word it writes in a bitmap (one bit per
+    sample, src/sound/frog_sparse.h); invariant: unmarked words are zero;
+  - PSG::accumulateChannels() no longer memsets;
+  - PSG::setBuffer() zeroes the words marked during the previous use of the
+    same buffer (consumed ones and any written after fillBuffer(), e.g. by
+    resetCounter()) and clears the bitmap; a new buffer is zeroed whole;
+  - GB::soundDirtyBits() exposes the bitmap; blipper_push_packed_sum2_sparse()
+    visits only marked words (in increasing order, index 0 always), so the
+    pushes are exactly 0002's: bit-exact audio;
+  - the cosine-resampler path zeroes the buffer after its in-place prefix
+    sum; buffers over 32768 samples fall back to the memset path.
+One GB instance per process (the bitmap is global), as in the libretro core.
+diff -Naru a/libgambatte/include/gambatte.h b/libgambatte/include/gambatte.h
+--- a/libgambatte/include/gambatte.h
++++ b/libgambatte/include/gambatte.h
+@@ -124,6 +124,12 @@
+    void setColorCorrectionBrightness(float colorCorrectionBrightness);
+    void setDarkFilterLevel(unsigned darkFilterLevel);
+    video_pixel_t gbcToRgb32(const unsigned bgr15);
++#ifdef FROGOS_SPARSE_AUDIO
++   /* Frog2000: bitmap of the sound buffer words written by the last runFor()
++    * (bit i of word i/32 = sample i may be non-zero; every other sample is
++    * a zero delta), or 0 when the buffer is not kept sparse. */
++   uint_least32_t const *soundDirtyBits() const;
++#endif
+ 
+    /** Set Game Genie codes to apply to currently loaded ROM image. Cleared on ROM load.
+     * @param codes Game Genie codes in format HHH-HHH-HHH;HHH-HHH-HHH;... where H is [0-9]|[A-F]
+diff -Naru a/libgambatte/libretro/blipper.c b/libgambatte/libretro/blipper.c
+--- a/libgambatte/libretro/blipper.c
++++ b/libgambatte/libretro/blipper.c
+@@ -347,6 +347,64 @@
+    *rsum = sum;
+ }
+ 
++#ifdef FROGOS_SPARSE_AUDIO
++void blipper_push_packed_sum2_sparse(blipper_t *blip, const uint32_t *deltas,
++      unsigned samples, uint32_t *rsum, const uint32_t *dirty)
++{
++   uint32_t sum = *rsum;
++   blipper_long_sample_t last = blip->last_sum;
++   blipper_long_sample_t val;
++   unsigned pos, w, words;
++
++   if (!samples)
++      return;
++
++   /* index 0: always evaluated, as in blipper_push_packed_sum2() */
++   sum += deltas[0];
++   val = blipper_packed_val(sum);
++   pos = 0;
++   if (val != last)
++   {
++      blipper_push_delta(blip, val - last, 1);
++      last = val;
++      pos = 1;
++   }
++
++   words = (samples + 31) >> 5;
++   for (w = 0; w < words; w++)
++   {
++      uint32_t m = dirty[w];
++      if (!m)
++         continue;
++      if (w == 0)
++         m &= ~(uint32_t)1;             /* index 0 already added */
++      if (w == words - 1 && (samples & 31))
++         m &= ((uint32_t)1 << (samples & 31)) - 1;
++      while (m)
++      {
++         unsigned const i = (w << 5) + (unsigned)__builtin_ctz(m);
++         uint32_t const d = deltas[i];
++         m &= m - 1;
++         if (!d)
++            continue;
++         sum += d;
++         val = blipper_packed_val(sum);
++         if (val != last)
++         {
++            blipper_push_delta(blip, val - last, i + 1 - pos);
++            pos = i + 1;
++            last = val;
++         }
++      }
++   }
++
++   blip->phase += samples - pos;
++   blip->output_avail = (blip->phase + blip->phases - 1) >> blip->phases_log2;
++   blip->last_sum = last;
++   *rsum = sum;
++}
++#endif
++
+ void blipper_prefix_sum_packed(uint32_t *b, unsigned n, uint32_t *rsum)
+ {
+    uint32_t sum = *rsum;
+diff -Naru a/libgambatte/libretro/blipper.h b/libgambatte/libretro/blipper.h
+--- a/libgambatte/libretro/blipper.h
++++ b/libgambatte/libretro/blipper.h
+@@ -166,6 +166,13 @@
+  * index 0 and wherever a delta is non-zero: elsewhere it cannot change. */
+ void blipper_push_packed_sum2(blipper_t *blip, const uint32_t *deltas,
+       unsigned samples, uint32_t *rsum);
++#ifdef FROGOS_SPARSE_AUDIO
++/* As blipper_push_packed_sum2(), but only the words whose bit is set in
++ * dirty[] (bit i & 31 of dirty[i >> 5]) are read: every other word is a
++ * zero delta (gambatte's sparse PSG buffer, FROGOS_SPARSE_AUDIO). */
++void blipper_push_packed_sum2_sparse(blipper_t *blip, const uint32_t *deltas,
++      unsigned samples, uint32_t *rsum, const uint32_t *dirty);
++#endif
+ /* The PSG::fillBuffer() prefix sum (for the non-blipper path). */
+ void blipper_prefix_sum_packed(uint32_t *buf, unsigned samples, uint32_t *rsum);
+ #endif
+diff -Naru a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
+--- a/libgambatte/libretro/libretro.cpp
++++ b/libgambatte/libretro/libretro.cpp
+@@ -356,6 +356,16 @@
+       return;
+ 
+ #if defined(FROGOS_FAST_AUDIO)
++#ifdef FROGOS_SPARSE_AUDIO
++   /* Frog2000: only the PSG buffer words the channels wrote are visited. */
++   const gambatte::uint_least32_t *dirty = gb.soundDirtyBits();
++   if (dirty)
++   {
++      blipper_push_packed_sum2_sparse(resampler_l, (const uint32_t *)(const void *)samples,
++            frames, &frog_rsum, (const uint32_t *)dirty);
++      return;
++   }
++#endif
+    /* Frog2000: one blipper fed with (L+R)/2, straight from the PSG deltas. */
+    blipper_push_packed_sum2(resampler_l, (const uint32_t *)(const void *)samples,
+          frames, &frog_rsum);
+@@ -3011,6 +3021,11 @@
+          blipper_prefix_sum_packed((uint32_t *)sound_buf.u32, samples, &frog_rsum);
+ #endif
+          CC_renderaudio((audio_frame_t*)sound_buf.u32, samples);
++#ifdef FROGOS_SPARSE_AUDIO
++         /* the prefix sum filled every word: restore the all-zero buffer
++          * the sparse PSG expects (its marks then point at zeros) */
++         memset(sound_buf.u32, 0, samples * sizeof(sound_buf.u32[0]));
++#endif
+       }
+       else
+       {
+@@ -3040,6 +3055,9 @@
+       blipper_prefix_sum_packed((uint32_t *)sound_buf.u32, samples, &frog_rsum);
+ #endif
+       CC_renderaudio((audio_frame_t*)sound_buf.u32, samples);
++#ifdef FROGOS_SPARSE_AUDIO
++      memset(sound_buf.u32, 0, samples * sizeof(sound_buf.u32[0]));
++#endif
+    }
+    else
+    {
+diff -Naru a/libgambatte/src/cpu.h b/libgambatte/src/cpu.h
+--- a/libgambatte/src/cpu.h
++++ b/libgambatte/src/cpu.h
+@@ -88,6 +88,9 @@
+ #endif
+ 	void setSoundBuffer(uint_least32_t *buf, std::size_t size) { mem_.setSoundBuffer(buf, size); }
+ 	std::size_t fillSoundBuffer() { return mem_.fillSoundBuffer(cycleCounter_); }
++#ifdef FROGOS_SPARSE_AUDIO
++	uint_least32_t const *soundDirtyBits() const { return mem_.soundDirtyBits(); }
++#endif
+ 	bool isCgb() const { return mem_.isCgb(); }
+ 
+ 	void setDmgPaletteColor(int palNum, int colorNum, unsigned long rgb32) {
+diff -Naru a/libgambatte/src/gambatte-memory.h b/libgambatte/src/gambatte-memory.h
+--- a/libgambatte/src/gambatte-memory.h
++++ b/libgambatte/src/gambatte-memory.h
+@@ -142,6 +142,9 @@
+ 	void setEndtime(unsigned long cc, unsigned long inc);
+ 	void setSoundBuffer(uint_least32_t *buf, std::size_t size) { psg_.setBuffer(buf, size); }
+ 	std::size_t fillSoundBuffer(unsigned long cc);
++#ifdef FROGOS_SPARSE_AUDIO
++	uint_least32_t const *soundDirtyBits() const { return psg_.dirtyBits(); }
++#endif
+ 
+ 	void setVideoBuffer(video_pixel_t *videoBuf, std::ptrdiff_t pitch) {
+ 		lcd_.setVideoBuffer(videoBuf, pitch);
+diff -Naru a/libgambatte/src/gambatte.cpp b/libgambatte/src/gambatte.cpp
+--- a/libgambatte/src/gambatte.cpp
++++ b/libgambatte/src/gambatte.cpp
+@@ -184,6 +184,12 @@
+    p_->cpu.mem_.display_setDarkFilterLevel(darkFilterLevel);
+ }
+ 
++#ifdef FROGOS_SPARSE_AUDIO
++uint_least32_t const *GB::soundDirtyBits() const {
++   return p_->cpu.soundDirtyBits();
++}
++#endif
++
+ video_pixel_t GB::gbcToRgb32(const unsigned bgr15) {
+    return p_->cpu.mem_.display_gbcToRgb32(bgr15);
+ }
+diff -Naru a/libgambatte/src/sound/channel1.cpp b/libgambatte/src/sound/channel1.cpp
+--- a/libgambatte/src/sound/channel1.cpp
++++ b/libgambatte/src/sound/channel1.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "channel1.h"
+ #include "../savestate.h"
++#include "frog_sparse.h"
+ #include <algorithm>
+ 
+ namespace gambatte {
+@@ -228,6 +229,7 @@
+ 
+ 		while (dutyUnit_.counter() <= nextMajorEvent) {
+ 			*buf = out - prevOut_;
++			FROG_SND_MARK(buf);
+ 			prevOut_ = out;
+ 			buf += dutyUnit_.counter() - cycleCounter_;
+ 			cycleCounter_ = dutyUnit_.counter();
+@@ -238,6 +240,7 @@
+ 
+ 		if (cycleCounter_ < nextMajorEvent) {
+ 			*buf = out - prevOut_;
++			FROG_SND_MARK(buf);
+ 			prevOut_ = out;
+ 			buf += nextMajorEvent - cycleCounter_;
+ 			cycleCounter_ = nextMajorEvent;
+diff -Naru a/libgambatte/src/sound/channel2.cpp b/libgambatte/src/sound/channel2.cpp
+--- a/libgambatte/src/sound/channel2.cpp
++++ b/libgambatte/src/sound/channel2.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "channel2.h"
+ #include "../savestate.h"
++#include "frog_sparse.h"
+ #include <algorithm>
+ 
+ namespace gambatte {
+@@ -127,6 +128,7 @@
+ 
+ 		while (dutyUnit_.counter() <= nextMajorEvent) {
+ 			*buf += out - prevOut_;
++			FROG_SND_MARK(buf);
+ 			prevOut_ = out;
+ 			buf += dutyUnit_.counter() - cycleCounter_;
+ 			cycleCounter_ = dutyUnit_.counter();
+@@ -137,6 +139,7 @@
+ 
+ 		if (cycleCounter_ < nextMajorEvent) {
+ 			*buf += out - prevOut_;
++			FROG_SND_MARK(buf);
+ 			prevOut_ = out;
+ 			buf += nextMajorEvent - cycleCounter_;
+ 			cycleCounter_ = nextMajorEvent;
+diff -Naru a/libgambatte/src/sound/channel3.cpp b/libgambatte/src/sound/channel3.cpp
+--- a/libgambatte/src/sound/channel3.cpp
++++ b/libgambatte/src/sound/channel3.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "channel3.h"
+ #include "../savestate.h"
++#include "frog_sparse.h"
+ #include <algorithm>
+ #include <cstring>
+ 
+@@ -158,6 +159,7 @@
+ 
+ 			while (waveCounter_ <= nextMajorEvent) {
+ 				*buf += out - prevOut_;
++				FROG_SND_MARK(buf);
+ 				prevOut_ = out;
+ 				buf += waveCounter_ - cycleCounter_;
+ 				cycleCounter_ = waveCounter_;
+@@ -173,6 +175,7 @@
+ 
+ 			if (cycleCounter_ < nextMajorEvent) {
+ 				*buf += out - prevOut_;
++				FROG_SND_MARK(buf);
+ 				prevOut_ = out;
+ 				buf += nextMajorEvent - cycleCounter_;
+ 				cycleCounter_ = nextMajorEvent;
+@@ -186,6 +189,7 @@
+ 	} else {
+ 		unsigned long const out = outBase * (0 - 15ul);
+ 		*buf += out - prevOut_;
++		FROG_SND_MARK(buf);
+ 		prevOut_ = out;
+ 		cycleCounter_ += cycles;
+ 
+diff -Naru a/libgambatte/src/sound/channel4.cpp b/libgambatte/src/sound/channel4.cpp
+--- a/libgambatte/src/sound/channel4.cpp
++++ b/libgambatte/src/sound/channel4.cpp
+@@ -18,6 +18,7 @@
+ 
+ #include "channel4.h"
+ #include "../savestate.h"
++#include "frog_sparse.h"
+ #include <algorithm>
+ 
+ static unsigned long toPeriod(unsigned const nr3) {
+@@ -228,6 +229,7 @@
+ 
+ 		while (lfsr_.counter() <= nextMajorEvent) {
+ 			*buf += out - prevOut_;
++			FROG_SND_MARK(buf);
+ 			prevOut_ = out;
+ 			buf += lfsr_.counter() - cycleCounter_;
+ 			cycleCounter_ = lfsr_.counter();
+@@ -238,6 +240,7 @@
+ 
+ 		if (cycleCounter_ < nextMajorEvent) {
+ 			*buf += out - prevOut_;
++			FROG_SND_MARK(buf);
+ 			prevOut_ = out;
+ 			buf += nextMajorEvent - cycleCounter_;
+ 			cycleCounter_ = nextMajorEvent;
+diff -Naru a/libgambatte/src/sound/frog_sparse.h b/libgambatte/src/sound/frog_sparse.h
+--- a/libgambatte/src/sound/frog_sparse.h	1970-01-01 00:00:00.000000000 +0000
++++ b/libgambatte/src/sound/frog_sparse.h
+@@ -0,0 +1,35 @@
++/* Frog2000 sparse PSG buffer (FROGOS_SPARSE_AUDIO), GPL-2.0 like gambatte.
++ *
++ * The channels mark every PSG buffer word they write in a bitmap (one bit
++ * per 2 MHz sample).  Invariant: every unmarked word of the buffer is
++ * zero.  PSG::accumulateChannels() then needs no memset, and the libretro
++ * consumer visits only marked words.  PSG::setBuffer() zeroes the marked
++ * words of the previous use and clears the bitmap.  One PSG per process:
++ * the bitmap and the buffer base are globals. */
++#ifndef FROG_SPARSE_H
++#define FROG_SPARSE_H
++
++#ifdef FROGOS_SPARSE_AUDIO
++#include "gbint.h"
++#include <cstddef>
++
++namespace gambatte {
++
++enum { frog_snd_dirty_words = 1024 }; /* buffers up to 32768 samples */
++extern uint_least32_t frog_snd_dirty[frog_snd_dirty_words];
++extern const uint_least32_t *frog_snd_base;
++
++static inline void frog_snd_mark(const uint_least32_t *buf)
++{
++	std::size_t const i = buf - frog_snd_base;
++	/* the mask only keeps a fallback (non-sparse) buffer in bounds */
++	frog_snd_dirty[(i >> 5) & (frog_snd_dirty_words - 1)] |= (uint_least32_t)1 << (i & 31);
++}
++
++}
++#define FROG_SND_MARK(b) frog_snd_mark(b)
++#else
++#define FROG_SND_MARK(b) ((void)0)
++#endif
++
++#endif
+diff -Naru a/libgambatte/src/sound.cpp b/libgambatte/src/sound.cpp
+--- a/libgambatte/src/sound.cpp
++++ b/libgambatte/src/sound.cpp
+@@ -18,6 +18,7 @@
+  ***************************************************************************/
+ #include "sound.h"
+ #include "savestate.h"
++#include "sound/frog_sparse.h"
+ #include <cstring>
+ #include <algorithm>
+ 
+@@ -51,9 +52,61 @@
+       ,  soVol_(0)
+       ,  rsum_(0x8000) // initialize to 0x8000 to prevent borrows from high word, xor away later
+       ,  enabled_(false)
++#ifdef FROGOS_SPARSE_AUDIO
++      ,  sparse_(false)
++#endif
+    {
+    }
+ 
++#ifdef FROGOS_SPARSE_AUDIO
++#ifndef FROGOS_FAST_AUDIO
++#error FROGOS_SPARSE_AUDIO needs FROGOS_FAST_AUDIO
++#endif
++   uint_least32_t frog_snd_dirty[frog_snd_dirty_words];
++   const uint_least32_t *frog_snd_base;
++
++   void PSG::setBuffer(uint_least32_t *buf, std::size_t size)
++   {
++      if (buf == buffer_ && size == bufferSize_ && sparse_)
++      {
++         /* Same buffer: zero what the last use wrote (consumed samples
++          * and any writes after fillBuffer(), e.g. from resetCounter()),
++          * which restores "unmarked words are zero" for all of it. */
++         std::size_t const words = (size + 31) >> 5;
++         for (std::size_t w = 0; w < words; ++w)
++         {
++            uint_least32_t m = frog_snd_dirty[w];
++            if (!m)
++               continue;
++            frog_snd_dirty[w] = 0;
++            do
++            {
++               unsigned const b = __builtin_ctz(m);
++               m &= m - 1;
++               buf[(w << 5) + b] = 0;
++            } while (m);
++         }
++      }
++      else
++      {
++         /* New buffer: unknown contents, start from all zero. */
++         sparse_ = buf && size <= (std::size_t)frog_snd_dirty_words * 32;
++         if (sparse_)
++            std::memset(buf, 0, size * sizeof *buf);
++         std::memset(frog_snd_dirty, 0, sizeof frog_snd_dirty);
++      }
++      frog_snd_base = buf;
++      buffer_ = buf;
++      bufferSize_ = size;
++      bufferPos_ = 0;
++   }
++
++   uint_least32_t const *PSG::dirtyBits() const
++   {
++      return sparse_ ? frog_snd_dirty : 0;
++   }
++#endif
++
+    void PSG::init(const bool cgb)
+    {
+       ch1_.init(cgb);
+@@ -97,6 +150,9 @@
+    void PSG::accumulateChannels(const unsigned long cycles)
+    {
+       uint_least32_t *const buf = buffer_ + bufferPos_;
++#ifdef FROGOS_SPARSE_AUDIO
++      if (!sparse_)
++#endif
+       std::memset(buf, 0, cycles * sizeof(uint_least32_t));
+       ch1_.update(buf, soVol_, cycles);
+       ch2_.update(buf, soVol_, cycles);
+diff -Naru a/libgambatte/src/sound.h b/libgambatte/src/sound.h
+--- a/libgambatte/src/sound.h
++++ b/libgambatte/src/sound.h
+@@ -41,7 +41,13 @@
+ 	void generateSamples(unsigned long cycleCounter, bool doubleSpeed);
+ 	void resetCounter(unsigned long newCc, unsigned long oldCc, bool doubleSpeed);
+    std::size_t fillBuffer();
++#ifdef FROGOS_SPARSE_AUDIO
++	void setBuffer(uint_least32_t *buf, std::size_t size);
++	/* the dirty bitmap of the current buffer, or 0 when it is not sparse */
++	uint_least32_t const *dirtyBits() const;
++#else
+ 	void setBuffer(uint_least32_t *buf, std::size_t size) { buffer_ = buf; bufferSize_ = size; bufferPos_ = 0; }
++#endif
+ 
+ 	bool isEnabled() const { return enabled_; }
+ 	void setEnabled(bool value) { enabled_ = value; }
+@@ -86,6 +92,9 @@
+ 	unsigned long soVol_;
+ 	uint_least32_t rsum_;
+ 	bool enabled_;
++#ifdef FROGOS_SPARSE_AUDIO
++	bool sparse_;
++#endif
+ 
+ 	void accumulateChannels(unsigned long cycles);
+ };

@@ -1,0 +1,212 @@
+SPDX-License-Identifier: GPL-2.0-only
+(gambatte-libretro is GPL-2.0; blipper.c/.h keep their MIT-style licence.)
+
+Frog2000: mono audio through one blipper (docs/design.md §7.3), -DFROGOS_MONO_AUDIO.
+
+The libretro wrapper ran two sinc blippers, one per channel, each scanning
+all 35112 PSG samples per frame and doing 32 multiply-adds per change.  The
+SF2000 plays mono (the frontend resampler averages L and R), so:
+
+  - blipper_push_samples_sum2() pushes the deltas of (L + R) >> 1 into ONE
+    blipper.  gambatte's L and R are always multiples of 64 (each channel
+    outputs (NR50 volume + 1) * 64 * k per side), so the shift is exact;
+    the polyphase filter is linear, so the integer output buffer is
+    exactly (out_L + out_R) / 2 of the two stereo blippers.  Its magnitude
+    never exceeds the larger stereo buffer's: the int32 headroom is the
+    stereo build's (an L + R buffer would have half of it, and 4 channels
+    at full volume stepping together on both sides would overflow it).
+  - blipper_read_mono2() is blipper_read()'s integrator (out >> 1) on that
+    buffer: floor((out_L + out_R) / 4) per step, so it tracks
+    (S_L + S_R) / 2 of the stereo integrators to within a few 2^-15 LSB
+    and each rounded sample is within 1 LSB of (L + R) / 2 of the stereo
+    build (test/gates.sh mono gate).  The sample is written to both
+    channels.
+  - resampler_r is never created; resets and reads handle NULL.
+  - the cosine-resampler (cc) path is unchanged (stereo).
+
+With FROGOS_MONO_AUDIO undefined the source is the baseline.
+diff -Naru a/libgambatte/libretro/blipper.c b/libgambatte/libretro/blipper.c
+--- a/libgambatte/libretro/blipper.c
++++ b/libgambatte/libretro/blipper.c
+@@ -61,6 +61,9 @@
+ 
+    blipper_long_sample_t integrator;
+    blipper_sample_t last_sample;
++#ifdef FROGOS_MONO_AUDIO
++   blipper_long_sample_t last_sum; /* last (L+R)/2 pushed by the mono path */
++#endif
+ };
+ 
+ void blipper_free(blipper_t *blip)
+@@ -104,6 +107,9 @@
+          (blip->output_avail + blip->taps) * sizeof(*blip->output_buffer));
+    blip->output_avail = 0;
+    blip->last_sample = 0;
++#ifdef FROGOS_MONO_AUDIO
++   blip->last_sum = 0;
++#endif
+    blip->integrator = 0;
+ }
+ 
+@@ -243,3 +249,66 @@
+ 
+    blip->integrator = sum;
+ }
++
++#ifdef FROGOS_MONO_AUDIO
++/* Frog2000 mono path (see blipper.h).  Same delta search as
++ * blipper_push_samples(), on (L + R) / 2 of an interleaved L,R frame. */
++void blipper_push_samples_sum2(blipper_t *blip, const blipper_sample_t *data,
++      unsigned samples)
++{
++   unsigned s;
++   unsigned clocks_skip = 0;
++   blipper_long_sample_t last = blip->last_sum;
++
++   for (s = 0; s < samples; s++, data += 2)
++   {
++      blipper_long_sample_t val = ((blipper_long_sample_t)data[0] + data[1]) >> 1;
++      if (val != last)
++      {
++         blipper_push_delta(blip, val - last, clocks_skip + 1);
++         clocks_skip = 0;
++         last = val;
++      }
++      else
++         clocks_skip++;
++   }
++
++   blip->phase += clocks_skip;
++   blip->output_avail = (blip->phase + blip->phases - 1) >> blip->phases_log2;
++   blip->last_sum = last;
++}
++
++/* blipper_read() (same integrator, out >> 1) for the mono buffer, which
++ * holds (out_L + out_R) / 2; every sample is stored to both channels of
++ * an interleaved frame. */
++void blipper_read_mono2(blipper_t *blip, blipper_sample_t *output, unsigned samples)
++{
++   unsigned s;
++   blipper_long_sample_t sum = blip->integrator;
++   const blipper_long_sample_t *out = blip->output_buffer;
++
++   for (s = 0; s < samples; s++, output += 2)
++   {
++      blipper_long_sample_t quant;
++
++      sum += (out[s] >> 1) - (sum >> 9);
++      quant = (sum + 0x4000) >> 15;
++      if ((blipper_sample_t)quant != quant)
++      {
++         quant = (quant >> 16) ^ 0x7fff;
++         sum = quant << 15;
++      }
++
++      output[0] = (blipper_sample_t)quant;
++      output[1] = (blipper_sample_t)quant;
++   }
++
++   memmove(blip->output_buffer, blip->output_buffer + samples,
++         (blip->output_avail + blip->taps - samples) * sizeof(*out));
++   memset(blip->output_buffer + blip->taps, 0, samples * sizeof(*out));
++   blip->output_avail -= samples;
++   blip->phase -= samples << blip->phases_log2;
++
++   blip->integrator = sum;
++}
++#endif
+diff -Naru a/libgambatte/libretro/blipper.h b/libgambatte/libretro/blipper.h
+--- a/libgambatte/libretro/blipper.h
++++ b/libgambatte/libretro/blipper.h
+@@ -130,6 +130,30 @@
+ void blipper_read(blipper_t *blip, blipper_sample_t *output, unsigned samples,
+       unsigned stride);
+ 
++#ifdef FROGOS_MONO_AUDIO
++/* Frog2000 mono path: one blipper carries (L+R)/2.
++ *
++ * blipper_push_samples_sum2() pushes the deltas of
++ * (data[0] + data[1]) >> 1 (one interleaved stereo frame) for each of
++ * `samples` frames.  gambatte's L and R are always multiples of 64 (every
++ * channel output is (NR50 volume + 1) * 64 * k), so the shift is exact,
++ * and as the filter is linear the blipper's integer output buffer holds
++ * exactly (out_L + out_R) / 2 of two stereo blippers: never more than
++ * the larger of the two, so the int32 headroom is the stereo one.
++ *
++ * blipper_read_mono2() is blipper_read()'s integrator (out >> 1) on that
++ * buffer, i.e. floor((out_L + out_R) / 4): it tracks (S_L + S_R) / 2 of
++ * the two stereo integrators to within a few 2^-15 LSB, so the rounded
++ * output is within 1 LSB of (L + R) / 2 of the stereo build.  Each sample
++ * is written twice (output[0], output[1]): mono duplicated to both
++ * channels of an interleaved stereo buffer.  (With odd L + R, which
++ * gambatte never produces, the shift would floor: < 1 LSB more error.)
++ */
++void blipper_push_samples_sum2(blipper_t *blip, const blipper_sample_t *data,
++      unsigned samples);
++void blipper_read_mono2(blipper_t *blip, blipper_sample_t *output, unsigned samples);
++#endif
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff -Naru a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
+--- a/libgambatte/libretro/libretro.cpp
++++ b/libgambatte/libretro/libretro.cpp
+@@ -293,8 +293,12 @@
+       while (remaining)
+       {
+          size_t chunk = remaining > 32 ? 32 : remaining;
++#ifdef FROGOS_MONO_AUDIO
++         blipper_read_mono2(resampler_l, scratch, chunk);
++#else
+          blipper_read(resampler_l, scratch    , chunk, 2);
+          blipper_read(resampler_r, scratch + 1, chunk, 2);
++#endif
+          remaining -= chunk;
+       }
+       return;
+@@ -302,8 +306,13 @@
+ 
+    audio_out_buffer_ptr = audio_out_buffer + audio_out_buffer_pos;
+ 
++#ifdef FROGOS_MONO_AUDIO
++   /* Frog2000: one blipper holds (L+R)/2; mono duplicated to both channels. */
++   blipper_read_mono2(resampler_l, audio_out_buffer_ptr, num_samples);
++#else
+    blipper_read(resampler_l, audio_out_buffer_ptr    , num_samples, 2);
+    blipper_read(resampler_r, audio_out_buffer_ptr + 1, num_samples, 2);
++#endif
+ 
+    audio_out_buffer_pos += num_samples << 1;
+ }
+@@ -338,8 +347,13 @@
+    if (!frames)
+       return;
+ 
++#ifdef FROGOS_MONO_AUDIO
++   /* Frog2000: one blipper fed with (L+R)/2 (the device output is mono). */
++   blipper_push_samples_sum2(resampler_l, samples, frames);
++#else
+    blipper_push_samples(resampler_l, samples + 0, frames, 2);
+    blipper_push_samples(resampler_r, samples + 1, frames, 2);
++#endif
+ }
+ 
+ static void audio_resampler_deinit(void)
+@@ -363,11 +377,16 @@
+    else
+    {
+       resampler_l = blipper_new(32, 0.85, 6.5, 64, BLIP_BUFFER_SIZE, NULL);
++#ifdef FROGOS_MONO_AUDIO
++      /* Frog2000 mono: resampler_l carries (L+R)/2, resampler_r stays NULL. */
++      if (!resampler_l)
++#else
+       resampler_r = blipper_new(32, 0.85, 6.5, 64, BLIP_BUFFER_SIZE, NULL);
+ 
+       /* It is possible for blipper_new() to fail,
+        * must handle errors */
+       if (!resampler_l || !resampler_r)
++#endif
+       {
+          /* Display warning message */
+          if (libretro_msg_interface_version >= 1)

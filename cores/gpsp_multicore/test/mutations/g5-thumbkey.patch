@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Applied on top of the Frog2000 series (patches/), built
+with the default FROG2000_DEFS.  Not part of any build.
+
+G5: Thumb blocks are cached under the ARM key of their address.
+
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2761,7 +2761,7 @@
+     if (ret) {
+       translate_icache_sync();
+ #ifdef FROGOS_IBCACHE
+-      frogos_ibc_fill(pc | 1U, ret);
++      frogos_ibc_fill(pc & ~3U, ret);   /* MUTATION: ARM key */
+ #endif
+       return ret;
+     }

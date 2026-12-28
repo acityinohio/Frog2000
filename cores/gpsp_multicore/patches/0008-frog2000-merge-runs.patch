@@ -1,0 +1,174 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 round 4 (performance lever P5.1): -DFROGOS_MERGE_RUNS, equal pixel
+runs in merge_blend and merge_brightness (video.cc).
+
+Both functions write, for each pixel, a value that depends only on that
+pixel's source word (u32 pair in merge_blend, u16 in merge_brightness) and
+on constants of the call: the template parameters, blend_a / blend_b /
+brightf / BLDY read before the loop, and palette_ram_converted, which
+nothing inside the loops writes.  So a pixel whose source word equals the
+previous pixel's has the previous pixel's output.  With the define the
+loops keep the last word and its output and store that output directly
+for equal words (runs are common: backdrops, darkened lines, flat areas).
+
+No sentinel value is assumed: the last word starts as the bitwise
+complement of the first pixel's word, which can never equal it, so the
+first pixel is always computed.  The reads happen in the same order as
+before (each word is read once, before that pixel's store), so a dst
+that overlaps src (merge_brightness works in place) behaves the same.
+
+Proof build: -DFROGOS_MERGE_RUNS_SELFTEST computes every pixel the
+original way and aborts if a repeated word's output differs from the kept
+one (frogos_mr_hits counts the checked repeats).  Gate: test/gate.sh and
+the hash rows unchanged with the define; the self-test build runs
+the GBA jobs without aborting.  Cost: about 2 instructions per pixel for
+the compare, 8-30 saved per repeated pixel.
+
+--- a/video.cc
++++ b/video.cc
+@@ -1916,6 +1916,36 @@
+ // Bit 9 is set if the pixel belongs to a 1st target layer
+ // Bit 10 is set if the pixel belongs to a 2nd target layer
+ // Bit 11 is set if the pixel belongs to a ST-object
++// Frog2000 (patch 0008, -DFROGOS_MERGE_RUNS): merge_blend and merge_brightness
++// write, for every pixel, a pure function of that pixel's source word and
++// of constants of the call (blend factors, BLDY, palette_ram_converted,
++// which nothing in the loop writes).  A pixel whose source word equals the
++// previous pixel's therefore gets the previous output: the loops keep the
++// last word and its output and skip the computation for equal words.  The
++// "last word" starts as the complement of the first one, so no sentinel
++// value is assumed.  -DFROGOS_MERGE_RUNS_SELFTEST computes every pixel
++// anyway and aborts if a repeated word's output ever differs.
++#ifdef FROGOS_MERGE_RUNS
++#ifdef FROGOS_MERGE_RUNS_SELFTEST
++#include <stdio.h>
++#include <stdlib.h>
++unsigned long long frogos_mr_hits;
++static void frogos_mr_fail(void) { fprintf(stderr, "FROGOS_MERGE_RUNS self-test: difference\n"); abort(); }
++__attribute__((destructor)) static void frogos_mr_report(void) { fprintf(stderr, "frogos_mr_hits=%llu\n", frogos_mr_hits); }
++#define MR_REP(cur, last) if ((cur) == (last)) rep = 1;
++#define MR_PUT(d, v) do { u16 mr_v_ = (v); if (rep) { frogos_mr_hits++; if (mr_v_ != lastout) frogos_mr_fail(); } lastout = mr_v_; (d)[start++] = mr_v_; } while (0)
++#define MR_DECL bool rep
++#define MR_CLR rep = 0
++#else
++#define MR_REP(cur, last) if ((cur) == (last)) { dst_[start++] = lastout; continue; }
++#define MR_PUT(d, v) ((d)[start++] = lastout = (v))
++#define MR_DECL
++#define MR_CLR
++#endif
++#else
++#define MR_PUT(d, v) ((d)[start++] = (v))
++#endif
++
+ template <blendtype bldtype, bool st_objs>
+ static void merge_blend(u32 start, u32 end, u16 *dst, u32 *src) {
+   u32 bldalpha = read_ioreg(REG_BLDALPHA);
+@@ -1969,10 +1999,22 @@
+ #define PALETTE_LOOKUP(idx) (palette_ram_converted[idx])
+ #endif
+ 
++#ifdef FROGOS_MERGE_RUNS
++  u16 *const dst_ = dst;
++  u32 lastpair = start < end ? ~src[start] : 0;
++  u16 lastout = 0;
++  MR_DECL;
++  (void) dst_;
++#endif
+   if (can_saturate) {
+     // If blending can result in saturation, we need to clamp output values.
+     while (start < end) {
+       u32 pixpair = src[start];
++#ifdef FROGOS_MERGE_RUNS
++      MR_CLR;
++      MR_REP(pixpair, lastpair)
++      lastpair = pixpair;
++#endif
+       // If ST-OBJ, force blending mode (has priority over other effects).
+       // If regular blending mode, blend if 1st/2nd bits are set respectively.
+       // Otherwise, apply other color effects if 1st bit is set.
+@@ -1996,7 +2038,7 @@
+             pfe |= SATB_MSK;
+         }
+         pfe &= BLND_MSK;
+-        dst[start++] = (pfe >> 16) | pfe;
++        MR_PUT(dst, (pfe >> 16) | pfe);
+       }
+       else if ((bldtype == BLEND_DARK || bldtype == BLEND_BRIGHT) &&
+                (pixpair & 0x200) == 0x200) {
+@@ -2006,15 +2048,20 @@
+         u32 pa = bldtype == BLEND_DARK ? 0 : ((BLND_MSK * brightf) >> 4) & BLND_MSK;
+         u32 pb = ((epixel * (16 - brightf)) >> 4) & BLND_MSK;
+         epixel = (pa + pb) & BLND_MSK;
+-        dst[start++] = (epixel >> 16) | epixel;
++        MR_PUT(dst, (epixel >> 16) | epixel);
+       }
+       else {
+-        dst[start++] = PALETTE_LOOKUP(pixpair & 0x1FF);   // No effects
++        MR_PUT(dst, PALETTE_LOOKUP(pixpair & 0x1FF));   // No effects
+       }
+     }
+   } else {
+     while (start < end) {
+       u32 pixpair = src[start];
++#ifdef FROGOS_MERGE_RUNS
++      MR_CLR;
++      MR_REP(pixpair, lastpair)
++      lastpair = pixpair;
++#endif
+       bool do_blend    = (pixpair & 0x04000200) == 0x04000200;
+       bool force_blend = (pixpair & 0x04000800) == 0x04000800;
+       if ((st_objs && force_blend) || (do_blend && bldtype == BLEND_ONLY)) {
+@@ -2024,7 +2071,7 @@
+         u32 p1e = (p1 | (p1 << 16)) & BLND_MSK;
+         u32 p2e = (p2 | (p2 << 16)) & BLND_MSK;
+         u32 pfe = (((p1e * blend_a) + (p2e * blend_b)) >> 4) & BLND_MSK;
+-        dst[start++] = (pfe >> 16) | pfe;
++        MR_PUT(dst, (pfe >> 16) | pfe);
+       }
+       else if ((bldtype == BLEND_DARK || bldtype == BLEND_BRIGHT) &&
+                (pixpair & 0x200) == 0x200) {
+@@ -2034,10 +2081,10 @@
+         u32 pa = bldtype == BLEND_DARK ? 0 : ((BLND_MSK * brightf) >> 4) & BLND_MSK;
+         u32 pb = ((epixel * (16 - brightf)) >> 4) & BLND_MSK;
+         epixel = (pa + pb) & BLND_MSK;
+-        dst[start++] = (epixel >> 16) | epixel;
++        MR_PUT(dst, (epixel >> 16) | epixel);
+       }
+       else {
+-        dst[start++] = PALETTE_LOOKUP(pixpair & 0x1FF);   // No effects
++        MR_PUT(dst, PALETTE_LOOKUP(pixpair & 0x1FF));   // No effects
+       }
+     }
+   }
+@@ -2076,8 +2123,20 @@
+ #define PALETTE_LOOKUP(idx) (palette_ram_converted[idx])
+ #endif
+ 
++#ifdef FROGOS_MERGE_RUNS
++  u16 *const dst_ = srcdst;
++  u16 lastspix = start < end ? (u16) ~srcdst[start] : 0;
++  u16 lastout = 0;
++  MR_DECL;
++  (void) dst_;
++#endif
+   while (start < end) {
+     u16 spix = srcdst[start];
++#ifdef FROGOS_MERGE_RUNS
++    MR_CLR;
++    MR_REP(spix, lastspix)
++    lastspix = spix;
++#endif
+     u16 pixcol = PALETTE_LOOKUP(spix & 0x1FF);
+ 
+     if ((spix & 0x200) == 0x200) {
+@@ -2089,7 +2148,7 @@
+       pixcol = (epixel >> 16) | epixel;
+     }
+ 
+-    srcdst[start++] = pixcol;
++    MR_PUT(srcdst, pixcol);
+   }
+ 
+ #ifdef SF2000

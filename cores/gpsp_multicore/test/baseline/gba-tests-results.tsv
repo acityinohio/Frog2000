@@ -1,0 +1,25 @@
+# jsmolka gba-tests and the Frog2000 gate ROMs (test/roms) on gpsp_multicore-base (frog2k shipped
+# core), gbadrv --warmup=0 --frames=900 under qemu-mipsel-gate (guest clock 0), gpsp_drc=enabled,
+# built-in BIOS; identical on qemu -cpu hc15xx and 24Kc (test/baseline/gpsp_multicore-base.tsv).
+# verdict from the final-frame text (test/gbatext.py), the smc ROM's result blocks
+# (test/romresult.py) or, for ppu/shades and ppu/stripes, by inspecting the PPM.  The drcfuzz
+# ROMs have no expected result (the interpreter is no reference: it leaves VRAM 0x0600A000-
+# 0x0600FFFF blank and charges other cycles); they pin the DRC's output to the baseline's.
+rom	verdict	evidence	final_frame
+arm/arm	FAIL	Failed test 001 (interpreter, gpsp_drc=disabled: Failed test 225)	6570dc550ef0f470
+bios/bios	FAIL	Failed test 001	6570dc550ef0f470
+memory/memory	PASS	All tests passed	2f0096f2ac2156cf
+nes/nes	CRASH	SIGSEGV (qemu rc 139) under the DRC on both CPU models; interpreter: Failed test 001	-
+ppu/hello	PASS	Hello world!	f22ad4d9ba319950
+ppu/shades	PASS	15 blue shades, visually correct	5238a9b0801af783
+ppu/stripes	PASS	8-px stripes, backdrop first, visually correct	cfe26e3032533083
+save/flash128	FAIL	Failed test 004	962ff1d5ba4a8868
+save/flash64	FAIL	Failed test 004	962ff1d5ba4a8868
+save/none	PASS	All tests passed	2f0096f2ac2156cf
+save/sram	FAIL	Failed test 004	962ff1d5ba4a8868
+thumb/thumb	FAIL	Failed test 227 (interpreter: Failed test 211)	71b467099a5443d0
+unsafe/unsafe	FAIL	Failed test 001	6570dc550ef0f470
+gate/smc	15/16	15/16 pass, differ from GBA: 11 (test 11, DMA3 at VBlank onto IWRAM code, checked the next frame: the base differs from a GBA; the gate requires the same pixels, not green)	adf3108ce4aa5313
+gate/drcfuzz-arm	n/a	200 iterations of 192 random ARM blocks (ROM and EWRAM copies), checksum page	9367ede5b7d521dc
+gate/drcfuzz-thumb	n/a	200 iterations of 192 random Thumb blocks (ROM and EWRAM copies), checksum page	a86887c13431a76a
+gate/memib	n/a	loads/stores of every kind over every region and mirror from ROM/EWRAM/IWRAM ARM and Thumb kernels, indirect branches (G5/G6); no expected values, pinned to the baseline	01233b385f178f81

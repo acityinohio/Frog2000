@@ -1,0 +1,24 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+--- a/gba_memory.c
++++ b/gba_memory.c
+@@ -2123,7 +2123,7 @@
+                                           eswap##tfsize(read_value);          \
+   if (address##tfsize(iwram, type##_ptr & 0x7FFF)) {                          \
+     partial_flush_ram_safe_dma(0x03000000 | (type##_ptr & 0x7FFF));          \
+-    alerts |= CPU_ALERT_SMC;                                                  \
++    /* MUTATION: no SMC alert, so no RAM-cache flush after the DMA */         \
+   }                                                  \
+ 
+ #define dma_write_vram(type, tfsize) {                                        \
+@@ -2148,7 +2148,7 @@
+   address##tfsize(ewram, type##_ptr & 0x3FFFF) = eswap##tfsize(read_value);   \
+   if (address##tfsize(ewram, (type##_ptr & 0x3FFFF) + 0x40000)) {             \
+     partial_flush_ram_safe_dma(0x02000000 | (type##_ptr & 0x3FFFF));          \
+-    alerts |= CPU_ALERT_SMC;                                                  \
++    /* MUTATION: no SMC alert, so no RAM-cache flush after the DMA */         \
+   }                                                  \
+ 
+ #define print_line()                                                          \

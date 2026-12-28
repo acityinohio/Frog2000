@@ -1,0 +1,11 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2917,7 +2917,7 @@
+     src = (u32 *)&ram_translation_cache[e[i].src_off];
+     j = (mips_opcode_j << 26) | (mips_absolute_offset(target) & 0x3FFFFFF);
+     if (*src != j) {
+-      *src = j;
++      (void)j;
+       frogos_stats.smc_relink++;
+       if (!frogos_dirty_hi) {
+         frogos_dirty_lo = (u8 *)src;

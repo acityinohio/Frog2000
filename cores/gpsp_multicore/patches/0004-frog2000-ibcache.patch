@@ -1,0 +1,368 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 G5: indirect-branch cache, -DFROGOS_IBCACHE (docs/design.md §7.2).
+
+Every indirect branch of translated code (BX, MOV/ADD/LDR/LDM/POP into
+PC, Thumb BX/POP {pc}/MOV pc) jumps to mips_indirect_branch_{arm,thumb,
+dual} with the target in $4, which saved every register, called
+block_lookup_address_* in C and restored them again: about 130 MIPS
+instructions per guest return.  With FROGOS_IBCACHE the three stubs first
+probe a 1024-entry direct-mapped cache (frogos_ibc, right after the stub
+function pointers, reached from the register base): slot =
+((pc >> 2 [ARM] or pc >> 1 [Thumb]) ^ (pc >> 15)) mod 1024, entry = (key,
+host block), key = pc & ~3 (ARM) or pc | 1 (Thumb).  A hit jumps to the
+block in 13 instructions (dual: plus the T bit update the C does); a miss
+falls through to the unchanged C path, whose successful lookups fill the
+cache.  FROGOS_IBC_BITS (gpsp_config.h) sets the size.
+
+Exactness: an entry holds exactly what block_lookup_address_arm/thumb
+returned for its key, and a hit has no other effect (the C lookup of an
+already translated block only returns it: translation and the I-cache sync
+happen when a block is created, never on a later lookup).  Entries are
+dropped whenever the lookup could answer differently:
+  - ROM translation cache flushed or reset: all (frogos_ibc_clear_all from
+    flush_translation_cache_rom and init_dynarec_caches; every reset,
+    savestate load, cheat install and dynarec toggle goes through these);
+  - RAM translation cache flushed (SMC, I/O alert, full cache), or RAM code
+    tags cleared by a partial flush after DMA onto code: every entry whose
+    block lives in the RAM cache (frogos_ibc_clear_ram; it tracks up to 64
+    of them and clears everything when more were filled).  (The partial
+    flush's tag clear is not reached at SF2000_OPTIMIZATION_LEVEL=2, see
+    test/mutate.sh; the invalidation is there for the levels where it is.)
+Lookups that return no block (NULL, or ~0 for an address outside ROM and
+RAM) are not cached.
+
+Why no return-address stack: a RAS needs a push at every BL (5-8 MIPS
+instructions for the stack slot and the return key, executed whether or
+not the callee returns through it) and a compare-and-pop at every return
+(about 9).  The probe costs 13 at returns only, so a RAS cannot lower the
+instruction count on a hit: it would move work from returns to calls.
+What is left for it is the probe's misses, and there are few: measured
+with per-stub counters (a scratch debug build, hc15xx, 1800 frames after
+240), tigermoth takes 144.6 indirect branches per frame (139 through the
+dual stub) and misses 4.7 (96.7% hits), voxelburg 368 per frame and 2.7
+misses (99.3%; no RAM-target invalidations in either, so these are
+conflict misses in the 1024-entry table).  At ~456 cycles each the misses
+cost under 0.1% of a frame, the most a RAS could recover.  Not
+implemented.
+
+Gate (test/gate.sh, hc15xx and 24Kc): every row bit-exact to the baseline
+core (splash-aware), the gba-tests results unchanged, no forbidden opcode,
+no new unflushed-code writer.  test/roms/memib.S drives jump tables,
+BX/LDR PC/LDM/POP {pc}/MOV pc between ARM and Thumb code in ROM, EWRAM and
+IWRAM, two targets in one cache slot, one address entered as ARM and as
+Thumb, BX to an ARM address with bit 1 set, and RAM targets rewritten
+between calls; test/roms/smc.S calls RAM routines through one BX site
+across SMC and DMA rewrites.  Mutations test/mutations/g5-*.patch.
+
+diff -ruN a/cpu.h b/cpu.h
+--- a/cpu.h
++++ b/cpu.h
+@@ -198,10 +198,36 @@
+   u32 tc_reset;         /* whole-cache resets: init_dynarec_caches (load,
+                              reset) and flush_dynarec_caches (load state,
+                              cheats, option change) */
++#ifdef FROGOS_IBCACHE
++  u32 ibc_fill;         /* G5: indirect-branch cache entries written (C
++                             lookups of block_lookup_address_arm/thumb) */
++  u32 ibc_clear_ram;    /*   RAM-target entries invalidated (RAM flushes,
++                             tag clears) */
++  u32 ibc_clear_all;    /*   whole-cache invalidations */
++#endif
+ } frogos_stats_t;
+ extern frogos_stats_t frogos_stats;
+ void frogos_flush_ram_smc(void);
+ void frogos_flush_ram_io(void);
++
++#ifdef FROGOS_IBCACHE
++/* Frog2000 G5: indirect-branch cache (IBC).  A direct-mapped table of
++ * FROGOS_IBC_SIZE (guest key, host block) pairs that the indirect-branch
++ * stubs of mips_stub.S probe before falling back to the C lookup
++ * (block_lookup_address_*), so an indirect branch to an already translated
++ * block costs about 13 instructions instead of saving and restoring every
++ * guest register around a C call.  key = (pc & ~3) for ARM, pc | 1 for
++ * Thumb (an ARM key has bit 0 clear, a Thumb key has it set; the invalid
++ * key ~0 is never produced for a cached region).  The slot hashes must
++ * match the stubs: frogos_ibc_slot(). */
++#define FROGOS_IBC_SIZE (1 << FROGOS_IBC_BITS)   /* gpsp_config.h */
++typedef struct {
++  u32 key;
++  u8 *host;
++} frogos_ibc_entry_t;
++extern frogos_ibc_entry_t frogos_ibc[FROGOS_IBC_SIZE];   /* mips_stub.S */
++void frogos_ibc_clear_all(void);
++#endif
+ void init_emitter(bool);
+ void init_bios_hooks(void);
+ 
+diff -ruN a/cpu_threaded.c b/cpu_threaded.c
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -229,6 +229,74 @@
+ /* Frog2000 G2 counters (cpu.h) */
+ frogos_stats_t frogos_stats;
+ 
++#ifdef FROGOS_IBCACHE
++/* Frog2000 G5: indirect-branch cache (cpu.h).  The stubs probe it; only this
++ * file writes it.  An entry caches exactly what block_lookup_address_arm/
++ * thumb returned for its key: an already translated block is found there
++ * without side effects (no translation, no cacheflush: every translation
++ * goes through block_lookup_address_*, which syncs the I-cache before it
++ * returns), so a hit is equivalent to the C lookup as long as the entry is
++ * invalidated whenever the lookup could answer differently:
++ *   - ROM translation cache flushed or reset: every entry
++ *     (frogos_ibc_clear_all from flush_translation_cache_rom and
++ *     init_dynarec_caches);
++ *   - RAM translation cache flushed, or RAM code tags cleared (partial
++ *     flushes after DMA onto code): every entry whose block lives in the RAM
++ *     cache (frogos_ibc_clear_ram, which falls back to clearing everything
++ *     when more RAM entries were written than it tracks).
++ * ROM-cache entries stay valid across RAM flushes: ROM blocks are only
++ * removed by a ROM flush. */
++static u16 frogos_ibc_ram_slots[64];
++static u32 frogos_ibc_ram_n;
++
++static inline u32 frogos_ibc_slot(u32 key)
++{
++  /* Must match mips_indirect_branch_* in mips_stub.S. */
++  u32 h = (key & 1) ? (key >> 1) : (key >> 2);
++  return (h ^ (key >> 15)) & (FROGOS_IBC_SIZE - 1);
++}
++
++void frogos_ibc_clear_all(void)
++{
++  frogos_stats.ibc_clear_all++;
++  memset(frogos_ibc, 0xFF, sizeof(frogos_ibc));
++  frogos_ibc_ram_n = 0;
++}
++
++static void frogos_ibc_clear_ram(void)
++{
++  u32 i;
++  if (frogos_ibc_ram_n > sizeof(frogos_ibc_ram_slots) / sizeof(frogos_ibc_ram_slots[0])) {
++    frogos_ibc_clear_all();
++    return;
++  }
++  for (i = 0; i < frogos_ibc_ram_n; i++) {
++    frogos_ibc_entry_t *e = &frogos_ibc[frogos_ibc_ram_slots[i]];
++    e->key = ~0U;
++    e->host = (u8 *)~0U;
++  }
++  frogos_stats.ibc_clear_ram += frogos_ibc_ram_n;
++  frogos_ibc_ram_n = 0;
++}
++
++static void frogos_ibc_fill(u32 key, u8 *host)
++{
++  u32 s;
++  if (!host || host == (u8 *)~0U)
++    return;
++  s = frogos_ibc_slot(key);
++  frogos_ibc[s].key = key;
++  frogos_ibc[s].host = host;
++  frogos_stats.ibc_fill++;
++  if (host >= ram_translation_cache &&
++      host < ram_translation_cache + RAM_TRANSLATION_CACHE_SIZE) {
++    if (frogos_ibc_ram_n < sizeof(frogos_ibc_ram_slots) / sizeof(frogos_ibc_ram_slots[0]))
++      frogos_ibc_ram_slots[frogos_ibc_ram_n] = s;
++    frogos_ibc_ram_n++;
++  }
++}
++#endif
++
+ /* Cache invalidation */
+ 
+ #if defined(PSP)
+@@ -2666,6 +2734,9 @@
+     u8 *ret = block_lookup_translate_arm(pc);
+     if (ret) {
+       translate_icache_sync();
++#ifdef FROGOS_IBCACHE
++      frogos_ibc_fill(pc & ~3U, ret);
++#endif
+       return ret;
+     }
+   }
+@@ -2681,6 +2752,9 @@
+     u8 *ret = block_lookup_translate_thumb(pc);
+     if (ret) {
+       translate_icache_sync();
++#ifdef FROGOS_IBCACHE
++      frogos_ibc_fill(pc | 1U, ret);
++#endif
+       return ret;
+     }
+   }
+@@ -3401,6 +3475,9 @@
+   ewram_code_min = ~0U;
+   ewram_code_max =  0U;
+   ram_block_tag = INITIAL_TOP_TAG;
++#ifdef FROGOS_IBCACHE
++  frogos_ibc_clear_ram();
++#endif
+ }
+ 
+ /* Frog2000 G2: the two full RAM flushes of mips_stub.S, counted by reason */
+@@ -3424,6 +3501,9 @@
+   rom_translation_ptr      = &rom_translation_cache[rom_cache_watermark];
+ 
+   memset(rom_branch_hash, 0, sizeof(rom_branch_hash));
++#ifdef FROGOS_IBCACHE
++  frogos_ibc_clear_all();
++#endif
+ }
+ 
+ void init_dynarec_caches(void)
+@@ -3441,6 +3521,9 @@
+   ewram_code_max = 0x40000;
+   iwram_code_min = 0;
+   iwram_code_max = 0x8000;
++#ifdef FROGOS_IBCACHE
++  frogos_ibc_clear_all();
++#endif
+ }
+ 
+ void flush_dynarec_caches(void)
+@@ -3632,6 +3715,11 @@
+     // No cached code at this address, no flush needed
+     return;
+   }
++#ifdef FROGOS_IBCACHE
++  /* Frog2000 G5: code tags are cleared below, so RAM blocks may be
++     retranslated: drop the cached RAM targets. */
++  frogos_ibc_clear_ram();
++#endif
+   
+   // Quick scan to see if there's any code in the nearby area
+   u32 scan_start = smc_offset & ~0x1FF;  // 512-byte aligned
+diff -ruN a/gpsp_config.h b/gpsp_config.h
+--- a/gpsp_config.h
++++ b/gpsp_config.h
+@@ -32,6 +32,9 @@
+ #define ROM_BRANCH_HASH_BITS                           16
+ #define ROM_BRANCH_HASH_SIZE   (1 << ROM_BRANCH_HASH_BITS)
+ 
++/* Frog2000 G5: indirect-branch cache entries (cpu.h, mips/mips_stub.S) */
++#define FROGOS_IBC_BITS 10
++
+ /* RFU Multiplayer config, do not mess around too much with it */
+ #define MAX_RFU_NETPLAYERS       32
+ 
+diff -ruN a/libretro/libretro.c b/libretro/libretro.c
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1172,6 +1172,15 @@
+          (unsigned)(s->blocks_arm + s->blocks_thumb),
+          (unsigned)s->blocks_thumb, (unsigned)s->blocks_ram,
+          (unsigned)s->tc_reset);
++#ifdef FROGOS_IBCACHE
++   {
++      size_t n = strlen(buf);
++      snprintf(buf + n, sizeof(buf) - n,
++            " ibc_fill=%u ibc_clear_ram=%u ibc_clear_all=%u",
++            (unsigned)s->ibc_fill, (unsigned)s->ibc_clear_ram,
++            (unsigned)s->ibc_clear_all);
++   }
++#endif
+    return buf;
+ }
+ 
+diff -ruN a/mips/mips_stub.S b/mips/mips_stub.S
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -298,7 +298,40 @@
+ 
+ # $4: GBA address to branch to
+ 
++#ifdef FROGOS_IBCACHE
++# Frog2000 G5: probe the indirect-branch cache (cpu.h: frogos_ibc, filled by
++# block_lookup_address_arm/thumb, invalidated on every flush) before the C
++# lookup.  Slot = ((pc >> 2 [ARM] or pc >> 1 [Thumb]) ^ (pc >> 15)) mod
++# FROGOS_IBC_SIZE, as frogos_ibc_slot() computes it.  A hit jumps straight
++# to the block (what the C lookup would return, with no side effect but the
++# T bit for the dual entry); $1, $2, $5 and $6 are dead at a block
++# boundary (the C call clobbers them too).  A miss falls through to the
++# original code with $4 unchanged.
++.equ IBC_BASE,            (FNPTRS_BASE + 12 * 4)
++.equ IBC_MASK8,           (((1 << FROGOS_IBC_BITS) - 1) * 8)
++
++.macro ibc_probe shift, src, key, miss
++  srl $1, \src, \shift            # pc >> 2 (ARM) or >> 1 (Thumb)
++  srl $2, \src, 15
++  xor $1, $1, $2
++  sll $1, $1, 3
++  andi $1, $1, IBC_MASK8          # slot * 8
++  addu $1, $1, $16
++  lw $2, IBC_BASE($1)             # cached key
++  bne $2, \key, \miss
++  lw $2, (IBC_BASE + 4)($1)       # cached block (delay)
++.endm
++#endif
++
+ defsymbl(mips_indirect_branch_arm)
++#ifdef FROGOS_IBCACHE
++  srl $5, $4, 2
++  sll $5, $5, 2                   # key = pc & ~3
++  ibc_probe 2, $4, $5, 1f
++  jr $2
++  nop
++1:
++#endif
+   save_registers
+   cfncall block_lookup_address_arm, 1
+   restore_registers
+@@ -306,6 +339,13 @@
+   nop
+ 
+ defsymbl(mips_indirect_branch_thumb)
++#ifdef FROGOS_IBCACHE
++  ori $5, $4, 1                   # key = pc | 1
++  ibc_probe 1, $4, $5, 1f
++  jr $2
++  nop
++1:
++#endif
+   save_registers
+   cfncall block_lookup_address_thumb, 2
+   restore_registers
+@@ -313,6 +353,27 @@
+   nop
+ 
+ defsymbl(mips_indirect_branch_dual)
++#ifdef FROGOS_IBCACHE
++  andi $1, $4, 1
++  beq $1, $0, 2f                  # bit 0 clear: ARM target
++  nop
++  ibc_probe 1, $4, $4, 3f         # Thumb: key = pc (bit 0 set)
++  lw $5, REG_CPSR($16)            # as block_lookup_address_dual:
++  ori $5, $5, 0x20                # set the T bit
++  jr $2
++  sw $5, REG_CPSR($16)            # (delay)
++2:
++  addiu $6, $4, 2
++  srl $6, $6, 2
++  sll $6, $6, 2                   # ARM: key = (pc + 2) & ~3, as the C does
++  ibc_probe 2, $6, $6, 3f
++  lw $5, REG_CPSR($16)
++  ori $5, $5, 0x20
++  xori $5, $5, 0x20               # clear the T bit
++  jr $2
++  sw $5, REG_CPSR($16)            # (delay)
++3:
++#endif
+   save_registers
+   cfncall block_lookup_address_dual, 3
+   nop
+@@ -616,6 +677,11 @@
+   .long check_and_raise_interrupts     # 9
+   .long frogos_flush_ram_smc           # 10 (Frog2000 G2)
+   .long frogos_flush_ram_io            # 11 (Frog2000 G2)
++#ifdef FROGOS_IBCACHE
++# Frog2000 G5: indirect-branch cache, right after fnptrs (IBC_BASE from $16)
++defobj(frogos_ibc)
++  .space (1 << FROGOS_IBC_BITS) * 8
++#endif
+ 
+ #if !defined(MMAP_JIT_CACHE)
+ 

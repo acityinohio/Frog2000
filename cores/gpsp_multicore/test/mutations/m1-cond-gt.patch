@@ -1,0 +1,15 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -693,7 +693,7 @@
+ 
+ #define generate_condition_gt()                                               \
+   mips_emit_xor(reg_temp, reg_n_cache, reg_v_cache);                          \
+-  mips_emit_or(reg_temp, reg_temp, reg_z_cache);                              \
++  mips_emit_nop();  /* MUTATION: GT ignores Z */                             \
+   mips_emit_b_filler(bne, reg_temp, reg_zero, backpatch_address);             \
+   generate_cycle_update_force()                                               \
+ 

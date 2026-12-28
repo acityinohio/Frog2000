@@ -1,0 +1,352 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 G2: dynarec counters exported as frogcore_stats() (docs/design.md §7).
+
+frogcore_stats() (libretro.c, the object of retro_run; weak) returns one
+line that frogbench and the Frog2000 player print as "core_stats ...":
+
+  ram_flush         full RAM translation-cache flushes, any reason, of which
+  ram_flush_smc       CPU store onto translated code (smc_write stub)
+  ram_flush_io        write_io_epilogue on CPU_ALERT_SMC: an immediate DMA,
+                      started by an I/O write, wrote onto code
+  ram_flush_full      RAM cache full
+                    (the rest: init, reset, load state)
+  rom_flush         ROM cache flushes (to the watermark), of which
+  rom_flush_full      ROM cache full
+  dma_code          DMA transfers that wrote onto translated code, of which
+  dma_code_noflush    HBlank/VBlank/sound-FIFO DMAs: their CPU_ALERT_SMC is
+                      dropped, nothing is flushed
+  dma_code_units    units written onto code by DMA
+                    (partial_flush_ram_safe_dma calls)
+  cacheflush        platform_cache_sync calls from translate_icache_sync
+                    (__builtin___clear_cache: one cacheflush syscall each)
+  cacheflush_bytes  bytes they covered
+  blocks            blocks translated (committed), of which blocks_thumb
+                    Thumb and blocks_ram in the RAM cache
+  tc_reset          whole translation-cache resets: init_dynarec_caches
+                    (load, reset) and flush_dynarec_caches (load state,
+                    cheats, option change)
+
+Flush reasons: a CPU store onto translated code flushes the whole RAM
+cache from the smc_write stub (ram_flush_smc).  A DMA onto code only sets
+CPU_ALERT_SMC; the RAM cache is flushed only when that alert reaches
+write_io_epilogue, i.e. for a DMA started immediately by an I/O write
+(ram_flush_io: "DMA onto code" and "I/O alert" are the same path here, no
+other I/O write raises CPU_ALERT_SMC).  The partial DMA flush
+(partial_flush_ram_safe_dma) never invalidates anything while flush
+reduction is on (performance level >= 1; the SF2000 build's default is 2):
+should_skip_cache_flush is called twice in a row on one counter and passes
+only on a multiple of ratio/2 >= 4.  dma_code_units counts calls, not
+invalidations.
+
+The counters are only written, never read by the emulation: output is
+unchanged (gate: test/gate.sh, every hash equal to the base build).  The
+two full flushes of mips_stub.S go through counting wrappers
+(frogos_flush_ram_smc/_io, fnptrs slots 10 and 11).  Counted since the
+process started.
+
+diff -ruN a/cpu.h b/cpu.h
+--- a/cpu.h
++++ b/cpu.h
+@@ -172,6 +172,36 @@
+ void dump_translation_cache(void);
+ void init_dynarec_caches(void);
+ void flush_dynarec_caches(void);
++
++/* Frog2000 G2: dynarec counters, read by frogcore_stats() (libretro.c).
++ * Only counted, never read by the emulation. */
++typedef struct {
++  u32 ram_flush;        /* flush_translation_cache_ram calls, any reason */
++  u32 ram_flush_smc;    /*   from the smc_write stub (CPU store onto code) */
++  u32 ram_flush_io;     /*   from write_io_epilogue on CPU_ALERT_SMC (an
++                             immediate DMA, started by an I/O write, wrote
++                             onto code) */
++  u32 ram_flush_full;   /*   RAM translation cache full */
++  u32 rom_flush;        /* flush_translation_cache_rom calls, any reason */
++  u32 rom_flush_full;   /*   ROM translation cache full */
++  u32 dma_code;         /* DMA transfers that wrote onto translated code */
++  u32 dma_code_noflush; /*   of those, HBlank/VBlank/sound-FIFO DMAs, whose
++                             CPU_ALERT_SMC is dropped (no flush) */
++  u32 dma_code_units;   /* units written onto code by DMA
++                             (partial_flush_ram_safe_dma calls) */
++  u32 cacheflush;       /* platform_cache_sync calls (translate_icache_sync:
++                             one cacheflush syscall each on Linux/MIPS) */
++  u32 cacheflush_bytes; /* bytes those calls covered */
++  u32 blocks_arm;       /* blocks translated (committed), ARM */
++  u32 blocks_thumb;     /*   Thumb */
++  u32 blocks_ram;       /*   of those, in the RAM translation cache */
++  u32 tc_reset;         /* whole-cache resets: init_dynarec_caches (load,
++                             reset) and flush_dynarec_caches (load state,
++                             cheats, option change) */
++} frogos_stats_t;
++extern frogos_stats_t frogos_stats;
++void frogos_flush_ram_smc(void);
++void frogos_flush_ram_io(void);
+ void init_emitter(bool);
+ void init_bios_hooks(void);
+ 
+diff -ruN a/cpu_threaded.c b/cpu_threaded.c
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -226,6 +226,9 @@
+   #include "x86/x86_emit.h"
+ #endif
+ 
++/* Frog2000 G2 counters (cpu.h) */
++frogos_stats_t frogos_stats;
++
+ /* Cache invalidation */
+ 
+ #if defined(PSP)
+@@ -263,10 +266,14 @@
+ void translate_icache_sync() {
+     // Cache emitted code can only grow
+     if (last_rom_translation_ptr < rom_translation_ptr) {
++        frogos_stats.cacheflush++;
++        frogos_stats.cacheflush_bytes += rom_translation_ptr - last_rom_translation_ptr;
+         platform_cache_sync(last_rom_translation_ptr, rom_translation_ptr);
+         last_rom_translation_ptr = rom_translation_ptr;
+     }
+     if (last_ram_translation_ptr < ram_translation_ptr) {
++        frogos_stats.cacheflush++;
++        frogos_stats.cacheflush_bytes += ram_translation_ptr - last_ram_translation_ptr;
+         platform_cache_sync(last_ram_translation_ptr, ram_translation_ptr);
+         last_ram_translation_ptr = ram_translation_ptr;
+     }
+@@ -3105,9 +3112,15 @@
+ 
+     if(translation_ptr > translation_cache_limit) {
+       if (ram_region)
++      {
++        frogos_stats.ram_flush_full++;
+         flush_translation_cache_ram();
++      }
+       else
++      {
++        frogos_stats.rom_flush_full++;
+         flush_translation_cache_rom();
++      }
+       return false;
+     }
+ 
+@@ -3154,6 +3167,8 @@
+     }
+   }
+ 
++  frogos_stats.blocks_arm++;
++  frogos_stats.blocks_ram += ram_region;
+   if (ram_region)
+     ram_translation_ptr = translation_ptr;
+   else
+@@ -3267,9 +3282,15 @@
+     if(translation_ptr > translation_cache_limit)
+     {
+       if (ram_region)
++      {
++        frogos_stats.ram_flush_full++;
+         flush_translation_cache_ram();
++      }
+       else
++      {
++        frogos_stats.rom_flush_full++;
+         flush_translation_cache_rom();
++      }
+       return false;
+     }
+ 
+@@ -3311,6 +3332,8 @@
+     }
+   }
+ 
++  frogos_stats.blocks_thumb++;
++  frogos_stats.blocks_ram += ram_region;
+   if (ram_region)
+     ram_translation_ptr = translation_ptr;
+   else
+@@ -3345,6 +3368,7 @@
+ {
+   /* Flushes RAM caches avoiding doing too much work (ie. wiping unused memory) */
+   flush_ram_count++;
++  frogos_stats.ram_flush++;
+   /*printf("ram flush %d (pc %x), %x to %x, %x to %x\n",
+    flush_ram_count, reg[REG_PC], iwram_code_min, iwram_code_max,
+    ewram_code_min, ewram_code_max);*/
+@@ -3379,8 +3403,22 @@
+   ram_block_tag = INITIAL_TOP_TAG;
+ }
+ 
++/* Frog2000 G2: the two full RAM flushes of mips_stub.S, counted by reason */
++void frogos_flush_ram_smc(void)
++{
++  frogos_stats.ram_flush_smc++;
++  flush_translation_cache_ram();
++}
++
++void frogos_flush_ram_io(void)
++{
++  frogos_stats.ram_flush_io++;
++  flush_translation_cache_ram();
++}
++
+ void flush_translation_cache_rom(void)
+ {
++  frogos_stats.rom_flush++;
+   /* We flush the generated code except for everything below the watermark. */
+   last_rom_translation_ptr = &rom_translation_cache[rom_cache_watermark];
+   rom_translation_ptr      = &rom_translation_cache[rom_cache_watermark];
+@@ -3390,6 +3428,7 @@
+ 
+ void init_dynarec_caches(void)
+ {
++  frogos_stats.tc_reset++;
+   /* Initialize caches so that we can start initalizing the emitter. */
+   rom_translation_ptr = last_rom_translation_ptr = &rom_translation_cache[0];
+   memset(rom_branch_hash, 0, sizeof(rom_branch_hash));
+@@ -3406,6 +3445,7 @@
+ 
+ void flush_dynarec_caches(void)
+ {
++  frogos_stats.tc_reset++;
+   /* Flush ROM and RAM caches. */
+   flush_translation_cache_rom();
+   ewram_code_min = 0;
+@@ -3663,6 +3703,7 @@
+ // DMA-specific partial flush - similar logic but may have different performance characteristics
+ void partial_flush_ram_safe_dma(u32 address)
+ {
++  frogos_stats.dma_code_units++;
+ #ifdef SF2000
+   // Enhanced cache invalidation reduction for DMA - less aggressive than SMC
+   if (should_skip_cache_flush(FLUSH_REASON_DMA)) {
+diff -ruN a/gba_memory.c b/gba_memory.c
+--- a/gba_memory.c
++++ b/gba_memory.c
+@@ -2465,6 +2465,9 @@
+   if (dmach->irq)
+     ret |= flag_interrupt(IRQ_DMA0 << dma_chan);
+ 
++  if (ret & CPU_ALERT_SMC)
++    frogos_stats.dma_code++;
++
+   // This is an approximation for the most common case (no region cross)
+   if (usedcycles)
+     *usedcycles += dmach->length * (
+diff -ruN a/libretro/libretro.c b/libretro/libretro.c
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1149,6 +1149,32 @@
+    return 0;
+ }
+ 
++/* Frog2000 G2 (docs/design.md §7): the dynarec counters (cpu.h, frogos_stats_t) as
++ * one line, printed by frogbench and the player as "core_stats ...".
++ * Defined here, in the object that holds retro_run, because consumers
++ * reference it weakly (a weak reference does not pull an archive member);
++ * weak itself so a frontend can override it. */
++__attribute__((weak)) const char *frogcore_stats(void)
++{
++   static char buf[512];
++   const frogos_stats_t *s = &frogos_stats;
++   snprintf(buf, sizeof(buf),
++         "ram_flush=%u ram_flush_smc=%u ram_flush_io=%u ram_flush_full=%u "
++         "rom_flush=%u rom_flush_full=%u dma_code=%u dma_code_noflush=%u "
++         "dma_code_units=%u cacheflush=%u cacheflush_bytes=%u "
++         "blocks=%u blocks_thumb=%u blocks_ram=%u tc_reset=%u",
++         (unsigned)s->ram_flush, (unsigned)s->ram_flush_smc,
++         (unsigned)s->ram_flush_io, (unsigned)s->ram_flush_full,
++         (unsigned)s->rom_flush, (unsigned)s->rom_flush_full,
++         (unsigned)s->dma_code, (unsigned)s->dma_code_noflush,
++         (unsigned)s->dma_code_units, (unsigned)s->cacheflush,
++         (unsigned)s->cacheflush_bytes,
++         (unsigned)(s->blocks_arm + s->blocks_thumb),
++         (unsigned)s->blocks_thumb, (unsigned)s->blocks_ram,
++         (unsigned)s->tc_reset);
++   return buf;
++}
++
+ void retro_run(void)
+ {
+    bool updated = false;
+diff -ruN a/main.c b/main.c
+--- a/main.c
++++ b/main.c
+@@ -492,8 +492,10 @@
+           // Trigger the HBlank DMAs if enabled
+           for (i = 0; i < 4; i++)
+           {
+-            if(dma[i].start_type == DMA_START_HBLANK)
+-              dma_transfer(i, &dma_cycles);
++            if(dma[i].start_type == DMA_START_HBLANK) {
++              if (dma_transfer(i, &dma_cycles) & CPU_ALERT_SMC)
++                frogos_stats.dma_code_noflush++;
++            }
+           }
+         }
+ 
+@@ -524,8 +526,10 @@
+           // Trigger the VBlank DMAs if enabled
+           for (i = 0; i < 4; i++)
+           {
+-            if(dma[i].start_type == DMA_START_VBLANK)
+-              dma_transfer(i, &dma_cycles);
++            if(dma[i].start_type == DMA_START_VBLANK) {
++              if (dma_transfer(i, &dma_cycles) & CPU_ALERT_SMC)
++                frogos_stats.dma_code_noflush++;
++            }
+           }
+         }
+         else if (vcount == 228)
+diff -ruN a/mips/mips_stub.S b/mips/mips_stub.S
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -326,7 +326,7 @@
+   andi $4, $19, CPU_ALERT_SMC     # check if SMC code happened
+   beqz $4, 1f                     # skip if no SMC happened
+   nop
+-  cfncall flush_translation_cache_ram, 4
++  cfncall frogos_flush_ram_io, 11 # flush_translation_cache_ram (counted)
+ 
+ 1:
+   andi $4, $19, CPU_ALERT_IRQ     # check if IRQ was raised
+@@ -371,7 +371,7 @@
+ defsymbl(smc_write)
+   sw $6, REG_PC($16)              # save PC
+   save_registers
+-  cfncall flush_translation_cache_ram, 4
++  cfncall frogos_flush_ram_smc, 10 # flush_translation_cache_ram (counted)
+   b lookup_pc_noflags
+   lw $1, REG_CPSR($16)            # (delay)
+ 
+@@ -610,6 +610,8 @@
+   .long execute_store_cpsr_body        # 7
+   .long process_cheats                 # 8
+   .long check_and_raise_interrupts     # 9
++  .long frogos_flush_ram_smc           # 10 (Frog2000 G2)
++  .long frogos_flush_ram_io            # 11 (Frog2000 G2)
+ 
+ #if !defined(MMAP_JIT_CACHE)
+ 
+diff -ruN a/sound.c b/sound.c
+--- a/sound.c
++++ b/sound.c
+@@ -157,11 +157,15 @@
+ 
+   if(((ds->fifo_top - ds->fifo_base) % 32) <= 16)
+   {
+-    if(dma[1].direct_sound_channel == channel)
+-      dma_transfer(1, &ret);
++    if(dma[1].direct_sound_channel == channel) {
++      if (dma_transfer(1, &ret) & CPU_ALERT_SMC)
++        frogos_stats.dma_code_noflush++;
++    }
+ 
+-    if(dma[2].direct_sound_channel == channel)
+-      dma_transfer(2, &ret);
++    if(dma[2].direct_sound_channel == channel) {
++      if (dma_transfer(2, &ret) & CPU_ALERT_SMC)
++        frogos_stats.dma_code_noflush++;
++    }
+   }
+   return ret;
+ }

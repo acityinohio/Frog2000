@@ -1,0 +1,11 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2734,7 +2734,7 @@
+ {
+   s32 tags = (0x10000 - ram_block_tag) / 2 * sizeof(ramtag_type);
+   s32 v = RAM_TRANSLATION_CACHE_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD
+-    - tags + frogos_vbias;
++    - tags;
+   s32 p = FROGOS_RAM_TC_SIZE - TRANSLATION_CACHE_LIMIT_THRESHOLD - tags;
+   if (v > p)
+     v = p;

@@ -1,0 +1,15 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -326,7 +326,7 @@
+   andi $4, $19, CPU_ALERT_SMC     # check if SMC code happened
+   beqz $4, 1f                     # skip if no SMC happened
+   nop
+-  cfncall flush_translation_cache_ram, 4
++  nop                             # MUTATION: no flush
+ 
+ 1:
+   andi $4, $19, CPU_ALERT_IRQ     # check if IRQ was raised

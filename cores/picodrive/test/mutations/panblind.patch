@@ -1,0 +1,18 @@
+Test-only mutation (panblind) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/sound/ym2612.h
++++ b/pico/sound/ym2612.h
+@@ -216,10 +216,7 @@
+  * asserts use __LINE__): with the define off the object is upstream's. */
+ #ifdef FROGOS_MONO_FM
+ #define FROGOS_MONO_MIX(out, smp, pack) do { \
+-	if (((pack) & 0x30) == 0x30) \
+-		(out) += (smp); \
+-	else if ((pack) & 0x30) \
+-		(out) += (smp) >> 1; \
++	(out) += (smp); /* mutation: pan-blind mono */ \
+ } while (0)
+ #else
+ #define FROGOS_MONO_MIX(out, smp, pack) ((out) += (smp))

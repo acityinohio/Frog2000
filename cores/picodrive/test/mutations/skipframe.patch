@@ -1,0 +1,15 @@
+Test-only mutation (skipframe) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/platform/libretro/libretro.c
++++ b/platform/libretro/libretro.c
+@@ -2469,7 +2469,7 @@
+       if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_enable) &&
+           !(av_enable & 1)) {
+          frogos_video_off = 1;
+-         PicoFrogosNoDraw = !(PicoIn.AHW & (PAHW_MCD|PAHW_32X|PAHW_PICO|PAHW_8BIT));
++         PicoIn.skipFrame = 1; /* mutation: upstream's frame skip on the MD too */
+       }
+    }
+ #endif

@@ -1,0 +1,19 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Applied on top of the Frog2000 series (patches/), built
+with the default FROG2000_DEFS.  Not part of any build.
+
+G6: the inline VRAM path subtracts 0x8000 from every address (the branch
+meant to skip that for all but the last 32 KiB skips nothing).
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -2281,7 +2281,7 @@
+       }
+       extract_bits(reg_temp, reg_a0, 15, 2);
+       mips_emit_addiu(reg_temp, reg_temp, -3);
+-      mips_emit_b(bne, reg_zero, reg_temp, 2);         /* skip the addiu */
++      mips_emit_b(bne, reg_zero, reg_temp, 1);         /* MUTATION: no skip */
+       mips_emit_lui(reg_temp, ((base + 0x8000) >> 16));   /* (delay) */
+       mips_emit_addiu(reg_rv, reg_rv, 0x8000);            /* - 0x8000 */
+       mips_emit_addu(reg_rv, reg_rv, reg_temp);

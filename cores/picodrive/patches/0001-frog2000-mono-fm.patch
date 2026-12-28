@@ -1,0 +1,130 @@
+Frog2000: mono FM mix (FROGOS_MONO_FM, on by default in cores/picodrive/build.sh)
+
+The SF2000 has one speaker.  retro_init clears POPT_EN_STEREO so the core
+renders and mixes one channel (FM, DAC, PSG), and snd_write expands it in
+place to L=R stereo frames for the libretro batch callback.  PicoDrive's
+native mono path ignores YM2612 panning (every channel at full level); here
+the mono FM and DAC mixes weight each channel by its pan bits as (L+R)/2 of
+the stereo mix: both sides 1, one side 1/2, none 0.  The YM2612 part is
+the FROGOS_MONO_MIX macro in ym2612.h, so that ym2612.c keeps its line
+numbers (its asserts use __LINE__): without the define every object is
+byte-identical to upstream's.
+
+Part of PicoDrive, licensed under the terms of the MAME license (see
+COPYING in the PicoDrive tree); this patch carries the same licence.
+
+--- a/pico/sound/sound.c
++++ b/pico/sound/sound.c
+@@ -262,8 +262,17 @@
+     while (--len) *d++ += l, *d++ += r;
+   } else {
+     s16 *d = PicoIn.sndOut + pos;
++#ifdef FROGOS_MONO_FM
++    // frog2000: (L+R)/2 of the stereo DAC output
++    int pan = ym2612.REGS[YM2612_CH6PAN] & 0xc0;
++    int sh = pan == 0xc0 ? 0 : 1;
++    int v = pan ? Pico.snd.dac_val >> sh : 0;
++    *d++ += pan ? Pico.snd.dac_val2 >> sh : 0;
++    while (--len) *d++ += v;
++#else
+     *d++ += Pico.snd.dac_val2;
+     while (--len) *d++ += Pico.snd.dac_val;
++#endif
+   }
+   Pico.snd.dac_val2 = (Pico.snd.dac_val + dout) >> 1;
+   Pico.snd.dac_val = dout;
+@@ -526,9 +535,19 @@
+           *d++ += l, *d++ += r;
+     } else {
+       s16 *d = PicoIn.sndOut + daclen;
++#ifdef FROGOS_MONO_FM
++      // frog2000: (L+R)/2 of the stereo DAC output
++      int pan = ym2612.REGS[YM2612_CH6PAN] & 0xc0;
++      int sh = pan == 0xc0 ? 0 : 1;
++      int v = pan ? Pico.snd.dac_val >> sh : 0;
++      *d++ += pan ? Pico.snd.dac_val2 >> sh : 0;
++      if (v) for (daclen++; length-daclen > 0; daclen++)
++        *d++ += v;
++#else
+       *d++ += Pico.snd.dac_val2;
+       if (Pico.snd.dac_val) for (daclen++; length-daclen > 0; daclen++)
+         *d++ += Pico.snd.dac_val;
++#endif
+     }
+     Pico.snd.dac_val2 = Pico.snd.dac_val;
+   }
+--- a/pico/sound/ym2612.c
++++ b/pico/sound/ym2612.c
+@@ -1216,7 +1216,7 @@
+ 				if (ct->pack & 0x10) /* R */
+ 					buffer[scounter*2+1] += smp;
+ 			} else {
+-				buffer[scounter] += smp;
++				FROGOS_MONO_MIX(buffer[scounter], smp, ct->pack); /* frog2000: ym2612.h */
+ 			}
+ 			ct->algo |= 8;
+ 		}
+--- a/pico/sound/ym2612.h
++++ b/pico/sound/ym2612.h
+@@ -208,4 +208,21 @@
+ #endif /* __GP2X__ */
+ 
+ 
++/* frog2000: add one channel's sample to the mono mix (PicoIn.opt without
++ * POPT_EN_STEREO); pack bits 0x20 L / 0x10 R as in the stereo path.  With
++ * FROGOS_MONO_FM the mono mix is (L+R)/2 of the stereo one: both sides
++ * add smp, one side smp/2, none nothing.  Upstream's mono path ignores the
++ * pan bits.  A macro here so that ym2612.c keeps its line numbering (its
++ * asserts use __LINE__): with the define off the object is upstream's. */
++#ifdef FROGOS_MONO_FM
++#define FROGOS_MONO_MIX(out, smp, pack) do { \
++	if (((pack) & 0x30) == 0x30) \
++		(out) += (smp); \
++	else if ((pack) & 0x30) \
++		(out) += (smp) >> 1; \
++} while (0)
++#else
++#define FROGOS_MONO_MIX(out, smp, pack) ((out) += (smp))
++#endif
++
+ #endif /* _H_FM_FM_ */
+--- a/platform/libretro/libretro.c
++++ b/platform/libretro/libretro.c
+@@ -1801,6 +1801,22 @@
+ 
+ static void snd_write(int len)
+ {
++#ifdef FROGOS_MONO_FM
++   /* frog2000: the core mixes mono (POPT_EN_STEREO clear, see retro_init);
++    * len is in bytes of s16 mono.  Expand in place to L=R stereo frames,
++    * back to front (sndBuffer has stereo capacity; frame i only overwrites
++    * mono samples >= i, which are already consumed). */
++   if (!(PicoIn.opt & POPT_EN_STEREO)) {
++      typedef uint32_t __attribute__((may_alias)) frogos_u32a;
++      const uint16_t *s = (const uint16_t *)PicoIn.sndOut;
++      frogos_u32a *d = (frogos_u32a *)PicoIn.sndOut;
++      int n = len / 2, i;
++      for (i = n - 1; i >= 0; i--)
++         d[i] = s[i] * 0x10001u;
++      audio_batch_cb(PicoIn.sndOut, n);
++      return;
++   }
++#endif
+    audio_batch_cb(PicoIn.sndOut, len / 4);
+ }
+ 
+@@ -2597,7 +2613,14 @@
+    sceBlock = getVMBlock();
+ #endif
+ 
++#ifdef FROGOS_MONO_FM
++   /* frog2000: mono mix (the SF2000 has one speaker; the frontend averages
++    * L and R anyway).  YM2612 pan and DAC pan are folded in as (L+R)/2 by
++    * the FROGOS_MONO_FM paths in ym2612.c and sound.c. */
++   PicoIn.opt = POPT_EN_FM
++#else
+    PicoIn.opt = POPT_EN_STEREO|POPT_EN_FM
++#endif
+       | POPT_EN_PSG|POPT_EN_Z80|POPT_EN_GG_LCD
+       | POPT_EN_MCD_PCM|POPT_EN_MCD_CDDA|POPT_EN_MCD_GFX
+       | POPT_EN_32X|POPT_EN_PWM

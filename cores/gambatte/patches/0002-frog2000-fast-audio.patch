@@ -1,0 +1,212 @@
+SPDX-License-Identifier: GPL-2.0-only
+(gambatte-libretro is GPL-2.0; blipper.c/.h keep their MIT-style licence.)
+
+Frog2000: feed the mono blipper straight from the PSG's delta buffer,
+-DFROGOS_FAST_AUDIO (needs 0001 and -DFROGOS_MONO_AUDIO).
+
+Gambatte's channels write packed (R << 16 | L) deltas into a 2 MHz buffer
+that is zero wherever nothing changes; PSG::fillBuffer() then prefix-sums
+all ~35k words per frame into absolute samples, and the blipper scans all
+of them again to rediscover the changes.  With this patch:
+
+  - PSG::fillBuffer() returns the raw delta buffer;
+  - blipper_push_packed_sum2() keeps the running packed sum that rsum_
+    held (frog_rsum, 0x8000 at start, never reset, like rsum_), skips zero
+    words eight at a time and evaluates (L + R) / 2 only at index 0 and at
+    non-zero deltas: the only places the value can change.  The pushes
+    (value, position) are exactly those of 0001's blipper_push_samples_sum2,
+    so the audio is bit-identical to the 0001 build;
+  - the cosine-resampler path (not used by Frog2000) prefix-sums the buffer
+    itself first, so it also keeps working.
+
+Bit-exact with 0001 (gate: identical audio and video hashes).
+diff -Naru a/libgambatte/libretro/blipper.c b/libgambatte/libretro/blipper.c
+--- a/libgambatte/libretro/blipper.c
++++ b/libgambatte/libretro/blipper.c
+@@ -278,6 +278,87 @@
+    blip->last_sum = last;
+ }
+ 
++#ifdef FROGOS_FAST_AUDIO
++/* Frog2000: the PSG delta buffer pushed straight into the mono blipper.
++ * This block sits inside 0001's #ifdef FROGOS_MONO_AUDIO; the
++ * FAST-needs-MONO check is in libretro.cpp, at file scope. */
++/* (L + R) / 2 of a packed running sum, as blipper_push_samples_sum2()
++ * computes it from the prefix-summed buffer: halves of (sum ^ 0x8000) as
++ * int16. */
++static inline blipper_long_sample_t blipper_packed_val(uint32_t sum)
++{
++   return ((blipper_long_sample_t)(int16_t)(uint16_t)(sum ^ 0x8000)
++         + (blipper_long_sample_t)(int16_t)(uint16_t)(sum >> 16)) >> 1;
++}
++
++void blipper_push_packed_sum2(blipper_t *blip, const uint32_t *deltas,
++      unsigned samples, uint32_t *rsum)
++{
++   uint32_t sum = *rsum;
++   blipper_long_sample_t last = blip->last_sum;
++   blipper_long_sample_t val;
++   const uint32_t *p, *end, *end8;
++   unsigned pos; /* index of the last push + 1 (0: none in this call) */
++
++   if (!samples)
++      return;
++
++   /* Index 0 is always evaluated: after a blipper_reset() last_sum is 0,
++    * and push_samples_sum2() compares the first sample against it even
++    * where no delta occurs. */
++   sum += deltas[0];
++   val = blipper_packed_val(sum);
++   pos = 0;
++   if (val != last)
++   {
++      blipper_push_delta(blip, val - last, 1);
++      last = val;
++      pos = 1;
++   }
++
++   p    = deltas + 1;
++   end  = deltas + samples;
++   end8 = samples > 8 ? end - 8 : deltas;
++   for (;;)
++   {
++      uint32_t w;
++      /* skip runs of zero deltas, 8 words per test */
++      while (p <= end8 && !(p[0] | p[1] | p[2] | p[3] | p[4] | p[5] | p[6] | p[7]))
++         p += 8;
++      if (p >= end)
++         break;
++      w = *p++;
++      if (!w)
++         continue;
++      sum += w;
++      val = blipper_packed_val(sum);
++      if (val != last)
++      {
++         unsigned s = (unsigned)(p - deltas); /* index + 1 */
++         blipper_push_delta(blip, val - last, s - pos);
++         pos = s;
++         last = val;
++      }
++   }
++
++   blip->phase += samples - pos;
++   blip->output_avail = (blip->phase + blip->phases - 1) >> blip->phases_log2;
++   blip->last_sum = last;
++   *rsum = sum;
++}
++
++void blipper_prefix_sum_packed(uint32_t *b, unsigned n, uint32_t *rsum)
++{
++   uint32_t sum = *rsum;
++   while (n--)
++   {
++      sum += *b;
++      *b++ = sum ^ 0x8000;
++   }
++   *rsum = sum;
++}
++#endif
++
+ /* blipper_read() (same integrator, out >> 1) for the mono buffer, which
+  * holds (out_L + out_R) / 2; every sample is stored to both channels of
+  * an interleaved frame. */
+diff -Naru a/libgambatte/libretro/blipper.h b/libgambatte/libretro/blipper.h
+--- a/libgambatte/libretro/blipper.h
++++ b/libgambatte/libretro/blipper.h
+@@ -154,6 +154,22 @@
+ void blipper_read_mono2(blipper_t *blip, blipper_sample_t *output, unsigned samples);
+ #endif
+ 
++#ifdef FROGOS_FAST_AUDIO
++/* Frog2000: blipper_push_samples_sum2() fed straight from gambatte's PSG
++ * buffer before its prefix sum.  deltas[] holds `samples` packed words
++ * (R << 16 | L, wrapping, as the PSG channels add them; 0 = no change).
++ * *rsum is the running packed sum PSG::fillBuffer() keeps in rsum_
++ * (initially 0x8000); it is updated.  The sample value at index s is
++ * (L + R) / 2 of (rsum ^ 0x8000) after adding deltas[0..s], exactly the
++ * value blipper_push_samples_sum2() computes from the prefix-summed
++ * buffer, so the pushes (and the output) are identical.  The value is evaluated at
++ * index 0 and wherever a delta is non-zero: elsewhere it cannot change. */
++void blipper_push_packed_sum2(blipper_t *blip, const uint32_t *deltas,
++      unsigned samples, uint32_t *rsum);
++/* The PSG::fillBuffer() prefix sum (for the non-blipper path). */
++void blipper_prefix_sum_packed(uint32_t *buf, unsigned samples, uint32_t *rsum);
++#endif
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff -Naru a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
+--- a/libgambatte/libretro/libretro.cpp
++++ b/libgambatte/libretro/libretro.cpp
+@@ -342,12 +342,24 @@
+    audio_out_buffer_pos = 0;
+ }
+ 
++#ifdef FROGOS_FAST_AUDIO
++#ifndef FROGOS_MONO_AUDIO
++#error FROGOS_FAST_AUDIO needs FROGOS_MONO_AUDIO
++#endif
++/* Frog2000: PSG::rsum_'s running packed sum (0x8000 at start, never reset). */
++static uint32_t frog_rsum = 0x8000;
++#endif
++
+ static void blipper_renderaudio(const int16_t *samples, unsigned frames)
+ {
+    if (!frames)
+       return;
+ 
+-#ifdef FROGOS_MONO_AUDIO
++#if defined(FROGOS_FAST_AUDIO)
++   /* Frog2000: one blipper fed with (L+R)/2, straight from the PSG deltas. */
++   blipper_push_packed_sum2(resampler_l, (const uint32_t *)(const void *)samples,
++         frames, &frog_rsum);
++#elif defined(FROGOS_MONO_AUDIO)
+    /* Frog2000: one blipper fed with (L+R)/2 (the device output is mono). */
+    blipper_push_samples_sum2(resampler_l, samples, frames);
+ #else
+@@ -2994,7 +3006,12 @@
+    while (gb.runFor(video_buf, VIDEO_PITCH, sound_buf.u32, SOUND_BUFF_SIZE, samples) == -1)
+    {
+       if (use_cc_resampler)
++      {
++#ifdef FROGOS_FAST_AUDIO
++         blipper_prefix_sum_packed((uint32_t *)sound_buf.u32, samples, &frog_rsum);
++#endif
+          CC_renderaudio((audio_frame_t*)sound_buf.u32, samples);
++      }
+       else
+       {
+          blipper_renderaudio(sound_buf.i16, samples);
+@@ -3018,7 +3035,12 @@
+    video_cb(video_buf, VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_PITCH * sizeof(gambatte::video_pixel_t));
+ 
+    if (use_cc_resampler)
++   {
++#ifdef FROGOS_FAST_AUDIO
++      blipper_prefix_sum_packed((uint32_t *)sound_buf.u32, samples, &frog_rsum);
++#endif
+       CC_renderaudio((audio_frame_t*)sound_buf.u32, samples);
++   }
+    else
+    {
+       blipper_renderaudio(sound_buf.i16, samples);
+diff -Naru a/libgambatte/src/sound.cpp b/libgambatte/src/sound.cpp
+--- a/libgambatte/src/sound.cpp
++++ b/libgambatte/src/sound.cpp
+@@ -127,6 +127,14 @@
+ 
+    size_t PSG::fillBuffer()
+    {
++#ifdef FROGOS_FAST_AUDIO
++      /* Frog2000: the buffer is handed out as the raw packed deltas the
++       * channels wrote (zero where nothing changed); the libretro wrapper
++       * integrates them itself, only where a delta is non-zero
++       * (blipper_push_packed_sum2), and keeps the running sum that rsum_
++       * would hold.  rsum_ is unused in this mode. */
++      return bufferPos_;
++#endif
+       uint_least32_t sum = rsum_;
+       uint_least32_t *b = buffer_;
+       unsigned n = bufferPos_;

@@ -1,0 +1,19 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -1948,9 +1948,9 @@
+     mips_emit_sra(rd, rd, 24)
+   // Rotates a word (uses temp reg)
+   #define rotate_right(rdest, rsrc, rtemp, amount) \
+-    mips_emit_sll(rtemp, rsrc, 32 - (amount));     \
+-    mips_emit_srl(rdest, rsrc, (amount));          \
+-    mips_emit_or(rdest, rdest, rtemp)
++    mips_emit_rotr(rdest, rsrc, amount);     \
++    mips_emit_nop();                              \
++    mips_emit_nop()
+   // Variable rotation using temp reg (dst != src)
+   #define rotate_right_var(rdest, rsrc, rtemp, ramount) \
+     mips_emit_andi(rtemp, ramount, 0x1F);               \

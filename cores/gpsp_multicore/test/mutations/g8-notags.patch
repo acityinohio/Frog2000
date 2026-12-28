@@ -1,0 +1,15 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2864,10 +2864,10 @@
+   for (p = pc; p != h->end_pc; p += w) {
+     u8 *t = memory_map_read[p >> 15] + (p & 0x7FFF) + tagoff;
+     if (thumb) {
+-      if (*(u16 *)t == 0)
++      if (0)
+         *(u16 *)t = CODE_TAG_BLOCK16;
+     } else {
+-      if (*(u32 *)t == 0)
++      if (0)
+         *(u32 *)t = CODE_TAG_BLOCK32;
+     }
+     if (p >= 0x3000000) {

@@ -1,0 +1,146 @@
+From: Frog2000
+Subject: [PATCH] libretro: convert repeated 8-pixel groups once, bottom-up
+
+NES pictures are mostly runs: an 8-pixel group of the indexed frame
+usually repeats the group before it (sky, black, 8-pixel tile patterns;
+46-100% of the groups in every test ROM and homebrew game measured).  The
+conversion now reads a group as two words, converts it, and stores the
+same four output words for as long as the next groups are equal.  A row
+where fewer than a quarter of the groups repeated makes the next three rows
+use the plain loop, which bounds the cost on busy pictures.
+
+Rows are converted from the bottom up: the PPU has just drawn the frame
+top to bottom, so its last rows are the ones still in the data cache.
+
+The presented pixels, size and pitch are unchanged (bit-exact video).
+
+License: GPL-2.0 (QuickNES_Core LICENSE; libretro/libretro.cpp).
+---
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -1111,9 +1111,64 @@
+ #if !defined(PSP) && !defined(RENDER_GSKIT_PS2)
+ /* Frog2000: convert only the presented region (x0..x0+w, y0..y0+h of the
+  * 256x240 image; 240x224 with the default overscan options) instead of the
+- * whole frame, two pixels per 32-bit store, 16 pixels per iteration.  The
+- * output pixels, size and pitch are exactly those of the old full-frame
+- * conversion followed by the pointer crop. */
++ * whole frame, two pixels per 32-bit store.  The output pixels, size and
++ * pitch are exactly those of the old full-frame conversion followed by the
++ * pointer crop.
++ *
++ * NES pictures are mostly runs: an 8-pixel group usually repeats the group
++ * before it (sky, black, 8-pixel tile patterns; 46-100% of groups in every
++ * test ROM and homebrew game measured).  frogos_row_runs converts a group
++ * and then stores the same four output words for as long as the next 8
++ * indexed pixels are equal.  A row where fewer than a quarter of the groups
++ * repeated makes the next FROGOS_PLAIN_ROWS rows use the plain loop
++ * (frogos_row_plain), which bounds the cost on busy pictures. */
++#define FROGOS_PLAIN_ROWS 3
++
++static inline unsigned frogos_row_runs(uint32_t *__restrict d,
++      const uint32_t *__restrict s, const uint32_t *e,
++      const uint16_t *__restrict lo, const uint32_t *__restrict hi)
++{
++   unsigned groups = 0;
++   do
++   {
++      const uint32_t a = s[0], b = s[1];
++      const uint32_t o0 = lo[a & 0xff]         | hi[(a >> 8) & 0xff];
++      const uint32_t o1 = lo[(a >> 16) & 0xff] | hi[a >> 24];
++      const uint32_t o2 = lo[b & 0xff]         | hi[(b >> 8) & 0xff];
++      const uint32_t o3 = lo[(b >> 16) & 0xff] | hi[b >> 24];
++      groups++;
++      do
++      {
++         d[0] = o0;
++         d[1] = o1;
++         d[2] = o2;
++         d[3] = o3;
++         s += 2;
++         d += 4;
++      } while (s != e && s[0] == a && s[1] == b);
++   } while (s != e);
++   return groups;
++}
++
++static inline void frogos_row_plain(uint32_t *__restrict d,
++      const uint8_t *__restrict s, const uint8_t *e,
++      const uint16_t *__restrict lo, const uint32_t *__restrict hi)
++{
++   do
++   {
++      d[0] = lo[s[0]]  | hi[s[1]];
++      d[1] = lo[s[2]]  | hi[s[3]];
++      d[2] = lo[s[4]]  | hi[s[5]];
++      d[3] = lo[s[6]]  | hi[s[7]];
++      d[4] = lo[s[8]]  | hi[s[9]];
++      d[5] = lo[s[10]] | hi[s[11]];
++      d[6] = lo[s[12]] | hi[s[13]];
++      d[7] = lo[s[14]] | hi[s[15]];
++      s += 16;
++      d += 8;
++   } while (s != e);
++}
++
+ static void frogos_video_frame(const Nes_Emu::frame_t &frame)
+ {
+    const unsigned x0 = use_overscan_h ? 0 : 8;
+@@ -1121,8 +1176,6 @@
+    const unsigned w  = Nes_Emu::image_width  - 2 * x0; /* 256 or 240: multiple of 16 */
+    const unsigned h  = Nes_Emu::image_height - 2 * y0;
+    const short *fp   = frame.palette;
+-   const uint16_t *lo = frogos_pal_lo;
+-   const uint32_t *hi = frogos_pal_hi;
+ 
+    for (unsigned i = 0; i < 256; i++)
+    {
+@@ -1131,28 +1184,29 @@
+       frogos_pal_hi[i] = c << 16;
+    }
+ 
+-   const uint8_t *src = frame.pixels + videoBufferWidth * y0 + x0;
+-   uint32_t *dst      = (uint32_t *)frogos_vbuf;
++   /* bottom-up: the last rows the PPU drew are the ones still cached */
++   const uint8_t *src = frame.pixels + videoBufferWidth * (y0 + h - 1) + x0;
++   uint32_t *dst      = (uint32_t *)frogos_vbuf + (h - 1) * (Nes_Emu::image_width / 2);
++   /* run detection reads the indexed rows as words; the frontend's
++    * mips-alignment patch keeps them 4-byte aligned */
++   const bool words   = !((uintptr_t)src & 3);
++   unsigned plain     = words ? 0 : h;
+    for (unsigned y = 0; y < h; y++)
+    {
+-      const uint8_t *s = src;
+-      const uint8_t *e = src + w;
+-      uint32_t *d      = dst;
+-      do
++      if (plain)
++      {
++         plain--;
++         frogos_row_plain(dst, src, src + w, frogos_pal_lo, frogos_pal_hi);
++      }
++      else
+       {
+-         d[0] = lo[s[0]]  | hi[s[1]];
+-         d[1] = lo[s[2]]  | hi[s[3]];
+-         d[2] = lo[s[4]]  | hi[s[5]];
+-         d[3] = lo[s[6]]  | hi[s[7]];
+-         d[4] = lo[s[8]]  | hi[s[9]];
+-         d[5] = lo[s[10]] | hi[s[11]];
+-         d[6] = lo[s[12]] | hi[s[13]];
+-         d[7] = lo[s[14]] | hi[s[15]];
+-         s += 16;
+-         d += 8;
+-      } while (s != e);
+-      src += videoBufferWidth;
+-      dst += Nes_Emu::image_width / 2;
++         unsigned groups = frogos_row_runs(dst, (const uint32_t *)src,
++               (const uint32_t *)(src + w), frogos_pal_lo, frogos_pal_hi);
++         if (groups * 4 > (w / 8) * 3)
++            plain = FROGOS_PLAIN_ROWS;
++      }
++      src -= videoBufferWidth;
++      dst -= Nes_Emu::image_width / 2;
+    }
+ 
+    video_cb(frogos_vbuf, w, h, Nes_Emu::image_width * sizeof(uint16_t));

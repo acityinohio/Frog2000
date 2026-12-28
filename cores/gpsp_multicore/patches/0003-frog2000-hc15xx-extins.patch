@@ -1,0 +1,111 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 G3: HC15xx code generation, -DMIPS_HAS_EXT_INS (docs/design.md §7.2).
+
+The SF2000's HiChip HC15xx is MIPS32 R1 plus ext/ins: seb, seh, wsbh,
+synci and rdhwr trap, and rotr executes as srl.  MIPS_HAS_R2_INSTS turned
+all of them on together, so the SF2000 build used the R1 sequences for
+everything.  This splits it:
+
+  MIPS_HAS_EXT_INS   ext/ins forms of insert_bits, double_byte,
+                     emit_align_reg, extract_bits and palette_convert
+                     (mips_emit.h) and of the collapse_flag/extract_flag
+                     macros (mips_stub.S);
+  MIPS_HAS_R2_INSTS  additionally seb (extend_byte_signed), rotr/rotrv
+                     (rotate_right[_var]) and the memop patcher's synci;
+                     implies MIPS_HAS_EXT_INS, so other platforms build as
+                     before.
+
+The ext/ins forms compute the same values as the R1 sequences in every use
+(insert_bits' destination bits are clear; double_byte feeds 16-bit stores
+and the 15-bit palette conversion; the flag registers hold 0 or 1).  They
+leave the R1 sequences' scratch registers (reg_temp, reg_rv, $1, and a0 in
+palette_convert) unwritten or written differently; no caller reads those.
+Stubs and blocks get shorter, so the ROM cache watermark and the flush
+points move; the guest output does not change (gate: test/gate.sh on the
+hc15xx qemu model and 24Kc, every hash equal to the base build; no
+forbidden instruction in the static code or in any emitted block).
+
+diff -ruN a/mips/mips_emit.h b/mips/mips_emit.h
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -1899,8 +1899,15 @@
+ 
+ // Some macros to wrap device-specific instructions
+ 
+-/* MIPS32R2 and PSP support ins, ext, seb, rotr */
+-#ifdef MIPS_HAS_R2_INSTS
++/* MIPS32R2 and PSP support ins, ext, seb, rotr.
++ * Frog2000 G3: MIPS_HAS_EXT_INS selects only the ext/ins forms below (the
++ * HiChip HC15xx of the SF2000 is MIPS32 R1 plus ext/ins: seb, seh, wsbh
++ * and synci trap there and rotr executes as srl).  MIPS_HAS_R2_INSTS
++ * implies it. */
++#if defined(MIPS_HAS_R2_INSTS) && !defined(MIPS_HAS_EXT_INS)
++  #define MIPS_HAS_EXT_INS
++#endif
++#ifdef MIPS_HAS_EXT_INS
+   // Inserts LSB bits into another register
+   #define insert_bits(rdest, rsrc, rtemp, pos, size) \
+     mips_emit_ins(rdest, rsrc, pos, size);
+@@ -1913,15 +1920,6 @@
+   // Extract a bitfield (pos, size) to a register
+   #define extract_bits(rt, rs, pos, size) \
+     mips_emit_ext(rt, rs, pos, size)
+-  // Extends signed byte to u32
+-  #define extend_byte_signed(rd, rs) \
+-    mips_emit_seb(rd, rs)
+-  // Rotates a word using a temp reg if necessary
+-  #define rotate_right(rdest, rsrc, rtemp, amount) \
+-    mips_emit_rotr(rdest, rsrc, amount);
+-  // Same but variable amount rotation (register)
+-  #define rotate_right_var(rdest, rsrc, rtemp, ramount) \
+-    mips_emit_rotrv(rdest, rsrc, ramount);
+ #else
+   // Inserts LSB bits into another register
+   // *assumes dest bits are cleared*!
+@@ -1942,6 +1940,19 @@
+   #define extract_bits(rt, rs, pos, size) \
+     mips_emit_sll(rt, rs, 32 - ((pos) + (size))); \
+     mips_emit_srl(rt, rt, 32 - (size))
++#endif
++
++#ifdef MIPS_HAS_R2_INSTS
++  // Extends signed byte to u32
++  #define extend_byte_signed(rd, rs) \
++    mips_emit_seb(rd, rs)
++  // Rotates a word using a temp reg if necessary
++  #define rotate_right(rdest, rsrc, rtemp, amount) \
++    mips_emit_rotr(rdest, rsrc, amount);
++  // Same but variable amount rotation (register)
++  #define rotate_right_var(rdest, rsrc, rtemp, ramount) \
++    mips_emit_rotrv(rdest, rsrc, ramount);
++#else
+   // Extends signed byte to u32
+   #define extend_byte_signed(rd, rs) \
+     mips_emit_sll(rd, rs, 24); \
+@@ -2360,7 +2371,7 @@
+     mips_emit_andi(reg_temp, reg_a1, 0x7FFF);
+ #else
+   /* 0BGR to RGB565 (clobbers a0) */
+-  #ifdef MIPS_HAS_R2_INSTS
++  #ifdef MIPS_HAS_EXT_INS
+     #define palette_convert()                       \
+       mips_emit_ext(reg_temp, reg_a1, 10, 5);       \
+       mips_emit_ins(reg_temp, reg_a1, 11, 5);       \
+diff -ruN a/mips/mips_stub.S b/mips/mips_stub.S
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -132,7 +132,11 @@
+ 
+ # make sure $16 has the register base for these macros
+ 
+-#ifdef MIPS_HAS_R2_INSTS
++/* Frog2000 G3: ext/ins only (MIPS_HAS_EXT_INS, see mips_emit.h) */
++#if defined(MIPS_HAS_R2_INSTS) && !defined(MIPS_HAS_EXT_INS)
++  #define MIPS_HAS_EXT_INS
++#endif
++#ifdef MIPS_HAS_EXT_INS
+   .macro collapse_flag flag_reg, shift
+     ins $2, $\flag_reg, \shift, 1    # insert flag into CPSR
+   .endm

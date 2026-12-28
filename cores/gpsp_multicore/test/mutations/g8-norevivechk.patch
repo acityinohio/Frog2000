@@ -1,0 +1,11 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2842,7 +2842,7 @@
+      bytes from where its code would start, the generation's next free
+      offset, ram_translation_ptr (the base's offset plus frogos_vbias).
+      The limit counts the tag just allocated, as translate_block's does. */
+-  if (ram_translation_ptr + h->chk > frogos_ram_limit()) {
++  if (0 && ram_translation_ptr + h->chk > frogos_ram_limit()) {
+     /* The base runs update_pc_limits() for the block's first instruction
+        before its first overflow test, so that flush clears the entry tag
+        the lookup just gave pc (and resets ram_block_tag).  Widen the code

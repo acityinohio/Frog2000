@@ -1,0 +1,10 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -3912,6 +3912,7 @@
+   ewram_code_max =  0U;
+   ram_block_tag = INITIAL_TOP_TAG;
+ #ifdef FROGOS_IBCACHE
++  if (ram_translation_ptr == ram_translation_cache)
+   frogos_ibc_clear_ram();
+ #endif
+ }

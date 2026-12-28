@@ -1,0 +1,71 @@
+# QuickNES (NES) for Frog2000
+
+Stream SMALL, docs/design.md §7 and §7.3. Pinned QuickNES_Core `7848e1ac`, the
+frog2k frontend patch `0001-mips-alignment`, then `patches/*.patch` in name
+order. Flags: `core_flags O2` plus `-DSF2000 -DNO_UNALIGNED_ACCESS
+-DFRONTEND_SUPPORTS_RGB565`, as the shipped core and frogbench's `pic-O2`.
+
+## What changed
+
+| Patch | Define | Change |
+|---|---|---|
+| 0001 | none (always on) | Converts only the presented region to RGB565, 16 px per step with paired stores, from a per-frame 256-entry table. Bit-exact. |
+| 0002 | `FROGOS_AUDIO_32K` (on) | 32000 Hz output, set in the wrapper and reported through av_info. |
+| 0003 | none | A repeated 8-pixel group is converted once and its words are stored again. Bit-exact. |
+| 0004 | none | Unchanged rows (compared exactly against a copy of the indexed pixels) are skipped. Changed rows are converted only over their changed span. Palette-change and busy frames convert everything. Bit-exact. About 61 KB bss. |
+| 0005 | none | Skips the passes of 6502 idle loops: a one-load RAM-read branch loop, or `JMP *`. Advances `clock_count` by whole passes. Bit-exact. |
+| 0006 | `FROGOS_AUDIO_32K` | At 32 kHz, matches the 44.1 kHz output: the same high-pass corner, the nonlinearizer delay kept at 44.1 kHz timing, and the kernel passband at 15 kHz. |
+
+With `DEFS=` (no `FROGOS_AUDIO_32K`), all six patches are bit-exact against
+base in video and audio (gated on 292 ROMs).
+
+`.info`: `core=quicknes abi=1 rate=32000 opt=-O2 patches=... name=QuickNES
+version=1.0-WIP-7848e1a channels=mono-dup defs=-DFROGOS_AUDIO_32K notes=...`.
+
+## Build
+
+```
+cd cores/quicknes
+BASELINE=1 ./build.sh        # $OUT/cores/quicknes-base.a, frogbench-quicknes-base
+./build.sh                   # $OUT/cores/quicknes.a/.info/.flags, frogbench-quicknes-frog2000
+VARIANT=nodef DEFS= ./build.sh                    # all patches, 44.1 kHz
+VARIANT=p3 PATCHES="0001 0002 0003" ./build.sh    # a prefix of the series
+```
+
+The frogbench binaries are linked by `bench/link-frogbench.sh`, which
+runs `audit.sh` on the device binary. The build fails on a warning in Frog2000
+code.
+
+## Gates
+
+The ROM list is the bench NES ROMs plus every `.nes` in
+christopherpow/nes-test-roms @95d8f621. Clone it into
+`build/ext/nes-test-roms`; ROMs are never copied into the repo.
+`test/roms.sh` builds the list.
+
+```
+JOBS=4 FRAMES=1500 test/gate.sh quicknes-frog2000 quicknes-base              # video hash + audio corr >= 0.99
+JOBS=4 FRAMES=1500 AUDIO=none VARS=quicknes_use_overscan_h=enabled \
+    test/gate.sh quicknes-frog2000 quicknes-base                             # Frog2000 option set (256x224)
+JOBS=4 FRAMES=1500 AUDIO=hash test/gate.sh quicknes-nodef quicknes-base    # bit-exact without 32K
+```
+
+Results go to `$OUT/small/quicknes/gate-*.txt`. `test/qnstress.c` adds
+runtime option and palette changes, AV-enable gaps and savestates.
+
+Known harness limits:
+- `audiocorr.py` rounds the resampled length, which under-reports correlation
+  by a little. This is conservative.
+- gate.sh takes the rate from `.info` and does not cross-check av_info.
+
+## Speed
+
+Measured with `tools/qbench.sh` (24Kc + libcache), warmup 300, 600 frames. Modelled
+cycles, base to Frog2000:
+
+| ROM | Change |
+|---|---|
+| thwaite | -53% |
+| super_tilt_bro_E | -50% |
+
+See the stream report for per-frame numbers.

@@ -1,0 +1,19 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -2671,7 +2671,11 @@
+   // Round up handlers to 16 instructions for easy addressing
+   // PSP/MIPS32r2 uses up to 12 insts
+   while (translation_ptr - *tr_ptr < 64) {
+-    mips_emit_nop();
++    if (translation_ptr - *tr_ptr == 60) {
++      mips_emit_seb(reg_zero, reg_zero);  /* MUTATION: dead forbidden opcode */
++    } else {
++      mips_emit_nop();
++    }
+   }
+ 
+   *tr_ptr = translation_ptr;

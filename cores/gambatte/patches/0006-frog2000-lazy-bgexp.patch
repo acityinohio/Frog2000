@@ -1,0 +1,146 @@
+SPDX-License-Identifier: GPL-2.0-only
+(gambatte-libretro is GPL-2.0.)
+
+Frog2000: rebuild the BG palette expansion lazily, -DFROGOS_LAZY_BGEXP
+(independent of 0001-0005).  OFF by default in build.sh (FROG2000_DEFS):
+bit-exact (exact gate vs the 0001-0005 build on tobudx, ucity, tobu,
+cgb/dmg-acid2, m3_bgp_change[_sprites]), but measured -2.3% instructions
+and -2.2% modelled cycles on tobudx.gb (layout-controlled), below the 3%
+bar.
+
+The 2026 fast paths read bgPaletteExpanded[palette][byte][4], which
+PPU::refreshBgPaletteExpansion() rebuilt (256 x 4 pixels) on every BG
+palette write.  CGB palette data (BCPD) is written a byte at a time, so a
+full 8-palette upload rebuilt each expansion 8 times: 64 rebuilds, about
+120k instructions; tobudx.gb spent 5.4% of its instructions in
+LCD::doCgbBgColorChange.  With this patch:
+
+  - refreshBgPaletteExpansion() only sets the palette's bit in
+    PPUPriv::frogBgExpDirty (a new last member: no other offset moves);
+  - both fast paths (doFullTilesUnrolledDmg/Cgb) call frogFlushBgExp()
+    at the start of each run of tiles, which rebuilds the marked
+    expansions with the unchanged loop (expandBgPalette) and clears the
+    mask.
+Every bgPalette writer (dmgBgPaletteChange, doCgbBgColorChange,
+refreshPalettes) calls refreshBgPaletteExpansion() before the PPU can
+render again, so at every read the expansion is the expansion of the
+current bgPalette, exactly as with the eager rebuild: pixels unchanged.
+The mask starts at 0 like the zeroed table (the eager code also left it
+zero until LCD::refreshPalettes()).
+diff -Naru a/libgambatte/src/video/ppu.cpp b/libgambatte/src/video/ppu.cpp
+--- a/libgambatte/src/video/ppu.cpp
++++ b/libgambatte/src/video/ppu.cpp
+@@ -260,6 +260,22 @@
+ 
+ namespace M3Loop {
+ 
++#if defined(FROGOS_LAZY_BGEXP)
++/* Frog2000: rebuild the expansions marked stale since the last run.  Every
++ * bgPalette writer marks its palette (PPU::refreshBgPaletteExpansion), so
++ * at each read the expansion equals what the eager rebuild left: the
++ * expansion of the current bgPalette. */
++static inline void frogFlushBgExp(PPUPriv &p) {
++	unsigned d = p.frogBgExpDirty;
++	if (d) {
++		p.frogBgExpDirty = 0;
++		for (unsigned id = 0; d; ++id, d >>= 1)
++			if (d & 1)
++				expandBgPalette(p, id);
++	}
++}
++#endif
++
+ #if defined(FROGOS_PPU_COPY) && (defined(VIDEO_RGB565) || defined(VIDEO_ABGR1555))
+ /* Frog2000: copy one 8-pixel tile from two bgPaletteExpanded entries.
+  * The table is 4-aligned (ppu.h), so the source is read with two
+@@ -397,6 +413,9 @@
+ 			video_pixel_t *      dst    = dbufline + xpos - 8;
+ 			video_pixel_t *const dstend = dst + n;
+ 			xpos += n;
++#if defined(FROGOS_LAZY_BGEXP)
++			frogFlushBgExp(p);
++#endif
+ 
+ 			if (!lcdcBgEn(p)) {
+ 				do { *dst++ = p.bgPalette[0]; } while (dst != dstend);
+@@ -597,6 +616,9 @@
+ 			video_pixel_t *      dst    = dbufline + xpos - 8;
+ 			video_pixel_t *const dstend = dst + n;
+ 			xpos += n;
++#if defined(FROGOS_LAZY_BGEXP)
++			frogFlushBgExp(p);
++#endif
+ 
+ #if defined(FROGOS_FAST_TILE_COPY)
+ 			if (!(reinterpret_cast<uintptr_t>(dst) & 2))
+@@ -1583,6 +1605,9 @@
+ 	 * rendered, but zero it to keep the struct deterministic at
+ 	 * construction (saves don't carry derived state). */
+ 	std::memset(bgPaletteExpanded, 0, sizeof bgPaletteExpanded);
++#if defined(FROGOS_LAZY_BGEXP)
++	frogBgExpDirty = 0;
++#endif
+ }
+ 
+ static void saveSpriteList(PPUPriv const &p, SaveState &ss) {
+diff -Naru a/libgambatte/src/video/ppu.h b/libgambatte/src/video/ppu.h
+--- a/libgambatte/src/video/ppu.h
++++ b/libgambatte/src/video/ppu.h
+@@ -131,10 +131,36 @@
+ 	bool cgb;
+    bool dmgMode;
+ 	bool weMaster;
++#if defined(FROGOS_LAZY_BGEXP)
++	/* Frog2000: bit p set = bgPaletteExpanded[p] is stale and is rebuilt
++	 * from bgPalette before the next fast-path run (frogFlushBgExp in
++	 * ppu.cpp).  Last member: no other offset moves. */
++	unsigned char frogBgExpDirty;
++#endif
+ 
+ 	PPUPriv(NextM0Time &nextM0Time, unsigned char const *oamram, unsigned char const *vram);
+ };
+ 
++#if defined(FROGOS_LAZY_BGEXP)
++/* bgPaletteExpanded[palette_id] from bgPalette[palette_id*4 .. +3]
++ * (the loop PPU::refreshBgPaletteExpansion ran eagerly). */
++inline void expandBgPalette(PPUPriv &p, unsigned const palette_id)
++{
++	video_pixel_t const *const pal = p.bgPalette + palette_id * 4;
++	video_pixel_t const c0 = pal[0];
++	video_pixel_t const c1 = pal[1];
++	video_pixel_t const c2 = pal[2];
++	video_pixel_t const c3 = pal[3];
++	video_pixel_t const cs[4] = { c0, c1, c2, c3 };
++	for (int b = 0; b < 256; ++b) {
++		p.bgPaletteExpanded[palette_id][b][0] = cs[ b       & 3];
++		p.bgPaletteExpanded[palette_id][b][1] = cs[(b >> 2) & 3];
++		p.bgPaletteExpanded[palette_id][b][2] = cs[(b >> 4) & 3];
++		p.bgPaletteExpanded[palette_id][b][3] = cs[ b >> 6      ];
++	}
++}
++#endif
++
+ class PPU {
+ public:
+ 	PPU(NextM0Time &nextM0Time, unsigned char const *oamram, unsigned char const *vram)
+@@ -151,6 +177,12 @@
+ 	 * Idempotent and side-effect-free. */
+ 	void refreshBgPaletteExpansion(unsigned const palette_id)
+ 	{
++#if defined(FROGOS_LAZY_BGEXP)
++		/* Frog2000: CGB BCPD writes are byte writes, so a palette upload
++		 * rebuilt each 2 KiB expansion 8 times.  Mark it; the PPU
++		 * rebuilds it once, right before a fast path reads it. */
++		p_.frogBgExpDirty |= 1u << palette_id;
++#else
+ 		video_pixel_t const *const pal = p_.bgPalette + palette_id * 4;
+ 		video_pixel_t const c0 = pal[0];
+ 		video_pixel_t const c1 = pal[1];
+@@ -163,6 +195,7 @@
+ 			p_.bgPaletteExpanded[palette_id][b][2] = cs[(b >> 4) & 3];
+ 			p_.bgPaletteExpanded[palette_id][b][3] = cs[ b >> 6      ];
+ 		}
++#endif
+ 	}
+ 	bool cgb() const { return p_.cgb; }
+    void setDmgMode(bool mode) { p_.dmgMode = mode; }

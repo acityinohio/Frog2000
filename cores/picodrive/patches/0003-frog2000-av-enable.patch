@@ -1,0 +1,526 @@
+Frog2000: honour RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE (FROGOS_AV_ENABLE, on by default)
+
+When the frontend answers the call with bit 0 (video) clear, the frame is
+emulated and its sound produced as usual and the core presents
+video_cb(NULL) (a dupe).  On the Mega Drive (and SVP) the renderer then
+does only the pixel work that a later frame can show (PicoFrogosNoDraw,
+pico/draw.c):
+
+- A drawn frame writes every output pixel of its mode except x 256..319 of
+  the lines drawn in H32 when the frame started in H40 (a mid-frame H40 ->
+  H32 switch; the output width is fixed at frame start) and rows 224..239
+  of a frame that started in V30 but stopped rendering at row 223 (V30
+  cleared mid-frame).  Those pixels keep what the last frame that wrote
+  them left there, so they must hold that frame's pixels even when it was
+  not drawn.  (A mode change at frame start clears the whole buffer, in
+  every run; rows 0..223 are always rendered, at least 256 pixels wide.)
+- So a no-draw frame renders x 256..319 of its H40 lines in an H40 frame
+  (frogos_DrawDisplayRight: plane A/B from cell 31 via DrawLayer's
+  cellskip, as for a window split, the window from tile pair 15, sprites
+  and the high-priority/S&H passes as DrawDisplay; frogos_finalize_right
+  converts those 64 pixels), all of rows 223..239 of a V30 frame (row 223:
+  an H40 line in an H32 frame spills 64 pixels into the next row), and
+  nothing else; the renderer's bookkeeping (PicoDrawSync, sprite parsing,
+  DrawScanline, the display on/off line events, the palette-dirty flag,
+  the background-colour DMA, which writes its pixels anyway) runs exactly
+  as in a drawn frame.  So does the one store DrawLayer makes outside the
+  line buffers: with 2-cell column vscroll and a plane hscroll that is not
+  a multiple of 16 it saves the leftmost column's vscroll in VSRAM words
+  0x3e/0x3f (scratch past the 40 real entries, held in the savestate);
+  a no-draw line that leaves out a DrawLayer call makes that store itself
+  (frogos_layer_vsram; test/mkcolscroll.py).
+- The first drawn frame after no-draw frames repaints every line (lines the
+  renderer would reuse were not converted).
+
+So the renderer and emulation state (the savestate after every frame),
+every drawn frame (every pixel of it) and all audio are identical to a run
+that draws every frame.  An earlier version of this
+patch did no pixel work at all and failed that on a mid-frame H40 -> H32
+switch and on a V30 -> V28 switch (test/mkvidedge.py).  The build with
+-DFROGOS_AV_SELFTEST (test builds only) renders x 256..319 of every drawn
+H40 line the no-draw way first and counts lines that differ from the full
+render (test/selftest.sh).
+
+PicoDrive's own frame skip (PicoIn.skipFrame) is not used: it also skips
+the bookkeeping, and the first frame drawn after it can differ from an
+every-frame run (a display-enable line event that a skipped frame never
+consumes is applied a frame late; the sprite cache is re-parsed at
+different points).  On the SMS/GG, 32X, CD and Pico (other frame loops and
+renderers) a video-off frame is drawn in full and not presented: exact, no
+saving.  A frontend that does not implement the call (returns false) gets
+every frame drawn and presented, as before.  A no-draw frame saves about
+27-30% of the frame's instructions on the Mega Drive (test/avcost.sh).
+
+Part of PicoDrive, licensed under the terms of the MAME license (see
+COPYING in the PicoDrive tree); this patch carries the same licence.
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1806,6 +1806,292 @@
+   return 0;
+ }
+ 
++#ifdef FROGOS_AV_ENABLE
++/* frog2000: PicoFrogosNoDraw is set by the libretro frontend for a frame it
++ * will not show (GET_AUDIO_VIDEO_ENABLE without video).  Such a frame runs
++ * the renderer's bookkeeping exactly as a drawn frame does (PicoDrawSync,
++ * sprite parsing, DrawScanline, the display on/off line events, the
++ * palette-dirty flag, the background-colour DMA, DrawLayer's VSRAM scratch
++ * store), so the renderer and emulation state the next frames see is the
++ * same.  Of the pixel work it does only what a later frame can show:
++ *  - A drawn frame writes every output pixel of its mode except: x 256..319
++ *    of lines in H32 when the frame started in H40 (a mid-frame switch; the
++ *    output width is fixed at frame start), and rows 224..239 of a frame
++ *    that started in V30 but stopped rendering at row 223 (V30 cleared
++ *    mid-frame).  Those pixels keep whatever the last frame that wrote them
++ *    left, so they must hold that frame's pixels even when it was not drawn
++ *    (a mode change at frame start clears the whole buffer, in every run).
++ *  - So a no-draw frame renders x 256..319 of its H40 lines in an H40 frame
++ *    (frogos_DrawDisplayRight, frogos_finalize_right) and all of rows
++ *    223..239 of a V30 frame (row 223: an H40 line in an H32 frame spills
++ *    64 pixels into the next row); every other output pixel is rewritten by
++ *    the next drawn frame before it is shown (rows 0..223 are always
++ *    rendered, at least 256 wide).
++ * Every drawn frame is therefore identical to an every-frame run, pixel for
++ * pixel.  Upstream's skipFrame leaves the renderer bookkeeping out as well,
++ * and the first frame drawn after it can differ from an every-frame run
++ * (e.g. a display-enable line event that a skipped frame never consumes is
++ * applied one frame late). */
++int PicoFrogosNoDraw;
++static int frogos_repaint; // output buffer lines are older than the frame
++
++/* frog2000: the one effect DrawLayer has outside the line buffers.  With
++ * 2-cell column vscroll (reg 11 bit 2) and a plane hscroll that is not a
++ * multiple of 16, DrawStripVSRam* stores the leftmost column's vscroll in
++ * VSRAM words 0x3e/0x3f (scratch past the 40 real entries: a 68k VSRAM read
++ * never returns it, but the savestate holds it and a VSRAM write compares
++ * against it).  A no-draw line that leaves out a DrawLayer call DrawDisplay
++ * makes does this store itself (same plane order, B then A), so VSRAM after
++ * a no-draw frame is the same as after a drawn one. */
++static void frogos_layer_vsram(int plane, struct PicoEState *est)
++{
++  struct PicoVideo *pvid = &est->Pico->video;
++  int htab = pvid->reg[13]<<9; // as DrawLayer
++
++  switch (pvid->reg[11]&3) {
++    case 1: htab += (est->DrawScanline<<1) &  0x0f; break;
++    case 2: htab += (est->DrawScanline<<1) & ~0x0f; break;
++    case 3: htab += (est->DrawScanline<<1);         break;
++  }
++  htab += plane;
++  if (PicoMem.vram[htab & 0x7fff] & 0x0f)
++    PicoMem.vsram[0x3e] = PicoMem.vsram[0x3f] =
++      PicoMem.vsram[(pvid->reg[12]&1?0x00:0x20) + plane];
++}
++
++/* frog2000: the DrawLayer calls DrawDisplay makes on this line (display on,
++ * column vscroll, no debug layers: frogos_nodraw_mode), VSRAM effect only */
++static void frogos_nodraw_vsram(struct PicoEState *est)
++{
++  struct PicoVideo *pvid = &est->Pico->video;
++  int win, edge, hvwind = 0, maxcells = (pvid->reg[12]&1) ? 40 : 32;
++
++  // whether the window covers the whole line (hvwind 1 in DrawDisplay)
++  win = pvid->reg[0x12];
++  edge = (win&0x1f)<<3;
++  if (win&0x80) { if (est->DrawScanline>=edge) hvwind=1; }
++  else          { if (est->DrawScanline< edge) hvwind=1; }
++  if (!hvwind) {
++    win = pvid->reg[0x11];
++    edge = win&0x1f;
++    if (win&0x80) { if (!edge) hvwind=1; }
++    else if (edge >= (maxcells>>1)) hvwind=1;
++  }
++  frogos_layer_vsram(LF_PLANE_B, est);
++  if (hvwind != 1)
++    frogos_layer_vsram(LF_PLANE_A, est);
++}
++
++/* frog2000: DrawDisplay for x 256..319 of an H40 line only: the same steps,
++ * with plane A/B drawn from cell 31 on (DrawLayer's cellskip, as for a
++ * window split; the partial tile of cell 31 ends before x 256) and the
++ * window from tile pair 15 on.  Sprites, the high-priority tile caches and
++ * the shadow/highlight passes are as in DrawDisplay.  Each of these steps
++ * writes HighCol pixel x from what the layers and sprites have at x, so
++ * HighCol x 256..319 equals DrawDisplay's (FROGOS_AV_SELFTEST compares the
++ * two on every drawn H40 line).  Lines with debug_p set are drawn in full
++ * (frogos_nodraw_mode), so the FORCE debug pass is left out. */
++static void frogos_DrawDisplayRight(int sh)
++{
++  struct PicoEState *est=&Pico.est;
++  unsigned char *sprited = &HighLnSpr[est->DrawScanline][0];
++  struct PicoVideo *pvid=&est->Pico->video;
++  int win=0, edge=0, hvwind=0, lflags;
++  int maxw = 320, maxcells = 40;
++  int a0, a1, w0, w1;
++
++  est->rendstatus &= ~(PDRAW_SHHI_DONE|PDRAW_PLANE_HI_PRIO|PDRAW_WND_DIFF_PRIO);
++  est->HighPreSpr = HighPreSpr + (sprited[0]&0x80)*2;
++
++  // Find out if the window is on this line (as DrawDisplay):
++  win=pvid->reg[0x12];
++  edge=(win&0x1f)<<3;
++
++  if (win&0x80) { if (est->DrawScanline>=edge) hvwind=1; }
++  else          { if (est->DrawScanline< edge) hvwind=1; }
++
++  if (!hvwind) // we might have a vertical window here
++  {
++    win=pvid->reg[0x11];
++    edge=win&0x1f;
++    if (win&0x80) {
++      if (!edge) hvwind=1;
++      else if(edge < (maxcells>>1)) hvwind=2;
++    } else {
++      if (!edge);
++      else if(edge < (maxcells>>1)) hvwind=2;
++      else hvwind=1;
++    }
++  }
++  // split line: plane A cells [a0, a1), window tile pairs [w0, w1),
++  // clipped to cell 31 and pair 15
++  a0 = (win&0x80) ?    0 : edge<<1; a1 = (win&0x80) ?     edge<<1 : maxcells;
++  w0 = (win&0x80) ? edge :       0; w1 = (win&0x80) ? maxcells>>1 : edge;
++  if (a0 < 31) a0 = 31;
++  if (w0 < 15) w0 = 15;
++
++  /* - layer B low - */
++  if (!(pvid->debug_p & PVD_KILL_B)) {
++    lflags = LF_PLANE_B | (sh<<1);
++    DrawLayer(lflags | LF_LINE, HighCacheB, 31, maxcells, est);
++  }
++  /* - layer A low - */
++  lflags = LF_PLANE_A | (sh<<1);
++  if (pvid->debug_p & PVD_KILL_A)
++    ;
++  else if (hvwind == 1)
++    DrawWindow(15, maxcells>>1, 0, sh, est);
++  else if (hvwind == 2) {
++    if (a0 < a1)
++      DrawLayer(lflags, HighCacheA, a0, a1, est);
++    else {
++      HighCacheA[0] = 0; // plane A ends left of x 248: nothing cached
++      if (pvid->reg[11]&4) // DrawDisplay's DrawLayer call for it
++        frogos_layer_vsram(LF_PLANE_A, est);
++    }
++    if (w0 < w1)
++      DrawWindow(w0, w1, 0, sh, est);
++  }
++  else
++    DrawLayer(lflags | LF_LINE, HighCacheA, 31, maxcells, est);
++  /* - sprites low - */
++  if (pvid->debug_p & PVD_KILL_S_LO)
++    ;
++  else if (est->rendstatus & PDRAW_INTERLACE)
++    DrawAllSpritesInterlace(0, sh);
++  else if (sprited[1] & SPRL_HAVE_LO)
++    DrawAllSprites(sprited, 0, sh, est);
++
++  /* - layer B hi - */
++  if (!(pvid->debug_p & PVD_KILL_B) && HighCacheB[0])
++    DrawTilesFromCache(HighCacheB, sh, maxw, est);
++  /* - layer A hi - */
++  if (pvid->debug_p & PVD_KILL_A)
++    ;
++  else if (hvwind == 1)
++    DrawWindow(15, maxcells>>1, 1, sh, est);
++  else if (hvwind == 2) {
++    if (HighCacheA[0])
++      DrawTilesFromCache(HighCacheA, sh, (win&0x80) ? edge<<4 : maxw, est);
++    if (w0 < w1)
++      DrawWindow(w0, w1, 1, sh, est);
++  } else
++    if (HighCacheA[0])
++      DrawTilesFromCache(HighCacheA, sh, maxw, est);
++  /* - sprites hi - */
++  if (pvid->debug_p & PVD_KILL_S_HI)
++    ;
++  else if (est->rendstatus & PDRAW_INTERLACE)
++    DrawAllSpritesInterlace(1, sh);
++  // have sprites without layer pri bit ontop of sprites with that bit
++  else if ((sprited[1] & SPRL_LO_ABOVE_HI) && (*est->PicoOpt & POPT_ACC_SPRITES))
++    DrawSpritesHiAS(sprited, sh);
++  else if (sh && (sprited[1] & SPRL_MAY_HAVE_OP))
++    DrawSpritesSHi(sprited, est);
++  else if (sprited[1] & SPRL_HAVE_HI)
++    DrawAllSprites(sprited, 1, 0, est);
++}
++
++/* frog2000: FinalizeLine555 for x 256..319 of an H40 line (no border, no
++ * soft scaling: frogos_nodraw_mode) */
++static void frogos_finalize_right(struct PicoEState *est)
++{
++  unsigned short *pd = (unsigned short *)est->DrawLineDest + 256;
++  unsigned char  *ps = est->HighCol + 8 + 256;
++  unsigned short *pal = est->HighPal;
++
++  if (est->rendstatus & PDRAW_BGC_DMA) {
++    BgcDMA(est); // whole line, as FinalizeLine555
++    return;
++  }
++  if (est->Pico->m.dirtyPal)
++    PicoDrawUpdateHighPal();
++#ifdef FROGOS_FAST_FINAL
++  if (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ &&
++      !(((uintptr_t)pd | (uintptr_t)ps) & 3) && FROGOS_PAL_OK(pal))
++    frogos_clut_line(pd, ps, pal, 64);
++  else
++#endif
++  h_copy(pd, 320, ps, 320, 64, f_pal);
++}
++
++/* frog2000: what a line of a no-draw frame must produce.
++ *  2: everything (rows 223..239 of a V30 frame; any setup other than the
++ *     libretro core's MD one: 555 output, no border or soft scaling, no
++ *     debug register layers),
++ *  1: x 256..319 (an H40 line of a frame that started in H40),
++ *  0: no pixels (FinalizeLine555's palette and BG-colour DMA work only). */
++static int frogos_nodraw_mode(int line, struct PicoEState *est)
++{
++  if (FinalizeLine != FinalizeLine555 || DrawLineDestIncrement == 0 ||
++      (PicoIn.AHW & PAHW_8BIT) || est->Pico->video.debug_p ||
++      (est->rendstatus & (PDRAW_SOFTSCALE|PDRAW_BORDER_32|PDRAW_32X_SCALE)))
++    return 2;
++  if (rendlines == 240 && line >= 223)
++    return 2;
++  if (!(est->rendstatus & PDRAW_32_COLS) && (est->Pico->video.reg[12]&1))
++    return 1;
++  return 0;
++}
++
++static void frogos_nodraw_line(struct PicoEState *est)
++{
++  // what FinalizeLine555 does besides converting pixels
++  if (est->rendstatus & PDRAW_BGC_DMA)
++    BgcDMA(est); // pixels of the whole line, as FinalizeLine555
++  else if (est->Pico->m.dirtyPal)
++    PicoDrawUpdateHighPal();
++}
++
++#ifdef FROGOS_AV_SELFTEST
++/* frog2000 test build only: on every drawn H40 line of an H40 frame, render
++ * x 256..319 the no-draw way first, then the line in full as usual, and
++ * count lines whose output pixels 256..319 differ. */
++#include <stdio.h>
++static unsigned long frogos_st_lines, frogos_st_bad;
++static int frogos_st_pending;
++static unsigned short frogos_st_px[64];
++
++static void frogos_st_report(void) __attribute__((destructor));
++static void frogos_st_report(void)
++{
++  fprintf(stderr, "frogos_selftest: lines=%lu bad=%lu\n", frogos_st_lines, frogos_st_bad);
++}
++
++static void frogos_st_right(int line, int sh, int bgc, int off, int on, struct PicoEState *est)
++{
++  if (frogos_nodraw_mode(line, est) != 1 || (est->rendstatus & PDRAW_BGC_DMA))
++    return;
++  BackFill(bgc, sh, est);
++  if (est->Pico->video.reg[1]&0x40) {
++    frogos_DrawDisplayRight(sh);
++    if (unlikely(off|on)) { // as PicoLine
++      if (off > 0)
++        memset(est->HighCol+8 + off, bgc, 320-off);
++      if (on > 0)
++        memset(est->HighCol+8, bgc, on);
++    }
++  }
++  frogos_finalize_right(est);
++  memcpy(frogos_st_px, (unsigned short *)est->DrawLineDest + 256, sizeof(frogos_st_px));
++  frogos_st_pending = 1;
++}
++
++static void frogos_st_check(struct PicoEState *est)
++{
++  if (!frogos_st_pending)
++    return;
++  frogos_st_pending = 0;
++  frogos_st_lines++;
++  if (memcmp(frogos_st_px, (unsigned short *)est->DrawLineDest + 256, sizeof(frogos_st_px))) {
++    if (frogos_st_bad++ < 10)
++      fprintf(stderr, "frogos_selftest: frame %u line %d differs\n",
++              est->Pico->m.frame_count, est->DrawScanline);
++  }
++}
++#endif
++#endif
++
+ // MUST be called every frame
+ PICO_INTERNAL void PicoFrameStart(void)
+ {
+@@ -1860,6 +2146,16 @@
+     est->rendstatus |= PDRAW_SKIP_FRAME;
+   if (sprep | skipped)
+     est->rendstatus |= PDRAW_PARSE_SPRITES;
++#ifdef FROGOS_AV_ENABLE
++  // frog2000: the first drawn frame after no-draw frames repaints every line,
++  // as lines the renderer would reuse were not converted into the buffer
++  if (PicoFrogosNoDraw)
++    frogos_repaint = 1;
++  else if (frogos_repaint) {
++    frogos_repaint = 0;
++    est->rendstatus |= PDRAW_SYNC_NEEDED;
++  }
++#endif
+ 
+   est->HighCol = HighColBase + loffs * HighColIncrement;
+   est->DrawLineDest = (char *)DrawLineDestBase + loffs * DrawLineDestIncrement;
+@@ -1887,11 +2183,27 @@
+     return;
+   }
+ 
++#ifdef FROGOS_AV_ENABLE
++  if (unlikely(PicoFrogosNoDraw)) {
++    int fmode = frogos_nodraw_mode(line, est);
++    if (fmode == 1) {
++      BackFill(bgc, sh, est);
++      frogos_finalize_right(est);
++      goto frogos_line_done;
++    } else if (fmode == 0) {
++      frogos_nodraw_line(est);
++      goto frogos_line_done;
++    }
++  }
++#endif
+   BackFill(bgc, sh, est);
+ 
+   if (FinalizeLine != NULL)
+     FinalizeLine(sh, line, est);
+ 
++#ifdef FROGOS_AV_ENABLE
++frogos_line_done:
++#endif
+   if (PicoScanEnd != NULL)
+     skip_next_line = PicoScanEnd(line + offs);
+ 
+@@ -1903,6 +2215,9 @@
+ {
+   struct PicoEState *est = &Pico.est;
+   int skip = skip_next_line;
++#ifdef FROGOS_AV_ENABLE
++  int fmode = 2; // frogos_nodraw_mode: 2 = draw the whole line
++#endif
+ 
+   est->DrawScanline = line;
+   if (PicoScanBegin != NULL && skip == 0)
+@@ -1913,6 +2228,21 @@
+     return;
+   }
+ 
++#ifdef FROGOS_AV_ENABLE
++  if (unlikely(PicoFrogosNoDraw)) {
++    fmode = frogos_nodraw_mode(line, est);
++    if (fmode == 0) {
++      if (unlikely((est->Pico->video.reg[11]&4) && (est->Pico->video.reg[1]&0x40)))
++        frogos_nodraw_vsram(est); // DrawDisplay's VSRAM scratch store
++      frogos_nodraw_line(est);
++      goto frogos_line_done;
++    }
++  }
++#ifdef FROGOS_AV_SELFTEST
++  else
++    frogos_st_right(line, sh, bgc, off, on, est);
++#endif
++#endif
+   if (est->Pico->video.debug_p & (PVD_FORCE_A | PVD_FORCE_B | PVD_FORCE_S))
+     bgc = 0x3f;
+ 
+@@ -1920,6 +2250,11 @@
+   BackFill(bgc, sh, est);
+   if (est->Pico->video.reg[1]&0x40) {
+     int width = (est->Pico->video.reg[12]&1) ? 320 : 256;
++#ifdef FROGOS_AV_ENABLE
++    if (fmode == 1)
++      frogos_DrawDisplayRight(sh);
++    else
++#endif
+     DrawDisplay(sh);
+     // partial line blanking (display on or off inside the line)
+     if (unlikely(off|on)) {
+@@ -1930,9 +2265,20 @@
+     }
+   }
+ 
++#ifdef FROGOS_AV_ENABLE
++  if (fmode == 1)
++    frogos_finalize_right(est);
++  else
++#endif
+   if (FinalizeLine != NULL)
+     FinalizeLine(sh, line, est);
+-
++#ifdef FROGOS_AV_SELFTEST
++  frogos_st_check(est);
++#endif
++
++#ifdef FROGOS_AV_ENABLE
++frogos_line_done:
++#endif
+   if (PicoScanEnd != NULL)
+     skip_next_line = PicoScanEnd(line + offs);
+ 
+--- a/platform/libretro/libretro.c
++++ b/platform/libretro/libretro.c
+@@ -137,6 +137,10 @@
+ static short ALIGNED(4) sndBuffer[2*SND_RATE_MAX/50];
+ 
+ static void snd_write(int len);
++#ifdef FROGOS_AV_ENABLE
++extern int PicoFrogosNoDraw; /* frog2000: frame not shown, pico/draw.c */
++static int frogos_video_off; /* frog2000: the frontend asked for no video */
++#endif
+ 
+ char **g_argv;
+ 
+@@ -2449,6 +2453,27 @@
+          frameskip_counter++;
+    }
+ 
++#ifdef FROGOS_AV_ENABLE
++   /* frog2000: honour RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE.  With bit 0
++    * (video) clear the frame is emulated and its sound produced as usual,
++    * and the core presents video_cb(NULL).  On the MD (and SVP) the
++    * renderer does only the pixel work a later frame can show
++    * (PicoFrogosNoDraw, pico/draw.c), so every drawn frame is identical to
++    * an every-frame run; on the SMS/GG, 32X, CD and Pico the frame is drawn
++    * in full and not presented (no saving there).  A frontend that does not
++    * implement the call gets every frame drawn and presented, as before. */
++   frogos_video_off = 0;
++   PicoFrogosNoDraw = 0;
++   {
++      int av_enable = 3;
++      if (environ_cb(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &av_enable) &&
++          !(av_enable & 1)) {
++         frogos_video_off = 1;
++         PicoFrogosNoDraw = !(PicoIn.AHW & (PAHW_MCD|PAHW_32X|PAHW_PICO|PAHW_8BIT));
++      }
++   }
++#endif
++
+    /* If frameskip settings have changed, update
+     * frontend audio latency */
+    if (update_audio_latency) {
+@@ -2458,6 +2483,9 @@
+    }
+ 
+    PicoFrame();
++#ifdef FROGOS_AV_ENABLE
++   PicoFrogosNoDraw = 0;
++#endif
+ 
+    /* Check whether frontend needs to be notified
+     * of timing/geometry changes */
+@@ -2478,6 +2506,12 @@
+       video_cb(NULL, vout_width, vout_height, vout_width * 2);
+       return;
+    }
++#ifdef FROGOS_AV_ENABLE
++   if (frogos_video_off) {
++      video_cb(NULL, vout_width, vout_height, vout_width * 2);
++      return;
++   }
++#endif
+ 
+ #if defined(RENDER_GSKIT_PS2)
+    buff = (uint32_t *)RETRO_HW_FRAME_BUFFER_VALID;

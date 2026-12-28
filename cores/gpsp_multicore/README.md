@@ -1,0 +1,419 @@
+# gpSP multicore for Frog2000 (stream GBA)
+
+gpSP multicore (tzubertowski/gpsp_multicore @ `63dd94953c27bb2664872331bbc7f212a088db4b`,
+frog2k's pin) for the Data Frog SF2000 (HC15xx: MIPS32r1 LE, 918 MHz,
+soft-float, ext/ins but no seb/seh/wsbh/rdhwr/synci, rotr acts as srl;
+32 KiB 2-way I/D caches with 32-byte lines; static-PIE userspace on NOMMU
+Linux).  docs/design.md §7, §7.2 and §10 give the contract; this file says what
+ships, why, and how to rebuild and re-verify it.
+
+The bar is **bit-exactness against the core frog2k ships** (the "base":
+frog2k's two patches only, byte-identical to frog2k's own archive): the
+same video on every frame of every ROM we have and the same audio, except
+where a change is meant to alter output (G1 drops the splash, so frames
+come 360 earlier; G9 adds the silence the base failed to produce).  No ROM
+or firmware is in this directory; the Frog2000 gate ROMs are assembled from
+`test/roms/*.S` into `$OUT/gba/roms`.
+
+`$OUT` is `build/out` unless
+`FROG2000_OUT` is set (`../common.sh`).
+
+## Shipped configuration
+
+| | |
+|---|---|
+| Archive | `$OUT/cores/gpsp_multicore.a` (+ `.info`, `.flags`) |
+| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0008` in name order |
+| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
+| Base flags | frog2k's make line: core Makefile, `platform=unix STATIC_LINKING=1 HAVE_DYNAREC=1 CPU_ARCH=mips MMAP_JIT_CACHE=1 SF2000=1`, frog2k's `MUFROG_CORE_CFLAGS` + gpSP extra flags (`-DSF2000 ... -DSF2000_OPTIMIZATION_LEVEL=2`); the Makefile appends `-O3` to every file |
+| State ABI | `0x00010004` (`GBA_STATE_VERSION`, unchanged) |
+| Sample rate | 22050 Hz |
+| frogbench | `$OUT/bench/qemu/frogbench-gpsp_multicore-frog2000`, `$OUT/bench/device/frogbench-gpsp_multicore-frog2000` |
+
+Build (G8 default; ccache, whose outputs equal `CCACHE=0`'s):
+
+| File | Bytes | sha256 |
+|---|---|---|
+| `gpsp_multicore.a` | 1579258 | `535eb0a5d2eb47f7ee8f53d59a6070066d2a5518fc2d41ccac9032e9f1bcae32` (= the `gpsp_multicore-g8.a` of an earlier version) |
+| `frogbench-gpsp_multicore-frog2000` (device) | 2360540 | `f31cf73fa387db7d671bf130dd3c6d5b4e71d98c2b41549fde1877e7ae1f42a2` (= the `frogbench-gpsp_multicore-g8` the SF2000 ran) |
+| `frogbench-gpsp_multicore-frog2000` (qemu) | | `f038171c0d51a8aac27fd69c26c9e6e6b28eda28125d8a25de001f3695e86a89` |
+| `gpsp_multicore-nog8.a` (`G8=0`) | 1573010 | `cbb3eb9a20eb088c0b7df26a711acbcf6dad203073c5293d59c4d0bb35ec8fd4` (= the earlier default) |
+| `frogbench-gpsp_multicore-nog8` (device) | 2356148 | `84fc1a4bed719ab8d19c4e3ad1ac840c6859e1e6ad830ba6f0614be2cbd07d37` |
+| `gpsp_multicore-base.a` (= frog2k's archive, all 17 objects) | 1567774 | `b746abe21c517d658d4557daddfd7cba6f1828cb6b4b9aed7eb0ae29a6badd44` |
+| `gpsp_multicore-g9ref.a` (base + 0007) | 1567830 | `9897d480af54f9468615d9e85b49694af55d2117f9131f5077b313fde06a580f` |
+
+The non-G8 build without `-DFROGOS_SOUND_RING` is byte-identical to the
+G1-G6 archive gated before G9 (`029b4e9d...`); with it only `sound.o`
+differs (also between base and g9ref).
+
+## Patch series
+
+gpSP is GPL-2.0-or-later and so are the patches; our scripts are MIT.  Every
+patch header documents the change, its gate and its residual risks.
+Patches with a define are inert without it; checked byte for byte for
+0001 and 0003 (archive identical to the base), 0006 and 0007 (archive
+identical to the build without the patch).
+
+| Patch | Item | Define (default) | What |
+|---|---|---|---|
+| `0001-frog2000-no-splash` | G1 | `FROGOS_NO_SPLASH` (**on**) | No 360-frame splash.  The 360 slices of guest code that run during the splash are still run (invisibly), so the game reaches the same state: every frame equals the base's frame 360 later.  `FROGOS_NO_SPLASH_SLICES` (off) drops them as upstream gpSP does; not bit-exact. |
+| `0002-frog2000-stats` | G2 | none (always) | `frogcore_stats()` counters: full RAM-TC flushes by reason, ROM flushes, DMA onto code, cacheflush calls and bytes, blocks translated.  Write-only; frogbench and the player print them as `core_stats`. |
+| `0003-frog2000-hc15xx-extins` | G3 | `MIPS_HAS_EXT_INS` (**on**) | Splits `MIPS_HAS_R2_INSTS`: ext/ins in the emitter (insert/extract bits, double_byte, align, palette_convert) and in `mips_stub.S`'s flag collapse/extract; seb/seh/wsbh/rotr/synci stay off. |
+| `0004-frog2000-ibcache` | G5 | `FROGOS_IBCACHE` (**on**) | Indirect branches probe a 1024-entry direct-mapped target cache in the stub before the C block lookup.  No return-address stack (it cannot cost fewer instructions than the probe; hit rates 96.7% / 99.3%). |
+| `0005-frog2000-inline-mem` | G6 | `FROGOS_INLINE_MEM` (**on**) | Loads/stores whose region is predicted at translation time run that region's stub body inline (same masks, mirrors, alignment, SMC tag test, OAM_UPDATED, byte doubling), the unchanged stub call otherwise; ARM ROM literal loads folded (except the RTC GPIO words). |
+| `0006-frog2000-smc-blocks` | G8 | `FROGOS_SMC_BLOCKS` (**on** , `G8=0` off) | SMC flushes keep translated code as generations and revive unchanged blocks.  Parked until the SF2000 benchmark showed it bit-exact on all 6 GBA ROMs and Golden Sun 112.6% -> 179.9% (others -0.7% to -5%).  See `G8-NOTES.md`. |
+| `0007-frog2000-sound-ring` | G9 | `FROGOS_SOUND_RING` (**on**) | Fixes the missing audio of Voxelburg (and of every ROM that keeps sound off): see below. |
+| `0008-frog2000-merge-runs` | P5.1 | `FROGOS_MERGE_RUNS` (**on**, round 4 perf pass 4) | `merge_blend` / `merge_brightness` store the previous pixel's output for a source word equal to the previous one (the output is a pure function of the word and of the call's constants). No sentinel: the kept word starts as the complement of the first. `FROGOS_MERGE_RUNS_SELFTEST` computes every pixel anyway and aborts on a difference. See "Round 4, performance pass 4". |
+
+Not done: **G4** (translator at `-O2 -fno-jump-tables`): bit-exact but not
+faster under qemu (instructions up on every ROM, modelled cycles within
+layout noise), so every file stays `-O3` (`TRANSLATOR_OPT=` reproduces the
+A/B).  **G7** (event scheduler): not attempted.
+
+### G9: Voxelburg's zero audio
+
+Device run 4 shows multicore giving Voxelburg `audio_frames=0` (job 17)
+where gpSP 1.1 gives 822681 frames of silence (job 18; its audio hash is
+the hash of 822681 all-zero frames).  Voxelburg is a silent game: it keeps
+SOUNDCNT_X's master enable off.  Multicore has an SF2000-only early return
+in `update_gbc_sound` (sound.c) for "master off and no channel active" that
+also skipped advancing `gbc_sound_buffer_index`, the sample ring's write
+position, which `sound_read_samples` uses as the number of samples ready.
+So no samples at all came out while sound was off: a silent game delivered
+no audio stream (a frontend that paces by audio has nothing to pace by),
+and a game that switches sound off and on again lost the gap.  That is a
+core bug, not the game: upstream (non-SF2000) multicore and gpSP keep the
+ring running.  With `FROGOS_SOUND_RING` the early return is compiled out;
+the full path then renders nothing (`sound_on` is 0 whenever the master bit
+is clear) and only advances the ring.
+
+Effect, base vs base+0007 (`test/g9check.sh`, hc15xx, every ROM):
+video identical on every frame; Voxelburg 752863 frames of silence instead
+of none (W600 N1800, the frogbench window); every jsmolka and gate ROM about
+199098 frames of silence instead of none (900 frames); Tigermoth the same
+stream plus 547 silent frames at frame ~77 after the splash, where the game
+has sound off for about 1.5 video frames.  Voxelburg's samples are all zero
+because the game plays nothing; "non-zero audio" here means a non-empty
+stream at the output rate, which is what gpSP 1.1 produces.  Device
+benchmark hashes change accordingly: audio hashes of Frog2000 jobs do not
+match multicore baseline jobs (video hashes are only offset by G1).
+
+## Gates
+
+All gates run under the hc15xx qemu-user model (next section) through
+`qemu-mipsel-gate`, which pins the guest wall clock to 0, steps the
+monotonic clock and empties the environment, so every run is reproducible
+to the instruction on any host and day.
+
+`test/gate.sh NAME` (docs/design.md §7.2 (b)(c)(d) plus cache maintenance):
+
+1. `test/hashes.sh NAME`: frogbench and the test driver `test/gbadrv` over
+   22 ROMs on hc15xx and 24Kc (44 rows): the homebrew (tigermoth,
+   voxelburg; W600 N1800), the 13 jsmolka gba-tests ROMs (900 frames; the
+   driver reads the result screen) and the Frog2000 gate ROMs from
+   `test/roms` (smc, smcstress, smcfill, staletag, drcfuzz-arm,
+   drcfuzz-thumb, memib).  frogbench and gbadrv must agree.
+2. Same ROM files as the recorded baseline (`test/baseline/*.roms.sha256`).
+3. Output equal to the reference: rows equal to
+   `test/baseline/gpsp_multicore-base.tsv`; for G1 builds
+   `test/compare-splash.sh` (frames after the splash point and the whole
+   audio stream); for G9 builds: (3a) `test/g9check.sh` base vs
+   `gpsp_multicore-g9ref` (base + 0007 alone): video identical per frame,
+   audio = the base's stream with only silence inserted, samples at the
+   output rate; (3b) NAME vs g9ref with `AUDIO=strict compare-splash.sh`
+   (identical audio streams); (3c) no completed run without audio.
+4. hc15xx rows equal 24Kc rows.
+5. No forbidden opcode in the translation caches (`--tc-scan`, every
+   frame) or in any cacheflushed range (icoh plugin).
+6. No new class of JIT code executed without a cacheflush (icoh) compared
+   with the base's known classes (init stubs, the in-place jal patcher).
+7. `test/r2audit.sh` on the archive and the device frogbench (knows
+   more instructions than `tools/audit.sh`).
+
+Plus: `test/selftest.sh` (the tooling: baseline reproducible from an empty
+cwd under another TZ/locale/environment, qemu hashes equal the SF2000's
+hashes for the base core (device run 4 jobs 15 and 17), r2audit positive
+control, qcost reproducible); `test/mutate.sh` (37 deliberate bugs in
+`test/mutations/`, each must fail the gate, plus a no-op `control` build
+that must pass it); `test/targeted.sh` (RTC GPIO
+literal fold); `tools/audit.sh` on the device binary.
+
+### Results (G8 default)
+
+`TIMEOUT=3600 JOBS=2 test/gate.sh gpsp_multicore` on the G8 default:
+**GATE PASS** (27 min; log copy
+`$OUT/gba/gate-default.log`).
+
+| Step | Result |
+|---|---|
+| 2 ROM set | same 22 ROM files |
+| 3a g9ref vs base | 22 ROMs, 0 fail |
+| 3b G8 default vs g9ref (splash-aware, `AUDIO=strict`) | 0 of 22 differ (video equal, audio streams identical, 885767-885768 frames); nes same-crash |
+| 3c | 0 completed rows without audio |
+| 4 hc15xx vs 24Kc | 22 ROMs, 0 differ |
+| 5 forbidden opcodes | 0 rows |
+| 6 icoh | 22 hc15xx rows, 0 new unflushed-code writers |
+| 7 r2audit | archive insns=240071 ext=16 ins=16 bad=0; device frogbench insns=266602 bad=0 |
+
+Against the old default (now `G8=0`): all 44
+rows equal in args, video, audio, final frame, result, status and both
+forbidden-opcode columns; only flush counters and icoh counts differ
+(RAM flushes: smc 41401 -> 24, smcstress 110701 -> 44, memib 961 -> 3,
+smcfill 13 -> 9, staletag 4 -> 3; revivals smc 102, smcstress 120797,
+memib 36976).  Against the `G8=1` build of an earlier version (byte-identical
+archive): every column equal except one icoh count (memib jit-patcher
+10821620 vs 10821619: that run's frogbench path was 4 characters
+shorter, `-g8` vs `-frog2000`, which moves the guest's memory layout).
+`test/targeted.sh`: TARGETED PASS (rtcfold equal to the base,
+g6-foldrtc caught; the mutant now built with G8).
+`test/mutate.sh` now builds every g* mutant on the G8 default (before, only
+g8-* had G8 and the g8-* mutants had last been gated before 0007 existed).
+Rerun (`PAR=2/4 JOBS=1`): **MUTATE PASS**, 6 of 6 caught:
+g8-revivebounds (staletag), g8-novbias (smcfill), g8-nocompare (memib, smc,
+smcstress), g6-nosmc (4 ROMs), g9-overrun (21 ROMs, step 3b),
+g5-noclearram-flush (4 ROMs + 1 icoh row).  The other 25 mutants were not
+rerun on the G8 default.
+Comparison of the default with `G8=0` ( hc15xx, 600 + 1800
+frames, plain and `--frog2000`, tigermoth, voxelburg, smc, smcstress,
+smcfill, staletag, drcfuzz-arm, drcfuzz-thumb): 16 of 16 pairs equal.
+
+### Results (the `G8=0` build)
+
+`TIMEOUT=3600 JOBS=2 test/gate.sh gpsp_multicore`: **GATE PASS** (44 min).
+
+| Step | Result |
+|---|---|
+| 2 ROM set | same 22 ROM files |
+| 3a g9ref vs base | 22 ROMs, 0 fail: video equal on every frame; Tigermoth = base + 547 silent frames (1 run); Voxelburg 752863 silent frames (base 0); every other completed ROM 199098-199099 silent frames (base 0); nes crashes identically |
+| 3b final vs g9ref (splash-aware, `AUDIO=strict`) | 0 of 22 differ: video equal, audio streams identical (885767-885768 frames each); nes same-crash |
+| 3c | 0 completed rows without audio |
+| 4 hc15xx vs 24Kc | 22 ROMs, 0 differ |
+| 5 forbidden opcodes | 0 rows |
+| 6 icoh | 22 hc15xx rows, 0 new unflushed-code writers |
+| 7 r2audit | archive insns=239120 ext=16 ins=16 bad=0; device frogbench insns=265651 bad=0 |
+
+Flush counters differ from the base rows only because the window holds
+360 more game frames without the splash (e.g. smc 41401 vs 24841 RAM
+flushes in 900 frames).  `audit.sh`: ok, 0 rdhwr sites.  Final hashes
+(frogbench, W600 N1800, hc15xx = 24Kc): Tigermoth video `612ff26899103547`
+audio `b3dd3ab0c79d1217`; Voxelburg video `ccfa95f9d1d9f0ec` audio
+`554aa19018e6f357` (885767 frames, all zero).
+
+G9 mutations (`test/mutations/g9-*`): `g9-skip`, `g9-noise` are caught by
+`g9check.sh` alone when built into g9ref (21 of 22 ROMs fail each);
+`g9-overrun` (2 extra silent frames on Tigermoth) passes `g9check.sh`
+(within its +-8 frame rate tolerance) and is caught only by 3b when it is
+in the series.  `PAR=4 JOBS=1 test/mutate.sh g9-skip g9-overrun g9-noise
+g6-nosmc`: **MUTATE PASS**, all four caught (g9-*: 21 of 22 ROMs differ at
+3b, nes crashes either way; g6-nosmc: 4 ROMs, as before G9).
+
+Earlier gates of G1-G6 (still valid: their code is unchanged and the
+archive without G9 is byte-identical to the one they gated) were checked
+with 33 more mutations: all caught except three G5/G6 test gaps listed
+under open risks.
+
+## Round 4, performance pass 4 (merge runs 0008, order retrained)
+
+`-DFROGOS_MERGE_RUNS` (patch 0008) is now in the default `FROG2000_DEFS`
+(appended last; without it the archive is still `535eb0a5`, checked).
+Archive with it: 1579378 bytes, sha256 `faef8df38d36c7cb...`; device
+frogbench 2490636 bytes `84777bf155c89f9e...`, qemu frogbench `88f2f6ef40d21f05...`.
+The I-cache order was retrained on that archive (below), so
+`bench/layout/gpsp_multicore-frog2000.pins` moved its core anchor:
+`update_gba` 0x0e6c -> 0x1bec, `mips_stub.o` first at 0x0340 (was 0x1600).
+
+Gates:
+- `test/hashes.sh` table (44 rows, hc15xx and 24Kc): columns 1-8 and the flush
+  counters identical to those of the version before;
+  0 forbidden opcodes;
+- frogbench hash and audio of two homebrew and four commercial games from
+  power-on, 600 + 1800 frames: identical to the version before;
+- self-test build (`FROGOS_MERGE_RUNS_SELFTEST`) on the same 6 jobs: no abort,
+  hashes identical, repeats checked: Golden Sun 67.3 M, Aria of Sorrow 65.0 M,
+  THPS2 28.0 M, MKSC 10.2 M, voxelburg 8.6 M, tigermoth 0;
+- mutants, each changes at least one job's hash: kept word and output made
+  `static` (stale across calls with new blend constants) in `merge_blend`
+  (1 job) and in `merge_brightness` (3 jobs); kept word primed with the first
+  word itself instead of its complement (2 jobs);
+- player (qemu FROG_HOST build) bench hash equal to headless on voxelburg and
+  Golden Sun; device player and frogbench: 0 rdhwr.
+- known gap: no gate ROM puts two pixels
+  with the same palette index but a different 0x200 flag (1st target or
+  not) next to each other under a brightness effect, so a `merge_brightness`
+  that compared only the low 9 bits survives (`v2-noflag`). A gate ROM for
+  it (mode 0, BG0 1st target and BG1 not, the same colour in adjacent
+  tiles, BLDCNT brighten, BLDY 8) needs a new row in the base table
+  (`test/baseline/`).
+
+Speed (4-term device model, ms per frame, device placement, 300 frames;
+estimates, not device measurements; model error 7.7% rms per frame):
+
+| Workload | pass 1 build | now | change |
+|---|--:|--:|--:|
+| Golden Sun | 8.27 | 7.87 | -4.8% |
+| Aria of Sorrow | 6.75 | 6.44 | -4.5% |
+| Mario Kart Super Circuit | 4.56 | 4.49 | -1.5% |
+| THPS2 | 6.56 | 6.52 | -0.6% |
+| voxelburg / tigermoth | 9.37 / 3.39 | 9.05 / 3.34 | -3.5% / -1.5% |
+
+The instruction part (Golden Sun -141 K, Aria -121 K MIPS instructions per
+frame) holds in any link, the player's too; the rest is the retrained order.
+The player link is ordered but not pinned.
+
+## I-cache order
+
+Round 4, performance pass 1 (lever P1.6).  `build.sh` installs
+`layout/gpsp_multicore.order` as `$OUT/cores/gpsp_multicore.order`;
+`bench/link-frogbench.sh` and `player/build.sh` pass it to ld as
+`--section-ordering-file`.  It only moves input sections, so the code is
+the same (the archive is byte-identical to the round-3 card's,
+`535eb0a5`).  `ORDER=FILE sh build.sh` uses another order, `ORDER=` none;
+BASELINE and VARIANT builds have none unless ORDER is given.
+
+Made with `../snes9x2005/layout/icopt/mkicorder.sh` (`CORE=gpsp_multicore
+FIRST='*gpsp_multicore*.a:mips_stub.o(.text)' JIT=1 DEVBIN=<device frogbench>`, seed 11 of 11 12, 5000
+iterations) on Aria of Sorrow, Mario Kart Super Circuit, Golden Sun and
+THPS2, all weight 1.  `JIT=1` adds the translation caches as fixed code at
+0 mod 8 KiB (NOMMU mmap gives a power-of-two block); `DEVBIN` takes the
+fixed units (frogbench, libfrog, libc) at their device addresses.  The
+offsets are absolute: `mips_stub.o` lands at 0x0340 mod 8192 in the
+device link (0x1600 before pass 4's retraining on the 0008 archive, seed 11,
+DEVBIN = the pinned device frogbench of that archive), which `bench/layout/gpsp_multicore-frog2000.pins` keeps (any
+change to the code before it needs a re-pin or a new order).
+
+Gates: the qemu twin and the device link hash as the card on every
+homebrew and commercial game of that set from power-on (6/6); `test/gate.sh`: all 44
+rows, flush counters included, identical to the card's table, hc15xx =
+24Kc, no forbidden opcodes, no new unflushed-code writers;
+the player bench hash equals the headless one (voxelburg).
+
+Speed (4-term device model, ms per frame, device placement; estimates,
+model error 7.7% rms):
+
+| Workload | headless card -> ordered | in-player card -> ordered |
+|---|--:|--:|
+| Golden Sun | 9.18 -> 8.29 | 9.66 -> 8.34 |
+| Mario Kart Super Circuit | 7.11 -> 4.58 | 6.61 -> 4.66 |
+| Aria of Sorrow | 9.28 -> 6.78 | 8.04 -> 6.98 |
+| THPS2 | 7.57 -> 6.63 | 7.52 -> 6.64 |
+
+Nearly all of it is I-cache misses between the dispatch stubs, the memory
+handlers and the translated blocks.  The model's I-miss term is the
+least certain one (on Aria it predicted the round-3 player-minus-headless
+difference as -1.24 ms, the device measured -0.83), so read the gains as
+upper-end estimates until the device confirms them.
+
+## Cost
+
+`test/qcost.sh NAME` runs frogbench under the hc15xx model with qemu's
+cache plugin set to the HC15xx L1 geometry; cycles = 2.6 insns + 147 D-miss
++ 25 I-miss (the cost model of docs/hardware.md), ms at 918 MHz.  Deterministic to the
+instruction and the cache miss, under any `FROG2000_OUT` and wherever the
+frogbench binary is. D-misses move with the lengths of two paths the guest
+sees: its run directory and the binary's resolved path (voxelburg 5990,
+against 5997 with a private OUT's run directory and 5988 with a private
+OUT's binary, before this). So qcost runs in a 63-character run directory
+(`QCOST_PATHLEN`) and copies the binary to a path as long as the default
+`$OUT/bench/qemu/frogbench-NAME` under the default OUT (`QCOST_EXELEN`).
+It is a model, not device timing.
+
+The table below is the build, i.e. today's `G8=0` build
+(`gpsp_multicore-nog8`, byte-identical); G8's own modelled cost on top of
+it: smc/smcstress +3-4%, memib -13%, homebrew +0.4-0.6%
+(on the device: Golden Sun +60%, the other 5 GBA ROMs -0.7% to -5%).
+Window: the final build at W600 N1800 (homebrew) and W60 N600 (gate
+ROMs); the base at W+360, the same game frames (its splash shows first).
+"G9 alone" compares the final build with the same build without
+`FROGOS_SOUND_RING`.
+
+| ROM | base insns/frame | final insns/frame | change | base ms/frame | final ms/frame | change | G9 alone |
+|---|---|---|---|---|---|---|---|
+| tigermoth | 882977 | 857874 | -2.84% | 3.351 | 3.251 | -2.97% | -5 insns |
+| voxelburg | 1780339 | 1629079 | -8.50% | 6.023 | 5.556 | -7.75% | +10721 insns, +0.89% cycles |
+| smc | 1255048 | 1183461 | -5.70% | 4.458 | 4.241 | -4.86% | +10721, +1.02% |
+| memib | 2403865 | 2204579 | -8.29% | 9.259 | 8.677 | -6.29% | +10720, +0.41% |
+| drcfuzz-arm | 935776 | 898526 | -3.98% | 3.672 | 3.540 | -3.60% | +10721, +1.33% |
+| drcfuzz-thumb | 938621 | 905608 | -3.52% | 3.647 | 3.533 | -3.12% | +10721, +1.34% |
+| smcstress | 1451016 | 1368576 | -5.68% | 5.261 | 5.031 | -4.38% | +10720, +0.93% |
+
+(The recorded baseline window, base W600 N1800: Tigermoth 882726 insns /
+3.350 ms, Voxelburg 1807473 / 6.118 ms; that window still contains 360
+frames of splash-era state for the base.)  G9's +10.7K instructions per
+frame on silent ROMs is `sound_read_samples` copying ~369 stereo frames of
+silence out per frame: what every ROM with sound (Tigermoth) already pays.
+From the G5-G6 report: G5+G6 over G1-G3 are -7.24% instructions (-7.5%
+modelled) on Voxelburg and -2.0% (-2.1%) on Tigermoth.  G1's gain (six
+seconds of splash per boot and reset) is outside these windows.
+
+## Rebuild and re-verify
+
+```sh
+cd cores/gpsp_multicore
+tools/qemu-hc15xx/build.sh test      # the CPU model (once; ~5 min)
+CCACHE=0 BASELINE=1 ./build.sh              # base: checks all 17 objects == frog2k's archive
+CCACHE=0 G9REF=1 ./build.sh                 # G9 reference: base + 0007 only
+CCACHE=0 ./build.sh                         # shipped core (G8 on) + frogbench (qemu, device)
+CCACHE=0 G8=0 ./build.sh                    # opt-out: gpsp_multicore-nog8 (== the former default)
+TIMEOUT=3600 JOBS=2 test/gate.sh gpsp_multicore     # ~35 min; prints GATE PASS/FAIL
+test/qcost.sh gpsp_multicore-base; test/qcost.sh gpsp_multicore
+tools/audit.sh $OUT/bench/device/frogbench-gpsp_multicore-frog2000
+test/selftest.sh                            # gate tooling (~12 min); "all" adds mutate.sh
+```
+
+Other modes: `VARIANT=name [DEFS=...] [PATCHES="0001 0003"] [BASE_PATCHES=1]
+[XPATCHES=...]` for experiments, `G8=0` for the build without G8 (`gpsp_multicore-nog8`), `TRANSLATOR_OPT=`
+for the G4 A/B, `NOBENCH=1` to skip the frogbench links; see the header of
+`build.sh`.  Each `test/*.sh` documents itself in its header.
+
+## The hc15xx qemu model
+
+`tools/qemu-hc15xx` (see its README) builds a patched copy of the
+workspace's qemu-user 10.2.2 with an `hc15xx` CPU: MIPS32 R1 plus ext/ins;
+seb, seh, wsbh, rdhwr (user mode), synci and every other R2-only encoding
+raise SIGILL; rotr/rotrv execute as srl/srlv.  Neither stock model can
+validate HC15xx code (4Km traps ext/ins, 24Kc runs seb and real rotr), so
+every gate runs on hc15xx and compares with 24Kc (a difference means code
+that depends on an instruction the HC15xx lacks or decodes differently).
+It also adds `-fixed-realtime` and `-step-clock` (determinism; the
+`qemu-mipsel-gate` wrapper) and the `icoh` TCG plugin, which checks the
+device's cache rule that JIT code must be cacheflushed after it is written
+(qemu itself is coherent) and scans flushed ranges for forbidden opcodes.
+`build.sh test` runs its probes (18 checks).  Limits: only the instruction
+set is modelled; jr.hb/jalr.hb execute on it (r2audit flags them
+statically; none are emitted).
+
+## Open risks
+
+- G8 is on.  What its tests do not reach: between 192 and 256 KiB of kept
+  code, the nested-NULL revival path, cyclic revival.  `G8=0` builds the
+  core without it.
+
+- No commercial ROMs here.  The device's Golden Sun / MKSC numbers come
+  from the benchmarks; the gates use homebrew, jsmolka and our own
+  ROMs.  jsmolka arm/bios/unsafe stop at test 001 and nes crashes on the
+  base DRC itself, so they add little coverage.
+- Known test gaps (mutants that survive): inline VRAM/OAM byte
+  doubling and OAM_UPDATED from inline sites (memib reads back only
+  stub-written values); the G5 dual-stub `(pc+2)&~3` key.
+- Performance numbers are the qemu cache model, not device timing.
+- G9 changes audio hashes on every ROM that ever has sound off (all of
+  ours), so Frog2000 audio hashes are not comparable with multicore baseline
+  jobs.  `test/g9check.sh` pins that only silence is inserted and the
+  output rate to +-8 frames, not the exact length of each silent gap
+  (mutant g9-overrun, 2 frames on Tigermoth, passes it; the series is
+  still compared bit-exactly with g9ref in step 3b).
+- Every G9 gate reruns step 3a (base vs g9ref, 4-8 min); parallel gates
+  serialise on it.  Of the older mutants only g6-nosmc was rerun under the
+  new G9 path of the gate (g5/g6/g8 mutants now go through 3b against
+  g9ref instead of the base).  m* mutants were not unaffected: built with
+  the default FROG2000_DEFS, their `.flags` carried `-DFROGOS_SOUND_RING`
+  and `-DFROGOS_NO_SPLASH`, so gate.sh sent these base-core builds down
+  the G9 path, which every one of them fails whether or not its bug does
+  anything.  mutate.sh now builds m* (and `control`) with `DEFS=""` and
+  refuses to gate one whose `.flags` holds a Frog2000 define.  Rerun (`PAR=3 JOBS=1 test/mutate.sh control m1-cond-gt
+  m5-deadseb`, private `FROG2000_OUT`): **MUTATE PASS**.  `control` (archive
+  byte-identical to `gpsp_multicore-base.a`) passes the gate (44 rows, 0
+  differ).  m1-cond-gt is caught at step 3 (8 of 44 rows differ; steps
+  4-7 clean).  m5-deadseb is caught at step 5 (42 rows with
+  `tc_forbidden=10`, 0 rows differ).  The other six m* mutants were not
+  rerun after this fix.

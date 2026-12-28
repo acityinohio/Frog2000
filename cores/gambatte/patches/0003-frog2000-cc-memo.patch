@@ -1,0 +1,137 @@
+SPDX-License-Identifier: GPL-2.0-only
+
+Frog2000: memoise the GBC colour conversion, -DFROGOS_CC_MEMO.
+
+LCD::gbcToRgb32() turns a 15-bit CGB colour into RGB565.  With accurate GBC
+colour correction, which Frog2000 turns on (gambatte_gbc_color_correction=
+GBC only, mode "accurate", docs/design.md §6.9) and which is also the core-option
+default the frog2k player ran, each call does six powf() in soft float
+(~10k instructions).  CGB games call it on every palette write
+(doCgbBgColorChange/doCgbSpColorChange); on tobudx.gb that was about 30%
+of all instructions.
+
+The result depends only on bgr15 & 0x7FFF and on colorCorrection,
+colorCorrectionMode, colorCorrectionBrightness and darkFilterLevel, so:
+  - gbcToRgb32() looks the colour up in a 32768-entry memo (64 KiB + a 4 KiB
+    valid bitmap, static: one GB instance per process) when a floating-point
+    path is active, and otherwise calls the unchanged conversion;
+  - the original body is kept verbatim as gbcToRgb32Calc();
+  - every setter of the four settings, and the constructor, drop the memo.
+Bit-exact: the memo stores what the unchanged function returned.
+diff -Naru a/libgambatte/src/video.h b/libgambatte/src/video.h
+--- a/libgambatte/src/video.h
++++ b/libgambatte/src/video.h
+@@ -234,6 +234,9 @@
+       unsigned darkFilterLevel;
+       void doCgbColorChange(unsigned char *const pdata,
+             video_pixel_t *const palette, unsigned index, const unsigned data);
++#ifdef FROGOS_CC_MEMO
++      video_pixel_t gbcToRgb32Calc(const unsigned bgr15);
++#endif
+ 
+       void darkenRgb(float &r, float &g, float &b);
+ 
+diff -Naru a/libgambatte/src/video_libretro.cpp b/libgambatte/src/video_libretro.cpp
+--- a/libgambatte/src/video_libretro.cpp
++++ b/libgambatte/src/video_libretro.cpp
+@@ -36,6 +36,21 @@
+ 
+ namespace gambatte
+ {
++#ifdef FROGOS_CC_MEMO
++   /* Frog2000: gbcToRgb32() is a pure function of bgr15 & 0x7FFF and of the
++    * four colour settings below.  With accurate GBC colour correction (the
++    * Frog2000 setting, gambatte_gbc_color_correction=GBC only) it costs six
++    * soft-float powf calls, and CGB games call it on every palette write.
++    * The results are memoised here (one GB instance per process) and the
++    * memo is dropped whenever a setting changes. */
++   static video_pixel_t frog_cc_memo[0x8000];
++   static uint32_t frog_cc_valid[0x8000 / 32];
++   static void frog_cc_memo_clear(void)
++   {
++      std::memset(frog_cc_valid, 0, sizeof frog_cc_valid);
++   }
++#endif
++
+    void LCD::setDmgPaletteColor(const unsigned index, const video_pixel_t rgb32)
+    {
+       dmgColorsRgb32_[index] = rgb32;
+@@ -51,6 +66,9 @@
+ 
+    void LCD::setColorCorrection(bool colorCorrection_)
+    {
++#ifdef FROGOS_CC_MEMO
++      frog_cc_memo_clear();
++#endif
+       colorCorrection = colorCorrection_;
+       refreshPalettes();
+    }
+@@ -61,18 +79,27 @@
+       // a bool... but may want to add other modes in the future
+       // (e.g. a special GBA colour correction mode for when the GBA
+       // flag is set in Shantae/Zelda: Oracle/etc.)
++#ifdef FROGOS_CC_MEMO
++      frog_cc_memo_clear();
++#endif
+       colorCorrectionMode = colorCorrectionMode_;
+       refreshPalettes();
+    }
+    
+    void LCD::setColorCorrectionBrightness(float colorCorrectionBrightness_)
+    {
++#ifdef FROGOS_CC_MEMO
++      frog_cc_memo_clear();
++#endif
+       colorCorrectionBrightness = colorCorrectionBrightness_;
+       refreshPalettes();
+    }
+    
+    void LCD::setDarkFilterLevel(unsigned darkFilterLevel_)
+    {
++#ifdef FROGOS_CC_MEMO
++      frog_cc_memo_clear();
++#endif
+       darkFilterLevel = darkFilterLevel_;
+       refreshPalettes();
+    }
+@@ -97,6 +124,9 @@
+       colorCorrectionBrightness(0.5f),
+       darkFilterLevel(0)
+    {
++#ifdef FROGOS_CC_MEMO
++      frog_cc_memo_clear();
++#endif
+       std::memset( bgpData_, 0, sizeof  bgpData_);
+       std::memset(objpData_, 0, sizeof objpData_);
+       /* dmgColorsGBC_ is consumed by refreshPalettes() in the
+@@ -207,8 +237,30 @@
+       b = b * darkFactor;
+    }
+ 
++#ifdef FROGOS_CC_MEMO
+    video_pixel_t LCD::gbcToRgb32(const unsigned bgr15)
+    {
++      /* Only the floating-point paths are worth a lookup. */
++      if ((colorCorrection && colorCorrectionMode != 1) || darkFilterLevel > 0)
++      {
++         const unsigned i = bgr15 & 0x7FFF;
++         const uint32_t bit = (uint32_t)1 << (i & 31);
++         if (frog_cc_valid[i >> 5] & bit)
++            return frog_cc_memo[i];
++         const video_pixel_t v = gbcToRgb32Calc(i);
++         frog_cc_memo[i] = v;
++         frog_cc_valid[i >> 5] |= bit;
++         return v;
++      }
++      return gbcToRgb32Calc(bgr15);
++   }
++
++   /* The upstream gbcToRgb32(), unchanged (it reads bits 0-14 only). */
++   video_pixel_t LCD::gbcToRgb32Calc(const unsigned bgr15)
++#else
++   video_pixel_t LCD::gbcToRgb32(const unsigned bgr15)
++#endif
++   {
+       const unsigned r = bgr15       & 0x1F;
+       const unsigned g = bgr15 >>  5 & 0x1F;
+       const unsigned b = bgr15 >> 10 & 0x1F;

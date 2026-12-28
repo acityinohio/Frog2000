@@ -1,0 +1,18 @@
+Test-only mutation (video) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1505,8 +1505,10 @@
+     d += 2;
+     if (++s == e)
+       return;
+-    if (*s == prev)
++    if (*s == prev) {
++      o0 ^= 1; /* mutation: LSB of every other pixel in repeated groups */
+       continue;
++    }
+ convert:
+     prev = *s;
+ #ifdef FROGOS_INS

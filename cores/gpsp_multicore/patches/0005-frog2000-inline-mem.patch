@@ -1,0 +1,594 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 G6: inline memory fast paths, -DFROGOS_INLINE_MEM (docs/design.md §7.2).
+
+Every translated load and store calls a stub (jal into the per-region
+tables of mips_emit.h, which check the region and alignment and patch the
+call when the region changes).  With FROGOS_INLINE_MEM a load/store site
+whose region is predicted at translation time gets that region's stub
+body inline, behind the stub's own region (and, for loads, alignment) test;
+anything else runs the unchanged call, out of line:
+
+     srl at, a0, 24 (ROM: 26) [ins at, a0, 8 (6), size] xori at, R
+     beq at, zero, FAST ; <first fast instruction>
+     SLOW: the original call (same stub table entry, same PC argument)
+           b DONE
+     SMC:  (RAM stores) a2 = PC of the next instruction; j smc_write
+     FAST: the stub's instructions for that region, alignment 0
+     DONE:
+
+Inline regions: loads from EWRAM, IWRAM, I/O, palette, VRAM, OAM and ROM
+(0x08-0x0B, through the stub's page table; an unloaded page leaves for the
+stub when the ROM is paged); stores to EWRAM, IWRAM, VRAM and OAM.  The
+fast paths repeat emit_pmemld_stub/emit_pmemst_stub exactly: the same
+mirroring masks, the VRAM mirror of the last 32 KiB, sign-extending loads,
+byte stores doubled to halfwords on the 16-bit buses (VRAM, OAM), the
+store-side SMC tag test after RAM stores (the store is done, then
+smc_write flushes and resumes at the next instruction, as from the stub),
+the OAM_UPDATED write.  Misaligned loads (rotation), BIOS, palette and I/O
+stores, backup memory and open bus always take the stub.  Cycle charges
+stay at the call site, unchanged.  ARM "ldr rd, [pc, #imm]" in a ROM
+block, aligned and on the code's own 32 KiB page, is folded to the
+constant, as upstream already does for Thumb literal pool loads (same
+cycle charge as the load), except the words at ROM offsets 0xC4 and 0xC8:
+with an RTC cartridge, write_rtc and load_gamepak_page rewrite the GPIO
+bytes 0xC4-0xC9 of the ROM buffer at run time (upstream's Thumb fold does
+not make this exception; Frog2000 leaves upstream's code alone).
+
+Prediction (frogos_hint_reg): PC-relative sites use the code's region;
+SP-relative sites the region of SP at translation time; other base
+registers their region at translation time, but only in a block that a
+lookup asked for (frogos_xlate_depth 0, reg[] then holds that block's
+entry registers).  Translation resolves direct-branch targets recursively
+with the head block's reg[], so those predictions were wrong 51-78% of
+the time (2-24% at depth 0, 0% for SP and PC) on the homebrew: such sites
+keep the plain call.
+
+Gate (test/gate.sh, hc15xx and 24Kc): every row bit-exact to the baseline
+core (splash-aware), the gba-tests results unchanged, no forbidden opcode,
+no new unflushed-code writer.  test/roms/memib.S runs 24 load kinds
+(aligned and misaligned LDR/LDRH/LDRSH, LDRB/LDRSB, register, scaled,
+post/pre-indexed, rd = rn, literals; ARM and Thumb, SP-relative) and 16
+store kinds from ROM, EWRAM and IWRAM code over every region and mirror
+(EWRAM, IWRAM, I/O, palette, VRAM with its 32K and 128K mirrors, OAM, ROM
+0x08/0x0A/0x0C, BIOS, open bus), each site predicted for one region and
+run on all of them; test/roms/smc.S covers SMC through every store size.
+Mutations test/mutations/g6-*.patch.
+
+diff -ruN a/cpu.h b/cpu.h
+--- a/cpu.h
++++ b/cpu.h
+@@ -205,8 +205,16 @@
+                              tag clears) */
+   u32 ibc_clear_all;    /*   whole-cache invalidations */
+ #endif
++#ifdef FROGOS_INLINE_MEM
++  u32 inl_ld;           /* G6: load sites translated with an inline path */
++  u32 inl_st;           /*   store sites */
++  u32 inl_fold;         /*   ARM ROM literal loads folded to constants */
++#endif
+ } frogos_stats_t;
+ extern frogos_stats_t frogos_stats;
++#ifdef FROGOS_INLINE_MEM
++extern u32 frogos_xlate_depth;   /* G6: cpu_threaded.c */
++#endif
+ void frogos_flush_ram_smc(void);
+ void frogos_flush_ram_io(void);
+ 
+diff -ruN a/cpu_threaded.c b/cpu_threaded.c
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -229,6 +229,14 @@
+ /* Frog2000 G2 counters (cpu.h) */
+ frogos_stats_t frogos_stats;
+ 
++#ifdef FROGOS_INLINE_MEM
++/* Frog2000 G6: nesting of block translations (cpu.h).  0 while translating a
++ * block that a lookup asked for (reg[] then holds the guest registers at its
++ * entry); >0 while translating the direct-branch targets that translation
++ * resolves recursively, whose reg[] is the head block's entry state. */
++u32 frogos_xlate_depth;
++#endif
++
+ #ifdef FROGOS_IBCACHE
+ /* Frog2000 G5: indirect-branch cache (cpu.h).  The stubs probe it; only this
+  * file writes it.  An entry caches exactly what block_lookup_address_arm/
+@@ -3254,7 +3262,15 @@
+     if(branch_target == 0x00000008)
+       translation_target = bios_swi_entrypoint;
+     else
++#ifdef FROGOS_INLINE_MEM
++    {
++      frogos_xlate_depth++;
++      translation_target = block_lookup_translate_arm(branch_target);
++      frogos_xlate_depth--;
++    }
++#else
+       translation_target = block_lookup_translate_arm(branch_target);
++#endif
+     if (!translation_target)
+       return false;
+     generate_branch_patch_unconditional(
+@@ -3419,7 +3435,15 @@
+     if(branch_target == 0x00000008)
+       translation_target = bios_swi_entrypoint;
+     else
++#ifdef FROGOS_INLINE_MEM
++    {
++      frogos_xlate_depth++;
++      translation_target = block_lookup_translate_thumb(branch_target);
++      frogos_xlate_depth--;
++    }
++#else
+       translation_target = block_lookup_translate_thumb(branch_target);
++#endif
+     if (!translation_target)
+       return false;
+     generate_branch_patch_unconditional(
+diff -ruN a/libretro/libretro.c b/libretro/libretro.c
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1181,6 +1181,13 @@
+             (unsigned)s->ibc_clear_all);
+    }
+ #endif
++#ifdef FROGOS_INLINE_MEM
++   {
++      size_t n = strlen(buf);
++      snprintf(buf + n, sizeof(buf) - n, " inl_ld=%u inl_st=%u inl_fold=%u",
++            (unsigned)s->inl_ld, (unsigned)s->inl_st, (unsigned)s->inl_fold);
++   }
++#endif
+    return buf;
+ }
+ 
+diff -ruN a/mips/mips_emit.h b/mips/mips_emit.h
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -1205,6 +1205,32 @@
+ #define thumb_load_pc_pool_const(rd, value)                                   \
+   generate_load_imm(arm_to_mips_reg[rd], (value));                            \
+ 
++#ifdef FROGOS_INLINE_MEM
++/* Frog2000 G6: inline fast path for the region predicted at translation time
++ * (frogos_hint, see frogos_emit_mem), the original stub call otherwise. */
++#define arm_access_memory_load(mem_type)                                      \
++  cycle_count += 2;                                                           \
++  if (!frogos_emit_mem(&translation_ptr, false, frogos_hint,                  \
++       frogos_size_##mem_type, frogos_sext_##mem_type,                        \
++       arm_to_mips_reg[rd], (u32)execute_load_##mem_type, pc, stored_pc)) {   \
++    mips_emit_jal(mips_absolute_offset(execute_load_##mem_type));             \
++    generate_load_pc(reg_a1, (pc));                                           \
++    generate_store_reg(reg_rv, rd);                                           \
++  }                                                                           \
++  check_store_reg_pc_no_flags(rd)                                             \
++
++#define arm_access_memory_store(mem_type)                                     \
++  cycle_count++;                                                              \
++  if ((rd == REG_PC) ||                                                       \
++      !frogos_emit_mem(&translation_ptr, true, frogos_hint,                   \
++       frogos_size_##mem_type, false, arm_to_mips_reg[rd],                    \
++       (u32)execute_store_##mem_type, pc + 4, stored_pc)) {                   \
++    generate_load_pc(reg_a2, (pc + 4));                                       \
++    generate_load_reg_pc(reg_a1, rd, 12);                                     \
++    generate_function_call_swap_delay(execute_store_##mem_type);              \
++  }                                                                           \
++
++#else
+ #define arm_access_memory_load(mem_type)                                      \
+   cycle_count += 2;                                                           \
+   mips_emit_jal(mips_absolute_offset(execute_load_##mem_type));               \
+@@ -1218,6 +1244,8 @@
+   generate_load_reg_pc(reg_a1, rd, 12);                                       \
+   generate_function_call_swap_delay(execute_store_##mem_type)                 \
+ 
++#endif
++
+ #define arm_access_memory_reg_pre_up()                                        \
+   mips_emit_addu(reg_a0, arm_to_mips_reg[rn], arm_to_mips_reg[rm])            \
+ 
+@@ -1285,6 +1313,75 @@
+   arm_decode_half_trans_of();                                                 \
+   arm_access_memory_imm_##adjust_op(adjust_dir)                               \
+ 
++#ifdef FROGOS_INLINE_MEM
++/* Frog2000 G6: the predicted region of a load/store site (frogos_emit_mem):
++ *   PC-relative: the code's own region;
++ *   SP-relative: the region of SP at translation time (the stack does not
++ *     move between regions: no SP-based site missed in the profiles);
++ *   any other base register: its region at translation time, but only in a
++ *     block a lookup asked for (frogos_xlate_depth 0: reg[] holds the guest
++ *     registers at that block's entry).  The direct-branch targets that a
++ *     translation resolves recursively see the head block's entry state
++ *     (51-78% of their predictions missed in the profiles, against 2-24% at
++ *     depth 0), so those sites keep the stub call (hint 0: no inline path). */
++#define frogos_hint_reg(rn, pc)                                               \
++  (((rn) == REG_PC) ? ((pc) >> 24) :                                          \
++   (((rn) == REG_SP) || (frogos_xlate_depth == 0)) ? (reg[(rn)] >> 24) : 0)   \
++
++/* ARM: the region of a load/store site as frogos_hint_reg.
++ * ARM "ldr rd, [pc, #+-imm]" from a ROM block, aligned and on the code's own
++ * (loaded) 32 KiB page, is folded to the constant, as the Thumb literal pool
++ * load already is (same cycle charge).  Except the words at ROM offsets
++ * 0xC4 and 0xC8: with an RTC, write_rtc and load_gamepak_page rewrite the
++ * GPIO bytes 0xC4-0xC9 of the ROM buffer at run time, so a load from them
++ * must read the buffer (the stub or the inline path does). */
++#define frogos_arm_fold_imm   1
++#define frogos_arm_fold_reg   0
++#define frogos_arm_fold_half_imm 0
++#define frogos_arm_fold_half_reg 0
++#define frogos_arm_fold_pre   1
++#define frogos_arm_fold_pre_wb 0
++#define frogos_arm_fold_post  0
++#define frogos_arm_fold_load  1
++#define frogos_arm_fold_store 0
++#define frogos_arm_fold_u32   1
++#define frogos_arm_fold_u16   0
++#define frogos_arm_fold_s16   0
++#define frogos_arm_fold_u8    0
++#define frogos_arm_fold_s8    0
++#define frogos_arm_fold_up    1
++#define frogos_arm_fold_down  0
++
++#define arm_access_memory(access_type, direction, adjust_op, mem_type,        \
++ offset_type)                                                                 \
++{                                                                             \
++  u32 frogos_hint;                                                            \
++  u32 frogos_lit_addr = 0;                                                    \
++  bool frogos_fold = false;                                                   \
++  if (frogos_arm_fold_##offset_type && frogos_arm_fold_##adjust_op &&         \
++      frogos_arm_fold_##access_type && frogos_arm_fold_##mem_type &&          \
++      !ram_region && (((opcode >> 16) & 0x0F) == REG_PC) &&                   \
++      (((opcode >> 12) & 0x0F) != REG_PC)) {                                  \
++    frogos_lit_addr = frogos_arm_fold_##direction ?                           \
++      (pc + 8 + (opcode & 0x0FFF)) : (pc + 8 - (opcode & 0x0FFF));            \
++    frogos_fold = ((frogos_lit_addr & 3) == 0) &&                             \
++      (((frogos_lit_addr + 4) >> 15) == (pc >> 15)) &&                        \
++      ((frogos_lit_addr >> 15) == (pc >> 15)) &&                              \
++      (((frogos_lit_addr & 0x01FFFFFF) - 0xC4) >= 8);                         \
++  }                                                                           \
++  if (frogos_fold) {                                                          \
++    cycle_count += 2;                                                         \
++    generate_load_imm(arm_to_mips_reg[(opcode >> 12) & 0x0F],                 \
++      address32(pc_address_block, (frogos_lit_addr & 0x7FFF)));               \
++    frogos_stats.inl_fold++;                                                  \
++  } else {                                                                    \
++    frogos_hint = frogos_hint_reg((opcode >> 16) & 0x0F, pc);                 \
++    arm_data_trans_##offset_type(adjust_op, direction);                       \
++    arm_access_memory_##access_type(mem_type);                                \
++  }                                                                           \
++}                                                                             \
++
++#else
+ #define arm_access_memory(access_type, direction, adjust_op, mem_type,        \
+  offset_type)                                                                 \
+ {                                                                             \
+@@ -1292,6 +1389,8 @@
+   arm_access_memory_##access_type(mem_type);                                  \
+ }                                                                             \
+ 
++#endif
++
+ #define word_bit_count(word)                                                  \
+   (bit_count[word >> 8] + bit_count[word & 0xFF])                             \
+ 
+@@ -1582,6 +1681,36 @@
+ 
+ // Operation types: imm, mem_reg, mem_imm
+ 
++#ifdef FROGOS_INLINE_MEM
++#define thumb_access_memory_load(mem_type, reg_rd)                            \
++  cycle_count += 2;                                                           \
++  if (!frogos_emit_mem(&translation_ptr, false, frogos_hint,                  \
++       frogos_size_##mem_type, frogos_sext_##mem_type,                        \
++       arm_to_mips_reg[reg_rd], (u32)execute_load_##mem_type, pc,            \
++       stored_pc)) {                                                          \
++    mips_emit_jal(mips_absolute_offset(execute_load_##mem_type));             \
++    generate_load_pc(reg_a1, (pc));                                           \
++    generate_store_reg(reg_rv, reg_rd);                                       \
++  }                                                                           \
++
++#define thumb_access_memory_store(mem_type, reg_rd)                           \
++  cycle_count++;                                                              \
++  if (!frogos_emit_mem(&translation_ptr, true, frogos_hint,                   \
++       frogos_size_##mem_type, false, arm_to_mips_reg[reg_rd],                \
++       (u32)execute_store_##mem_type, pc + 2, stored_pc)) {                   \
++    generate_load_pc(reg_a2, (pc + 2));                                       \
++    mips_emit_jal(mips_absolute_offset(execute_store_##mem_type));            \
++    generate_load_reg(reg_a1, reg_rd);                                        \
++  }                                                                           \
++
++#define frogos_thumb_hint_pc_relative(reg_rb) (pc >> 24)
++#define frogos_thumb_hint_reg_imm(reg_rb)     frogos_hint_reg(reg_rb, pc)
++#define frogos_thumb_hint_reg_imm_sp(reg_rb)  frogos_hint_reg(REG_SP, pc)
++#define frogos_thumb_hint_reg_reg(reg_rb)     frogos_hint_reg(reg_rb, pc)
++#define frogos_thumb_hint_decl(address_type, reg_rb)                          \
++  u32 frogos_hint = frogos_thumb_hint_##address_type(reg_rb);                 \
++
++#else
+ #define thumb_access_memory_load(mem_type, reg_rd)                            \
+   cycle_count += 2;                                                           \
+   mips_emit_jal(mips_absolute_offset(execute_load_##mem_type));               \
+@@ -1594,6 +1723,9 @@
+   mips_emit_jal(mips_absolute_offset(execute_store_##mem_type));              \
+   generate_load_reg(reg_a1, reg_rd)                                           \
+ 
++#define frogos_thumb_hint_decl(address_type, reg_rb)
++#endif
++
+ #define thumb_access_memory_generate_address_pc_relative(offset, reg_rb,      \
+  reg_ro)                                                                      \
+   generate_load_pc(reg_a0, (offset))                                          \
+@@ -1611,6 +1743,7 @@
+  address_type, offset, mem_type)                                              \
+ {                                                                             \
+   thumb_decode_##op_type();                                                   \
++  frogos_thumb_hint_decl(address_type, reg_rb)                                \
+   thumb_access_memory_generate_address_##address_type(offset, reg_rb,         \
+    reg_ro);                                                                   \
+   thumb_access_memory_##access_type(mem_type, reg_rd);                        \
+@@ -2031,6 +2164,253 @@
+ cpu_alert_type write_io_register32(u32 address, u32 value);
+ void write_io_epilogue();
+ 
++#ifdef FROGOS_INLINE_MEM
++/* Frog2000 G6: inline memory fast paths.
++ *
++ * A load or store site whose predicted region (frogos_hint, see
++ * frogos_hint_reg: address >> 24 of its base register at translation time,
++ * 0 when that is not trusted) is plain memory gets that
++ * region's access inline, guarded by the same region (and, for loads, the
++ * same alignment) test the region's stub applies, with the original stub
++ * call as the out-of-line slow path:
++ *
++ *       srl   at, a0, 24  (ROM: 26)    region test, as the stub's
++ *      [ins   at, a0, 8 (ROM: 6), sz]  loads: alignment bits (0 = aligned)
++ *       xori  at, at, R
++ *       beq   at, zero, FAST
++ *       <first fast-path instruction>  (delay slot: writes only at/v0/a1)
++ *   SLOW: the original call site, unchanged (jal to the same stub table
++ *       entry, which still re-checks and self-patches; a1/a2 = PC as before)
++ *       b DONE
++ *   SMC: (RAM stores) a2 = PC of the next instruction; j smc_write
++ *   FAST: the stub's own instructions for that region, size and alignment 0,
++ *       with the load writing rd directly and the store taking rd directly
++ *   DONE:
++ *
++ * The fast paths repeat the stubs exactly (emit_pmemld_stub,
++ * emit_pmemst_stub): the same masks (mirroring), the same VRAM mirror of the
++ * last 32 KiB, the same sign-extending loads, the same byte doubling for
++ * 16-bit-bus stores (VRAM, OAM), the same SMC tag test after RAM stores (the
++ * store is done, then smc_write flushes and resumes at the next
++ * instruction), the same OAM_UPDATED write; ROM loads take the stub's page
++ * table path and, when the ROM is paged (must_swap), leave for the slow path
++ * on an unloaded page.  Cycle charges stay at the call site, unchanged.
++ * Misaligned loads, unpredicted regions and every other region (BIOS, I/O
++ * and palette stores, cartridge backup, open bus) take the stub. */
++static bool frogos_inline_must_swap = true;   /* init_emitter() */
++
++#define frogos_size_u8   0
++#define frogos_size_s8   0
++#define frogos_size_u16  1
++#define frogos_size_s16  1
++#define frogos_size_u32  2
++#define frogos_sext_u8   false
++#define frogos_sext_s8   true
++#define frogos_sext_u16  false
++#define frogos_sext_s16  true
++#define frogos_sext_u32  false
++
++static bool frogos_emit_mem(u8 **tr_ptr, bool store, u32 hint, unsigned size,
++  bool signext, unsigned rd, u32 stub, u32 pcval, u32 stored_pc)
++{
++  u8 *translation_ptr;
++  u32 fb[24];
++  unsigned nfb, i;
++  int fix_slow = -1, fix_smc = -1;
++  unsigned region, realsize = size;
++  unsigned val = rd;
++  u32 base = 0;
++  s32 pcd = (s32)(pcval - stored_pc);
++  u8 *beq_pos, *b_done, *slow, *smc = NULL, *fast;
++
++  switch (hint) {
++    case 2: case 3: case 6: case 7: region = hint; break;
++    case 4: case 5: region = store ? 0 : hint; break;
++    case 8: case 9: case 10: case 11: region = store ? 0 : 8; break;
++    default: region = 0; break;
++  }
++  if (!region || pcd < -32768 || pcd > 32767)
++    return false;
++  if (store && (region == 6 || region == 7) && size == 0)
++    realsize = 1;   /* 16-bit bus: the byte is doubled into a halfword */
++
++  /* The fast path, first into fb (its internal branches are relative;
++     the exits to SLOW and SMC are fixed up when it is placed). */
++  translation_ptr = (u8 *)fb;
++  if (store && realsize != size) {
++    mips_emit_addu(reg_a1, rd, reg_zero);   /* doubled copy of the value */
++    double_byte(reg_a1, reg_temp);
++    val = reg_a1;
++  }
++  switch (region) {
++    case 2:   /* EWRAM */
++      base = (u32)ewram;
++      extract_bits(reg_rv, reg_a0, 0, 18);
++      if (store && size) {
++        emit_align_reg(reg_rv, size);
++      }
++      mips_emit_lui(reg_temp, ((base + 0x8000) >> 16));
++      mips_emit_addu(reg_rv, reg_rv, reg_temp);
++      break;
++    case 3:   /* IWRAM */
++    case 4:   /* I/O (loads) */
++      base = (region == 3) ? (u32)&iwram[0x8000] : (u32)io_registers;
++      mips_emit_andi(reg_rv, reg_a0,
++        (((region == 3 ? 0x8000 : 0x400) - 1) >> realsize) << realsize);
++      mips_emit_lui(reg_temp, ((base + 0x8000) >> 16));
++      mips_emit_addu(reg_rv, reg_rv, reg_temp);
++      break;
++    case 5:   /* palette (loads), from the register base */
++    case 7:   /* OAM */
++      if (store) {
++        base = (u32)oam_ram;
++        mips_emit_andi(reg_rv, reg_a0, ((0x400 - 1) >> realsize) << realsize);
++        mips_emit_lui(reg_temp, ((base + 0x8000) >> 16));
++        mips_emit_addu(reg_rv, reg_rv, reg_temp);
++      } else {
++        base = (region == 5) ? 0x100 : 0x900;
++        mips_emit_andi(reg_rv, reg_a0, ((0x400 - 1) >> size) << size);
++        mips_emit_addu(reg_rv, reg_rv, reg_base);
++      }
++      break;
++    case 6:   /* VRAM: 128 KiB mirrors, the last 32 KiB maps to the 4th */
++      base = (u32)vram;
++      extract_bits(reg_rv, reg_a0, 0, 17);
++      if (store && realsize) {
++        emit_align_reg(reg_rv, realsize);
++      }
++      extract_bits(reg_temp, reg_a0, 15, 2);
++      mips_emit_addiu(reg_temp, reg_temp, -3);
++      mips_emit_b(bne, reg_zero, reg_temp, 2);         /* skip the addiu */
++      mips_emit_lui(reg_temp, ((base + 0x8000) >> 16));   /* (delay) */
++      mips_emit_addiu(reg_rv, reg_rv, 0x8000);            /* - 0x8000 */
++      mips_emit_addu(reg_rv, reg_rv, reg_temp);
++      break;
++    case 8:   /* ROM 0x08-0x0B: page table at reg_base - 0x8000 */
++      base = 0;
++      mips_emit_srl(reg_rv, reg_a0, 15);
++      mips_emit_sll(reg_rv, reg_rv, 2);
++      mips_emit_addu(reg_rv, reg_rv, reg_base);
++      mips_emit_lw(reg_rv, reg_rv, 0x8000);
++      if (frogos_inline_must_swap) {
++        fix_slow = (translation_ptr - (u8 *)fb) / 4;
++        mips_emit_b(beq, reg_rv, reg_zero, 0);   /* page not loaded */
++      }
++      mips_emit_andi(reg_temp, reg_a0, (0x7FFF >> size) << size);
++      mips_emit_addu(reg_rv, reg_rv, reg_temp);
++      break;
++  }
++  if (store) {
++    if (region == 2 || region == 3) {
++      if (region == 2) {
++        mips_emit_lui(reg_temp, 0x40000 >> 16);
++        mips_emit_addu(reg_temp, reg_rv, reg_temp);   /* tags after EWRAM */
++      } else {
++        mips_emit_addiu(reg_temp, reg_rv, 0x8000);    /* tags 32 KiB below */
++      }
++      if (realsize == 2) {
++        mips_emit_lw(reg_temp, reg_temp, base);
++      } else if (realsize == 1) {
++        mips_emit_lh(reg_temp, reg_temp, base);
++      } else {
++        mips_emit_lb(reg_temp, reg_temp, base);
++      }
++      fix_smc = (translation_ptr - (u8 *)fb) / 4;
++      mips_emit_b(bne, reg_zero, reg_temp, 0);   /* wrote over code */
++    }
++    if (realsize == 2) {
++      mips_emit_sw(val, reg_rv, base);
++    } else if (realsize == 1) {
++      mips_emit_sh(val, reg_rv, base);
++    } else {
++      mips_emit_sb(val, reg_rv, base);
++    }
++    if (region == 7) {
++      mips_emit_sw(reg_base, reg_base, ReOff_OamUpd);
++    }
++  } else {
++    if (size == 2) {
++      mips_emit_lw(rd, reg_rv, base);
++    } else if (size == 1 && signext) {
++      mips_emit_lh(rd, reg_rv, base);
++    } else if (size == 1) {
++      mips_emit_lhu(rd, reg_rv, base);
++    } else if (signext) {
++      mips_emit_lb(rd, reg_rv, base);
++    } else {
++      mips_emit_lbu(rd, reg_rv, base);
++    }
++  }
++  nfb = (translation_ptr - (u8 *)fb) / 4;
++
++  /* Region (and load alignment) test, as the stub's */
++  translation_ptr = *tr_ptr;
++  if (region == 8) {
++    mips_emit_srl(reg_temp, reg_a0, 26);
++    if (size) {
++      insert_bits(reg_temp, reg_a0, reg_rv, 6, size);
++    }
++    mips_emit_xori(reg_temp, reg_temp, 2);
++  } else {
++    mips_emit_srl(reg_temp, reg_a0, 24);
++    if (!store && size) {
++      insert_bits(reg_temp, reg_a0, reg_rv, 8, size);
++    }
++    mips_emit_xori(reg_temp, reg_temp, region);
++  }
++  beq_pos = translation_ptr;
++  mips_emit_b(beq, reg_zero, reg_temp, 0);
++  *(u32 *)translation_ptr = fb[0];   /* delay slot: harmless on SLOW */
++  translation_ptr += 4;
++
++  /* SLOW: the original call site */
++  slow = translation_ptr;
++  if (store) {
++    mips_emit_addiu(reg_a2, reg_pc, pcd);
++    mips_emit_jal(mips_absolute_offset(stub));
++    mips_emit_addu(reg_a1, rd, reg_zero);
++    b_done = translation_ptr;
++    mips_emit_b(beq, reg_zero, reg_zero, 0);
++    mips_emit_nop();
++    if (fix_smc >= 0) {
++      smc = translation_ptr;
++      mips_emit_addiu(reg_a2, reg_pc, pcd);
++      mips_emit_j(mips_absolute_offset(smc_write));
++      mips_emit_nop();
++    }
++  } else {
++    mips_emit_jal(mips_absolute_offset(stub));
++    mips_emit_addiu(reg_a1, reg_pc, pcd);
++    b_done = translation_ptr;
++    mips_emit_b(beq, reg_zero, reg_zero, 0);
++    mips_emit_addu(rd, reg_rv, reg_zero);
++  }
++
++  /* FAST */
++  fast = translation_ptr;
++  for (i = 1; i < nfb; i++) {
++    u8 *at = translation_ptr;
++    *(u32 *)translation_ptr = fb[i];
++    translation_ptr += 4;
++    if ((int)i == fix_slow) {
++      generate_branch_patch_conditional(at, slow);
++    }
++    if ((int)i == fix_smc) {
++      generate_branch_patch_conditional(at, smc);
++    }
++  }
++  generate_branch_patch_conditional(beq_pos, fast);
++  generate_branch_patch_conditional(b_done, translation_ptr);
++  if (store)
++    frogos_stats.inl_st++;
++  else
++    frogos_stats.inl_ld++;
++  *tr_ptr = translation_ptr;
++  return true;
++}
++#endif
++
++
+ // This is a pointer table to the open load stubs, used by the BIOS (optimization)
+ u32* openld_core_ptrs[11];
+ 
+@@ -2695,6 +3075,9 @@
+ //    and possible operand size and misaligment (+sign extensions)
+ void init_emitter(bool must_swap) {
+   int i;
++#ifdef FROGOS_INLINE_MEM
++  frogos_inline_must_swap = must_swap;
++#endif
+   // Initialize memory to a debuggable state
+   rom_cache_watermark = INITIAL_ROM_WATERMARK;
+ 

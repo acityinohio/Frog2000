@@ -1,0 +1,68 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 G9: Voxelburg's missing audio, -DFROGOS_SOUND_RING (docs/design.md §7.2).
+
+Symptom: multicore gives Voxelburg no audio at all (frogbench
+audio_frames=0, device run 4 job 17), where gpSP 1.1 gives 822681
+frames of silence for the same window (job 18: audio_hash 98cd6810d788b31f
+is the hash of 822681 all-zero frames).  The game keeps SOUNDCNT_X's
+master enable off, as do the jsmolka tests and the Frog2000 gate ROMs.
+
+Cause: a core bug in multicore's SF2000-only early return in
+update_gbc_sound (sound.c).  While the master enable and the four channel
+status bits are clear it returned before advancing gbc_sound_buffer_index,
+the ring's write position, which sound_read_samples uses as the count of
+samples ready.  So no samples are produced while sound is off: a game that
+never turns it on outputs nothing (a libretro frontend gets no audio and
+cannot pace by it), and a game that turns it off and on again loses the
+gap (its stream falls behind the video, and the direct-sound channels,
+which keep their own ring positions, write ahead of the reader).
+
+Fix: with FROGOS_SOUND_RING the early return is compiled out and the
+function runs as on upstream gpSP (the block is SF2000-only).  Nothing
+else changes: sound_on is 0 whenever SOUNDCNT_X bit 7 is clear
+(sound_control_x clears it and the channels' active flags on such a
+write; reset and state load restore both together), so the full path
+renders nothing, writes the same status bits and only advances the ring.
+Output: silence at the normal rate while sound is off.  Video and
+emulation are untouched (the ring is output only; FIFO DMA is driven by
+the timers).  Cost: on such games the frontend now receives about 369
+frames of silence per video frame (22050 Hz; sound_read_samples copies
+them out, and a frontend has to play them anyway).
+
+Gate (test/gate.sh, steps G9 3a-3c for builds with the define):
+(3a) test/g9check.sh: the base core + this patch alone
+(gpsp_multicore-g9ref, `G9REF=1 ./build.sh`) against the base, every ROM
+on hc15xx: the video hash of every frame and the exit status equal; the
+audio stream is the base's with only silence inserted (Voxelburg, the
+jsmolka tests and the gate ROMs: all silence where the base had nothing;
+Tigermoth: the base's stream plus 547 silent frames at the point where the
+game has sound off for about 1.5 frames); samples at the output rate.
+(3b) the full series against g9ref with test/compare-splash.sh
+AUDIO=strict: video equal after the splash point and identical audio
+streams.  (3c) no completed run has an empty audio stream.  Without the
+define the archive is byte-identical to the build without this patch.
+
+diff -ruN a/sound.c b/sound.c
+--- a/sound.c
++++ b/sound.c
+@@ -438,7 +438,17 @@
+   if (!tick_delta)
+     return;
+ 
+-#ifdef SF2000
++#if defined(SF2000) && !defined(FROGOS_SOUND_RING)
++  /* Frog2000 G9: with FROGOS_SOUND_RING this early return is compiled out.
++   * It skipped the clock of the sample ring (gbc_sound_buffer_index) while
++   * the master enable is off, so a game that keeps sound off (Voxelburg,
++   * every jsmolka test) produced no samples at all instead of silence, and
++   * a game that switches it off and on again lost the gap: its audio
++   * stream fell behind the video and the direct-sound channels, which
++   * keep their own ring positions, wrote ahead of the reader.  Without it
++   * the full path below runs: sound_on is 0 whenever SOUNDCNT_X bit 7 is
++   * clear (sound_control_x), so nothing is rendered, the status bits are
++   * written as here, and the ring advances as on upstream gpSP. */
+   // SF2000: More conservative audio skip - only skip if sound is explicitly disabled
+   // AND no channels are active to prevent games like "The Millionaires" losing audio
+   u32 sound_enable = read_ioreg(REG_SOUNDCNT_X);

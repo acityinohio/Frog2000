@@ -1,0 +1,16 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2849,13 +2849,6 @@
+        bounds for pc first, as it does: a block outside the generation's
+        bounds would otherwise keep a stale tag index that a later block is
+        given again (test/roms/staletag.S). */
+-    if (pc >= 0x3000000) {
+-      iwram_code_min = MIN(pc & 0x7FFF, iwram_code_min);
+-      iwram_code_max = MAX(pc & 0x7FFF, iwram_code_max);
+-    } else {
+-      ewram_code_min = MIN(pc & 0x3FFFF, ewram_code_min);
+-      ewram_code_max = MAX(pc & 0x3FFFF, ewram_code_max);
+-    }
+     frogos_stats.ram_flush_full++;
+     flush_translation_cache_ram();
+     return NULL;

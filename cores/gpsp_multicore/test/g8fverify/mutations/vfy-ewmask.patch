@@ -1,0 +1,13 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2859,8 +2859,8 @@
+       iwram_code_min = MIN(p & 0x7FFF, iwram_code_min);
+       iwram_code_max = MAX(p & 0x7FFF, iwram_code_max);
+     } else {
+-      ewram_code_min = MIN(p & 0x3FFFF, ewram_code_min);
+-      ewram_code_max = MAX(p & 0x3FFFF, ewram_code_max);
++      ewram_code_min = MIN(p & 0x7FFF, ewram_code_min);
++      ewram_code_max = MAX(p & 0x7FFF, ewram_code_max);
+     }
+   }
+   *offp = h->code_off;

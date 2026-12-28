@@ -1,0 +1,140 @@
+Frog2000: cheaper FinalizeLine555 (FROGOS_FAST_FINAL, on by default)
+
+The RGB555/565 line finaliser converted the 8-bit CLUT line with
+h_copy(.., f_pal): per pixel a byte load, index scaling, a palette load and
+a halfword store, about 5.9 instructions per pixel on MIPS32 with the loop
+(424K instructions per frame for a 320x224 picture).
+
+frogos_clut_line converts 4 pixels per step: the 4 indices are read as one
+word and the 4 colours written as two words.  On MIPS, HighPal is 512-byte
+aligned (pico_int.h), so &pal[i] is HighPal with i inserted at bits 1..8:
+one "ins" per pixel replaces mask, shift and add, and one "ins" joins two
+colours into a word (ins/ext are the MIPS32r2 additions the SF2000's HC15xx
+implements; nothing else from r2 is used).  A group whose 4 indices equal
+the previous group's (flat backgrounds, repeated patterns) re-stores the
+two output words with no lookup.  About 21 instructions per new group and 7
+per repeated one, against 23 for h_copy.  The dirtyPal test that
+PicoDrawUpdateHighPal makes is done inline, so the common no-change case
+costs no call.  The fast path is used when the line pointers and the length
+are 4-byte aligned on a little-endian target and HighPal is 512-byte
+aligned (always, for the libretro 320/256-wide layouts); otherwise h_copy
+runs as before.  Elsewhere (non-MIPS) the same loop uses plain C lookups.
+Output is bit-identical.
+
+HighPal's alignment moves the members after it in struct PicoEState and
+struct Pico; no savestate chunk depends on those offsets (pico/state.c
+saves members, not the struct), and the MIPS build has no assembly that
+uses pico_int_offs.h.
+
+Part of PicoDrive, licensed under the terms of the MAME license (see
+COPYING in the PicoDrive tree); this patch carries the same licence.
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1464,6 +1464,68 @@
+   }
+ }
+ 
++#ifdef FROGOS_FAST_FINAL
++/* frog2000: CLUT -> RGB conversion of one line, bit-exact with
++ * h_copy(pd, 320, ps, 320, len, f_pal), i.e. pd[i] = pal[ps[i]].
++ * 4 pixels per step, read as one word and written as two: a group equal to
++ * the previous one (flat backgrounds, repeated patterns) re-stores the two
++ * output words with no lookup.  On MIPS, HighPal is 512-byte aligned (see
++ * pico_int.h), so &pal[i] is pal with i inserted at bits 1..8: one ins per
++ * pixel instead of mask, shift and add, and one ins joins two colours into
++ * a word.  ins is MIPS32r2, which the SF2000's HC15xx implements (its other
++ * r2 additions trap; none is used here).  About 21 instructions per new
++ * group and 7 per repeated one, against 23 for h_copy.
++ * Needs pd and ps 4-byte aligned, len a positive multiple of 4, a
++ * little-endian target and, for the ins path, pal 512-byte aligned
++ * (FinalizeLine555 checks; otherwise it uses h_copy as before). */
++#if defined(__mips__) && defined(__MIPSEL__)
++#define FROGOS_INS(rt, rs, pos, size) /* rt[pos+size-1:pos] = rs[size-1:0] */ \
++  __asm__(".set push\n\t.set mips32r2\n\tins %0, %1, " #pos ", " #size "\n\t.set pop" \
++          : "+r" (rt) : "r" (rs))
++#define FROGOS_PAL_OK(pal) (!((uintptr_t)(pal) & 511))
++#else
++#define FROGOS_PAL_OK(pal) 1
++#endif
++
++static void frogos_clut_line(u16 *pd, const u8 *ps, const u16 *pal, int len)
++{
++  typedef u32 __attribute__((may_alias)) frogos_u32a;
++  const frogos_u32a *s = (const frogos_u32a *)ps;
++  const frogos_u32a *e = s + len / 4;
++  frogos_u32a *d = (frogos_u32a *)pd;
++  u32 prev, o0, o1;
++#ifdef FROGOS_INS
++  uintptr_t a0 = (uintptr_t)pal, a1 = a0, a2 = a0, a3 = a0;
++#endif
++
++  goto convert; // the first group has no predecessor
++  for (;;) {
++    d[0] = o0;
++    d[1] = o1;
++    d += 2;
++    if (++s == e)
++      return;
++    if (*s == prev)
++      continue;
++convert:
++    prev = *s;
++#ifdef FROGOS_INS
++    FROGOS_INS(a0, prev, 1, 8);       // &pal[prev & 0xff]
++    FROGOS_INS(a1, prev >> 8, 1, 8);  // &pal[(prev >> 8) & 0xff]
++    FROGOS_INS(a2, prev >> 16, 1, 8);
++    FROGOS_INS(a3, prev >> 24, 1, 8);
++    o0 = *(const u16 *)a0;
++    o1 = *(const u16 *)a2;
++    FROGOS_INS(o0, (u32)*(const u16 *)a1, 16, 16);
++    FROGOS_INS(o1, (u32)*(const u16 *)a3, 16, 16);
++#else
++    o0 = pal[prev & 0xff] | (u32)pal[(prev >> 8) & 0xff] << 16;
++    o1 = pal[(prev >> 16) & 0xff] | (u32)pal[prev >> 24] << 16;
++#endif
++  }
++}
++#endif
++
+ #ifndef _ASM_DRAW_C
+ void PicoDoHighPal555(int sh, int line, struct PicoEState *est)
+ {
+@@ -1516,6 +1578,9 @@
+   if (est->rendstatus & PDRAW_BGC_DMA)
+     return BgcDMA(est);
+ 
++#ifdef FROGOS_FAST_FINAL
++  if (est->Pico->m.dirtyPal) // frog2000: the check PicoDrawUpdateHighPal makes, inline
++#endif
+   PicoDrawUpdateHighPal();
+ 
+   len = 256;
+@@ -1548,6 +1613,12 @@
+   } else {
+     if ((est->rendstatus & PDRAW_BORDER_32) && len < 320)
+       pd += (320-len) / 2;
++#ifdef FROGOS_FAST_FINAL
++    if (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && len > 0 &&
++        !(((uintptr_t)pd | (uintptr_t)ps | len) & 3) && FROGOS_PAL_OK(pal))
++      frogos_clut_line(pd, ps, pal, len);
++    else
++#endif
+ #if 1
+     h_copy(pd, 320, ps, 320, len, f_pal);
+ #else
+--- a/pico/pico_int.h
++++ b/pico/pico_int.h
+@@ -402,7 +402,12 @@
+   unsigned char *Draw2FB;
+   int Draw2Width;
+   int Draw2Start;
++#ifdef FROGOS_FAST_FINAL
++  // frog2000: 512-byte aligned, so &HighPal[i] = HighPal | i << 1 (draw.c)
++  unsigned short HighPal[0x100] __attribute__((aligned(512)));
++#else
+   unsigned short HighPal[0x100];
++#endif
+   unsigned short SonicPal[0x100];
+   int SonicPalCount;
+ };

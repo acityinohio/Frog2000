@@ -1,0 +1,15 @@
+Test-only mutation (avclip) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1886,7 +1886,7 @@
+   /* - layer B low - */
+   if (!(pvid->debug_p & PVD_KILL_B)) {
+     lflags = LF_PLANE_B | (sh<<1);
+-    DrawLayer(lflags | LF_LINE, HighCacheB, 31, maxcells, est);
++    DrawLayer(lflags | LF_LINE, HighCacheB, 33, maxcells, est); /* mutation: plane B from x 264 */
+   }
+   /* - layer A low - */
+   lflags = LF_PLANE_A | (sh<<1);

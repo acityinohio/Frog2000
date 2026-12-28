@@ -1,0 +1,11 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2833,7 +2833,7 @@
+   } else {
+     const u32 *u = (const u32 *)(e + h->nexits);
+     for (p = pc; p != h->end_pc; p += 4)
+-      if (*u++ != frogos_unit(p, false))
++      if ((u16)*u++ != (u16)frogos_unit(p, false))
+         goto stale;
+   }
+   /* The base translates the block here, and its translation flushes the

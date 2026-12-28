@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Applied on top of the Frog2000 series (patches/), built
+with the default FROG2000_DEFS.  Not part of any build.
+
+G5: a full RAM flush (SMC, I/O alert) keeps the cached RAM targets.
+
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -3500,7 +3500,7 @@
+   ewram_code_max =  0U;
+   ram_block_tag = INITIAL_TOP_TAG;
+ #ifdef FROGOS_IBCACHE
+-  frogos_ibc_clear_ram();
++  /* MUTATION: cached RAM targets kept */
+ #endif
+ }
+ 

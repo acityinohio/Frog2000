@@ -1,0 +1,92 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000 G1: no 360-frame splash, -DFROGOS_NO_SPLASH (docs/design.md §7.2).
+
+Multicore shows a splash for 360 frames when the CPU first executes ROM
+code, at boot and after every reset (update_gba, main.c).  Each of those
+frames is not a pause: update_gba returns before any timer, DMA, video or
+IRQ event and the CPU runs one more execute_cycles slice (960 cycles) of
+guest code.  The game's state at the end of the splash therefore depends
+on those 360 slices, and dropping them changes the output of games that
+run init code meanwhile (Frog2000 test/compare-splash.sh: voxelburg's video
+and tigermoth's audio differ).
+
+With -DFROGOS_NO_SPLASH the splash picture and its 360 presented frames
+are gone; the same 360 slices still run, back to back inside the frame
+where ROM execution starts (about 346k CPU cycles, once), with the same
+frame_counter increments.  From there on every frame equals the splash
+build's frame 360 later (gate: test/compare-splash.sh, every ROM).  The
+splash drawing code is compiled out.
+
+-DFROGOS_NO_SPLASH -DFROGOS_NO_SPLASH_SLICES also drops the slices, as
+upstream gpSP starts.  Not bit-exact after the splash point (see above);
+off by default.
+
+diff -ruN a/main.c b/main.c
+--- a/main.c
++++ b/main.c
+@@ -59,6 +59,7 @@
+   random_state ^= rand_gen() ^ data;
+ }
+ 
++#ifndef FROGOS_NO_SPLASH
+ // Simple 8x8 bitmap font data (basic ASCII characters)
+ static const u8 font_8x8[95][8] = {
+   {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, // space
+@@ -296,6 +297,8 @@
+   // Clean design without diagonal lines
+ }
+ 
++#endif /* !FROGOS_NO_SPLASH */
++
+ static unsigned update_timers(irq_type *irq_raised, unsigned completed_cycles)
+ {
+    unsigned i, ret = 0;
+@@ -398,6 +401,18 @@
+ 
+   remaining_cycles = MAX(remaining_cycles, -64);
+ 
++  /* Frog2000 G1 (FROGOS_NO_SPLASH): no splash picture and no 360 presented
++   * splash frames.  Each splash "frame" below also ran one execute_cycles
++   * slice of guest code with no timer, DMA, video or IRQ event (this
++   * function returned early), so the game's state at the splash point
++   * depends on those slices: FROGOS_NO_SPLASH runs the same 360 slices
++   * back to back, inside the frame where ROM execution starts, with the
++   * same frame_counter increments, and the game continues from the state
++   * the splash build reaches after its 360 frames (360 * 960 cycles, about
++   * 1.2 frames of CPU time, once per boot or reset).  FROGOS_NO_SPLASH_SLICES
++   * (with FROGOS_NO_SPLASH) drops the slices too, as upstream gpSP starts:
++   * not equivalent on games that spin during init (see the G1 report). */
++#if !(defined(FROGOS_NO_SPLASH) && defined(FROGOS_NO_SPLASH_SLICES))
+   // Check if we should show splash screen
+   if (!splash_shown && reg[REG_PC] >= 0x08000000 && reg[REG_PC] < 0x0E000000) {
+     // First time executing ROM code
+@@ -408,6 +423,11 @@
+     
+     // Show splash for about 6 seconds (360 frames at 60fps)
+     if (splash_timer < 360) {
++#ifdef FROGOS_NO_SPLASH
++      splash_timer++;
++      frame_counter++;
++      return execute_cycles | changed_pc;	/* next slice, same frame */
++#else
+       show_custom_splash();
+       splash_timer++;
+       
+@@ -415,6 +435,7 @@
+       frame_complete = 0x80000000;
+       frame_counter++;
+       return execute_cycles | changed_pc | frame_complete;
++#endif
+     } else if (!splash_shown) {
+       splash_shown = true;
+       // Clear the screen after splash
+@@ -422,6 +443,7 @@
+       memset(gba_screen_pixels, 0, GBA_SCREEN_BUFFER_SIZE);
+     }
+   }
++#endif
+ 
+   do
+   {

@@ -1,0 +1,15 @@
+Test-only mutation (avrows) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1977,7 +1977,7 @@
+       (PicoIn.AHW & PAHW_8BIT) || est->Pico->video.debug_p ||
+       (est->rendstatus & (PDRAW_SOFTSCALE|PDRAW_BORDER_32|PDRAW_32X_SCALE)))
+     return 2;
+-  if (rendlines == 240 && line >= 223)
++  if (rendlines == 240 && line >= 240) /* mutation: rows 223..239 of V30 frames not drawn */
+     return 2;
+   if (!(est->rendstatus & PDRAW_32_COLS) && (est->Pico->video.reg[12]&1))
+     return 1;

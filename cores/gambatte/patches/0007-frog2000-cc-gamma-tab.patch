@@ -1,0 +1,47 @@
+SPDX-License-Identifier: GPL-2.0-only
+(gambatte-libretro is GPL-2.0.)
+
+Frog2000: table the gamma expansion of the accurate GBC colour correction,
+-DFROGOS_CC_GAMMA_TAB (independent of 0003, which it complements).
+
+With 0003 the colour conversion runs once per new 15-bit colour, but
+palette fades (tobudx.gb) still produce new colours every frame and each
+costs six soft-float powf (about 10k instructions).  The first three,
+pow(c / 31, 2.2 - brightness) for c = r, g, b, depend on one 5-bit
+channel each.  gbcToRgb32 now keeps those 32 values per adjustedGamma
+in a static table, filled by the same expression when the brightness
+changes, and looks them up: identical float values, three powf per
+conversion instead of six.  The colour-mixing and the three gamma
+compressions are unchanged.  Measured with the Frog2000 options on
+tobudx.gb: -5.2% instructions, -4.0% modelled cycles (layout-controlled
+pair); no effect where no new colours are converted (ucity.gbc).
+diff -Naru a/libgambatte/src/video_libretro.cpp b/libgambatte/src/video_libretro.cpp
+--- a/libgambatte/src/video_libretro.cpp
++++ b/libgambatte/src/video_libretro.cpp
+@@ -304,9 +304,26 @@
+             static const float displayGammaInv = 1.0 / targetGamma;
+             // Perform gamma expansion
+             float adjustedGamma = targetGamma - colorCorrectionBrightness;
++#if defined(FROGOS_CC_GAMMA_TAB)
++            // Frog2000: each expansion depends on one 5-bit channel only, so
++            // the 32 values are tabled per adjustedGamma: same expression,
++            // same float results, 3 of the 6 soft-float powf calls gone.
++            static float frogGammaFor = -1.0f;
++            static float frogGammaTab[32];
++            if (adjustedGamma != frogGammaFor)
++            {
++               for (unsigned i = 0; i < 32; ++i)
++                  frogGammaTab[i] = std::pow(static_cast<float>(i) * rgbMaxInv, adjustedGamma);
++               frogGammaFor = adjustedGamma;
++            }
++            float rFloat = frogGammaTab[r];
++            float gFloat = frogGammaTab[g];
++            float bFloat = frogGammaTab[b];
++#else
+             float rFloat = std::pow(static_cast<float>(r) * rgbMaxInv, adjustedGamma);
+             float gFloat = std::pow(static_cast<float>(g) * rgbMaxInv, adjustedGamma);
+             float bFloat = std::pow(static_cast<float>(b) * rgbMaxInv, adjustedGamma);
++#endif
+             // Perform colour mangling
+             float rCorrect = GBC_CC_LUM * ((GBC_CC_R  * rFloat) + (GBC_CC_GR * gFloat) + (GBC_CC_BR * bFloat));
+             float gCorrect = GBC_CC_LUM * ((GBC_CC_RG * rFloat) + (GBC_CC_G  * gFloat) + (GBC_CC_BG * bFloat));

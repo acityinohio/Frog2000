@@ -1,0 +1,11 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -3842,7 +3842,7 @@
+    (frogos_vbias): it has the base cache's full size, as in the base. */
+ static void frogos_vflush(void)
+ {
+-  if (ram_translation_ptr - ram_translation_cache > FROGOS_SMC_KEEP
++  if (ram_translation_ptr - ram_translation_cache > FROGOS_SMC_KEEP + 0x10000
+       || frogos_meta_used > FROGOS_META_SIZE / 2) {
+     frogos_stats.smc_reclaim++;
+     flush_translation_cache_ram();

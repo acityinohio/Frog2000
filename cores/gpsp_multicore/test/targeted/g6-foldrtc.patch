@@ -1,0 +1,20 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh (not test/mutate.sh: no
+gate ROM has an RTC literal): a deliberate bug that test/targeted/rtcfold.S must
+expose.  Applied on top of the Frog2000 series (patches/), built with the default
+FROG2000_DEFS.  Not part of any build.
+
+G6: ARM literal loads from the RTC GPIO words (ROM 0xC4, 0xC8) are folded at
+translation time, so they miss later write_rtc updates of the ROM buffer.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -1367,7 +1367,7 @@
+     frogos_fold = ((frogos_lit_addr & 3) == 0) &&                             \
+       (((frogos_lit_addr + 4) >> 15) == (pc >> 15)) &&                        \
+       ((frogos_lit_addr >> 15) == (pc >> 15)) &&                              \
+-      (((frogos_lit_addr & 0x01FFFFFF) - 0xC4) >= 8);                         \
++      1;   /* MUTATION: the RTC GPIO words are folded too */              \
+   }                                                                           \
+   if (frogos_fold) {                                                          \
+     cycle_count += 2;                                                         \

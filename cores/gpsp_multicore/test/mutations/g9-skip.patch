@@ -1,0 +1,13 @@
+Mutation g9-skip (G9): the SF2000 early return is back with the define (the original bug: no samples while sound is off)
+
+--- a/sound.c
++++ b/sound.c
+@@ -438,7 +438,7 @@
+   if (!tick_delta)
+     return;
+ 
+-#if defined(SF2000) && !defined(FROGOS_SOUND_RING)
++#if defined(SF2000)
+   /* Frog2000 G9: with FROGOS_SOUND_RING this early return is compiled out.
+    * It skipped the clock of the sample ring (gbc_sound_buffer_index) while
+    * the master enable is off, so a game that keeps sound off (Voxelburg,

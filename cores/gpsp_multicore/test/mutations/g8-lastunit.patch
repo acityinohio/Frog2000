@@ -1,0 +1,11 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -2832,7 +2832,7 @@
+         goto stale;
+   } else {
+     const u32 *u = (const u32 *)(e + h->nexits);
+-    for (p = pc; p != h->end_pc; p += 4)
++    for (p = pc; p + 4 != h->end_pc; p += 4)
+       if (*u++ != frogos_unit(p, false))
+         goto stale;
+   }

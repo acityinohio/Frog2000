@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Applied on top of the Frog2000 series (patches/), built
+with the default FROG2000_DEFS.  Not part of any build.
+
+G5: a BX hit on a Thumb target does not set the T bit.
+
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -359,7 +359,7 @@
+   nop
+   ibc_probe 1, $4, $4, 3f         # Thumb: key = pc (bit 0 set)
+   lw $5, REG_CPSR($16)            # as block_lookup_address_dual:
+-  ori $5, $5, 0x20                # set the T bit
++  nop                             # MUTATION: T bit not set
+   jr $2
+   sw $5, REG_CPSR($16)            # (delay)
+ 2:

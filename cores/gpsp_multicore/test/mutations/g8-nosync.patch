@@ -1,0 +1,10 @@
+--- a/cpu_threaded.c
++++ b/cpu_threaded.c
+@@ -364,7 +364,6 @@
+     if (frogos_dirty_hi) {
+         frogos_stats.cacheflush++;
+         frogos_stats.cacheflush_bytes += frogos_dirty_hi - frogos_dirty_lo;
+-        platform_cache_sync(frogos_dirty_lo, frogos_dirty_hi);
+         frogos_dirty_lo = frogos_dirty_hi = NULL;
+     }
+ #endif

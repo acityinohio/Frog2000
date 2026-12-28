@@ -1,0 +1,120 @@
+From: Frog2000
+Subject: [PATCH] Nes_Cpu: skip the passes of a 6502 idle loop
+
+A game waiting for its NMI handler spins in "JMP *" or in a two-instruction
+loop such as "loop: LDA zp / BEQ loop" until the next interrupt; in the two
+bench games this is over 70% of the 6502 instructions executed.  Such a loop
+reads RAM only, and nothing changes RAM, the registers or the flags until
+Nes_Cpu::run() returns, which it only does at an instruction boundary with
+clock_count >= clock_limit.
+
+When a branch is taken back over exactly one zero-page or absolute (below
+$2000) LDA/LDX/LDY/CMP/CPX/CPY/BIT, and one more pass of that instruction
+would leave A, X, Y and the flags exactly as they are, every further pass is
+identical: clock_count is advanced by the whole passes that would start
+before clock_limit, and the loop continues as usual, so run() stops at the
+same instruction with the same clock as before.  "JMP *" is handled the same
+way.  Emulation is unchanged; only host work is saved.
+
+License: LGPL-2.1-or-later (nes_emu/Nes_Cpu.cpp, Nes_Emu 0.7.0 by Shay Green).
+---
+--- a/nes_emu/Nes_Cpu.cpp
++++ b/nes_emu/Nes_Cpu.cpp
+@@ -294,6 +294,8 @@
+ 	pc += offset;       \
+ 	pc = uint16_t( pc ); \
+ 	clock_count += (extra_clock >> 8) & 1;  \
++	if ( (unsigned) (offset + 5) <= 1 ) /* Frog2000: back over one read */ \
++		goto frogos_idle_branch; \
+ 	goto loop;          \
+ }
+ 
+@@ -319,7 +321,10 @@
+ 	}
+ 	
+ 	case 0x4C: // JMP abs
++		data = pc - 1; // Frog2000: address of this JMP
+ 		pc = GET_OPERAND16( pc );
++		if ( pc == data )
++			goto frogos_idle_jmp;
+ 		goto loop;
+ 	
+ 	case 0xE8: INC_DEC_XY( x, 1 )  // INX
+@@ -1181,6 +1186,77 @@
+ 		goto loop;
+ 	}
+ 
++// Frog2000: idle loops
++//
++// A game waiting for its NMI handler typically spins in "JMP *" or in a
++// two-instruction loop such as "loop: LDA zp / BEQ loop" until the next
++// interrupt; in the bench games this is 70% of the 6502 instructions.  Such
++// a loop only reads RAM (no side effects) and nothing changes RAM until the
++// CPU leaves run(), which it only does at an instruction boundary with
++// clock_count >= clock_limit.  So once one pass of the loop leaves the
++// registers and flags exactly as they were (a fixed point), every further
++// pass is identical, and the passes that would start before clock_limit can
++// be skipped by advancing clock_count by whole periods.  The loop then
++// continues as usual and stops at the same instruction and clock as before,
++// so emulation is unchanged; only host work is saved.
++
++frogos_idle_branch: {
++	// a branch was just taken from pc + len back to pc; data is its offset
++	int const len = -2 - (int8_t) data; // 2 (zero page) or 3 (absolute)
++	if ( pc + len + 2 > 0x10000 )
++		goto loop;
++	uint8_t const* const p = code_map [pc >> page_bits];
++	int const op = p [pc];
++	if ( (op & 0x08) != (len == 3 ? 0x08 : 0) ) // zero page: 2 bytes, absolute: 3
++		goto loop;
++	unsigned addr = p [pc + 1];
++	if ( len == 3 )
++	{
++		addr += 0x100 * p [pc + 2];
++		if ( addr >= 0x2000 ) // only RAM reads are known to be pure
++			goto loop;
++		addr &= 0x7FF;
++	}
++	int const m = READ_LOW( addr );
++	int na = a, nx = x, ny = y, nnz = nz, nc = c, nst = status;
++	switch ( op )
++	{
++		case 0xA5: case 0xAD: na = nnz = m; break; // LDA
++		case 0xA6: case 0xAE: nx = nnz = m; break; // LDX
++		case 0xA4: case 0xAC: ny = nnz = m; break; // LDY
++		case 0xC5: case 0xCD: nnz = a - m; nc = ~nnz; nnz &= 0xFF; break; // CMP
++		case 0xE4: case 0xEC: nnz = x - m; nc = ~nnz; nnz &= 0xFF; break; // CPX
++		case 0xC4: case 0xCC: nnz = y - m; nc = ~nnz; nnz &= 0xFF; break; // CPY
++		case 0x24: case 0x2C: // BIT
++			nst = (status & ~st_v) | (m & st_v);
++			nnz = m;
++			if ( !(a & m) )
++				nnz = m << 4 & 0x800;
++			break;
++		default:
++			goto loop;
++	}
++	if ( na != a || nx != x || ny != y || nnz != nz || nc != c || nst != status )
++		goto loop;
++	{
++		// period: the read, the taken branch, and its page-crossing clock
++		long const period = clock_table [op] + clock_table [opcode] +
++				((((pc + len + 2) & 0xFF) + (int8_t) data) >> 8 & 1);
++		long const left = clock_limit - 1 - clock_count;
++		if ( left >= period )
++			clock_count += left / period * period;
++	}
++	goto loop;
++}
++
++frogos_idle_jmp: {
++	// "JMP *": nothing changes; 3 clocks per pass
++	long const left = clock_limit - 1 - clock_count;
++	if ( left >= 3 )
++		clock_count += left / 3 * 3;
++	goto loop;
++}
++
+ // Unimplemented
+ 	
+ 	case page_wrap_opcode: // HLT
