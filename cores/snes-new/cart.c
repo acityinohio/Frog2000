@@ -89,8 +89,10 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	if ((h[0x16] & 15) >= 3)
 		cart.chip = (uint8_t)((h[0x16] >> 4) + 1);
 	cart.battery = (h[0x16] & 15) == 2 || (h[0x16] & 15) == 5 || (h[0x16] & 15) == 6 || (h[0x16] & 15) >= 9;
-	if ((h[0x16] & 15) != 0 && h[0x18] > 0 && h[0x18] <= 7)
-		cart.sram_size = 1024u << h[0x18];
+	/* only this byte counts, whatever the one for the kind of cartridge says: better a memory that nobody needs than a
+	 * save that is lost.  Its size is that of the present core for every header, so that a save fits both */
+	if (h[0x18])
+		cart.sram_size = h[0x18] < 7 ? 1024u << h[0x18] : SRAM_MOST;
 	cart.pal = (h[0x19] >= 0x02 && h[0x19] <= 0x0c) || h[0x19] == 0x11;
 	return NULL;
 }
