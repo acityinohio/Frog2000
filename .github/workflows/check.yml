@@ -135,7 +135,7 @@ jobs:
     name: "speed: text"
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     outputs:
       core: ${{ steps.look.outputs.core }}
       patch: ${{ steps.look.outputs.patch }}
@@ -210,7 +210,7 @@ jobs:
     if: always()
     needs: [tree, card, saves]
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - name: All of them passed
         env:

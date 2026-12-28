@@ -172,7 +172,7 @@ void ui_list_rows(frog_canvas_t *c, const glist_t *l, int top, int sel, int text
 		frog_text(c, L_LIST_TEXT_X, L_LIST_Y0 + 1, "No games", FROG_C_DIM, FONT8);
 		return;
 	}
-	for (i = 0; i < L_LIST_ROWS && top + i < l->n; i++)
+	for (i = 0; i < L_LIST_ROWS && top + i < l->n - 1; i++)
 		draw_row(c, l, top + i, L_LIST_Y0 + i * L_LIST_ROW_H, top + i == sel, text_w, width,
 			 marquee_px);
 }
