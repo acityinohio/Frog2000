@@ -3,7 +3,7 @@
 gpSP multicore (tzubertowski/gpsp_multicore @ `63dd94953c27bb2664872331bbc7f212a088db4b`,
 frog2k's pin) for the Data Frog SF2000 (HC15xx: MIPS32r1 LE, 918 MHz,
 soft-float, ext/ins but no seb/seh/wsbh/rdhwr/synci, rotr acts as srl;
-32 KiB 2-way I/D caches with 32-byte lines; static-PIE userspace on NOMMU
+16 KiB 2-way I/D caches with 16-byte lines; static-PIE userspace on NOMMU
 Linux).  docs/design.md §7, §7.2 and §10 give the contract; this file says what
 ships, why, and how to rebuild and re-verify it.
 
@@ -306,44 +306,42 @@ upper-end estimates until the device confirms them.
 ## Cost
 
 `test/qcost.sh NAME` runs frogbench under the hc15xx model with qemu's
-cache plugin set to the HC15xx L1 geometry; cycles = 2.6 insns + 147 D-miss
-+ 25 I-miss (the cost model of docs/hardware.md), ms at 918 MHz.  Deterministic to the
+cache plugin, with the caches and the costs of `tools/costmodel.sh`.  Deterministic to the
 instruction and the cache miss, under any `FROG2000_OUT` and wherever the
 frogbench binary is. D-misses move with the lengths of two paths the guest
-sees: its run directory and the binary's resolved path (voxelburg 5990,
+sees: its run directory and the binary's resolved path (voxelburg 5990 with the caches this tool had then,
 against 5997 with a private OUT's run directory and 5988 with a private
 OUT's binary, before this). So qcost runs in a 63-character run directory
 (`QCOST_PATHLEN`) and copies the binary to a path as long as the default
 `$OUT/bench/qemu/frogbench-NAME` under the default OUT (`QCOST_EXELEN`).
 It is a model, not device timing.
 
-The table below is the build, i.e. today's `G8=0` build
-(`gpsp_multicore-nog8`, byte-identical); G8's own modelled cost on top of
-it: smc/smcstress +3-4%, memib -13%, homebrew +0.4-0.6%
-(on the device: Golden Sun +60%, the other 5 GBA ROMs -0.7% to -5%).
-Window: the final build at W600 N1800 (homebrew) and W60 N600 (gate
-ROMs); the base at W+360, the same game frames (its splash shows first).
-"G9 alone" compares the final build with the same build without
-`FROGOS_SOUND_RING`.
+The table is the shipped build (G8 on), **from the model**.  Window: W600
+N1800 (homebrew) and W60 N600 (gate ROMs); the base at W+360, the same game
+frames (its splash shows first).
 
-| ROM | base insns/frame | final insns/frame | change | base ms/frame | final ms/frame | change | G9 alone |
-|---|---|---|---|---|---|---|---|
-| tigermoth | 882977 | 857874 | -2.84% | 3.351 | 3.251 | -2.97% | -5 insns |
-| voxelburg | 1780339 | 1629079 | -8.50% | 6.023 | 5.556 | -7.75% | +10721 insns, +0.89% cycles |
-| smc | 1255048 | 1183461 | -5.70% | 4.458 | 4.241 | -4.86% | +10721, +1.02% |
-| memib | 2403865 | 2204579 | -8.29% | 9.259 | 8.677 | -6.29% | +10720, +0.41% |
-| drcfuzz-arm | 935776 | 898526 | -3.98% | 3.672 | 3.540 | -3.60% | +10721, +1.33% |
-| drcfuzz-thumb | 938621 | 905608 | -3.52% | 3.647 | 3.533 | -3.12% | +10721, +1.34% |
-| smcstress | 1451016 | 1368576 | -5.68% | 5.261 | 5.031 | -4.38% | +10720, +0.93% |
+| ROM | base insns/frame | ours insns/frame | change | base ms/frame | ours ms/frame | change |
+|---|--:|--:|--:|--:|--:|--:|
+| tigermoth | 883160 | 858813 | -2.8% | 3.47 | 3.36 | -3.3% |
+| voxelburg | 1780522 | 1630377 | -8.4% | 5.83 | 5.16 | -11.5% |
+| smc | 1255231 | 1198716 | -4.5% | 4.01 | 4.42 | +10.2% |
+| memib | 2404048 | 1882277 | -21.7% | 12.84 | 9.25 | -28.0% |
+| drcfuzz-arm | 935959 | 899335 | -3.9% | 4.97 | 4.73 | -4.9% |
+| drcfuzz-thumb | 938804 | 907635 | -3.3% | 4.62 | 4.53 | -1.9% |
+| smcstress | 1451199 | 1338176 | -7.8% | 5.59 | 5.32 | -4.9% |
 
-(The recorded baseline window, base W600 N1800: Tigermoth 882726 insns /
-3.350 ms, Voxelburg 1807473 / 6.118 ms; that window still contains 360
+smc writes over its own code all the time, and our build has more instruction
+misses there (6628 against 3806 a frame), probably from G8.  On the console G8
+brought Golden Sun +60%, and the other 5 GBA ROMs of that run lost 0.7% to 5%.
+
+(The recorded baseline window, base W600 N1800: Tigermoth 882909 insns /
+3.473 ms, Voxelburg 1807656 / 5.959 ms; that window still contains 360
 frames of splash-era state for the base.)  G9's +10.7K instructions per
 frame on silent ROMs is `sound_read_samples` copying ~369 stereo frames of
 silence out per frame: what every ROM with sound (Tigermoth) already pays.
-From the G5-G6 report: G5+G6 over G1-G3 are -7.24% instructions (-7.5%
-modelled) on Voxelburg and -2.0% (-2.1%) on Tigermoth.  G1's gain (six
-seconds of splash per boot and reset) is outside these windows.
+From the G5-G6 report: G5+G6 over G1-G3 are -7.24% instructions on Voxelburg
+and -2.0% on Tigermoth.  G1's gain (six seconds of splash per boot and reset)
+is outside these windows.
 
 ## Rebuild and re-verify
 

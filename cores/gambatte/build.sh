@@ -40,7 +40,7 @@
 #   -DFROGOS_LAZY_BGEXP   BG palette expansion rebuilt once before use
 #                         instead of on every (byte) palette write (0006).
 #                         OFF by default: bit-exact (gated) but measured
-#                         below the 3% bar (tobudx -2.2% modelled cycles).
+#                         below the 3% bar (-0.4% modelled time, README "Speed").
 #   -DFROGOS_CC_GAMMA_TAB 32-entry table for the per-channel gamma
 #                         expansion of the accurate colour correction (0007).
 #   -DFROGOS_CLEAR_STATE  the structure behind a save state begins as zeros,

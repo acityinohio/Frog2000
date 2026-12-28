@@ -8,8 +8,7 @@
 #   excluded; a third run prints the hashes) on frogbench-NAME and appends
 #   one row per ROM to $OUT/gba/cost/NAME.tsv:
 #     rom warmup frames insns/frame dmiss/frame imiss/frame est_cycles est_ms hashes
-#   est_cycles = 2.6*insns + 147*dmiss + 25*imiss (the cost model of docs/hardware.md);
-#   est_ms at 918 MHz.  WARMUP (default 600: past the 360-frame splash) and
+#   est_cycles and est_ms as qbench.sh gives them (tools/costmodel.sh).  WARMUP (default 600: past the 360-frame splash) and
 #   FRAMES (default 1800).  ROMs default to the homebrew (tigermoth, voxelburg).
 #
 #   Reproducible to the instruction and the cache miss: every qemu run goes
@@ -46,7 +45,8 @@
 #   behind README.md's Cost table, $OUT/gba/g9/cost/hb-w600-gpsp_multicore.tsv,
 #   from a private copy of the binary).  Before this,
 #   voxelburg dmiss of the base was 5997 with a private OUT's run
-#   directory and 5988 with a private OUT's binary, against 5990.  Rows
+#   directory and 5988 with a private OUT's binary, against 5990 (all with the
+#   caches this tool had then: 32 KiB, 32-byte lines).  Rows
 #   recorded earlier under a non-default OUT or with an FB
 #   outside the default path may differ slightly in dmiss.  Because the
 #   default length follows the build's name, rows of two builds whose
@@ -109,7 +109,7 @@ for r in "$@"; do
 	echo "$o" | awk -v rom="$(basename "$r" .gba)" -v cpu="$QEMU_CPU" -v w="$WARMUP" -v f="$FRAMES" '
 		/insns\/frame=/ { for (i=1; i<=NF; i++) { split($i, kv, "="); v[kv[1]]=kv[2] } }
 		/^core=/ { h=$0; sub(/.*hash=v2 /, "", h); sub(/ *$/, "", h) }
-		END { c=2.6*v["insns/frame"]+147*v["dmiss/frame"]+25*v["imiss/frame"]
+		END { c=v["est_cycles/frame"]
 			printf "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%.3f\t%s\n", rom, cpu, w, f,
-				v["insns/frame"], v["dmiss/frame"], v["imiss/frame"], c, c/918000, h }' | tee -a "$TSV"
+				v["insns/frame"], v["dmiss/frame"], v["imiss/frame"], c, v["est_ms/frame"], h }' | tee -a "$TSV"
 done

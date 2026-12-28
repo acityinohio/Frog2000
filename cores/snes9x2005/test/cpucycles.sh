@@ -6,11 +6,11 @@
 #   (run it first for the same NAMEs and ROMS; its per-symbol instruction
 #   counts $OUT/snes/cpucost/NAME.d/*.fn are reused) plus the D- and I-cache
 #   misses of the same symbols, from qemu's contrib/plugins/libcache.so with
-#   the HC15xx L1 (I and D 32 KiB, 2-way, 32 B lines, LRU) and every missing
+#   the caches of tools/costmodel.sh and every missing
 #   instruction listed (limit=1000000), attributed to the ELF symbol (local
 #   ones included: the asm core's GA_* handlers) that contains it.  Per ROM
 #   two runs --warmup=W --frames=0 / --frames=N, the difference / N per frame;
-#   device estimate cycles = 2.6*insns + 147*Dmiss + 25*Imiss (insns.sh).
+#   device estimate as tools/costmodel.sh.
 #   ROMS=regex as cpucost.sh (default homebrew and gsu/), windows as insns.sh.
 #   Output: $OUT/snes/cpucycles/<NAME>.txt
 #     KEY CPU_INSN/F CPU_DMISS/F CPU_IMISS/F CPU_CYC/F TOTAL_CYC/F
@@ -18,7 +18,8 @@ set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
 QEMU=${QEMU:-$WORK/qemu-user/inst/bin/qemu-mipsel}
-PL="$WORK/qemu-user/qemu-10.2.2/build/contrib/plugins/libcache.so,dcachesize=32768,dassoc=2,dblksize=32,icachesize=32768,iassoc=2,iblksize=32,evict=lru,limit=1000000"
+. "$FROG2000/tools/costmodel.sh"
+PL="$WORK/qemu-user/qemu-10.2.2/build/contrib/plugins/libcache.so,$COST_CACHE,limit=1000000"
 RX=${ROMS:-^(homebrew|gsu)/}
 [ $# -ge 1 ] || { echo "usage: cpucycles.sh NAME..." >&2; exit 2; }
 window() { # KEY -> "W N" (insns.sh windows)
@@ -52,7 +53,7 @@ for NAME in "$@"; do
 		python3 -I "$PY" "$0" "$3" "$D/.syms" "$CC/$k.fn" "$D/$k.0.plug" "$D/$k.$3.plug" > "$D/$k.row"
 		rm -f "$D/$k".*.plug'
 	{
-		echo "# $NAME: KEY CPU_INSN/F CPU_DMISS/F CPU_IMISS/F CPU_CYC/F TOTAL_CYC/F  (cpu bucket of cpucost.sh; libcache HC15xx L1; 2.6*i+147*dm+25*im)"
+		echo "# $NAME: KEY CPU_INSN/F CPU_DMISS/F CPU_IMISS/F CPU_CYC/F TOTAL_CYC/F  (cpu bucket of cpucost.sh; $COST_TEXT)"
 		cat "$D"/*.row 2>/dev/null | LC_ALL=C sort
 	} > "$OUT/snes/cpucycles/$NAME.txt"
 	echo "$NAME: $(cat "$D"/*.row 2>/dev/null | wc -l) ROMs -> $OUT/snes/cpucycles/$NAME.txt"

@@ -60,7 +60,7 @@ def main():
         k[:-4] for k in os.listdir(a) if k.endswith(".txt") and os.path.exists(os.path.join(b, k)))
     tot = {g: [0.0, 0.0] for g, _ in GROUPS}
     worse = 0
-    print("# %s -> %s: per frame, cycles = 2.6 insns + 147 dmiss + 25 imiss" % (a, b))
+    print("# %s -> %s: per frame, cycles as test/fprof.sh gave them" % (a, b))
     for k in keys:
         ta, tb = load(os.path.join(a, k + ".txt")), load(os.path.join(b, k + ".txt"))
         print("## %s" % k)
