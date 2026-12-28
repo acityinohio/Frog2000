@@ -1,4 +1,4 @@
-# PicoDrive (Genesis / Mega Drive) for Frog2000
+# PicoDrive (Genesis / Mega Drive, Master System, Game Gear) for Frog2000
 
 Stream SMALL, docs/design.md §7 and §7.3. Pinned picodrive `f0d4a011` with its
 submodules, the frog2k frontend patch `picodrive-no-chd.patch`, then
@@ -17,6 +17,7 @@ Every change is behind its own define. With every define off
 | 0001 | `FROGOS_MONO_FM` | on | `POPT_EN_STEREO` cleared: FM, DAC and PSG are mixed mono (pan bits folded in as (L+R)/2) and duplicated to L=R. |
 | 0002 | `FROGOS_FAST_FINAL` | on | `FinalizeLine555` converts 4 pixels per step. Groups repeated from the previous one are re-stored; new ones use `ins` into a 512-byte-aligned HighPal. Falls back to `h_copy` if not aligned. Bit-exact. |
 | 0003 | `FROGOS_AV_ENABLE` | on | Honours `GET_AUDIO_VIDEO_ENABLE` bit 0. A hidden frame is emulated and its sound produced, but only the pixels a later frame can show are drawn: x 256..319 of H40 lines, rows 223..239 of V30 frames, and DrawLayer's VSRAM scratch store. Every drawn frame and every savestate is identical to an every-frame run. |
+| 0004 | `FROGOS_MONO_PSG` | on | Game Gear: the mono mix of the four tones is (L+R)/2 of the stereo output. Upstream's mono plays every tone at full level, whatever side the game chose. Genesis and Master System: no change. The function keeps its size (filler), so no other function moves. |
 
 `FROGOS_AV_SELFTEST` is for test builds only (`test/selftest.sh`).
 
@@ -30,6 +31,34 @@ run on the hc15xx qemu model.
 `.info`: `core=picodrive abi=1 rate=32000 opt=-O3 patches=... name=PicoDrive
 version=2.05-sf2000 channels=mono-dup defs=... notes=...`. The rate comes from
 the player's `picodrive_sound_rate=32000` (docs/design.md §6.9).
+
+## Master System and Game Gear
+
+The core chooses the machine by the ending of the file: `.sms` or `.gg`. (No-Intro
+names the Game Gear cartridges that hold a Master System game `.sms`, and that is
+how the core has to run them.)
+
+- **Picture:** Master System 256 x 192, 224 or 240, and 248 wide when the game
+  hides the left column; Game Gear 160 x 144. The player stretches all of them
+  to the whole screen.
+- **Buttons:** B is button 1, A is button 2, Start is Pause or Start. Nothing else
+  reaches the core.
+- **Saves:** 32 KiB of battery memory, written when the game has used it.
+- **Region** is export, 60 Hz, FM sound (a Japanese add-on) is off: PicoDrive's
+  own defaults.
+
+What this PicoDrive cannot do, and we have not changed: the serial EEPROM of a few
+Game Gear baseball games (they do not keep their own saves; save states work), light
+gun, paddle and 3D glasses, two Game Gears with a cable. The sides of the Game Gear's
+tones are not in its save state: after a load the balance between tones may be off
+until the game sets the sides again.
+
+Hidden frames are drawn and not shown on these two systems (0003 is for the
+Genesis), which costs time and never changes a picture.
+
+Speed: 2.7 to 3.9 million cycles a frame, about 3 to 4.3 ms of the 16.7 ms there are
+(`test/speed.sh`, four free games and the two generated cartridges, warmup 300, 600
+frames; from the model, not measured on a console).
 
 ## Build
 
@@ -48,9 +77,10 @@ checks only. The frogbench binaries are linked by
 
 ## Gates
 
-`test/gate.sh` runs on 21 ROMs (bench, SGDK samples in
-`build/ext/md/roms`, and generated cartridges from
-`test/mk*.py`), 1500 frames each:
+`test/gate.sh` runs on every ROM it finds (bench, SGDK samples in
+`build/ext/md/roms`, the free Master System games of `tools/pr-roms.tsv`, and generated
+cartridges from `test/mk*.py`, two of them for the Master System and the Game
+Gear), 1500 frames each:
 
 - **V**: per-frame video hash identical to base.
 - **A**: output is L=R and correlates ≥0.99 with base's (L+R)/2, over the
@@ -66,7 +96,7 @@ checks only. The frogbench binaries are linked by
 JOBS=2 test/gate.sh picodrive picodrive-base     # V/A/N/E, "GATES PASS"
 JOBS=2 test/fbcheck.sh                           # frogbench video_hash, both option sets
 JOBS=2 test/selftest.sh                          # no-draw renderer vs full renderer
-JOBS=2 test/mutate.sh panblind avright avrows avclip avvsram
+JOBS=2 test/mutate.sh panblind ggpan avright avrows avclip avvsram
 ROMS="..." test/speed.sh picodrive-frog2000 picodrive-base
 ```
 
@@ -81,7 +111,8 @@ frame that the frontend hides costs another 30-45% less.
 `build.sh` installs `layout/picodrive.order` as `$OUT/cores/picodrive.order`;
 `bench/link-frogbench.sh` and `player/build.sh` pass it to ld as
 `--section-ordering-file`.  It only moves input sections: the archive is
-unchanged (`94b91a72...`, the round-3 card's).  `ORDER=FILE ./build.sh` uses
+unchanged.  (Patch 0004 came later. It changes one function and keeps its size: in
+the device frogbench every other function has the address it had before.)  `ORDER=FILE ./build.sh` uses
 another order, `ORDER=` none; BASELINE and VARIANT builds have none unless
 ORDER is given.
 

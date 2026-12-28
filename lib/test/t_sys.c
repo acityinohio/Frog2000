@@ -14,11 +14,18 @@
 
 void t_sys_table(void)
 {
-	static const char *const ids[] = { "gb", "gbc", "gba", "nes", "snes", "genesis" };
+	static const char *const ids[] = { "gb", "gbc", "gba", "nes", "snes", "genesis",
+					   "sms", "gg" };
 	static const char *const cores[] = { "gambatte", "gambatte", "gpsp_multicore",
-					     "quicknes", "snes9x2005", "picodrive" };
+					     "quicknes", "snes9x2005", "picodrive",
+					     "picodrive", "picodrive" };
 	int i;
 
+	/* the numbers are in the saves: a new system goes to the end */
+	CHECK_EQ(FROG_SYS_COUNT, (int)(sizeof(ids) / sizeof(ids[0])));
+	CHECK_EQ(FROG_SYS_GENESIS, 5);
+	CHECK_EQ(FROG_SYS_SMS, 6);
+	CHECK_EQ(FROG_SYS_GG, 7);
 	for (i = 0; i < FROG_SYS_COUNT; i++) {
 		CHECK_STR(frog_systems[i].id, ids[i]);
 		CHECK_STR(frog_systems[i].core, cores[i]);
@@ -28,6 +35,8 @@ void t_sys_table(void)
 		CHECK_EQ(frog_sys_from_id(ids[i]), i);
 	}
 	CHECK_STR(frog_systems[FROG_SYS_SNES].title, "Super NES");
+	CHECK_STR(frog_systems[FROG_SYS_SMS].title, "Master System");
+	CHECK_STR(frog_systems[FROG_SYS_GG].title, "Game Gear");
 	CHECK_EQ(frog_sys_from_id("GBA"), FROG_SYS_GBA);
 	CHECK_EQ(frog_sys_from_id("psx"), -1);
 	CHECK_EQ(frog_sys_from_id(NULL), -1);
@@ -67,6 +76,14 @@ void t_sys_aliases(void)
 		{ "Mega Drive", FROG_SYS_GENESIS },
 		{ "MEGADRIVE", FROG_SYS_GENESIS },
 		{ "Sega-Genesis", FROG_SYS_GENESIS },
+		{ "SMS", FROG_SYS_SMS },
+		{ "Master System", FROG_SYS_SMS },
+		{ "Sega Master System", FROG_SYS_SMS },
+		{ "Mark III", FROG_SYS_SMS },
+		{ "GG", FROG_SYS_GG },
+		{ "Game Gear", FROG_SYS_GG },
+		{ "sega_game-gear", FROG_SYS_GG },
+		{ "Sega", -1 },
 		{ "PSX", -1 },
 		{ "Arcade", -1 },
 		{ "", -1 },
@@ -105,6 +122,16 @@ void t_sys_exts(void)
 	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GENESIS, "x.bin"), 1);
 	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GENESIS, "x.smd"), 1);
 	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GENESIS, "x.sms"), 0);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_SMS, "Lynx Boy.sms"), 1);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_SMS, "x.SMS"), 1);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_SMS, "x.zip"), 1);
+	/* the core tells the two machines apart by the file type alone */
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_SMS, "x.gg"), 0);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_SMS, "x.bin"), 0);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GG, "x.gg"), 1);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GG, "x.zip"), 1);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GG, "x.sms"), 1);
+	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GG, "x.bin"), 0);
 	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GB, "Poketan Red.zip"), 1);
 	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_SNES, "a.ZIP"), 1);
 	CHECK_EQ(frog_rom_ext_ok(FROG_SYS_GB, "._Tetrap.gb"), 0); /* macOS fork */
@@ -238,6 +265,8 @@ void t_sys_paths(void)
 	CHECK_EQ(frog_sram_cap(FROG_SYS_NES, 8192), 64 * 1024);
 	CHECK_EQ(frog_sram_cap(FROG_SYS_SNES, 2048), 256 * 1024);
 	CHECK_EQ(frog_sram_cap(FROG_SYS_GENESIS, 0), 64 * 1024);
+	CHECK_EQ(frog_sram_cap(FROG_SYS_SMS, 0), 32 * 1024);
+	CHECK_EQ(frog_sram_cap(FROG_SYS_GG, 32768), 32 * 1024);
 	CHECK_EQ(frog_sram_cap(FROG_SYS_NES, 100000), 100000);
 	CHECK_STR(FROG_UI_DAT, FROG_SD "/system/ui/ui.dat");
 	CHECK_STR(FROG_CORE_TMP_DIR, FROG_TMP_DIR "/frog2000/core");

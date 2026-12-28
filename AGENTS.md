@@ -7,7 +7,7 @@ learned the hard way.
 ## What this is
 
 Frog2000 is an opinionated fork of frog2k-linux: a small Linux system that turns the
-Data Frog SF2000 into a console for six systems. The goals are in
+Data Frog SF2000 into a console for eight systems. The goals are in
 [README.md](README.md). In short: one good set-up and no settings, measured speed,
 the same picture and sound as the original emulators, saves that survive a power
 cut, and only this console.

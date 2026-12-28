@@ -75,8 +75,13 @@ allowed files. Programs make the folders they need.
 | nes | nes, famicom, fc, nintendo | .nes | quicknes |
 | snes | snes, supernintendo, sfc, superfamicom | .sfc .smc | snes9x2005 |
 | genesis | genesis, segagenesis, md, megadrive | .gen .md .bin .smd | picodrive |
+| sms | sms, mastersystem, segamastersystem, markiii, segamarkiii | .sms | picodrive |
+| gg | gg, gamegear, segagamegear | .gg .sms | picodrive |
 
-A `.zip` works in every folder; one for Game Boy may hold any of the three Game Boy types.
+A `.zip` works in every folder; one for Game Boy may hold any of the three Game Boy types. PicoDrive chooses between Master System and
+Game Gear by the ending: the few Game Gear cartridges that hold a Master System game are called `.sms`, so the folder `gg` takes them too.
+
+The numbers of the systems (`frog_sys_t`, in this order from 0) are written in saves and must never change. A new system goes to the end.
 
 **Large ROMs and memory** (`player/content.h`, `lib/include/frog_zip.h`). Without an MMU every allocation is one
 block of memory in one piece, rounded up to a power of two, and nothing moves pages together again. A 4 MiB game that needs an
@@ -170,8 +175,8 @@ second after the last press it runs at 60 loops a second; otherwise it wakes 20 
 
 ### 5.1 Screens
 
-- **Systems:** the systems that have games, in a fixed order, with the number of games. After power-on the cursor is on the
-  one used last. Without games: "No games yet." and how to make the folders.
+- **Systems:** the systems that have games, in a fixed order, with the number of games. Seven rows fit; when
+  there are more the list scrolls and the header shows the place ("3/9"). After power-on the cursor is on the one used last. Without games: "No games yet." and how to make the folders.
 - **Games:** 11 rows, names of up to 20 characters, longer ones scroll after half a second; at the right a box of 144 x 192 for the
   art. Up/Down repeat and wrap, L/R jump 12 rows.
 - **Messages:** what the player's exit code means (6.3), for two seconds.
@@ -333,6 +338,8 @@ two in a row. A pacer that is late starts a new count; it does not run after the
 | Game Boy Advance | 240 x 160 | 320 x 213, black above and below |
 | NES | 256 x 224 | full |
 | Super NES, Genesis | as the game sets it | full |
+| Master System | 256 x 192, 224 or 240; 248 wide when the game hides the left column | full |
+| Game Gear | 160 x 144 | full |
 
 The full screen has the shape of the television these consoles were made for. The drawing engine scales with smooth filtering. No frame is copied by the CPU.
 
@@ -422,6 +429,8 @@ splash; the sound clock runs on in silence. A processor model without the forbid
 
 ### 7.3 Gambatte, QuickNES, PicoDrive
 
+PicoDrive runs Genesis, Master System and Game Gear games.
+
 Mono sound (Gambatte, PicoDrive), 32 kHz (QuickNES), cheaper conversion of pixels, no drawing of frames that are not shown, skipped waiting loops (QuickNES).
 
 ## 8. Benchmark
@@ -456,7 +465,7 @@ On development cards only. [bench/README-bench.txt](../bench/README-bench.txt) h
 | 8 | The benchmark entry runs a list and writes results |
 | 9 | Every exit code gives its message |
 | 10 | The watchdog stays quiet when the panel program does not end |
-| 11 | All systems and Benchmark fit on the screen |
+| 11 | The list of all systems and Benchmark: seven rows fit, the others scroll |
 | 12 | Power cuts during the start and the launcher's writes |
 | 13 | The art pack |
 

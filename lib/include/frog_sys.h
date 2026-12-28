@@ -72,6 +72,8 @@ enum {
 	FROG_EXIT_CRASH_BASE = 128,
 };
 
+/* These numbers are in every save on a card (frog_ab.h "system"), in the title
+ * databases and in the art packs: a new system goes to the end. */
 typedef enum {
 	FROG_SYS_GB = 0,
 	FROG_SYS_GBC,
@@ -79,6 +81,8 @@ typedef enum {
 	FROG_SYS_NES,
 	FROG_SYS_SNES,
 	FROG_SYS_GENESIS,
+	FROG_SYS_SMS,
+	FROG_SYS_GG,
 	FROG_SYS_COUNT
 } frog_sys_t;
 
@@ -119,7 +123,7 @@ void frog_save_path(int sys, const char *key, const char *ext /* ".sav"/".sta"/"
 /* Payload capacity used when a battery-save container is created, so an
  * SRAM container never has to grow: max(current SAVE_RAM+RTC size, the
  * system's largest known save): gb/gbc 128 KiB + 64, gba 128 KiB,
- * nes 64 KiB, snes 256 KiB, genesis 64 KiB. */
+ * nes 64 KiB, snes 256 KiB, genesis 64 KiB, sms and gg 32 KiB. */
 size_t frog_sram_cap(int sys, size_t current);
 /* First existing /rom-folder/art/<key>.png|.jpg|.jpeg for sys, any case. */
 int frog_art_path(int sys, const char *rom_dir, const char *key, char *out, size_t n);

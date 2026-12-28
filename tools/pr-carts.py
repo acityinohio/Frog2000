@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """tools/pr-carts.py [FOLDER]: small cartridges with a battery, made here, for tools/pr-speed.py and test/pr-saves.py.
 
-Hardly any free game for the NES or the Game Boy saves something, and each kind of cartridge switches its memory on in
-another way.  So we make one of every kind: 8 KiB of memory with a battery, on a board that the emulators know.  (QuickNES has
-no such memory for boards without a mapper and for MMC5.)  At the start the
+Hardly any free game for the NES, the Game Boy, the Master System or the Game Gear saves something, and each kind of
+cartridge switches its memory on in another way.  So we make one of every kind: 8 KiB of memory with a battery, on a
+board that the emulators know.  (QuickNES has no such memory for boards without a mapper and for MMC5.)  At the start the
 program looks for the save it knows:
   0-3 "FROG"   4 how often it was started   5 a 1 when a byte of 0x100-0xfff was wrong   0x100-0xfff a known pattern
 and writes a new one if there is none.  Then it plays: a value that depends on the buttons goes to a new place of
@@ -242,11 +242,81 @@ def md():
     return bytes(rom)
 
 
+# ---- Master System and Game Gear -----------------------------------------------------------------------------------------
+Z80_OPS = {k: (bytes.fromhex(c), n) for k, c, n in (
+    ('di', 'f3', 0), ('ei', 'fb', 0), ('im1', 'ed56', 0), ('halt', '76', 0), ('reti', 'ed4d', 0), ('retn', 'ed45', 0), ('ret', 'c9', 0),
+    ('ld a,', '3e', 1), ('ld b,', '06', 1), ('ld c,', '0e', 1), ('ld bc,', '01', 2), ('ld de,', '11', 2), ('ld hl,', '21', 2), ('ld sp,', '31', 2),
+    ('ld a,(', '3a', 2), ('ld (),a', '32', 2), ('ld a,(hl)', '7e', 0), ('ld (hl),a', '77', 0), ('ld a,(de)', '1a', 0), ('ld a,b', '78', 0),
+    ('ld a,c', '79', 0), ('ld a,h', '7c', 0), ('ld a,l', '7d', 0), ('ld b,a', '47', 0), ('ld c,a', '4f', 0), ('ld h,a', '67', 0), ('ld l,a', '6f', 0),
+    ('ld d,a', '57', 0), ('ld e,a', '5f', 0), ('ld a,d', '7a', 0), ('ld a,e', '7b', 0), ('inc a', '3c', 0), ('inc de', '13', 0), ('inc hl', '23', 0),
+    ('inc (hl)', '34', 0), ('dec a', '3d', 0), ('add hl,de', '19', 0), ('add a,a', '87', 0), ('add b', '80', 0), ('add c', '81', 0), ('add e', '83', 0), ('add', 'c6', 1),
+    ('sub', 'd6', 1), ('and', 'e6', 1), ('or', 'f6', 1), ('or c', 'b1', 0), ('or b', 'b0', 0), ('xor', 'ee', 1), ('xor b', 'a8', 0), ('xor c', 'a9', 0),
+    ('xor h', 'ac', 0), ('xor l', 'ad', 0), ('cpl', '2f', 0), ('rrca', '0f', 0), ('rlca', '07', 0), ('cp', 'fe', 1), ('cp (hl)', 'be', 0), ('push af', 'f5', 0), ('pop af', 'f1', 0),
+    ('out (),a', 'd3', 1), ('in a,(', 'db', 1), ('otir', 'edb3', 0), ('jp', 'c3', 2), ('jp z', 'ca', 2), ('jp nz', 'c2', 2), ('call', 'cd', 2),
+    ('jr', '18', 'r'), ('jr nz', '20', 'r'), ('jr z', '28', 'r'), ('jr c', '38', 'r'), ('jr nc', '30', 'r'), ('djnz', '10', 'r'))}
+
+
+def sega(gg, size, rows):
+    """a cartridge of `size` KiB for the Master System or the Game Gear: rows with 'start', 'irq' and 'nmi'"""
+    code, at = assemble(rows, 0x80, Z80_OPS, 0x7f00 - 0x80)
+    rom = bytearray(size * 1024)
+    rom[0:7] = b'\xf3\xed\x56\x31\xf0\xdf\xc3'         # di, im 1, a stack, jp start
+    rom[7:9] = at['start'].to_bytes(2, 'little')
+    rom[0x38:0x3b] = b'\xc3' + at['irq'].to_bytes(2, 'little')
+    rom[0x66:0x69] = b'\xc3' + at['nmi'].to_bytes(2, 'little')
+    rom[0x80:0x80 + len(code)] = code
+    rom[0x7ff0:0x7ff8] = b'TMR SEGA'
+    rom[0x7fff] = 0x7c if gg else 0x4c      # sold outside Japan, 32 KiB count for the checksum
+    rom[0x7ffa:0x7ffc] = (sum(rom[:0x7ff0]) & 0xffff).to_bytes(2, 'little')
+    return bytes(rom)
+
+
+def vdp(*regs):
+    """rows that write registers of the picture chip"""
+    return [r for n, v in regs for r in (('ld a,', v), ('out (),a', 0xbf), ('ld a,', 0x80 | n), ('out (),a', 0xbf))]
+
+
+def vram(at):
+    return [('ld a,', at & 255), ('out (),a', 0xbf), ('ld a,', at >> 8), ('out (),a', 0xbf)]
+
+
+def sms(gg):
+    frame, seed = 0xc000, 0xc001
+    rows = ['start', ('ld a,', 8), ('ld (),a', 0xfffc), ('ld a,', 0), ('ld (),a', frame), ('ld (),a', seed)]
+    rows += [('ld hl,', 0x8000), ('ld de,', 'text'), 'magic', ('ld a,(de)',), ('cp (hl)',), ('jr nz', 'fresh'), ('inc de',), ('inc hl',),
+             ('ld a,l',), ('cp', 4), ('jr nz', 'magic'), ('inc (hl)',), ('ld hl,', 0x8100), 'check', ('call', 'known'), ('cp (hl)',), ('jr z', 'good'),
+             ('ld a,', 1), ('ld (),a', 0x8005), 'good', ('inc hl',), ('ld a,h',), ('cp', 0x90), ('jr nz', 'check'), ('jp', 'go'),
+             'fresh', ('ld hl,', 0x8000), 'fill', ('call', 'known'), ('ld (hl),a',), ('inc hl',), ('ld a,h',), ('cp', 0x90), ('jr nz', 'fill'),
+             'zero', ('ld a,', 0), ('ld (hl),a',), ('inc hl',), ('ld a,h',), ('cp', 0xa0), ('jr nz', 'zero')]
+    for k, v in enumerate(b'FROG' + bytes([1, 0])):
+        rows += [('ld a,', v), ('ld (),a', 0x8000 + k)]
+    # tiles, a picture out of the save, no sprites, colours, sound
+    rows += ['go'] + vdp((0, 4), (1, 0x80), (2, 0xff), (5, 0xff), (6, 0xfb), (7, 0), (8, 0), (9, 0), (10, 0xff)) + vram(0x4000)
+    rows += [('ld hl,', 0), 'tiles', ('ld a,l',), ('rrca',), ('rrca',), ('xor h',), ('xor', 0x35), ('out (),a', 0xbe), ('inc hl',), ('ld a,h',),
+             ('cp', 0x38), ('jr nz', 'tiles'), ('ld hl,', 0x8000), 'map', ('ld a,(hl)',), ('and', 127), ('out (),a', 0xbe), ('ld a,', 0),
+             ('ld a,', 0), ('out (),a', 0xbe), ('inc hl',), ('ld a,h',), ('cp', 0x83), ('jr nz', 'map')]
+    rows += vram(0x7f00) + [('ld a,', 0xd0), ('out (),a', 0xbe)] + vram(0xc000) + [('ld b,', 64), 'pal', ('ld a,b',), ('add a,a',), ('add b',),
+             ('out (),a', 0xbe), ('djnz', 'pal')]
+    for v in (0x90, 0xbf, 0xdf, 0xff):
+        rows += [('ld a,', v), ('out (),a', 0x7f)]
+    rows += vdp((1, 0xe0)) + [('ei',), 'loop', ('halt',), ('jr', 'loop')]
+    rows += ['irq', ('in a,(', 0xbf), ('in a,(', 0xdc), ('cpl',), ('and', 63), ('ld b,a',), ('ld a,(', seed), ('ld c,a',), ('add a,a',), ('add a,a',),
+             ('add c',), ('add b',), ('add b',), ('add', 0x35), ('ld (),a', seed), ('ld b,a',), ('ld a,(', frame), ('inc a',), ('ld (),a', frame),
+             ('ld l,a',), ('rrca',), ('rrca',), ('rrca',), ('rrca',), ('and', 15), ('or', 0x90), ('ld h,a',), ('ld a,b',), ('ld (hl),a',),
+             ('ld a,(hl)',), ('ld b,a',)] + vram(0xc000) + [('ld a,b',), ('out (),a', 0xbe), ('and', 15), ('out (),a', 0xbe),
+             ('ld a,b',), ('out (),a', 0xbf), ('ld a,', 0x88), ('out (),a', 0xbf), ('ld a,b',), ('and', 127), ('out (),a', 0xbf), ('ld a,', 0x89),
+             ('out (),a', 0xbf), ('ld a,b',), ('and', 15), ('or', 0x80), ('out (),a', 0x7f), ('ld a,b',), ('rrca',), ('rrca',), ('and', 63),
+             ('out (),a', 0x7f), ('ei',), ('reti',)]
+    rows += ['nmi', ('retn',), 'known', ('ld a,h',), ('and', 15), ('xor l',), ('xor', 0x5a), ('ret',), 'text', b'FROG']
+    return sega(gg, 32, rows)
+
+
 def carts():
     """{file: (core, bytes)}"""
     out = {f'battery-{b}.nes': ('quicknes', nes(b)) for b in BOARDS}
     out.update({f'battery-{c}': ('gambatte', gb(c)) for c in CARTS})
     out['battery-sram.bin'] = ('picodrive', md())
+    out.update({f'battery-sega.{k}': ('picodrive', sms(k == 'gg')) for k in ('sms', 'gg')})
     return out
 
 

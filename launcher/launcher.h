@@ -28,7 +28,7 @@
 /* The Benchmark row and list use this id next to the FROG_SYS_* ids. */
 #define L_SYS_BENCH FROG_SYS_COUNT
 #define L_SLOTS (FROG_SYS_COUNT + 1)
-#define L_ROWS_MAX L_SLOTS /* 6 systems + Benchmark */
+#define L_ROWS_MAX L_SLOTS /* the systems + Benchmark */
 
 /* Game list */
 #define L_MAX_GAMES 4096
@@ -40,7 +40,8 @@
 #define L_FOOTER_Y 220
 #define L_FOOTER_H 20
 #define L_SYS_Y0 22
-#define L_SYS_ROW_H 28        /* 7 rows: y 22..217 */
+#define L_SYS_ROW_H 28
+#define L_SYS_ROWS 7          /* seen at a time: y 22..217 */
 #define L_LIST_Y0 26
 #define L_LIST_ROW_H 17
 #define L_LIST_ROWS 11        /* y 26..212 */
@@ -233,11 +234,14 @@ typedef struct {
 	int last; /* row id (FROG_SYS_* or L_SYS_BENCH), -1 none */
 	struct {
 		uint32_t index;
+		uint32_t hash; /* uidat_hash() of the key when the file does not
+				  have the key itself (key[0] == 0); 0 none */
 		char key[L_KEY_MAX];
 	} per[L_SLOTS];
 } uimem_t;
 void uidat_load(uimem_t *u);
 int uidat_save(const uimem_t *u);
+uint32_t uidat_hash(const char *key); /* 0 for "" */
 
 /* ui.c: drawing */
 typedef struct {
@@ -245,7 +249,8 @@ typedef struct {
 } sysrow_t;
 
 void ui_header(frog_canvas_t *c, const char *title, const char *pos, const frog_batt_t *b);
-void ui_systems(frog_canvas_t *c, const sysrow_t *rows, int nrows, int sel);
+/* rows top.. of the list, L_SYS_ROWS at most */
+void ui_systems(frog_canvas_t *c, const sysrow_t *rows, int nrows, int top, int sel);
 void ui_list_rows(frog_canvas_t *c, const glist_t *l, int top, int sel, int text_w, int width,
 		  int marquee_px);
 void ui_list_row(frog_canvas_t *c, const glist_t *l, int top, int sel, int text_w, int width,

@@ -43,7 +43,7 @@ HEADER = 512
 ALIGN = 4096
 ROM_ID_SPAN = 65536
 KINDS = {"sram": 1, "state": 2, "ui": 3, "ids": 4, "pic": 5, "slot": 6}
-SYSTEMS = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5}
+SYSTEMS = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5, "sms": 6, "gg": 7}
 EXIT = {"OK": 0, "EBADMSG": 2, "ESTALE": 3, "ENOENT": 4}
 
 
