@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0027, the picture buffer is not cleared
+RUN: guard.sh - 120 ppufuzz/5
+
+--- a/libretro.c
++++ b/libretro.c
+@@ -258,7 +258,7 @@
+    safety = 0x80;
+    GFX.Screen_buffer = (uint8_t *) linearMemAlign(GFX.Pitch * h + safety, 0x80);
+ #else
+-   GFX.Screen_buffer = (uint8_t *) calloc(1, GFX.Pitch * h + safety + HO_SCREEN);   /* 0022: memmap.h */
++   GFX.Screen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety + HO_SCREEN);   /* 0022: memmap.h */
+ #endif
+    /* Frog2000 0027: cleared, a game can show a line it never drew */
+    GFX.SubScreen_buffer = (uint8_t *) calloc(1, GFX.Pitch * h + safety);

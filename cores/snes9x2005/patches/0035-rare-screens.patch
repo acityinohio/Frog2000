@@ -1,0 +1,760 @@
+Frog2000 0035 (round 10): mosaic, two OBJ windows and mode 2 window spans in
+the line compositor.
+
+The compositor (0016, 0029) left three things to the tile renderer:
+ - mosaic, which the renderer draws block by block, 22 ms for the first
+   pictures of a room change in Final Fantasy II (model);
+ - ranges whose OBJ window differs between main and sub screen (all of that
+   game's rooms, a quarter of every Killer Instinct picture);
+ - mode 2 layers with a window of more than one span (Star Fox's tunnel).
+source/fr_rare.c draws them, line by line like the rest.  Mosaic also comes
+to the compositor without colour math, where other ranges stay with the
+renderer.  A layer that is half blended with itself takes a short way
+(fr_out_s).
+
+Same pixels.  Still left to the renderer: OBJ windows of more than three
+spans (its own table overflows there), spans that overlap in mode 2 or with
+mosaic (the order counts, in mode 2 even the tile cache's state), and halved
+mosaic math against the fixed colour alone (its block drawers do not halve
+it, its tile drawers do).
+
+The working memory is the renderer's strip buffer; no data is added and none
+moves.  A save state holds nothing new.  FR_FUZZ builds also try mosaic.
+Tests: test/fr/ (frdiff.sh, mutants.sh with raremut.py).
+
+diff -ruN a/source/fr_draw.h b/source/fr_draw.h
+--- a/source/fr_draw.h
++++ b/source/fr_draw.h
+@@ -17,6 +17,7 @@
+    const uint8_t* mks [5] = { NULL, NULL, NULL, NULL, NULL };
+    const uint8_t* mko = NULL;
+    uint32_t wm = 0, ws = 0; /* layers with a main / sub window mask */
++   uint32_t rare = 0;       /* 0035 (fr_rare.c): mosaic layers; bit 4: the OBJ windows of main and sub screen differ */
+    fr_ctx k;
+    const uint16_t* const cols = IPPU.ScreenColors;
+ 
+@@ -84,7 +85,7 @@
+          }
+       }
+    }
+-   mko = (mainl & 0x10) ? mkm [4] : mks [4]; /* equal when on both (fr_reason) */
++   mko = (mainl & 0x10) ? mkm [4] : mks [4];
+    if (IPPU.Clip [0].Count [5])
+    {
+       const uint8_t* m = fr_mask(&IPPU.Clip [0], 5, 0);
+@@ -273,6 +274,17 @@
+    np_main = fr_passes_c(0, mainl, &pm);
+    if (k.sub)
+       np_sub = fr_passes_c(1, subl, &ps);
++   if (FR_RARE(PPU.Mosaic > 1))
++   {
++      rare = fr_mos_begin(bgs, mainl, k.sub ? subl : 0, mkm, mks);
++      bgs &= ~rare;
++      pre = 0;
++   }
++   }
++   if (FR_RARE(k.sub && (mainl & subl & 0x10) && mkm [4] != mks [4]))
++   {
++      rare |= 0x10;
++      mko = NULL;
+    }
+ #if FR_LM
+    /* which main pixels the sub screen is read under: the empty ones (1), and
+@@ -325,6 +337,8 @@
+          FR_COUNT(fr_st_objlines++);
+       }
+ 
++      if (FR_RARE(rare))
++         fr_rare_main(y, rare, sl, oc, row, mkm [4]);
+       if (m2 == 2 && m7f && !((mainl & 0x10) && (fr_obj.any & 1)))
+       {
+          fr_m7_cline(out, y, cols, (mainl & 0x10) && fr_obj.any);
+@@ -354,6 +368,8 @@
+          {
+             if (k.sub)
+             {
++               if (FR_RARE(rare))
++                  fr_rare_sub(rare, sl, oc, mkm [4], mks [4]);
+                if (m2 == 2)
+                   fr_screen7(fr_a.S, y, subl, mks [0]);
+                else if (m2)
+@@ -370,6 +386,8 @@
+       {
+       if (k.sub) /* with backdrop math only, S is read only where F is empty */
+       {
++         if (FR_RARE(rare))
++            fr_rare_sub(rare, sl, oc, mkm [4], mks [4]);
+          if (m2 == 2)
+             fr_screen7(fr_a.S, y, subl, mks [0]);
+          else if (m2)
+diff -ruN a/source/fr_engine.c b/source/fr_engine.c
+--- a/source/fr_engine.c
++++ b/source/fr_engine.c
+@@ -8,7 +8,7 @@
+  * screen, a depth buffer, a sub screen and a sub depth buffer.  Here, for a
+  * flush range that the coverage predicate fr_reason() accepts (BG modes 0
+  * and 1, with -DFR_M2 also mode 2 offset-per-tile; windows as byte masks
+- * (r10); no mosaic, no hi-res, ...), each line is composited instead:
++ * (r10); no hi-res, ...), each line is composited instead:
+  *
+  *   - every enabled layer is painted back to front, in the order of the
+  *     depths the renderer gives it (RenderScreen: BG1 D+10/D+14, BG2
+@@ -55,6 +55,9 @@
+  * and without the main colour window take one colour table per side of
+  * the sub colour window (fr_out_tab, the per-pixel flags choosing for
+  * mixed BG math).
++ * 0035 (fr_rare.c): mosaic, OBJ windows that differ between main and sub
++ * screen, and window spans in mode 2; a range without colour math comes here
++ * when it has mosaic (the renderer draws that pixel block by pixel block).
+  * Without -DFR_ENGINE nothing of this file is built and gfx.c/tile.c are
+  * as before 0016.
+  *
+@@ -143,21 +146,22 @@
+    return e == n ? 2 : 0;
+ }
+ 
+-/* An offset-per-tile layer's clip (mode 2): DrawBackgroundOffset walks each
+- * span with columns that start at the span's Left (and the first one
+- * takes the line's offsets only at Left 0), so overlapping spans do not
+- * draw their union: taken only when no span is drawn, or exactly one,
+- * [0, 256). */
++/* 0035: a layer whose spans are drawn one by one: in mode 2 every span has
++ * its own columns, with mosaic its own blocks.  Where two spans overlap
++ * (ComputeClipWindows can make them, by a pixel) the order counts, and in
++ * mode 2 even the state of the tile cache (DrawClippedTile16 and its _full
++ * differ at equal depth): 0, left to the renderer. */
+ static int __attribute__((noinline)) fr_opt_clip_ok(const ClipData* cd, uint32_t w)
+ {
+-   uint32_t i, n = cd->Count [w], k = 0, full = 0;
+-   for (i = 0; i < n; i++)
+-      if (cd->Right [i][w] > cd->Left [i][w])
+-      {
+-         k++;
+-         full |= cd->Left [i][w] == 0 && cd->Right [i][w] >= 256;
++   uint32_t i, j, n = cd->Count [w];
++   for (i = 1; i < n; i++)
++      for (j = 0; j < i; j++)
++      {
++         const uint32_t l = cd->Left [i][w] > cd->Left [j][w] ? cd->Left [i][w] : cd->Left [j][w];
++         if (l < cd->Right [i][w] && l < cd->Right [j][w])
++            return 0;
+       }
+-   return k == 0 || (k == 1 && full);
++   return 1;
+ }
+ 
+ /* DrawOBJS's window table holds 7 entries: up to 3 non-empty spans. */
+@@ -169,19 +173,6 @@
+    return k <= 3;
+ }
+ 
+-static FR_AI int fr_clip_same(uint32_t w)
+-{
+-   const ClipData* a = &IPPU.Clip [0];
+-   const ClipData* b = &IPPU.Clip [1];
+-   uint32_t i, n = a->Count [w];
+-   if (n != b->Count [w])
+-      return 0;
+-   for (i = 0; i < n; i++)
+-      if (a->Left [i][w] != b->Left [i][w] || a->Right [i][w] != b->Right [i][w])
+-         return 0;
+-   return 1;
+-}
+-
+ #ifdef FR_M7
+ /* r12: BG mode 7 (fr_draw7).  BG1 only (EXTBG with BG2 on a screen and
+  * direct colour are left to the renderer), OBJ windows as in modes 0/1.
+@@ -197,7 +188,7 @@
+ static int __attribute__((noinline)) fr_reason7(uint32_t math)
+ {
+    int sc;
+-   const uint32_t lm = fr_layers(0) & 0x11, ls = math ? fr_layers(1) & 0x11 : 0, both = lm & ls;
++   const uint32_t lm = fr_layers(0) & 0x11, ls = math ? fr_layers(1) & 0x11 : 0;
+    if (GFX.Pseudo)
+       return FR_PSEUDO;
+    if ((GFX.r2130 & 1) || ((Memory.FillRAM [0x2133] & 0x40) && ((GFX.r212c | GFX.r212d) & 2)))
+@@ -208,7 +199,7 @@
+    {
+       const ClipData* cd = &IPPU.Clip [sc];
+       const uint32_t l = sc ? ls : lm;
+-      if ((l & 0x10) && cd->Count [4] && (!fr_obj_clip_ok(cd) || ((both & 0x10) && !fr_clip_same(4))))
++      if ((l & 0x10) && !fr_obj_clip_ok(cd))
+          return FR_WIN;
+       /* H flip mirrors each clip span on its own (the span is walked from
+        * Right - 1 while the screen pointer moves right): BG1 windows are
+@@ -234,7 +225,7 @@
+ static int fr_reason(uint32_t starty, uint32_t endy)
+ {
+    int sc;
+-   uint32_t math, both;
++   uint32_t math;
+    if (starty > endy || endy >= SNES_HEIGHT_EXTENDED || PPU.BGMode == 5 || PPU.BGMode == 6 ||
+        IPPU.Interlace || IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels || IPPU.HalfWidthPixels ||
+        IPPU.RenderedScreenWidth != 256 || GFX.Pitch2 != 1024 || GFX.Pitch != 1024 ||
+@@ -255,7 +246,6 @@
+       return FR_MODE;
+    if (GFX.Pseudo)
+       return FR_PSEUDO;
+-   both = math ? fr_layers(0) & fr_layers(1) : 0;
+    for (sc = 0; sc < (math ? 2 : 1); sc++)
+    {
+       const ClipData* cd = &IPPU.Clip [sc];
+@@ -266,20 +256,24 @@
+             continue;
+          if (cd->Count [n])
+          {
+-            /* windows (r10): masks, but DrawOBJS's window table and the
+-             * offset-per-tile columns' dependence on the span start are
+-             * left to the renderer */
++            /* windows (r10): masks.  More than DrawOBJS's window table holds
++             * is left to the renderer (it writes past the table), and spans
++             * that overlap where each is drawn on its own */
+             if (n == 4)
+             {
+-               if (!fr_obj_clip_ok(cd) || ((both & 0x10) && !fr_clip_same(4)))
++               if (!fr_obj_clip_ok(cd))
+                   return FR_WIN;
+             }
+-            else if (PPU.BGMode == 2 && !fr_opt_clip_ok(cd, n))
++            else if ((PPU.BGMode == 2 || (PPU.BGMosaic [n] && PPU.Mosaic > 1)) && !fr_opt_clip_ok(cd, n))
+                return FR_WIN;
+          }
+          if (n < 4)
+          {
+-            if (PPU.BGMosaic [n] && PPU.Mosaic > 1)
++            /* 0035: mosaic (fr_rare.c), but not where the renderer's block
++             * drawers halve otherwise than its tile drawers: against the
++             * fixed colour alone they do not */
++            if (PPU.BGMosaic [n] && PPU.Mosaic > 1 && sc == 0 && math && (GFX.r2131 & (1u << n)) &&
++                (GFX.r2131 & 0x40) && !(GFX.r2130 & 2))
+                return FR_MOSAIC;
+             if (((uint32_t) PPU.BG [n].NameBase << 1) & ((1u << TileShifts [PPU.BGMode][n]) - 1))
+                return FR_ALIGN;
+@@ -314,6 +308,7 @@
+ #endif
+ static uint64_t fr_st_gen, fr_st_win, fr_st_opt, fr_st_tf, fr_st_objonly, fr_st_objfix, fr_st_ti, fr_st_tab;
+ static uint64_t fr_st_m7, fr_st_m7bad, fr_st_m7f;
++static uint64_t fr_st_mos, fr_st_objw, fr_st_optw; /* 0035: lines */
+ 
+ static void fr_stats_line(uint32_t r, uint32_t n)
+ {
+@@ -350,6 +345,8 @@
+            (unsigned long long) fr_st_tab, (unsigned long long) fr_st_ti);
+    fprintf(stderr, "fr: r12 mode 7 lines %llu (fused %llu), colour math %llu\n", (unsigned long long) fr_st_m7,
+            (unsigned long long) fr_st_m7f, (unsigned long long) fr_st_m7bad);
++   fprintf(stderr, "fr: 0035 lines: mosaic %llu, two OBJ windows %llu, windowed mode 2 layer passes %llu\n", (unsigned long long) fr_st_mos,
++           (unsigned long long) fr_st_objw, (unsigned long long) fr_st_optw);
+ #if defined(FR_SOBJ) && defined(FR_DIFF)
+    fprintf(stderr, "fr: r12 SetupOBJ checks %llu (fuzz %llu): bad %llu\n", (unsigned long long) fr_sobj_n,
+            (unsigned long long) fr_sobj_fz, (unsigned long long) fr_sobj_bad);
+@@ -533,6 +530,7 @@
+    fr_state_t s;
+    uint8_t    raw [16384];
+ } fr_g __attribute__((aligned(4)));
++static uint8_t sf_strip_buf [SF2000_STRIP_LINES * (SF_SUB_PITCH + 2 * SF_Z_PITCH)]; /* gfx.c; fr_rare.c */
+ 
+ #define sf_whole fr_g.s.whole
+ typedef char fr_state_fits [sizeof(fr_state_t) < 16384 && sizeof(fr_g) == 16384 ? 1 : -1];
+@@ -1385,7 +1383,7 @@
+ 
+ /* r11: the offset-per-tile columns of priority pri (fr_opt_build), in
+  * place (each column's pointer holds its row); ML, cover: as fr_paint_m,
+- * fr_paint_c.  Mode 2 layers have no window mask (fr_reason). */
++ * fr_paint_c.  With a window mask: fr_paint_optw (fr_rare.c). */
+ static void __attribute__((noinline)) fr_paint_opt(uint8_t* L, uint8_t* ML, const fr_optc_t* oc, uint32_t pri, uint32_t mf, uint32_t cover)
+ {
+    const fr_ocol* c = oc->c;
+@@ -1627,6 +1625,8 @@
+    fr_obj.any = 0;
+ }
+ 
++#include "fr_rare.c" /* 0035 */
++
+ /* ---------------------------------------------------------------- *
+  * screens
+  * ---------------------------------------------------------------- */
+@@ -1720,7 +1720,9 @@
+       }
+       else if (m2)
+       {
+-         if (oc [n]->pri & (1u << p [i].pri))
++         if (mk && mk [n])
++            fr_paint_optw(L, ML, oc [n], p [i].pri, (bgmath >> n) & 1 ? 0xffffffffu : 0, mk [n]); /* 0035 */
++         else if (oc [n]->pri & (1u << p [i].pri))
+             fr_paint_opt(L, ML, oc [n], p [i].pri, (bgmath >> n) & 1 ? 0xffffffffu : 0, cover);
+       }
+       else
+@@ -2375,6 +2377,13 @@
+          goto next;
+       }
+       sw = *S;
++      /* 0035: a layer half over itself (a window takes it off neither
++       * screen: Final Fantasy II's rooms) is itself */
++      if (ops == FR_OP_ADD1_2 && sw == fw && !z)
++      {
++         FR_PUT4(o, cb, fw);
++         goto next;
++      }
+       f = fw;
+       for (h = 0; h < 2; h++)
+       {
+@@ -3124,7 +3133,7 @@
+ static void fr_cfg_print(void)
+ {
+    uint32_t c, w, i;
+-   fprintf(stderr, "fr:   cfg mode %u bg3p %u sizes %u%u%u%u sc %04x/%x %04x/%x %04x/%x nb %04x %04x obsel %u fb %u fixed %04x back %04x clips", PPU.BGMode, PPU.BG3Priority,
++   fprintf(stderr, "fr:   cfg mosaic %u on %u%u%u%u mode %u bg3p %u sizes %u%u%u%u sc %04x/%x %04x/%x %04x/%x nb %04x %04x obsel %u fb %u fixed %04x back %04x clips", PPU.Mosaic, PPU.BGMosaic [0], PPU.BGMosaic [1], PPU.BGMosaic [2], PPU.BGMosaic [3], PPU.BGMode, PPU.BG3Priority,
+            PPU.BG [0].BGSize, PPU.BG [1].BGSize, PPU.BG [2].BGSize, PPU.BG [3].BGSize, PPU.BG [0].SCBase, PPU.BG [0].SCSize,
+            PPU.BG [1].SCBase, PPU.BG [1].SCSize, PPU.BG [2].SCBase, PPU.BG [2].SCSize, PPU.BG [0].NameBase, PPU.BG [1].NameBase,
+            PPU.OBJSizeSelect, PPU.ForcedBlanking, (unsigned) GFX.FixedColour, IPPU.ScreenColors [0]);
+@@ -3226,7 +3235,7 @@
+ static void S9xUpdateScreenRange(void);
+ static uint32_t fr_fz = 0x9e3779b9u;
+ static int fr_fuzz_ref;
+-static uint64_t fr_st_fz_try, fr_st_fz_run, fr_st_fz_oc, fr_st_fz_ocrun;
++static uint64_t fr_st_fz_try, fr_st_fz_run, fr_st_fz_oc, fr_st_fz_ocrun, fr_st_fz_dec;
+ static fr_snap_t fr_f0, fr_fp;
+ static SLineData fr_fz_ld [240];
+ static uint8_t fr_fz_fill [6];
+@@ -3381,6 +3390,19 @@
+             }
+       }
+    }
++   if ((r & 0x3000000) == 0x1000000)
++   {
++      /* 0035: mosaic, any size, on any of the layers */
++      const uint32_t q = fr_fzr();
++      PPU.Mosaic = 1 + ((q & 0x100) ? 1 + ((q >> 4) & 3) : (q >> 4) & 15);
++      for (i = 0; i < 4; i++)
++         PPU.BGMosaic [i] = ((q >> i) & 1) && PPU.Mosaic > 1;
++      /* the scroll jumps by half a map of 16-pixel tiles from line to line */
++      if (q & 0x200)
++         for (y = starty + 1; y <= endy; y += 2)
++            for (i = 0; i < 4; i++)
++               LineData [y].BG [i].HOffset ^= 0x200;
++   }
+ #ifdef FR_M7
+    if ((r & 0xc00) == 0x400 || (PPU.BGMode == 7 && (r & 0xc00)))
+    {
+@@ -3679,6 +3701,8 @@
+          fr_fuzz_perturb(starty, endy);
+       fr_st_fz_try++;
+       r = fr_reason(starty, endy);
++      if (r == FR_WIN || r == FR_MOSAIC)
++         fr_st_fz_dec++;
+       if (r == FR_OK || r == FR_COST)
+       {
+          fr_st_fz_run++;
+@@ -3731,8 +3755,8 @@
+ static void __attribute__((destructor)) fr_fuzz_report(void)
+ {
+    if (fr_st_fz_try)
+-      fprintf(stderr, "fr: fuzz trials %llu, drawn and compared %llu\n", (unsigned long long) fr_st_fz_try,
+-              (unsigned long long) fr_st_fz_run);
++      fprintf(stderr, "fr: fuzz trials %llu, drawn and compared %llu, windows and mosaic left to the renderer %llu\n", (unsigned long long) fr_st_fz_try,
++              (unsigned long long) fr_st_fz_run, (unsigned long long) fr_st_fz_dec);
+    if (fr_st_fz_oc)
+       fprintf(stderr, "fr: r11 fuzz: aimed at mode 2 columns %llu, drawn %llu\n", (unsigned long long) fr_st_fz_oc,
+               (unsigned long long) fr_st_fz_ocrun);
+@@ -3861,8 +3885,9 @@
+       else
+       {
+ #ifndef FR_PLAIN
+-         return 0; /* no colour math: the renderer's run drawers are as
+-                    * fast as the compositor there (r10 cost model) */
++         /* no colour math: the renderer's run drawers are as fast as the
++          * compositor there (r10 cost model), but not its mosaic (0035) */
++         return PPU.Mosaic > 1 && (Memory.FillRAM [0x2106] & GFX.r212c & 0x0f);
+ #endif
+          uint8_t* const c = &fr_g.s.sparse [(starty >> 3) & 31];
+          if (*c)
+diff -ruN a/source/fr_rare.c b/source/fr_rare.c
+--- a/source/fr_rare.c
++++ b/source/fr_rare.c
+@@ -0,0 +1,359 @@
++/* fr_rare.c (Frog2000 patch 0035): what few screens need and the line compositor used to leave to the tile renderer.
++ * #included by fr_engine.c.
++ *
++ *  - Mosaic.  DrawBackgroundMosaic gives line y the tiles of line V + y - y % m, and every block of m pixels the colour of
++ *    its left edge, a block starting anew at the left edge of every window span.  So: the layer's line is painted alone,
++ *    one priority at a time, widened span by span, and handed to fr_screen as a slot (mode 2: as the columns of
++ *    fr_opt_build, the renderer draws no offset-per-tile then) of 8-pixel columns of index bytes.  Made once for the
++ *    lines of a block; fr_screen itself does not know of it.
++ *  - An OBJ window that differs between main and sub screen.  A window pixel hides every sprite alike, so the OBJ lines
++ *    are built once without a window, and masked for the main screen, then for the sub screen.
++ *  - Mode 2 layers with window spans.  DrawBackgroundOffset walks every span on its own: its first columns can begin
++ *    inside a tile and take the offset-table cell of their own position (fr_paint_optw).
++ *
++ * The working memory is the tile renderer's strip buffer (gfx.c), which nothing else uses while a range is drawn here. */
++typedef union
++{
++   fr_slot s;
++   struct
++   {
++      uint8_t h [offsetof(fr_slot, cols)];
++      fr_col  c [64];         /* 32 of priority 0, 32 of priority 1 */
++   } w;
++} fr_mslot;
++typedef union
++{
++   fr_optc_t s;
++   struct
++   {
++      uint8_t h [offsetof(fr_optc_t, c)];
++      fr_ocol c [64];
++   } w;
++} fr_moptc;
++typedef struct
++{
++   uint32_t key [4][2];                   /* HOffset | 1 << 31, line of the layer; [0] 0: none */
++   uint32_t two;                          /* layers whose sub screen has another window than the main screen */
++   const uint8_t* mk [4][2];              /* their windows, as fr_mask names them */
++   uint8_t  T [FR_LW];                    /* a layer's line */
++   uint8_t  W [4][2][2][FR_LW];           /* [layer][version][priority]: widened */
++   uint8_t  O [4][FR_LW];                 /* the OBJ lines without a window */
++   union
++   {
++      struct
++      {
++         fr_slot  sl [4];                 /* the tile row that a layer's line comes from */
++         fr_mslot s [4][2];               /* [layer][version]: the widened lines for fr_screen */
++      } a;
++      struct
++      {
++         fr_slot  sl [2];
++         fr_moptc o [2][2];
++      } b;                                /* mode 2: two layers */
++   } c;
++} fr_rare_t;
++typedef char fr_rare_fits [sizeof(fr_rare_t) <= sizeof(sf_strip_buf) ? 1 : -1];
++#define FR_RARE(x) __builtin_expect((x) != 0, 0)
++#define fr_r (*(fr_rare_t*) sf_strip_buf)
++
++/* The mosaic layers among bgs, in a range with a mosaic size: their windows move from the painters' masks to fr_r. */
++static uint32_t __attribute__((noinline)) fr_mos_begin(uint32_t bgs, uint32_t mainl, uint32_t subl, const uint8_t** mkm, const uint8_t** mks)
++{
++   uint32_t n, mos = 0;
++   fr_r.two = 0;
++   for (n = 0; n < 4; n++)
++   {
++      if (!(bgs & (1u << n)) || !PPU.BGMosaic [n])
++         continue;
++      mos |= 1u << n;
++      fr_r.key [n][0] = fr_r.c.a.sl [n].key = 0;
++      fr_r.mk [n][0] = (mainl & (1u << n)) ? mkm [n] : mks [n];
++      fr_r.mk [n][1] = mks [n];
++      if ((mainl & subl & (1u << n)) && mkm [n] != mks [n])
++         fr_r.two |= 1u << n;
++      mkm [n] = mks [n] = NULL;
++   }
++   return mos;
++}
++
++/* The columns of class cls of slot s into the empty line T, row r. */
++static void fr_mos_paint(const fr_slot* s, uint32_t cls, uint32_t r)
++{
++   const fr_col* c = &s->cols [s->start [cls]];
++   const fr_col* const e = &s->cols [s->start [cls + 1]];
++   for (; c != e; c++)
++   {
++      const uint8_t* const p = c->p + ((cls & 2) ? -(int32_t) r : (int32_t) r);
++      uint8_t* const d = fr_r.T + FR_PAD + c->x;
++      const uint32_t a = fr_lda(p), b = fr_lda(p + 4);
++      fr_put(d, (cls & 1) ? fr_rev(b) : a, c->pal);
++      fr_put(d + 4, (cls & 1) ? fr_rev(a) : b, c->pal);
++   }
++}
++
++/* T in blocks of m pixels into W, inside window mk (NULL: everywhere); returns 0 when W is empty. */
++static uint32_t fr_mos_widen(uint8_t* W, const uint8_t* T, uint32_t m, const uint8_t* mk)
++{
++   uint32_t* const q = (uint32_t*) (W + FR_PAD);
++   const ClipData* cd = NULL;
++   uint32_t i, n = 1, w = 0, any = 0;
++   W += FR_PAD;
++   T += FR_PAD;
++   if (!mk && m == 2)
++   {
++      for (i = 0; i < 64; i++)
++      {
++         const uint32_t v = ((const uint32_t*) T) [i] & 0x00ff00ffu;
++         q [i] = v | v << 8;
++         any |= v;
++      }
++      return any;
++   }
++   for (i = 0; i < 64; i += 4)
++      q [i] = q [i + 1] = q [i + 2] = q [i + 3] = 0;
++   if (mk)
++   {
++      const fr_wkey* const k = &fr_wk [(uint32_t) (mk - fr_wm [0]) / FR_LW];
++      cd = k->cd;
++      w = k->w;
++      n = cd->Count [w];
++   }
++   for (i = 0; i < n; i++)
++   {
++      uint32_t x = 0, r = 256, e;
++      if (cd)
++      {
++         x = cd->Left [i][w];
++         r = cd->Right [i][w];
++         if (r > 256)
++            r = 256;
++      }
++      e = m - x % m;
++      while (x < r)
++      {
++         const uint32_t v = T [x];
++         e += x;
++         if (e > r)
++            e = r;
++         if (v)
++         {
++            any = 1;
++            do
++               W [x] = (uint8_t) v;
++            while (++x != e);
++         }
++         x = e;
++         e = m;
++      }
++   }
++   return any;
++}
++
++/* The mosaic layers of line y. */
++static void fr_mos_line(uint32_t y, uint32_t mos, const fr_slot** sl, const fr_optc_t** oc, uint32_t* row)
++{
++   const uint32_t m = PPU.Mosaic, mode2 = PPU.BGMode == 2;
++   uint32_t n, v, p, c;
++   for (n = 0; n < 4; n++)
++   {
++      const uint32_t H = LineData [y].BG [n].HOffset, vy = LineData [y].BG [n].VOffset + y - y % m;
++      const uint32_t key = (H & (fr_bg [n].t16 ? 0x3ff : 0x1ff)) | (vy >> 3) << 16 | 0x80000000u;
++      fr_slot* const s = &fr_r.c.a.sl [n];
++      uint32_t k [2][2];
++      if (!(mos & (1u << n)))
++         continue;
++      row [n] = 0;
++      if (mode2)
++         oc [n] = &fr_r.c.b.o [n][0].s;
++      else
++         sl [n] = &fr_r.c.a.s [n][0].s;
++      if (fr_r.key [n][0] == (H | 0x80000000u) && fr_r.key [n][1] == vy)
++         continue;
++      fr_r.key [n][0] = H | 0x80000000u;
++      fr_r.key [n][1] = vy;
++      if (s->key != key)
++      {
++         s->key = key;
++         fr_bg_build(n, s, H, vy);
++      }
++      for (p = 0; p < 2; p++)
++      {
++         k [0][p] = k [1][p] = 0;
++         if (s->start [p << 2] == s->start [(p << 2) + 4])
++            continue;
++         memset(fr_r.T, 0, FR_LW);
++         for (c = p << 2; c < (p << 2) + 4; c++)
++            if (s->start [c] != s->start [c + 1])
++               fr_mos_paint(s, c, (vy & 7) << 3);
++         for (v = 0; v <= ((fr_r.two >> n) & 1); v++)
++            k [v][p] = fr_mos_widen(fr_r.W [n][v][p], fr_r.T, m, fr_r.mk [n][v]);
++      }
++      for (v = 0; v <= ((fr_r.two >> n) & 1); v++)
++      {
++         fr_mslot* const d = &fr_r.c.a.s [n][v];
++         fr_moptc* const o = &fr_r.c.b.o [n & 1][v];
++         uint32_t j = 0, x;
++         if (mode2)
++            o->s.pri = 0;
++         else
++            for (c = 0; c < 9; c++)
++               d->s.start [c] = 0;
++         for (p = 0; p < 2; p++)
++         {
++            const uint32_t* q = (const uint32_t*) (fr_r.W [n][v][p] + FR_PAD);
++            const uint32_t j0 = j;
++            if (k [v][p])
++               for (x = 0; x < 256; x += 8, q += 2)
++                  if (q [0] | q [1])
++                  {
++                     if (mode2)
++                     {
++                        fr_ocol* const e = &o->w.c [j++];
++                        e->p = (const uint8_t*) q;
++                        e->pal = 0;
++                        e->x = (int32_t) x;
++                        e->cls = (uint8_t) (p << 2);
++                     }
++                     else
++                     {
++                        fr_col* const e = &d->w.c [j++];
++                        e->p = (const uint8_t*) q;
++                        e->pal = 0;
++                        e->x = (int32_t) x;
++                     }
++                  }
++            if (mode2)
++            {
++               o->s.n = (uint16_t) j;
++               o->s.pri |= (uint16_t) ((j != j0) << p);
++            }
++            else
++               for (c = (p << 2) + 1; c < 9; c++)
++                  d->s.start [c] = (uint16_t) j;
++         }
++      }
++   }
++}
++
++/* The OBJ lines behind the main (sub 0) and then behind the sub screen's window; fr_obj_line built them without. */
++static void fr_obj_win(const uint8_t* mm, const uint8_t* ms, uint32_t sub)
++{
++   uint32_t k;
++   if (!sub && !mm)
++      return;
++   for (k = 0; k < 4; k++)
++      if (fr_obj.any & (1u << k))
++      {
++         uint32_t j;
++         for (j = fr_obj.lo [k]; j < fr_obj.hi [k]; j += 4)
++         {
++            uint32_t* const o = (uint32_t*) (fr_a.O [k] + j);
++            uint32_t* const s = (uint32_t*) (fr_r.O [k] + j);
++            if (!sub)
++            {
++               *s = *o;
++               *o &= *(const uint32_t*) (mm - FR_PAD + j);
++            }
++            else
++               *o = (mm ? *s : *o) & (ms ? *(const uint32_t*) (ms - FR_PAD + j) : 0xffffffffu);
++         }
++      }
++}
++
++/* Line y of a range with any of it (rare: the mosaic layers, bit 4 the OBJ windows): before the main screen is painted ... */
++static void __attribute__((noinline)) fr_rare_main(uint32_t y, uint32_t rare, const fr_slot** sl, const fr_optc_t** oc, uint32_t* row,
++                                                   const uint8_t* mm)
++{
++   FR_COUNT((rare & 15) ? fr_st_mos++ : 0);
++   FR_COUNT((rare & 16) ? fr_st_objw++ : 0);
++   if (rare & 15)
++      fr_mos_line(y, rare, sl, oc, row);
++   if (rare & 16)
++      fr_obj_win(mm, NULL, 0);
++}
++
++/* ... and before the sub screen. */
++static void __attribute__((noinline)) fr_rare_sub(uint32_t rare, const fr_slot** sl, const fr_optc_t** oc, const uint8_t* mm, const uint8_t* ms)
++{
++   uint32_t n;
++   if (rare & 15)
++      for (n = 0; n < 4; n++)
++         if (rare & fr_r.two & (1u << n))
++         {
++            if (PPU.BGMode == 2)
++               oc [n] = &fr_r.c.b.o [n][1].s;
++            else
++               sl [n] = &fr_r.c.a.s [n][1].s;
++         }
++   if (rare & 16)
++      fr_obj_win(mm, ms, 1);
++}
++
++#ifdef FR_M2
++/* Column c of a mode 2 line, only its pixels [l, r). */
++static void fr_paint_ocol(uint8_t* L, uint8_t* ML, const fr_ocol* c, int32_t l, int32_t r, uint32_t mf)
++{
++   uint8_t* const base = L + FR_PAD;
++   uint32_t w [2], i;
++   w [0] = fr_lda(c->p);
++   w [1] = fr_lda(c->p + 4);
++   if (c->cls & 1)
++   {
++      const uint32_t t = fr_rev(w [1]);
++      w [1] = fr_rev(w [0]);
++      w [0] = t;
++   }
++   for (i = 0; i < 2; i++)
++   {
++      const int32_t x = c->x + (int32_t) (i << 2);
++      uint32_t v = w [i];
++      if (l >= x + 4 || r <= x)
++         continue;
++      if (l > x)
++         v &= 0xffffffffu << ((l - x) << 3);
++      if (r < x + 4)
++         v &= 0xffffffffu >> ((x + 4 - r) << 3);
++      if (ML)
++         fr_put_m(base + x, ML + FR_PAD + x, v, c->pal, mf);
++      else
++         fr_put(base + x, v, c->pal);
++   }
++}
++
++/* fr_paint_opt inside window mk.  From the first tile edge of the line on, a span has the columns of the whole line (oc). */
++static void __attribute__((noinline)) fr_paint_optw(uint8_t* L, uint8_t* ML, const fr_optc_t* oc, uint32_t pri, uint32_t mf, const uint8_t* mk)
++{
++   const fr_wkey* const k = &fr_wk [(uint32_t) (mk - fr_wm [0]) / FR_LW];
++   const ClipData* const cd = k->cd;
++   const uint32_t w = k->w, want = pri << 2;
++   uint32_t n;
++   FR_COUNT(fr_st_optw++);
++   for (n = 0; n < cd->Count [w]; n++)
++   {
++      const uint32_t r = cd->Right [n][w];
++      uint32_t x = cd->Left [n][w], room = 8 - (x & 7);
++      const fr_ocol* c = oc->c;
++      const fr_ocol* const e = c + oc->n;
++      while (x < r)
++      {
++         fr_ocol t;
++         uint32_t end;
++         while (c != e && c->left < x)
++            c++;
++         if (c != e && c->left == x && room == 8)
++            break;
++         end = 8 - fr_opt_col(&fr_bg [oc->bg], &oc->l, x, oc->y, &t);
++         if (end > room)
++            end = room;
++         end += x;
++         if (!((t.cls ^ want) & 0xfc))
++            fr_paint_ocol(L, ML, &t, (int32_t) x, (int32_t) (end < r ? end : r), mf);
++         x = end;
++         room = 8;
++      }
++      for (; c != e && c->left < r; c++)
++         if (c->left >= x && !((c->cls ^ want) & 0xfc))
++            fr_paint_ocol(L, ML, c, c->left, (int32_t) r, mf);
++   }
++}
++#endif
+diff -ruN a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3563,6 +3563,11 @@
+    return GFX.FixedColour;
+ }
+ 
++#ifndef SF2000_STRIP_LINES
++#define SF2000_STRIP_LINES 8 /* sf_update_screen */
++#endif
++#define SF_SUB_PITCH 1024
++#define SF_Z_PITCH   512
+ #ifdef FR_ENGINE
+ #include "fr_engine.c"
+ #include "fr_log.c" /* 0030 */
+@@ -4083,11 +4088,6 @@
+  * streams through the cache.  Every pass is line-local, so the output is
+  * identical to rendering the range at once.  Hi-res and interlaced output
+  * keep the original full-frame path. */
+-#ifndef SF2000_STRIP_LINES
+-#define SF2000_STRIP_LINES 8
+-#endif
+-#define SF_SUB_PITCH 1024
+-#define SF_Z_PITCH   512
+ static uint8_t sf_strip_buf[SF2000_STRIP_LINES * (SF_SUB_PITCH + 2 * SF_Z_PITCH)] __attribute__((aligned(16384)));
+ 
+ uint32_t S9xFlushDefer;

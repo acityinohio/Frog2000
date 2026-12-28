@@ -1,0 +1,793 @@
+Frog2000 0036 (round 10): the line compositor goes on over the register
+journal.
+
+With 0034 the picture is drawn in one go, but still range by range: every
+write between two lines ended a call of the compositor (fr_draw.h) and
+began the next one, with the tables of its colour math made anew after
+every colour.  Donkey Kong Country changes a colour on 87 lines and spent
+two thirds of the compositor's time on that.
+
+Now the line loop, at the end of a range, asks fr_more (fr_journal.c) for
+the next one.  It puts the journal's entries in and answers:
+ - only colours have changed: the tables have followed colour by colour
+   (fr_col_patch), and the loop goes on with the next line;
+ - registers have changed (windows, colour math, layers, scroll bases):
+   the set-up is made again, in the same function;
+ - another function has to draw what comes (another mode class, a range
+   that fr_reason declines, one fixed colour for a whole range, the end of
+   the journal): back to the replay, which goes on from there.
+The loop itself is the same; the question is asked behind it.  Ranges
+without colour math come to the compositor too when the journal goes on
+behind them.
+
+And retro_run draws the lines that a write has ended before it hands the
+picture over (0009 to 0034 left them waiting when a DMA had run past the end
+of the frame into the next picture; seen in the random programs of
+test/journal, in no game of the test set).
+
+Same ranges, same pixels.  No new data but four words of the engine's
+state; a save state holds nothing new.  -DFR_DIFF builds draw every such
+run a second time range by range, each compared with the tile renderer, and
+compare picture and state at its end; -DFR_EVFUZZ=N (with -DFR_DIFF) does it
+on N random journals before every range that the game asks for.
+Tests: test/fr/ (README; mutants.sh with moremut.py), test/journal/.
+
+diff -ruN a/libretro.c b/libretro.c
+--- a/libretro.c
++++ b/libretro.c
+@@ -767,6 +767,8 @@
+    RETRO_PERFORMANCE_INIT(S9xMainLoop_func);
+    RETRO_PERFORMANCE_START(S9xMainLoop_func);
+    S9xMainLoop();
++   if (S9xFlushDefer) /* 0036: a DMA has run on into the next picture */
++      S9xFlushMaterialize();
+    RETRO_PERFORMANCE_STOP(S9xMainLoop_func);
+ 
+ #ifdef NO_VIDEO_OUTPUT
+diff -ruN a/source/fr_draw.h b/source/fr_draw.h
+--- a/source/fr_draw.h
++++ b/source/fr_draw.h
+@@ -2,22 +2,22 @@
+  * recorded fixed colours and the fr_out_s* / fr_out_l* composes; FR_LM 0 (fr_draw_t) for modes 2 and 7, as before 0029. */
+ static FR_AI void FR_DRAW_T(uint32_t starty, uint32_t endy, uint32_t pre, const uint32_t m2)
+ {
+-   uint32_t y, n, bgs, mainl, subl = 0, math, np_main, np_sub = 0, opt = 0;
+-   const fr_pass_t *pm, *ps = NULL;
++   uint32_t y, n, bgs, mainl, subl, math, np_main, np_sub, opt;
++   const fr_pass_t *pm, *ps;
+    const fr_slot* sl [4];
+    uint32_t row [4];
+-   uint32_t bgmath = 0, objmath = 0, bdmath = 0, mixed = 0, gen = 0, plainw = 0, opf = FR_OP_NONE;
++   uint32_t bgmath, objmath, bdmath, mixed, gen, plainw, opf;
+ #if FR_LM
+-   uint32_t ops = FR_OP_NONE, objonly = 0, m7f = 0, tab = 0, vary = 0, cov = 0;
++   uint32_t ops, objonly, m7f, tab, vary, cov;
+ #else
+-   uint32_t ops = FR_OP_NONE, objonly = 0, m7f = 0;
++   uint32_t ops, objonly, m7f;
+ #endif
+-   const fr_optc_t* oc [4] = { NULL, NULL, NULL, NULL };
+-   const uint8_t* mkm [5] = { NULL, NULL, NULL, NULL, NULL };
+-   const uint8_t* mks [5] = { NULL, NULL, NULL, NULL, NULL };
+-   const uint8_t* mko = NULL;
+-   uint32_t wm = 0, ws = 0; /* layers with a main / sub window mask */
+-   uint32_t rare = 0;       /* 0035 (fr_rare.c): mosaic layers; bit 4: the OBJ windows of main and sub screen differ */
++   const fr_optc_t* oc [4];
++   const uint8_t* mkm [5];
++   const uint8_t* mks [5];
++   const uint8_t* mko;
++   uint32_t wm, ws; /* layers with a main / sub window mask */
++   uint32_t rare;   /* 0035 (fr_rare.c): mosaic layers; bit 4: the OBJ windows of main and sub screen differ */
+    fr_ctx k;
+    const uint16_t* const cols = IPPU.ScreenColors;
+ 
+@@ -28,18 +28,32 @@
+          fr_a.slot [n >> 1][n & 1].key = 0;
+       fr_g.s.oc [0].ep = fr_g.s.oc [1].ep = 0;
+    }
++again: /* 0036: from here on with the registers of line starty (fr_more) */
++   subl = np_sub = opt = 0;
++   ps = NULL;
++   bgmath = objmath = bdmath = mixed = gen = plainw = 0;
++   opf = ops = FR_OP_NONE;
++   objonly = m7f = 0;
++#if FR_LM
++   tab = vary = cov = 0;
++#endif
++   for (n = 0; n < 5; n++)
++      mkm [n] = mks [n] = NULL;
++   oc [0] = oc [1] = oc [2] = oc [3] = NULL;
++   wm = ws = rare = 0;
++   y = starty;
+    if (PPU.ForcedBlanking)
+    {
+       /* the renderer's forced-blank fill (measured cheaper here) */
+       const uint32_t black = BLACK | (BLACK << 16);
+-      for (y = starty; y <= endy; y++)
++      for (; y <= endy; y++)
+       {
+          uint32_t* p = (uint32_t*) (GFX.Screen + y * 1024);
+          uint32_t i;
+          for (i = 0; i < 128; i += 4)
+             p [i] = p [i + 1] = p [i + 2] = p [i + 3] = black;
+       }
+-      return;
++      goto more;
+    }
+ 
+    math = fr_math_path();
+@@ -209,9 +223,9 @@
+ #endif
+          if (m2 != 2 && gen && !objonly && !k.sub && !k.c0 && (k.B || k.bw) &&
+ #if FR_LM
+-             (endy - starty >= 2 || fr_ti_key(&k, opf) == fr_g.s.tikey) && !vary)
++             (endy - starty >= 2 || fr_g.s.ev || fr_ti_key(&k, opf) == fr_g.s.tikey) && !vary)
+ #else
+-             (endy - starty >= 2 || fr_ti_key(&k, opf) == fr_g.s.tikey))
++             (endy - starty >= 2 || fr_g.s.ev || fr_ti_key(&k, opf) == fr_g.s.tikey))
+ #endif
+          {
+             /* (a table costs about two lines of the general compose: not
+@@ -293,7 +307,8 @@
+       cov = k.out == fr_out_bd ? 1 : gen && mixed && !objmath ? 2 : 0;
+ #endif
+ 
+-   for (y = starty; y <= endy; y++)
++lines:
++   for (; y <= endy; y++)
+    {
+       uint16_t* const out = (uint16_t*) (GFX.Screen + y * 1024);
+ #if FR_LM
+@@ -436,4 +451,25 @@
+       if (fr_obj.any)
+          fr_obj_clear();
+    }
++more: /* 0036: the journal goes on with a change that this function can take */
++#ifdef FR_JOURNAL
++   if (FR_RARE(fr_g.s.ev != NULL))
++   {
++      n = fr_more(m2);
++      endy = n & 0xffff;
++      if (n >> 16 == 1)
++      {
++         if (math)
++            fr_recolour(&k);
++         goto lines;
++      }
++      if (n)
++      {
++         starty = y;
++         pre = 0;
++         goto again;
++      }
++   }
++#endif
++   ;
+ }
+diff -ruN a/source/fr_engine.c b/source/fr_engine.c
+--- a/source/fr_engine.c
++++ b/source/fr_engine.c
+@@ -523,6 +523,11 @@
+    uint32_t   w_lines;
+    uint32_t   w_old [FRW_NOLD];
+    frw_sum    w;            /* and the sums since the start */
++   struct sf_jrn *ev, *ev_end; /* 0036: the entry of the journal that ends the range being drawn (NULL: none, or the range
++                             * may not go on past it), and the end of the journal (fr_more) */
++   uint32_t   ev_to;        /* the line after the last one of the replay */
++   uint32_t   csync;        /* 0: no replay runs; 1: one does; 2: and t2cols are the present ScreenColors (fr_cols_check): the
++                             * colours of the journal go into the tables one by one (fr_col_patch) */
+ } fr_state_t;
+ 
+ static union
+@@ -541,6 +546,7 @@
+ #define fr_t2  fr_g.s.t2
+ #define fr_ep  fr_g.s.ep
+ #define fr_t2ok fr_g.s.t2ok
++#define fr_csync fr_g.s.csync
+ 
+ /* gfx.c, S9xEndScreenRefresh, with IPPU.ColorsChanged cleared */
+ static void fr_t2_reset(void)
+@@ -2613,6 +2619,10 @@
+    uint32_t* b = (uint32_t*) fr_g.s.t2cols;
+    uint32_t i, d = 0;
+ #ifndef FR_NOCACHE
++   if (fr_csync == 2)
++      return; /* 0036 */
++   if (fr_csync)
++      fr_csync = 2;
+    if (!IPPU.ColorsChanged && fr_t2ok)
+       return;
+ #endif
+@@ -2631,6 +2641,50 @@
+    fr_g.s.tikey = 0;
+ }
+ 
++#ifdef FR_JOURNAL
++/* 0036: colour i of ScreenColors is new, t2cols were the ones before it (csync 2): the tables made from them follow. */
++static void __attribute__((noinline)) fr_col_patch(uint32_t i)
++{
++   const uint16_t c = IPPU.ScreenColors [i];
++   uint32_t key;
++   if (fr_g.s.t2cols [i] == c)
++      return;
++   fr_g.s.t2cols [i] = c;
++   if (i == 0)
++   {
++      fr_g.s.t2op = 0; /* the backdrop: all of t2 (fr_recolour); tf has no index 0, ti [0] is set for every line */
++      return;
++   }
++   key = fr_g.s.tfkey;
++   if (key)
++      fr_g.s.tf [i] = fr_op((key >> 16) - 1, c, (uint16_t) key);
++   key = fr_g.s.tikey;
++   if (key)
++      fr_g.s.ti [i] = (key & (i < 0x80 ? 1u << 20 : i >= 0xc0 ? 1u << 21 : 0)) ? fr_op(((key >> 16) & 15) - 1, c, (uint16_t) key) : c;
++   key = fr_g.s.t2op;
++   if (key)
++   {
++      const uint16_t back = IPPU.ScreenColors [0];
++      const uint32_t op = (key - 1) >> 6;
++      fr_t2 [i] = op == 0 && back == 0 ? c : fr_op(op, back, c);
++   }
++}
++
++/* ... and what the lines after it take from colour 0 */
++static void __attribute__((noinline)) fr_recolour(fr_ctx* k)
++{
++   k->back = k->cols [0];
++   k->bdnone = k->c0 && k->bdmath && k->bdop == 0 && k->back == 0;
++   if (k->bds)
++   {
++      fr_cols_check(k->cols);
++      fr_t2_band(k);
++   }
++}
++
++static uint32_t fr_more(uint32_t m2); /* fr_journal.c */
++#endif
++
+ /* ---------------------------------------------------------------- *
+  * the band
+  * ---------------------------------------------------------------- */
+@@ -3651,6 +3705,7 @@
+    int t;
+    for (t = 0; t < FR_FUZZ; t++)
+    {
++      uint32_t cs;
+       int r, aim = 0;
+       uint32_t va = 0, vw = 0;
+       uint16_t vo = 0;
+@@ -3697,6 +3752,8 @@
+       memcpy(fr_fz_t2cols, fr_g.s.t2cols, sizeof(fr_fz_t2cols));
+       fr_fz_t2op = fr_g.s.t2op;
+       fr_fz_t2ok = fr_t2ok;
++      cs = fr_csync;
++      fr_csync = 0; /* 0036: a trial has colours of its own */
+       if (!aim)
+          fr_fuzz_perturb(starty, endy);
+       fr_st_fz_try++;
+@@ -3741,6 +3798,7 @@
+       memcpy(fr_g.s.t2cols, fr_fz_t2cols, sizeof(fr_fz_t2cols));
+       fr_g.s.t2op = fr_fz_t2op;
+       fr_t2ok = fr_fz_t2ok;
++      fr_csync = cs;
+       if (vw)
+          fr_fz_vram(va, vo);
+       if (aim)
+@@ -3856,7 +3914,7 @@
+ 
+ /* Inline in S9xUpdateScreenRange: the commonest refusals without a call
+  * (BG modes 2-7, the colour window, the cost clause, a sparse strip). */
+-static FR_AI int fr_gate(uint32_t starty)
++static FR_AI int fr_gate(uint32_t starty, uint32_t endy, bool more)
+ {
+ #ifdef FR_M2
+    if (PPU.BGMode > 2)
+@@ -3886,8 +3944,11 @@
+       {
+ #ifndef FR_PLAIN
+          /* no colour math: the renderer's run drawers are as fast as the
+-          * compositor there (r10 cost model), but not its mosaic (0035) */
+-         return PPU.Mosaic > 1 && (Memory.FillRAM [0x2106] & GFX.r212c & 0x0f);
++          * compositor there (r10 cost model), but not its mosaic (0035), nor
++          * for a few lines where the compositor goes on over the journal
++          * (0036) and does so for a while (S9xUpdateScreenRange: eight
++          * entries), or is at work already (fr_more) */
++         return (more && endy - starty < 16) || (PPU.Mosaic > 1 && (Memory.FillRAM [0x2106] & GFX.r212c & 0x0f));
+ #endif
+          uint8_t* const c = &fr_g.s.sparse [(starty >> 3) & 31];
+          if (*c)
+diff -ruN a/source/fr_journal.c b/source/fr_journal.c
+--- a/source/fr_journal.c
++++ b/source/fr_journal.c
+@@ -24,10 +24,11 @@
+ #define FR_JRN_COL   0x100             /* reg: 0x100 | i colour i, else $2100 + reg */
+ #define FR_JRN_FIXED 0x32              /* a range ends, nothing to put back (S9xFixedLine has the colours) */
+ #define FR_JRN_SPLIT 0x8000            /* a range ends before this write */
+-typedef struct
++typedef struct sf_jrn
+ {
+    uint16_t line, reg, val;
+ } sf_jrn_t;
++_Static_assert(sizeof(sf_jrn_t) == 6, "S9xUpdateScreenRange counts entries (fr_gate)");
+ /* The renderer takes one fixed colour for a whole range (f: &FillRAM [0x2100]); else every line has its own (S9xFixedLine). */
+ #define SF_ONE_FIXED(f) ((((f) [0x31] & 0x1f) && PPU.BGMode > 1) || ((f) [0x33] & 8))
+ sf_jrn_t S9xJrn [FR_JRN_N] __attribute__((common, aligned(32))); /* placed after all other data */
+@@ -318,14 +319,82 @@
+       e->val = PPU.CGDATA [i];
+       PPU.CGDATA [i] = (uint16_t) v; /* (IPPU.ColorsChanged is set since the write) */
+       sf_col_written(i);
++      if (fr_csync == 2)
++         fr_col_patch(i); /* 0036 */
+    }
+    else if (r != FR_JRN_FIXED)
+    {
+       e->val = Memory.FillRAM [0x2100 + r];
+       S9xRegSet(r, v);
++      if (r == 0 && fr_csync)
++         fr_csync = 1; /* 0036: another brightness: all colours */
+    }
+ }
+ 
++/* 0036: the compositor's line loop has drawn a range up to the entry fr_g.s.ev, which ends it, with the set-up of fr_draw_t
++ * for m2.  The entries go in here, as sf_jrn_replay would do it, and when the same function can draw the next range too it
++ * goes on instead of coming back through sf_update_screen and S9xUpdateScreenRange, whose work for the new range is done
++ * here.  Returns the range's last line | 1 << 16 when only colours have changed (all that was set up holds, the tables have
++ * followed: fr_col_patch), | 2 << 16 when it has to be set up again, or 0: the replay goes on from fr_g.s.ev. */
++#ifdef FR_DIFF
++static uint32_t sf_more_n [2];
++#endif
++static uint32_t __attribute__((noinline)) fr_more(uint32_t m2)
++{
++   const uint8_t* const f = &Memory.FillRAM [0x2100];
++   const sf_jrn_t* const end = fr_g.s.ev_end;
++   sf_jrn_t* e = fr_g.s.ev;
++   const uint32_t y = IPPU.CurrentLine;
++   uint32_t to, last, regs = 0;
++
++   if (e == end)
++      return 0; /* that was the last range */
++   do
++   {
++      regs |= ~e->reg & FR_JRN_COL;
++      sf_jrn_swap(e);
++      e++;
++   } while (e != end && (!(e->reg & FR_JRN_SPLIT) || e->line == y));
++   fr_g.s.ev = e;
++   to = e == end ? fr_g.s.ev_to : e->line;
++   if (to <= y || y >= PPU.ScreenHeight)
++      return 0;
++   last = (to > PPU.ScreenHeight ? PPU.ScreenHeight : to) - 1;
++   if (regs || PPU.ForcedBlanking)
++   {
++      GFX.r2131 = f [0x31];
++      GFX.r212c = f [0x2c];
++      GFX.r212d = f [0x2d];
++      GFX.r2130 = f [0x30];
++      S9X_COLS_CHECK();
++      if (PPU.RecomputeClipWindows)
++      {
++         ComputeClipWindows();
++         PPU.RecomputeClipWindows = false;
++      }
++      if (!PPU.ForcedBlanking)
++      {
++         if (m2 != (PPU.BGMode == 7 ? 2u : PPU.BGMode == 2 ? 1u : PPU.BGMode < 2 ? 0u : 3u) ||
++             (y < S9xFixedFrom && SF_ONE_FIXED(f)) ||
++#ifndef FR_DIFF
++             !fr_gate(y, last, true) ||
++#endif
++             fr_reason(y, last) != FR_OK)
++            return 0;
++      }
++      regs = 1;
++   }
++   GFX.StartY = y;
++   GFX.EndY = last;
++   PPU.RangeTimeOver |= GFX.OBJLines [last].RTOFlags;
++   IPPU.CurrentLine = to;
++   fr_g.s.w_lines += last - y + 1; /* 0030 (a range that goes on is none of w_fl) */
++#ifdef FR_DIFF
++   sf_more_n [regs != 0]++;
++#endif
++   return last | (regs ? 2u << 16 : 1u << 16);
++}
++
+ /* The lines [PreviousLine, CurrentLine) of a frame with entries. */
+ static void sf_jrn_band(void)
+ {
+@@ -359,34 +428,69 @@
+ #endif
+ }
+ 
+-/* Draws every range that an entry ends, then the lines up to CurrentLine. */
+-static void __attribute__((noinline)) sf_jrn_replay(void)
+-{
+-   const uint32_t n = S9xFlushSegs, cur = IPPU.CurrentLine;
+-   sf_jrn_t* e;
++#ifdef FR_DIFF
++static bool sf_more_try(sf_jrn_t* e, sf_jrn_t* end, uint32_t cur);
++static void sf_more_check(const sf_jrn_t* e, bool done);
++#endif
+ 
+-   S9xFlushSegs = 0;
+-   for (e = &S9xJrn [n]; e-- != S9xJrn; )
+-      sf_jrn_swap(e);
+-   for (e = S9xJrn; e != &S9xJrn [n]; e++)
++/* The entries e .. end go in: draws every range that one of them ends, then the lines up to cur. */
++static void sf_jrn_walk(sf_jrn_t* e, sf_jrn_t* end, uint32_t cur)
++{
++   fr_csync = 1; /* 0036 */
++   while (e != end)
+    {
++#ifdef FR_DIFF
++      sf_more_check(e, false);
++#endif
+       if ((e->reg & FR_JRN_SPLIT) && e->line != IPPU.PreviousLine)
+       {
+          IPPU.CurrentLine = e->line;
+ #ifdef FR_DIFF
++         sf_more_try(e, end, cur);
+          sf_jrn_at = e - S9xJrn + 1;
+-#endif
+          sf_jrn_band();
++#else
++         /* 0036: the compositor may go on past e (not where one fixed colour serves this range only: sf_jrn_band) */
++         if (e->line > IPPU.PreviousLine && !((uint32_t) IPPU.PreviousLine < S9xFixedFrom && SF_ONE_FIXED(Memory.FillRAM + 0x2100)))
++            fr_g.s.ev = e;
++         fr_g.s.ev_end = end;
++         fr_g.s.ev_to = cur;
++         sf_jrn_band();
++         if (fr_g.s.ev)
++         {
++            e = fr_g.s.ev;
++            fr_g.s.ev = NULL;
++            continue;
++         }
++#endif
+       }
+-      sf_jrn_swap(e);
++      sf_jrn_swap(e++);
+    }
+    IPPU.CurrentLine = cur;
+ #ifdef FR_DIFF
++   sf_more_check(e, false);
+    sf_jrn_at = 0;
+-   sf_jt [JT_REPLAY]++;
+ #endif
+    if (IPPU.PreviousLine != cur)
+       sf_jrn_band();
++   fr_csync = 0;
++#ifdef FR_DIFF
++   sf_more_check(e, true);
++#endif
++}
++
++static void __attribute__((noinline)) sf_jrn_replay(void)
++{
++   sf_jrn_t* const end = &S9xJrn [S9xFlushSegs];
++   sf_jrn_t* e;
++
++   S9xFlushSegs = 0;
++   for (e = end; e-- != S9xJrn; )
++      sf_jrn_swap(e);
++#ifdef FR_DIFF
++   sf_jt [JT_REPLAY]++;
++#endif
++   sf_jrn_walk(S9xJrn, end, IPPU.CurrentLine);
+ }
+ 
+ #ifdef FR_DIFF
+@@ -496,8 +600,11 @@
+       sf_jd [n] = sf_jrn_digest(a, S9xJrn [n].line);
+ }
+ 
++static bool sf_fuzzing;
+ static void sf_jrn_check(void)
+ {
++   if (sf_fuzzing)
++      return;
+    sf_jt [JT_BAND]++;
+    if (sf_jrn_at && sf_jd [sf_jrn_at - 1] == 2)
+       sf_jt [JT_LATE]++;
+@@ -538,9 +645,261 @@
+    memcpy(IPPU.Clip, old, sizeof(old));
+ }
+ 
++/* 0036, test builds.  Before the range that e ends is drawn the usual way, the compositor draws it and goes on over the
++ * entries as far as it can (fr_more).  Then all is put back, the walk draws the same ranges one by one (each compared with
++ * the renderer's), and where the compositor had stopped the two pictures and states are compared. */
++static fr_snap_t sf_m0, sf_mn;
++static sf_jrn_t* sf_m_to;             /* the entry where it stopped */
++static uint32_t sf_m_line, sf_m_a;
++static uint32_t sf_mt [5];
++enum { MT_TRY, MT_LONG, MT_MORE, MT_BAD, MT_LINES };
++
++/* What a range that is not drawn yet may or may not have made ready. */
++static void sf_more_settle(void)
++{
++   const uint8_t* const f = &Memory.FillRAM [0x2100];
++   S9X_COLS_CHECK();
++   if (PPU.RecomputeClipWindows)
++   {
++      ComputeClipWindows();
++      PPU.RecomputeClipWindows = false;
++   }
++   GFX.r2131 = f [0x31];
++   GFX.r212c = f [0x2c];
++   GFX.r212d = f [0x2d];
++   GFX.r2130 = f [0x30];
++   GFX.StartY = GFX.EndY = 0;
++}
++
++static bool sf_more_try(sf_jrn_t* e, sf_jrn_t* end, uint32_t cur)
++{
++   const uint32_t w = fr_g.s.w_lines, a = IPPU.PreviousLine;
++   const uint8_t cb = S9xColsBright;
++   sf_jrn_t* q;
++   bool took;
++#ifdef FR_FUZZ
++   return false; /* a trial's VRAM changes between the two drawings (gfx.c) */
++#endif
++   if (sf_m_to || e->line <= IPPU.PreviousLine || GFX.Pseudo ||
++       ((uint32_t) IPPU.PreviousLine < S9xFixedFrom && SF_ONE_FIXED(Memory.FillRAM + 0x2100)))
++      return false;
++   sf_mt [MT_TRY]++;
++   fr_dy0 = 0;
++   fr_dy1 = 239;
++   fr_save(&sf_m0);
++   fr_g.s.ev = e;
++   fr_g.s.ev_end = end;
++   fr_g.s.ev_to = cur;
++   sf_whole = 1;
++   S9xUpdateScreenRange();
++   took = sf_whole == 1 && fr_g.s.ev && fr_g.s.ev != e;
++   sf_whole = 0;
++   q = fr_g.s.ev;
++   fr_g.s.ev = NULL;
++   if (took)
++   {
++      sf_mt [MT_LONG]++;
++      sf_mt [MT_MORE] += q - e;
++      sf_mt [MT_LINES] += IPPU.PreviousLine - a;
++      sf_m_to = q;
++      sf_m_line = IPPU.PreviousLine;
++      sf_m_a = a;
++      sf_more_settle();
++      fr_dy0 = 0;
++      fr_dy1 = 239;
++      fr_save(&sf_mn);
++      while (q-- != e)
++         sf_jrn_swap(q);
++   }
++   fr_dy0 = 0;
++   fr_dy1 = 239;
++   fr_load(&sf_m0);
++   S9xColsBright = cb;
++   fr_csync = 1;
++   fr_g.s.w_lines = w;
++   return took;
++}
++
++static void sf_more_check(const sf_jrn_t* e, bool done)
++{
++   uint64_t bad = fr_st_bad_bands;
++   if (!sf_m_to || e < sf_m_to || (e == sf_m_to && (uint32_t) IPPU.PreviousLine != sf_m_line && !done))
++      return;
++   if (e != sf_m_to || (uint32_t) IPPU.PreviousLine != sf_m_line)
++   {
++      printf("more: BAD the walk did not stop at line %u\n", sf_m_line);
++      sf_mt [MT_BAD]++;
++      sf_m_to = NULL;
++      return;
++   }
++   {
++      const uint32_t cl = IPPU.CurrentLine;
++      const uint32_t r1 = GFX.r2131, r2 = GFX.r212c, r3 = GFX.r212d, r4 = GFX.r2130, sy = GFX.StartY, ey = GFX.EndY;
++      IPPU.CurrentLine = sf_m_line;
++      sf_m_to = NULL;
++      sf_more_settle();
++      fr_dy0 = 0;
++      fr_dy1 = 239;
++      fr_band_starty = sf_m_a;
++      fr_band_endy = sf_m_line - 1;
++      fr_save(&fr_so);
++      fr_sn = sf_mn;
++      fr_sn.ippu.CurrentLine = sf_m_line;
++      fr_compare();
++      GFX.r2131 = r1; GFX.r212c = r2; GFX.r212d = r3; GFX.r2130 = r4; GFX.StartY = sy; GFX.EndY = ey;
++      IPPU.CurrentLine = cl;
++   }
++   if (fr_st_bad_bands != bad)
++   {
++      if (sf_mt [MT_BAD]++ < 5)
++         printf("more: BAD lines %u-%u\n", sf_m_a, sf_m_line - 1);
++   }
++}
++
++static void __attribute__((destructor)) sf_more_report(void)
++{
++   printf("more: tried %u, ranges that went on %u over %u entries, %u lines, by colours only %u, set up again %u, bad %u\n",
++          sf_mt [MT_TRY], sf_mt [MT_LONG], sf_mt [MT_MORE], sf_mt [MT_LINES], sf_more_n [0], sf_more_n [1], sf_mt [MT_BAD]);
++}
++
+ static void __attribute__((destructor)) sf_jrn_report(void)
+ {
+    printf("jrn: replays %u entries %u ranges %u longest %u full %u late %u: bad state %u, bad colours %u, bad windows %u\n",
+           sf_jt [JT_REPLAY], sf_jt [JT_ENTRY], sf_jt [JT_BAND], sf_jt [JT_MAX], sf_jt [JT_FULL], sf_jt [JT_LATE], sf_jt [JT_BAD], sf_jt [JT_BADCOL], sf_jt [JT_BADCLIP]);
+ }
+ #endif
++
++#ifdef FR_EVFUZZ
++/* 0036, with FR_DIFF: before the lines that wait are drawn, FR_EVFUZZ times: random registers, a random journal over those
++ * lines, and the walk over it, with all its comparisons; then everything is put back. */
++static fr_snap_t sf_f0;
++static sf_jrn_t sf_fj [FR_JRN_N];
++static uint32_t sf_ft;
++static uint32_t sf_fz = 0x6b43a9b5u;
++static uint32_t sf_fzr(void)
++{
++   sf_fz ^= sf_fz << 13;
++   sf_fz ^= sf_fz >> 17;
++   sf_fz ^= sf_fz << 5;
++   return sf_fz >> 3;
++}
++
++static uint32_t sf_fz_reg(uint32_t kind)
++{
++   static const uint8_t any [] = { 0, 5, 5, 6, 7, 8, 9, 0xa, 0xb, 0xc, 0x1a, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b,
++                                   0x2c, 0x2c, 0x2d, 0x2d, 0x2e, 0x2f, 0x30, 0x30, 0x31, 0x31, 0x31, 0x32 };
++   const uint32_t q = sf_fzr();
++   if (kind == 3)
++      kind = (q & 0xf00) ? 0 : 2;
++   if (kind == 0)
++      return FR_JRN_COL | ((q & 0x3000) == 0x3000 ? 0 : (q & 0x4000) ? q & 0xff : (q & 0xf) | (q & 0x10 ? 0xc0 : 0));
++   if (kind == 1)
++      return 0x26 + (q & 3);
++   return (q & 0x700) ? any [q & 31] : FR_JRN_COL | ((q >> 12) & 0xff);
++}
++
++static uint32_t sf_fz_val(uint32_t r)
++{
++   static const uint8_t modes [16] = { 0, 1, 1, 1, 9, 9, 2, 2, 7, 7, 1, 0, 9, 3, 4, 7 };
++   static const uint8_t edge [8] = { 0, 1, 7, 8, 128, 249, 254, 255 };
++   const uint32_t q = sf_fzr();
++   if (r & FR_JRN_COL)
++      return (q & 0x70000) ? q & 0x7fff : 0;
++   switch (r)
++   {
++   case 0:    return (q & 0xf00) == 0xf00 ? 0x80 | (q & 15) : q & 15;
++   case 5:    return modes [q & 15] | ((q >> 4) & ((q & 0x1000) ? 0xf0 : 0));
++   case 6:    return (q & 0x300) ? 0 : q & 0xff;
++   case 0x26: case 0x27: case 0x28: case 0x29: return (q & 0x300) ? q & 0xff : edge [q & 7];
++   case 0x2c: case 0x2d: return (q & 0x300) ? (q & 0x1f) | 1 : q & 0x1f;
++   case 0x30: return q & ((q & 0xf00) ? 0xf2 : 0xf3);
++   case FR_JRN_FIXED: return 0;
++   default:   return q & 0xff;
++   }
++}
++
++static void sf_ev_fuzz(void)
++{
++   uint8_t* const f = &Memory.FillRAM [0x2100];
++   uint8_t regs [0x34];
++   static uint16_t fixed [256];
++   const uint32_t a = IPPU.PreviousLine, b = IPPU.CurrentLine, segs = S9xFlushSegs, from = S9xFixedFrom;
++   const uint32_t wl = fr_g.s.w_lines, wf = fr_g.s.w_fl;
++   uint8_t cb;
++   int t;
++   if (b < a + 2 || b > PPU.ScreenHeight || !sf_segment_ok() || SF_LATE || (f [0x33] & 8))
++      return;
++   if (IPPU.OBJChanged)
++      S9xSetupOBJ();
++   cb = S9xColsBright;
++   memcpy(sf_fj, S9xJrn, sizeof(S9xJrn));
++   memcpy(regs, f, sizeof(regs));
++   memcpy(fixed, S9xFixedLine, sizeof(fixed));
++   fr_dy0 = 0;
++   fr_dy1 = 239;
++   fr_save(&sf_f0);
++   sf_fuzzing = true;
++   S9xFlushSegs = 0;
++   for (t = 0; t < FR_EVFUZZ; t++)
++   {
++      const uint32_t kind = sf_fzr() & 3, step = 1 + (sf_fzr() & 7), n = 1 + (sf_fzr() & ((sf_fzr() & 3) ? 15 : 63));
++      uint32_t i, y = a + 1, k = 0;
++      sf_ft++;
++      for (i = 0; i < 12; i++)
++      {
++         const uint32_t r = sf_fz_reg(2);
++         if (!(r & FR_JRN_COL) && r != FR_JRN_FIXED && r != 0)
++            S9xRegSet(r, sf_fz_val(r));
++      }
++      if (PPU.ForcedBlanking && (sf_fzr() & 7))
++         S9xRegSet(0, 15);
++      if (sf_fzr() & 1)
++         f [0x31] = (uint8_t) (sf_fzr() | 0x20 | (1 << (sf_fzr() % 3)));
++      if (!(sf_fzr() & 3))
++      {
++         /* lines with their own fixed colours */
++         uint32_t c = sf_fzr() & 0x7fff;
++         S9xFixedFrom = a + 1 + sf_fzr() % (b - a);
++         for (i = a; i < S9xFixedFrom; i++)
++         {
++            if (!(sf_fzr() & 3))
++               c = sf_fzr() & 0x7fff;
++            S9xFixedLine [i] = (uint16_t) c;
++         }
++      }
++      else
++         S9xFixedFrom = 0;
++      while (k < n && y < b)
++      {
++         const uint32_t r = sf_fz_reg(kind);
++         S9xJrn [k].line = (uint16_t) y;
++         S9xJrn [k].reg = (uint16_t) (r | ((sf_fzr() & 7) ? FR_JRN_SPLIT : 0));
++         S9xJrn [k].val = (uint16_t) sf_fz_val(r);
++         k++;
++         if (sf_fzr() & 3)
++            y += 1 + sf_fzr() % step;
++      }
++      IPPU.ColorsChanged = true; /* as after every write of a colour or the brightness that is recorded */
++      /* now and then lines below the picture, which are none */
++      sf_jrn_walk(S9xJrn, &S9xJrn [k], b == PPU.ScreenHeight && !(sf_fzr() & 3) ? b + 1 + (sf_fzr() & 3) : b);
++      fr_dy0 = 0;
++      fr_dy1 = 239;
++      fr_load(&sf_f0);
++      memcpy(f, regs, sizeof(regs));
++      S9xColsBright = cb;
++      fr_t2ok = 0;
++   }
++   memcpy(S9xFixedLine, fixed, sizeof(fixed));
++   memcpy(S9xJrn, sf_fj, sizeof(S9xJrn));
++   S9xFixedFrom = from;
++   S9xFlushSegs = segs;
++   fr_g.s.w_lines = wl;
++   fr_g.s.w_fl = wf;
++   sf_fuzzing = false;
++}
++
++static void __attribute__((destructor)) sf_fz_report(void)
++{
++   printf("more: random journals %u\n", sf_ft);
++}
++#endif
+diff -ruN a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3731,7 +3731,7 @@
+ #if (defined(FR_STATS) && !defined(FR_STATSGATE)) || defined(FR_DIFF)
+    if (fr_band(starty, endy))
+ #else
+-   if (fr_gate(starty) && fr_band(starty, endy))
++   if (fr_gate(starty, endy, fr_g.s.ev && (const char*) fr_g.s.ev_end - (const char*) fr_g.s.ev >= 8 * 6) && fr_band(starty, endy))
+ #endif
+       goto fr_tail;
+    if (sf_whole)
+@@ -4293,6 +4293,9 @@
+ void S9xUpdateScreen(void)
+ {
+ #ifdef FR_JOURNAL
++#ifdef FR_EVFUZZ
++   sf_ev_fuzz();
++#endif
+    if (S9xFlushSegs)
+       sf_jrn_replay();
+    else
+@@ -4358,7 +4361,7 @@
+ #if defined(FR_ENGINE) && !defined(FR_FUZZ)
+    /* 0029: the compositor needs no scratch strip: the range in one piece
+     * (not in fuzz builds: a trial's VRAM changes between the two drawings) */
+-   if ((first ^ end) & ~(uint32_t) (SF2000_STRIP_LINES - 1))
++   if (((first ^ end) & ~(uint32_t) (SF2000_STRIP_LINES - 1)) || fr_g.s.ev)
+    {
+       rto = PPU.RangeTimeOver;
+ #ifdef FR_DIFF
+@@ -4373,6 +4376,7 @@
+ #endif
+       if (a == 1)
+          return;
++      fr_g.s.ev = NULL; /* 0036: the tile renderer draws this range alone */
+       PPU.RangeTimeOver = rto;
+    }
+ #endif

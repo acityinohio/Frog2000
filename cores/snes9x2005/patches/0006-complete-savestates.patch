@@ -1,0 +1,1338 @@
+Frog2000 0006: complete save states (state ABI 3).
+
+Licence: this patch is distributed under the Snes9x licence of the tree it
+applies to (see copyright).
+
+Touches only the state code and the variables it needs to reach:
+libretro.c (retro_serialize_size, retro_serialize, retro_unserialize),
+source/fxemu.c/.h (GSU state), source/dsp1.c/.h (DSP-1 state), and three
+statics moved to file scope with accessors (no change to what the code
+does): apu.c KeyOn/KeyOnPrev, soundux.c MixOutputPrev, ppu.c last_p1.
+Applies on top of 0001-0005; it needs none of them (on the frontend
+patches alone it applies with line offsets).
+
+  fxemu.c  S9xFxStateSize/Save/Load: every data field of FxRegs_s (R0-R15,
+           COLR, POR, SFR and the flag helpers, PBR/ROMBR/RAMBR/CBR/SCBR,
+           SCMR mode and previous mode, Dreg/Sreg as register numbers, the
+           ROM buffer and pipe, last RAM address, cache flag, counters,
+           screen pointers as GSU RAM offsets, bank pointers as bank-table
+           indices, the plot/rpix handlers as table indices) plus the four
+           per-session PLOT entries of fx_apfOpcodeTable.  The cache
+           contents, GSU RAM and the register mirror live in SRAM and
+           FillRAM, saved already.  The configuration fields set by
+           S9xInitSuperFX are not saved.
+  dsp1.c   S9xDSPStateSize/Save/Load: the DSP1 struct and every static and
+           global variable of the DSP-1/2/4 emulators (dsp1emu.c, dsp2emu.c,
+           dsp4emu.c, all included into dsp1.c), from a table.
+  libretro.c  a new state format: header (magic "FG9S", FROGOS_STATE_ABI,
+           size), upstream's blocks, then the echo delay line, the FIR
+           history and its ring position (Z), the noise generator, GSU,
+           DSP, the frame-to-frame part of IPPU (including the cached
+           window clip lists IPPU.Clip), OpenBus, the audio-sample
+           accumulator, the deferred key-on masks, the low-pass history,
+           the Justifier read state, the frameskip counter, and every
+           stored host pointer in a layout-independent form: a buffer and
+           an offset inside it (inside-the-buffer matches before
+           end-of-buffer matches), CPU.PCBase as PC - PCBase (PCBase is
+           often outside every buffer, e.g. SRAM - 0x6000 while code runs
+           from the HiROM SRAM or GSU RAM window), HDMA table pointers as an
+           offset from their base.  Loading runs upstream's fix-ups and
+           then re-imposes the saved values, so a loaded run equals the
+           run that was saved, in a process whose buffers sit anywhere
+           (test/determinism.sh, test/sramexec.sh).  The size is the same
+           for every ROM; states of another ABI (ABI 2 stored PCBase by
+           whichever buffer it happened to fall in) or upstream's raw
+           format are refused.  build.sh reads FROGOS_STATE_ABI for the
+           core's .info.
+
+--- a/libretro.c
++++ b/libretro.c
+@@ -828,142 +828,500 @@
+    S9xSoftReset();
+ }
+ 
+-size_t retro_serialize_size(void)
++/* Frog2000 0006: complete save states (state ABI 3).
++ *
++ * Upstream's state (raw images of CPU, ICPU, PPU, DMA, VRAM, RAM, SRAM,
++ * FillRAM, APU, IAPU, SPC700 RAM, SoundData, SA1, s7r, rtc_f9) lost the GSU
++ * internals (COLR, POR, the cache flag, the pipe, ...), the whole DSP-1
++ * emulation, the echo delay line, the FIR history and its position, the
++ * noise generator, OpenBus, the internal PPU state not in PPU (HDMA mask,
++ * VRAM read latch, frame counter, joypad latches, the cached window clip
++ * lists), the frontend's audio-sample accumulator, the deferred key-on
++ * masks, the low-pass history, the Justifier read state, and stored host
++ * pointers that are wrong in a new process.  Loading also ran fix-ups that
++ * overwrite saved values (event scheduler, lazy flags, sound channels).  So
++ * a run that was saved and loaded diverged from one that was not.
++ *
++ * This format stores all of that, with every host pointer in a form that
++ * does not depend on where the buffers are (a buffer and an offset; CPU
++ * PCBase, often below its buffer, as its distance from PC; HDMA table
++ * pointers as an offset from their base; GSU screen and bank pointers as
++ * GSU RAM offsets and bank-table indices), and re-imposes the saved values
++ * after the fix-ups, so "save, load, run" equals "run" in any process
++ * (test/determinism.sh: same, shifted and gapped buffer layouts).  ABI 3:
++ * ABI 2 stored PCBase by the buffer it happened to fall in.  The size is
++ * the same for every ROM.  A state starts with FROGOS_STATE_MAGIC and
++ * FROGOS_STATE_ABI; states of another ABI (or upstream's raw states, which
++ * have another size) are refused.  The ABI is reported in the core's .info
++ * (build.sh reads FROGOS_STATE_ABI from this file). */
++#include "fxemu.h"
++#include "dsp1.h"
++
++#define FROGOS_STATE_ABI 3
++#define FROGOS_STATE_MAGIC 0x53394746u /* "FG9S" */
++
++extern uint8_t* HDMAMemPointers [8];
++extern uint8_t* HDMABasePointers [8];
++extern int32_t Echo [24000];
++extern int32_t Loop [16];
++extern uint32_t Z;
++extern int32_t EchoBuffer [SOUND_BUFFER_SIZE];
++extern uint32_t justifiers;
++extern uint8_t in_bit;
++extern bool S9xJustifierGetLastP1(void);
++extern void S9xJustifierSetLastP1(bool v);
++
++typedef struct
++{
++   uint32_t magic;
++   uint32_t abi;
++   uint32_t size;
++   uint32_t reserved;
++} FrogStateHeader;
++
++/* the parts of InternalPPU that carry state from one frame to the next */
++typedef struct
++{
++   uint32_t HDMA;
++   uint32_t FirstVRAMRead;
++   uint32_t FrameCount;
++   uint32_t DoubleHeightPixels;
++   uint32_t Interlace;
++   uint32_t DoubleWidthPixels;
++   uint32_t HalfWidthPixels;
++   int32_t  RenderedScreenHeight;
++   int32_t  RenderedScreenWidth;
++   int32_t  PreviousLine;
++   int32_t  CurrentLine;
++   int32_t  Controller;
++   uint32_t Joypads [5];
++   uint32_t SuperScope;
++   uint32_t Mouse [2];
++   int32_t  PrevMouseX [2];
++   int32_t  PrevMouseY [2];
++   ClipData Clip [2];   /* the window clip lists, recomputed only when PPU.RecomputeClipWindows */
++} FrogStateIPPU;
++
++typedef struct
++{
++   uint32_t PC;              /* region reference: see st_ref */
++   uint32_t PCOffset;        /* CPU.PC - CPU.PCBase; 0xffffffff = PC not stored */
++   uint32_t PCAtOpcodeStart;
++   uint32_t WaitAddress;
++   uint32_t Opcodes;         /* ICPU.S9xOpcodes: 0 E1, 1 M1X1, 2 M1X0, 3 M0X1, 4 M0X0 */
++   uint32_t HDMAMem [8];
++   uint32_t HDMABase [8];
++   uint32_t HDMAMemOffset [8];  /* 1 + HDMAMemPointers - HDMABasePointers, or 0: HDMAMem holds a reference */
++   uint32_t ChannelBlock [8];   /* SoundData.channels[i].block: 0 NULL, 1 its decoded[] */
++   uint32_t ChannelEcho [8];    /* .echo_buf_ptr: 0 NULL, 1 EchoBuffer */
++   uint32_t OpenBus;
++   float    AudioAccumulator;
++   uint32_t FirIndex;        /* Z: the echo FIR history (Loop) ring position */
++   uint32_t KeyOn;           /* S9xSetAPUDSP's deferred key-on masks */
++   uint32_t KeyOnPrev;
++   int32_t  MixOutputPrev [2];  /* the low-pass filter history */
++   uint32_t Justifiers;      /* the Justifier serial-read state */
++   uint32_t JustifierInBit;
++   uint32_t JustifierLastP1;
++   uint32_t FrameskipCounter;
++} FrogStateMisc;
++
++typedef struct
++{
++   uint32_t Flags;
++   uint32_t NMIActive;
++   uint32_t IRQActive;
++   uint32_t WaitingForInterrupt;
++   uint32_t op1, op2, arithmetic_op;
++   uint64_t sum;
++   uint32_t overflow;
++   SSA1Registers Registers;
++} FrogStateSA1;
++
++/* Host pointers as (region << 24 | offset); 0 = NULL; 0xffffffff = outside
++ * every region (restored as NULL).  The ROM region starts at FillRAM (the
++ * first 32 KiB of the ROM allocation) and also covers the PCBase values of
++ * the ROM map, which point up to 32 KiB below a block. */
++#define ST_REGIONS 6
++static uint8_t* st_base(int r, uint32_t* size)
++{
++   switch (r)
++   {
++   case 1: *size = 0x20000; return Memory.RAM;
++   case 2: *size = 0x20000; return Memory.SRAM;
++   case 3: *size = 0x10000; return Memory.VRAM;
++   case 4: *size = 0x8000 + MAX_ROM_SIZE + 0x200; return Memory.FillRAM;
++   case 5: *size = 0x80000; return Memory.BSRAM;
++   default: *size = 0; return NULL;
++   }
++}
++
++static uint32_t st_ref(const uint8_t* p)
++{
++   int r, end;
++   if (!p)
++      return 0;
++   /* a pointer inside a buffer first, then one just past its end: the
++    * buffers are separate allocations, so "inside" is unambiguous whatever
++    * the layout, and an end pointer never shadows the next buffer's start */
++   for (end = 0; end < 2; end++)
++      for (r = 1; r < ST_REGIONS; r++)
++      {
++         uint32_t size;
++         const uint8_t* b = st_base(r, &size);
++         if (b && p >= b && (end ? p == b + size : p < b + size))
++            return ((uint32_t) r << 24) | (uint32_t) (p - b);
++      }
++   /* PCBase of a ROM/RAM block can sit below the buffer (Map entries are
++    * "&ROM[x] - 0x8000"); keep those as offsets from FillRAM - 0x8000 */
++   if (Memory.FillRAM && p >= Memory.FillRAM - 0x8000 && p < Memory.FillRAM)
++      return (6u << 24) | (uint32_t) (p - (Memory.FillRAM - 0x8000));
++   if (Memory.RAM && p >= Memory.RAM - 0x8000 && p < Memory.RAM)
++      return (7u << 24) | (uint32_t) (p - (Memory.RAM - 0x8000));
++   return 0xffffffffu;
++}
++
++static uint8_t* st_ptr(uint32_t ref)
++{
++   uint32_t size, r = ref >> 24, off = ref & 0xffffff;
++   uint8_t* b;
++   if (ref == 0 || ref == 0xffffffffu)
++      return NULL;
++   if (r == 6)
++      return Memory.FillRAM - 0x8000 + off;
++   if (r == 7)
++      return Memory.RAM - 0x8000 + off;
++   b = st_base((int) r, &size);
++   return (b && off <= size) ? b + off : NULL;
++}
++
++static uint32_t st_opcodes_index(const SOpcodes* t)
++{
++   if (t == S9xOpcodesM1X1) return 1;
++   if (t == S9xOpcodesM1X0) return 2;
++   if (t == S9xOpcodesM0X1) return 3;
++   if (t == S9xOpcodesM0X0) return 4;
++   return 0;
++}
++
++static SOpcodes* st_opcodes(uint32_t i)
++{
++   switch (i)
++   {
++   case 1: return S9xOpcodesM1X1;
++   case 2: return S9xOpcodesM1X0;
++   case 3: return S9xOpcodesM0X1;
++   case 4: return S9xOpcodesM0X0;
++   default: return S9xOpcodesE1;
++   }
++}
++
++/* One description of the layout for saving, loading and sizing: every
++ * section is a fixed-size block, copied from (save) or into (load) the
++ * caller's staging copies below. */
++typedef struct
++{
++   uint8_t*       w;    /* save: write pointer */
++   const uint8_t* r;    /* load: read pointer */
++   size_t         n;    /* bytes so far */
++} StIO;
++
++static void st_io(StIO* io, void* p, size_t n)
++{
++   if (io->w)
++   {
++      memcpy(io->w, p, n);
++      io->w += n;
++   }
++   else if (io->r)
++   {
++      memcpy(p, io->r, n);
++      io->r += n;
++   }
++   io->n += n;
++}
++
++/* staging copies (pointer fields cleared in the copies) */
++static FrogStateHeader st_hdr;
++static SCPUState st_cpu;
++static SICPU st_icpu;
++#ifndef USE_BLARGG_APU
++static SIAPU st_iapu;
++static SSoundData st_sound;
++#endif
++static FrogStateIPPU st_ippu;
++static FrogStateMisc st_misc;
++static FrogStateSA1 st_sa1;
++static uint8_t st_gsu [1024];
++static uint8_t st_dsp [4096];
++
++static size_t st_layout(StIO* io)
+ {
+-   return sizeof(CPU) + sizeof(ICPU) + sizeof(PPU) + sizeof(DMA) +
+-          0x10000 + 0x20000 + 0x20000 + 0x8000 +
++   st_io(io, &st_hdr, sizeof(st_hdr));
++   st_io(io, &st_cpu, sizeof(st_cpu));
++   st_io(io, &st_icpu, sizeof(st_icpu));
++   st_io(io, &PPU, sizeof(PPU));
++   st_io(io, &DMA, sizeof(DMA));
++   st_io(io, Memory.VRAM, 0x10000);
++   st_io(io, Memory.RAM, 0x20000);
++   st_io(io, Memory.SRAM, 0x20000);
++   st_io(io, Memory.FillRAM, 0x8000);
+ #ifndef USE_BLARGG_APU
+-          sizeof(APU) + sizeof(IAPU) + 0x10000 + sizeof(SoundData) +
++   st_io(io, &APU, sizeof(APU));
++   st_io(io, &st_iapu, sizeof(st_iapu));
++   st_io(io, IAPU.RAM, 0x10000);
++   st_io(io, &st_sound, sizeof(st_sound));
++   st_io(io, &so, sizeof(so));
++   st_io(io, Echo, sizeof(Echo));
++   st_io(io, Loop, sizeof(Loop));
+ #else
+-          SPC_SAVE_STATE_BLOCK_SIZE +
++#error "Frog2000 save states: USE_BLARGG_APU is not supported"
+ #endif
+-          sizeof(SA1) + sizeof(s7r) + sizeof(rtc_f9);
++   st_io(io, &st_sa1, sizeof(st_sa1));
++   st_io(io, &s7r, sizeof(s7r));
++   st_io(io, &rtc_f9, sizeof(rtc_f9));
++   st_io(io, st_gsu, S9xFxStateSize());
++   st_io(io, st_dsp, S9xDSPStateSize());
++   st_io(io, &st_ippu, sizeof(st_ippu));
++   st_io(io, &st_misc, sizeof(st_misc));
++   return io->n;
++}
++
++/* staging copies -> live state, with the host pointers rebuilt */
++static void st_apply(uint8_t* apu_ram)
++{
++   int32_t i;
++
++   CPU = st_cpu;
++   CPU.PC = st_ptr(st_misc.PC);
++   /* PCBase is often biased and outside every buffer (SRAM - 0x6000 for
++    * the HiROM SRAM and GSU RAM windows, BWRAM - 0x6000, FillRAM - 0x6000);
++    * PC always points into a buffer, and PC - PCBase does not depend on
++    * where the buffers are */
++   CPU.PCBase = (CPU.PC && st_misc.PCOffset != 0xffffffffu) ? CPU.PC - st_misc.PCOffset : NULL;
++   CPU.PCAtOpcodeStart = st_ptr(st_misc.PCAtOpcodeStart);
++   CPU.WaitAddress = st_ptr(st_misc.WaitAddress);
++   ICPU = st_icpu;
++   ICPU.S9xOpcodes = st_opcodes(st_misc.Opcodes);
++
++   IAPU = st_iapu;
++   IAPU.RAM = apu_ram;
++   IAPU.PC = apu_ram + (uintptr_t) st_iapu.PC;
++   IAPU.DirectPage = apu_ram + (uintptr_t) st_iapu.DirectPage;
++   IAPU.WaitAddress1 = st_iapu.WaitAddress1 ? apu_ram + (uintptr_t) st_iapu.WaitAddress1 - 1 : NULL;
++   IAPU.WaitAddress2 = st_iapu.WaitAddress2 ? apu_ram + (uintptr_t) st_iapu.WaitAddress2 - 1 : NULL;
++
++   SoundData = st_sound;
++   for (i = 0; i < NUM_CHANNELS; i++)
++   {
++      Channel* ch = &SoundData.channels [i];
++      ch->block = st_misc.ChannelBlock [i] ? ch->decoded : NULL;
++      ch->echo_buf_ptr = st_misc.ChannelEcho [i] ? EchoBuffer : NULL;
++   }
++
++   for (i = 0; i < 8; i++)
++   {
++      HDMABasePointers [i] = st_ptr(st_misc.HDMABase [i]);
++      HDMAMemPointers [i] = (st_misc.HDMAMemOffset [i] && HDMABasePointers [i]) ?
++                            HDMABasePointers [i] + (st_misc.HDMAMemOffset [i] - 1) : st_ptr(st_misc.HDMAMem [i]);
++   }
++   OpenBus = (uint8_t) st_misc.OpenBus;
++   audio_samples_accumulator = st_misc.AudioAccumulator;
++   Z = st_misc.FirIndex;
++   S9xAPUSetKeyOn((uint8_t) st_misc.KeyOn, (uint8_t) st_misc.KeyOnPrev);
++   S9xSetMixOutputPrev(st_misc.MixOutputPrev);
++   justifiers = st_misc.Justifiers;
++   in_bit = (uint8_t) st_misc.JustifierInBit;
++   S9xJustifierSetLastP1(st_misc.JustifierLastP1 != 0);
++   frameskip_counter = (uint16_t) st_misc.FrameskipCounter;
++
++   S9xFxStateLoad(st_gsu);
++   S9xDSPStateLoad(st_dsp);
++
++   IPPU.HDMA = (uint8_t) st_ippu.HDMA;
++   IPPU.FirstVRAMRead = st_ippu.FirstVRAMRead != 0;
++   IPPU.FrameCount = st_ippu.FrameCount;
++   IPPU.DoubleHeightPixels = st_ippu.DoubleHeightPixels != 0;
++   IPPU.Interlace = st_ippu.Interlace != 0;
++   IPPU.DoubleWidthPixels = st_ippu.DoubleWidthPixels != 0;
++   IPPU.HalfWidthPixels = st_ippu.HalfWidthPixels != 0;
++   IPPU.RenderedScreenHeight = st_ippu.RenderedScreenHeight;
++   IPPU.RenderedScreenWidth = st_ippu.RenderedScreenWidth;
++   IPPU.PreviousLine = st_ippu.PreviousLine;
++   IPPU.CurrentLine = st_ippu.CurrentLine;
++   IPPU.Controller = st_ippu.Controller;
++   memcpy(IPPU.Joypads, st_ippu.Joypads, sizeof(st_ippu.Joypads));
++   IPPU.SuperScope = st_ippu.SuperScope;
++   memcpy(IPPU.Mouse, st_ippu.Mouse, sizeof(st_ippu.Mouse));
++   memcpy(IPPU.PrevMouseX, st_ippu.PrevMouseX, sizeof(st_ippu.PrevMouseX));
++   memcpy(IPPU.PrevMouseY, st_ippu.PrevMouseY, sizeof(st_ippu.PrevMouseY));
++   memcpy(IPPU.Clip, st_ippu.Clip, sizeof(st_ippu.Clip));
++}
++
++
++size_t retro_serialize_size(void)
++{
++   StIO io = { NULL, NULL, 0 };
++   return st_layout(&io);
+ }
+ 
+ bool retro_serialize(void* data, size_t size)
+ {
++   StIO io = { (uint8_t*) data, NULL, 0 };
+    int32_t i;
+-   uint8_t* buffer = data;
+-   (void) size;
++   size_t need = retro_serialize_size();
++
++   if (!data || size < need || S9xFxStateSize() > sizeof(st_gsu) || S9xDSPStateSize() > sizeof(st_dsp))
++      return false;
+ #ifdef LAGFIX
+    S9xPackStatus();
+-#ifndef USE_BLARGG_APU
+    S9xAPUPackStatus();
+ #endif
+-#endif
+    S9xUpdateRTC();
+    S9xSRTCPreSaveState();
+-   memcpy(buffer, &CPU, sizeof(CPU));
+-   buffer += sizeof(CPU);
+-   memcpy(buffer, &ICPU, sizeof(ICPU));
+-   buffer += sizeof(ICPU);
+-   memcpy(buffer, &PPU, sizeof(PPU));
+-   buffer += sizeof(PPU);
+-   memcpy(buffer, &DMA, sizeof(DMA));
+-   buffer += sizeof(DMA);
+-   memcpy(buffer, Memory.VRAM, 0x10000);
+-   buffer += 0x10000;
+-   memcpy(buffer, Memory.RAM, 0x20000);
+-   buffer += 0x20000;
+-   memcpy(buffer, Memory.SRAM, 0x20000);
+-   buffer += 0x20000;
+-   memcpy(buffer, Memory.FillRAM, 0x8000);
+-   buffer += 0x8000;
+-#ifndef USE_BLARGG_APU
+-   memcpy(buffer, &APU, sizeof(APU));
+-   buffer += sizeof(APU);
+-   memcpy(buffer, &IAPU, sizeof(IAPU));
+-   buffer += sizeof(IAPU);
+-   memcpy(buffer, IAPU.RAM, 0x10000);
+-   buffer += 0x10000;
+-   memcpy(buffer, &SoundData, sizeof(SoundData));
+-   buffer += sizeof(SoundData);
+-#else
+-   S9xAPUSaveState(buffer);
+-   buffer += SPC_SAVE_STATE_BLOCK_SIZE;
+-#endif
++
++   st_hdr.magic = FROGOS_STATE_MAGIC;
++   st_hdr.abi = FROGOS_STATE_ABI;
++   st_hdr.size = (uint32_t) need;
++   st_hdr.reserved = 0;
++
++   memset(&st_misc, 0, sizeof(st_misc));
++   st_cpu = CPU;
++   st_cpu.PC = st_cpu.PCBase = st_cpu.PCAtOpcodeStart = st_cpu.WaitAddress = NULL;
++   st_misc.PC = st_ref(CPU.PC);
++   st_misc.PCOffset = (st_misc.PC != 0 && st_misc.PC != 0xffffffffu) ? (uint32_t) (CPU.PC - CPU.PCBase) : 0xffffffffu;
++   st_misc.PCAtOpcodeStart = st_ref(CPU.PCAtOpcodeStart);
++   st_misc.WaitAddress = st_ref(CPU.WaitAddress);
++
++   st_icpu = ICPU;
++   st_icpu.UNUSED1 = NULL;
++   st_icpu.S9xOpcodes = NULL;
++   st_misc.Opcodes = st_opcodes_index(ICPU.S9xOpcodes);
++
++   st_iapu = IAPU;
++   st_iapu.PC = (uint8_t*) (uintptr_t) (IAPU.PC - IAPU.RAM);
++   st_iapu.RAM = NULL;
++   st_iapu.DirectPage = (uint8_t*) (uintptr_t) (IAPU.DirectPage - IAPU.RAM);
++   st_iapu.WaitAddress1 = IAPU.WaitAddress1 ? (uint8_t*) (uintptr_t) (IAPU.WaitAddress1 - IAPU.RAM + 1) : NULL;
++   st_iapu.WaitAddress2 = IAPU.WaitAddress2 ? (uint8_t*) (uintptr_t) (IAPU.WaitAddress2 - IAPU.RAM + 1) : NULL;
++
++   st_sound = SoundData;
++   for (i = 0; i < NUM_CHANNELS; i++)
++   {
++      Channel* ch = &SoundData.channels [i];
++      st_misc.ChannelBlock [i] = ch->block == NULL ? 0 : ch->block == ch->decoded ? 1 : 2;
++      st_misc.ChannelEcho [i] = ch->echo_buf_ptr == NULL ? 0 : 1;
++      st_sound.channels [i].block = NULL;
++      st_sound.channels [i].echo_buf_ptr = NULL;
++   }
++
++   for (i = 0; i < 8; i++)
++   {
++      st_misc.HDMABase [i] = st_ref(HDMABasePointers [i]);
++      /* S9xDoHDMA uses HDMAMemPointers - HDMABasePointers: keep the
++       * difference exact when both point into the same table */
++      if (HDMAMemPointers [i] && HDMABasePointers [i] && HDMAMemPointers [i] >= HDMABasePointers [i] &&
++          HDMAMemPointers [i] - HDMABasePointers [i] < 0x10000)
++      {
++         st_misc.HDMAMem [i] = 0;
++         st_misc.HDMAMemOffset [i] = 1 + (uint32_t) (HDMAMemPointers [i] - HDMABasePointers [i]);
++      }
++      else
++      {
++         st_misc.HDMAMem [i] = st_ref(HDMAMemPointers [i]);
++         st_misc.HDMAMemOffset [i] = 0;
++      }
++   }
++   st_misc.OpenBus = OpenBus;
++   st_misc.AudioAccumulator = audio_samples_accumulator;
++   st_misc.FirIndex = Z;
++   {
++      uint8_t on, prev;
++      S9xAPUGetKeyOn(&on, &prev);
++      st_misc.KeyOn = on;
++      st_misc.KeyOnPrev = prev;
++   }
++   S9xGetMixOutputPrev(st_misc.MixOutputPrev);
++   st_misc.Justifiers = justifiers;
++   st_misc.JustifierInBit = in_bit;
++   st_misc.JustifierLastP1 = S9xJustifierGetLastP1();
++   st_misc.FrameskipCounter = frameskip_counter;
+ 
+    SA1.Registers.PC = SA1.PC - SA1.PCBase;
+    S9xSA1PackStatus();
++   memset(&st_sa1, 0, sizeof(st_sa1));
++   st_sa1.Flags = SA1.Flags;
++   st_sa1.NMIActive = SA1.NMIActive;
++   st_sa1.IRQActive = SA1.IRQActive;
++   st_sa1.WaitingForInterrupt = SA1.WaitingForInterrupt;
++   st_sa1.op1 = SA1.op1;
++   st_sa1.op2 = SA1.op2;
++   st_sa1.arithmetic_op = SA1.arithmetic_op;
++   st_sa1.sum = SA1.sum;
++   st_sa1.overflow = SA1.overflow;
++   st_sa1.Registers = SA1.Registers;
++
++   S9xFxStateSave(st_gsu);
++   S9xDSPStateSave(st_dsp);
++
++   memset(&st_ippu, 0, sizeof(st_ippu));
++   st_ippu.HDMA = IPPU.HDMA;
++   st_ippu.FirstVRAMRead = IPPU.FirstVRAMRead;
++   st_ippu.FrameCount = IPPU.FrameCount;
++   st_ippu.DoubleHeightPixels = IPPU.DoubleHeightPixels;
++   st_ippu.Interlace = IPPU.Interlace;
++   st_ippu.DoubleWidthPixels = IPPU.DoubleWidthPixels;
++   st_ippu.HalfWidthPixels = IPPU.HalfWidthPixels;
++   st_ippu.RenderedScreenHeight = IPPU.RenderedScreenHeight;
++   st_ippu.RenderedScreenWidth = IPPU.RenderedScreenWidth;
++   st_ippu.PreviousLine = IPPU.PreviousLine;
++   st_ippu.CurrentLine = IPPU.CurrentLine;
++   st_ippu.Controller = IPPU.Controller;
++   memcpy(st_ippu.Joypads, IPPU.Joypads, sizeof(st_ippu.Joypads));
++   st_ippu.SuperScope = IPPU.SuperScope;
++   memcpy(st_ippu.Mouse, IPPU.Mouse, sizeof(st_ippu.Mouse));
++   memcpy(st_ippu.PrevMouseX, IPPU.PrevMouseX, sizeof(st_ippu.PrevMouseX));
++   memcpy(st_ippu.PrevMouseY, IPPU.PrevMouseY, sizeof(st_ippu.PrevMouseY));
++   memcpy(st_ippu.Clip, IPPU.Clip, sizeof(st_ippu.Clip));
+ 
+-   memcpy(buffer, &SA1, sizeof(SA1));
+-   buffer += sizeof(SA1);
+-   memcpy(buffer, &s7r, sizeof(s7r));
+-   buffer += sizeof(s7r);
+-   memcpy(buffer, &rtc_f9, sizeof(rtc_f9));
+-
++   memset(data, 0, size);
++   st_layout(&io);
+    return true;
+ }
+ 
+ bool retro_unserialize(const void* data, size_t size)
+ {
+-   const uint8_t* buffer = data;
+-#ifndef USE_BLARGG_APU
+-   uint8_t* IAPU_RAM_current = IAPU.RAM;
+-   uintptr_t IAPU_RAM_offset;
+-#endif
++   StIO io = { NULL, (const uint8_t*) data, 0 };
++   const FrogStateHeader* h = (const FrogStateHeader*) data;
+    uint32_t sa1_old_flags = SA1.Flags;
+-   SSA1 sa1_state;
++   uint8_t* apu_ram;
++   uint8_t* pc_fix;
++   uint8_t* pcbase_fix;
+ 
+-   if (size != retro_serialize_size())
++   if (!data || size != retro_serialize_size() || S9xFxStateSize() > sizeof(st_gsu) ||
++       S9xDSPStateSize() > sizeof(st_dsp))
++      return false;
++   if (h->magic != FROGOS_STATE_MAGIC || h->abi != FROGOS_STATE_ABI || h->size != size)
+       return false;
+ 
+    S9xReset();
+-   memcpy(&CPU, buffer, sizeof(CPU));
+-   buffer += sizeof(CPU);
+-   memcpy(&ICPU, buffer, sizeof(ICPU));
+-   buffer += sizeof(ICPU);
+-   memcpy(&PPU, buffer, sizeof(PPU));
+-   buffer += sizeof(PPU);
+-   memcpy(&DMA, buffer, sizeof(DMA));
+-   buffer += sizeof(DMA);
+-   memcpy(Memory.VRAM, buffer, 0x10000);
+-   buffer += 0x10000;
+-   memcpy(Memory.RAM, buffer, 0x20000);
+-   buffer += 0x20000;
+-   memcpy(Memory.SRAM, buffer, 0x20000);
+-   buffer += 0x20000;
+-   memcpy(Memory.FillRAM, buffer, 0x8000);
+-   buffer += 0x8000;
+-#ifndef USE_BLARGG_APU
+-   memcpy(&APU, buffer, sizeof(APU));
+-   buffer += sizeof(APU);
+-   memcpy(&IAPU, buffer, sizeof(IAPU));
+-   buffer += sizeof(IAPU);
+-   IAPU_RAM_offset = IAPU_RAM_current - IAPU.RAM;
+-   IAPU.PC += IAPU_RAM_offset;
+-   IAPU.DirectPage += IAPU_RAM_offset;
+-   IAPU.WaitAddress1 += IAPU_RAM_offset;
+-   IAPU.WaitAddress2 += IAPU_RAM_offset;
+-   IAPU.RAM = IAPU_RAM_current;
+-   memcpy(IAPU.RAM, buffer, 0x10000);
+-   buffer += 0x10000;
+-   memcpy(&SoundData, buffer, sizeof(SoundData));
+-   buffer += sizeof(SoundData);
+-#else
+-   S9xAPULoadState(buffer);
+-   buffer += SPC_SAVE_STATE_BLOCK_SIZE;
+-#endif
+-
+-   memcpy(&sa1_state, buffer, sizeof(sa1_state));
+-   buffer += sizeof(sa1_state);
+-
+-   /* SA1 state must be restored 'by hand' */
+-   SA1.Flags               = sa1_state.Flags;
+-   SA1.NMIActive           = sa1_state.NMIActive;
+-   SA1.IRQActive           = sa1_state.IRQActive;
+-   SA1.WaitingForInterrupt = sa1_state.WaitingForInterrupt;
+-   SA1.op1                 = sa1_state.op1;
+-   SA1.op2                 = sa1_state.op2;
+-   SA1.arithmetic_op       = sa1_state.arithmetic_op;
+-   SA1.sum                 = sa1_state.sum;
+-   SA1.overflow            = sa1_state.overflow;
+-   memcpy(&SA1.Registers, &sa1_state.Registers, sizeof(SA1.Registers));
+-
+-   memcpy(&s7r, buffer, sizeof(s7r));
+-   buffer += sizeof(s7r);
+-   memcpy(&rtc_f9, buffer, sizeof(rtc_f9));
++   apu_ram = IAPU.RAM;
+ 
++   /* pass 1: everything in place, then upstream's fix-ups, which rebuild
++    * the derived tables and pointers (ROM speed map, colour tables, sound
++    * frequencies and filter taps, PC base, opcode table, SA-1 maps) */
++   st_layout(&io);
++   st_apply(apu_ram);
++   SA1.Flags = st_sa1.Flags;
++   SA1.NMIActive = st_sa1.NMIActive != 0;
++   SA1.IRQActive = (uint8_t) st_sa1.IRQActive;
++   SA1.WaitingForInterrupt = st_sa1.WaitingForInterrupt != 0;
++   SA1.op1 = (int16_t) st_sa1.op1;
++   SA1.op2 = (int16_t) st_sa1.op2;
++   SA1.arithmetic_op = (int) st_sa1.arithmetic_op;
++   SA1.sum = (int64_t) st_sa1.sum;
++   SA1.overflow = st_sa1.overflow != 0;
++   SA1.Registers = st_sa1.Registers;
+    S9xFixSA1AfterSnapshotLoad();
+    SA1.Flags |= sa1_old_flags & (TRACE_FLAG);
+ 
+@@ -972,16 +1330,29 @@
+    IPPU.OBJChanged = true;
+    CPU.InDMA = false;
+    S9xFixColourBrightness();
+-#ifndef USE_BLARGG_APU
+    S9xAPUUnpackStatus();
+    S9xFixSoundAfterSnapshotLoad();
+-#endif
+    ICPU.ShiftedPB = ICPU.Registers.PB << 16;
+    ICPU.ShiftedDB = ICPU.Registers.DB << 16;
+    S9xSetPCBase(ICPU.ShiftedPB + ICPU.Registers.PC);
+    S9xUnpackStatus();
+    S9xFixCycles();
+    S9xReschedule();
++   pc_fix = CPU.PC;
++   pcbase_fix = CPU.PCBase;
++
++   /* pass 2: the saved values again, over what the fix-ups recompute
++    * differently (event scheduler, memory speed, lazy flags, the sound
++    * channels' decode state, echo buffer size) */
++   io.r = (const uint8_t*) data;
++   io.n = 0;
++   st_layout(&io);
++   st_apply(apu_ram);
++   if (!CPU.PC || !CPU.PCBase)
++   {
++      CPU.PC = pc_fix;
++      CPU.PCBase = pcbase_fix;
++   }
+    return true;
+ }
+ 
+--- a/source/fxemu.c
++++ b/source/fxemu.c
+@@ -293,3 +293,221 @@
+    /* Check for error code */
+    return vCount;
+ }
++
++/* Frog2000 0006: GSU save state (state ABI 3).
++ * Everything FxRegs_s keeps between GSU sessions, which is also everything
++ * the generated GSU cores (gsu_core.S, gsu_cg.c) keep: they hold no state
++ * outside GSU and GSU RAM.  The register file mirror and the 512-byte cache
++ * RAM are FillRAM $3000-$32FF and GSU RAM is Memory.SRAM; both are saved by
++ * retro_serialize.  Pointers are stored as (base, offset) pairs so a state
++ * loads into an instance whose buffers sit at other addresses; the
++ * configuration fields (pvRegisters, pvRam, pvRom, nRamBanks, nRomBanks and
++ * the bank tables) are set by FxReset at ROM load and are not saved. */
++typedef struct
++{
++   uint32_t kind;   /* 0 NULL, 1 offset from GSU RAM (pvRam), 2 offset into the ROM buffer
++                     * (FillRAM .. ROM end), 3 unknown, 4 apvRamBank[off], 5 apvRomBank[off] */
++   int32_t  off;
++} FxStatePtr;
++
++typedef struct
++{
++   uint32_t   avReg[16];
++   uint32_t   vColorReg, vPlotOptionReg, vStatusReg, vPrgBankReg, vRomBankReg, vRamBankReg;
++   uint32_t   vCacheBaseReg, vLastRamAdr;
++   int32_t    Dreg, Sreg;                     /* avReg index, -1 = NULL */
++   uint32_t   vRomBuffer, vPipe;
++   uint32_t   vSign, vZero, vCarry;
++   int32_t    vOverflow;
++   uint32_t   vMode, vPrevMode;
++   FxStatePtr pvScreenBase;
++   FxStatePtr apvScreen[32];
++   int32_t    x[32];
++   uint32_t   vScreenHeight, vScreenRealHeight, vPrevScreenHeight, vScreenSize;
++   int32_t    pfPlot, pfRpix;                 /* fx_apfPlotTable index, -1 = other */
++   FxStatePtr pvRamBank, pvRomBank, pvPrgBank;
++   uint32_t   bCacheActive, vCounter, vInstCount, vSCBRDirty;
++   int32_t    OpcodePlot[4];                  /* fx_apfOpcodeTable[0x04c + 0x100 * i] */
++} FxState;
++
++static FxStatePtr fx_stateRef(const uint8_t* p)
++{
++   FxStatePtr r = { 0, 0 };
++   const uint8_t* rom0 = Memory.FillRAM;
++   if (!p)
++      return r;
++   /* inside a buffer first, then just past its end (layout-independent) */
++   if (GSU.pvRam && p >= GSU.pvRam && p < GSU.pvRam + GSU.nRamBanks * 65536)
++      r.kind = 1;
++   else if (rom0 && p >= rom0 && p < rom0 + 0x8000 + MAX_ROM_SIZE + 0x200)
++      r.kind = 2;
++   else if (GSU.pvRam && p == GSU.pvRam + GSU.nRamBanks * 65536)
++      r.kind = 1;
++   else if (rom0 && p == rom0 + 0x8000 + MAX_ROM_SIZE + 0x200)
++      r.kind = 2;
++   else
++      r.kind = 3;
++   if (r.kind != 3)
++      r.off = (int32_t) (p - (r.kind == 1 ? GSU.pvRam : rom0));
++   return r;
++}
++
++/* The screen pointers are always GSU RAM + offset (fx_readRegisterSpace,
++ * fx_computeScreenPointers), even when SCBR puts them past the end of GSU
++ * RAM: keep the offset, whatever it is. */
++static FxStatePtr fx_stateRamRef(const uint8_t* p)
++{
++   FxStatePtr r = { 0, 0 };
++   if (!p)
++      return r;
++   if (!GSU.pvRam)
++      return fx_stateRef(p);
++   r.kind = 1;
++   r.off = (int32_t) ((intptr_t) p - (intptr_t) GSU.pvRam);
++   return r;
++}
++
++/* The bank pointers are entries of the bank tables (set by FxReset at ROM
++ * load): keep the index. */
++static FxStatePtr fx_stateBankRef(const uint8_t* p, uint8_t* const* tab, int32_t n, uint32_t kind)
++{
++   FxStatePtr r = { 0, 0 };
++   int32_t i;
++   if (!p)
++      return r;
++   for (i = 0; i < n; i++)
++      if (tab[i] == p)
++      {
++         r.kind = kind;
++         r.off = i;
++         return r;
++      }
++   return fx_stateRef(p);
++}
++
++static uint8_t* fx_statePtr(FxStatePtr r)
++{
++   switch (r.kind)
++   {
++   case 1:
++      return GSU.pvRam ? (uint8_t*) ((intptr_t) GSU.pvRam + r.off) : NULL;
++   case 2:
++      return Memory.FillRAM + r.off;
++   case 4:
++      return (r.off >= 0 && r.off < FX_RAM_BANKS) ? GSU.apvRamBank[r.off] : NULL;
++   case 5:
++      return (r.off >= 0 && r.off < 256) ? GSU.apvRomBank[r.off] : NULL;
++   default:
++      return NULL;
++   }
++}
++
++static int32_t fx_stateFn(void (*f)(void))
++{
++   int32_t i;
++   for (i = 0; i < 10; i++)
++      if (fx_apfPlotTable[i] == f)
++         return i;
++   return -1;
++}
++
++uint32_t S9xFxStateSize(void)
++{
++   return sizeof(FxState);
++}
++
++void S9xFxStateSave(uint8_t* buf)
++{
++   FxState s;
++   int32_t i;
++   memset(&s, 0, sizeof(s));
++   memcpy(s.avReg, GSU.avReg, sizeof(s.avReg));
++   s.vColorReg = GSU.vColorReg;
++   s.vPlotOptionReg = GSU.vPlotOptionReg;
++   s.vStatusReg = GSU.vStatusReg;
++   s.vPrgBankReg = GSU.vPrgBankReg;
++   s.vRomBankReg = GSU.vRomBankReg;
++   s.vRamBankReg = GSU.vRamBankReg;
++   s.vCacheBaseReg = GSU.vCacheBaseReg;
++   s.vLastRamAdr = GSU.vLastRamAdr;
++   s.Dreg = GSU.pvDreg ? (int32_t) (GSU.pvDreg - GSU.avReg) : -1;
++   s.Sreg = GSU.pvSreg ? (int32_t) (GSU.pvSreg - GSU.avReg) : -1;
++   s.vRomBuffer = GSU.vRomBuffer;
++   s.vPipe = GSU.vPipe;
++   s.vSign = GSU.vSign;
++   s.vZero = GSU.vZero;
++   s.vCarry = GSU.vCarry;
++   s.vOverflow = GSU.vOverflow;
++   s.vMode = GSU.vMode;
++   s.vPrevMode = GSU.vPrevMode;
++   s.pvScreenBase = fx_stateRamRef(GSU.pvScreenBase);
++   for (i = 0; i < 32; i++)
++   {
++      s.apvScreen[i] = fx_stateRamRef(GSU.apvScreen[i]);
++      s.x[i] = GSU.x[i];
++   }
++   s.vScreenHeight = GSU.vScreenHeight;
++   s.vScreenRealHeight = GSU.vScreenRealHeight;
++   s.vPrevScreenHeight = GSU.vPrevScreenHeight;
++   s.vScreenSize = GSU.vScreenSize;
++   s.pfPlot = fx_stateFn(GSU.pfPlot);
++   s.pfRpix = fx_stateFn(GSU.pfRpix);
++   s.pvRamBank = fx_stateBankRef(GSU.pvRamBank, GSU.apvRamBank, FX_RAM_BANKS, 4);
++   s.pvRomBank = fx_stateBankRef(GSU.pvRomBank, GSU.apvRomBank, 256, 5);
++   s.pvPrgBank = fx_stateBankRef(GSU.pvPrgBank, GSU.apvRomBank, 256, 5);
++   s.bCacheActive = GSU.bCacheActive;
++   s.vCounter = GSU.vCounter;
++   s.vInstCount = GSU.vInstCount;
++   s.vSCBRDirty = GSU.vSCBRDirty;
++   for (i = 0; i < 4; i++)
++      s.OpcodePlot[i] = fx_stateFn(fx_apfOpcodeTable[0x04c + 0x100 * i]);
++   memcpy(buf, &s, sizeof(s));
++}
++
++void S9xFxStateLoad(const uint8_t* buf)
++{
++   FxState s;
++   int32_t i;
++   memcpy(&s, buf, sizeof(s));
++   memcpy(GSU.avReg, s.avReg, sizeof(s.avReg));
++   GSU.vColorReg = s.vColorReg;
++   GSU.vPlotOptionReg = s.vPlotOptionReg;
++   GSU.vStatusReg = s.vStatusReg;
++   GSU.vPrgBankReg = s.vPrgBankReg;
++   GSU.vRomBankReg = s.vRomBankReg;
++   GSU.vRamBankReg = s.vRamBankReg;
++   GSU.vCacheBaseReg = s.vCacheBaseReg;
++   GSU.vLastRamAdr = s.vLastRamAdr;
++   GSU.pvDreg = (s.Dreg >= 0 && s.Dreg < 16) ? &GSU.avReg[s.Dreg] : NULL;
++   GSU.pvSreg = (s.Sreg >= 0 && s.Sreg < 16) ? &GSU.avReg[s.Sreg] : NULL;
++   GSU.vRomBuffer = (uint8_t) s.vRomBuffer;
++   GSU.vPipe = (uint8_t) s.vPipe;
++   GSU.vSign = s.vSign;
++   GSU.vZero = s.vZero;
++   GSU.vCarry = s.vCarry;
++   GSU.vOverflow = s.vOverflow;
++   GSU.vMode = s.vMode;
++   GSU.vPrevMode = s.vPrevMode;
++   GSU.pvScreenBase = fx_statePtr(s.pvScreenBase);
++   for (i = 0; i < 32; i++)
++   {
++      GSU.apvScreen[i] = fx_statePtr(s.apvScreen[i]);
++      GSU.x[i] = s.x[i];
++   }
++   GSU.vScreenHeight = s.vScreenHeight;
++   GSU.vScreenRealHeight = s.vScreenRealHeight;
++   GSU.vPrevScreenHeight = s.vPrevScreenHeight;
++   GSU.vScreenSize = s.vScreenSize;
++   GSU.pfPlot = (s.pfPlot >= 0 && s.pfPlot < 10) ? fx_apfPlotTable[s.pfPlot] : NULL;
++   GSU.pfRpix = (s.pfRpix >= 0 && s.pfRpix < 10) ? fx_apfPlotTable[s.pfRpix] : NULL;
++   GSU.pvRamBank = fx_statePtr(s.pvRamBank);
++   GSU.pvRomBank = fx_statePtr(s.pvRomBank);
++   GSU.pvPrgBank = fx_statePtr(s.pvPrgBank);
++   GSU.bCacheActive = (uint8_t) s.bCacheActive;
++   GSU.vCounter = s.vCounter;
++   GSU.vInstCount = s.vInstCount;
++   GSU.vSCBRDirty = s.vSCBRDirty;
++   for (i = 0; i < 4; i++)
++      if (s.OpcodePlot[i] >= 0 && s.OpcodePlot[i] < 10)
++         fx_apfOpcodeTable[0x04c + 0x100 * i] = fx_apfPlotTable[s.OpcodePlot[i]];
++}
+--- a/source/fxemu.h
++++ b/source/fxemu.h
+@@ -31,4 +31,9 @@
+ extern void fx_updateRamBank(uint8_t Byte);
+ 
+ extern void fx_computeScreenPointers(void);
++
++/* Frog2000 0006: GSU save state (fixed size; see fxemu.c) */
++extern uint32_t S9xFxStateSize(void);
++extern void S9xFxStateSave(uint8_t* buf);
++extern void S9xFxStateLoad(const uint8_t* buf);
+ #endif
+--- a/source/dsp1.c
++++ b/source/dsp1.c
+@@ -948,3 +948,291 @@
+ 
+    return t;
+ }
++
++/* Frog2000 0006: DSP save state (state ABI 3).  Every variable of the DSP-1
++ * emulation (the SDSP1 struct DSP1 and all of dsp1emu.c's command
++ * parameters, results, matrices and projection state, which persist between
++ * commands) and, as they live in this translation unit too, those of the
++ * DSP-2 and DSP-4 emulations.  SetDSP/GetDSP are chosen at ROM load and are
++ * not saved.  test/statecheck.sh checks this list against the B/D symbols of
++ * dsp1.o. */
++#define DSP_STATE_VAR(v) { &(v), sizeof(v) }
++static const struct
++{
++   void*  p;
++   size_t n;
++} S9xDSPStateVars[] =
++{
++   DSP_STATE_VAR(DSP1),
++   DSP_STATE_VAR(C_Les),
++   DSP_STATE_VAR(CentreX),
++   DSP_STATE_VAR(CentreY),
++   DSP_STATE_VAR(CosAZS),
++   DSP_STATE_VAR(CosAas),
++   DSP_STATE_VAR(CosAzs),
++   DSP_STATE_VAR(DSP2Op05HasLen),
++   DSP_STATE_VAR(DSP2Op05Len),
++   DSP_STATE_VAR(DSP2Op05Transparent),
++   DSP_STATE_VAR(DSP2Op06HasLen),
++   DSP_STATE_VAR(DSP2Op06Len),
++   DSP_STATE_VAR(DSP2Op09Word1),
++   DSP_STATE_VAR(DSP2Op09Word2),
++   DSP_STATE_VAR(DSP2Op0DHasLen),
++   DSP_STATE_VAR(DSP2Op0DInLen),
++   DSP_STATE_VAR(DSP2Op0DOutLen),
++   DSP_STATE_VAR(DSP4),
++   DSP_STATE_VAR(DSP4_Logic),
++   DSP_STATE_VAR(DSP4_init),
++   DSP_STATE_VAR(E_Les),
++   DSP_STATE_VAR(G_Les),
++   DSP_STATE_VAR(Gx),
++   DSP_STATE_VAR(Gy),
++   DSP_STATE_VAR(Gz),
++   DSP_STATE_VAR(Nx),
++   DSP_STATE_VAR(Ny),
++   DSP_STATE_VAR(Nz),
++   DSP_STATE_VAR(Op00Multiplicand),
++   DSP_STATE_VAR(Op00Multiplier),
++   DSP_STATE_VAR(Op00Result),
++   DSP_STATE_VAR(Op01Xr),
++   DSP_STATE_VAR(Op01Yr),
++   DSP_STATE_VAR(Op01Zr),
++   DSP_STATE_VAR(Op01m),
++   DSP_STATE_VAR(Op02AAS),
++   DSP_STATE_VAR(Op02AZS),
++   DSP_STATE_VAR(Op02CX),
++   DSP_STATE_VAR(Op02CY),
++   DSP_STATE_VAR(Op02FX),
++   DSP_STATE_VAR(Op02FY),
++   DSP_STATE_VAR(Op02FZ),
++   DSP_STATE_VAR(Op02LES),
++   DSP_STATE_VAR(Op02LFE),
++   DSP_STATE_VAR(Op02VOF),
++   DSP_STATE_VAR(Op02VVA),
++   DSP_STATE_VAR(Op03F),
++   DSP_STATE_VAR(Op03L),
++   DSP_STATE_VAR(Op03U),
++   DSP_STATE_VAR(Op03X),
++   DSP_STATE_VAR(Op03Y),
++   DSP_STATE_VAR(Op03Z),
++   DSP_STATE_VAR(Op04Angle),
++   DSP_STATE_VAR(Op04Cos),
++   DSP_STATE_VAR(Op04Radius),
++   DSP_STATE_VAR(Op04Sin),
++   DSP_STATE_VAR(Op06H),
++   DSP_STATE_VAR(Op06M),
++   DSP_STATE_VAR(Op06V),
++   DSP_STATE_VAR(Op06X),
++   DSP_STATE_VAR(Op06Y),
++   DSP_STATE_VAR(Op06Z),
++   DSP_STATE_VAR(Op08Lh),
++   DSP_STATE_VAR(Op08Ll),
++   DSP_STATE_VAR(Op08X),
++   DSP_STATE_VAR(Op08Y),
++   DSP_STATE_VAR(Op08Z),
++   DSP_STATE_VAR(Op0AA),
++   DSP_STATE_VAR(Op0AB),
++   DSP_STATE_VAR(Op0AC),
++   DSP_STATE_VAR(Op0AD),
++   DSP_STATE_VAR(Op0AVS),
++   DSP_STATE_VAR(Op0BS),
++   DSP_STATE_VAR(Op0BX),
++   DSP_STATE_VAR(Op0BY),
++   DSP_STATE_VAR(Op0BZ),
++   DSP_STATE_VAR(Op0CA),
++   DSP_STATE_VAR(Op0CX1),
++   DSP_STATE_VAR(Op0CX2),
++   DSP_STATE_VAR(Op0CY1),
++   DSP_STATE_VAR(Op0CY2),
++   DSP_STATE_VAR(Op0DF),
++   DSP_STATE_VAR(Op0DL),
++   DSP_STATE_VAR(Op0DU),
++   DSP_STATE_VAR(Op0DX),
++   DSP_STATE_VAR(Op0DY),
++   DSP_STATE_VAR(Op0DZ),
++   DSP_STATE_VAR(Op0EH),
++   DSP_STATE_VAR(Op0EV),
++   DSP_STATE_VAR(Op0EX),
++   DSP_STATE_VAR(Op0EY),
++   DSP_STATE_VAR(Op0FPass),
++   DSP_STATE_VAR(Op0FRamsize),
++   DSP_STATE_VAR(Op10Coefficient),
++   DSP_STATE_VAR(Op10CoefficientR),
++   DSP_STATE_VAR(Op10Exponent),
++   DSP_STATE_VAR(Op10ExponentR),
++   DSP_STATE_VAR(Op11Xr),
++   DSP_STATE_VAR(Op11Yr),
++   DSP_STATE_VAR(Op11Zr),
++   DSP_STATE_VAR(Op11m),
++   DSP_STATE_VAR(Op13F),
++   DSP_STATE_VAR(Op13L),
++   DSP_STATE_VAR(Op13U),
++   DSP_STATE_VAR(Op13X),
++   DSP_STATE_VAR(Op13Y),
++   DSP_STATE_VAR(Op13Z),
++   DSP_STATE_VAR(Op14F),
++   DSP_STATE_VAR(Op14L),
++   DSP_STATE_VAR(Op14U),
++   DSP_STATE_VAR(Op14Xr),
++   DSP_STATE_VAR(Op14Xrr),
++   DSP_STATE_VAR(Op14Yr),
++   DSP_STATE_VAR(Op14Yrr),
++   DSP_STATE_VAR(Op14Zr),
++   DSP_STATE_VAR(Op14Zrr),
++   DSP_STATE_VAR(Op18D),
++   DSP_STATE_VAR(Op18R),
++   DSP_STATE_VAR(Op18X),
++   DSP_STATE_VAR(Op18Y),
++   DSP_STATE_VAR(Op18Z),
++   DSP_STATE_VAR(Op1BS),
++   DSP_STATE_VAR(Op1BX),
++   DSP_STATE_VAR(Op1BY),
++   DSP_STATE_VAR(Op1BZ),
++   DSP_STATE_VAR(Op1CX),
++   DSP_STATE_VAR(Op1CX1),
++   DSP_STATE_VAR(Op1CX2),
++   DSP_STATE_VAR(Op1CXAR),
++   DSP_STATE_VAR(Op1CXBR),
++   DSP_STATE_VAR(Op1CY),
++   DSP_STATE_VAR(Op1CY1),
++   DSP_STATE_VAR(Op1CY2),
++   DSP_STATE_VAR(Op1CYAR),
++   DSP_STATE_VAR(Op1CYBR),
++   DSP_STATE_VAR(Op1CZ),
++   DSP_STATE_VAR(Op1CZ1),
++   DSP_STATE_VAR(Op1CZ2),
++   DSP_STATE_VAR(Op1CZAR),
++   DSP_STATE_VAR(Op1CZBR),
++   DSP_STATE_VAR(Op1DF),
++   DSP_STATE_VAR(Op1DL),
++   DSP_STATE_VAR(Op1DU),
++   DSP_STATE_VAR(Op1DX),
++   DSP_STATE_VAR(Op1DY),
++   DSP_STATE_VAR(Op1DZ),
++   DSP_STATE_VAR(Op20Multiplicand),
++   DSP_STATE_VAR(Op20Multiplier),
++   DSP_STATE_VAR(Op20Result),
++   DSP_STATE_VAR(Op21Xr),
++   DSP_STATE_VAR(Op21Yr),
++   DSP_STATE_VAR(Op21Zr),
++   DSP_STATE_VAR(Op21m),
++   DSP_STATE_VAR(Op23F),
++   DSP_STATE_VAR(Op23L),
++   DSP_STATE_VAR(Op23U),
++   DSP_STATE_VAR(Op23X),
++   DSP_STATE_VAR(Op23Y),
++   DSP_STATE_VAR(Op23Z),
++   DSP_STATE_VAR(Op28R),
++   DSP_STATE_VAR(Op28X),
++   DSP_STATE_VAR(Op28Y),
++   DSP_STATE_VAR(Op28Z),
++   DSP_STATE_VAR(Op2BS),
++   DSP_STATE_VAR(Op2BX),
++   DSP_STATE_VAR(Op2BY),
++   DSP_STATE_VAR(Op2BZ),
++   DSP_STATE_VAR(Op2DF),
++   DSP_STATE_VAR(Op2DL),
++   DSP_STATE_VAR(Op2DU),
++   DSP_STATE_VAR(Op2DX),
++   DSP_STATE_VAR(Op2DY),
++   DSP_STATE_VAR(Op2DZ),
++   DSP_STATE_VAR(Op2FSize),
++   DSP_STATE_VAR(Op2FUnknown),
++   DSP_STATE_VAR(Op38D),
++   DSP_STATE_VAR(Op38R),
++   DSP_STATE_VAR(Op38X),
++   DSP_STATE_VAR(Op38Y),
++   DSP_STATE_VAR(Op38Z),
++   DSP_STATE_VAR(SecAZS_C1),
++   DSP_STATE_VAR(SecAZS_C2),
++   DSP_STATE_VAR(SecAZS_E1),
++   DSP_STATE_VAR(SecAZS_E2),
++   DSP_STATE_VAR(SinAZS),
++   DSP_STATE_VAR(SinAas),
++   DSP_STATE_VAR(SinAzs),
++   DSP_STATE_VAR(VOffset),
++   DSP_STATE_VAR(VPlane_C),
++   DSP_STATE_VAR(VPlane_E),
++   DSP_STATE_VAR(center_x),
++   DSP_STATE_VAR(center_y),
++   DSP_STATE_VAR(far_plane),
++   DSP_STATE_VAR(matrixA),
++   DSP_STATE_VAR(matrixB),
++   DSP_STATE_VAR(matrixC),
++   DSP_STATE_VAR(multi_farplane),
++   DSP_STATE_VAR(multi_focaly),
++   DSP_STATE_VAR(multi_index1),
++   DSP_STATE_VAR(multi_index2),
++   DSP_STATE_VAR(multi_raster),
++   DSP_STATE_VAR(op06_OAM),
++   DSP_STATE_VAR(op06_index),
++   DSP_STATE_VAR(op06_offset),
++   DSP_STATE_VAR(op09_mode),
++   DSP_STATE_VAR(path_clipLeft),
++   DSP_STATE_VAR(path_clipRight),
++   DSP_STATE_VAR(path_plane),
++   DSP_STATE_VAR(path_pos),
++   DSP_STATE_VAR(path_ptr),
++   DSP_STATE_VAR(path_raster),
++   DSP_STATE_VAR(path_top),
++   DSP_STATE_VAR(path_x),
++   DSP_STATE_VAR(path_y),
++   DSP_STATE_VAR(project_centerx),
++   DSP_STATE_VAR(project_centery),
++   DSP_STATE_VAR(project_focalx),
++   DSP_STATE_VAR(project_focaly),
++   DSP_STATE_VAR(project_pitchx),
++   DSP_STATE_VAR(project_pitchxlow),
++   DSP_STATE_VAR(project_pitchy),
++   DSP_STATE_VAR(project_pitchylow),
++   DSP_STATE_VAR(project_ptr),
++   DSP_STATE_VAR(project_x),
++   DSP_STATE_VAR(project_x1),
++   DSP_STATE_VAR(project_x1low),
++   DSP_STATE_VAR(project_x2),
++   DSP_STATE_VAR(project_y),
++   DSP_STATE_VAR(project_y1),
++   DSP_STATE_VAR(project_y1low),
++   DSP_STATE_VAR(project_y2),
++   DSP_STATE_VAR(raster),
++   DSP_STATE_VAR(segments),
++   DSP_STATE_VAR(sprite_offset),
++   DSP_STATE_VAR(sprite_size),
++   DSP_STATE_VAR(sprite_type),
++   DSP_STATE_VAR(sprite_x),
++   DSP_STATE_VAR(sprite_y),
++   DSP_STATE_VAR(view_plane),
++   DSP_STATE_VAR(viewport_bottom),
++   DSP_STATE_VAR(viewport_left),
++   DSP_STATE_VAR(viewport_right),
++   DSP_STATE_VAR(viewport_top),
++};
++#undef DSP_STATE_VAR
++
++uint32_t S9xDSPStateSize(void)
++{
++   uint32_t i, n = 0;
++   for (i = 0; i < sizeof(S9xDSPStateVars) / sizeof(S9xDSPStateVars[0]); i++)
++      n += (uint32_t) S9xDSPStateVars[i].n;
++   return n;
++}
++
++void S9xDSPStateSave(uint8_t* buf)
++{
++   uint32_t i;
++   for (i = 0; i < sizeof(S9xDSPStateVars) / sizeof(S9xDSPStateVars[0]); i++)
++   {
++      memcpy(buf, S9xDSPStateVars[i].p, S9xDSPStateVars[i].n);
++      buf += S9xDSPStateVars[i].n;
++   }
++}
++
++void S9xDSPStateLoad(const uint8_t* buf)
++{
++   uint32_t i;
++   for (i = 0; i < sizeof(S9xDSPStateVars) / sizeof(S9xDSPStateVars[0]); i++)
++   {
++      memcpy(S9xDSPStateVars[i].p, buf, S9xDSPStateVars[i].n);
++      buf += S9xDSPStateVars[i].n;
++   }
++}
+--- a/source/dsp1.h
++++ b/source/dsp1.h
+@@ -35,4 +35,9 @@
+ uint8_t S9xGetDSP(uint16_t Address);
+ void S9xSetDSP(uint8_t Byte, uint16_t Address);
+ extern SDSP1 DSP1;
++
++/* Frog2000 0006: DSP save state (fixed size; see dsp1.c) */
++uint32_t S9xDSPStateSize(void);
++void S9xDSPStateSave(uint8_t* buf);
++void S9xDSPStateLoad(const uint8_t* buf);
+ #endif
+--- a/source/apu.c
++++ b/source/apu.c
+@@ -93,11 +93,27 @@
+    S9xSetEchoEnable(0);
+ }
+ 
++/* Frog2000 0006: the deferred key-on masks of S9xSetAPUDSP (KON written while
++ * the channel's KOFF bit is set) live at file scope so the save state can
++ * carry them (S9xAPUGetKeyOn / S9xAPUSetKeyOn). */
++static uint8_t KeyOn;
++static uint8_t KeyOnPrev;
++
++void S9xAPUGetKeyOn(uint8_t* on, uint8_t* prev)
++{
++   *on = KeyOn;
++   *prev = KeyOnPrev;
++}
++
++void S9xAPUSetKeyOn(uint8_t on, uint8_t prev)
++{
++   KeyOn = on;
++   KeyOnPrev = prev;
++}
++
+ void S9xSetAPUDSP(uint8_t byte)
+ {
+    uint8_t reg = IAPU.RAM [0xf2];
+-   static uint8_t KeyOn;
+-   static uint8_t KeyOnPrev;
+    int32_t i;
+ 
+    switch (reg)
+--- a/source/apu.h
++++ b/source/apu.h
+@@ -75,6 +75,9 @@
+ void S9xDecacheSamples(void);
+ void S9xSetAPUControl(uint8_t byte);
+ void S9xSetAPUDSP(uint8_t byte);
++/* Frog2000 0006: save-state access to S9xSetAPUDSP's deferred key-on masks */
++void S9xAPUGetKeyOn(uint8_t* on, uint8_t* prev);
++void S9xAPUSetKeyOn(uint8_t on, uint8_t prev);
+ uint8_t S9xGetAPUDSP(void);
+ bool S9xInitSound(void);
+ void S9xPrintAPUState(void);
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -91,6 +91,19 @@
+  * benefits) */
+ static int32_t MixOutputPrev[2];
+ 
++/* Frog2000 0006: save-state access to the low-pass filter history */
++void S9xGetMixOutputPrev(int32_t* out)
++{
++   out[0] = MixOutputPrev[0];
++   out[1] = MixOutputPrev[1];
++}
++
++void S9xSetMixOutputPrev(const int32_t* in)
++{
++   MixOutputPrev[0] = in[0];
++   MixOutputPrev[1] = in[1];
++}
++
+ static INLINE uint8_t* S9xGetSampleAddress(int32_t sample_number)
+ {
+    uint32_t addr = (((APU.DSP[APU_DIR] << 8) + (sample_number << 2)) & 0xffff);
+--- a/source/soundux.h
++++ b/source/soundux.h
+@@ -108,6 +108,9 @@
+ extern SSoundData SoundData;
+ 
+ void S9xSetSoundVolume(int32_t channel, int16_t volume_left, int16_t volume_right);
++/* Frog2000 0006: save-state access to the low-pass filter history */
++void S9xGetMixOutputPrev(int32_t* out);
++void S9xSetMixOutputPrev(const int32_t* in);
+ void S9xSetSoundFrequency(int32_t channel, int32_t hertz);
+ void S9xSetSoundHertz(int32_t channel, int32_t hertz);
+ void S9xSetSoundType(int32_t channel, int32_t type_of_sound);
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -19,6 +19,19 @@
+ 
+ uint32_t justifiers = 0xffff00aa;
+ uint8_t in_bit = 0;
++/* Frog2000 0006: S9xUpdateJustifiers' player toggle, at file scope so the
++ * save state can carry it (S9xJustifierGetLastP1 / S9xJustifierSetLastP1) */
++static bool last_p1;
++
++bool S9xJustifierGetLastP1(void)
++{
++   return last_p1;
++}
++
++void S9xJustifierSetLastP1(bool v)
++{
++   last_p1 = v;
++}
+ 
+ extern uint8_t* HDMAMemPointers [8];
+ 
+@@ -1975,7 +1988,6 @@
+ 
+ void S9xUpdateJustifiers()
+ {
+-   static bool last_p1;
+    bool offscreen;
+    int32_t x, y;
+    uint32_t buttons;

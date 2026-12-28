@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0021, two FIR taps swapped
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -899,7 +899,7 @@
+    q [0] = E; \
+    q += 16; \
+    q [0] = E; \
+-   E = E * t0 + q [-2] * t1 + q [-4] * t2 + q [-6] * t3 + q [-8] * t4 + q [-10] * t5 + q [-12] * t6 + q [-14] * t7; \
++   E = E * t0 + q [-2] * t1 + q [-4] * t3 + q [-6] * t2 + q [-8] * t4 + q [-10] * t5 + q [-12] * t6 + q [-14] * t7; \
+    E /= 128; \
+    z++; \
+    MIX_ECHO_OUT(mv, ev) \

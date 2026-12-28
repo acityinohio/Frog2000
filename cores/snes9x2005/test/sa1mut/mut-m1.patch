@@ -1,0 +1,13 @@
+--- a/source/sa1idle.c
++++ b/source/sa1idle.c
+@@ -177,9 +177,7 @@
+    else
+       return false;
+    /* OpA5M1 and OpF0 (static in sa1cpu.c) through a table that has them */
+-   if (SA1.S9xOpcodes [0xa5].S9xOpcode != S9xSA1OpcodesM1X1 [0xa5].S9xOpcode ||
+-       SA1.S9xOpcodes [0xf0].S9xOpcode != S9xSA1OpcodesM1X1 [0xf0].S9xOpcode)
+-      return false;
++
+    if ((addr = sa1_idle_zero(L)) < 0)
+       return false;
+    if (Settings.Shutdown && SA1.WaitAddress == L)

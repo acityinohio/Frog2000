@@ -1,0 +1,1141 @@
+
+Two things, both for the generated asm core (cpu_gen_asm.c), both exact:
+
+1. A masked IRQ.  While CPU.Flags is IRQ_PENDING_FLAG alone, P.I is set and CPU.IRQCycleCount has run down to 1 (or
+   is 0 with CPU.IRQActive set), the test between two instructions changes nothing.  The asm took the full path after
+   every instruction there.  Now the deadline goes back to CPU.NextEvent.  What can end the state: an event or a
+   port access (gen_sync() sets the deadline to GEN_ASM_MIN again, then this file looks again), or an instruction
+   that clears P.I (CLI, PLP, RTI, REP: .Lga_wst in the asm goes to the full path).
+
+2. A waiting loop.  When the instructions after an event stay at the same place, one pass is recorded: run with
+   cpuops.c's functions, with the registers before every instruction, its cycles, what it writes and every byte it
+   reads.  The table is used only if after the pass the registers and all the bytes are what they were at its start.
+   From then on every pass does the same until something from outside changes a register or a byte; between two
+   events nothing can (no DMA, no port: such instructions are not recorded), and after every event the state is
+   compared again.  So the way to the next event is a walk through the table: cycles, SPC700 targets, writes.  At
+   every event the registers are real again, so interrupts, save states and the frame's end see nothing of this.
+
+What an event can change, and what is done about it: PC, S (NMI, IRQ): compared.  $4210: compared.  $4212: depends on
+the cycle and the line: computed at every read.  CPU.WaitAddress (HDMA reads its table with S9xGetByte()): ws_wait().
+OpenBus: compared.  WRAM through $2180: no table while such an HDMA channel runs.
+
+Frog2000 0033: frogos_wait.c (its head comment is above), called from patch 0004's asm (gen/asm65816.py, wait_path).
+
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -36,6 +36,7 @@
+ 	$(CORE_DIR)/sa1.c \
+ 	$(CORE_DIR)/sa1cpu.c \
+ 	$(CORE_DIR)/sa1idle.c \
++	$(CORE_DIR)/frogos_wait.c \
+ 	$(CORE_DIR)/sdd1.c \
+ 	$(CORE_DIR)/sdd1emu.c \
+ 	$(CORE_DIR)/seta010.c \
+--- /dev/null
++++ b/source/frogos_wait.c
+@@ -0,0 +1,1086 @@
++/* Frog2000 0033 (-DWAIT_SKIP): waiting loops of the 65816, event to event.  Part of the Frog2000 patch series; same licence
++ * as Snes9x 2005 (see ../copyright).
++ *
++ * Two things, both for the generated asm core (cpu_gen_asm.c), both exact:
++ *
++ * 1. A masked IRQ.  While CPU.Flags is IRQ_PENDING_FLAG alone, P.I is set and CPU.IRQCycleCount has run down to 1 (or
++ *    is 0 with CPU.IRQActive set), the test between two instructions changes nothing.  The asm took the full path after
++ *    every instruction there.  Now the deadline goes back to CPU.NextEvent.  What can end the state: an event or a
++ *    port access (gen_sync() sets the deadline to GEN_ASM_MIN again, then this file looks again), or an instruction
++ *    that clears P.I (CLI, PLP, RTI, REP: .Lga_wst in the asm goes to the full path).
++ *
++ * 2. A waiting loop.  When the instructions after an event stay at the same place, one pass is recorded: run with
++ *    cpuops.c's functions, with the registers before every instruction, its cycles, what it writes and every byte it
++ *    reads.  The table is used only if after the pass the registers and all the bytes are what they were at its start.
++ *    From then on every pass does the same until something from outside changes a register or a byte; between two
++ *    events nothing can (no DMA, no port: such instructions are not recorded), and after every event the state is
++ *    compared again.  So the way to the next event is a walk through the table: cycles, SPC700 targets, writes.  At
++ *    every event the registers are real again, so interrupts, save states and the frame's end see nothing of this.
++ *
++ * What an event can change, and what is done about it: PC, S (NMI, IRQ): compared.  $4210: compared.  $4212: depends on
++ * the cycle and the line: computed at every read.  CPU.WaitAddress (HDMA reads its table with S9xGetByte()): ws_wait().
++ * OpenBus: compared.  WRAM through $2180: no table while such an HDMA channel runs.
++ *
++ * -DWS_CHECK (the lockstep build uses it): every walk is done twice, by the table and by cpuops.c, and compared. */
++#include "../copyright"
++
++#ifdef WAIT_SKIP
++#include "snes9x.h"
++#include "memmap.h"
++#include "cpuops.h"
++#include "ppu.h"
++#include "cpuexec.h"
++#include "gfx.h"
++#include "apu.h"
++#include "dma.h"
++#include "sa1.h"
++#include "display.h"
++#include "spc_catchup.h"
++#include "frogos_trace.h"
++#include "frogos_wait.h"
++#if defined(WS_CHECK) || defined(WS_STAT)
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#endif
++
++#if !defined(SPC_CATCHUP) || !defined(LAGFIX)
++#error "WAIT_SKIP needs SPC_CATCHUP and LAGFIX"
++#endif
++#ifndef WS_LOOPS
++#define WS_LOOPS 1   /* 0: only the masked IRQ */
++#endif
++#ifndef WS_MUT
++#define WS_MUT 0     /* test/waitskip.sh: one deliberate mistake */
++#endif
++
++#define WS_IDLE 1000000
++#define WS_REC 6                /* recordings a frame, at most */
++#define WS_FAST 4      /* looks: every so many events while loops are found, */
++#define WS_SLOW (300 + (ICPU.Frame * 97 & 511))   /* and otherwise (not at the same place of every frame) */
++#define WS_OPS 96               /* instructions of a pass */
++#define WS_TRK 96               /* bytes it reads or writes */
++
++/* opcode classes: gen/asm65816.py, WS_AM / WS_OPS */
++enum { AM_X, AM_N, AM_RP, AM_D, AM_DX, AM_DY, AM_A, AM_AX, AM_AY, AM_L, AM_LX, AM_PS, AM_PL, AM_JS, AM_RS, AM_JL, AM_RL, AM_IX, AM_IY, AM_IL };
++#define C_RD 32
++#define C_WR 64
++#define C_BR 128
++extern const uint8_t ws_class[];
++
++typedef struct   /* the state before an instruction, and what it does */
++{
++   uint8_t *pc, *base, *wait;
++   SOpcodes *tbl;
++   uint8_t *wp;       /* it writes wn bytes here ... */
++   uint32_t wv;       /* ... with these values; F_4212: what the register read */
++   uint32_t code;
++   uint16_t a, x, y, s, d, p;
++   uint8_t db, pb, c, z, n, v, ob, ms;
++   uint8_t fl, wn;
++   uint8_t nw;        /* the next instruction that writes, from here on (255: none) */
++   uint8_t hb;        /* F_SB instructions before this one */
++} ws_ent;
++#define F_SB 1     /* a taken branch to CPU.WaitAddress: cpuops.c's CPUShutdown() counts */
++#define F_WR 2
++#define F_4212 4
++#define F_KILL 8   /* sets CPU.WaitAddress */
++#define F_BR 16
++
++typedef struct     /* in the room of gen_asm_jt (cpu_gen_asm.c), which the packed two-level tables left unused */
++{
++   int32_t pos;               /* >= 0: the walk stopped at an event before instruction pos */
++   int32_t len;               /* > 0: instructions of the loop */
++   int32_t rec;               /* > 0: recording, instructions so far + 1 */
++   int32_t nt, alt;
++   uint8_t *lo, *hi, *smp;
++   uint8_t *glo, *ghi;        /* where the last loop was that closed */
++   uint8_t *wl;               /* recording: the CPU.WaitAddress of the loop, if an event changed the real one */
++   uint32_t frame, hot;
++   uint32_t flags;            /* CPU.Flags while waiting: 0 or IRQ_PENDING_FLAG */
++   uint8_t masked, hits, vary, u4210, hdma, near, left, fast, rf, rn, bad, dull;
++   int32_t skip, hold;        /* calls until the next sample; until a look at glo .. ghi again */
++   uint8_t up, sh;            /* a masked stretch at full speed began; how much more often one ended before its event than at it */
++   uint8_t redo;              /* recording: it began a second time */
++   uint8_t miss;              /* fast: looks in vain, they get rarer (0-3) */
++   uint8_t run;               /* events the walk has gone over */
++   uint8_t stale;             /* the last look in the known loop's code did not find it */
++   uint8_t quick;             /* masked, no loop in sight: calls that need not look for one */
++   uint32_t seen[8];          /* tp: which low bytes are in it */
++   long from;                 /* CPU.FastROMSpeed */
++   long ev;                   /* up: the event */
++   uint16_t until[64];
++   uint8_t lev[64];
++   uint8_t tv[WS_TRK];
++   uint8_t *tp[WS_TRK];
++   int16_t cost[WS_OPS + 2];  /* < 0: F_4212; -32768: the end */
++   ws_ent e[WS_OPS + 1];
++} ws_t;
++extern ws_t ws __asm__("gen_asm_jt");
++_Static_assert(sizeof(ws_t) <= 6 * 256 * 4, "ws_t: gen_asm_jt's room");
++
++extern struct
++{
++   long dl, evdl;
++   const void *tbl;
++   int32_t cnt, wbchk, sa1;
++} gen_asm;
++extern const uint32_t gen_asm_tabs[6][256];
++
++#define COLD __attribute__((noinline, cold, section(".text.zz_ws"), optimize("Os", "no-jump-tables")))   /* recording */
++#define HOT __attribute__((noinline, section(".text.zz_ws")))       /* looking for a loop */
++#define EVT __attribute__((noinline, section(".text.zz_wsevt")))    /* every event of a wait */
++
++#ifdef WS_STAT
++static unsigned st[16];
++static void __attribute__((destructor)) ws_fin(void)
++{
++   fprintf(stderr, "WS calls %u pre %u rec %u closed %u refused %u full %u walks %u ops %u events+ %u steps %u finds %u early %u\n",
++           st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9], st[10], st[11]);
++}
++#define ST(i, k) (st[i] += (k))
++#else
++#define ST(i, k) ((void) 0)
++#endif
++
++static EVT __attribute__((flatten)) void ws_top(void)   /* the SPC700 target of the instruction at CPU.PC */
++{
++   SPC_TOP_BIASED();
++}
++static EVT __attribute__((flatten)) void ws_bias(void)
++{
++   spc_set_bias((int32_t) CPU.NextEvent);
++}
++
++static COLD void ws_tbl(void)
++{
++   SOpcodes *o = ICPU.S9xOpcodes;
++   gen_asm.tbl = gen_asm_tabs[o == S9xOpcodesM1X1 ? 1 : o == S9xOpcodesE1 ? 0 : o == S9xOpcodesM1X0 ? 2 : o == S9xOpcodesM0X0 ? 4 : o == S9xOpcodesM0X1 ? 3 : 5];
++}
++
++/* The IRQ alone is pending, P.I masks it, and the test between two instructions does nothing (or, with IRQCycleCount
++ * above 1, only counts). */
++static inline __attribute__((always_inline)) int ws_quiet(void)
++{
++   return CPU.Flags == IRQ_PENDING_FLAG && (ICPU.Registers.PL & IRQ) && !CPU.WaitingForInterrupt &&
++          (CPU.IRQCycleCount != 0 || (CPU.IRQActive && !Settings.DisableIRQ));
++}
++
++#if WS_LOOPS
++static inline __attribute__((always_inline)) uint32_t ws_4212(long cyc)   /* ppu.c REGISTER_4212() */
++{
++   uint32_t r = 0;
++   if (CPU.V_Counter >= PPU.ScreenHeight + FIRST_VISIBLE_LINE)
++      r = CPU.V_Counter < PPU.ScreenHeight + FIRST_VISIBLE_LINE + 3 ? 0x81 : 0x80;
++   return cyc >= Settings.HBlankStart ? r | 0x40 : r;
++}
++
++static inline __attribute__((always_inline)) uint32_t ws_wcnt(uint32_t w)   /* CPUShutdown() with an interrupt pending */
++{
++   return w >= 2 ? 1 : w - 1;
++}
++
++static COLD void ws_save(ws_ent *q)
++{
++   q->pc = CPU.PC;
++   q->base = CPU.PCBase;
++   q->wait = CPU.WaitAddress;
++   q->tbl = ICPU.S9xOpcodes;
++   q->a = ICPU.Registers.A.W;
++   q->x = ICPU.Registers.X.W;
++   q->y = ICPU.Registers.Y.W;
++   q->s = ICPU.Registers.S.W;
++   q->d = ICPU.Registers.D.W;
++   q->p = ICPU.Registers.P.W;
++   q->db = ICPU.Registers.DB;
++   q->pb = ICPU.Registers.PB;
++   q->c = ICPU._Carry;
++   q->z = ICPU._Zero;
++   q->n = ICPU._Negative;
++   q->v = ICPU._Overflow;
++   q->ob = OpenBus;
++   q->ms = CPU.MemSpeed;
++}
++
++/* The registers are those of q (N V Z C live outside of P; CPU.WaitAddress is ws_wait()'s). */
++static HOT int ws_same(const ws_ent *q)
++{
++   return q->pc == CPU.PC && q->a == ICPU.Registers.A.W && q->x == ICPU.Registers.X.W && q->y == ICPU.Registers.Y.W && q->s == ICPU.Registers.S.W &&
++          !q->c == !ICPU._Carry && !q->z == !ICPU._Zero && !((q->n ^ ICPU._Negative) & 0x80) && !q->v == !ICPU._Overflow &&
++          !((q->p ^ ICPU.Registers.P.W) & 0x13c) &&
++#if WS_MUT != 2
++          q->d == ICPU.Registers.D.W &&
++#endif
++#if WS_MUT != 3
++          q->db == ICPU.Registers.DB &&
++#endif
++          q->pb == ICPU.Registers.PB && q->ob == OpenBus && q->ms == CPU.MemSpeed && q->tbl == ICPU.S9xOpcodes && q->base == CPU.PCBase;
++}
++
++/* An event left another CPU.WaitAddress (HDMA from a table in RAM).  Does it matter from instruction p on?  Returns the
++ * number of instructions after which it is the loop's again, or -1: a branch could tell the difference. */
++static COLD int ws_wait(int p)
++{
++   int k;
++   uint8_t *w = CPU.WaitAddress;
++   for (k = 1; k <= ws.len; k++)
++   {
++      const ws_ent *q = &ws.e[p];
++      if (q->fl & F_KILL)
++         return k;
++      if (++p == ws.len)
++         p = 0;
++      if ((q->fl & F_SB) || ((q->fl & F_BR) && ws.e[p].pc == w))
++         return -1;
++   }
++   return 0x7fffffff;
++}
++
++/* The HDMA channels that run: can one write WRAM ($2180)?  ws.hdma: the channels looked at.  Asked again whenever the
++ * game ran an instruction of its own, it could have turned a channel. */
++static COLD int ws_hdma(void)
++{
++   int d;
++#if WS_MUT == 8
++   if (ws.hdma == IPPU.HDMA)
++      return 1;
++#endif
++   for (d = 0; d < 8; d++)
++      if ((IPPU.HDMA >> d & 1) && DMA[d].BAddress >= 0x7d && DMA[d].BAddress <= 0x83)
++         return 0;
++   ws.hdma = IPPU.HDMA;
++   return 1;
++}
++
++/* The state is that of instruction p: walk to the next event (at least one instruction).  0: there; 1: before an
++ * instruction that does something else now ($4212).  Inside, only the cycles and the SPC700 targets go instruction by
++ * instruction; writes, CPU.WaitCounter and the registers are set at the end. */
++static EVT int ws_walk(int p, int wk)
++{
++   const int16_t *k = ws.cost + p;
++   int32_t *const rp0 = SPC_RP;
++   int32_t *rp = rp0;
++   const uint32_t b = spc_rb;
++   int32_t c = (uint32_t) CPU.Cycles - b;   /* less the bias, as the targets are */
++#if WS_MUT == 4
++   const int32_t e = (uint32_t) CPU.NextEvent - b + 40;
++#else
++   const int32_t e = (uint32_t) CPU.NextEvent - b;
++#endif
++   const ws_ent *q, *o;
++   int r = 0, n, p1;
++   do
++   {
++      int32_t g = *k;
++      if (__builtin_expect(g < 0, 0))
++      {
++         if (g == -32768)
++         {
++            k = ws.cost;
++            g = *k;
++         }
++         if (g < 0)
++         {
++            g &= 0x7fff;
++            if (ws_4212(c + b + g) != ws.e[k - ws.cost].wv)
++            {
++               r = 1;
++               break;
++            }
++         }
++      }
++      k++;
++      c += g;
++#if WS_MUT == 6
++      *rp++ = c + 1;
++#else
++      *rp++ = c;
++#endif
++   } while (c < e);
++   n = rp - rp0;             /* instructions done */
++   p1 = k - ws.cost;
++   if (p1 == ws.len)
++      p1 = 0;
++   gen_asm.cnt = 0;
++   ws.up = ws.sh = 0;
++   ws.pos = r ? -1 : p1;
++   ST(6, 1);
++   ST(7, n);
++   if (!n)
++      return 1;
++   SPC_RP_SET(rp - 1 + r);   /* the last target is the full path's to record */
++   CPU.Cycles = c + b;
++   q = &ws.e[p1];
++   o = &ws.e[p1 ? p1 - 1 : ws.len - 1];
++   CPU.PC = q->pc;
++   CPU.PCAtOpcodeStart = o->pc;
++   if (n >= wk)
++      CPU.WaitAddress = q->wait;
++   OpenBus = q->ob;
++   ICPU.Registers.A.W = q->a;
++   ICPU.Registers.X.W = q->x;
++   ICPU.Registers.Y.W = q->y;
++   ICPU._Carry = q->c;
++   ICPU._Zero = q->z;
++   ICPU._Negative = q->n;
++   ICPU._Overflow = q->v;
++   if (ws.masked)
++   {
++      if (ws.hits)
++      {
++         uint32_t h = n / ws.len * ws.hits + q->hb - ws.e[p].hb, w = CPU.WaitCounter;
++         if (n % ws.len && p1 < p)
++            h += ws.hits;
++         if (h)
++         {
++            w = ws_wcnt(w);
++            for (h = (h - 1) % 3; h; h--)
++               w = ws_wcnt(w);
++            CPU.WaitCounter = w;
++         }
++      }
++      if (CPU.IRQCycleCount > 1)   /* the test between two instructions counts it down to 1 (the last one is still to come) */
++      {
++         uint32_t t = r ? n : n - 1;
++         CPU.IRQCycleCount = CPU.IRQCycleCount > t ? CPU.IRQCycleCount - t : 1;
++      }
++   }
++   if (ws.e[0].nw != 255)   /* the writes of the last pass, or of what was done of it */
++   {
++      int i = p, left = n;
++      if (n >= ws.len)
++      {
++         i = p1;
++         left = ws.len;
++      }
++      for (;;)
++      {
++         int j = ws.e[i].nw;
++         const ws_ent *t = &ws.e[j];
++         if (j == 255)
++         {
++            left -= ws.len - i;
++            i = 0;
++            if (left <= 0)
++               break;
++            continue;
++         }
++         left -= j - i + 1;
++         if (left < 0)
++            break;
++         t->wp[0] = t->wv;
++         t->wp[1] = t->wv >> 8;
++         if (t->wn > 2)
++            t->wp[2] = t->wv >> 16;
++         i = j + 1;
++         if (i == ws.len)
++            i = 0;
++      }
++   }
++   if (ws.vary)
++   {
++      ICPU.Registers.S.W = q->s;
++      ICPU.Registers.D.W = q->d;
++      ICPU.Registers.P.W = q->p;
++      ICPU.Registers.DB = q->db;
++      ICPU.Registers.PB = q->pb;
++      ICPU.ShiftedDB = (uint32_t) q->db << 16;
++      ICPU.ShiftedPB = (uint32_t) q->pb << 16;
++      CPU.PCBase = q->base;
++      CPU.MemSpeed = q->ms;
++      CPU.MemSpeedx2 = (long) q->ms << 1;
++      ICPU.S9xOpcodes = q->tbl;
++      ws_tbl();
++   }
++   return r;
++}
++
++#ifdef WS_CHECK
++typedef struct { SCPUState cpu; SICPU icpu; uint8_t ob, m[WS_TRK]; const void *tbl; int32_t *rp; } ws_snap;
++static void ws_get(ws_snap *z)
++{
++   int i;
++   z->cpu = CPU;
++   z->icpu = ICPU;
++   z->ob = OpenBus;
++   z->tbl = gen_asm.tbl;
++   z->rp = SPC_RP;
++   for (i = 0; i < ws.nt; i++)
++      z->m[i] = *ws.tp[i];
++}
++static void ws_put(const ws_snap *z)
++{
++   int i;
++   CPU = z->cpu;
++   ICPU = z->icpu;
++   OpenBus = z->ob;
++   gen_asm.tbl = z->tbl;
++   for (i = 0; i < ws.nt; i++)
++      *ws.tp[i] = z->m[i];
++}
++static int ws_run(int p, int wk)
++{
++   static ws_snap a, b, c;
++   static int32_t ring[SPC_RING];
++   int r, i, n, bad = 0;
++   ws_get(&a);
++   r = ws_walk(p, wk);
++   ws_get(&b);
++   n = b.rp - a.rp + 1 - r;
++   memcpy(ring, a.rp, (b.rp - a.rp) * 4);
++   ws_put(&a);
++   for (i = 0; i < n; i++)
++   {
++      CPU.PCAtOpcodeStart = CPU.PC;
++      FROGOS_TRACE_CPU_INSN();
++      CPU.Cycles += CPU.MemSpeed;
++      (*ICPU.S9xOpcodes[*CPU.PC++].S9xOpcode)();
++      if (i == n - 1 && !r)
++         break;
++      if (CPU.Cycles >= CPU.NextEvent)
++         bad |= 1;
++      if (CPU.Flags && CPU.IRQCycleCount > 1)
++         CPU.IRQCycleCount--;
++      if (ring[i] != (int32_t) ((uint32_t) CPU.Cycles - (uint32_t) spc_rb))
++         bad |= 2;
++      *SPC_RP = (int32_t) ((uint32_t) CPU.Cycles - (uint32_t) spc_rb);
++      SPC_RP_SET(SPC_RP + 1);
++   }
++   ws_tbl();
++   ws_get(&c);
++   if (!r && CPU.Cycles < CPU.NextEvent)
++      bad |= 1;
++#define NE(f, k) if (b.f != c.f) bad |= 1 << (k)
++   NE(cpu.Flags, 2); NE(cpu.PC, 3); NE(cpu.PCBase, 4); NE(cpu.PCAtOpcodeStart, 5); NE(cpu.WaitAddress, 6); NE(cpu.WaitCounter, 7); NE(cpu.Cycles, 8);
++   NE(cpu.MemSpeed, 9); NE(cpu.MemSpeedx2, 9); NE(cpu.IRQCycleCount, 10); NE(cpu.NextEvent, 11); NE(icpu.S9xOpcodes, 12); NE(icpu.Registers.A.W, 13);
++   NE(icpu.Registers.X.W, 14); NE(icpu.Registers.Y.W, 15); NE(icpu.Registers.S.W, 16); NE(icpu.Registers.D.W, 17); NE(icpu.Registers.DB, 18);
++   NE(icpu.Registers.PB, 19); NE(icpu.ShiftedPB, 20); NE(icpu.ShiftedDB, 21); NE(ob, 22); NE(tbl, 23); NE(rp, 24); NE(icpu.UNUSED1, 24);
++   if (((b.icpu.Registers.P.W ^ c.icpu.Registers.P.W) & 0x13c) || !b.icpu._Carry != !c.icpu._Carry || !b.icpu._Zero != !c.icpu._Zero ||
++       ((b.icpu._Negative ^ c.icpu._Negative) & 0x80) || !b.icpu._Overflow != !c.icpu._Overflow)
++      bad |= 1 << 25;
++   for (i = 0; i < ws.nt; i++)
++      if (b.m[i] != c.m[i])
++         bad |= 1 << 26;
++   if (bad)
++   {
++      fprintf(stderr, "WS_CHECK: differs %08x len %d at %d r %d n %d pb %02x pc %04x op %02x V %ld\n", (unsigned) bad, (int) ws.len, p, r, n,
++              ws.e[p].pb, (unsigned) (ws.e[p].pc - ws.e[p].base) & 0xffff, *ws.e[p].pc, CPU.V_Counter);
++      fflush(stderr);
++      abort();
++   }
++   return r;
++}
++#else
++#define ws_run ws_walk
++#endif
++
++/* Is the state (registers and every byte the loop touches) that of an instruction of the loop?  -1: no; -2: the PC is. */
++static HOT int ws_find(int *wk)
++{
++   int p, i, j, r = -1;
++   if (Settings.SDD1 || Settings.SPC7110 ||    /* they map ROM while the game runs */
++       CPU.PC < ws.lo || CPU.PC > ws.hi || CPU.FastROMSpeed != ws.from || (ws.hits && !ws.masked)
++#if WS_MUT != 7
++       || (ws.u4210 && (Memory.FillRAM[0x4210] & 0x80))
++#endif
++      )
++      return -1;
++   for (p = 0; p < ws.len; p++)
++   {
++      if (ws.e[p].pc != CPU.PC)
++         continue;
++      r = -2;
++      if (!ws_same(&ws.e[p]))
++         continue;
++      *wk = 0;
++      if (CPU.WaitAddress != ws.e[p].wait && (*wk = ws_wait(p)) < 0)
++         continue;
++      for (i = 0; i < ws.nt; i++)
++      {
++         const uint8_t *m = ws.tp[i];
++         uint8_t v = ws.tv[i];
++         for (j = 0; (j = ws.e[j].nw) < p; j++)   /* (255: none) */
++            if ((uint32_t) (m - ws.e[j].wp) < ws.e[j].wn)
++               v = ws.e[j].wv >> 8 * (m - ws.e[j].wp);
++#if WS_MUT == 1
++         if (i == 0)
++            continue;
++#endif
++         if (*m != v)
++            break;
++      }
++      if (i < ws.nt)
++         continue;
++      for (j = 0; j < ws.len; j++)
++      {
++         const uint8_t *m = ws.e[j].pc;
++         if (ws.e[j].code != (m[0] | (uint32_t) m[1] << 8 | (uint32_t) m[2] << 16 | (uint32_t) m[3] << 24) && (uint32_t) (m - Memory.RAM) >= 0x20000)
++            return -1;
++      }
++      return p;
++   }
++   return r;
++}
++
++static COLD int ws_track(uint8_t *p, int n)
++{
++   int i;
++   for (; n; n--, p++)
++   {
++      uint32_t *b = &ws.seen[((uint32_t) (uintptr_t) p >> 5) & 7], m = 1u << ((uint32_t) (uintptr_t) p & 31);
++      i = ws.nt;
++      if (*b & m)
++      {
++         for (i = 0; i < ws.nt; i++)
++            if (ws.tp[i] == p)
++               break;
++         if (i < ws.nt)
++            continue;
++      }
++      *b |= m;
++      if (i == WS_TRK)
++         return 0;
++      ws.tp[i] = p;
++      ws.tv[i] = *p;
++      ws.nt = i + 1;
++   }
++   return 1;
++}
++
++static inline int ws_ram(const uint8_t *p) { return (uint32_t) (p - Memory.RAM) < 0x20000; }
++
++/* The instruction at CPU.PC, before it runs: may it be in a table?  Fills q's code, wp, wn, fl. */
++static COLD int ws_decode(ws_ent *q)
++{
++   const uint8_t *c = CPU.PC;
++   const uint32_t op = c[0], cl = ws_class[op], am = cl & 31, X = ICPU.Registers.X.W, Y = ICPU.Registers.Y.W;
++   const uint32_t D = ICPU.Registers.D.W, S = ICPU.Registers.S.W, abs = c[1] | (uint32_t) c[2] << 8, db = (uint32_t) ICPU.Registers.DB << 16;
++   uint32_t a;
++   uint8_t *p, *m;
++   int n = 2;
++   q->code = abs << 8 | op | (uint32_t) c[3] << 24;
++   q->wp = NULL;
++   q->fl = 0;
++   if (CPU.PC < ws.lo)
++      ws.lo = CPU.PC;
++   if (CPU.PC > ws.hi)
++      ws.hi = CPU.PC;
++   if (ws_ram(c))
++   {
++#if WS_MUT != 9
++      if (!ws_track(CPU.PC, 4))
++         return 0;
++#endif
++   }
++   else if ((uint32_t) (c - Memory.ROM) >= Memory.CalculatedSize)
++      return 0;
++   switch (am)
++   {
++   case AM_N:
++      if (cl & C_BR)
++      {
++         q->fl = F_BR;
++         if (!ws.masked && Settings.Shutdown && c + 2 + (int8_t) c[1] == CPU.WaitAddress)   /* CPUShutdown() goes to the next event by itself */
++            return 0;
++      }
++      return 1;
++   case AM_RP:
++      return !(c[1] & IRQ);
++   case AM_D:  a = (c[1] + D) & 0xffff; break;
++   case AM_DX: a = (c[1] + D + X) & 0xffff; break;
++   case AM_DY: a = (c[1] + D + Y) & 0xffff; break;
++   case AM_A:  a = abs | db; break;
++   case AM_AX: a = (abs | db) + X; break;
++   case AM_AY: a = (abs | db) + Y; break;
++   case AM_L:  a = abs | (uint32_t) c[3] << 16; break;
++   case AM_LX: a = (abs | (uint32_t) c[3] << 16) + X; break;
++   case AM_PS: case AM_JS: a = (S - 1) & 0xffff; break;
++   case AM_PL: case AM_RS: a = (S + 1) & 0xffff; break;
++   case AM_JL: a = (S - 2) & 0xffff; n = 3; break;
++   case AM_RL: a = (S + 1) & 0xffff; n = 3; break;
++   case AM_IX: case AM_IY: case AM_IL:
++      a = (c[1] + D + (am == AM_IX ? X : 0)) & 0xffff;
++      m = Memory.Map[a >> MEMMAP_SHIFT];
++      if (m < (uint8_t *) MAP_LAST || (a & 0xfff) > 0xffd || !ws_ram(p = m + a) || !ws_track(p, am == AM_IL ? 3 : 2))
++         return 0;
++      a = (p[0] | (uint32_t) p[1] << 8 | (am == AM_IL ? (uint32_t) p[2] << 16 : db)) + ((op & 0x1f) == 0x11 || (op & 0x1f) == 0x17 ? Y : 0);
++      break;
++   default:
++      return 0;
++   }
++   a &= 0xffffff;
++   m = Memory.Map[a >> MEMMAP_SHIFT];
++   if (m == (uint8_t *) MAP_CPU && (op == 0xad || op == 0xaf || op == 0x2c || op == 0xcd || op == 0x2d) && (ICPU.Registers.PL & MemoryFlag))
++   {
++      a &= 0xffff;
++      if (a == 0x4210)
++      {
++         ws.u4210 = 1;
++#if WS_MUT == 7
++         return 1;
++#endif
++         return !(Memory.FillRAM[0x4210] & 0x80) && ws_track(&Memory.FillRAM[0x4210], 1);
++      }
++      q->fl = F_4212;
++      return a == 0x4212;
++   }
++   if ((a & 0xfff) == 0xfff && (op == 0x28 || op == 0xab || (op == 0x68 && (ICPU.Registers.PL & MemoryFlag)) ||
++       ((op == 0xfa || op == 0x7a) && (ICPU.Registers.PL & IndexFlag))))   /* one byte pulled at the end of the block */
++      n = 1;
++   if (m < (uint8_t *) MAP_LAST || (a & 0xfff) + n > 0x1000)
++      return 0;
++   p = m + (a & 0xffff);
++   if (!ws_ram(p))
++      return !(cl & C_WR) && (uint32_t) (p - Memory.ROM) < Memory.CalculatedSize && ws_track(p, n);
++   if (cl & C_WR)
++   {
++      if (Memory.WriteMap[a >> MEMMAP_SHIFT] != m || p + n > Memory.RAM + 0x20000)
++         return 0;
++      q->wp = p;
++      q->wn = n;
++      q->fl = F_WR;
++   }
++   if (op == 0x28 && ((*p ^ ICPU.Registers.PL) & IRQ))   /* PLP */
++      return 0;
++   return ws_track(p, n);
++}
++
++static COLD void ws_fail(uint8_t *pc)
++{
++   uint32_t i = (((uint32_t) (uintptr_t) pc >> 4) ^ (ws.masked ? 32 : 0)) & 63;
++   if (ws.lev[i] < 8)
++      ws.lev[i]++;
++   ws.until[i] = (uint16_t) (ICPU.Frame + (1u << ws.lev[i]));
++   ws.rec = ws.len = 0;
++   ws.bad = ws.bad < 6 ? ws.bad + 2 : 8;   /* (a loop that closes takes one back) */
++   ws.hold = 4 << ws.bad;
++   ws.skip = WS_SLOW;
++}
++
++/* Between two instructions run by cpuops.c: 1: nothing is due; 0: gen_asm_full() must look. */
++static inline __attribute__((always_inline)) int ws_free(long ev)
++{
++   return CPU.Cycles < ev && CPU.NextEvent == ev && !finishedFrame && (ws.masked ? ws_quiet() && CPU.IRQCycleCount <= 1 : !CPU.Flags);
++}
++
++static COLD void ws_clear(void)
++{
++   int i;
++   ws.nt = ws.alt = 0;
++   ws.u4210 = 0;
++   for (i = 0; i < 8; i++)
++      ws.seen[i] = 0;
++}
++
++static COLD void ws_exec(void)
++{
++   CPU.PCAtOpcodeStart = CPU.PC;
++   FROGOS_TRACE_CPU_INSN();
++   CPU.Cycles += CPU.MemSpeed;
++   (*ICPU.S9xOpcodes[*CPU.PC++].S9xOpcode)();
++}
++
++/* Record, from the instruction at CPU.PC (ws.rec - 1 are done). */
++static COLD int ws_record(void)
++{
++   const long ev = CPU.NextEvent;
++   int n = ws.rec - 1, i, r;
++   for (;;)
++   {
++      ws_ent *q = &ws.e[n];
++      long c;
++      uint8_t *w, *pc = CPU.PC;
++      uint32_t wc, br;
++      ws_save(q);
++      if (ws.wl != (uint8_t *) 1)
++         q->wait = ws.wl;
++      if (n && pc == ws.e[0].pc)
++      {
++         if (q->wait == ws.e[0].wait && ws_same(&ws.e[0]))
++         {
++            for (i = 0; i < ws.nt && *ws.tp[i] == ws.tv[i]; i++)
++               ;
++            if (i == ws.nt)
++            {
++               int k = 0;
++               ws.len = n;
++               ws.rec = 0;
++               ws.cost[n] = -32768;
++               ws.vary = ws.hits = 0;
++               ws.e[n].nw = 255;
++               for (i = n - 1; i >= 0; i--)
++                  ws.e[i].nw = ws.e[i].fl & F_WR ? i : ws.e[i + 1].nw;
++               for (i = 0; i < n; i++)
++               {
++                  const ws_ent *t = &ws.e[i], *o = &ws.e[0];
++                  if (t->s != o->s || t->d != o->d || ((t->p ^ o->p) & 0x13c) || t->db != o->db || t->pb != o->pb || t->base != o->base || t->ms != o->ms || t->tbl != o->tbl)
++                     ws.vary = 1;
++                  ws.e[i].hb = ws.hits;
++                  if (t->fl & F_SB)
++                     ws.hits++;
++                  if (t->fl & F_4212)
++                     ws.cost[i] |= -32768;
++               }
++               ws.from = CPU.FastROMSpeed;
++               i = (((uint32_t) (uintptr_t) pc >> 4) ^ (ws.masked ? 32 : 0)) & 63;
++               if (ws.lev[i])
++                  ws.lev[i]--;
++               ST(3, 1);
++               ws_tbl();
++               if (CPU.WaitAddress != q->wait && (k = ws_wait(0)) < 0)
++                  return 1;
++               ws.hot = ICPU.Frame;
++               ws.fast = 1;
++               ws.dull = 0;
++               ws.glo = ws.lo;
++               if (ws.bad)
++                  ws.bad--;
++               ws.ghi = ws.hi;
++               return ws_run(0, k);
++            }
++         }
++         if (ws.redo)           /* already once more: something else changes at every pass */
++            goto fail;
++         if (ws.alt && ws.e[ws.alt].wait == q->wait && ws_same(&ws.e[ws.alt]))   /* it settled later: once more from here */
++         {
++            ws.redo = 1;
++            ws.e[0] = *q;
++            q = &ws.e[0];
++            n = 0;
++            ws_clear();
++            ws.lo = ws.hi = pc;
++         }
++         else
++            ws.alt = n;
++      }
++      if (n == WS_OPS || !ws_decode(q))
++      {
++fail:
++         ST(n == WS_OPS ? 5 : 4, 1);
++#ifdef WS_STAT
++         if (n < WS_OPS && getenv("WSD"))
++            fprintf(stderr, "refused %02x%04x op %02x %02x %02x at %d masked %d V %ld\n", ICPU.Registers.PB, (unsigned) (pc - CPU.PCBase) & 0xffff, pc[0], pc[1], pc[2], n, ws.masked, CPU.V_Counter);
++#endif
++         ws_fail(ws.e[0].pc);
++         ws_tbl();
++         return 1;
++      }
++      w = CPU.WaitAddress;
++      wc = CPU.WaitCounter;
++      br = q->fl & F_BR;
++      if (br)
++         CPU.WaitCounter = 5;
++      else
++         CPU.WaitAddress = (uint8_t *) 1;
++      c = CPU.Cycles;
++      ws_exec();
++      ws.cost[n] = CPU.Cycles - c;
++      if (br)
++      {
++         if (CPU.WaitCounter != 5)
++         {
++            q->fl |= F_SB;
++            wc = ws_wcnt(wc);
++         }
++         CPU.WaitCounter = wc;
++         if (ws.wl != (uint8_t *) 1 && (CPU.PC == ws.wl || (q->fl & F_SB)))   /* an event changed CPU.WaitAddress, and this branch can tell */
++         {
++            ws.rec = 0;
++            r = 2;
++            goto out;
++         }
++      }
++      else if (CPU.WaitAddress != (uint8_t *) 1)
++      {
++         q->fl |= F_KILL;
++         ws.wl = (uint8_t *) 1;
++      }
++      else
++         CPU.WaitAddress = w;
++      if (q->fl & F_WR)
++         q->wv = q->wp[0] | (uint32_t) q->wp[1] << 8 | (q->wn > 2 ? (uint32_t) q->wp[2] << 16 : 0);
++      else if (q->fl & F_4212)
++         q->wv = ws_4212(CPU.Cycles);
++      n++;
++      r = 0;
++out:
++      if (!ws_free(ev))
++      {
++         if (!r)
++         {
++            ws.rec = n + 1;
++            ws_save(&ws.e[n]);
++            if (ws.wl != (uint8_t *) 1)
++               ws.e[n].wait = ws.wl;
++            gen_asm.cnt = 0;
++         }
++         ws_tbl();
++         return 0;
++      }
++      ws_top();
++      if (r)
++      {
++         ws_tbl();
++         return 1;
++      }
++   }
++}
++
++/* The PC came back twice near a sample, or it is at an instruction of the table with other registers: record. */
++static HOT int ws_start(void)
++{
++   uint32_t i = (((uint32_t) (uintptr_t) CPU.PC >> 4) ^ (ws.masked ? 32 : 0)) & 63;
++   ws.left = 0;
++   if (ws.dull < 3)
++      ws.dull++;
++   if (ws.rf != (uint8_t) ICPU.Frame)
++   {
++      ws.rf = ICPU.Frame;
++      ws.rn = 0;
++   }
++   if (ws.rn >= (ws.bad < 4 ? WS_REC : 1) || !ws_hdma() || (ICPU.Registers.P.W & Emulation) || CPU.BranchSkip || (ws.lev[i] && (int16_t) (ws.until[i] - (uint16_t) ICPU.Frame) > 0))
++   {
++      ws.skip = WS_SLOW >> 4;
++      return 1;
++   }
++   ST(2, 1);
++   ws.rn++;
++   ws.rec = 1;
++   ws.redo = 0;
++   ws.len = 0;
++   ws_clear();
++   ws.wl = (uint8_t *) 1;
++   ws.lo = ws.hi = CPU.PC;
++   return ws_record();
++}
++
++/* A table, or half of one, and no walk under way. */
++static HOT int ws_loop(void)
++{
++   const long ev = CPU.NextEvent;
++   int p, wk = 0, k;
++   if (!ws_hdma())
++   {
++      ws.rec = 0;
++      return 1;
++   }
++   if (ws.rec)
++   {
++      const ws_ent *q = &ws.e[ws.rec - 1];
++      if (ws_same(q))
++      {
++         if (CPU.WaitAddress != q->wait)
++            ws.wl = q->wait;
++         return ws_record();
++      }
++      ws.rec = 0;
++      return 1;
++   }
++   ST(10, 1);
++   p = ws_find(&wk);
++   if (p == -1)
++      return 2;
++   if (p == -2)   /* its instructions, other registers: they may settle in a pass */
++      for (k = ws.len < 12 ? ws.len + 1 : 0; k; k--)
++      {
++         ST(9, 1);
++         ws_exec();
++         if (!ws_free(ev))
++         {
++            ws_tbl();
++            gen_asm.cnt = 0;
++            return 0;
++         }
++         ws_top();
++         p = ws_find(&wk);
++         if (p >= 0)
++            break;
++      }
++   ws_tbl();
++   if (p < 0)
++   {
++      if (!ws.stale)         /* most of the time the wait is over: not worth the loop that is known */
++      {
++         ws.stale = 1;
++         return 1;
++      }
++      return ws_start();
++   }
++   ws.stale = 0;
++   ws.run = 0;
++   return ws_run(p, wk);
++}
++#endif
++
++COLD void gen_ws_enter(void)
++{
++   ws.up = 0;
++#if WS_LOOPS
++   ws.pos = -1;
++   ws.rec = 0;
++   if (ICPU.Frame - ws.frame > 1)
++      ws.len = 0;
++   ws.frame = ICPU.Frame;
++   if (gen_asm.cnt < 0 || gen_asm.cnt > 6500)
++      gen_asm.cnt = WS_SLOW;
++#else
++   gen_asm.cnt = WS_IDLE;
++#endif
++   if (Settings.SA1)
++      gen_asm.cnt = 0x7fffffff;   /* never */
++}
++
++/* gen_asm.cnt went below 0 (gen/asm65816.py, wait_path): an event (pre = 0), or a slow instruction with a masked IRQ
++ * pending (pre = 1). */
++/* The IRQ is pending and masked: full speed up to the next event, which comes here again. */
++static inline __attribute__((always_inline)) void ws_masked(int pre)
++{
++   if (pre)
++      ws_top();
++   if (ws.up && (pre || CPU.NextEvent == ws.ev))   /* the last stretch ended before its event, by a port access: ... */
++   {
++      ws.up = 0;
++      if (ws.sh < 6)
++         ws.sh++;
++      gen_asm.cnt = (CPU.IRQCycleCount ? 16 * 48 : 16) << ws.sh;   /* ... the old path is the shorter way */
++      return;
++   }
++   if (ws.up && ws.sh)
++      ws.sh--;
++   ws.up = 1;
++   ws.ev = CPU.NextEvent;
++   gen_asm.cnt = 0;
++   gen_asm.dl = gen_asm.evdl = CPU.NextEvent;
++   ws_bias();
++}
++
++static EVT int ws_look(int pre)
++{
++   const uint32_t f = CPU.Flags;
++#if WS_LOOPS
++   const int32_t cnt = gen_asm.cnt;
++   const int p = ws.pos;
++   int k;
++   ws.quick = 0;
++   ST(0, 1);
++   ST(1, pre);
++   ws.pos = -1;
++   if (pre || cnt != -1)     /* the asm ran instructions since the last call */
++      ws.rec = 0;
++   else if (p >= 0)          /* the walk goes on: did the event change anything? */
++   {
++      const ws_ent *q = &ws.e[p];
++      int wk = 0;
++      if (ws.hdma == IPPU.HDMA &&
++#if WS_MUT != 5              /* (CPU.Flags alone sees an NMI or an IRQ; the rest is a second lock) */
++          f == ws.flags && (!f || CPU.IRQCycleCount || (CPU.IRQActive && !Settings.DisableIRQ)) &&
++          q->pc == CPU.PC && q->s == ICPU.Registers.S.W && q->ob == OpenBus &&
++#endif
++#if WS_MUT != 7
++          !(ws.u4210 && (Memory.FillRAM[0x4210] & 0x80)) &&
++#endif
++          (CPU.WaitAddress == q->wait || (wk = ws_wait(p)) >= 0))
++      {
++         ST(8, 1);
++         if (++ws.run == 4)  /* a wait worth the looks */
++         {
++            ws.miss = 0;
++            ws.hot = ICPU.Frame;
++            ws.fast = 1;
++         }
++         if (f && CPU.IRQCycleCount <= 1)
++         {
++            gen_asm.dl = gen_asm.evdl = CPU.NextEvent;
++            ws_bias();
++         }
++         return ws_run(p, wk);
++      }
++   }
++   gen_asm.cnt = ws.fast ? WS_FAST << ws.miss : WS_SLOW << ws.dull;
++#else
++   gen_asm.cnt = WS_IDLE;
++#endif
++   if (finishedFrame || (f && (!Settings.Shutdown || !ws_quiet() || (CPU.IRQCycleCount > 1 && (gen_asm.cnt = 0, 1)))))   /* (Shutdown: WAI there needs the full path) */
++   {
++      ws.rec = 0;
++      return 1;
++   }
++   if (f)
++      ws_masked(pre);
++   else
++      ws.up = 0;
++#if WS_LOOPS
++   if (ws.flags != f)
++   {
++      ws.rec = 0;
++      ws.flags = f;
++      ws.masked = f != 0;
++   }
++   if (ws.rec || (ws.len && CPU.PC >= ws.lo && CPU.PC <= ws.hi))
++   {
++      int r = ws_loop();
++      if (r != 2)
++         return r;
++   }
++   k = 1;
++   if (ws.fast)
++   {
++      if (!f)
++      {
++         k = 1 << ws.miss;
++         if (ws.miss < 3)
++            ws.miss++;
++      }
++      if (ICPU.Frame - ws.hot > 3)
++         ws.fast = 0;
++      else if ((ws.hold -= k) <= 0 && CPU.PC >= ws.glo && CPU.PC <= ws.ghi)   /* back where the last loop was */
++         return ws_start();
++   }
++   if ((f || ws.fast) && (ws.skip -= k) > 0 && !(pre && !ws.up))
++   {
++      if (f && !ws.fast)
++      {
++         ws.quick = ws.skip < 16 ? ws.skip : 16;
++         ws.skip -= ws.quick;
++      }
++      return 1;
++   }
++   if (ws.left == 0)   /* a new sample: does the PC come back near it, twice in the next five looks? */
++   {
++      ws.smp = CPU.PC;
++      ws.near = 0;
++      ws.left = 6;
++   }
++   else if ((uint32_t) (CPU.PC - ws.smp + 128) <= 256 && ++ws.near == 2 &&
++            !(ws.bad >= 2 && ws.len && ICPU.Frame - ws.hot <= 1))   /* (a bad place to look would cost the loop that is known) */
++      return ws_start();
++   if (--ws.left == 0)
++   {
++      ws.skip = f ? WS_SLOW : WS_SLOW / WS_FAST;
++      if (ws.dull < 3)      /* a game that never waits is asked less often */
++         ws.dull++;
++   }
++   else if (!f)
++      gen_asm.cnt = 1;
++#endif
++   return 1;
++}
++
++/* gen_asm_run: a return of gen_asm_full() (pre 0) or an instruction under a masked IRQ (pre 1) took gen_asm.cnt below 0. */
++EVT int gen_ws(int pre)
++{
++#if WS_LOOPS
++   if (ws.quick && ws_quiet() && CPU.IRQCycleCount <= 1 && !finishedFrame)
++   {
++      ST(0, 1);
++      ST(1, pre);
++      ws.quick--;
++      ws_masked(pre);
++      return 1;
++   }
++#endif
++   return ws_look(pre);
++}
++#else
++typedef int frogos_wait_off;   /* (ISO C wants something here) */
++#endif
+--- /dev/null
++++ b/source/frogos_wait.h
+@@ -0,0 +1,16 @@
++/* Frog2000 0033 (-DWAIT_SKIP): waiting loops of the 65816, event to event (frogos_wait.c).  Part of the Frog2000 patch
++ * series; same licence as Snes9x 2005 (see ../copyright). */
++#ifndef FROGOS_WAIT_H
++#define FROGOS_WAIT_H
++
++#include <stdint.h>
++
++/* Called by cpu_gen_asm.c when gen_asm.cnt goes below 0.  pre = 0: gen_asm_full() has just returned.  pre = 1: an
++ * instruction ended, an IRQ is pending and masked, nothing else is to be done.  Returns 1: CPU.PC is the next
++ * instruction, its SPC700 target is recorded, gen_asm.dl is set; 0: an instruction ended and the work between two
++ * instructions is due (gen_asm_full(0)).  All registers are in CPU / ICPU, before and after. */
++int gen_ws(int pre);
++void gen_ws_enter(void);
++#define WS_ENTER() gen_ws_enter()
++
++#endif

@@ -1,0 +1,13 @@
+Frog2000 0012 mutant (README.md, "Results of the r7 build"): queue in hi-res and interlace too.
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3779,7 +3779,7 @@
+ 
+ static bool sf_segment_ok(void)
+ {
+-   return !(PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
++   return 1 || !(PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
+             IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
+             IPPU.CurrentLine > 256);
+ }

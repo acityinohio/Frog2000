@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0021, the plain loop is taken for a channel that modulates the next one
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -863,7 +863,7 @@
+             ch->interpolate = ((ch->next_sample - ch->sample) * (int32_t) freq0) / (int32_t) FIXED_POINT;
+       }
+ 
+-      if (ch->type == SOUND_SAMPLE && !mod && !out)
++      if (ch->type == SOUND_SAMPLE && !mod)
+          mix_plain(ch, J, d, sample_count);
+       else
+          mix_other(ch, J, d, sample_count, mod, out);

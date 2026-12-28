@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, the repeat flag inverted
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -812,7 +812,7 @@
+       p->LineCount = lc - 1;
+       if (!p->FirstLine)
+       {
+-         if (p->Repeat)
++         if (!p->Repeat)
+             continue;
+       }
+       else

@@ -1,0 +1,225 @@
+Frog2000 0010: per-line fixed colour, so a $2132 write does not end the render range, bit-exact.
+
+Yoshi's Island in a level writes the fixed colour ($2132) by HDMA on every
+scanline (the sky gradient: $2131 = 0x20, colour math on the backdrop
+only), and every changed value flushed (FLUSH_REDRAW): the screen was
+rendered one line at a time, 211 flushes per frame, 420 RenderScreen and
+630 DrawBackground calls, the renderer's code evicting the 65816, SPC700
+and HDMA code from the 16 KiB I-cache every line (130K I-misses per frame
+against 25K in the attract mode).  When no BG/OBJ layer does colour math
+($2131 bits 0-4 clear, no pseudo-hires), the fixed colour is read only
+line by line (backdrop and colour-window sub-screen fill in
+S9xUpdateScreenRange), so S9xFlushFixed records the colour of the lines
+so far and defers the flush exactly as 0009's S9xFlushWindow does
+(range-time-over OR, OBJChanged rule, S9xFlushDefer for the materializing
+reads/writes/DMA), and FixedColourAt(y) gives each line its colour.
+Tests: test/gates.sh (hashes, lockstep, states), test/states.sh (four
+private gameplay states vs snes9x2005-ref6), gen/fixedcolour-v0.. stimulus
+ROMs, mutants test/fcmut/.
+
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -376,6 +376,7 @@
+ void S9xStartScreenRefresh(void)
+ {
+    S9xFlushDefer = 0;
++   S9xFixedFrom = 0;
+    if (IPPU.RenderThisFrame)
+    {
+       IPPU.PreviousLine = IPPU.CurrentLine = 0;
+@@ -3236,6 +3237,21 @@
+ }
+ 
+ 
++/* 0010: the fixed colour of rendered line y: the recorded one for a line
++ * whose $2132 flush was deferred (y < S9xFixedFrom), else the current one
++ * (GFX.FixedColour, built at the top of the colour-math path).  IPPU.XB
++ * (brightness) cannot change inside a range: $2100 flushes. */
++static uint16_t S9xFixedLine [256];
++static INLINE uint32_t FixedColourAt(uint32_t y)
++{
++   if (y < S9xFixedFrom)
++   {
++      uint32_t r = S9xFixedLine [y];
++      return BUILD_PIXEL(IPPU.XB [r & 0x1f], IPPU.XB [(r >> 5) & 0x1f], IPPU.XB [r >> 10]);
++   }
++   return GFX.FixedColour;
++}
++
+ static void S9xUpdateScreenRange(void)
+ {
+    int32_t x2 = 1;
+@@ -3379,10 +3395,11 @@
+ 
+                      uint16_t* p = (uint16_t*)(GFX.SubScreen + y * GFX.Pitch2);
+                      uint16_t* q = p + pClip->Right [c][5] * x2;
++                     const uint16_t fc = (uint16_t) FixedColourAt(y);
+                      p += pClip->Left [c][5] * x2;
+ 
+                      while (p < q)
+-                        *p++ = (uint16_t) GFX.FixedColour;
++                        *p++ = fc;
+                   }
+                }
+             }
+@@ -3402,7 +3419,8 @@
+                 * because there is a colour window in effect clipping
+                 * the main screen that will allow the sub-screen
+                 * 'underneath' to show through. */
+-               uint32_t b = GFX.FixedColour | (GFX.FixedColour << 16);
++               const uint32_t fc = FixedColourAt(y);
++               uint32_t b = fc | (fc << 16);
+                uint32_t* p = (uint32_t*)(GFX.SubScreen + y * GFX.Pitch2);
+                uint32_t* q = (uint32_t*)((uint16_t*) p + IPPU.RenderedScreenWidth);
+ 
+@@ -3480,7 +3498,7 @@
+                      uint8_t* d = GFX.ZBuffer + y * GFX.ZPitch;
+                      uint8_t* s = GFX.SubZBuffer + y * GFX.ZPitch + Left;
+                      uint8_t* e = d + Right;
+-                     uint16_t back_fixed = COLOR_SUB(back, GFX.FixedColour);
++                     uint16_t back_fixed = COLOR_SUB(back, FixedColourAt(y));
+ 
+                      d += Left;
+                      sf_backdrop_sub1_2(p, d, s, e, back, back_fixed, SubDelta);
+@@ -3492,7 +3510,7 @@
+                      uint8_t* s = GFX.SubZBuffer + y * GFX.ZPitch + Left;
+                      uint8_t* d = GFX.ZBuffer + y * GFX.ZPitch;
+                      uint8_t* e = d + Right;
+-                     uint16_t back_fixed = COLOR_SUB(back, GFX.FixedColour);
++                     uint16_t back_fixed = COLOR_SUB(back, FixedColourAt(y));
+ 
+                      d += Left;
+                      sf_backdrop_sub(p, d, s, e, back, back_fixed, SubDelta);
+@@ -3504,7 +3522,7 @@
+                   uint8_t* d = GFX.ZBuffer + y * GFX.ZPitch;
+                   uint8_t* s = GFX.SubZBuffer + y * GFX.ZPitch + Left;
+                   uint8_t* e = d + Right;
+-                  uint16_t back_fixed = COLOR_ADD(back, GFX.FixedColour);
++                  uint16_t back_fixed = COLOR_ADD(back, FixedColourAt(y));
+                   d += Left;
+                   sf_backdrop_add1_2(p, d, s, e, back, back_fixed, SubDelta);
+                }
+@@ -3514,7 +3532,7 @@
+                   uint8_t* d = GFX.ZBuffer + y * GFX.ZPitch;
+                   uint8_t* s = GFX.SubZBuffer + y * GFX.ZPitch + Left;
+                   uint8_t* e = d + Right;
+-                  uint16_t back_fixed = COLOR_ADD(back, GFX.FixedColour);
++                  uint16_t back_fixed = COLOR_ADD(back, FixedColourAt(y));
+                   d += Left;
+                   sf_backdrop_add(p, d, s, e, back, back_fixed, SubDelta);
+                }
+@@ -3531,7 +3549,7 @@
+                      uint8_t* s = GFX.SubZBuffer + y * GFX.ZPitch + Left;
+                      uint8_t* e = d + Right;
+                      d += Left;
+-                     sf_backdrop_copy(p, d, s, e, back, (uint16_t) GFX.FixedColour, SubDelta);
++                     sf_backdrop_copy(p, d, s, e, back, (uint16_t) FixedColourAt(y), SubDelta);
+                   }
+                }
+             }
+@@ -3729,6 +3747,49 @@
+    S9xFlushDefer = IPPU.CurrentLine;
+ }
+ 
++/* 0010: the flush of a fixed-colour change ($2132).  Rendering reads
++ * GFX.FixedColour (a) in the colour-math path of S9xUpdateScreenRange,
++ * line by line, for the backdrop (sf_backdrop_*) and the colour-window
++ * sub-screen fill, and (b) in the Add/Sub tile renderers (tile.c,
++ * DrawLargePixel16Add..., the Mode 7 Add/Sub spans) for sub-screen pixels
++ * of depth 1.  (b) runs only for a layer whose $2131 bit (0-4) is set
++ * (SUB_OR_ADD(n) in RenderScreen and DrawOBJS) or with pseudo-hires
++ * ($2133 bit 3: GFX.r2131 = 0x5f).  When neither holds, the colour of the
++ * lines so far is recorded and the flush is deferred as in S9xFlushWindow
++ * (same range-time-over OR and OBJChanged rule); FixedColourAt gives each
++ * line its colour.  The conditions cannot change before the deferred lines
++ * are rendered: $2131, $2105 and $2100 flush, $2133 materializes (0009).
++ * Only plain 1x1 rendering (no hi-res, interlace or double-height: rendered
++ * line = scanline) is deferred. */
++uint32_t S9xFixedFrom;
++
++void S9xFlushFixed(void)
++{
++   uint32_t y, from, end, raw;
++
++   if (IPPU.PreviousLine == IPPU.CurrentLine)
++      return;
++   if ((Memory.FillRAM [0x2131] & 0x1f) || (Memory.FillRAM [0x2133] & 8) ||
++       PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
++       IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
++       IPPU.OBJChanged || IPPU.CurrentLine > 256)
++   {
++      S9xFlushDefer = 0;
++      S9xUpdateScreen();
++      return;
++   }
++   from = S9xFixedFrom ? S9xFixedFrom : IPPU.PreviousLine;
++   raw = PPU.FixedColourRed | (PPU.FixedColourGreen << 5) | (PPU.FixedColourBlue << 10);
++   for (y = from; y < IPPU.CurrentLine; y++)
++      S9xFixedLine [y] = (uint16_t) raw;
++   S9xFixedFrom = IPPU.CurrentLine;
++   end = IPPU.CurrentLine - 1;
++   if (end >= PPU.ScreenHeight)
++      end = PPU.ScreenHeight - 1;
++   PPU.RangeTimeOver |= GFX.OBJLines [end].RTOFlags;
++   S9xFlushDefer = IPPU.CurrentLine;
++}
++
+ void S9xUpdateScreen(void)
+ {
+    uint32_t first = IPPU.PreviousLine;
+@@ -3750,6 +3811,7 @@
+        GFX.ZPitch != SF_Z_PITCH || GFX.PPL != SF_Z_PITCH)
+    {
+       S9xUpdateScreenRange();
++      S9xFixedFrom = 0; /* 0010: every recorded line is rendered now */
+       return;
+    }
+ 
+@@ -3781,4 +3843,5 @@
+    PPU.RangeTimeOver = rto | GFX.OBJLines[end].RTOFlags;
+    IPPU.CurrentLine  = last;
+    IPPU.PreviousLine = last;
++   S9xFixedFrom = 0; /* 0010 */
+ }
+diff -ru a/source/ppu.c b/source/ppu.c
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -536,7 +536,7 @@
+       case 0x2132:
+          if (Byte != Memory.FillRAM [0x2132])
+          {
+-            FLUSH_REDRAW();
++            S9xFlushFixed(); /* 0010: FLUSH_REDRAW or a deferral */
+             /* Colour data for fixed colour addition/subtraction */
+             if (Byte & 0x80)
+                PPU.FixedColourBlue = Byte & 0x1f;
+@@ -1798,6 +1798,7 @@
+    S9xFixColourBrightness();
+    IPPU.PreviousLine = IPPU.CurrentLine = 0;
+    S9xFlushDefer = 0;
++   S9xFixedFrom = 0;
+ 
+    if (Settings.ControllerOption == 0)
+       IPPU.Controller = SNES_MAX_CONTROLLER_OPTIONS - 1;
+diff -ru a/source/ppu.h b/source/ppu.h
+--- a/source/ppu.h
++++ b/source/ppu.h
+@@ -260,6 +260,17 @@
+ void S9xFlushMaterialize(void);
+ void S9xFlushWindow(uint32_t window);
+ 
++/* 0010 (fixed-colour lines): a write that changes the fixed colour ($2132)
++ * while no BG/OBJ layer does colour math ($2131 bits 0-4 clear; no
++ * pseudo-hires, which forces them on) only changes how the backdrop and the
++ * colour-window sub-screen fill of each line are coloured, and that is done
++ * line by line.  S9xFlushFixed then records the colour of the lines so far
++ * (S9xFixedLine[PreviousLine or S9xFixedFrom .. CurrentLine)) and defers the
++ * flush as 0009 does; S9xUpdateScreenRange takes the colour of line y
++ * from S9xFixedLine for y < S9xFixedFrom.  gfx.c. */
++extern uint32_t S9xFixedFrom;
++void S9xFlushFixed(void);
++
+ static INLINE void FLUSH_REDRAW(void)
+ {
+    if (IPPU.PreviousLine != IPPU.CurrentLine)

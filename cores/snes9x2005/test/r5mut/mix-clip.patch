@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0021, clipping to 0x7ffe / -0x7fff
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -657,7 +657,7 @@
+ static INLINE int32_t mix_clip(int32_t v)
+ {
+    const int32_t t = (int16_t) v;
+-   return __builtin_expect(t != v, 0) ? (v >> 31) ^ 0x7fff : t;
++   return __builtin_expect(t != v, 0) ? (v >> 31) ^ 0x7ffe : t;
+ }
+ 
+ #define MIX_LEVELS() (VL = (sample * lvl) / 128, VR = (sample * rvl) / 128)

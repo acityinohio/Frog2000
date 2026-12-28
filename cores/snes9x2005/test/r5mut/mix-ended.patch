@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0021, the envelope error is not stored when a channel ends at a block end
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -703,7 +703,6 @@
+             ch->sample_pointer = sample_pointer;
+             if (mix_block_end(ch, J))
+             {
+-               ch->env_error = env_error;
+                goto ended;
+             }
+             sample_pointer = ch->sample_pointer;

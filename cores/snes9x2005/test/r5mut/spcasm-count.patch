@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, the wait counter 1 no longer goes to 0
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -224,7 +224,7 @@
+ 	beqz	$t0,.Lnext
+ 	lw	$t2,36($s0)
+ 	beqz	$t2,.Lshut0
+-	sltiu	$t3,$t2,2
++	sltiu	$t3,$t2,1
+ 	bnez	$t3,1f
+ 	li	$t0,1
+ 	b	.Lnext

@@ -1,0 +1,24 @@
+Test build only: every command runs in the interpreter of the chip (hg51b.h) with the cartridge's own program, inside the core: the reference for
+whole pictures and sound.  Copy test/cx4/hg51b.h to source/ of the patched tree and apply this on top of 0032; slow, not for the console.
+--- a/source/c4emu.c
++++ b/source/c4emu.c
+@@ -523,11 +523,19 @@
+ #endif
+ 
++#include <stdio.h>
++#include "hg51b.h"
++static uint8_t c4bus(uint32_t a) { return *S9xGetMemPointer(a); }
+ void S9xSetC4(uint8_t byte, uint16_t Address)
+ {
+    int32_t i;
+    Memory.C4RAM [Address - 0x6000] = byte;
+    if (Address == 0x7f4f)
+    {
++      static hg_t H; static int up; int r;
++      if (!up) { up = 1; hg_tables(); hg_bus = c4bus; }
++      r = hg_run(&H, Memory.C4RAM, S9xGetMemPointer(READ_3WORD(Memory.C4RAM + 0x1f49)), READ_WORD(Memory.C4RAM + 0x1f4d) & 0x7fff, byte);
++      if (r) printf("chip: stopped %d at %02x:%02x\n", r, H.pb, H.pc);
++      return;
+       if (Memory.C4RAM[0x1f4d] == 0x0e && byte < 0x40 && (byte & 3) == 0)
+          Memory.C4RAM[0x1f80] = byte >> 2;
+       else

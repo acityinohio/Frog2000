@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, timer target 0 is 255
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -384,7 +384,7 @@
+ 	addu	$t0,$t0,$t2
+ 	bnez	$a0,1f
+ 	move	$t3,$a0
+-	li	$t3,0x100
++	li	$t3,0xff
+ 1:
+ 	sh	$t3,210($t0)
+ .Lsetplain:

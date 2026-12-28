@@ -1,0 +1,13 @@
+Frog2000 0014 mutant (README.md, "Results of the r7 build"): tile priority ignored.
+diff -ru a/source/tile.c b/source/tile.c
+--- a/source/tile.c
++++ b/source/tile.c
+@@ -898,7 +898,7 @@
+          b1 += (ScreenLine & 0x1f) << 5;
+          b2 += (ScreenLine & 0x1f) << 5;
+          Tile = READ_2BYTES(Quot > 31 ? b2 + (Quot & 0x1f) : b1 + Quot);
+-         z = r->depths [(Tile & 0x2000) >> 13];
++         z = r->depths [0];
+          GFX.Z1 = GFX.Z2 = z;
+ 
+          TileAddr = TileAddress + ((Tile & 0x3ff) << TileShift);

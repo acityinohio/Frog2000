@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, spc_asm_stop() finds the target after the one the instruction started at
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -87,7 +87,7 @@
+    while (lo < hi)
+    {
+       int32_t mid = lo + (hi - lo) / 2;
+-      if (spc_add(ring[mid], g->bias) >= a)
++      if (spc_add(ring[mid], g->bias) > a)
+          hi = mid;
+       else
+          lo = mid + 1;

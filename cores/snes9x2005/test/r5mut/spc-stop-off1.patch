@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0019, the stop case runs to the target before the right one
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -90,7 +90,7 @@
+       else
+          lo = mid + 1;
+    }
+-   t = spc_add(ring[lo], bias);
++   t = spc_add(ring[lo > 0 ? lo - 1 : 0], bias);
+    while (APU.Cycles <= t)
+       APU_EXECUTE1();
+ }

@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0023, the vertical position of a sprite is not in the key
+RUN: objfuzz.sh TREE
+
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -717,7 +717,7 @@
+       *e = g;
+       for (; k < e; k++, o++)
+       {
+-         const uint32_t w = (uint16_t) o->HPos | ((o->VPos & 0xffu) << 16) | (o->VFlip ? 1u << 24 : 0) | (o->Size ? 1u << 25 : 0);
++         const uint32_t w = (uint16_t) o->HPos | (o->VFlip ? 1u << 24 : 0) | (o->Size ? 1u << 25 : 0);
+          if (*k != w)
+          {
+             *k = w;

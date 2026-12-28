@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0025, the cycles after the last call are not charged
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -882,7 +882,6 @@
+          cyc += 2 * slow;
+       }
+    }
+-   CPU.Cycles += cyc;
+    CPU.InDMA = false;
+    return (uint8_t) live;
+ }

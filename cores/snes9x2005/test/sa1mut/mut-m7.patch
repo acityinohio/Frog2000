@@ -1,0 +1,20 @@
+--- a/source/sa1idle.c
++++ b/source/sa1idle.c
+@@ -250,6 +250,8 @@
+ {
+    int32_t i;
+ 
++   if (SA1.Executing && sa1_idle())
++      return;
+    if (SA1.Flags & IRQ_PENDING_FLAG)
+    {
+       if (SA1.IRQActive)
+@@ -266,8 +268,6 @@
+          SA1.Flags &= ~IRQ_PENDING_FLAG;
+    }
+ 
+-   if (SA1.Executing && sa1_idle())
+-      return;
+    for (i = 0; i < 3 && SA1.Executing; i++)
+    {
+       FROGOS_TRACE_SA1_INSN();

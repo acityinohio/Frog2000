@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0025, a stopped SPC700 runs on to the end of the segment, not to its target
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -269,7 +269,6 @@
+ 	lw	$a2,88($sp)
+ 	ori	$at,$zero,0xffbf
+ 	addu	$s3,$s3,$s4
+-	move	$s4,$v0
+ 	b	.Lnext
+ 	subu	$s3,$s3,$s4
+ .Lfallback:

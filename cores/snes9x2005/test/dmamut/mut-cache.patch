@@ -1,0 +1,12 @@
+Frog2000 0013 mutant (README.md, "Results of the r7 build"): 4bpp tile cache not invalidated.
+diff -ru a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -38,7 +38,6 @@
+       v [addr] = src [0];
+       v [addr + 1] = src [1];
+       t2 [addr >> 4] = false;
+-      t4 [addr >> 5] = false;
+       t8 [addr >> 6] = false;
+       a += step;
+    }

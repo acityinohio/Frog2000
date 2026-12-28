@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, mode 5 charges its four bytes at once
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -857,7 +857,7 @@
+ 
+       /* the bytes in order; mode 5 charges its two halves apart */
+       off = sf_hdma_off [mode];
+-      i = mode == 5 ? 2 : n;
++      i = n;
+       cyc += i * slow;
+       for (;;)
+       {

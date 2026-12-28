@@ -1,0 +1,13 @@
+Frog2000 0015 mutant (README.md, "Results of the r8 build"): a deadline change does not close the open segment (old entries replayed with the new bias).
+diff -ru a/source/spc_catchup.h b/source/spc_catchup.h
+--- a/source/spc_catchup.h
++++ b/source/spc_catchup.h
+@@ -173,8 +173,6 @@
+    {
+       if (spc_defer && spc_nseg < SPC_SEGS)
+       {
+-         if ((int32_t) (SPC_RP - spc_ring) != spc_open)
+-            spc_mark(SPC_SEG_BIAS, 0);
+       }
+       else
+          spc_sync();

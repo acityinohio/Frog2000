@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0019, nothing runs after the instruction that stopped the SPC700
+DEFS: -UFROGOS_SPC_ASM
+RX: gen/(spcsync|spcfuzz)|SPC700/
+
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -118,7 +118,6 @@
+             APU_EXECUTE1();
+             if (IAPU.APUExecuting)
+                continue;
+-            spc_stop(spc_ring + start, end - start, bias, a);
+             break;
+          }
+       }

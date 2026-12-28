@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0025, a port read does not move the first wait address to the second
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -347,7 +347,6 @@
+ .Lgetport:
+ 	lw	$t0,28($s0)
+ 	sw	$s1,28($s0)
+-	sw	$t0,32($s0)
+ .Lret4:
+ 	addiu	$ra,$ra,4
+ 	jr	$ra

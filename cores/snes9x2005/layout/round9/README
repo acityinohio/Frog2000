@@ -1,0 +1,20 @@
+layout/round9: the order of round 9 (../snes9x2005.order), trained after 0029 and 0030.
+
+  trace.sh ARCHIVE_NAME PLAYER.debug "KEY:START:FRAMES:PERIOD:TOTAL ..."
+            units.txt, fixed.off and one trace (tbtrace) per job of ../retrain/env.sh's table, in $RT/lay, for a core that
+            is already linked in place in PLAYER.debug.  32 traces of 4 frames: 500 MB, 40 s.  lopt2 took 32 traces and
+            did not say so when there were more (now 64, and it stops).
+  start.py PLAYER.debug     units-a.txt and start.off: where that link has every section
+  ../icopt/lopt2            the search: OFFIN=start.off lopt2 units-a.txt OUT.off SECONDS SEED TRACE:FRAMES:WEIGHT:CAP ...
+  order.sh UNITS OFFS [TRACE...]   the order file for the result
+  units.txt plan.off pin.txt       of the order that ships: sections, offsets, and hot loops that ran in no training frame
+                                   (Mode 7 spans, the SA-1 loop, hi-res tiles): they keep their old offsets.
+Afterwards FROGOS_SA1_POST has to put the text behind the order at its old phase (1792 here; the bench pins ask for the same), and
+firstlink.py makes the player link that is the new reference for test/pad-player.sh (../../README.md, "The player link").
+
+How it went.  Start: a link with round 5's order, in which the six functions that 0029 made larger had left pads and stood
+behind the ordered code (as patch 0029 describes, -DFR_SLOTS).  32 scenes, 4 single frames each: Yoshi's Island's cave
+standing, walking, jumping, a play state, Super Mario RPG and 27 other games.  First only the functions of 0029 could move
+(240 s): cave 12.53 -> 11.82 ms (model), but Killer Instinct stayed 0.4 ms behind the round-8 core.  Then all sections (420 s,
+seed 1; Killer Instinct weight 4, cap 0.96 x the start; caps of the others 1.00 to 1.10): Killer Instinct 7 to 8 % fewer
+misses, the cave as before.  The 65816 routines keep their places inside gen_asm_run (gen/place65816.txt unchanged).

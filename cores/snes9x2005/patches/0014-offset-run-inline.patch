@@ -1,0 +1,278 @@
+Frog2000 0014: offset-per-tile runs drawn with the tile renderer inlined.
+
+After 0011 Star Fox flight still spent 1.57M instructions per frame in
+DrawClippedTile16 (5.3K calls) and 0.64M in DrawBackgroundOffset's column
+walk around it.  For the common case (plain DrawClippedTile16 renderer,
+8x8 tiles, mode 2/6 offset table, normal width, no direct colour, depths
+below 0x80) the run loop of one clip span is now S3DrawOffsetRun16 in
+tile.c: the same column walk, tile fetch and per-row values, with
+DrawClippedTile16's fast path inlined and its per-BG preamble hoisted (a
+tile not yet converted still goes through DrawClippedTile16 itself).
+Star Fox flight: 5.70M -> 5.28M instructions per frame (with 0012/0013).
+Tests: test/gates.sh, gen/opttest-v0..3, Star Fox states, mutants
+test/opt14mut/.
+
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -85,6 +85,7 @@
+ 
+ void DrawTile16(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount);
+ uint32_t S3DrawTile16Run(const S3TileRun* r);
++void S3DrawOffsetRun16(const S3OptRun* r);
+ void DrawClippedTile16(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
+ void DrawTile16HalfWidth(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount);
+ void DrawClippedTile16HalfWidth(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
+@@ -1323,6 +1324,7 @@
+    int32_t OffsetShift;
+    int32_t VOffsetOffset = BGMode == 4 ? 0 : 32;
+    uint8_t depths [2];
++   bool opt_fast;
+ 
+    depths[0] = Z1;
+    depths[1] = Z2;
+@@ -1374,6 +1376,11 @@
+ 
+    OffsetEnableMask = 1 << (bg + 13);
+ 
++   /* 0014: S3DrawOffsetRun16's conditions (gfx.h) */
++   opt_fast = DrawClippedTilePtr == DrawClippedTile16 && BG.TileSize == 8 && BGMode != 4 &&
++              !IPPU.HalfWidthPixels && GFX.PixSize == 1 && !BG.DirectColourMode &&
++              Z1 < 0x80 && Z2 < 0x80;
++
+    if (BG.TileSize == 16)
+    {
+       OffsetMask = 0x3ff;
+@@ -1477,6 +1484,22 @@
+          }
+ 
+ 
++         if (opt_fast)
++         {
++            /* 0014: the loop below, in tile.c with the renderer inlined */
++            S3OptRun r;
++            r.SC [0] = SC0; r.SC [1] = SC1; r.SC [2] = SC2; r.SC [3] = SC3;
++            r.s1 = s1; r.s2 = s2;
++            r.VOffsetOffset = VOffsetOffset;
++            r.HOff = HOff;
++            r.OffsetEnableMask = OffsetEnableMask;
++            r.bg = bg; r.Y = Y; r.Lines = Lines;
++            r.Left = Left; r.Right = Right;
++            r.depths [0] = depths [0]; r.depths [1] = depths [1];
++            S3DrawOffsetRun16(&r);
++            continue;
++         }
++
+          LineHOffset    = LineData [Y].BG[bg].HOffset;
+          s              = Left * GFX.PixSize + Y * GFX.PPL;
+          left_hand_edge = (Left == 0);
+diff -ru a/source/gfx.h b/source/gfx.h
+--- a/source/gfx.h
++++ b/source/gfx.h
+@@ -248,6 +248,28 @@
+    uint32_t Base;
+    uint32_t Mask;
+ } S3TileRun;
++
++/* 0014: one run of lines (equal BG and BG3 scroll registers, 0011) of one
++ * clip span of an offset-per-tile background, drawn by S3DrawOffsetRun16
++ * (tile.c) when the renderer is the plain DrawClippedTile16, 8x8 tiles,
++ * BG mode 2/6 offset table layout (not 4), normal pixel width, no direct
++ * colour and both depths below 0x80.  Fields are DrawBackgroundOffset's
++ * locals of that run. */
++typedef struct
++{
++   const uint16_t* SC [4];
++   const uint16_t* s1;
++   const uint16_t* s2;
++   int32_t VOffsetOffset;
++   uint32_t HOff;
++   uint32_t OffsetEnableMask;
++   uint32_t bg;
++   uint32_t Y;
++   uint32_t Lines;
++   uint32_t Left;
++   uint32_t Right;
++   uint8_t depths [2];
++} S3OptRun;
+ typedef void (*ClippedTileRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
+ typedef void (*LargePixelRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Pixels, uint32_t StartLine, uint32_t LineCount);
+ #endif
+diff -ru a/source/tile.c b/source/tile.c
+--- a/source/tile.c
++++ b/source/tile.c
+@@ -10,6 +10,7 @@
+ 
+ extern uint32_t HeadMask [4];
+ extern uint32_t TailMask [5];
++extern SLineData LineData [240];
+ 
+ static uint8_t ConvertTile(uint8_t* pCache, uint32_t TileAddr)
+ {
+@@ -778,6 +779,166 @@
+    return Tile;
+ }
+ 
++/* 0014: S3OptRun (gfx.h).  The column walk, tile fetch and DrawClippedTile16
++ * calls of DrawBackgroundOffset's run loop (0011) for one clip span, in the
++ * same order and with the same values (mode 2/6 layout, 8x8 tiles,
++ * OffsetMask 0x1ff, OffsetShift 3, PixSize 1, no half width), with
++ * DrawClippedTile16's fast path inlined and its per-BG preamble done once:
++ * GFX.Z1 = GFX.Z2 = the depth of each tile's priority, as the caller set
++ * them; a blank tile draws nothing; a tile not yet converted goes to
++ * DrawClippedTile16 itself (which converts and draws it through its full
++ * path).  The caller guarantees no direct colour and depths below 0x80
++ * (the fast path's conditions that do not depend on the tile). */
++void DrawClippedTile16(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
++void S3DrawOffsetRun16(const S3OptRun* r)
++{
++   const uint32_t bg = r->bg;
++   const uint32_t Y = r->Y;
++   const uint32_t ylast = Y + r->Lines;
++   const uint32_t HOff = r->HOff;
++   const uint32_t OffsetEnableMask = r->OffsetEnableMask;
++   const uint16_t* const s1 = r->s1;
++   const uint16_t* const s2 = r->s2;
++   const int32_t VOffsetOffset = r->VOffsetOffset;
++   const uint32_t LineHOffset = LineData [Y].BG[bg].HOffset;
++   const uint32_t LineVOffset = LineData [Y].BG[bg].VOffset;
++   const uint32_t TileAddress = BG.TileAddress;
++   const uint32_t TileShift = BG.TileShift;
++   const uint32_t NameSelect = BG.NameSelect;
++   const uint8_t* const Buffered = BG.Buffered;
++   uint8_t* const Buffer = BG.Buffer;
++   const uint32_t PaletteMask = BG.PaletteMask;
++   const uint32_t PaletteShift = BG.PaletteShift;
++   const uint16_t* const Colors = &IPPU.ScreenColors [BG.StartPalette];
++   const uint32_t ppl = GFX.PPL;
++   uint16_t* const Screen = (uint16_t*) GFX.S;
++   uint8_t* const DB = GFX.DB;
++   uint32_t Left = r->Left;
++   const uint32_t Right = r->Right;
++   const uint32_t Width = Right - Left;
++   uint32_t s = Left + Y * ppl;
++   bool left_hand_edge = (Left == 0);
++   uint32_t TotalCount = 0;
++   uint32_t MaxCount = 8;
++
++   if (Left & 7)
++      MaxCount = 8 - (Left & 7);
++
++   while (Left < Right)
++   {
++      uint32_t VOffset, HOffset, HPos, Quot, Offset, Count, yy, sl;
++      uint32_t m0, m1;
++
++      if (left_hand_edge)
++      {
++         VOffset = LineVOffset;
++         HOffset = LineHOffset;
++         left_hand_edge = false;
++      }
++      else
++      {
++         const uint32_t Quot2 = ((HOff + Left - 1) & 0x1ff) >> 3;
++         const uint16_t* const s0 = Quot2 > 31 ? s2 + (Quot2 & 0x1f) : s1 + Quot2;
++         const uint32_t HCellOffset = READ_2BYTES(s0);
++         const uint32_t VCellOffset = READ_2BYTES(s0 + VOffsetOffset);
++         if (VCellOffset & OffsetEnableMask)
++            VOffset = VCellOffset + 1;
++         else
++            VOffset = LineVOffset;
++         if (HCellOffset & OffsetEnableMask)
++            HOffset = (HCellOffset & ~7) | (LineHOffset & 7);
++         else
++            HOffset = LineHOffset;
++      }
++      HPos = (HOffset + Left) & 0x1ff;
++      Quot = HPos >> 3;
++      if (MaxCount + TotalCount > Width)
++         MaxCount = Width - TotalCount;
++      Offset = HPos & 7;
++      Count = 8 - Offset;
++      if (Count > MaxCount)
++         Count = MaxCount;
++      s -= Offset;
++
++      /* DrawClippedTile16's masks for StartPixel = Offset, Width = Count */
++      if (Offset < 4)
++      {
++         m0 = HeadMask [Offset];
++         if (Offset + Count < 4)
++            m0 &= TailMask [Offset + Count];
++      }
++      else
++         m0 = 0;
++      if (Offset + Count > 4)
++      {
++         if (Offset > 4)
++            m1 = HeadMask [Offset - 4];
++         else
++            m1 = 0xffffffff;
++         m1 &= TailMask [Offset + Count - 4];
++      }
++      else
++         m1 = 0;
++
++      for (yy = Y, sl = s; yy < ylast; )
++      {
++         const uint32_t row = VOffset + yy;
++         uint32_t n = 8 - (row & 7);
++         const uint32_t ScreenLine = row >> 3;
++         const uint16_t* b1;
++         const uint16_t* b2;
++         uint32_t Tile, TileAddr, TileNumber, Buffered1, z;
++
++         if (n > ylast - yy)
++            n = ylast - yy;
++         if (ScreenLine & 0x20)
++            b1 = r->SC [2], b2 = r->SC [3];
++         else
++            b1 = r->SC [0], b2 = r->SC [1];
++         b1 += (ScreenLine & 0x1f) << 5;
++         b2 += (ScreenLine & 0x1f) << 5;
++         Tile = READ_2BYTES(Quot > 31 ? b2 + (Quot & 0x1f) : b1 + Quot);
++         z = r->depths [(Tile & 0x2000) >> 13];
++         GFX.Z1 = GFX.Z2 = z;
++
++         TileAddr = TileAddress + ((Tile & 0x3ff) << TileShift);
++         if ((Tile & 0x1ff) >= 256)
++            TileAddr += NameSelect;
++         TileAddr &= 0xffff;
++         TileNumber = TileAddr >> TileShift;
++         Buffered1 = Buffered [TileNumber];
++         if (Buffered1 == 0)
++            DrawClippedTile16(Tile, sl, Offset, Count, (row & 7) << 3, n);
++         else if (Buffered1 != BLANK_TILE)
++         {
++            const uint32_t StartLine = (row & 7) << 3;
++            const uint32_t LineCount = n;
++            uint8_t* const pCache = Buffer + (TileNumber << 6);
++            const uint16_t* const cols = Colors + (((Tile >> 10) & PaletteMask) << PaletteShift);
++            uint16_t* sp = Screen + sl;
++            uint8_t* dp = DB + sl;
++            const uint32_t zH = (z * 0x01010101u) | S3_H;
++            const uint32_t z2 = z * 0x01010101u;
++            uint32_t d1 = m0, d2 = m1, l;
++            uint8_t* bp;
++            if (Tile & H_FLIP)
++            {
++               SWAP_DWORD (d1);
++               SWAP_DWORD (d2);
++            }
++            S3_PLAIN_ROWS(d1, d2)
++         }
++         yy += n;
++         sl += n * ppl;
++      }
++
++      Left += Count;
++      TotalCount += Count;
++      s += Offset + Count;
++      MaxCount = 8;
++   }
++}
++
+ static S3_NOINLINE void DrawClippedTile16_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;

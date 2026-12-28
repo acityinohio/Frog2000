@@ -1,0 +1,11 @@
+--- a/source/sa1idle.c
++++ b/source/sa1idle.c
+@@ -167,7 +167,7 @@
+          return false;
+       phase = 0;
+    }
+-   else if (pc [0] == 0xf0 && SA1._Zero == 0)
++   else if (pc [0] == 0xf0)
+    {
+       L = sa1_idle_target(pc);                 /* BEQ, LDA, BEQ */
+       if (L + 2 != pc || L [0] != 0xa5)

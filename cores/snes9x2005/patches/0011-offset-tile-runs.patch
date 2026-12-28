@@ -1,0 +1,209 @@
+Frog2000 0011: offset-per-tile backgrounds drawn a tile row at a time, bit-exact.
+
+Star Fox in flight shows its Super FX picture on BG1 and BG2 in BG mode 2
+(offset per tile), which DrawBackgroundOffset drew one line at a time
+(Lines = 1): per line and per 8-pixel column it read the offset table,
+found the tile and called DrawClippedTile16 for one row of 8 pixels,
+21,600 calls and 5.5M instructions per frame (DrawClippedTile16 plus
+DrawBackground, 13 of the 26 ms of the cost model in the Corneria state).
+The column work depends on the line only through the BG and offset-table
+(BG3) scroll registers of LineData[y], and 86% of the lines have the same
+four values as the line before (probe in README).  A run of such lines is
+now walked once per clip span, column by column, and each column is drawn
+with one call per tile row (up to 8 lines, the renderers' LineCount),
+with the tile, flips and t1/t2 of that row exactly as the per-line code
+computes them.  The pixels a call writes are those the per-line calls
+wrote (no pixel of a layer is written twice, so the order is free); a run
+of one line is the old code path.  Star Fox flight: 21.6K -> 5.3K calls,
+9.07M -> 5.70M instructions per frame.
+Tests: test/gates.sh (hashes, lockstep, states), test/states.sh,
+gen/opttest-v0..3 (modes 2 and 4, 8x8 and 16x16, windows, HDMA scroll
+runs), mutants test/optmut/.
+
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -1317,7 +1317,7 @@
+    uint32_t Width;
+    uint32_t Y;
+    int32_t OffsetEnableMask;
+-   static const int32_t Lines = 1;
++   uint32_t Lines;
+    int32_t OffsetMask;
+    int32_t OffsetShift;
+    int32_t VOffsetOffset = BGMode == 4 ? 0 : 32;
+@@ -1384,10 +1384,19 @@
+       OffsetShift = 3;
+    }
+ 
+-   for (Y = GFX.StartY; Y <= GFX.EndY; Y++)
++   /* 0011: lines whose BG[bg] and BG[2] (offset table) scroll registers
++    * equal those of the line before them read the same offset-table row and
++    * so give every column the same tile, offsets and widths.  Such a run of
++    * Lines lines is walked once, column by column, and each column is drawn
++    * in one call per tile row (up to 8 lines) instead of one call per line.
++    * Within a layer no pixel is written twice, so the drawing order does not
++    * change the output; a run of one line is the stock per-line path. */
++   for (Y = GFX.StartY; Y <= GFX.EndY; Y += Lines)
+    {
+       uint32_t VOff = LineData [Y].BG[2].VOffset - 1;
+       uint32_t HOff = LineData [Y].BG[2].HOffset;
++      const uint32_t BgV = LineData [Y].BG[bg].VOffset;
++      const uint32_t BgH = LineData [Y].BG[bg].HOffset;
+       int32_t VirtAlign;
+       int32_t ScreenLine = VOff >> 3;
+       int32_t t1;
+@@ -1419,6 +1428,14 @@
+             VOffsetOffset = 32;
+       }
+ 
++      for (Lines = 1; Y + Lines <= GFX.EndY; Lines++)
++      {
++         const SLineData* n = &LineData [Y + Lines];
++         if (n->BG[2].VOffset != LineData [Y].BG[2].VOffset || n->BG[2].HOffset != HOff ||
++               n->BG[bg].VOffset != BgV || n->BG[bg].HOffset != BgH)
++            break;
++      }
++
+       clipcount = GFX.pCurrentClip->Count [bg];
+       if (!clipcount)
+          clipcount = 1;
+@@ -1519,47 +1536,10 @@
+                   /* end MK */
+                }
+             }
+-            VirtAlign = ((Y + VOffset) & 7) << 3;
+-            ScreenLine = (VOffset + Y) >> OffsetShift;
+-
+-            if (((VOffset + Y) & 15) > 7)
+-            {
+-               t1 = 16;
+-               t2 = 0;
+-            }
+-            else
+-            {
+-               t1 = 0;
+-               t2 = 16;
+-            }
+-
+-            if (ScreenLine & 0x20)
+-               b1 = SC2, b2 = SC3;
+-            else
+-               b1 = SC0, b2 = SC1;
+-
+-            b1 += (ScreenLine & 0x1f) << 5;
+-            b2 += (ScreenLine & 0x1f) << 5;
+-
+             HPos = (HOffset + Left) & OffsetMask;
+ 
+             Quot = HPos >> 3;
+ 
+-            if (BG.TileSize == 8)
+-            {
+-               if (Quot > 31)
+-                  t = b2 + (Quot & 0x1f);
+-               else
+-                  t = b1 + Quot;
+-            }
+-            else
+-            {
+-               if (Quot > 63)
+-                  t = b2 + ((Quot >> 1) & 0x1f);
+-               else
+-                  t = b1 + (Quot >> 1);
+-            }
+-
+             if (MaxCount + TotalCount > Width)
+                MaxCount = Width - TotalCount;
+ 
+@@ -1570,24 +1550,76 @@
+                Count = MaxCount;
+ 
+             s -= (IPPU.HalfWidthPixels ? Offset >> 1 : Offset) * GFX.PixSize;
+-            Tile = READ_2BYTES(t);
+-            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
+ 
+-            if (BG.TileSize == 8)
+-               (*DrawClippedTilePtr)(Tile, s, Offset, Count, VirtAlign, Lines);
+-            else
+             {
+-               if (!(Tile & (V_FLIP | H_FLIP))) /* Normal, unflipped */
+-                  (*DrawClippedTilePtr)(Tile + t1 + (Quot & 1), s, Offset, Count, VirtAlign, Lines);
+-               else if (Tile & H_FLIP)
++               uint32_t yy = Y;
++               uint32_t ylast = Y + Lines;
++               uint32_t sl = s;
++               while (yy < ylast)
+                {
+-                  if (Tile & V_FLIP) /* H & V flip */
+-                     (*DrawClippedTilePtr)(Tile + t2 + 1 - (Quot & 1), s, Offset, Count, VirtAlign, Lines);
+-                  else /* H flip only */
+-                     (*DrawClippedTilePtr)(Tile + t1 + 1 - (Quot & 1), s, Offset, Count, VirtAlign, Lines);
++                  uint32_t row = VOffset + yy;
++                  uint32_t n = 8 - (row & 7);
++                  if (n > ylast - yy)
++                     n = ylast - yy;
++                  VirtAlign = (row & 7) << 3;
++                  ScreenLine = row >> OffsetShift;
++
++                  if ((row & 15) > 7)
++                  {
++                     t1 = 16;
++                     t2 = 0;
++                  }
++                  else
++                  {
++                     t1 = 0;
++                     t2 = 16;
++                  }
++
++                  if (ScreenLine & 0x20)
++                     b1 = SC2, b2 = SC3;
++                  else
++                     b1 = SC0, b2 = SC1;
++
++                  b1 += (ScreenLine & 0x1f) << 5;
++                  b2 += (ScreenLine & 0x1f) << 5;
++
++                  if (BG.TileSize == 8)
++                  {
++                     if (Quot > 31)
++                        t = b2 + (Quot & 0x1f);
++                     else
++                        t = b1 + Quot;
++                  }
++                  else
++                  {
++                     if (Quot > 63)
++                        t = b2 + ((Quot >> 1) & 0x1f);
++                     else
++                        t = b1 + (Quot >> 1);
++                  }
++
++                  Tile = READ_2BYTES(t);
++                  GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
++
++                  if (BG.TileSize == 8)
++                     (*DrawClippedTilePtr)(Tile, sl, Offset, Count, VirtAlign, n);
++                  else
++                  {
++                     if (!(Tile & (V_FLIP | H_FLIP))) /* Normal, unflipped */
++                        (*DrawClippedTilePtr)(Tile + t1 + (Quot & 1), sl, Offset, Count, VirtAlign, n);
++                     else if (Tile & H_FLIP)
++                     {
++                        if (Tile & V_FLIP) /* H & V flip */
++                           (*DrawClippedTilePtr)(Tile + t2 + 1 - (Quot & 1), sl, Offset, Count, VirtAlign, n);
++                        else /* H flip only */
++                           (*DrawClippedTilePtr)(Tile + t1 + 1 - (Quot & 1), sl, Offset, Count, VirtAlign, n);
++                     }
++                     else /* V flip only */
++                        (*DrawClippedTilePtr)(Tile + t2 + (Quot & 1), sl, Offset, Count, VirtAlign, n);
++                  }
++                  yy += n;
++                  sl += n * GFX.PPL;
+                }
+-               else /* V flip only */
+-                  (*DrawClippedTilePtr)(Tile + t2 + (Quot & 1), s, Offset, Count, VirtAlign, Lines);
+             }
+ 
+             Left += Count;

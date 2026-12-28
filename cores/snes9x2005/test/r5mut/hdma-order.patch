@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, the two bytes of a scroll or matrix register swapped
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -833,7 +833,7 @@
+          cyc += n * slow;
+          do
+          {
+-            const uint32_t v = src [0] | (src [1] << 8);
++            const uint32_t v = src [1] | (src [0] << 8);
+             if (sf_hdma_cls [b] == 3)
+             {
+                *(int16_t*) ((uint8_t*) &PPU.MatrixA + (b - 0x1b) * 2) = (int16_t) v; /* .. CentreY, in register order */

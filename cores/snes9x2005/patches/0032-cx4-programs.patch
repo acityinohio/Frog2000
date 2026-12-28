@@ -1,0 +1,744 @@
+Frog2000 0032 (round 10, J3): the Cx4 of Mega Man X2 and X3 gives the chip's answers.
+
+The programs that the Cx4 runs are in the cartridge.  source/c4prog.h does
+what they do, bit for bit, for every command the two games use, instead of
+the former floating-point approximations.  Wrong before: angles in two of four
+quadrants (command 1f), vector lengths, polar coordinates, quotients, the high
+half of products, the turning of sprites at all angles but the right ones (an
+int16_t parameter cut a 32-bit product), the lines of the title's model,
+the edges of light beams, the front-to-back order of sprites; and two
+divisions by zero.
+
+Every function has its own section and the layout places it (layout/round10).
+-DC4_OLD: the former code, the reference of the test builds (test/cx4/).
+
+diff -ruN a/source/c4.c b/source/c4.c
+--- a/source/c4.c
++++ b/source/c4.c
+@@ -5,6 +5,8 @@
+ #include "c4.h"
+ #include "port.h"
+ 
++#ifdef C4_OLD /* c4prog.h has the commands */
++
+ int16_t C4WFXVal;
+ int16_t C4WFYVal;
+ int16_t C4WFZVal;
+@@ -217,3 +219,4 @@
+ int16_t C41FAngleRes;
+ int16_t C41FDist;
+ int16_t C41FDistVal;
++#endif
+diff -ruN a/source/c4emu.c b/source/c4emu.c
+--- a/source/c4emu.c
++++ b/source/c4emu.c
+@@ -34,6 +34,9 @@
+    0x00, 0xff, 0xfe, 0x00
+ };
+ 
++#ifndef C4_OLD
++#include "c4prog.h"
++#else /* the former approximations, for comparison (test/cx4.sh) */
+ static void C4ConvOAM(void)
+ {
+    uint16_t globalX, globalY;
+@@ -517,6 +520,8 @@
+    }
+ }
+ 
++#endif
++
+ void S9xSetC4(uint8_t byte, uint16_t Address)
+ {
+    int32_t i;
+@@ -536,6 +541,19 @@
+             memset(Memory.C4RAM + 0x300, 0, 16 * 12 * 3 * 4);
+             C4DrawWireFrame();
+             break;
++#ifndef C4_OLD
++         case 0x05:
++         case 0x0d:
++         case 0x10:
++         case 0x13:
++         case 0x15:
++         case 0x1f:
++         case 0x22:
++         case 0x25:
++         case 0x2d:
++            c4_math(byte);
++            break;
++#else
+          case 0x05: /* Propulsion (?) */
+          {
+             int32_t tmp = 0x10000;
+@@ -661,6 +679,7 @@
+             WRITE_WORD(Memory.C4RAM + 0x1f80, C4WFXVal);
+             WRITE_WORD(Memory.C4RAM + 0x1f83, C4WFYVal);
+             break;
++#endif
+          case 0x40: /* Sum */
+          {
+             int32_t i;
+@@ -696,6 +715,7 @@
+       memmove(Memory.C4RAM + (READ_WORD(Memory.C4RAM + 0x1f45) & 0x1fff), S9xGetMemPointer(READ_3WORD(Memory.C4RAM + 0x1f40)), READ_WORD(Memory.C4RAM + 0x1f43));
+ }
+ 
++#ifdef C4_OLD
+ int16_t C4SinTable[512] =
+ {
+     0,      402,    804,    1206,   1607,   2009,   2410,   2811,
+@@ -831,3 +851,4 @@
+     32138,  32214,  32285,  32351,  32413,  32469,  32521,  32568,
+     32610,  32647,  32679,  32706,  32728,  32745,  32758,  32765
+ };
++#endif
+diff -ruN a/source/c4prog.h b/source/c4prog.h
+--- a/source/c4prog.h
++++ b/source/c4prog.h
+@@ -0,0 +1,646 @@
++/* The commands below do what the Cx4's own programs do.  Those programs are in the cartridge (bank 2, page = $7f4d, start = $7f4f), and the
++ * numbers here equal theirs bit for bit (test/cx4/cx4.sh runs them in an interpreter next to this code).  24-bit registers R0..R15 at $7f80. */
++#define C4R(n)     (Memory.C4RAM + 0x1f80 + 3 * (n))
++#define C4M24      0xffffff
++
++#define C4AT __attribute__((noinline))
++/* 2048 bytes of .data, the size of the tables that were here: the tables behind them keep their place in the data cache */
++#define C4DATA(t)  static t __attribute__((section(".data.c4")))
++
++/* sin(i * 90 / 128 degrees) * 2^24: entries 0x200..0x27f of the data ROM; cosines are the same numbers from the other end */
++C4DATA(uint32_t) c4_sin[128] =
++{
++   0x000000, 0x03243a, 0x064855, 0x096c32, 0x0c8fb2, 0x0fb2b7, 0x12d520, 0x15f6d0,
++   0x1917a6, 0x1c3785, 0x1f564e, 0x2273e1, 0x259020, 0x28aaed, 0x2bc428, 0x2edbb3,
++   0x31f170, 0x350540, 0x381704, 0x3b269f, 0x3e33f2, 0x413ee0, 0x444749, 0x474d10,
++   0x4a5018, 0x4d5043, 0x504d72, 0x534789, 0x563e69, 0x5931f7, 0x5c2214, 0x5f0ea4,
++   0x61f78a, 0x64dca9, 0x67bde5, 0x6a9b20, 0x6d7440, 0x704927, 0x7319ba, 0x75e5dd,
++   0x78ad74, 0x7b7065, 0x7e2e93, 0x80e7e4, 0x839c3c, 0x864b82, 0x88f59a, 0x8b9a6b,
++   0x8e39d9, 0x90d3cc, 0x93682a, 0x95f6d9, 0x987fbf, 0x9b02c5, 0x9d7fd1, 0x9ff6ca,
++   0xa26799, 0xa4d224, 0xa73655, 0xa99414, 0xabeb49, 0xae3bdd, 0xb085ba, 0xb2c8c9,
++   0xb504f3, 0xb73a22, 0xb96841, 0xbb8f3a, 0xbdaef9, 0xbfc767, 0xc1d870, 0xc3e200,
++   0xc5e403, 0xc7de65, 0xc9d112, 0xcbbbf7, 0xcd9f02, 0xcf7a1f, 0xd14d3d, 0xd31848,
++   0xd4db31, 0xd695e4, 0xd84852, 0xd9f269, 0xdb941a, 0xdd2d53, 0xdebe05, 0xe04621,
++   0xe1c597, 0xe33c59, 0xe4aa59, 0xe60f87, 0xe76bd7, 0xe8bf3b, 0xea09a6, 0xeb4b0b,
++   0xec835e, 0xedb293, 0xeed89d, 0xeff573, 0xf10908, 0xf21352, 0xf31447, 0xf40bdd,
++   0xf4fa0a, 0xf5dec6, 0xf6ba07, 0xf78bc5, 0xf853f7, 0xf91297, 0xf9c79d, 0xfa7301,
++   0xfb14be, 0xfbaccd, 0xfc3b27, 0xfcbfc9, 0xfd3aab, 0xfdabcb, 0xfe1323, 0xfe70af,
++   0xfec46d, 0xff0e57, 0xff4e6d, 0xff84ab, 0xffb10f, 0xffd397, 0xffec43, 0xfffb10,
++};
++
++/* tan(i * 90 / 128 degrees) * 2^16: entries 0x300..0x37f */
++C4DATA(uint32_t) c4_tan[128] =
++{
++   0x000000, 0x000324, 0x000648, 0x00096d, 0x000c93, 0x000fba, 0x0012e2, 0x00160b,
++   0x001936, 0x001c63, 0x001f93, 0x0022c4, 0x0025f9, 0x002930, 0x002c6b, 0x002fa9,
++   0x0032eb, 0x003632, 0x00397c, 0x003ccb, 0x00401f, 0x004379, 0x0046d8, 0x004a3d,
++   0x004da8, 0x005119, 0x005492, 0x005811, 0x005b99, 0x005f28, 0x0062c0, 0x006660,
++   0x006a09, 0x006dbc, 0x00717a, 0x007541, 0x007914, 0x007cf2, 0x0080dc, 0x0084d2,
++   0x0088d5, 0x008ce6, 0x009105, 0x009533, 0x009970, 0x009dbe, 0x00a21c, 0x00a68b,
++   0x00ab0d, 0x00afa2, 0x00b44b, 0x00b909, 0x00bddc, 0x00c2c6, 0x00c7c8, 0x00cce3,
++   0x00d218, 0x00d767, 0x00dcd3, 0x00e25d, 0x00e806, 0x00edcf, 0x00f3bb, 0x00f9ca,
++   0x010000, 0x01065c, 0x010ce2, 0x011394, 0x011a73, 0x012183, 0x0128c6, 0x01303e,
++   0x0137ef, 0x013fdc, 0x014808, 0x015077, 0x01592d, 0x01622d, 0x016b7d, 0x017522,
++   0x017f21, 0x018980, 0x019444, 0x019f76, 0x01ab1c, 0x01b73e, 0x01c3e7, 0x01d11f,
++   0x01def1, 0x01ed69, 0x01fc95, 0x020c83, 0x021d44, 0x022ee9, 0x024186, 0x025533,
++   0x026a09, 0x028025, 0x0297a7, 0x02b0b5, 0x02cb78, 0x02e823, 0x0306ec, 0x032815,
++   0x034beb, 0x0372c6, 0x039d10, 0x03cb47, 0x03fe02, 0x0435f7, 0x047405, 0x04b93f,
++   0x0506ff, 0x055ef9, 0x05c35d, 0x063709, 0x06bdcf, 0x075ce6, 0x081b97, 0x09046d,
++   0x0a2736, 0x0b9cc6, 0x0d8e81, 0x1046e9, 0x145aff, 0x1b2671, 0x28bc48, 0x517bb5,
++};
++
++/* bits 16-23 of all 1024 entries (reciprocals, roots, sine, arc sine at 0x280, tangent, cosine): the angle command looks up there */
++C4DATA(uint8_t) c4_rom16[1024] =
++{
++   255, 128,  64,  42,  32,  25,  21,  18,  16,  14,  12,  11,  10,   9,   9,   8,
++     8,   7,   7,   6,   6,   6,   5,   5,   5,   5,   4,   4,   4,   4,   4,   4,
++     4,   3,   3,   3,   3,   3,   3,   3,   3,   3,   3,   2,   2,   2,   2,   2,
++     2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,   2,
++     2,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
++     1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
++     1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
++     1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
++     1,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,  16,  22,  27,  32,  35,  39,  42,  45,  48,  50,  53,  55,  57,  59,  61,
++    64,  65,  67,  69,  71,  73,  75,  76,  78,  80,  81,  83,  84,  86,  87,  89,
++    90,  91,  93,  94,  96,  97,  98,  99, 101, 102, 103, 104, 106, 107, 108, 109,
++   110, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126,
++   128, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142,
++   143, 144, 144, 145, 146, 147, 148, 149, 150, 150, 151, 152, 153, 154, 155, 155,
++   156, 157, 158, 159, 160, 160, 161, 162, 163, 163, 164, 165, 166, 167, 167, 168,
++   169, 170, 170, 171, 172, 173, 173, 174, 175, 176, 176, 177, 178, 178, 179, 180,
++   181, 181, 182, 183, 183, 184, 185, 185, 186, 187, 187, 188, 189, 189, 190, 191,
++   192, 192, 193, 193, 194, 195, 195, 196, 197, 197, 198, 199, 199, 200, 201, 201,
++   202, 203, 203, 204, 204, 205, 206, 206, 207, 208, 208, 209, 209, 210, 211, 211,
++   212, 212, 213, 214, 214, 215, 215, 216, 217, 217, 218, 218, 219, 219, 220, 221,
++   221, 222, 222, 223, 224, 224, 225, 225, 226, 226, 227, 227, 228, 229, 229, 230,
++   230, 231, 231, 232, 232, 233, 234, 234, 235, 235, 236, 236, 237, 237, 238, 238,
++   239, 240, 240, 241, 241, 242, 242, 243, 243, 244, 244, 245, 245, 246, 246, 247,
++   247, 248, 248, 249, 249, 250, 250, 251, 251, 252, 252, 253, 253, 254, 254, 255,
++     0,   3,   6,   9,  12,  15,  18,  21,  25,  28,  31,  34,  37,  40,  43,  46,
++    49,  53,  56,  59,  62,  65,  68,  71,  74,  77,  80,  83,  86,  89,  92,  95,
++    97, 100, 103, 106, 109, 112, 115, 117, 120, 123, 126, 128, 131, 134, 136, 139,
++   142, 144, 147, 149, 152, 155, 157, 159, 162, 164, 167, 169, 171, 174, 176, 178,
++   181, 183, 185, 187, 189, 191, 193, 195, 197, 199, 201, 203, 205, 207, 209, 211,
++   212, 214, 216, 217, 219, 221, 222, 224, 225, 227, 228, 230, 231, 232, 234, 235,
++   236, 237, 238, 239, 241, 242, 243, 244, 244, 245, 246, 247, 248, 249, 249, 250,
++   251, 251, 252, 252, 253, 253, 254, 254, 254, 255, 255, 255, 255, 255, 255, 255,
++     0,   0,   1,   1,   2,   3,   3,   4,   5,   5,   6,   7,   7,   8,   8,   9,
++    10,  10,  11,  12,  12,  13,  14,  14,  15,  16,  16,  17,  17,  18,  19,  19,
++    20,  21,  21,  22,  23,  23,  24,  25,  25,  26,  27,  27,  28,  29,  29,  30,
++    31,  32,  32,  33,  34,  34,  35,  36,  36,  37,  38,  39,  39,  40,  41,  41,
++    42,  43,  44,  44,  45,  46,  47,  47,  48,  49,  50,  51,  51,  52,  53,  54,
++    55,  55,  56,  57,  58,  59,  60,  60,  61,  62,  63,  64,  65,  66,  67,  68,
++    69,  70,  71,  72,  73,  74,  75,  76,  77,  78,  79,  80,  81,  83,  84,  85,
++    86,  88,  89,  90,  92,  93,  95,  97,  99, 100, 102, 105, 107, 110, 113, 117,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
++     1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,
++     1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   2,   2,   2,   2,   2,
++     2,   2,   2,   2,   2,   2,   3,   3,   3,   3,   3,   3,   3,   4,   4,   4,
++     5,   5,   5,   6,   6,   7,   8,   9,  10,  11,  13,  16,  20,  27,  40,  81,
++   255, 255, 255, 255, 255, 255, 255, 255, 254, 254, 254, 253, 253, 252, 252, 251,
++   251, 250, 249, 249, 248, 247, 246, 245, 244, 244, 243, 242, 241, 239, 238, 237,
++   236, 235, 234, 232, 231, 230, 228, 227, 225, 224, 222, 221, 219, 217, 216, 214,
++   212, 211, 209, 207, 205, 203, 201, 199, 197, 195, 193, 191, 189, 187, 185, 183,
++   181, 178, 176, 174, 171, 169, 167, 164, 162, 159, 157, 155, 152, 149, 147, 144,
++   142, 139, 136, 134, 131, 128, 126, 123, 120, 117, 115, 112, 109, 106, 103, 100,
++    97,  95,  92,  89,  86,  83,  80,  77,  74,  71,  68,  65,  62,  59,  56,  53,
++    49,  46,  43,  40,  37,  34,  31,  28,  25,  21,  18,  15,  12,   9,   6,   3,
++};
++
++static INLINE int32_t c4_s24(uint32_t v)
++{
++   return (int32_t)(v << 8) >> 8;
++}
++
++static INLINE int32_t c4_mid(int32_t a, int32_t b) /* bits 16-39 of the product */
++{
++   return c4_s24((uint32_t)(((int64_t)a * b) >> 16));
++}
++
++static INLINE int32_t c4_hi(int32_t a, int32_t b) /* bits 24-47 */
++{
++   return (int32_t)(((int64_t)a * b) >> 24);
++}
++
++static INLINE uint32_t c4_rec(uint32_t n)
++{
++   return n ? 0x800000 / n : C4M24;
++}
++
++static uint32_t C4AT c4_div(uint32_t a, uint32_t b) /* signed 24-bit division; by zero it gives +-0xffffff */
++{
++   uint32_t n = c4_s24(a) < 0 ? -a & C4M24 : a, d = c4_s24(b) < 0 ? -b & C4M24 : b, q = d ? n / d : C4M24;
++   return ((a ^ b) & 0x800000 ? -q : q) & C4M24;
++}
++
++static uint32_t c4_len(int32_t x, int32_t y) /* length of (x, y) with 12 fraction bits; the sum of the squares keeps 24 bits */
++{
++   uint64_t v = (uint64_t)((uint32_t)(x * x + y * y) & C4M24) << 24;
++   uint32_t r = 0, b;
++   for (b = 0x800000; b; b >>= 1)
++      if ((uint64_t)(r | b) * (r | b) <= v)
++         r |= b;
++   return r;
++}
++
++/* sine and cosine, 512 steps a turn, as 24-bit numbers with 24 fraction bits */
++static INLINE uint32_t c4_quad(uint32_t i) /* i = 0..0x80 */
++{
++   return i == 0x80 ? C4M24 : c4_sin[i];
++}
++
++static void C4AT c4_sincos(uint32_t a, int32_t shift, int32_t* sc)
++{
++   uint32_t i = a & 0x7f;
++   if (a & 0x80)
++      i = 0x80 - i;
++   sc[0] = c4_quad(i) >> shift;
++   sc[1] = c4_quad(0x80 - i) >> shift;
++   if (a & 0x100)
++      sc[0] = -sc[0];
++   if (((a >> 7) + 1) & 2)
++      sc[1] = -sc[1];
++}
++
++static int32_t c4_wave(uint32_t a) /* sine of commands 10 and 13: the second quadrant is mirrored one step off */
++{
++   uint32_t i = a & 0xff;
++   int32_t v = c4_sin[i & 0x80 ? 0xff - i : i] >> 1;
++   return (a & 0x100 ? -v : v) >> 7;
++}
++
++static void C4AT c4_angles(uint32_t a, int32_t* sc) /* three angles of 128 steps, 16 fraction bits */
++{
++   c4_sincos((a & 0xff) << 2, 8, sc);
++   c4_sincos((a >> 8 & 0xff) << 2, 8, sc + 2);
++   c4_sincos((a >> 16 & 0xff) << 2, 8, sc + 4);
++}
++
++static void C4AT c4_turn(int32_t* v, const int32_t* sc)
++{
++   int32_t x = v[0], y = v[1], z = v[2], t;
++   t = c4_s24(c4_mid(y, sc[1]) + c4_mid(z, sc[0]));
++   z = c4_s24(c4_mid(z, sc[1]) - c4_mid(y, sc[0]));
++   y = t;
++   t = c4_s24(c4_mid(x, sc[3]) - c4_mid(z, sc[2]));
++   z = c4_s24(c4_mid(z, sc[3]) + c4_mid(x, sc[2]));
++   x = t;
++   v[0] = c4_s24(c4_mid(x, sc[5]) + c4_mid(y, sc[4]));
++   v[1] = c4_s24(c4_mid(y, sc[5]) - c4_mid(x, sc[4]));
++   v[2] = z;
++}
++
++static void C4AT C4ConvOAM(void) /* 00:00 */
++{
++   uint8_t* ram = Memory.C4RAM;
++   uint8_t* obj = ram + 0x220;
++   uint32_t out = READ_WORD(ram + 0x627) & 0xffc, bits = ram[0x625] | ram[0x628] << 8, n = ram[0x626], left;
++   uint8_t* high = ram + 0x200 + ram[0x629];
++   int32_t gx = (int16_t)READ_WORD(ram + 0x621), gy = (int16_t)READ_WORD(ram + 0x623);
++
++   for (left = ram[0x620]; left; left--, obj += 16)
++   {
++      int32_t ox = (int16_t)READ_WORD(obj) - gx, oy = (int16_t)READ_WORD(obj + 2) - gy;
++      uint8_t flip = obj[6];
++      uint8_t* p = S9xGetMemPointer(READ_3WORD(obj + 7));
++      uint8_t parts = *p++;
++      do
++      {
++         uint8_t* o = ram + out;
++         int32_t size = p[0] & 0x20 ? -16 : -8, x = (int8_t)p[1], y = (int8_t)p[2];
++         x = (flip & 0x40 ? size - x : x) + ox;
++         y = (flip & 0x80 ? size - y : y) + oy;
++         o[0] = (uint8_t)x;
++         o[1] = (uint8_t)y;
++         if ((uint32_t)(y + 15) < 0xef)
++         {
++            o[2] = p[3] + obj[5];
++            o[3] = ((p[0] & 0xce) | (obj[4] & 0x3f)) ^ (flip & 0xc0);
++            bits = (bits >> 2 & 0x3f) | (x & 0x100 ? 0x40 : 0) | (p[0] & 0x20 ? 0x80 : 0);
++            if (!(++n & 3))
++               *high++ = bits;
++            out += 4;
++            if (out & 0x200)
++               return;
++         }
++         p += 4;
++      } while (--parts);
++   }
++   if (ram[0x620] && (n & 3))
++      *high = bits >> (4 - (n & 3)) * 2;
++   for (; out < 0x200; out += 4)
++      ram[out + 1] = 0xf0;
++}
++
++static void C4AT C4DoScaleRotate(int32_t seven) /* 03:00 with scale, 07:00 without and with 256 bytes a row of tiles */
++{
++   uint8_t* ram = Memory.C4RAM;
++   uint32_t w = ram[0x1f89] & ~7, h = ram[0x1f8c];
++   int32_t cx = c4_s24(READ_3WORD(C4R(1))), cy = c4_s24(READ_3WORD(C4R(2)));
++   int32_t sx = seven ? 0x1000 : c4_s24(READ_3WORD(C4R(5))), sy = seven ? 0x1000 : c4_s24(READ_3WORD(C4R(6)));
++   uint32_t row = ram[0x1f95], rows = ram[0x1f96], stride = seven ? 256 : w * 4;
++   int32_t sc[2];
++   int64_t dx, dy;
++
++   c4_sincos(READ_WORD(C4R(0)) & 0x1ff, 12, sc);
++   if (!seven) /* there a right angle is exact */
++   {
++      if (sc[0] == 0xfff || sc[0] == -0xfff)
++         sc[0] += (READ_WORD(C4R(0)) & 0x7f) ? 0 : sc[0] < 0 ? -1 : 1;
++      if (sc[1] == 0xfff || sc[1] == -0xfff)
++         sc[1] += (READ_WORD(C4R(0)) & 0x7f) ? 0 : sc[1] < 0 ? -1 : 1;
++   }
++   dx = (int64_t)sc[1] * sx;
++   dy = (int64_t)sc[0] * sy;
++   for (; rows; rows--, row++)
++   {
++      int32_t oy = (int32_t)row - cy;
++      int64_t u = (int64_t)(-cx * sc[1] - oy * sc[0]) * sx + ((int64_t)cx << 24);
++      int64_t v = (int64_t)(-cx * sc[0] + oy * sc[1]) * sy + ((int64_t)cy << 24);
++      uint8_t* o = ram + ((row >> 3) * stride & 0xfff) + (row & 7) * 2;
++      uint32_t x;
++      for (x = 0; x < w; x += 8, o += 32)
++      {
++         uint32_t p = 0, k;
++         for (k = 0; k < 8; k++, u += dx, v += dy)
++         {
++            uint32_t a = (uint32_t)(u >> 24), b = (uint32_t)(v >> 24), c = 0;
++            if (a < w && b < h && (a += b * w) < 0xc00)
++               c = ram[0x600 + (a >> 1)] >> ((a & 1) * 4);
++            /* one bit into each of four bytes */
++            p = p << 1 | (c & 1) | (c & 2) << 7 | (c & 4) << 14 | (c & 8) << 21;
++         }
++         o[0] = (uint8_t)p;
++         o[1] = (uint8_t)(p >> 8);
++         o[16] = (uint8_t)(p >> 16);
++         o[17] = (uint8_t)(p >> 24);
++      }
++   }
++}
++
++static void C4AT c4_point(const uint8_t* p, const int32_t* sc, uint8_t* xy) /* big-endian x, y, z -> screen */
++{
++   int32_t v[3], zoom = c4_s24(READ_3WORD(C4R(5)));
++   v[0] = (int32_t)((uint32_t)p[0] << 24 | p[1] << 16) >> 8;
++   v[1] = (int32_t)((uint32_t)p[2] << 24 | p[3] << 16) >> 8;
++   v[2] = c4_s24(((p[4] << 16) | (p[5] << 8)) - READ_3WORD(C4R(12)));
++   c4_turn(v, sc);
++   xy[0] = (uint8_t)(c4_hi(v[0], zoom) + 0x30);
++   xy[1] = (uint8_t)(c4_hi(v[1], zoom) + 0x30);
++}
++
++static void C4AT C4DrawWireFrame(void) /* 08:00, 08:01 */
++{
++   uint8_t* ram = Memory.C4RAM;
++   uint8_t* line = S9xGetMemPointer(READ_3WORD(C4R(0)));
++   uint8_t a[2], b[2] = {ram[0x286], ram[0x289]};
++   int32_t sc[6];
++   uint32_t left = ram[0x295];
++
++   c4_angles(READ_3WORD(C4R(2)), sc);
++   if (!left)
++      left = 256;
++   for (; left; left--, line += 5)
++   {
++      uint32_t ax, ay, n, small, slope, i;
++      int32_t x, y, sx, sy;
++      uint32_t pen = (line[4] & 1) << 7 | (line[4] & 2) << 14;
++
++      if (line[0] == 0xff && line[1] == 0xff) /* goes on from the last end */
++         a[0] = b[0], a[1] = b[1];
++      else
++         c4_point(S9xGetMemPointer(0x280000 | line[0] << 8 | line[1]), sc, a);
++      c4_point(S9xGetMemPointer(0x280000 | line[2] << 8 | line[3]), sc, b);
++      ax = ABS(b[0] - a[0]);
++      ay = ABS(b[1] - a[1]);
++      n = MAX(ax, ay);
++      small = MIN(ax, ay);
++      slope = small ? (c4_rec(n) >> 15) * small : 0;
++      sx = ay >= ax ? (int32_t)slope : 0x100;
++      sy = ay >= ax ? 0x100 : (int32_t)slope;
++      if (b[0] <= a[0])
++         sx = -sx;
++      if (b[1] <= a[1])
++         sy = -sy;
++      x = a[0] << 8;
++      y = a[1] << 8;
++      for (i = 0; i <= n; i++, x += sx, y += sy)
++      {
++         uint32_t ty = (uint32_t)(y & C4M24) >> 11, o = (0x300 + ty * 0xc0 + (((uint32_t)x >> 8) & 0xf8) * 2 + ((y >> 7) & 14)) & 0xfff, m = pen >> ((x >> 8) & 7);
++         if (o < 0xc00)
++         {
++            ram[o] |= (uint8_t)m;
++            ram[o + 1] |= (uint8_t)(m >> 8);
++         }
++      }
++   }
++   /* what the program leaves in its work bytes */
++   ram[0x280] = a[0];
++   ram[0x283] = a[1];
++   ram[0x286] = b[0];
++   ram[0x289] = b[1];
++   WRITE_3WORD(ram + 0x28c, sc[0]);
++   WRITE_3WORD(ram + 0x28f, sc[1]);
++   WRITE_3WORD(ram + 0x292, sc[2]);
++   ram[0x295] = 0;
++}
++
++static void C4AT C4TransformLines(void) /* 05:00 */
++{
++   uint8_t* ram = Memory.C4RAM;
++   int32_t shift = c4_s24(READ_3WORD(C4R(3))) >> 8, zoom = c4_s24(READ_3WORD(C4R(4))), sc[6];
++   uint32_t left = READ_3WORD(C4R(0)), i;
++   uint8_t *p, *o;
++
++   c4_angles(ram[0x1f83] | ram[0x1f86] << 8 | ram[0x1f89] << 16, sc);
++   if (left > 0xc0)
++      left = 0xc0;
++   for (p = ram; left; left--, p += 16)
++   {
++      int32_t v[3], z, f;
++      uint32_t n, r;
++      v[0] = c4_s24(READ_3WORD(p));
++      v[1] = c4_s24(READ_3WORD(p + 4));
++      v[2] = c4_s24((((int16_t)READ_WORD(p + 9) - shift) << 8) | p[8]);
++      c4_turn(v, sc);
++      WRITE_3WORD(p, v[0]);
++      WRITE_3WORD(p + 4, v[1]);
++      z = c4_s24((((v[2] >> 8) + shift) << 8) | (v[2] & 0xff));
++      n = (uint32_t)ABS(z >> 8);
++      if (n < 0x100)
++         r = c4_rec(n);
++      else /* three steps of Newton's; only the first one takes 2 * r: the program jumps back one instruction too far, and so it is */
++      {
++         r = c4_rec(n >> 8) >> 8;
++         for (i = 3; i--;)
++            r = ((i == 2 ? 2 * r : 2 * i) - (uint32_t)(((int64_t)(((r * n) & C4M24) >> 1) * c4_s24(r)) >> 22)) & C4M24;
++      }
++      f = c4_s24((r >> 7) * (uint32_t)zoom);
++      if (z < 0 && n < 0x100) /* (those steps overwrite the register with the sign) */
++         f = c4_s24(-f);
++      r = c4_hi(f, v[0]) + 0x80;
++      WRITE_WORD(p + 1, r);
++      r = c4_hi(f, v[1]) + 0x50;
++      WRITE_WORD(p + 5, r);
++      p[8] = (uint8_t)z;
++      z = (z >> 8) - zoom;
++      WRITE_WORD(p + 9, z);
++   }
++
++   p = ram + 0xb02;
++   o = ram + 0x600;
++   left = ram[0xb00];
++   if (!left)
++      left = 256;
++   for (; left && o < ram + 0xc00; left--, p += 2, o += 8)
++   {
++      const uint8_t *a = ram + (p[0] << 4), *b = ram + (p[1] << 4);
++      uint32_t ax = ABS(b[1] - a[1]), ay = ABS(b[5] - a[5]), n = MAX(ax, ay), small = MIN(ax, ay), slope = small ? (c4_rec(n) >> 7) * small : 0;
++      int32_t sx = ay >= ax ? (int32_t)slope : 0x10000, sy = ay >= ax ? 0x10000 : (int32_t)slope;
++      if (b[1] <= a[1])
++         sx = -sx;
++      if (b[5] <= a[5])
++         sy = -sy;
++      o[0] = (uint8_t)(n + 1);
++      WRITE_3WORD(o + 1, sx);
++      WRITE_3WORD(o + 4, sy);
++   }
++}
++
++static void C4AT C4SprDisintegrate(void) /* 0b:00: spreads the picture; every pixel is shifted into the byte it falls in */
++{
++   uint8_t* ram = Memory.C4RAM;
++   int32_t cx = c4_s24(READ_3WORD(C4R(0))), cy = c4_s24(READ_3WORD(C4R(1))), sx = c4_s24(READ_3WORD(C4R(2))), sy = c4_s24(READ_3WORD(C4R(5)));
++   uint32_t w = ram[0x1f89], h = ram[0x1f8c], x, y;
++
++   memset(ram, 0, 0x600);
++   for (y = 0; y < h; y++)
++   {
++      uint32_t v = (uint32_t)((c4_s24(((int32_t)y - cy) * sy) >> 8) + cy);
++      if (v >= h)
++         continue;
++      for (x = 0; x < w; x++)
++      {
++         uint32_t u = (uint32_t)((c4_s24(((int32_t)x - cx) * sx) >> 8) + cx), a, c;
++         uint8_t* o;
++         if (u >= w)
++            continue;
++         a = 0x600 + ((y * w + x) >> 1);
++         c = a < 0xc00 ? ram[a] >> (((y * w + x) & 1) * 4) : 0;
++         a = (u & 0xf8) * 4 + (v & 7) * 2 + (v >> 3) * w * 4;
++         if (a > 0xbee)
++            continue;
++         o = ram + a;
++         o[0] = o[0] << 1 | (c & 1);
++         o[1] = o[1] << 1 | (c >> 1 & 1);
++         o[16] = o[16] << 1 | (c >> 2 & 1);
++         o[17] = o[17] << 1 | (c >> 3 & 1);
++      }
++   }
++}
++
++static void C4AT C4BitPlaneWave(void) /* 0c:00 */
++{
++   uint8_t* ram = Memory.C4RAM;
++   uint32_t wave = READ_3WORD(C4R(1)) & 0xff, i, k;
++   uint32_t keep = 0x3f3f;
++
++   ram[0xb00 + wave] = ram[0x1f80];
++   for (i = 0; i < 0xa00; i += 2)
++   {
++      ram[i] = 0;
++      ram[i + 1] = 0xff;
++   }
++   for (i = 0; i <= 0x80; i++)
++   {
++      uint32_t rows = (ram[0xb00 | wave] + 16) & 0xff;
++      if (rows)
++      {
++         uint32_t base = (i >> 2) * 16;
++         const uint8_t* src = ram + 0xa00 + (i & 4) * 4;
++         for (k = 0; k < rows + 8; k++)
++         {
++            uint32_t o = (base + (k >> 3) * 0x200 + (k & 7) * 2) & 0xfff, t;
++            if (o >= 0xc00)
++               continue;
++            t = READ_WORD(ram + o) & keep;
++            if (k >= rows)
++               t |= READ_WORD(src + (k - rows) * 2) & ~keep;
++            WRITE_WORD(ram + o, t);
++         }
++      }
++      wave = (wave + 1) & 0x7f;
++      keep = (keep >> 2 | keep << 6) & 0xffff;
++   }
++}
++
++static void C4AT c4_trapezoid(void) /* 02:22: window edges for 225 lines from $6800 and $6900 */
++{
++   uint8_t* ram = Memory.C4RAM;
++   uint32_t j = 0;
++   int32_t x0 = c4_s24(READ_3WORD(C4R(0))), d = READ_3WORD(C4R(3)) - READ_3WORD(C4R(1)), step[2], e[2], i, n;
++
++   for (i = 0; i < 2; i++)
++   {
++      uint32_t a = ram[0x1f8c + 3 * i];
++      step[i] = (int32_t)(a & 0x80 ? -c4_tan[0xff - a] : c4_tan[a]) >> 8;
++   }
++   e[0] = c4_s24(READ_3WORD(C4R(2)) << 8);
++   e[1] = c4_s24(e[0] + READ_3WORD(C4R(6)));
++   if (d < 0)
++   {
++      for (n = d; n <= 0; n++)
++         for (i = 0; i < 2; i++)
++         {
++            e[i] = c4_s24(e[i] + step[i]);
++            if (e[i] < 0)
++               e[i] = 0;
++         }
++      n = 0xe0;
++   }
++   else
++   {
++      if (d)
++      {
++         for (n = MIN(d, 0xdf); n >= 0; n--, j++)
++            ram[0x800 + j] = 0xff, ram[0x900 + j] = 0;
++      }
++      n = d > 0xdf ? 0 : 0xe1 - d;
++   }
++   for (; n > 0; n--, j++)
++   {
++      uint32_t v[2], n0;
++      for (i = 0; i < 2; i++)
++      {
++         int32_t t;
++         e[i] = c4_s24(e[i] + step[i]);
++         if (e[i] < 0)
++            e[i] = 0;
++         t = (e[i] >> 8) - x0;
++         v[i] = t < 0 ? 0 : t > 0xff ? 0xff : t;
++      }
++      n0 = (uint32_t)x0 << 8 & C4M24;
++      if (n0 >= (uint32_t)e[0] ? n0 >= (uint32_t)e[1] : (uint32_t)e[0] >= ((uint32_t)(x0 + 0x100) << 8 & C4M24)) /* beside the screen */
++         v[0] = 0xff, v[1] = 0;
++      ram[0x800 + j] = v[0];
++      ram[0x900 + j] = v[1];
++   }
++   for (j = 0xdf; j < 0x100; j++)
++      ram[0x800 + j] = 0xff, ram[0x900 + j] = 0;
++}
++
++static void C4AT c4_math(uint8_t command) /* page 2 */
++{
++   int32_t x = (int16_t)READ_WORD(C4R(0)), y = (int16_t)READ_WORD(C4R(1));
++   uint32_t len, t;
++   switch (command)
++   {
++   case 0x05: /* quotient */
++      t = c4_div(READ_3WORD(C4R(0)), READ_3WORD(C4R(1)));
++      WRITE_3WORD(C4R(0), t);
++      break;
++   case 0x0d: /* set the length of a vector */
++      len = c4_len(x, y);
++      t = READ_3WORD(C4R(2));
++      if (len == 0x10000)
++      {
++         x = (x * (int64_t)c4_s24(t)) >> 4;
++         y = (y * (int64_t)c4_s24(t)) >> 4;
++      }
++      else
++      {
++         len = c4_s24(len) >> 12;
++         x = c4_div((uint32_t)x * t & 0xfffff0, len & C4M24);
++         y = c4_div((uint32_t)y * t & 0xfffff0, len & C4M24);
++      }
++      WRITE_3WORD(C4R(3), x);
++      WRITE_3WORD(C4R(4), y);
++      break;
++   case 0x10: /* polar to rectangular */
++   case 0x13: /* with 8 more fraction bits */
++      t = READ_WORD(C4R(0));
++      if (command == 0x10)
++      {
++         x = ((int64_t)c4_wave(t + 0x80) * y) >> 16;
++         y = ((int64_t)c4_wave(t) * y) >> 16;
++      }
++      else
++      {
++         int32_t r = c4_s24(READ_3WORD(C4R(1)));
++         x = (int32_t)(((int64_t)c4_wave(t + 0x80) * r) >> 8);
++         y = (int32_t)(((int64_t)c4_wave(t) * r) >> 8);
++      }
++      WRITE_3WORD(C4R(2), x);
++      WRITE_3WORD(C4R(3), y);
++      break;
++   case 0x15: /* length of a vector */
++      t = c4_len(x, y) >> 12;
++      WRITE_3WORD(C4R(0), t);
++      break;
++   case 0x1f: /* angle of a vector, 512 steps */
++      t = 0;
++      if (x || y)
++      {
++         t = c4_div((((uint32_t)ABS(y) << 7) - 1) & C4M24, c4_len(x, y) >> 12);
++         t = c4_rom16[(0x280 + t) & 0x3ff];
++         if (y >= 0)
++            t = x >= 0 ? t : 0x100 - t;
++         else
++            t = x < 0 ? t + 0x100 : 0x200 - t;
++      }
++      WRITE_3WORD(C4R(2), t);
++      break;
++   case 0x22:
++      c4_trapezoid();
++      break;
++   case 0x25: /* product */
++   {
++      int64_t p = (int64_t)c4_s24(READ_3WORD(C4R(0))) * c4_s24(READ_3WORD(C4R(1)));
++      WRITE_3WORD(C4R(0), (uint32_t)p);
++      t = (uint32_t)(p >> 24);
++      WRITE_3WORD(C4R(1), t);
++      break;
++   }
++   case 0x2d: /* turn and scale a point */
++   {
++      int32_t v[3], sc[6], zoom = c4_s24(READ_3WORD(C4R(5))), z0 = c4_s24(READ_3WORD(C4R(4)));
++      v[0] = c4_s24(READ_3WORD(C4R(0)));
++      v[1] = c4_s24(READ_3WORD(C4R(1)));
++      v[2] = c4_s24(READ_3WORD(C4R(2)) - z0);
++      c4_angles(READ_3WORD(C4R(3)), sc);
++      c4_turn(v, sc);
++      x = c4_hi(v[0], zoom);
++      y = c4_hi(v[1], zoom);
++      WRITE_3WORD(C4R(0), x);
++      WRITE_3WORD(C4R(1), y);
++      v[2] += z0;
++      WRITE_3WORD(C4R(2), v[2]);
++      break;
++   }
++   }
++}
++
++static void S9xC4ProcessSprites(void)
++{
++   switch (Memory.C4RAM[0x1f4d])
++   {
++   case 0x00: C4ConvOAM(); break;
++   case 0x03: C4DoScaleRotate(0); break;
++   case 0x05: C4TransformLines(); break;
++   case 0x07: C4DoScaleRotate(1); break;
++   case 0x08: C4DrawWireFrame(); break;
++   case 0x0b: C4SprDisintegrate(); break;
++   case 0x0c: C4BitPlaneWave(); break;
++   }
++}

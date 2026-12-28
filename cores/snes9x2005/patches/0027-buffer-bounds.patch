@@ -1,0 +1,71 @@
+Frog2000 0027 (round 5): three reads outside what the core wrote or owns.
+
+Licence: distributed under the Snes9x licence of the tree it applies to (see
+copyright).
+
+All three are older than round 5.  Each made the output depend on where the
+heap blocks lie; found because 0022 moves those blocks.
+- dma.c, sf_hdma_entry(): an indirect HDMA table entry without a data pointer
+  added NULL minus the previous entry's base pointer to the indirect address.
+  Now nothing is added.
+- libretro.c, S9xInitDisplay(): the picture and depth buffers were not
+  cleared; a game that shows a line it never drew showed old heap contents.
+- libretro.c, retro_run(): a frame in which a game switches interlace in the
+  middle was given to the frontend with twice the pitch (2048) and 448 or 478
+  rows, so the frontend showed every other row and then read up to 239 rows
+  behind the buffer.  The buffer has 478 rows of RealPitch bytes and
+  RenderedScreenHeight is at most 2 * 239 = 478, so with RealPitch no row lies
+  outside.  On every other frame Pitch already equals RealPitch here
+  (S9xEndScreenRefresh sets it).
+Gates: hash tables against the round-4 card (README "Gates"), test/guard.sh,
+test/r5mut (bounds-*).
+
+diff -ruN a/libretro.c b/libretro.c
+--- a/libretro.c
++++ b/libretro.c
+@@ -258,11 +258,12 @@
+    safety = 0x80;
+    GFX.Screen_buffer = (uint8_t *) linearMemAlign(GFX.Pitch * h + safety, 0x80);
+ #else
+-   GFX.Screen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety + HO_SCREEN);   /* 0022: memmap.h */
++   GFX.Screen_buffer = (uint8_t *) calloc(1, GFX.Pitch * h + safety + HO_SCREEN);   /* 0022: memmap.h */
+ #endif
+-   GFX.SubScreen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety);
+-   GFX.ZBuffer_buffer = (uint8_t *) malloc((GFX.Pitch >> 1) * h + safety);
+-   GFX.SubZBuffer_buffer = (uint8_t *) malloc((GFX.Pitch >> 1) * h + safety);
++   /* Frog2000 0027: cleared, a game can show a line it never drew */
++   GFX.SubScreen_buffer = (uint8_t *) calloc(1, GFX.Pitch * h + safety);
++   GFX.ZBuffer_buffer = (uint8_t *) calloc(1, (GFX.Pitch >> 1) * h + safety);
++   GFX.SubZBuffer_buffer = (uint8_t *) calloc(1, (GFX.Pitch >> 1) * h + safety);
+ 
+    GFX.Screen = GFX.Screen_buffer + safety + HO_SCREEN;
+    GFX.SubScreen = GFX.SubScreen_buffer + safety;
+@@ -789,8 +790,12 @@
+       sceGuFinish();
+       video_cb(texture_vram_p, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+ #else
+-      FROGOS_TRACE_VIDEO(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+-      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
++      /* Frog2000 0027: RealPitch, not Pitch.  A game that turns interlace on or
++       * off in mid-frame can leave Pitch doubled here (2048 with 448 or 478
++       * rows): that is every other row, and then up to 239 rows behind the
++       * buffer, which holds IMAGE_HEIGHT (478) rows of RealPitch. */
++      FROGOS_TRACE_VIDEO(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.RealPitch);
++      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.RealPitch);
+ #endif
+    }
+    else
+diff -ruN a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -715,7 +715,9 @@
+        */
+       if (!p->LineCount || p->BAddress == 0x18)
+       {
+-         p->IndirectAddress += HDMAMemPointers [d] - HDMABasePointers [d];
++         /* Frog2000 0027: without a pointer for this table entry the base pointer is another entry's */
++         if (HDMAMemPointers [d])
++            p->IndirectAddress += HDMAMemPointers [d] - HDMABasePointers [d];
+          Memory.FillRAM [0x4305 + (d << 4)] = (uint8_t) p->IndirectAddress;
+          Memory.FillRAM [0x4306 + (d << 4)] = p->IndirectAddress >> 8;
+          return false;

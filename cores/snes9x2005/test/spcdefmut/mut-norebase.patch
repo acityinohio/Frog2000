@@ -1,0 +1,12 @@
+Frog2000 0015 mutant (README.md, "Results of the r8 build"): replayed scanline end skips the APU.Cycles rebase.
+diff -ru a/source/spc_catchup.c b/source/spc_catchup.c
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -95,7 +95,6 @@
+          break;
+       if (g->kind == SPC_SEG_HBLANK)
+       {
+-         spc_hblank_rebase();
+          spc_hblank_timers(g->arg);
+       }
+       else if (g->kind == SPC_SEG_IDLE && IAPU.APUExecuting)

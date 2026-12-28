@@ -1,0 +1,11 @@
+Frog2000 0009 mutant (README.md, "Results of the r5 build": which gate catches it).
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -4214,6 +4214,7 @@
+    cs = Memory.FillRAM [0x2130] & 0x30;
+    if (en [5] && (cm == 0x40 || cm == 0x80 || cs == 0x10 || cs == 0x20))
+       used = true;
++   used = false;
+    if (used && !IPPU.OBJChanged && S9xFlushSegs < SF_SEGS && sf_segment_ok())
+    {
+       sf_push_segment();

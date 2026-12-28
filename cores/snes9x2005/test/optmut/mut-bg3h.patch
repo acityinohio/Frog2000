@@ -1,0 +1,13 @@
+Frog2000 0011 mutant (README.md, "Results of the r6 build": which gate catches it).
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -1431,7 +1431,7 @@
+       for (Lines = 1; Y + Lines <= GFX.EndY; Lines++)
+       {
+          const SLineData* n = &LineData [Y + Lines];
+-         if (n->BG[2].VOffset != LineData [Y].BG[2].VOffset || n->BG[2].HOffset != HOff ||
++         if (n->BG[2].VOffset != LineData [Y].BG[2].VOffset || 
+                n->BG[bg].VOffset != BgV || n->BG[bg].HOffset != BgH)
+             break;
+       }

@@ -1,0 +1,12 @@
+Frog2000 0010 mutant (README.md, "Results of the r6 build": which gate catches it).
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3814,7 +3814,6 @@
+    raw = PPU.FixedColourRed | (PPU.FixedColourGreen << 5) | (PPU.FixedColourBlue << 10);
+    for (y = from; y < IPPU.CurrentLine; y++)
+       S9xFixedLine [y] = (uint16_t) raw;
+-   S9xFixedFrom = IPPU.CurrentLine;
+    end = IPPU.CurrentLine - 1;
+    if (end >= PPU.ScreenHeight)
+       end = PPU.ScreenHeight - 1;

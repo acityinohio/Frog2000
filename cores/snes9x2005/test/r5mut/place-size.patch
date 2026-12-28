@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0022, the VRAM block is not enlarged by its offset
+RX: gen/vramdma|gen/dmaedge|pl/(CPUTest|SPC700)
+
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -262,7 +262,7 @@
+       so they can be 32-byte aligned. [Neb] */
+    Memory.RAM   = (uint8_t*) calloc(0x20000 + HO_RAM, 1);   /* 0022: HO_* in memmap.h */
+    Memory.SRAM  = (uint8_t*) calloc(0x20000 + HO_SRAM, 1);
+-   Memory.VRAM  = (uint8_t*) calloc(0x10000 + HO_VRAM, 1);
++   Memory.VRAM  = (uint8_t*) calloc(0x10000, 1);
+    HO_ADD(Memory.RAM, HO_RAM);
+    HO_ADD(Memory.SRAM, HO_SRAM);
+    HO_ADD(Memory.VRAM, HO_VRAM);

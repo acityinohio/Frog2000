@@ -1,0 +1,189 @@
+diff -ruN a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -578,6 +578,11 @@
+ #if defined(FR_SOBJ) && !defined(FR_ENGINE)
+ #error FR_SOBJ is part of the line compositor (-DFR_ENGINE)
+ #endif
++#ifdef FR_SOBJ
++/* 0023: S9xSetupOBJ's last input; [128] 0: none.  Common: placed after all
++ * other data, which keeps its place. */
++uint32_t sf_obj_key [129] __attribute__((common));
++#endif
+ #if defined(FR_SOBJ) && defined(FR_DIFF)
+ /* Frog2000 0016 r12: FR_DIFF checks the FR_SOBJ loop against the original:
+  * both from the same GFX state, every byte of OBJWidths .. OBJLines
+@@ -641,8 +646,28 @@
+          PPU.OAMPriorityRotation = 0;
+       fr_sobj_check();
+       fr_sobj_fz++;
++      for (i = 0; i < 8; i++)   /* 0023: the same OAM again with one thing changed, or nothing */
++      {
++         const uint32_t q = fr_sobj_rand();
++         SOBJ* o = &PPU.OBJ [(q >> 8) & 127];
++         switch (q % 11)
++         {
++            case 0: o->HPos ^= 1 << ((q >> 16) & 7); break;
++            case 1: o->HPos = (int16_t) (o->HPos < 0 ? o->HPos + 256 : o->HPos - 256); break;
++            case 2: o->VPos ^= 1 << ((q >> 16) & 7); break;
++            case 3: o->VPos ^= 0x100; break;
++            case 4: o->VFlip ^= 1; break;
++            case 5: o->Size ^= 1; break;
++            case 6: PPU.OBJSizeSelect = (q >> 16) & 7; break;
++            case 7: PPU.FirstSprite = (q >> 16) & 0x7f; break;
++            case 8: PPU.OAMPriorityRotation ^= 1; break;
++            case 9: o->HFlip ^= 1; o->Name ^= q >> 16; o->Priority ^= 1; o->Palette ^= 1; break;
++         }
++         fr_sobj_check();
++      }
+       memcpy(PPU.OBJ, obj, sizeof(obj));
+       memcpy(GFX.OBJWidths, g, FR_SOBJ_SZ);
++      sf_obj_key [128] = 0;
+       PPU.OBJSizeSelect = sel;
+       PPU.FirstSprite = fs;
+       PPU.OAMPriorityRotation = rot;
+@@ -672,6 +697,41 @@
+    int32_t SmallWidth, SmallHeight;
+    int32_t LargeWidth, LargeHeight;
+ 
++#ifdef FR_SOBJ
++   /* 0023: everything this function reads, one word per sprite and one for
++    * the rest.  Nothing else writes GFX.OBJWidths, OBJVisibleTiles and
++    * OBJLines, and the function writes the same bytes for the same input, so
++    * when nothing it reads differs from the last run the result is still
++    * there.  (Games rewrite OAM with the same table, or change only tiles,
++    * palettes and priorities, which are read at drawing time.) */
++   if (FR_SOBJ_FAST)
++   {
++      const SOBJ* o = PPU.OBJ;
++      uint32_t* k = sf_obj_key;
++      uint32_t* const e = k + 128;
++      uint32_t g = 0x80000000u | PPU.OBJSizeSelect | (PPU.FirstSprite << 8) | ((reduce_sprite_flicker ? 1 : 0) << 16);
++      uint32_t d;
++      if (PPU.OAMPriorityRotation && (PPU.OAMFlip & PPU.OAMAddr & 1))
++         g |= 1 << 17;
++      d = g ^ *e;
++      *e = g;
++      for (; k < e; k++, o++)
++      {
++         const uint32_t w = (uint16_t) o->HPos | ((o->VPos & 0xffu) << 16) | (o->VFlip ? 1u << 24 : 0) | (o->Size ? 1u << 25 : 0);
++         if (*k != w)
++         {
++            *k = w;
++            d = 1;
++         }
++      }
++      if (!d)
++      {
++         IPPU.OBJChanged = false;
++         return;
++      }
++   }
++#endif
++
+    switch (PPU.OBJSizeSelect)
+    {
+       case 0:
+@@ -3519,6 +3579,8 @@
+    GFX.r2130 = Memory.FillRAM [0x2130];
+    GFX.Pseudo = Memory.FillRAM [0x2133] & 8;
+ 
++   S9X_COLS_CHECK(); /* 0023 */
++
+    if (IPPU.OBJChanged)
+       S9xSetupOBJ();
+ 
+diff -ruN a/source/ppu.c b/source/ppu.c
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -99,18 +99,27 @@
+    }
+ }
+ 
++/* 0023: IPPU.ScreenColors are built for the brightness S9xColsBright - 1 (0:
++ * for none).  A brightness write ($2100) only sets IPPU.XB; the 256 colours
++ * are built by S9xUpdateScreenRange, the one place from which they are read,
++ * before it renders a range that is not blanked (S9X_COLS_CHECK, ppu.h).
++ * Games that blank the screen with $2100 = $80 and return to $0F never pay
++ * for the two rebuilds.  IPPU.Red/Green/Blue were copies of
++ * XB [component of CGDATA] and are not kept any more. */
++uint8_t S9xColsBright __attribute__((common)); /* placed after all other data */
++
+ void S9xFixColourBrightness()
+ {
+    int32_t i;
++   const uint8_t* const XB = mul_brightness [PPU.Brightness];
+ 
+-   IPPU.XB = mul_brightness [PPU.Brightness];
++   IPPU.XB = (uint8_t*) XB;
+    for (i = 0; i < 256; i++)
+    {
+-      IPPU.Red [i] = IPPU.XB [PPU.CGDATA [i] & 0x1f];
+-      IPPU.Green [i] = IPPU.XB [(PPU.CGDATA [i] >> 5) & 0x1f];
+-      IPPU.Blue [i] = IPPU.XB [(PPU.CGDATA [i] >> 10) & 0x1f];
+-      IPPU.ScreenColors [i] = BUILD_PIXEL(IPPU.Red [i], IPPU.Green [i], IPPU.Blue [i]);
++      const uint32_t c = PPU.CGDATA [i];
++      IPPU.ScreenColors [i] = BUILD_PIXEL(XB [c & 0x1f], XB [(c >> 5) & 0x1f], XB [(c >> 10) & 0x1f]);
+    }
++   S9xColsBright = PPU.Brightness + 1;
+ }
+ 
+ static void S9xSetSuperFX(uint8_t Byte, uint16_t Address)
+@@ -177,7 +186,7 @@
+                IPPU.ColorsChanged = true;
+                IPPU.DirectColourMapsNeedRebuild = true;
+                PPU.Brightness = Byte & 0xF;
+-               S9xFixColourBrightness();
++               IPPU.XB = mul_brightness [PPU.Brightness];   /* 0023 */
+             }
+             if ((Memory.FillRAM[0x2100] & 0x80) != (Byte & 0x80))
+             {
+diff -ruN a/source/ppu.h b/source/ppu.h
+--- a/source/ppu.h
++++ b/source/ppu.h
+@@ -458,6 +458,23 @@
+       PPU.VMA.Address += PPU.VMA.Increment;
+ }
+ 
++/* 0023: see S9xFixColourBrightness (ppu.c) */
++extern uint8_t S9xColsBright;
++void S9xFixColourBrightness(void);
++#define S9X_COLS_CHECK() \
++   do { if (S9xColsBright != PPU.Brightness + 1 && !PPU.ForcedBlanking) S9xFixColourBrightness(); } while (0)
++
++/* The colour of CGDATA [i] after a write: at once when the colours are those
++ * of the current brightness, else with the next build. */
++static INLINE void sf_col_written(uint32_t i)
++{
++   const uint32_t c = PPU.CGDATA [i];
++   if (S9xColsBright == PPU.Brightness + 1)
++      IPPU.ScreenColors [i] = (uint16_t) BUILD_PIXEL(IPPU.XB [c & 0x1f], IPPU.XB [(c >> 5) & 0x1f], IPPU.XB [(c >> 10) & 0x1f]);
++   else
++      S9xColsBright = 0;
++}
++
+ static INLINE void REGISTER_2122(uint8_t Byte)
+ {
+    if (PPU.CGFLIP)
+@@ -468,9 +485,7 @@
+          PPU.CGDATA[PPU.CGADD] &= 0x00FF;
+          PPU.CGDATA[PPU.CGADD] |= (Byte & 0x7f) << 8;
+          IPPU.ColorsChanged = true;
+-         IPPU.Blue [PPU.CGADD] = IPPU.XB [(Byte >> 2) & 0x1f];
+-         IPPU.Green [PPU.CGADD] = IPPU.XB [(PPU.CGDATA[PPU.CGADD] >> 5) & 0x1f];
+-         IPPU.ScreenColors [PPU.CGADD] = (uint16_t) BUILD_PIXEL(IPPU.Red [PPU.CGADD], IPPU.Green [PPU.CGADD], IPPU.Blue [PPU.CGADD]);
++         sf_col_written(PPU.CGADD);
+       }
+       PPU.CGADD++;
+    }
+@@ -480,9 +495,7 @@
+       PPU.CGDATA[PPU.CGADD] &= 0x7F00;
+       PPU.CGDATA[PPU.CGADD] |= Byte;
+       IPPU.ColorsChanged = true;
+-      IPPU.Red [PPU.CGADD] = IPPU.XB [Byte & 0x1f];
+-      IPPU.Green [PPU.CGADD] = IPPU.XB [(PPU.CGDATA[PPU.CGADD] >> 5) & 0x1f];
+-      IPPU.ScreenColors [PPU.CGADD] = (uint16_t) BUILD_PIXEL(IPPU.Red [PPU.CGADD], IPPU.Green [PPU.CGADD], IPPU.Blue [PPU.CGADD]);
++      sf_col_written(PPU.CGADD);
+    }
+    PPU.CGFLIP = !PPU.CGFLIP;
+ }

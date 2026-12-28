@@ -1,0 +1,13 @@
+Frog2000 0012 mutant (README.md, "Results of the r7 build"): 64 segments (overflow at 32 not exercised).
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3772,7 +3772,7 @@
+  * only, as 0010), nor past SF_SEGS queued segments.  Super Mario Kart moves
+  * its windows 10-17 times per frame; the renderer then runs once, after
+  * the CPU's scanlines, instead of between them (I-cache). */
+-#define SF_SEGS 32
++#define SF_SEGS 64
+ uint32_t S9xFlushSegs;
+ static uint32_t sf_seg_end [SF_SEGS];
+ static uint8_t  sf_seg_win [SF_SEGS][4];

@@ -1,0 +1,11 @@
+--- a/source/sa1idle.c
++++ b/source/sa1idle.c
+@@ -114,7 +114,7 @@
+    }
+    else
+    {
+-      SA1.PCAtOpcodeStart = pc;
++      SA1.PCAtOpcodeStart = L;
+       SA1.PC = L;
+       OpAddress = (int32_t) (L - SA1.PCBase);
+    }

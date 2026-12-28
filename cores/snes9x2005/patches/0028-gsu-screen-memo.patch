@@ -1,0 +1,102 @@
+Frog2000 0028 (round 6): the Super FX screen pointer table is not computed again
+when nothing it depends on has changed.
+
+fx_computeScreenPointers() fills GSU.apvScreen[] and GSU.x[] from the colour
+mode, the screen height and the screen base.  Every CMODE instruction calls
+it (about 290 times in the frames of Star Fox that hold a picture), nearly
+always with the same three values.  Now it returns at once when the table was
+computed by this function for the same three (vPrevMode, vPrevScreenHeight and
+apvScreen[0], which is the base it was made for; comparing the base itself
+matters, because fx_readRegisterSpaceForUse() can clamp it to another address
+without a write to SCBR).  Every write to those registers is therefore seen by
+comparison, whoever makes it.  vSCBRDirty is still cleared: it is in the save
+state.
+
+bScreenValid says that the table is this function's own work.  A reset
+(FxReset clears the structure) and a state load clear it, so that the first
+call afterwards computes the table as before, whatever the state held.  It
+lies in padding: no field of FxRegs_s moves (gsu_cg.c asserts the offsets), and
+it is not in the save state.
+
+The test alone stays in fx_computeScreenPointers(), whose section is filled up
+to the size the function had, 0xF0 bytes; the work is in fx_screenTable(), in the
+translator's section behind all ordered code (.text.zz_gsujit; -DGSU_JIT_PAD
+counts it, test/gsujit.sh pad): no other function moves.
+
+-DGSU_CHECK (fxinst.c): the check moves the screen pointers to its other RAM
+image also when SCBR puts them past the end of GSU RAM.
+
+--- a/source/fxinst.c
++++ b/source/fxinst.c
+@@ -3470,7 +3470,7 @@
+    s->pvRam = gsu_check_rb1(s->pvRam, from, to, n);
+    s->pvScreenBase = gsu_check_rb1(s->pvScreenBase, from, to, n);
+    for (i = 0; i < 32; i++)
+-      s->apvScreen[i] = gsu_check_rb1(s->apvScreen[i], from, to, n);
++      s->apvScreen[i] = gsu_check_rb1(s->apvScreen[i], from, to, n + 0x40000);   /* past the end too: the table is not always made again (Frog2000 0028) */
+    s->pvRamBank = gsu_check_rb1(s->pvRamBank, from, to, n);
+    s->pvRomBank = gsu_check_rb1(s->pvRomBank, from, to, n);
+    s->pvPrgBank = gsu_check_rb1(s->pvPrgBank, from, to, n);
+--- a/source/fxinst.h
++++ b/source/fxinst.h
+@@ -170,6 +170,14 @@
+    uint8_t*    apvRamBank[FX_RAM_BANKS]; /* Ram bank table (max 256kb) */
+    uint8_t*    apvRomBank[256];          /* Rom bank table */
+-   uint8_t     bCacheActive;
++   union                                 /* little endian: a state load writes both at once */
++   {
++      struct
++      {
++         uint8_t  bCacheActive;
++         uint8_t  bScreenValid;          /* apvScreen[] and x[] are fx_screenTable()'s for vPrevMode, vPrevScreenHeight, apvScreen[0] */
++      };
++      uint16_t    bCacheActive_ScreenValid;
++   };
+    uint32_t    vCounter;
+    uint32_t    vInstCount;
+    uint32_t    vSCBRDirty;               /* if SCBR is written, our cached screen pointers need updating */
+--- a/source/fxemu.c
++++ b/source/fxemu.c
+@@ -96,11 +96,10 @@
+    GSU.vSCBRDirty = true;
+ }
+ 
+-void fx_computeScreenPointers(void)
++__attribute__((noinline, section(".text.zz_gsujit"))) static void fx_screenTable(void)
+ {
+    int32_t i, j, condition, mask, result;
+    uint32_t apvIncrement, vMode, xIncrement;
+-   GSU.vSCBRDirty = false;
+ 
+    /* Make a list of pointers to the start of each screen column*/
+    vMode = GSU.vMode;
+@@ -138,7 +137,19 @@
+    }
+    GSU.vPrevMode = GSU.vMode;
+    GSU.vPrevScreenHeight = GSU.vScreenHeight;
+-}
++   GSU.bScreenValid = true;
++}
++
++void fx_computeScreenPointers(void)
++{
++#if defined(__mips__) && defined(__OPTIMIZE__)
++   __asm__(".subsection 1\n\t.space 0xf0 - 100\n\t.previous");       /* layout only: the function had 0xf0 bytes, now 100 */
++#endif
++   GSU.vSCBRDirty = false;
++   if (GSU.bScreenValid && GSU.vMode == GSU.vPrevMode && GSU.vScreenHeight == GSU.vPrevScreenHeight && GSU.apvScreen[0] == GSU.pvScreenBase)
++      return;                            /* same table (Frog2000 0028) */
++   fx_screenTable();
++}
+ 
+ static INLINE void fx_writeRegisterSpaceAfterCheck(void)
+ {
+@@ -506,7 +517,7 @@
+    GSU.pvRamBank = fx_statePtr(s.pvRamBank);
+    GSU.pvRomBank = fx_statePtr(s.pvRomBank);
+    GSU.pvPrgBank = fx_statePtr(s.pvPrgBank);
+-   GSU.bCacheActive = (uint8_t) s.bCacheActive;
++   GSU.bCacheActive_ScreenValid = (uint8_t) s.bCacheActive;   /* and bScreenValid = 0: the next fx_computeScreenPointers() computes (Frog2000 0028) */
+    GSU.vCounter = s.vCounter;
+    GSU.vInstCount = s.vInstCount;
+    GSU.vSCBRDirty = s.vSCBRDirty;

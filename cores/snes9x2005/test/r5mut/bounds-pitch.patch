@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0027, the frontend gets Pitch
+RUN: guard.sh - 600 MonsterFarmJump
+
+--- a/libretro.c
++++ b/libretro.c
+@@ -795,7 +795,7 @@
+        * rows): that is every other row, and then up to 239 rows behind the
+        * buffer, which holds IMAGE_HEIGHT (478) rows of RealPitch. */
+       FROGOS_TRACE_VIDEO(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.RealPitch);
+-      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.RealPitch);
++      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+ #endif
+    }
+    else

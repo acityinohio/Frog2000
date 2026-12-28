@@ -1,0 +1,15 @@
+Frog2000 round-5 mutant: 0019, the mark keeps the first target of the segment, not the last
+DEFS: -UFROGOS_SPC_ASM
+RX: gen/(spcsync|spcfuzz)|SPC700/
+
+--- a/source/spc_catchup.h
++++ b/source/spc_catchup.h
+@@ -166,7 +166,7 @@
+    g->bias = bias;
+    g->arg = arg;
+    if (end != spc_open)   /* not empty */
+-      g->last = (int32_t) ((uint32_t) rp[-1] + (uint32_t) bias);
++      g->last = (int32_t) ((uint32_t) spc_ring[spc_open] + (uint32_t) bias);
+    spc_open = end;
+ }
+ /* The generated asm core changes its deadline, the bias of the entries it

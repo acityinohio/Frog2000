@@ -1,0 +1,613 @@
+diff -ru a/source/soundux.c b/source/soundux.c
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -463,7 +463,524 @@
+    ch->block_pointer += 9;
+ }
+ 
+-static INLINE void MixStereo(int32_t sample_count)
++/* 0021: the mixer with each channel's state in registers.  The paths that
++ * change more than a few fields (an envelope step, the end of a BRR block)
++ * are functions of their own on the Channel struct; everything that can
++ * happen on every sample stays in the loops.  Bit-exact: test/mixfuzz.sh
++ * (-DFROGOS_MIX_CHECK runs the original functions, kept below as *_ref, on
++ * the same state at every call and compares the samples and the complete
++ * sound state). */
++
++/* env_error reached FIXED_POINT: the envelope step(s) and the new volume
++ * levels.  True: the channel ended (S9xAPUSetEndOfSample). */
++static bool __attribute__((noinline)) mix_env(Channel* ch, uint32_t J)
++{
++   const uint32_t step = ch->env_error >> FIXED_POINT_SHIFT;
++
++   switch (ch->state)
++   {
++   case SOUND_ATTACK:
++      ch->env_error &= FIXED_POINT_REMAINDER;
++      ch->envx += step << 1;
++      ch->envxx = ch->envx << ENVX_SHIFT;
++
++      if (ch->envx >= 126)
++      {
++         ch->envx = 127;
++         ch->envxx = 127 << ENVX_SHIFT;
++         ch->state = SOUND_DECAY;
++         if (ch->sustain_level != 8)
++         {
++            S9xSetEnvRate(ch, ch->decay_rate, -1,
++                          (MAX_ENVELOPE_HEIGHT * ch->sustain_level) >> 3, 1 << 28);
++            break;
++         }
++         ch->state = SOUND_SUSTAIN;
++         S9xSetEnvRate(ch, ch->sustain_rate, -1, 0, 2 << 28);
++      }
++      break;
++   case SOUND_DECAY:
++      while (ch->env_error >= FIXED_POINT)
++      {
++         ch->envxx = (ch->envxx >> 8) * 255;
++         ch->env_error -= FIXED_POINT;
++      }
++      ch->envx = ch->envxx >> ENVX_SHIFT;
++      if (ch->envx <= ch->envx_target)
++      {
++         if (ch->envx <= 0)
++         {
++            S9xAPUSetEndOfSample(J, ch);
++            return true;
++         }
++         ch->state = SOUND_SUSTAIN;
++         S9xSetEnvRate(ch, ch->sustain_rate, -1, 0, 2 << 28);
++      }
++      break;
++   case SOUND_SUSTAIN:
++      while (ch->env_error >= FIXED_POINT)
++      {
++         ch->envxx = (ch->envxx >> 8) * 255;
++         ch->env_error -= FIXED_POINT;
++      }
++      ch->envx = ch->envxx >> ENVX_SHIFT;
++      if (ch->envx <= 0)
++      {
++         S9xAPUSetEndOfSample(J, ch);
++         return true;
++      }
++      break;
++   case SOUND_RELEASE:
++      while (ch->env_error >= FIXED_POINT)
++      {
++         ch->envxx -= (MAX_ENVELOPE_HEIGHT << ENVX_SHIFT) / 256;
++         ch->env_error -= FIXED_POINT;
++      }
++      ch->envx = ch->envxx >> ENVX_SHIFT;
++      if (ch->envx <= 0)
++      {
++         S9xAPUSetEndOfSample(J, ch);
++         return true;
++      }
++      break;
++   case SOUND_INCREASE_LINEAR:
++      ch->env_error &= FIXED_POINT_REMAINDER;
++      ch->envx += step << 1;
++      ch->envxx = ch->envx << ENVX_SHIFT;
++
++      if (ch->envx >= 126)
++      {
++         ch->envx = 127;
++         ch->envxx = 127 << ENVX_SHIFT;
++         ch->state = SOUND_GAIN;
++         ch->mode = MODE_GAIN;
++         S9xSetEnvRate(ch, 0, -1, 0, 0);
++      }
++      break;
++   case SOUND_INCREASE_BENT_LINE:
++      if (ch->envx >= (MAX_ENVELOPE_HEIGHT * 3) / 4)
++      {
++         while (ch->env_error >= FIXED_POINT)
++         {
++            ch->envxx += (MAX_ENVELOPE_HEIGHT << ENVX_SHIFT) / 256;
++            ch->env_error -= FIXED_POINT;
++         }
++         ch->envx = ch->envxx >> ENVX_SHIFT;
++      }
++      else
++      {
++         ch->env_error &= FIXED_POINT_REMAINDER;
++         ch->envx += step << 1;
++         ch->envxx = ch->envx << ENVX_SHIFT;
++      }
++
++      if (ch->envx >= 126)
++      {
++         ch->envx = 127;
++         ch->envxx = 127 << ENVX_SHIFT;
++         ch->state = SOUND_GAIN;
++         ch->mode = MODE_GAIN;
++         S9xSetEnvRate(ch, 0, -1, 0, 0);
++      }
++      break;
++   case SOUND_DECREASE_LINEAR:
++      ch->env_error &= FIXED_POINT_REMAINDER;
++      ch->envx -= step << 1;
++      ch->envxx = ch->envx << ENVX_SHIFT;
++      if (ch->envx <= 0)
++      {
++         S9xAPUSetEndOfSample(J, ch);
++         return true;
++      }
++      break;
++   case SOUND_DECREASE_EXPONENTIAL:
++      while (ch->env_error >= FIXED_POINT)
++      {
++         ch->envxx = (ch->envxx >> 8) * 255;
++         ch->env_error -= FIXED_POINT;
++      }
++      ch->envx = ch->envxx >> ENVX_SHIFT;
++      if (ch->envx <= 0)
++      {
++         S9xAPUSetEndOfSample(J, ch);
++         return true;
++      }
++      break;
++   case SOUND_GAIN:
++      S9xSetEnvRate(ch, 0, -1, 0, 0);
++      break;
++   }
++   ch-> left_vol_level = (ch->envx * ch->volume_left) / 128;
++   ch->right_vol_level = (ch->envx * ch->volume_right) / 128;
++   return false;
++}
++
++/* sample_pointer passed the end of the decoded block: the next block(s) and
++ * next_sample.  True: the channel ended. */
++static bool __attribute__((noinline)) mix_block_end(Channel* ch, uint32_t J)
++{
++   if (JUST_PLAYED_LAST_SAMPLE(ch))
++   {
++      S9xAPUSetEndOfSample(J, ch);
++      return true;
++   }
++   do
++   {
++      ch->sample_pointer -= SOUND_DECODE_LENGTH;
++      if (ch->last_block)
++      {
++         if (!ch->loop)
++         {
++            ch->sample_pointer = LAST_SAMPLE;
++            ch->next_sample = ch->sample;
++            break;
++         }
++         else
++         {
++            uint8_t *dir;
++
++            S9xAPUSetEndX(J);
++            ch->last_block = false;
++            dir = S9xGetSampleAddress(ch->sample_number);
++            ch->block_pointer = READ_WORD(dir + 2);
++         }
++      }
++      DecodeBlock(ch);
++   }
++   while (ch->sample_pointer >= SOUND_DECODE_LENGTH);
++   if (!JUST_PLAYED_LAST_SAMPLE(ch))
++      ch->next_sample = ch->block [ch->sample_pointer];
++   return false;
++}
++
++/* CLIP16, 3 instructions while nothing clips */
++static INLINE int32_t mix_clip(int32_t v)
++{
++   const int32_t t = (int16_t) v;
++   return __builtin_expect(t != v, 0) ? (v >> 31) ^ 0x7fff : t;
++}
++
++#define MIX_LEVELS() (VL = (sample * lvl) / 128, VR = (sample * rvl) / 128)
++
++/* A channel that plays samples and neither modulates the next channel's
++ * pitch nor is modulated: n / 2 stereo samples added to d. */
++static void mix_plain(Channel* ch, uint32_t J, int32_t* d, int32_t n)
++{
++   const int32_t* const end = d + n;
++   const uint32_t freq = ch->frequency;
++   const bool interpolated = Settings.InterpolatedSound && freq < FIXED_POINT;
++   uint32_t env_error = ch->env_error, erate = ch->erate;
++   uint32_t count = ch->count, sample_pointer = ch->sample_pointer;
++   int32_t sample = ch->sample, next_sample = ch->next_sample, interpolate = ch->interpolate;
++   int32_t lvl = ch->left_vol_level, rvl = ch->right_vol_level, VL, VR;
++   const int16_t* block = ch->block;
++
++   MIX_LEVELS();
++   for (; d < end; d += 2)
++   {
++      env_error += erate;
++      if (__builtin_expect(env_error >= FIXED_POINT, 0))
++      {
++         ch->env_error = env_error;
++         if (mix_env(ch, J))
++            goto ended;
++         env_error = ch->env_error;
++         erate = ch->erate;
++         lvl = ch->left_vol_level;
++         rvl = ch->right_vol_level;
++         MIX_LEVELS();
++      }
++
++      count += freq;
++      if (count >= FIXED_POINT)
++      {
++         sample_pointer += count >> FIXED_POINT_SHIFT;
++         count &= FIXED_POINT_REMAINDER;
++         sample = next_sample;
++         if (__builtin_expect(sample_pointer >= SOUND_DECODE_LENGTH, 0))
++         {
++            ch->sample = sample;
++            ch->sample_pointer = sample_pointer;
++            if (mix_block_end(ch, J))
++            {
++               ch->env_error = env_error;
++               goto ended;
++            }
++            sample_pointer = ch->sample_pointer;
++            next_sample = ch->next_sample;
++            block = ch->block;
++         }
++         else
++            next_sample = block [sample_pointer];
++
++         interpolate = 0;
++         if (interpolated)
++         {
++            const int32_t delta = next_sample - sample;
++            interpolate = (delta * (int32_t) freq) / (int32_t) FIXED_POINT;
++            sample = (int16_t)(sample + ((delta * (int32_t) count) / (int32_t) FIXED_POINT));
++         }
++         MIX_LEVELS();
++      }
++      else if (interpolate)
++      {
++         sample = mix_clip(sample + interpolate);
++         MIX_LEVELS();
++      }
++
++      d [0] += VL;
++      d [1] += VR;
++   }
++   ch->env_error = env_error;
++ended:
++   ch->count = count;
++   ch->sample_pointer = sample_pointer;
++   ch->sample = sample;
++   ch->next_sample = next_sample;
++   ch->interpolate = interpolate;
++}
++
++static int32_t mix_wave[SOUND_BUFFER_SIZE];   /* the modulating channel's samples */
++
++/* Any other channel: noise, pitch modulation (mod: this channel is
++ * modulated by the one before it; out: it modulates the next one). */
++static void __attribute__((noinline)) mix_other(Channel* ch, uint32_t J, int32_t* d, int32_t n, bool mod, bool out)
++{
++   const uint32_t freq0 = ch->frequency;
++   int32_t VL = (ch->sample * ch-> left_vol_level) / 128;
++   int32_t VR = (ch->sample * ch->right_vol_level) / 128;
++   int32_t I;
++
++   for (I = 0; I < n; I += 2)
++   {
++      uint32_t freq = freq0;
++
++      if (mod)
++         freq = PITCH_MOD(freq, mix_wave [I / 2]);
++
++      ch->env_error += ch->erate;
++      if (ch->env_error >= FIXED_POINT)
++      {
++         if (mix_env(ch, J))
++            return;
++         VL = (ch->sample * ch-> left_vol_level) / 128;
++         VR = (ch->sample * ch->right_vol_level) / 128;
++      }
++
++      ch->count += freq;
++      if (ch->count >= FIXED_POINT)
++      {
++         ch->sample_pointer += ch->count >> FIXED_POINT_SHIFT;
++         ch->count &= FIXED_POINT_REMAINDER;
++
++         ch->sample = ch->next_sample;
++         if (ch->sample_pointer >= SOUND_DECODE_LENGTH)
++         {
++            if (mix_block_end(ch, J))
++               return;
++         }
++         else
++            ch->next_sample = ch->block [ch->sample_pointer];
++
++         if (ch->type == SOUND_SAMPLE)
++         {
++            if (Settings.InterpolatedSound && freq < FIXED_POINT && !mod)
++            {
++               ch->interpolate = ((ch->next_sample - ch->sample) * (int32_t) freq) / (int32_t) FIXED_POINT;
++               ch->sample = (int16_t)(ch->sample + (((ch->next_sample - ch->sample) * (int32_t)(ch->count)) / (int32_t) FIXED_POINT));
++            }
++            else
++               ch->interpolate = 0;
++         }
++         else
++         {
++            /* Snes9x 1.53's SPC_DSP.cpp, by blargg */
++            int32_t feedback = (so.noise_gen << 13) ^ (so.noise_gen << 14);
++            so.noise_gen = (feedback & 0x4000) ^ (so.noise_gen >> 1);
++            ch->sample = (so.noise_gen << 17) >> 17;
++            ch->interpolate = 0;
++         }
++
++         VL = (ch->sample * ch-> left_vol_level) / 128;
++         VR = (ch->sample * ch->right_vol_level) / 128;
++      }
++      else if (ch->interpolate)
++      {
++         int32_t s = (int32_t) ch->sample + ch->interpolate;
++
++         CLIP16(s);
++         ch->sample = (int16_t) s;
++         VL = (ch->sample * ch-> left_vol_level) / 128;
++         VR = (ch->sample * ch->right_vol_level) / 128;
++      }
++
++      if (out)
++         mix_wave [I / 2] = ch->sample * ch->envx;
++
++      d [I    ] += VL;
++      d [I + 1] += VR;
++   }
++}
++
++/* The channels' samples: MixBuffer gets the sum of the channels without
++ * echo, EchoBuffer the sum of those with echo (a channel has its
++ * echo_buf_ptr set exactly while its echo_enable bit is; the original added
++ * those to both buffers, so its MixBuffer is the sum of the two). */
++static void MixStereo(int32_t sample_count)
++{
++   const int32_t pitch_mod = SoundData.pitch_mod & ~APU.DSP[APU_NON];
++   uint32_t J;
++
++   if (SoundData.echo_enable)
++      memset(EchoBuffer, 0, sample_count * sizeof(EchoBuffer [0]));
++   memset(MixBuffer, 0, sample_count * sizeof(MixBuffer [0]));
++
++   for (J = 0; J < NUM_CHANNELS; J++)
++   {
++      Channel* ch = &SoundData.channels[J];
++      int32_t* d = SoundData.echo_enable && ch->echo_buf_ptr ? EchoBuffer : MixBuffer;
++      const bool mod = (pitch_mod & (1 << J)) != 0, out = (pitch_mod & (1 << (J + 1))) != 0;
++
++      if (ch->state == SOUND_SILENT)
++         continue;
++
++      if (ch->needs_decode)
++      {
++         const uint32_t freq0 = ch->frequency;
++         DecodeBlock(ch);
++         ch->needs_decode = false;
++         ch->sample = ch->block[0];
++         ch->sample_pointer = freq0 >> FIXED_POINT_SHIFT;
++         if (ch->sample_pointer == 0)
++            ch->sample_pointer = 1;
++         if (ch->sample_pointer > SOUND_DECODE_LENGTH)
++            ch->sample_pointer = SOUND_DECODE_LENGTH - 1;
++
++         ch->next_sample = ch->block[ch->sample_pointer];
++         ch->interpolate = 0;
++
++         if (Settings.InterpolatedSound && freq0 < FIXED_POINT && !mod)
++            ch->interpolate = ((ch->next_sample - ch->sample) * (int32_t) freq0) / (int32_t) FIXED_POINT;
++      }
++
++      if (ch->type == SOUND_SAMPLE && !mod && !out)
++         mix_plain(ch, J, d, sample_count);
++      else
++         mix_other(ch, J, d, sample_count, mod, out);
++   }
++}
++
++/* MixBuffer as the original left it. */
++static void __attribute__((noinline)) mix_merge(int32_t sample_count)
++{
++   int32_t J;
++   for (J = 0; J < sample_count; J++)
++      MixBuffer [J] += EchoBuffer [J];
++}
++
++/* One output sample of the echo path: E is the filtered echo, mv / ev the
++ * side's master and echo volume. */
++#define MIX_ECHO_OUT(mv, ev) \
++{ \
++   const int32_t wet = *eb++; \
++   Echo [ep++] = (E * feedback) / 128 + wet; \
++   if (ep >= echo_size) \
++      ep = 0; \
++   *buffer++ = (int16_t) mix_clip(((*mb++ + wet) * (mv) + E * (ev)) / VOL_DIV16); \
++}
++
++/* The echo FIR.  h holds the ring Loop [16] twice, so the taps are at fixed
++ * offsets below the newest entry.  A tap whose bit in
++ * FilterTapDefinitionBitfield is clear is 0 (S9xSetFilterCoefficient), except
++ * tap 0, which the original always applies. */
++#define MIX_ECHO_FIR(mv, ev) \
++{ \
++   int32_t E = Echo [ep], *q = &h [z & 15]; \
++   q [0] = E; \
++   q += 16; \
++   q [0] = E; \
++   E = E * t0 + q [-2] * t1 + q [-4] * t2 + q [-6] * t3 + q [-8] * t4 + q [-10] * t5 + q [-12] * t6 + q [-14] * t7; \
++   E /= 128; \
++   z++; \
++   MIX_ECHO_OUT(mv, ev) \
++}
++
++#define MIX_ECHO_DRY(mv, ev) \
++{ \
++   const int32_t E = Echo [ep]; \
++   MIX_ECHO_OUT(mv, ev) \
++}
++
++#ifdef FROGOS_MIX_CHECK
++static void S9xMixSamples_new(int16_t* buffer, int32_t sample_count);
++#define S9xMixSamples S9xMixSamples_new
++#endif
++/* sample_count is even (stereo). */
++void S9xMixSamples(int16_t* buffer, int32_t sample_count)
++{
++   const int32_t mv0 = SoundData.master_volume [0], mv1 = SoundData.master_volume [1];
++   const int32_t* mb = MixBuffer;
++   const int32_t* const end = MixBuffer + sample_count;
++
++   MixStereo(sample_count);
++
++   /* Mix and convert waveforms */
++   if (SoundData.echo_enable && SoundData.echo_buffer_size)
++   {
++      /* 16-bit stereo sound with echo enabled ... */
++      const int32_t* eb = EchoBuffer;
++      const int32_t ev0 = SoundData.echo_volume [0], ev1 = SoundData.echo_volume [1];
++      const int32_t feedback = SoundData.echo_feedback, echo_size = SoundData.echo_buffer_size;
++      int32_t ep = SoundData.echo_ptr;
++
++      if (FilterTapDefinitionBitfield == 0)
++      {
++         /* ... but no filter defined. */
++         while (mb < end)
++         {
++            MIX_ECHO_DRY(mv0, ev0)
++            MIX_ECHO_DRY(mv1, ev1)
++         }
++      }
++      else
++      {
++         /* ... with filter defined. */
++         const int32_t t0 = FilterTaps [0], t1 = FilterTaps [1], t2 = FilterTaps [2], t3 = FilterTaps [3];
++         const int32_t t4 = FilterTaps [4], t5 = FilterTaps [5], t6 = FilterTaps [6], t7 = FilterTaps [7];
++         uint32_t z = Z;
++         int32_t h [32];
++
++         memcpy(h, Loop, sizeof(Loop));
++         memcpy(h + 16, Loop, sizeof(Loop));
++         while (mb < end)
++         {
++            MIX_ECHO_FIR(mv0, ev0)
++            MIX_ECHO_FIR(mv1, ev1)
++         }
++         memcpy(Loop, h, sizeof(Loop));
++         Z = z;
++      }
++      SoundData.echo_ptr = ep;
++   }
++   else
++   {
++      /* 16-bit mono or stereo sound, no echo */
++      if (SoundData.echo_enable)   /* (an echo delay of 0) */
++         mix_merge(sample_count);
++      while (mb < end)
++      {
++         *buffer++ = (int16_t) mix_clip((*mb++ * mv0) / VOL_DIV16);
++         *buffer++ = (int16_t) mix_clip((*mb++ * mv1) / VOL_DIV16);
++      }
++   }
++}
++
++#ifdef FROGOS_MIX_CHECK
++/* Test build (test/mixfuzz.sh): the functions 0021 replaced, unchanged, and
++ * S9xMixSamples() running both on the same state. */
++#include <stdio.h>
++#undef S9xMixSamples
++static void MixStereo_ref(int32_t sample_count)
+ {
+    static int32_t wave[SOUND_BUFFER_SIZE];
+ 
+@@ -751,7 +1268,7 @@
+    }
+ }
+ 
+-void S9xMixSamples(int16_t* buffer, int32_t sample_count)
++static void S9xMixSamples_ref(int16_t* buffer, int32_t sample_count)
+ {
+    int32_t J;
+    int32_t I;
+@@ -759,7 +1276,7 @@
+    if (SoundData.echo_enable)
+       memset(EchoBuffer, 0, sample_count * sizeof(EchoBuffer [0]));
+    memset(MixBuffer, 0, sample_count * sizeof(MixBuffer [0]));
+-   MixStereo(sample_count);
++   MixStereo_ref(sample_count);
+ 
+    /* Mix and convert waveforms */
+    if (SoundData.echo_enable && SoundData.echo_buffer_size)
+@@ -822,6 +1339,52 @@
+    }
+ }
+ 
++
++void S9xMixSamples(int16_t* buffer, int32_t sample_count)
++{
++   static struct
++   {
++      SSoundData sd;
++      SAPU apu;
++      SoundStatus so;
++      int32_t echo [24000], loop [16];
++      uint32_t z;
++   } st [2];
++   static int16_t want [SOUND_BUFFER_SIZE];
++   static uint32_t calls;
++   int32_t k;
++
++   for (k = 0; k < 2; k++)
++   {
++      if (k)
++         S9xMixSamples_ref(want, sample_count);
++      memcpy(&st [k].sd, &SoundData, sizeof(SoundData));
++      memcpy(&st [k].apu, &APU, sizeof(APU));
++      memcpy(&st [k].so, &so, sizeof(so));
++      memcpy(st [k].echo, Echo, sizeof(Echo));
++      memcpy(st [k].loop, Loop, sizeof(Loop));
++      st [k].z = Z;
++   }
++   memcpy(&SoundData, &st [0].sd, sizeof(SoundData));
++   memcpy(&APU, &st [0].apu, sizeof(APU));
++   memcpy(&so, &st [0].so, sizeof(so));
++   memcpy(Echo, st [0].echo, sizeof(Echo));
++   memcpy(Loop, st [0].loop, sizeof(Loop));
++   Z = st [0].z;
++   S9xMixSamples_new(buffer, sample_count);
++   calls++;
++   if (memcmp(buffer, want, sample_count * sizeof(want [0])) || memcmp(&st [1].sd, &SoundData, sizeof(SoundData)) ||
++         memcmp(&st [1].apu, &APU, sizeof(APU)) || memcmp(&st [1].so, &so, sizeof(so)) ||
++         memcmp(st [1].echo, Echo, sizeof(Echo)) || memcmp(st [1].loop, Loop, sizeof(Loop)) || st [1].z != Z)
++   {
++      fprintf(stderr, "mix-check: DIFFERENCE at call %lu\n", (unsigned long) calls);
++      abort();
++   }
++   if (!(calls & (calls - 1)))
++      fprintf(stderr, "mix-check: %lu calls, 0 differences\n", (unsigned long) calls);
++}
++#endif
++
+ void S9xMixSamplesLowPass(int16_t* buffer, int32_t sample_count, int32_t low_pass_range)
+ {
+    int32_t J;
+@@ -831,10 +1394,9 @@
+    int32_t low_pass_factor_a = low_pass_range;
+    int32_t low_pass_factor_b = 0x10000 - low_pass_factor_a;
+ 
+-   if (SoundData.echo_enable)
+-      memset(EchoBuffer, 0, sample_count * sizeof(EchoBuffer [0]));
+-   memset(MixBuffer, 0, sample_count * sizeof(MixBuffer [0]));
+    MixStereo(sample_count);
++   if (SoundData.echo_enable)
++      mix_merge(sample_count);
+ 
+    /* Mix and convert waveforms */
+    if (SoundData.echo_enable && SoundData.echo_buffer_size)

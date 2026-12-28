@@ -1,0 +1,11 @@
+--- a/source/cpu_gen_asm.c
++++ b/source/cpu_gen_asm.c
+@@ -16192,7 +16192,7 @@
+ "	addu	$s0, $s2, $t0\n"
+ "	lw	$t4, 24($s7)\n"
+ "	bne	$s0, $t4, .Lcs1180\n"
+-"	addiu	$s1, $s1, 6\n"
++"	addiu	$s1, $s1, 12\n"
+ "	lw	$t5, 24($sp)\n"
+ "	bnez	$t5, .Luc1178\n"
+ "	nop\n"

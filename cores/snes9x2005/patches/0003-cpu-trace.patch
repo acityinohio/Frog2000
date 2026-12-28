@@ -1,0 +1,850 @@
+Frog2000 0003: execution trace for lockstep validation (-DCPU_TRACE).
+
+Licence: this patch and the files it adds are distributed under the Snes9x
+licence of the tree it applies to (see copyright).
+
+Adds source/frogos_trace.{c,h} and hooks that, only when compiled with
+-DCPU_TRACE and enabled at run time with SNES_TRACE=PATH, stream
+  - one record per 65816 instruction (PB, PC, opcode, A, X, Y, S, D, DB,
+    P incl. the emulation flag, OpenBus, WaitingForInterrupt, CPU.Cycles,
+    V_Counter, CPU.Flags), per IRQ/NMI entry, and per SA-1 instruction;
+  - every S9xGetByte/S9xGetWord/S9xSetByte/S9xSetWord (and SA-1) access in
+    order with address, value and CPU.Cycles;
+  - one record per SPC700 instruction (PC, A, X, Y, S, P, opcode,
+    APU.Cycles) and every SPC700 access to $00F0-$00FF;
+  - per-frame video/audio output hashes,
+into per-frame (CPU) and per-chunk (SPC700) digests, with detailed binary
+records for a chosen frame window / SPC700 index window.  Format and
+controls: source/frogos_trace.h.  Compare: cores/snes9x2005/test/
+trace_compare.py.
+
+Without -DCPU_TRACE every hook expands to an empty statement and
+frogos_trace.c compiles to an empty object: the core's code is unchanged.
+The hooks only read state, so a CPU_TRACE build emulates identically.
+Applies with or without 0001/0002.
+diff -ruN a/Makefile.common b/Makefile.common
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -36,6 +36,7 @@
+ 	$(CORE_DIR)/spc7110dec.c \
+ 	$(CORE_DIR)/srtc.c \
+ 	$(CORE_DIR)/tile.c \
++	$(CORE_DIR)/frogos_trace.c \
+ 	$(LIBRETRO_DIR)/libretro.c
+ 
+ ifeq ($(USE_BLARGG_APU),1)
+diff -ruN a/libretro.c b/libretro.c
+--- a/libretro.c
++++ b/libretro.c
+@@ -423,6 +423,7 @@
+    else
+       S9xMixSamples(audio_out_buffer, available_frames << 1);
+ 
++   FROGOS_TRACE_AUDIO(audio_out_buffer, available_frames);
+    audio_batch_cb(audio_out_buffer, available_frames);
+ #endif
+ }
+@@ -742,13 +743,18 @@
+       sceGuFinish();
+       video_cb(texture_vram_p, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+ #else
++      FROGOS_TRACE_VIDEO(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+       video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+ #endif
+    }
+    else
++   {
++      FROGOS_TRACE_VIDEO(NULL, 0, 0, 0);
+       video_cb(NULL, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
++   }
+ 
+    audio_upload_samples();
++   FROGOS_TRACE_FRAME_END();
+ }
+ 
+ bool S9xReadMousePosition(int32_t which1, int32_t* x, int32_t* y, uint32_t* buttons)
+@@ -1110,6 +1116,7 @@
+    S9xSetPlaybackRate(Settings.SoundPlaybackRate);
+ #endif
+ 
++   FROGOS_TRACE_INIT();
+    return true;
+ }
+ 
+diff -ruN a/source/apumem.h b/source/apumem.h
+--- a/source/apumem.h
++++ b/source/apumem.h
+@@ -4,6 +4,16 @@
+ #define _apumemory_h_
+ 
+ #include <retro_inline.h>
++#include "frogos_trace.h"
++
++#ifdef CPU_TRACE
++/* Frog2000 trace: renamed originals; traced versions after them record the
++ * SPC700's accesses to $00F0-$00FF. */
++#define S9xAPUGetByteZ S9xAPUGetByteZ_untraced
++#define S9xAPUSetByteZ S9xAPUSetByteZ_untraced
++#define S9xAPUGetByte  S9xAPUGetByte_untraced
++#define S9xAPUSetByte  S9xAPUSetByte_untraced
++#endif
+ 
+ extern uint8_t W4;
+ extern uint8_t APUROM[64];
+@@ -121,4 +131,41 @@
+       }
+    }
+ }
++
++#ifdef CPU_TRACE
++#undef S9xAPUGetByteZ
++#undef S9xAPUSetByteZ
++#undef S9xAPUGetByte
++#undef S9xAPUSetByte
++static INLINE uint8_t S9xAPUGetByteZ(uint8_t Address)
++{
++   bool io = Address >= 0xf0 && IAPU.DirectPage == IAPU.RAM;
++   uint8_t v = S9xAPUGetByteZ_untraced(Address);
++   if (io)
++      FROGOS_TRACE_APU_IO(FROGOS_TR_APU_RD, Address, v);
++   return v;
++}
++
++static INLINE void S9xAPUSetByteZ(uint8_t byte, uint8_t Address)
++{
++   if (Address >= 0xf0 && IAPU.DirectPage == IAPU.RAM)
++      FROGOS_TRACE_APU_IO(FROGOS_TR_APU_WR, Address, byte);
++   S9xAPUSetByteZ_untraced(byte, Address);
++}
++
++static INLINE uint8_t S9xAPUGetByte(uint32_t Address)
++{
++   uint8_t v = S9xAPUGetByte_untraced(Address);
++   if ((Address & 0xffff) >= 0xf0 && (Address & 0xffff) <= 0xff)
++      FROGOS_TRACE_APU_IO(FROGOS_TR_APU_RD, Address & 0xffff, v);
++   return v;
++}
++
++static INLINE void S9xAPUSetByte(uint8_t byte, uint32_t Address)
++{
++   if ((Address & 0xffff) >= 0xf0 && (Address & 0xffff) <= 0xff)
++      FROGOS_TRACE_APU_IO(FROGOS_TR_APU_WR, Address & 0xffff, byte);
++   S9xAPUSetByte_untraced(byte, Address);
++}
++#endif
+ #endif
+diff -ruN a/source/cpuexec.c b/source/cpuexec.c
+--- a/source/cpuexec.c
++++ b/source/cpuexec.c
+@@ -93,6 +93,7 @@
+                break;
+          }
+ 
++         FROGOS_TRACE_CPU_INSN();
+          CPU.PCAtOpcodeStart = CPU.PC;
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+@@ -181,6 +182,7 @@
+                break;
+          }
+ 
++         FROGOS_TRACE_CPU_INSN();
+          CPU.PCAtOpcodeStart = CPU.PC;
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+@@ -269,6 +271,7 @@
+                break;
+          }
+ 
++         FROGOS_TRACE_CPU_INSN();
+          CPU.PCAtOpcodeStart = CPU.PC;
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+@@ -354,6 +357,7 @@
+                break;
+          }
+ 
++         FROGOS_TRACE_CPU_INSN();
+          CPU.PCAtOpcodeStart = CPU.PC;
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+diff -ruN a/source/cpuops.c b/source/cpuops.c
+--- a/source/cpuops.c
++++ b/source/cpuops.c
+@@ -3354,6 +3354,11 @@
+ /* IRQ */
+ void S9xOpcode_IRQ(void)
+ {
++#ifdef SA1_OPCODES
++   FROGOS_TRACE_SA1_INT(0);
++#else
++   FROGOS_TRACE_CPU_INT(0);
++#endif
+    if (!CheckEmulation())
+    {
+       PushB(ICPU.Registers.PB);
+@@ -3402,6 +3407,11 @@
+ /* NMI */
+ void S9xOpcode_NMI(void)
+ {
++#ifdef SA1_OPCODES
++   FROGOS_TRACE_SA1_INT(1);
++#else
++   FROGOS_TRACE_CPU_INT(1);
++#endif
+    if (!CheckEmulation())
+    {
+       PushB(ICPU.Registers.PB);
+diff -ruN a/source/frogos_trace.c b/source/frogos_trace.c
+--- a/source/frogos_trace.c
++++ b/source/frogos_trace.c
+@@ -0,0 +1,365 @@
++/* Frog2000 execution trace for Snes9x 2005 (part of the Frog2000 patch series;
++ * same licence as Snes9x 2005, see ../copyright).  Format and controls are
++ * documented in frogos_trace.h.  Compiles to nothing without -DCPU_TRACE. */
++#ifdef CPU_TRACE
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++#include "snes9x.h"
++#include "memmap.h"
++#include "cpuexec.h"
++#include "sa1.h"
++#ifndef USE_BLARGG_APU
++#include "apu.h"
++#endif
++
++extern uint8_t OpenBus;
++
++int frogos_trace_on;
++
++typedef struct
++{
++   uint32_t a, b;
++} lanes_t;
++
++#define LANES_INIT { 0x811c9dc5u, 0x2b992ddfu }
++
++static inline void fold(lanes_t *h, const uint32_t *w, unsigned n)
++{
++   uint32_t a = h->a, b = h->b;
++   while (n--)
++   {
++      a = (a ^ *w) * 0x01000193u;
++      b = (b ^ *w++) * 0x5bd1e995u;
++   }
++   h->a = a;
++   h->b = b;
++}
++
++static void fold_bytes(lanes_t *h, const uint8_t *p, size_t n)
++{
++   uint32_t a = h->a, b = h->b;
++   for (; n >= 4; n -= 4, p += 4)
++   {
++      uint32_t w;
++      memcpy(&w, p, 4);
++      a = (a ^ w) * 0x01000193u;
++      b = (b ^ w) * 0x5bd1e995u;
++   }
++   while (n--)
++   {
++      a = (a ^ *p) * 0x01000193u;
++      b = (b ^ *p++) * 0x5bd1e995u;
++   }
++   h->a = a;
++   h->b = b;
++}
++
++static FILE *f_digest, *f_cpu, *f_apu;
++static uint32_t frame;                        /* current retro_run index */
++static uint32_t cpu_from = 1, cpu_to = 0;     /* detail window (frames) */
++static uint64_t apu_from = 1, apu_to = 0;     /* detail window (insns) */
++static uint32_t stop_after = 0xffffffffu;
++static uint64_t apu_chunk = 65536;
++static int cpu_detail;                        /* current frame in window */
++
++/* per frame */
++static lanes_t h_cpu = LANES_INIT, h_video = LANES_INIT, h_audio = LANES_INIT;
++static uint32_t n_insn, n_int, n_sa1, n_events, n_apu;
++static uint64_t n_audio;
++static int video_seen, video_skipped;
++
++/* APU chunks */
++static lanes_t h_apu = LANES_INIT;
++static uint64_t apu_index;                    /* global SPC700 insn index */
++static uint64_t apu_chunk_first;
++
++static void parse_range(const char *s, uint64_t *lo, uint64_t *hi)
++{
++   char *e;
++   *lo = strtoull(s, &e, 0);
++   *hi = (*e == '-') ? strtoull(e + 1, NULL, 0) : *lo;
++}
++
++static FILE *open_out(const char *base, const char *suffix)
++{
++   char path[1024];
++   FILE *f;
++   snprintf(path, sizeof path, "%s%s", base, suffix);
++   f = fopen(path, "wb");
++   if (!f)
++   {
++      fprintf(stderr, "frogos_trace: cannot write %s\n", path);
++      exit(3);
++   }
++   setvbuf(f, NULL, _IOFBF, 1 << 20);
++   return f;
++}
++
++static void apu_chunk_close(void)
++{
++   if (apu_index == apu_chunk_first)
++      return;
++   fprintf(f_digest, "A chunk=%llu first=%llu insns=%llu frame=%u apu=%08x%08x\n",
++           (unsigned long long)(apu_chunk_first / apu_chunk),
++           (unsigned long long)apu_chunk_first,
++           (unsigned long long)(apu_index - apu_chunk_first),
++           (unsigned)frame, (unsigned)h_apu.a, (unsigned)h_apu.b);
++   h_apu.a = 0x811c9dc5u;
++   h_apu.b = 0x2b992ddfu;
++   apu_chunk_first = apu_index;
++}
++
++static void trace_close(void)
++{
++   if (!f_digest)
++      return;
++   apu_chunk_close();
++   fprintf(f_digest, "E frames=%u apu_insns=%llu\n", (unsigned)frame,
++           (unsigned long long)apu_index);
++   fclose(f_digest);
++   f_digest = NULL;
++   if (f_cpu)
++      fclose(f_cpu);
++   if (f_apu)
++      fclose(f_apu);
++   f_cpu = f_apu = NULL;
++   frogos_trace_on = 0;
++}
++
++static void cpu_frame_begin(void)
++{
++   cpu_detail = f_cpu && frame >= cpu_from && frame <= cpu_to;
++   if (cpu_detail)
++   {
++      uint32_t w[4] = { (uint32_t)FROGOS_TR_FRAME << 24, frame, 0, 0 };
++      fwrite(w, 4, 4, f_cpu);
++   }
++}
++
++void frogos_trace_init(void)
++{
++   const char *path = getenv("SNES_TRACE"), *s;
++   uint64_t lo, hi;
++   if (!path || !*path || f_digest)
++      return;
++   f_digest = open_out(path, "");
++   if ((s = getenv("SNES_TRACE_FRAMES")) && *s)
++   {
++      parse_range(s, &lo, &hi);
++      cpu_from = (uint32_t)lo;
++      cpu_to = (uint32_t)hi;
++      f_cpu = open_out(path, ".cpu");
++   }
++   if ((s = getenv("SNES_TRACE_APU")) && *s)
++   {
++      parse_range(s, &apu_from, &apu_to);
++      f_apu = open_out(path, ".apu");
++   }
++   if ((s = getenv("SNES_TRACE_APU_CHUNK")) && *s && strtoull(s, NULL, 0))
++      apu_chunk = strtoull(s, NULL, 0);
++   if ((s = getenv("SNES_TRACE_STOP")) && *s)
++      stop_after = (uint32_t)strtoul(s, NULL, 0);
++   fprintf(f_digest, "# frogos_trace v1 sa1=%d superfx=%d apu_chunk=%llu cpu_window=%u-%u\n",
++           (int)Settings.SA1, (int)Settings.SuperFX, (unsigned long long)apu_chunk,
++           (unsigned)cpu_from, (unsigned)cpu_to);
++   atexit(trace_close);
++   frame = 0;
++   frogos_trace_on = 1;
++   cpu_frame_begin();
++}
++
++static inline void cpu_record(const uint32_t *w, unsigned n)
++{
++   fold(&h_cpu, w, n);
++   if (cpu_detail)
++      fwrite(w, 4, n, f_cpu);
++}
++
++static inline void cpu_regs(uint32_t *w, uint32_t type, uint32_t op)
++{
++   uint32_t pl = (ICPU.Registers.PL & ~(Zero | Negative | Carry | Overflow)) |
++                 ICPU._Carry | ((ICPU._Zero == 0) << 1) | (ICPU._Negative & 0x80) |
++                 (ICPU._Overflow << 6);
++   uint32_t p = (ICPU.Registers.P.W & Emulation) | (pl & 0xff);
++   w[0] = type << 24 | (uint32_t)ICPU.Registers.PB << 16 | (uint16_t)(CPU.PC - CPU.PCBase);
++   w[1] = op | (uint32_t)ICPU.Registers.DB << 8 | p << 16;
++   w[2] = ICPU.Registers.A.W | (uint32_t)ICPU.Registers.X.W << 16;
++   w[3] = ICPU.Registers.Y.W | (uint32_t)ICPU.Registers.S.W << 16;
++   w[4] = ICPU.Registers.D.W | (uint32_t)OpenBus << 16 | (uint32_t)(CPU.WaitingForInterrupt != 0) << 24;
++   w[5] = (uint32_t)CPU.Cycles;
++   w[6] = (uint32_t)CPU.V_Counter;
++   w[7] = CPU.Flags;
++}
++
++void frogos_trace_cpu_insn(void)
++{
++   uint32_t w[8];
++   cpu_regs(w, FROGOS_TR_CPU_INSN, *CPU.PC);
++   n_insn++;
++   cpu_record(w, 8);
++}
++
++void frogos_trace_cpu_int(int nmi)
++{
++   uint32_t w[8];
++   cpu_regs(w, FROGOS_TR_CPU_INT, nmi != 0);
++   n_int++;
++   cpu_record(w, 8);
++}
++
++static inline void sa1_regs(uint32_t *w, uint32_t type, uint32_t op)
++{
++   uint32_t pl = (SA1.Registers.PL & ~(Zero | Negative | Carry | Overflow)) |
++                 SA1._Carry | ((SA1._Zero == 0) << 1) | (SA1._Negative & 0x80) |
++                 (SA1._Overflow << 6);
++   uint32_t p = (SA1.Registers.P.W & Emulation) | (pl & 0xff);
++   w[0] = type << 24 | (uint32_t)SA1.Registers.PB << 16 | (uint16_t)(SA1.PC - SA1.PCBase);
++   w[1] = op | (uint32_t)SA1.Registers.DB << 8 | p << 16;
++   w[2] = SA1.Registers.A.W | (uint32_t)SA1.Registers.X.W << 16;
++   w[3] = SA1.Registers.Y.W | (uint32_t)SA1.Registers.S.W << 16;
++   w[4] = SA1.Registers.D.W | (uint32_t)OpenBus << 16 | (uint32_t)(SA1.WaitingForInterrupt != 0) << 24;
++   w[5] = (uint32_t)CPU.Cycles;
++   w[6] = 0;
++   w[7] = SA1.Flags;
++}
++
++void frogos_trace_sa1_insn(void)
++{
++   uint32_t w[8];
++   sa1_regs(w, FROGOS_TR_SA1_INSN, *SA1.PC);
++   n_sa1++;
++   cpu_record(w, 8);
++}
++
++void frogos_trace_sa1_int(int nmi)
++{
++   uint32_t w[8];
++   sa1_regs(w, FROGOS_TR_SA1_INT, nmi != 0);
++   n_int++;
++   cpu_record(w, 8);
++}
++
++void frogos_trace_bus(uint32_t type, uint32_t address, uint32_t value)
++{
++   uint32_t w[4];
++   w[0] = type << 24 | (address & 0xffffff);
++   w[1] = value;
++   w[2] = (uint32_t)CPU.Cycles;
++   w[3] = 0;
++   n_events++;
++   cpu_record(w, 4);
++}
++
++static inline void apu_record(const uint32_t *w)
++{
++   fold(&h_apu, w, 4);
++   if (f_apu && apu_index >= apu_from && apu_index <= apu_to)
++      fwrite(w, 4, 4, f_apu);
++}
++
++void frogos_trace_apu_insn(void)
++{
++#ifndef USE_BLARGG_APU
++   uint32_t w[4], p;
++   if (apu_index - apu_chunk_first >= apu_chunk)
++      apu_chunk_close();
++   if (f_apu && apu_index >= apu_from && apu_index <= apu_to &&
++       (apu_index == apu_from || apu_index % apu_chunk == 0))
++   {
++      uint32_t m[4] = { (uint32_t)FROGOS_TR_APU_MARK << 24, (uint32_t)apu_index,
++                        (uint32_t)(apu_index >> 32), frame };
++      fwrite(m, 4, 4, f_apu);
++   }
++   p = IAPU.Registers.P & ~(Zero | Negative | Carry | Overflow);
++   if (IAPU._Carry)
++      p |= Carry;
++   if (!IAPU._Zero)
++      p |= Zero;
++   if (IAPU._Overflow)
++      p |= Overflow;
++   if (IAPU._Zero & 0x80)
++      p |= Negative;
++   w[0] = (uint32_t)FROGOS_TR_APU_INSN << 24 | (uint16_t)(IAPU.PC - IAPU.RAM);
++   w[1] = IAPU.Registers.YA.B.A | (uint32_t)IAPU.Registers.YA.B.Y << 8 |
++          (uint32_t)IAPU.Registers.X << 16 | (uint32_t)IAPU.Registers.S << 24;
++   w[2] = (p & 0xff) | (uint32_t)*IAPU.PC << 8;
++   w[3] = (uint32_t)APU.Cycles;
++   apu_record(w);
++   apu_index++;
++   n_apu++;
++#endif
++}
++
++void frogos_trace_apu_io(uint32_t type, uint32_t address, uint32_t value)
++{
++#ifndef USE_BLARGG_APU
++   uint32_t w[4];
++   w[0] = type << 24 | (address & 0xffff);
++   w[1] = value;
++   w[2] = (uint32_t)APU.Cycles;
++   w[3] = 0;
++   /* belongs to the instruction recorded last (index apu_index - 1) */
++   fold(&h_apu, w, 4);
++   if (f_apu && apu_index - 1 >= apu_from && apu_index - 1 <= apu_to)
++      fwrite(w, 4, 4, f_apu);
++#else
++   (void)type; (void)address; (void)value;
++#endif
++}
++
++void frogos_trace_video(const void *screen, unsigned w, unsigned h, size_t pitch)
++{
++   const uint8_t *row = screen;
++   unsigned y;
++   video_seen = 1;
++   if (!screen)
++   {
++      video_skipped = 1;
++      return;
++   }
++   for (y = 0; y < h; y++, row += pitch)
++      fold_bytes(&h_video, row, (size_t)w * 2);
++}
++
++void frogos_trace_audio(const int16_t *samples, size_t frames)
++{
++   fold_bytes(&h_audio, (const uint8_t *)samples, frames * 4);
++   n_audio += frames;
++}
++
++void frogos_trace_frame_end(void)
++{
++   char vid[24];
++   if (!video_seen)
++      strcpy(vid, "none");
++   else if (video_skipped)
++      strcpy(vid, "skip");
++   else
++      snprintf(vid, sizeof vid, "%08x%08x", (unsigned)h_video.a, (unsigned)h_video.b);
++   fprintf(f_digest, "F frame=%u cpu_insns=%u cpu_ints=%u sa1_insns=%u events=%u cpu=%08x%08x "
++           "apu_insns=%u video=%s audio=%08x%08x audio_frames=%llu\n",
++           (unsigned)frame, (unsigned)n_insn, (unsigned)n_int, (unsigned)n_sa1,
++           (unsigned)n_events, (unsigned)h_cpu.a, (unsigned)h_cpu.b, (unsigned)n_apu, vid,
++           (unsigned)h_audio.a, (unsigned)h_audio.b, (unsigned long long)n_audio);
++   h_cpu.a = h_video.a = h_audio.a = 0x811c9dc5u;
++   h_cpu.b = h_video.b = h_audio.b = 0x2b992ddfu;
++   n_insn = n_int = n_sa1 = n_events = n_apu = 0;
++   n_audio = 0;
++   video_seen = video_skipped = 0;
++   if (frame == stop_after)
++   {
++      frame++;
++      trace_close();
++      fflush(NULL);
++      _exit(0);
++   }
++   frame++;
++   cpu_frame_begin();
++}
++#else
++/* ISO C forbids an empty translation unit. */
++typedef int frogos_trace_unused_t;
++#endif
+diff -ruN a/source/frogos_trace.h b/source/frogos_trace.h
+--- a/source/frogos_trace.h
++++ b/source/frogos_trace.h
+@@ -0,0 +1,118 @@
++/* Frog2000 execution trace for Snes9x 2005 (part of the Frog2000 patch series;
++ * same licence as Snes9x 2005, see ../copyright).
++ *
++ * Built only with -DCPU_TRACE; otherwise every hook below is an empty
++ * statement and this header adds nothing.  The hooks only read emulator
++ * state: a CPU_TRACE build behaves exactly like the same build without it,
++ * with tracing on or off.
++ *
++ * Run-time control (environment, read once in retro_load_game):
++ *   SNES_TRACE=PATH          enable; per-frame digests go to PATH (text)
++ *   SNES_TRACE_FRAMES=A[-B]  detailed records of the 65816/SA-1 stream for
++ *                            frames A..B (0-based retro_run count) to PATH.cpu
++ *   SNES_TRACE_APU=I[-J]     detailed SPC700 records for global SPC700
++ *                            instruction indices I..J to PATH.apu
++ *   SNES_TRACE_APU_CHUNK=N   SPC700 digest chunk, in instructions (65536)
++ *   SNES_TRACE_STOP=F        flush and _exit(0) after frame F
++ *
++ * Streams and record layout (little-endian 32-bit words; type = w0 >> 24):
++ *   CPU stream (65816, SA-1 and their bus accesses, in execution order)
++ *     0x01 65816 instruction, 8 words, state before the opcode fetch:
++ *          w0 = type|PB<<16|PC   w1 = opcode|DB<<8|P<<16 (P: 9 bits, E=bit 8,
++ *          N/V/Z/C exactly as S9xPackStatus would pack them)
++ *          w2 = A|X<<16  w3 = Y|S<<16  w4 = D|OpenBus<<16|WaitingForInterrupt<<24
++ *          w5 = CPU.Cycles  w6 = CPU.V_Counter  w7 = CPU.Flags
++ *     0x02 65816 interrupt entry (S9xOpcode_IRQ/NMI), 8 words as 0x01 with
++ *          opcode = 0 (IRQ) or 1 (NMI)
++ *     0x03 SA-1 instruction, 0x04 SA-1 interrupt entry: as 0x01/0x02 with
++ *          the SA-1 registers; w5 = main CPU.Cycles, w6 = 0, w7 = SA1.Flags
++ *     0x10/0x11 65816 bus read byte/word (S9xGetByte/S9xGetWord, recorded
++ *          when the access completes), 0x12/0x13 bus write byte/word
++ *          (S9xSetByte/S9xSetWord, recorded when issued), 4 words:
++ *          w0 = type|address (24 bits)  w1 = value  w2 = CPU.Cycles  w3 = 0
++ *          Only the outermost call is recorded (a word access split by
++ *          getset.c is one 0x11/0x13 record).  DMA and HDMA accesses made
++ *          through these functions appear where they happen.
++ *     0x18..0x1b the same for the SA-1 (S9xSA1Get/Set*)
++ *     0x7f frame marker (detail file only), 4 words: w1 = frame
++ *   APU stream (SPC700, separate order: it is only synchronised to the CPU
++ *   stream through cycle counts)
++ *     0x20 SPC700 instruction, 4 words, before APU_EXECUTE1 charges it:
++ *          w0 = type|PC  w1 = A|Y<<8|X<<16|S<<24
++ *          w2 = P (as S9xAPUPackStatus)|opcode<<8  w3 = APU.Cycles
++ *     0x28/0x29 SPC700 read/write of $00F0-$00FF through the apumem.h
++ *          accessors (timers, ports, DSP address/data, control), 4 words:
++ *          w0 = type|address  w1 = value  w2 = APU.Cycles  w3 = 0
++ *     0x7e chunk marker (detail file only), 4 words: w1 = first global index
++ *
++ * Digest file lines:
++ *   F frame=N cpu_insns=I cpu_ints=K sa1_insns=S events=E cpu=HEX16
++ *     apu_insns=J video=HEX16|skip audio=HEX16 audio_frames=M
++ *   A chunk=C first=I insns=N frame=F apu=HEX16
++ * (digest = two 32-bit multiply-xor lanes over the words of every record of
++ * the frame/chunk; video/audio = the same hash over the frame's pixels and
++ * samples).  test/trace_compare.py reports the first divergence.
++ */
++#ifndef FROGOS_TRACE_H
++#define FROGOS_TRACE_H
++
++#ifdef CPU_TRACE
++#include <stdint.h>
++#include <stddef.h>
++
++extern int frogos_trace_on;   /* any stream enabled */
++
++void frogos_trace_init(void);
++void frogos_trace_cpu_insn(void);
++void frogos_trace_cpu_int(int nmi);
++void frogos_trace_sa1_insn(void);
++void frogos_trace_sa1_int(int nmi);
++void frogos_trace_bus(uint32_t type, uint32_t address, uint32_t value);
++void frogos_trace_apu_insn(void);
++void frogos_trace_apu_io(uint32_t type, uint32_t address, uint32_t value);
++void frogos_trace_video(const void *screen, unsigned w, unsigned h, size_t pitch);
++void frogos_trace_audio(const int16_t *samples, size_t frames);
++void frogos_trace_frame_end(void);
++
++#define FROGOS_TRACE_INIT()       frogos_trace_init()
++#define FROGOS_TRACE_CPU_INSN()   do { if (frogos_trace_on) frogos_trace_cpu_insn(); } while (0)
++#define FROGOS_TRACE_CPU_INT(n)   do { if (frogos_trace_on) frogos_trace_cpu_int(n); } while (0)
++#define FROGOS_TRACE_SA1_INSN()   do { if (frogos_trace_on) frogos_trace_sa1_insn(); } while (0)
++#define FROGOS_TRACE_SA1_INT(n)   do { if (frogos_trace_on) frogos_trace_sa1_int(n); } while (0)
++#define FROGOS_TRACE_BUS(t, a, v) do { if (frogos_trace_on) frogos_trace_bus((t), (a), (v)); } while (0)
++#define FROGOS_TRACE_APU_INSN()   do { if (frogos_trace_on) frogos_trace_apu_insn(); } while (0)
++#define FROGOS_TRACE_APU_IO(t, a, v) do { if (frogos_trace_on) frogos_trace_apu_io((t), (a), (v)); } while (0)
++#define FROGOS_TRACE_VIDEO(s, w, h, p) do { if (frogos_trace_on) frogos_trace_video((s), (w), (h), (p)); } while (0)
++#define FROGOS_TRACE_AUDIO(s, n)  do { if (frogos_trace_on) frogos_trace_audio((s), (n)); } while (0)
++#define FROGOS_TRACE_FRAME_END()  do { if (frogos_trace_on) frogos_trace_frame_end(); } while (0)
++#else
++#define FROGOS_TRACE_INIT()       do {} while (0)
++#define FROGOS_TRACE_CPU_INSN()   do {} while (0)
++#define FROGOS_TRACE_CPU_INT(n)   do {} while (0)
++#define FROGOS_TRACE_SA1_INSN()   do {} while (0)
++#define FROGOS_TRACE_SA1_INT(n)   do {} while (0)
++#define FROGOS_TRACE_BUS(t, a, v) do {} while (0)
++#define FROGOS_TRACE_APU_INSN()   do {} while (0)
++#define FROGOS_TRACE_APU_IO(t, a, v) do {} while (0)
++#define FROGOS_TRACE_VIDEO(s, w, h, p) do {} while (0)
++#define FROGOS_TRACE_AUDIO(s, n)  do {} while (0)
++#define FROGOS_TRACE_FRAME_END()  do {} while (0)
++#endif
++
++/* Record types (see above). */
++#define FROGOS_TR_CPU_INSN 0x01
++#define FROGOS_TR_CPU_INT  0x02
++#define FROGOS_TR_SA1_INSN 0x03
++#define FROGOS_TR_SA1_INT  0x04
++#define FROGOS_TR_RD8      0x10
++#define FROGOS_TR_RD16     0x11
++#define FROGOS_TR_WR8      0x12
++#define FROGOS_TR_WR16     0x13
++#define FROGOS_TR_SA1_BUS  0x08   /* added to 0x10..0x13 for the SA-1 */
++#define FROGOS_TR_APU_INSN 0x20
++#define FROGOS_TR_APU_RD   0x28
++#define FROGOS_TR_APU_WR   0x29
++#define FROGOS_TR_APU_MARK 0x7e
++#define FROGOS_TR_FRAME    0x7f
++
++#endif
+diff -ruN a/source/getset.c b/source/getset.c
+--- a/source/getset.c
++++ b/source/getset.c
+@@ -10,6 +10,19 @@
+ 
+ extern uint8_t OpenBus;
+ 
++#ifdef CPU_TRACE
++/* Frog2000 trace: the four accessors below are the originals, renamed; the
++ * traced entry points at the end of this file record the outermost call. */
++static uint8_t S9xGetByte_untraced(uint32_t Address);
++static uint16_t S9xGetWord_untraced(uint32_t Address);
++static void S9xSetByte_untraced(uint8_t Byte, uint32_t Address);
++static void S9xSetWord_untraced(uint16_t Word, uint32_t Address);
++#define S9xGetByte S9xGetByte_untraced
++#define S9xGetWord S9xGetWord_untraced
++#define S9xSetByte S9xSetByte_untraced
++#define S9xSetWord S9xSetWord_untraced
++#endif
++
+ uint8_t S9xGetByte(uint32_t Address)
+ {
+    int32_t block;
+@@ -416,3 +429,35 @@
+ 
+    CPU.PC = CPU.PCBase + (Address & 0xffff);
+ }
++
++#ifdef CPU_TRACE
++#undef S9xGetByte
++#undef S9xGetWord
++#undef S9xSetByte
++#undef S9xSetWord
++uint8_t S9xGetByte(uint32_t Address)
++{
++   uint8_t v = S9xGetByte_untraced(Address);
++   FROGOS_TRACE_BUS(FROGOS_TR_RD8, Address, v);
++   return v;
++}
++
++uint16_t S9xGetWord(uint32_t Address)
++{
++   uint16_t v = S9xGetWord_untraced(Address);
++   FROGOS_TRACE_BUS(FROGOS_TR_RD16, Address, v);
++   return v;
++}
++
++void S9xSetByte(uint8_t Byte, uint32_t Address)
++{
++   FROGOS_TRACE_BUS(FROGOS_TR_WR8, Address, Byte);
++   S9xSetByte_untraced(Byte, Address);
++}
++
++void S9xSetWord(uint16_t Word, uint32_t Address)
++{
++   FROGOS_TRACE_BUS(FROGOS_TR_WR16, Address, Word);
++   S9xSetWord_untraced(Word, Address);
++}
++#endif
+diff -ruN a/source/sa1.c b/source/sa1.c
+--- a/source/sa1.c
++++ b/source/sa1.c
+@@ -107,6 +107,18 @@
+    SA1.Executing = !SA1.Waiting;
+ }
+ 
++#ifdef CPU_TRACE
++/* Frog2000 trace: renamed originals; traced entry points at the end. */
++static uint8_t S9xSA1GetByte_untraced(uint32_t address);
++static uint16_t S9xSA1GetWord_untraced(uint32_t address);
++static void S9xSA1SetByte_untraced(uint8_t byte, uint32_t address);
++static void S9xSA1SetWord_untraced(uint16_t Word, uint32_t address);
++#define S9xSA1GetByte S9xSA1GetByte_untraced
++#define S9xSA1GetWord S9xSA1GetWord_untraced
++#define S9xSA1SetByte S9xSA1SetByte_untraced
++#define S9xSA1SetWord S9xSA1SetWord_untraced
++#endif
++
+ uint8_t S9xSA1GetByte(uint32_t address)
+ {
+    uint8_t* GetAddress = SA1.Map [(address >> MEMMAP_SHIFT) & MEMMAP_MASK];
+@@ -205,6 +217,38 @@
+    S9xSA1SetByte((uint8_t)(Word >> 8), address + 1);
+ }
+ 
++#ifdef CPU_TRACE
++#undef S9xSA1GetByte
++#undef S9xSA1GetWord
++#undef S9xSA1SetByte
++#undef S9xSA1SetWord
++uint8_t S9xSA1GetByte(uint32_t address)
++{
++   uint8_t v = S9xSA1GetByte_untraced(address);
++   FROGOS_TRACE_BUS(FROGOS_TR_RD8 + FROGOS_TR_SA1_BUS, address, v);
++   return v;
++}
++
++uint16_t S9xSA1GetWord(uint32_t address)
++{
++   uint16_t v = S9xSA1GetWord_untraced(address);
++   FROGOS_TRACE_BUS(FROGOS_TR_RD16 + FROGOS_TR_SA1_BUS, address, v);
++   return v;
++}
++
++void S9xSA1SetByte(uint8_t byte, uint32_t address)
++{
++   FROGOS_TRACE_BUS(FROGOS_TR_WR8 + FROGOS_TR_SA1_BUS, address, byte);
++   S9xSA1SetByte_untraced(byte, address);
++}
++
++void S9xSA1SetWord(uint16_t Word, uint32_t address)
++{
++   FROGOS_TRACE_BUS(FROGOS_TR_WR16 + FROGOS_TR_SA1_BUS, address, Word);
++   S9xSA1SetWord_untraced(Word, address);
++}
++#endif
++
+ void S9xSA1SetPCBase(uint32_t address)
+ {
+    uint8_t* GetAddress = SA1.Map [(address >> MEMMAP_SHIFT) & MEMMAP_MASK];
+diff -ruN a/source/sa1cpu.c b/source/sa1cpu.c
+--- a/source/sa1cpu.c
++++ b/source/sa1cpu.c
+@@ -73,6 +73,7 @@
+ 
+    for (i = 0; i < 3 && SA1.Executing; i++)
+    {
++      FROGOS_TRACE_SA1_INSN();
+       SA1.PCAtOpcodeStart = SA1.PC;
+       (*SA1.S9xOpcodes [*SA1.PC++].S9xOpcode)();
+    }
+diff -ruN a/source/snes9x.h b/source/snes9x.h
+--- a/source/snes9x.h
++++ b/source/snes9x.h
+@@ -10,6 +10,7 @@
+ 
+ #include "port.h"
+ #include "65c816.h"
++#include "frogos_trace.h"
+ 
+ #define ROM_NAME_LEN 23
+ 
+diff -ruN a/source/spc700.h b/source/spc700.h
+--- a/source/spc700.h
++++ b/source/spc700.h
+@@ -5,6 +5,8 @@
+ #ifndef _SPC700_H_
+ #define _SPC700_H_
+ 
++#include "frogos_trace.h"
++
+ #define Carry       1
+ #define Zero        2
+ #define Interrupt   4
+@@ -64,6 +66,7 @@
+ 
+ #define APU_EXECUTE1() \
+ { \
++    FROGOS_TRACE_APU_INSN(); \
+     APU.Cycles += S9xAPUCycles [*IAPU.PC]; \
+     (*S9xApuOpcodes[*IAPU.PC]) (); \
+ }

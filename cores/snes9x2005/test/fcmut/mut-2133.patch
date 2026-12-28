@@ -1,0 +1,11 @@
+Frog2000 0010 mutant.  Equivalent since 0029: with pseudo-hires GFX.r2131 is 0x5f, so sf_fixed_split cuts the range by colour again; no ROM sees it (README.md, "Results of round 9").
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -4263,7 +4263,6 @@
+ #else
+        (Memory.FillRAM [0x2131] & 0x1f) ||
+ #endif
+-       (Memory.FillRAM [0x2133] & 8) ||
+        PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
+        IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
+        IPPU.OBJChanged || IPPU.CurrentLine > 256)

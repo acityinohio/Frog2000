@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0025, the scroll latch is not updated
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -846,7 +846,6 @@
+                   PPU.BG [(b - 0x0d) >> 1].HOffset = v;
+                else
+                   PPU.BG [(b - 0x0d) >> 1].VOffset = v;
+-               PPU.BGnxOFSbyte = src [1];
+             }
+             F [b++] = src [1];
+             src += 2;

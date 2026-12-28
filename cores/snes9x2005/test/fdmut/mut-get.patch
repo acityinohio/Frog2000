@@ -1,0 +1,12 @@
+Frog2000 0009 mutant (README.md, "Results of the r5 build": which gate catches it); with 0034 caught like mut-2138.
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -734,7 +734,7 @@
+     * 0029: not the beam counters ($2137, $213C, $213D, $213F): they change
+     * the latch, its flip-flops and FillRAM [0x213f] only, which no renderer
+     * reads, and games poll them in the picture. */
+-   if (S9xFlushDefer && Address >= 0x2134 && Address <= 0x213f && ((0x4f7 >> (Address - 0x2134)) & 1))
++   if (0)
+ #ifdef FR_JOURNAL
+       S9xFlushRead(Address); /* 0034 */
+ #else

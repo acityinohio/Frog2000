@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0020, the block copy is taken when the VRAM address wraps
+RX: gen/(vramdma|dmaedge|winseg)
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -35,7 +35,7 @@
+    /* 0020: words at rising addresses that do not wrap VRAM: one copy and one
+     * fill per tile cache (n is even, at most 0x10000; source and VRAM are
+     * different blocks) */
+-   if (step == 1 && n > 0 && (uint32_t) (a & 0x7fff) + (uint32_t) (n >> 1) <= 0x8000)
++   if (step == 1 && n > 0)
+    {
+       const uint32_t first = (uint32_t) (a & 0x7fff) << 1, last = first + (uint32_t) n - 1;
+       memcpy(v + first, src, (size_t) n);

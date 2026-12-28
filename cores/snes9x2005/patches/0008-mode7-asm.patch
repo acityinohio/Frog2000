@@ -1,0 +1,479 @@
+Frog2000 0008: Mode 7 span loops in MIPS asm (-DM7_ASM), bit-exact.
+
+DrawBGMode7Background16 and DrawBGMode7Background16Add (the 16-bit Mode 7
+renderers without EXTBG priority) hand each clip span of a line to
+source/m7_span.S instead of the C loop M7_LOOPS.  gfx.c's m7_span_run
+splits a span into the pixels whose texel coordinates are in 0..1023 (an
+interval, U and V being linear in the pixel index; exact integer bounds)
+and the ones outside: m7_span_plain/m7_span_add draw the first without
+per-pixel range checks (two pixels per iteration, ext/ins texel fetch),
+m7_rep3_plain/m7_rep3_add draw the second for Repeat 3 (tile 0); Repeat 1
+and 2 skip them as before.  Without -DM7_ASM the C loops are compiled as
+before.  Tests: test/m7fuzz.sh (asm + m7_span_run vs M7_LOOPS of the same
+tree on random spans), frogbench hashes.
+
+Licence: this patch is distributed under the Snes9x licence of the tree it
+applies to (see copyright).
+
+diff -ruN a/Makefile.common b/Makefile.common
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -6,7 +6,7 @@
+ 
+ # Generated Super FX interpreter (gen_gsu.py).  gsu_core.S assembles to
+ # nothing unless GSU_ASM is defined, gsu_cg.c to nothing unless GSU_CG is.
+-SOURCES_S := $(CORE_DIR)/gsu_core.S
++SOURCES_S := $(CORE_DIR)/gsu_core.S $(CORE_DIR)/m7_span.S
+ 
+ SOURCES_C := \
+ 	$(CORE_DIR)/c4.c \
+diff -ruN a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -2161,6 +2161,124 @@
+    }
+ }
+ 
++/* SF2000: Mode 7 span loops in asm (m7_span.S, -DM7_ASM) for the 16-bit
++ * renderers without EXTBG priority; struct m7span is their argument block
++ * (the field offsets are fixed by the asm, checked below).
++ * RENDER_BACKGROUND_MODE7_S takes M7_SPAN_PLAIN, M7_SPAN_ADD or 0 for none
++ * (the C loops). */
++struct m7span
++{
++   uint32_t U, V, du, dv;
++   uint16_t* p;
++   uint8_t* d;
++   uint32_t n;
++   const uint8_t* vram;
++   const uint16_t* cols;
++   uint32_t mask, z;
++   int32_t xh, dir, r3y, sdelta, zdelta;
++   uint32_t fixed;
++};
++#ifdef M7_ASM
++#include <stddef.h>
++typedef char m7span_layout_check [(offsetof (struct m7span, xh) == 44
++   && offsetof (struct m7span, fixed) == 64 && sizeof (uint16_t*) == 4) ? 1 : -1];
++uint32_t m7_span_plain(const struct m7span* s);
++uint32_t m7_span_add(const struct m7span* s);
++uint32_t m7_rep3_plain(const struct m7span* s);
++uint32_t m7_rep3_add(const struct m7span* s);
++
++/* Intersect [*lo, *hi] with the pixel indexes i of a span where
++ * 0 <= (w + i * dw) >> 8 <= 1023, i.e. 0 <= w + i * dw <= 0x3ffff.  No
++ * overflow: |w| < 2^28 (13-bit centre, 16-bit matrix, 11-bit coordinate)
++ * and |i * dw| < 2^24. */
++static INLINE int32_t m7_fdiv(int32_t x, int32_t e)
++{
++   int32_t q = x / e;
++   return (x % e && x < 0) ? q - 1 : q;
++}
++static INLINE int32_t m7_cdiv(int32_t x, int32_t e)
++{
++   int32_t q = x / e;
++   return (x % e && x > 0) ? q + 1 : q;
++}
++static void m7_clip(int32_t* lo, int32_t* hi, int32_t w, int32_t dw)
++{
++   int32_t a, b;
++   if (dw == 0)
++   {
++      if (w < 0 || w > 0x3ffff)
++         *hi = -1;
++      return;
++   }
++   if (dw > 0)
++   {
++      a = m7_cdiv(-w, dw);
++      b = m7_fdiv(0x3ffff - w, dw);
++   }
++   else
++   {
++      a = m7_cdiv(w - 0x3ffff, -dw);
++      b = m7_fdiv(w, -dw);
++   }
++   if (a > *lo)
++      *lo = a;
++   if (b < *hi)
++      *hi = b;
++}
++
++/* One clip span of M7_LOOPS (s->n > 0) for Mode7Repeat repeat; add selects
++ * the Add renderer.  Wrap mode is one m7_span_* call; otherwise the pixels
++ * in range go to m7_span_* and, for Repeat 3, the ones before and after
++ * them to m7_rep3_* (Repeat 1 and 2 skip them).  Returns whether a pixel
++ * was processed (M7_LOOPS assigns M7Z1 for it). */
++static uint32_t m7_span_run(struct m7span* s, uint32_t repeat, int add)
++{
++   uint32_t (*const span)(const struct m7span*) = add ? m7_span_add : m7_span_plain;
++   uint32_t (*const rep3)(const struct m7span*) = add ? m7_rep3_add : m7_rep3_plain;
++   const int32_t n = (int32_t) s->n;
++   int32_t lo = 0, hi = n - 1, k;
++   uint32_t any = 0;
++
++   if (!repeat)
++      return span(s);
++   m7_clip(&lo, &hi, (int32_t) s->U, (int32_t) s->du);
++   m7_clip(&lo, &hi, (int32_t) s->V, (int32_t) s->dv);
++   if (lo > hi)
++      return repeat == 3 ? rep3(s) : 0;
++   if (repeat == 3 && lo > 0)
++   {
++      s->n = (uint32_t) lo;
++      any = rep3(s);
++   }
++   s->U += (uint32_t) lo * s->du;
++   s->V += (uint32_t) lo * s->dv;
++   s->p += lo;
++   s->d += lo;
++   s->xh += lo * s->dir;
++   s->n = (uint32_t) (hi - lo + 1);
++   any |= span(s);
++   k = hi + 1 - lo;
++   if (repeat == 3 && hi < n - 1)
++   {
++      s->p += k;
++      s->d += k;
++      s->xh += k * s->dir;
++      s->n = (uint32_t) (n - 1 - hi);
++      any |= rep3(s);
++   }
++   return any;
++}
++#define M7_SPAN_ON(F) (F != 0)
++#define M7_SPAN_RUN(S, R, F) m7_span_run(S, R, F == M7_SPAN_ADD)
++#define M7_SPAN_PLAIN 1
++#define M7_SPAN_ADD 2
++#else
++#define M7_SPAN_ON(F) 0
++#define M7_SPAN_RUN(S, R, F) 0
++#define M7_SPAN_PLAIN 0
++#define M7_SPAN_ADD 0
++#endif
++
+ /* SF2000: the pixel loops of RENDER_BACKGROUND_MODE7 with the depth of a
+  * pixel b given as ZEXPR: Mode7Depths [(b & GFX.Mode7PriorityMask) >> 7],
+  * which is the constant Mode7Depths [0] when the priority mask is 0 (BG1;
+@@ -2224,7 +2342,8 @@
+        } \
+     }
+ 
+-#define RENDER_BACKGROUND_MODE7(TYPE,FUNC) \
++#define RENDER_BACKGROUND_MODE7(TYPE,FUNC) RENDER_BACKGROUND_MODE7_S(TYPE,FUNC,0)
++#define RENDER_BACKGROUND_MODE7_S(TYPE,FUNC,SPANFN) \
+     uint32_t clip; \
+     int32_t aa, cc; \
+     int32_t dir; \
+@@ -2332,6 +2451,30 @@
+ \
+        if (M7Prio) \
+           M7_LOOPS(FUNC, ((b & M7Prio) >> 7) ? M7Depth1 : M7Depth0) \
++       else if (M7_SPAN_ON(SPANFN)) \
++       { \
++          /* SF2000: the asm span loops (m7_span.S) */ \
++          struct m7span s; \
++          s.U = (uint32_t) AA + (uint32_t) BB; \
++          s.V = (uint32_t) CC + (uint32_t) DD; \
++          s.du = (uint32_t) aa; \
++          s.dv = (uint32_t) cc; \
++          s.p = (uint16_t*) p; \
++          s.d = d; \
++          s.n = (uint32_t) (Right - Left); \
++          s.vram = VRAM0; \
++          s.cols = ScreenColors; \
++          s.mask = M7Mask; \
++          s.z = M7Depth0; \
++          s.xh = startx + HOffset; \
++          s.dir = dir; \
++          s.r3y = (yy + CentreY) & 7; \
++          s.sdelta = M7Delta * 2; \
++          s.zdelta = (int32_t) M7DepthDelta; \
++          s.fixed = (uint16_t) M7Fixed; \
++          if (s.n && M7_SPAN_RUN(&s, PPU.Mode7Repeat, SPANFN)) \
++             M7Z1 = M7Depth0; \
++       } \
+        else \
+           M7_LOOPS(FUNC, M7Depth0) \
+    } \
+@@ -2343,14 +2486,15 @@
+    RENDER_BACKGROUND_MODE7(uint8_t, (uint8_t) (b & M7Mask))
+ }
+ 
++
+ static void DrawBGMode7Background16(uint8_t* Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint16_t, ScreenColors [b & M7Mask]);
++   RENDER_BACKGROUND_MODE7_S(uint16_t, ScreenColors [b & M7Mask], M7_SPAN_PLAIN);
+ }
+ 
+ static void DrawBGMode7Background16Add(uint8_t * Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint16_t, *(d + M7DepthDelta) ? (*(d + M7DepthDelta) != 1 ? COLOR_ADD(ScreenColors[b & M7Mask], p[M7Delta]) : COLOR_ADD(ScreenColors[b & M7Mask], M7Fixed)) : ScreenColors[b & M7Mask]);
++   RENDER_BACKGROUND_MODE7_S(uint16_t, *(d + M7DepthDelta) ? (*(d + M7DepthDelta) != 1 ? COLOR_ADD(ScreenColors[b & M7Mask], p[M7Delta]) : COLOR_ADD(ScreenColors[b & M7Mask], M7Fixed)) : ScreenColors[b & M7Mask], M7_SPAN_ADD);
+ }
+ 
+ static void DrawBGMode7Background16Add1_2(uint8_t * Screen, int32_t bg)
+diff -ruN a/source/m7_span.S b/source/m7_span.S
+--- a/source/m7_span.S	1970-01-01 00:00:00.000000000 +0000
++++ b/source/m7_span.S
+@@ -0,0 +1,259 @@
++#ifdef M7_ASM
++/* SF2000 (Frog2000): Mode 7 span loops of RENDER_BACKGROUND_MODE7 (gfx.c) for
++ * the 16-bit renderers without EXTBG priority (GFX.Mode7PriorityMask == 0),
++ * in MIPS32r1 plus ext/ins (the HC15xx has them; it has no seb/seh/wsbh).
++ * M7_LOOPS draws a clip span of a line pixel by pixel:
++ *   U = AA + BB, V = CC + DD at the first pixel; per pixel U += du,
++ *   V += dv, p += 1 (uint16_t), d += 1;
++ *   X = U >> 8, Y = V >> 8 (arithmetic).  Wrap mode (Mode7Repeat == 0)
++ *   takes X & 0x3ff, Y & 0x3ff; otherwise a pixel with X or Y outside
++ *   0..1023 is skipped (Repeat 1, 2) or takes tile 0 (Repeat 3) with
++ *   X = (x + HOffset) & 7, Y = (yy + CentreY) & 7, x = startx + i * dir;
++ *   b = VRAM1 [(VRAM0 [((Y & ~7) << 5) + ((X >> 2) & ~1)] << 7)
++ *              + ((Y & 7) << 4) + ((X & 7) << 1)];
++ *   if (z > *d && (b & mask)) { *p = FUNC; *d = z; }
++ * gfx.c (m7_span_run) splits a span into the pixels in range (an interval,
++ * U and V being linear in the pixel index) and the ones out of range, and
++ * calls:
++ *   m7_span_*: pixels all in range, or wrap mode.  0 <= X, Y <= 1023 and
++ *     X >> 3 = U bits 11..17, X & 7 = U bits 8..10 (Y likewise from V); in
++ *     wrap mode the same bit fields are those of X & 0x3ff and Y & 0x3ff.
++ *   m7_rep3_*: Repeat 3 pixels out of range (tile 0).
++ * Both return n (each pixel of the call assigns M7Z1 in M7_LOOPS).
++ *
++ * struct m7span (gfx.c), 32-bit fields:
++ *   0 U  4 V  8 du  12 dv  16 p  20 d  24 n (> 0)  28 VRAM0  32 cols
++ *   36 mask  40 z  44 xh = x of the first pixel + HOffset  48 dir
++ *   52 r3y = (yy + CentreY) & 7  56 sdelta (bytes from p to the sub-screen
++ *   pixel)  60 zdelta (bytes from d to the sub-screen depth)
++ *   64 fixed ((uint16_t) GFX.FixedColour)
++ *
++ * *_plain: FUNC = cols [b & mask]
++ * *_add:   FUNC = sd ? (sd != 1 ? COLOR_ADD (c, p [sdelta])
++ *                               : COLOR_ADD (c, fixed)) : c,
++ *          c = cols [b & mask], sd = d [zdelta]
++ *
++ * Registers: t0 U, t1 V, t2 du, t3 dv, t4 p, t5 d, t6 end of d, t7 VRAM0,
++ * a3 VRAM1, t8 cols, t9 mask, a1 z, s4 zdelta, a2 tile 0 row (rep3), fp x
++ * (rep3), s0-s3, s5, v1 scratch.
++ */
++	.set	noreorder
++	.set	noat
++	.set	mips32r2	/* for ext/ins only (test/audit-r2.sh) */
++	.abicalls
++
++/* b (s2) of the pixel at U (t0), V (t1); clobbers s1, s3 */
++#define M7_FETCH \
++	ext	$s1, $t0, 11, 7;	/* X >> 3 */ \
++	ext	$s2, $t1, 11, 7;	/* Y >> 3 */ \
++	sll	$s1, $s1, 1; \
++	ins	$s1, $s2, 8, 7; \
++	addu	$s1, $s1, $t7; \
++	lbu	$s1, 0($s1);		/* tile number */ \
++	ext	$s2, $t0, 8, 3;		/* X & 7 */ \
++	ext	$s3, $t1, 8, 3;		/* Y & 7 */ \
++	sll	$s2, $s2, 1; \
++	ins	$s2, $s3, 4, 3; \
++	ins	$s2, $s1, 7, 8;		/* + tile << 7 */ \
++	addu	$s2, $s2, $a3; \
++	lbu	$s2, 0($s2)		/* b */
++
++/* The depth/colour test and store of plain FUNC at pixel OFF of t4/t5,
++ * b in s2, *d in s0; continues at label 1 */
++#define M7_STORE_PLAIN(OFF) \
++	sltu	$s3, $s0, $a1;		/* *d < z */ \
++	and	$s2, $s2, $t9;		/* b & mask */ \
++	beqz	$s3, 1f; \
++	 sll	$s1, $s2, 1; \
++	beqz	$s2, 1f; \
++	 addu	$s1, $s1, $t8; \
++	lhu	$s1, 0($s1); \
++	sb	$a1, OFF($t5); \
++	sh	$s1, 2*OFF($t4)
++
++/* The same for the Add FUNC; colour math in the out-of-line .Lcm_* code
++ * (bal: ra is saved by the prologue) */
++#define M7_STORE_ADD(OFF, CM) \
++	sltu	$s3, $s0, $a1; \
++	and	$s2, $s2, $t9; \
++	beqz	$s3, 1f; \
++	 sll	$s1, $s2, 1; \
++	beqz	$s2, 1f; \
++	 addu	$s1, $s1, $t8; \
++	addu	$s3, $t5, $s4; \
++	lhu	$s1, 0($s1);		/* c */ \
++	lbu	$s3, OFF($s3);		/* sd */ \
++	sb	$a1, OFF($t5); \
++	beqz	$s3, 4f; \
++	 sltiu	$s0, $s3, 2;		/* sd == 1 */ \
++	bal	CM; \
++	 addiu	$s5, $t4, 2*OFF; \
++4:	sh	$s1, 2*OFF($t4)
++
++#define M7_PROLOGUE \
++	addiu	$sp, $sp, -32; \
++	sw	$s0, 0($sp); \
++	sw	$s1, 4($sp); \
++	sw	$s2, 8($sp); \
++	sw	$s3, 12($sp); \
++	sw	$s4, 16($sp); \
++	sw	$s5, 20($sp); \
++	sw	$ra, 24($sp); \
++	lw	$t0, 0($a0);		/* U */ \
++	lw	$t1, 4($a0);		/* V */ \
++	lw	$t2, 8($a0);		/* du */ \
++	lw	$t3, 12($a0);		/* dv */ \
++	lw	$t4, 16($a0);		/* p */ \
++	lw	$t5, 20($a0);		/* d */ \
++	lw	$t6, 24($a0);		/* n */ \
++	lw	$t7, 28($a0);		/* VRAM0 */ \
++	lw	$t8, 32($a0);		/* cols */ \
++	lw	$t9, 36($a0);		/* mask */ \
++	lw	$a1, 40($a0);		/* z */ \
++	lw	$s4, 60($a0);		/* zdelta */ \
++	addiu	$a3, $t7, 1;		/* VRAM1 */ \
++	addu	$t6, $t5, $t6;		/* end of d */ \
++	move	$v0, $zero
++
++#define M7_EPILOGUE \
++	lw	$s0, 0($sp); \
++	lw	$s1, 4($sp); \
++	lw	$s2, 8($sp); \
++	lw	$s3, 12($sp); \
++	lw	$s4, 16($sp); \
++	lw	$s5, 20($sp); \
++	lw	$ra, 24($sp); \
++	addiu	$sp, $sp, 32; \
++	jr	$ra; \
++	 lw	$v0, 24($a0)
++
++/* A span with every pixel in range (or wrap mode): an odd pixel first,
++ * then pairs.  STORE(OFF) is M7_STORE_PLAIN or M7_STORE_ADD bound to its
++ * .Lcm_* code. */
++#define M7_SPAN_BODY(STORE) \
++	M7_PROLOGUE; \
++	lw	$v1, 24($a0); \
++	andi	$v1, $v1, 1; \
++	beqz	$v1, 21f; \
++	 nop; \
++	lbu	$s0, 0($t5); \
++	M7_FETCH; \
++	STORE(0); \
++1:	addu	$t0, $t0, $t2; \
++	addu	$t1, $t1, $t3; \
++	addiu	$t5, $t5, 1; \
++	beq	$t5, $t6, 29f; \
++	 addiu	$t4, $t4, 2; \
++21:	lbu	$s0, 0($t5); \
++	M7_FETCH; \
++	STORE(0); \
++1:	addu	$t0, $t0, $t2; \
++	addu	$t1, $t1, $t3; \
++	lbu	$s0, 1($t5); \
++	M7_FETCH; \
++	STORE(1); \
++1:	addu	$t0, $t0, $t2; \
++	addu	$t1, $t1, $t3; \
++	addiu	$t5, $t5, 2; \
++	bne	$t5, $t6, 21b; \
++	 addiu	$t4, $t4, 4; \
++29:	M7_EPILOGUE
++
++/* Repeat 3 pixels out of range: tile 0, b = (VRAM1 + r3y * 16) [(x & 7) * 2]
++ * with x = xh + i * dir (fp). */
++#define M7_REP3_BODY(STORE) \
++	M7_PROLOGUE; \
++	sw	$fp, 28($sp); \
++	lw	$s1, 52($a0);		/* r3y */ \
++	lw	$fp, 44($a0);		/* x = xh */ \
++	lw	$v1, 48($a0);		/* dir */ \
++	sll	$s1, $s1, 4; \
++	addu	$a2, $a3, $s1;		/* VRAM1 + r3y * 16 */ \
++31:	andi	$s1, $fp, 7; \
++	sll	$s1, $s1, 1; \
++	addu	$s1, $s1, $a2; \
++	lbu	$s2, 0($s1);		/* b */ \
++	lbu	$s0, 0($t5); \
++	addu	$fp, $fp, $v1; \
++	STORE(0); \
++1:	addiu	$t5, $t5, 1; \
++	bne	$t5, $t6, 31b; \
++	 addiu	$t4, $t4, 2; \
++	lw	$fp, 28($sp); \
++	M7_EPILOGUE
++
++/* ---------------------------------------------------------------------- */
++	.section .text.m7_span_plain,"ax",@progbits
++	.align	5
++	.globl	m7_span_plain
++	.ent	m7_span_plain
++	.type	m7_span_plain, @function
++m7_span_plain:
++	.frame	$sp, 32, $ra
++	M7_SPAN_BODY(M7_STORE_PLAIN)
++	.end	m7_span_plain
++	.size	m7_span_plain, .-m7_span_plain
++
++	.align	5
++	.globl	m7_rep3_plain
++	.ent	m7_rep3_plain
++	.type	m7_rep3_plain, @function
++m7_rep3_plain:
++	.frame	$sp, 32, $ra
++	M7_REP3_BODY(M7_STORE_PLAIN)
++	.end	m7_rep3_plain
++	.size	m7_rep3_plain, .-m7_rep3_plain
++
++/* ---------------------------------------------------------------------- */
++	.section .text.m7_span_add,"ax",@progbits
++	.align	5
++	.globl	m7_span_add
++	.ent	m7_span_add
++	.type	m7_span_add, @function
++#define M7_STORE_ADD_CM(OFF) M7_STORE_ADD(OFF, .Lcm_add)
++m7_span_add:
++	.frame	$sp, 32, $ra
++	M7_SPAN_BODY(M7_STORE_ADD_CM)
++	.end	m7_span_add
++	.size	m7_span_add, .-m7_span_add
++
++	.align	5
++	.globl	m7_rep3_add
++	.ent	m7_rep3_add
++	.type	m7_rep3_add, @function
++m7_rep3_add:
++	.frame	$sp, 32, $ra
++	M7_REP3_BODY(M7_STORE_ADD_CM)
++	/* COLOR_ADD (c = s1, C2) -> s1, C2 = fixed if s0 (sd == 1), else the
++	 * sub-screen pixel at s5 + sdelta; clobbers s0, s2, s3, s5 */
++.Lcm_add:
++	bnez	$s0, 1f
++	 lw	$s3, 64($a0)		/* fixed */
++	lw	$s3, 56($a0)		/* sdelta */
++	addu	$s5, $s5, $s3
++	lhu	$s3, 0($s5)		/* p [Delta] */
++1:	andi	$s0, $s1, 0xf81f
++	andi	$s2, $s3, 0xf81f
++	addu	$s0, $s0, $s2		/* rb */
++	andi	$s2, $s1, 0x7c0
++	andi	$s3, $s3, 0x7c0
++	addu	$s3, $s3, $s2		/* g */
++	lui	$s5, 1
++	ori	$s5, $s5, 0x20		/* 0x10020 */
++	and	$s5, $s0, $s5		/* rbcarry */
++	andi	$s2, $s3, 0x800
++	or	$s2, $s2, $s5
++	srl	$s2, $s2, 5
++	sll	$s5, $s2, 5
++	subu	$s2, $s5, $s2		/* rgbsaturate = (...) * 0x1f */
++	andi	$s0, $s0, 0xf81f
++	andi	$s3, $s3, 0x7c0
++	or	$s1, $s0, $s3
++	or	$s1, $s1, $s2
++	andi	$s2, $s1, 0x400
++	srl	$s2, $s2, 5
++	jr	$ra
++	 or	$s1, $s1, $s2
++	.end	m7_rep3_add
++	.size	m7_rep3_add, .-m7_rep3_add
++#endif

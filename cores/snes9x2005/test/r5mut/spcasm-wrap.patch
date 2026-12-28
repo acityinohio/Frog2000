@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0025, a taken branch does not wrap in the 64 KiB
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -210,7 +210,6 @@
+ 	addiu	$t0,$t0,3
+ 	addu	$t0,$t0,$v1
+ 	lw	$t1,56($s0)
+-	andi	$t0,$t0,0xffff
+ 	lw	$t2,28($s0)
+ 	addu	$s1,$s2,$t0
+ 	lw	$t3,32($s0)

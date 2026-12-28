@@ -1,0 +1,23 @@
+diff -ru a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -32,6 +32,19 @@
+    uint8_t* const t2 = IPPU.TileCached [TILE_2BIT];
+    uint8_t* const t4 = IPPU.TileCached [TILE_4BIT];
+    uint8_t* const t8 = IPPU.TileCached [TILE_8BIT];
++   /* 0020: words at rising addresses that do not wrap VRAM: one copy and one
++    * fill per tile cache (n is even, at most 0x10000; source and VRAM are
++    * different blocks) */
++   if (step == 1 && n > 0 && (uint32_t) (a & 0x7fff) + (uint32_t) (n >> 1) <= 0x8000)
++   {
++      const uint32_t first = (uint32_t) (a & 0x7fff) << 1, last = first + (uint32_t) n - 1;
++      memcpy(v + first, src, (size_t) n);
++      memset(t2 + (first >> 4), false, (last >> 4) - (first >> 4) + 1);
++      memset(t4 + (first >> 5), false, (last >> 5) - (first >> 5) + 1);
++      memset(t8 + (first >> 6), false, (last >> 6) - (first >> 6) + 1);
++      PPU.VMA.Address = (uint16_t) (a + (n >> 1));
++      return;
++   }
+    for (; n > 0; n -= 2, src += 2)
+    {
+       const uint32_t addr = ((uint32_t) a << 1) & 0xfffe;

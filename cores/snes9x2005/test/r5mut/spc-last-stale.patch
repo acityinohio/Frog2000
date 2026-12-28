@@ -1,0 +1,15 @@
+Frog2000 round-5 mutant: 0019, a one-entry segment keeps the last target of an older mark
+DEFS: -UFROGOS_SPC_ASM
+RX: gen/(spcsync|spcfuzz)|SPC700/
+
+--- a/source/spc_catchup.h
++++ b/source/spc_catchup.h
+@@ -165,7 +165,7 @@
+    g->kind = (uint16_t) kind;
+    g->bias = bias;
+    g->arg = arg;
+-   if (end != spc_open)   /* not empty */
++   if (end > spc_open + 1)
+       g->last = (int32_t) ((uint32_t) rp[-1] + (uint32_t) bias);
+    spc_open = end;
+ }

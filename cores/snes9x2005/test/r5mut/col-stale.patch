@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0023, a colour written while the colours are of another brightness is lost when that brightness returns
+RUN: colfuzz.sh TREE 20000 1
+
+--- a/source/ppu.h
++++ b/source/ppu.h
+@@ -471,8 +471,6 @@
+    const uint32_t c = PPU.CGDATA [i];
+    if (S9xColsBright == PPU.Brightness + 1)
+       IPPU.ScreenColors [i] = (uint16_t) BUILD_PIXEL(IPPU.XB [c & 0x1f], IPPU.XB [(c >> 5) & 0x1f], IPPU.XB [(c >> 10) & 0x1f]);
+-   else
+-      S9xColsBright = 0;
+ }
+ 
+ static INLINE void REGISTER_2122(uint8_t Byte)

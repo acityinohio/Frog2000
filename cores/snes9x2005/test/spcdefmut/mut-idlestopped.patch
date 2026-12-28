@@ -1,0 +1,13 @@
+Frog2000 0015 mutant (README.md, "Results of the r8 build"): replayed idle run ignores a stopped SPC700.
+diff -ru a/source/spc_catchup.c b/source/spc_catchup.c
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -98,7 +98,7 @@
+          spc_hblank_rebase();
+          spc_hblank_timers(g->arg);
+       }
+-      else if (g->kind == SPC_SEG_IDLE && IAPU.APUExecuting)
++      else if (g->kind == SPC_SEG_IDLE)
+       {
+          /* cpuops.c's idle loop at CPU.Cycles == CPU.NextEvent == arg
+           * (spc700.c's APUShutdown sets CPU.Cycles = CPU.NextEvent there) */

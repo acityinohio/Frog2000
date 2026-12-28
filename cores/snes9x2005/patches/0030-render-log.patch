@@ -1,0 +1,192 @@
+Frog2000 0030 (round 9): counters for the player's log: why was a frame slow.
+
+sf_update_screen counts the ranges of a frame, its lines, and the lines that
+the line compositor left to the tile renderer, by reason (frw_old).
+frogcore_frame(us, slow) is called by the player after every frame and adds
+them up; a slow frame gets one reason.  frogcore_session() gives the sums,
+which the player writes to its log at a pause and at the end of a game
+(player/render_log.h).  Without a player nothing calls them.
+
+The emulation reads none of it.  All of it is in fr_g, whose size is fixed, so
+no data moves; the order file
+(layout/round9) places the code.  Cost: 9 instructions a range, some 40 more for one that the tile
+renderer drew, about 150 a frame.
+
+diff -ruN a/source/fr_engine.c b/source/fr_engine.c
+--- a/source/fr_engine.c
++++ b/source/fr_engine.c
+@@ -484,6 +484,17 @@
+    fr_ocol  c [33];
+ } fr_optc_t;
+ 
++/* 0030 (fr_log.c): the sums for the player's log, words in this order */
++#define FRW_NOLD 7            /* reasons for the tile renderer */
++#define FRW_NBY  9            /* reasons for a slow frame: those, flushes, none */
++typedef struct
++{
++   uint32_t n, drawn, slow;   /* frames */
++   uint32_t lines, fl, flmax; /* lines, ranges, most ranges in a frame */
++   uint32_t old [FRW_NOLD], by [FRW_NBY];
++   uint32_t worst, worst_n, worst_fl, worst_by; /* the longest frame: us, its number, ranges, reason */
++} frw_sum;
++
+ /* All of the engine's state in one object of exactly 16 KiB (two L1 way
+  * sizes): wherever it lands, the data after it keeps its cache sets. */
+ typedef struct
+@@ -511,6 +522,10 @@
+    uint32_t   whole;        /* 0029: 1 while sf_update_screen (gfx.c) offers a range over several strips at once;
+                              * 2: the compositor declined, nothing is drawn (S9xUpdateScreenRange only made the
+                              * set-up the strips make again) */
++   uint32_t   w_fl;         /* 0030: this frame's ranges, lines, and lines of the tile renderer by reason (fr_log.c) */
++   uint32_t   w_lines;
++   uint32_t   w_old [FRW_NOLD];
++   frw_sum    w;            /* and the sums since the start */
+ } fr_state_t;
+ 
+ static union
+diff -ruN a/source/fr_log.c b/source/fr_log.c
+--- a/source/fr_log.c
++++ b/source/fr_log.c
+@@ -0,0 +1,87 @@
++/* 0030 (Frog2000): why a frame was slow, for the player's log.  #included by
++ * gfx.c after fr_engine.c.
++ *
++ * Counts, at next to no cost: the ranges a frame is drawn in (flushes), its
++ * lines, and the lines the compositor left to the tile renderer, by reason.
++ * The player tells the length of every frame (frogcore_frame) and takes the
++ * sums when it writes its log (frogcore_session, player/render_log.h,
++ * which has the names).  Nothing here is read by the emulation or goes into
++ * a save state.  All of it is in fr_g, so no data moves; the counters of the
++ * running frame are beside sf_whole, which every range touches. */
++enum { FRW_PLAIN, FRW_WIN, FRW_M3, FRW_M4, FRW_HI, FRW_MOS, FRW_M7X, FRW_FLUSH = FRW_NOLD, FRW_NONE };
++typedef char frw_enum_ok [FRW_M7X + 1 == FRW_NOLD && FRW_NONE + 1 == FRW_NBY ? 1 : -1];
++
++/* n lines that the tile renderer has just drawn.  "plain" (no colour math)
++ * is the compositor's own choice (fr_gate), the others it cannot draw. */
++static void __attribute__((noinline)) frw_old(uint32_t n)
++{
++   uint32_t r;
++   if (PPU.ForcedBlanking)
++      return;
++   if (PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace || IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels || GFX.Pseudo)
++      r = FRW_HI;
++   else if (PPU.BGMode == 7)
++      r = (GFX.r2130 & 1) || (Memory.FillRAM [0x2133] & 0x40) ? FRW_M7X : FRW_WIN;
++   else if (PPU.BGMode > 2)
++      r = PPU.BGMode == 3 ? FRW_M3 : FRW_M4;
++   else
++   {
++      const uint32_t math = fr_math_path(), m = fr_layers(0) | (math ? fr_layers(1) : 0);
++      if (PPU.Mosaic > 1 && (Memory.FillRAM [0x2106] & m & 0xf))
++         r = FRW_MOS;
++      else
++         r = math || ((m & 0x10) && !fr_obj_clip_ok(&IPPU.Clip [0])) ? FRW_WIN : FRW_PLAIN;
++   }
++   fr_g.s.w_old [r] += n;
++}
++
++/* After every frame: us, the time it took; slow: longer than a frame of
++ * the game.  A slow frame has one reason, the first that applies: more than
++ * 24 ranges; more than a quarter of the lines in the tile renderer (the
++ * commonest reason of those); none, so not the picture. */
++void frogcore_frame(uint32_t us, int slow)
++{
++   frw_sum* const w = &fr_g.s.w;
++   const uint32_t ln = fr_g.s.w_lines, fl = fr_g.s.w_fl;
++   uint32_t i, sum = 0, top = 0, by;
++   w->n++;
++   if (ln)
++   {
++      w->drawn++;
++      w->lines += ln;
++      w->fl += fl;
++      if (fl > w->flmax)
++         w->flmax = fl;
++   }
++   for (i = 0; i < FRW_NOLD; i++)
++   {
++      const uint32_t o = fr_g.s.w_old [i];
++      if (!o)
++         continue;
++      sum += o;
++      if (o > fr_g.s.w_old [top])
++         top = i;
++      w->old [i] += o;
++   }
++   by = fl > 24 ? FRW_FLUSH : 4 * sum > ln ? top : FRW_NONE;
++   if (slow)
++   {
++      w->slow++;
++      w->by [by]++;
++   }
++   if (us > w->worst && w->n > 60) /* not the start of the game */
++   {
++      w->worst = us;
++      w->worst_n = w->n;
++      w->worst_fl = fl;
++      w->worst_by = by;
++   }
++   fr_g.s.w_lines = fr_g.s.w_fl = 0;
++   for (i = 0; i < FRW_NOLD; i++)
++      fr_g.s.w_old [i] = 0;
++}
++
++const uint32_t* frogcore_session(void)
++{
++   return &fr_g.s.w.n;
++}
+diff -ruN a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3565,6 +3565,7 @@
+ 
+ #ifdef FR_ENGINE
+ #include "fr_engine.c"
++#include "fr_log.c" /* 0030 */
+ 
+ /* 0029: a range with layer colour math that the compositor left to the
+  * renderer below, whose math tile renderers know one fixed colour: when its
+@@ -4311,6 +4312,9 @@
+    uint8_t *sub, *z, *subz;
+    int32_t delta;
+    ptrdiff_t ddelta;
++#ifdef FR_ENGINE
++   uint32_t ep;
++#endif
+ 
+    if (end >= PPU.ScreenHeight)
+       end = PPU.ScreenHeight - 1;
+@@ -4322,9 +4326,22 @@
+        GFX.ZPitch != SF_Z_PITCH || GFX.PPL != SF_Z_PITCH)
+    {
+       S9xUpdateScreenRange();
++#ifdef FR_ENGINE
++      if (last > first && first <= end) /* 0030 */
++      {
++         fr_g.s.w_fl++;
++         fr_g.s.w_lines += end - first + 1;
++         frw_old(end - first + 1);
++      }
++#endif
+       return;
+    }
+ 
++#ifdef FR_ENGINE
++   fr_g.s.w_fl++; /* 0030: counters for the player's log (fr_log.c) */
++   fr_g.s.w_lines += end - first + 1;
++   ep = fr_ep;
++#endif
+ #if defined(FR_ENGINE) && !defined(FR_FUZZ)
+    /* 0029: the compositor needs no scratch strip: the range in one piece
+     * (not in fuzz builds: a trial's VRAM changes between the two drawings) */
+@@ -4375,6 +4392,10 @@
+    PPU.RangeTimeOver = rto | GFX.OBJLines[end].RTOFlags;
+    IPPU.CurrentLine  = last;
+    IPPU.PreviousLine = last;
++#ifdef FR_ENGINE
++   if (fr_ep == ep) /* the compositor drew none of it */
++      frw_old(end - first + 1);
++#endif
+ #if defined(FR_ENGINE) && defined(FR_DIFF)
+    fr_whole_end(first, end);
+ #endif

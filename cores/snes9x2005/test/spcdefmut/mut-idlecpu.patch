@@ -1,0 +1,12 @@
+Frog2000 0015 mutant (README.md, "Results of the r8 build"): replayed idle run with ICPU.CPUExecuting left set (APUShutdown no longer ends it).
+diff -ru a/source/spc_catchup.c b/source/spc_catchup.c
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -104,7 +104,6 @@
+           * (spc700.c's APUShutdown sets CPU.Cycles = CPU.NextEvent there) */
+          long cycles = CPU.Cycles, next = CPU.NextEvent;
+          CPU.Cycles = CPU.NextEvent = g->arg;
+-         ICPU.CPUExecuting = false;
+          do
+          {
+             APU_EXECUTE1();

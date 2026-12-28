@@ -1,0 +1,13 @@
+Frog2000 0014 mutant (README.md, "Results of the r7 build"): per-column V offsets ignored.
+diff -ru a/source/tile.c b/source/tile.c
+--- a/source/tile.c
++++ b/source/tile.c
+@@ -841,7 +841,7 @@
+          const uint16_t* const s0 = Quot2 > 31 ? s2 + (Quot2 & 0x1f) : s1 + Quot2;
+          const uint32_t HCellOffset = READ_2BYTES(s0);
+          const uint32_t VCellOffset = READ_2BYTES(s0 + VOffsetOffset);
+-         if (VCellOffset & OffsetEnableMask)
++         if (0)
+             VOffset = VCellOffset + 1;
+          else
+             VOffset = LineVOffset;

@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0021, echo channels are not added to the echo buffer
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -838,7 +838,7 @@
+    for (J = 0; J < NUM_CHANNELS; J++)
+    {
+       Channel* ch = &SoundData.channels[J];
+-      int32_t* d = SoundData.echo_enable && ch->echo_buf_ptr ? EchoBuffer : MixBuffer;
++      int32_t* d = MixBuffer;
+       const bool mod = (pitch_mod & (1 << J)) != 0, out = (pitch_mod & (1 << (J + 1))) != 0;
+ 
+       if (ch->state == SOUND_SILENT)

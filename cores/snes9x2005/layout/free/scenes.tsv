@@ -1,0 +1,80 @@
+# KEY	FILE	FRAMES	PAD	WEIGHT	WHAT IT EXERCISES
+# FRAMES after power-on is where the scene begins; PAD: from power-on, as --pad= of bench/frogbench.c, "default" = START, A, B and RIGHT in turn, "-" = none.
+# FILE gen/X.sfc is made here by a program of ../../test (last lines, "=").
+sbg-room	superbossgaiden.sfc	1980	START:99999:6:360,START:99999:6:600,START:99999:6:840,START:99999:6:1080,START:99999:6:1320,A:30:4:200,Y:20:6:1500,B:70:25:1500,RIGHT:400:260:1500,LEFT:400:100:1800	1	platform game, mode 1, windows and scrolls by HDMA, big sprites, text box
+sbg-hall	superbossgaiden.sfc	3300	START:99999:6:360,START:99999:6:600,START:99999:6:840,START:99999:6:1080,START:99999:6:1320,A:30:4:200,Y:20:6:1500,B:70:25:1500,RIGHT:400:260:1500,LEFT:400:100:1800	1	platform game, mode 1, windows and scrolls by HDMA, big sprites
+sbg-door	superbossgaiden.sfc	4500	START:99999:6:360,START:99999:6:600,START:99999:6:840,START:99999:6:1080,START:99999:6:1320,A:30:4:200,Y:20:6:1500,B:70:25:1500,RIGHT:400:260:1500,LEFT:400:100:1800	1	as sbg-hall, later
+jet-fly	jetpilotrising.sfc	1050	START:99999:6:360,START:99999:6:600,START:99999:6:840,A:99999:6:1020,B:36:16:1100	1	one-button flying game, mode 1, colour math over the sub screen, 3 HDMA channels, sprites
+jet-over	jetpilotrising.sfc	2300	START:99999:6:360,START:99999:6:600,START:99999:6:840,A:99999:6:1020,B:36:16:1100	1	mode 1, big picture and sprites
+saf-room	saf.smc	1200	default	1	mode 1, colour math over the sub screen, 6 HDMA channels, music with many voices
+saf-title	saf.smc	880	default	1	fades, forced blank, music
+mfb-start	megafamilybros.smc	760	START:120:6:120,B:90:30:1000,Y:20:6:1000,RIGHT:300:200:1000,LEFT:300:60:1220	1	platform game, mode 1 with big tiles, scrolling
+mfb-boss	megafamilybros.smc	2400	START:120:6:120,B:90:30:1000,Y:20:6:1000,RIGHT:300:200:1000,LEFT:300:60:1220	1	platform game, mode 1 with big tiles, a boss of sprites
+nwarp-title	nwarpdaisakusen.smc	1000	START:240:6:120,A:60:5:600,B:60:5:630	1	mode 3 picture tilted by HDMA, windows, text in sprites
+hilda-forest	hilda.sfc	1050	default	1	platform game, mode 1, three layers
+hilda-cave	hilda.sfc	1900	default	1	as hilda-forest, scrolling
+quest-play	questformoney.sfc	1200	START:99999:6:360,START:99999:6:480,START:99999:6:560,B:70:20:600,RIGHT:240:120:600,LEFT:240:120:720	1	mode 1, windows, sprites, music
+furry-menu	furryrpg.sfc	5200	DOWN:99999:4:4500,DOWN:99999:4:4520,DOWN:99999:4:4540,A:99999:6:4600,RIGHT:200:100:4900	1	mode 1, layers on both screens, colour math, HDMA gradient, ring of sprites
+furry-m7	furryrpg.sfc	5000	DOWN:99999:4:4500,DOWN:99999:4:4520,DOWN:99999:4:4540,DOWN:99999:4:4560,DOWN:99999:4:4580,A:99999:6:4620,UP:200:120:4800,L:300:100:4900	1	mode 7 world in perspective by HDMA, colour math
+furry-m1	furryrpg.sfc	5000	DOWN:99999:4:4500,DOWN:99999:4:4520,DOWN:99999:4:4540,DOWN:99999:4:4560,A:99999:6:4620,RIGHT:200:100:4800,DOWN:200:80:4900	1	mode 1 map with big tiles, windows, colour math, 4 HDMA channels
+furry-area	furryrpg.sfc	5000	DOWN:99999:4:4500,DOWN:99999:4:4520,A:99999:6:4620,RIGHT:200:100:4800,DOWN:200:80:4900	1	mode 1, a walking figure, layers on both screens
+tchou-play	tchouv2.smc	2200	START:99999:6:600,B:99999:6:700,A:60:6:800,START:200:6:900,RIGHT:200:80	1	shooter, mode 1, colour math, many sprites (paused half of the time)
+astro-play	astrohawk.smc	1500	START:99999:6:200,B:20:5:400,RIGHT:130:20:400,UP:160:60:400	1	shooter, mode 1, sprites
+blt-play	blt.sfc	1500	default	1	shooter, mode 1, sprites over a scrolling layer
+hshoot	horizontal-shooter.sfc	500	B:12:4,UP:120:40,DOWN:120:40:60	1	mode 1, few sprites, its game-over screen most of the time
+bucket	bucket.smc	600	default	1	mode 1, very many sprites
+gothic	gothicvania.sfc	330	default	1	platform game, mode 1, scrolls and colours by HDMA
+kannagi	kannagi.smc	400	default	1	mode 7 in perspective by HDMA
+moonbase	moonbase.smc	400	default	1	mode 7 in perspective, all 8 HDMA channels
+bb-math	colourmath.sfc	330	default	1	mode 1, colour math with sprites and sub screen
+bb-water	colourmath.sfc	450	default	1	mode 1, half transparent water over the sub screen
+bb-diz	dizworld.sfc	300	default	1	mode 7 turning, sprites
+bb-ext	extbgtest.sfc	300	default	1	mode 7 with EXTBG priorities
+bb-palc	palcycle.sfc	300	default	1	mode 3, 256 colours cycled
+bb-twoship	twoship.sfc	400	default	1	mode 1, two layers scrolling apart, sprites
+bb-elast	elasticity.sfc	300	default	0.3	mode 3, picture bent by HDMA scrolls
+bb-text	smalltext.sfc	300	default	0.3	mode 5, interlace (hi-res)
+nd-wave	SNES_11.sfc	330	default	1	mode 1, HDMA effects in turn
+nd-mosaic	SNES_11.sfc	700	default	1	mode 1, mosaic and HDMA effects in turn
+nd-math	SNES_12.sfc	150	default	1	mode 1, colour math in turn
+nd-shoot	SNES_08.sfc	300	default	1	mode 1, four layers and priorities, scrolling
+nd-plat	SNES_13.sfc	300	default	1	mode 1, maze game with music
+sa1-speed	speed_test_v51.sfc	300	-	0.3	SA-1 at work beside the 65816, all 8 HDMA channels
+g-ppumix1	gen/ppumix1.sfc	120	-	0.3	random modes 0 to 7, windows, math, HDMA on up to 7 channels
+g-ppumix2	gen/ppumix2.sfc	120	-	0.3	as g-ppumix1
+g-ppumix3	gen/ppumix3.sfc	120	-	0.3	as g-ppumix1
+g-journal1	gen/journal1.sfc	120	-	0.3	register writes at random lines (render journal)
+g-journal2	gen/journal2.sfc	120	-	0.3	as g-journal1
+g-journal3	gen/journal3.sfc	120	-	0.3	as g-journal1
+g-gsu-span	gen/gsu-span.sfc	120	-	0.3	Super FX: polygon spans with PLOT
+g-gsu-fuzz	gen/gsu-fuzz.sfc	120	-	0.3	Super FX: random programs with loops
+g-gsu-alu	gen/gsu-alu.sfc	120	-	0.3	Super FX: all arithmetic
+g-dsp1state	gen/dsp1state.sfc	120	-	0.3	DSP-1: matrices and projections all the time
+g-gsustate	gen/gsustate.sfc	120	-	0.3	Super FX: short sessions
+g-sa1idle	gen/sa1idle.sfc	120	-	0.3	SA-1: waiting loops
+g-opt0	gen/opt0.sfc	120	-	0.3	mode 2, offset per tile
+g-opt1	gen/opt1.sfc	120	-	0.3	mode 2 with windows and colour math
+g-opt2	gen/opt2.sfc	120	-	0.3	mode 4, offset per tile
+g-winseg1	gen/winseg1.sfc	120	-	0.3	windows moved in the picture, sprites
+g-fixcol	gen/fixcol.sfc	120	-	0.3	fixed colour by HDMA on every line
+g-spc	gen/spc.sfc	120	-	0.3	SPC700 ports, timers, HDMA to a port
+g-vramdma	gen/vramdma.sfc	120	-	0.3	big DMA to video memory in the picture
+=	gen/ppumix1.sfc	s3/ppumix.py @ --seed 1
+=	gen/ppumix2.sfc	s3/ppumix.py @ --seed 2
+=	gen/ppumix3.sfc	s3/ppumix.py @ --seed 3
+=	gen/journal1.sfc	journal/journal.py @ --seed 1
+=	gen/journal2.sfc	journal/journal.py @ --seed 2
+=	gen/journal3.sfc	journal/journal.py @ --seed 3
+=	gen/gsu-span.sfc	gsujitrom.py span @
+=	gen/gsu-fuzz.sfc	gsujitrom.py fuzz @
+=	gen/gsu-alu.sfc	gsujitrom.py alu @
+=	gen/dsp1state.sfc	mkstaterom.py dsp1state @
+=	gen/gsustate.sfc	mkstaterom.py gsustate @
+=	gen/sa1idle.sfc	sa1idle.py @
+=	gen/opt0.sfc	opttest.py @ --variant 0
+=	gen/opt1.sfc	opttest.py @ --variant 1
+=	gen/opt2.sfc	opttest.py @ --variant 2
+=	gen/winseg1.sfc	winseg.py @ --variant 1
+=	gen/fixcol.sfc	fixedcolour.py @ --variant 0
+=	gen/spc.sfc	spcfuzz.py @ 1
+=	gen/vramdma.sfc	vramdma.py @ --variant 0

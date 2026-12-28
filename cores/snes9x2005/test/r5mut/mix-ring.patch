@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0021, the FIR ring is written in its upper copy only
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -896,7 +896,6 @@
+ #define MIX_ECHO_FIR(mv, ev) \
+ { \
+    int32_t E = Echo [ep], *q = &h [z & 15]; \
+-   q [0] = E; \
+    q += 16; \
+    q [0] = E; \
+    E = E * t0 + q [-2] * t1 + q [-4] * t2 + q [-6] * t3 + q [-8] * t4 + q [-10] * t5 + q [-12] * t6 + q [-14] * t7; \

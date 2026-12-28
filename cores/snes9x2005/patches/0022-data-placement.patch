@@ -1,0 +1,204 @@
+diff -ru a/libretro.c b/libretro.c
+--- a/libretro.c
++++ b/libretro.c
+@@ -258,13 +258,13 @@
+    safety = 0x80;
+    GFX.Screen_buffer = (uint8_t *) linearMemAlign(GFX.Pitch * h + safety, 0x80);
+ #else
+-   GFX.Screen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety);
++   GFX.Screen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety + HO_SCREEN);   /* 0022: memmap.h */
+ #endif
+    GFX.SubScreen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety);
+    GFX.ZBuffer_buffer = (uint8_t *) malloc((GFX.Pitch >> 1) * h + safety);
+    GFX.SubZBuffer_buffer = (uint8_t *) malloc((GFX.Pitch >> 1) * h + safety);
+ 
+-   GFX.Screen = GFX.Screen_buffer + safety;
++   GFX.Screen = GFX.Screen_buffer + safety + HO_SCREEN;
+    GFX.SubScreen = GFX.SubScreen_buffer + safety;
+    GFX.ZBuffer = GFX.ZBuffer_buffer + safety;
+    GFX.SubZBuffer = GFX.SubZBuffer_buffer + safety;
+@@ -632,7 +632,53 @@
+       retro_set_audio_buff_status_cb();
+ }
+ 
++/* 0022: the core's stack frames at a fixed place in the 8 KiB D-cache ways.
++ * Without this they follow the length of the ROM's file name (argv is on the
++ * stack) and the frame of the frontend's main(), and an unlucky place costs
++ * up to milliseconds per frame.  retro_run() moves $sp down to the next
++ * address equal to FROGOS_SP modulo 8 KiB and calls the frame function. */
++#if defined(__mips__) && !defined(FROGOS_NO_SP)
++#ifndef FROGOS_SP
++#define FROGOS_SP 0x1a80
++#endif
++#define SP_STR(x) #x
++#define SP_XSTR(x) SP_STR(x)
++static void frogos_retro_run(void) __attribute__((used, noinline));
++__asm__(
++   "\t.section .text.retro_run,\"ax\",@progbits\n"
++   "\t.align 2\n"
++   "\t.globl retro_run\n"
++   "\t.set push\n"
++   "\t.set noreorder\n"
++   "\t.ent retro_run\n"
++   "\t.type retro_run, @function\n"
++   "retro_run:\n"
++   "\t.frame $fp, 32, $31\n"
++   "\t.cpload $25\n"
++   "\taddiu $2, $29, -32-(" SP_XSTR(FROGOS_SP) ")\n"
++   "\tandi $2, $2, 0x1ff8\n"
++   "\tmove $3, $29\n"
++   "\taddiu $29, $29, -32\n"
++   "\tsubu $29, $29, $2\n"          /* FROGOS_SP mod 8 KiB */
++   "\tsw $31, 24($29)\n"
++   "\tsw $3, 28($29)\n"
++   "\tsw $28, 16($29)\n"
++   "\t.set reorder\n"
++   "\tla $25, frogos_retro_run\n"
++   "\t.set noreorder\n"
++   "\tjalr $25\n"
++   "\tnop\n"
++   "\tlw $31, 24($29)\n"
++   "\tjr $31\n"
++   "\tlw $29, 28($29)\n"
++   "\t.end retro_run\n"
++   "\t.size retro_run, .-retro_run\n"
++   "\t.set pop\n"
++   "\t.previous\n");
++static void frogos_retro_run(void)
++#else
+ void retro_run(void)
++#endif
+ {
+    bool updated = false;
+    int result;
+diff -ru a/source/apu.c b/source/apu.c
+--- a/source/apu.c
++++ b/source/apu.c
+@@ -5,6 +5,7 @@
+ #include "snes9x.h"
+ #include "spc700.h"
+ #include "apu.h"
++#include "memmap.h"
+ #include "apumem.h"
+ #include "soundux.h"
+ #include "cpuexec.h"
+@@ -13,7 +14,8 @@
+ 
+ bool S9xInitAPU()
+ {
+-   IAPU.RAM = (uint8_t*) malloc(0x10000);
++   IAPU.RAM = (uint8_t*) malloc(0x10000 + HO_APURAM);   /* 0022: memmap.h */
++   HO_ADD(IAPU.RAM, HO_APURAM);
+ 
+    if (!IAPU.RAM)
+    {
+@@ -28,7 +30,7 @@
+ {
+    if (IAPU.RAM)
+    {
+-      free(IAPU.RAM);
++      free(IAPU.RAM - HO_APURAM);
+       IAPU.RAM = NULL;
+    }
+ }
+diff -ru a/source/memmap.c b/source/memmap.c
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -260,20 +260,26 @@
+ {
+    /* DS2 DMA notes: These would do well to be allocated with 32 extra bytes
+       so they can be 32-byte aligned. [Neb] */
+-   Memory.RAM   = (uint8_t*) calloc(0x20000, 1);
+-   Memory.SRAM  = (uint8_t*) calloc(0x20000, 1);
+-   Memory.VRAM  = (uint8_t*) calloc(0x10000, 1);
++   Memory.RAM   = (uint8_t*) calloc(0x20000 + HO_RAM, 1);   /* 0022: HO_* in memmap.h */
++   Memory.SRAM  = (uint8_t*) calloc(0x20000 + HO_SRAM, 1);
++   Memory.VRAM  = (uint8_t*) calloc(0x10000 + HO_VRAM, 1);
++   HO_ADD(Memory.RAM, HO_RAM);
++   HO_ADD(Memory.SRAM, HO_SRAM);
++   HO_ADD(Memory.VRAM, HO_VRAM);
+    Memory.BSRAM = (uint8_t*) calloc(0x80000, 1);
+    /* Don't bother initializing ROM, we will load a game anyway. */
+ #ifdef DS2_DMA
+    Memory.ROM   = (uint8_t*) AlignedMalloc(MAX_ROM_SIZE + 0x200 + 0x8000, 32, &PtrAdj.ROM);
+ #else
+-   Memory.ROM   = (uint8_t*) malloc(MAX_ROM_SIZE + 0x200 + 0x8000);
++   Memory.ROM   = (uint8_t*) malloc(MAX_ROM_SIZE + 0x200 + 0x8000 + HO_ROM);
++   HO_ADD(Memory.ROM, HO_ROM);
+ #endif
+    Memory.FillRAM = NULL;
+ 
+-   IPPU.TileCache [TILE_2BIT] = (uint8_t*) calloc(MAX_2BIT_TILES, 128);
+-   IPPU.TileCache [TILE_4BIT] = (uint8_t*) calloc(MAX_4BIT_TILES, 128);
++   IPPU.TileCache [TILE_2BIT] = (uint8_t*) calloc(MAX_2BIT_TILES * 128 + HO_TC2, 1);
++   HO_ADD(IPPU.TileCache [TILE_2BIT], HO_TC2);
++   IPPU.TileCache [TILE_4BIT] = (uint8_t*) calloc(MAX_4BIT_TILES * 128 + HO_TC4, 1);
++   HO_ADD(IPPU.TileCache [TILE_4BIT], HO_TC4);
+    IPPU.TileCache [TILE_8BIT] = (uint8_t*) calloc(MAX_8BIT_TILES, 128);
+ 
+    IPPU.TileCached [TILE_2BIT] = (uint8_t*) calloc(MAX_2BIT_TILES, 1);
+@@ -308,17 +314,17 @@
+    int t;
+    if (Memory.RAM)
+    {
+-      free(Memory.RAM);
++      free(Memory.RAM - HO_RAM);
+       Memory.RAM = NULL;
+    }
+    if (Memory.SRAM)
+    {
+-      free(Memory.SRAM);
++      free(Memory.SRAM - HO_SRAM);
+       Memory.SRAM = NULL;
+    }
+    if (Memory.VRAM)
+    {
+-      free(Memory.VRAM);
++      free(Memory.VRAM - HO_VRAM);
+       Memory.VRAM = NULL;
+    }
+    if (Memory.ROM)
+@@ -327,7 +333,7 @@
+ #ifdef DS2_RAM
+       AlignedFree(ROM, PtrAdj.ROM);
+ #else
+-      free(Memory.ROM);
++      free(Memory.ROM - HO_ROM);
+ #endif
+       Memory.ROM = NULL;
+    }
+@@ -342,7 +348,7 @@
+    {
+       if (IPPU.TileCache[t])
+       {
+-         free(IPPU.TileCache[t]);
++         free(IPPU.TileCache[t] - (t == TILE_2BIT ? HO_TC2 : t == TILE_4BIT ? HO_TC4 : 0));
+          IPPU.TileCache[t] = NULL;
+       }
+       if (IPPU.TileCached[t])
+diff -ru a/source/memmap.h b/source/memmap.h
+--- a/source/memmap.h
++++ b/source/memmap.h
+@@ -3,6 +3,22 @@
+ #ifndef _memmap_h_
+ #define _memmap_h_
+ 
++/* 0022: data placement.  On the SF2000 every large malloc is a mapping of its
++ * own (NOMMU), aligned to a power of two, so all the blocks below would start
++ * at the same set of the 8 KiB D-cache ways.  Each one is allocated a little
++ * larger and used from an offset (a multiple of 16), chosen together on the
++ * traces of the gameplay states (README "Results of round 5"); the pointer
++ * minus the offset goes to free(). */
++#define HO_RAM     1408
++#define HO_SRAM    5248
++#define HO_VRAM    7424
++#define HO_ROM     512
++#define HO_TC2     1152
++#define HO_TC4     256
++#define HO_APURAM  512
++#define HO_SCREEN  2688
++#define HO_ADD(p, off) do { if (p) (p) += (off); } while (0)
++
+ #include "snes9x.h"
+ 
+ #ifdef FAST_LSB_WORD_ACCESS

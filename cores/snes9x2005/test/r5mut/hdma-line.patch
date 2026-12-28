@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, the fixed colour is recorded for the first line only
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -765,7 +765,7 @@
+ /* $2132 <- v, v != FillRAM [0x2132]: S9xSetPPU's case */
+ static INLINE void sf_hdma_fixed(uint32_t v)
+ {
+-   if (!(S9xFixedFrom && S9xFixedFrom == (uint32_t) IPPU.CurrentLine && S9xFlushDefer == S9xFixedFrom))
++   if (!(S9xFixedFrom && S9xFlushDefer == S9xFixedFrom))
+       S9xFlushFixed();
+    if (v & 0x80)
+       PPU.FixedColourBlue = v & 0x1f;

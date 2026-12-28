@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0023, a brightness change does not rebuild the colours
+RUN: colfuzz.sh TREE 20000 1
+
+--- a/source/ppu.h
++++ b/source/ppu.h
+@@ -462,7 +462,7 @@
+ extern uint8_t S9xColsBright;
+ void S9xFixColourBrightness(void);
+ #define S9X_COLS_CHECK() \
+-   do { if (S9xColsBright != PPU.Brightness + 1 && !PPU.ForcedBlanking) S9xFixColourBrightness(); } while (0)
++   do { if (S9xColsBright == 0 && !PPU.ForcedBlanking) S9xFixColourBrightness(); } while (0)
+ 
+ /* The colour of CGDATA [i] after a write: at once when the colours are those
+  * of the current brightness, else with the next build. */

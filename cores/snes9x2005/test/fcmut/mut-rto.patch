@@ -1,0 +1,12 @@
+Frog2000 0010 mutant (README.md, "Results of the r6 build": which gate catches it).
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3818,7 +3818,6 @@
+    end = IPPU.CurrentLine - 1;
+    if (end >= PPU.ScreenHeight)
+       end = PPU.ScreenHeight - 1;
+-   PPU.RangeTimeOver |= GFX.OBJLines [end].RTOFlags;
+    S9xFlushDefer = IPPU.CurrentLine;
+ }
+ 

@@ -1,0 +1,424 @@
+Frog2000 0015: SPC700 catch-up deferred across deadline changes, scanline
+ends and CPU idle runs (-DSPC_CATCHUP, generated asm core only).
+
+0007 replays the recorded 65816 instruction starts at every sync point;
+in the asm core that was 450-600 replays per frame (every deadline change
+through spc_set_bias, every HBLANK_END, every CPU shutdown idle run), so
+the SPC700 interpreter (about 10 KiB of hot code) was brought back into
+the 16 KiB I-cache hundreds of times per frame.  The cost model put the
+SPC700 interleaving at 1.2-2.2 ms per frame on the gameplay states.  Now,
+while the asm main loop runs, those three only close the open ring
+segment with a mark (bias change; scanline end: APU.Cycles rebase + the
+SPC700 timers, with the line parity; idle run: up to CPU.NextEvent), and
+spc_sync() replays segments and marks in order at the real sync points
+(ports, DMA end, loop exit) or when the ring or the mark table fills:
+7-22 replays per frame.  IAPU.APUExecuting is stale while marks are
+queued; scanline ends and idle runs are queued only while it is set, so
+the asm idle handlers' unsynced test stays exact (see spc_catchup.h).
+Model, unordered links (ms/frame): SMK gameplay 17.52 -> 16.15, Yoshi
+in-level 17.26 -> 16.78, Star Fox flight 19.19 -> 17.99, SMRPG field
+14.54 -> 13.12, SMK power-on run 15.80 -> 14.82.
+Tests: hashes (174), gengate hash/lock (93), lockstep (173, SPC700 state
+at every port access), states.sh, spclock/spcfuzz, 6 mutants (README).
+
+diff -ru a/source/cpu_gen_asm.c b/source/cpu_gen_asm.c
+--- a/source/cpu_gen_asm.c
++++ b/source/cpu_gen_asm.c
+@@ -238,7 +238,10 @@
+ void gen_asm_apu_idle(void)
+ {
+ #ifdef SPC_CATCHUP
+-   /* the handler tested IAPU.APUExecuting before the replay */
++   /* the handler tested IAPU.APUExecuting before the replay (0015: or
++    * queued as a mark, spc_catchup.h) */
++   if (spc_idle_defer())
++      return;
+    spc_sync();
+    if (!IAPU.APUExecuting)
+       return;
+@@ -414,7 +417,9 @@
+    gen_sfx = Settings.SuperFX;
+ #ifdef SPC_CATCHUP
+    SPC_ENTER();
++   spc_defer = 1;   /* 0015 */
+    gen_asm_run(0);
++   spc_defer = 0;
+    SPC_LEAVE();
+ #else
+    gen_asm_run(0);
+diff -ru a/source/cpuexec.c b/source/cpuexec.c
+--- a/source/cpuexec.c
++++ b/source/cpuexec.c
+@@ -441,6 +441,9 @@
+  */
+ void S9xDoHBlankProcessing_SFX()
+ {
++#ifdef SPC_CATCHUP
++   int spc_hb = 0;
++#endif
+    CPU.WaitCounter++;
+    switch (CPU.WhichEvent)
+    {
+@@ -450,7 +453,15 @@
+       break;
+    case HBLANK_END_EVENT:
+       S9xSuperFXExec();
+-#ifndef USE_BLARGG_APU
++#ifdef SPC_CATCHUP
++      /* 0015: queued as a mark (spc_catchup.h), or done now */
++      spc_hb = spc_hblank_defer();
++      if (!spc_hb)
++         SPC_SYNC();
++      CPU.Cycles -= Settings.H_Max;
++      if (!spc_hb)
++         spc_hblank_rebase();
++#elif !defined(USE_BLARGG_APU)
+       SPC_SYNC();
+       CPU.Cycles -= Settings.H_Max;
+       if (IAPU.APUExecuting)
+@@ -522,7 +533,12 @@
+       }
+       if (CPU.V_Counter >= FIRST_VISIBLE_LINE && CPU.V_Counter < PPU.ScreenHeight + FIRST_VISIBLE_LINE)
+          RenderLine(CPU.V_Counter - FIRST_VISIBLE_LINE);
+-#ifndef USE_BLARGG_APU
++#ifdef SPC_CATCHUP
++      if (spc_hb)
++         spc_hblank_mark(CPU.V_Counter & 1);
++      else
++         spc_hblank_timers(CPU.V_Counter & 1);
++#elif !defined(USE_BLARGG_APU)
+       if (APU.TimerEnabled [2])
+       {
+          APU.Timer [2] += 4;
+@@ -573,6 +589,9 @@
+ 
+ void S9xDoHBlankProcessing_NoSFX()
+ {
++#ifdef SPC_CATCHUP
++   int spc_hb = 0;
++#endif
+    CPU.WaitCounter++;
+    switch (CPU.WhichEvent)
+    {
+@@ -581,7 +600,15 @@
+          IPPU.HDMA = S9xDoHDMA(IPPU.HDMA);
+       break;
+    case HBLANK_END_EVENT:
+-#ifndef USE_BLARGG_APU
++#ifdef SPC_CATCHUP
++      /* 0015: queued as a mark (spc_catchup.h), or done now */
++      spc_hb = spc_hblank_defer();
++      if (!spc_hb)
++         SPC_SYNC();
++      CPU.Cycles -= Settings.H_Max;
++      if (!spc_hb)
++         spc_hblank_rebase();
++#elif !defined(USE_BLARGG_APU)
+       SPC_SYNC();
+       CPU.Cycles -= Settings.H_Max;
+       if (IAPU.APUExecuting)
+@@ -653,7 +680,12 @@
+       }
+       if (CPU.V_Counter >= FIRST_VISIBLE_LINE && CPU.V_Counter < PPU.ScreenHeight + FIRST_VISIBLE_LINE)
+          RenderLine(CPU.V_Counter - FIRST_VISIBLE_LINE);
+-#ifndef USE_BLARGG_APU
++#ifdef SPC_CATCHUP
++      if (spc_hb)
++         spc_hblank_mark(CPU.V_Counter & 1);
++      else
++         spc_hblank_timers(CPU.V_Counter & 1);
++#elif !defined(USE_BLARGG_APU)
+       if (APU.TimerEnabled [2])
+       {
+          APU.Timer [2] += 4;
+diff -ru a/source/spc_catchup.c b/source/spc_catchup.c
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -22,22 +22,14 @@
+    return (int32_t) ((uint32_t) a + (uint32_t) b);
+ }
+ 
+-/* Replay the recorded targets (spc_sync() calls this when the ring is not
+- * empty, IAPU.APUExecuting is set and APU.Cycles <= the last target).
+- * Target i = spc_ring[i] + spc_rb. */
+-void spc_sync_run(void)
+-{
+-   const int32_t *ring = spc_ring;
+-   const int32_t bias = spc_rb;
+-   int32_t n = (int32_t) (SPC_RP - ring), t;
++spc_seg_t spc_seg[SPC_SEGS];
++int32_t spc_nseg, spc_open, spc_defer;
+ 
+-   if (n > SPC_RING)
+-   {
+-      fprintf(stderr, "spc_catchup: ring overrun (%ld entries)\n", (long) n);
+-      abort();
+-   }
+-   t = spc_add(ring[n - 1], bias);   /* the last target */
+-   SPC_RP_SET(spc_ring);
++/* Run the SPC700 at the n > 0 targets ring[i] + bias, i < n, as lockstep
++ * does (IAPU.APUExecuting set). */
++static void spc_run(const int32_t *ring, int32_t n, int32_t bias)
++{
++   int32_t t = spc_add(ring[n - 1], bias);   /* the last target */
+    while (APU.Cycles <= t)
+    {
+       int32_t a = APU.Cycles, lo, hi;
+@@ -65,6 +57,68 @@
+    }
+ }
+ 
++static void spc_overrun(int32_t n)
++{
++   if (n > SPC_RING)
++   {
++      fprintf(stderr, "spc_catchup: ring overrun (%ld entries)\n", (long) n);
++      abort();
++   }
++}
++
++/* Replay the recorded targets (spc_sync() calls this when no mark is
++ * queued, the ring is not empty, IAPU.APUExecuting is set and APU.Cycles
++ * <= the last target).  Target i = spc_ring[i] + spc_rb. */
++void spc_sync_run(void)
++{
++   int32_t n = (int32_t) (SPC_RP - spc_ring);
++   spc_overrun(n);
++   SPC_RP_SET(spc_ring);
++   spc_run(spc_ring, n, spc_rb);
++}
++
++/* 0015: replay the queued segments and marks, then the open segment (see
++ * spc_catchup.h). */
++void spc_sync_segs(void)
++{
++   const int32_t nseg = spc_nseg;
++   int32_t n = (int32_t) (SPC_RP - spc_ring), start = 0, i;
++   spc_overrun(n);
++   for (i = 0; i <= nseg; i++)
++   {
++      const spc_seg_t *g = &spc_seg[i];
++      int32_t end = i < nseg ? g->end : n;
++      if (end > start && IAPU.APUExecuting)
++         spc_run(spc_ring + start, end - start, i < nseg ? g->bias : spc_rb);
++      start = end;
++      if (i == nseg)
++         break;
++      if (g->kind == SPC_SEG_HBLANK)
++      {
++         spc_hblank_rebase();
++         spc_hblank_timers(g->arg);
++      }
++      else if (g->kind == SPC_SEG_IDLE && IAPU.APUExecuting)
++      {
++         /* cpuops.c's idle loop at CPU.Cycles == CPU.NextEvent == arg
++          * (spc700.c's APUShutdown sets CPU.Cycles = CPU.NextEvent there) */
++         long cycles = CPU.Cycles, next = CPU.NextEvent;
++         CPU.Cycles = CPU.NextEvent = g->arg;
++         ICPU.CPUExecuting = false;
++         do
++         {
++            APU_EXECUTE1();
++         } while (APU.Cycles < CPU.NextEvent);
++         ICPU.CPUExecuting = true;
++         CPU.Cycles = cycles;
++         CPU.NextEvent = next;
++      }
++   }
++   spc_nseg = 0;
++   spc_open = 0;
++   SPC_RP_SET(spc_ring);
++}
++
+ #endif
+ 
+ #ifdef CPU_TRACE
+diff -ru a/source/spc_catchup.h b/source/spc_catchup.h
+--- a/source/spc_catchup.h
++++ b/source/spc_catchup.h
+@@ -75,7 +75,9 @@
+  * 230 in practice: every fetch costs at least 6 cycles) are recorded
+  * between two syncs (cpu_gen*.c assert SPC_RING - SPC_RING_SLACK > 1364;
+  * spc_sync_run() aborts on an overrun). */
++#ifndef SPC_RING
+ #define SPC_RING 4096
++#endif
+ #define SPC_RING_SLACK 16
+ 
+ extern int32_t spc_ring[SPC_RING];
+@@ -86,6 +88,54 @@
+ #define SPC_RP ((int32_t *) (void *) ICPU.UNUSED1)
+ #define SPC_RP_SET(p) (ICPU.UNUSED1 = (uint8_t *) (void *) (p))
+ 
++/* 0015 (deferral): inside the generated asm core's main loop (spc_defer
++ * set, cpu_gen_asm.c) three more things only queue work for the next
++ * replay instead of replaying: a deadline change (spc_set_bias), the
++ * scanline end (HBLANK_END: the APU.Cycles rebase and the SPC700 timers)
++ * and the CPU shutdown idle run (gen_asm_apu_idle).  Each closes the open
++ * segment of the ring (the entries since the previous mark, all with the
++ * bias spc_rb) with a mark: spc_seg[i] = { end, bias, kind, arg }, the
++ * entries [previous end, end) with that bias, then the mark's own work
++ * (kind SPC_SEG_BIAS: none; SPC_SEG_HBLANK: the rebase and the timers, arg
++ * = CPU.V_Counter & 1 after the increment; SPC_SEG_IDLE: the idle run up
++ * to arg = CPU.NextEvent).  spc_sync() replays the segments in order (the
++ * lockstep order: between two marks nothing but the SPC700 touches IAPU /
++ * APU), so the state at every sync point is the same as without the
++ * deferral.
++ *
++ * IAPU.APUExecuting is stale while marks are queued: the replay can still
++ * clear it (an SPC700 instruction) or set it (a timer).  The 65816 side
++ * reads it without a sync only in the asm idle handlers (before
++ * gen_asm_apu_idle(), which syncs or queues) and in the deferral tests
++ * below.  A scanline end or an idle run is queued only while it is set, and
++ * it changes only at a replay (to the replayed value) or at a sync point
++ * (after one), so with a scanline end or an idle run queued it is set, and
++ * when it is clear only bias marks are queued, which cannot set it: it is
++ * set whenever the replayed value could be.  Bounds: SPC_SEGS marks, and
++ * a scanline end is queued only with at most SPC_DEFER_MAX entries in the
++ * ring, so the next scanline's at most 1364 entries still fit (spc_sync_run()
++ * aborts on an overrun). */
++#define SPC_SEGS 256
++#define SPC_SEG_BIAS 0
++#define SPC_SEG_HBLANK 1
++#define SPC_SEG_IDLE 2
++#ifndef SPC_DEFER_MAX
++#define SPC_DEFER_MAX (SPC_RING - SPC_RING_SLACK - 1364)
++#endif
++typedef struct
++{
++   int32_t end;    /* ring index after the segment's last entry */
++   int32_t bias;   /* the entries' bias */
++   int32_t kind;   /* SPC_SEG_* */
++   int32_t arg;
++} spc_seg_t;
++extern spc_seg_t spc_seg[SPC_SEGS];
++extern int32_t spc_nseg;            /* queued marks */
++extern int32_t spc_open;            /* ring index of the open segment's first entry */
++extern int32_t spc_defer;           /* the asm main loop runs */
++
++void spc_sync_segs(void);
++
+ /* Replay the recorded targets.  Lockstep runs nothing at any of them when
+  * IAPU.APUExecuting is clear (only a sync point can set it again) or when
+  * the SPC700 is already past the last one (the targets increase): then
+@@ -93,7 +143,9 @@
+ static inline void spc_sync(void)
+ {
+    int32_t *rp = SPC_RP;
+-   if (rp != spc_ring && rp != NULL)
++   if (spc_nseg)
++      spc_sync_segs();
++   else if (rp != spc_ring && rp != NULL)
+    {
+       if (IAPU.APUExecuting && APU.Cycles <= (int32_t) ((uint32_t) rp[-1] + (uint32_t) spc_rb))
+          spc_sync_run();
+@@ -101,17 +153,106 @@
+          SPC_RP_SET(spc_ring);
+    }
+ }
++/* Close the open segment with a mark (the caller checked for room). */
++static inline void spc_mark(int32_t kind, int32_t arg)
++{
++   spc_seg_t *g = &spc_seg[spc_nseg++];
++   int32_t end = (int32_t) (SPC_RP - spc_ring);
++   g->end = end;
++   g->bias = spc_rb;
++   g->kind = kind;
++   g->arg = arg;
++   spc_open = end;
++}
+ /* The generated asm core changes its deadline, the bias of the entries it
+- * records: replay the entries recorded with the old one first. */
++ * records: replay the entries recorded with the old one first (0015: or
++ * close their segment). */
+ static inline void spc_set_bias(int32_t bias)
+ {
+    if (bias != spc_rb)
+    {
+-      spc_sync();
++      if (spc_defer && spc_nseg < SPC_SEGS)
++      {
++         if ((int32_t) (SPC_RP - spc_ring) != spc_open)
++            spc_mark(SPC_SEG_BIAS, 0);
++      }
++      else
++         spc_sync();
+       spc_rb = bias;
+    }
+ }
+-#define SPC_ENTER() do { SPC_RP_SET(spc_ring); spc_rb = 0; } while (0)
++/* HBLANK_END: 1 to queue the rebase and the timers (spc_hblank_mark() at
++ * the timers' place), 0 to sync now and do them (spc_hblank_rebase(),
++ * spc_hblank_timers()). */
++static inline int spc_hblank_defer(void)
++{
++   return spc_defer && IAPU.APUExecuting && spc_nseg < SPC_SEGS &&
++          (int32_t) (SPC_RP - spc_ring) <= SPC_DEFER_MAX;
++}
++static inline void spc_hblank_mark(int32_t odd)
++{
++   spc_mark(SPC_SEG_HBLANK, odd);
++}
++/* The HBLANK_END work on the SPC700 side (cpuexec.c's, in order: after the
++ * sync, the rebase; after the 65816 side's work, the timers). */
++static inline void spc_hblank_rebase(void)
++{
++   if (IAPU.APUExecuting)
++      APU.Cycles -= Settings.H_Max;
++   else
++      APU.Cycles = 0;
++}
++static inline void spc_hblank_timers(int32_t odd)
++{
++   if (APU.TimerEnabled [2])
++   {
++      APU.Timer [2] += 4;
++      while (APU.Timer [2] >= APU.TimerTarget [2])
++      {
++         IAPU.RAM [0xff] = (IAPU.RAM [0xff] + 1) & 0xf;
++         APU.Timer [2] -= APU.TimerTarget [2];
++         IAPU.WaitCounter++;
++         IAPU.APUExecuting = true;
++      }
++   }
++   if (odd)
++   {
++      if (APU.TimerEnabled [0])
++      {
++         APU.Timer [0]++;
++         if (APU.Timer [0] >= APU.TimerTarget [0])
++         {
++            IAPU.RAM [0xfd] = (IAPU.RAM [0xfd] + 1) & 0xf;
++            APU.Timer [0] = 0;
++            IAPU.WaitCounter++;
++            IAPU.APUExecuting = true;
++         }
++      }
++      if (APU.TimerEnabled [1])
++      {
++         APU.Timer [1]++;
++         if (APU.Timer [1] >= APU.TimerTarget [1])
++         {
++            IAPU.RAM [0xfe] = (IAPU.RAM [0xfe] + 1) & 0xf;
++            APU.Timer [1] = 0;
++            IAPU.WaitCounter++;
++            IAPU.APUExecuting = true;
++         }
++      }
++   }
++}
++/* The shutdown idle run (gen_asm_apu_idle, IAPU.APUExecuting set): 1 if
++ * queued as a mark (to CPU.NextEvent). */
++static inline int spc_idle_defer(void)
++{
++   if (spc_defer && IAPU.APUExecuting && spc_nseg < SPC_SEGS)
++   {
++      spc_mark(SPC_SEG_IDLE, (int32_t) CPU.NextEvent);
++      return 1;
++   }
++   return 0;
++}
++#define SPC_ENTER() do { SPC_RP_SET(spc_ring); spc_rb = 0; spc_nseg = 0; spc_open = 0; } while (0)
+ #define SPC_LEAVE() do { spc_sync(); SPC_RP_SET(NULL); } while (0)
+ #define SPC_SYNC()  spc_sync()
+ /* The lockstep target of the instruction about to start (C loops: bias 0).

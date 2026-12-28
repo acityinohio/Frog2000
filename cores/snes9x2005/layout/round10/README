@@ -1,0 +1,34 @@
+layout/round10: the order that ships (../snes9x2005.order), one training after all patches of round 10 (0031 to 0036).
+
+  order.sh units.txt plan.off exec.txt > ../snes9x2005.order     the shipped order again, byte for byte
+  units.txt plan.off   sections and the offsets the search found
+  exec.txt             every section that ran in one of 95 play scenes of 300 frames, in a trace or in the journal's test programs.  These
+                       get their offset; the others fill the gaps
+  start.py             the start of the search: the places in a player link that is measured already
+  behind.py            keeps the length of the text that round 9 had (used by order.sh)
+
+The steps, from a core built with the order before and FROGOS_SA1_POST=N:
+  1. ../round9/trace.sh NAME PLAYER.debug "KEY:10:1:PERIOD:TOTAL ..."   units.txt, fixed.off and traces in $RT/lay
+  2. start.py PLAYER.debug ../round9/units.txt ../round9/plan.off       units-a.txt, start.off
+  3. OFFIN=start.off ../icopt/lopt2 units-a.txt OUT.off 2400 1 TRACE:FRAMES:WEIGHT:CAP ...
+  4. order.sh units-a.txt OUT.off exec.txt; the bench pins and `test/gsujit.sh pad` give FROGOS_SA1_POST (3420) and GSU_JIT_PAD (7028)
+  5. a new reference link for the player (../../README.md, "The player link")
+
+How it went.  The first search: 47 scenes, 2 to 5 single frames each, spread over 240; weight 3 for the play states of Yoshi's Island, Star Fox, Super Mario
+Kart and Super Mario RPG, 2 for their other scenes and for the heaviest games, 1 to 1.5 else; cap 1.00 to 1.02 x the start.  Start: the merged
+core, whose new functions had been placed by hand in the room of the old ones, 74 of them trained (0036).  2400 s of hill climbing: cost -4.3 %,
+flat after 1200 s; an hour of annealing after it came 0.6 % further, a hundredth of a millisecond.  The gain is in the scenes the hand-made
+places had cost something: Actraiser 2's map, Star Fox's tunnel, Street Fighter II.  Most scenes stand near the floor (misses of a fully
+associative cache), so another training will not give more.
+
+What the mean of a scene does not show.  That first result had two frames in 27,900 that got 4.2 ms dearer: Gradius III fills VRAM in a loop
+of the 65816 (`S9xSetWord` -> `S9xSetPPU` and back, once a word), and functions of the loop shared cache sets.  No play frame does that, so no
+trace held it.  And a second search over the 47 scenes alone made scenes outside them dearer (Actraiser's map +0.35 ms, Final Fantasy III's
+Narshe +0.21), because functions that only those scenes use together were moved onto one another.  So the last step has a trace of every one of
+the 97 scenes and of five single frames (103 in all; MAXG is 128 for it), each capped at the first result: those two functions were tried at
+every line of the cache way (0x1660, 0x1ec4), then 1500 s of hill climbing repaired what the move had cost.  The loop now has 2,850 misses a
+frame (first result 62,700, before the training 34,700).  After a training compare single frames, not only means, and every scene there is.
+
+Data matters as much.  A first build let the Cx4's tables go to .rodata; .data became 2 KiB shorter in front of `mul_brightness`, and
+Earthworm Jim 2 lost 0.20 ms, Yoshi's Island 0.09 to 0.14, with the same code misses.  The tables stay in .data (0032).  After any change of a
+table compare the data symbols of two player links modulo 8 KiB (test/layout-player.sh) before blaming the order.

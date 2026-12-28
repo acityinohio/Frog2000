@@ -1,0 +1,74 @@
+Frog2000 0017 (round 4, performance pass 1, lever P1.4): the SNES block maps
+off one D-cache set.
+
+Memory.Map / Memory.WriteMap and SA1.Map / SA1.WriteMap were adjacent
+arrays of 4096 pointers, exactly 16 KiB apart: the same set of the
+SF2000's 16 KiB 2-way L1 D-cache for every block b.  A 4 KiB pad between
+them (FrogMapPad1) moves WriteMap and the tables after it half a way off;
+a second 4 KiB pad at the end of each struct (FrogMapPad2) keeps the
+struct 8 KiB larger, so every later object keeps its cache set.  No field
+offset crosses a 32 KiB boundary: the compiled code has the same size and
+instructions, only displacements change (the I-cache layout of the order
+file stays exact).  Placement only: the pads are never touched, the maps
+are rebuilt at load (not saved), and patch 0006 saves SA1 field by field.
+-DFROGOS_NO_MAP_PAD restores the old layout, but then gen/asm65816.py's MEM
+offsets no longer match and the build stops at its _Static_assert.
+Gates: README "Results of round 4, performance pass 1".
+
+--- a/source/memmap.h
++++ b/source/memmap.h
+@@ -114,6 +114,19 @@
+    uint16_t SRAMMask;
+    uint8_t  SRAMSize;
+    uint8_t* Map         [MEMMAP_NUM_BLOCKS];
++#ifndef FROGOS_NO_MAP_PAD
++   /* Frog2000 0017: Map and WriteMap were two adjacent tables of 4096
++    * pointers, so Map[b] and WriteMap[b] sat exactly 16 KiB apart: one set
++    * of the SF2000's 16 KiB 2-way L1 D-cache, and every block lookup of a
++    * write competed with the read table.  This pad puts WriteMap (and the
++    * tables after it) 4 KiB further, half a way off; FrogMapPad2 at the end
++    * keeps sizeof(CMemory) a multiple of 8 KiB larger, so every object
++    * after Memory keeps its cache set.  No offset crosses a 32 KiB
++    * boundary, so the code is the same size (only displacements change).
++    * Never read or written; the tables are rebuilt at load, not saved.
++    * Offsets: gen/asm65816.py MEM (asserted at build time). */
++   uint8_t  FrogMapPad1 [4096];
++#endif
+    uint8_t* WriteMap    [MEMMAP_NUM_BLOCKS];
+    uint8_t  MemorySpeed [MEMMAP_NUM_BLOCKS];
+    uint8_t  BlockIsRAM  [MEMMAP_NUM_BLOCKS];
+@@ -134,6 +147,9 @@
+    uint8_t  ROMRegion;
+    uint8_t  ExtendedFormat;
+    uint8_t* BSRAM;
++#ifndef FROGOS_NO_MAP_PAD
++   uint8_t  FrogMapPad2 [4096];
++#endif
+ } CMemory;
+ 
+ void ResetSpeedMap(void);
+--- a/source/sa1.h
++++ b/source/sa1.h
+@@ -45,6 +45,12 @@
+    uint8_t*      WaitByteAddress1;
+    uint8_t*      WaitByteAddress2;
+    uint8_t*      Map      [MEMMAP_NUM_BLOCKS];
++#ifndef FROGOS_NO_MAP_PAD
++   /* Frog2000 0017: as CMemory (memmap.h): WriteMap 4 KiB off Map's cache
++    * set, sizeof(SSA1) 8 KiB larger.  The save state copies SA1's fields
++    * by name (patch 0006); the pads are never read or written. */
++   uint8_t       FrogMapPad1 [4096];
++#endif
+    uint8_t*      WriteMap [MEMMAP_NUM_BLOCKS];
+    int16_t       op1;
+    int16_t       op2;
+@@ -55,6 +61,9 @@
+    uint8_t       in_char_dma;
+    uint8_t       variable_bit_pos;
+    SSA1Registers Registers;
++#ifndef FROGOS_NO_MAP_PAD
++   uint8_t       FrogMapPad2 [4096];
++#endif
+ } SSA1;
+ 
+ #define SA1CheckZero()      (SA1._Zero == 0)

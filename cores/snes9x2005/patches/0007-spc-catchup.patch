@@ -1,0 +1,540 @@
+Frog2000 0007: SPC700 lazy catch-up (-DSPC_CATCHUP), bit-exact.
+
+Licence: this patch is distributed under the Snes9x licence of the tree it
+applies to (see copyright).
+
+Without -DSPC_CATCHUP the code is the original (the macros expand to the
+original statements; source/spc_catchup.c is empty).  With it, the main
+loops (cpuexec.c's four, and the generated 65816 cores of 0004 when built
+with -DCPU_GEN / -DCPU_GEN_ASM: gen/gen_65816.py and asm65816.py emit the
+matching code under #ifdef SPC_CATCHUP) no longer run the SPC700 at the top
+of every 65816 instruction: they record that instruction's start cycle (the lockstep
+"target") in a ring, and spc_sync() replays the recorded targets before
+every point where the 65816 side and the SPC700 meet: the ports
+$2140-$217F (ppu.c, also through DMA/HDMA), the HBlank-end cycle rebase and
+SPC700 timers (cpuexec.c), the end of a DMA (dma.c), the CPU idle loops
+(cpuops.c) and the main loops' exits (before the status pack, the sound
+mixing and everything libretro.c does between frames).  The replay runs
+the SPC700 to the last target in one stretch, except when an SPC700
+instruction clears IAPU.APUExecuting (idle detection, SLEEP, STOP): then it
+stops where lockstep stopped (after the run of the first target at or
+after that instruction's start).  The ring entries are CPU.Cycles minus a
+bias (spc_rb: 0 for the C loops, the asm core's cycle deadline for
+-DCPU_GEN_ASM, which keeps its cycle counter relative to it); the bias is
+only changed right after a sync.  HBlank end syncs every scanline, so the
+ring never holds more than 1364 entries (SPC_RING 4096; an overflow
+aborts).  See source/spc_catchup.h.
+
+With -DCPU_TRACE (0003), every 65816 port access also records the SPC700
+state (CPU-stream records 0x14-0x16), with or without SPC_CATCHUP, so the
+trace comparison checks the SPC700 at every port access.
+
+Applies on top of 0003 and/or 0004 or alone (on the pristine tree).
+
+diff -ruN a/Makefile.common b/Makefile.common
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -53,7 +53,8 @@
+ 	SOURCES_C += \
+ 		$(CORE_DIR)/apu.c \
+ 		$(CORE_DIR)/soundux.c \
+-		$(CORE_DIR)/spc700.c
++		$(CORE_DIR)/spc700.c \
++		$(CORE_DIR)/spc_catchup.c
+ endif
+ 
+ ifeq ($(LOAD_FROM_MEMORY),1)
+diff -ruN a/source/cpuexec.c b/source/cpuexec.c
+--- a/source/cpuexec.c
++++ b/source/cpuexec.c
+@@ -11,6 +11,7 @@
+ #include "fxemu.h"
+ #include "sa1.h"
+ #include "spc7110.h"
++#include "spc_catchup.h" /* Frog2000 0007 */
+ 
+ void S9xMainLoop_SA1_SFX(void);
+ void S9xMainLoop_SA1_NoSFX(void);
+@@ -50,13 +51,14 @@
+ 
+ void S9xMainLoop_SA1_SFX()
+ {
++   SPC_ENTER();
+ #ifdef LAGFIX
+    do
+    {
+ #endif
+       do
+       {
+-         APU_EXECUTE();
++         SPC_TOP();
+          if (CPU.Flags)
+          {
+             if (CPU.Flags & NMI_FLAG)
+@@ -112,6 +114,7 @@
+ #endif
+       } while(true);
+ 
++      SPC_SYNC();
+       ICPU.Registers.PC = CPU.PC - CPU.PCBase;
+ #ifndef USE_BLARGG_APU
+       IAPU.Registers.PC = IAPU.PC - IAPU.RAM;
+@@ -135,17 +138,19 @@
+       }
+    } while(!finishedFrame);
+ #endif
++   SPC_LEAVE();
+ }
+ 
+ void S9xMainLoop_SA1_NoSFX()
+ {
++   SPC_ENTER();
+ #ifdef LAGFIX
+    do
+    {
+ #endif
+       do
+       {
+-         APU_EXECUTE();
++         SPC_TOP();
+          if (CPU.Flags)
+          {
+             if (CPU.Flags & NMI_FLAG)
+@@ -201,6 +206,7 @@
+ #endif
+       } while(true);
+ 
++      SPC_SYNC();
+       ICPU.Registers.PC = CPU.PC - CPU.PCBase;
+ #ifndef USE_BLARGG_APU
+       IAPU.Registers.PC = IAPU.PC - IAPU.RAM;
+@@ -224,17 +230,19 @@
+       }
+    } while(!finishedFrame);
+ #endif
++   SPC_LEAVE();
+ }
+ 
+ void S9xMainLoop_NoSA1_SFX()
+ {
++   SPC_ENTER();
+ #ifdef LAGFIX
+    do
+    {
+ #endif
+       do
+       {
+-         APU_EXECUTE();
++         SPC_TOP();
+          if (CPU.Flags)
+          {
+             if (CPU.Flags & NMI_FLAG)
+@@ -287,6 +295,7 @@
+ #endif
+       } while(true);
+ 
++      SPC_SYNC();
+       ICPU.Registers.PC = CPU.PC - CPU.PCBase;
+ #ifndef USE_BLARGG_APU
+       IAPU.Registers.PC = IAPU.PC - IAPU.RAM;
+@@ -310,17 +319,19 @@
+       }
+    } while(!finishedFrame);
+ #endif
++   SPC_LEAVE();
+ }
+ 
+ void S9xMainLoop_NoSA1_NoSFX()
+ {
++   SPC_ENTER();
+ #ifdef LAGFIX
+    do
+    {
+ #endif
+       do
+       {
+-         APU_EXECUTE();
++         SPC_TOP();
+          if (CPU.Flags)
+          {
+             if (CPU.Flags & NMI_FLAG)
+@@ -373,6 +384,7 @@
+ #endif
+       } while(true);
+ 
++      SPC_SYNC();
+       ICPU.Registers.PC = CPU.PC - CPU.PCBase;
+ #ifndef USE_BLARGG_APU
+       IAPU.Registers.PC = IAPU.PC - IAPU.RAM;
+@@ -396,6 +408,7 @@
+       }
+    } while(!finishedFrame);
+ #endif
++   SPC_LEAVE();
+ }
+ 
+ void S9xSetIRQ(uint32_t source)
+@@ -438,6 +451,7 @@
+    case HBLANK_END_EVENT:
+       S9xSuperFXExec();
+ #ifndef USE_BLARGG_APU
++      SPC_SYNC();
+       CPU.Cycles -= Settings.H_Max;
+       if (IAPU.APUExecuting)
+          APU.Cycles -= Settings.H_Max;
+@@ -568,6 +582,7 @@
+       break;
+    case HBLANK_END_EVENT:
+ #ifndef USE_BLARGG_APU
++      SPC_SYNC();
+       CPU.Cycles -= Settings.H_Max;
+       if (IAPU.APUExecuting)
+          APU.Cycles -= Settings.H_Max;
+diff -ruN a/source/cpuops.c b/source/cpuops.c
+--- a/source/cpuops.c
++++ b/source/cpuops.c
+@@ -17,6 +17,7 @@
+ #include "apu.h"
+ 
+ #include <retro_inline.h>
++#include "spc_catchup.h" /* Frog2000 0007 */
+ 
+ /* ADC */
+ static void Op69M1(void)
+@@ -2388,6 +2389,7 @@
+       {
+          CPU.WaitAddress = NULL;
+ #ifndef USE_BLARGG_APU
++         SPC_SYNC();
+          CPU.Cycles = CPU.NextEvent;
+          if (IAPU.APUExecuting)
+          {
+@@ -2428,6 +2430,7 @@
+ #ifndef SA1_OPCODES
+    CPU.WaitAddress = NULL;
+ #ifndef USE_BLARGG_APU
++   SPC_SYNC();
+    CPU.Cycles = CPU.NextEvent;
+    if (IAPU.APUExecuting)
+    {
+@@ -3792,6 +3795,7 @@
+    {
+       CPU.Cycles = CPU.NextEvent;
+ #ifndef USE_BLARGG_APU
++      SPC_SYNC();
+       if (IAPU.APUExecuting)
+       {
+          ICPU.CPUExecuting = false;
+diff -ruN a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -10,6 +10,7 @@
+ #include "sdd1emu.h"
+ #include "spc7110.h"
+ #include "spc7110dec.h"
++#include "spc_catchup.h" /* Frog2000 0007 */
+ 
+ static uint8_t sdd1_decode_buffer[0x10000];
+ 
+@@ -541,6 +542,7 @@
+       } while (count);
+    }
+ #ifndef USE_BLARGG_APU
++   SPC_SYNC();
+    IAPU.APUExecuting = Settings.APUEnabled;
+    APU_EXECUTE();
+ #endif
+diff -ruN a/source/ppu.c b/source/ppu.c
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -13,6 +13,7 @@
+ #include "spc7110.h"
+ #include "fxemu.h"
+ #include "fxinst.h"
++#include "spc_catchup.h" /* Frog2000 0007 */
+ 
+ extern FxInit_s SuperFX;
+ extern uint8_t mul_brightness [16][32];
+@@ -629,6 +630,7 @@
+       case 0x217e:
+       case 0x217f:
+ #ifndef USE_BLARGG_APU
++         SPC_PORT(Address);
+          Memory.FillRAM [Address] = Byte;
+          IAPU.RAM [(Address & 3) + 0xf4] = Byte;
+          IAPU.APUExecuting = Settings.APUEnabled;
+@@ -889,6 +891,7 @@
+       case 0x217e:
+       case 0x217f:
+ #ifndef USE_BLARGG_APU
++         SPC_PORT(Address);
+          IAPU.APUExecuting = Settings.APUEnabled;
+          IAPU.WaitCounter++;
+ 
+diff -ruN a/source/spc_catchup.c b/source/spc_catchup.c
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -0,0 +1,99 @@
++/* Frog2000 0007: SPC700 catch-up (-DSPC_CATCHUP), see spc_catchup.h.  Part of
++ * the Frog2000 patch series; same licence as Snes9x 2005 (see ../copyright). */
++#include "snes9x.h"
++#include "cpuexec.h"
++#include "apu.h"
++#include "spc_catchup.h"
++#include <stdio.h>
++#include <stdlib.h>
++
++#if defined(SPC_CATCHUP) || defined(CPU_TRACE)
++#ifdef USE_BLARGG_APU
++#error "spc_catchup.c is for the Snes9x 2005 APU (USE_BLARGG_APU=0)"
++#endif
++#endif
++
++#ifdef SPC_CATCHUP
++int32_t spc_ring[SPC_RING];
++int32_t spc_rb;
++
++static inline int32_t spc_add(int32_t a, int32_t b)
++{
++   return (int32_t) ((uint32_t) a + (uint32_t) b);
++}
++
++/* Replay the recorded targets (spc_sync() calls this when the ring is not
++ * empty, IAPU.APUExecuting is set and APU.Cycles <= the last target).
++ * Target i = spc_ring[i] + spc_rb. */
++void spc_sync_run(void)
++{
++   const int32_t *ring = spc_ring;
++   const int32_t bias = spc_rb;
++   int32_t n = (int32_t) (SPC_RP - ring), t;
++
++   if (n > SPC_RING)
++   {
++      fprintf(stderr, "spc_catchup: ring overrun (%ld entries)\n", (long) n);
++      abort();
++   }
++   t = spc_add(ring[n - 1], bias);   /* the last target */
++   SPC_RP_SET(spc_ring);
++   while (APU.Cycles <= t)
++   {
++      int32_t a = APU.Cycles, lo, hi;
++      APU_EXECUTE1();
++      if (IAPU.APUExecuting)
++         continue;
++      /* The instruction that started at a stopped the SPC700: lockstep ran
++       * it in the APU_EXECUTE() of the first target >= a, which finished its
++       * loop, and nothing at the later targets.  Binary search (the targets
++       * increase; ring[n - 1] + bias == t >= a). */
++      lo = 0;
++      hi = n - 1;
++      while (lo < hi)
++      {
++         int32_t mid = lo + (hi - lo) / 2;
++         if (spc_add(ring[mid], bias) >= a)
++            hi = mid;
++         else
++            lo = mid + 1;
++      }
++      t = spc_add(ring[lo], bias);
++      while (APU.Cycles <= t)
++         APU_EXECUTE1();
++      break;
++   }
++}
++
++#endif
++
++#ifdef CPU_TRACE
++/* Port access (spc_catchup.h SPC_PORT): the SPC700 state as three bus
++ * records of the CPU stream:
++ *   0x14  w0 = type|address  w1 = APU.Cycles
++ *   0x15  w1 = SPC700 PC | A<<16 | X<<24
++ *   0x16  w1 = Y | S<<8 | P<<16 (as S9xAPUPackStatus) | APUExecuting<<24
++ *              | (WaitCounter != 0)<<25 | (WaitCounter >= 2)<<26 */
++void spc_trace_port(uint32_t address)
++{
++   uint32_t p = IAPU.Registers.P & ~(Zero | Negative | Carry | Overflow);
++   if (IAPU._Carry)
++      p |= Carry;
++   if (!IAPU._Zero)
++      p |= Zero;
++   if (IAPU._Overflow)
++      p |= Overflow;
++   if (IAPU._Zero & 0x80)
++      p |= Negative;
++   frogos_trace_bus(0x14, address, (uint32_t) APU.Cycles);
++   frogos_trace_bus(0x15, address, (uint32_t) (uint16_t) (IAPU.PC - IAPU.RAM) |
++                    (uint32_t) IAPU.Registers.YA.B.A << 16 | (uint32_t) IAPU.Registers.X << 24);
++   frogos_trace_bus(0x16, address, (uint32_t) IAPU.Registers.YA.B.Y |
++                    (uint32_t) IAPU.Registers.S << 8 | (p & 0xff) << 16 |
++                    (uint32_t) (IAPU.APUExecuting != 0) << 24 |
++                    (uint32_t) (IAPU.WaitCounter != 0) << 25 |
++                    (uint32_t) (IAPU.WaitCounter >= 2) << 26);
++}
++#endif
++
++typedef int spc_catchup_unused_t;   /* ISO C: a translation unit is not empty */
+diff -ruN a/source/spc_catchup.h b/source/spc_catchup.h
+--- a/source/spc_catchup.h
++++ b/source/spc_catchup.h
+@@ -0,0 +1,160 @@
++/* Frog2000 0007: SPC700 catch-up (-DSPC_CATCHUP).  Part of the Frog2000 patch
++ * series; same licence as Snes9x 2005 (see ../copyright).
++ *
++ * Lockstep (cpuexec.c, spc700.h): at the top of every turn of the main loop,
++ * before the CPU.Flags test, APU_EXECUTE() runs the SPC700 while
++ * APU.Cycles <= CPU.Cycles, if IAPU.APUExecuting.  Call these calls the
++ * "targets" t1 < t2 < ... (CPU.Cycles at the start of each instruction).
++ *
++ * Catch-up: the main loop only records each target in a ring (SPC_TOP()),
++ * and spc_sync() replays the recorded targets, in order, before anything
++ * that reads or writes state shared between the 65816 side and the SPC700
++ * (the sync points, below).  Between two sync points nothing but the SPC700
++ * itself touches IAPU / APU, so replaying the targets late gives exactly
++ * the lockstep state.  spc_sync() does not loop over the targets: with
++ * IAPU.APUExecuting set it runs the SPC700 up to the last target in one
++ * stretch; only when an SPC700 instruction clears IAPU.APUExecuting
++ * (spc700.c's APUShutdown idle detection, SLEEP, STOP) does it look up the
++ * target whose APU_EXECUTE() ran that instruction (the first target >= the
++ * cycle the instruction started at): lockstep finished that run (the
++ * APU_EXECUTE() loop does not re-test IAPU.APUExecuting) and ran nothing at
++ * the later targets.
++ *
++ * Sync points (every place outside the SPC700 that reads or writes IAPU /
++ * APU / the SPC700's RAM, or runs the SPC700, while the main loop runs):
++ *   ppu.c    S9xGetPPU / S9xSetPPU $2140-$217F (the ports; also through DMA
++ *            and HDMA): they read APU.OutPorts / write IAPU.RAM[$F4-$F7]
++ *            and set IAPU.APUExecuting, IAPU.WaitCounter;
++ *   cpuexec.c S9xDoHBlankProcessing_*, HBLANK_END: the cycle rebase of
++ *            APU.Cycles (or APU.Cycles = 0 when stopped) and the SPC700
++ *            timers (IAPU.RAM[$FD-$FF], APU.Timer, WaitCounter,
++ *            APUExecuting);
++ *   dma.c    the end of S9xDoDMA (IAPU.APUExecuting = APUEnabled, then an
++ *            APU_EXECUTE() to the current cycle, kept as it is);
++ *   cpuops.c the CPU shutdown idle loops (CPUShutdown, ForceShutdown, WAI),
++ *            which run the SPC700 up to CPU.NextEvent with
++ *            ICPU.CPUExecuting false (and the generated cores' copies:
++ *            cpu_gen.c gen_apu_idle, cpu_gen_asm.c gen_asm_apu_idle);
++ *   the main loops' exits (S9xAPUPackStatus, IAPU.Registers.PC, then the
++ *            sound mixing, save states and everything else libretro.c does
++ *            between frames).
++ * The SA-1 and the Super FX have no path to the SPC700; the sound mixer
++ * runs after S9xMainLoop() returns.
++ *
++ * The ring pointer is ICPU.UNUSED1 (unused by Snes9x; the generated asm
++ * core reaches it through its ICPU base register): valid only while a main
++ * loop runs, NULL otherwise (so save states keep the value the original
++ * core has there).  The generated asm core records CPU.Cycles minus its
++ * deadline (its cycle register): every entry in the ring has the bias
++ * spc_rb, and spc_set_bias(), told every deadline change, first replays
++ * the entries of the old bias.  The C loops record only while
++ * IAPU.APUExecuting is set, and spc_sync() drops the entries without a
++ * replay when it is clear (lockstep runs nothing at those targets, and
++ * only a sync point can set it again).  Without SPC_CATCHUP the macros
++ * below are the original code.
++ */
++#ifndef FROGOS_SPC_CATCHUP_H
++#define FROGOS_SPC_CATCHUP_H
++
++#include <stdint.h>
++#include <stddef.h>
++
++/* (sa1cpu.c compiles cpuops.c again with ICPU defined as SA1: its paths
++ * have no sync point, and ICPU.UNUSED1 is not the main CPU's there.) */
++#if defined(SPC_CATCHUP) && !defined(SA1_OPCODES)
++#ifdef USE_BLARGG_APU
++#error "SPC_CATCHUP is for the Snes9x 2005 APU (USE_BLARGG_APU=0)"
++#endif
++#include "snes9x.h"
++#include "cpuexec.h"
++
++/* Entries per sync window.  The C loops sync when the ring is full.  The
++ * generated cores record without a bound: every instruction adds at least
++ * one cycle (its opcode fetch), and the HBLANK_END sync point comes every
++ * SNES_CYCLES_PER_SCANLINE (1364) cycles, so at most 1364 entries (about
++ * 230 in practice: every fetch costs at least 6 cycles) are recorded
++ * between two syncs (cpu_gen*.c assert SPC_RING - SPC_RING_SLACK > 1364;
++ * spc_sync_run() aborts on an overrun). */
++#define SPC_RING 4096
++#define SPC_RING_SLACK 16
++
++extern int32_t spc_ring[SPC_RING];
++extern int32_t spc_rb;              /* bias of every entry in the ring */
++
++void spc_sync_run(void);
++
++#define SPC_RP ((int32_t *) (void *) ICPU.UNUSED1)
++#define SPC_RP_SET(p) (ICPU.UNUSED1 = (uint8_t *) (void *) (p))
++
++/* Replay the recorded targets.  Lockstep runs nothing at any of them when
++ * IAPU.APUExecuting is clear (only a sync point can set it again) or when
++ * the SPC700 is already past the last one (the targets increase): then
++ * they are only dropped. */
++static inline void spc_sync(void)
++{
++   int32_t *rp = SPC_RP;
++   if (rp != spc_ring && rp != NULL)
++   {
++      if (IAPU.APUExecuting && APU.Cycles <= (int32_t) ((uint32_t) rp[-1] + (uint32_t) spc_rb))
++         spc_sync_run();
++      else
++         SPC_RP_SET(spc_ring);
++   }
++}
++/* The generated asm core changes its deadline, the bias of the entries it
++ * records: replay the entries recorded with the old one first. */
++static inline void spc_set_bias(int32_t bias)
++{
++   if (bias != spc_rb)
++   {
++      spc_sync();
++      spc_rb = bias;
++   }
++}
++#define SPC_ENTER() do { SPC_RP_SET(spc_ring); spc_rb = 0; } while (0)
++#define SPC_LEAVE() do { spc_sync(); SPC_RP_SET(NULL); } while (0)
++#define SPC_SYNC()  spc_sync()
++/* The lockstep target of the instruction about to start (C loops: bias 0).
++ * Not recorded while IAPU.APUExecuting is clear: lockstep runs nothing then,
++ * and only a sync point (which empties the ring) can set it again. */
++#define SPC_TOP() \
++   do { \
++      if (IAPU.APUExecuting) \
++      { \
++         int32_t *spc_p_ = SPC_RP; \
++         *spc_p_++ = (int32_t) CPU.Cycles; \
++         SPC_RP_SET(spc_p_); \
++         if (spc_p_ == spc_ring + SPC_RING) \
++            spc_sync(); \
++      } \
++   } while (0)
++/* The same in the generated asm core's C glue (entries biased by spc_rb). */
++#define SPC_TOP_BIASED() \
++   do { \
++      int32_t *spc_p_ = SPC_RP; \
++      *spc_p_++ = (int32_t) ((uint32_t) CPU.Cycles - (uint32_t) spc_rb); \
++      SPC_RP_SET(spc_p_); \
++      if (spc_p_ == spc_ring + SPC_RING) \
++         spc_sync(); \
++   } while (0)
++#else
++#define SPC_ENTER() do {} while (0)
++#define SPC_LEAVE() do {} while (0)
++#define SPC_SYNC()  do {} while (0)
++#define SPC_TOP()   APU_EXECUTE()
++#endif
++
++/* Trace builds (0003, -DCPU_TRACE): the SPC700 state at every 65816 port
++ * access, after the sync, as CPU-stream records (types 0x14-0x16, see
++ * spc_catchup.c), with and without SPC_CATCHUP, so a lockstep run compares
++ * the SPC700 state at each port access. */
++#ifdef CPU_TRACE
++void spc_trace_port(uint32_t address);
++#define SPC_TRACE_PORT(a) do { if (frogos_trace_on) spc_trace_port(a); } while (0)
++#else
++#define SPC_TRACE_PORT(a) do {} while (0)
++#endif
++/* Before a 65816-side access to the ports $2140-$217F. */
++#define SPC_PORT(a) do { SPC_SYNC(); SPC_TRACE_PORT(a); } while (0)
++
++#endif

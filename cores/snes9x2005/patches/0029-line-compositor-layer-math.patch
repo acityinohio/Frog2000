@@ -1,0 +1,1674 @@
+Frog2000 0029 (round 9): layer colour math over a sub screen, and fixed colours
+changed line by line under it, on the line compositor.
+
+Yoshi's Island's caves (and one room in six of the game) use $2131 = 24: colour
+math on BG3 and on the backdrop, over a sub screen with BG2, and an HDMA table
+that writes the fixed colour ($2132) through the picture.  Until now
+ - 0016's gate left every line of such a picture to the tile renderer (the
+   general compose was slower than the renderer when it was written), and
+ - 0009/0010 did not defer the flush of a $2132 write while $2131 has layer
+   math, so the picture was drawn in some 210 ranges a frame instead of 30-45.
+One frame of the first cave took about 38 ms in the cost model, 10.6 outside.
+
+Now, in modes 0 and 1:
+ - S9xFlushFixed records the fixed colour of the lines with layer math too.
+   The compositor takes the colour of each line (fr_line_fixed).  A range that
+   goes to the tile renderer after all is split into runs of one colour
+   (sf_fixed_split), as the flushes would have split it.
+ - fr_out_lm is the general compose with two pixels at a time (fr_op2: bit 5
+   of every colour is clear, see BUILD_PIXEL; test/fr/pairops.sh is the exhaustive
+   check); fr_out_s is the same for lines without windows.
+ - The sub screen is painted only under empty main pixels and pixels with math
+   (fr_paint_cm); the math flags are cleared once a line.
+ - The cost clauses for BG math and OBJ math over sub-screen layers are gone.
+In all modes:
+ - sf_update_screen offers a range to the compositor in one piece before it
+   cuts it into strips of 8 lines (only the tile renderer needs strips).
+ - Reads of the beam counters ($2137, $213C, $213D, $213F) no longer force the
+   deferred ranges out: they touch nothing that a renderer reads.
+Modes 2 and 7 keep their code: fr_draw_t moved to fr_draw.h, compiled once with
+the new line loop for modes 0 and 1 and once as it was (fr_draw2 and fr_draw7
+are the same instructions as before).
+
+fr_slots.h (-DFR_SLOTS) holds the pads of the matching
+layout/snes9x2005.order: the functions that grew stand behind the ordered code,
+pads of the old sizes in their places, so that everything else stays where it
+was trained.  A retrained layout replaces both; without -DFR_SLOTS and with the
+old order file the code is correct, only slower.
+
+Tests: FR_DIFF compares also whole ranges against their strips; FR_FUZZ records
+random fixed colours by line, tries BG math without windows, and makes only
+colours BUILD_PIXEL can make (fr_spare_check asserts that of the real ones).
+
+diff -urN a/source/fr_draw.h b/source/fr_draw.h
+--- a/source/fr_draw.h	1970-01-01 00:00:00.000000000 +0000
++++ b/source/fr_draw.h
+@@ -0,0 +1,421 @@
++/* fr_engine.c's line loop, compiled twice (0029): FR_LM 1 (fr_draw01_t) for modes 0 and 1, with layer colour math over
++ * recorded fixed colours and the fr_out_s* / fr_out_l* composes; FR_LM 0 (fr_draw_t) for modes 2 and 7, as before 0029. */
++static FR_AI void FR_DRAW_T(uint32_t starty, uint32_t endy, uint32_t pre, const uint32_t m2)
++{
++   uint32_t y, n, bgs, mainl, subl = 0, math, np_main, np_sub = 0, opt = 0;
++   const fr_pass_t *pm, *ps = NULL;
++   const fr_slot* sl [4];
++   uint32_t row [4];
++   uint32_t bgmath = 0, objmath = 0, bdmath = 0, mixed = 0, gen = 0, plainw = 0, opf = FR_OP_NONE;
++#if FR_LM
++   uint32_t ops = FR_OP_NONE, objonly = 0, m7f = 0, tab = 0, vary = 0, cov = 0;
++#else
++   uint32_t ops = FR_OP_NONE, objonly = 0, m7f = 0;
++#endif
++   const fr_optc_t* oc [4] = { NULL, NULL, NULL, NULL };
++   const uint8_t* mkm [5] = { NULL, NULL, NULL, NULL, NULL };
++   const uint8_t* mks [5] = { NULL, NULL, NULL, NULL, NULL };
++   const uint8_t* mko = NULL;
++   uint32_t wm = 0, ws = 0; /* layers with a main / sub window mask */
++   fr_ctx k;
++   const uint16_t* const cols = IPPU.ScreenColors;
++
++   if (++fr_ep == 0)
++   {
++      /* wrapped: no slot may look checked in this band */
++      for (n = 0; n < 8; n++)
++         fr_a.slot [n >> 1][n & 1].key = 0;
++      fr_g.s.oc [0].ep = fr_g.s.oc [1].ep = 0;
++   }
++   if (PPU.ForcedBlanking)
++   {
++      /* the renderer's forced-blank fill (measured cheaper here) */
++      const uint32_t black = BLACK | (BLACK << 16);
++      for (y = starty; y <= endy; y++)
++      {
++         uint32_t* p = (uint32_t*) (GFX.Screen + y * 1024);
++         uint32_t i;
++         for (i = 0; i < 128; i += 4)
++            p [i] = p [i + 1] = p [i + 2] = p [i + 3] = black;
++      }
++      return;
++   }
++
++   math = fr_math_path();
++   mainl = fr_layers(0);
++   if (m2 == 2)
++      mainl &= 0x11; /* mode 7: BG1 and OBJ (fr_reason7) */
++   k.sub = 0;
++   k.B = k.I = NULL;
++   k.bw = k.iw = FR_H;
++   k.bdnone = 0;
++   if (math)
++   {
++      GFX.FixedColour = BUILD_PIXEL(IPPU.XB [PPU.FixedColourRed], IPPU.XB [PPU.FixedColourGreen], IPPU.XB [PPU.FixedColourBlue]);
++      subl = fr_layers(1);
++      if (m2 == 2)
++         subl &= 0x11;
++   }
++
++   /* windows (r10) */
++   fr_nwm = 1;
++   for (n = 0; n < 5; n++)
++   {
++      if (mainl & (1u << n))
++      {
++         const uint8_t* m = fr_mask(&IPPU.Clip [0], n, n == 4);
++         if (m == FR_MNONE)
++            mainl &= ~(1u << n);
++         else if (m)
++         {
++            mkm [n] = m;
++            wm |= 1u << n;
++         }
++      }
++      if (subl & (1u << n))
++      {
++         const uint8_t* m = fr_mask(&IPPU.Clip [1], n, n == 4);
++         if (m == FR_MNONE)
++            subl &= ~(1u << n);
++         else if (m)
++         {
++            mks [n] = m;
++            ws |= 1u << n;
++         }
++      }
++   }
++   mko = (mainl & 0x10) ? mkm [4] : mks [4]; /* equal when on both (fr_reason) */
++   if (IPPU.Clip [0].Count [5])
++   {
++      const uint8_t* m = fr_mask(&IPPU.Clip [0], 5, 0);
++      k.c0 = 1;
++      if (m == FR_MNONE)
++         k.iw = 0;
++      else
++         k.I = m;
++   }
++   else
++      k.c0 = 0;
++
++   if (math)
++   {
++      if (IPPU.Clip [1].Count [5])
++      {
++         const uint8_t* m = fr_mask(&IPPU.Clip [1], 5, 0);
++         if (m == FR_MNONE)
++            k.bw = 0;
++         else
++            k.B = m;
++      }
++      bgmath = mainl & GFX.r2131 & 0x0f;
++      objmath = (mainl & GFX.r2131 & 0x10) ? 1 : 0;
++      bdmath = (GFX.r2131 & 0x20) ? 1 : 0;
++      mixed = bgmath && bgmath != (mainl & 0x0f);
++      k.cols = cols;
++      k.F = fr_a.F + FR_PAD;
++      k.S = fr_a.S + FR_PAD;
++      k.M = fr_a.M + FR_PAD;
++      k.back = cols [0];
++      k.fixed = (uint16_t) GFX.FixedColour;
++      k.bdop = GFX.r2131 & 0xc0;
++      k.objmath = objmath;
++      k.mixed = mixed;
++      k.bgall = bgmath && !mixed;
++      k.bdmath = bdmath;
++      k.bdnone = k.c0 && bdmath && k.bdop == 0 && k.back == 0;
++      /* the sub screen is read under math pixels, backdrop math, and the
++       * main-screen pre-fill outside the colour window */
++      k.sub = subl && (bdmath || bgmath || objmath || k.c0);
++      k.bds = k.sub && bdmath;
++      /* SelectTileRenderer(false) */
++      switch (k.bdop)
++      {
++      case 0x00:
++         opf = ops = FR_OP_ADD;
++         k.out = fr_out_gadd;
++         break;
++      case 0x40:
++         /* FixedAdd1_2 (no sub screen without $2130 bit 1): only sub depth 1 */
++         opf = (GFX.r2130 & 2) ? FR_OP_ADD : FR_OP_ADD1_2;
++         ops = (GFX.r2130 & 2) ? FR_OP_ADD1_2 : FR_OP_NONE;
++         k.out = (GFX.r2130 & 2) ? fr_out_gadd_h : fr_out_gfadd_h;
++         break;
++      case 0x80:
++         opf = ops = FR_OP_SUB;
++         k.out = fr_out_gsub;
++         break;
++      default:
++         opf = (GFX.r2130 & 2) ? FR_OP_SUB : FR_OP_SUB1_2;
++         ops = (GFX.r2130 & 2) ? FR_OP_SUB1_2 : FR_OP_NONE;
++         k.out = (GFX.r2130 & 2) ? fr_out_gsub_h : fr_out_gfsub_h;
++         break;
++      }
++      k.opf = opf;
++      k.ops = ops;
++#ifdef FR_M7
++      if (m2 == 2)
++      {
++         /* BG1: DrawBGMode7Background16Add/Add1_2/Sub/Sub1_2, whatever
++          * $2130 bit 1: the fixed colour in full, a sub pixel halved */
++         /* FR_OP_ADD, ADD1_2, SUB, SUB1_2 are 0..3: $2131 bits 7-6 name the sub-pixel op, bit 7 the fixed one */
++         k.ops7 = k.bdop >> 6;
++         k.opf7 = k.ops7 & FR_OP_SUB;
++      }
++#endif
++      if (!k.sub && !k.B && !k.bw)
++         plainw = 1; /* no sub pixel, sub depth 0 everywhere: no math anywhere */
++      else if (!(bdmath | bgmath | objmath) && !(k.c0 && k.sub))
++         plainw = 1;
++      else if (k.c0 || k.B || !k.bw || bgmath || objmath)
++         gen = 1;  /* else: backdrop math only, fr_out_bd */
++      if (!plainw)
++      {
++         if (k.bds || ((bgmath | objmath) && (k.B || k.bw)))
++            fr_cols_check(cols);
++         if (k.bds)
++            fr_t2_band(&k);
++#if FR_LM
++         if (m2 == 1 && gen && (bgmath | objmath) && (k.B || k.bw))
++#else
++         if (m2 != 2 && gen && (bgmath | objmath) && (k.B || k.bw))
++#endif
++            fr_tf_band(&k, opf);
++         if (!gen)
++            k.out = fr_out_bd;
++#ifdef FR_M7
++         else if (m2 == 2)
++            k.out = fr_out_g7; /* r12: no table, objonly or bit-7 paths */
++#endif
++         /* r11: math only on OBJ palettes 4-7 and no main colour window:
++          * every other pixel is its colour, or the backdrop's (fr_pg) */
++         objonly = m2 != 2 && gen && !bgmath && !bdmath && !k.c0;
++         /* r11: no sub screen, no main colour window, every or no main BG
++          * layer with math: one table per side of the sub colour window */
++#if FR_LM
++         if (gen && !objonly && (k.c0 || k.B || !k.bw))
++            k.out = fr_lm_out(k.bdop, 1);
++         if (gen && !objonly && !k.c0 && !k.B && k.bw)
++         {
++            k.out = fr_lm_out(k.bdop, 0);
++            if (!mixed)
++               memset(fr_a.M, bgmath ? 0xff : 0, FR_LW);
++         }
++         if (m2 == 0)
++            tab = gen && !objonly && !k.sub && !k.c0 && (k.B || k.bw);
++         /* 0029: lines recorded with their own fixed colour (S9xFlushFixed):
++          * by line below */
++         vary = m2 == 0 && (bgmath | objmath) && starty < S9xFixedFrom;
++#endif
++         if (m2 != 2 && gen && !objonly && !k.sub && !k.c0 && (k.B || k.bw) &&
++#if FR_LM
++             (endy - starty >= 2 || fr_ti_key(&k, opf) == fr_g.s.tikey) && !vary)
++#else
++             (endy - starty >= 2 || fr_ti_key(&k, opf) == fr_g.s.tikey))
++#endif
++         {
++            /* (a table costs about two lines of the general compose: not
++             * remade for a band of one or two lines, e.g. a fixed colour
++             * changed by HDMA every line) */
++            if (!(k.bds || ((bgmath | objmath) && (k.B || k.bw))))
++               fr_cols_check(cols); /* backdrop math only */
++            fr_ti_band(&k, opf);
++            k.out = fr_out_tab;
++            FR_COUNT(fr_st_tab += endy - starty + 1);
++         }
++      }
++      FR_COUNT(fr_st_math += endy - starty + 1);
++      FR_COUNT(subl ? (fr_st_sub += endy - starty + 1) : 0);
++      FR_COUNT((bgmath || objmath) ? (fr_st_lmath += endy - starty + 1) : 0);
++      FR_COUNT(mixed ? (fr_st_mixed += endy - starty + 1) : 0);
++      FR_COUNT(objmath ? (fr_st_objmath += endy - starty + 1) : 0);
++      FR_COUNT(bdmath ? (fr_st_bdmath += endy - starty + 1) : 0);
++   }
++   else
++   {
++      plainw = 1;
++      FR_COUNT(fr_st_plain += endy - starty + 1);
++   }
++   FR_COUNT(gen ? (fr_st_gen += endy - starty + 1) : 0);
++#ifdef FR_STATSGATE
++   if (gen)
++      fr_st_genh [k.sub | k.c0 << 1 | mixed << 2 | bdmath << 3 | (k.B != NULL) << 4 | (k.bw != 0) << 5 | (bgmath != 0) << 6 |
++                  (objmath != 0) << 7 | objonly << 8 | (k.out == fr_out_tab) << 9] += endy - starty + 1;
++#endif
++   FR_COUNT((wm | ws | k.c0 | (k.B != NULL) | !k.bw) ? (fr_st_win += endy - starty + 1) : 0);
++
++   bgs = (mainl | subl) & 0x0f;
++   if (m2 == 2)
++   {
++      FR_COUNT(fr_st_m7 += endy - starty + 1);
++      FR_COUNT(plainw ? 0 : (fr_st_m7bad += endy - starty + 1)); /* r12: math lines (fr_out_g7, fr_out_bd) */
++      bgs = 0;
++      np_main = np_sub = 0;
++      pm = ps = NULL;
++      /* the fused lines (fr_m7_cline): BG1 on the main screen without a
++       * window mask, no colour math and no main colour window (so no sub
++       * screen either: fr_out_plain's lines) */
++      m7f = plainw && !k.c0 && (mainl & 1) && !mkm [0];
++   }
++   else
++   {
++   for (n = 0; n < 4; n++)
++      if (bgs & (1u << n))
++      {
++         fr_bg_begin(n);
++         FR_COUNT(fr_bg [n].t16 ? (fr_st_t16 += endy - starty + 1) : 0);
++      }
++   if (m2)
++   {
++      opt = bgs & 3;
++      FR_COUNT(fr_st_opt += endy - starty + 1);
++   }
++   FR_COUNT(PPU.BG3Priority && (bgs & 4) ? (fr_st_bg3p += endy - starty + 1) : 0);
++   np_main = fr_passes_c(0, mainl, &pm);
++   if (k.sub)
++      np_sub = fr_passes_c(1, subl, &ps);
++   }
++#if FR_LM
++   /* which main pixels the sub screen is read under: the empty ones (1), and
++    * the BG math ones (2); 0: any */
++   if (m2 == 0)
++      cov = k.out == fr_out_bd ? 1 : gen && mixed && !objmath ? 2 : 0;
++#endif
++
++   for (y = starty; y <= endy; y++)
++   {
++      uint16_t* const out = (uint16_t*) (GFX.Screen + y * 1024);
++#if FR_LM
++
++      if (vary && ((uint16_t) FixedColourAt(y) != k.fixed || y == starty))
++         fr_line_fixed(&k, y, endy, opf, tab, (bgmath | objmath) && (k.B || k.bw), cols);
++#endif
++
++      for (n = 0; n < 4; n++)
++         if (bgs & (1u << n))
++         {
++            if (m2 == 1)
++               oc [n] = fr_opt_build(n, y);
++            else
++               sl [n] = fr_bg_line(n, y, &row [n]);
++         }
++      if (m2 != 2 && pre && y == starty)
++      {
++         /* a candidate of the sparse clause (fr_band): measure */
++         uint32_t cnt = 0;
++         for (n = 0; n < 4; n++)
++            if (!(bgs & (1u << n)))
++               ;
++            else if (m2)
++            {
++               /* (r11 fix: was read for layers not drawn, oc [n] NULL) */
++               uint32_t i;
++               for (i = 0; i < oc [n]->n; i++)
++                  cnt += oc [n]->c [i].cls != 0xff;
++            }
++            else
++               cnt += sl [n]->start [8];
++         FR_COUNT(fr_st_dense [cnt >> 3]++);
++         if (cnt < FR_DENSE)
++            fr_g.s.sparse [(starty >> 3) & 31] = FR_PROBE;
++      }
++      fr_obj.any = 0;
++      if (((mainl | (k.sub ? subl : 0)) & 0x10) && GFX.OBJLines [y].OBJ [0].Sprite >= 0)
++      {
++         fr_obj_line(y, mko);
++         FR_COUNT(fr_st_objlines++);
++      }
++
++      if (m2 == 2 && m7f && !((mainl & 0x10) && (fr_obj.any & 1)))
++      {
++         fr_m7_cline(out, y, cols, (mainl & 0x10) && fr_obj.any);
++         FR_COUNT(fr_st_m7f++);
++         if (fr_obj.any)
++            fr_obj_clear();
++         continue;
++      }
++      if (m2 == 2)
++      {
++         if (gen)
++            fr_screen7m(fr_a.F, fr_a.M, y, mainl, mkm [0], bgmath, objmath);
++         else
++            fr_screen7(fr_a.F, y, mainl, mkm [0]);
++      }
++      else if (m2)
++         fr_screen2(fr_a.F, mixed ? fr_a.M : NULL, pm, np_main, 0, wm ? mkm : NULL, oc, bgmath);
++      else
++         fr_screen(fr_a.F, mixed ? fr_a.M : NULL, pm, np_main, sl, row, bgmath, 0, wm ? mkm : NULL);
++      if (objonly)
++      {
++         /* r11: the line's colours, then the OBJ math pixels over the sub
++          * screen, which is painted only for a line that has them */
++         uint32_t lo, hi;
++         fr_out_plain((uint32_t*) out, (const uint32_t*) (fr_a.F + FR_PAD), cols);
++         if (fr_obj.any && fr_obj_mrange(&lo, &hi))
++         {
++            if (k.sub)
++            {
++               if (m2 == 2)
++                  fr_screen7(fr_a.S, y, subl, mks [0]);
++               else if (m2)
++                  fr_screen2(fr_a.S, NULL, ps, np_sub, 0, ws ? mks : NULL, oc, 0);
++               else
++                  fr_screen(fr_a.S, NULL, ps, np_sub, sl, row, 0, 0, ws ? mks : NULL);
++            }
++            fr_obj_fix(out, &k, lo, hi, opf, ops);
++            FR_COUNT(fr_st_objfix++);
++         }
++         FR_COUNT(fr_st_objonly++);
++      }
++      else
++      {
++      if (k.sub) /* with backdrop math only, S is read only where F is empty */
++      {
++         if (m2 == 2)
++            fr_screen7(fr_a.S, y, subl, mks [0]);
++         else if (m2)
++            fr_screen2(fr_a.S, NULL, ps, np_sub, k.out == fr_out_bd, ws ? mks : NULL, oc, 0);
++         else
++#if FR_LM
++            fr_screen(fr_a.S, NULL, ps, np_sub, sl, row, 0, cov, ws ? mks : NULL);
++#else
++            fr_screen(fr_a.S, NULL, ps, np_sub, sl, row, 0, k.out == fr_out_bd, ws ? mks : NULL);
++#endif
++      }
++
++      if (plainw)
++      {
++         if (k.c0)
++            fr_out_plainw((uint32_t*) out, (const uint32_t*) (fr_a.F + FR_PAD), cols, k.I, k.iw);
++         else
++            fr_out_plain((uint32_t*) out, (const uint32_t*) (fr_a.F + FR_PAD), cols);
++      }
++      else
++      {
++         const uint32_t fy = FixedColourAt(y);
++         uint16_t bdf; /* backdrop over sub depth 1 */
++         switch (k.bdop)
++         {
++         case 0xc0:
++         case 0x80:
++            bdf = (uint16_t) COLOR_SUB(k.back, fy);
++            break;
++         case 0x40:
++            bdf = COLOR_ADD(k.back, fy);
++            break;
++         default:
++            bdf = k.back != 0 ? COLOR_ADD(k.back, fy) : (uint16_t) fy;
++            break;
++         }
++         k.bdf = bdmath ? bdf : k.back;
++         k.bp = k.bdf * 0x10001u;
++         k.bp1 = k.bdnone ? BLACK * 0x10001u : k.bp;
++         k.bp0 = k.bdnone ? BLACK * 0x10001u : k.back * 0x10001u;
++         fr_t2 [0] = k.bdf;
++         fr_g.s.ti [0] = k.bdf;
++         k.out(out, &k);
++      }
++      }
++      if (fr_obj.any)
++         fr_obj_clear();
++   }
++}
+diff -urN a/source/fr_engine.c b/source/fr_engine.c
+--- a/source/fr_engine.c
++++ b/source/fr_engine.c
+@@ -508,6 +508,9 @@
+    uint32_t   pkey [2];     /* fr_passes_c: layers | BG3 priority << 5 | 1 << 6 | mode 2 << 7 */
+    uint32_t   pn [2];
+    fr_pass_t  pp [2][12];
++   uint32_t   whole;        /* 0029: 1 while sf_update_screen (gfx.c) offers a range over several strips at once;
++                             * 2: the compositor declined, nothing is drawn (S9xUpdateScreenRange only made the
++                             * set-up the strips make again) */
+ } fr_state_t;
+ 
+ static union
+@@ -516,6 +519,7 @@
+    uint8_t    raw [16384];
+ } fr_g __attribute__((aligned(4)));
+ 
++#define sf_whole fr_g.s.whole
+ typedef char fr_state_fits [sizeof(fr_state_t) < 16384 && sizeof(fr_g) == 16384 ? 1 : -1];
+ 
+ #define fr_a   fr_g.s.a
+@@ -1333,6 +1337,37 @@
+    }
+ }
+ 
++/* 0029: as fr_paint_c for a line with mixed BG math and no OBJ math: the sub
++ * screen is read under the empty main pixels and under those with the math
++ * flag (M: 0 or 0xff for every opaque BG pixel, 0 for OBJ). */
++static void fr_paint_cm(uint8_t* L, const fr_col* c, const fr_col* e, uint32_t row, uint32_t cls)
++{
++   const int32_t r = (cls & 2) ? -(int32_t) row : (int32_t) row;
++   uint8_t* const base = L + FR_PAD;
++   const uint8_t* const fb = fr_a.F + FR_PAD;
++   const uint8_t* const mb = fr_a.M + FR_PAD;
++   for (; c != e; c++)
++   {
++      const uint8_t* bp;
++      uint8_t* d;
++      const uint32_t f0 = fr_ld(fb + c->x), f1 = fr_ld(fb + c->x + 4);
++      if (((((f0 & FR_L) + FR_L) | f0) & (((f1 & FR_L) + FR_L) | f1) & ~fr_ld(mb + c->x) & ~fr_ld(mb + c->x + 4) & FR_H) == FR_H)
++         continue;
++      bp = c->p + r;
++      d = base + c->x;
++      if (cls & 1)
++      {
++         fr_put(d, fr_rev(fr_lda(bp + 4)), c->pal);
++         fr_put(d + 4, fr_rev(fr_lda(bp)), c->pal);
++      }
++      else
++      {
++         fr_put(d, fr_lda(bp), c->pal);
++         fr_put(d + 4, fr_lda(bp + 4), c->pal);
++      }
++   }
++}
++
+ /* r11: the offset-per-tile columns of priority pri (fr_opt_build), in
+  * place (each column's pointer holds its row); ML, cover: as fr_paint_m,
+  * fr_paint_c.  Mode 2 layers have no window mask (fr_reason). */
+@@ -1637,14 +1672,27 @@
+                       const uint8_t* const* mk, const fr_optc_t* const* oc, const uint32_t m2)
+ {
+    uint32_t i;
++   uint8_t* const ML0 = ML;
+    {
+       uint32_t* q = (uint32_t*) (L + FR_PAD);
+       for (i = 0; i < 64; i += 8)
+          q [i] = q [i + 1] = q [i + 2] = q [i + 3] = q [i + 4] = q [i + 5] = q [i + 6] = q [i + 7] = 0;
++      if (m2 == 0 && ML)
++      {
++         /* 0029: no math flag yet: the layers under the first math layer
++          * that has a tile on the line need not clear theirs.  (The pad
++          * bytes are never read back as flags of a pixel.) */
++         q = (uint32_t*) ML;
++         for (i = 0; i < 72; i += 8)
++            q [i] = q [i + 1] = q [i + 2] = q [i + 3] = q [i + 4] = q [i + 5] = q [i + 6] = q [i + 7] = 0;
++         ML = NULL;
++      }
+    }
+    for (i = 0; i < np; i++)
+    {
+       const uint32_t n = p [i].layer;
++      if (m2 == 0 && n < 4 && ((bgmath >> n) & 1))
++         ML = ML0;
+       if (n == 4)
+       {
+          if (fr_obj.any & (1u << p [i].pri))
+@@ -1674,6 +1722,8 @@
+                else if (ML)
+                   fr_paint_m(L, ML, &s->cols [s->start [c]], &s->cols [s->start [c + 1]], row [n], c,
+                              (bgmath >> n) & 1 ? 0xffffffffu : 0);
++               else if (cover == 2)
++                  fr_paint_cm(L, &s->cols [s->start [c]], &s->cols [s->start [c + 1]], row [n], c);
+                else if (cover)
+                   fr_paint_c(L, &s->cols [s->start [c]], &s->cols [s->start [c + 1]], row [n], c);
+                else
+@@ -1966,6 +2016,122 @@
+    return b ? k->bdf : k->back;
+ }
+ 
++/* 0029: colour pairs (two RGB565 pixels as BUILD_PIXEL makes them: bit 5
++ * clear) through the operation at once, equal to fr_op on each half
++ * (test/fr/pairops.c: exhaustive by field). */
++#define FR_PH 0x84108410u /* the top bit of every colour field */
++static FR_AI uint32_t fr_op2(uint32_t op, uint32_t a, uint32_t b)
++{
++   uint32_t s, x, c;
++   switch (op)
++   {
++   case FR_OP_ADD:
++      s = (a & ~FR_PH) + (b & ~FR_PH);
++      x = a ^ b;
++      c = ((a & b) | (x & s)) & FR_PH;   /* carries out of the fields */
++      s = (s ^ (x & FR_PH)) | ((c << 1) - (c >> 4));
++      return s | (s & 0x04000400u) >> 5;
++   case FR_OP_SUB:
++      s = (a | FR_PH) - (b & ~FR_PH);
++      x = ~(a ^ b);
++      c = ((a & ~b) | (x & s)) & FR_PH;  /* fields without a borrow */
++      s = (s ^ (x & FR_PH)) & ((c << 1) - (c >> 4));
++      return s | (s & 0x04000400u) >> 5;
++   case FR_OP_ADD1_2:
++      return ((a & 0xf7def7deu) >> 1) + ((b & 0xf7def7deu) >> 1) + (a & b & 0x08210821u);
++   default:
++      return fr_pk(fr_op(op, (uint16_t) a, (uint16_t) b), fr_op(op, (uint16_t) (a >> 16), (uint16_t) (b >> 16)));
++   }
++}
++
++/* The general colour-math line (fr_pg's pixels): words without an effective
++ * math pixel and without an empty one as fr_out_plain, empty words as
++ * fr_out_bd, pairs of math pixels as pairs (fr_op2), the rest by pixel. */
++static FR_AI void fr_out_lm(uint16_t* out, const fr_ctx* k, uint32_t opf, uint32_t ops)
++{
++   const uint8_t* const cb = (const uint8_t*) k->cols;
++   const uint8_t* const tb = (const uint8_t*) fr_t2;
++   const uint32_t* F = (const uint32_t*) k->F;
++   const uint32_t* const e = F + 64;
++   const uint32_t fixed = k->fixed;
++   uint32_t* o = (uint32_t*) out;
++   uint32_t i = 0; /* byte offset into S, M, B, I */
++   do
++   {
++      const uint32_t fw = *F++;
++      const uint32_t z = (((fw & FR_L) + FR_L) | fw) & FR_H; /* bit 7: lane opaque */
++      uint32_t mm = 0, sw, zs, bw, act, h;
++      if (k->mixed)
++         mm = *(const uint32_t*) (k->M + i) & z & ~fw;
++      else if (k->bgall)
++         mm = z & ~fw;
++      if (k->objmath)
++         mm |= fw & (fw << 1) & FR_H; /* OBJ palettes 4-7 */
++      if (z == FR_H && !mm)
++      {
++         FR_PUT4(o, cb, fw);
++         goto next;
++      }
++      sw = k->sub ? *(const uint32_t*) (k->S + i) : 0;
++      zs = (((sw & FR_L) + FR_L) | sw) & FR_H; /* sub pixels */
++      bw = k->B ? *(const uint32_t*) (k->B + i) & FR_H : k->bw;
++      if (!fw && !k->c0)
++      {
++         if (!k->bdmath)
++         {
++            o [0] = o [1] = k->bp0;
++            goto next;
++         }
++         if (bw == FR_H)
++         {
++            if (!sw)
++               o [0] = o [1] = k->bp1;
++            else
++               FR_PUT4(o, tb, sw);
++            goto next;
++         }
++      }
++      act = mm & (zs | bw);
++      if (z == FR_H && !act)
++      {
++         FR_PUT4(o, cb, fw);
++         goto next;
++      }
++      {
++         uint32_t f = fw, s = sw, iw = k->I ? *(const uint32_t*) (k->I + i) & FR_H : k->iw;
++         for (h = 0; h < 2; h++)
++         {
++            const uint32_t a2 = act & 0x8080, s2 = zs & 0x8080, z2 = z >> (h << 4) & 0x8080;
++            if (a2 == 0x8080 && (opf == ops || s2 == 0x8080 || !s2))
++            {
++               const uint32_t a = fr_pk(FR_CB(cb, (f << 1) & 0x1fe), FR_CB(cb, (f >> 7) & 0x1fe));
++               uint32_t s0 = FR_CB(cb, (s << 1) & 0x1fe), s1 = FR_CB(cb, (s >> 7) & 0x1fe);
++               if (!(s & 0xff))
++                  s0 = fixed;
++               if (!(s & 0xff00))
++                  s1 = fixed;
++               s0 = fr_pk(s0, s1);
++               o [h] = opf == ops || s2 ? fr_op2(ops, a, s0) : fr_op2(opf, a, s0);
++            }
++            else if (z2 == 0x8080 && !a2)
++               o [h] = fr_pk(FR_CB(cb, (f << 1) & 0x1fe), FR_CB(cb, (f >> 7) & 0x1fe));
++            else
++            {
++               const uint32_t c0 = fr_pg(k, f & 0xff, act & 0x80, s & 0xff, bw & 0x80, iw & 0x80, opf, ops);
++               const uint32_t c1 = fr_pg(k, (f >> 8) & 0xff, act & 0x8000, (s >> 8) & 0xff, bw & 0x8000, iw & 0x8000, opf, ops);
++               o [h] = fr_pk(c0, c1);
++            }
++            f >>= 16; s >>= 16; iw >>= 16;
++            act >>= 16; zs >>= 16; bw >>= 16;
++         }
++      }
++   next:
++      o += 2;
++      i += 4;
++   } while (F != e);
++}
++
++/* The general line of mode 2 (r10; its table: fr_tf_band). */
+ static FR_AI void fr_out_gen(uint16_t* out, const fr_ctx* k, uint32_t opf, uint32_t ops)
+ {
+    const uint8_t* const cb = (const uint8_t*) k->cols;
+@@ -2139,12 +2305,131 @@
+ }
+ #endif
+ 
++/* One pair of fr_out_s where the halving operation meets a sub pixel in one
++ * lane and the fixed colour in the other. */
++static uint32_t __attribute__((noinline)) fr_mix2(uint32_t a, uint32_t b, uint32_t s, uint32_t opf, uint32_t ops)
++{
++   const uint16_t c0 = fr_op((s & 0xff) ? ops : opf, (uint16_t) a, (uint16_t) b);
++   const uint16_t c1 = fr_op((s & 0xff00) ? ops : opf, (uint16_t) (a >> 16), (uint16_t) (b >> 16));
++   return fr_pk(c0, c1);
++}
++
++/* The colours of one pair of index lanes f over s: ScreenColors of an opaque
++ * lane, the backdrop's (fr_t2 of the sub index, or back) of an empty one. */
++static FR_AI uint32_t fr_pair(uint32_t f, uint32_t s, const uint8_t* cb, const uint8_t* tb)
++{
++   const uint32_t c0 = (f & 0xff) ? FR_CB(cb, (f << 1) & 0x1fe) : FR_CB(tb, (s << 1) & 0x1fe);
++   const uint32_t c1 = (f & 0xff00) ? FR_CB(cb, (f >> 7) & 0x1fe) : FR_CB(tb, (s >> 7) & 0x1fe);
++   return fr_pk(c0, c1);
++}
++
++/* 0029: fr_out_lm without a window (no main colour window, sub depth 1
++ * everywhere): every flagged pixel has math, over its sub pixel or the fixed
++ * colour.  fr_a.M holds the flags of every opaque BG pixel here (fr_draw_t
++ * fills it when they are uniform). */
++static FR_AI void fr_out_s(uint16_t* out, const fr_ctx* k, uint32_t opf, uint32_t ops)
++{
++   const uint8_t* const cb = (const uint8_t*) k->cols;
++   const uint8_t* const tb = (const uint8_t*) fr_t2;
++   const uint32_t* F = (const uint32_t*) k->F;
++   const uint32_t* const e = F + 64;
++   const uint32_t* M = (const uint32_t*) k->M;
++   const uint32_t* S = (const uint32_t*) (k->sub ? k->S : FR_MNONE);
++   const uint32_t fixed = k->fixed, bp = k->bp, objm = k->objmath ? FR_H : 0;
++   const uint32_t bdm = k->bds ? 0xffffffffu : 0; /* no backdrop math over sub pixels: t2 [0] for all */
++   uint32_t* o = (uint32_t*) out;
++   do
++   {
++      const uint32_t fw = *F;
++      uint32_t z, mm, sw, f, h;
++      if (!fw)
++      {
++         sw = *S & bdm;
++         if (!sw)
++            o [0] = o [1] = bp;
++         else
++            FR_PUT4(o, tb, sw);
++         goto next;
++      }
++      z = ((fw & FR_L) + FR_L) | fw;
++      mm = ((*M & z & ~fw) | (fw & (fw << 1) & objm)) & FR_H;
++      z = ~z & FR_H; /* empty lanes */
++      if (!(z | mm))
++      {
++         FR_PUT4(o, cb, fw);
++         goto next;
++      }
++      sw = *S;
++      f = fw;
++      for (h = 0; h < 2; h++)
++      {
++         const uint32_t m2 = mm & 0x8080;
++         uint32_t a;
++         if (z & 0x8080)
++            a = fr_pair(f, sw & bdm, cb, tb);
++         else
++            a = fr_pk(FR_CB(cb, (f << 1) & 0x1fe), FR_CB(cb, (f >> 7) & 0x1fe));
++         if (m2)
++         {
++            uint32_t s0 = FR_CB(cb, (sw << 1) & 0x1fe), s1 = FR_CB(cb, (sw >> 7) & 0x1fe), r;
++            if (!(sw & 0xff))
++               s0 = fixed;
++            if (!(sw & 0xff00))
++               s1 = fixed;
++            s0 = fr_pk(s0, s1);
++            if (opf == ops)
++               r = fr_op2(ops, a, s0);
++            else if (!(sw & 0xffff))
++               r = fr_op2(opf, a, s0);
++            else if ((sw & 0xff) && (sw & 0xff00))
++               r = fr_op2(ops, a, s0);
++            else
++               r = fr_mix2(a, s0, sw, opf, ops);
++            if (m2 == 0x8080)
++               a = r;
++            else if (m2 & 0x80)
++               a = (a & 0xffff0000u) | (r & 0xffff);
++            else
++               a = (a & 0xffff) | (r & 0xffff0000u);
++         }
++         o [h] = a;
++         f >>= 16; sw >>= 16; mm >>= 16; z >>= 16;
++      }
++   next:
++      F++; M++; S++;
++      o += 2;
++   } while (F != e);
++}
++
++static void fr_out_sadd(uint16_t* out, const fr_ctx* k) { fr_out_s(out, k, FR_OP_ADD, FR_OP_ADD); }
++static void fr_out_sadd_h(uint16_t* out, const fr_ctx* k) { fr_out_s(out, k, FR_OP_ADD, FR_OP_ADD1_2); }
++static void fr_out_sfadd_h(uint16_t* out, const fr_ctx* k) { fr_out_s(out, k, FR_OP_ADD1_2, FR_OP_NONE); }
++static void fr_out_ssub(uint16_t* out, const fr_ctx* k) { fr_out_s(out, k, FR_OP_SUB, FR_OP_SUB); }
++static void fr_out_ssub_h(uint16_t* out, const fr_ctx* k) { fr_out_s(out, k, FR_OP_SUB, FR_OP_SUB1_2); }
++static void fr_out_sfsub_h(uint16_t* out, const fr_ctx* k) { fr_out_s(out, k, FR_OP_SUB1_2, FR_OP_NONE); }
+ static void fr_out_gadd(uint16_t* out, const fr_ctx* k) { fr_out_gen(out, k, FR_OP_ADD, FR_OP_ADD); }
+ static void fr_out_gadd_h(uint16_t* out, const fr_ctx* k) { fr_out_gen(out, k, FR_OP_ADD, FR_OP_ADD1_2); }
+ static void fr_out_gfadd_h(uint16_t* out, const fr_ctx* k) { fr_out_gen(out, k, FR_OP_ADD1_2, FR_OP_NONE); }
+ static void fr_out_gsub(uint16_t* out, const fr_ctx* k) { fr_out_gen(out, k, FR_OP_SUB, FR_OP_SUB); }
+ static void fr_out_gsub_h(uint16_t* out, const fr_ctx* k) { fr_out_gen(out, k, FR_OP_SUB, FR_OP_SUB1_2); }
+ static void fr_out_gfsub_h(uint16_t* out, const fr_ctx* k) { fr_out_gen(out, k, FR_OP_SUB1_2, FR_OP_NONE); }
++static void fr_out_ladd(uint16_t* out, const fr_ctx* k) { fr_out_lm(out, k, FR_OP_ADD, FR_OP_ADD); }
++static void fr_out_ladd_h(uint16_t* out, const fr_ctx* k) { fr_out_lm(out, k, FR_OP_ADD, FR_OP_ADD1_2); }
++static void fr_out_lfadd_h(uint16_t* out, const fr_ctx* k) { fr_out_lm(out, k, FR_OP_ADD1_2, FR_OP_NONE); }
++static void fr_out_lsub(uint16_t* out, const fr_ctx* k) { fr_out_lm(out, k, FR_OP_SUB, FR_OP_SUB); }
++static void fr_out_lsub_h(uint16_t* out, const fr_ctx* k) { fr_out_lm(out, k, FR_OP_SUB, FR_OP_SUB1_2); }
++static void fr_out_lfsub_h(uint16_t* out, const fr_ctx* k) { fr_out_lm(out, k, FR_OP_SUB1_2, FR_OP_NONE); }
++
++/* the compose function of a general line ($2131 & 0xc0, $2130 bit 1) */
++static void (*fr_lm_out(uint32_t bdop, uint32_t win)) (uint16_t* out, const fr_ctx* k)
++{
++   const uint32_t s = GFX.r2130 & 2;
++   if (!win)
++      return bdop == 0 ? fr_out_sadd : bdop == 0x40 ? (s ? fr_out_sadd_h : fr_out_sfadd_h) :
++             bdop == 0x80 ? fr_out_ssub : (s ? fr_out_ssub_h : fr_out_sfsub_h);
++   return bdop == 0 ? fr_out_ladd : bdop == 0x40 ? (s ? fr_out_ladd_h : fr_out_lfadd_h) :
++          bdop == 0x80 ? fr_out_lsub : (s ? fr_out_lsub_h : fr_out_lfsub_h);
++}
+ 
+ /* The layer pixels over the fixed colour, fr_g.s.tf [i] = opf (ScreenColors
+  * [i], GFX.FixedColour), remade when its key (opf, the fixed colour) or the
+@@ -2627,387 +2912,39 @@
+ #error FR_M7 needs FR_M2 and M7_ASM
+ #endif
+ 
+-static FR_AI void fr_draw_t(uint32_t starty, uint32_t endy, uint32_t pre, const uint32_t m2)
+-{
+-   uint32_t y, n, bgs, mainl, subl = 0, math, np_main, np_sub = 0, opt = 0;
+-   const fr_pass_t *pm, *ps = NULL;
+-   const fr_slot* sl [4];
+-   uint32_t row [4];
+-   uint32_t bgmath = 0, objmath = 0, bdmath = 0, mixed = 0, gen = 0, plainw = 0, opf = FR_OP_NONE;
+-   uint32_t ops = FR_OP_NONE, objonly = 0, m7f = 0;
+-   const fr_optc_t* oc [4] = { NULL, NULL, NULL, NULL };
+-   const uint8_t* mkm [5] = { NULL, NULL, NULL, NULL, NULL };
+-   const uint8_t* mks [5] = { NULL, NULL, NULL, NULL, NULL };
+-   const uint8_t* mko = NULL;
+-   uint32_t wm = 0, ws = 0; /* layers with a main / sub window mask */
+-   fr_ctx k;
+-   const uint16_t* const cols = IPPU.ScreenColors;
+-
+-   if (++fr_ep == 0)
+-   {
+-      /* wrapped: no slot may look checked in this band */
+-      for (n = 0; n < 8; n++)
+-         fr_a.slot [n >> 1][n & 1].key = 0;
+-      fr_g.s.oc [0].ep = fr_g.s.oc [1].ep = 0;
+-   }
+-   if (PPU.ForcedBlanking)
+-   {
+-      /* the renderer's forced-blank fill (measured cheaper here) */
+-      const uint32_t black = BLACK | (BLACK << 16);
+-      for (y = starty; y <= endy; y++)
+-      {
+-         uint32_t* p = (uint32_t*) (GFX.Screen + y * 1024);
+-         uint32_t i;
+-         for (i = 0; i < 128; i += 4)
+-            p [i] = p [i + 1] = p [i + 2] = p [i + 3] = black;
+-      }
++/* 0029: the layers' fixed colour of line y of a range recorded line by line
++ * (FixedColourAt), and the table of fr_out_tab when it serves the range: made
++ * for a colour of three lines or more. */
++static void __attribute__((noinline)) fr_line_fixed(fr_ctx* k, uint32_t y, uint32_t endy, uint32_t opf, uint32_t tab,
++                                                    uint32_t checked, const uint16_t* cols)
++{
++   const uint32_t f = (uint16_t) FixedColourAt(y);
++   k->fixed = f;
++   if (!tab)
+       return;
+-   }
+-
+-   math = fr_math_path();
+-   mainl = fr_layers(0);
+-   if (m2 == 2)
+-      mainl &= 0x11; /* mode 7: BG1 and OBJ (fr_reason7) */
+-   k.sub = 0;
+-   k.B = k.I = NULL;
+-   k.bw = k.iw = FR_H;
+-   k.bdnone = 0;
+-   if (math)
+-   {
+-      GFX.FixedColour = BUILD_PIXEL(IPPU.XB [PPU.FixedColourRed], IPPU.XB [PPU.FixedColourGreen], IPPU.XB [PPU.FixedColourBlue]);
+-      subl = fr_layers(1);
+-      if (m2 == 2)
+-         subl &= 0x11;
+-   }
+-
+-   /* windows (r10) */
+-   fr_nwm = 1;
+-   for (n = 0; n < 5; n++)
+-   {
+-      if (mainl & (1u << n))
+-      {
+-         const uint8_t* m = fr_mask(&IPPU.Clip [0], n, n == 4);
+-         if (m == FR_MNONE)
+-            mainl &= ~(1u << n);
+-         else if (m)
+-         {
+-            mkm [n] = m;
+-            wm |= 1u << n;
+-         }
+-      }
+-      if (subl & (1u << n))
+-      {
+-         const uint8_t* m = fr_mask(&IPPU.Clip [1], n, n == 4);
+-         if (m == FR_MNONE)
+-            subl &= ~(1u << n);
+-         else if (m)
+-         {
+-            mks [n] = m;
+-            ws |= 1u << n;
+-         }
+-      }
+-   }
+-   mko = (mainl & 0x10) ? mkm [4] : mks [4]; /* equal when on both (fr_reason) */
+-   if (IPPU.Clip [0].Count [5])
+-   {
+-      const uint8_t* m = fr_mask(&IPPU.Clip [0], 5, 0);
+-      k.c0 = 1;
+-      if (m == FR_MNONE)
+-         k.iw = 0;
+-      else
+-         k.I = m;
+-   }
+-   else
+-      k.c0 = 0;
+-
+-   if (math)
+-   {
+-      if (IPPU.Clip [1].Count [5])
+-      {
+-         const uint8_t* m = fr_mask(&IPPU.Clip [1], 5, 0);
+-         if (m == FR_MNONE)
+-            k.bw = 0;
+-         else
+-            k.B = m;
+-      }
+-      bgmath = mainl & GFX.r2131 & 0x0f;
+-      objmath = (mainl & GFX.r2131 & 0x10) ? 1 : 0;
+-      bdmath = (GFX.r2131 & 0x20) ? 1 : 0;
+-      mixed = bgmath && bgmath != (mainl & 0x0f);
+-      k.cols = cols;
+-      k.F = fr_a.F + FR_PAD;
+-      k.S = fr_a.S + FR_PAD;
+-      k.M = fr_a.M + FR_PAD;
+-      k.back = cols [0];
+-      k.fixed = (uint16_t) GFX.FixedColour;
+-      k.bdop = GFX.r2131 & 0xc0;
+-      k.objmath = objmath;
+-      k.mixed = mixed;
+-      k.bgall = bgmath && !mixed;
+-      k.bdmath = bdmath;
+-      k.bdnone = k.c0 && bdmath && k.bdop == 0 && k.back == 0;
+-      /* the sub screen is read under math pixels, backdrop math, and the
+-       * main-screen pre-fill outside the colour window */
+-      k.sub = subl && (bdmath || bgmath || objmath || k.c0);
+-      k.bds = k.sub && bdmath;
+-      /* SelectTileRenderer(false) */
+-      switch (k.bdop)
+-      {
+-      case 0x00:
+-         opf = ops = FR_OP_ADD;
+-         k.out = fr_out_gadd;
+-         break;
+-      case 0x40:
+-         /* FixedAdd1_2 (no sub screen without $2130 bit 1): only sub depth 1 */
+-         opf = (GFX.r2130 & 2) ? FR_OP_ADD : FR_OP_ADD1_2;
+-         ops = (GFX.r2130 & 2) ? FR_OP_ADD1_2 : FR_OP_NONE;
+-         k.out = (GFX.r2130 & 2) ? fr_out_gadd_h : fr_out_gfadd_h;
+-         break;
+-      case 0x80:
+-         opf = ops = FR_OP_SUB;
+-         k.out = fr_out_gsub;
+-         break;
+-      default:
+-         opf = (GFX.r2130 & 2) ? FR_OP_SUB : FR_OP_SUB1_2;
+-         ops = (GFX.r2130 & 2) ? FR_OP_SUB1_2 : FR_OP_NONE;
+-         k.out = (GFX.r2130 & 2) ? fr_out_gsub_h : fr_out_gfsub_h;
+-         break;
+-      }
+-      k.opf = opf;
+-      k.ops = ops;
+-#ifdef FR_M7
+-      if (m2 == 2)
+-      {
+-         /* BG1: DrawBGMode7Background16Add/Add1_2/Sub/Sub1_2, whatever
+-          * $2130 bit 1: the fixed colour in full, a sub pixel halved */
+-         /* FR_OP_ADD, ADD1_2, SUB, SUB1_2 are 0..3: $2131 bits 7-6 name the sub-pixel op, bit 7 the fixed one */
+-         k.ops7 = k.bdop >> 6;
+-         k.opf7 = k.ops7 & FR_OP_SUB;
+-      }
+-#endif
+-      if (!k.sub && !k.B && !k.bw)
+-         plainw = 1; /* no sub pixel, sub depth 0 everywhere: no math anywhere */
+-      else if (!(bdmath | bgmath | objmath) && !(k.c0 && k.sub))
+-         plainw = 1;
+-      else if (k.c0 || k.B || !k.bw || bgmath || objmath)
+-         gen = 1;  /* else: backdrop math only, fr_out_bd */
+-      if (!plainw)
+-      {
+-         if (k.bds || ((bgmath | objmath) && (k.B || k.bw)))
+-            fr_cols_check(cols);
+-         if (k.bds)
+-            fr_t2_band(&k);
+-         if (m2 != 2 && gen && (bgmath | objmath) && (k.B || k.bw))
+-            fr_tf_band(&k, opf);
+-         if (!gen)
+-            k.out = fr_out_bd;
+-#ifdef FR_M7
+-         else if (m2 == 2)
+-            k.out = fr_out_g7; /* r12: no table, objonly or bit-7 paths */
+-#endif
+-         /* r11: math only on OBJ palettes 4-7 and no main colour window:
+-          * every other pixel is its colour, or the backdrop's (fr_pg) */
+-         objonly = m2 != 2 && gen && !bgmath && !bdmath && !k.c0;
+-         /* r11: no sub screen, no main colour window, every or no main BG
+-          * layer with math: one table per side of the sub colour window */
+-         if (m2 != 2 && gen && !objonly && !k.sub && !k.c0 && (k.B || k.bw) &&
+-             (endy - starty >= 2 || fr_ti_key(&k, opf) == fr_g.s.tikey))
+-         {
+-            /* (a table costs about two lines of the general compose: not
+-             * remade for a band of one or two lines, e.g. a fixed colour
+-             * changed by HDMA every line) */
+-            if (!(k.bds || ((bgmath | objmath) && (k.B || k.bw))))
+-               fr_cols_check(cols); /* backdrop math only */
+-            fr_ti_band(&k, opf);
+-            k.out = fr_out_tab;
+-            FR_COUNT(fr_st_tab += endy - starty + 1);
+-         }
+-      }
+-      FR_COUNT(fr_st_math += endy - starty + 1);
+-      FR_COUNT(subl ? (fr_st_sub += endy - starty + 1) : 0);
+-      FR_COUNT((bgmath || objmath) ? (fr_st_lmath += endy - starty + 1) : 0);
+-      FR_COUNT(mixed ? (fr_st_mixed += endy - starty + 1) : 0);
+-      FR_COUNT(objmath ? (fr_st_objmath += endy - starty + 1) : 0);
+-      FR_COUNT(bdmath ? (fr_st_bdmath += endy - starty + 1) : 0);
+-   }
+-   else
+-   {
+-      plainw = 1;
+-      FR_COUNT(fr_st_plain += endy - starty + 1);
+-   }
+-   FR_COUNT(gen ? (fr_st_gen += endy - starty + 1) : 0);
+-#ifdef FR_STATSGATE
+-   if (gen)
+-      fr_st_genh [k.sub | k.c0 << 1 | mixed << 2 | bdmath << 3 | (k.B != NULL) << 4 | (k.bw != 0) << 5 | (bgmath != 0) << 6 |
+-                  (objmath != 0) << 7 | objonly << 8 | (k.out == fr_out_tab) << 9] += endy - starty + 1;
+-#endif
+-   FR_COUNT((wm | ws | k.c0 | (k.B != NULL) | !k.bw) ? (fr_st_win += endy - starty + 1) : 0);
+-
+-   bgs = (mainl | subl) & 0x0f;
+-   if (m2 == 2)
+-   {
+-      FR_COUNT(fr_st_m7 += endy - starty + 1);
+-      FR_COUNT(plainw ? 0 : (fr_st_m7bad += endy - starty + 1)); /* r12: math lines (fr_out_g7, fr_out_bd) */
+-      bgs = 0;
+-      np_main = np_sub = 0;
+-      pm = ps = NULL;
+-      /* the fused lines (fr_m7_cline): BG1 on the main screen without a
+-       * window mask, no colour math and no main colour window (so no sub
+-       * screen either: fr_out_plain's lines) */
+-      m7f = plainw && !k.c0 && (mainl & 1) && !mkm [0];
+-   }
+-   else
+-   {
+-   for (n = 0; n < 4; n++)
+-      if (bgs & (1u << n))
+-      {
+-         fr_bg_begin(n);
+-         FR_COUNT(fr_bg [n].t16 ? (fr_st_t16 += endy - starty + 1) : 0);
+-      }
+-   if (m2)
+-   {
+-      opt = bgs & 3;
+-      FR_COUNT(fr_st_opt += endy - starty + 1);
+-   }
+-   FR_COUNT(PPU.BG3Priority && (bgs & 4) ? (fr_st_bg3p += endy - starty + 1) : 0);
+-   np_main = fr_passes_c(0, mainl, &pm);
+-   if (k.sub)
+-      np_sub = fr_passes_c(1, subl, &ps);
+-   }
+-
+-   for (y = starty; y <= endy; y++)
+-   {
+-      uint16_t* const out = (uint16_t*) (GFX.Screen + y * 1024);
+-
+-      for (n = 0; n < 4; n++)
+-         if (bgs & (1u << n))
+-         {
+-            if (m2 == 1)
+-               oc [n] = fr_opt_build(n, y);
+-            else
+-               sl [n] = fr_bg_line(n, y, &row [n]);
+-         }
+-      if (m2 != 2 && pre && y == starty)
+-      {
+-         /* a candidate of the sparse clause (fr_band): measure */
+-         uint32_t cnt = 0;
+-         for (n = 0; n < 4; n++)
+-            if (!(bgs & (1u << n)))
+-               ;
+-            else if (m2)
+-            {
+-               /* (r11 fix: was read for layers not drawn, oc [n] NULL) */
+-               uint32_t i;
+-               for (i = 0; i < oc [n]->n; i++)
+-                  cnt += oc [n]->c [i].cls != 0xff;
+-            }
+-            else
+-               cnt += sl [n]->start [8];
+-         FR_COUNT(fr_st_dense [cnt >> 3]++);
+-         if (cnt < FR_DENSE)
+-            fr_g.s.sparse [(starty >> 3) & 31] = FR_PROBE;
+-      }
+-      fr_obj.any = 0;
+-      if (((mainl | (k.sub ? subl : 0)) & 0x10) && GFX.OBJLines [y].OBJ [0].Sprite >= 0)
+-      {
+-         fr_obj_line(y, mko);
+-         FR_COUNT(fr_st_objlines++);
+-      }
+-
+-      if (m2 == 2 && m7f && !((mainl & 0x10) && (fr_obj.any & 1)))
+-      {
+-         fr_m7_cline(out, y, cols, (mainl & 0x10) && fr_obj.any);
+-         FR_COUNT(fr_st_m7f++);
+-         if (fr_obj.any)
+-            fr_obj_clear();
+-         continue;
+-      }
+-      if (m2 == 2)
+-      {
+-         if (gen)
+-            fr_screen7m(fr_a.F, fr_a.M, y, mainl, mkm [0], bgmath, objmath);
+-         else
+-            fr_screen7(fr_a.F, y, mainl, mkm [0]);
+-      }
+-      else if (m2)
+-         fr_screen2(fr_a.F, mixed ? fr_a.M : NULL, pm, np_main, 0, wm ? mkm : NULL, oc, bgmath);
+-      else
+-         fr_screen(fr_a.F, mixed ? fr_a.M : NULL, pm, np_main, sl, row, bgmath, 0, wm ? mkm : NULL);
+-      if (objonly)
+-      {
+-         /* r11: the line's colours, then the OBJ math pixels over the sub
+-          * screen, which is painted only for a line that has them */
+-         uint32_t lo, hi;
+-         fr_out_plain((uint32_t*) out, (const uint32_t*) (fr_a.F + FR_PAD), cols);
+-         if (fr_obj.any && fr_obj_mrange(&lo, &hi))
+-         {
+-            if (k.sub)
+-            {
+-               if (m2 == 2)
+-                  fr_screen7(fr_a.S, y, subl, mks [0]);
+-               else if (m2)
+-                  fr_screen2(fr_a.S, NULL, ps, np_sub, 0, ws ? mks : NULL, oc, 0);
+-               else
+-                  fr_screen(fr_a.S, NULL, ps, np_sub, sl, row, 0, 0, ws ? mks : NULL);
+-            }
+-            fr_obj_fix(out, &k, lo, hi, opf, ops);
+-            FR_COUNT(fr_st_objfix++);
+-         }
+-         FR_COUNT(fr_st_objonly++);
+-      }
+-      else
+-      {
+-      if (k.sub) /* with backdrop math only, S is read only where F is empty */
+-      {
+-         if (m2 == 2)
+-            fr_screen7(fr_a.S, y, subl, mks [0]);
+-         else if (m2)
+-            fr_screen2(fr_a.S, NULL, ps, np_sub, k.out == fr_out_bd, ws ? mks : NULL, oc, 0);
+-         else
+-            fr_screen(fr_a.S, NULL, ps, np_sub, sl, row, 0, k.out == fr_out_bd, ws ? mks : NULL);
+-      }
+-
+-      if (plainw)
+-      {
+-         if (k.c0)
+-            fr_out_plainw((uint32_t*) out, (const uint32_t*) (fr_a.F + FR_PAD), cols, k.I, k.iw);
+-         else
+-            fr_out_plain((uint32_t*) out, (const uint32_t*) (fr_a.F + FR_PAD), cols);
+-      }
+-      else
+-      {
+-         const uint32_t fy = FixedColourAt(y);
+-         uint16_t bdf; /* backdrop over sub depth 1 */
+-         switch (k.bdop)
+-         {
+-         case 0xc0:
+-         case 0x80:
+-            bdf = (uint16_t) COLOR_SUB(k.back, fy);
+-            break;
+-         case 0x40:
+-            bdf = COLOR_ADD(k.back, fy);
+-            break;
+-         default:
+-            bdf = k.back != 0 ? COLOR_ADD(k.back, fy) : (uint16_t) fy;
+-            break;
+-         }
+-         k.bdf = bdmath ? bdf : k.back;
+-         k.bp = k.bdf * 0x10001u;
+-         k.bp1 = k.bdnone ? BLACK * 0x10001u : k.bp;
+-         k.bp0 = k.bdnone ? BLACK * 0x10001u : k.back * 0x10001u;
+-         fr_t2 [0] = k.bdf;
+-         fr_g.s.ti [0] = k.bdf;
+-         k.out(out, &k);
+-      }
+-      }
+-      if (fr_obj.any)
+-         fr_obj_clear();
++   k->out = fr_lm_out(k->bdop, k->c0 || k->B || !k->bw);
++   if (fr_ti_key(k, opf) == fr_g.s.tikey ||
++       (y + 2 <= endy && (uint16_t) FixedColourAt(y + 1) == f && (uint16_t) FixedColourAt(y + 2) == f))
++   {
++      if (!checked)
++         fr_cols_check(cols);
++      fr_ti_band(k, opf);
++      k->out = fr_out_tab;
+    }
+ }
+ 
++#define FR_LM 0
++#define FR_DRAW_T fr_draw_t
++#include "fr_draw.h"
++#undef FR_LM
++#undef FR_DRAW_T
++#define FR_LM 1
++#define FR_DRAW_T fr_draw01_t
++#include "fr_draw.h"
++
+ static void __attribute__((noinline)) fr_draw(uint32_t starty, uint32_t endy, uint32_t pre)
+ {
+-   fr_draw_t(starty, endy, pre, 0);
++   fr_draw01_t(starty, endy, pre, 0);
+ }
+ 
+ #ifdef FR_M2
+@@ -3102,11 +3039,11 @@
+    InternalPPU ippu;
+    SGFX        gfx;
+    uint8_t     tc2 [MAX_2BIT_TILES], tc4 [MAX_4BIT_TILES], tc8 [MAX_8BIT_TILES];
+-   uint8_t     rows [10 * 1024];
++   uint8_t     rows [240 * 1024];
+ } fr_snap_t;
+ static fr_snap_t fr_s0, fr_sn, fr_so;
+ static uint32_t fr_dy0, fr_dy1;   /* rows saved: [fr_dy0, fr_dy1] */
+-static int fr_diffing, fr_order;
++static int fr_diffing, fr_order, fr_split_ref;
+ static uint32_t fr_band_starty, fr_band_endy;
+ static int fr_printed;
+ 
+@@ -3187,6 +3124,27 @@
+            LineData [fr_band_starty].BG [1].HOffset, LineData [fr_band_starty].BG [1].VOffset, LineData [fr_band_starty].BG [2].HOffset, LineData [fr_band_starty].BG [2].VOffset);
+ }
+ 
++/* 0029: fr_op2 needs colours as BUILD_PIXEL makes them (bit 5 clear).  Checked
++ * on the emulator's own palette and fixed colour at every compared range. */
++static uint64_t fr_st_spare, fr_st_sparen;
++static void fr_spare_check(void)
++{
++   uint32_t i, o = 0;
++   for (i = 0; i < 256; i++)
++      o |= IPPU.ScreenColors [i];
++   o |= BUILD_PIXEL(IPPU.XB [PPU.FixedColourRed], IPPU.XB [PPU.FixedColourGreen], IPPU.XB [PPU.FixedColourBlue]);
++   for (i = 0; i < S9xFixedFrom && i < 240; i++)
++      o |= FixedColourAt(i);
++   fr_st_sparen++;
++   if (o & 0x20)
++      fr_st_spare++;
++}
++static void __attribute__((destructor)) fr_spare_report(void)
++{
++   if (fr_st_sparen)
++      fprintf(stderr, "fr: spare-bit checks %llu, bad %llu\n", (unsigned long long) fr_st_sparen, (unsigned long long) fr_st_spare);
++}
++
+ static void fr_compare(void)
+ {
+    uint32_t y, bad_px = 0, bad_state = 0, x, bad_px_band_printed = 0;
+@@ -3268,6 +3226,8 @@
+ static uint32_t fr_fz_t2op, fr_fz_t2ok;
+ static uint16_t fr_fz_tf [256];
+ static uint32_t fr_fz_tfkey;
++static uint32_t fr_fz_from;
++static uint16_t fr_fz_fl [256];
+ static uint16_t fr_fz_ti [256];
+ static uint32_t fr_fz_tikey;
+ 
+@@ -3306,6 +3266,27 @@
+       Memory.FillRAM [0x2131] = (uint8_t) ((fr_fzr() & 0xd0) | (Memory.FillRAM [0x212c] & 0x0f));
+       Memory.FillRAM [0x2130] &= (uint8_t) ~2;
+    }
++   /* 0029: lines with their own fixed colours (S9xFlushFixed's record), in
++    * runs of 1 to 4 lines, up to a random line of the range */
++   if (r & 0x100000)
++   {
++      uint32_t c = 0;
++      S9xFixedFrom = starty + 1 + fr_fzr() % (endy - starty + 1);
++      for (y = starty; y < S9xFixedFrom; y++)
++      {
++         if (y == starty || !(fr_fzr() & 3) || (r & 0x200000))
++            c = (fr_fzr() & 3) ? fr_fzr() & 0x7fff : /* or the current one */
++                PPU.FixedColourRed | (PPU.FixedColourGreen << 5) | (PPU.FixedColourBlue << 10);
++         S9xFixedLine [y] = (uint16_t) c;
++      }
++   }
++   /* ... and layer math over sub-screen layers without windows (fr_out_s) */
++   if ((r & 0xc00000) == 0x400000)
++   {
++      Memory.FillRAM [0x2130] = (Memory.FillRAM [0x2130] & 1) | 2;
++      memset(IPPU.Clip, 0, sizeof(IPPU.Clip));
++      r &= ~64u;
++   }
+    for (n = 0; n < 4; n++)
+    {
+       const uint32_t q = fr_fzr();
+@@ -3338,7 +3319,7 @@
+       /* as a CGRAM write would (restored with IPPU after the trial) */
+       IPPU.ColorsChanged = true;
+       for (i = 0; i < 8; i++)
+-         IPPU.ScreenColors [fr_fzr() & 255] = (uint16_t) fr_fzr();
++         IPPU.ScreenColors [fr_fzr() & 255] = (uint16_t) (fr_fzr() & 0xffdf); /* 0029: a BUILD_PIXEL value (fr_spare_check) */
+    }
+    if (r & 64)
+    {
+@@ -3469,6 +3450,8 @@
+    GFX.r2131 = Memory.FillRAM [0x2131];
+    GFX.r212c = Memory.FillRAM [0x212c];
+    GFX.r212d = Memory.FillRAM [0x212d];
++   if (S9xFixedFrom > starty && PPU.BGMode > 1 && (Memory.FillRAM [0x2131] & 0x1f))
++      S9xFixedFrom = starty; /* 0029: S9xFlushFixed records those in modes 0 and 1 only */
+ }
+ 
+ /* A VRAM word written as the DMA writes it (the tile caches of the word
+@@ -3667,6 +3650,8 @@
+       memcpy(fr_fz_lm, LineMatrixData, sizeof(fr_fz_lm));
+       fr_fz_2133 = Memory.FillRAM [0x2133];
+ #endif
++      fr_fz_from = S9xFixedFrom;
++      memcpy(fr_fz_fl, S9xFixedLine, sizeof(fr_fz_fl));
+       memcpy(fr_fz_tf, fr_g.s.tf, sizeof(fr_fz_tf));
+       fr_fz_tfkey = fr_g.s.tfkey;
+       memcpy(fr_fz_ti, fr_g.s.ti, sizeof(fr_fz_ti));
+@@ -3707,6 +3692,8 @@
+       memcpy(LineMatrixData, fr_fz_lm, sizeof(fr_fz_lm));
+       Memory.FillRAM [0x2133] = fr_fz_2133;
+ #endif
++      S9xFixedFrom = fr_fz_from;
++      memcpy(S9xFixedLine, fr_fz_fl, sizeof(fr_fz_fl));
+       memcpy(fr_g.s.tf, fr_fz_tf, sizeof(fr_fz_tf));
+       fr_g.s.tfkey = fr_fz_tfkey;
+       memcpy(fr_g.s.ti, fr_fz_ti, sizeof(fr_fz_ti));
+@@ -3813,6 +3800,9 @@
+    __asm__ volatile(".space " FR_STR(FR_LAYM7));
+ }
+ #endif
++#ifdef FR_SLOTS
++#include "fr_slots.h" /* 0029: the layout's pads */
++#endif
+ #ifdef FR_LAYPRE
+ /* r11: FR_LAYPRE bytes before the engine's code (the order places
+  * .text.fr_0pre first): with FR_LAYPAD it sets where the engine sits in
+@@ -3849,13 +3839,8 @@
+          if (GFX.r212c & GFX.r2131 & 0x1f)
+             return 0; /* layer colour math */
+ #else
+-         if ((GFX.r2130 & 2) && (GFX.r212d & 0x1f) && (GFX.r212c & GFX.r2131 & 0x0f))
+-            return 0; /* BG layer colour math with sub-screen layers: the
+-                       * per-pixel general line costs more than the
+-                       * renderer's math tile drawers (r10 cost model);
+-                       * r11: math on OBJ alone goes on to fr_band, which
+-                       * declines it with backdrop math or the main
+-                       * colour window (else fr_draw's objonly lines) */
++         /* 0029: BG layer math over sub-screen layers is drawn here too
++          * (fr_out_lm) */
+ #endif
+       }
+       else
+@@ -3876,6 +3861,51 @@
+    return 1;
+ }
+ 
++#ifdef FR_DIFF
++/* 0029: a range drawn in one piece against the same range strip by strip
++ * (each strip itself against the renderer). */
++static fr_snap_t fr_w0, fr_wn;
++static int fr_wh;
++static uint64_t fr_st_wh;
++static void fr_whole_begin(uint32_t a, uint32_t b)
++{
++   fr_dy0 = a ? a - 1 : 0;
++   fr_dy1 = b + 1 < 239 ? b + 1 : b;
++   S9X_COLS_CHECK(); /* its flag is not in the snapshot (0023) */
++   fr_save(&fr_w0);
++}
++static uint32_t fr_whole_mid(int drawn)
++{
++   fr_wh = drawn;
++   if (drawn)
++      fr_save(&fr_wn);
++   fr_load(&fr_w0);
++#ifdef FR_SOBJ
++   sf_obj_key [128] = 0; /* not in the snapshot either */
++#endif
++   return 2;
++}
++static void fr_whole_end(uint32_t a, uint32_t b)
++{
++   if (!fr_wh)
++      return;
++   fr_wh = 0;
++   fr_st_wh++;
++   fr_dy0 = a ? a - 1 : 0;
++   fr_dy1 = b + 1 < 239 ? b + 1 : b;
++   fr_band_starty = a;
++   fr_band_endy = b;
++   fr_save(&fr_so);
++   fr_sn = fr_wn;
++   fr_sn.gfx.StartY = fr_so.gfx.StartY; /* set anew by every range */
++   fr_compare();
++}
++static void __attribute__((destructor)) fr_whole_report(void)
++{
++   fprintf(stderr, "fr: whole ranges compared %llu\n", (unsigned long long) fr_st_wh);
++}
++#endif
++
+ static int __attribute__((noinline)) fr_band(uint32_t starty, uint32_t endy)
+ {
+    int r;
+@@ -3884,6 +3914,10 @@
+    if (fr_fuzz_ref)
+       return 0; /* the nested reference render of a fuzz trial */
+ #endif
++#ifdef FR_DIFF
++   if (fr_split_ref)
++      return 0; /* a part of the reference render (sf_fixed_split) */
++#endif
+ #ifdef FR_LAYPAD
+    if (*(volatile uint8_t*) &fr_g.raw [16383]) /* never: past the state (fr_state_fits) */
+    {
+@@ -3894,6 +3928,9 @@
+ #ifdef FR_LAYM7
+       fr_laym7();
+ #endif
++#ifdef FR_SLOTS
++      fr_slots();
++#endif
+ #if defined(FR_SOBJ) && !defined(FR_DIFF)
+       fr_sobjpad();
+ #endif
+@@ -3909,6 +3946,15 @@
+ #if defined(FR_STATS) || defined(FR_DIFF)
+    fr_stats_line(r, starty <= endy ? endy - starty + 1 : 0);
+ #endif
++#ifdef FR_DIFF
++   if (sf_whole)
++   {
++      if (r != FR_OK && r != FR_OKBLANK)
++         return 0;
++      fr_drawm(starty, endy, 0);
++      return 1;
++   }
++#endif
+ #ifdef FR_FUZZ
+    if (r != FR_GEOM)
+    {
+@@ -3921,15 +3967,6 @@
+ #endif
+    if (r != FR_OK && r != FR_OKBLANK)
+       return 0;
+-#if !defined(FR_NOCLAUSE) && !defined(FR_STATS) && !defined(FR_DIFF)
+-   /* r11: the rest of fr_gate's math clause (speed only), here so that
+-    * S9xUpdateScreenRange keeps r10's size: OBJ-only math with sub-screen
+-    * layers is drawn (fr_draw's objonly lines) unless backdrop math or
+-    * the main colour window makes it a general line. */
+-   if (!PPU.ForcedBlanking && fr_math_path() && (GFX.r2130 & 2) && (GFX.r212d & 0x1f) && (GFX.r212c & GFX.r2131 & 0x10) &&
+-       ((GFX.r2131 & 0x20) || IPPU.Clip [0].Count [5]))
+-      return 0;
+-#endif
+ #ifndef FR_NOCLAUSE
+    /* Plain screens of 8x8 tiles: candidates of the sparse clause (fr_gate,
+     * fr_draw measures them). */
+@@ -3967,9 +4004,10 @@
+ static void fr_band_end(void)
+ {
+ #ifdef FR_DIFF
+-   if (!fr_diffing)
++   if (!fr_diffing || fr_split_ref)
+       return;
+    fr_diffing = 0;
++   fr_spare_check();
+    fr_save(&fr_so);
+    if (!fr_order)
+    {
+diff -urN a/source/fr_slots.h b/source/fr_slots.h
+--- a/source/fr_slots.h	1970-01-01 00:00:00.000000000 +0000
++++ b/source/fr_slots.h
+@@ -0,0 +1,28 @@
++/* made by layout: pads of the old size in the slots of functions that moved behind the ordered code (0029) */
++static void __attribute__((noinline, section(".text.zz_slot_fr_draw"))) fr_slot_fr_draw(void) { __asm__ volatile(".space 9980"); }
++static void __attribute__((noinline, section(".text.zz_slot_fr_screen"))) fr_slot_fr_screen(void) { __asm__ volatile(".space 2848"); }
++static void __attribute__((noinline, section(".text.zz_slot_s9x_GetPPU"))) fr_slot_s9x_GetPPU(void) { __asm__ volatile(".space 1968"); }
++static void __attribute__((noinline, section(".text.zz_slot_sf_update_screen"))) fr_slot_sf_update_screen(void) { __asm__ volatile(".space 592"); }
++static void __attribute__((noinline, section(".text.zz_slot_fr_band"))) fr_slot_fr_band(void) { __asm__ volatile(".space 1876"); }
++static void __attribute__((noinline, section(".text.zz_slot_s9x_FlushFixed"))) fr_slot_s9x_FlushFixed(void) { __asm__ volatile(".space 316"); }
++static void __attribute__((noinline, section(".text.zz_tail_0"))) fr_tail_0(void) { __asm__ volatile(".space 3628"); }
++static void __attribute__((noinline, section(".text.zz_tail_1"))) fr_tail_1(void) { __asm__ volatile(".space 4184"); }
++static void __attribute__((noinline, section(".text.zz_tail_2"))) fr_tail_2(void) { __asm__ volatile(".space 3976"); }
++static void __attribute__((noinline, section(".text.zz_tail_3"))) fr_tail_3(void) { __asm__ volatile(".space 64"); }
++static void __attribute__((noinline, section(".text.zz_tail_4"))) fr_tail_4(void) { __asm__ volatile(".space 364"); }
++static void __attribute__((noinline, section(".text.zz_tail_5"))) fr_tail_5(void) { __asm__ volatile(".space 2564"); }
++static void __attribute__((noinline)) fr_slots(void)
++{
++   fr_slot_fr_draw();
++   fr_slot_fr_screen();
++   fr_slot_s9x_GetPPU();
++   fr_slot_sf_update_screen();
++   fr_slot_fr_band();
++   fr_slot_s9x_FlushFixed();
++   fr_tail_0();
++   fr_tail_1();
++   fr_tail_2();
++   fr_tail_3();
++   fr_tail_4();
++   fr_tail_5();
++}
+diff -urN a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3565,6 +3565,56 @@
+ 
+ #ifdef FR_ENGINE
+ #include "fr_engine.c"
++
++/* 0029: a range with layer colour math that the compositor left to the
++ * renderer below, whose math tile renderers know one fixed colour: when its
++ * lines were recorded with other colours than the current one (S9xFlushFixed),
++ * it is drawn by runs of one colour, as the skipped flushes would have drawn
++ * it.  Returns 0 when there is nothing to split. */
++static void S9xUpdateScreenRange(void);
++static int __attribute__((noinline, section(".text.fr_split"))) sf_fixed_split(uint32_t starty, uint32_t endy)
++{
++   const uint32_t from = S9xFixedFrom, last = IPPU.CurrentLine;
++   const uint8_t r = PPU.FixedColourRed, g = PPU.FixedColourGreen, b = PPU.FixedColourBlue;
++   const uint32_t cur = r | (g << 5) | (b << 10);
++   const uint8_t rto = PPU.RangeTimeOver;
++   uint32_t y, a;
++
++   for (y = starty; y <= endy && y < from && S9xFixedLine [y] == cur; y++)
++      ;
++   if (y > endy || y >= from)
++      return 0;
++#ifdef FR_DIFF
++   fr_split_ref++;
++#endif
++   S9xFixedFrom = 0;
++   for (a = starty; a <= endy; a = y)
++   {
++      const uint32_t c = a < from ? S9xFixedLine [a] : cur;
++      for (y = a + 1; y <= endy && (y < from ? S9xFixedLine [y] : cur) == c; y++)
++         ;
++      PPU.FixedColourRed = c & 0x1f;
++      PPU.FixedColourGreen = (c >> 5) & 0x1f;
++      PPU.FixedColourBlue = c >> 10;
++      IPPU.PreviousLine = a;
++      IPPU.CurrentLine = y;
++      S9xUpdateScreenRange();
++   }
++   PPU.FixedColourRed = r;
++   PPU.FixedColourGreen = g;
++   PPU.FixedColourBlue = b;
++   PPU.RangeTimeOver = rto; /* the whole range's last line: ORed by the caller */
++   GFX.FixedColour = BUILD_PIXEL(IPPU.XB [r], IPPU.XB [g], IPPU.XB [b]);
++   GFX.StartY = starty;
++   GFX.EndY = endy;
++   IPPU.PreviousLine = starty;
++   IPPU.CurrentLine = last;
++   S9xFixedFrom = from;
++#ifdef FR_DIFF
++   fr_split_ref--;
++#endif
++   return 1;
++}
+ #endif
+ 
+ static void S9xUpdateScreenRange(void)
+@@ -3678,6 +3728,16 @@
+    if (fr_gate(starty) && fr_band(starty, endy))
+ #endif
+       goto fr_tail;
++   if (sf_whole)
++   {
++      sf_whole = 2;
++      return;
++   }
++   if (starty < S9xFixedFrom && (GFX.r2131 & 0x1f) && fr_math_path() && sf_fixed_split(starty, endy))
++   {
++      fr_band_end();
++      goto fr_tail;
++   }
+ #endif
+    if (!PPU.ForcedBlanking && ADD_OR_SUB_ON_ANYTHING && (GFX.r2130 & 0x30) != 0x30 && !((GFX.r2130 & 0x30) == 0x10 && IPPU.Clip[1].Count[5] == 0))
+    {
+@@ -4193,7 +4253,16 @@
+ 
+    if (IPPU.PreviousLine == IPPU.CurrentLine)
+       return;
+-   if ((Memory.FillRAM [0x2131] & 0x1f) || (Memory.FillRAM [0x2133] & 8) ||
++   if (
++#ifdef FR_ENGINE
++       /* 0029: with layer math too in modes 0 and 1: the compositor takes
++        * every line's fixed colour for the layers as well; a range it leaves
++        * to the renderer is split again (sf_fixed_split) */
++       ((Memory.FillRAM [0x2131] & 0x1f) && PPU.BGMode > 1) ||
++#else
++       (Memory.FillRAM [0x2131] & 0x1f) ||
++#endif
++       (Memory.FillRAM [0x2133] & 8) ||
+        PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
+        IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
+        IPPU.OBJChanged || IPPU.CurrentLine > 256)
+@@ -4256,6 +4325,28 @@
+       return;
+    }
+ 
++#if defined(FR_ENGINE) && !defined(FR_FUZZ)
++   /* 0029: the compositor needs no scratch strip: the range in one piece
++    * (not in fuzz builds: a trial's VRAM changes between the two drawings) */
++   if ((first ^ end) & ~(uint32_t) (SF2000_STRIP_LINES - 1))
++   {
++      rto = PPU.RangeTimeOver;
++#ifdef FR_DIFF
++      fr_whole_begin(first, end);
++#endif
++      sf_whole = 1;
++      S9xUpdateScreenRange();
++      a = sf_whole;
++      sf_whole = 0;
++#ifdef FR_DIFF
++      a = fr_whole_mid(a == 1);
++#endif
++      if (a == 1)
++         return;
++      PPU.RangeTimeOver = rto;
++   }
++#endif
++
+    sub = GFX.SubScreen; z = GFX.ZBuffer; subz = GFX.SubZBuffer;
+    delta = GFX.Delta; ddelta = GFX.DepthDelta;
+    rto = PPU.RangeTimeOver;
+@@ -4284,6 +4375,9 @@
+    PPU.RangeTimeOver = rto | GFX.OBJLines[end].RTOFlags;
+    IPPU.CurrentLine  = last;
+    IPPU.PreviousLine = last;
++#if defined(FR_ENGINE) && defined(FR_DIFF)
++   fr_whole_end(first, end);
++#endif
+ }
+ 
+ #if defined(FR_ENGINE) && defined(FR_POISON)
+diff -urN a/source/ppu.c b/source/ppu.c
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -712,8 +712,11 @@
+ uint8_t S9xGetPPU(uint16_t Address)
+ {
+    uint8_t byte;
+-   /* 0009: reads with side effects on render state ($2138 OAM address) */
+-   if (S9xFlushDefer && Address >= 0x2134 && Address <= 0x213f)
++   /* 0009: reads with side effects on render state ($2138 OAM address).
++    * 0029: not the beam counters ($2137, $213C, $213D, $213F): they change
++    * the latch, its flip-flops and FillRAM [0x213f] only, which no renderer
++    * reads, and games poll them in the picture. */
++   if (S9xFlushDefer && Address >= 0x2134 && Address <= 0x213f && ((0x4f7 >> (Address - 0x2134)) & 1))
+       S9xFlushMaterialize();
+    if (Address < 0x2100) /* not a real PPU reg */
+       return OpenBus; /* treat as unmapped memory returning last byte on the bus */

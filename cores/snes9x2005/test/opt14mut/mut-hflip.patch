@@ -1,0 +1,16 @@
+Frog2000 0014 mutant (README.md, "Results of the r7 build"): clip masks not swapped for H-flipped tiles.
+diff -ru a/source/tile.c b/source/tile.c
+--- a/source/tile.c
++++ b/source/tile.c
+@@ -921,11 +921,6 @@
+             const uint32_t z2 = z * 0x01010101u;
+             uint32_t d1 = m0, d2 = m1, l;
+             uint8_t* bp;
+-            if (Tile & H_FLIP)
+-            {
+-               SWAP_DWORD (d1);
+-               SWAP_DWORD (d2);
+-            }
+             S3_PLAIN_ROWS(d1, d2)
+          }
+          yy += n;

@@ -1,0 +1,793 @@
+Frog2000 0034 (round 10): the register journal.
+
+A write that ends a render range ($2100, $2105-$210C, $211A, $2123-$2131,
+colours, and $2132 where a range has one fixed colour) drew the lines so far
+at once.  Games that change registers on many lines ran CPU, HDMA and the
+renderer in turns, and each pushed the others out of the instruction cache.
+Now the write is recorded with the old value and the lines stay pending;
+S9xUpdateScreen puts the old values back and draws all ranges in one go.  It
+replaces the window segments of 0012 and uses 0009's S9xFlushDefer: VRAM, OAM
+and $2133 still draw the pending lines first, $2101, $213E and hi-res draw
+at once.  The reasons and the rules are in source/fr_journal.c.
+
+Same ranges, same registers for each, same pixels, sound and timing.  The
+save state holds nothing new; a state file can differ in leftover bytes of
+IPPU.Clip that no code reads before it writes them.
+
+-DFR_NOJOURNAL builds the code before this patch (gfx.o, ppu.o and dma.o are
+the same instructions).  FR_DIFF builds also take a digest of all that the
+renderer reads at every recorded write, and compare it when the range is drawn.
+Tests: test/journal/ (journal.sh; the programs journal.py makes, the mutants of jrnmut.py).
+
+diff -ruN a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -80,7 +80,11 @@
+    /* 0009: a DMA can change render state without a flush (OAM, VRAM read
+     * ports, ...): render a deferred range first. */
+    if (S9xFlushDefer)
++#ifdef FR_JOURNAL
++      S9xFlushDMA(Channel); /* 0034 */
++#else
+       S9xFlushMaterialize();
++#endif
+ 
+    CPU.InDMA = true;
+    d = &DMA[Channel];
+diff -ruN a/source/fr_journal.c b/source/fr_journal.c
+--- a/source/fr_journal.c
++++ b/source/fr_journal.c
+@@ -0,0 +1,546 @@
++/* 0034 (Frog2000): the register journal.  #included by gfx.c in place of the window segments of 0012.
++ *
++ * A write that ends a render range (PPU registers $2100, $2105-$210C, $211A, $2123-$2131, $2132 where the lines cannot
++ * carry their own colour, and the colours, $2122) used to draw the lines so far at once.  Now the write is recorded, the
++ * lines stay pending, and S9xUpdateScreen draws all ranges in one go when something needs them: the end of the frame, a
++ * change of VRAM, OAM, $2101 or $2133, $213E, hi-res.  The ranges and what each is drawn with are the same as before;
++ * the code of the CPU and that of the renderer no longer push each other out of the instruction cache at every change.
++ *
++ * An entry holds the value the register had before the write.  To draw, the values are put back from the last entry to
++ * the first (each entry keeps the value it finds, which is the one its write set), then the entries are walked forward:
++ * the lines up to an entry are drawn, the entry's value goes in, and so on.  S9xRegSet is the only code that turns a
++ * register value into PPU state: the write and the walk both use it.
++ *
++ * Why the pixels are the same: what the renderer reads is either in the journal (registers, colours), or per line
++ * (LineData, LineMatrixData, S9xFixedLine), or it cannot change while entries wait: VRAM, OAM and $2133 materialize
++ * (S9xFlushDefer is the line of the last write, so lines after it still see the new VRAM or OAM, as before), $2101,
++ * $213E and hi-res modes flush.  The one other effect of a flush, PPU.RangeTimeOver |= the flags of the range's last line,
++ * can wait too: the flags of a line include those of the lines above it (S9xSetupOBJ), $213E flushes, and new OAM
++ * materializes, so the next range that is drawn brings them.  FR_DIFF builds take a digest of all
++ * that state at every recorded write and compare it when the range is drawn (sf_jrn_digest).  SF_LATE: see there. */
++#ifndef FR_JRN_N
++#define FR_JRN_N 1024                  /* a colour changed on every line, both bytes: 450; full: flush */
++#endif
++#define FR_JRN_COL   0x100             /* reg: 0x100 | i colour i, else $2100 + reg */
++#define FR_JRN_FIXED 0x32              /* a range ends, nothing to put back (S9xFixedLine has the colours) */
++#define FR_JRN_SPLIT 0x8000            /* a range ends before this write */
++typedef struct
++{
++   uint16_t line, reg, val;
++} sf_jrn_t;
++/* The renderer takes one fixed colour for a whole range (f: &FillRAM [0x2100]); else every line has its own (S9xFixedLine). */
++#define SF_ONE_FIXED(f) ((((f) [0x31] & 0x1f) && PPU.BGMode > 1) || ((f) [0x33] & 8))
++sf_jrn_t S9xJrn [FR_JRN_N] __attribute__((common, aligned(32))); /* placed after all other data */
++uint32_t S9xFlushSegs;                 /* entries */
++
++/* Rendering whose lines are scanlines, and a line that belongs to the picture ($2133 can make it lower than the
++ * lines drawn; then no end of the frame comes for them). */
++static bool sf_segment_ok(void)
++{
++   return !(PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
++            IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
++            (uint32_t) IPPU.CurrentLine > PPU.ScreenHeight);
++}
++
++#ifdef FR_DIFF
++static void sf_jrn_note(uint32_t n);
++static void sf_jrn_check(void);
++static void sf_jrn_after(void);
++static uint32_t sf_jrn_at, sf_jt [9]; /* sf_jrn_at: the entry that ends the range being drawn, + 1 */
++enum { JT_REPLAY, JT_ENTRY, JT_BAND, JT_BAD, JT_BADCOL, JT_BADCLIP, JT_MAX, JT_FULL, JT_LATE };
++#endif
++
++/* A write to reg (it holds old) with lines pending. */
++static void sf_jrn_push(uint32_t reg, uint32_t old)
++{
++   const uint32_t n = S9xFlushSegs, line = IPPU.CurrentLine;
++   sf_jrn_t* const e = &S9xJrn [n];
++
++   if (n >= FR_JRN_N)
++   {
++#ifdef FR_DIFF
++      sf_jt [JT_FULL]++;
++#endif
++      S9xFlushDefer = 0;
++      S9xUpdateScreen();
++      return;
++   }
++   if (n && e [-1].reg == reg && e [-1].line == line)
++      return; /* written again on the same line: the older value counts (both bytes of a colour) */
++   e->line = (uint16_t) line;
++   e->reg = (uint16_t) reg;
++   e->val = (uint16_t) old;
++   S9xFlushSegs = n + 1;
++   S9xFlushDefer = line;
++#ifdef FR_DIFF
++   sf_jrn_note(n);
++#endif
++}
++
++/* What the write of v to $2100 + r does to the state the renderer reads. */
++void __attribute__((noinline)) S9xRegSet(uint32_t r, uint32_t v)
++{
++   uint8_t* const f = &Memory.FillRAM [0x2100];
++   uint32_t i;
++   switch (r)
++   {
++   case 0x00: /* Brightness and screen blank bit */
++      if (PPU.Brightness != (v & 0xF))
++      {
++         IPPU.ColorsChanged = true;
++         IPPU.DirectColourMapsNeedRebuild = true;
++         PPU.Brightness = v & 0xF;
++         IPPU.XB = mul_brightness [PPU.Brightness];   /* 0023 */
++      }
++      if ((f [0] ^ v) & 0x80)
++      {
++         IPPU.ColorsChanged = true;
++         PPU.ForcedBlanking = (v >> 7) & 1;
++      }
++      break;
++   case 0x05: /* Screen mode (0 - 7), background tile sizes and background 3 priority */
++      for (i = 0; i < 4; i++)
++         PPU.BG [i].BGSize = (v >> (4 + i)) & 1;
++      PPU.BGMode = v & 7;
++      /* BJ: BG3Priority only takes effect if BGMode==1 and the bit is set */
++      PPU.BG3Priority = (v & 0x0f) == 0x09;
++      if (PPU.BGMode == 5 || PPU.BGMode == 6)
++         IPPU.Interlace = (bool) (f [0x33] & 1);
++      break;
++   case 0x06: /* Mosaic pixel size and enable */
++      PPU.Mosaic = (v >> 4) + 1;
++      for (i = 0; i < 4; i++)
++         PPU.BGMosaic [i] = ((v >> i) & 1) && PPU.Mosaic > 1;
++      break;
++   case 0x07: /* [BG0SC] .. [BG3SC] */
++   case 0x08:
++   case 0x09:
++   case 0x0a:
++      PPU.BG [r - 7].SCSize = v & 3;
++      PPU.BG [r - 7].SCBase = (v & 0x7c) << 8;
++      break;
++   case 0x0b: /* [BG01NBA] */
++   case 0x0c: /* [BG23NBA] */
++      i = (r - 0x0b) * 2;
++      PPU.BG [i].NameBase = (v & 7) << 12;
++      PPU.BG [i + 1].NameBase = ((v >> 4) & 7) << 12;
++      break;
++   case 0x1a: /* Mode 7 outside rotation area display mode and flipping */
++      PPU.Mode7Repeat = v >> 6;
++      if (PPU.Mode7Repeat == 1)
++         PPU.Mode7Repeat = 0;
++      PPU.Mode7VFlip = (bool) (v & 2);
++      PPU.Mode7HFlip = (bool) (v & 1);
++      break;
++   case 0x23: /* Window 1 and 2 enable for backgrounds 1 and 2, */
++   case 0x24: /* 3 and 4, */
++   case 0x25: /* objects and colour window */
++      for (i = 0; i < 2; i++)
++      {
++         const uint32_t w = v >> (4 * i), k = (r - 0x23) * 2 + i;
++         PPU.ClipWindow1Enable [k] = (w >> 1) & 1;
++         PPU.ClipWindow2Enable [k] = (w >> 3) & 1;
++         PPU.ClipWindow1Inside [k] = !(w & 1);
++         PPU.ClipWindow2Inside [k] = !(w & 4);
++      }
++      break;
++   case 0x26: PPU.Window1Left = v; break;
++   case 0x27: PPU.Window1Right = v; break;
++   case 0x28: PPU.Window2Left = v; break;
++   case 0x29: PPU.Window2Right = v; break;
++   case 0x2a: /* Windows 1 & 2 overlap logic for backgrounds 1 - 4 */
++      for (i = 0; i < 4; i++)
++         PPU.ClipWindowOverlapLogic [i] = (v >> (2 * i)) & 3;
++      break;
++   case 0x2b: /* Windows 1 & 2 overlap logic for objects and colour window */
++      PPU.ClipWindowOverlapLogic [4] = v & 3;
++      PPU.ClipWindowOverlapLogic [5] = (v >> 2) & 3;
++      break;
++   default: /* $212C-$2131: the renderer reads FillRAM */
++      break;
++   }
++   f [r] = v;
++   if (r >= 0x23 && r != 0x31)
++      PPU.RecomputeClipWindows = true;
++}
++
++/* A window position (window 1: r 0x26, 0x27) that no layer and not the colour window uses: see S9xFlushWindow, 0009. */
++static bool sf_window_used(uint32_t r)
++{
++   const uint8_t* const en = r < 0x28 ? PPU.ClipWindow1Enable : PPU.ClipWindow2Enable;
++   const uint8_t* const f = &Memory.FillRAM [0x2100];
++   const uint32_t m = (f [0x2c] & f [0x2e]) | (f [0x2d] & f [0x2f]), c = f [0x30];
++   uint32_t w;
++   for (w = 0; w < 5; w++)
++      if (en [w] && (m & (1 << w)))
++         return true;
++   /* bits 7-6 or 5-4 are 01 or 10 */
++   return en [5] && ((c ^ (c << 1)) & 0xa0);
++}
++
++static void __attribute__((noinline)) sf_jrn_flush(void)
++{
++   S9xFlushDefer = 0;
++   S9xUpdateScreen();
++}
++
++/* Not in the middle of a picture that will be finished before anyone sees it:
++ *  - a DMA that was running at the end of the frame has gone on into the next picture (finishedFrame), and retro_run hands
++ *    over the screen after it, with the lines drawn by then;
++ *  - the frame is not drawn, but lines of such a picture still wait;
++ *  - $2133 made the picture higher after its end: the lines count up again from below the last line drawn.
++ * Here lines are drawn when the code before the journal drew them: it deferred the window positions (up to 32 lines with
++ * one, 0012) and $2132 only. */
++#define SF_LATE (finishedFrame || !IPPU.RenderThisFrame || IPPU.PreviousLine > IPPU.CurrentLine)
++static bool sf_late(uint32_t reg, bool vis)
++{
++   uint32_t i, k = 0, line = IPPU.PreviousLine;
++   for (i = 0; i < S9xFlushSegs; i++)
++      if ((S9xJrn [i].reg & FR_JRN_SPLIT) && S9xJrn [i].line != line)
++      {
++         line = S9xJrn [i].line;
++         k++;
++      }
++   return IPPU.OBJChanged || reg < 0x26 || reg > 0x29 || (vis && k >= 32);
++}
++
++/* With lines pending: the write to reg, whose value is old, ends a range unless vis is 0. */
++static void sf_jrn_write(uint32_t reg, uint32_t old, bool vis)
++{
++   const bool late = SF_LATE;
++   if (late && sf_late(reg, vis))
++   {
++      sf_jrn_flush();
++      return;
++   }
++   if (vis)
++   {
++      if (!sf_segment_ok())
++      {
++         sf_jrn_flush();
++         return;
++      }
++      if (!PPU.ForcedBlanking || reg == 0 || late)
++         reg |= FR_JRN_SPLIT; /* else: the lines so far are black whatever this is */
++   }
++   if ((reg & FR_JRN_SPLIT) || S9xFlushSegs)
++      sf_jrn_push(reg, old);
++   else
++      S9xFlushDefer = IPPU.CurrentLine; /* no range drawn before this one: nothing will be put back */
++}
++
++/* S9xSetPPU: $2100 + r, one of the registers of S9xRegSet, <- v, not the value it has. */
++void S9xRegWrite(uint32_t r, uint32_t v)
++{
++   if (IPPU.PreviousLine != IPPU.CurrentLine)
++   {
++      uint32_t old = Memory.FillRAM [0x2100 + r];
++      bool vis = true;
++      if (r - 0x26 < 4)
++      {
++         old = (&PPU.Window1Left) [r - 0x26]; /* a reset sets the left edges to 1, the registers to 0 */
++         vis = sf_window_used(r);
++      }
++      if ((r == 5 && ((v & 7) == 5 || (v & 7) == 6)) ||
++          (r == 0 && PPU.ForcedBlanking != (bool) (old >> 7))) /* after a reset, until the first vertical blank */
++         sf_jrn_flush();
++      else
++         sf_jrn_write(r, old, vis);
++   }
++   else if (S9xFlushSegs && r - 0x26 < 4)
++   {
++      /* SF_LATE, and the lines have caught up with PreviousLine: entries (window positions) wait although no line does */
++      const uint32_t d = S9xFlushDefer;
++      sf_jrn_push(r, (&PPU.Window1Left) [r - 0x26]);
++      if (S9xFlushSegs)
++         S9xFlushDefer = d;
++   }
++   S9xRegSet(r, v);
++}
++
++/* REGISTER_2122: colour CGADD is going to change, lines are pending. */
++void S9xJrnColour(void)
++{
++   sf_jrn_write(FR_JRN_COL | PPU.CGADD, PPU.CGDATA [PPU.CGADD], true);
++}
++
++/* S9xDoDMA, lines deferred: only OAM and VRAM are written past S9xSetPPU, S9xGetPPU and REGISTER_2122, which see to
++ * the deferred lines themselves.  (For VRAM S9xDoDMA flushes too, a few lines on, so a test cannot tell if it is missing here.) */
++void S9xFlushDMA(uint32_t channel)
++{
++   const uint32_t b = DMA [channel].BAddress;
++   if ((!DMA [channel].TransferDirection && (b == 0x04 || (b & 0xfe) == 0x18)) || SF_LATE)
++      S9xFlushMaterialize();
++}
++
++/* S9xGetPPU, lines deferred: a read of $2134-$2136, $2138-$213B or $213E.  Of these only $2138 changes what the renderer
++ * reads (the OAM address, OBJ priority rotation), and $213E flushes. */
++void S9xFlushRead(uint32_t address)
++{
++   if (address == 0x2138 || SF_LATE)
++      S9xFlushMaterialize();
++}
++
++/* 0010, 0029: a change of the fixed colour ($2132).  The colour of the lines so far is recorded (S9xFixedLine) and the
++ * range goes on.  Where the renderer takes one colour for a range (layer colour math outside modes 0 and 1, pseudo
++ * hi-res) it ends here, and sf_jrn_band gives it its colour. */
++void S9xFlushFixed(void)
++{
++   const uint8_t* const f = &Memory.FillRAM [0x2100];
++   uint32_t y, raw;
++
++   if (IPPU.PreviousLine == IPPU.CurrentLine)
++      return;
++   if (!sf_segment_ok() || (SF_LATE && (SF_ONE_FIXED(f) || IPPU.OBJChanged)))
++   {
++      sf_jrn_flush();
++      return;
++   }
++   if (SF_ONE_FIXED(f) && !PPU.ForcedBlanking)
++      sf_jrn_push(FR_JRN_FIXED | FR_JRN_SPLIT, 0); /* (was it full, no line waits and nothing is recorded below) */
++   else
++      S9xFlushDefer = IPPU.CurrentLine;
++   raw = PPU.FixedColourRed | (PPU.FixedColourGreen << 5) | (PPU.FixedColourBlue << 10);
++   for (y = S9xFixedFrom ? S9xFixedFrom : IPPU.PreviousLine; y < IPPU.CurrentLine; y++)
++      S9xFixedLine [y] = (uint16_t) raw;
++   S9xFixedFrom = IPPU.CurrentLine;
++}
++
++_Static_assert(offsetof(SPPU, Window2Right) == offsetof(SPPU, Window1Left) + 3, "window positions");
++
++/* Entry e and the state change places. */
++static INLINE void sf_jrn_swap(sf_jrn_t* e)
++{
++   const uint32_t r = e->reg & 0x1ff, v = e->val;
++   if (r & FR_JRN_COL)
++   {
++      const uint32_t i = r & 0xff;
++      e->val = PPU.CGDATA [i];
++      PPU.CGDATA [i] = (uint16_t) v; /* (IPPU.ColorsChanged is set since the write) */
++      sf_col_written(i);
++   }
++   else if (r != FR_JRN_FIXED)
++   {
++      e->val = Memory.FillRAM [0x2100 + r];
++      S9xRegSet(r, v);
++   }
++}
++
++/* The lines [PreviousLine, CurrentLine) of a frame with entries. */
++static void sf_jrn_band(void)
++{
++   const uint32_t from = S9xFixedFrom, a = IPPU.PreviousLine;
++   if (a < from && SF_ONE_FIXED(Memory.FillRAM + 0x2100))
++   {
++      const uint8_t r = PPU.FixedColourRed, g = PPU.FixedColourGreen, b = PPU.FixedColourBlue;
++      const uint32_t c = S9xFixedLine [a];
++      PPU.FixedColourRed = c & 0x1f;
++      PPU.FixedColourGreen = (c >> 5) & 0x1f;
++      PPU.FixedColourBlue = c >> 10;
++      S9xFixedFrom = 0;
++#ifdef FR_DIFF
++      sf_jrn_check(); /* with this colour */
++#endif
++      sf_update_screen();
++      PPU.FixedColourRed = r;
++      PPU.FixedColourGreen = g;
++      PPU.FixedColourBlue = b;
++      S9xFixedFrom = from;
++   }
++   else
++   {
++#ifdef FR_DIFF
++      sf_jrn_check();
++#endif
++      sf_update_screen();
++   }
++#ifdef FR_DIFF
++   sf_jrn_after();
++#endif
++}
++
++/* Draws every range that an entry ends, then the lines up to CurrentLine. */
++static void __attribute__((noinline)) sf_jrn_replay(void)
++{
++   const uint32_t n = S9xFlushSegs, cur = IPPU.CurrentLine;
++   sf_jrn_t* e;
++
++   S9xFlushSegs = 0;
++   for (e = &S9xJrn [n]; e-- != S9xJrn; )
++      sf_jrn_swap(e);
++   for (e = S9xJrn; e != &S9xJrn [n]; e++)
++   {
++      if ((e->reg & FR_JRN_SPLIT) && e->line != IPPU.PreviousLine)
++      {
++         IPPU.CurrentLine = e->line;
++#ifdef FR_DIFF
++         sf_jrn_at = e - S9xJrn + 1;
++#endif
++         sf_jrn_band();
++      }
++      sf_jrn_swap(e);
++   }
++   IPPU.CurrentLine = cur;
++#ifdef FR_DIFF
++   sf_jrn_at = 0;
++   sf_jt [JT_REPLAY]++;
++#endif
++   if (IPPU.PreviousLine != cur)
++      sf_jrn_band();
++}
++
++#ifdef FR_DIFF
++/* Test builds: a digest of all that the renderer reads, taken when a write ends a range and again when that range is drawn. */
++static uint32_t sf_jd [FR_JRN_N];
++
++static uint32_t sf_dig(uint32_t h, const void* p, uint32_t n)
++{
++   const uint8_t* q = (const uint8_t*) p;
++   for (; n >= 4; n -= 4, q += 4)
++   {
++      uint32_t w;
++      memcpy(&w, q, 4);
++      h = (((h << 7) | (h >> 25)) ^ w) * 0x01000193u;
++   }
++   for (; n; n--)
++      h = (h ^ *q++) * 0x01000193u;
++   return h;
++}
++#define SF_DIG(x) h = sf_dig(h, &(x), sizeof(x))
++static uint32_t sf_jrn_digest(uint32_t a, uint32_t b)
++{
++   const uint8_t* const f = &Memory.FillRAM [0x2100];
++   uint32_t h = 0x811c9dc5u, y, i;
++   SF_DIG(a);
++   SF_DIG(b);
++   SF_DIG(PPU.ForcedBlanking);
++   SF_DIG(PPU.ScreenHeight);
++   h = sf_dig(h, &GFX.OBJLines [b - 1].RTOFlags, 1);
++   if (PPU.ForcedBlanking)
++      return h | 1;
++   SF_DIG(PPU.Brightness);
++   for (i = 0; i < 4; i++)
++   {
++      SF_DIG(PPU.BG [i].SCBase);
++      SF_DIG(PPU.BG [i].BGSize);
++      SF_DIG(PPU.BG [i].NameBase);
++      SF_DIG(PPU.BG [i].SCSize);
++      if (PPU.BGMosaic [i])
++         SF_DIG(PPU.Mosaic);
++   }
++   SF_DIG(PPU.BGMosaic);
++   SF_DIG(PPU.BGMode);
++   SF_DIG(PPU.BG3Priority);
++   SF_DIG(PPU.CGDATA);
++   SF_DIG(PPU.FirstSprite);
++   SF_DIG(PPU.OBJ);
++   SF_DIG(PPU.OBJSizeSelect);
++   SF_DIG(PPU.OBJNameBase);
++   SF_DIG(PPU.OBJNameSelect);
++   SF_DIG(PPU.Mode7HFlip);
++   SF_DIG(PPU.Mode7VFlip);
++   SF_DIG(PPU.Mode7Repeat);
++   SF_DIG(PPU.Window1Left);
++   SF_DIG(PPU.Window1Right);
++   SF_DIG(PPU.Window2Left);
++   SF_DIG(PPU.Window2Right);
++   SF_DIG(PPU.ClipWindowOverlapLogic);
++   SF_DIG(PPU.ClipWindow1Enable);
++   SF_DIG(PPU.ClipWindow2Enable);
++   SF_DIG(PPU.ClipWindow1Inside);
++   SF_DIG(PPU.ClipWindow2Inside);
++   SF_DIG(IPPU.XB);
++   SF_DIG(IPPU.Interlace);
++   SF_DIG(IPPU.DoubleHeightPixels);
++   SF_DIG(IPPU.DoubleWidthPixels);
++   SF_DIG(IPPU.OBJChanged);
++   h = sf_dig(h, f + 0x2c, 6);
++   h = sf_dig(h, f + 0x33, 1);
++   h = sf_dig(h, f + 6, 1);
++   h = sf_dig(h, GFX.OBJLines, sizeof(GFX.OBJLines));
++   SF_DIG(GFX.OBJWidths);
++   SF_DIG(GFX.OBJVisibleTiles);
++   h = sf_dig(h, &LineData [a], (b - a) * sizeof(LineData [0]));
++   if (PPU.BGMode == 7)
++      h = sf_dig(h, &LineMatrixData [a], (b - a) * sizeof(LineMatrixData [0]));
++   for (y = a; y < b; y++)
++   {
++      const uint16_t c = y < S9xFixedFrom ? S9xFixedLine [y] :
++         PPU.FixedColourRed | (PPU.FixedColourGreen << 5) | (PPU.FixedColourBlue << 10);
++      SF_DIG(c);
++   }
++   h = sf_dig(h, Memory.VRAM, 0x10000);
++   return h | 1;
++}
++
++static void sf_jrn_note(uint32_t n)
++{
++   uint32_t i, a = IPPU.PreviousLine;
++   if (IPPU.OBJChanged)
++      S9xSetupOBJ();
++   sf_jt [JT_ENTRY]++;
++   if (n + 1 > sf_jt [JT_MAX])
++      sf_jt [JT_MAX] = n + 1;
++   sf_jd [n] = 0;
++   if (!(S9xJrn [n].reg & FR_JRN_SPLIT))
++      return;
++   for (i = n; i-- > 0; )
++      if (S9xJrn [i].reg & FR_JRN_SPLIT)
++      {
++         a = S9xJrn [i].line;
++         break;
++      }
++   if (IPPU.PreviousLine > IPPU.CurrentLine)
++      sf_jd [n] = 2; /* SF_LATE: once the lines have caught up, writes no longer draw; the segments of 0012 were drawn with the state of then */
++   else if (a < S9xJrn [n].line)
++      sf_jd [n] = sf_jrn_digest(a, S9xJrn [n].line);
++}
++
++static void sf_jrn_check(void)
++{
++   sf_jt [JT_BAND]++;
++   if (sf_jrn_at && sf_jd [sf_jrn_at - 1] == 2)
++      sf_jt [JT_LATE]++;
++   else if (sf_jrn_at && IPPU.PreviousLine < IPPU.CurrentLine &&
++       sf_jrn_digest(IPPU.PreviousLine, IPPU.CurrentLine) != sf_jd [sf_jrn_at - 1])
++   {
++      if (sf_jt [JT_BAD]++ < 5)
++         printf("jrn: BAD digest lines %d-%d entry %u reg %x\n", (int) IPPU.PreviousLine, (int) IPPU.CurrentLine - 1, sf_jrn_at - 1, S9xJrn [sf_jrn_at - 1].reg);
++   }
++}
++
++/* After a range was drawn: the derived state it was drawn with. */
++static void sf_jrn_after(void)
++{
++   uint32_t i, bad = 0;
++   ClipData old [2];
++   if (PPU.ForcedBlanking)
++      return;
++   for (i = 0; i < 256; i++)
++   {
++      const uint32_t c = PPU.CGDATA [i];
++      bad |= IPPU.ScreenColors [i] != (uint16_t) BUILD_PIXEL(IPPU.XB [c & 0x1f], IPPU.XB [(c >> 5) & 0x1f], IPPU.XB [(c >> 10) & 0x1f]);
++   }
++   sf_jt [JT_BADCOL] += bad;
++   memcpy(old, IPPU.Clip, sizeof(old));
++   ComputeClipWindows();
++   for (i = 0; i < 2; i++)
++   {
++      uint32_t w, k;
++      for (w = 0; w < 6; w++)
++      {
++         bad = old [i].Count [w] != IPPU.Clip [i].Count [w];
++         for (k = 0; k < old [i].Count [w] && !bad; k++)
++            bad = old [i].Left [k][w] != IPPU.Clip [i].Left [k][w] || old [i].Right [k][w] != IPPU.Clip [i].Right [k][w];
++         sf_jt [JT_BADCLIP] += bad;
++      }
++   }
++   memcpy(IPPU.Clip, old, sizeof(old));
++}
++
++static void __attribute__((destructor)) sf_jrn_report(void)
++{
++   printf("jrn: replays %u entries %u ranges %u longest %u full %u late %u: bad state %u, bad colours %u, bad windows %u\n",
++          sf_jt [JT_REPLAY], sf_jt [JT_ENTRY], sf_jt [JT_BAND], sf_jt [JT_MAX], sf_jt [JT_FULL], sf_jt [JT_LATE], sf_jt [JT_BAD], sf_jt [JT_BADCOL], sf_jt [JT_BADCLIP]);
++}
++#endif
+diff -ruN a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -4092,6 +4092,11 @@
+ 
+ uint32_t S9xFlushDefer;
+ 
++static void sf_update_screen(void);
++uint32_t S9xFixedFrom;
++#ifdef FR_JOURNAL
++#include "fr_journal.c" /* 0034, instead of 0012 */
++#else
+ /* 0012 (window segments): a write that moves a window edge ($2126-$2129)
+  * which a layer or the colour window does use ends a render range: the
+  * original renders the lines so far with the window positions of that
+@@ -4146,8 +4151,6 @@
+    S9xFlushDefer = IPPU.CurrentLine;
+ }
+ 
+-static void sf_update_screen(void);
+-
+ /* Replays the queued segments: each is rendered as its skipped flush would
+  * have been, then the current positions are restored for the rest. */
+ static void sf_replay_segments(void)
+@@ -4175,6 +4178,8 @@
+    IPPU.CurrentLine = cur;
+ }
+ 
++#endif
++
+ /* 0009: render the deferred range [PreviousLine, S9xFlushDefer) on its own,
+  * as the skipped window flush would have. */
+ void S9xFlushMaterialize(void)
+@@ -4186,6 +4191,7 @@
+    IPPU.CurrentLine = cur;
+ }
+ 
++#ifndef FR_JOURNAL
+ /* 0009: the flush of a write to window 1 ($2126/$2127) or window 2
+  * ($2128/$2129) positions.  ComputeClipWindows (clip.c) reads a window's
+  * positions only for a layer w < 5 with ClipWindowNEnable[w] set and the
+@@ -4246,8 +4252,6 @@
+  * are rendered: $2131, $2105 and $2100 flush, $2133 materializes (0009).
+  * Only plain 1x1 rendering (no hi-res, interlace or double-height: rendered
+  * line = scanline) is deferred. */
+-uint32_t S9xFixedFrom;
+-
+ void S9xFlushFixed(void)
+ {
+    uint32_t y, from, end, raw;
+@@ -4284,8 +4288,16 @@
+    S9xFlushDefer = IPPU.CurrentLine;
+ }
+ 
++#endif
++
+ void S9xUpdateScreen(void)
+ {
++#ifdef FR_JOURNAL
++   if (S9xFlushSegs)
++      sf_jrn_replay();
++   else
++      sf_update_screen();
++#else
+    if (S9xFlushSegs)
+    {
+       sf_replay_segments();
+@@ -4298,6 +4310,7 @@
+       }
+    }
+    sf_update_screen();
++#endif
+    S9xFixedFrom = 0; /* 0010: every recorded line is rendered now */
+ }
+ 
+diff -ruN a/source/ppu.c b/source/ppu.c
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -177,6 +177,17 @@
+    {
+       switch (Address)
+       {
++#ifdef FR_JOURNAL
++      /* 0034: the registers whose value the renderer takes for a whole range (S9xRegSet, fr_journal.c) */
++      case 0x2100: case 0x2105: case 0x2106: case 0x2107: case 0x2108: case 0x2109: case 0x210a:
++      case 0x210b: case 0x210c: case 0x211a: case 0x2123: case 0x2124: case 0x2125: case 0x2126:
++      case 0x2127: case 0x2128: case 0x2129: case 0x212a: case 0x212b: case 0x212c: case 0x212d:
++      case 0x212e: case 0x212f: case 0x2130: case 0x2131:
++         if (Byte != Memory.FillRAM [Address])
++            S9xRegWrite(Address - 0x2100, Byte);
++         return;
++#endif
++#ifndef FR_JOURNAL
+       case 0x2100: /* Brightness and screen blank bit */
+          if (Byte != Memory.FillRAM [0x2100])
+          {
+@@ -195,6 +206,7 @@
+             }
+          }
+          break;
++#endif
+       case 0x2101: /* Sprite (OBJ) tile address */
+          if (Byte != Memory.FillRAM [0x2101])
+          {
+@@ -241,6 +253,7 @@
+       case 0x2104: /* Sprite register write */
+          REGISTER_2104(Byte);
+          break;
++#ifndef FR_JOURNAL
+       case 0x2105: /* Screen mode (0 - 7), background tile sizes and background 3 priority */
+          if (Byte != Memory.FillRAM [0x2105])
+          {
+@@ -294,6 +307,7 @@
+             PPU.BG[3].NameBase    = ((Byte >> 4) & 7) << 12;
+          }
+          break;
++#endif
+       case 0x210D:
+          PPU.BG[0].HOffset = (Byte << 8) | PPU.BGnxOFSbyte;
+          PPU.BGnxOFSbyte = Byte;
+@@ -371,6 +385,7 @@
+          IPPU.FirstVRAMRead = true;
+          REGISTER_2119(Byte);
+          break;
++#ifndef FR_JOURNAL
+       case 0x211a: /* Mode 7 outside rotation area display mode and flipping */
+          if (Byte != Memory.FillRAM [0x211a])
+          {
+@@ -382,6 +397,7 @@
+             PPU.Mode7HFlip = (bool) (Byte & 1);
+          }
+          break;
++#endif
+       case 0x211b: /* Mode 7 matrix A (low & high) */
+          PPU.MatrixA = ((PPU.MatrixA >> 8) & 0xff) | (Byte << 8);
+          PPU.Need16x8Multiply = true;
+@@ -410,6 +426,7 @@
+       case 0x2122:
+          REGISTER_2122(Byte);
+          break;
++#ifndef FR_JOURNAL
+       case 0x2123: /* Window 1 and 2 enable for backgrounds 1 and 2 */
+          if (Byte != Memory.FillRAM [0x2123])
+          {
+@@ -542,6 +559,7 @@
+             Memory.FillRAM[0x2131] = Byte;
+          }
+          break;
++#endif
+       case 0x2132:
+          if (Byte != Memory.FillRAM [0x2132])
+          {
+@@ -717,7 +735,11 @@
+     * the latch, its flip-flops and FillRAM [0x213f] only, which no renderer
+     * reads, and games poll them in the picture. */
+    if (S9xFlushDefer && Address >= 0x2134 && Address <= 0x213f && ((0x4f7 >> (Address - 0x2134)) & 1))
++#ifdef FR_JOURNAL
++      S9xFlushRead(Address); /* 0034 */
++#else
+       S9xFlushMaterialize();
++#endif
+    if (Address < 0x2100) /* not a real PPU reg */
+       return OpenBus; /* treat as unmapped memory returning last byte on the bus */
+    if (Address <= 0x2190)
+diff -ruN a/source/ppu.h b/source/ppu.h
+--- a/source/ppu.h
++++ b/source/ppu.h
+@@ -272,6 +272,21 @@
+ extern uint32_t S9xFixedFrom;
+ void S9xFlushFixed(void);
+ 
++/* 0034 (register journal, fr_journal.c): the other writes that end a render range are recorded with their old value,
++ * and the ranges are drawn together when S9xUpdateScreen is called.  S9xFlushSegs counts the records.
++ * -DFR_NOJOURNAL: 0012's window segments, every other write draws at once (the reference). */
++#if defined(FR_ENGINE) && !defined(FR_NOJOURNAL)
++#define FR_JOURNAL
++void S9xRegWrite(uint32_t r, uint32_t v);
++void S9xRegSet(uint32_t r, uint32_t v);
++void S9xJrnColour(void);
++void S9xFlushDMA(uint32_t channel);
++void S9xFlushRead(uint32_t address);
++#define FLUSH_COLOUR() do { if (IPPU.PreviousLine != IPPU.CurrentLine) S9xJrnColour(); } while (0)
++#else
++#define FLUSH_COLOUR() FLUSH_REDRAW()
++#endif
++
+ static INLINE void FLUSH_REDRAW(void)
+ {
+    if (IPPU.PreviousLine != IPPU.CurrentLine)
+@@ -481,7 +496,7 @@
+    {
+       if ((Byte & 0x7f) != (PPU.CGDATA[PPU.CGADD] >> 8))
+       {
+-         FLUSH_REDRAW();
++         FLUSH_COLOUR();
+          PPU.CGDATA[PPU.CGADD] &= 0x00FF;
+          PPU.CGDATA[PPU.CGADD] |= (Byte & 0x7f) << 8;
+          IPPU.ColorsChanged = true;
+@@ -491,7 +506,7 @@
+    }
+    else if (Byte != (uint8_t)(PPU.CGDATA[PPU.CGADD] & 0xff))
+    {
+-      FLUSH_REDRAW();
++      FLUSH_COLOUR();
+       PPU.CGDATA[PPU.CGADD] &= 0x7F00;
+       PPU.CGDATA[PPU.CGADD] |= Byte;
+       IPPU.ColorsChanged = true;

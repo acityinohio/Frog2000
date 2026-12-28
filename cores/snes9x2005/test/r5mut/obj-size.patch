@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0023, the sprite size selection is not in the key
+RUN: objfuzz.sh TREE
+
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -709,7 +709,7 @@
+       const SOBJ* o = PPU.OBJ;
+       uint32_t* k = sf_obj_key;
+       uint32_t* const e = k + 128;
+-      uint32_t g = 0x80000000u | PPU.OBJSizeSelect | (PPU.FirstSprite << 8) | ((reduce_sprite_flicker ? 1 : 0) << 16);
++      uint32_t g = 0x80000000u | (PPU.FirstSprite << 8) | ((reduce_sprite_flicker ? 1 : 0) << 16);
+       uint32_t d;
+       if (PPU.OAMPriorityRotation && (PPU.OAMFlip & PPU.OAMAddr & 1))
+          g |= 1 << 17;

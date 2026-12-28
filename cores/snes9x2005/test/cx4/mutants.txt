@@ -1,0 +1,25 @@
+# name<tab>sed command on c4prog.h
+quadrant	s/x >= 0 ? t : 0x100 - t/x >= 0 ? t : 0x100 + t/
+anglemask	s/0x200 - t;/(0x200 - t) \& 0x1ff;/
+divzero	s/n ? 0x800000 \/ n : C4M24/n ? 0x800000 \/ n : 0/
+divsign	s/return ((a ^ b) & 0x800000 ? -q : q)/return (q)/
+lenbits	s/(uint32_t)(x \* x + y \* y) & C4M24/(uint32_t)(x * x + y * y)/
+len16	s/if (len == 0x10000)/if (0)/
+length4	s/(uint32_t)x \* t & 0xfffff0/(uint32_t)x * t \& C4M24/
+mirror	s/0xff - i : i\]/0x100 - i : i]/
+polarhigh	s/t = (uint32_t)(p >> 24);/t = 0;/
+turn	s/t = c4_s24(c4_mid(x, sc\[3\]) - c4_mid(z, sc\[2\]));/t = c4_s24(c4_mid(x, sc[3]) + c4_mid(z, sc[2]));/
+rowstride	s/seven ? 256 : w \* 4/w * 4/
+rightangle	s/if (!seven) .*/if (0)/
+hide	s/>> 8) - x0;/>> 8) - x0 + 1;/
+startline	s/for (n = d; n <= 0; n++)/for (n = d; n < 0; n++)/
+oamfill	s/= 0xf0;/= 0xe0;/
+oamhigh	s/bits >> (4 - (n & 3)) \* 2/bits >> (3 - (n \& 3)) * 2/
+oamstale	s/ | ram\[0x628\] << 8//
+oamedge	s/(uint32_t)(y + 15) < 0xef/(uint32_t)(y + 15) < 0xf0/
+newton	s/i == 2 ? 2 \* r : 2 \* i/2 * r/
+newtonsign	s/z < 0 && n < 0x100/z < 0/
+lineend	s/for (i = 0; i <= n; i++, x += sx/for (i = 0; i < n; i++, x += sx/
+reuse	s/{ram\[0x286\], ram\[0x289\]}/{0, 0}/
+wavewrap	s/wave = (wave + 1) & 0x7f/wave = (wave + 1) \& 0xff/
+spreadedge	s/if (u >= w)/if (u > w)/

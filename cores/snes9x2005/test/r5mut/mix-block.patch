@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0021, the block end is seen one sample late
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -697,7 +697,7 @@
+          sample_pointer += count >> FIXED_POINT_SHIFT;
+          count &= FIXED_POINT_REMAINDER;
+          sample = next_sample;
+-         if (__builtin_expect(sample_pointer >= SOUND_DECODE_LENGTH, 0))
++         if (__builtin_expect(sample_pointer > SOUND_DECODE_LENGTH, 0))
+          {
+             ch->sample = sample;
+             ch->sample_pointer = sample_pointer;

@@ -1,0 +1,210 @@
+Frog2000 0009: defer window-position flushes when the window is unused, bit-exact.
+
+A write to $2126-$2129 (window 1/2 left/right) flushes the lines drawn so
+far (FLUSH_REDRAW -> S9xUpdateScreen) when its value changes.  ComputeClipWindows
+reads a window's positions only when the window is enabled for a layer that
+the main/sub window masks ($212C&$212E | $212D&$212F) select, or for the
+colour window ($2130 bits 7-6 or 5-4 = 01 or 10).  When neither holds and
+the OBJ list is unchanged, S9xFlushWindow does not render: it ORs in the
+range-time-over flags the skipped flush would have (GFX.OBJLines[end]) and
+records the line in S9xFlushDefer.  The next flush then renders the
+longer range [PreviousLine, CurrentLine) at once; every state it reads is
+the same as the skipped flush would have seen, because the registers that
+change render state without a flush are caught first:
+S9xSetPPU $2102-$2104, $2118/$2119, $2133-$213F, S9xGetPPU $2134-$213F
+and S9xDoDMA call S9xFlushMaterialize, which renders exactly the deferred
+range [PreviousLine, S9xFlushDefer).  Per-line state (BG scroll,
+Mode 7 matrices) is captured per line by RenderLine as before.  Star Fox
+skips about 26 of 40 window flushes per frame, Yoshi's Island about 12K of
+13.5K per 2400 frames.  Tests: test/gates.sh hash/genhash (all ROMs, video
+and audio hashes unchanged; test/flushdefer.py makes gen/flushdefer-v0..2),
+lock/genlock, states (S9xFlushDefer is 0 between frames), the 6 commercial
+games' device hashes, mutants test/fdmut/ (README.md, Results of the r5 build).
+
+diff -ru a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -36,6 +36,11 @@
+    if (Channel > 7 || CPU.InDMA)
+       return;
+ 
++   /* 0009: a DMA can change render state without a flush (OAM, VRAM read
++    * ports, ...): render a deferred range first. */
++   if (S9xFlushDefer)
++      S9xFlushMaterialize();
++
+    CPU.InDMA = true;
+    d = &DMA[Channel];
+    count = d->TransferBytes;
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -375,6 +375,7 @@
+ 
+ void S9xStartScreenRefresh(void)
+ {
++   S9xFlushDefer = 0;
+    if (IPPU.RenderThisFrame)
+    {
+       IPPU.PreviousLine = IPPU.CurrentLine = 0;
+@@ -3674,6 +3675,60 @@
+ #define SF_Z_PITCH   512
+ static uint8_t sf_strip_buf[SF2000_STRIP_LINES * (SF_SUB_PITCH + 2 * SF_Z_PITCH)] __attribute__((aligned(16384)));
+ 
++uint32_t S9xFlushDefer;
++
++/* 0009: render the deferred range [PreviousLine, S9xFlushDefer) on its own,
++ * as the skipped window flush would have. */
++void S9xFlushMaterialize(void)
++{
++   uint32_t cur = IPPU.CurrentLine;
++   IPPU.CurrentLine = S9xFlushDefer;
++   S9xFlushDefer = 0;
++   S9xUpdateScreen();
++   IPPU.CurrentLine = cur;
++}
++
++/* 0009: the flush of a write to window 1 ($2126/$2127) or window 2
++ * ($2128/$2129) positions.  ComputeClipWindows (clip.c) reads a window's
++ * positions only for a layer w < 5 with ClipWindowNEnable[w] set and the
++ * layer's bit in $212C&$212E or $212D&$212F, and for the colour window
++ * (w = 5) with ClipWindowNEnable[5] set and $2130 bits 7-6 or 5-4 equal to
++ * 01 or 10.  Nothing else reads them.  When no such use exists the flush
++ * is deferred: the only other effect of the skipped S9xUpdateScreen on
++ * state, RangeTimeOver |= RTOFlags of the range's last line (strip and
++ * unsplit paths alike), is applied here; with IPPU.OBJChanged set the
++ * skipped flush would first rebuild the OBJ lines, so it is not skipped. */
++void S9xFlushWindow(uint32_t window)
++{
++   const uint8_t* en;
++   uint32_t m, cm, cs, w, end;
++   bool used = false;
++
++   if (IPPU.PreviousLine == IPPU.CurrentLine)
++      return;
++   en = window == 1 ? PPU.ClipWindow1Enable : PPU.ClipWindow2Enable;
++   m  = (Memory.FillRAM [0x212c] & Memory.FillRAM [0x212e]) |
++        (Memory.FillRAM [0x212d] & Memory.FillRAM [0x212f]);
++   for (w = 0; w < 5; w++)
++      if (en [w] && (m & (1 << w)))
++         used = true;
++   cm = Memory.FillRAM [0x2130] & 0xc0;
++   cs = Memory.FillRAM [0x2130] & 0x30;
++   if (en [5] && (cm == 0x40 || cm == 0x80 || cs == 0x10 || cs == 0x20))
++      used = true;
++   if (used || IPPU.OBJChanged)
++   {
++      S9xFlushDefer = 0;
++      S9xUpdateScreen();
++      return;
++   }
++   end = IPPU.CurrentLine - 1;
++   if (end >= PPU.ScreenHeight)
++      end = PPU.ScreenHeight - 1;
++   PPU.RangeTimeOver |= GFX.OBJLines [end].RTOFlags;
++   S9xFlushDefer = IPPU.CurrentLine;
++}
++
+ void S9xUpdateScreen(void)
+ {
+    uint32_t first = IPPU.PreviousLine;
+diff -ru a/source/ppu.c b/source/ppu.c
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -159,6 +159,11 @@
+ /******************************************************************************/
+ void S9xSetPPU(uint8_t Byte, uint16_t Address)
+ {
++   /* 0009: writes that change render state without a flush */
++   if (S9xFlushDefer && (Address == 0x2102 || Address == 0x2103 ||
++       Address == 0x2104 || Address == 0x2118 || Address == 0x2119 ||
++       (Address >= 0x2133 && Address <= 0x213f)))
++      S9xFlushMaterialize();
+    if (Address <= 0x2183)
+    {
+       switch (Address)
+@@ -444,7 +449,7 @@
+       case 0x2126: /* Window 1 left position */
+          if (Byte != Memory.FillRAM [0x2126])
+          {
+-            FLUSH_REDRAW();
++            S9xFlushWindow(1);
+             PPU.Window1Left = Byte;
+             PPU.RecomputeClipWindows = true;
+          }
+@@ -452,7 +457,7 @@
+       case 0x2127: /* Window 1 right position */
+          if (Byte != Memory.FillRAM [0x2127])
+          {
+-            FLUSH_REDRAW();
++            S9xFlushWindow(1);
+             PPU.Window1Right = Byte;
+             PPU.RecomputeClipWindows = true;
+          }
+@@ -460,7 +465,7 @@
+       case 0x2128: /* Window 2 left position */
+          if (Byte != Memory.FillRAM [0x2128])
+          {
+-            FLUSH_REDRAW();
++            S9xFlushWindow(2);
+             PPU.Window2Left = Byte;
+             PPU.RecomputeClipWindows = true;
+          }
+@@ -468,7 +473,7 @@
+       case 0x2129: /* Window 2 right position */
+          if (Byte != Memory.FillRAM [0x2129])
+          {
+-            FLUSH_REDRAW();
++            S9xFlushWindow(2);
+             PPU.Window2Right = Byte;
+             PPU.RecomputeClipWindows = true;
+          }
+@@ -698,6 +703,9 @@
+ uint8_t S9xGetPPU(uint16_t Address)
+ {
+    uint8_t byte;
++   /* 0009: reads with side effects on render state ($2138 OAM address) */
++   if (S9xFlushDefer && Address >= 0x2134 && Address <= 0x213f)
++      S9xFlushMaterialize();
+    if (Address < 0x2100) /* not a real PPU reg */
+       return OpenBus; /* treat as unmapped memory returning last byte on the bus */
+    if (Address <= 0x2190)
+@@ -1789,6 +1797,7 @@
+       IPPU.ScreenColors [c] = c;
+    S9xFixColourBrightness();
+    IPPU.PreviousLine = IPPU.CurrentLine = 0;
++   S9xFlushDefer = 0;
+ 
+    if (Settings.ControllerOption == 0)
+       IPPU.Controller = SNES_MAX_CONTROLLER_OPTIONS - 1;
+diff -ru a/source/ppu.h b/source/ppu.h
+--- a/source/ppu.h
++++ b/source/ppu.h
+@@ -246,10 +246,27 @@
+ void JustifierButtons(uint32_t*);
+ bool JustifierOffscreen(void);
+ 
++/* 0009 (flush deferral): a write to a window position register
++ * ($2126-$2129) whose window no layer and no colour window uses does not
++ * end the render range; S9xFlushDefer holds the line where that range
++ * would have ended (0: none pending).  The next real flush renders the
++ * merged range (identical pixels: nothing that rendering reads changed
++ * in between, window positions excepted, and those are unused); a write
++ * or read that changes render state WITHOUT flushing (VRAM data, OAM
++ * address/data, $2133, the $2134-$213F read side effects, DMA) first
++ * renders the deferred part on its own (S9xFlushMaterialize), exactly as
++ * the skipped flush would have.  gfx.c. */
++extern uint32_t S9xFlushDefer;
++void S9xFlushMaterialize(void);
++void S9xFlushWindow(uint32_t window);
++
+ static INLINE void FLUSH_REDRAW(void)
+ {
+    if (IPPU.PreviousLine != IPPU.CurrentLine)
++   {
++      S9xFlushDefer = 0;
+       S9xUpdateScreen();
++   }
+ }
+ 
+ static INLINE void REGISTER_2104(uint8_t byte)

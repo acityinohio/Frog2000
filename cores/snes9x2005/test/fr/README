@@ -1,0 +1,263 @@
+test/fr: exactness and cost tools for patch 0016 (source/fr_engine.c, the
+line compositor, -DFR_ENGINE; on in FROG2000_DEFS since r10, with mode 2
+(-DFR_M2) since r11 and mode 7 (-DFR_M7 -DFR_M7M) and the S9xSetupOBJ
+fast path (-DFR_SOBJ) since r12: -DFR_ENGINE -DFR_M2 -DFR_M7 -DFR_M7M
+-DFR_SOBJ -DFR_LAYPRE=2904 -DFR_LAYM7=128 -DFR_LAYPAD=5088, README
+"Results of the r12 build" and, r13, "Results of the r13 build").
+
+The compositor must give exactly the renderer's output: the screen rows,
+the PPU/IPPU/GFX state the renderer leaves, and the tile cache (it converts
+exactly the tiles the renderer would).  Test builds of fr_engine.c:
+
+  FR_DIFF      every range the compositor covers is drawn by both engines
+               from the same state, in alternating order (so neither can
+               lean on the other's leftovers), and the rows, PPU, IPPU, GFX
+               (all but the renderer's documented temporaries) and the
+               tile-cache rule are compared; the run continues from the
+               renderer's result.  Prints at exit:
+                 fr: diff bands B lines L px P: bad bands 0, bad px 0, bad state 0, tile-cache rule 0
+                 fr: lines N covered=... blank=... <reason>=...
+               0036: before a range that an entry of the journal ends is
+               drawn like that, the compositor draws it alone and goes on
+               over the journal as far as it can (fr_more).  All is put
+               back, the same ranges are drawn one by one, each compared as
+               above, and where the first try had stopped picture and state
+               are compared:
+                 more: tried T, ranges that went on W over E entries, L lines, by colours only C, set up again S, bad 0
+               (the cost rule fr_gate is not in these builds)
+  FR_EVFUZZ=N  (0036; with FR_DIFF, without FR_FUZZ) before the lines that
+               wait are drawn, N times: random registers, a random journal
+               over those lines (only colours, only window positions, mixed;
+               several entries on a line, lines below the picture, fixed
+               colours by line) and the walk over it with all the comparisons
+               above; then everything is put back.
+                 more: random journals N
+  FR_FUZZ=1    (with FR_DIFF) after each natural range, a trial with
+               randomised $2130/$2131/$212C/$212D, BG mode 0/1, BG3
+               priority, BG sizes, map/name bases, scroll, fixed colour and
+               palette entries, window registers ($2123-$212B, $212E/F,
+               positions) and, 1 trial in 4, one VRAM map or tile word
+               rewritten with its TileCached flags cleared (as a VRAM
+               write does; half of these aimed at a cached slot, at one of
+               its recorded map entries (the last one half the time) or its
+               tile's data, sometimes cleared to a blank tile and sometimes
+               converted again at once as a renderer band in between would,
+               with the band's own registers: what kills the slot-check
+               mutants m42, m43; r11, with FR_M2 in mode 2: some aimed at a
+               kept offset-per-tile column instead, its offset-table cell
+               (H or V word: a random bit or the enable bits), map entry or
+               tile), and (r11) 1 in 4 register trials biased to OBJ-only
+               math or to math against the fixed colour without a sub
+               screen (the objonly and fr_out_tab lines): compositor, then
+               a nested reference render of the same state, compared, then
+               undone (VRAM restored).
+                 fr: fuzz trials T, drawn and compared C
+                 fr: r11 fuzz: aimed at mode 2 columns A, drawn D
+               r12: the register trials also pick BG mode 7 (M7SEL
+               Repeat/H/V flip, matrix, centre, scroll, EXTBG and direct
+               colour bits), and with FR_SOBJ every S9xSetupOBJ call runs
+               the fast path and the original from the same GFX state and
+               compares OBJWidths .. OBJLines byte for byte, then (FR_FUZZ)
+               once more on random OAM, size select, first sprite and
+               priority rotation, restored afterwards:
+                 fr: r12 mode 7 lines N (fused F), colour math M
+                 fr: r12 SetupOBJ checks N (fuzz F): bad B
+  FR_POISON    garbage in the 16 KiB strip scratch and the renderer's
+               temporaries (GFX.DB/Z1/Z2/PixSize/pCurrentClip,
+               Mode7Mask..., BG.*) before every range, before either engine
+               draws: output must not change (it never reads stale state).
+  FR_STUB      the predicate is evaluated, the renderer draws everything.
+               The colour memo is saved before a trial and restored after
+               it (palette trials set IPPU.ColorsChanged as a CGRAM write
+               would), so natural ranges still use memos that outlived
+               earlier ranges.
+  FR_NOCACHE   the slot, colour-memo, OPT and pass-list caches always
+               rebuild (keys never trusted).
+  FR_STATS     coverage counters only (and "stale slots rebuilt"; r11:
+               "OBJ-only math N (sub screen painted on M), fixed-colour
+               table L (tables T)").  Bypasses the gate and clauses, like
+               FR_DIFF.
+  FR_STATSGATE (with FR_STATS, r11) the shipped gate and clauses apply,
+               plus a histogram of the general-compose configurations
+               ("fr: gen config sub c0 mixed bdmath B bw bgmath objmath
+               objonly tab: N lines"): how the cost clauses were chosen.
+  FR_DUMP      (with FR_STATS/FR_DIFF) histogram of band configurations
+               by lines, for choosing cost clauses.
+  FR_NOCLAUSE  no cost clause (every covered band drawn).
+  FR_PLAIN     also draw bands without colour math (r9's behaviour);
+               slower on the r10 cost model, off.
+  FR_COSTMATH  decline all layer colour math (default declines only layer
+               math against sub-screen layers).
+  FR_M2        BG mode 2 offset-per-tile.  r11: the columns are painted
+               in place and kept across bands (fr_oc_ok re-checks each
+               column's offset-table cell, map entry and TileCached flag,
+               the slot check's rule); on (Star Fox in flight 92.7% ->
+               113.2%).
+  FR_M7        (r12, needs FR_M2 and M7_ASM) BG mode 7: BG1's indices
+               per line from m7_span.S's fr_m7_idx/fr_m7_col (0008's
+               stepping) over the renderer's clip spans and m7_clip
+               bounds, H flip mirrored per span, OBJ over/under by
+               priority; declines pseudo hi-res, direct colour, EXTBG, BG1
+               windows with H flip and OBJ windows.  Without FR_M7M,
+               bands with colour math stay with the renderer.  On.
+  FR_M7M       (r12) mode 7 colour math: BG1 full ADD/SUB against the
+               fixed colour and the half op against a sub-screen pixel
+               (DrawBGMode7Background16Add..Sub1_2), OBJ math as
+               SelectTileRenderer.  On (Super Mario Kart racing 100.0% ->
+               110.3%).
+  FR_SOBJ      (r12, needs FR_ENGINE) S9xSetupOBJ walks each sprite's
+               lines in two runs (before and after the 256-line wrap) and
+               merges the sentinel and range-time-over passes; it lives
+               in .text.fr_sobj and, with FR_LAYPAD, a never-run 1700-byte
+               fr_sobjpad (.text.zz_sobjpad) keeps its old place.  On.
+  FR_LAYM7=N   (r12) an N-byte function in .text.fr_1m7pre, before the
+               mode 7 code (same guard).  Shipped: 128, the best of 0,
+               32, 64, 96, 128, 160, 192, 256, 512, ..., 6144 on the 4
+               mode 7 rows.
+  FR_LAYPAD=N  an N-byte function in .text.zz_frpad, never executed (the
+               guard reads fr_g.raw[16383], which no code writes; a static
+               assert keeps fr_state_t smaller).  Shipped: 5088 (r13; r12:
+               5240; r11: 6696).
+  FR_LAYPRE=N  (r11) an N-byte function in .text.fr_0pre, which the order
+               places before the engine's other sections (listed by name
+               since r11), never executed (same guard).  r11: 3072, the
+               best of 0..7168 in 1 KiB steps and 2560/3584; r12: 3028,
+               which keeps r11's engine code at its r11 addresses
+               (S9xUpdateScreenRange grew 44 bytes); r13: 2904
+               (S9xUpdateScreenRange 124 bytes larger with fr_fill16).
+
+Since r10 every slot (one 8-line tile row of a layer) records the map
+entries of its visited columns and the blank-tile bits it saw; the first
+use of a slot in a band re-walks the map from its key and checks each
+entry and its tile's TileCached flag (BLANK_TILE or 1) and rebuilds on a
+difference.  This replaces r9's VRAM generation (fr_vgen bumps in ppu.h,
+ppu.c and dma.c, which moved hot code): VRAM writes clear the flags, a
+PPU reset or state load clears all of them, and a flag becomes nonzero only
+by conversion, so a slot whose entries and flags match draws exactly what
+a rebuild would.  All of the engine's data is in one 16 KiB union fr_g
+(statecheck: "temp gfx.o: fr_g").
+
+Scripts ($OUT, $TREES, $WORK from ../common.sh; JOBS default 4):
+
+  frdiff.sh NAME [OUTDIR]
+      runs VARIANT NAME (built with -DFR_ENGINE -DFR_DIFF [-DFR_FUZZ=1])
+      over $OUT/snes/roms.list (173), the generated ROMs (95), with FR_MIX=N
+      N PPU sequence-fuzz ROMs (test/s3/ppumix.py seeds 1..N, even seeds
+      --full: mid-frame VRAM, CGRAM, register and DMA writes between
+      flushes; with the fuzzer's VRAM trials these kill the slot-check
+      mutants m19, m20, m28, m42, m43)
+      and, with FR_WORKLOADS=FILE ("KEY WARMUP FRAMES PAD STATE ROM"
+      rows), private games and save states; FRAMES (300) per ROM.  Exit 1
+      on a mismatch, crash or missing report.
+  mutants.sh [ID...]
+      mut/mNN.py each edit a copy of 0016's fr_engine.c (or gfx.c or
+      m7_span.S beside it; ppu.h, ppu.c, dma.c are still copied, unused
+      since r10); built with FR_DIFF+FR_FUZZ=1 (r12: with FR_M2 FR_M7
+      FR_M7M FR_SOBJ, the shipped set) and run
+      through frdiff.sh (FRAMES 120); CAUGHT or MISSED.  m14 (OBJ tile
+      budget off by one) is only caught by the generated rtotest ROM (more
+      than 34 sprite tiles on a line).  m19, m20, m28 were retargeted in
+      r10 at the slot check (ignores the tile flags / ignores the map
+      entries / never checks); m29-m43 are new in r10: window masks
+      (m29 span one pixel short, m30 span from 0 as everywhere, m31 OBJ
+      table as a union, m38 OBJ table limit 4, m41 empty clip as none),
+      clip-to-black and backdrop (m32, m33, m35, m36), the OBJ two-screen
+      path (m37), the fixed-colour table (m34, m39, m40) and the slot
+      check (m42 skips the last column, m43 ignores the blank decision;
+      both missed until the fuzzer's aimed slot trials).  r10 retargeted
+      r9's m06 (it hit mode 2's fr_opt_col first, which only FR_M2 builds
+      draw), m08, m12, m16, m21 and m27 (their r9 text no longer exists;
+      a mutant whose edit changes nothing is reported "no change", not
+      caught).  r11 (built with FR_M2): m44-m61, the mode 2 column check
+      (m44-m47 skip the offset-table cell / compare only its H word /
+      skip the map entry / skip the flag; m48 keeps columns over a base
+      change, m49 ignores BG3's H offset, m50 steps V_FLIP rows down, m51
+      paints both priorities, m60 drops a kept column's priority), the
+      objonly lines (m52 swaps the operations, m53 ignores the sub colour
+      window, m54 starts the OBJ range late, m55 takes them with backdrop
+      math) and fr_out_tab (m56 uses the table outside the window, m57
+      keys it without the fixed colour, m58 plain backdrop, m59 ignores
+      the mixed flags, m61 keeps it over a palette change), and m62
+      brings back the sparse-clause count over undrawn mode 2 layers (a
+      NULL read; the first r11 frdiff run crashed on 63 mix ROMs and
+      gen/opttest-v0 with it).  r12: m63-m79 mode 7 (m63 H flip
+      start, m64 Repeat 3 ignores the centre, m65 takes BG1 windows with
+      H flip, m66 OBJ priority 0 over BG1, m67 the fused path skips
+      priority 1, m68 colour fill aligned to 4, m69 no 10-bit clip, m70
+      takes EXTBG, m71 takes direct colour, m72/m73 the asm kernels'
+      second pixel and odd row, m74-m79 colour math: no half, fixed op
+      for BG1, all OBJ math, no BG1 flag, backdrop sides swapped,
+      backdrop always fixed), m80-m89 S9xSetupOBJ (wrapped run start,
+      run end, V flip mask, 32-sprite and 34-tile limits, range-time
+      flags, sentinel, the -256 position rule, visible tiles, widths of
+      off-screen sprites); frdiff.sh counts the SetupOBJ check.  r13:
+      m90-m101 the renderer's no-math span fill (gfx.c fr_fill16 and its
+      caller: odd head, tail, word count, value, span ends).  FR_DIFF
+      builds skip fr_gate and its cost clauses, so no-math bands are
+      diffed too (a build with FR_NOCLAUSE added, frdzn, gave the same
+      counts).  FR_MIX
+      defaults to 64 here.  r9: 28 of 28 caught; r10, r11: see the
+      core README (run with
+      the equivalent staged runner $OUT/render/tools/mut.sh: 17 workloads
+      at 120 frames, then the generated ROMs, then the 64 mix ROMs, both
+      at 300 frames).
+      Round 9 (0029): the text of m11, m35, m36, m52, m55, m58, m62, m74
+      and m75 is in fr_draw.h now; m12 halves the fixed colour in
+      fr_lm_out, m16 uses the empty-pixel cover with layer math.  New:
+      m102 (a split run takes the current green), m103 (a band never
+      varies by line), m104 (a line takes the band's last colour), m105
+      (the cover rule with OBJ math), m106 (the uniform mask always on),
+      m107 (a line keeps the compose without windows).  All 17 caught by
+      a short run (22 ROMs, 90 frames; m62 by a crash).
+      Round 10 (0035, source/fr_rare.c): raremut.py has its faults, by
+      name (mos-* mosaic, objw-* the two OBJ windows, optw-* mode 2
+      window spans, half-* the blend of a pixel with itself);
+      mutants.sh runs them after m*.  It needs cores/snes9x2005/gen/gsu of the
+      repository (genroms.sh); without it frdiff.sh fails and every
+      mutant looks caught: run frdiff.sh on the FR_DIFF build first.  m37 declined two different OBJ
+      windows; now they are drawn, and it forgets the sub screen's.
+      The fuzzer sets a mosaic size and layers in one trial of four (in
+      half of those the scroll jumps by 512 from line to line), and
+      reports how many trials with windows or mosaic the compositor
+      still leaves to the renderer.
+      Round 10 (0036): moremut.py, by name (more-* fr_more, col-* the
+      colours one by one, again-* the set-up made again) in builds with
+      FR_EVFUZZ=4 in place of FR_FUZZ.  Its walk-* mutants are in code that
+      FR_DIFF builds do not have: ../journal/journal.sh mut shows them by
+      the hashes.  No mutants, because the result is the same: fr_more
+      stopping at a further entry of the same line (the replay goes on
+      from there); and kept from the last set-up: the offset columns and
+      the operators (set wherever they are read), the sub screen's layers
+      and passes and the per-line fixed colour (read only with colour
+      math, which sets them; without it they cost time, not pixels).
+  pairops.sh [FR_ENGINE.C]
+      0029: fr_op2 (two pixels in one word) against fr_op on both halves,
+      all field pairs at every field position: 36,864,000 cases.
+  matched.sh NAME REFSIM ["DEFS"]
+      cost build on a matched layout: the shipped order with the engine's
+      sections right after S9xUpdateScreenRange and a pad that keeps every
+      later function's address mod 8192 (one L1 way) against REFSIM, the
+      simlink binary of the build without the engine; fr_g (all of the
+      engine's state, 16 KiB since r10) keeps .bss sets too.  Idempotent:
+      an order that already has .text.zz_frpad (the shipped one since
+      r10) is used as it is.  r11: pass "-DFR_M2 -DFR_LAYPRE=3072" as
+      DEFS for the shipped configuration (r12: the order needs the
+      explicit engine list and .text.zz_sobjpad; the shipped order has
+      them).  Then laycheck.py.  The
+      remaining noise is the engine's own placement: about 0.2-0.4 ms per
+      frame between builds of near-identical code.
+  laycheck.py REFBIN NEWBIN [N]
+      symbols of both binaries whose address mod 8192 (or code size) differ.
+
+Builds used (README "Results of the r13 build"; FROG2000_DEFS now holds
+-DFR_ENGINE -DFR_M2 -DFR_M7 -DFR_M7M -DFR_SOBJ -DFR_LAYPRE=2904
+-DFR_LAYM7=128 -DFR_LAYPAD=5088; FD below is "-DGSU_ASM -DCPU_GEN_ASM
+-DSPC_CATCHUP -DM7_ASM -DFR_ENGINE -DFR_M2 -DFR_M7 -DFR_M7M -DFR_SOBJ"):
+
+  VARIANT=r13  ./build.sh                       (the shipped configuration)
+  VARIANT=frtr DEFS="-DGSU_ASM -DCPU_GEN_ASM -DSPC_CATCHUP -DCPU_TRACE -DM7_ASM -DFR_ENGINE -DFR_M2 -DFR_M7 -DFR_M7M -DFR_SOBJ" ./build.sh
+  VARIANT=frdz DEFS="$FD -DFR_DIFF -DFR_FUZZ=1" ./build.sh
+  VARIANT=frnoc DEFS="$FD -DFR_NOCACHE" ./build.sh   (likewise frpois, frpstub, frnoclause)
+  FINAL=snes9x2005-r13 TR=snes9x2005-frtr sh test/gates.sh dispatch audit hash genhash lock genlock states m7
+  FR_WORKLOADS=... sh test/fr/frdiff.sh frdz
+  sh test/fr/mutants.sh

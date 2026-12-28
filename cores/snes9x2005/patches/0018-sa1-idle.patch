@@ -1,0 +1,350 @@
+Frog2000 0018 (round 4, performance pass 3, lever P4.1): the SA-1 polling
+loop "LDA dp ; BEQ back" in closed form (-DFROGOS_SA1_IDLE).
+
+S9xSA1MainLoop runs up to three SA-1 instructions per main-CPU
+instruction.  Super Mario RPG's SA-1 spends about a third of them in
+"A5 00 F0 FC" (LDA $00 ; BEQ -4) waiting for the main CPU.  When a call
+starts inside such a loop (either instruction), the SA-1 opcode table
+maps A5 / F0 to OpA5M1 / OpF0, the polled byte is plain memory (a real
+SA1.Map pointer) holding zero and no SA-1 shutdown can trigger at the
+loop, the three instructions write nothing to the bus and their effect is
+fixed: sa1_idle() stores that net effect (PCAtOpcodeStart, PC, OpenBus,
+OpAddress, AL, _Zero, _Negative) and skips the table dispatch and
+S9xSA1GetByte.  When any check fails nothing has been written and the
+generic loop runs.  CPU_TRACE builds run the three instructions one by one instead and
+emit the generic loop's records (FROGOS_TRACE_SA1_INSN per instruction,
+the byte read through S9xSA1GetByte).
+-DFROGOS_SA1_IDLE_CHECK (test build, test/sa1idle.sh) runs the generic
+loop on a copy at every fast-path hit and aborts on any difference in
+SA1's CPU state (all of SSA1 but the block maps, which the loop cannot
+change), OpenBus or OpAddress.  The SA1 struct and the state format are
+unchanged.  Gates: README "Results of round 4, performance pass 3".
+
+Structure: the new S9xSA1MainLoop is in its own translation unit,
+source/sa1idle.c, so that gcc compiles sa1cpu.c exactly as before (the
+SA-1 opcode functions inline the same way and keep their sizes); the
+generic copy in sa1cpu.c is renamed frog_sa1_mainloop_generic and dropped
+by --gc-sections.  Layout (-DFROGOS_SA1_PAD=232, -DFROGOS_SA1_POST=3840,
+with -DGEN_ASM_PAD=2696 and layout/snes9x2005.order): the new function
+goes to .text.zz_sa1main inside the old gen_asm_run pad space, with a
+3840-byte .text.zz_sa1post pad after it, and .text.S9xSA1MainLoop stays as
+a 232-byte pad, so every other unit keeps its pass-2 address mod 8 KiB.
+
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -33,6 +33,7 @@
+ 	$(CORE_DIR)/ppu.c \
+ 	$(CORE_DIR)/sa1.c \
+ 	$(CORE_DIR)/sa1cpu.c \
++	$(CORE_DIR)/sa1idle.c \
+ 	$(CORE_DIR)/sdd1.c \
+ 	$(CORE_DIR)/sdd1emu.c \
+ 	$(CORE_DIR)/seta010.c \
+--- a/source/sa1cpu.c
++++ b/source/sa1cpu.c
+@@ -51,6 +51,13 @@
+ 
+ #include "cpuops.c"
+ 
++#ifdef FROGOS_SA1_IDLE
++/* Frog2000 0018: S9xSA1MainLoop, with the idle-loop fast path, is in sa1idle.c
++ * (its own translation unit, so that gcc compiles this one exactly as
++ * before).  This generic copy is unreferenced; --gc-sections drops it. */
++#define S9xSA1MainLoop frog_sa1_mainloop_generic
++#endif
++
+ void S9xSA1MainLoop()
+ {
+    int32_t i;
+--- a/source/sa1idle.c
++++ b/source/sa1idle.c
+@@ -0,0 +1,289 @@
++/* Frog2000 0018 (MIT): S9xSA1MainLoop with the SA-1 idle-loop fast path, in
++ * its own translation unit.  sa1cpu.c (cpuops.c with SA1_OPCODES) keeps
++ * its generic S9xSA1MainLoop under another name, unreferenced, so gcc
++ * compiles that unit exactly as without this patch (its SA-1 opcode
++ * functions keep their code and the order file's offsets). */
++#include "snes9x.h"
++#include "memmap.h"
++#include "ppu.h"
++#include "cpuexec.h"
++#include "sa1.h"
++
++void S9xSA1Opcode_IRQ(void);   /* cpuops.c in sa1cpu.c */
++extern int32_t OpAddress;      /* shared with the main CPU (cpuops.c) */
++
++#ifdef FROGOS_SA1_IDLE
++/* Frog2000 0018 (round 4, performance pass 3, lever P4.1): the SA-1 polling
++ * loop "LDA dp ; BEQ back to the LDA" (Super Mario RPG: A5 00 F0 FC) in
++ * closed form.  S9xSA1MainLoop runs up to three SA-1 instructions per call;
++ * when the call starts inside such a loop, the dp byte is plain memory (a
++ * real SA1.Map pointer, so S9xSA1GetByte has no side effect) holding zero,
++ * and no shutdown can trigger at the loop, the three instructions are two
++ * LDA8 and one taken BEQ (or one LDA8 between two taken BEQ), with no bus
++ * write and nothing else that could change between them.  sa1_idle()
++ * stores the net effect of OpA5M1 / OpF0 (cpuops.c with SA1_OPCODES: no
++ * cycle counting) and skips the table dispatch and S9xSA1GetByte.  Every
++ * check reads what the generic path would read anyway; when one fails
++ * nothing has been written and the generic loop runs.  CPU_TRACE builds
++ * run the three instructions one by one (FROGOS_TRACE_SA1_INSN before
++ * each, the byte read through S9xSA1GetByte), so the lockstep trace is that
++ * of the generic path.
++ * -DFROGOS_SA1_IDLE_CHECK (test build) runs the generic path on a copy at
++ * every fast-path hit and aborts on any difference in SA1's CPU state,
++ * OpenBus or OpAddress (test/sa1idle.sh). */
++#ifdef CPU_TRACE
++static INLINE __attribute__((always_inline)) void sa1_idle_lda(void)
++{
++   FROGOS_TRACE_SA1_INSN();
++   SA1.PCAtOpcodeStart = SA1.PC;
++   SA1.PC++;                                   /* the opcode fetch */
++   OpenBus = *SA1.PC;                          /* Direct(true) */
++   OpAddress = (*SA1.PC++ + SA1.Registers.D.W) & 0xffff;
++   SA1.Registers.AL = S9xSA1GetByte(OpAddress);   /* the traced bus record */
++   SA1._Zero = SA1.Registers.AL;               /* SetZN8 */
++   SA1._Negative = SA1.Registers.AL;
++}
++
++static INLINE __attribute__((always_inline)) void sa1_idle_beq(void)
++{
++   int8_t Int8;
++   FROGOS_TRACE_SA1_INSN();
++   SA1.PCAtOpcodeStart = SA1.PC;
++   SA1.PC++;                                   /* the opcode fetch */
++   Int8 = *SA1.PC++;                           /* Relative() */
++   OpAddress = ((int32_t) (SA1.PC - SA1.PCBase) + Int8) & 0xffff;
++   SA1.PC = SA1.PCBase + OpAddress;            /* CheckZero() holds: taken */
++   /* CPUShutdown(): Settings.Shutdown && SA1.PC == SA1.WaitAddress is
++    * false (checked by sa1_idle) */
++}
++
++#endif
++
++/* The loop's LDA at L: the dp address it reads, or -1 when the byte is not
++ * plain memory holding zero.  Pure (no store). */
++static INLINE int32_t sa1_idle_zero(const uint8_t* L)
++{
++   uint32_t addr = (L [1] + SA1.Registers.D.W) & 0xffff;
++   uint8_t* g = SA1.Map [(addr >> MEMMAP_SHIFT) & MEMMAP_MASK];
++   if (g < (uint8_t*) MAP_LAST || g [addr & 0xffff] != 0)
++      return -1;
++   return (int32_t) addr;
++}
++
++/* The target of a taken BEQ at B, as Relative() computes it. */
++static INLINE uint8_t* sa1_idle_target(const uint8_t* B)
++{
++   return SA1.PCBase + (((int32_t) (B + 2 - SA1.PCBase) + (int8_t) B [1]) & 0xffff);
++}
++
++/* The three instructions from pc, given sa1_idle's checks.  CPU_TRACE
++ * builds run them one by one (the trace records of the generic loop); the
++ * others store their net effect: the loads leave A, _Zero and _Negative at
++ * the byte (zero) and OpenBus at the LDA's operand byte, OpAddress is the
++ * last instruction's (the dp address after an LDA, the branch target's
++ * offset after a BEQ).  The check build compares this with the generic
++ * loop. */
++static INLINE __attribute__((always_inline)) void sa1_idle_apply(int phase, uint8_t* L, uint8_t* pc, int32_t addr)
++{
++#ifdef CPU_TRACE
++   (void) L;
++   (void) pc;
++   (void) addr;
++   if (phase == 0)
++   {
++      sa1_idle_lda();
++      sa1_idle_beq();
++      sa1_idle_lda();
++   }
++   else
++   {
++      sa1_idle_beq();
++      sa1_idle_lda();
++      sa1_idle_beq();
++   }
++#else
++   SA1.Registers.AL = 0;
++   SA1._Zero = 0;
++   SA1._Negative = 0;
++   OpenBus = L [1];
++   if (phase == 0)
++   {
++      SA1.PCAtOpcodeStart = L;
++      SA1.PC = L + 2;
++      OpAddress = addr;
++   }
++   else
++   {
++      SA1.PCAtOpcodeStart = pc;
++      SA1.PC = L;
++      OpAddress = (int32_t) (L - SA1.PCBase);
++   }
++#endif
++}
++
++#ifdef FROGOS_SA1_IDLE_CHECK
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stddef.h>
++/* The fields the two paths could write: everything before Map, and op1 ..
++ * Registers (the block maps and pads are not compared, to keep the check
++ * build fast enough for whole workloads). */
++#define SA1_CHK_A offsetof(SSA1, Map)
++#define SA1_CHK_B offsetof(SSA1, op1)
++#define SA1_CHK_BN (offsetof(SSA1, Registers) + sizeof(SSA1Registers) - SA1_CHK_B)
++typedef struct { uint8_t a [SA1_CHK_A], b [SA1_CHK_BN]; } sa1_chk_t;
++static sa1_chk_t sa1_chk_in, sa1_chk_gen, sa1_chk_fast;
++static void sa1_chk_save(sa1_chk_t* c)
++{
++   memcpy(c->a, &SA1, SA1_CHK_A);
++   memcpy(c->b, (uint8_t*) &SA1 + SA1_CHK_B, SA1_CHK_BN);
++}
++static void sa1_chk_load(const sa1_chk_t* c)
++{
++   memcpy(&SA1, c->a, SA1_CHK_A);
++   memcpy((uint8_t*) &SA1 + SA1_CHK_B, c->b, SA1_CHK_BN);
++}
++static unsigned long sa1_chk_hits [2];
++static void sa1_chk_report(void)
++{
++   fprintf(stderr, "sa1idle-check: %lu phase-A and %lu phase-B hits, 0 differences\n",
++           sa1_chk_hits [0], sa1_chk_hits [1]);
++}
++#endif
++
++/* Applies the call's three instructions when they are the idle loop's;
++ * false (nothing written) otherwise.  Called with SA1.Executing set. */
++static INLINE __attribute__((always_inline)) bool sa1_idle(void)
++{
++   uint8_t* pc = SA1.PC;
++   uint8_t* L;
++   int32_t addr;
++   int phase;
++   if (pc [0] == 0xa5 && pc [2] == 0xf0)
++   {
++      L = pc;                                  /* LDA, BEQ, LDA */
++      if (sa1_idle_target(pc + 2) != L)
++         return false;
++      phase = 0;
++   }
++   else if (pc [0] == 0xf0 && SA1._Zero == 0)
++   {
++      L = sa1_idle_target(pc);                 /* BEQ, LDA, BEQ */
++      if (L + 2 != pc || L [0] != 0xa5)
++         return false;
++      phase = 1;
++   }
++   else
++      return false;
++   /* OpA5M1 and OpF0 (static in sa1cpu.c) through a table that has them */
++   if (SA1.S9xOpcodes [0xa5].S9xOpcode != S9xSA1OpcodesM1X1 [0xa5].S9xOpcode ||
++       SA1.S9xOpcodes [0xf0].S9xOpcode != S9xSA1OpcodesM1X1 [0xf0].S9xOpcode)
++      return false;
++   if ((addr = sa1_idle_zero(L)) < 0)
++      return false;
++   if (Settings.Shutdown && SA1.WaitAddress == L)
++      return false;
++#ifdef FROGOS_SA1_IDLE_CHECK
++   {
++      static int reg;
++      uint8_t ob, gob;
++      int32_t oa, goa, i;
++      if (!reg)
++      {
++         reg = 1;
++         atexit(sa1_chk_report);
++      }
++      sa1_chk_save(&sa1_chk_in);
++      ob = OpenBus;
++      oa = OpAddress;
++      for (i = 0; i < 3 && SA1.Executing; i++)
++      {
++         SA1.PCAtOpcodeStart = SA1.PC;
++         (*SA1.S9xOpcodes [*SA1.PC++].S9xOpcode)();
++      }
++      sa1_chk_save(&sa1_chk_gen);
++      gob = OpenBus;
++      goa = OpAddress;
++      sa1_chk_load(&sa1_chk_in);
++      OpenBus = ob;
++      OpAddress = oa;
++      sa1_idle_apply(phase, L, pc, addr);
++      sa1_chk_save(&sa1_chk_fast);
++      if (memcmp(&sa1_chk_fast, &sa1_chk_gen, sizeof sa1_chk_fast) || OpenBus != gob || OpAddress != goa)
++      {
++         fprintf(stderr, "sa1idle-check: DIFFERENCE (phase %d, pc offset %ld)\n", phase,
++                 (long) (pc - SA1.PCBase));
++         abort();
++      }
++      sa1_chk_hits [phase]++;
++   }
++#else
++   sa1_idle_apply(phase, L, pc, addr);
++#endif
++   return true;
++}
++
++#ifdef FROGOS_SA1_PAD
++/* Layout: the order file (layout/snes9x2005.order) was trained with the
++ * old S9xSA1MainLoop in .text.S9xSA1MainLoop.  This one is larger, which
++ * would move every unit after it in the I-cache ways.  So it goes to
++ * .text.zz_sa1main, which the order puts inside the pad space after
++ * gen_asm_run: GEN_ASM_PAD bytes before it and FROGOS_SA1_POST bytes after
++ * it (.text.zz_sa1post), together the old pad less this function's size
++ * (2696 + 608 + 3840 = 7144); the split point was chosen by device-placement
++ * cache simulation on SMRPG.  .text.S9xSA1MainLoop keeps the old size as a
++ * pad of FROGOS_SA1_PAD bytes (232, the pass-2 size).  R_MIPS_NONE relocs in
++ * .text.zz_sa1main keep both pads through --gc-sections.  Never executed. */
++#define SA1_PAD_STR2(x) #x
++#define SA1_PAD_STR(x) SA1_PAD_STR2(x)
++#ifndef FROGOS_SA1_POST
++#define FROGOS_SA1_POST 0
++#endif
++__asm__(".pushsection .text.S9xSA1MainLoop,\"ax\",@progbits\n"
++        "\t.align 2\n"
++        "frog_sa1pad:\n"
++        "\t.space " SA1_PAD_STR(FROGOS_SA1_PAD) "\n"
++        "\t.popsection\n"
++        "\t.pushsection .text.zz_sa1post,\"ax\",@progbits\n"
++        "\t.align 2\n"
++        "frog_sa1post:\n"
++        "\t.space " SA1_PAD_STR(FROGOS_SA1_POST) "\n"
++        "\t.popsection\n"
++        "\t.pushsection .text.zz_sa1main,\"ax\",@progbits\n"
++        "\t.reloc ., R_MIPS_NONE, frog_sa1pad\n"
++        "\t.reloc ., R_MIPS_NONE, frog_sa1post\n"
++        "\t.popsection\n");
++__attribute__((section(".text.zz_sa1main")))
++#endif
++
++void S9xSA1MainLoop()
++{
++   int32_t i;
++
++   if (SA1.Flags & IRQ_PENDING_FLAG)
++   {
++      if (SA1.IRQActive)
++      {
++         if (SA1.WaitingForInterrupt)
++         {
++            SA1.WaitingForInterrupt = false;
++            SA1.PC++;
++         }
++         if (!SA1CheckFlag(IRQ))
++            S9xSA1Opcode_IRQ();
++      }
++      else
++         SA1.Flags &= ~IRQ_PENDING_FLAG;
++   }
++
++   if (SA1.Executing && sa1_idle())
++      return;
++   for (i = 0; i < 3 && SA1.Executing; i++)
++   {
++      FROGOS_TRACE_SA1_INSN();
++      SA1.PCAtOpcodeStart = SA1.PC;
++      (*SA1.S9xOpcodes [*SA1.PC++].S9xOpcode)();
++   }
++}
++#endif /* FROGOS_SA1_IDLE */

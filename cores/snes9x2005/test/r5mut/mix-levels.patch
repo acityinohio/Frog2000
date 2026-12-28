@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0021, the left level is not reloaded after an envelope step
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -686,7 +686,6 @@
+             goto ended;
+          env_error = ch->env_error;
+          erate = ch->erate;
+-         lvl = ch->left_vol_level;
+          rvl = ch->right_vol_level;
+          MIX_LEVELS();
+       }

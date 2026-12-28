@@ -1,0 +1,104 @@
+test/spcdigest.patch: SPC700 state digest at every port access and frame end
+(-DSPC_DIGEST; test only, applied with build.sh EXTRA_PATCHES after 0007).
+Licence: like the core patches, distributed under the Snes9x licence of the
+tree it applies to (see copyright).
+
+diff -ruN a/libretro.c b/libretro.c
+--- a/libretro.c
++++ b/libretro.c
+@@ -720,6 +720,9 @@
+    RETRO_PERFORMANCE_INIT(S9xMainLoop_func);
+    RETRO_PERFORMANCE_START(S9xMainLoop_func);
+    S9xMainLoop();
++#ifdef SPC_DIGEST
++   { void spc_digest_frame(void); spc_digest_frame(); }
++#endif
+    RETRO_PERFORMANCE_STOP(S9xMainLoop_func);
+ 
+ #ifdef NO_VIDEO_OUTPUT
+@@ -1553,3 +1556,11 @@
+ 
+    return size;
+ }
++
++#ifdef SPC_DIGEST
++const char *frogcore_stats(void)
++{
++   const char *spc_digest_str(void);
++   return spc_digest_str();
++}
++#endif
+diff -ruN a/source/spc_catchup.c b/source/spc_catchup.c
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -96,4 +96,55 @@
+ }
+ #endif
+ 
++#ifdef SPC_DIGEST
++/* test/spcdigest.patch: a digest of the SPC700 state at every 65816 port
++ * access (after the sync) and at every frame end, for non-trace builds
++ * (frogbench prints it as core_stats). */
++#include <stdio.h>
++static uint64_t spc_dg_port = 14695981039346656037ull, spc_dg_frame = 14695981039346656037ull;
++static uint32_t spc_dg_nport, spc_dg_nframe;
++static uint64_t spc_dg_mix(uint64_t h, uint32_t w)
++{
++   int i;
++   for (i = 0; i < 4; i++)
++      h = (h ^ ((w >> (8 * i)) & 0xff)) * 1099511628211ull;
++   return h;
++}
++static uint64_t spc_dg_state(uint64_t h)
++{
++   int i;
++   h = spc_dg_mix(h, (uint32_t) APU.Cycles);
++   h = spc_dg_mix(h, (uint32_t) (IAPU.PC - IAPU.RAM));
++   h = spc_dg_mix(h, IAPU.Registers.YA.W | (uint32_t) IAPU.Registers.X << 16 | (uint32_t) IAPU.Registers.S << 24);
++   h = spc_dg_mix(h, IAPU.Registers.P | (uint32_t) IAPU._Carry << 8 | (uint32_t) IAPU._Zero << 16 | (uint32_t) IAPU._Overflow << 24);
++   h = spc_dg_mix(h, (uint32_t) IAPU.APUExecuting | (uint32_t) IAPU.WaitCounter << 8);
++   for (i = 0; i < 4; i++)
++      h = spc_dg_mix(h, APU.OutPorts[i] | (uint32_t) IAPU.RAM[0xf4 + i] << 8);
++   for (i = 0; i < 3; i++)
++      h = spc_dg_mix(h, (uint32_t) APU.Timer[i]);
++   return h;
++}
++void spc_digest_port(uint32_t address)
++{
++   spc_dg_port = spc_dg_state(spc_dg_mix(spc_dg_port, address));
++   spc_dg_nport++;
++}
++void spc_digest_frame(void)
++{
++   int i;
++   uint64_t h = spc_dg_state(spc_dg_frame);
++   for (i = 0; i < 0x10000; i += 4)
++      h = spc_dg_mix(h, IAPU.RAM[i] | (uint32_t) IAPU.RAM[i + 1] << 8 | (uint32_t) IAPU.RAM[i + 2] << 16 | (uint32_t) IAPU.RAM[i + 3] << 24);
++   spc_dg_frame = h;
++   spc_dg_nframe++;
++}
++const char *spc_digest_str(void)
++{
++   static char buf[128];
++   snprintf(buf, sizeof buf, "spc_ports=%u spc_port_digest=%016llx spc_frames=%u spc_frame_digest=%016llx",
++            spc_dg_nport, (unsigned long long) spc_dg_port, spc_dg_nframe, (unsigned long long) spc_dg_frame);
++   return buf;
++}
++#endif
++
+ typedef int spc_catchup_unused_t;   /* ISO C: a translation unit is not empty */
+diff -ruN a/source/spc_catchup.h b/source/spc_catchup.h
+--- a/source/spc_catchup.h
++++ b/source/spc_catchup.h
+@@ -155,6 +155,11 @@
+ #define SPC_TRACE_PORT(a) do {} while (0)
+ #endif
+ /* Before a 65816-side access to the ports $2140-$217F. */
++#ifdef SPC_DIGEST
++void spc_digest_port(uint32_t address);
++#define SPC_PORT(a) do { SPC_SYNC(); SPC_TRACE_PORT(a); spc_digest_port(a); } while (0)
++#else
+ #define SPC_PORT(a) do { SPC_SYNC(); SPC_TRACE_PORT(a); } while (0)
++#endif
+ 
+ #endif

@@ -1,0 +1,13 @@
+Frog2000 0015 mutant (README.md, "Results of the r8 build"): scanline end queued while IAPU.APUExecuting is clear (the idle handlers then miss a timer wake-up).
+diff -ru a/source/spc_catchup.h b/source/spc_catchup.h
+--- a/source/spc_catchup.h
++++ b/source/spc_catchup.h
+@@ -186,7 +186,7 @@
+  * spc_hblank_timers()). */
+ static inline int spc_hblank_defer(void)
+ {
+-   return spc_defer && IAPU.APUExecuting && spc_nseg < SPC_SEGS &&
++   return spc_defer && spc_nseg < SPC_SEGS &&
+           (int32_t) (SPC_RP - spc_ring) <= SPC_DEFER_MAX;
+ }
+ static inline void spc_hblank_mark(int32_t odd)

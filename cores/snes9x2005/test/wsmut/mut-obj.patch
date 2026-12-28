@@ -1,0 +1,13 @@
+Frog2000 0012 mutant (README.md, "Results of the r7 build"): queue even with IPPU.OBJChanged set.
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -3873,7 +3873,7 @@
+    cs = Memory.FillRAM [0x2130] & 0x30;
+    if (en [5] && (cm == 0x40 || cm == 0x80 || cs == 0x10 || cs == 0x20))
+       used = true;
+-   if (used && !IPPU.OBJChanged && S9xFlushSegs < SF_SEGS && sf_segment_ok())
++   if (used && S9xFlushSegs < SF_SEGS && sf_segment_ok())
+    {
+       sf_push_segment();
+       return;

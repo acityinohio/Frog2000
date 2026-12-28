@@ -1,0 +1,93 @@
+diff -ru a/source/gfx.c c/source/gfx.c
+--- a/source/gfx.c
++++ c/source/gfx.c
+@@ -2725,7 +2725,7 @@
+    }
+ }
+ 
+-void S9xUpdateScreen(void)
++static void S9xUpdateScreenRange(void)
+ {
+    int32_t x2 = 1;
+    uint32_t starty, endy, black;
+@@ -3240,3 +3240,80 @@
+ 
+    IPPU.PreviousLine = IPPU.CurrentLine;
+ }
++
++/* SF2000: strip rendering with cache-resident scratch buffers.
++ *
++ * The renderer makes several passes over the range it is given (z-buffer
++ * clears, sub screen, main screen, backdrop and colour math).  The sub
++ * screen and both depth buffers are only ever used line-locally within one
++ * call, yet they are full-frame arrays: every frame streams ~230 KiB of them
++ * through the 32 KiB D-cache, and every pass misses again.
++ *
++ * Here the range is rendered in bands of SF2000_STRIP_LINES lines, and for
++ * each band the sub screen and depth buffers are redirected to one 16 KiB
++ * scratch block laid out so that it maps onto each D-cache set exactly once
++ * (8 KiB sub screen + 4 KiB + 4 KiB depth, at the renderer's 1024- and
++ * 512-byte pitches).  The block stays resident; only the real output screen
++ * streams through the cache.  Every pass is line-local, so the output is
++ * identical to rendering the range at once.  Hi-res and interlaced output
++ * keep the original full-frame path. */
++#ifndef SF2000_STRIP_LINES
++#define SF2000_STRIP_LINES 8
++#endif
++#define SF_SUB_PITCH 1024
++#define SF_Z_PITCH   512
++static uint8_t sf_strip_buf[SF2000_STRIP_LINES * (SF_SUB_PITCH + 2 * SF_Z_PITCH)] __attribute__((aligned(16384)));
++
++void S9xUpdateScreen(void)
++{
++   uint32_t first = IPPU.PreviousLine;
++   uint32_t last  = IPPU.CurrentLine; /* exclusive */
++   uint32_t end   = last - 1;
++   uint8_t  rto;
++   uint32_t a;
++   uint8_t *sub, *z, *subz;
++   int32_t delta;
++   ptrdiff_t ddelta;
++
++   if (end >= PPU.ScreenHeight)
++      end = PPU.ScreenHeight - 1;
++
++   if (SF2000_STRIP_LINES == 0 || last <= first || first > end ||
++       PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
++       IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
++       GFX.Pitch2 != SF_SUB_PITCH || GFX.Pitch != SF_SUB_PITCH ||
++       GFX.ZPitch != SF_Z_PITCH || GFX.PPL != SF_Z_PITCH)
++   {
++      S9xUpdateScreenRange();
++      return;
++   }
++
++   sub = GFX.SubScreen; z = GFX.ZBuffer; subz = GFX.SubZBuffer;
++   delta = GFX.Delta; ddelta = GFX.DepthDelta;
++   rto = PPU.RangeTimeOver;
++   for (a = first; a <= end; )
++   {
++      uint32_t b = (a / SF2000_STRIP_LINES + 1) * SF2000_STRIP_LINES - 1;
++      uint8_t *base = sf_strip_buf;
++      if (b > end)
++         b = end;
++      /* Virtual bases: line y of this band lands on scratch row y - a. */
++      GFX.SubScreen  = base - (ptrdiff_t) a * SF_SUB_PITCH;
++      base += SF2000_STRIP_LINES * SF_SUB_PITCH;
++      GFX.ZBuffer    = base - (ptrdiff_t) a * SF_Z_PITCH;
++      base += SF2000_STRIP_LINES * SF_Z_PITCH;
++      GFX.SubZBuffer = base - (ptrdiff_t) a * SF_Z_PITCH;
++      GFX.Delta      = (int32_t) ((GFX.SubScreen - GFX.Screen) >> 1);
++      GFX.DepthDelta = GFX.SubZBuffer - GFX.ZBuffer;
++      IPPU.PreviousLine = a;
++      IPPU.CurrentLine  = b + 1;
++      S9xUpdateScreenRange();
++      a = b + 1;
++   }
++   GFX.SubScreen = sub; GFX.ZBuffer = z; GFX.SubZBuffer = subz;
++   GFX.Delta = delta; GFX.DepthDelta = ddelta;
++   /* The unsplit path ORs in the flags of its last line only. */
++   PPU.RangeTimeOver = rto | GFX.OBJLines[end].RTOFlags;
++   IPPU.CurrentLine  = last;
++   IPPU.PreviousLine = last;
++}

@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0025, a timer counter is not cleared by its read
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -343,7 +343,6 @@
+ 	addiu	$t3,$t2,1
+ 	bltz	$t2,.Lgetlow
+ 	nop
+-	sb	$zero,0($t1)
+ .Lgetport:
+ 	lw	$t0,28($s0)
+ 	sw	$s1,28($s0)

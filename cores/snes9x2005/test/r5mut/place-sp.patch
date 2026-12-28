@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0022, the stack pointer comes back 16 bytes low
+RX: gen/rtotest
+
+--- a/libretro.c
++++ b/libretro.c
+@@ -657,7 +657,7 @@
+    "\t.cpload $25\n"
+    "\taddiu $2, $29, -32-(" SP_XSTR(FROGOS_SP) ")\n"
+    "\tandi $2, $2, 0x1ff8\n"
+-   "\tmove $3, $29\n"
++   "\taddiu $3, $29, -16\n"
+    "\taddiu $29, $29, -32\n"
+    "\tsubu $29, $29, $2\n"          /* FROGOS_SP mod 8 KiB */
+    "\tsw $31, 24($29)\n"

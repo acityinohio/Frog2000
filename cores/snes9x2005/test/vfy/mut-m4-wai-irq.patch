@@ -1,0 +1,10 @@
+--- a/source/cpu_gen_asm.c
++++ b/source/cpu_gen_asm.c
+@@ -331,7 +331,6 @@
+             if (CPU.WaitingForInterrupt)
+             {
+                CPU.WaitingForInterrupt = false;
+-               CPU.PC++;
+             }
+             if (CPU.IRQActive && !Settings.DisableIRQ)
+             {

@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0021, the envelope step comes one sample late at the exact boundary
+RUN: mixfuzz.sh TREE 1000 1
+
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -679,7 +679,7 @@
+    for (; d < end; d += 2)
+    {
+       env_error += erate;
+-      if (__builtin_expect(env_error >= FIXED_POINT, 0))
++      if (__builtin_expect(env_error > FIXED_POINT, 0))
+       {
+          ch->env_error = env_error;
+          if (mix_env(ch, J))

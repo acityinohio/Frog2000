@@ -1,0 +1,45 @@
+Strict form of tools/qemu-hc15xx/plugins/icoh.c for the Super FX translator (test/gsujit.sh icoh, strict, mut):
+exact ranges instead of 32-byte lines (the console's lines are 16 bytes, so a word just outside a flushed
+range must count), a flush counts only when its cache argument has the I-cache bit, and $ICOH_DUMP=FILE
+appends every flushed range of up to 64 KiB for test/gsujitdump.py.  Licence: MIT (as the plugin).
+
+--- a/icoh.c
++++ b/icoh.c
+@@ -55,7 +55,7 @@
+ #define CHUNK_SHIFT 16				/* 64 KiB of guest memory */
+ #define NCHUNK (1u << (32 - CHUNK_SHIFT))
+ #define WPC (1u << (CHUNK_SHIFT - 2))		/* words per chunk */
+-#define LINE 32u
++#define LINE 4u
+ 
+ typedef struct {
+ 	uint64_t dirty[WPC / 64];
+@@ -176,13 +176,26 @@
+ 			 uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+ 			 uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8)
+ {
+-	(void)id; (void)vcpu; (void)a3; (void)a4; (void)a5; (void)a6; (void)a7; (void)a8;
+-	if (num != sys_cacheflush || !a2)
++	(void)id; (void)vcpu; (void)a4; (void)a5; (void)a6; (void)a7; (void)a8;
++	if (num != sys_cacheflush || !a2 || !(a3 & 1))
+ 		return;
+ 	uint64_t lo = (uint32_t)a1 & ~(uint64_t)(LINE - 1);
+ 	uint64_t hi = ((uint64_t)(uint32_t)a1 + (uint32_t)a2 + LINE - 1) & ~(uint64_t)(LINE - 1);
+ 	if (hi > (1ull << 32))
+ 		hi = 1ull << 32;
++	/* $ICOH_DUMP: dump every flushed range up to 64 KiB (JIT code) for offline checks */
++	if (a2 <= 65536 && getenv("ICOH_DUMP")) {
++		FILE *f = fopen(getenv("ICOH_DUMP"), "ab");
++		GByteArray *b = g_byte_array_new();
++		if (f && qemu_plugin_read_memory_vaddr((uint32_t)a1, b, (uint32_t)a2)) {
++			uint32_t h[2] = { (uint32_t)a1, (uint32_t)a2 };
++			fwrite(h, 4, 2, f);
++			fwrite(b->data, 1, b->len, f);
++		}
++		if (f)
++			fclose(f);
++		g_byte_array_free(b, true);
++	}
+ 	g_mutex_lock(&lock);
+ 	n_flush++;
+ 	n_flush_bytes += hi - lo;

@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, the shutdown in an idle run does not end it
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -249,7 +249,7 @@
+ 	subu	$a1,$a1,$t0
+ .Lshutidle:
+ 	b	.Lnext
+-	move	$s3,$zero
++	nop
+ .Lstopped:
+ 	sw	$t9,68($sp)
+ 	sw	$t8,72($sp)

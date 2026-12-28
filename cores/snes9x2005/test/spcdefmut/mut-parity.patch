@@ -1,0 +1,13 @@
+Frog2000 0015 mutant (README.md, "Results of the r8 build"): replayed scanline end uses the wrong line parity for timers 0/1.
+diff -ru a/source/spc_catchup.c b/source/spc_catchup.c
+--- a/source/spc_catchup.c
++++ b/source/spc_catchup.c
+@@ -96,7 +96,7 @@
+       if (g->kind == SPC_SEG_HBLANK)
+       {
+          spc_hblank_rebase();
+-         spc_hblank_timers(g->arg);
++         spc_hblank_timers(g->arg ^ 1);
+       }
+       else if (g->kind == SPC_SEG_IDLE && IAPU.APUExecuting)
+       {

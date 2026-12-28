@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, a write of matrix B does not ask for the multiplication
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -837,7 +837,7 @@
+             if (sf_hdma_cls [b] == 3)
+             {
+                *(int16_t*) ((uint8_t*) &PPU.MatrixA + (b - 0x1b) * 2) = (int16_t) v; /* .. CentreY, in register order */
+-               if (b <= 0x1c)
++               if (b < 0x1c)
+                   PPU.Need16x8Multiply = true;
+             }
+             else

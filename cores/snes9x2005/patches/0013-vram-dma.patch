@@ -1,0 +1,72 @@
+Frog2000 0013: word DMA to VRAM without per-byte register calls, bit-exact.
+
+General DMA in mode 1 (or 5) to $2118/$2119 with VMAIN bit 7 set (address
+increment after the high byte) and no address translation is how games
+upload tiles and maps.  The loop called REGISTER_2118_linear and
+REGISTER_2119_linear for every byte, re-reading PPU.VMA and the tile-cache
+pointers each time (about 60 instructions per word: 0.57 ms per frame in
+Star Fox flight, 3,535 words).  sf_dma_vram_words does the same stores,
+cache invalidations and address steps per word with everything in
+registers, when the source does not wrap its 64 KiB bank (the A-bus
+address is a uint16_t: a wrapping or odd tail goes through the old loop).
+Star Fox flight: -130K instructions per frame; Yoshi -62K.
+Tests: test/gates.sh, gen/vramdma-v0..2 (test/vramdma.py: increments 1/32/
+128, High clear, address translation, VRAM address wrap, odd counts, count
+0, bank-end source wrap, $2139 read-back of the final address, tiles
+redrawn after each upload), mutants test/dmamut/.
+
+diff -ru a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -18,6 +18,33 @@
+ extern uint8_t* HDMAMemPointers [8];
+ extern uint8_t* HDMABasePointers [8];
+ 
++/* 0013: the effect of n / 2 pairs of REGISTER_2118_linear(src[2k]),
++ * REGISTER_2119_linear(src[2k + 1]) with PPU.VMA.High set (the word address
++ * advances by Increment after each high byte): the bytes land at
++ * (Address << 1) & 0xffff and + 1, the tile caches of that word are
++ * invalidated (the low and high byte share them: the address is even), and
++ * Address advances (16-bit wrap, as the registers). */
++static void sf_dma_vram_words(const uint8_t* src, int32_t n)
++{
++   uint16_t a = PPU.VMA.Address;
++   const uint16_t step = PPU.VMA.Increment;
++   uint8_t* const v = Memory.VRAM;
++   uint8_t* const t2 = IPPU.TileCached [TILE_2BIT];
++   uint8_t* const t4 = IPPU.TileCached [TILE_4BIT];
++   uint8_t* const t8 = IPPU.TileCached [TILE_8BIT];
++   for (; n > 0; n -= 2, src += 2)
++   {
++      const uint32_t addr = ((uint32_t) a << 1) & 0xfffe;
++      v [addr] = src [0];
++      v [addr + 1] = src [1];
++      t2 [addr >> 4] = false;
++      t4 [addr >> 5] = false;
++      t8 [addr >> 6] = false;
++      a += step;
++   }
++   PPU.VMA.Address = a;
++}
++
+ /**********************************************************************************************/
+ /* S9xDoDMA()                                                                                 */
+ /* This function preforms the general dma transfer                                            */
+@@ -344,6 +371,17 @@
+             IPPU.FirstVRAMRead = true;
+             if (!PPU.VMA.FullGraphicCount)
+             {
++               /* 0013: word DMA to VRAM ($2118/$2119, address increment
++                * after the high byte), source not wrapping its 64 KiB
++                * bank: the pairs below, without re-reading PPU state per
++                * byte (sf_dma_vram_words). */
++               if (inc == 1 && PPU.VMA.High && (uint32_t) p + (uint32_t) count <= 0x10000)
++               {
++                  const int32_t n = count & ~1;
++                  sf_dma_vram_words(base + p, n);
++                  p += n;
++                  count -= n;
++               }
+                while (count > 1)
+                {
+                   Work = *(base + p);

@@ -1,0 +1,13 @@
+Frog2000 0013 mutant (README.md, "Results of the r7 build"): fast path for a source that wraps its bank.
+diff -ru a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -375,7 +375,7 @@
+                 * after the high byte), source not wrapping its 64 KiB
+                 * bank: the pairs below, without re-reading PPU state per
+                 * byte (sf_dma_vram_words). */
+-               if (inc == 1 && PPU.VMA.High && (uint32_t) p + (uint32_t) count <= 0x10000)
++               if (inc == 1 && PPU.VMA.High)
+                {
+                   const int32_t n = count & ~1;
+                   sf_dma_vram_words(base + p, n);

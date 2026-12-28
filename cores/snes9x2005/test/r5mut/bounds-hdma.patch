@@ -1,0 +1,13 @@
+Frog2000 round-5 mutant: 0027, an entry without a pointer moves the indirect address
+RUN: hdmafuzz.sh TREE 3000 1
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -716,7 +716,6 @@
+       if (!p->LineCount || p->BAddress == 0x18)
+       {
+          /* Frog2000 0027: without a pointer for this table entry the base pointer is another entry's */
+-         if (HDMAMemPointers [d])
+             p->IndirectAddress += HDMAMemPointers [d] - HDMABasePointers [d];
+          Memory.FillRAM [0x4305 + (d << 4)] = (uint8_t) p->IndirectAddress;
+          Memory.FillRAM [0x4306 + (d << 4)] = p->IndirectAddress >> 8;

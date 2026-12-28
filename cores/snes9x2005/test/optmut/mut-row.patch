@@ -1,0 +1,14 @@
+Frog2000 0011 mutant (README.md, "Results of the r6 build": which gate catches it).
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -1559,8 +1559,7 @@
+                {
+                   uint32_t row = VOffset + yy;
+                   uint32_t n = 8 - (row & 7);
+-                  if (n > ylast - yy)
+-                     n = ylast - yy;
++                  n = ylast - yy;
+                   VirtAlign = (row & 7) << 3;
+                   ScreenLine = row >> OffsetShift;
+ 

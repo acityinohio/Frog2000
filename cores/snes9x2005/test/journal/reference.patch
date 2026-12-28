@@ -1,0 +1,44 @@
+The reference for journal.sh hdma and over: the unpatched emulator with nothing but the repairs of 0027 (buffers cleared, no pointer
+arithmetic on a missing HDMA pointer, pitch in a frame that switches interlace), which change pictures on purpose.
+  BASE_PATCHES=1 VARIANT=ref DEFS= NOBENCH=1 EXTRA_PATCHES=<this file, absolute> ./build.sh
+
+diff -ruN a/libretro.c b/libretro.c
+--- a/libretro.c
++++ b/libretro.c
+@@ -258,11 +258,11 @@
+    safety = 0x80;
+    GFX.Screen_buffer = (uint8_t *) linearMemAlign(GFX.Pitch * h + safety, 0x80);
+ #else
+-   GFX.Screen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety);
++   GFX.Screen_buffer = (uint8_t *) calloc(1, GFX.Pitch * h + safety);
+ #endif
+-   GFX.SubScreen_buffer = (uint8_t *) malloc(GFX.Pitch * h + safety);
+-   GFX.ZBuffer_buffer = (uint8_t *) malloc((GFX.Pitch >> 1) * h + safety);
+-   GFX.SubZBuffer_buffer = (uint8_t *) malloc((GFX.Pitch >> 1) * h + safety);
++   GFX.SubScreen_buffer = (uint8_t *) calloc(1, GFX.Pitch * h + safety);
++   GFX.ZBuffer_buffer = (uint8_t *) calloc(1, (GFX.Pitch >> 1) * h + safety);
++   GFX.SubZBuffer_buffer = (uint8_t *) calloc(1, (GFX.Pitch >> 1) * h + safety);
+ 
+    GFX.Screen = GFX.Screen_buffer + safety;
+    GFX.SubScreen = GFX.SubScreen_buffer + safety;
+@@ -742,7 +742,7 @@
+       sceGuFinish();
+       video_cb(texture_vram_p, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
+ #else
+-      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.Pitch);
++      video_cb(GFX.Screen, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight, GFX.RealPitch);
+ #endif
+    }
+    else
+diff -ruN a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -630,7 +630,7 @@
+             if (!p->LineCount || p->BAddress == 0x18)
+             {
+                byte &= ~mask;
+-               p->IndirectAddress += HDMAMemPointers [d] - HDMABasePointers [d];
++               if (HDMAMemPointers [d]) p->IndirectAddress += HDMAMemPointers [d] - HDMABasePointers [d];
+                Memory.FillRAM [0x4305 + (d << 4)] = (uint8_t) p->IndirectAddress;
+                Memory.FillRAM [0x4306 + (d << 4)] = p->IndirectAddress >> 8;
+                continue;

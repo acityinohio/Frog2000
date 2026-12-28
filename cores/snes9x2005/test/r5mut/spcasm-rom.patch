@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0025, a write under the boot ROM reaches the RAM
+RUN: spcgen.sh TREE 40000 1
+
+--- a/source/spc_asm.S
++++ b/source/spc_asm.S
+@@ -410,7 +410,7 @@
+ 	subu	$t2,$t2,$at
+ 	lbu	$t3,4($t0)
+ 	sb	$a0,139-1($t2)
+-	bnez	$t3,.Lret4
++	nop
+ 	nop
+ 	jr	$ra
+ 	nop

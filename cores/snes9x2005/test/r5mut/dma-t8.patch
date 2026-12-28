@@ -1,0 +1,14 @@
+Frog2000 round-5 mutant: 0020, the last 8-bit tile of a block copy is not invalidated
+RX: gen/vramdma
+
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -42,7 +42,7 @@
+       memcpy(v + first, src, (size_t) n);
+       memset(t2 + (first >> 4), false, (last >> 4) - (first >> 4) + 1);
+       memset(t4 + (first >> 5), false, (last >> 5) - (first >> 5) + 1);
+-      memset(t8 + (first >> 6), false, (last >> 6) - (first >> 6) + 1);
++      memset(t8 + (first >> 6), false, (last >> 6) - (first >> 6));
+       PPU.VMA.Address = (uint16_t) (a + (n >> 1));
+       return;
+    }

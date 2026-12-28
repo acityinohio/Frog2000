@@ -1,0 +1,12 @@
+Frog2000 0009 mutant (README.md, "Results of the r5 build": which gate catches it).
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -161,7 +161,7 @@
+ {
+    /* 0009: writes that change render state without a flush */
+    if (S9xFlushDefer && (Address == 0x2102 || Address == 0x2103 ||
+-       Address == 0x2104 || Address == 0x2118 || Address == 0x2119 ||
++       Address == 0x2104 || 0 ||
+        (Address >= 0x2133 && Address <= 0x213f)))
+       S9xFlushMaterialize();
+    if (Address <= 0x2183)

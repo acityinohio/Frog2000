@@ -1,0 +1,1650 @@
+Frog2000 0005: PPU renderer micro-optimisations (bit-exact).
+
+Licence: this patch is distributed under the Snes9x licence of the tree it
+applies to (see copyright).
+
+Touches only the renderer files (source/tile.c, gfx.c, gfx.h); applies on
+top of 0001-strip-render and 0002-gsu-generated and combines with the CPU
+and APU patches (0003, 0004), which touch none of them.  Every change keeps
+the output identical: screen, sub screen, depth buffers, tile cache and
+GFX.Z1/Z2 are those of the original code for every input.  The changes
+(comments marked "SF2000" in the code):
+
+  tile.c  DrawTile16, DrawClippedTile16 and the 12 colour-math renderers
+          (Add, Add1_2, Sub, Sub1_2, FixedAdd1_2, FixedSub1_2, plain and
+          clipped) test the four depths of a 4-pixel group at once with a
+          lane mask, and skip all-transparent groups with one test.  Each
+          keeps the original body as NAME_full for the rare cases (tile not
+          yet converted, direct-colour maps to rebuild, a depth outside the
+          range of the mask test).
+          S3DrawTile16Run: a run of DrawBackground's middle 8x8 tiles drawn
+          with DrawTile16's fast path, the per-BG part of the preamble done
+          once per run instead of once per tile (most of the cost of a
+          one-line tile); other tiles go to DrawTile16 itself.
+  gfx.h   COLOR_SUB1_2 computed in SWAR instead of the 128 KiB GFX.ZERO
+          lookup (checked equal for every pair of 16-bit colours); the
+          S3TileRun argument block.
+  gfx.c   DrawBackground: blank tiles are skipped before the indirect
+          renderer call (tile numbers that wrap at the end of VRAM
+          included); the middle tiles go in runs up to the next tile-map
+          switch, with the switch test once per run; 8x8 runs with
+          DrawTile16 as the renderer go to S3DrawTile16Run; loop
+          invariants (tile step, renderer pointers, blank test) hoisted.
+          Mode 7: per-pixel GFX fields held in locals; loops instantiated
+          for priority mask 0 (no per-pixel depth select).
+          S9xUpdateScreenRange: the backdrop and colour-math backdrop passes
+          handle four pixels per step (all backdrop with a uniform
+          sub-screen depth: filled), runs of covered groups are skipped by
+          a loop on the depth words alone, and the 32-bit screen fills are
+          unrolled four times.
+
+Checks: cores/snes9x2005/test/s3/ (tilediff.sh: the tile renderers
+and S3DrawTile16Run against the originals on random state;
+sub12_exhaustive.c: COLOR_SUB1_2; mixhash.sh: generated PPU stress ROMs;
+mutants.sh) and test/hashes.sh.
+--- a/source/tile.c
++++ b/source/tile.c
+@@ -126,6 +126,305 @@
+ 
+ #define PLOT_PIXEL(screen, pixel) (pixel)
+ 
++/* SF2000: the 4-pixel group writers of DrawTile16, DrawClippedTile16 and
++ * the colour-math renderers, in C with lane masks.
++ *
++ * ConvertTile stores a tile row as 8 pixel bytes in screen order (two
++ * 32-bit words, little-endian), so a 4-pixel group is one word p; under
++ * H_FLIP screen lane i takes byte 3 - i.  For the four depth bytes d,
++ *    m = ((Z | 0x80808080) - (d & 0x7f7f7f7f)) & ~d & 0x80808080
++ * has 0x80 in lane i exactly when Z >= depth[i], for Z < 0x80: no lane can
++ * borrow from the next one, and a depth >= 0x80 fails through ~d.  The
++ * renderers only use depths up to 49 (D + 17 with D <= 32); any other Z goes
++ * through the original code, kept as the fallback.
++ *
++ * DrawTile16 and DrawClippedTile16 keep the semantics of the MIPS asm
++ * WRITE_4PIXELS16 they ran before: a pixel is drawn when it is non-zero and
++ * Z1 >= depth (sltu), unlike the generic C path's Z1 > depth.  The
++ * colour-math renderers keep their C semantics, Z1 > depth, as
++ * Z1 - 1 >= depth.  Lanes are independent (the screen, depth, sub-depth and
++ * tile buffers never overlap), so testing all four lanes before writing any
++ * is what the asm did and is equivalent for the C loops. */
++#define S3_H 0x80808080u
++#define S3_L 0x7f7f7f7fu
++#define S3_ALWAYS_INLINE INLINE __attribute__((always_inline))
++
++typedef struct
++{
++   uint32_t v;
++} __attribute__((packed, may_alias)) s3_u32;
++
++static S3_ALWAYS_INLINE uint32_t s3_ld(const uint8_t* p)
++{
++   return ((const s3_u32*) p)->v;
++}
++
++static S3_ALWAYS_INLINE void s3_st(uint8_t* p, uint32_t v)
++{
++   ((s3_u32*) p)->v = v;
++}
++
++/* 0x80 in every lane whose depth passes (zH = (Z * 0x01010101) | S3_H). */
++static S3_ALWAYS_INLINE uint32_t s3_depth_mask(uint32_t zH, const uint8_t* dp)
++{
++   uint32_t d = s3_ld(dp);
++   return (zH - (d & S3_L)) & ~d & S3_H;
++}
++
++/* 0x80 in every lane whose byte is non-zero. */
++static S3_ALWAYS_INLINE uint32_t s3_nonzero(uint32_t p)
++{
++   return (((p & S3_L) + S3_L) | p) & S3_H;
++}
++
++/* Pixel of screen lane i (FLIP is a constant). */
++#define S3_PX(p, FLIP, i) (((p) >> (8 * ((FLIP) ? 3 - (i) : (i)))) & 0xff)
++
++/* Plain renderer: 4 pixels of word p at sp/dp; z2w = Z2 in every byte. */
++static S3_ALWAYS_INLINE void s3_w4(uint16_t* sp, uint8_t* dp, uint32_t p, const uint16_t* cols,
++                                   uint32_t zH, uint32_t z2w, const int FLIP)
++{
++   uint32_t m, x;
++   if (!p)
++      return;
++   m = s3_depth_mask(zH, dp);
++   if (!m)
++      return;
++   if (m == S3_H && s3_nonzero(p) == S3_H)
++   {
++      sp[0] = cols[S3_PX(p, FLIP, 0)];
++      sp[1] = cols[S3_PX(p, FLIP, 1)];
++      sp[2] = cols[S3_PX(p, FLIP, 2)];
++      sp[3] = cols[S3_PX(p, FLIP, 3)];
++      s3_st(dp, z2w);
++      return;
++   }
++   if ((m & 0x00000080u) && (x = S3_PX(p, FLIP, 0)))
++   {
++      sp[0] = cols[x];
++      dp[0] = (uint8_t) z2w;
++   }
++   if ((m & 0x00008000u) && (x = S3_PX(p, FLIP, 1)))
++   {
++      sp[1] = cols[x];
++      dp[1] = (uint8_t) z2w;
++   }
++   if ((m & 0x00800000u) && (x = S3_PX(p, FLIP, 2)))
++   {
++      sp[2] = cols[x];
++      dp[2] = (uint8_t) z2w;
++   }
++   if ((m & 0x80000000u) && (x = S3_PX(p, FLIP, 3)))
++   {
++      sp[3] = cols[x];
++      dp[3] = (uint8_t) z2w;
++   }
++}
++
++/* Colour-math renderers.  q is the group in screen order (byte i = lane i)
++ * with the clip mask applied.  One lane: SubDepth 0 = nothing on the sub
++ * screen there, 1 = fixed colour, else the sub-screen pixel at
++ * sp[delta + i]. */
++#define S3_MATH_PIXEL(OP_FIXED, OP_SUB, i) \
++   if (m & (0x80u << (8 * i))) \
++   { \
++      uint16_t c = cols[(q >> (8 * i)) & 0xff]; \
++      switch (sdp[i]) \
++      { \
++      case 0: \
++         sp[i] = c; \
++         break; \
++      case 1: \
++         sp[i] = OP_FIXED(c, fixed); \
++         break; \
++      default: \
++         sp[i] = OP_SUB(c, sp[delta + i]); \
++         break; \
++      } \
++      dp[i] = z2; \
++   }
++
++/* Fixed-colour halving renderers: only SubDepth 1 is special. */
++#define S3_FIXED_PIXEL(OP_FIXED, OP_SUB, i) \
++   if (m & (0x80u << (8 * i))) \
++   { \
++      uint16_t c = cols[(q >> (8 * i)) & 0xff]; \
++      if (sdp[i] == 1) \
++         sp[i] = OP_FIXED(c, fixed); \
++      else \
++         sp[i] = c; \
++      dp[i] = z2; \
++   }
++
++#define S3_MATH_W4(NAME, PIXEL, OP_FIXED, OP_SUB) \
++static S3_ALWAYS_INLINE void NAME(uint16_t* sp, uint8_t* dp, const uint8_t* sdp, uint32_t q, \
++                                  const uint16_t* cols, uint32_t zH, uint32_t z2, \
++                                  int32_t delta, uint32_t fixed) \
++{ \
++   uint32_t m; \
++   if (!q) \
++      return; \
++   m = s3_depth_mask(zH, dp) & s3_nonzero(q); \
++   PIXEL(OP_FIXED, OP_SUB, 0) \
++   PIXEL(OP_FIXED, OP_SUB, 1) \
++   PIXEL(OP_FIXED, OP_SUB, 2) \
++   PIXEL(OP_FIXED, OP_SUB, 3) \
++}
++
++#define S3_OP_ADD(a, b)    COLOR_ADD(a, b)
++#define S3_OP_ADD1_2(a, b) ((uint16_t) (COLOR_ADD1_2(a, b)))
++#define S3_OP_SUB(a, b)    ((uint16_t) COLOR_SUB(a, b))
++#define S3_OP_SUB1_2(a, b) ((uint16_t) COLOR_SUB1_2(a, b))
++
++S3_MATH_W4(s3_w4_add,     S3_MATH_PIXEL,  S3_OP_ADD,    S3_OP_ADD)
++S3_MATH_W4(s3_w4_add1_2,  S3_MATH_PIXEL,  S3_OP_ADD,    S3_OP_ADD1_2)
++S3_MATH_W4(s3_w4_sub,     S3_MATH_PIXEL,  S3_OP_SUB,    S3_OP_SUB)
++S3_MATH_W4(s3_w4_sub1_2,  S3_MATH_PIXEL,  S3_OP_SUB,    S3_OP_SUB1_2)
++S3_MATH_W4(s3_w4_addf1_2, S3_FIXED_PIXEL, S3_OP_ADD1_2, S3_OP_ADD1_2)
++S3_MATH_W4(s3_w4_subf1_2, S3_FIXED_PIXEL, S3_OP_SUB1_2, S3_OP_SUB1_2)
++
++/* Byte reversal (no wsbh on the HC15xx). */
++static S3_ALWAYS_INLINE uint32_t s3_rev(uint32_t x)
++{
++   return (x << 24) | ((x & 0xff00u) << 8) | ((x >> 8) & 0xff00u) | (x >> 24);
++}
++
++/* The rows of a plain tile: the groups of each row, in screen order, are
++ * the words at bp + 0 and bp + 4 (bp + 4 and bp + 0 under H_FLIP), masked
++ * by M0 and M1 (clipping; byte-swapped under H_FLIP like the original);
++ * V_FLIP walks the rows upwards. */
++#define S3_PLAIN_ROWS(M0, M1) \
++   switch (Tile & (V_FLIP | H_FLIP)) \
++   { \
++   case 0: \
++      bp = pCache + StartLine; \
++      for (l = LineCount; l != 0; l--, bp += 8, sp += ppl, dp += ppl) \
++      { \
++         s3_w4(sp, dp, *(uint32_t*) bp & (M0), cols, zH, z2, 0); \
++         s3_w4(sp + 4, dp + 4, *(uint32_t*) (bp + 4) & (M1), cols, zH, z2, 0); \
++      } \
++      break; \
++   case H_FLIP: \
++      bp = pCache + StartLine; \
++      for (l = LineCount; l != 0; l--, bp += 8, sp += ppl, dp += ppl) \
++      { \
++         s3_w4(sp, dp, *(uint32_t*) (bp + 4) & (M0), cols, zH, z2, 1); \
++         s3_w4(sp + 4, dp + 4, *(uint32_t*) bp & (M1), cols, zH, z2, 1); \
++      } \
++      break; \
++   case H_FLIP | V_FLIP: \
++      bp = pCache + 56 - StartLine; \
++      for (l = LineCount; l != 0; l--, bp -= 8, sp += ppl, dp += ppl) \
++      { \
++         s3_w4(sp, dp, *(uint32_t*) (bp + 4) & (M0), cols, zH, z2, 1); \
++         s3_w4(sp + 4, dp + 4, *(uint32_t*) bp & (M1), cols, zH, z2, 1); \
++      } \
++      break; \
++   case V_FLIP: \
++      bp = pCache + 56 - StartLine; \
++      for (l = LineCount; l != 0; l--, bp -= 8, sp += ppl, dp += ppl) \
++      { \
++         s3_w4(sp, dp, *(uint32_t*) bp & (M0), cols, zH, z2, 0); \
++         s3_w4(sp + 4, dp + 4, *(uint32_t*) (bp + 4) & (M1), cols, zH, z2, 0); \
++      } \
++      break; \
++   default: \
++      break; \
++   }
++
++
++#define S3_NOINLINE __attribute__((noinline))
++
++/* SF2000: TILE_PREAMBLE_CODE of the fast renderers below.  Each of them
++ * keeps the original renderer, unchanged, as NAME_full and returns at once
++ * for a blank tile, as TILE_PREAMBLE_CODE does.  A tile not yet converted,
++ * direct colour maps still to rebuild, or a depth outside the range of the
++ * fast path (ZOK false) go to NAME_full (FULL), which converts the tile,
++ * rebuilds the maps and draws it exactly as before.  Otherwise the fast
++ * path takes the tile cache and the palette as TILE_PREAMBLE_CODE would,
++ * with no calls, so it needs no stack frame. */
++#define S3_FAST_PREAMBLE(ZOK, FULL) \
++   uint32_t TileAddr = BG.TileAddress + ((Tile & 0x3ff) << BG.TileShift); \
++   uint32_t TileNumber; \
++   uint32_t Buffered; \
++   uint32_t l; \
++   uint8_t* bp; \
++   uint8_t* pCache; \
++   const uint16_t* ScreenColors; \
++   if ((Tile & 0x1ff) >= 256) \
++      TileAddr += BG.NameSelect; \
++   TileAddr &= 0xffff; \
++   TileNumber = TileAddr >> BG.TileShift; \
++   Buffered = BG.Buffered [TileNumber]; \
++   if (Buffered == BLANK_TILE) \
++      return; \
++   if (Buffered == 0 || !(ZOK) || (BG.DirectColourMode && IPPU.DirectColourMapsNeedRebuild)) \
++   { \
++      FULL; \
++      return; \
++   } \
++   pCache = &BG.Buffer [TileNumber << 6]; \
++   if (BG.DirectColourMode) \
++      ScreenColors = DirectColourMaps [(Tile >> 10) & BG.PaletteMask]; \
++   else \
++      ScreenColors = &IPPU.ScreenColors [(((Tile >> 10) & BG.PaletteMask) << BG.PaletteShift) + BG.StartPalette]
++
++/* Fast path of the plain renderers (Z1 >= depth, Z1 < 0x80). */
++#define S3_PLAIN_FAST(M0, M1) \
++   { \
++      uint16_t* sp = (uint16_t*) GFX.S + Offset; \
++      uint8_t* dp = GFX.DB + Offset; \
++      const uint32_t ppl = GFX.PPL; \
++      const uint16_t* cols = ScreenColors; \
++      const uint32_t zH = (GFX.Z1 * 0x01010101u) | S3_H; \
++      const uint32_t z2 = GFX.Z2 * 0x01010101u; \
++      S3_PLAIN_ROWS(M0, M1) \
++   }
++
++
++
++/* Fast path of the colour-math renderers (Z1 > depth, i.e. Z1 - 1 >= depth,
++ * for 1 <= Z1 <= 0x80).  The groups are put in screen order (byte-reversed
++ * under H_FLIP) and clipped with the screen-order masks M0, M1, which is
++ * the original's swapped masks on the swapped words. */
++#define S3_MATH_FAST(W4, M0, M1) \
++   { \
++      uint16_t* sp = (uint16_t*) GFX.S + Offset; \
++      uint8_t* dp = GFX.ZBuffer + Offset; \
++      const uint8_t* sdp = GFX.SubZBuffer + Offset; \
++      const uint32_t ppl = GFX.PPL; \
++      const int32_t delta = GFX.Delta; \
++      const uint32_t fixed = GFX.FixedColour; \
++      const uint16_t* cols = ScreenColors; \
++      const uint32_t zH = ((GFX.Z1 - 1u) * 0x01010101u) | S3_H; \
++      const uint32_t z2 = GFX.Z2; \
++      const uint32_t hflip = Tile & H_FLIP; \
++      int32_t bstep = 8; \
++      bp = pCache + StartLine; \
++      if (Tile & V_FLIP) \
++      { \
++         bp = pCache + 56 - StartLine; \
++         bstep = -8; \
++      } \
++      for (l = LineCount; l != 0; l--, bp += bstep, sp += ppl, dp += ppl, sdp += ppl) \
++      { \
++         uint32_t q0, q1; \
++         if (hflip) \
++         { \
++            q0 = s3_rev(*(uint32_t*) (bp + 4)); \
++            q1 = s3_rev(*(uint32_t*) bp); \
++         } \
++         else \
++         { \
++            q0 = *(uint32_t*) bp; \
++            q1 = *(uint32_t*) (bp + 4); \
++         } \
++         W4(sp, dp, sdp, q0 & (M0), cols, zH, z2, delta, fixed); \
++         W4(sp + 4, dp + 4, sdp + 4, q1 & (M1), cols, zH, z2, delta, fixed); \
++      } \
++   }
++
++
+ static INLINE void WRITE_4PIXELS16(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+ {
+ #if defined(__MIPSEL) && defined(__GNUC__) && !defined(NO_ASM)
+@@ -396,7 +695,7 @@
+    }
+ }
+ 
+-void DrawTile16(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++static S3_NOINLINE void DrawTile16_full(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -404,7 +703,82 @@
+    RENDER_TILE(WRITE_4PIXELS16, WRITE_4PIXELS16_FLIPPED, 4);
+ }
+ 
+-void DrawClippedTile16(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++void DrawTile16(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++{
++   S3_FAST_PREAMBLE(GFX.Z1 < 0x80, DrawTile16_full(Tile, Offset, StartLine, LineCount));
++   S3_PLAIN_FAST(0xffffffffu, 0xffffffffu)
++}
++
++/* SF2000: a run of DrawBackground's middle 8x8 tiles (S3TileRun in gfx.h)
++ * when the BG's renderer is DrawTile16: per tile, the work of
++ * DrawBackground's loop (GFX.Z1 = GFX.Z2 = the depth of the tile's
++ * priority, then DrawTile16) with the per-BG part of DrawTile16's
++ * preamble done once per run.  The caller guarantees BG.NameSelect == 0
++ * and BG.TileAddress a multiple of 1 << BG.TileShift, so the tile number
++ * of TILE_PREAMBLE_CODE is (Base + (Tile & 0x3ff)) & Mask.  A converted
++ * blank tile is skipped (DrawTile16 would return at once); a tile not yet
++ * converted, a depth of 0x80 or more, or direct colour goes to DrawTile16
++ * itself; any other tile is drawn by DrawTile16's fast path, here with the
++ * same rows (S3_PLAIN_ROWS).  GFX.Z1/Z2 are set only for the DrawTile16
++ * calls; the caller sets them for the last tile.  Returns the last tile
++ * map entry read. */
++uint32_t S3DrawTile16Run(const S3TileRun* r)
++{
++   const uint16_t* t = r->t;
++   const uint16_t* const e = t + r->n;
++   int32_t Offset = r->Offset;
++   const int32_t Step = r->Step;
++   const uint32_t StartLine = r->StartLine;
++   const uint32_t LineCount = r->LineCount;
++   const uint32_t Base = r->Base;
++   const uint32_t Mask = r->Mask;
++   const uint8_t* const Buffered = BG.Buffered;
++   uint8_t* const Buffer = BG.Buffer;
++   const uint32_t PaletteMask = BG.PaletteMask;
++   const uint32_t PaletteShift = BG.PaletteShift;
++   const uint16_t* const Colors = &IPPU.ScreenColors [BG.StartPalette];
++   const bool Direct = BG.DirectColourMode;
++   uint16_t* const Screen = (uint16_t*) GFX.S;
++   uint8_t* const DB = GFX.DB;
++   const uint32_t ppl = GFX.PPL;
++   const uint8_t z [2] = { r->depths [0], r->depths [1] };
++   const uint32_t zHs [2] = { (z [0] * 0x01010101u) | S3_H, (z [1] * 0x01010101u) | S3_H };
++   const uint32_t z2s [2] = { z [0] * 0x01010101u, z [1] * 0x01010101u };
++   uint32_t Tile;
++
++   do
++   {
++      uint32_t TileNumber, Buffered1, d;
++      Tile = *t++;
++      TileNumber = (Base + (Tile & 0x3ff)) & Mask;
++      Buffered1 = Buffered [TileNumber];
++      if (Buffered1 != BLANK_TILE)
++      {
++         d = (Tile >> 13) & 1;
++         if (Buffered1 == 0 || z [d] >= 0x80 || Direct)
++         {
++            GFX.Z1 = GFX.Z2 = z [d];
++            DrawTile16(Tile, Offset, StartLine, LineCount);
++         }
++         else
++         {
++            uint32_t l;
++            uint8_t* bp;
++            uint8_t* const pCache = Buffer + (TileNumber << 6);
++            const uint16_t* const cols = Colors + (((Tile >> 10) & PaletteMask) << PaletteShift);
++            uint16_t* sp = Screen + Offset;
++            uint8_t* dp = DB + Offset;
++            const uint32_t zH = zHs [d];
++            const uint32_t z2 = z2s [d];
++            S3_PLAIN_ROWS(0xffffffffu, 0xffffffffu)
++         }
++      }
++      Offset += Step;
++   } while (t != e);
++   return Tile;
++}
++
++static S3_NOINLINE void DrawClippedTile16_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -415,6 +789,19 @@
+    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16, WRITE_4PIXELS16_FLIPPED, 4);
+ }
+ 
++void DrawClippedTile16(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++{
++   TILE_CLIP_PREAMBLE_VARS();
++   S3_FAST_PREAMBLE(GFX.Z1 < 0x80, DrawClippedTile16_full(Tile, Offset, StartPixel, Width, StartLine, LineCount));
++   TILE_CLIP_PREAMBLE_CODE();
++   if (Tile & H_FLIP)
++   {
++      SWAP_DWORD (d1);
++      SWAP_DWORD (d2);
++   }
++   S3_PLAIN_FAST(d1, d2)
++}
++
+ void DrawTile16HalfWidth(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+@@ -721,7 +1108,7 @@
+ }
+ 
+ 
+-void DrawTile16Add(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++static S3_NOINLINE void DrawTile16Add_full(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    uint8_t Pixel;
+@@ -842,7 +1229,13 @@
+    }
+ }
+ 
+-void DrawClippedTile16Add(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++void DrawTile16Add(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++{
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawTile16Add_full(Tile, Offset, StartLine, LineCount));
++   S3_MATH_FAST(s3_w4_add, 0xffffffffu, 0xffffffffu)
++}
++
++static S3_NOINLINE void DrawClippedTile16Add_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -853,7 +1246,15 @@
+    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16_ADD, WRITE_4PIXELS16_FLIPPED_ADD, 4);
+ }
+ 
+-void DrawTile16Add1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++void DrawClippedTile16Add(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++{
++   TILE_CLIP_PREAMBLE_VARS();
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawClippedTile16Add_full(Tile, Offset, StartPixel, Width, StartLine, LineCount));
++   TILE_CLIP_PREAMBLE_CODE();
++   S3_MATH_FAST(s3_w4_add, d1, d2)
++}
++
++static S3_NOINLINE void DrawTile16Add1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -861,7 +1262,13 @@
+    RENDER_TILE(WRITE_4PIXELS16_ADD1_2, WRITE_4PIXELS16_FLIPPED_ADD1_2, 4);
+ }
+ 
+-void DrawClippedTile16Add1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++void DrawTile16Add1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++{
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawTile16Add1_2_full(Tile, Offset, StartLine, LineCount));
++   S3_MATH_FAST(s3_w4_add1_2, 0xffffffffu, 0xffffffffu)
++}
++
++static S3_NOINLINE void DrawClippedTile16Add1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -872,7 +1279,15 @@
+    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16_ADD1_2, WRITE_4PIXELS16_FLIPPED_ADD1_2, 4);
+ }
+ 
+-void DrawTile16Sub(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++void DrawClippedTile16Add1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++{
++   TILE_CLIP_PREAMBLE_VARS();
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawClippedTile16Add1_2_full(Tile, Offset, StartPixel, Width, StartLine, LineCount));
++   TILE_CLIP_PREAMBLE_CODE();
++   S3_MATH_FAST(s3_w4_add1_2, d1, d2)
++}
++
++static S3_NOINLINE void DrawTile16Sub_full(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -880,7 +1295,13 @@
+    RENDER_TILE(WRITE_4PIXELS16_SUB, WRITE_4PIXELS16_FLIPPED_SUB, 4);
+ }
+ 
+-void DrawClippedTile16Sub(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width,  uint32_t StartLine, uint32_t LineCount)
++void DrawTile16Sub(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++{
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawTile16Sub_full(Tile, Offset, StartLine, LineCount));
++   S3_MATH_FAST(s3_w4_sub, 0xffffffffu, 0xffffffffu)
++}
++
++static S3_NOINLINE void DrawClippedTile16Sub_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width,  uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -891,7 +1312,15 @@
+    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16_SUB, WRITE_4PIXELS16_FLIPPED_SUB, 4);
+ }
+ 
+-void DrawTile16Sub1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++void DrawClippedTile16Sub(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width,  uint32_t StartLine, uint32_t LineCount)
++{
++   TILE_CLIP_PREAMBLE_VARS();
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawClippedTile16Sub_full(Tile, Offset, StartPixel, Width, StartLine, LineCount));
++   TILE_CLIP_PREAMBLE_CODE();
++   S3_MATH_FAST(s3_w4_sub, d1, d2)
++}
++
++static S3_NOINLINE void DrawTile16Sub1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -899,7 +1328,13 @@
+    RENDER_TILE(WRITE_4PIXELS16_SUB1_2, WRITE_4PIXELS16_FLIPPED_SUB1_2, 4);
+ }
+ 
+-void DrawClippedTile16Sub1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++void DrawTile16Sub1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++{
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawTile16Sub1_2_full(Tile, Offset, StartLine, LineCount));
++   S3_MATH_FAST(s3_w4_sub1_2, 0xffffffffu, 0xffffffffu)
++}
++
++static S3_NOINLINE void DrawClippedTile16Sub1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -910,6 +1345,14 @@
+    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16_SUB1_2, WRITE_4PIXELS16_FLIPPED_SUB1_2, 4);
+ }
+ 
++void DrawClippedTile16Sub1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++{
++   TILE_CLIP_PREAMBLE_VARS();
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawClippedTile16Sub1_2_full(Tile, Offset, StartPixel, Width, StartLine, LineCount));
++   TILE_CLIP_PREAMBLE_CODE();
++   S3_MATH_FAST(s3_w4_sub1_2, d1, d2)
++}
++
+ static void WRITE_4PIXELS16_ADDF1_2(int32_t Offset, uint8_t* Pixels, uint16_t* ScreenColors)
+ {
+    uint8_t  Pixel, N;
+@@ -990,7 +1433,7 @@
+    }
+ }
+ 
+-void DrawTile16FixedAdd1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++static S3_NOINLINE void DrawTile16FixedAdd1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -998,7 +1441,13 @@
+    RENDER_TILE(WRITE_4PIXELS16_ADDF1_2, WRITE_4PIXELS16_FLIPPED_ADDF1_2, 4);
+ }
+ 
+-void DrawClippedTile16FixedAdd1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width,  uint32_t StartLine, uint32_t LineCount)
++void DrawTile16FixedAdd1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++{
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawTile16FixedAdd1_2_full(Tile, Offset, StartLine, LineCount));
++   S3_MATH_FAST(s3_w4_addf1_2, 0xffffffffu, 0xffffffffu)
++}
++
++static S3_NOINLINE void DrawClippedTile16FixedAdd1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width,  uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -1009,7 +1458,15 @@
+    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16_ADDF1_2, WRITE_4PIXELS16_FLIPPED_ADDF1_2, 4);
+ }
+ 
+-void DrawTile16FixedSub1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++void DrawClippedTile16FixedAdd1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width,  uint32_t StartLine, uint32_t LineCount)
++{
++   TILE_CLIP_PREAMBLE_VARS();
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawClippedTile16FixedAdd1_2_full(Tile, Offset, StartPixel, Width, StartLine, LineCount));
++   TILE_CLIP_PREAMBLE_CODE();
++   S3_MATH_FAST(s3_w4_addf1_2, d1, d2)
++}
++
++static S3_NOINLINE void DrawTile16FixedSub1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -1017,7 +1474,13 @@
+    RENDER_TILE(WRITE_4PIXELS16_SUBF1_2, WRITE_4PIXELS16_FLIPPED_SUBF1_2, 4);
+ }
+ 
+-void DrawClippedTile16FixedSub1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++void DrawTile16FixedSub1_2(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount)
++{
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawTile16FixedSub1_2_full(Tile, Offset, StartLine, LineCount));
++   S3_MATH_FAST(s3_w4_subf1_2, 0xffffffffu, 0xffffffffu)
++}
++
++static S3_NOINLINE void DrawClippedTile16FixedSub1_2_full(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint8_t* bp;
+    TILE_PREAMBLE_VARS();
+@@ -1028,6 +1491,14 @@
+    RENDER_CLIPPED_TILE_CODE(WRITE_4PIXELS16_SUBF1_2, WRITE_4PIXELS16_FLIPPED_SUBF1_2, 4);
+ }
+ 
++void DrawClippedTile16FixedSub1_2(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount)
++{
++   TILE_CLIP_PREAMBLE_VARS();
++   S3_FAST_PREAMBLE(GFX.Z1 - 1u < 0x80u, DrawClippedTile16FixedSub1_2_full(Tile, Offset, StartPixel, Width, StartLine, LineCount));
++   TILE_CLIP_PREAMBLE_CODE();
++   S3_MATH_FAST(s3_w4_subf1_2, d1, d2)
++}
++
+ void DrawLargePixel16Add(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Pixels, uint32_t StartLine, uint32_t LineCount)
+ {
+    uint16_t* sp = (uint16_t*) GFX.S + Offset;
+--- a/source/gfx.h
++++ b/source/gfx.h
+@@ -209,11 +209,45 @@
+ }
+ #endif
+ 
++#if defined(USE_OLD_COLOUR_OPS) || defined(PSP)
+ #define COLOR_SUB1_2(C1, C2) \
+ GFX.ZERO [(((C1) | RGB_HI_BITS_MASKx2) - \
+            ((C2) & RGB_REMOVE_LOW_BITS_MASK)) >> 1]
++#else
++/* SF2000: GFX.ZERO [i] computed instead of looked up (the table is 128 KiB,
++ * four times the D-cache).  With y = (C1 | RGB_HI_BITS_MASKx2) - (C2 &
++ * RGB_REMOVE_LOW_BITS_MASK) and i = y >> 1, the table keeps each colour field
++ * of i without its top bit when that top bit is set, else 0.  In y the top
++ * bits are the guard bits g = y & RGB_HI_BITS_MASKx2 and g - (g >> 5) covers
++ * each field from its guard bit down (red one bit too far, into green's
++ * guard bit, which the final mask clears).  Equal to the table for every
++ * C1, C2 < 0x10000 (checked exhaustively; RGB565 and RGB555). */
++static INLINE uint16_t COLOR_SUB1_2(uint32_t C1, uint32_t C2)
++{
++   uint32_t y = (C1 | RGB_HI_BITS_MASKx2) - (C2 & RGB_REMOVE_LOW_BITS_MASK);
++   uint32_t g = y & RGB_HI_BITS_MASKx2;
++   return (uint16_t) (((y & (g - (g >> 5))) >> 1) & ~RGB_HI_BITS_MASK);
++}
++#endif
+ 
+ typedef void (*NormalTileRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount);
++
++/* SF2000: one run of DrawBackground's middle 8x8 tiles drawn by
++ * S3DrawTile16Run (tile.c): n >= 1 consecutive tile map entries from t,
++ * the first at screen offset Offset, the next ones Step further; the tile
++ * number of an entry is (Base + (Tile & 0x3ff)) & Mask. */
++typedef struct
++{
++   const uint16_t* t;
++   int32_t n;
++   int32_t Offset;
++   int32_t Step;
++   uint32_t StartLine;
++   uint32_t LineCount;
++   const uint8_t* depths;
++   uint32_t Base;
++   uint32_t Mask;
++} S3TileRun;
+ typedef void (*ClippedTileRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
+ typedef void (*LargePixelRenderer)(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Pixels, uint32_t StartLine, uint32_t LineCount);
+ #endif
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -84,6 +84,7 @@
+ #define BLACK BUILD_PIXEL(0,0,0)
+ 
+ void DrawTile16(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount);
++uint32_t S3DrawTile16Run(const S3TileRun* r);
+ void DrawClippedTile16(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
+ void DrawTile16HalfWidth(uint32_t Tile, int32_t Offset, uint32_t StartLine, uint32_t LineCount);
+ void DrawClippedTile16HalfWidth(uint32_t Tile, int32_t Offset, uint32_t StartPixel, uint32_t Width, uint32_t StartLine, uint32_t LineCount);
+@@ -776,6 +777,156 @@
+    IPPU.OBJChanged = false;
+ }
+ 
++/* SF2000: the blank-tile test of DrawBackground.  A tile renderer returns
++ * at once, with no side effect, when the cache entry of its tile is
++ * converted and blank (TILE_PREAMBLE_CODE in tile.h, which every
++ * DrawTilePtr / DrawClippedTilePtr renderer starts with); DrawBackground
++ * skips the indirect call then.  There BG.NameSelect is 0, so the entry is
++ * Buffered [((TileAddress + ((Tile & 0x3ff) << TileShift)) & 0xffff) >>
++ * TileShift].  TileAddress is a multiple of 1 << TileShift (NameBase is a
++ * multiple of 0x1000), so that is Buffered [(Base + (Tile & 0x3ff)) &
++ * Mask] with Base = TileAddress >> TileShift and Mask = 0xffff >>
++ * TileShift (sf_blank_setup).  When the 0x400 tile numbers do not wrap at
++ * Mask the middle loops index Buffered + Base with Tile & 0x3ff alone
++ * (Wrap false).  Should TileAddress ever not be aligned, the test reads a
++ * table of zeros: always false, every tile goes to the renderer as
++ * before. */
++static const uint8_t sf_never_blank [0x400];
++
++typedef struct
++{
++   const uint8_t* Buffered; /* Buffered, or sf_never_blank */
++   uint32_t Base;
++   uint32_t Mask;
++   bool     Wrap;
++} sf_blank_test;
++
++static INLINE void sf_blank_setup(sf_blank_test* bt)
++{
++   uint32_t Base = BG.TileAddress >> BG.TileShift;
++   bt->Mask = 0xffffu >> BG.TileShift;
++   if (BG.TileAddress & ((1u << BG.TileShift) - 1))
++   {
++      bt->Buffered = sf_never_blank;
++      bt->Base = 0;
++      bt->Mask = 0x3ff;
++   }
++   else
++   {
++      bt->Buffered = BG.Buffered;
++      bt->Base = Base;
++   }
++   bt->Wrap = bt->Base + 0x3ff > bt->Mask;
++}
++
++/* Any tile (the edge tiles). */
++static INLINE bool TileIsBlank(uint32_t Tile, const sf_blank_test* bt)
++{
++   return bt->Buffered [(bt->Base + (Tile & 0x3ff)) & bt->Mask] == BLANK_TILE;
++}
++
++/* The middle loops: Map = Buffered + Base when !Wrap (SF_IDX_LINEAR), else
++ * Map = Buffered with Base and Mask (SF_IDX_WRAP). */
++#define SF_IDX_LINEAR(T) ((T) & 0x3ff)
++#define SF_IDX_WRAP(T)   ((((T) & 0x3ff) + BlankBase) & BlankMask)
++
++/* SF2000: the middle (unclipped) tiles of one DrawBackground line, in runs
++ * up to the next tile-map switch (8x8: after Quot 31 to b2, after 63 to b1;
++ * 16x16: after 63 and 127), with the switch test once per run instead of
++ * once per tile, and blank tiles skipped before the indirect call.  Every
++ * tile visited stores GFX.Z1/Z2 in the original; a skipped tile's store is
++ * dropped, as the renderers read them only when called, except that the
++ * last tile's is kept so that GFX.Z1/Z2 end as before. */
++#define SF_MIDDLE_8(MAP, IDX) \
++   while (C > 0) \
++   { \
++      int32_t n = C; \
++      uint16_t* e; \
++      if (Quot < 32) \
++         n = 32 - Quot; \
++      else if (Quot < 64) \
++         n = 64 - Quot; \
++      if (n > C) \
++         n = C; \
++      C -= n; \
++      Quot += n; \
++      e = t + n; \
++      do \
++      { \
++         Tile = READ_2BYTES(t); \
++         if ((MAP) [IDX(Tile)] != BLANK_TILE) \
++         { \
++            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13]; \
++            (*DrawTileFn)(Tile, s, VirtAlign, Lines); \
++         } \
++         t++; \
++         s += TileStep; \
++      } while (t != e); \
++      if (Quot == 32) \
++         t = b2; \
++      else if (Quot == 64) \
++         t = b1; \
++   }
++
++/* 8x8 with DrawTile16 as the renderer: the runs go to S3DrawTile16Run. */
++#define SF_MIDDLE_8_RUN() \
++   while (C > 0) \
++   { \
++      int32_t n = C; \
++      if (Quot < 32) \
++         n = 32 - Quot; \
++      else if (Quot < 64) \
++         n = 64 - Quot; \
++      if (n > C) \
++         n = C; \
++      C -= n; \
++      Quot += n; \
++      Run.t = t; \
++      Run.n = n; \
++      Run.Offset = s; \
++      Run.StartLine = VirtAlign; \
++      Run.LineCount = Lines; \
++      Tile = S3DrawTile16Run(&Run); \
++      t += n; \
++      s += n * TileStep; \
++      if (Quot == 32) \
++         t = b2; \
++      else if (Quot == 64) \
++         t = b1; \
++   }
++
++/* 16x16: T as the original computes it, Tile + (V_FLIP ? t2 : t1) +
++ * (H_FLIP ? 1 - (Quot & 1) : Quot & 1); t advances after odd Quot. */
++#define SF_MIDDLE_16(MAP, IDX) \
++   while (C > 0) \
++   { \
++      int32_t n = C; \
++      if (Quot < 64) \
++         n = 64 - Quot; \
++      else if (Quot < 128) \
++         n = 128 - Quot; \
++      if (n > C) \
++         n = C; \
++      C -= n; \
++      do \
++      { \
++         Tile = READ_2BYTES(t); \
++         T = Tile + ((Tile & V_FLIP) ? t2 : t1) + (((Tile >> 14) ^ Quot) & 1); \
++         if ((MAP) [IDX(T)] != BLANK_TILE) \
++         { \
++            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13]; \
++            (*DrawTileFn)(T, s, VirtAlign, Lines); \
++         } \
++         t += Quot & 1; \
++         Quot++; \
++         s += TileStep; \
++      } while (--n); \
++      if (Quot == 64) \
++         t = b2; \
++      else if (Quot == 128) \
++         t = b1; \
++   }
++
+ static void DrawOBJS(bool OnMain, uint8_t D)
+ {
+    struct
+@@ -1702,6 +1853,17 @@
+ static void DrawBackground(uint32_t BGMode, uint32_t bg, uint8_t Z1, uint8_t Z2)
+ {
+    uint32_t Tile;
++   uint32_t T;
++   uint32_t TileStep;
++   sf_blank_test BlankTest;
++   const uint8_t* BlankLinear;
++   const uint8_t* BlankBuffered;
++   uint32_t BlankBase, BlankMask;
++   bool BlankWrap;
++   bool UseRun;
++   S3TileRun Run;
++   NormalTileRenderer DrawTileFn;
++   ClippedTileRenderer DrawClippedTileFn;
+    uint16_t* SC0;
+    uint16_t* SC1;
+    uint16_t* SC2;
+@@ -1746,6 +1908,22 @@
+    depths [0] = Z1;
+    depths [1] = Z2;
+ 
++   /* SF2000: the tile renderers change no BG field and neither renderer
++    * pointer, so the blank test and the renderers are loop invariants. */
++   sf_blank_setup(&BlankTest);
++   BlankBuffered = BlankTest.Buffered;
++   BlankBase = BlankTest.Base;
++   BlankMask = BlankTest.Mask;
++   BlankWrap = BlankTest.Wrap;
++   BlankLinear = BlankBuffered + BlankBase;
++   /* S3DrawTile16Run: needs an aligned TileAddress (BG.NameSelect is 0) */
++   UseRun = DrawTilePtr == DrawTile16 && BlankBuffered != sf_never_blank;
++   Run.depths = depths;
++   Run.Base = BlankBase;
++   Run.Mask = BlankMask;
++   DrawTileFn = DrawTilePtr;
++   DrawClippedTileFn = DrawClippedTilePtr;
++
+    if (BGMode == 0)
+       BG.StartPalette = bg << 5;
+    else
+@@ -1777,6 +1955,9 @@
+    if (((uint8_t*)SC3 - Memory.VRAM) >= 0x10000)
+       SC3 -= 0x08000;
+ 
++   TileStep = (IPPU.HalfWidthPixels ? 4 : 8) * GFX.PixSize;
++   Run.Step = TileStep;
++
+    if (BG.TileSize == 16)
+    {
+       OffsetMask = 0x3ff;
+@@ -1886,21 +2067,23 @@
+                Count = Width;
+             s -= Offset * GFX.PixSize;
+             Tile = READ_2BYTES(t);
+-            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
+ 
+             if (BG.TileSize == 8)
+-               (*DrawClippedTilePtr)(Tile, s, Offset, Count, VirtAlign, Lines);
++               T = Tile;
+             else if (!(Tile & (V_FLIP | H_FLIP))) /* Normal, unflipped */
+-               (*DrawClippedTilePtr)(Tile + t1 + (Quot & 1), s, Offset, Count, VirtAlign, Lines);
++               T = Tile + t1 + (Quot & 1);
+             else if (Tile & H_FLIP)
+             {
+                if (Tile & V_FLIP) /* H & V flip */
+-                  (*DrawClippedTilePtr)(Tile + t2 + 1 - (Quot & 1), s, Offset, Count, VirtAlign, Lines);
++                  T = Tile + t2 + 1 - (Quot & 1);
+                else /* H flip only */
+-                  (*DrawClippedTilePtr)(Tile + t1 + 1 - (Quot & 1), s, Offset, Count, VirtAlign, Lines);
++                  T = Tile + t1 + 1 - (Quot & 1);
+             }
+             else /* V flip only */
+-               (*DrawClippedTilePtr)(Tile + t2 + (Quot & 1), s, Offset, Count, VirtAlign, Lines);
++               T = Tile + t2 + (Quot & 1);
++            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
++            if (!TileIsBlank(T, &BlankTest))
++               (*DrawClippedTileFn)(T, s, Offset, Count, VirtAlign, Lines);
+ 
+             if (BG.TileSize == 8)
+             {
+@@ -1919,7 +2102,7 @@
+                   t = b1;
+             }
+             Quot++;
+-            s += (IPPU.HalfWidthPixels ? 4 : 8) * GFX.PixSize;
++            s += TileStep;
+          }
+ 
+          /* Middle, unclipped tiles */
+@@ -1927,72 +2110,120 @@
+          Middle = Count >> 3;
+          Count &= 7;
+ 
+-         for (C = Middle; C > 0; s += (IPPU.HalfWidthPixels ? 4 : 8) * GFX.PixSize, Quot++, C--)
++         /* SF2000: the step is loop-invariant (the renderers change neither
++          * IPPU.HalfWidthPixels nor GFX.PixSize); BG.TileSize too (the
++          * renderers change no BG field).  SF_MIDDLE_8/16 above. */
++         C = Middle;
++         if (BG.TileSize == 8)
+          {
+-            Tile = READ_2BYTES(t);
+-            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
+-
+-            if (BG.TileSize != 8)
+-            {
+-               if (Tile & H_FLIP) /* Horizontal flip, but what about vertical flip? */
+-               {
+-                  if (Tile & V_FLIP) /* Both horzontal & vertical flip */
+-                     (*DrawTilePtr)(Tile + t2 + 1 - (Quot & 1), s, VirtAlign, Lines);
+-                  else /* Horizontal flip only */
+-                     (*DrawTilePtr)(Tile + t1 + 1 - (Quot & 1), s, VirtAlign, Lines);
+-               }
+-               else if (Tile & V_FLIP) /* Vertical flip only */
+-                  (*DrawTilePtr)(Tile + t2 + (Quot & 1), s, VirtAlign, Lines);
+-               else /* Normal unflipped */
+-                  (*DrawTilePtr)(Tile + t1 + (Quot & 1), s, VirtAlign, Lines);
+-            }
++            if (UseRun)
++               SF_MIDDLE_8_RUN()
++            else if (!BlankWrap)
++               SF_MIDDLE_8(BlankLinear, SF_IDX_LINEAR)
+             else
+-               (*DrawTilePtr)(Tile, s, VirtAlign, Lines);
+-
+-            if (BG.TileSize == 8)
+-            {
+-               t++;
+-               if (Quot == 31)
+-                  t = b2;
+-               else if (Quot == 63)
+-                  t = b1;
+-            }
++               SF_MIDDLE_8(BlankBuffered, SF_IDX_WRAP)
++         }
++         else
++         {
++            if (!BlankWrap)
++               SF_MIDDLE_16(BlankLinear, SF_IDX_LINEAR)
+             else
+-            {
+-               t += Quot & 1;
+-               if (Quot == 63)
+-                  t = b2;
+-               else if (Quot == 127)
+-                  t = b1;
+-            }
++               SF_MIDDLE_16(BlankBuffered, SF_IDX_WRAP)
+          }
++         if (Middle > 0)
++            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
+          /* Right-hand edge clipped tiles */
+          if (Count)
+          {
+             Tile = READ_2BYTES(t);
+-            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
+ 
+             if (BG.TileSize == 8)
+-               (*DrawClippedTilePtr)(Tile, s, 0, Count, VirtAlign, Lines);
++               T = Tile;
+             else
+             {
+                if (!(Tile & (V_FLIP | H_FLIP))) /* Normal, unflipped */
+-                  (*DrawClippedTilePtr)(Tile + t1 + (Quot & 1), s, 0, Count, VirtAlign, Lines);
++                  T = Tile + t1 + (Quot & 1);
+                else if (Tile & H_FLIP)
+                {
+                   if (Tile & V_FLIP) /* H & V flip */
+-                     (*DrawClippedTilePtr)(Tile + t2 + 1 - (Quot & 1), s, 0, Count, VirtAlign, Lines);
++                     T = Tile + t2 + 1 - (Quot & 1);
+                   else /* H flip only */
+-                     (*DrawClippedTilePtr)(Tile + t1 + 1 - (Quot & 1), s, 0, Count, VirtAlign, Lines);
++                     T = Tile + t1 + 1 - (Quot & 1);
+                }
+                else /* V flip only */
+-                  (*DrawClippedTilePtr)(Tile + t2 + (Quot & 1), s, 0, Count, VirtAlign, Lines);
++                  T = Tile + t2 + (Quot & 1);
+             }
++            GFX.Z1 = GFX.Z2 = depths [(Tile & 0x2000) >> 13];
++            if (!TileIsBlank(T, &BlankTest))
++               (*DrawClippedTileFn)(T, s, 0, Count, VirtAlign, Lines);
+          }
+       }
+    }
+ }
+ 
++/* SF2000: the pixel loops of RENDER_BACKGROUND_MODE7 with the depth of a
++ * pixel b given as ZEXPR: Mode7Depths [(b & GFX.Mode7PriorityMask) >> 7],
++ * which is the constant Mode7Depths [0] when the priority mask is 0 (BG1;
++ * EXTBG BG2 has 0x80).  The loops are instantiated for both cases, so the
++ * common one carries no per-pixel priority select. */
++#define M7_LOOPS(FUNC, ZEXPR) \
++    { \
++       if (!PPU.Mode7Repeat) \
++       { \
++      int32_t x; \
++      for (x = startx; x != endx; x += dir, AA += aa, CC += cc, p++, d++) \
++      { \
++          int32_t X = ((AA + BB) >> 8) & 0x3ff; \
++          int32_t Y = ((CC + DD) >> 8) & 0x3ff; \
++          uint8_t *TileData = VRAM1 + (VRAM0[((Y & ~7) << 5) + ((X >> 2) & ~1)] << 7); \
++          uint32_t b = TileData[((Y & 7) << 4) + ((X & 7) << 1)]; \
++          M7Z1 = ZEXPR; \
++          if (M7Z1 > *d && (b & M7Mask) ) \
++          { \
++         *p = (FUNC); \
++         *d = M7Z1; \
++          } \
++      } \
++       } \
++       else \
++       { \
++      int32_t x; \
++      for (x = startx; x != endx; x += dir, AA += aa, CC += cc, p++, d++) \
++      { \
++          int32_t X = ((AA + BB) >> 8); \
++          int32_t Y = ((CC + DD) >> 8); \
++\
++          if (((X | Y) & ~0x3ff) == 0) \
++          { \
++         uint8_t *TileData = VRAM1 + (VRAM0[((Y & ~7) << 5) + ((X >> 2) & ~1)] << 7); \
++         uint32_t b = TileData[((Y & 7) << 4) + ((X & 7) << 1)]; \
++         M7Z1 = ZEXPR; \
++         if (M7Z1 > *d && (b & M7Mask) ) \
++         { \
++             *p = (FUNC); \
++             *d = M7Z1; \
++         } \
++          } \
++          else \
++          { \
++         if (PPU.Mode7Repeat == 3) \
++         { \
++             uint32_t b; \
++             X = (x + HOffset) & 7; \
++             Y = (yy + CentreY) & 7; \
++             b = VRAM1[((Y & 7) << 4) + ((X & 7) << 1)]; \
++             M7Z1 = ZEXPR; \
++             if (M7Z1 > *d && (b & M7Mask) ) \
++             { \
++            *p = (FUNC); \
++            *d = M7Z1; \
++             } \
++         } \
++          } \
++      } \
++       } \
++    }
++
+ #define RENDER_BACKGROUND_MODE7(TYPE,FUNC) \
+     uint32_t clip; \
+     int32_t aa, cc; \
+@@ -2007,8 +2238,25 @@
+     uint8_t* Depth; \
+     SLineMatrixData* l; \
+     (void)ScreenColors; \
++    /* SF2000: the stores through p and d may alias anything as far as the \
++     * compiler knows, so every GFX field used per pixel was reloaded per \
++     * pixel and GFX.Z1 was stored and reloaded.  Hold the loop invariants \
++     * in locals and write the last Z1 back once (b <= 0xff, so the depth \
++     * index is 0 or 1 as before). */ \
++    const uint32_t M7Mask = GFX.Mode7Mask; \
++    const uint32_t M7Prio = GFX.Mode7PriorityMask; \
++    const uint8_t M7Depth0 = Mode7Depths [0]; \
++    const uint8_t M7Depth1 = Mode7Depths [1]; \
++    uint8_t* const VRAM0 = Memory.VRAM; \
++    const ptrdiff_t M7DepthDelta = GFX.DepthDelta; \
++    const int32_t M7Delta = GFX.Delta; \
++    const uint32_t M7Fixed = GFX.FixedColour; \
++    uint8_t M7Z1 = GFX.Z1; \
++    (void) M7DepthDelta; \
++    (void) M7Delta; \
++    (void) M7Fixed; \
+ \
+-    VRAM1 = Memory.VRAM + 1; \
++    VRAM1 = VRAM0 + 1; \
+     if (GFX.r2130 & 1) \
+     { \
+     if (IPPU.DirectColourMapsNeedRebuild) \
+@@ -2082,91 +2330,42 @@
+        AA = l->MatrixA * xx; \
+        CC = l->MatrixC * xx; \
+ \
+-       if (!PPU.Mode7Repeat) \
+-       { \
+-      int32_t x; \
+-      for (x = startx; x != endx; x += dir, AA += aa, CC += cc, p++, d++) \
+-      { \
+-          int32_t X = ((AA + BB) >> 8) & 0x3ff; \
+-          int32_t Y = ((CC + DD) >> 8) & 0x3ff; \
+-          uint8_t *TileData = VRAM1 + (Memory.VRAM[((Y & ~7) << 5) + ((X >> 2) & ~1)] << 7); \
+-          uint32_t b = TileData[((Y & 7) << 4) + ((X & 7) << 1)]; \
+-          GFX.Z1 = Mode7Depths [(b & GFX.Mode7PriorityMask) >> 7]; \
+-          if (GFX.Z1 > *d && (b & GFX.Mode7Mask) ) \
+-          { \
+-         *p = (FUNC); \
+-         *d = GFX.Z1; \
+-          } \
+-      } \
+-       } \
++       if (M7Prio) \
++          M7_LOOPS(FUNC, ((b & M7Prio) >> 7) ? M7Depth1 : M7Depth0) \
+        else \
+-       { \
+-      int32_t x; \
+-      for (x = startx; x != endx; x += dir, AA += aa, CC += cc, p++, d++) \
+-      { \
+-          int32_t X = ((AA + BB) >> 8); \
+-          int32_t Y = ((CC + DD) >> 8); \
+-\
+-          if (((X | Y) & ~0x3ff) == 0) \
+-          { \
+-         uint8_t *TileData = VRAM1 + (Memory.VRAM[((Y & ~7) << 5) + ((X >> 2) & ~1)] << 7); \
+-         uint32_t b = TileData[((Y & 7) << 4) + ((X & 7) << 1)]; \
+-         GFX.Z1 = Mode7Depths [(b & GFX.Mode7PriorityMask) >> 7]; \
+-         if (GFX.Z1 > *d && (b & GFX.Mode7Mask) ) \
+-         { \
+-             *p = (FUNC); \
+-             *d = GFX.Z1; \
+-         } \
+-          } \
+-          else \
+-          { \
+-         if (PPU.Mode7Repeat == 3) \
+-         { \
+-             uint32_t b; \
+-             X = (x + HOffset) & 7; \
+-             Y = (yy + CentreY) & 7; \
+-             b = VRAM1[((Y & 7) << 4) + ((X & 7) << 1)]; \
+-             GFX.Z1 = Mode7Depths [(b & GFX.Mode7PriorityMask) >> 7]; \
+-             if (GFX.Z1 > *d && (b & GFX.Mode7Mask) ) \
+-             { \
+-            *p = (FUNC); \
+-            *d = GFX.Z1; \
+-             } \
+-         } \
+-          } \
+-      } \
+-       } \
++          M7_LOOPS(FUNC, M7Depth0) \
+    } \
+-    }
++    } \
++    GFX.Z1 = M7Z1;
+ 
+ static void DrawBGMode7Background(uint8_t* Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint8_t, (uint8_t) (b & GFX.Mode7Mask))
++   RENDER_BACKGROUND_MODE7(uint8_t, (uint8_t) (b & M7Mask))
+ }
+ 
+ static void DrawBGMode7Background16(uint8_t* Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint16_t, ScreenColors [b & GFX.Mode7Mask]);
++   RENDER_BACKGROUND_MODE7(uint16_t, ScreenColors [b & M7Mask]);
+ }
+ 
+ static void DrawBGMode7Background16Add(uint8_t * Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint16_t, *(d + GFX.DepthDelta) ? (*(d + GFX.DepthDelta) != 1 ? COLOR_ADD(ScreenColors[b & GFX.Mode7Mask], p[GFX.Delta]) : COLOR_ADD(ScreenColors[b & GFX.Mode7Mask], GFX.FixedColour)) : ScreenColors[b & GFX.Mode7Mask]);
++   RENDER_BACKGROUND_MODE7(uint16_t, *(d + M7DepthDelta) ? (*(d + M7DepthDelta) != 1 ? COLOR_ADD(ScreenColors[b & M7Mask], p[M7Delta]) : COLOR_ADD(ScreenColors[b & M7Mask], M7Fixed)) : ScreenColors[b & M7Mask]);
+ }
+ 
+ static void DrawBGMode7Background16Add1_2(uint8_t * Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint16_t, *(d + GFX.DepthDelta) ? (*(d + GFX.DepthDelta) != 1 ? COLOR_ADD1_2(ScreenColors[b & GFX.Mode7Mask], p[GFX.Delta]) : COLOR_ADD(ScreenColors[b & GFX.Mode7Mask], GFX.FixedColour)) : ScreenColors[b & GFX.Mode7Mask]);
++   RENDER_BACKGROUND_MODE7(uint16_t, *(d + M7DepthDelta) ? (*(d + M7DepthDelta) != 1 ? COLOR_ADD1_2(ScreenColors[b & M7Mask], p[M7Delta]) : COLOR_ADD(ScreenColors[b & M7Mask], M7Fixed)) : ScreenColors[b & M7Mask]);
+ }
+ 
+ static void DrawBGMode7Background16Sub(uint8_t * Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint16_t, *(d + GFX.DepthDelta) ? (*(d + GFX.DepthDelta) != 1 ? COLOR_SUB(ScreenColors[b & GFX.Mode7Mask], p[GFX.Delta]) : COLOR_SUB(ScreenColors[b & GFX.Mode7Mask], GFX.FixedColour)) : ScreenColors[b & GFX.Mode7Mask]);
++   RENDER_BACKGROUND_MODE7(uint16_t, *(d + M7DepthDelta) ? (*(d + M7DepthDelta) != 1 ? COLOR_SUB(ScreenColors[b & M7Mask], p[M7Delta]) : COLOR_SUB(ScreenColors[b & M7Mask], M7Fixed)) : ScreenColors[b & M7Mask]);
+ }
+ 
+ static void DrawBGMode7Background16Sub1_2(uint8_t * Screen, int32_t bg)
+ {
+-   RENDER_BACKGROUND_MODE7(uint16_t, *(d + GFX.DepthDelta) ? (*(d + GFX.DepthDelta) != 1 ? COLOR_SUB1_2(ScreenColors[b & GFX.Mode7Mask], p[GFX.Delta]) : COLOR_SUB(ScreenColors[b & GFX.Mode7Mask], GFX.FixedColour)) : ScreenColors[b & GFX.Mode7Mask]);
++   RENDER_BACKGROUND_MODE7(uint16_t, *(d + M7DepthDelta) ? (*(d + M7DepthDelta) != 1 ? COLOR_SUB1_2(ScreenColors[b & M7Mask], p[M7Delta]) : COLOR_SUB(ScreenColors[b & M7Mask], M7Fixed)) : ScreenColors[b & M7Mask]);
+ }
+ 
+ #define RENDER_BACKGROUND_MODE7_i(TYPE,FUNC,COLORFUNC) \
+@@ -2725,6 +2924,173 @@
+    }
+ }
+ 
++/* SF2000: the backdrop passes of S9xUpdateScreenRange, four pixels at a
++ * time.  They only touch pixels whose main-screen depth d is still 0, and
++ * there they write the backdrop colour (sub-screen depth s == 0), the
++ * backdrop combined with the fixed colour (s == 1, precomputed as
++ * back_fixed) or with the sub-screen pixel (s > 1, OP).  A group of four
++ * covered pixels (all depths non-zero) starts a skip over the covered
++ * groups that follow it, a loop on the depth words alone; a group of four
++ * backdrop pixels whose sub-screen depths are all 0 or all 1 is filled at
++ * once; any other group goes pixel by pixel as before.  Pixels are
++ * independent (the main screen, the sub screen at p + delta and the depth
++ * buffers never overlap), so the result is that of the original loops. */
++typedef struct
++{
++   uint32_t v;
++} __attribute__((packed, may_alias)) sf_u32;
++
++static INLINE uint32_t sf_ld32(const uint8_t* q)
++{
++   return ((const sf_u32*) q)->v;
++}
++
++/* Non-zero when some byte of w is zero. */
++#define SF_HASZERO(w) (((w) - 0x01010101u) & ~(w) & 0x80808080u)
++
++/* The first group of four pixels at or after d, before e4 (e4 - d a
++ * multiple of 4), whose depths are not all non-zero; e4 when there is
++ * none.  The loop advances d only. */
++static INLINE const uint8_t* sf_skip_covered(const uint8_t* d, const uint8_t* e4)
++{
++   for (; d != e4; d += 4)
++      if (SF_HASZERO(sf_ld32(d)))
++         break;
++   return d;
++}
++
++#define SF_BD_ADD1_2(a, b) ((uint16_t) (COLOR_ADD1_2(a, b)))
++#define SF_BD_ADD(a, b)    ((uint16_t) COLOR_ADD(a, b))
++#define SF_BD_SUB1_2(a, b) ((uint16_t) COLOR_SUB1_2(a, b))
++#define SF_BD_SUB(a, b)    ((uint16_t) COLOR_SUB(a, b))
++#define SF_BD_COPY(a, b)   (b)
++
++#define SF_BD_PIXEL(OP, i) \
++   if (d [i] == 0) \
++   { \
++      if (s [i]) \
++      { \
++         if (s [i] != 1) \
++            p [i] = OP(back, p [(i) + delta]); \
++         else \
++            p [i] = back_fixed; \
++      } \
++      else \
++         p [i] = (uint16_t) back; \
++   }
++
++/* Four pixels per step.  A group whose depths are all non-zero (the
++ * screen there is covered) starts a skip over the following covered
++ * groups, a loop on d alone. */
++#define SF_BACKDROP_MATH(NAME, OP) \
++static void NAME(uint16_t* p, const uint8_t* d, const uint8_t* s, const uint8_t* e, \
++                 uint32_t back, uint16_t back_fixed, int32_t delta) \
++{ \
++   const uint8_t* e4; \
++   if (e <= d) /* an empty (or reversed) clip span: nothing, as before */ \
++      return; \
++   e4 = d + ((e - d) & ~3); \
++   while (d != e4) \
++   { \
++      uint32_t wd = sf_ld32(d); \
++      if (wd == 0) \
++      { \
++         uint32_t ws = sf_ld32(s); \
++         if (ws == 0x01010101u) \
++            p [0] = p [1] = p [2] = p [3] = back_fixed; \
++         else if (ws == 0) \
++            p [0] = p [1] = p [2] = p [3] = (uint16_t) back; \
++         else \
++         { \
++            SF_BD_PIXEL(OP, 0) \
++            SF_BD_PIXEL(OP, 1) \
++            SF_BD_PIXEL(OP, 2) \
++            SF_BD_PIXEL(OP, 3) \
++         } \
++      } \
++      else if (SF_HASZERO(wd)) \
++      { \
++         SF_BD_PIXEL(OP, 0) \
++         SF_BD_PIXEL(OP, 1) \
++         SF_BD_PIXEL(OP, 2) \
++         SF_BD_PIXEL(OP, 3) \
++      } \
++      else \
++      { \
++         const uint8_t* q = sf_skip_covered(d + 4, e4); \
++         p += q - d; \
++         s += q - d; \
++         d = q; \
++         continue; \
++      } \
++      d += 4; \
++      p += 4; \
++      s += 4; \
++   } \
++   for (; d < e; d++, p++, s++) \
++   { \
++      SF_BD_PIXEL(OP, 0) \
++   } \
++}
++
++SF_BACKDROP_MATH(sf_backdrop_sub1_2, SF_BD_SUB1_2)
++SF_BACKDROP_MATH(sf_backdrop_sub,    SF_BD_SUB)
++SF_BACKDROP_MATH(sf_backdrop_add1_2, SF_BD_ADD1_2)
++SF_BACKDROP_MATH(sf_backdrop_add,    SF_BD_ADD)
++SF_BACKDROP_MATH(sf_backdrop_copy,   SF_BD_COPY)
++
++/* The backdrop without colour math: back where d == 0. */
++static void sf_backdrop_fill(uint16_t* p, const uint8_t* d, const uint8_t* e, uint16_t back)
++{
++   const uint8_t* e4;
++   if (e <= d) /* an empty (or reversed) clip span: nothing, as before */
++      return;
++   e4 = d + ((e - d) & ~3);
++   while (d != e4)
++   {
++      uint32_t wd = sf_ld32(d);
++      if (wd == 0)
++         p [0] = p [1] = p [2] = p [3] = back;
++      else if (SF_HASZERO(wd))
++      {
++         if (d [0] == 0)
++            p [0] = back;
++         if (d [1] == 0)
++            p [1] = back;
++         if (d [2] == 0)
++            p [2] = back;
++         if (d [3] == 0)
++            p [3] = back;
++      }
++      else
++      {
++         const uint8_t* q = sf_skip_covered(d + 4, e4);
++         p += q - d;
++         d = q;
++         continue;
++      }
++      d += 4;
++      p += 4;
++   }
++   for (; d < e; d++, p++)
++      if (*d == 0)
++         *p = back;
++}
++
++/* SF2000: the 32-bit fills of S9xUpdateScreenRange (screen and sub-screen
++ * clears, two pixels per word), four words per iteration. */
++static INLINE void sf_fill32(uint32_t* p, uint32_t* q, uint32_t v)
++{
++   while (q - p >= 4)
++   {
++      p [0] = p [1] = p [2] = p [3] = v;
++      p += 4;
++   }
++   while (p < q)
++      *p++ = v;
++}
++
++
+ static void S9xUpdateScreenRange(void)
+ {
+    int32_t x2 = 1;
+@@ -2850,8 +3216,7 @@
+             {
+                uint32_t* p = (uint32_t*)(GFX.SubScreen + y * GFX.Pitch2);
+                uint32_t* q = (uint32_t*)((uint16_t*) p + IPPU.RenderedScreenWidth);
+-               while (p < q)
+-                  *p++ = black;
++               sf_fill32(p, q, black);
+             }
+ 
+             for (c = 0; c < pClip->Count [5]; c++)
+@@ -2896,8 +3261,7 @@
+                uint32_t* p = (uint32_t*)(GFX.SubScreen + y * GFX.Pitch2);
+                uint32_t* q = (uint32_t*)((uint16_t*) p + IPPU.RenderedScreenWidth);
+ 
+-               while (p < q)
+-                  *p++ = b;
++               sf_fill32(p, q, b);
+             }
+          }
+       }
+@@ -2937,6 +3301,7 @@
+          uint32_t y;
+          uint32_t back = IPPU.ScreenColors [0];
+          uint32_t Left = 0;
++         const int32_t SubDelta = GFX.Delta; /* SF2000: hoisted */
+          uint32_t Right = 256;
+          uint32_t Count;
+ 
+@@ -2973,24 +3338,7 @@
+                      uint16_t back_fixed = COLOR_SUB(back, GFX.FixedColour);
+ 
+                      d += Left;
+-                     while (d < e)
+-                     {
+-                        if (*d == 0)
+-                        {
+-                           if (*s)
+-                           {
+-                              if (*s != 1)
+-                                 *p = COLOR_SUB1_2(back, *(p + GFX.Delta));
+-                              else
+-                                 *p = back_fixed;
+-                           }
+-                           else
+-                              *p = (uint16_t) back;
+-                        }
+-                        d++;
+-                        p++;
+-                        s++;
+-                     }
++                     sf_backdrop_sub1_2(p, d, s, e, back, back_fixed, SubDelta);
+                   }
+                   else
+                   {
+@@ -3002,24 +3350,7 @@
+                      uint16_t back_fixed = COLOR_SUB(back, GFX.FixedColour);
+ 
+                      d += Left;
+-                     while (d < e)
+-                     {
+-                        if (*d == 0)
+-                        {
+-                           if (*s)
+-                           {
+-                              if (*s != 1)
+-                                 *p = COLOR_SUB(back, *(p + GFX.Delta));
+-                              else
+-                                 *p = back_fixed;
+-                           }
+-                           else
+-                              *p = (uint16_t) back;
+-                        }
+-                        d++;
+-                        p++;
+-                        s++;
+-                     }
++                     sf_backdrop_sub(p, d, s, e, back, back_fixed, SubDelta);
+                   }
+                }
+                else if (GFX.r2131 & 0x40)
+@@ -3030,24 +3361,7 @@
+                   uint8_t* e = d + Right;
+                   uint16_t back_fixed = COLOR_ADD(back, GFX.FixedColour);
+                   d += Left;
+-                  while (d < e)
+-                  {
+-                     if (*d == 0)
+-                     {
+-                        if (*s)
+-                        {
+-                           if (*s != 1)
+-                              *p = COLOR_ADD1_2(back, *(p + GFX.Delta));
+-                           else
+-                              *p = back_fixed;
+-                        }
+-                        else
+-                           *p = (uint16_t) back;
+-                     }
+-                     d++;
+-                     p++;
+-                     s++;
+-                  }
++                  sf_backdrop_add1_2(p, d, s, e, back, back_fixed, SubDelta);
+                }
+                else if (back != 0)
+                {
+@@ -3057,24 +3371,7 @@
+                   uint8_t* e = d + Right;
+                   uint16_t back_fixed = COLOR_ADD(back, GFX.FixedColour);
+                   d += Left;
+-                  while (d < e)
+-                  {
+-                     if (*d == 0)
+-                     {
+-                        if (*s)
+-                        {
+-                           if (*s != 1)
+-                              *p = COLOR_ADD(back, *(p + GFX.Delta));
+-                           else
+-                              *p = back_fixed;
+-                        }
+-                        else
+-                           *p = (uint16_t) back;
+-                     }
+-                     d++;
+-                     p++;
+-                     s++;
+-                  }
++                  sf_backdrop_add(p, d, s, e, back, back_fixed, SubDelta);
+                }
+                else
+                {
+@@ -3089,24 +3386,7 @@
+                      uint8_t* s = GFX.SubZBuffer + y * GFX.ZPitch + Left;
+                      uint8_t* e = d + Right;
+                      d += Left;
+-                     while (d < e)
+-                     {
+-                        if (*d == 0)
+-                        {
+-                           if (*s)
+-                           {
+-                              if (*s != 1)
+-                                 *p = *(p + GFX.Delta);
+-                              else
+-                                 *p = GFX.FixedColour;
+-                           }
+-                           else
+-                              *p = (uint16_t) back;
+-                        }
+-                        d++;
+-                        p++;
+-                        s++;
+-                     }
++                     sf_backdrop_copy(p, d, s, e, back, (uint16_t) GFX.FixedColour, SubDelta);
+                   }
+                }
+             }
+@@ -3133,13 +3413,7 @@
+                   uint8_t* e = d + Right;
+                   d += Left;
+ 
+-                  while (d < e)
+-                  {
+-                     if (*d == 0)
+-                        *p = (int16_t) back;
+-                     d++;
+-                     p++;
+-                  }
++                  sf_backdrop_fill(p, d, e, (uint16_t) back);
+                }
+             }
+          }
+@@ -3151,13 +3425,7 @@
+                uint8_t* d = GFX.ZBuffer + y * GFX.ZPitch;
+                uint8_t* e = d + 256 * x2;
+ 
+-               while (d < e)
+-               {
+-                  if (*d == 0)
+-                     *p = (int16_t) back;
+-                  d++;
+-                  p++;
+-               }
++               sf_backdrop_fill(p, d, e, (uint16_t) back);
+             }
+          }
+       }
+@@ -3181,8 +3449,7 @@
+             uint32_t* p = (uint32_t*)(GFX.Screen + y * GFX.Pitch2);
+             uint32_t* q = (uint32_t*)((uint16_t*) p + IPPU.RenderedScreenWidth);
+ 
+-            while (p < q)
+-               *p++ = black;
++            sf_fill32(p, q, black);
+ 
+             for (c = 0; c < IPPU.Clip [0].Count [5]; c++)
+             {
+@@ -3205,8 +3472,7 @@
+          {
+             uint32_t* p = (uint32_t*)(GFX.Screen + y * GFX.Pitch2);
+             uint32_t* q = (uint32_t*)((uint16_t*) p + IPPU.RenderedScreenWidth);
+-            while (p < q)
+-               *p++ = back;
++            sf_fill32(p, q, back);
+          }
+       }
+ 

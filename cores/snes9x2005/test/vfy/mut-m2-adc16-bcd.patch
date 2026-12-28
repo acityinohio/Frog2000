@@ -1,0 +1,11 @@
+--- a/source/cpu_gen_asm.c
++++ b/source/cpu_gen_asm.c
+@@ -20009,7 +20009,7 @@
+ "	addiu	$t8, $t8, 1\n"
+ ".Lie223:\n"
+ "	addu	$t8, $t8, $a1\n"
+-"	addiu	$t1, $zero, 9\n"
++"	addiu	$t1, $zero, 10\n"
+ "	slt	$t1, $t1, $t8\n"
+ "	beqz	$t1, .Lie225\n"
+ "	nop\n"

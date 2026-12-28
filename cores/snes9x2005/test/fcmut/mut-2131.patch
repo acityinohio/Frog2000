@@ -1,0 +1,11 @@
+Frog2000 0010 mutant (README.md, "Results of the r6 build": which gate catches it).
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -4259,7 +4259,6 @@
+        /* 0029: with layer math too in modes 0 and 1: the compositor takes
+         * every line's fixed colour for the layers as well; a range it leaves
+         * to the renderer is split again (sf_fixed_split) */
+-       ((Memory.FillRAM [0x2131] & 0x1f) && PPU.BGMode > 1) ||
+ #else
+        (Memory.FillRAM [0x2131] & 0x1f) ||
+ #endif

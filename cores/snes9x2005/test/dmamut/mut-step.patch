@@ -1,0 +1,13 @@
+Frog2000 0013 mutant (README.md, "Results of the r7 build"): address step 1 whatever VMAIN says.
+diff -ru a/source/dma.c b/source/dma.c
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -40,7 +40,7 @@
+       t2 [addr >> 4] = false;
+       t4 [addr >> 5] = false;
+       t8 [addr >> 6] = false;
+-      a += step;
++      a += 1;
+    }
+    PPU.VMA.Address = a;
+ }

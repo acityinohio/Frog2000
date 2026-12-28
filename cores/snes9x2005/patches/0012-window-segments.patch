@@ -1,0 +1,201 @@
+Frog2000 0012: window-edge flushes queued as segments, bit-exact.
+
+A write that moves a window edge ($2126-$2129) which a layer or the colour
+window uses must render the lines so far with the old edges (0009 defers
+only unused windows).  Super Mario Kart moves its windows 15-17 times per
+frame ($2126 12x, $2127 5x per frame in the Mario Circuit state), so the
+renderer ran 15+ times per frame between 65816 scanlines, each time
+evicting the CPU core from the 16 KiB I-cache.  Now the flush is queued:
+the segment's end line and the four edge positions are recorded
+(S9xFlushSegs, up to 32 per frame), the range-time-over OR the skipped
+flush would do is applied at once (as 0009), and S9xFlushDefer marks the
+queue so that every 0009 materializing access renders it first.  The next
+real flush (S9xUpdateScreen) replays the segments in order, each with its
+own edges and its own PreviousLine/CurrentLine, exactly as the skipped
+flushes would have run, then renders the rest.  Not queued: OBJ list
+changed (the skipped flush would rebuild it first), hi-res, interlace,
+double-height (plain 1x1 as 0010), CurrentLine > 256, 32 segments queued.
+Every other register that rendering or ComputeClipWindows reads ($2123-
+$2125, $212A-$2131, $2100, $2105, CGRAM, ...) flushes, so the replay sees
+what the skipped flushes saw.  0010's recorded fixed colours stay valid
+(they are per line).  Unordered cost model: SMK race 19.68 -> 17.95 ms,
+SMK power-on run 17.70 -> 16.13 ms; Star Fox flight 20.09 -> 19.45 ms.
+Tests: test/gates.sh (174 ROMs + generated ROMs vs base, lockstep, states),
+gen/flushdefer-v2/v4/v5 (used windows), gen/winseg-v0..2 (test/winseg.py:
+40 used-window moves per frame, queue overflow, fixed colour, OAM/VRAM/DMA/
+$2138/$2101/$2100/mode 5/interlace in between), mutants test/wsmut/.
+
+diff -ru a/source/gfx.c b/source/gfx.c
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -376,6 +376,7 @@
+ void S9xStartScreenRefresh(void)
+ {
+    S9xFlushDefer = 0;
++   S9xFlushSegs = 0;
+    S9xFixedFrom = 0;
+    if (IPPU.RenderThisFrame)
+    {
+@@ -3727,6 +3728,89 @@
+ 
+ uint32_t S9xFlushDefer;
+ 
++/* 0012 (window segments): a write that moves a window edge ($2126-$2129)
++ * which a layer or the colour window does use ends a render range: the
++ * original renders the lines so far with the window positions of that
++ * range, then the write changes them.  Instead the range is queued as a
++ * segment (its end line and the four positions it was to be drawn with)
++ * and S9xUpdateScreen, whenever the next flush or materialization comes,
++ * first replays the queued segments in order, exactly as the skipped
++ * flushes would have run (same PreviousLine/CurrentLine, each with its own
++ * window positions and ComputeClipWindows), then renders the rest with the
++ * current positions.  The renderer reads nothing else that can change in
++ * between: every other state change that rendering reads flushes (which
++ * replays the queue first) or materializes (0009: S9xFlushDefer is set to
++ * the end of the queue, so every 0009 materializing access renders it),
++ * so the pixels are those of the original.  The one other effect of the
++ * skipped flush on state, PPU.RangeTimeOver |= the RTOFlags of the range's
++ * last line, is applied at once, as 0009 does.  With IPPU.OBJChanged set
++ * the skipped flush would rebuild the OBJ lines first, so it is not
++ * skipped; nor in hi-res, interlace or double-height output (plain 1x1
++ * only, as 0010), nor past SF_SEGS queued segments.  Super Mario Kart moves
++ * its windows 10-17 times per frame; the renderer then runs once, after
++ * the CPU's scanlines, instead of between them (I-cache). */
++#define SF_SEGS 32
++uint32_t S9xFlushSegs;
++static uint32_t sf_seg_end [SF_SEGS];
++static uint8_t  sf_seg_win [SF_SEGS][4];
++
++static bool sf_segment_ok(void)
++{
++   return !(PPU.BGMode == 5 || PPU.BGMode == 6 || IPPU.Interlace ||
++            IPPU.DoubleHeightPixels || IPPU.DoubleWidthPixels ||
++            IPPU.CurrentLine > 256);
++}
++
++static void sf_push_segment(void)
++{
++   const uint32_t n = S9xFlushSegs;
++   const uint32_t from = n ? sf_seg_end [n - 1] : (uint32_t) IPPU.PreviousLine;
++   uint32_t end;
++
++   if ((uint32_t) IPPU.CurrentLine == from)
++      return; /* the original flush would render nothing */
++   sf_seg_end [n] = IPPU.CurrentLine;
++   sf_seg_win [n][0] = PPU.Window1Left;
++   sf_seg_win [n][1] = PPU.Window1Right;
++   sf_seg_win [n][2] = PPU.Window2Left;
++   sf_seg_win [n][3] = PPU.Window2Right;
++   S9xFlushSegs = n + 1;
++   end = IPPU.CurrentLine - 1;
++   if (end >= PPU.ScreenHeight)
++      end = PPU.ScreenHeight - 1;
++   PPU.RangeTimeOver |= GFX.OBJLines [end].RTOFlags;
++   S9xFlushDefer = IPPU.CurrentLine;
++}
++
++static void sf_update_screen(void);
++
++/* Replays the queued segments: each is rendered as its skipped flush would
++ * have been, then the current positions are restored for the rest. */
++static void sf_replay_segments(void)
++{
++   const uint32_t n = S9xFlushSegs;
++   const uint32_t cur = IPPU.CurrentLine;
++   const uint8_t w1l = PPU.Window1Left, w1r = PPU.Window1Right;
++   const uint8_t w2l = PPU.Window2Left, w2r = PPU.Window2Right;
++   uint32_t i;
++
++   S9xFlushSegs = 0;
++   for (i = 0; i < n; i++)
++   {
++      PPU.Window1Left  = sf_seg_win [i][0];
++      PPU.Window1Right = sf_seg_win [i][1];
++      PPU.Window2Left  = sf_seg_win [i][2];
++      PPU.Window2Right = sf_seg_win [i][3];
++      PPU.RecomputeClipWindows = true;
++      IPPU.CurrentLine = sf_seg_end [i];
++      sf_update_screen();
++   }
++   PPU.Window1Left = w1l; PPU.Window1Right = w1r;
++   PPU.Window2Left = w2l; PPU.Window2Right = w2r;
++   PPU.RecomputeClipWindows = true;
++   IPPU.CurrentLine = cur;
++}
++
+ /* 0009: render the deferred range [PreviousLine, S9xFlushDefer) on its own,
+  * as the skipped window flush would have. */
+ void S9xFlushMaterialize(void)
+@@ -3766,6 +3850,11 @@
+    cs = Memory.FillRAM [0x2130] & 0x30;
+    if (en [5] && (cm == 0x40 || cm == 0x80 || cs == 0x10 || cs == 0x20))
+       used = true;
++   if (used && !IPPU.OBJChanged && S9xFlushSegs < SF_SEGS && sf_segment_ok())
++   {
++      sf_push_segment();
++      return;
++   }
+    if (used || IPPU.OBJChanged)
+    {
+       S9xFlushDefer = 0;
+@@ -3824,6 +3913,24 @@
+ 
+ void S9xUpdateScreen(void)
+ {
++   if (S9xFlushSegs)
++   {
++      sf_replay_segments();
++      /* A materialization right after a queued flush: nothing is left
++       * (the skipped flush rendered everything, and no flush follows). */
++      if (IPPU.PreviousLine == IPPU.CurrentLine)
++      {
++         S9xFixedFrom = 0;
++         return;
++      }
++   }
++   sf_update_screen();
++   S9xFixedFrom = 0; /* 0010: every recorded line is rendered now */
++}
++
++/* The render of [PreviousLine, CurrentLine) (S9xUpdateScreen before 0012). */
++static void sf_update_screen(void)
++{
+    uint32_t first = IPPU.PreviousLine;
+    uint32_t last  = IPPU.CurrentLine; /* exclusive */
+    uint32_t end   = last - 1;
+@@ -3843,7 +3950,6 @@
+        GFX.ZPitch != SF_Z_PITCH || GFX.PPL != SF_Z_PITCH)
+    {
+       S9xUpdateScreenRange();
+-      S9xFixedFrom = 0; /* 0010: every recorded line is rendered now */
+       return;
+    }
+ 
+@@ -3875,5 +3981,4 @@
+    PPU.RangeTimeOver = rto | GFX.OBJLines[end].RTOFlags;
+    IPPU.CurrentLine  = last;
+    IPPU.PreviousLine = last;
+-   S9xFixedFrom = 0; /* 0010 */
+ }
+diff -ru a/source/ppu.c b/source/ppu.c
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -1798,6 +1798,7 @@
+    S9xFixColourBrightness();
+    IPPU.PreviousLine = IPPU.CurrentLine = 0;
+    S9xFlushDefer = 0;
++   S9xFlushSegs = 0;
+    S9xFixedFrom = 0;
+ 
+    if (Settings.ControllerOption == 0)
+diff -ru a/source/ppu.h b/source/ppu.h
+--- a/source/ppu.h
++++ b/source/ppu.h
+@@ -257,6 +257,7 @@
+  * renders the deferred part on its own (S9xFlushMaterialize), exactly as
+  * the skipped flush would have.  gfx.c. */
+ extern uint32_t S9xFlushDefer;
++extern uint32_t S9xFlushSegs; /* 0012: queued window segments (gfx.c) */
+ void S9xFlushMaterialize(void);
+ void S9xFlushWindow(uint32_t window);
+ 
