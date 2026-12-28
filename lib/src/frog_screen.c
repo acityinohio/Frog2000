@@ -1278,6 +1278,12 @@ static int fo_poll(void)
 	}
 	if (r < 0)
 		fo_rule(c0, 0);
+	else
+		/* Low already, although the poll began before the first line that
+		 * was left: the stream may have slipped again since, and then what
+		 * was struck out is no longer true.  Only this look counts, or
+		 * the same line would be polled in vain on every frame. */
+		memset(fo_may, 1, sizeof(fo_may));
 	fo_rule(t, r > 0);
 	return 0;
 }

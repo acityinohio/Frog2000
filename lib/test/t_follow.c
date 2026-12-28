@@ -542,6 +542,30 @@ static void slips(void)
 			CHECK(!off && after < (G[g].kind == 2 ? 2.5 : .5) && (G[g].kind == 2 || back <= (fabs(L[i]) < 40 ? 12 : 30)), "slip");
 #endif
 		}
+	/* two and three frames in a row that slip: the second slip comes while the
+	 * search for the first is on, and what that has struck out is no longer true */
+	for (g = 0; g < 4; g++) {
+		static const double M[] = { 6, 12, 24, 30, 48, -6, -12, -24, -30, -48 };
+		double back = 0;
+		int off = 0, n = 0;
+
+		wake_lo = g & 1 ? 330 : 8; wake_hi = g & 1 ? 430 : 12; /* the console's, the simulated one's */
+		for (i = 0; i < sizeof(M) / sizeof(M[0]); i++)
+			for (seed = 1; seed <= 12; seed++, n++) {
+				struct res r;
+
+				slip_ms = 2000 + (int)seed * 13; slip_n = 2 + (int)g / 2; slip_lines = M[i];
+				r = run(G[~g & 1].fps, 5, 49.14, 17, G[~g & 1].kind, 0, 1, 0);
+				if (r.back > back) back = r.back;
+				off += fw.off;
+			}
+		printf("%-10s %d slips in a row, wakes %d us late: over 2.5 %% wrong for %3.0f refreshes at most; Follow off %d of %d\n",
+		       G[~g & 1].nm, slip_n, wake_lo, back, off, n);
+#ifndef FOLLOW_OLD
+		CHECK(!off && back <= 20, "slips in a row");
+#endif
+	}
+	wake_lo = 330; wake_hi = 430;
 	seed = 1; slip_ms = 3000;
 	/* a stream that is a little slow (0.03 lines a frame, 90 ppm), and one
 	 * that slips 2 lines a frame for a second */
