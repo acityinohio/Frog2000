@@ -1,0 +1,125 @@
+From: Frog2000
+Subject: [PATCH] vdc: make the pixels of a character when they are drawn
+
+Beetle PCE Fast keeps the background characters as one byte per pixel and
+made a line of eight pixels again at every write of a word to VRAM, with
+64-bit shifts that are slow on this processor.  A program that draws into
+VRAM (the free polygon demos) spent a third of its instructions there.
+
+Now a write only marks the line of the character, and DrawBG() makes it, from
+a table of 16 words, when it is about to draw it.  Nobody else reads these
+pixels.  They are not part of a save state; loading one marks all of them.
+
+The picture is the same: a line is made from the same two words of VRAM as
+before, and no write comes between the mark and the drawing without a new
+mark.  Without FROGOS_LAZY_TILES the code is the old one.
+
+License: GPL-2.0-or-later (mednafen).
+---
+diff --git a/mednafen/pce_fast/vdc.c b/mednafen/pce_fast/vdc.c
+index 569a811..d45abb2 100644
+--- a/mednafen/pce_fast/vdc.c
++++ b/mednafen/pce_fast/vdc.c
+@@ -143,6 +143,40 @@ static INLINE void FixTileCache(vdc_t *which_vdc, uint16 A)
+ #endif
+ }
+ 
++#ifdef FROGOS_LAZY_TILES
++/* frog2000: the 8 pixels of a line of a character, one byte each, are made
++ * when DrawBG() needs them, not at every write to VRAM.  A byte for each
++ * character says which of its lines were written since (bit = line).
++ * frogos_nibble[n]: bit 3 of n in the first byte, bit 0 in the last. */
++static const uint32 frogos_nibble[16] =
++{
++   0x00000000, 0x01000000, 0x00010000, 0x01010000,
++   0x00000100, 0x01000100, 0x00010100, 0x01010100,
++   0x00000001, 0x01000001, 0x00010001, 0x01010001,
++   0x00000101, 0x01000101, 0x00010101, 0x01010101
++};
++
++static INLINE void TileWritten(vdc_t *which_vdc, uint32 A)
++{
++   which_vdc->bg_tile_dirty[A >> 4] |= 1 << (A & 7);
++}
++
++static NO_INLINE void frogos_fix_tile(vdc_t *which_vdc, uint32 charname, uint32 y)
++{
++   const uint16 *v = &which_vdc->VRAM[charname * 16 + y];
++   uint32 *tc = (uint32 *)&which_vdc->bg_tile_cache[charname * 8 + y];
++   uint32 a = v[0], b = v[8];
++
++   tc[0] = frogos_nibble[a >> 4 & 15] | frogos_nibble[a >> 12] << 1 |
++           frogos_nibble[b >> 4 & 15] << 2 | frogos_nibble[b >> 12] << 3;
++   tc[1] = frogos_nibble[a & 15] | frogos_nibble[a >> 8 & 15] << 1 |
++           frogos_nibble[b & 15] << 2 | frogos_nibble[b >> 8 & 15] << 3;
++   which_vdc->bg_tile_dirty[charname] &= ~(1 << y);
++}
++#else
++#define TileWritten(which_vdc, A) FixTileCache(which_vdc, A)
++#endif
++
+ static INLINE void CheckFixSpriteTileCache(vdc_t *which_vdc, uint16 no, uint32 special)
+ {
+    if(special != 0x4 && special != 0x5)
+@@ -361,7 +395,7 @@ static void DoDMA(vdc_t *vdc)
+          if(vdc->DESR < VRAM_Size)
+          {
+             vdc->VRAM[vdc->DESR] = vdc->DMAReadBuffer;
+-            FixTileCache(vdc, vdc->DESR);
++            TileWritten(vdc, vdc->DESR);
+             vdc->spr_tile_clean[vdc->DESR >> 6] = 0;
+          }
+ 
+@@ -412,7 +446,7 @@ DECLFW(VDC_Write)
+                                        DoDMA(vdc);
+ 
+                                     vdc->VRAM[vdc->MAWR] = (V << 8) | vdc->write_latch;
+-                                    FixTileCache(vdc, vdc->MAWR);
++                                    TileWritten(vdc, vdc->MAWR);
+                                     vdc->spr_tile_clean[vdc->MAWR >> 6] = 0;
+                                  } 
+                                  vdc->MAWR += vram_inc_tab[(vdc->CR >> 11) & 0x3];
+@@ -461,7 +495,7 @@ static const uint64 cblock_exlut[16] =  {
+    CB_EXL(8ULL), CB_EXL(9ULL), CB_EXL(10ULL), CB_EXL(11ULL), CB_EXL(12ULL), CB_EXL(13ULL), CB_EXL(14ULL), CB_EXL(15ULL)
+ };
+ 
+-static NO_INLINE void DrawBG(const vdc_t *vdc, const uint32 count, uint8 *target)
++static NO_INLINE void DrawBG(vdc_t *vdc, const uint32 count, uint8 *target)
+ {
+    int bat_width_shift = bat_width_shift_tab[(vdc->MWR >> 4) & 3];
+    int bat_width_mask = (1U << bat_width_shift) - 1;
+@@ -488,6 +522,11 @@ static NO_INLINE void DrawBG(const vdc_t *vdc, const uint32 count, uint8 *target
+          const uint16 bat = BAT_Base[bat_boom];
+          const uint64 color_or = cblock_exlut[bat >> 12];
+ 
++#ifdef FROGOS_LAZY_TILES
++         if(vdc->bg_tile_dirty[bat & 0xFFF] >> line_sub & 1)
++            frogos_fix_tile(vdc, bat & 0xFFF, line_sub);
++#endif
++
+          *target64 = (CG_Base[(bat & 0xFFF) * 8] & cg_mask) | color_or;
+ 
+          bat_boom = (bat_boom + 1) & bat_width_mask;
+@@ -1183,7 +1222,7 @@ int VDC_StateAction(StateMem *sm, int load, int data_only)
+          int x;
+          for(x = 0; x < VRAM_Size; x++)
+          {
+-            FixTileCache(vdc, x);
++            TileWritten(vdc, x);
+             vdc->spr_tile_clean[x >> 6] = 0;
+          }
+          for(x = 0; x < 512; x++)
+diff --git a/mednafen/pce_fast/vdc.h b/mednafen/pce_fast/vdc.h
+index 31cada6..1b3ce91 100644
+--- a/mednafen/pce_fast/vdc.h
++++ b/mednafen/pce_fast/vdc.h
+@@ -105,6 +105,9 @@ typedef struct
+    uint64 bg_tile_cache[4096 * 8]; 	// Tile, y, x
+    uint8 spr_tile_cache[1024][16][16];	// Tile, y, x
+    uint8 spr_tile_clean[1024];     //VRAM_Size / 64];
++#ifdef FROGOS_LAZY_TILES
++   uint8 bg_tile_dirty[4096];      /* frog2000: lines of bg_tile_cache to make again, one bit each */
++#endif
+ } vdc_t;
+ 
+ extern vdc_t *vdc;
