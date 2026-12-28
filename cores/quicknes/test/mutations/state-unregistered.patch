@@ -1,0 +1,12 @@
+Mutant for test/states.sh: the bank of mapper 30 is not in the state.
+--- a/nes_emu/mappers/mapper030.hpp
++++ b/nes_emu/mappers/mapper030.hpp
+@@ -37,7 +37,7 @@ class Mapper030 : public Nes_Mapper {
+ public:
+ 	Mapper030()
+ 	{
+-		register_state( &bank, 1 );
++		bank = 0;
+ 	}
+ 
+ 	void reset_state() { }

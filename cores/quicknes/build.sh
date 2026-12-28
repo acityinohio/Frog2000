@@ -9,7 +9,7 @@
 #                Source: pinned QuickNES_Core, then the frog2k frontend patch
 #                ($FRONT/patches/quicknes/0001-mips-alignment.patch), then this
 #                directory's patches/*.patch in name order.  Defines:
-#                FROG2000_DEFS (default "-DFROGOS_AUDIO_32K").
+#                FROG2000_DEFS (default "-DFROGOS_AUDIO_32K -DFROGOS_STATES").
 #   BASELINE=1   $OUT/cores/quicknes-base.a: the shipped-equivalent build
 #                (frontend patch only, -O2, no FROG2000_DEFS); frogbench
 #                frogbench-quicknes-base.
@@ -18,6 +18,8 @@
 #                series (or only the listed patch-name prefixes; or, with
 #                BASE_PATCHES=1, the frontend patch only) and DEFS (default:
 #                FROG2000_DEFS); frogbench frogbench-quicknes-<name>.
+#                EXTRA_PATCHES="/abs/x.patch ..." applies more patches after
+#                the series (the mutants of test/states.sh).
 #   NOBENCH=1    skip the frogbench links.
 #
 # Flags: core_flags O2 (common.sh) appended last through the $WRAP compilers,
@@ -34,14 +36,15 @@ REV=7848e1ac22b1c69d056ae4cb57710651ff1dd169
 SRC=$DEPS/quicknes
 [ -d "$SRC/.git" ] || clone quicknes https://github.com/libretro/QuickNES_Core.git "$REV"
 
-FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_AUDIO_32K}
-SERIES=frog2000
+FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_AUDIO_32K -DFROGOS_STATES}
+SERIES=frog2000; EXTRA=
 if [ "${BASELINE:-0}" = 1 ]; then
 	NAME=quicknes-base; BENCH=quicknes-base; DEFS_USED=; SERIES=none
 elif [ -n "${VARIANT:-}" ]; then
 	case $VARIANT in *[!A-Za-z0-9._-]*|base|frog2000) echo "bad VARIANT name '$VARIANT'" >&2; exit 2 ;; esac
 	NAME=quicknes-$VARIANT; BENCH=$NAME; DEFS_USED=${DEFS-$FROG2000_DEFS}
 	[ "${BASE_PATCHES:-0}" = 1 ] && SERIES=none
+	EXTRA=${EXTRA_PATCHES:-}
 else
 	NAME=quicknes; BENCH=quicknes-frog2000; DEFS_USED=$FROG2000_DEFS
 fi
@@ -70,7 +73,7 @@ APPLIED=
 for p in "$FRONT"/patches/quicknes/*.patch; do
 	patch -s -d "$TREE" -p1 < "$p"; APPLIED="$APPLIED,fe:$(basename "$p" .patch)"
 done
-for p in $PLIST; do
+for p in $PLIST $EXTRA; do
 	patch -s -d "$TREE" -p1 < "$p"; APPLIED="$APPLIED,$(basename "$p" .patch)"
 done
 APPLIED=${APPLIED#,}
@@ -92,8 +95,9 @@ if grep -A3 -E 'warning:' "$TREE/build.log" | grep -qi 'frog2000'; then
 fi
 
 cp "$TREE/core.a" "$OUT/cores/$NAME.a.tmp" && mv "$OUT/cores/$NAME.a.tmp" "$OUT/cores/$NAME.a"
-# abi: QuickNES states are its tagged Nes_State chunks (Nes_File); nothing in
-# this series touches them, so 1 = the upstream layout.
+# abi: QuickNES states are its tagged Nes_State chunks (Nes_File).  1 = the
+# upstream layout; FROGOS_STATES (0007) keeps it: it fills what was empty or
+# wrong, and older states still load.
 STATE_ABI=1
 # rate: 32000 only when the define is set and a patch in the tree reads it.
 RATE=44100

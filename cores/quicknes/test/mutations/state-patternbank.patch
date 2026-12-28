@@ -1,0 +1,12 @@
+Mutant for test/states.sh: only the program bank of mapper 30 is in the state.
+--- a/nes_emu/mappers/mapper030.hpp
++++ b/nes_emu/mappers/mapper030.hpp
+@@ -52,7 +52,7 @@ public:
+ 	{
+ 		if ( ( addr & 0xF000 ) >= 0x8000 )
+ 		{
+-			bank = data;
++			bank = data & 0x1F; set_prg_bank(0x8000, bank_16k, data & 0x1F); set_chr_bank(0x0000, bank_8k, (data >> 5) & 0x3); return;
+ 			apply_mapping();
+ 		}
+ 	}

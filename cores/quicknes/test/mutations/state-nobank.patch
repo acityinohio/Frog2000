@@ -1,0 +1,23 @@
+Mutant for test/states.sh: mapper 30 has the bank in the state, but does not switch to it after loading.
+--- a/nes_emu/mappers/mapper030.hpp
++++ b/nes_emu/mappers/mapper030.hpp
+@@ -42,7 +42,9 @@ public:
+ 
+ 	void reset_state() { }
+ 
+-	void apply_mapping()
++	void apply_mapping() { }
++
++	void apply()
+ 	{
+ 		set_prg_bank(0x8000, bank_16k, bank & 0x1F);
+ 		set_chr_bank(0x0000, bank_8k, (bank >> 5) & 0x3);
+@@ -53,7 +55,7 @@ public:
+ 		if ( ( addr & 0xF000 ) >= 0x8000 )
+ 		{
+ 			bank = data;
+-			apply_mapping();
++			apply();
+ 		}
+ 	}
+ };
