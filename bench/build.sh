@@ -24,7 +24,7 @@
 #                                      FROG_TMP_DIR=$OUT/bench/fx/tmp (the
 #                                      tests' fixture tree)
 #   $OUT/bench/{device,qemu}/frogbench-<core>-frog2000 for gambatte, quicknes,
-#                                      picodrive, snes9x2005, gpsp_multicore:
+#                                      picodrive, snes9x2005, gpsp_multicore, pce_fast:
 #                                      the Frog2000 frogbench (link-frogbench.sh)
 #                                      on $OUT/cores/<core>.a, else
 #                                      <core>-base.a, else a private baseline

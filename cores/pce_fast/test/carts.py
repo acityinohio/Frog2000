@@ -123,8 +123,8 @@ def step(*names):
     return ['step', ('jsr', 'rnd'), ('and#', 30), ('tax',), ('jmpx', 'jobs'), 'jobs'] + [('word', n) for n in names]
 
 
-def tiles():
-    rows = start()
+def tiles(shapes=SHAPES):
+    rows = start(shapes)
     rows += ['more'] + scroll() + [('rts',)]
     rows += step('block', 'block', 'block', 'block', 'shifted', 'copy', 'move', 'name', *['word'] * 8) + ['word'] + noise(0x10, 0x0f) + [('rts',)]
     rows += ['name'] + vdc(0, 'r', (7, 0)) + vdc(2, 'r', (0xf1, 1)) + [('rts',)]

@@ -62,7 +62,7 @@ CORES = {
                            pad=(240, 180, 0, 10), sram=("gba", GBAT + "/save/sram.gba"),
                            select=True),
     # (made here: hardly any free program for this console has a home we can fetch it from)
-    "pce_fast": dict(sys="pce", rom=PCE + "/tiles.pce", pad=None,
+    "pce_fast": dict(sys="pce", rom=PCE + "/steady.pce", pad=None,
                      sram=("pce", PCE + "/battery-2k.pce"), select=True),
 }
 
@@ -395,16 +395,19 @@ PCE_MADE = []
 
 def pce_carts():
     """PC Engine cartridges in PCE: the two with a battery (tools/pr-carts.py)
-    and those of the core's gate (cores/pce_fast/test/carts.py)."""
+    and the program "tiles" of the core's gate (cores/pce_fast/test/carts.py),
+    as it is and with a picture that stays 256 wide."""
     if PCE_MADE:
         return
     PCE_MADE.append(1)
     os.makedirs(PCE, exist_ok=True)
-    subprocess.run([sys.executable, FROG2000 + "/cores/pce_fast/test/carts.py", PCE], check=True, stdout=subprocess.DEVNULL)
-    for f, (core, data) in load_module("pr_carts", "tools/pr-carts.py").carts().items():
-        if core == "pce_fast":
-            with open(PCE + "/" + f, "wb") as o:
-                o.write(data)
+    gate = load_module("pce_carts", "cores/pce_fast/test/carts.py")
+    all_carts = {f: data for f, (core, data) in load_module("pr_carts", "tools/pr-carts.py").carts().items() if core == "pce_fast"}
+    all_carts["wide.pce"] = gate.cart(gate.tiles())
+    all_carts["steady.pce"] = gate.cart(gate.tiles(gate.SHAPES[:1] * 16))
+    for f, data in all_carts.items():
+        with open(PCE + "/" + f, "wb") as o:
+            o.write(data)
 
 
 def run_player(core, name, script=None, ppm=None, stop=None, env=None, args=None,
@@ -2821,7 +2824,7 @@ def t_pce(core, ck):
     if core != "pce_fast":
         return
     carts = load_module("pr_carts", "tools/pr-carts.py")
-    r = run_player(core, "pce-sizes", rom=PCE + "/tiles.pce", ppm="0-199", script=quit_script(200), stop=600)
+    r = run_player(core, "pce-sizes", rom=PCE + "/wide.pce", ppm="0-199", script=quit_script(200), stop=600)
     ck.ok(r.rc == 0 and marks_like(r, "quit"), "runs, Quit Game exits 0", r.rc)
     seen = {}
     for f in range(200):
@@ -2868,7 +2871,7 @@ def t_pce(core, ck):
               h and (h["seq"], carts.sound(h["payload"]), h["payload"][:6]))
 
     # a game that saves nothing leaves no file: the core's empty memory is no save
-    r = run_player(core, "pce-none", rom=PCE + "/tiles.pce", script=quit_script(120), stop=500)
+    r = run_player(core, "pce-none", rom=PCE + "/wide.pce", script=quit_script(120), stop=500)
     ck.ok(r.rc == 0 and not sd_files(), "a game that does not save leaves nothing on the card", sd_files())
 
 
