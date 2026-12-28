@@ -57,7 +57,7 @@ run() { # LOG COMMAND...
 	"$@" >"$log" 2>&1 || { tail -25 "$log" >&2; echo "build-card.sh: failed, see $log" >&2; exit 1; }
 }
 CORES="gambatte quicknes picodrive gpsp_multicore snes9x2005"
-SNES_MD5=5518cf6d7b959f42c67299a4220a6bcd
+SNES_MD5=50d307af3ca6a45aeb2f53cda5c601c1
 for s in "${steps[@]}"; do
 	case $s in
 	titles) run titles env OUT="$O" tools/artpack/build.sh --no-art ;;

@@ -1,0 +1,12 @@
+Frog2000 0037 mutant: a small LoROM file with $25 or $35 gets the ExHiROM map (title, lorom25, lorom4m).
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -1319,7 +1319,7 @@
+          Settings.SDD1 = false;
+          SA1ROMMap();
+       }
+-      else if ((Memory.ROMSpeed & ~0x10) == 0x25 && FROG_EXHIROM_SIZE)
++      else if ((Memory.ROMSpeed & ~0x10) == 0x25)
+          TalesROMMap(Interleaved);
+       else if (Memory.ExtendedFormat != NOPE)
+          JumboLoROMMap(Interleaved);
