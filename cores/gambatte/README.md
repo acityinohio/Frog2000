@@ -19,6 +19,7 @@ builds an archive byte-identical to `gambatte-base.a`.
 | 0005 | `FROGOS_PPU_COPY` | on | Aligned word copies in the DMG/CGB BG tile fast paths. |
 | 0006 | `FROGOS_LAZY_BGEXP` | **off** | BG palette expansion rebuilt once before use. Bit-exact, but below the 3% bar (tobudx -2.2% modelled). |
 | 0007 | `FROGOS_CC_GAMMA_TAB` | on | 32-entry table for the per-channel gamma expansion of the colour correction. |
+| 0008 | `FROGOS_CLEAR_STATE` | on | The structure behind a save state begins as zeros. Without it a state holds a few bytes that nobody set (`dmgpal`, `huc3ram` and others, by type of cartridge), and a HuC3 game starts with its chip at random. |
 
 `.info`: `core=gambatte abi=1 rate=32768 opt=-O2 patches=... name=Gambatte
 version=v0.5.0-9b3b5e3 channels=mono-dup defs=... notes=...`. The rate is
@@ -57,6 +58,8 @@ ROMS="$(ls $E/acid/*.gb* $E/mealybug-roms/*.gb)" TAG=video FB=0 test/gates.sh ga
 ROMS="$(find $E/gb-test-roms \( -iname '*.gb' -o -iname '*.gbc' \) | sort)" TAG=blargg FB=0 test/gates.sh gambatte gambatte-base mono
 test/wcheck.sh gambatte gambatte-base     # -Wall -Wextra: no new warnings
 test/xgates.sh gambatte gambatte-base     # savestates, long runs, stress ROMs (test/mksnd.py)
+test/stgate.sh gambatte gambatte-base     # every byte of a state is set; old and new states load both ways
+test/stmut.sh                             # the mistakes that stgate.sh must catch (test/mutations)
 ```
 
 Test ROMs are fetched into `build/ext` (gb-test-roms,

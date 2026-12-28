@@ -3,10 +3,13 @@
  * sst: scripted libretro host for the Gambatte state/reset gates (qemu-user).
  * Environment answers, scripted joypad and hash_v2 are gbdump.c's.
  *
- *   sst ROM [--opt key=value]... CMD...
+ *   sst ROM [--opt key=value]... [--stack BYTE] [--clock SECONDS] CMD...
  *   CMD: run:N  save:FILE  load:FILE  snap  restore  reset  audio:FILE  hashreset
  * Prints state_size= per save/snap, then frames=, audio_frames= and the
- * "hash=v2 video_hash=.. audio_hash=.." line.  Used by xgates.sh.
+ * "hash=v2 video_hash=.. audio_hash=.." line.  Used by xgates.sh and stgate.sh.
+ * --stack fills the free part of the stack with BYTE before the game is loaded
+ * and before every command: what the core leaves unset then depends on it.
+ * --clock is the time the game sees (link with -Wl,--wrap=time).
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdarg.h>
@@ -15,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "libretro.h"
 
@@ -30,6 +34,28 @@ static uint64_t g_frame_hash;
 static uint64_t g_audio_frames;
 static enum retro_pixel_format g_fmt = RETRO_PIXEL_FORMAT_0RGB1555;
 static FILE *g_audio_out;
+static int g_stack = -1;
+static long g_clock = -1;
+
+time_t __real_time(time_t *t) __attribute__((weak));
+time_t __wrap_time(time_t *t);
+time_t __wrap_time(time_t *t)
+{
+	if (g_clock < 0)
+		return __real_time(t);
+	if (t)
+		*t = g_clock;
+	return g_clock;
+}
+
+/* 32 KiB below main: more than any call of the core uses. */
+static void __attribute__((noinline)) fill_stack(void)
+{
+	volatile unsigned char room[32768];
+	if (g_stack >= 0)
+		for (size_t i = 0; i < sizeof room; i++)
+			room[i] = (unsigned char)g_stack;
+}
 
 /* frogbench.c hash_v2, verbatim. */
 static inline uint64_t hash_v2(uint64_t h, const void *p, size_t n)
@@ -189,7 +215,9 @@ int main(int argc, char **argv)
 			char *kv = argv[++i], *eq = strchr(kv, '=');
 			if (!eq) return 2;
 			*eq = 0; g_opts[g_nopts].key = kv; g_opts[g_nopts++].value = eq + 1;
-		} else if (!rom) rom = argv[i];
+		} else if (!strcmp(argv[i], "--stack") && i + 1 < argc) g_stack = (int)strtoul(argv[++i], NULL, 0) & 0xff;
+		else if (!strcmp(argv[i], "--clock") && i + 1 < argc) g_clock = strtol(argv[++i], NULL, 0);
+		else if (!rom) rom = argv[i];
 		else { first_cmd = i; break; }
 	}
 	if (!rom) return 2;
@@ -207,17 +235,20 @@ int main(int argc, char **argv)
 	void *data = read_file(rom, &size);
 	if (!data) return 1;
 	gi.data = data; gi.size = size;
+	fill_stack();
 	if (!retro_load_game(&gi)) { fprintf(stderr, "load failed\n"); return 1; }
 	void *snap = NULL; size_t snapn = 0;
 	unsigned long frames = 0;
 	for (int i = first_cmd; i < argc; i++) {
 		const char *c = argv[i];
+		fill_stack();
 		if (!strncmp(c, "run:", 4)) {
 			unsigned long n = strtoul(c + 4, NULL, 10);
 			for (unsigned long k = 0; k < n; k++, g_frame_no++, frames++) retro_run();
 		} else if (!strncmp(c, "save:", 5) || !strcmp(c, "snap")) {
 			size_t n = retro_serialize_size();
 			void *b = malloc(n);
+			fill_stack();
 			if (!b || !retro_serialize(b, n)) { fprintf(stderr, "serialize failed\n"); return 1; }
 			if (c[0] == 's' && c[1] == 'a') {
 				FILE *f = fopen(c + 5, "wb"); fwrite(b, 1, n, f); fclose(f); free(b);

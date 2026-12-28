@@ -1,0 +1,61 @@
+SPDX-License-Identifier: GPL-2.0-only
+(gambatte-libretro is GPL-2.0.)
+
+Frog2000: save states without unset bytes, -DFROGOS_CLEAR_STATE
+(independent of 0001-0007).
+
+GB::saveState fills a SaveState on the stack and writes all of it to the
+file, but each console model and each cartridge type sets only the members
+it has.  So these entries held what the stack happened to hold:
+  dmgpal                     Game Boy games (24 bytes)
+  rombank, rambank, rambmod  cartridges without such a register
+  huc3ram                    all cartridges but HuC3
+  schnomk, schnlct           all cartridges but Sachen MMC1
+  sramon                     HuC3 cartridges
+GB::Priv::full_init had the same gap in the other direction: it never set
+the members of the HuC3 chip, and HuC3::loadState reads them.  A HuC3 game
+began with its RAM mode, clock and infrared state at random.
+
+The structure now begins as zeros in full_init and in saveState;
+zeros are also what the constructors of HuC3 and HuC3Chip choose.  The
+format is the same, and the loaders never read the entries listed above
+for games that did not set them, so old states load as before and older
+cards load new ones.  Picture and sound are unchanged, but for HuC3 games,
+which had no fixed start before.  Not in any code that runs in a frame.
+Upstream has the same lines.  Gate: test/stgate.sh.
+--- a/libgambatte/src/gambatte.cpp
++++ b/libgambatte/src/gambatte.cpp
+@@ -25,6 +25,15 @@
+ #include <sstream>
+ #include <cstring>
+ 
++#if defined(FROGOS_CLEAR_STATE)
++// Frog2000: no member of a SaveState without a value.  Each cartridge type and
++// each console model sets and reads only its own members; the rest used to be
++// whatever the stack held, and went into the state file like that.
++#define FROG_SAVESTATE(name) SaveState name = SaveState()
++#else
++#define FROG_SAVESTATE(name) SaveState name
++#endif
++
+ namespace gambatte {
+ struct GB::Priv {
+ 	CPU cpu;
+@@ -54,7 +63,7 @@
+ }
+    
+ void GB::Priv::full_init(bool const clearSram) {
+-   SaveState state;
++   FROG_SAVESTATE(state);
+    
+    cpu.setStatePtrs(state);
+    setInitState(state, cpu.isCgb(), gbaCgbMode, clearSram);
+@@ -155,7 +164,7 @@
+ }
+ 
+ void GB::saveState(void *data) {
+-   SaveState state;
++   FROG_SAVESTATE(state);
+    p_->cpu.setStatePtrs(state);
+    p_->cpu.saveState(state);
+    StateSaver::saveState(state, data);
