@@ -49,8 +49,6 @@ PLAYED = {'gb': ('shock-lobster.gb', CART), 'gbc': ('crossconnect.gbc', CART),
           'gba': ('meteorain-gba-jam-2021.gba', 'attack-on-voxelburg.gba'), 'nes': ('novathesquirrel.nes', CART),
           'snes': ('gothicvania.sfc', 'superbossgaiden.sfc'), 'genesis': ('miniplanets.bin', CART),
           'sms': ('gravitybeam.sms', CART), 'gg': (CART, CART)}         # (no free Game Gear game has a home we can fetch it from)
-RESTLESS = ('crossconnect.gbc', 'meteorain-gba-jam-2021.gba', 'attack-on-voxelburg.gba', 'novathesquirrel.nes', CART)
-#            these write their battery memory at every start, before anybody pressed a button; the others leave it alone
 SAVING = set(PLAYED)       # in every system at least one of them has a battery
 # files that the software may write on its own
 OWN = re.compile(r'system/(ui/ui\.dat|cache/(gb|gbc|gba|nes|snes|genesis|sms|gg)\.ids|frog2000-log\.txt)')
@@ -134,6 +132,17 @@ def by_itself(d):
                 return True
             loaded = False
     return False
+
+
+def got_it(d, file):
+    """[did the game get the battery save of its file?], or [] when that cannot be told: the first save after our byte must
+    be the file and our byte (player/host/host_io.c, sram_poke_frame) and nothing else"""
+    first = marks(d['log'], 'sram dirty frame=')[:1]
+    if d['poked'] is None or not first or not d['when'] <= dirty(d['log'])[0] <= d['when'] + 30:
+        return []
+    want = bytearray(halves(file)[0]['payload'])
+    want[d['poked']] = d['when'] * 37 + 1 & 255
+    return [f'crc={zlib.crc32(want):08x}' in m for m in marks(d['log'], 'sram flush ')[:1]]
 
 
 def menu(at, *keys, step=24):
@@ -229,16 +238,15 @@ def tool(name):
 
 
 def programs(r):
-    """{system: [(name, bytes, one of our cartridges?, leaves its save alone at the start?)]}"""
+    """{system: [(name, bytes, one of our cartridges?)]}"""
     have = dict(tool('pr-speed').fetched(names={f for v in PLAYED.values() for f in v}))
     ours, out = tool('pr-carts').carts(), {}
     for sid, _, ext, _, _ in SYSTEMS:
         cart = [f for f in sorted(ours) if f.endswith('.' + ext)]
         out[sid] = []
         for f in PLAYED[sid]:
-            quiet = f not in RESTLESS
             f, own = (r.choice(cart), True) if f == CART else (f, False)
-            out[sid].append((f, ours[f][1] if own else open(have[f], 'rb').read(), own, quiet))
+            out[sid].append((f, ours[f][1] if own else open(have[f], 'rb').read(), own))
     return out
 
 
@@ -248,10 +256,10 @@ def make_card(r):
     os.makedirs(LOGS)
     have, played, first = programs(r), {}, WORK + '/first'
     for sid, folder, ext, core, abi in SYSTEMS:
-        for k, (f, data, own, quiet) in enumerate(have[sid]):
+        for k, (f, data, own) in enumerate(have[sid]):
             name = f'{k} {f.rsplit(".", 1)[0]} {r.randint(100, 999)}'
             put(f'rom/{folder}/{name}.{ext}', data, first)
-            played[f'{sid}/{name}'] = {'core': core, 'abi': abi, 'folder': folder, 'rom': f'{name}.{ext}', 'own': own, 'quiet': quiet}
+            played[f'{sid}/{name}'] = {'core': core, 'abi': abi, 'folder': folder, 'rom': f'{name}.{ext}', 'own': own}
     os.makedirs(first + '/system', exist_ok=True)
     link(first)
 
@@ -418,7 +426,7 @@ def test(seed, quiet=False):
     real = [d for d in did if d['key'] in played]
     if {d['key'] for d in real} != set(played):
         bad(f'not every game was started: {sorted(set(played) - {d["key"] for d in real})}')
-    may, polite = {}, 0
+    may, polite, given = {}, 0, []
     for d in real:
         if d['status']:
             bad(f'{d["key"]}: the player ends with status {d["status"]} ({d["log"]})')
@@ -432,12 +440,13 @@ def test(seed, quiet=False):
                 may.setdefault(f'save/{d["key"]}.{e}', []).append(d)
         if d['saved'] or d['loaded']:
             may.setdefault(f'save/{d["key"]}.slt', []).append(d)
-        if played[d['key']]['quiet'] and min(dirty(d['log']), default=99) <= 30:
-            bad(f'{d["key"]}: the game does not have the battery save that is in its file ({d["log"]})')
+        given += got_it(d, old.get(f'save/{d["key"]}.sav'))
         if by_itself(d):
             played[d['key']]['dirty'] = True
         if d['poked'] is not None or played[d['key']]['dirty']:
             may.setdefault(f'save/{d["key"]}.sav', []).append(d)
+    if not any(given):                  # one may have saved by itself in the same second, not all
+        bad(f'no game had the battery save of its file ({len(given)} looked at)')
     after = look()
     for k in sorted(set(before) - set(after)):
         bad(f'gone: {k}')
