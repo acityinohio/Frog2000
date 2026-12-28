@@ -25,7 +25,7 @@ or firmware is in this directory; the Frog2000 gate ROMs are assembled from
 | Archive | `$OUT/cores/gpsp_multicore.a` (+ `.info`, `.flags`) |
 | Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0008` in name order |
 | Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
-| Base flags | frog2k's make line: core Makefile, `platform=unix STATIC_LINKING=1 HAVE_DYNAREC=1 CPU_ARCH=mips MMAP_JIT_CACHE=1 SF2000=1`, frog2k's `MUFROG_CORE_CFLAGS` + gpSP extra flags (`-DSF2000 ... -DSF2000_OPTIMIZATION_LEVEL=2`); the Makefile appends `-O3` to every file |
+| Base flags | frog2k's make line: core Makefile, `platform=unix STATIC_LINKING=1 HAVE_DYNAREC=1 CPU_ARCH=mips MMAP_JIT_CACHE=1 SF2000=1`, frog2k's `MUFROG_CORE_CFLAGS` + gpSP extra flags (`-DSF2000 ... -DSF2000_OPTIMIZATION_LEVEL=2`); the Makefile appends `-O3` to every file, but `video.o` gets `VIDEO_OPT` ("Slow scenes") |
 | State ABI | `0x00010004` (`GBA_STATE_VERSION`, unchanged) |
 | Sample rate | 22050 Hz |
 | frogbench | `$OUT/bench/qemu/frogbench-gpsp_multicore-frog2000`, `$OUT/bench/device/frogbench-gpsp_multicore-frog2000` |
@@ -67,7 +67,7 @@ identical to the build without the patch).
 
 Not done: **G4** (translator at `-O2 -fno-jump-tables`): bit-exact but not
 faster under qemu (instructions up on every ROM, modelled cycles within
-layout noise), so every file stays `-O3` (`TRANSLATOR_OPT=` reproduces the
+layout noise), so the translator stays `-O3` (`TRANSLATOR_OPT=` reproduces the
 A/B).  **G7** (event scheduler): not attempted.
 
 ### G9: Voxelburg's zero audio
@@ -218,9 +218,8 @@ under open risks.
 (appended last; without it the archive is still `535eb0a5`, checked).
 Archive with it: 1579378 bytes, sha256 `faef8df38d36c7cb...`; device
 frogbench 2490636 bytes `84777bf155c89f9e...`, qemu frogbench `88f2f6ef40d21f05...`.
-The I-cache order was retrained on that archive (below), so
-`bench/layout/gpsp_multicore-frog2000.pins` moved its core anchor:
-`update_gba` 0x0e6c -> 0x1bec, `mips_stub.o` first at 0x0340 (was 0x1600).
+The I-cache order was retrained on that archive; "Slow scenes" below has the
+order and the archive of today.
 
 Gates:
 - `test/hashes.sh` table (44 rows, hc15xx and 24Kc): columns 1-8 and the flush
@@ -260,48 +259,80 @@ The instruction part (Golden Sun -141 K, Aria -121 K MIPS instructions per
 frame) holds in any link, the player's too; the rest is the retrained order.
 The player link is ordered but not pinned.
 
-## I-cache order
+## Slow scenes: renderers with -O2, a new I-cache order
 
-Round 4, performance pass 1 (lever P1.6).  `build.sh` installs
-`layout/gpsp_multicore.order` as `$OUT/cores/gpsp_multicore.order`;
+Issue 22.  45 games were run with random buttons for 7200 frames, and the two
+busiest moments of each kept as states: 90 scenes.  14 of them took longer
+than a frame (16.6 ms) by the model, most of it I-cache misses.  Two changes,
+none in what the core computes:
+
+- **`video.o` with `-O2 -ftree-partial-pre -fgcse-after-reload -fsplit-paths`**
+  (`VIDEO_OPT` in `build.sh`; the rest stays `-O3`).  `-O3` makes copies of the
+  renderers' loops, and they push the stubs and the translated code out of the
+  16 KiB.  Alone, at random places of all functions (8 of them, 36 scenes):
+  2.5 % less time, 5 % in the slow scenes.  `-Os` is slower, and so are `-O2`
+  or `-Os` for the other files.
+- **A new order** (`layout/gpsp_multicore.order`), from the 90 scenes, the slow
+  ones with more weight.  The old one came from four games.  `layout/train.sh`
+  makes it: `lopt2.c` looks for an offset (address mod 8 KiB, one way of the
+  cache) for each of the 110 functions that run.
+
+`build.sh` installs the order as `$OUT/cores/gpsp_multicore.order`;
 `bench/link-frogbench.sh` and `player/build.sh` pass it to ld as
-`--section-ordering-file`.  It only moves input sections, so the code is
-the same (the archive is byte-identical to the round-3 card's,
-`535eb0a5`).  `ORDER=FILE sh build.sh` uses another order, `ORDER=` none;
-BASELINE and VARIANT builds have none unless ORDER is given.
+`--section-ordering-file`.  It only moves input sections.  `ORDER=FILE sh
+build.sh` uses another order, `ORDER=` none; BASELINE and VARIANT builds have
+none unless ORDER is given.
 
-Made with `../snes9x2005/layout/icopt/mkicorder.sh` (`CORE=gpsp_multicore
-FIRST='*gpsp_multicore*.a:mips_stub.o(.text)' JIT=1 DEVBIN=<device frogbench>`, seed 11 of 11 12, 5000
-iterations) on Aria of Sorrow, Mario Kart Super Circuit, Golden Sun and
-THPS2, all weight 1.  `JIT=1` adds the translation caches as fixed code at
-0 mod 8 KiB (NOMMU mmap gives a power-of-two block); `DEVBIN` takes the
-fixed units (frogbench, libfrog, libc) at their device addresses.  The
-offsets are absolute: `mips_stub.o` lands at 0x0340 mod 8192 in the
-device link (0x1600 before pass 4's retraining on the 0008 archive, seed 11,
-DEVBIN = the pinned device frogbench of that archive), which `bench/layout/gpsp_multicore-frog2000.pins` keeps (any
-change to the code before it needs a re-pin or a new order).
+**The offsets hold in every link.**  The old order reached them with the sizes
+of the functions in between, so any change moved what came after: 72 bytes more
+in the translator cost 3 to 4 % (model).  And the player had the core 6592
+bytes away from where the order had been made for (frogbench).  Now a statement
+before each function moves the location counter to its offset
+(`../snes9x2005/layout/icopt/padorder.py`).  Functions that do not run fill the
+gaps; 1936 bytes stay empty.  The translated code is at 0 mod 8 KiB (the
+kernel gives whole powers of two).  `bench/layout/gpsp_multicore-frog2000.pins`
+has the new offset of `update_gba`.
 
-Gates: the qemu twin and the device link hash as the card on every
-homebrew and commercial game of that set from power-on (6/6); `test/gate.sh`: all 44
-rows, flush counters included, identical to the card's table, hc15xx =
-24Kc, no forbidden opcodes, no new unflushed-code writers;
-the player bench hash equals the headless one (voxelburg).
+Speed (4-term device model, core alone, at the addresses of the player; ms per
+frame, 20 frames of each scene.  Estimates: nothing here was measured on a
+console, and the model's I-miss term is its least certain one):
 
-Speed (4-term device model, ms per frame, device placement; estimates,
-model error 7.7% rms):
+| Scenes | number | before | now | change |
+|---|--:|--:|--:|--:|
+| the order was made from them, 12 ms and more | 31 | 16.3 | 13.6 | -16 % |
+| the order was made from them, less | 59 | 8.0 | 7.8 | -3 % |
+| new ones (other buttons), 12 ms and more | 16 | 15.6 | 13.2 | -15 % |
+| new ones, less | 30 | 8.3 | 8.1 | -2 % |
 
-| Workload | headless card -> ordered | in-player card -> ordered |
+| The slowest scenes | before | now |
 |---|--:|--:|
-| Golden Sun | 9.18 -> 8.29 | 9.66 -> 8.34 |
-| Mario Kart Super Circuit | 7.11 -> 4.58 | 6.61 -> 4.66 |
-| Aria of Sorrow | 9.28 -> 6.78 | 8.04 -> 6.98 |
-| THPS2 | 7.57 -> 6.63 | 7.52 -> 6.64 |
+| Puzzle Fighter 2 Turbo | 26.0 | 21.5 |
+| Final Fantasy 6 Advance | 20.7 | 17.0 |
+| Fire Emblem: The Sacred Stones | 19.6 | 14.9 |
+| Fire Emblem | 18.2 | 15.3 |
+| Final Fantasy 4 Advance | 18.0 | 13.5 |
+| Tony Hawk's Pro Skater 3 | 17.7 | 16.0 |
+| Final Fantasy 5 Advance | 17.3 | 13.5 |
+| Tactics Ogre | 16.8 | 13.8 |
+| Tony Hawk's Pro Skater 2 | 16.6 | 15.6 |
+| Super Mario Advance 4 | 16.2 | 14.5 |
 
-Nearly all of it is I-cache misses between the dispatch stubs, the memory
-handlers and the translated blocks.  The model's I-miss term is the
-least certain one (on Aria it predicted the round-3 player-minus-headless
-difference as -1.24 ms, the device measured -0.83), so read the gains as
-upper-end estimates until the device confirms them.
+Scenes over 16.6 ms: 14 of 90 before, 4 now (Puzzle Fighter and Final Fantasy 6);
+of the new ones 6 of 46 before, 2 now.
+
+Not every scene gains: light ones lose up to 11 % (Pokemon Emerald, 6.0 to 6.6
+ms) and Golden Sun lost 8 % in one scene (8.0 to 8.7 ms), because the slow ones
+had more weight.  The free Tigermoth: 3.54 to 3.69 ms, Voxelburg: 3.60 to 3.60.
+
+Archive: 1537318 bytes, sha256 `264098798e8d6ea1...`; device frogbench 2457932
+bytes `b7524ff4d8f8b24f...`, qemu frogbench `76b38c2867005db6...`.  With
+`VIDEO_OPT=` it is still `faef8df38d36c7cb...`.
+
+Gates: `TIMEOUT=3600 JOBS=2 test/gate.sh gpsp_multicore`: **GATE PASS** (0 of 22
+ROMs differ from the reference).  46 commercial games and the two free ones, 3000 frames from
+power-on with random buttons: pictures, sound and memory equal to the archive
+before in all 48 (Super Mario Advance only up to its crash in frame 448, issue
+70, which is the same in both).
 
 ## Cost
 

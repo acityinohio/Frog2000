@@ -15,6 +15,7 @@
  * in weighted misses/frame (default 0: hill climbing), falling to 0 at 70 % of
  * the time.  A unit keeps its offset modulo 16 (its line split); units of
  * alignment > 16 move in steps of their alignment.
+ * Built with -fopenmp it uses OMP_NUM_THREADS threads (same moves, more of them).
  * Every ~60 s the best layout so far is written to OUTOFFS.   Units
  * are picked by the square root of their weighted misses.  A plain simulation
  * of all traces checks the incremental totals every 2 minutes and at the end. */
@@ -60,7 +61,7 @@ static double obj(const int64_t *m)
 /* misses per trace of one set holding the lines l[0..n-1] */
 static void simset(const int *l, int n, uint32_t *out)
 {
-	static uint32_t *hp[8192]; static uint32_t *he[8192]; uint32_t ht[8192]; int h[8192], c = 0;
+	static _Thread_local uint32_t *hp[8192], *he[8192]; uint32_t ht[8192]; int h[8192], c = 0;
 	memset(out, 0, NG * sizeof *out);
 	for (int i = 0; i < n; i++) if (L[l[i]].n) {
 		hp[i] = L[l[i]].t; he[i] = hp[i] + L[l[i]].n; ht[i] = *hp[i];
@@ -195,7 +196,9 @@ int main(int argc, char **argv)
 		int ch[2 * SETS], nch = 0;
 		for (int k = 0; k < x->nl; k++) if (L[x->l0 + k].n) { int a = lset(x->l0 + k, old), b = lset(x->l0 + k, nw); if (!mark[a]) { mark[a] = 1; ch[nch++] = a; } if (!mark[b]) { mark[b] = 1; ch[nch++] = b; } sdel(a, x->l0 + k); sadd(b, x->l0 + k); }
 		int64_t nt[MAXG]; memcpy(nt, tot, sizeof nt);
-		for (int i = 0; i < nch; i++) { int s = ch[i]; mark[s] = 0; simset(S[s].l, S[s].n, nm[s]); for (int g = 0; g < NG; g++) nt[g] += (int64_t) nm[s][g] - sm[s][g]; }
+		#pragma omp parallel for schedule(dynamic, 8)
+		for (int i = 0; i < nch; i++) simset(S[ch[i]].l, S[ch[i]].n, nm[ch[i]]);
+		for (int i = 0; i < nch; i++) { int s = ch[i]; mark[s] = 0; for (int g = 0; g < NG; g++) nt[g] += (int64_t) nm[s][g] - sm[s][g]; }
 		double c = obj(nt);
 		if (c <= cur || (T > 0 && rnd1() < exp((cur - c) / T))) {
 			x->off = nw; cur = c; memcpy(tot, nt, sizeof nt); acc++;

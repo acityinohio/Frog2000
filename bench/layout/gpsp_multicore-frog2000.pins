@@ -13,7 +13,10 @@
 # device link with the JIT buffer at 0 mod 8 KiB); its core .text anchor is
 # update_gba at the planned offset 0x0e6c (mips_stub first at 0x1600).
 # Round 4 perf pass 4: order retrained on the core with -DFROGOS_MERGE_RUNS
-# (patch 0008); update_gba now at 0x1bec (mips_stub first at 0x0340).
+# (patch 0008); update_gba at 0x1bec (mips_stub first at 0x0340).
+# Issue 22: a new order that holds its offsets in every link (cores/
+# gpsp_multicore/README.md "Slow scenes"); update_gba at 0x1edc by itself,
+# so the core pad no longer moves .text.
 modulus 8192
 reference frogbench-gpsp_multicore-g8
 # pad  section       anchor                         target
@@ -21,7 +24,7 @@ fb    .text          now_us                         0x0324
 fb    .rodata        decpt_str                      0x0e6c
 fb    .data          g_audio_hash                   0x0d80
 fb    .bss           g_prof_outside                 0x1024
-core  .text          update_gba                     0x1bec
+core  .text          update_gba                     0x1edc
 core  .rodata        btn_map                        0x1260
 core  .data.rel.ro   _ZZ22render_scanline_affineIjL8rendtype2ELb0EEvjjjPvPKtE5rdfns 0x00d0
 core  .data          idle_loop_target_pc            0x0e00
