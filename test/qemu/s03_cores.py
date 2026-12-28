@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Scenario 3 (docs/design.md §9.4): each of the 5 cores through the player.
+"""Scenario 3 (docs/design.md §9.4): each of the 5 cores through the player,
+picodrive with each of its three systems.
 
-For gambatte (gb), quicknes (nes), snes9x2005 (snes), picodrive (genesis)
-and gpsp_multicore (gba): launch -> first frame -> pause (screenshot) ->
+For gambatte (gb), quicknes (nes), snes9x2005 (snes), picodrive (genesis,
+sms, gg) and gpsp_multicore (gba): launch -> first frame -> pause (screenshot) ->
 Save State ("frog2000: state save ok bytes= seq=") -> Load State ("state load
 ok") -> resume -> Quit Game ("quit", "player exit status=0") -> back on the
 same game in the list.  Every game runs in Smooth: entered at the start and
@@ -21,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 import frogqemu as fq  # noqa: E402
 
-ORDER = ["gb", "nes", "snes", "genesis", "gba"]
+ORDER = ["gb", "nes", "snes", "genesis", "gba", "sms", "gg"]
 
 
 def body(sc, only):

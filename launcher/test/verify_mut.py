@@ -21,7 +21,7 @@ MUTS = [
     ("toast_1s", "launcher.h", "#define L_TOAST_US 2000000u", "#define L_TOAST_US 1000000u", ["toasts"]),
     ("always_dirty", "main.c", "\t\tupdate();\n\t\tdraw();", "\t\tupdate();\n\t\tL.dirty |= D_ALL;\n\t\tdraw();",
      ["systems"]),
-    ("uidat_index_only", "main.c", "\tif (want[0]) {", "\tif (0 && want[0]) {", ["persist"]),
+    ("uidat_index_only", "main.c", "\tif (want[0] || hash) {", "\tif (0 && want[0]) {", ["persist"]),
     ("prefetch_burst", "main.c", "\t\tif (i == L.sel)\n\t\t\tL.dirty |= D_ART;\n\t\treturn 1;\n",
      "\t\tif (i == L.sel)\n\t\t\tL.dirty |= D_ART;\n", ["art"]),
     ("art_folder_case", "games.c", 'strcasecmp(name, "art") == 0', 'strcmp(name, "art") == 0', ["artshots"]),

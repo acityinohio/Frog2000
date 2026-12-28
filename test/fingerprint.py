@@ -70,7 +70,8 @@ QEMU0 = OUT0 + "/qemu-hc15xx/inst/bin/qemu-mipsel-gate"
 # rom: folder -> player --system id (frogbench-run's system table)
 SYS = {"snes": "snes", "gameboy advance": "gba", "gba": "gba", "sega genesis": "genesis",
        "genesis": "genesis", "megadrive": "genesis", "nes": "nes", "gameboy": "gb", "gb": "gb",
-       "gameboy color": "gbc", "gbc": "gbc"}
+       "gameboy color": "gbc", "gbc": "gbc", "master system": "sms", "sms": "sms",
+       "game gear": "gg", "gg": "gg"}
 CORE_OF = [("snes9x2005", "snes9x2005"), ("gpsp", "gpsp"), ("picodrive", "picodrive"),
            ("quicknes", "quicknes"), ("gambatte", "gambatte")]
 R_RES = re.compile(r"^# result job=(\d+) status=(\S+) mean_ms=(\S+) speed_pct=(\S+) "

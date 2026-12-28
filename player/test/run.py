@@ -11,7 +11,7 @@ the frame log, the markers, the PPM frames and the files on the fixture SD
 
 Tests (all by default): geometry roms pause input resume state preview slots previewslow sram workram import
 battery pausebatt autosave battedge badgepaths skip exits zip bench
-gepath pace benchstate live.  Exit status 0 when every check
+gepath pace benchstate live sega8.  Exit status 0 when every check
 passes.  Results and artefacts: $OUT/player/test/results/<core>/<test>/.
 Needs test/tools (host helper) and, for "bench", a headless frogbench linked
 against the same core archive (both built by test/gates.sh).
@@ -40,7 +40,7 @@ TMPD = FX + "/tmp"
 TOOLS = PD + "/test/tools"
 RES = PD + "/test/results"
 
-SYS_ID = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5}
+SYS_ID = {"gb": 0, "gbc": 1, "gba": 2, "nes": 3, "snes": 4, "genesis": 5, "sms": 6, "gg": 7}
 # libretro joypad ids -> bits of the frame log's core=/read= masks
 J = {"B": 0, "Y": 1, "SELECT": 2, "START": 3, "UP": 4, "DOWN": 5, "LEFT": 6,
      "RIGHT": 7, "A": 8, "X": 9, "L": 10, "R": 11}
@@ -617,10 +617,11 @@ def pause_shots(r):
 
 
 # Every bundled ROM of the core's systems (docs/design.md 7: every ROM we have).
-CORE_SYSTEMS = {"gambatte": ("gb", "gbc"), "quicknes": ("nes",), "picodrive": ("genesis",),
+CORE_SYSTEMS = {"gambatte": ("gb", "gbc"), "quicknes": ("nes",), "picodrive": ("genesis", "sms", "gg"),
                 "snes9x2005": ("snes",), "gpsp_multicore": ("gba",)}
 SYS_EXTS = {"gb": (".gb",), "gbc": (".gbc", ".gb", ".cgb"), "gba": (".gba",),
-            "nes": (".nes",), "snes": (".sfc", ".smc"), "genesis": (".gen", ".md", ".bin", ".smd")}
+            "nes": (".nes",), "snes": (".sfc", ".smc"), "genesis": (".gen", ".md", ".bin", ".smd"),
+            "sms": (".sms",), "gg": (".gg", ".sms")}
 
 
 def t_roms(core, ck):
@@ -631,7 +632,7 @@ def t_roms(core, ck):
     at = 420 if core == "gpsp_multicore" else 150
     for sysn in CORE_SYSTEMS[core]:
         d = ROMS + "/" + sysn
-        for fn in sorted(os.listdir(d)):
+        for fn in sorted(os.listdir(d)) if os.path.isdir(d) or sysn not in ("sms", "gg") else ():
             if not fn.lower().endswith(SYS_EXTS[sysn]):
                 continue
             tag = os.path.splitext(fn)[0]
@@ -1743,10 +1744,13 @@ def t_previewslow(core, ck):
         shutil.rmtree(SD + "/save/nes")
 
 
-def quit_script(at):
+def quit_events(at):
     # chord, UP (Save -> Quit, wraps), A
-    return script((at, CHORD), (at + 2, "0"), (at + 5, "UP"), (at + 6, "0"),
-                  (at + 9, "A"), (at + 10, "0"))
+    return ((at, CHORD), (at + 2, "0"), (at + 5, "UP"), (at + 6, "0"), (at + 9, "A"), (at + 10, "0"))
+
+
+def quit_script(at):
+    return script(*quit_events(at))
 
 
 # Battery-RAM ROMs per core: (system, ROM, expected SAVE_RAM bytes).
@@ -2707,13 +2711,85 @@ def t_pausetick(core, ck):
               (len(mid) // 2, len(ins) // 2))
 
 
+def t_sega8(core, ck):
+    """Master System and Game Gear in the Genesis player, with cartridges made
+    here (cores/picodrive/test/mksmsrom.py, tools/pr-carts.py): the picture
+    fills the screen without borders whatever its size, the two buttons and
+    Pause arrive and nothing else, states and the battery are kept under the
+    system's own name and number."""
+    if core != "picodrive":
+        return
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pr_carts", FROG2000 + "/tools/pr-carts.py")
+    carts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(carts)
+    d = PD + "/test/sega8"
+    os.makedirs(d, exist_ok=True)
+    # frame (64 a phase of the cartridge) -> size of the picture
+    sizes = {"sms": {40: (256, 192), 100: (248, 192), 360: (256, 224), 680: (256, 192)},
+             "gg": {40: (160, 144), 100: (160, 144), 360: (160, 144), 680: (160, 144)}}
+    for sysn in ("sms", "gg"):
+        rom = "%s/phases.%s" % (d, sysn)
+        subprocess.run([sys.executable, FROG2000 + "/cores/picodrive/test/mksmsrom.py", rom], check=True,
+                       stdout=subprocess.DEVNULL)
+        r = run_player(core, "sega8-" + sysn, rom=rom, system=sysn, ppm=",".join(map(str, sizes[sysn])),
+                       script=quit_script(700), stop=1100)
+        ck.ok(r.rc == 0 and marks_like(r, "quit"), "%s: runs, Quit Game exits 0" % sysn, r.rc)
+        for f, want in sizes[sysn].items():
+            fp = r.fb + "/frame-%06d.ppm" % f
+            exp = expected_game(r, core, f)
+            if not os.path.exists(fp) or exp is None:
+                ck.ok(False, "%s: frame %d dumped" % (sysn, f))
+                continue
+            src = ppm_read(r.fb + "/src-%06d.ppm" % f)
+            ck.ok(src[:2] == want, "%s: frame %d is %dx%d" % ((sysn, f) + want), src[:2])
+            n = diff_count(ppm_read(fp), exp)
+            ck.ok(n == 0, "%s: frame %d == stretch of the %dx%d source to the whole screen" % ((sysn, f) + src[:2]),
+                  "%d px differ" % n)
+            ck.ok(len(set(src[2])) > 4, "%s: frame %d has a picture" % (sysn, f))
+
+        # a cartridge with a battery: buttons, a state, the memory
+        rom = "%s/battery.%s" % (d, sysn)
+        with open(rom, "wb") as f:
+            f.write(carts.carts()["battery-sega." + sysn][1])
+        r = run_player(core, "sega8-save-" + sysn, rom=rom, system=sysn, stop=900, script=script(
+            (50, "A"), (56, "0"), (60, "B"), (66, "0"), (70, "START"), (76, "0"), (80, "SELECT"), (86, "0"),
+            (90, "X"), (96, "0"), (100, "Y"), (106, "0"), (110, "L"), (116, "0"), (120, "R"), (126, "0"), (130, "UP"), (136, "0"),
+            *saving(200), *quit_events(400)))
+        ck.ok(r.rc == 0 and marks_like(r, "quit"), "%s battery: Quit Game exits 0" % sysn, r.rc)
+        seen = 0
+        for fr in r.frames:
+            seen |= fr["core"]
+        ck.ok(seen == JB["A"] | JB["B"] | JB["START"] | JB["UP"],
+              "%s: only the D-pad, 1 (B), 2 (A) and Pause (Start) reach the core" % sysn, bin(seen))
+        rs, rcrc = (int(x) for x in tool("romid", rom).split())
+        for ext, kind in ((".sta", 2), (".sav", 1)):
+            path = SD + "/save/%s/game%s" % (sysn, ext)
+            h = ab_parse(path) if os.path.exists(path) else None
+            ck.ok(h is not None and h["kind"] == kind and h["system"] == SYS_ID[sysn] and h["core"] == core and
+                  h["rom_size"] == rs and h["rom_crc"] == rcrc,
+                  "%s: %s is a sound save of system %d" % (sysn, ext, SYS_ID[sysn]),
+                  {k: v for k, v in (h or {}).items() if k != "payload"})
+            if ext == ".sav" and h:
+                ck.ok(h["len"] == 32768 and carts.sound(h["payload"]) is None and h["payload"][4] == 1,
+                      "%s: the cartridge finds its memory in the file as it left it" % sysn,
+                      (h["len"], carts.sound(h["payload"])))
+        r = run_player(core, "sega8-again-" + sysn, rom=rom, system=sysn, keep_sd=True, stop=700,
+                       script=script((100, CHORD), (102, "0"), (105, "DOWN"), (106, "0"), (108, "A"), (109, "0"), *quit_events(300)))
+        ck.ok(marks_like(r, "sram load ok") and marks_like(r, "state load ok") and r.rc == 0,
+              "%s: the next start loads both" % sysn, r.marks[-12:])
+        h = ab_parse(SD + "/save/%s/game.sav" % sysn)
+        ck.ok(h and carts.sound(h["payload"]) is None and h["seq"] > 1, "%s: and they are sound after it" % sysn,
+              h and (h["seq"], carts.sound(h["payload"]), h["payload"][:6]))
+
+
 TESTS = {
     "geometry": t_geometry, "roms": t_roms, "pause": t_pause, "input": t_input, "resume": t_resume,
     "state": t_state, "preview": t_preview, "slots": t_slots, "previewslow": t_previewslow, "sram": t_sram, "workram": t_workram, "import": t_import, "battery": t_battery,
     "pausebatt": t_pausebatt, "autosave": t_autosave, "battedge": t_battedge,
     "badgepaths": t_badgepaths, "skip": t_skip, "exits": t_exits, "zip": t_zip,
     "bench": t_bench, "gepath": t_gepath, "pace": t_pace, "benchstate": t_benchstate,
-    "live": t_live, "pausetick": t_pausetick,
+    "live": t_live, "pausetick": t_pausetick, "sega8": t_sega8,
 }
 
 

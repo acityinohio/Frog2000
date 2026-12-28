@@ -119,6 +119,18 @@ void t_title_romcrc(void)
 	CHECK(p == frog_crc32(0, d, 512 + 3 * 16384) && hf == 0);
 	frog_romcrc_mem(FROG_SYS_GENESIS, "x.md", d, 3 * 16384, &p, &f, &hf);
 	CHECK(p == frog_crc32(0, d, 3 * 16384) && hf == 0);
+	/* Master System and Game Gear: 512 over whole 16 KiB banks is a header */
+	frog_romcrc_mem(FROG_SYS_SMS, "x.sms", d, 512 + 3 * 16384, &p, &f, &hf);
+	CHECK(p == frog_crc32(0, d + 512, 3 * 16384) && f == frog_crc32(0, d, 512 + 3 * 16384) && hf == 1);
+	romcrc_chunked(FROG_SYS_SMS, "x.sms", d, 512 + 3 * 16384, 100, &p2, &f2, &hf2);
+	CHECK(p2 == p && f2 == f && hf2 == 1);
+	frog_romcrc_mem(FROG_SYS_GG, "x.gg", d, 512 + 16384, &p, &f, &hf);
+	CHECK(p == frog_crc32(0, d + 512, 16384) && hf == 1);
+	frog_romcrc_mem(FROG_SYS_SMS, "x.sms", d, 3 * 16384, &p, &f, &hf);
+	CHECK(p == frog_crc32(0, d, 3 * 16384) && hf == 0);
+	/* 40 KiB and a half: not whole banks */
+	frog_romcrc_mem(FROG_SYS_SMS, "x.sms", d, 40960 + 512, &p, &f, &hf);
+	CHECK(p == frog_crc32(0, d, 40960 + 512) && hf == 0);
 }
 
 void t_title_romcrc_file(void)

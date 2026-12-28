@@ -23,6 +23,8 @@ static const char *const gba_alias[] = { "gba", "gameboyadvance", NULL };
 static const char *const nes_alias[] = { "nes", "famicom", "fc", "nintendo", NULL };
 static const char *const snes_alias[] = { "snes", "supernintendo", "sfc", "superfamicom", NULL };
 static const char *const md_alias[] = { "genesis", "segagenesis", "md", "megadrive", NULL };
+static const char *const sms_alias[] = { "sms", "mastersystem", "segamastersystem", "markiii", "segamarkiii", NULL };
+static const char *const gg_alias[] = { "gg", "gamegear", "segagamegear", NULL };
 
 static const char *const gb_ext[] = { ".gb", NULL };
 static const char *const gbc_ext[] = { ".gbc", ".gb", ".cgb", NULL };
@@ -32,6 +34,10 @@ static const char *const gba_ext[] = { ".gba", NULL };
 static const char *const nes_ext[] = { ".nes", NULL };
 static const char *const snes_ext[] = { ".sfc", ".smc", NULL };
 static const char *const md_ext[] = { ".gen", ".md", ".bin", ".smd", NULL };
+static const char *const sms_ext[] = { ".sms", NULL };
+/* .sms: the Game Gear cartridges with a Master System game on them; the core
+ * goes by this ending */
+static const char *const gg_ext[] = { ".gg", ".sms", NULL };
 
 const frog_system_info_t frog_systems[FROG_SYS_COUNT] = {
 	[FROG_SYS_GB] = { "gb", "Game Boy", gb_alias, gb_ext, gb_zip, "gambatte" },
@@ -40,6 +46,8 @@ const frog_system_info_t frog_systems[FROG_SYS_COUNT] = {
 	[FROG_SYS_NES] = { "nes", "NES", nes_alias, nes_ext, nes_ext, "quicknes" },
 	[FROG_SYS_SNES] = { "snes", "Super NES", snes_alias, snes_ext, snes_ext, "snes9x2005" },
 	[FROG_SYS_GENESIS] = { "genesis", "Genesis", md_alias, md_ext, md_ext, "picodrive" },
+	[FROG_SYS_SMS] = { "sms", "Master System", sms_alias, sms_ext, sms_ext, "picodrive" },
+	[FROG_SYS_GG] = { "gg", "Game Gear", gg_alias, gg_ext, gg_ext, "picodrive" },
 };
 
 /* Lower case, with ' ', '-' and '_' dropped. */
@@ -381,6 +389,10 @@ size_t frog_sram_cap(int sys, size_t current)
 		break;
 	case FROG_SYS_GENESIS:
 		cap = 64 * 1024;
+		break;
+	case FROG_SYS_SMS:
+	case FROG_SYS_GG:
+		cap = 32 * 1024;
 		break;
 	default:
 		cap = 0;

@@ -59,6 +59,10 @@ SYSTEMS = [
      "Nintendo_-_Super_Nintendo_Entertainment_System", "3298e21ecddfba90a589180f81ea242d2a90d7bb"),
     ("genesis", 5, "Sega - Mega Drive - Genesis", "Sega_-_Mega_Drive_-_Genesis",
      "cdae3026b7499b36c0162b394a1ec2ef28b82705"),
+    ("sms", 6, "Sega - Master System - Mark III", "Sega_-_Master_System_-_Mark_III",
+     "3c1988fa9803fc057b30afdeecada5b121fbd9a6"),
+    ("gg", 7, "Sega - Game Gear", "Sega_-_Game_Gear",
+     "3d5ad13c1b0b66d42fdd4a6d5be220023249c90b"),
 ]
 
 # The launcher's art slot (launcher.h L_ART_W x L_ART_H) and background
@@ -243,6 +247,7 @@ LOOSE_DIFFERENT = {
             "starwars", "superman", "tetris", "volleyball"),
     "snes": ("casper", "finalfantasy", "worldsoccer"),
     "genesis": ("klax", "phantasystar", "tetris"),
+    "sms": ("greatbaseball", "greatgolf"),
 }
 
 # other names people have for a title the database shortens: key -> key

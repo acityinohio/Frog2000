@@ -61,7 +61,7 @@ def body(sc):
              "art slots differ from the missing-art panels")
     fq.contact_sheet(shots, os.path.join(sc.dir, "sheet.png"), cols=3, labels=C.SYSTEMS)
     m.close()
-    return "6 lists; art loaded for %s, missing for the rest" % ",".join(ART)
+    return "%d lists; art loaded for %s, missing for the rest" % (len(C.SYSTEMS), ",".join(ART))
 
 
 if __name__ == "__main__":
