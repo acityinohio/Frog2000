@@ -1,0 +1,12 @@
+Mutant for test/states.sh: what was read is taken off the rest of the block twice, as in 7848e1ac.
+--- a/nes_emu/Nes_File.cpp
++++ b/nes_emu/Nes_File.cpp
+@@ -209,7 +209,7 @@ const char * Nes_File_Reader::read_v( void* p, int n )
+ 	if ( (unsigned long) n > h.size )
+ 		n = h.size;
+ 	h.size -= n;
+-#ifndef FROGOS_STATES // Frog2000: Data_Reader::read() does it; twice loses the rest of the block
++#if 1 // Data_Reader::read() does it; twice loses the rest of the block
+ 	set_remain( h.size );
+ #endif
+ 	return in->read( p, n );

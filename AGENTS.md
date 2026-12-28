@@ -278,7 +278,7 @@ welcome too and waits for the owner. Try it first; it takes about 20 minutes, fo
 
 ```sh
 tools/pr-qemu.sh        # once
-python3 tools/pr-speed.py try quicknes my/0007-less-work.patch
+python3 tools/pr-speed.py try quicknes my/0008-less-work.patch
 ```
 
 **Tests** wait for the owner, new and changed ones: open an issue with the idea first. If you come from outside, leave

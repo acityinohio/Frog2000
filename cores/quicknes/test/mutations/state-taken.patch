@@ -1,0 +1,12 @@
+Mutant for test/states.sh: an older state that lacks bank and screens is taken.
+--- a/nes_emu/Nes_Emu.cpp
++++ b/nes_emu/Nes_Emu.cpp
+@@ -231,7 +231,7 @@ const char * Nes_Emu::load_state( Auto_File_Reader in )
+ #ifdef FROGOS_STATES // Frog2000: written before, without the bank and with patterns for the last two screens
+ 	if ( !err && emu.cart->mapper_code() == 30 && state->nametable_size > 0x800 &&
+ 			state->mapper_valid && !state->mapper.size )
+-		err = "State lacks the bank";
++		err = 0;
+ #endif
+ 	if ( !err )
+ 		load_state( *state );

@@ -1,0 +1,166 @@
+From: Frog2000
+Subject: [PATCH] States: four-screen cartridges, and the bank of mapper 30
+
+Three faults of the save states, all behind FROGOS_STATES:
+
+1. A state of a cartridge with four-screen mirroring was written but never
+   read again.  Its NTAB block is the only one that is read in two parts, and
+   Nes_File_Reader::read_v() took what it had read off the rest of the block,
+   which Data_Reader::read() does as well (Data_Reader.h says that only it may).
+   After 2 KiB of 4 nothing was left: "Truncated file".  Every board with four
+   screens had this, not only mapper 30.
+2. The third and fourth screen were put into the buffer of the CHR RAM.  If the
+   cartridge has CHR RAM, that is saved a moment later into the same place, so
+   the block NTAB got the first 2 KiB of the patterns instead.  Now the buffer
+   for the screens has room for all four.
+3. Mapper 30 did not register what it holds, so the banks were not in the
+   state, and it did not switch them after loading.  Now the last value
+   written is in the block MAPR, one byte, as mapper 2 does it.
+
+What changes in a state: only the block MAPR of mapper 30 (one byte, was empty)
+and the second half of NTAB with four screens and CHR RAM (screens, were
+patterns).  Every other state is the same byte for byte, and older states load
+as before.  Older ones with four screens and CHR ROM were complete and load
+now, too; with CHR RAM they load with a wrong third and fourth screen.  Older
+ones of mapper 30 with four screens lack the bank as well.  They stay refused,
+as they were: the game would go on in the wrong bank and crash.  Without a
+state, picture and sound of every game are the same.
+
+Gate: test/states.sh (with mutants), test/gate.sh.
+
+License: LGPL-2.1-or-later (nes_emu, Nes_Emu 0.7.0 by Shay Green), and
+GPL-2.0-or-later (nes_emu/mappers/mapper030.hpp).
+---
+--- a/nes_emu/Nes_Emu.cpp
++++ b/nes_emu/Nes_Emu.cpp
+@@ -228,6 +228,11 @@ const char * Nes_Emu::load_state( Auto_File_Reader in )
+ 	state->clear();  //initialize it
+ 	CHECK_ALLOC( state );
+ 	const char * err = state->read( in );
++#ifdef FROGOS_STATES // Frog2000: written before, without the bank and with patterns for the last two screens
++	if ( !err && emu.cart->mapper_code() == 30 && state->nametable_size > 0x800 &&
++			state->mapper_valid && !state->mapper.size )
++		err = "State lacks the bank";
++#endif
+ 	if ( !err )
+ 		load_state( *state );
+ 	delete state;
+--- a/nes_emu/Nes_File.cpp
++++ b/nes_emu/Nes_File.cpp
+@@ -209,6 +209,8 @@ const char * Nes_File_Reader::read_v( void* p, int n )
+ 	if ( (unsigned long) n > h.size )
+ 		n = h.size;
+ 	h.size -= n;
++#ifndef FROGOS_STATES // Frog2000: Data_Reader::read() does it; twice loses the rest of the block
+ 	set_remain( h.size );
++#endif
+ 	return in->read( p, n );
+ }
+--- a/nes_emu/Nes_Ppu_Impl.cpp
++++ b/nes_emu/Nes_Ppu_Impl.cpp
+@@ -160,7 +160,11 @@ void Nes_Ppu_Impl::save_state( Nes_State_* out ) const
+ 	{
+ 		// save extra nametable data in chr
+ 		out->nametable_size = 0x1000;
++#ifdef FROGOS_STATES // Frog2000: not in chr, CHR RAM goes there below
++		memcpy( out->nametable + 0x800, &impl->nt_ram [0x800], 0x800 );
++#else
+ 		memcpy( out->chr, &impl->nt_ram [0x800], 0x800 );
++#endif
+ 	}
+ 	
+ 	out->chr_size = 0;
+@@ -185,7 +189,11 @@ void Nes_Ppu_Impl::load_state( Nes_State_ const& in )
+ 	if ( in.nametable_size >= 0x800 )
+ 	{
+ 		if ( in.nametable_size > 0x800 )
++#ifdef FROGOS_STATES // Frog2000
++			memcpy( &impl->nt_ram [0x800], in.nametable + 0x800, 0x800 );
++#else
+ 			memcpy( &impl->nt_ram [0x800], in.chr, 0x800 );
++#endif
+ 		memcpy( impl->nt_ram, in.nametable, 0x800 );
+ 	}
+ 	
+--- a/nes_emu/Nes_State.cpp
++++ b/nes_emu/Nes_State.cpp
+@@ -145,7 +145,11 @@ const char * Nes_State_::write_blocks( Nes_File_Writer& out ) const
+ 		RETURN_ERR( out.write_block_header( FOUR_CHAR('NTAB'), nametable_size ) );
+ 		RETURN_ERR( out.write( nametable, 0x800 ) );
+ 		if ( nametable_size > 0x800 )
++#ifdef FROGOS_STATES // Frog2000: chr has the patterns by now if the cartridge has CHR RAM
++			RETURN_ERR( out.write( nametable + 0x800, 0x800 ) );
++#else
+ 			RETURN_ERR( out.write( chr, 0x800 ) );
++#endif
+ 	}
+ 	
+ 	if ( chr_size )
+@@ -259,7 +263,11 @@ const char * Nes_State_::read_blocks( Nes_File_Reader& in )
+ 			nametable_size = in.remain();
+ 			RETURN_ERR( in.read( nametable, 0x800 ) );
+ 			if ( nametable_size > 0x800 )
++#ifdef FROGOS_STATES // Frog2000
++				RETURN_ERR( in.read( nametable + 0x800, 0x800 ) );
++#else
+ 				RETURN_ERR( in.read( chr, 0x800 ) );
++#endif
+ 			break;
+ 			
+ 		case FOUR_CHAR('LRAM'):
+--- a/nes_emu/Nes_State.h
++++ b/nes_emu/Nes_State.h
+@@ -57,7 +57,11 @@ public:
+ 	enum { ram_size = 0x800 };
+ 	enum { sram_max = 0x2000 };
+ 	enum { spr_ram_size = 0x100 };
++#ifdef FROGOS_STATES // Frog2000: room for four screens; the other two were kept in chr
++	enum { nametable_max = 0x1000 };
++#else
+ 	enum { nametable_max = 0x800 };
++#endif
+ 	enum { chr_max = 0x2000 };
+ 	uint8_t *ram, *sram, *spr_ram, *nametable, *chr;
+ 	nes_state_t             nes;
+--- a/nes_emu/mappers/mapper030.hpp
++++ b/nes_emu/mappers/mapper030.hpp
+@@ -31,6 +31,33 @@
+ 
+ // Unrom512 
+ 
++#ifdef FROGOS_STATES // Frog2000: the last value written is in the state, so that the banks come back
++class Mapper030 : public Nes_Mapper {
++	uint8_t bank;
++public:
++	Mapper030()
++	{
++		register_state( &bank, 1 );
++	}
++
++	void reset_state() { }
++
++	void apply_mapping()
++	{
++		set_prg_bank(0x8000, bank_16k, bank & 0x1F);
++		set_chr_bank(0x0000, bank_8k, (bank >> 5) & 0x3);
++	}
++
++	void write( nes_time_t, nes_addr_t addr, int data )
++	{
++		if ( ( addr & 0xF000 ) >= 0x8000 )
++		{
++			bank = data;
++			apply_mapping();
++		}
++	}
++};
++#else
+ class Mapper030 : public Nes_Mapper {
+ public:
+ 	Mapper030() { }
+@@ -48,4 +75,4 @@ public:
+ 		}
+ 	}
+ };
+-
++#endif
