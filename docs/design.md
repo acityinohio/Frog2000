@@ -381,7 +381,7 @@ that one refresh of the panel shows the same game picture on both sides of the l
 **Tear check** (`player/tearcheck.h`): a test picture with 13 positions of the seam, for finding the right position from a film of the screen (`test/tools/tearfilm.py`). On the measured console
 the computed position was right.
 
-**Drawing engine.** No wait for it is longer than 40 ms. After a timeout it is reset; if that does not help, the CPU draws, in Stock. Lists have at most about 56 copies and are never sent while it
+**Drawing engine.** No wait for it is longer than 40 ms, or 50 ms when it stops just as it gets a list. After a timeout it is reset; if that does not help, the CPU draws, in Stock. Lists have at most about 56 copies and are never sent while it
 works.
 
 **Render line** (`player/render_log.h`): the `R` line of the log, Super NES only. How many pieces the picture was drawn in, which lines the older renderer drew and why.

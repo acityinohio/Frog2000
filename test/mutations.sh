@@ -96,6 +96,10 @@
 #                        is not counted -> s22 engine: no such point in strips2
 #   m32 player-hasty     the drawing changes after 4 points, not 32 -> s22
 #                        engine: too few missing pieces in strips2
+#   m35 player-longwait  the library waits its 1 s for an engine that stopped at a
+#                        submit -> s22 submit: a pause over 100 ms
+#   m36 player-sendson   the player goes on sending to it before the reset
+#                        -> s22 submit: a pause over 100 ms
 # The init mutants are sed copies of init/frog2000-init.c built with
 # init/build-init.sh; the unmodified source is rebuilt the same way
 # and must equal the image's /init byte for byte (control), so each mutant
@@ -375,7 +379,7 @@ elif [ "$any_product" = 1 ]; then
 fi
 
 # ---- player mutations -------------------------------------------------------
-pmut() { # name sed-expression reason: s22's engine phase on a mutant player
+pmut() { # name sed-expression phase reason: this phase of s22 on a mutant player
 	want "$1" || return 0
 	d=$MUT/$1
 	rm -rf "$d"
@@ -397,13 +401,18 @@ pmut() { # name sed-expression reason: s22's engine phase on a mutant player
 		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
 		return 0
 	fi
-	mut "$1" 1 "$3" env FROG2000_PLAYER_DIR="$d/out" FROG2000_NAME_SUFFIX="-mut-${1%%-*}" \
-		S22_PHASES=engine python3 "$HERE/qemu/s22_follow.py"
+	mut "$1" 1 "$4" env FROG2000_PLAYER_DIR="$d/out" FROG2000_NAME_SUFFIX="-mut-${1%%-*}" \
+		S22_PHASES=$3 python3 "$HERE/qemu/s22_follow.py"
 }
 pmut m31-player-nomissing 's/^\t\t\t\tseen\.pts\[v == o ? 3 : v == w ? 1 : 2\]++;$/\t\t\t\tif (v != w) seen.pts[v == o ? 3 : 2]++; \/* MUTANT *\//' \
-	'FAILED: engine: missing pieces are counted'
+	engine 'FAILED: engine: missing pieces are counted'
 pmut m32-player-hasty 's/^#define SEEN_JUDGE 32u .*$/#define SEEN_JUDGE 4u \/* MUTANT *\//' \
-	'FAILED: engine: missing pieces are counted'
+	engine 'FAILED: engine: missing pieces are counted'
+
+pmut m35-player-longwait 's/__real_ioctl(fd, request, 1ul) >= 0)$/__real_ioctl(fd, request, arg) >= 0) \/* MUTANT *\//' \
+	submit 'FAILED: submit: three faults, no pause over 100 ms'
+pmut m36-player-sendson 's/^\t\tge = GE_STOPPED;$/\t\tge = GE_OK; \/* MUTANT *\//' \
+	submit 'FAILED: submit: three faults, no pause over 100 ms'
 
 # ---- kernel mutations -------------------------------------------------------
 kmut() { # name patch-number reason check-args...

@@ -12,7 +12,8 @@
 #   $OUT/player/frog2000-CORE         device: static PIE for the SF2000 (rcrt1,
 #                                   nommu_new allocator via --wrap, mmap and
 #                                   mmap64 through content.c's failure
-#                                   record via --wrap (snes9x2005 also
+#                                   record via --wrap, ioctl through player.c's
+#                                   short wait for the engine (snes9x2005 also
 #                                   syscall: superfx.c), libfrog.a,
 #                                   libhcge.a, the core archive, lrc.a),
 #                                   stripped and passed through audit.sh
@@ -187,7 +188,7 @@ if [ "${PLAYER_QEMU_ONLY:-0}" != 1 ]; then
 		"$S/rcrt1.o" "$S/crti.o" "$LGCC/crtbeginS.o" "$T"/dev/*.o \
 		"$OUT/lib/libfrog.a" "$OUT/lib/libhcge.a" "$ARCHIVE" "$LRC" -lm \
 		-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
-		-Wl,--wrap=mmap,--wrap=mmap64 $SFXLD \
+		-Wl,--wrap=mmap,--wrap=mmap64,--wrap=ioctl $SFXLD \
 		"$LGCC/crtendS.o" "$S/crtn.o" -o "$T/frog2000-$CORE.debug" 2> "$T/link.log" ||
 		{ cat "$T/link.log" >&2; exit 1; }
 	link_check "$T/link.log"

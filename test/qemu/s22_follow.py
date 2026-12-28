@@ -23,6 +23,9 @@ panel refresh) with two shades in it is a refresh with two game frames in it.
           had 11 pauses of 1.4 to 2.5 s of it in 45 s): no pause
           over 100 ms, no underrun, plain pages from then on; then it never
           answers again: the CPU renderer in Stock.
+  submit  the engine stops at the moment the player hands it a list (a
+          breakpoint in the kernel's driver): the pause is no longer than with
+          "stall" (the library once waited 1 s more there).
   engine  faults of the engine that are theories (qemu-sf2000/0012: a stretch
           that lands after the copies of its list; copies that draw nothing
           after a stretch in their list): the pages are whole all the same.
@@ -30,7 +33,7 @@ panel refresh) with two shades in it is a refresh with two game frames in it.
           check of the finished pages sees it, the drawing changes (way=3) and
           is whole again.  No copy at all: Follow ends (follow=strips).
           S22_ENGINE=1: only the first two faults, and an old player may run.
-S22_PHASES=play,plain,reads,slip,stall,engine (default all).
+S22_PHASES=play,plain,reads,slip,stall,submit,engine (default all).
 Artefacts: $OUT/test/s22-follow/."""
 import os
 import socket
@@ -41,9 +44,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common as C  # noqa: E402
 import frogqemu as fq  # noqa: E402
 
-PHASES = os.environ.get("S22_PHASES", "play,plain,reads,slip,stall,engine").split(",")
+PHASES = os.environ.get("S22_PHASES", "play,plain,reads,slip,stall,submit,engine").split(",")
 SAFE = ["panel-cmd-in-active", "panel-forbidden-cmd", "panel-ramwr-missing",
         "panel-partial-frames", "vou-geometry-mismatch", "vou-restart-on-prgb"]
+GE_SUBMIT = 0x20002308          # _IO(35, 8), the engine's driver
 ENTER = r"frog2000: player screen enter mode=smooth r=(-?\d+) code=(\S+)"
 SMOOTH = r"frog2000: screen: Smooth h_total=(\d+) v_total=(\d+) .*follow=(\d)"
 
@@ -89,6 +93,19 @@ class Gdb:
         for a in (0x1880802C, 0x1880805C):
             self.put(a, v << 16 | 0x07FF)
         self.put(0x1880800C, (self.get(0x1880800C) & 0xFFFF) | v << 16)
+
+    def stop_at(self, addr, reg, value, nth):
+        """Run until the code at addr is reached the nth time with this value in
+        the register; the machine stands there."""
+        b = "0,%x,4" % addr
+        while nth:
+            self.cmd("Z" + b)
+            self.cmd("c")
+            r = int.from_bytes(bytes.fromhex(self.cmd("p%x" % reg)), "little")
+            nth -= r == value
+            self.cmd("z" + b)
+            if nth:
+                self.cmd("s")
 
     def close(self):
         self.cmd("D")
@@ -429,6 +446,37 @@ def body(sc):
         text = open(os.path.join(sc.dir, "stall-log.txt")).read()
         check(not any(l.startswith("display ") and " trim=" not in l for l in text.splitlines()
                       if "req=auto" in l), "stall: the session lines are whole")
+
+    smap = os.path.join(os.path.dirname(os.path.abspath(C.ASD)), "System.map")
+    if "submit" in PHASES and not os.path.exists(smap):
+        sc.log("submit: left out, no System.map next to the boot image (os/build.sh)")
+    elif "submit" in PHASES:
+        ioctl = [int(l.split()[0], 16) for l in open(smap) if l.split()[2] == "sf2000_ge_ioctl"]
+        check(len(ioctl) == 1, "submit: the driver is in System.map")
+        img, m = boot("submit")
+        r, g = start(m, "gb")
+        check(g and g.group(3) == "1", "submit: follow on at first")
+        m.gsleep(3.0)
+        for nth in (1, 2, 3):           # so many lists later
+            mark = m.mark()
+            d = Gdb(m)
+            d.stop_at(ioctl[0], 5, GE_SUBMIT, nth)
+            m.qom_set("ge-wedge", True)
+            d.close()
+            r = C.wait_or_fail(m, r"player engine fault at=(\S+) n=(\d+) down=1", 60, since=mark)
+            check(r.group(1) in ("submit", "strips") and r.group(2) == str(nth),
+                  "submit: list %d: the player sees it there (%s)" % (nth, r.text))
+            m.gsleep(0.3)
+            m.qom_set("ge-wedge", False)
+            C.wait_or_fail(m, r"player engine back", 60, since=mark)
+            m.gsleep(1.0)
+        C.quit_game(sc, m, load_enabled=False)
+        m.close()
+        ss = sessions(img, "submit")
+        for s in ss:
+            sc.log(" ".join("%s=%s" % (k, s.get(k)) for k in "follow gap_us ge ge1 ge2 ge_wait frames late".split()))
+        check(len(ss) == 1 and ss[0]["follow"] == "engine" and ss[0]["ge"].split("/")[0] == "3" and
+              int(ss[0]["gap_us"].split("@")[0]) < 100000, "submit: three faults, no pause over 100 ms")
 
     if fails:
         raise C.Fail("%d check(s) failed, first: %s" % (len(fails), fails[0]))
