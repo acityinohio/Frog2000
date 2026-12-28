@@ -455,7 +455,11 @@ static void test_ports(void)
 	is("4016: Y", bus_read(0x4016) & 3, 0);
 	for (int i = 0; i < 14; i++)
 		bus_read(0x4016);
-	is("4016: ones after the 16th", bus_read(0x4016) & 1, 1);
+	is("4016: ones after the 16th, but not on the second wire", bus_read(0x4016) & 3, 1);
+	is("4017: the same", (bus_read(0x4017), bus_read(0x4017) & 3), 0);
+	bus_write(0x4016, 1);
+	is("4016: the second wire while the buttons are taken", bus_read(0x4016) & 3, 1);
+	bus_write(0x4016, 0);
 	is("4017: three bits are always 1", bus_read(0x4017) & 0x1c, 0x1c);
 	bus_read(0x7e0000);
 	is("nobody at 5000: the last byte of the bus", (sn.wram[0] = 0x3c, bus_read(0x7e0000), bus_read(0x005000)), 0x3c);

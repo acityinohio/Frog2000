@@ -82,7 +82,7 @@ typedef struct {
 	uint16_t htime, vtime, dividend, quotient, product;
 	uint8_t math_b, math_left, math_div;
 	uint16_t math_a;
-	uint16_t joy[4], joy_in[4], joy_shift[4];	/* 4218-F, what is pressed, shift registers */
+	uint16_t joy[4], joy_in[2], joy_shift[2];	/* 4218-F, what is pressed, shift registers */
 	int32_t joy_end;		/* clocks until the automatic reading is over */
 	uint32_t wmadd;
 	dma_t dma[8];
@@ -127,8 +127,10 @@ const char *cart_load(const uint8_t *file, uint32_t size);	/* NULL, or why not *
 uint8_t *cart_place(uint32_t address, int write);		/* where a byte lies; NULL: nowhere */
 
 void snes_power(void);
+void snes_reset(void);
 void snes_frame(void);			/* until the last line of the picture is drawn */
 void snes_map(void);			/* after a state was loaded */
+int snes_fits(const void *state);	/* may these bytes be copied to sn? */
 extern void (*snes_trace)(void);	/* called before each instruction, if set */
 
 /* the picture chip */
@@ -140,7 +142,11 @@ unsigned snes_dot(void);
 void ppu_line(void);				/* draws the line sn.v */
 #define SCREEN_ROWS 478
 extern uint16_t snes_picture[SCREEN_ROWS][512];	/* two rows for a line, two pixels for a dot: 0bbbbbgggggrrrrr */
+extern uint16_t snes_newest[SCREEN_ROWS / 2];	/* for each line the row that is from this picture */
 extern uint8_t snes_bright[SCREEN_ROWS];	/* brightness of each row, 0-15; 0 is black */
+extern uint8_t snes_blind;			/* set it, and nothing is drawn; the machine does not notice */
+extern uint8_t snes_alone;			/* the picture before was not drawn: with interlace fill its rows, too */
+extern uint8_t snes_wide;			/* a line of this picture had 512 different dots */
 void ppu_vblank(void);
 
 /* the sound side */
