@@ -19,8 +19,9 @@ def syms(f):
         if len(p) == 3: r.setdefault(p[2], int(p[0], 16))
     return r
 # pad section, flags, kind, the symbol behind it (in the order of the image: a pad moves everything after it)
+# .data goes by its first object: a later one that is aligned to 16 bytes would let those before it slip by 4 to 12
 PADS = [('.text.frogpad0', 'ax', 'progbits', 'gen_asm_run'), ('.text.frogpad1', 'ax', 'progbits', 'st_ref.part.0'), ('.text.frogpad7', 'ax', 'progbits', 'memset'),
-        ('.rodata.frogpad', 'a', 'progbits', 'snes_lut.0'), ('.data.rel.ro.frogpad', 'aw', 'progbits', 'S9xDSPStateVars'), ('.data.frogpad', 'aw', 'progbits', 'S9xAPUCycles'),
+        ('.rodata.frogpad', 'a', 'progbits', 'snes_lut.0'), ('.data.rel.ro.frogpad', 'aw', 'progbits', 'S9xDSPStateVars'), ('.data.frogpad', 'aw', 'progbits', 'audio_low_pass_range'),
         ('.sbss.frogpad', 'aw', 'nobits', 'S9xColsBright'), ('.bss.frogpad', 'aw', 'nobits', 'st_dsp')]
 size = [0] * len(PADS)
 def pad(name, which):

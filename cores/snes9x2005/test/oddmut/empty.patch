@@ -1,0 +1,12 @@
+Frog2000 0037 mutant: a file of less than 8 KB is loaded (tiny, one-byte).
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -766,7 +766,7 @@
+    Memory.CalculatedSize = TotalFileSize & ~0x1FFF; /* round down to lower 0x2000 */
+    memset(Memory.ROM + Memory.CalculatedSize, 0, MAX_ROM_SIZE - Memory.CalculatedSize);
+ #ifndef FROGOS_NO_LOAD_CHECKS
+-   if (Memory.CalculatedSize == 0)   /* 0037: less than 8 KB; the maps divide by the size */
++   if (false)   /* 0037: less than 8 KB; the maps divide by the size */
+       return false;
+ #endif
+ 

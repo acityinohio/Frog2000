@@ -1,0 +1,12 @@
+Frog2000 0037 mutant: 4 MB is enough for ExHiROM; the rest has no size then (lorom4m, hirom4m).
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -621,7 +621,7 @@
+  * part, the rest is the other: in a smaller file the size of that rest is zero or less.  The byte alone
+  * proves nothing: the end of a title that is too long lies there, and the letter "5" is $35. */
+ #ifndef FROGOS_NO_LOAD_CHECKS
+-#define FROG_EXHIROM_SIZE (Memory.CalculatedSize > 0x400000)
++#define FROG_EXHIROM_SIZE (Memory.CalculatedSize >= 0x400000)
+ #else
+ #define FROG_EXHIROM_SIZE true
+ #endif

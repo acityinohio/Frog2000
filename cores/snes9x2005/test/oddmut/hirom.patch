@@ -1,0 +1,12 @@
+Frog2000 0037 mutant: a small HiROM file with $25 or $35 gets the ExHiROM map (hirom35, hirom4m).
+--- a/source/memmap.c
++++ b/source/memmap.c
+@@ -1244,7 +1244,7 @@
+ 
+       if (Settings.SPC7110)
+          SPC7110HiROMMap();
+-      else if ((Memory.ROMSpeed & ~0x10) == 0x25 && FROG_EXHIROM_SIZE)
++      else if ((Memory.ROMSpeed & ~0x10) == 0x25)
+          TalesROMMap(Interleaved);
+       else
+          HiROMMap();
