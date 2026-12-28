@@ -90,6 +90,12 @@
 #   m19 kernel-no0005    vfat rename writes the target entry before it
 #                        removes the source (real launcher) -> s12_powercut
 #                        midwrite: a cut leaves two entries sharing clusters
+# Player mutants (sed copies of player/, built with player/build.sh for gambatte
+# and quicknes, device links only; the image is the plain one):
+#   m31 player-nomissing  a piece that shows the newest frame instead of its own
+#                        is not counted -> s22 engine: no such point in strips2
+#   m32 player-hasty     the drawing changes after 4 points, not 32 -> s22
+#                        engine: too few missing pieces in strips2
 # The init mutants are sed copies of init/frog2000-init.c built with
 # init/build-init.sh; the unmodified source is rebuilt the same way
 # and must equal the image's /init byte for byte (control), so each mutant
@@ -367,6 +373,37 @@ elif [ "$any_product" = 1 ]; then
 		fi
 	fi
 fi
+
+# ---- player mutations -------------------------------------------------------
+pmut() { # name sed-expression reason: s22's engine phase on a mutant player
+	want "$1" || return 0
+	d=$MUT/$1
+	rm -rf "$d"
+	mkdir -p "$d"
+	cp -r "$FROG2000/player" "$d/src"
+	sed "$2" "$FROG2000/player/player.c" >"$d/src/player.c"
+	why=
+	if cmp -s "$FROG2000/player/player.c" "$d/src/player.c"; then
+		why="sed did not change player.c"
+	else
+		for c in gambatte quicknes; do
+			PLAYER_SRC=$d/src PLAYER_OUT=$d/out PLAYER_DEVICE_ONLY=1 OUT=$OUT \
+				sh "$FROG2000/player/build.sh" "$c" >"$d/build-$c.log" 2>&1 ||
+				why="does not build: $d/build-$c.log"
+		done
+	fi
+	if [ -n "$why" ]; then
+		printf 'MUTATION %-18s %-8s %s\n' "$1" NOT-RUN "$why" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+		return 0
+	fi
+	mut "$1" 1 "$3" env FROG2000_PLAYER_DIR="$d/out" FROG2000_NAME_SUFFIX="-mut-${1%%-*}" \
+		S22_PHASES=engine python3 "$HERE/qemu/s22_follow.py"
+}
+pmut m31-player-nomissing 's/^\t\t\t\tseen\.pts\[v == o ? 3 : v == w ? 1 : 2\]++;$/\t\t\t\tif (v != w) seen.pts[v == o ? 3 : 2]++; \/* MUTANT *\//' \
+	'FAILED: engine: missing pieces are counted'
+pmut m32-player-hasty 's/^#define SEEN_JUDGE 32u .*$/#define SEEN_JUDGE 4u \/* MUTANT *\//' \
+	'FAILED: engine: missing pieces are counted'
 
 # ---- kernel mutations -------------------------------------------------------
 kmut() { # name patch-number reason check-args...
