@@ -182,11 +182,12 @@ or bad.
   works, and in the one game that was logged the console kept full speed. Master System has
   been tested on a computer only. Light guns, paddles and the 3D glasses do not work, and a
   few Game Gear baseball games cannot keep their own saves; save states work.
-- PC Engine is new too and has been tested on a computer only. By the simulator the
-  free programs that were tried are fast enough, the heaviest only just; nobody has
-  measured it yet. Only games on cards (HuCards) work, not
-  those on CD and not those for the SuperGrafx. Games with a wide picture (more than 320
-  points in a line) show the tear, the others do not.
+- PC Engine is new too. One game has been played on a console and seemed to work well;
+  everything else has been tested on a computer only. By the simulator the free programs
+  that were tried are fast enough, the heaviest only just; nobody has measured it yet.
+  Only games on cards (HuCards) work, not those on CD and not those for the SuperGrafx.
+  Games with a wide picture (more than 320 points in a line) show the tear, the others do
+  not.
 - The battery levels are from the community's scale and not checked with a meter.
 - The drawing chip used to stop now and then in the middle of long work. We do not know
   why. The player now gives it short pieces, and it has not stopped since on our console. If

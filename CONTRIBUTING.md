@@ -38,7 +38,7 @@ How quickly it gets in depends on what it is:
 
 - **Something got faster?** That is the quick way. Send one new patch for one emulator core and nothing else. The
   checks compare every picture, every sound and the save states with what we have, and measure the speed.
-  When they are green it is usually merged within a few days, without anybody having to decide. You can run
+  When they are green it is usually merged within a week or two, without anybody having to decide. You can run
   the same before: `python3 tools/pr-speed.py try CORE PATCH`. "NO, or a person has to look" does not mean that your
   patch is bad. The quick way is narrow on purpose: only the files for picture, sound and processor, no new tables, no
   counters, no condition that the free games do not meet both ways. And the gain must be larger than chance: for the NES, the Game
