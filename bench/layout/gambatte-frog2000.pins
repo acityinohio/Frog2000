@@ -1,0 +1,24 @@
+# frogbench-gambatte-frog2000 device layout (layout/pinlayout.py, link-frogbench.sh).
+# Reference: an earlier card, frogbench-gambatte-frog2000 sha256
+# 05815ff165ce3397...  (same core archive, tobu -5.1 %.)
+# Round 4 (perf pass 1): the core now has an I-cache order
+# (cores/gambatte/layout/gambatte.order, planned in the device link);
+# its core .text anchor is gambatte::CPU::process, the first ordered unit, at
+# the planned offset 0x1f9c.
+modulus 8192
+reference frogbench-gambatte-frog2000
+# pad  section       anchor                         target
+fb    .text          now_us                         0x05a4
+fb    .rodata        nil_string                     0x12c4
+fb    .data          g_audio_hash                   0x00e0
+fb    .bss           g_prof_outside                 0x0fd4
+core  .text          _ZN8gambatte3CPU7processEm     0x1f9c
+core  .rodata        _ZN5inputL7btn_mapE            0x1590
+core  .data.rel.ro   _ZN12_GLOBAL__N_1L16sgbTitlePalettesE 0x00d8
+core  .data          _ZL9frog_rsum                  0x00fc
+core  .bss           _ZL21libretro_frames_count     0x18a8
+sys   .text          __muldf3                       0x0180
+sys   .rodata        _ZTSSt9bad_alloc               0x00a0
+sys   .data.rel.ro   standard_subs                  0x14d0
+sys   .data          @got                           0x1330
+sys   .bss           @span                          0x1000

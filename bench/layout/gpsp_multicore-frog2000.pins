@@ -1,0 +1,33 @@
+# frogbench-gpsp_multicore-frog2000 device layout (layout/pinlayout.py, link-frogbench.sh).
+# Reference: an earlier card, its G8 comparison job
+# frogbench-gpsp_multicore-g8 (sha256 f31cf73fa387db7d...): device 179.9 /
+# 239.7 / 203.7 / 185.2 % (Golden Sun, MKSC, Aria of Sorrow, THPS2), 464.7 /
+# 214.0 % (tigermoth, voxelburg).  Later the same G8 core, now the
+# Frog2000 build, ran 1.5-4.5 % slower: frogbench.c, oom.o and libfrog grew and
+# moved the core.  The core archive has changed a little since the reference
+# (82 % of its functions keep the reference offset, the rest are 16 bytes
+# off; the data 4 bytes): the anchors follow the hot group (execute_arm,
+# the renderers, DMA).
+# Round 4 (perf pass 1): the core now has an I-cache order
+# (cores/gpsp_multicore/layout/gpsp_multicore.order, planned in the
+# device link with the JIT buffer at 0 mod 8 KiB); its core .text anchor is
+# update_gba at the planned offset 0x0e6c (mips_stub first at 0x1600).
+# Round 4 perf pass 4: order retrained on the core with -DFROGOS_MERGE_RUNS
+# (patch 0008); update_gba now at 0x1bec (mips_stub first at 0x0340).
+modulus 8192
+reference frogbench-gpsp_multicore-g8
+# pad  section       anchor                         target
+fb    .text          now_us                         0x0324
+fb    .rodata        decpt_str                      0x0e6c
+fb    .data          g_audio_hash                   0x0d80
+fb    .bss           g_prof_outside                 0x1024
+core  .text          update_gba                     0x1bec
+core  .rodata        btn_map                        0x1260
+core  .data.rel.ro   _ZZ22render_scanline_affineIjL8rendtype2ELb0EEvjjjPvPKtE5rdfns 0x00d0
+core  .data          idle_loop_target_pc            0x0e00
+core  .bss           layer_count                    0x0540
+sys   .text          __muldf3                       0x1570
+sys   .rodata        _ZTSSt11logic_error            0x1cf0
+sys   .data.rel.ro   standard_subs                  0x03ec
+sys   .data          @got                           0x15a0
+sys   .bss           @span                          0x0000

@@ -1,0 +1,36 @@
+# frogbench-picodrive-frog2000 device layout (layout/pinlayout.py, link-frogbench.sh).
+# Reference: an earlier card, frogbench-picodrive-frog2000 sha256
+# 8a6f8f0b5a5e0af6...: device 249.7 / 176.6 / 267.9 % (Sonic 2, Vectorman,
+# Ghouls'n Ghosts), before frogbench.c, oom.o and libfrog growth moved the
+# core by 0x460 bytes and its data by 0x1050 (a later card: 9.5-10.9 %
+# slower on the same core archive).
+# The anchors put the whole core (text, rodata, relro jump tables, data,
+# bss), frogbench's per-frame callbacks, the libgcc soft-float block and the
+# stack (@span) where the reference had them, modulo the 8 KiB cache way.
+# Round 4 perf pass 4 (lever P5.5): the core has an I-cache order
+# (cores/picodrive/layout/picodrive.order, planned against this
+# device link); its first unit DrawLayer.constprop.0 is the core .text
+# anchor at the planned offset 0x14e4 (was retro_audio_buff_status_cb 0x14e0
+# in the unordered link).
+# Round 4 integration: 'dataseg rounded' keeps the writable segment on a
+# 4 KiB page boundary as in the reference (pinlayout.py dataseg_fix); without
+# it the solver flipped between ld's two placements, 0x290 apart, and did not
+# converge after the round-4 libfrog and perfctr.c changes.
+modulus 8192
+dataseg rounded
+reference frogbench-picodrive-frog2000
+# pad  section       anchor                       target
+fb    .text          now_us                       0x0024
+fb    .rodata        nil_string                   0x1670
+fb    .data          g_audio_hash                 0x1200
+fb    .bss           g_prof_outside               0x1024
+core  .text          DrawLayer.constprop.0        0x14e4
+core  .rodata        builtin_carthw_cfg           0x0054
+core  .data.rel.ro   md_exts.5                    0x10d0
+core  .data          disk_control_ext             0x121c
+core  .bss           rmsg.2                       0x1168
+sys   .text          __muldf3                     0x1f60
+sys   .rodata        _ZTSSt11logic_error          0x1d00
+sys   .data.rel.ro   standard_subs                0x083c
+sys   .data          @got                         0x09b0
+sys   .bss           @span                        0x0000

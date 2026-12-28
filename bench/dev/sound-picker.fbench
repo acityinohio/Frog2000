@@ -1,0 +1,14 @@
+# Frog2000 Sound picker.  Not a benchmark: one job that plays a short music
+# loop and lets you choose how games sound.  See README-bench.txt, "Sound
+# picker".  The same picker is the "Sound" row of the pause menu.
+#   Standard     The default: as the stock firmware plays games.
+#   Stereo       The stock set-up through the DAC's stereo path.
+#   Speaker B    The stock set-up with the other speaker drive.
+#   Classic      As Frog2000 round 3 (the game's own rate).
+#   Earlier card As Frog2000 round 2.  Asks first (A: hear it): its one extra
+#                setting lasts until the console is switched off.
+#   LEFT/RIGHT plays the neighbouring one; UP/DOWN changes the loudness
+#   (1-6).  A keeps the one playing (every game uses it from then on); B
+#   leaves everything as it was.  The line under the name says ok,
+#   repaired, fell back to Classic or silent.
+tool:soundpick -

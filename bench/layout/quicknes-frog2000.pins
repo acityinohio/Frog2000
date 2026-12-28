@@ -1,0 +1,19 @@
+# frogbench-quicknes-frog2000 device layout (layout/pinlayout.py, link-frogbench.sh).
+# Reference: an earlier card, frogbench-quicknes-frog2000 sha256
+# caf40b2798b6874b...  (same core archive, within 0.6 %.)
+modulus 8192
+reference frogbench-quicknes-frog2000
+# pad  section       anchor                         target
+fb    .text          now_us                         0x0184
+fb    .data          g_audio_hash                   0x0eb0
+fb    .bss           g_prof_outside                 0x11e4
+core  .text          _ZN13Silent_Buffer10clock_rateEl 0x1640
+core  .rodata        _ZZ13nes_ntsc_initE5tints      0x1320
+core  .data.rel.ro   _ZTV13Silent_Buffer            0x1a70
+core  .data          _ZL11turbo_state               0x0ecc
+core  .bss           _ZZ15retro_load_gameE12video_buffer 0x1330
+sys   .text          __muldf3                       0x0db0
+sys   .rodata        _ZTSSt9bad_alloc               0x1fa4
+sys   .data.rel.ro   standard_subs                  0x123c
+sys   .data          @got                           0x15e0
+sys   .bss           @span                          0x1000

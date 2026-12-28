@@ -1,0 +1,53 @@
+# Frog2000 benchmark: quick check with the homebrew test ROMs (42 jobs,
+# about 3 to 5 minutes).  Copy the homebrew ROMs into /rom/<system>/ first
+# (README-bench.txt).  Three jobs per ROM: baseline headless, Frog2000 headless, Frog2000 in-player.
+#!timeout=300
+
+# ---- gb ----
+frogbench-gambatte-pic-O2 rom:gb/libbet.gb --warmup=120 --frames=480
+frogbench-gambatte-frog2000 rom:gb/libbet.gb --frog2000 --warmup=120 --frames=480
+player:gambatte rom:gb/libbet.gb --warmup=120 --frames=480
+frogbench-gambatte-pic-O2 rom:gb/tobu.gb --warmup=120 --frames=480
+frogbench-gambatte-frog2000 rom:gb/tobu.gb --frog2000 --warmup=120 --frames=480
+player:gambatte rom:gb/tobu.gb --warmup=120 --frames=480
+# ---- gbc ----
+frogbench-gambatte-pic-O2 rom:gbc/tobudx.gb --warmup=120 --frames=480
+frogbench-gambatte-frog2000 rom:gbc/tobudx.gb --frog2000 --warmup=120 --frames=480
+player:gambatte rom:gbc/tobudx.gb --warmup=120 --frames=480
+frogbench-gambatte-pic-O2 rom:gbc/ucity.gbc --warmup=120 --frames=480
+frogbench-gambatte-frog2000 rom:gbc/ucity.gbc --frog2000 --warmup=120 --frames=480
+player:gambatte rom:gbc/ucity.gbc --warmup=120 --frames=480
+# ---- gba ----
+frogbench-gpsp-multicore-shipped rom:gba/tigermoth-20210617-jamedition.gba --warmup=120 --frames=480 --system=/mnt/sd/system/bios
+frogbench-gpsp_multicore-frog2000 rom:gba/tigermoth-20210617-jamedition.gba --frog2000 --warmup=120 --frames=480 --system=/mnt/sd/system/bios
+player:gpsp_multicore rom:gba/tigermoth-20210617-jamedition.gba --warmup=120 --frames=480
+frogbench-gpsp-multicore-shipped rom:gba/voxelburg_jam.gba --warmup=120 --frames=480 --system=/mnt/sd/system/bios
+frogbench-gpsp_multicore-frog2000 rom:gba/voxelburg_jam.gba --frog2000 --warmup=120 --frames=480 --system=/mnt/sd/system/bios
+player:gpsp_multicore rom:gba/voxelburg_jam.gba --warmup=120 --frames=480
+# ---- nes ----
+frogbench-quicknes-pic-O2 rom:nes/super_tilt_bro_E.nes --warmup=120 --frames=480
+frogbench-quicknes-frog2000 rom:nes/super_tilt_bro_E.nes --frog2000 --warmup=120 --frames=480
+player:quicknes rom:nes/super_tilt_bro_E.nes --warmup=120 --frames=480
+frogbench-quicknes-pic-O2 rom:nes/thwaite.nes --warmup=120 --frames=480
+frogbench-quicknes-frog2000 rom:nes/thwaite.nes --frog2000 --warmup=120 --frames=480
+player:quicknes rom:nes/thwaite.nes --warmup=120 --frames=480
+# ---- snes ----
+frogbench-snes9x2005-pic-O2 rom:snes/gothicvania.sfc --warmup=120 --frames=480
+frogbench-snes9x2005-frog2000 rom:snes/gothicvania.sfc --frog2000 --warmup=120 --frames=480
+player:snes9x2005 rom:snes/gothicvania.sfc --warmup=120 --frames=480
+frogbench-snes9x2005-pic-O2 rom:snes/kannagi_mode7.smc --warmup=120 --frames=480
+frogbench-snes9x2005-frog2000 rom:snes/kannagi_mode7.smc --frog2000 --warmup=120 --frames=480
+player:snes9x2005 rom:snes/kannagi_mode7.smc --warmup=120 --frames=480
+frogbench-snes9x2005-pic-O2 rom:snes/moonbase_m7test.smc --warmup=120 --frames=480
+frogbench-snes9x2005-frog2000 rom:snes/moonbase_m7test.smc --frog2000 --warmup=120 --frames=480
+player:snes9x2005 rom:snes/moonbase_m7test.smc --warmup=120 --frames=480
+# ---- genesis ----
+frogbench-picodrive-pic-O3 rom:genesis/dragons_castle_witch.bin --warmup=120 --frames=480
+frogbench-picodrive-frog2000 rom:genesis/dragons_castle_witch.bin --frog2000 --warmup=120 --frames=480
+player:picodrive rom:genesis/dragons_castle_witch.bin --warmup=120 --frames=480
+frogbench-picodrive-pic-O3 rom:genesis/miniplanets_remix_rev04.bin --warmup=120 --frames=480
+frogbench-picodrive-frog2000 rom:genesis/miniplanets_remix_rev04.bin --frog2000 --warmup=120 --frames=480
+player:picodrive rom:genesis/miniplanets_remix_rev04.bin --warmup=120 --frames=480
+frogbench-picodrive-pic-O3 rom:genesis/sgdk_cube3d.bin --warmup=120 --frames=480
+frogbench-picodrive-frog2000 rom:genesis/sgdk_cube3d.bin --frog2000 --warmup=120 --frames=480
+player:picodrive rom:genesis/sgdk_cube3d.bin --warmup=120 --frames=480

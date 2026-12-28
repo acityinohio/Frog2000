@@ -1,0 +1,66 @@
+frogbench.c (this directory) -> an earlier frogbench.c, the revision
+frogbench-snes9x2005-pic-O2 was linked with (before the stage() progress
+markers that fsync stderr).  See README.md: the patched file must be named
+frogbench.c (its name is in the binary's symbol table).
+
+--- a/frogbench.c
++++ b/frogbench.c
+@@ -27,7 +27,6 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <time.h>
+-#include <unistd.h>
+ #include <signal.h>
+ #include <sys/time.h>
+ #include <ucontext.h>
+@@ -71,17 +70,6 @@
+ 	return ((uint64_t)a << 32) | b;
+ }
+ 
+-/* Progress marker: unbuffered and forced to the SD card, so it survives
+- * even a hang that takes the whole device down. */
+-static void stage(const char *fmt, ...)
+-{
+-	va_list ap;
+-	va_start(ap, fmt);
+-	vfprintf(stderr, fmt, ap);
+-	va_end(ap);
+-	fsync(2);
+-}
+-
+ /* Microseconds spent inside the hashing callbacks; subtracted from frame
+  * times so they measure the core, not the benchmark. */
+ static double g_cb_us;
+@@ -472,9 +460,8 @@
+ 	retro_set_input_state(input_state_cb);
+ 	/* Progress markers go to unbuffered stderr, so a hang or crash still
+ 	 * shows how far the job got. */
+-	stage("# stage=start\n");
+ 	clear_process_caches();
+-	stage("# stage=init\n");
++	fprintf(stderr, "# stage=init\n");
+ 	retro_init();
+ 
+ 	struct retro_game_info gi = { .path = rom };
+@@ -489,7 +476,7 @@
+ 		gi.data = data;
+ 		gi.size = size;
+ 	}
+-	stage("# stage=load\n");
++	fprintf(stderr, "# stage=load\n");
+ 	if (!retro_load_game(&gi)) {
+ 		fprintf(stderr, "retro_load_game failed\n");
+ 		return 1;
+@@ -499,10 +486,10 @@
+ 
+ 	for (unsigned i = 0; i < warmup; i++, g_frame_no++) {
+ 		if (i % 150 == 0)
+-			stage("# stage=warmup frame=%u\n", i);
++			fprintf(stderr, "# stage=warmup frame=%u\n", i);
+ 		retro_run();
+ 	}
+-	stage("# stage=measure frames=%u\n", frames);
++	fprintf(stderr, "# stage=measure frames=%u\n", frames);
+ 
+ 	double *ft = frames ? malloc(frames * sizeof *ft) : NULL;
+ 	if (prof_hz && prof_start(prof_hz) < 0)

@@ -1,0 +1,34 @@
+Free homebrew games the benchmark lists and tests use
+=====================================================
+
+They are not in this repository. Get each from its author at the URL given;
+SHA256SUMS has the checksums of the builds the tests were written with.
+
+  nes/super_tilt_bro_E.nes   Super Tilt Bro. (sgadrat)           WTFPL
+      https://github.com/sgadrat/super-tilt-bro/blob/master/LICENSE
+  nes/thwaite.nes            Thwaite v0.04 (Damian Yerrick)      GPLv3+ (parts zlib-like)
+      https://github.com/pinobatch/thwaite-nes (README.md)
+  snes/gothicvania.sfc       Gothicvania Cemetery SNES port      code MIT, art CC0
+      https://github.com/donth77/snes-homebrew (LICENSE, README credits)
+  snes/kannagi_mode7.smc     Test Demo Mode 7 (Kannagi)          MIT
+      https://github.com/Kannagi/SNES-Mode7/blob/master/LICENSE
+  snes/moonbase_m7test.smc   The Moon Base M7Test (gyuque)       BSD-2-Clause
+      https://github.com/gyuque/snes-m7/blob/master/LICENSE
+  gb/libbet.gb               Libbet v0.08 (Damian Yerrick)       zlib
+      https://github.com/pinobatch/libbet (README.md)
+  gb/tobu.gb                 Tobu Tobu Girl (Simon Larsen et al.) code MIT, assets CC-BY 4.0
+      https://github.com/SimonLarsen/tobutobugirl (README.md)
+  gbc/ucity.gbc              uCity v1.3 (Antonio Nino Diaz)      GPLv3+, media CC BY-SA 4.0
+      https://github.com/AntonioND/ucity (readme.rst)
+  gbc/tobudx.gb              Tobu Tobu Girl Deluxe               code MIT, assets CC-BY 4.0
+      https://github.com/SimonLarsen/tobutobugirl-dx (README.md)
+  genesis/miniplanets_remix_rev04.bin  Miniplanets REMIX (Sik)   zlib
+      https://github.com/sikthehedgehog/miniplanets (LICENSE.txt)
+  genesis/dragons_castle_witch.bin     Dragon's Castle (Sik)     zlib
+      https://github.com/sikthehedgehog/dragon (LICENSE)
+  genesis/sgdk_cube3d.bin    SGDK cube 3D sample (Stephane Dallongeville)  MIT
+      https://github.com/Stephane-D/SGDK (license.txt)
+  gba/tigermoth-20210617-jamedition.gba  Tigermoth (pmprog)      MIT
+      https://github.com/pmprog/TigermothGBA/blob/main/LICENSE
+  gba/voxelburg_jam.gba      Attack on Voxelburg (Mutant Stargoat)  GPLv3+
+      https://github.com/MutantStargoat/voxelburg (README, COPYING)

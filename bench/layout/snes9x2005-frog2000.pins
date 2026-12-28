@@ -1,0 +1,55 @@
+# frogbench-snes9x2005-frog2000 device layout pins, regenerated in round 3
+# for the r13 core (0001..0016, render pass 5: FROG2000_DEFS -DFR_ENGINE -DFR_M2 -DFR_M7 -DFR_M7M -DFR_SOBJ
+# -DFR_LAYPRE=2904 -DFR_LAYM7=128 -DFR_LAYPAD=5088, archive md5 a1870f35090e0c5e0a21103b3c42e404 as VARIANT=r13 and
+# as the default build), device frogbench md5 524fbb306459d5528f6db50433f59691 (unpinned link, PINS=); map from
+#   PINS= ORDER_FILE=$OUT/cores/snes9x2005-r13.order EXTRA_LDFLAGS="-Wl,-Map=$OUT/pins/frogbench-r13pinref.map" sh bench/link-frogbench.sh snes9x2005-r13 snes9x2005-r13pinref
+# command:
+#   python3 bench/layout/pinlayout.py mkpins $OUT/bench/device/frogbench-snes9x2005-r13pinref $OUT/pins/frogbench-r13pinref.map $OUT/cores/snes9x2005-r13.a $OUT/bench/device/frogbench-snes9x2005-r13pinref 8192
+# (every target is the same as r12's, r11's and r10's: r13 re-chose FR_LAYPRE/FR_LAYPAD so the engine and every
+# section after it keep their offsets; the pinned link of the default build is byte-identical to the unpinned one)
+# Round 4 (perf pass 1, patch 0017 map pads): memmap.o's cold map-init code grew 0x44 bytes, which the
+# pads cannot absorb before the fb and sys .text groups (the .text.unlikely/.startup groups follow the
+# ordered core text), so those two targets are +0x44 (main 0x1128 -> 0x116c, std::terminate 0x0bd4 -> 0x0c18);
+# every core and data target is unchanged.
+# Round 4 (perf pass 2, shared 65816 memory paths and a retrained order, GEN_ASM_PAD=7144): the ordered
+# core text ends 8 bytes later modulo 16 than r13's, which the fb and sys .text pads do not absorb
+# (8 links without convergence), so those two targets are +8 again (main 0x116c -> 0x1174,
+# std::terminate 0x0c18 -> 0x0c20); every core and data target is unchanged (met in 7 links).
+# Then the order was retrained once more (Star Fox power-on run added): the ordered core text now ends where the
+# fb and sys .text anchors land at main 0x1168 and std::terminate 0x0c14 whatever the pads, so those two
+# targets are 0x1174 -> 0x1168 and 0x0c20 -> 0x0c14; every core and data target is unchanged (met in 7 links).
+# Round 10 (0031 to 0036, layout/round10): every target met unchanged in 8 links, with GSU_JIT_PAD=7028 (`test/gsujit.sh pad`) and
+# FROGOS_SA1_POST=3420.  Not met: look at GSU_JIT_PAD first, 0031's code changed its size twice.
+modulus 8192
+reference frogbench-snes9x2005-r13pinref
+# pad  section  anchor  target (address mod modulus in the reference build)
+# fb.text: 12 of 12 symbols keep their reference offset from main
+fb   .text    main                               0x1168
+# fb.rodata: 10 of 10 symbols keep their reference offset from decpt_str
+fb   .rodata  decpt_str                          0x0b70
+# fb.data.rel.ro: 2 of 2 symbols keep their reference offset from names.2
+fb   .data.rel.ro names.2                            0x00c8
+# fb.data: 5 of 5 symbols keep their reference offset from g_audio_hash
+fb   .data    g_audio_hash                       0x12b0
+# fb.bss: 21 of 21 symbols keep their reference offset from nseen.3
+fb   .bss     nseen.3                            0x0020
+# core.text: 1316 of 1316 symbols keep their reference offset from gen_asm_run
+core .text    gen_asm_run                        0x0860
+# core.rodata: 26 of 26 symbols keep their reference offset from snes_lut.0
+core .rodata  snes_lut.0                         0x1080
+# core.data.rel.ro: 1 of 1 symbols keep their reference offset from S9xDSPStateVars
+core .data.rel.ro S9xDSPStateVars                    0x09f0
+# core.data: 46 of 46 symbols keep their reference offset from audio_low_pass_range
+core .data    audio_low_pass_range               0x12d4
+# core.bss: 430 of 430 symbols keep their reference offset from st_dsp
+core .bss     st_dsp                             0x1238
+# sys.text: 555 of 555 symbols keep their reference offset from _ZSt9terminatev
+sys  .text    _ZSt9terminatev                    0x0c14
+# sys.rodata: 30 of 30 symbols keep their reference offset from _ZTSSt9bad_alloc
+sys  .rodata  _ZTSSt9bad_alloc                   0x0cdc
+# sys.data.rel.ro: 19 of 19 symbols keep their reference offset from standard_subs
+sys  .data.rel.ro standard_subs                      0x01bc
+# sys.data: 28 of 28 symbols keep their reference offset from _ZN10__cxxabiv120__unexpected_handlerE
+sys  .data    _ZN10__cxxabiv120__unexpected_handlerE 0x1f90
+# sys.bss: 29 of 29 symbols keep their reference offset from _ZN12_GLOBAL__N_1L14emergency_poolE
+sys  .bss     _ZN12_GLOBAL__N_1L14emergency_poolE 0x1de4
