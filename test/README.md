@@ -35,9 +35,10 @@ OUT=build/out
   which has the `battery-raw` property, with the original kept as `.orig`.
   Check it with `sh tools/qemu-sf2000/build.sh status`.
 - **Host packages:** Python 3 with Pillow and numpy, mtools, dosfstools
-  (`mkfs.fat`, `fsck.fat`) and gzip. QEMU must have been built with libpng
-  there, else it cannot take screenshots. `run-all.sh` runs `tools/setup-pylib.sh`, which
-  installs the optional `zopfli` module into `$OUT/test/pylib`.
+  (`mkfs.fat`, `fsck.fat`) and gzip. libpng must be there when QEMU is
+  built, else it cannot take screenshots. `run-all.sh` runs
+  `tools/setup-pylib.sh`, which installs the optional `zopfli` module into
+  `$OUT/test/pylib`.
 - **A boot image:** `os/build.sh` and `os/build.sh --fallback` (see
   `os/README.md`).
 - **For the launcher scenarios:** the real launcher, the players and the
