@@ -57,7 +57,7 @@ static unsigned clocks(uint32_t a)	/* of a page without memory of its own */
 
 /* ---------------------------------------------------------------- time */
 
-enum { H_NMI = 2, H_OVER = 4, H_HDMA_INIT = 24, H_OAM = 40, H_JOY = 298, H_BLANK = 1096, H_HDMA = 1112 };
+enum { H_NMI = 2, H_OVER = 4, H_HDMA_INIT = 24, H_OAM = 40, H_DRAW = 88, H_JOY = 298, H_BLANK = 1096, H_HDMA = 1112 };
 
 static int line_clocks(void) { return sn.length == 0 ? 1364 : sn.length == 1 ? 1360 : 1368; }
 static unsigned vblank_line(void) { return sn.reg[0x33] & 4 ? 240 : 225; }
@@ -85,7 +85,7 @@ unsigned snes_dot(void)		/* two dots of a line take 6 clocks, all others 4 */
 static void plan(void)
 {
 	int32_t t = line_clocks();
-	const int32_t at[] = { H_NMI, H_HDMA_INIT, H_OAM, H_JOY, sn.refresh, H_HDMA, sn.irq_h,
+	const int32_t at[] = { H_NMI, H_HDMA_INIT, H_OAM, H_DRAW, H_JOY, sn.refresh, H_HDMA, sn.irq_h,
 			       sn.irq_h - line_clocks() };
 
 	for (unsigned i = 0; i < sizeof(at) / sizeof(at[0]); i++)
@@ -145,8 +145,6 @@ static void new_line(void)
 		sn.vblank = 1;
 		sn.frame_done = 1;
 	}
-	if (!sn.vblank && sn.v)
-		ppu_line();
 }
 
 static void happens(int32_t t)
@@ -161,6 +159,8 @@ static void happens(int32_t t)
 		sn.hdma_init_due = 1;
 	if (t == H_OAM && sn.v == vblank_line())
 		ppu_vblank();
+	if (t == H_DRAW && sn.v && !sn.vblank)	/* dot 22: the first one that is seen */
+		ppu_line();
 	if (t == H_JOY && sn.v == vblank_line() && sn.nmitimen & 1) {
 		sn.joy_busy = 1;
 		sn.joy_end = 4224;

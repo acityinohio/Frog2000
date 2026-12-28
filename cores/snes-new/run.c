@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: MIT
  *
- * run.c: runs a game file on a computer, without a picture.
+ * run.c: runs a game file on a computer and writes down what it does, shows and plays
  *
- *   run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-w FILE] [-b FRAME:BUTTONS]...
+ *   run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-w FILE] [-p FILE] [-v FILE] [-b FRAME:BUTTONS]...
  *
  *   -t   a line for each instruction of these frames: bank and address, registers, line and clock
  *   -x   the text on the screen, as far as the first map holds plain letters (the programs of PeterLemon/SNES)
  *   -m   writes a sum of each memory for each frame: frame, wram, vram, cgram, oam
  *   -d   writes WRAM and VRAM after each frame, 196,608 bytes
  *   -w   writes the sound to a file: a WAV of 32,000 samples a second, two channels
+ *   -p   writes the last picture as a PPM file of 512 x 448 (or 478) pixels
+ *   -v   writes all pictures: 512 x 478 pixels of 16 bits, 0bbbbbgggggrrrrr, then the brightness of the 478 rows
  *   -b   from this frame on, these buttons are down (hex, as in 4218)
  */
 #include <stdio.h>
@@ -65,6 +67,23 @@ static void screen(int last)
 	if (last)
 		printf("%s", now);
 }
+/* a part of a colour, 0-31, with the brightness of its row */
+static unsigned part(unsigned row, unsigned x, int shift)
+{
+	unsigned b = snes_bright[row];
+
+	return b ? (snes_picture[row][x] >> shift & 31u) * (b + 1) / 16 : 0;
+}
+static void ppm(FILE *f)
+{
+	unsigned rows = sn.reg[0x33] & 4 ? 478 : 448;
+
+	fprintf(f, "P6\n512 %u\n255\n", rows);
+	for (unsigned y = 0; y < rows; y++)
+		for (unsigned x = 0; x < 512; x++)
+			for (int s = 0; s < 15; s += 5)
+				fputc((int)(part(y, x, s) * 255 / 31), f);
+}
 static void le(FILE *f, uint32_t v, int bytes)
 {
 	for (; bytes--; v >>= 8)
@@ -89,13 +108,13 @@ int main(int n, char **v)
 {
 	unsigned frames = 60, from = 1, to = 0, nb = 0, text = 0;
 	struct { unsigned frame, mask; } b[64];
-	FILE *f, *m = NULL, *d = NULL, *w = NULL;
+	FILE *f, *m = NULL, *d = NULL, *w = NULL, *pf = NULL, *vf = NULL;
 	uint8_t *rom;
 	long size;
 	const char *why;
 
 	if (n < 2 || !(f = fopen(v[1], "rb"))) {
-		fprintf(stderr, "run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-w FILE] [-b FRAME:BUTTONS]...\n");
+		fprintf(stderr, "run GAME [-n FRAMES] [-t FROM-TO] [-x] [-m FILE] [-d FILE] [-w FILE] [-p FILE] [-v FILE] [-b FRAME:BUTTONS]...\n");
 		return 2;
 	}
 	fseek(f, 0, SEEK_END);
@@ -118,6 +137,10 @@ int main(int n, char **v)
 			m = fopen(v[++i], "w");
 		else if (!strcmp(v[i], "-d"))
 			d = fopen(v[++i], "wb");
+		else if (!strcmp(v[i], "-p"))
+			pf = fopen(v[++i], "wb");
+		else if (!strcmp(v[i], "-v"))
+			vf = fopen(v[++i], "wb");
 		else if (!strcmp(v[i], "-w")) {
 			if ((w = fopen(v[++i], "wb")))
 				wav(w, 0);
@@ -141,6 +164,12 @@ int main(int n, char **v)
 				le(w, (uint16_t)snes_sound[k][1], 2);
 			}
 		snes_sounds = 0;
+		if (vf) {
+			for (unsigned y = 0; y < SCREEN_ROWS; y++)
+				for (unsigned x = 0; x < 512; x++)
+					le(vf, snes_picture[y][x], 2);
+			fwrite(snes_bright, 1, sizeof(snes_bright), vf);
+		}
 		if (text)
 			screen(0);
 		if (d) {
@@ -155,6 +184,12 @@ int main(int n, char **v)
 		screen(1);
 	printf("%s: %u frames, pc %02x%04x%s, forced blank %d\n", cart.title, frames, sn.cpu.pb, sn.cpu.pc,
 	       sn.cpu.stopped ? " (stopped)" : "", sn.reg[0] >> 7);
+	if (pf) {
+		ppm(pf);
+		fclose(pf);
+	}
+	if (vf)
+		fclose(vf);
 	if (d)
 		fclose(d);
 	if (w) {
