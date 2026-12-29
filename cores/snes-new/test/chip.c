@@ -143,7 +143,7 @@ static void write(uint32_t a, uint8_t v)
 			snes_map_part(0x400000, 0x41ffff);
 		break;
 	case 4:
-		T->bank = v & 7;
+		T->bank = v & 7 ? v & 7 : 1;		/* 0 is the program itself: at 8100 it would go on in the middle of something */
 		snes_map_part(0x088000, 0x08ffff);
 		snes_map_part(0x888000, 0x88ffff);
 		break;
