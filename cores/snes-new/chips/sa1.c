@@ -36,7 +36,8 @@ enum {
 	STEP = 9,			/* log2 of the clocks of the console between two steps */
 	STEP_UNITS = 1920,		/* of the chip in that time: 256 cycles */
 	DOT = 15,			/* units of a dot of the timer, 4 clocks */
-	BYTE = 8, IDLE = 6, SLOW = 15	/* units of an access: ROM, internal memory and registers; none; BW-RAM */
+	BYTE = 8, IDLE = 6, SLOW = 15,	/* units of an access: ROM, internal memory and registers; none; BW-RAM */
+	STRETCH = 2 * STEP_UNITS	/* so long the fast processor goes on without a look whether it only waits */
 };
 typedef struct {
 	uint8_t iram[2048];
@@ -65,6 +66,13 @@ static unsigned reg16(unsigned r) { return REG(r) | (unsigned)REG(r + 1) << 8; }
 static uint32_t reg24(unsigned r) { return reg16(r) | (uint32_t)REG(r + 2) << 16; }
 
 static void run(uint32_t until);
+#ifdef CPU_ASM			/* the fast processor wants the internal memory at a round address */
+static uint8_t *IRAM;
+static void fast_map(uint32_t first, uint32_t last);
+#else
+#define IRAM s1.iram
+static void fast_map(uint32_t first, uint32_t last) { (void)first; (void)last; }
+#endif
 
 enum {
 	STOP_RESET = 0x20, STOP_WAIT = 0x40,			/* 2200 */
@@ -112,7 +120,7 @@ static void iram_write(unsigned o, uint8_t v, int may)	/* may: 2229 or 222A */
 {
 	o &= 0x7ff;
 	if (may >> (o >> 8) & 1)
-		s1.iram[o] = v;
+		IRAM[o] = v;
 }
 /* banks 60-7F: one pixel for each address, 2 or 4 bits of the BW-RAM, the lowest ones first */
 static uint8_t pixel_read(uint32_t at)
@@ -194,7 +202,7 @@ static uint8_t *tile_room(unsigned half)
 {
 	unsigned size = 8 * tile_bits();
 
-	return s1.iram + ((reg16(0x2235) & 0x7ff & ~(2 * size - 1)) + half * size);
+	return IRAM + ((reg16(0x2235) & 0x7ff & ~(2 * size - 1)) + half * size);
 }
 /* conversion 1: tile n of a picture in the BW-RAM, whose lines are so many tiles wide */
 static void tile_make(uint32_t n)
@@ -232,10 +240,10 @@ static void dma(void)
 	if (from == 0)
 		src = rom_place(src);
 	for (unsigned i = 0; i < n; i++, src++, dst++) {
-		uint8_t v = from == 0 ? rom_byte(src) : from == 1 ? bw_read(src, 0) : s1.iram[src & 0x7ff];
+		uint8_t v = from == 0 ? rom_byte(src) : from == 1 ? bw_read(src, 0) : IRAM[src & 0x7ff];
 
 		if (!to_bwram)
-			s1.iram[dst & 0x7ff] = v;
+			IRAM[dst & 0x7ff] = v;
 		else if (bwram(dst))
 			*bwram(dst) = v;
 	}
@@ -354,6 +362,8 @@ static void own_write(unsigned r, uint8_t v)
 		again = 1;
 		break;
 	case 0x220b: s1.to_sa1 &= (uint8_t)~v; break;
+	case 0x2225: fast_map(0x006000, 0xbf7fff); break;
+	case 0x2227: case 0x222a: fast_map(0, 0x5fffff); fast_map(0x800000, 0xbfffff); again = 1; break;
 	case 0x2211: s1.timer = 0; /* fall through */
 	case 0x2210: case 0x2212: case 0x2213: case 0x2214: case 0x2215:
 		s1.timer %= timer_all();
@@ -410,7 +420,7 @@ static uint8_t own_bus_read(uint32_t a)
 	} else if (bank >= 0xc0 || o >= 0x8000)
 		bus = rom_byte(rom_at(a));
 	else if (o < 0x800 || (o >= 0x3000 && o < 0x3800))
-		bus = s1.iram[o & 0x7ff];
+		bus = IRAM[o & 0x7ff];
 	spent += BYTE;
 	return bus;
 }
@@ -458,6 +468,12 @@ static uint8_t own_vector(uint32_t a)
 #define BUS_IDLE() ((void)(spent += IDLE))
 #include "../cpu.h"
 
+#ifdef CPU_ASM
+#include "sa1_mips.h"
+#else
+static int fast(void) { return 0; }
+#endif
+
 static int irq_line(void) { return s1.to_sa1 & REG(0x220a) & (SA1_IRQ | SA1_TIMER | SA1_DMA); }
 static int sleeps(void)
 {
@@ -472,6 +488,8 @@ static void interrupt(int nmi)
 /* the processor goes on until so many units are spent, or something has changed */
 static void work(int32_t units)
 {
+	int slow = 0;			/* this instruction is not for the fast one */
+
 	again = 0;
 	due = units;
 	while (spent < due && !again && !sleeps()) {
@@ -482,8 +500,13 @@ static void work(int32_t units)
 			interrupt(0);
 		else {
 			s1.cpu.waiting = 0;
+			if (!slow && fast()) {
+				slow = 1;
+				continue;
+			}
 			ref_step(&s1.cpu);
 		}
+		slow = 0;
 	}
 }
 /* the interrupt for the console.  If it is allowed, look again some steps later */
@@ -497,8 +520,13 @@ static void run(uint32_t until)
 {
 	uint32_t steps = ((until >> STEP) - s1.step) & (0xffffffffu >> STEP);
 
-	if (!steps || steps >> (31 - STEP))	/* in the same step, or somebody was here with a later clock */
+	if (!steps || steps >> (31 - STEP)) {	/* in the same step, or somebody was here with a later clock */
+#ifdef CPU_ASM
+		if (sn.frame_done)
+			memcpy(s1.iram, IRAM, sizeof(s1.iram));
+#endif
 		return;
+	}
 	s1.step = until >> STEP;
 	s1.left += (int32_t)steps * STEP_UNITS;
 	while (s1.left > 0) {
@@ -508,6 +536,8 @@ static void run(uint32_t until)
 			n = t;
 		if (s1.dma_left && s1.dma_left < n)
 			n = s1.dma_left;
+		if (n > STRETCH)
+			n = STRETCH;
 		if (sleeps())
 			spent = n;
 		else
@@ -515,6 +545,10 @@ static void run(uint32_t until)
 		settle();
 	}
 	ask();
+#ifdef CPU_ASM
+	if (sn.frame_done)		/* a state may be saved now */
+		memcpy(s1.iram, IRAM, sizeof(s1.iram));
+#endif
 }
 static void wake(void)		/* the end of a reset */
 {
@@ -564,7 +598,7 @@ static int read(uint32_t a)
 	if (o >= 0x6000)
 		return bw_read((uint32_t)(REG(0x2224) & 31) << 13 | (o & 0x1fff), sn.mdr);
 	if (o >= 0x3000 && o < 0x3800)
-		return s1.iram[o & 0x7ff];
+		return IRAM[o & 0x7ff];
 	if (o == 0x2300)
 		return s1.to_snes | (REG(0x2209) & 0x5f);
 	return -1;
@@ -572,8 +606,10 @@ static int read(uint32_t a)
 static void bank_moved(unsigned k)
 {
 	snes_map_part(0xc00000 + (k << 20), 0xcfffff + (k << 20));
+	fast_map(0xc00000 + (k << 20), 0xcfffff + (k << 20));
 	k = (k >> 1) * 0x800000 + (k & 1) * 0x200000;
 	snes_map_part(k, k + 0x1fffff);
+	fast_map(k, k + 0x1fffff);
 }
 static void write(uint32_t a, uint8_t v)
 {
@@ -615,6 +651,7 @@ static void write(uint32_t a, uint8_t v)
 		s1.to_sa1 |= v & (SA1_IRQ | SA1_NMI);
 		break;
 	case 0x2202: s1.to_snes &= (uint8_t)~v; break;
+	case 0x2228: fast_map(0x006000, 0xbf7fff); fast_map(0x400000, 0x5fffff); break;
 	case 0x2220: case 0x2221: case 0x2222: case 0x2223:
 		if (v != old)
 			bank_moved(o & 3);
@@ -624,7 +661,8 @@ static void write(uint32_t a, uint8_t v)
 }
 static void power(int reset)
 {
-	(void)reset;			/* the internal memory stays as it is */
+	if (!reset)
+		memset(IRAM, 0, sizeof(s1.iram));
 	memset((uint8_t *)&s1 + sizeof(s1.iram), 0, sizeof(s1) - sizeof(s1.iram));
 	REG(0x2200) = STOP_RESET;
 	REG(0x2228) = 0xff;
@@ -632,8 +670,19 @@ static void power(int reset)
 		REG(0x2220 + i) = (uint8_t)i;
 	s1.step = sn.clock >> STEP;
 	s1.cpu.stopped = 1;
+	fast_map(0, 0xffffff);
 }
+#ifdef CPU_ASM
+static int begin(void) { return fast_place(); }
+static void loaded(void)
+{
+	memcpy(IRAM, s1.iram, sizeof(s1.iram));
+	fast_map(0, 0xffffff);
+}
+#else
 static int begin(void) { return 1; }
+static void loaded(void) { }
+#endif
 static int fits(const void *state)
 {
 	sa1_t s;
@@ -645,5 +694,5 @@ static int fits(const void *state)
 
 const chip_t chip_sa1 = {
 	.name = "SA-1", .state = sizeof(sa1_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
-	.place = place, .vector = vector, .fits = fits,
+	.place = place, .vector = vector, .fits = fits, .loaded = loaded,
 };
