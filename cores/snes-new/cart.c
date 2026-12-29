@@ -11,24 +11,41 @@
 cart_t cart;
 const chip_t *chip;
 
-/* The chips that there are.  Who has not built one of them has a NULL here */
+/* The chips that there are.  build.sh names those in chips/, so that the linker takes them out of the archive; without
+ * that, those that are linked are found, and the others are NULL */
+#ifdef CHIPS
+#define CHIP(NAME) extern const chip_t chip_##NAME;
+#else
+#define CHIPS CHIP(dsp1) CHIP(fx) CHIP(obc1) CHIP(sa1) CHIP(sdd1) CHIP(srtc) CHIP(spc7110) CHIP(cx4) CHIP(test)
 #define CHIP(NAME) extern const chip_t chip_##NAME __attribute__((weak));
-CHIP(dsp1) CHIP(fx) CHIP(obc1) CHIP(sa1) CHIP(sdd1) CHIP(srtc) CHIP(spc7110) CHIP(cx4) CHIP(test)
+#endif
+CHIPS
 #undef CHIP
+static const chip_t *named(const char *name)
+{
+#define CHIP(NAME) { #NAME, &chip_##NAME },
+	static const struct { const char *name; const chip_t *is; } all[] = { CHIPS { "", NULL } };
+#undef CHIP
+
+	for (unsigned i = 0; i < sizeof(all) / sizeof(*all); i++)
+		if (!strcmp(all[i].name, name))
+			return all[i].is;
+	return NULL;
+}
 /* Fullsnes, "SNES Cartridge ROM Header": the upper digit of FFD6, and FFBF if that is F */
 static const chip_t *find_chip(const uint8_t *h)
 {
 #ifdef CHIP_TEST
-	return &chip_test;
+	return named("test");
 #endif
 	switch (h[0x16] >> 4) {
-	case 0x0: return &chip_dsp1;
-	case 0x1: return &chip_fx;
-	case 0x2: return &chip_obc1;
-	case 0x3: return &chip_sa1;
-	case 0x4: return &chip_sdd1;
-	case 0x5: return &chip_srtc;
-	case 0xf: return h[-1] == 0x00 ? &chip_spc7110 : h[-1] == 0x10 ? &chip_cx4 : NULL;
+	case 0x0: return named("dsp1");
+	case 0x1: return named("fx");
+	case 0x2: return named("obc1");
+	case 0x3: return named("sa1");
+	case 0x4: return named("sdd1");
+	case 0x5: return named("srtc");
+	case 0xf: return h[-1] == 0x00 ? named("spc7110") : h[-1] == 0x10 ? named("cx4") : NULL;
 	default: return NULL;
 	}
 }

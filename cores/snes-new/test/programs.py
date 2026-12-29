@@ -265,7 +265,9 @@ def put(a, v): c.width(1, c.x); c(0xa9, v); c.a16(0x8d, a)
 views = rnd.random() < .4 if chip else 0     # 6004 makes the ready maps void: not in these programs
 def chip_does():
     v = rnd.randint(0, 127) | (128 if rnd.random() < .3 else 0)
-    if views: v = v & ~32 | 64
+    if views:
+        v = v & ~32 | 64
+        if rnd.random() < .4: put(0x420d, rnd.randint(0, 1))
     put(0x6003, v & ~8 if rnd.random() < .5 else v)
 def chip_task():
     k, at = rnd.randint(0, 5), rnd.randint(0, 0x1ffd)
