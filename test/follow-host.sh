@@ -5,7 +5,7 @@
 # the entry and the per-frame hooks of frog_screen.c against a simulated
 # stream and panel; every pixel of the refreshes must come from one game
 # frame.  About a minute.
-#   follow-host.sh [stars]    any argument: only the Star Fox frame times
+#   follow-host.sh [rates|slips|stars]    only the table of rates, the stream's slips, the Star Fox frame times
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/.." && pwd)}
 L=$(cd "$(dirname "$0")/../lib" && pwd)

@@ -26,6 +26,8 @@ untouched source.
   which it has on X and Y, is off (`lib/src/frog_coreopts.c`).
 - **Picture:** lines 3 to 242, so always 240, stretched to the screen. Games choose 256, 352 or 512 points a line; the two wide ones are
   made smaller first and then show the slanted line of the screen (docs/design.md 6.11, "Follow").
+- **Rate:** the core says 59.82 frames a second. By its own constants it is 59.826 (21.477 MHz, 1365 clocks a line, 263 lines), and
+  the picture stream has 59.8285 for it (`lib/src/frog_screen.c`).
 - **Saves:** 2 KiB for every game, where a console with a memory unit has them; 32 KiB for Populous. Each game has its own, so none can fill
   up the memory of the others. A game that writes nothing leaves no file.
 - **Not in a state:** what is left in the two buffers that make the samples. So the samples after loading are not the same numbers as in the

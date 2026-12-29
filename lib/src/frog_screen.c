@@ -94,6 +94,7 @@ int frog_screen_follow_total(double fps, unsigned *h, unsigned *v)
 		{ 487, 308 },   /* 60.0016: 60.0 */
 		{ 491, 305 },   /* 60.0982: NES */
 		{ 458, 329 },   /* 59.7284: Game Boy, GBA */
+		{ 490, 307 },   /* 59.8285: PC Engine (59.8261; its core says 59.82) */
 	};
 	unsigned i;
 
