@@ -16,6 +16,7 @@ order. Flags: `core_flags O2` plus `-DSF2000 -DNO_UNALIGNED_ACCESS
 | 0005 | none | Skips the passes of 6502 idle loops: a one-load RAM-read branch loop, or `JMP *`. Advances `clock_count` by whole passes. Bit-exact. |
 | 0006 | `FROGOS_AUDIO_32K` | At 32 kHz, matches the 44.1 kHz output: the same high-pass corner, the nonlinearizer delay kept at 44.1 kHz timing, and the kernel passband at 15 kHz. |
 | 0007 | `FROGOS_STATES` (on) | Save states of cartridges with four screens load, and mapper 30 has its bank in the state. Picture and sound without a state are the same. See "States". |
+| 0008 | none | Background tiles that begin at a multiple of four are written in whole words: one store instead of two. 0.56 % less time a frame, from the model, over 25 scenes. Bit-exact. |
 
 With `DEFS=` (no `FROGOS_AUDIO_32K`), all patches are bit-exact against
 base in video and audio (gated on 292 ROMs, before 0007).
