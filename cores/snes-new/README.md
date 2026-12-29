@@ -46,6 +46,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 - libretro.h of [libretro-common](https://github.com/libretro/libretro-common) (MIT): the interface
 - [Fullsnes](https://problemkaputt.de/fullsnes.htm)
 - [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen, S-DD1, SPC7110
+- Seiko Epson, [Application Manual of the RTC-4513](https://download.epson.eu/pub/electronics-de/quartz/manual/rtc4513.pdf), a clock
 - the instruction tables of the W65C816S data sheet
 - [SingleStepTests/65816](https://github.com/SingleStepTests/65816), [SingleStepTests/spc700](https://github.com/SingleStepTests/spc700) and the programs of [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only to test with. One thing was taken from the lists of the SPC700 tests: in which order an instruction uses the bus
 - [docs/snes-lessons.md](../../docs/snes-lessons.md): what the present core taught us, mostly about the special chips, in plain words and without code (rule 5 of issue 37)
@@ -226,9 +227,9 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 
 **The tests:** `test/rare.sh`.
 
-- Each chip over the bus, as a program would use it: about 18,800 checks. The packed pictures come from `sdd1_pack.py` and `spc7110_pack.py`. Those two were written from the descriptions alone, without a look at the C code, so a mistake in reading a description would have to be made twice. The packer for the SPC7110 also gives, byte for byte, the example that Fullsnes prints in all three modes; the example itself is not in this repository. The dates come from Python's calendar.
+- Each chip over the bus, as a program would use it: about 18,900 checks. The packed pictures come from `sdd1_pack.py` and `spc7110_pack.py`. Those two were written from the descriptions alone, without a look at the C code, so a mistake in reading a description would have to be made twice. The packer for the SPC7110 also gives, byte for byte, the example that Fullsnes prints in all three modes; the example itself is not in this repository. The dates come from Python's calendar.
 - Four small programs that use the chips in every picture: 200 pictures, the sound, the memories and a state are the same on a computer and with the fast core on the console's processor in qemu.
-- `test/rare_mutants.sh`: 118 small mistakes in the four chips; the checks find each of them.
+- `test/rare_mutants.sh`: 130 small mistakes in the four chips; the checks find each of them.
 
 **What it costs**, from the model in `docs/hardware.md`, not measured on a console: 0.42 ms for each KiB that the S-DD1 unpacks, 0.51 ms for the SPC7110. A DMA moves 6.3 KiB at most in a normal pause between two pictures, so at most 2.7 or 3.3 ms a picture. While a game loads with a dark screen it can be more. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: up to 58 ms for 64 KiB.
 

@@ -802,7 +802,8 @@ static void test_rtc4513(void)
 	e_put(1, 0);
 	is("RTC-4513: that can be taken back", e_get(1) & 8, 0);
 	e_put(1, 8);
-	is("RTC-4513: but not be set", e_get(1) & 8, 0);
+	is("RTC-4513: and set by hand", e_get(1), 8);
+	e_put(1, 0);
 	is("RTC-4513: F", e_get(15), 4);
 	e_set("199602282359586");
 	e_is("RTC-4513: set, and read at once", "199602282359586");
@@ -870,6 +871,21 @@ static void test_rtc4513(void)
 	is("RTC-4513: the reset bit goes off", e_get(15), 4);
 	e_put(15, 12);
 	is("RTC-4513: the test bit goes off", e_get(15), 4);
+	/* the maker's two examples of a date that cannot be */
+	e_set("199302292359590");
+	later(1);
+	e_is("RTC-4513: after 29 February 1993", "199303010000001");
+	e_set("199311311200002");
+	e_is("RTC-4513: 31 November", "199311311200002");
+	state_again();
+	memcpy(old, kept, 16);
+	snes_power();
+	memcpy(sn.chip + chip->clock_at, old, 16);
+	e_is("RTC-4513: 31 November, from the file", "199311311210002");
+	later(11 * 3600 + 50 * 60);
+	e_is("RTC-4513: after 31 November", "199312010000003");
+	e_put(5, 7);
+	is("RTC-4513: with 24 hours there is no afternoon", e_get(5), 3);
 	/* 12 hours: 12, 1, 2 ... 11.  4 in front of the tens is the afternoon */
 	e_set("199512301159595");
 	e_put(15, 0);
@@ -889,6 +905,8 @@ static void test_rtc4513(void)
 	is("RTC-4513: midnight", e_get(4), 2);
 	is("RTC-4513: midnight, the next day", e_get(6), 1);
 	is("RTC-4513: midnight, the next day of the week", e_get(12), 6);
+	e_put(5, 7);
+	is("RTC-4513: with 12 hours there are no twenties", e_get(5), 5);
 	e_put(15, 4);
 	/* without a calendar those places are only memory */
 	e_put(13, 0);
@@ -897,8 +915,23 @@ static void test_rtc4513(void)
 	is("RTC-4513: without calendar, year", e_get(11), 7);
 	is("RTC-4513: without calendar, day", e_get(6), 9);
 	is("RTC-4513: without calendar, day of the week", e_get(12), 0);
+	for (unsigned k = 0; k < 16; k += 8) {
+		e_open(6);
+		for (unsigned i = 0; i < 6; i++)
+			p(0x41, (15 - i) ^ k);
+		p(0x40, 0);
+		e_open(6);
+		later(k / 8);
+		for (unsigned i = 0; i < 6; i++)
+			is("RTC-4513: without calendar, six places with 4 bits", g(0x41), (15 - i) ^ k);
+		is("RTC-4513: without calendar, has the time changed?", g(0x41) & 8, k);
+		p(0x40, 0);
+	}
 	e_put(13, 2);
+	is("RTC-4513: with a calendar again", e_get(7), 6);
 	/* IRQ-F */
+	e_put(14, 1);
+	e_get(13);
 	e_set("199512312358580");
 	e_put(14, 4 | 0);			/* each second, 7.8 ms */
 	is("RTC-4513: no IRQ-F yet", e_get(13), 2);
@@ -906,32 +939,70 @@ static void test_rtc4513(void)
 	is("RTC-4513: IRQ-F, just before the second", e_get(13), 2);
 	part(6);
 	is("RTC-4513: IRQ-F, just after it", e_get(13), 6);
-	is("RTC-4513: IRQ-F stays when it is read", e_get(13), 6);
+	is("RTC-4513: IRQ-F goes off early when it is read", e_get(13), 2);
+	part(1000);
 	part(8);
 	is("RTC-4513: IRQ-F, 9 ms after it", e_get(13), 2);
 	e_put(14, 4 | 1);
 	part(992);
 	is("RTC-4513: IRQ-F, but masked", e_get(13), 2);
+	e_put(14, 4 | 2 | 1);
+	later(1);
+	e_put(14, 4 | 2);
+	is("RTC-4513: what was over behind the mask does not count", e_get(13), 2);
+	later(1);
+	e_put(14, 4 | 2 | 1);
+	e_put(14, 4 | 2);
+	is("RTC-4513: but what was there before goes on waiting", e_get(13), 6);
+	later(1);
+	e_put(14, 4 | 2 | 1);
+	is("RTC-4513: and does not show behind the mask", e_get(13), 2);
+	for (int i = 0; i < 2; i++) {
+		e_put(14, 4);
+		later(1);
+		part(500);
+		if (i)
+			e_put(14, 4 | 2);
+		else
+			e_put(15, 5);
+		is("RTC-4513: what went off by itself does not come back", e_get(13), 2);
+	}
+	e_set("199512312359000");
 	e_put(14, 8 | 2);			/* each minute, until it is read */
 	part(1000);
 	is("RTC-4513: a second is no minute", e_get(13), 2);
 	later(58);
-	is("RTC-4513: IRQ-F with a new minute", (later(1), later(3), e_get(13)), 6);
+	is("RTC-4513: IRQ-F with a new minute", (later(1), part(3250), e_get(13)), 6);
 	is("RTC-4513: IRQ-F goes off when it is read", e_get(13), 2);
 	e_put(14, 12 | 2);			/* each hour */
 	later(60);
 	is("RTC-4513: a minute is no hour", e_get(13), 2);
 	later(3540);
 	is("RTC-4513: IRQ-F with a new hour", e_get(13), 6);
+	for (unsigned i = 0; i < 12; i++) {	/* set to the minute: up or down, to a new hour or not */
+		static const char *const t[3] = { "199512312359290", "199512312358300", "199512312359300" };
+		static const uint8_t often[4] = { 4 | 2, 8 | 2, 12 | 2, 8 | 2 | 1 }, is_there[4] = { 0, 6, 4, 0 };
+
+		e_put(14, often[i / 3]);
+		e_set(t[i % 3]);
+		e_put(13, 10);
+		is("RTC-4513: IRQ-F when it is set to the minute", e_get(13), is_there[i / 3] >> i % 3 & 1 ? 6 : 2);
+	}
 	e_put(15, 5);				/* the parts of a second begin anew */
 	e_put(14, 0);				/* 64 times a second */
-	is("RTC-4513: IRQ-F at the start of a part", (part(1), e_get(13)), 6);
-	is("RTC-4513: IRQ-F in its second half", (part(9), e_get(13)), 2);
-	is("RTC-4513: IRQ-F in the next one", (part(7), e_get(13)), 6);
+	is("RTC-4513: IRQ-F, no part is over", (part(1), e_get(13)), 2);
+	is("RTC-4513: IRQ-F at the end of a part", (part(16), e_get(13)), 6);
+	is("RTC-4513: IRQ-F 64 times a second goes off when it is read", e_get(13), 2);
+	is("RTC-4513: IRQ-F at the end of the next part, too late", (part(24), e_get(13)), 2);
+	is("RTC-4513: IRQ-F at the end of the one after that", (part(7), e_get(13)), 6);
 	e_put(14, 2);
 	is("RTC-4513: IRQ-F 64 times a second, until it is read, not yet", (part(3), e_get(13)), 2);
 	is("RTC-4513: then", (part(14), e_get(13)), 6);
 	is("RTC-4513: and again not", e_get(13), 2);
+	e_put(14, 2 | 1);
+	part(32);
+	e_put(14, 2);
+	is("RTC-4513: IRQ-F 64 times a second, not from behind the mask", e_get(13), 2);
 	e_put(14, 1);
 	/* the save file */
 	e_set("199602290000003");

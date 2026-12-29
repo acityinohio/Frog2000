@@ -3,8 +3,9 @@
  * chips/clocks.c: the two clocks that a cartridge can have, S-RTC and RTC-4513.
  *
  * Sources: Fullsnes, "SNES Cart S-RTC (Realtime Clock) (1 game)" and "SNES Cart SPC7110 with RTC-4513 Real Time Clock
- * (1 game)"; Super Famicom Development Wiki, "SPC7110", the text on the registers of the clock.  No source of an
- * emulator was read for it.
+ * (1 game)"; Super Famicom Development Wiki, "SPC7110", the text on the registers of the clock; Seiko Epson, "Application
+ * Manual, Real Time Clock Module RTC-4513", which counts where the others say something else.  No source of an emulator
+ * was read for it.
  *
  * The console has no clock that runs while it is off.  So time goes on only while a game is played, by the clocks of the
  * machine, and the save file has to carry it over.  Two things matter there:
@@ -20,15 +21,14 @@
  *   0 is a Sunday.  If a program does send a 13th digit, that one counts.
  * - S-RTC: the time that a program reads is the one at the moment when it got the F before it.
  * - S-RTC: the reset button ends what the program was telling or reading.  The time goes on.
- * - RTC-4513: the two sources disagree about the commands: "write" and "read", or both for both.  Here both do both.
- * - RTC-4513: they also disagree about register D.  By the wiki the time goes on behind bit 0 (HOLD), and bit 1 is for
- *   interrupts.  Here it is as in Fullsnes: after HOLD one second at most is made up for, and bit 1 switches the calendar.
- *   If a game's clock runs slow or its date stands still, look here first.
- * - RTC-4513: bit 1 of register F stops the clock while it is 1.  Fullsnes says so, and the opposite in the same line.
- *   The wiki has it like this, too.
- * - RTC-4513: a new value in register E takes back an IRQ-F that waits for a read.
+ * - RTC-4513: the maker has 3 for writing and C for reading.  The wiki says that both do both on the cartridge, and so it
+ *   is here.
+ * - RTC-4513: the bit RESET goes off when the clock is not selected any more.  That is only in Fullsnes; the maker says it
+ *   of the bit TEST alone.  A program that sets it back by itself does not notice.
+ * - RTC-4513: the 125 microseconds that the 30 second adjustment takes are left out.  What IRQ-F shows for 7.8 ms counts
+ *   from the end of the second, also if HOLD ends later.
  * - A clock without a save file, or with one that holds no time: S-RTC begins on 1 January 1996, RTC-4513 as the wiki
- *   lists it, but not held, and with the bit that says that the time was lost.
+ *   lists it, but not held, and with the bit that says that the time was lost.  By the maker, anything can be in it then.
  */
 #include <string.h>
 #include "clocks.h"
@@ -240,11 +240,11 @@ static void e_minute(uint8_t *d)
 }
 static int e_good(const uint8_t *d)
 {
-	unsigned tens = d[5] & 3, leap = !((d[11] * 10 + d[10]) & 3);
+	unsigned tens = d[5] & 3;
 
 	return among(d[0], d[1] & 7, 0, 59) && among(d[2], d[3] & 7, 0, 59) &&
 	       (d[15] & HOURS_24 ? among(d[4], tens, 0, 23) : among(d[4], tens, 1, 12)) && (!(d[13] & CALENDAR) ||
-	       (among(d[8], d[9] & 1, 1, 12) && among(d[6], d[7] & 3, 1, days((d[9] & 1) * 10u + d[8], (int)leap)) && among(d[10], d[11], 0, 99)));
+	       (among(d[8], d[9] & 1, 1, 12) && among(d[6], d[7] & 3, 1, 31) && among(d[10], d[11], 0, 99)));	/* 31 November: 1 December comes next */
 }
 static int e_runs(const uint8_t *d) { return !(d[15] & (STOP | RESET)); }
 static const struct kind e_kind = {
@@ -256,17 +256,30 @@ void rtc4513_power(rtc_t *c)
 	memset(c, 0, sizeof(*c));
 	memcpy(c->kept, e_kind.first, sizeof(c->kept));
 }
-static void e_second(rtc_t *c)
+/* IRQ-F: with each 64th of a second, second, minute, hour.  LEAST: of these, the shortest that can be over now */
+static void e_over(rtc_t *c, unsigned least)
 {
 	const uint8_t *d = c->now;
-	unsigned often = d[14] >> 2;			/* IRQ-F with each 64th of a second, second, minute, hour */
+	unsigned often = d[14] >> 2;
 
+	if (often >= least && !(d[14] & MASK) && !(often > 1 && d[0] | (d[1] & 7)) && !(often > 2 && d[2] | d[3]))
+		c->flag = 1;
+}
+static void e_second(rtc_t *c)
+{
 	second(c, &e_kind);
 	c->late = CHANGED;
-	if (!(d[14] & UNTIL_READ))
+	if (!(c->now[14] & UNTIL_READ))
 		c->flag = 0;
-	if (!((often > 1 && d[0] | (d[1] & 7)) || (often > 2 && d[2] | d[3])))
-		c->flag = 1;
+	e_over(c, 0);
+}
+static void e_from_0(rtc_t *c)				/* the seconds */
+{
+	c->now[0] = 0;
+	c->now[1] &= LOST;
+	c->rest = 0;
+	if (!(c->now[14] & UNTIL_READ))
+		c->flag = 0;
 }
 void rtc4513_run(rtc_t *c, uint32_t until)
 {
@@ -275,7 +288,7 @@ void rtc4513_run(rtc_t *c, uint32_t until)
 	wake(c, &e_kind);
 	if (c->now[15] & (STOP | RESET))
 		return;
-	if (c->now[14] < 4 && (c->rest % PART + clocks >= PART || c->rest + clocks >= SECOND))	/* 64 times a second */
+	if (c->now[14] < 4 && !(c->now[14] & MASK) && (c->rest % PART + clocks >= PART || c->rest + clocks >= SECOND))	/* 64 times a second */
 		c->flag = 1;
 	for (c->rest += clocks; c->rest >= SECOND; c->rest -= SECOND)
 		if (c->now[13] & HOLD)
@@ -299,15 +312,16 @@ void rtc4513_select(rtc_t *c, int on)
 		keep(c, &e_kind);
 	}
 }
-static int irq_f(const rtc_t *c)
+static uint8_t irq_f(const rtc_t *c)			/* without the mask */
 {
 	unsigned e = c->now[14];
 
-	if (e & MASK)
-		return 0;
-	if (e & UNTIL_READ)
-		return c->flag;
-	return (e < 4 || c->flag) && (e < 4 ? c->rest % PART : c->rest) < PART / 2;	/* 7.8 ms */
+	return c->flag && (e & UNTIL_READ || (e < 4 ? c->rest % PART : c->rest) < PART / 2);	/* 7.8 ms */
+}
+/* is bit 3 of this register the one that says that the time has changed?  Without a calendar 6-B are only memory */
+static int e_sign(const rtc_t *c, unsigned at)
+{
+	return at == 3 || at == 5 || at == 12 || ((at == 7 || at == 9) && c->now[13] & CALENDAR);
 }
 uint8_t rtc4513_read(rtc_t *c)
 {
@@ -318,12 +332,11 @@ uint8_t rtc4513_read(rtc_t *c)
 		return 0;
 	c->at = (uint8_t)((at + 1) & 15);
 	v = c->now[at];
-	if (at == 3 || at == 5 || at == 7 || at == 9 || at == 12)
+	if (e_sign(c, at))
 		v = (uint8_t)((v & 7) | c->late);
 	if (at == 13) {
-		v = (uint8_t)(v | (irq_f(c) ? IRQ_F : 0));
-		if (c->now[14] & UNTIL_READ)
-			c->flag = 0;
+		v = (uint8_t)(v | (irq_f(c) && !(c->now[14] & MASK) ? IRQ_F : 0));
+		c->flag = 0;
 	}
 	return v;
 }
@@ -335,11 +348,11 @@ static void e_control(rtc_t *c, uint8_t v)			/* D */
 	if (v & ADJUST) {				/* to the nearest minute */
 		unsigned half = (c->now[1] & 7) >= 3;
 
-		c->now[0] = 0;
-		c->now[1] &= LOST;
-		c->rest = 0;
-		if (half)
+		e_from_0(c);
+		if (half) {
 			e_minute(c->now);
+			e_over(c, 2);
+		}
 	}
 	if (was & HOLD && !(v & HOLD) && c->owed) {
 		c->owed = 0;
@@ -357,16 +370,14 @@ static void e_set(rtc_t *c, unsigned at, uint8_t v)
 	}
 	if (at > 13 && v == c->now[at] && !(at == 15 && v & RESET))
 		return;					/* nothing new, also not for the file */
-	if (at == 1)
-		v = (uint8_t)((v & 7) | (v & c->now[1] & LOST));	/* nobody but the chip can set it */
-	else if (at == 3 || at == 5 || at == 7 || at == 9 || at == 12)
+	if (at == 5)
+		v &= c->now[15] & HOURS_24 ? 3 : PM | 1;
+	else if (e_sign(c, at))
 		v &= 7;
-	else if (at == 15 && v & RESET) {
-		c->now[0] = 0;
-		c->now[1] &= LOST;
-		c->rest = 0;
-	} else if (at == 14)
-		c->flag = 0;
+	else if (at == 15 && v & RESET)
+		e_from_0(c);
+	else if (at == 14)
+		c->flag = irq_f(c);		/* what waits goes on waiting */
 	c->now[at] = v;
 	keep(c, &e_kind);
 }
