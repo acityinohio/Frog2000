@@ -561,6 +561,9 @@ static int stop_here(void) { return jumped || (!(fx.at & 15) && !inside(fx.at));
 #define FAST(cycles) 0
 static void line_new(unsigned line) { (void)line; }
 static void lines_gone(void) { }
+static void all_new(void) { }
+static void fast_begin(void) { }
+static uint8_t strange;
 #endif
 
 /* Runs for so many cycles, and gives how many it were */
@@ -742,6 +745,7 @@ static void write(uint32_t a, uint8_t v)
 		fx.cache[o -= 0x200] = v;
 		if ((o & 15) == 15)
 			fx.lines |= 1u << (o >> 4);
+		strange = 1;
 		return;
 	}
 	if (o < 0x20) {
@@ -776,7 +780,11 @@ static void write(uint32_t a, uint8_t v)
 		snes_chip_never();
 		break;
 	case 0x33: break;				/* BRAMR: for a memory that no game has */
-	case 0x34: fx.pbr = v & 0x7f; break;
+	case 0x34:
+		if (fx.lines && (fx.pbr ^ v) & 0x7f)
+			strange = 1;
+		fx.pbr = v & 0x7f;
+		break;
 	case 0x37:
 		fx.cfgr = v;
 		irq();
@@ -807,12 +815,14 @@ static int begin(void)
 
 	/* the size of the RAM is in the longer header (Fullsnes); without one it is 32 KiB, but Star Fox 2 needs 64 */
 	cart.sram_size = h[0x1a] == 0x33 && h[-3] > 2 && h[-3] < 8 ? 1024u << h[-3] : memcmp(h, "STAR FOX 2", 10) ? 0x8000 : 0x10000;
+	fast_begin();
 	return 1;
 }
 static void power(int reset)
 {
 	(void)reset;
 	memset(&fx, 0, sizeof(fx));
+	all_new();
 }
 static int fits(const void *state)
 {
@@ -826,5 +836,5 @@ static int fits(const void *state)
 
 const chip_t chip_fx = {
 	.name = "Super FX", .state = sizeof(fx_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
-	.place = place, .silent = silent, .fits = fits,
+	.place = place, .silent = silent, .fits = fits, .loaded = all_new,
 };
