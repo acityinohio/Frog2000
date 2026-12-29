@@ -125,9 +125,11 @@ def body(sc):
 
         def read():
             """States in slots 1 and 2, then the first pause after a new start."""
+            mark = m.mark()
             C.pause(sc, m)
             for slot in (1, 2):
-                C.pause_slot(sc, m, slot, 0)
+                C.pause_slot(sc, m, slot, mark)
+                m.gsleep(0.5)  # over a state, an A at once is not taken
                 C.save_state(sc, m, back=False)
                 m.gsleep(1.0)
             C.resume(sc, m)
