@@ -6,9 +6,32 @@
  * No source of an emulator was read for it.
  */
 #include <string.h>
-#include "snes.h"
+#include "chip.h"
 
 cart_t cart;
+const chip_t *chip;
+
+/* The chips that there are.  Who has not built one of them has a NULL here */
+#define CHIP(NAME) extern const chip_t chip_##NAME __attribute__((weak));
+CHIP(dsp1) CHIP(fx) CHIP(obc1) CHIP(sa1) CHIP(sdd1) CHIP(srtc) CHIP(spc7110) CHIP(cx4) CHIP(test)
+#undef CHIP
+/* Fullsnes, "SNES Cartridge ROM Header": the upper digit of FFD6, and FFBF if that is F */
+static const chip_t *find_chip(const uint8_t *h)
+{
+#ifdef CHIP_TEST
+	return &chip_test;
+#endif
+	switch (h[0x16] >> 4) {
+	case 0x0: return &chip_dsp1;
+	case 0x1: return &chip_fx;
+	case 0x2: return &chip_obc1;
+	case 0x3: return &chip_sa1;
+	case 0x4: return &chip_sdd1;
+	case 0x5: return &chip_srtc;
+	case 0xf: return h[-1] == 0x00 ? &chip_spc7110 : h[-1] == 0x10 ? &chip_cx4 : NULL;
+	default: return NULL;
+	}
+}
 
 static unsigned word(const uint8_t *p) { return p[0] | p[1] << 8; }
 
@@ -94,7 +117,8 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	cart.map = k == 0 ? LOROM : k == 1 ? HIROM : EXHIROM;
 	memcpy(cart.title, h, 21);
 	cart.fast = h[0x15] >> 4 & 1;
-	if ((h[0x16] & 15) >= 3)
+	cart.header = h;
+	if ((h[0x16] & 15) >= 3 || h[0x16] >> 4)	/* one game with an SA-1 has 32 */
 		cart.chip = (uint8_t)((h[0x16] >> 4) + 1);
 	cart.battery = (h[0x16] & 15) == 2 || (h[0x16] & 15) == 5 || (h[0x16] & 15) == 6 || (h[0x16] & 15) >= 9;
 	/* only this byte counts, whatever the one for the kind of cartridge says: better a memory that nobody needs than a
@@ -102,6 +126,9 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	if (h[0x18])
 		cart.sram_size = h[0x18] < 7 ? 1024u << h[0x18] : SRAM_MOST;
 	cart.pal = (h[0x19] >= 0x02 && h[0x19] <= 0x0c) || h[0x19] == 0x11;
+	chip = cart.chip ? find_chip(h) : NULL;
+	if (chip && !chip->begin())
+		return "the chip in this cartridge cannot run";
 	return NULL;
 }
 
@@ -129,9 +156,18 @@ static uint32_t mirror(uint32_t a, uint32_t size)
 	return at + a;
 }
 
+const uint8_t *cart_rom(uint32_t offset) { return cart.rom + mirror(offset, cart.size); }
+
 uint8_t *cart_place(uint32_t a, int write)
 {
 	uint32_t bank = a >> 16, o = a & 0xffff, r;
+
+	if (chip && chip->place) {
+		uint8_t *p = chip->place(a, write);
+
+		if (p != AS_USUAL)
+			return p;
+	}
 
 	if (bank == 0x7e || bank == 0x7f)
 		return sn.wram + (a & 0x1ffff);
@@ -152,5 +188,5 @@ uint8_t *cart_place(uint32_t a, int write)
 	case HIROM: r = (bank & 0x3f) << 16 | o; break;
 	default: r = (bank & 0x3f) << 16 | o | (bank & 0x80 ? 0 : 0x400000); break;
 	}
-	return (uint8_t *)(uintptr_t)cart.rom + mirror(r, cart.size);
+	return (uint8_t *)(uintptr_t)cart_rom(r);
 }

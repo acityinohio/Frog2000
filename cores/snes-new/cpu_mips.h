@@ -47,7 +47,7 @@ static uint32_t cpu_in(uint32_t), cpu_in2(uint32_t), cpu_out(uint32_t, uint32_t)
 static void cpu_c(void);
 int snes_place(void)
 {
-	enum { ROUND = 0x40000, WRAM = 2 * ROUND, ALL = WRAM + sizeof(sn.wram) + sizeof(sn.sram) };
+	enum { ROUND = 0x40000, WRAM = 2 * ROUND, ALL = WRAM + sizeof(sn.wram) + sizeof(sn.sram) + sizeof(sn.chip) };
 	size_t code = (size_t)(cpu_mips_end - cpu_mips_tables);
 	uint8_t *p;
 
@@ -83,13 +83,17 @@ static uint32_t place(const uint8_t *p, unsigned i)
 	/* memory is told from the rest by the upper bit, which all addresses of the console have */
 	return p && page_mask[i] == 0x1fff && !(a & 0x1fff) && a >> 31 ? a | page_clocks[i] : 0;
 }
-static void cpu_map(void)
+static uint8_t new_map;			/* the program may lie somewhere else now: st.pc must be made anew */
+static void cpu_map(uint32_t first, uint32_t last)
 {
-	for (unsigned i = 0; i < 2048; i++) {
+	new_map = 1;
+	first &= ~3u;
+	last |= 3;
+	for (unsigned i = first; i <= last; i++) {
 		map[i] = place(rd_page[i], i);
 		map[i + 2048] = place(wr_page[i], i);
 	}
-	for (unsigned i = 0; i < 2048; i += 4) {
+	for (unsigned i = first; i <= last; i += 4) {
 		if (map[i] && map[i + 1] == map[i] + 0x2000 && map[i + 2] == map[i] + 0x4000 && map[i + 3] == map[i] + 0x6000)
 			for (unsigned k = 0; k < 4; k++)
 				map[i + k] |= CODE;
@@ -140,6 +144,13 @@ static int32_t quiet(int irq)
 		if (sn.v < end)			/* 2133.2 was set since: it begins once more */
 			n = least(n, until(end, 0));
 	}
+	if (sn.chip_waits) {
+		int32_t in = (int32_t)(sn.chip_at - sn.clock), at = sn.h + in;
+
+		if (in < 8)
+			return 0;
+		n = least(n, in - 8 - 40 * ((at >= 532 ? (at - 532) / 1360 + 1 : 0) - (sn.h >= sn.refresh)));
+	}
 	if (irq && sn.irq_h >= 0 && !sn.irq_flag) {
 		int h = sn.irq_h, late = h > 1364, v = sn.v;
 
@@ -170,7 +181,7 @@ static void catch_up(int32_t n)
 static int nothing_waits_but_math(void)
 {
 	return !(sn.dma_on | sn.dma_wait | sn.hdma_due | sn.hdma_init_due | sn.nmi_edge | sn.nmi_seen | sn.irq_seen) &&
-	       !(sn.irq_flag && !(sn.cpu.p & FI));
+	       !(irq_waits() && !(sn.cpu.p & FI));
 }
 static int nothing_waits(void) { return !sn.math_left && nothing_waits_but_math(); }
 static int may_run(void)
@@ -234,6 +245,7 @@ static void to_raw(void)
 	st.t = tables + (((c->p >> 4 & 3) | (c->d >= CPU_SLOW_D ? 4u : 0)) << CPU_STRIDE);
 	st.cy = (uint32_t)left;
 	st.near = NEAR;
+	new_map = 0;
 }
 
 /* ---------------------------------------------------------------- loops that only wait */
@@ -312,7 +324,7 @@ static void waits(uint32_t a, unsigned n, const uint8_t *got, int32_t before)
 static void c_steps(void)
 {
 	do {
-		if (sn.cpu.waiting && !sn.irq_flag && nothing_waits()) {	/* WAI: many cycles at once */
+		if (sn.cpu.waiting && !irq_waits() && nothing_waits()) {	/* WAI: many cycles at once */
 			int32_t n = quiet(1) - 1;
 
 			if (n >= 6)
@@ -368,7 +380,7 @@ static int idle_wai(void)
 	int32_t round;
 
 	wai_at = at;
-	if (at != was || !sn.irq_flag || !rd_page[at >> 13] || rd_page[at >> 13][at & 8191] != 0xcb || !(round = round_now(&sn.cpu)))
+	if (at != was || !irq_waits() || !rd_page[at >> 13] || rd_page[at >> 13][at & 8191] != 0xcb || !(round = round_now(&sn.cpu)))
 		return 0;
 	st.cy = (uint32_t)left;
 	catch_up(rounds(round, 1));
@@ -526,7 +538,7 @@ static void cpu_c(void)
 
 	catch_up(left - (int32_t)st.cy);
 	asked.pc = 0;
-	if (hdma_between())
+	if (!new_map && hdma_between())
 		return;
 	from_raw(&sn.cpu);
 	while (may_run() && block_move())
@@ -551,11 +563,12 @@ static int touches(uint32_t o, unsigned n, unsigned from, unsigned to) { return 
 static void after(uint32_t a, unsigned n, int changed)
 {
 	left = (int32_t)st.cy;
-	if (changed)			/* perhaps something will happen earlier now, or waits already */
-		left = (nothing_waits() ? quiet(!(st.ifl & FI)) : 0) - LONGEST;
+	if (changed | chip_asked)	/* perhaps something will happen earlier now, or waits already */
+		left = (nothing_waits() && !new_map ? quiet(!(st.ifl & FI)) : 0) - LONGEST;
 	else
 		for (; n--; a++)
 			left -= (int32_t)(rd_page[a >> 13 & 2047] || wr_page[a >> 13 & 2047] ? page_clocks[a >> 13 & 2047] : clocks(a & 0xffffff));
+	chip_asked = 0;
 	st.cy = (uint32_t)left;
 }
 /* in the direct page 16 bits stay in bank 0; the assembly goes on into bank 1, where the same WRAM is */

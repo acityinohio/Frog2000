@@ -5,18 +5,19 @@
  * Sources: the interface itself (libretro.h of libretro-common, MIT licence), and Fullsnes for the clock ("SNES
  * Timings") and the brightness ("SNES PPU Control").  No source of an emulator was read for it.
  *
- * A state is the block sn, with as much battery memory as the cartridge has, behind a short head.  The player's
- * file around it knows game and core and has a checksum; the head is for a state that is not from this version.
+ * A state is the block sn, with as much battery memory as the cartridge has, and what its chip needs, behind a short
+ * head.  The player's file around it knows game and core and has a checksum; the head is for a state that is not from
+ * this version.
  */
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include "libretro.h"
-#include "snes.h"
+#include "chip.h"
 
 #define STATE_MAGIC 0x534e5346u		/* "FSNS" */
 #define ROUND 0x2000u
-#define STATE_VERSION 1u		/* one more whenever snes_t changes: also "abi" in build.sh */
+#define STATE_VERSION 2u		/* one more whenever snes_t changes: also "abi" in build.sh */
 
 typedef struct {
 	uint32_t magic, version, size;	/* size of all of it */
@@ -93,8 +94,8 @@ bool retro_load_game(const struct retro_game_info *g)
 	rom = (uint8_t *)(((uintptr_t)rom_room + 2 * ROUND - 1) & ~(uintptr_t)(ROUND - 1)) -
 	      ((g->size & 0x3ff) == 0x200 ? 512 : 0);
 	memcpy(rom, g->data, g->size);
-	/* no chips yet: say so instead of a black screen.  Only the clock (S-RTC) is nothing a game waits for */
-	if (cart_load(rom, (uint32_t)g->size) || (cart.chip && cart.chip != 5 + 1)) {
+	/* a chip that is not there: say so instead of a black screen.  Only the clock (S-RTC) is nothing a game waits for */
+	if (cart_load(rom, (uint32_t)g->size) || (cart.chip && !chip && cart.chip != 5 + 1)) {
 		retro_unload_game();
 		return false;
 	}
@@ -111,6 +112,7 @@ void retro_unload_game(void)
 	free(rom_room);
 	rom = rom_room = NULL;
 	memset(&cart, 0, sizeof(cart));
+	chip = NULL;
 }
 void retro_reset(void)
 {
@@ -177,9 +179,10 @@ void retro_run(void)
 
 /* ---------------------------------------------------------------- states and memory */
 
+static size_t chip_size(void) { return chip ? chip->state : 0; }
 size_t retro_serialize_size(void)
 {
-	return rom ? sizeof(head_t) + offsetof(snes_t, sram) + cart.sram_size : 0;
+	return rom ? sizeof(head_t) + offsetof(snes_t, sram) + cart.sram_size + chip_size() : 0;
 }
 bool retro_serialize(void *to, size_t n)
 {
@@ -188,7 +191,8 @@ bool retro_serialize(void *to, size_t n)
 	if (!rom || n < h.size)
 		return false;
 	memcpy(to, &h, sizeof(h));
-	memcpy((uint8_t *)to + sizeof(h), &sn, h.size - sizeof(h));
+	memcpy((uint8_t *)to + sizeof(h), &sn, h.size - chip_size() - sizeof(h));
+	memcpy((uint8_t *)to + h.size - chip_size(), sn.chip, chip_size());
 	return true;
 }
 bool retro_unserialize(const void *from, size_t n)
@@ -199,9 +203,12 @@ bool retro_unserialize(const void *from, size_t n)
 		return false;
 	memcpy(&h, from, sizeof(h));
 	if (h.magic != STATE_MAGIC || h.version != STATE_VERSION || h.game != game || h.size != retro_serialize_size() ||
-	    n < h.size || !snes_fits((const uint8_t *)from + sizeof(h)))
+	    n < h.size || !snes_fits((const uint8_t *)from + sizeof(h), (const uint8_t *)from + h.size - chip_size()))
 		return false;
-	memcpy(&sn, (const uint8_t *)from + sizeof(h), h.size - sizeof(h));
+	memcpy(&sn, (const uint8_t *)from + sizeof(h), h.size - chip_size() - sizeof(h));
+	memcpy(sn.chip, (const uint8_t *)from + h.size - chip_size(), chip_size());
+	if (chip && chip->loaded)
+		chip->loaded();
 	snes_map();
 #ifdef PAINTER
 	painter_new();
@@ -216,6 +223,7 @@ void *retro_get_memory_data(unsigned id)
 {
 	switch (rom ? id : ~0u) {
 	case RETRO_MEMORY_SAVE_RAM: return cart.sram_size ? sn.sram : NULL;
+	case RETRO_MEMORY_RTC: return chip && chip->clock_size ? sn.chip + chip->clock_at : NULL;
 	case RETRO_MEMORY_SYSTEM_RAM: return sn.wram;
 	case RETRO_MEMORY_VIDEO_RAM: return sn.vram;
 	default: return NULL;
@@ -225,6 +233,7 @@ size_t retro_get_memory_size(unsigned id)
 {
 	switch (rom ? id : ~0u) {
 	case RETRO_MEMORY_SAVE_RAM: return cart.sram_size;
+	case RETRO_MEMORY_RTC: return chip ? chip->clock_size : 0;
 	case RETRO_MEMORY_SYSTEM_RAM: return sizeof(sn.wram);
 	case RETRO_MEMORY_VIDEO_RAM: return sizeof(sn.vram);
 	default: return 0;

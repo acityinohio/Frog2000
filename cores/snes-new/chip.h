@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * chip.h: how a special chip in the cartridge is connected to the machine.
+ *
+ * A chip is one file, chips/NAME.c, that describes itself in a chip_t called chip_NAME.  build.sh takes all files of that
+ * folder, and cart.c finds the one that a cartridge names; no other file has to know it.  A program without the files in
+ * chips/ still links: its machine has no chips.
+ *
+ * What a chip has to keep to:
+ *
+ * - Memory.  All that changes while a game runs lies in one struct at sn.chip, up to CHIP_MOST bytes and without pointers:
+ *   "state" bytes of it go into a save state.  The memory of the cartridge that the chip shares, or that has a battery, is
+ *   sn.sram, up to SRAM_MOST; it goes into states and into the save file by itself.  Tables that never change, and
+ *   memory for what is worked out in advance, belong to the chip's own file: static, or allocated in begin().
+ * - Time.  sn.clock counts master clocks, 21,477,272 a second, and wraps around: only differences count.  A chip keeps in
+ *   its state how far it is, and run(until) brings it there.  It must make no difference how often run() is called:
+ *   run(a); run(b); and run(b); alone leave the same behind.  So what an instruction of the chip takes too long is
+ *   remembered.  The machine calls run() at the end of the picture and at the clock that the chip has asked for with
+ *   snes_chip_at(): when it raises an interrupt, when it gives memory back, or simply a line later.  read() and write() are
+ *   called with the time in sn.clock, and call run(sn.clock) themselves if they need it.
+ *   run() should be called seldom and do much at once: the console has room for 16 KiB of code.
+ * - An interrupt for the 65816: sn.chip_irq, 1 as long as the chip asks for it.  It is set in run(), read() or write() only,
+ *   and is seen at the next cycle of the 65816 after the call.
+ * - The files of the emulators stay closed (issue 37).  Each file names the descriptions it was written from.
+ */
+#ifndef CHIP_H
+#define CHIP_H
+#include "snes.h"
+
+#define AS_USUAL ((uint8_t *)1)		/* place(): what is there without a chip */
+
+typedef struct {
+	const char *name;
+	uint32_t state;			/* bytes at sn.chip that are used */
+	uint32_t clock_at, clock_size;	/* a part of the state that belongs into the save file: a clock with a battery */
+
+	/* The cartridge is known (cart), nothing else.  May set cart.sram_size (0, or a power of two up to SRAM_MOST) and
+	 * cart.battery, and make tables.  0: this cartridge cannot run.  May be called again with another cartridge. */
+	int (*begin)(void);
+	/* The state after power on (reset 0; sn.chip is all 0) or after the reset button (1). */
+	void (*power)(int reset);
+
+	/* A byte that is no plain memory, for the 65816, DMA and HDMA: a page where place() gave NULL, but not 2100-21FF,
+	 * 4000-43FF and WRAM.  All 24 bits of the address.  read(): the byte, or -1: nobody answers.  write(): what is not
+	 * the chip's is left alone. */
+	int (*read)(uint32_t a);
+	void (*write)(uint32_t a, uint8_t v);
+
+	/* The rest may be NULL. */
+
+	/* Up to this clock.  sn.clock can be a little later already */
+	void (*run)(uint32_t until);
+	/* What the 65816 finds at the 8 KiB from a on (a multiple of 2000h): memory that holds them in one piece, NULL for
+	 * read() and write(), or AS_USUAL.  cart_rom() and sn.sram give such places.  Memory that is given here is read and
+	 * written without asking the chip.  When an answer changes: snes_map_part(). */
+	uint8_t *(*place)(uint32_t a, int write);
+	/* The byte of an interrupt vector (00FFE4-00FFFF), or -1: that of the cartridge. */
+	int (*vector)(uint32_t a);
+	/* DMA or HDMA of this channel (0-7) is about to copy the next n bytes from a on to the picture chip or another port.
+	 * The bytes to copy instead, or NULL: what is there.  They count as copied when they were given.  sn.dma[channel] is as
+	 * it was before them: with DMA, these are the last ones if n is its count (0: 65536).  A picture never ends within a
+	 * DMA, so no state is saved there. */
+	const uint8_t *(*dma)(unsigned channel, uint32_t a, unsigned n);
+	/* The 65816 has just read a, does nothing but read it again and again, and nothing else happens in so many clocks.
+	 * For how many of them will read() surely give the same, and change nothing?  0: it does not know.  May run ahead for
+	 * that if nobody can notice.  (Only the fast processor asks, and it does not yet.) */
+	uint32_t (*silent)(uint32_t a, uint32_t clocks);
+	/* May these bytes be copied to sn.chip?  Only what would lead outside of a table or into a loop without an end. */
+	int (*fits)(const void *state);
+	/* A state was loaded; what was worked out from the old one is void. */
+	void (*loaded)(void);
+} chip_t;
+
+extern const chip_t *chip;		/* the one in this cartridge, or NULL */
+
+/* so many bytes into the program of the cartridge, as the 65816 would find it there: small ones repeat */
+const uint8_t *cart_rom(uint32_t offset);
+/* place() answers differently now for the addresses from first to last (24 bits).  Costs time for each 8 KiB */
+void snes_map_part(uint32_t first, uint32_t last);
+/* Call run() at this clock.  Only one can wait: a new one takes the place of the old one, and when it comes, it is over.  One
+ * that has passed comes at once.  A reset forgets it, and sn.clock begins at 0 again, before power() is called */
+void snes_chip_at(uint32_t clock);
+void snes_chip_never(void);
+#endif

@@ -25,6 +25,9 @@ typedef struct {
 #endif
 
 #if defined(BUS_R) && !defined(CPU_CODE)	/* the code, once, for whoever has a bus */
+#ifndef BUS_VECTOR
+#define BUS_VECTOR(a) BUS_R(a)		/* of an interrupt */
+#endif
 #define CPU_CODE
 
 enum { FC = 1, FZ = 2, FI = 4, FD = 8, FX = 16, FM = 32, FV = 64, FN = 128 };
@@ -320,8 +323,8 @@ static void rtake(ref_t *c, int kind)
 	rpush(c, (uint8_t)(c->e && kind < 2 ? c->p & ~FX : c->p));
 	c->p = (uint8_t)((c->p | FI) & ~FD);
 	c->pb = 0;
-	c->pc = BUS_R(v);
-	c->pc |= (uint16_t)(BUS_R(v + 1u) << 8);
+	c->pc = BUS_VECTOR(v);
+	c->pc |= (uint16_t)(BUS_VECTOR(v + 1u) << 8);
 }
 static inline void ref_interrupt(ref_t *c, int kind)
 {

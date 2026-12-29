@@ -68,7 +68,7 @@ int32_t cpu_round(const ref_t *c, const struct pages *pages)
 	mdr = sn.mdr;
 	for (int i = 0; i < ROUND_MOST && !other; i++) {
 		if (now.waiting) {		/* an interrupt that is not allowed ends WAI all the same: as in step() */
-			if (!sn.irq_flag)
+			if (!(sn.irq_flag | sn.chip_irq))
 				return 0;
 			now.waiting = 0;
 			took += 12;

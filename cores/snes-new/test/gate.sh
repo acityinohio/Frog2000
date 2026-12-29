@@ -21,6 +21,7 @@ QEMU=${QEMU:-$TOP/build/in/qemu-pr/inst/bin/qemu-mipsel}
 [ -f "$LRINC/libretro.h" ] || { echo "libretro.h is missing: sh cores/snes-new/build.sh gets it"; exit 1; }
 I="-I$SRC -I$LRINC -I$TOP/lib/include"; W="-Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime"
 CORE="$SRC/libretro.c $SRC/machine.c $SRC/cart.c $SRC/ppu_ports.c $SRC/ppu.c $SRC/apu.c $SRC/dsp.c"
+CHIPS=$(for f in "$SRC"/chips/*.c; do [ ! -f "$f" ] || echo "$f"; done); CORE="$CORE $CHIPS"
 HARNESS="$TOP/tools/pr-run.c $TOP/lib/src/frog_coreopts.c"
 QUIET="-w -DPR_CORE=\"snes-new\""
 rm -f "$G/new" "$G/battery-new"
@@ -63,6 +64,8 @@ P
 		rm -rf "$G/o"; mkdir -p "$G/o"
 		F="$(core_flags O2) $QUIET $I -I$G -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND"
 		for f in libretro machine cart ppu_ports round painter sound; do X=$X sh "$SRC/layout/cc.sh" "$G/o/$f.o" "$SRC/$f.c" $F & done
+		for f in $CHIPS; do X=$X sh "$SRC/layout/cc.sh" "$G/o/$(basename "$f" .c).o" "$f" $F & done
+		for f in "$SRC"/chips/*.S; do [ ! -f "$f" ] || "${X}gcc" $F -c "$f" -o "$G/o/$(basename "$f" .S)_S.o" & done
 		"${X}gcc" $F -c "$G/cpu_mips.S" -o "$G/o/cpu_mips.o" &
 		"${X}gcc" $F -c "$SRC/painter_mips.S" -o "$G/o/painter_mips.o" &
 		wait

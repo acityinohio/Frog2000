@@ -12,7 +12,8 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `cpu_mips.h` | puts it into the machine: which work goes to C, and when |
 | `round.c`, `round.h` | does one round of a loop on a copy of the registers, to find out whether it only waits |
 | `machine.c` | time, the bus, interrupts, DMA and HDMA, the registers of the processor's chip |
-| `cart.c` | what kind of cartridge a file is, and where its memory lies |
+| `cart.c` | what kind of cartridge a file is, which chip it has, and where its memory lies |
+| `chip.h`, `chips/` | how a special chip is connected to the machine, and one file for each of them |
 | `ppu_ports.c` | the ports of the picture chip |
 | `ppu.c` | draws a line of the picture: backgrounds, sprites, windows, colour math |
 | `painter.c` | the fast painter: gives the same picture as `ppu.c` |
@@ -191,6 +192,18 @@ A plain picture needs 1 to 3 ms, one that mixes two screens 5 to 7. The slowest 
 
 **The sound still has to be heard on a console.** Nothing here was measured or heard there.
 
+## Special chips
+
+A chip in the cartridge is one file in `chips/`, connected only through `chip.h`, which says what it has to keep to. In short:
+
+- **On the bus:** for every 8 KiB the chip says whether there is plain memory (`place()`), or whether it wants to be asked for each byte (`read()`, `write()`). Processor, DMA and HDMA all go the same way. What the processor finds at an address can change at any time, also under the running program.
+- **Time:** the chip is behind most of the time, and catches up when somebody looks at it, at the end of a picture, and at one clock that it can name in advance (`snes_chip_at()`). How often it is asked must make no difference. So the 65816 in assembly keeps running in long stretches, and the chip runs in long stretches, too.
+- **Interrupts:** a line that the chip holds (`sn.chip_irq`), and vectors of its own.
+- **DMA:** a chip can give other bytes for a copy than those in the memory.
+- **States and saves:** one struct in `sn.chip`, memory with a battery in `sn.sram`, a clock with a battery behind it in the save file.
+
+The core with no chip in the cartridge pays for this only where it is slow already.
+
 ## States and battery saves
 
 - A state is a short head and a copy of the block in `snes.h`: 264,064 bytes and the battery memory. States of the present core cannot be loaded, and the other way round. The head has a number for that, and `build.sh` writes one from 1001 on for the player, which checks it, too.
@@ -219,4 +232,4 @@ A plain picture needs 1 to 3 ms, one that mixes two screens 5 to 7. The slowest 
 - The automatic reading of the controllers always begins at dot 74.5. On the console it moves with every picture.
 - The two dots 153 at which the console misses an interrupt are not done.
 - Picture memory is closed while a line is drawn, as described. The memory of the sprites and of the colours is not closed: the descriptions are vague there.
-- No extra chips. A game with one is refused, so the player says so instead of showing a black screen. The exception is the clock S-RTC: such a game starts, but finds no clock.
+- No extra chips yet; the place for them is there (`chip.h`). A game with one is refused, so the player says so instead of showing a black screen. The exception is the clock S-RTC: such a game starts, but finds no clock.

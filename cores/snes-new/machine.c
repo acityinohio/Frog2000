@@ -18,7 +18,7 @@
  */
 #include <stddef.h>
 #include <string.h>
-#include "snes.h"
+#include "chip.h"
 
 #ifndef CPU_ASM
 snes_t sn;
@@ -35,20 +35,29 @@ static void bus_idle(void);
 #define BUS_R(a) bus_read(a)
 #define BUS_W(a, v) bus_write(a, v)
 #define BUS_IDLE() bus_idle()
+static uint8_t bus_vector(uint32_t a)		/* of an interrupt: a chip may have its own */
+{
+	uint8_t v = bus_read(a);
+	int other = chip && chip->vector ? chip->vector(a) : -1;
+
+	return other < 0 ? v : (sn.mdr = (uint8_t)other);
+}
+#define BUS_VECTOR(a) bus_vector(a)
+static int irq_waits(void) { return sn.irq_flag | sn.chip_irq; }
 #include "cpu.h"
 
 /* ---------------------------------------------------------------- the memory map */
 
-static void cpu_map(void), cpu_clocks(void);
+static void cpu_map(uint32_t first, uint32_t last), cpu_clocks(void);
 static void clocks_of_pages(void)
 {
 	/* the upper half of the banks from 80 on, and the banks from C0 on, can be fast */
 	for (uint32_t i = 0; i < 2048; i++)
 		page_clocks[i] = i >= 1024 && i & 0x204 && sn.memsel & 1 ? 6 : 8;
 }
-void snes_map(void)
+static void map_pages(uint32_t first, uint32_t last)
 {
-	for (uint32_t i = 0; i < 2048; i++) {
+	for (uint32_t i = first; i <= last; i++) {
 		uint32_t a = i << 13;
 
 		rd_page[i] = cart_place(a, 0);
@@ -57,8 +66,17 @@ void snes_map(void)
 		if (cart.sram_size && cart.sram_size < 0x2000 && rd_page[i] == sn.sram)
 			page_mask[i] = (uint16_t)(cart.sram_size - 1);
 	}
+}
+void snes_map(void)
+{
+	map_pages(0, 2047);
 	clocks_of_pages();
-	cpu_map();
+	cpu_map(0, 2047);
+}
+void snes_map_part(uint32_t first, uint32_t last)
+{
+	map_pages(first >> 13, last >> 13);
+	cpu_map(first >> 13, last >> 13);
 }
 static unsigned clocks(uint32_t a)	/* of a page without memory of its own */
 {
@@ -96,12 +114,18 @@ unsigned snes_dot(void)		/* two dots of a line take 6 clocks, all others 4 */
 }
 
 /* The next clock of this line at which something happens.  Whatever changes what is asked here calls it again: a new
- * line, 2133, 4200, 4207-A, 420C. */
+ * line, 2133, 4200, 4207-A, 420C, a chip. */
 static inline int32_t sooner(int32_t t, int32_t at) { return at > sn.h && at < t ? at : t; }
+static int32_t behind;			/* pass_far(): sn.h has still to go so far until it is where sn.clock is */
 static void plan(void)
 {
 	int32_t t = sooner(line_clocks(), sn.refresh);
 
+	if (sn.chip_waits) {
+		int32_t in = (int32_t)(sn.chip_at - sn.clock) + behind;
+
+		t = sooner(t, sn.h + (in < 1 ? 1 : in > 4000 ? 4000 : in));
+	}
 	if (sn.irq_h >= 0)
 		t = sooner(sooner(t, sn.irq_h), sn.irq_h - line_clocks());
 	if (!sn.vblank) {
@@ -112,6 +136,18 @@ static void plan(void)
 	if (sn.v == vblank_line())
 		t = sooner(sooner(sooner(t, H_NMI), H_OAM), H_JOY);
 	sn.next = t;
+}
+
+void snes_chip_at(uint32_t clock)
+{
+	sn.chip_at = clock;
+	sn.chip_waits = 1;
+	plan();
+}
+void snes_chip_never(void)
+{
+	sn.chip_waits = 0;
+	plan();
 }
 
 static void irq_plan(void)
@@ -212,6 +248,11 @@ static void happens(int32_t t)
 		if (v >= 0 && (!(sn.nmitimen & 0x20) || v == sn.vtime))
 			sn.irq_flag = 1;
 	}
+	if (sn.chip_waits && (int32_t)(sn.clock - (uint32_t)behind - sn.chip_at) >= 0) {
+		sn.chip_waits = 0;
+		if (chip && chip->run)
+			chip->run(sn.clock - (uint32_t)behind);
+	}
 }
 
 static void pass_far(int32_t n);
@@ -243,12 +284,14 @@ static void pass_far(int32_t n)
 			if (sn.joy_busy)
 				sn.joy_end -= 40;
 		}
+		behind = n;
 		if (sn.h == line_clocks())
 			new_line();
 		else
 			happens(sn.h);
 		plan();
 	}
+	behind = 0;
 }
 
 /* ---------------------------------------------------------------- DMA */
@@ -261,13 +304,33 @@ static int no_a_bus(uint32_t a)		/* what the A side of a copy cannot reach */
 		return 0;
 	return (o >= 0x2100 && o < 0x2200) || (o >= 0x4000 && o < 0x4210) || (o >= 0x4300 && o < 0x4380);
 }
+static int cpu_register(uint32_t a) { return !(a & 0x400000) && (a & 0xfc00) == 0x4000; }
 static uint8_t b_read(unsigned port);
 static void b_write(unsigned port, uint8_t v);
 static uint8_t cpu_reg_read(unsigned o);
 static void cpu_reg_write(unsigned o, uint8_t v);
 
+static uint8_t chip_asked;		/* it may have asked for an interrupt or for time, or have changed the map */
+/* what a chip gives for a byte that is no plain memory; -1: nobody answers */
+static int chip_read(uint32_t a)
+{
+	if (!chip)
+		return -1;
+	chip_asked = 1;
+	return chip->read(a);
+}
+static void chip_write(uint32_t a, uint8_t v)
+{
+	if (chip) {
+		chip_asked = 1;
+		chip->write(a, v);
+	}
+}
+
 static void copy_byte(const dma_t *d, uint32_t a, unsigned port)
 {
+	const uint8_t *q;
+	int other;
 	uint8_t *p, v;
 	int wram = (a & 0xfe0000) == 0x7e0000 || (!(a & 0x400000) && (a & 0xffff) < 0x2000);
 
@@ -275,11 +338,17 @@ static void copy_byte(const dma_t *d, uint32_t a, unsigned port)
 		v = port == 0x80 && wram ? sn.mdr : b_read(port);
 		if ((p = wr_page[a >> 13]) != NULL)
 			p[a & page_mask[a >> 13]] = v;
+		else if (!no_a_bus(a) && !cpu_register(a))
+			chip_write(a, v);
 	} else {
-		if ((p = rd_page[a >> 13]) != NULL)
+		if (chip && chip->dma && (q = chip->dma((unsigned)(d - sn.dma), a, 1)) != NULL)
+			v = *q;
+		else if ((p = rd_page[a >> 13]) != NULL)
 			v = p[a & page_mask[a >> 13]];
-		else if (no_a_bus(a) || (a & 0xffff) < 0x4210 || (a & 0xffff) >= 0x4220)
+		else if (no_a_bus(a))
 			v = sn.mdr;
+		else if (!cpu_register(a) || (a & 0xffff) >= 0x4220)
+			v = (other = chip_read(a)) < 0 ? sn.mdr : (uint8_t)other;
 		else
 			v = cpu_reg_read(a & 0xffff);
 		if (!(port == 0x80 && wram))
@@ -296,10 +365,13 @@ static uint8_t table_byte(dma_t *d)
 {
 	uint32_t a = (uint32_t)d->bank << 16 | d->table++;
 	const uint8_t *p = rd_page[a >> 13];
+	int other;
 
 	pass(8);
 	if (p)
 		sn.mdr = p[a & page_mask[a >> 13]];
+	else if (!no_a_bus(a) && !cpu_register(a) && (other = chip_read(a)) >= 0)
+		sn.mdr = (uint8_t)other;
 	return sn.mdr;
 }
 /* the next entry of the table: its count, and in indirect mode the address of its data */
@@ -350,7 +422,8 @@ static unsigned hdma_active(void)	/* a bit for each channel that is not over for
  * passes at once.  Gives 0, and has done nothing, if it is not that simple */
 static int hdma_simple(unsigned on)
 {
-	const uint8_t *from[8];
+	const uint8_t *from[8], *other;
+	uint32_t at[8];
 	int32_t clocks = 8;
 
 	for (unsigned left = on, i = 0; left; left >>= 1, i++) {
@@ -362,6 +435,7 @@ static int hdma_simple(unsigned on)
 		if (d->param & 0x80 || d->port + offset[d->param & 7][3] > 0x32 || !rd_page[a >> 13] || page_mask[a >> 13] != 0x1fff || (a & 0x1fff) > 0x1ffc)
 			return 0;
 		from[i] = rd_page[a >> 13] + (a & 0x1fff);
+		at[i] = a;
 		clocks += 8 * unit[d->param & 7];
 	}
 	if (sn.joy_busy || sn.h + clocks >= sn.next)
@@ -375,6 +449,8 @@ static int hdma_simple(unsigned on)
 
 		if (!(left & 1) || !d->transfer)
 			continue;
+		if (chip && chip->dma && (other = chip->dma(i, at[i], (unsigned)n)) != NULL)
+			from[i] = other;
 		if (d->param & 0x40)
 			d->count = (uint16_t)(d->count + n);
 		else
@@ -433,7 +509,8 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 {
 	uint32_t a = (uint32_t)d->bank << 16 | d->a, in = a & 0x1fff;
 	const uint8_t *p = rd_page[a >> 13], *o = offset[d->param & 7];
-	int step = d->param & 8 ? 0 : d->param & 0x10 ? -1 : 1, room = (int)(sn.next - sn.h - 1) / 8;
+	int step = d->param & 8 ? 0 : d->param & 0x10 ? -1 : 1, room = (int)(sn.next - sn.h - 1) / 8, by;
+	const uint8_t *other;
 	unsigned n = d->count ? d->count : 0x10000, i = 0;
 
 	if (d->param & 0x80 || d->port + o[3] > 0x32 || !p || page_mask[a >> 13] != 0x1fff || sn.joy_busy || room <= 0)
@@ -445,11 +522,16 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	if (step < 0 && n > in + 1)
 		n = in + 1;
 	p += in;
-	if (d->port == 0x18 && (d->param & 7) == 1 && step > 0 && !(k & 1))
+	by = step;
+	if (chip && chip->dma && (other = chip->dma((unsigned)(d - sn.dma), a, n)) != NULL) {
+		p = other;
+		by = 1;
+	}
+	if (d->port == 0x18 && (d->param & 7) == 1 && by > 0 && !(k & 1))
 		i = ppu_words(p, n);
-	for (p += i; i < n; i++, p += step)
+	for (p += i; i < n; i++, p += by)
 		ppu_write((unsigned)d->port + o[(k + i) & 3], *p);
-	sn.mdr = p[-step];
+	sn.mdr = p[-by];
 	sn.clock += 8 * n;
 	sn.h += (int32_t)(8 * n);
 	d->a = (uint16_t)(d->a + step * (int)n);
@@ -721,7 +803,7 @@ static void cycle(unsigned n)
 	if (sn.dma_wait | sn.dma_on | sn.hdma_due | sn.hdma_init_due)
 		bus_free(n);
 	sn.nmi_seen = sn.nmi_edge;
-	sn.irq_seen = sn.irq_flag && !(sn.cpu.p & FI);
+	sn.irq_seen = irq_waits() && !(sn.cpu.p & FI);
 	if (sn.math_left)
 		math_cycle();
 	pass((int32_t)n);
@@ -730,18 +812,21 @@ static uint8_t bus_read(uint32_t a)
 {
 	const uint8_t *p = rd_page[a >> 13];
 	unsigned o = a & 0xffff;
+	int other;
 
 	if (p) {
 		cycle(page_clocks[a >> 13]);
 		return sn.mdr = p[a & page_mask[a >> 13]];
 	}
 	cycle(clocks(a));
-	if (a & 0x400000)
-		return sn.mdr;
-	if (o >= 0x2100 && o < 0x2200)
-		return sn.mdr = b_read(o & 0xff);
-	if (o >= 0x4000 && o < 0x4400)
-		return sn.mdr = cpu_reg_read(o);
+	if (!(a & 0x400000)) {
+		if (o >= 0x2100 && o < 0x2200)
+			return sn.mdr = b_read(o & 0xff);
+		if (o >= 0x4000 && o < 0x4400)
+			return sn.mdr = cpu_reg_read(o);
+	}
+	if ((other = chip_read(a)) >= 0)
+		sn.mdr = (uint8_t)other;
 	return sn.mdr;
 }
 static void bus_write(uint32_t a, uint8_t v)
@@ -753,12 +838,12 @@ static void bus_write(uint32_t a, uint8_t v)
 	sn.mdr = v;
 	if (p)
 		p[a & page_mask[a >> 13]] = v;
-	else if (a & 0x400000)
-		;
-	else if (o >= 0x2100 && o < 0x2200)
+	else if (!(a & 0x400000) && o >= 0x2100 && o < 0x2200)
 		b_write(o & 0xff, v);
-	else if (o >= 0x4000 && o < 0x4400)
+	else if (!(a & 0x400000) && o >= 0x4000 && o < 0x4400)
 		cpu_reg_write(o, v);
+	else
+		chip_write(a, v);
 }
 static void bus_idle(void) { cycle(6); }
 
@@ -773,7 +858,7 @@ static void step(void)
 		return;
 	}
 	if (c->waiting) {
-		if (!sn.nmi_edge && !sn.irq_flag) {
+		if (!sn.nmi_edge && !irq_waits()) {
 			cycle(6);
 			return;
 		}
@@ -799,7 +884,7 @@ static void step(void)
 #ifdef CPU_ASM
 #include "cpu_mips.h"
 #else
-static void cpu_map(void) { }
+static void cpu_map(uint32_t first, uint32_t last) { (void)first; (void)last; }
 static void cpu_clocks(void) { }
 static void cpu_frame(void) { }
 #endif
@@ -813,10 +898,12 @@ void snes_frame(void)
 		step();
 	ppu_finish();
 	apu_finish();
+	if (chip && chip->run)
+		chip->run(sn.clock);
 }
 
 /* everything but the memories; those of the sound side begin anew, too */
-static void start(void)
+static void start(int reset)
 {
 	ref_t *c = &sn.cpu;
 
@@ -833,6 +920,8 @@ static void start(void)
 	sn.refresh = 538;
 	ppu_power();
 	apu_power();
+	if (chip)
+		chip->power(reset);
 	snes_map();
 	plan();
 	c->e = 1;
@@ -852,9 +941,9 @@ void snes_power(void)
 {
 	memset(&sn, 0, sizeof(sn));
 	memset(sn.wram, 0x55, sizeof(sn.wram));
-	start();
+	start(0);
 }
-void snes_reset(void) { start(); }
+void snes_reset(void) { start(1); }
 
 /* ---------------------------------------------------------------- states */
 
@@ -862,7 +951,7 @@ static int outside(int64_t x, int64_t low, int64_t high) { return x < low || x >
 
 /* Could this be a copy of sn?  Only what would lead outside of a table, or into a loop without an end; the rest
  * cannot harm, and the player's file has a checksum. */
-int snes_fits(const void *state)
+int snes_fits(const void *state, const void *chip_state)
 {
 	const uint8_t *from = state;
 	snes_t *no = NULL;		/* only for the sizes */
@@ -905,5 +994,5 @@ int snes_fits(const void *state)
 		IN(dsp.v[i].start, 0, 5);
 	}
 #undef IN
-	return !bad;
+	return !bad && !(chip && chip->fits && !chip->fits(chip_state));
 }

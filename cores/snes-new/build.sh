@@ -46,9 +46,15 @@ c) S="apu dsp" ;;
 *) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
 esac
 F="$(core_flags O2) ${DEFS:-}"
-for f in libretro machine cart ppu_ports $R $P $S; do
+# the special chips of the cartridges (chip.h): all C and assembly in chips/ is in the core
+for f in "$HERE"/chips/*.S; do
+	# shellcheck disable=SC2046
+	[ ! -f "$f" ] || "${X}gcc" $(core_flags O2) -I"$HERE" -c "$f" -o "$T/$(basename "$f" .S)_S.o"
+done
+for f in libretro machine cart ppu_ports $R $P $S $(cd "$HERE" && ls chips/*.c 2> /dev/null); do
+	f=${f%.c}
 	# shellcheck disable=SC2086
-	X=$X sh "$HERE/layout/cc.sh" "$T/$f.o" "$HERE/$f.c" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC"
+	X=$X sh "$HERE/layout/cc.sh" "$T/${f#chips/}.o" "$HERE/$f.c" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC"
 done
 "${X}ar" rcs "$T/core.a" "$T"/*.o
 rm -f "$OUT/cores/$NAME.order"
