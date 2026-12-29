@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 """test/cost.py [--at F] [--frames N] [--script FILE] [--functions] GAME...: what a picture costs in the simple and in the fast core.
 
-Milliseconds a picture on the console, from the model in docs/hardware.md (instructions, misses of both caches, loads
-and stores apart), not measured on one.  N/2 pictures after picture F count.  The parts:
+Milliseconds a picture on the console, from the model in docs/hardware.md (instructions, misses of both caches, lines
+written back), not measured on one.  N/2 pictures after picture F count.  The parts:
 
   processor   the 65816, the time, DMA and HDMA, registers (machine.c, cpu.h, cpu_mips); of it, the assembly alone
   picture     ppu.c or painter.c
@@ -65,7 +65,7 @@ def build(cpu):
 
 
 def ms(c):
-    return (1.71 * c[0] + 137.2 * c[1] + 181 * c[2] + 63.7 * c[3]) / 918000
+    return (1.65 * c[0] + 171 * c[1] + 108 * c[2] + 41 * c[3] + 141 * c[4]) / 918000
 
 
 def main():
@@ -103,7 +103,10 @@ def main():
             s = {"processor": 0, "sound": 0, "picture": 0, "other": 0, "assembly": 0}
             if a.functions and cpu == "asm":
                 print(t)
-            for m in re.finditer(r"^P (\S+) +[\d.]+ ms +(\d+) insns +(\d+) code +(\d+) load +(\d+) store$", t, re.M):
+            rows = list(re.finditer(r"^P (\S+) +[\d.]+ ms +(\d+) insns +(\d+) code +(\d+) load +(\d+) store +(\d+) back$", t, re.M))
+            if not rows:
+                raise SystemExit("cost-by-function.c counted nothing, or writes its lines in another way\n" + t[-500:])
+            for m in rows:
                 c = ms([int(x) for x in m.groups()[1:]])
                 if m[1] == "in_assembly":
                     s["assembly"] += c

@@ -107,7 +107,7 @@ Each instruction has its place in a table, and there is a table for each width o
 
 This comparison found two mistakes in the C version, both repaired. When a DMA was started just where HDMA begins in a line, and no channel had HDMA, the processor paused for some clocks for nothing. And when a program changed from 239 to 224 lines after line 225, lines below the picture were drawn, over other memory.
 
-**What it costs**, from the model in `docs/hardware.md`, not measured on a console, mean of a picture of 27 free games while nothing was drawn: processor, time, DMA, HDMA and registers need 10.5 ms with the 65816 in C and 3.2 ms with it in assembly, 0.35 ms of it in the assembly itself. What is left is the C code around it, mostly because it does not fit into the instruction cache together. Programs with HDMA in every line gain least (`moonbase` 8.7 ms, `kannagi` 10.4 ms, `dizworld` 12.3 ms). That is work for the next parts.
+**What it costs** is in the table under "The fast painter": processor, time, DMA, HDMA and registers need 11.5 ms a picture in 27 free games with the 65816 in C and 4.1 ms with it in assembly, 0.4 ms of it in the assembly itself. What is left is the C code around it, mostly because it does not fit into the instruction cache together. Programs with HDMA in every line gain least (`moonbase` 11.4 ms, `kannagi` 12.9 ms, `dizworld` 14.5 ms), and those that ask the sound side again and again gain nothing. That is work for the next parts.
 
 One known difference: a program that runs on over the end of one memory into another without a jump, at 1FFF, 7FFF or FFFF. The assembly reads on in the first one. No game is known that does it.
 
@@ -125,11 +125,11 @@ One known difference: a program that runs on over the end of one memory into ano
 
 | | simple | fast | simple, 40 games | fast, 40 games |
 |---|--:|--:|--:|--:|
-| picture | 114.2 | 4.7 | 96.2 | 4.2 |
-| processor, time, DMA, HDMA and registers | 11.7 | 3.6 | 19.9 | 12.0 |
-| sound, only in C so far | | 10.5 | | 22.1 |
+| picture | 109.1 | 4.6 | 92.5 | 4.2 |
+| processor, time, DMA, HDMA and registers | 11.5 | 4.1 | 20.5 | 13.9 |
+| sound, only in C so far | | 11.3 | | 25.3 |
 
-A plain picture needs 1 to 3 ms, one that mixes two screens 6 to 10. The slowest free ones are `smalltext` (30 ms: 512 dots and interlace in every line), `astrohawk` and `tchouv2` (11 and 9 ms).
+A plain picture needs 1 to 3 ms, one that mixes two screens 6 to 10. The slowest free ones are `smalltext` (28 ms: 512 dots and interlace in every line), `astrohawk` and `tchouv2` (10 and 9 ms).
 
 ## States and battery saves
 
