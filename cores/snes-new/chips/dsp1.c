@@ -5,11 +5,13 @@
  * It is a processor of NEC with a program inside.  That program is not in the game and not ours to give, so its commands are
  * rebuilt here.
  *
- * Sources: Fullsnes, "SNES Cart DSP-n/ST010/ST011": where the chip lies, its two ports, the names of the commands, 80 behind
- * a finished one.  SnesLab, one page for nearly every command: which numbers go in and come out, and how long it takes.  How
- * the numbers are scaled and cut stands in neither.  It was measured: a small program of our own sent commands to the present
- * core, which was run and not read, and noted the answers (test/dsp1.py).  No source of an emulator and no program or table
- * of the chip was read.  Whether the chip on a console gives the same in the last digit was not checked.
+ * Sources: Fullsnes, "SNES Cart DSP-n/ST010/ST011": where the chip lies, its two ports, 80 behind a finished command.
+ * SnesLab, one page for nearly every command: which numbers go in and come out, and the time of the whole.  How the numbers are
+ * scaled and cut stands in neither.  It was measured: a small program of our own sent commands to the present core, which was run
+ * and not read, and noted the answers (test/dsp1.py).  After that, with the owner's yes, Nintendo's "SNES Development Manual",
+ * book II, section 3, was read for facts: the time after each single number, and what 0E means.  Its formulas agree with what
+ * was measured.  No source of an emulator and no program or table of the chip was read.  Whether the chip on a console gives
+ * the same in the last digit was not checked.
  *
  * Numbers have 16 bits.  Fractions stand for -1 to 1 (8000 to 7FFF), angles for a full turn (0 to FFFF), and what may become
  * large is a fraction and an exponent.
@@ -300,8 +302,9 @@ static void target(int h, int v, int16_t *out)	/* 0E: the place on the ground un
 	h = mul(cut(h * 256), side);
 	v = mul(cut(v * 256), depth);
 	out[0] = (int16_t)(w->cx + mul(h, w->cos_a) + mul(v, -w->sin_a));
-	/* As measured.  0A and 06 say + for the sine, and all three should mean the same view: perhaps a mistake of the present core */
-	out[1] = (int16_t)(w->cy - mul(h, w->sin_a) + mul(v, w->cos_a));
+	/* Not as measured: the present core takes the sine away here.  But this is the place that the screen shows there (the
+	 * manual), so 06 has to lead back to it, and 0A has to draw it there.  With + both do, for every direction */
+	out[1] = (int16_t)(w->cy + mul(h, w->sin_a) + mul(v, w->cos_a));
 }
 
 /* 06: where a point in space is on the screen, and how large something is there (0100: as large as it is) */
@@ -342,17 +345,37 @@ static void project(const int16_t *in, int16_t *out)
 	out[2] = (int16_t)scale(m, e - 7);
 }
 
-/* so many numbers go in and come out; cycles of the chip */
-static const struct { uint8_t in, out; uint16_t cycles; } kind[64] = {
-	/* 00 */ { 2, 1, 26 }, { 4, 0, 164 }, { 7, 4, 892 }, { 3, 3, 44 }, { 2, 2, 59 }, { 4, 0, 164 }, { 3, 3, 627 }, { 1, 1, 0 },
-	/* 08 */ { 3, 2, 34 }, { 3, 3, 45 }, { 1, 4, 433 }, { 3, 1, 36 }, { 3, 2, 64 }, { 3, 3, 45 }, { 2, 2, 228 }, { 1, 1, 0 },
-	/* 10 */ { 2, 2, 98 }, { 4, 0, 164 }, { 7, 4, 892 }, { 3, 3, 44 }, { 6, 3, 444 }, { 4, 0, 164 }, { 3, 3, 627 }, { 1, 1, 0 },
-	/* 18 */ { 4, 1, 38 }, { 3, 3, 45 }, { 1, 4, 433 }, { 3, 1, 36 }, { 6, 3, 147 }, { 3, 3, 45 }, { 2, 2, 228 }, { 1, 1, 0 },
-	/* 20 */ { 2, 1, 26 }, { 4, 0, 164 }, { 7, 4, 892 }, { 3, 3, 44 }, { 2, 2, 59 }, { 4, 0, 164 }, { 3, 3, 627 }, { 1, 1, 0 },
-	/* 28 */ { 3, 1, 156 }, { 3, 3, 45 }, { 1, 4, 433 }, { 3, 1, 36 }, { 3, 2, 64 }, { 3, 3, 45 }, { 2, 2, 228 }, { 1, 1, 0 },
-	/* 30 */ { 2, 2, 98 }, { 4, 0, 164 }, { 7, 4, 892 }, { 3, 3, 44 }, { 6, 3, 444 }, { 4, 0, 164 }, { 3, 3, 627 }, { 1, 1, 0 },
-	/* 38 */ { 4, 1, 38 }, { 3, 3, 45 }, { 1, 4, 433 }, { 3, 1, 36 }, { 6, 3, 147 }, { 3, 3, 45 }, { 2, 2, 228 }, { 1, 1, 0 },
+/* So many numbers go in and come out, and so many cycles pass after each of them until the next one can go (the manual).  The
+ * tests, 07 and 0F, are not described */
+static const struct { uint8_t in, out; uint16_t wait[11]; } kinds[] = {
+	/* 00 20 */ { 2, 1, { 12, 4, 4 } },
+	/* 01 05 */ { 4, 0, { 13, 4, 4, 137 } },
+	/* 02    */ { 7, 4, { 11, 2, 2, 3, 3, 4, 839, 2, 10, 5, 5 } },
+	/* 03    */ { 3, 3, { 13, 4, 7, 5, 5, 4 } },
+	/* 04 24 */ { 2, 2, { 12, 34, 3, 4 } },
+	/* 06    */ { 3, 3, { 12, 4, 596, 3, 2, 4 } },
+	/* 08    */ { 3, 2, { 14, 4, 4, 2, 4 } },
+	/* 18 38 */ { 4, 1, { 12, 4, 4, 8, 4 } },
+	/* 28    */ { 3, 1, { 15, 4, 127, 4 } },
+	/* 09 0D */ { 3, 3, { 14, 4, 7, 5, 5, 4 } },
+	/* 0A    */ { 1, 4, { 211, 3, 3, 3, 200 } },
+	/* 0B    */ { 3, 1, { 15, 4, 7, 4 } },
+	/* 0C 2C */ { 3, 2, { 12, 3, 37, 2, 4 } },
+	/* 1C 3C */ { 6, 3, { 13, 3, 2, 2, 2, 107, 6, 2, 4 } },
+	/* 0E    */ { 2, 2, { 11, 203, 4, 4 } },
+	/* 10 30 */ { 2, 2, { 13, 73, 2, 4 } },
+	/* 14 34 */ { 6, 3, { 14, 2, 2, 2, 2, 406, 2, 4, 4 } },
+	/* 07 0F */ { 1, 1, { 0, 0 } },
 };
+static const uint8_t kind_of[64] = {
+	/* 00 */ 0, 1, 2, 3, 4, 1, 5, 17, 6, 9, 10, 11, 12, 9, 14, 17,
+	/* 10 */ 15, 1, 2, 3, 16, 1, 5, 17, 7, 9, 10, 11, 13, 9, 14, 17,
+	/* 20 */ 0, 1, 2, 3, 4, 1, 5, 17, 8, 9, 10, 11, 12, 9, 14, 17,
+	/* 30 */ 15, 1, 2, 3, 16, 1, 5, 17, 7, 9, 10, 11, 13, 9, 14, 17,
+};
+#define KIND(c) kinds[kind_of[c]]
+#define AFTER_COMMAND 6
+#define AFTER_LINES 7			/* 0A is over */
 
 /* All numbers of a command are there.  The first digit says which matrix, or a variant; what has no name in the descriptions
  * does the same as another command (measured) */
@@ -420,9 +443,9 @@ static void work(void)
 
 /* ---------------------------------------------------------------- the ports */
 
-static void takes_time(void)		/* 7.6 MHz beside 21.477 MHz */
+static void takes(unsigned cycles)	/* 7.6 MHz beside 21.477 MHz */
 {
-	D->ready = sn.clock + kind[D->command].cycles * 723u / 256;
+	D->ready = sn.clock + cycles * 723u / 256;
 	D->busy = 1;
 }
 static int is_busy(void)
@@ -443,7 +466,7 @@ static void rest(void)			/* 80 in the port is no command, so who reads too far s
  */
 static void go_on(int written)
 {
-	unsigned c = D->command;
+	unsigned c = D->command, in = KIND(c).in, out = KIND(c).out;
 
 	switch (D->phase) {
 	case COMMAND:
@@ -454,29 +477,32 @@ static void go_on(int written)
 		D->command = D->dr & 63;
 		D->phase = IN;
 		D->at = 0;
+		takes(AFTER_COMMAND);
 		break;
 	case IN:
+		takes(KIND(c).wait[D->at]);
 		D->in[D->at++] = (int16_t)D->dr;
-		if (D->at < kind[c].in)
+		if (D->at < in)
 			break;
 		work();
-		takes_time();
 		D->at = 0;
 		D->phase = OUT;
 		D->dr = (uint16_t)D->out[0];
-		if (!kind[c].out)
+		if (!out)
 			rest();
 		break;
 	case OUT:
-		if (++D->at == kind[c].out) {
-			/* 0A goes on with the next line, until something is written instead of the last number is read (measured) */
+		takes(KIND(c).wait[in + D->at]);
+		if (++D->at == out) {
+			/* 0A goes on with the next line, until something is written instead of the last number is read */
 			if ((c & 15) != 0xa || written) {
+				if ((c & 15) == 0xa)
+					takes(AFTER_LINES);
 				rest();
 				break;
 			}
 			D->in[0]++;
 			work();
-			takes_time();
 			D->at = 0;
 		}
 		D->dr = (uint16_t)D->out[D->at];
@@ -573,7 +599,7 @@ static int fits(const void *state)
 	const dsp1_t *d = state;
 
 	return d->busy < 2 && d->half < 2 && d->command < 64 &&
-		(d->phase == COMMAND ? !d->half : d->phase == IN ? d->at < kind[d->command].in : d->phase == OUT && d->at < kind[d->command].out);
+		(d->phase == COMMAND ? !d->half : d->phase == IN ? d->at < KIND(d->command).in : d->phase == OUT && d->at < KIND(d->command).out);
 }
 
 const chip_t chip_dsp1 = {

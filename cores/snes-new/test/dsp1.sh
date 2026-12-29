@@ -35,7 +35,7 @@ if [ -n "${MUTANTS:-}" ]; then
 	try the-angle-is-not-held 's/14516, 14519,/14517, 14519,/'
 	try horizon-without-the-cube 's/25736 + mul(t, mul(t, 5292))/25736/'
 	try road-with-the-other-cosine 's/ground(v, 7, w->cos_low2/ground(v, 7, w->cos_low/'
-	try target-turned-round 's/w->cy - mul(h, w->sin_a)/w->cy + mul(h, w->sin_a)/'
+	try target-like-the-present-core 's/w->cy + mul(h, w->sin_a)/w->cy - mul(h, w->sin_a)/'
 	try project-shift-by-one 's/ - (by == 1 \&\& p\[i\] > 0)//'
 	try project-shift-by-twelve 's/by == 12 ?/by == 99 ?/'
 	try third-matrix-is-the-second 's/D->m\[c >> 4 == 3 ? 0 : c >> 4\]/D->m[c >> 4 == 3 ? 0 : c >> 4 \& 1]/'
@@ -45,6 +45,10 @@ if [ -n "${MUTANTS:-}" ]; then
 	try no-80-at-the-end 's/D->dr = 0x80;/;/'
 	try waits-a-little-too-long 's/left < clocks ? left : clocks/left < clocks ? left + 1 : clocks/'
 	try waits-for-what-is-over 's/ || these->is != now)/)/'
+	try time-of-the-whole-at-the-end 's/takes(KIND(c).wait\[D->at\]);/takes(D->at + 1 < in ? 0 : 433);/'
+	try no-time-after-the-command 's/takes(AFTER_COMMAND);/;/'
+	try no-time-after-an-answer 's/takes(KIND(c).wait\[in + D->at\]);/;/'
+	try lines-end-at-once 's/takes(AFTER_LINES);/;/'
 	try high-byte-first 's/D->half \* 8u/8u - D->half * 8u/'
 	try lines-never-end 's/ || written) {/) {/'
 	try next-line-is-the-same 's/D->in\[0\]++;/;/'
@@ -54,7 +58,7 @@ if [ -n "${MUTANTS:-}" ]; then
 	try two-megabytes-like-one 's/cart.size > 0x100000/0/'
 	try takes-every-dsp 's/strstr(cart.title, "3000")/0/'
 	try reset-forgets 's/(void)reset;/memset(D, 0, sizeof(*D));/'
-	try any-state 's/D->at < kind\[D->command\].in/1/; s/d->at < kind\[d->command\].in/1/'
+	try any-state 's/d->at < KIND(d->command).in/1/'
 	try the-clock-goes-round 's/(int32_t)(until - D->ready) >= 0/0/'
 	wait
 	if [ -e "$D/bad" ]; then echo "$all mistakes, not all found"; exit 1; fi
@@ -73,7 +77,7 @@ if [ -f "$LRINC/libretro.h" ]; then
 	if [ -x "$QEMU" ] && [ -f "$OLD/lrc.a" ]; then
 		"${X}gcc" -O2 -w -I"$LRINC" -c "$HERE/test/dsp1_ask.c" -o "$T/ask.o"
 		for c in snes9x2005 snes-new; do
-			[ ! -f "$OLD/$c.a" ] || "${X}g++" -static -no-pie -Wl,--gc-sections -Wl,-u,chip_dsp1 -o "$T/ask-$c" "$T/ask.o" "$OLD/$c.a" "$OLD/lrc.a" -lm > "$T/link-$c.log" 2>&1 &
+			[ ! -f "$OLD/$c.a" ] || "${X}g++" -static -no-pie -Wl,--gc-sections -o "$T/ask-$c" "$T/ask.o" "$OLD/$c.a" "$OLD/lrc.a" -lm > "$T/link-$c.log" 2>&1 &
 		done
 	fi
 fi
@@ -86,11 +90,11 @@ ask() {		# NAME PROGRAM RUNNER...
 	name=$1; p=$2; shift 2
 	if [ ! -x "$p" ]; then echo "$name: skipped, needs qemu, libretro.h and the archives in build/out/cores"; return 0; fi
 	for f in questions ${SUMS:-}; do
-		echo "$name: $(python3 "$HERE/test/dsp1.py" "$* $p" "$T/$f")" > "$T/log"; cat "$T/log"
+		echo "$name: $(python3 "$HERE/test/dsp1.py" ${PRESENT:+--present} "$* $p" "$T/$f")" > "$T/log"; cat "$T/log"
 		grep -q ", 0 answers not the same" "$T/log" || bad=1
 	done
 }
 ask "the simple core on this computer" "$T/ask-simple"
 ask "the new core on the console's processor" "$T/ask-snes-new" $RUN
-SUMS=${LONG:+sums} ask "the present core" "$T/ask-snes9x2005" $RUN
+PRESENT=1 SUMS=${LONG:+sums} ask "the present core" "$T/ask-snes9x2005" $RUN
 exit $bad

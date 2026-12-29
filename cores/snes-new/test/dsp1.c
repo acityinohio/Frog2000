@@ -2,8 +2,9 @@
  *
  * test/dsp1.c [ask SEED COUNT | sums]: does chips/dsp1.c do what its descriptions say, and what was measured?
  *
- * The ports, the places and the times are those of Fullsnes and SnesLab.  The answers of the commands stand here as a sum over
- * 4,000 random questions for each command; the present core gave the same sums (test/dsp1.sh asks it again).
+ * The ports, the places and the times are those of Fullsnes, SnesLab and Nintendo's manual.  The answers of the commands stand here as a sum over
+ * 4,000 random questions for each command; the present core gave the same answers (test/dsp1.sh asks it again), but for the second
+ * number of 0E: see test_places_on_the_ground().
  *
  *   ask    writes random questions with the answers of the chip instead: a byte for the command, how many numbers go in, how many
  *          come out, and the numbers, in the order in which they were asked
@@ -76,7 +77,7 @@ static const struct { uint8_t in, out; uint16_t cycles; uint32_t sum; } want[64]
 	/* 08 */ { 3, 2,  34, 0x22f8eefd },	/* 09 */ { 3, 3,  45, 0x02cd33e6 },
 	/* 0a */ { 1, 4, 433, 0x91e0d8f2 },	/* 0b */ { 3, 1,  36, 0xc5b1a11e },
 	/* 0c */ { 3, 2,  64, 0x4cf88cc0 },	/* 0d */ { 3, 3,  45, 0x4689a5db },
-	/* 0e */ { 2, 2, 228, 0x865ab463 },	/* 0f */ { 1, 1,   0, 0x157bb6c5 },
+	/* 0e */ { 2, 2, 228, 0xd99dffa3 },	/* 0f */ { 1, 1,   0, 0x157bb6c5 },
 	/* 10 */ { 2, 2,  98, 0x048c8954 },	/* 11 */ { 4, 0, 164, 0x00000000 },
 	/* 12 */ { 7, 4, 892, 0x8185929b },	/* 13 */ { 3, 3,  44, 0x76145071 },
 	/* 14 */ { 6, 3, 444, 0x9e78000c },	/* 15 */ { 4, 0, 164, 0x00000000 },
@@ -84,7 +85,7 @@ static const struct { uint8_t in, out; uint16_t cycles; uint32_t sum; } want[64]
 	/* 18 */ { 4, 1,  38, 0xebbc288a },	/* 19 */ { 3, 3,  45, 0xfdfa8802 },
 	/* 1a */ { 1, 4, 433, 0x443e9762 },	/* 1b */ { 3, 1,  36, 0x96e0b256 },
 	/* 1c */ { 6, 3, 147, 0x515c3bea },	/* 1d */ { 3, 3,  45, 0x7a854187 },
-	/* 1e */ { 2, 2, 228, 0x17af1046 },	/* 1f */ { 1, 1,   0, 0x00000000 },
+	/* 1e */ { 2, 2, 228, 0x23f2f3ec },	/* 1f */ { 1, 1,   0, 0x00000000 },
 	/* 20 */ { 2, 1,  26, 0x5fd6cf08 },	/* 21 */ { 4, 0, 164, 0x00000000 },
 	/* 22 */ { 7, 4, 892, 0xe19053a0 },	/* 23 */ { 3, 3,  44, 0xe8670da1 },
 	/* 24 */ { 2, 2,  59, 0x55d2d0e4 },	/* 25 */ { 4, 0, 164, 0x00000000 },
@@ -92,7 +93,7 @@ static const struct { uint8_t in, out; uint16_t cycles; uint32_t sum; } want[64]
 	/* 28 */ { 3, 1, 156, 0xd2ee1bc7 },	/* 29 */ { 3, 3,  45, 0x750af0b8 },
 	/* 2a */ { 1, 4, 433, 0x0f6920d4 },	/* 2b */ { 3, 1,  36, 0x428fd62b },
 	/* 2c */ { 3, 2,  64, 0x50ca5f16 },	/* 2d */ { 3, 3,  45, 0x4b98d6d1 },
-	/* 2e */ { 2, 2, 228, 0x1975de59 },	/* 2f */ { 1, 1,   0, 0x0799b545 },
+	/* 2e */ { 2, 2, 228, 0x640fd565 },	/* 2f */ { 1, 1,   0, 0x0799b545 },
 	/* 30 */ { 2, 2,  98, 0x9d9e7293 },	/* 31 */ { 4, 0, 164, 0x00000000 },
 	/* 32 */ { 7, 4, 892, 0x89136f2e },	/* 33 */ { 3, 3,  44, 0x03b3f33c },
 	/* 34 */ { 6, 3, 444, 0xe6a8a42d },	/* 35 */ { 4, 0, 164, 0x00000000 },
@@ -100,7 +101,7 @@ static const struct { uint8_t in, out; uint16_t cycles; uint32_t sum; } want[64]
 	/* 38 */ { 4, 1,  38, 0x5dd7d1e1 },	/* 39 */ { 3, 3,  45, 0x13973fbd },
 	/* 3a */ { 1, 4, 433, 0x0b82c692 },	/* 3b */ { 3, 1,  36, 0xac2c3891 },
 	/* 3c */ { 6, 3, 147, 0x4dd3d287 },	/* 3d */ { 3, 3,  45, 0xb5c24b88 },
-	/* 3e */ { 2, 2, 228, 0xbef2e08a },	/* 3f */ { 1, 1,   0, 0x00000000 },
+	/* 3e */ { 2, 2, 228, 0x48ef6418 },	/* 3f */ { 1, 1,   0, 0x00000000 },
 };
 static int some(void)			/* a number: often a small one or one at the edge */
 {
@@ -175,24 +176,31 @@ static void test_sums(FILE *f)
 
 /* ---------------------------------------------------------------- the ports and the time */
 
+/* the chip has just got or given a number: it is busy for so many cycles of 7.6 MHz, and then the status is this */
+static void busy(const char *what, unsigned cycles, unsigned then)
+{
+	uint32_t n = cycles * 723u / 256;		/* 21.477 / 7.6 */
+
+	is(what, chip->read(sr) & 0x80, 0);
+	is(what, (long)chip->silent(&(chip_byte_t){ sr, (uint8_t)(then & 0x7f) }, 1, 10000), (long)n);
+	sn.clock += n - 1;
+	is(what, chip->read(sr) & 0x80, 0);
+	sn.clock++;
+	is(what, chip->read(sr), (long)then);
+}
 static void test_ports(void)
 {
 	is("nothing asked: ready, one byte", chip->read(sr), 0x84);
 	is("nothing asked: 80 in the port", chip->read(dr), 0x80);
 	byte(0x00);
-	is("a command came: ready, two bytes", chip->read(sr), 0x80);
+	busy("after the command: two bytes", 6, 0x80);
 	byte(0x00);
 	is("half of a number", chip->read(sr), 0x90);
 	byte(0x40);
-	is("the first number is through", chip->read(sr), 0x80);
+	busy("after the first number", 12, 0x80);
 	word(0x2000);
-	is("it calculates", chip->read(sr), 0x00);
-	sn.clock += 26 * 2826 / 1000 - 1;		/* 7.6 MHz beside 21.477 */
-	is("not yet", chip->read(sr), 0x00);
-	is("so long it stays", stays(0x00), (long)(26 * 723 / 256 - 72));
 	is("this is not what is there", stays(0x80), 0);
-	sn.clock += 2;
-	is("there it is", chip->read(sr), 0x80);
+	busy("after the second one", 4, 0x80);
 	is("it stays, too", stays(0x80), 100);
 	is("that is over", stays(0x00), 0);
 	is("two halves of the status", (long)chip->silent((const chip_byte_t[]){ { sr, 0x80 }, { sr + 1, 0x80 } }, 2, 100), 100);
@@ -200,10 +208,17 @@ static void test_ports(void)
 	is("4000 * 2000, low", chip->read(dr), 0x00);
 	is("half of the answer", chip->read(sr), 0x90);
 	is("4000 * 2000, high", chip->read(dr), 0x10);
+	busy("after the answer", 4, 0x84);
 	is("over", chip->read(sr), 0x84);
 	is("80 behind it", chip->read(dr), 0x80);
 	is("and again", chip->read(dr), 0x80);
 	is("which starts nothing", chip->read(sr), 0x84);
+	byte(0x04);					/* who does not wait gets the answer all the same */
+	word(0x4000);
+	word(0x7fff);
+	is("without a look at the status", get(), 0x7ffe);
+	get();
+	sn.clock += 20;
 	for (unsigned c = 0x40; c < 0x100; c++) {
 		byte(c);
 		is("no command", chip->read(sr), 0x84);
@@ -219,26 +234,35 @@ static void test_ports(void)
 	word(0x7fff);
 	word(0x1234);
 	is("a number that was written, not read: the next one", get(), 0x7ffe);
+	sn.clock += 20;
 	is("over, too", chip->read(sr), 0x84);
 	chip->write(sr, 0x02);
 	is("nobody writes the status", chip->read(sr), 0x84);
-	/* every command takes its time */
+	/* the times after the single numbers (the manual) are together that of the command (SnesLab) */
 	for (unsigned c = 0; c < 64; c++) {
+		int line = (c & 15) == 10, n = 1 + want[c].in + (line ? 7 : want[c].out);
+		long all = 0, just = want[c].cycles + (line ? 9 : 0);	/* 0A: with the second line, which ends it */
 		char what[64];
-		uint32_t n = want[c].cycles * 21477u / 7600;
 
-		byte(c);
-		for (int i = 0; i < want[c].in; i++)
-			word(1000);
-		snprintf(what, sizeof(what), "how long command %02x takes", c);
-		if (n) {
-			sn.clock += n - n / 100 - 1;
-			is(what, chip->read(sr) & 0x80, 0);
-			sn.clock += n / 50 + 3;
+		for (int i = 0; i < n; i++) {
+			if (!i)
+				byte(c);
+			else if (i <= want[c].in || i == n - 1)
+				line || i <= want[c].in ? word(1000) : (void)get();
+			else
+				get();
+			for (; !(chip->read(sr) & 0x80); all++)
+				sn.clock++;
 		}
-		is(what, chip->read(sr), want[c].out ? 0x80 : 0x84);
-		for (int i = 0; i < want[c].out; i++)
-			(c & 15) == 10 ? word(0) : (void)get();
+		if (line) {
+			is("0A waits for the last number", chip->read(sr), 0x80);
+			word(0x8000);
+			for (; !(chip->read(sr) & 0x80); all++)
+				sn.clock++;
+		}
+		snprintf(what, sizeof(what), "how long command %02x takes: %ld clocks for %ld cycles", c, all, just);
+		if (just)
+			is(what, all <= just * 723 / 256 && all >= just * 723 / 256 - n - 1, 1);
 		is(what, chip->read(sr), 0x84);
 	}
 	/* a clock that has gone round between two questions */
@@ -269,24 +293,60 @@ static void test_lines(void)			/* 0A goes on with the next line until the last n
 		word(40 + k);
 		for (int i = 0; i < 4; i++)
 			a[k][i] = (int16_t)get();
-		is("a line, and then it calculates", chip->read(sr), 0x00);
+		busy("a line, and then the next one", 200, 0x80);
 		for (int i = 0; i < 4; i++)
 			word(0x8000);
-		is("over", chip->read(sr), 0x84);
+		busy("the end of the lines", 7, 0x84);
 	}
 	byte(0x0a);
 	word(40);
 	for (int k = 0; k < 4; k++) {
 		for (int i = 0; i < 4; i++)
 			is("the next line by itself", get(), a[k][i]);
-		is("takes as long as the first", chip->read(sr), 0x00);
-		sn.clock += 433 * 2826 / 1000 + 10;
-		is("and then it is there", chip->read(sr), 0x80);
+		busy("each line", 200, 0x80);
 	}
 	get(); get(); get();
 	word(0x8000);
-	is("the last number was written: over", chip->read(sr), 0x84);
+	busy("the last number was written: over", 7, 0x84);
 	is("lines differ", a[0][0] != a[3][0], 1);
+}
+
+/*
+ * 0E gives the place on the ground that the screen shows at a point (the manual).  So 06 must lead from there back to the point, and
+ * the road that is drawn with 0A must have the place there, in any direction.  (In the present core it is so to the north and to the
+ * south only.)  3 is what the rounding of all three leaves.
+ */
+static int far(int a, int b) { return a > b ? a - b : b - a; }
+static void test_places_on_the_ground(void)
+{
+	for (int angle = -32768; angle < 32768; angle += 4096)
+		for (int down = 0x2000; down <= 0x3000; down += 0x800)
+			for (int h = -100; h <= 100; h += 50)
+				for (int v = -20; v <= 80; v += 50) {
+					int x, y, cx, cy, a, b, c, d;
+					char what[96];
+
+					snprintf(what, sizeof(what), "angle %d, %d, point %d %d", angle, down, h, v);
+					byte(0x02);
+					word(500); word(700); word(0); word(1600); word(256); word(angle); word(down);
+					get(); get();
+					cx = get(); cy = get();
+					byte(0x0e);
+					word(h); word(v);
+					x = get(); y = get();
+					byte(0x06);
+					word(x); word(y); word(0);
+					is(what, far(get(), h) <= 3, 1);
+					is(what, far(get(), v) <= 3, 1);
+					get();
+					byte(0x1a);
+					word(v);
+					a = get(); b = get(); c = get(); d = get();
+					for (int i = 0; i < 4; i++)
+						word(0x8000);
+					is(what, far(x, cx + (a * h + b * v) / 256) <= 3, 1);
+					is(what, far(y, cy + (c * h + d * v) / 256) <= 3, 1);
+				}
 }
 
 /* ---------------------------------------------------------------- where it lies, and in which cartridges */
@@ -305,6 +365,7 @@ static void place(const char *what, uint32_t a, int kind)	/* 0 nobody, 1 data, 2
 		is(s, chip->read(b), kind == 0 ? -1 : kind == 1 ? 0x80 : 0x84);
 		/* 21 goes to the chip only at its data port */
 		chip->write(b, 0x21);
+		sn.clock += 6 * 723 / 256;
 		is(s, chip->read(kind == 0 ? sr : a | (cart.map == LOROM ? 0x4000 : 0x1000)), kind == 1 ? 0x80 : 0x84);
 		chip->power(1);
 	}
@@ -448,6 +509,7 @@ int main(int n, char **v)
 	}
 	test_ports();
 	test_lines();
+	test_places_on_the_ground();
 	test_places();
 	test_states();
 	test_sums(NULL);
