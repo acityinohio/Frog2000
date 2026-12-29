@@ -46,17 +46,20 @@ copying by DMA, and showing the picture.
 
 ### What two runs showed
 
-One console, the same scenes both times. Sums in ms a frame, both caches emptied before every frame; the model is the one in `docs/hardware.md`:
+One console, the same scenes both times. Sums in ms a frame, both caches emptied before every frame; the model is the one that `docs/hardware.md` had then:
 
 | | first run | model | second run | model |
 |---|--:|--:|--:|--:|
 | 65816, ten scenes, reads of registers included | 11.34 | 12.42 | 11.12 | 12.10 |
 | picture, eleven scenes | 40.10 | 34.29 | 32.73 | 35.00 |
 
-**The 65816** is about 8 % faster than the model says.
+The model of now has the right rule (#84) and its costs were fitted to these runs, among others. It says 11.60 and 37.96 for the first run, 11.21 and 32.59 for the second; `bb-water` in the first
+run, late by 61 %, is now 4 % off. `compare` and `speed.py` use it. What is said below is from the older one.
+
+**The 65816** is about 8 % faster than the older model says.
 
 **The picture** was 17 % slower in the first run. Three scenes that mix two screens were late: `bb-water` by 61 %, `nd-math` by 56 %, `jet-fly` by 21 %. The painter drew a
-screen into the picture and read it back for the mixing. The model brings a line of memory into the data cache when it is written; the console does not. `cache.c` measured on
+screen into the picture and read it back for the mixing. That model brought a line of memory into the data cache when it is written; the console does not. `cache.c` measured on
 the console, for a line of 16 bytes: loading it takes 132 ns, and 165 ns when it was written just before. (It takes differences of long runs: good to some tens of ns.)
 
 For the second run both screens are drawn into buffers that stay in the cache, and only the sum goes into the picture. A fit to the first run with the right rule said 33.0 ms for that. `nd-math` went from 6.21

@@ -6,7 +6,7 @@
     console.py compare RECORDS PROGRAMS RESULTS prints measured and modelled times, scene by scene
 
 RECORDS and PROGRAMS as for speed.py.  RESULTS is the file that the benchmark wrote on the card.  The model
-(docs/hardware.md, loads and stores apart) counts the same objects, linked for qemu-mipsel.
+(docs/hardware.md) counts the same objects, linked for qemu-mipsel.
 The card holds memory of games: it is for the person who tries it, not for the repository.
 """
 import concurrent.futures, os, re, shutil, subprocess, sys, zlib
@@ -24,7 +24,7 @@ LINE = re.compile(r'^step1 piece=(\S+) pass=(\d+) caches=(\w+) first=(\d+) step=
 
 
 def ms(c):
-    return (1.71 * c[0] + 137.2 * c[1] + 181 * c[2] + 63.7 * c[3]) / 918000
+    return (1.65 * c[0] + 171 * c[1] + 108 * c[2] + 41 * c[3] + 141 * c[4]) / 918000
 
 
 def card(rec, roms, to):
@@ -53,7 +53,7 @@ def model(job, rec, roms):
     f = {}
     for m in re.findall(r'^F (.*)$', t, re.M):
         x = [int(v) for v in m.split()]
-        f[x[0]] = (x[1], x[4], x[5], x[6])
+        f[x[0]] = (x[1], *x[4:])
     return t, f
 
 

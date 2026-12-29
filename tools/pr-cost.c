@@ -8,7 +8,12 @@
  * places of the code and data at once, and how much of it multiplies or divides.  FILE has a line for every piece that
  * lies somewhere else in one of the places: "c PLACE START END NEWSTART" for
  * code, "d PLACE START END NEWSTART" for data, numbers in hex, code sorted.
- *     F frame insns multiplications divisions  I-misses...  D-misses of loads...  of stores...
+ *     F frame insns multiplications divisions  I-misses...  D-misses of loads...  of stores...  lines written back...
+ *
+ * As the console does it (docs/hardware.md): a store brings no line into the
+ * data cache.  When it misses it goes to memory, and stores one after the other
+ * into the same line count once.  When it hits, the line goes to memory later,
+ * when a load needs its place: it is written back.
  *
  * With frame=HEX, each=N, nothing about caches, but for a whole game:
  *     W group work       of N frames; a multiplication counts as 3 instructions, a division as 18
@@ -34,7 +39,11 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 #define SETS 512
 #define MOST 16
 typedef struct { uint32_t lo, hi, to; } piece_t;
-typedef struct { uint32_t tag[SETS][2]; uint64_t load, store; } cache_t;
+typedef struct {
+	uint32_t tag[SETS][2], last;		/* last: the line of the last store that missed */
+	uint8_t changed[SETS][2];
+	uint64_t load, store, back;
+} cache_t;
 typedef struct { uint32_t insns, mul, div, first[MOST + 1], line[]; } block_t;
 
 static cache_t code[MOST], data[MOST];
@@ -43,7 +52,7 @@ static unsigned places = 1;
 static uint32_t frame_at, dlo = ~0u, dhi;
 static uint64_t insns, muls, divs, old_mul, old_div, frames, skip, count, each;
 static struct qemu_plugin_scoreboard *board;
-static uint64_t old_i, old_c[MOST], old_l[MOST], old_s[MOST];
+static uint64_t old_i, old_c[MOST], old_l[MOST], old_s[MOST], old_b[MOST];
 
 static inline int miss(cache_t *c, uint32_t line)
 {
@@ -59,6 +68,36 @@ static inline int miss(cache_t *c, uint32_t line)
 	t[1] = t[0];
 	t[0] = line;
 	return 1;
+}
+
+static inline void data_access(cache_t *c, uint32_t line, int st)
+{
+	uint32_t s = line & (SETS - 1), *t = c->tag[s];
+	uint8_t *ch = c->changed[s];
+
+	if (t[0] == line) {
+		ch[0] |= (uint8_t)st;
+		return;
+	}
+	if (t[1] != line) {
+		if (st) {
+			c->store += line != c->last;
+			c->last = line;
+			return;
+		}
+		c->load++;
+		c->back += ch[1];
+		t[1] = t[0];
+		ch[1] = ch[0];
+		t[0] = line;
+		ch[0] = 0;
+		return;
+	}
+	st |= ch[1];
+	t[1] = t[0];
+	ch[1] = ch[0];
+	t[0] = line;
+	ch[0] = (uint8_t)st;
 }
 
 static uint32_t moved(GArray *a, uint32_t at)
@@ -97,13 +136,12 @@ static void mem_cb(unsigned v, qemu_plugin_meminfo_t info, uint64_t va, void *u)
 	int st = qemu_plugin_mem_is_store(info), in = at >= dlo && at < dhi;
 
 	for (unsigned k = 0; k < places; k++)
-		if (miss(&data[k], (in ? moved(dp[k], at) : at) >> 4))
-			*(st ? &data[k].store : &data[k].load) += 1;
+		data_access(&data[k], (in ? moved(dp[k], at) : at) >> 4, st);
 }
 
 static void frame_cb(unsigned v, void *u)
 {
-	char b[1200];
+	char b[1600];
 
 	if (frames > skip && frames <= skip + count) {
 		int n = snprintf(b, sizeof(b), "F %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64, frames - skip - 1,
@@ -115,6 +153,8 @@ static void frame_cb(unsigned v, void *u)
 			n += snprintf(b + n, sizeof(b) - (size_t)n, " %" PRIu64, data[k].load - old_l[k]);
 		for (unsigned k = 0; k < places; k++)
 			n += snprintf(b + n, sizeof(b) - (size_t)n, " %" PRIu64, data[k].store - old_s[k]);
+		for (unsigned k = 0; k < places; k++)
+			n += snprintf(b + n, sizeof(b) - (size_t)n, " %" PRIu64, data[k].back - old_b[k]);
 		snprintf(b + n, sizeof(b) - (size_t)n, "\n");
 		qemu_plugin_outs(b);
 	}
@@ -126,6 +166,7 @@ static void frame_cb(unsigned v, void *u)
 		old_c[k] = code[k].load;
 		old_l[k] = data[k].load;
 		old_s[k] = data[k].store;
+		old_b[k] = data[k].back;
 	}
 }
 
@@ -374,8 +415,10 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	}
 	memset(code, 0xff, sizeof(code));
 	memset(data, 0xff, sizeof(data));
-	for (unsigned k = 0; k < MOST; k++)
-		code[k].load = code[k].store = data[k].load = data[k].store = 0;
+	for (unsigned k = 0; k < MOST; k++) {
+		memset(data[k].changed, 0, sizeof(data[k].changed));
+		code[k].load = data[k].load = data[k].store = data[k].back = 0;
+	}
 	qemu_plugin_register_vcpu_syscall_cb(id, call_cb);
 	if (seen) {
 		qemu_plugin_register_vcpu_tb_trans_cb(id, seen_trans);
