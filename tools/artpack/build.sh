@@ -35,6 +35,9 @@ NOART=0
 for a in "$@"; do [ "$a" = --no-art ] && NOART=1; done
 
 mkdir -p "$A"
+# the archive of tools/source-bundle.sh has the DAT files
+T=${FROG2000_WORK:-$FROG2000/build/in}/titles
+[ ! -d "$T" ] || { mkdir -p "$A/src/dat"; cp -R "$T/." "$A/src/dat/"; }
 # -I: the script reads downloaded data; run it isolated from the cwd
 (cd / && python3 -I "$HERE/artpack.py" --out "$A" --jobs "${JOBS:-16}" "$@")
 

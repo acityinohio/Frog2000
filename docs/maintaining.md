@@ -263,6 +263,9 @@ Only the owner does this, or asks for it in a conversation.
    1.0. It builds the card without the benchmark and the archive with the complete source code from `main`, and puts both into
    a draft that only the owner sees. The source code belongs to every release: the licences ask for it. The cloud sessions of
    an agent cannot make a release. By hand it is `tools/fetch.sh`, `tools/build-card.sh` and `tools/source-bundle.sh` in a new clone.
+   The archive has to build the card without a network. Its `BUILD.txt` says how; the only thing to add is the compiler, a finished
+   program of frog2k's. When `tools/fetch.sh`, `tools/pins.sh` or `tools/source-bundle.sh` changed since the last release, try that once,
+   in `unshare -n`.
 4. Somebody plays with exactly the card of the draft on a console: start screen, a game of every system, sound, a save
    state in two slots, switching off and on, a card with saves of the last release. For every system: a game with a battery, saved in
    the game, switched off, and still there. If a core has speed changes from outside, play one game of it for at least half

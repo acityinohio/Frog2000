@@ -101,6 +101,10 @@
 #define L_IDLE_SCAN_HZ 20u
 #define L_IDLE_FRAMES (L_FPS / L_IDLE_SCAN_HZ > 0 ? L_FPS / L_IDLE_SCAN_HZ : 1u)
 #define L_HOLDOVER_US 1000000u
+/* While a list opens the pad is read this often, or as soon after as a read of
+ * the card is done; presses that wait for the list to be there. */
+#define L_LOOK_US 4000u
+#define L_PRESSES 32
 
 /*
  * The menu tick (main.c "menu tick", frog_tick.h).  The sound device is
@@ -172,6 +176,11 @@ typedef struct {
 	uint32_t used;
 } glist_t;
 
+/* main.c: the buttons are read while a list opens ("buttons while a list
+ * opens"); everything that takes a while there calls it often */
+void menu_look(void);
+void menu_wait(void); /* a moment's sleep and a look */
+
 /* games.c */
 int games_count(int sys);                /* ROMs (or *.fbench) for sys */
 int games_load(glist_t *l, int sys);     /* scan, identify (quick), titles, sort */
@@ -231,6 +240,10 @@ void ident_init(void);                    /* once, at the start */
 int ident_flush(const glist_t *l);
 int ident_dirty(void);
 int ident_writing(void);                  /* 1 while the child writes */
+/* 1 while the child writes and nobody else can look up a name on the card: the
+ * first write makes the folder, and on a nearly full card FAT searches long for
+ * a free place for it */
+int ident_card_busy(void);
 int ident_write_wait(void);               /* until it is done; 0 or -errno */
 void art_stats(unsigned *decodes, unsigned *evictions, unsigned *used);
 
@@ -293,6 +306,8 @@ int host_vclock(void);
 uint64_t host_now(void);
 void host_set_now(uint64_t t);
 uint64_t host_write_us(void); /* FROG_LAUNCHER_WRITE_US: how long the cache's writer runs */
+uint64_t host_folder_us(void); /* FROG_LAUNCHER_FOLDER_US: how long it makes its folder */
+void host_look(void); /* the script's next look at the pad, if it has one */
 int host_fixed60(void); /* FROG_LAUNCHER_FIXED60=1: the pre-idle 60 Hz loop */
 void host_frame_begin(uint64_t frame);
 int host_frame_end(uint64_t frame, const frog_canvas_t *c); /* 1: quit */

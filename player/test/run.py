@@ -1020,7 +1020,9 @@ def t_preview(core, ck):
                   (220, "B"), (221, "0"))
     r = run_player(core, "pv-menu", keep_sd=True, ppm="99,pause", stop=150, script=keys)
     m = [x.split(" seq")[0] for x in r.marks if x.startswith(("pause drawn", "state "))]
-    ck.ok(m == ["pause drawn", "state picture found"], "menu: on the screen before the picture is looked for", m)
+    ck.ok(m[:2] == ["pause drawn", "state picture found"] and len(m) == 3 and
+          m[2].startswith("state read slot=1 bytes="),
+          "menu: on the screen before the picture is looked for", m)
     shown(r, 99, 0, 1, "wait", 0, "menu: opens with an empty frame")
     for n, sel in ((1, 0), (2, 1), (3, 2)):
         shown(r, 99, sel, 1, p1, n, "menu: the picture with row %d chosen" % sel)
