@@ -12,9 +12,8 @@
  * No source of an emulator was read for it.
  */
 #include <stdlib.h>
-#include "cpu_mips_regs.h"
+#include "../cpu_raw.h"
 
-enum { CODE = 16 };		/* in the map: a program can run on to the end of this half of the bank */
 extern char cpu_mips_tables[], cpu_mips_run[];
 static struct cpu_mips st;
 static uint32_t *map;		/* 2048 pages to read, 2048 to write: place | CODE | units, or 0: ask C */
@@ -22,7 +21,6 @@ static uint8_t *none;		/* where the assembly finds what C read, and may write */
 
 static uint32_t fast_in(uint32_t), fast_in2(uint32_t), fast_out(uint32_t, uint32_t), fast_out2(uint32_t, uint32_t), fast_down2(uint32_t, uint32_t);
 static void fast_leave(void) { }
-static uint32_t tables(void) { return (uint32_t)(uintptr_t)sn.wram - 0x80000; }
 
 static int fast_place(void)
 {
@@ -92,53 +90,6 @@ static void fast_map(uint32_t first, uint32_t last)
 				map[i + k] |= CODE;
 		else if (!(i & 0x204) && map[i])	/* the internal memory */
 			map[i] |= CODE;
-}
-
-/* ---------------------------------------------------------------- the registers, here and there */
-
-static void from_raw(ref_t *c)
-{
-	unsigned m = st.t >> CPU_STRIDE & 3;
-
-	c->p = (uint8_t)(m << 4 | st.ifl | st.cf | st.nz >> 31 << 7 | st.vf >> 31 << 6 | (!st.nz || st.nz & 1) << 1);
-	c->a = (uint16_t)(m & 2 ? st.a | st.b : st.a);
-	c->x = (uint16_t)st.x;
-	c->y = (uint16_t)st.y;
-	c->s = (uint16_t)st.sp;
-	c->d = (uint16_t)st.d;
-	c->db = (uint8_t)(st.db >> 16);
-	c->pb = (uint8_t)st.pb;
-	c->pc = (uint16_t)(st.pc - st.pcb);
-}
-static void to_raw(const ref_t *c)
-{
-	uint32_t e = map[((uint32_t)c->pb << 16 | c->pc) >> 13], units = e & 15, low = (uint32_t)(uintptr_t)IRAM;
-
-	st.pc = (e & ~8191u) | (c->pc & 8191);
-	st.pcb = st.pc - c->pc;
-	st.jb = c->pc & 0x8000 ? st.pcb : 0;
-	st.pb = c->pb;
-	st.a = c->p & FM ? c->a & 0xff : c->a;
-	st.b = c->a & 0xff00;
-	st.x = c->x;
-	st.y = c->y;
-	st.sp = low + c->s;
-	st.d = c->d;
-	st.dp = low + c->d;
-	st.db = (uint32_t)c->db << 16;
-	st.nz = (c->p & FN ? 1u << 31 : 0) | (c->p & FZ ? 1 : 2);
-	st.vf = c->p & FV ? 1u << 31 : 0;
-	st.cf = c->p & FC;
-	st.ifl = c->p & FI;
-	st.pen = c->d & 0xff ? 6 : 0;
-	st.spd = units;
-	st.c2 = 2 * units;
-	st.c3 = 3 * units;
-	st.ci = units + 6;
-	st.cd = st.c2 + st.pen + 8;
-	st.cw = st.cd + 8;
-	st.mr = (uint32_t)(uintptr_t)map;
-	st.t = tables() + (((c->p >> 4 & 3) | (c->d >= CPU_SLOW_D ? 4u : 0)) << CPU_STRIDE);
 }
 
 /* ---------------------------------------------------------------- waiting */
@@ -265,10 +216,10 @@ static int fast(void)
 		spent += idle_for(due - spent);
 		return 1;
 	}
-	to_raw(c);
+	raw_put(&st, c, map, (uint32_t)(uintptr_t)IRAM, cpu_tables());
 	st.cy = (uint32_t)(due - 1 - spent);
-	((void (*)(struct cpu_mips *))(uintptr_t)(tables() + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
-	from_raw(c);
+	((void (*)(struct cpu_mips *))(uintptr_t)(cpu_tables() + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
+	raw_get(&st, c);
 	spent = due - 1 - (int32_t)st.cy;
 	return 1;
 }

@@ -582,7 +582,7 @@ static void ask(void)
 }
 /* The console only asked for these bytes, again and again, and the chip has gone on without it until one of them became
  * another, or until its interrupt: silent().  Before the console is there, it gets the old ones */
-static struct { uint8_t on, irq, n, v[4]; uint32_t a[4]; } ahead;
+static struct { uint8_t on, irq; unsigned n; chip_byte_t these[4]; } ahead;
 
 static void run(uint32_t until)
 {
@@ -667,32 +667,33 @@ static int read(uint32_t a)
 	run(sn.clock);
 	if (ahead.on)
 		for (unsigned i = 0; i < ahead.n; i++)
-			if (ahead.a[i] == a)
-				return ahead.v[i];
+			if (ahead.these[i].a == a)
+				return ahead.these[i].is;
 	return value(a);
 }
-static uint32_t silent(const uint32_t *a, const uint8_t *v, unsigned n, uint32_t clocks)
+/* do all these places hold these bytes? */
+static int same(const chip_byte_t *these, unsigned n)
+{
+	while (n--)
+		if (value(these[n].a) != these[n].is)
+			return 0;
+	return 1;
+}
+static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
 	uint32_t steps;
 
 	run(sn.clock);
-	if (s1.converts || ahead.on || n > 4)
+	if (s1.converts || ahead.on || n > 4 || !same(these, n))
 		return 0;
-	for (unsigned i = 0; i < n; i++)
-		if (value(a[i]) != v[i])
-			return 0;
-	for (steps = (((sn.clock + clocks) >> STEP) - s1.step) & STEPS; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
+	steps = (((sn.clock + clocks) >> STEP) - s1.step) & STEPS;
+	for (; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
 		go_on(1);
 		ahead.irq = s1.step % LOOK == 0 && may_ask() && asks();
-		ahead.on = ahead.irq | s1.converts;
-		for (unsigned i = 0; i < n; i++)
-			ahead.on |= value(a[i]) != v[i];
-		if (ahead.on) {
-			ahead.n = (uint8_t)n;
-			for (unsigned i = 0; i < n; i++) {
-				ahead.a[i] = a[i];
-				ahead.v[i] = v[i];
-			}
+		if (ahead.irq || s1.converts || !same(these, n)) {
+			ahead.on = 1;
+			ahead.n = n;
+			memcpy(ahead.these, these, n * sizeof(*these));
 			look(0);
 			if (ahead.irq)
 				snes_chip_at(s1.step << STEP);
@@ -799,5 +800,5 @@ static int fits(const void *state)
 
 const chip_t chip_sa1 = {
 	.name = "SA-1", .state = sizeof(sa1_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
-	.place = place, .vector = vector, .fits = fits, .loaded = loaded, /*.silent = silent,*/
+	.place = place, .vector = vector, .fits = fits, .loaded = loaded, .silent = silent,
 };
