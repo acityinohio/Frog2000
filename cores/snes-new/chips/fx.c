@@ -845,25 +845,19 @@ static void write(uint32_t a, uint8_t v)
 	case 0x3a: give(v); break;
 	}
 }
-/* loops that wait for STOP: the next slices are done now, all that would begin in that time */
+/* Loops that wait for STOP: nothing changes until the chip goes on, or stops.  Slices are never done from here: at the end
+ * of a picture the chip would be further than beside a processor that does not ask */
 static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
+	int32_t until = (int32_t)(fx.clock - sn.clock);
+
 	for (; n; n--, these++) {
 		int o = port(these->a);
 
 		if (o < 0x30 || o >= 0x200 || (o == 0x31 && these->is & 0x80))
 			return 0;
 	}
-	if (!fx.go || fx.waiting)
-		return clocks;
-	while ((int32_t)(fx.clock - sn.clock) < (int32_t)clocks) {
-		if (fx.ended)
-			return (int32_t)(fx.clock - sn.clock) < 0 ? 0 : fx.clock - sn.clock;
-		slice();
-		if (fx.waiting)
-			return 0;
-	}
-	return clocks;
+	return !fx.go || fx.waiting || until > (int32_t)clocks ? clocks : until < 0 ? 0 : (uint32_t)until;
 }
 
 /* ---------------------------------------------------------------- the cartridge and states */
@@ -885,6 +879,9 @@ static void power(int reset)
 }
 static void loaded(void)
 {
+	/* no slice is as long as that: a state with nonsense in it, which would be worked off for minutes */
+	if (fx.go && !fx.waiting && (uint32_t)(fx.clock - sn.clock) + (1u << 20) > 1u << 21)
+		fx.clock = sn.clock;
 	depth_new();
 	all_new();
 	jumped = 1;		/* or not: nobody knows */

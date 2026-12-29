@@ -34,6 +34,7 @@ void fx_mips(struct slice *x, fx_t *state, int (*one)(unsigned what));
 #endif
 
 enum { BOTH = 64, MADE = 4096 };			/* Yoshi's Island makes 113 anew in a picture with 1024, and 2 with 4096 */
+_Static_assert(MADE >= 0x10000 / 16, "code of one bank would push out other code of it, and x.line would still point there");
 static struct made {
 	uint32_t from;			/* the 16 bytes that begin so far into the ROM, + 1 */
 	uint8_t real[28];		/* for DO_then: what it is apart from R14 and R15 */
@@ -312,9 +313,6 @@ static struct made *made_at(const uint8_t *p)
 
 	if (m->from == from)
 		return m;
-	for (unsigned l = 0; l < 32; l++)
-		if (x.line[l] == m->e || x.line[l] == m->full)
-			x.line[l] = NULL;
 	m->from = from;
 	for (unsigned i = 0; i < 16; i++) {
 		int beyond;

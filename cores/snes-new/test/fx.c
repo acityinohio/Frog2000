@@ -7,6 +7,9 @@
  * test/fx.sh builds the two versions as fx_simple and fx_fast.  Both get the same cartridge, the same registers and the
  * same work; after each slice of time, and after everything the main processor does in between, all of the state and of the
  * RAM must be the same, and what they ask of the machine, too.
+ *
+ * Before that both have to give answers that are known: how long instructions take, by the tables of SnesLab and Fullsnes,
+ * and what the ports and the memory map do, by Fullsnes.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +22,7 @@ const chip_t *chip;
 extern const chip_t fx_simple, fx_fast;
 
 enum { ROM_SIZE = 0x20000, STATE = 1024 };
-static uint8_t file[ROM_SIZE];
+static uint8_t file[ROM_SIZE], header[80];
 static uint32_t seed;
 static unsigned view;
 
@@ -383,14 +386,24 @@ static int job(uint32_t number)
 		}
 		if (one_in(40))
 			out(0x3030, 0);
-		if (one_in(15)) {
-			DID("the state is loaded");
-			for (int i = 0; i < 2; i++) {
-				on(i);
-				if (!chip->fits(sn.chip)) {
+		if (one_in(15)) {			/* sometimes with nonsense in it; what is refused is not loaded */
+			uint8_t good[STATE];
+
+			memcpy(good, sides[0].chip, STATE);
+			if (one_in(2))
+				for (unsigned k = 1 + any(3); k--;)
+					sides[0].chip[any(chip->state)] = (uint8_t)any(one_in(2) ? 256 : 4);
+			if (!chip->fits(sides[0].chip)) {
+				memcpy(sides[0].chip, good, STATE);
+				if (!chip->fits(good)) {
 					printf("program %u: its state would be refused\n", number);
 					return 1;
 				}
+			}
+			DID("the state is loaded%s", memcmp(good, sides[0].chip, STATE) ? ", with nonsense" : "");
+			memcpy(sides[1].chip, sides[0].chip, STATE);
+			for (int i = 0; i < 2; i++) {
+				on(i);
 				chip->loaded();
 				off(i);
 			}
@@ -404,16 +417,244 @@ static int job(uint32_t number)
 	}
 	return 0;
 }
+
+/* ---------------------------------------------------------------- known answers */
+
+static unsigned wrong, checks;
+static void is(int i, const char *what, uint32_t got, uint32_t want)
+{
+	checks++;
+	if (got != want) {
+		wrong++;
+		printf("  WRONG %s, %s version: %u (%x), should be %u (%x)\n", what, i ? "fast" : "simple", got, got, want, want);
+	}
+}
+static void set(unsigned a, unsigned v)
+{
+	chip->write(a, (uint8_t)v);
+	chip->write(a + 1, (uint8_t)(v >> 8));
+}
+/* The chip as it is after power on, and a program at the beginning of bank 0 */
+static void fresh(int i, const uint8_t *code, unsigned n)
+{
+	memset(file, 1, 0x8000);
+	memcpy(file, code, n);
+	memset(&sn, 0, sizeof(sn));
+	chip = version[i];
+	chip->begin();
+	chip->power(0);
+	chip->write(0x303a, 0x18);
+}
+/* So many cycles from the start to STOP.  The program is code, STOP, NOP.  R0 = 4321, R1 = 0200, R2 to R13 = 0404 0606 ... */
+static uint32_t cycles(int i, const uint8_t *code, unsigned n, unsigned clsr, unsigned cfgr, unsigned scmr)
+{
+	static uint8_t b[500];
+
+	memcpy(b, code, n);
+	b[n] = 0;
+	b[n + 1] = 1;
+	fresh(i, b, n + 2);
+	chip->write(0x3039, (uint8_t)clsr);
+	chip->write(0x3037, (uint8_t)cfgr);
+	chip->write(0x303a, (uint8_t)scmr);
+	set(0x3000, 0x4321);
+	for (unsigned r = 1; r < 14; r++)
+		set(0x3000 + r * 2, r > 1 ? r * 0x202 : 0x200);
+	sn.clock = 1000;
+	set(0x301e, 0x8000);
+	return (sn.chip_at - 1000) >> !clsr;
+}
+/* Behind CACHE, in a line that is there.  Times are for 10.7 MHz and for 21.4 MHz, with the slow multiplication if the
+ * fast one is not named.  For the ROM the tables of SnesLab have a cycle more in LDB, LDW and LM */
+static const struct { const char *what, *code; uint8_t cfgr, scmr, slow, fast; } times[] = {
+	{ "NOP", "\x01", 0, 0x18, 1, 1 }, { "ADD Rn", "\x51", 0, 0x18, 1, 1 }, { "ADC #n", "\x3f\x51", 0, 0x18, 2, 2 },
+	{ "CMP", "\x3f\x61", 0, 0x18, 2, 2 }, { "IBT", "\xa1\x05", 0, 0x18, 2, 2 }, { "IWT", "\xf1\x05\x06", 0, 0x18, 3, 3 },
+	{ "MOVE", "\x21\x12", 0, 0x18, 2, 2 }, { "BEQ, not taken", "\x09\x05", 0, 0x18, 2, 2 },
+	{ "MULT", "\x81", 0, 0x18, 2, 2 }, { "MULT, the fast one", "\x81", 0x20, 0x18, 1, 1 },
+	{ "UMULT #n", "\x3f\x81", 0, 0x18, 3, 3 }, { "UMULT #n, the fast one", "\x3f\x81", 0x20, 0x18, 2, 2 },
+	{ "FMULT", "\x9f", 0, 0x18, 8, 8 }, { "FMULT, the fast one", "\x9f", 0x20, 0x18, 4, 4 },
+	{ "LMULT", "\x3d\x9f", 0, 0x18, 9, 9 }, { "LMULT, the fast one", "\x3d\x9f", 0x20, 0x18, 5, 5 },
+	{ "LDB", "\x3d\x41", 0, 0x18, 6, 8 }, { "LDW", "\x41", 0, 0x18, 7, 11 }, { "LMS", "\x3d\xa1\x05", 0, 0x18, 10, 14 },
+	{ "LM", "\x3d\xf1\x05\x06", 0, 0x18, 11, 15 }, { "STW", "\x31", 0, 0x18, 1, 1 }, { "STB", "\x3d\x31", 0, 0x18, 2, 2 },
+	{ "SMS", "\x3e\xa1\x05", 0, 0x18, 3, 3 }, { "SM", "\x3e\xf1\x05\x06", 0, 0x18, 4, 4 }, { "SBK", "\x90", 0, 0x18, 1, 1 },
+#define ALONE 25			/* so many without anything that waits for something else */
+	{ "STW twice", "\x31\x31", 0, 0x18, 1 + 6, 1 + 10 }, { "STB and STB", "\x3d\x31\x3d\x31", 0, 0x18, 2 + 3, 2 + 5 },
+	{ "STW and LDW", "\x31\x41", 0, 0x18, 1 + 6 + 6, 1 + 10 + 10 }, { "STW, five NOP, STW", "\x31\x01\x01\x01\x01\x01\x31", 0, 0x18, 7, 11 },
+	{ "INC R14 and GETB", "\xde\xef", 0, 0x18, 1 + 3, 1 + 5 }, { "INC R14, two NOP, GETB", "\xde\x01\x01\xef", 0, 0x18, 4, 6 },
+	{ "INC R14, INC R14, GETC", "\xde\xde\xdf", 0, 0x18, 2 + 3, 2 + 5 }, { "RPIX, 4 colours", "\x3d\x4c", 0, 0x18, 2 + 6, 2 + 10 },
+	{ "RPIX, 16 colours", "\x3d\x4c", 0, 0x19, 2 + 12, 2 + 20 }, { "RPIX, 256 colours", "\x3d\x4c", 0, 0x1b, 2 + 24, 2 + 40 },
+	{ "COLOR, PLOT and RPIX, 256 colours", "\x4e\x4c\x3d\x4c", 0, 0x1b, 2 + 74, 2 + 122 },
+	{ "a row of dots and STW, 16 colours", "\x4e\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x31", 0, 0x19, 9 + 12, 9 + 20 },
+};
+static const uint8_t vectors[16] = { 0, 1, 0, 1, 4, 1, 0, 1, 0, 1, 8, 1, 0, 1, 12, 1 };	/* Fullsnes: "GSU Interrupt Vectors" */
+static void known(int i)
+{
+	static const uint8_t number[] = { 0xf5, 0xcd, 0xab, 0x00 };			/* IWT R5; STOP */
+	static const uint8_t cache = 2, some[] = { 0xf1, 0x34, 0x12, 0xec, 0x01, 0xd3 };	/* IWT R1; DEC R12; NOP; INC R3 */
+	static uint8_t nops[400];
+	uint32_t at;
+	uint8_t b[16];
+
+	memset(nops, 1, sizeof(nops));
+	for (unsigned fast = 0; fast < 2; fast++) {
+		int more = fast ? 5 : 3;
+
+		/* 16 bytes from the ROM; what is done in it takes a cycle for each byte later */
+		is(i, "a line for the cache", cycles(i, &cache, 1, fast, 0, 0x18) - cycles(i, &cache, 0, fast, 0, 0x18), (uint32_t)(16 * more - 15));
+		for (unsigned k = 0; k < sizeof(times) / sizeof(times[0]); k++) {
+			unsigned n = (unsigned)strlen(times[k].code), t = fast ? times[k].fast : times[k].slow;
+
+			b[0] = 2;
+			memcpy(b + 1, times[k].code, n);
+			is(i, times[k].what, cycles(i, b, n + 1, fast, times[k].cfgr, times[k].scmr) - cycles(i, b, 1, fast, times[k].cfgr, times[k].scmr), t);
+			if (k < ALONE)				/* outside of the cache each byte takes so much more */
+				is(i, times[k].what, cycles(i, b + 1, n, fast, times[k].cfgr, times[k].scmr) - cycles(i, b + 1, 0, fast, times[k].cfgr, times[k].scmr),
+				   t + n * (unsigned)(more - 1));
+		}
+	}
+	/* the ports */
+	at = cycles(i, some, 6, 0, 0, 0x18) * 2 + 1000;
+	is(i, "3030 while it runs", (uint32_t)chip->read(0x3030) & 0x20, 0x20);
+	is(i, "the ROM while the chip has it", (uint32_t)(uintptr_t)chip->place(0x008000, 0), 0);
+	is(i, "the RAM while the chip has it", (uint32_t)(uintptr_t)chip->place(0x700000, 0), 0);
+	is(i, "a byte of the RAM while the chip has it", (uint32_t)chip->read(0x700000), (uint32_t)-1);
+	for (unsigned k = 0; k < 16; k++)
+		is(i, "the vectors while the chip has the ROM", (uint32_t)chip->read(0x00ffe0 + k), vectors[k]);
+	is(i, "the map", view, 3);
+	chip->write(0x3034, 5);
+	is(i, "PBR cannot be written while it runs", (uint32_t)chip->read(0x3034), 0);
+	sn.clock = at - 1;
+	chip->run(at - 1);
+	is(i, "GO a clock before STOP", (uint32_t)chip->read(0x3030) & 0x20, 0x20);
+	is(i, "the interrupt a clock before STOP", sn.chip_irq, 0);
+	sn.clock = at;
+	chip->run(at);
+	is(i, "the flags after STOP", (uint32_t)chip->read(0x3030), 0);
+	is(i, "the map after STOP", view, 0);
+	is(i, "the interrupt at STOP", sn.chip_irq, 1);
+	is(i, "3031", (uint32_t)chip->read(0x3031), 0x80);
+	is(i, "the interrupt after 3031 was read", sn.chip_irq, 0);
+	is(i, "3031 again", (uint32_t)chip->read(0x3031), 0);
+	is(i, "R1", (uint32_t)(chip->read(0x3002) | chip->read(0x3003) << 8), 0x1234);
+	is(i, "R12", (uint32_t)(chip->read(0x3018) | chip->read(0x3019) << 8), 0x1817);
+	is(i, "the ROM is there again", chip->place(0x008000, 0) == file && chip->place(0x400000, 0) == file, 1);
+	is(i, "the RAM is there again", chip->place(0x702000, 1) == sn.sram + 0x2000 && chip->place(0x006000, 1) == sn.sram, 1);
+	is(i, "nobody writes to the ROM", (uint32_t)(uintptr_t)chip->place(0x008000, 1), 0);
+	chip->write(0x3000, 0x77);
+	is(i, "a register does not change before its upper byte is written", (uint32_t)chip->read(0x3000), 0x21);
+	chip->write(0x3001, 0x66);
+	is(i, "a register", (uint32_t)(chip->read(0x3000) | chip->read(0x3001) << 8), 0x6677);
+	cycles(i, some, 0, 0, 0x80, 0x18);
+	chip->run(sn.clock = sn.chip_at);
+	is(i, "an interrupt that is masked", sn.chip_irq << 8 | (uint32_t)chip->read(0x3031), 0x80);
+	/* FROM Rn, CMODE; COLOR; PLOT; DEC R1; TO R5, RPIX: 21 becomes 22 with the upper half twice, and 01 if that is frozen */
+	for (unsigned k = 0; k < 2; k++) {
+		memcpy(b, "\xb2\x3d\x4e\x4e\x4c\xe1\x15\x3d\x4c", 9);
+		b[0] = k ? 0xb4 : 0xb2;				/* R2 is 0404, R4 is 0808 */
+		cycles(i, b, 9, 0, 0, 0x1b);
+		is(i, "a colour", (uint32_t)chip->read(0x300a), k ? 0x01 : 0x22);
+	}
+	/* CACHE, and the program in the cache */
+	cycles(i, (const uint8_t *)"\x01\x02", 2, 0, 0, 0x18);
+	is(i, "303E after CACHE", (uint32_t)(chip->read(0x303e) | chip->read(0x303f) << 8), 0x8000);
+	chip->run(sn.clock = sn.chip_at);
+	is(i, "the first byte in the cache", (uint32_t)chip->read(0x3100), 1);
+	chip->write(0x3030, 0);
+	is(i, "303E after 3030 = 0", (uint32_t)(chip->read(0x303e) | chip->read(0x303f) << 8), 0);
+	for (unsigned k = 0; k < 16; k++)
+		chip->write(0x3100 + k, k < 4 ? number[k] : 1);
+	chip->write(0x303a, 0);				/* it needs no ROM for that */
+	set(0x301e, 0);
+	is(i, "a program in the cache takes no time for the ROM", sn.chip_at - sn.clock, 4 * 2);
+	is(i, "R5", (uint32_t)(chip->read(0x300a) | chip->read(0x300b) << 8), 0xabcd);
+	is(i, "the ROM is not taken", chip->place(0x008000, 0) == file, 1);
+	/* it needs a memory that it does not have, and gets it 5000 clocks later */
+	chip->run(sn.clock = sn.chip_at);
+	at = sn.clock += 100;
+	set(0x301e, 0x8000);
+	is(i, "it waits for the ROM", sn.chip_waits << 8 | (uint32_t)chip->read(0x3030), 0x20);
+	sn.clock += 5000;
+	chip->run(sn.clock);
+	chip->write(0x303a, 0x18);
+	is(i, "it goes on", sn.chip_waits, 1);
+	chip->run(sn.chip_at);
+	is(i, "and is over so much later", sn.chip_at - at - 5000, (3 + 3 + 33) * 2);
+	/* a job of 400 NOP, 1200 cycles: the ROM is taken away in the middle, and comes back 5000 clocks later */
+	for (unsigned part = 0; part < 2; part++) {
+		cycles(i, nops, sizeof(nops), 0, 0, 0x18);
+		is(i, "400 NOP", at = sn.chip_at - sn.clock, 401 * 3 * 2);
+		sn.v = 100;
+		sn.clock += 700;
+		chip->write(0x303a, 8);
+		is(i, "it stands still", sn.chip_waits << 8 | (uint32_t)(chip->place(0x008000, 0) == file), 1);
+		sn.clock += 5000;
+		chip->write(0x303a, 0x18);
+		is(i, "it is as much later", sn.chip_at, 1000 + 5000 + at);
+		if (part)
+			break;
+		chip->write(0x3030, 0);				/* or it does not come back, and the job is given up */
+		is(i, "given up", sn.chip_waits << 8 | (uint32_t)chip->read(0x3030), 0);
+	}
+	/* a loop without an end: 64 lines in advance, but not past the line in which a memory was taken away */
+	for (unsigned v = 0; v < 2; v++) {
+		cycles(i, (const uint8_t *)"\x05\xfe\x01", 3, 0, 0, 0x18);
+		if (v) {
+			sn.v = 100;
+			chip->write(0x303a, 8);
+			chip->write(0x3030, 0);
+			chip->write(0x303a, 0x18);
+			sn.v = 97;
+			set(0x301e, 0x8000);
+		}
+		at = sn.chip_at - sn.clock;
+		is(i, "how far it is ahead", at + 100 > (v ? 3 : 64) * 1364 && at < (v ? 3 : 64) * 1364 + 100, 1);
+		is(i, "how long 3030 stays", chip->silent(&(chip_byte_t){ 0x3030, 0x20 }, 1, 1000000), at);
+		is(i, "a shorter time", chip->silent(&(chip_byte_t){ 0x3030, 0x20 }, 1, 1000), 1000);
+		is(i, "with bit 7 of 3031 set it does not stay", chip->silent(&(chip_byte_t){ 0x3031, 0x80 }, 1, 1000), 0);
+		is(i, "nor does R1", chip->silent(&(chip_byte_t){ 0x3002, 0 }, 1, 1000), 0);
+		chip->write(0x3030, 0);
+		is(i, "without a job it stays", chip->silent(&(chip_byte_t){ 0x3030, 0 }, 1, 1000000), 1000000);
+	}
+	/* the size of the RAM */
+	is(i, "RAM of 64 KiB", cart.sram_size, 0x10000);
+	header[16 + 0x1a] = 0;
+	chip->begin();
+	is(i, "RAM without the longer header", cart.sram_size, 0x8000);
+	memcpy(header + 16, "STAR FOX 2", 10);
+	chip->begin();
+	is(i, "RAM of Star Fox 2", cart.sram_size, 0x10000);
+	memset(header + 16, 0, 10);
+	header[16 + 0x1a] = 0x33;
+	header[16 - 3] = 7;
+	chip->begin();
+	is(i, "the second bank of the RAM", (uint32_t)(chip->place(0x712000, 1) - sn.sram), 0x12000);
+	header[16 - 3] = 6;
+	/* a job that is given up when it is at its end already, though nobody knows it yet; then another one */
+	at = cycles(i, nops, sizeof(nops), 0, 0, 0x18);
+	chip->write(0x3030, 0);
+	set(0x301e, 0x8000);
+	is(i, "a job after one that was given up", (sn.chip_at - sn.clock) / 2, at);
+	/* states */
+	is(i, "its state is fine", (uint32_t)chip->fits(sn.chip), 1);
+	memset(b, 255, 16);
+	memcpy(sn.chip + 36, b, 4);
+	is(i, "a state with nonsense is not", (uint32_t)chip->fits(sn.chip), 0);
+}
 int main(int n, char **v)
 {
 	uint32_t programs_ = n > 1 ? (uint32_t)atoi(v[1]) : 2000, first = n > 2 ? (uint32_t)atoi(v[2]) : 0;
-	static uint8_t header[80];
 	unsigned bad = 0;
 
 	cart.rom = file;
 	cart.size = ROM_SIZE;
 	cart.header = header + 16;
 	header[16 + 0x1a] = 0x33;
+	header[16 - 3] = 6;
+	for (int i = 0; i < 2; i++)
+		known(i);
+	printf("the Super FX beside what is known of it: %u checks, %u wrong\n", checks, wrong);
+	if (wrong)
+		return 1;
 	for (uint32_t i = first; i < first + programs_ && bad < 3; i++) {
 		if (i == first || !(i % 64)) {		/* the same ROM for 64 programs */
 			sow(~(i / 64));
