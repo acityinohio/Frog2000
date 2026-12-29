@@ -173,6 +173,15 @@ mut resdir_nosync frogbench-run.c durable \
 mut caption_cutoff_job frogbench-run.c batt \
 	'					pg.bin = NULL;
 					frog_mark("bench battery cutoff: stopped");' '					frog_mark("bench battery cutoff: stopped");'
+# a live list that the battery ended closes its explanation at once
+mut battery_end_closes frogbench-run.c batt \
+	'hold_s < 0 && live_jobs && !cutoff;' 'hold_s < 0 && live_jobs;'
+# a finished live list keeps its screen on until the battery is flat
+mut battery_never_closes frogbench-run.c batt \
+	'		if (forever && batt.level == FROG_BATT_CUTOFF)' '		if (0)'
+# the job that the battery ended still gets its last lines on the card
+mut cutoff_writes frogbench-run.c batt \
+	'	if (out_fd < 0 || cutoff)' '	if (out_fd < 0)'
 # a crashed Frog2000 headless binary is run a second time too (its crash hidden)
 mut retry_frog2000 frogbench-run.c retry \
 	'jb.player || jb.tool || job_is_frog2000_headless() ||' 'jb.player || jb.tool ||'

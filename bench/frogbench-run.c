@@ -152,7 +152,8 @@
  * (rewritten once a second during headless jobs only), the last results and
  * the results file name; battery icon in the header.  B during a headless
  * job (or between jobs) stops the run after the current job.  At CUTOFF
- * battery the run stops and nothing more is written to the SD card.
+ * battery the run stops and nothing more is written to the SD card; the
+ * final screen says why, for HOLD_S or until a button (hold_screen).
  *
  * Every descriptor is O_CLOEXEC.  The child gets stdout/stderr = the results
  * file and nothing else.  Exit status: 0 when the job file ran (whatever the
@@ -2427,10 +2428,11 @@ static unsigned line_seconds(const char *l, size_t n)
 
 /* Leaves the final screen up until A, B or START (or hold_s seconds; -1:
  * the default, shorter on a card with system/frog2000-debug, or for ever when
- * the list has live jobs: nobody is there when it ends). */
+ * the list has live jobs: nobody is there when it ends).  A run that the
+ * battery ended never waits for ever: it shows why for the default time. */
 static void hold_screen(long hold_s)
 {
-	const int forever = hold_s < 0 && live_jobs;
+	const int forever = hold_s < 0 && live_jobs && !cutoff;
 	uint64_t now, end, t;
 
 	if (hold_s < 0)
@@ -2446,7 +2448,8 @@ static void hold_screen(long hold_s)
 			draw_header();
 			present_rows(0, 20);
 		}
-		/* left alone until the battery is empty: the menu deals with it */
+		/* finished and left alone until the battery is empty: the menu
+		 * deals with it */
 		if (forever && batt.level == FROG_BATT_CUTOFF)
 			break;
 		t += 50000u;
