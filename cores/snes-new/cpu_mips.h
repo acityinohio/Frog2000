@@ -34,7 +34,7 @@ enum {
 extern char cpu_mips_tables[], cpu_mips_run[], cpu_mips_end[];
 snes_t *snes_block;
 static struct cpu_mips st;
-static uint32_t *map;		/* 2048 pages to read, 2048 to write: place | CODE | clocks, or 0: ask C */
+static uint32_t *map;		/* 2048 pages to read, 2048 to write: place | CODE | clocks, or 0: ask C.  One for each view */
 static uint8_t *none;		/* where the assembly finds what C read, and may write */
 static uint32_t tables;
 static int32_t left;		/* what st.cy was when sn was up to date: LONGEST less than there is time */
@@ -53,7 +53,7 @@ int snes_place(void)
 
 	_Static_assert(offsetof(snes_t, wram) % 4 == 0 && offsetof(snes_t, sram) == offsetof(snes_t, wram) + sizeof(sn.wram),
 		       "the place of WRAM in the state");
-	_Static_assert(offsetof(snes_t, wram) + 0x8000 <= ROUND, "sn and the map do not fit below WRAM");
+	_Static_assert(offsetof(snes_t, wram) + VIEWS * 0x4000 + 0x4000 <= ROUND, "sn and the maps do not fit below WRAM");
 	if (snes_block)
 		return 1;
 	if (code > ROUND || !(p = malloc(ALL + ROUND)))
@@ -64,7 +64,7 @@ int snes_place(void)
 	__builtin___clear_cache((char *)p, (char *)p + code);
 	tables = (uint32_t)(uintptr_t)p;
 	map = (uint32_t *)(void *)(p + ROUND);
-	none = p + ROUND + 0x4000;
+	none = p + ROUND + VIEWS * 0x4000;
 	snes_block = (snes_t *)(void *)(p + WRAM - offsetof(snes_t, wram));
 	st.f_rd8 = (uint32_t)(uintptr_t)cpu_in;
 	st.f_rd16 = (uint32_t)(uintptr_t)cpu_in2;
@@ -102,6 +102,12 @@ static void cpu_map(uint32_t first, uint32_t last)
 	}
 }
 
+static void cpu_view(unsigned n)
+{
+	map = (uint32_t *)(void *)(uintptr_t)(tables + 0x40000 + n * 0x4000);
+	st.mr = (uint32_t)(uintptr_t)map;
+	new_map = 1;
+}
 static void cpu_clocks(void)			/* only they have changed */
 {
 	for (unsigned i = 1024; i < 2048; i++) {
@@ -250,7 +256,6 @@ static void to_raw(void)
 
 /* ---------------------------------------------------------------- loops that only wait */
 
-static const struct pages pages = { rd_page, wr_page, page_mask, page_clocks };
 static struct {
 	uint32_t pc, got;		/* the last instruction that asked a port, and what it got */
 	int32_t cy;			/* st.cy after it */
@@ -282,6 +287,8 @@ static int asks(unsigned op)		/* its length, or 0 */
 /* cpu_round(), and the ports of the sound processor are what they are now, not at the last question */
 static int32_t round_now(const ref_t *c)
 {
+	const struct pages pages = { rd_page, wr_page, page_mask, page_clocks };
+
 	apu_read(0);
 	return cpu_round(c, &pages);
 }
@@ -505,7 +512,7 @@ static int hdma_between(void)
 	unsigned on;
 
 	if (to <= 0 || to > LONGEST || sn.vblank || sn.v + 2 >= (int)vblank_line() || !st.pcb || st.ifl & FD || !nothing_waits() ||
-	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n)))
+	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 2 * 1364) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n)))
 		return 0;
 	for (unsigned k = 0; on; on >>= 1, k++)
 		if (on & 1) {			/* from plain memory to a port; what else there is wants to know the last byte */
