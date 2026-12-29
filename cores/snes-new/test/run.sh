@@ -27,6 +27,8 @@ $CC $F -o "$OUT/sound-test" "$HERE/test/sound.c" -lm &
 LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
 if [ -f "$LRINC/libretro.h" ]; then
 	$CC $F -I"$LRINC" -o "$OUT/interface-test" "$HERE/test/interface.c" "$HERE/machine.c" $SRC -lm &
+	$CC $F -DCHIP_TEST -I"$LRINC" -o "$OUT/chips-test" "$HERE/test/chips.c" "$HERE/test/chip.c" $SRC -lm &
+	$CC $F -DNAMES -o "$OUT/chips-names" "$HERE/test/chips.c" "$HERE/cart.c" &
 	$CC $F -DFAST_SOUND -I"$LRINC" -o "$OUT/interface-fast" "$HERE/test/interface.c" "$HERE/machine.c" "$HERE/cart.c" "$HERE/ppu_ports.c" \
 		"$HERE/ppu.c" "$HERE/sound.c" -lm &
 fi
@@ -39,7 +41,7 @@ bad=0
 "$OUT/picture-test" || bad=1
 "$OUT/painter-test" 300 || bad=1
 "$OUT/both-test" 1000 || bad=1
-if [ -f "$LRINC/libretro.h" ]; then { "$OUT/interface-test" && "$OUT/interface-fast"; } || bad=1
+if [ -f "$LRINC/libretro.h" ]; then { "$OUT/interface-test" && "$OUT/interface-fast" && "$OUT/chips-names" && "$OUT/chips-test"; } || bad=1
 else echo "interface: skipped, no libretro.h in $LRINC (sh cores/snes-new/build.sh gets it)"; fi
 if [ -n "${1:-}" ]; then
 	export OUT

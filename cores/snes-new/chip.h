@@ -30,12 +30,17 @@
 #define AS_USUAL ((uint8_t *)1)		/* place(): what is there without a chip */
 
 typedef struct {
+	uint32_t a;
+	uint8_t is;
+} chip_byte_t;
+
+typedef struct {
 	const char *name;
 	uint32_t state;			/* bytes at sn.chip that are used */
 	uint32_t clock_at, clock_size;	/* a part of the state that belongs into the save file: a clock with a battery */
 
 	/* The cartridge is known (cart), nothing else.  May set cart.sram_size (0, or a power of two up to SRAM_MOST) and
-	 * cart.battery, and make tables.  0: this cartridge cannot run.  May be called again with another cartridge. */
+	 * cart.battery, cart.no_clock if this one has none although others have, and make tables.  0: this cartridge cannot run.  May be called again with another cartridge. */
 	int (*begin)(void);
 	/* The state after power on (reset 0; sn.chip is all 0) or after the reset button (1). */
 	void (*power)(int reset);
@@ -58,13 +63,17 @@ typedef struct {
 	int (*vector)(uint32_t a);
 	/* DMA or HDMA of this channel (0-7) is about to copy the next n bytes from a on to the picture chip or another port.
 	 * The bytes to copy instead, or NULL: what is there.  They count as copied when they were given.  sn.dma[channel] is as
-	 * it was before them: with DMA, these are the last ones if n is its count (0: 65536).  A picture never ends within a
+	 * it was before them: with DMA (its bit is set in sn.dma_on), these are the last ones if n is its count (0: 65536).  A picture never ends within a
 	 * DMA, so no state is saved there. */
 	const uint8_t *(*dma)(unsigned channel, uint32_t a, unsigned n);
-	/* The 65816 has just read a, does nothing but read it again and again, and nothing else happens in so many clocks.
-	 * For how many of them will read() surely give the same, and change nothing?  0: it does not know.  May run ahead for
-	 * that if nobody can notice.  (Only the fast processor asks, and it does not yet.) */
-	uint32_t (*silent)(uint32_t a, uint32_t clocks);
+	/* The 65816 does nothing but read these 1 to 4 places again and again, where read() gave these bytes the last time,
+	 * and nothing else happens in so many clocks.  For how many of them, from sn.clock on, will it surely get the same
+	 * bytes, and will it make no difference whether it asks?  0: not at all, or not known.  May run ahead for that if
+	 * nobody can notice.  Those reads are then left out.  Only the fast processor asks.
+	 * What this chip has asked for with snes_chip_at() is not looked at for "clocks".  If it stays before the end of the
+	 * answer, the 65816 stops there all the same; the chip may put it off.  But that moment is in a state, too, and the
+	 * simple processor never asks: so run() at the end of a picture sets it to what it would be without all this */
+	uint32_t (*silent)(const chip_byte_t *these, unsigned n, uint32_t clocks);
 	/* May these bytes be copied to sn.chip?  Only what would lead outside of a table or into a loop without an end. */
 	int (*fits)(const void *state);
 	/* A state was loaded; what was worked out from the old one is void. */

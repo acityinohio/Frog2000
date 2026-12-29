@@ -128,7 +128,7 @@ typedef struct {
 	const uint8_t *rom;
 	uint32_t size, sram_size;
 	enum { LOROM, HIROM, EXHIROM } map;
-	uint8_t pal, battery, fast;
+	uint8_t pal, battery, fast, no_clock;
 	uint8_t chip;			/* it has one: the upper digit of the chipset + 1, or 0 */
 	const uint8_t *header;		/* its 64 bytes; those before them are there, too */
 	char title[22];
