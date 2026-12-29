@@ -1,0 +1,107 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * round.c: does a loop of the 65816 only wait?  One round of it is done on a copy of the registers, with cpu.h itself,
+ * on a bus that changes nothing.  If every register is as before, and nothing was written that was not there already,
+ * the next round will be the same, for as long as what it reads stays the same.
+ *
+ * Only what cpu_mips.h asks for it; the simple version does without.  No source of an emulator was read for it.
+ */
+#include "snes.h"
+#include "round.h"
+
+static const struct pages *at;
+static int32_t took;		/* clocks, without the pause for the memory */
+static int other;		/* something that may not be done dry */
+static uint8_t mdr;
+static int trial = -1;		/* cpu_longest(): this instruction; the bus says 255 to all else */
+static unsigned accesses;
+
+static uint8_t dry_read(uint32_t a)
+{
+	const uint8_t *p = at->rd[a >> 13];
+	unsigned o = a & 0xffff;
+
+	if (trial >= 0) {
+		took += 8;
+		return accesses++ ? 255 : (uint8_t)trial;
+	}
+	if (p) {
+		took += at->clocks[a >> 13];
+		return mdr = p[a & at->mask[a >> 13]];
+	}
+	took += 6;
+	if (!(a & 0x400000) && o >= 0x2140 && o < 0x2180)
+		return mdr = sn.apu.out[o & 3];
+	if (!(a & 0x400000) && o == 0x4210 && !sn.nmi_flag)
+		return mdr = (uint8_t)((mdr & 0x70) | 2);
+	other = 1;
+	return mdr;
+}
+static void dry_write(uint32_t a, uint8_t v)
+{
+	uint8_t *p;
+
+	if (trial >= 0) {
+		took += 8;
+		accesses++;
+		return;
+	}
+	p = at->wr[a >> 13];
+
+	if (p && p[a & at->mask[a >> 13]] == v)
+		took += at->clocks[a >> 13];
+	else
+		other = 1;
+	mdr = v;
+}
+#define BUS_R(a) dry_read(a)
+#define BUS_W(a, v) dry_write(a, v)
+#define BUS_IDLE() ((void)(took += 6))
+#include "cpu.h"
+
+int32_t cpu_round(const ref_t *c, const struct pages *pages)
+{
+	ref_t now = *c;
+
+	at = pages;
+	took = other = 0;
+	mdr = sn.mdr;
+	for (int i = 0; i < ROUND_MOST && !other; i++) {
+		if (now.waiting) {		/* an interrupt that is not allowed ends WAI all the same: as in step() */
+			if (!sn.irq_flag)
+				return 0;
+			now.waiting = 0;
+			took += 12;
+		}
+		ref_step(&now);
+		if (now.pc == c->pc && !now.waiting)
+			return !other && now.pb == c->pb && now.a == c->a && now.x == c->x && now.y == c->y && now.s == c->s && now.d == c->d &&
+			       now.db == c->db && now.p == c->p && now.e == c->e && !now.stopped ? took : 0;
+	}
+	return 0;
+}
+
+void cpu_longest(uint8_t to[256])
+{
+	for (trial = 0; trial < 256; trial++) {
+		int32_t most = 0;
+
+		for (unsigned k = 0; k < 8; k++) {	/* both widths, and branches that are taken; the indices go over a page */
+			ref_t c = { 0 };
+
+			c.p = (uint8_t)((k & 3) << 4 | (k & 4 ? FC | FZ | FV | FN : 0));
+			c.x = c.y = 255;
+			c.d = 0x101;
+			c.s = 0x1000;
+			took = 0;
+			accesses = 0;
+			ref_step(&c);
+			if (accesses > c.pc)		/* it asks for more than itself: two of them could take 12 */
+				took += 8;
+			if (took > most)
+				most = took;
+		}
+		to[trial] = (uint8_t)most;
+	}
+	trial = -1;
+}

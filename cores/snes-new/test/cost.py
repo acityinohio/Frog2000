@@ -24,7 +24,8 @@ OUT = os.environ.get("OUT", TOP + "/build/snes-new") + "/cost"
 QEMU = os.environ.get("QEMU_PREFIX", TOP + "/build/in/qemu-pr/inst")
 CROSS = TOP + "/build/in/toolchain/mipsel-unknown-linux-uclibc/bin/mipsel-unknown-linux-uclibc-"
 FLAGS = "-O2 -EL -march=mips32 -mtune=mips32 -mabi=32 -msoft-float -G0 -mabicalls -fPIC -fomit-frame-pointer -ffast-math -fno-strict-aliasing".split()
-PARTS = {"machine": "processor", "cart": "processor", "apu": "sound", "dsp": "sound", "sound": "sound", "ppu": "picture", "painter": "picture",
+ALONE = ["-ffunction-sections", "-falign-functions=16"]          # as build.sh, for the order of the functions
+PARTS = {"machine": "processor", "cart": "processor", "round": "processor", "apu": "sound", "dsp": "sound", "sound": "sound", "ppu": "picture", "painter": "picture",
          "ppu_ports": "processor", "libretro": "picture"}
 SOUND = r"_?_?(sig)?(long|set)jmp|__sigsetjmp.*|__sigjmp_save|__udivdi3|__umoddi3"  # of the C library, asked for by apu.c
 
@@ -50,17 +51,23 @@ def build(cpu):
     if cpu == "asm":
         for m in re.finditer(r"^\w+ [tT] (\S+)$", run(CROSS + "nm", d + "/painter_mips.o"), re.M):
             part[m[1]] = "picture"
-    for n in [f"{SRC}/{p}.c" for p in PARTS if p not in (("ppu", "apu", "dsp") if cpu == "asm" else ("painter", "sound"))] + [TOP + "/tools/pr-run.c", TOP + "/lib/src/frog_coreopts.c"]:
+    for n in [f"{SRC}/{p}.c" for p in PARTS if p not in (("ppu", "apu", "dsp") if cpu == "asm" else ("painter", "sound", "round"))] + [TOP + "/tools/pr-run.c", TOP + "/lib/src/frog_coreopts.c"]:
         name = os.path.basename(n)[:-2]
         objects.append(f"{d}/{name}.o")
-        run(CROSS + "gcc", *FLAGS, *more, "-w", '-DPR_CORE="snes-new"', *inc, "-c", n, "-o", objects[-1])
+        run(CROSS + "gcc", *FLAGS, *more, *(ALONE if cpu == "asm" and name in PARTS else []), "-w", '-DPR_CORE="snes-new"', *inc, "-c", n, "-o", objects[-1])
         for m in re.finditer(r"^\w+ [tT] (\S+)$", run(CROSS + "nm", objects[-1]), re.M):
             part[m[1]] = PARTS.get(name, "other")
     wrap = "-Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime"
-    run(CROSS + "gcc", *FLAGS, "-static", "-no-pie", wrap, "-o", d + "/run", *objects, "-lm")
+    if cpu == "asm":
+        with open(d + "/order", "w") as f:
+            f.write(run("python3", SRC + "/layout/order.py", SRC + "/layout/places.txt", CROSS + "readelf", *objects))
+        wrap = [wrap, f"-Wl,--section-ordering-file={d}/order"]
+    else:
+        wrap = [wrap]
+    run(CROSS + "gcc", *FLAGS, "-static", "-no-pie", *wrap, "-o", d + "/run", *objects, "-lm")
     syms = run(CROSS + "nm", "-n", d + "/run")
     with open(d + "/syms", "w") as f:  # the assembly is copied to behind the program
-        f.write(syms + re.search(r"^(\w+) \w _end$", syms, re.M)[1] + " t in_assembly\n")
+        f.write(re.sub(r"^ .*\n", "", syms, flags=re.M) + re.search(r"^(\w+) \w _end$", syms, re.M)[1] + " t in_assembly\n")
     return cpu, part, re.search(r"^(\w+) \w pr_frame$", syms, re.M)[1]
 
 

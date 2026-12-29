@@ -549,6 +549,7 @@ static uint32_t timers_next(uint32_t clock, uint32_t since)
 static struct { uint32_t cycle; uint8_t port, v; } said[32];
 static unsigned said_first, said_end;
 static uint8_t newest[4];
+static uint32_t listening;		/* the 65816 only waits until it hears something: apu_silent() */
 static uint32_t asked;			/* since the last look at a loop: what the 65816 has written */
 
 static void hear(void)			/* what was said before target */
@@ -569,6 +570,8 @@ static int say(unsigned port, uint8_t v, uint32_t cycle)	/* 0: there is no room 
 	said[said_end % 32].cycle = cycle;
 	said[said_end % 32].port = (uint8_t)port;
 	said[said_end++ % 32].v = newest[port] = v;
+	if (listening && (int32_t)(cycle - target) < 0)
+		target = cycle;			/* from then on it may write */
 	changed = 1;
 	return 1;
 }
@@ -1182,6 +1185,24 @@ void apu_write(unsigned port, uint8_t v)
 	sn.apu.in[port] = v;
 	quiet = target;
 	changed = 1;
+}
+
+/* The 65816 has just read a port, and will only read them again and again until one of them changes, or until so many
+ * clocks have passed.  For how many clocks will they surely stay the same?  The SPC700 goes on until it says something. */
+uint32_t apu_silent(uint32_t clocks)
+{
+	uint32_t now = target, end = now + clocks / 21;
+
+	if (said_first == said_end && (int32_t)(end - sn.apu.clock) > 0 && (int32_t)(end - quiet) > 0) {
+		target = end;
+		listening = 1;
+		run(end);
+		listening = 0;
+		target = now;
+	}
+	if (said_first != said_end && (int32_t)(said[said_first % 32].cycle - end) < 0)
+		end = said[said_first % 32].cycle;
+	return end - now < 2 ? 0 : (end - now - 1) * 665 >> 5;	/* 20.78 clocks (PAL) or 20.97 for a cycle, which may have begun */
 }
 
 /* everything may be new */
