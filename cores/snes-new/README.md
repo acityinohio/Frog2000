@@ -221,8 +221,8 @@ The SA-1 is a second 65816 in the cartridge, up to four times as fast as the one
 
 | | mean | median | above 16.7 |
 |---|--:|--:|--:|
-| this core, with the order of the code as it is in `places.txt` | 16.6 | 11.0 | 23% of the pictures |
-| this core, with an order that was looked for with this game, and two changes of the main processor that are not in yet | 11.8 | 9.3 | 20% |
+| this core, with the order of the code as it is in `places.txt` | 16.7 | 10.9 | 23% of the pictures |
+| this core, with an order that was looked for with this game, and two changes of the main processor that are not in yet; measured before the last repairs, which cost 0.1 | 11.8 | 9.3 | 20% |
 | present core | 11.2 | 11.7 | 9% |
 
 The chip itself is up to 7 ms of it, mostly less than 4. The slow pictures are one long scene of the story, 27 ms with the better order and 17 in the present core: the console does HDMA in every line there and asks the chip in between, and two thirds of the time goes into misses of the instruction cache. So this game is not fast enough yet.
