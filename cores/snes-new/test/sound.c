@@ -400,8 +400,14 @@ static void test_voice(void)
 	n = (LOUD * 0x7f0 >> 11) * 0x40 >> 6;
 	is("right", snes_sound[6][1], n * 0x7f >> 7);
 	is("ENDX: not yet", dsp_read(ENDX), 0);
+	/* the player takes what is there between the two halves of a sample */
+	cycles(29);
+	snes_sounds = 0;
+	memset(snes_sound, 0, sizeof(snes_sound));
+	cycles(3);
+	is("the left half of a sample that a picture ends in", snes_sounds == 1 && snes_sound[0][0] == (v->out * 0x7f >> 6) * 0x7f >> 7, 1);
 	/* four samples lie ready and four more: sample 16 is needed when the place comes to 12, after 17 samples */
-	samples(16 - 7);
+	samples(16 - 8);
 	is("ENDX: before the last block begins", dsp_read(ENDX), 0);
 	samples(1);
 	is("ENDX: when the last block begins", dsp_read(ENDX), 1);
