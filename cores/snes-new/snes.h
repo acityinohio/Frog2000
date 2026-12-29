@@ -56,6 +56,7 @@ typedef struct {
 	uint8_t kon, half;		/* KON as it was written; every other sample */
 	uint16_t tick;			/* what all rates are counted from */
 	int16_t noise;
+	int16_t half_out;		/* the left half of the sample that is given out a cycle later */
 	uint8_t esa;			/* ESA, one sample later */
 	uint16_t echo_at, echo_size;	/* in samples */
 	int16_t fir[2][8];

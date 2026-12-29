@@ -107,10 +107,17 @@ def note(c):                            # what the registers are, and the time
     c(0xfa); c(0x28); c.m, c.x = m, x
 
 BRANCH = dict(bpl=0x10, bmi=0x30, bvc=0x50, bvs=0x70, bcc=0x90, bcs=0xb0, bne=0xd0, beq=0xf0)
+def ask_number(l, a, bit):              # LDA, a number, a branch; bit: one that will change
+    c.width(rnd.choice([1, 1, 1, 0]), c.x)
+    c.label(l); read(c, 0xad, a); k = rnd.randint(0, 3)
+    if k < 2: c.ia(0x29, bit); c.rel(rnd.choice([0xf0, 0xd0]), l)
+    elif k == 2: c.ia(0x89, bit); c.rel(rnd.choice([0xf0, 0xd0]), l)
+    else: c.ia(0xc9, bit); c.rel(rnd.choice([0x90, 0xb0]), l) if bit == 0x80 and c.m else c(0xea)
 def ask_once():                         # one instruction and a branch, until a port changes
     port = rnd.choice([0x2140, 0x2140, 0x2140, 0x2144, 0x217c])
     l = c.new()
-    k = rnd.randint(0, 5)
+    k = rnd.randint(0, 7)
+    if k > 5: return ask_number(l, port, 0x80 >> rnd.choice([0, 0, 1, 2, 3, 6, 7]))
     if k == 0:
         c.width(1, c.x); c.label(l); read(c, 0xad, port); c.rel(rnd.choice([BRANCH[b] for b in ('bpl', 'bmi', 'beq')]), l)
     elif k == 1:
@@ -160,9 +167,10 @@ def ask_picture():
 def ask_memory():                       # until an interrupt has written there
     if not has_nmi and not has_irq: return ask_picture()
     a, l = SEEN_NMI if has_nmi else SEEN_IRQ, c.new()
-    k = rnd.randint(0, 5)
+    k = rnd.randint(0, 6)
     if rnd.random() < .4: c(0xcb)       # then the first question comes right after an interrupt
-    if k == 0: c.width(c.m, c.x); read(c, 0xad, a); c.label(l); read(c, 0xcd, a); c.rel(0xf0, l)
+    if k == 6: ask_number(l, rnd.choice([a, a, TURNED]), rnd.choice([1, 1, 2]))
+    elif k == 0: c.width(c.m, c.x); read(c, 0xad, a); c.label(l); read(c, 0xcd, a); c.rel(0xf0, l)
     elif k == 1:
         op, other = rnd.choice([(0xae, 0xec), (0xac, 0xcc)])
         read(c, op, a); c.label(l); read(c, other, a); c.rel(0xf0, l)
@@ -279,7 +287,9 @@ def chip_task():
     put(0x6001, rnd.randint(0, 255))
     if k in (0, 4):                     # until it is over, and perhaps the loop does something else, too
         c.width(rnd.choice([1, 1, 0]), c.x); l, a = c.new(), 0x6000 if c.m else rnd.choice([0x6007, 0x6007, 0x5fff])
-        q = rnd.randint(0, 8); c.label(l)
+        q = rnd.randint(0, 10)
+        if q > 8: c.label(l); read(c, 0xad, a); c.ia(0x29, 0x80 if c.m else 0x8000 if a == 0x6007 else 0x4000); c.rel(0xd0, l); return
+        c.label(l)
         if q > 6 and c.m:                   # or until the sound processor has said something
             read(c, 0xad, 0x2140); c.a24(0x8f, SHOWN); c.label('q%d' % l); read(c, 0xad, 0x2140); read(c, 0xcd, SHOWN); c.rel(0xd0, 'e%d' % l); read(c, 0x2c, 0x6000); c.rel(0x30, 'q%d' % l); c.label('e%d' % l); return
         if q == 6: read(c, rnd.choice([0x2c, 0xad]), a); c.rel(0x10, 'e%d' % l); c(0xea); c.rel(0x80, l); c.label('e%d' % l); return
