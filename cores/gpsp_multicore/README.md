@@ -23,8 +23,8 @@ or firmware is in this directory; the Frog2000 gate ROMs are assembled from
 | | |
 |---|---|
 | Archive | `$OUT/cores/gpsp_multicore.a` (+ `.info`, `.flags`) |
-| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0008` in name order |
-| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
+| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0009` in name order |
+| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
 | Base flags | frog2k's make line: core Makefile, `platform=unix STATIC_LINKING=1 HAVE_DYNAREC=1 CPU_ARCH=mips MMAP_JIT_CACHE=1 SF2000=1`, frog2k's `MUFROG_CORE_CFLAGS` + gpSP extra flags (`-DSF2000 ... -DSF2000_OPTIMIZATION_LEVEL=2`); the Makefile appends `-O3` to every file, but `video.o` gets `VIDEO_OPT` ("Slow scenes") |
 | State ABI | `0x00010004` (`GBA_STATE_VERSION`, unchanged) |
 | Sample rate | 22050 Hz |
@@ -64,6 +64,7 @@ identical to the build without the patch).
 | `0006-frog2000-smc-blocks` | G8 | `FROGOS_SMC_BLOCKS` (**on** , `G8=0` off) | SMC flushes keep translated code as generations and revive unchanged blocks.  Parked until the SF2000 benchmark showed it bit-exact on all 6 GBA ROMs and Golden Sun 112.6% -> 179.9% (others -0.7% to -5%).  See `G8-NOTES.md`. |
 | `0007-frog2000-sound-ring` | G9 | `FROGOS_SOUND_RING` (**on**) | Fixes the missing audio of Voxelburg (and of every ROM that keeps sound off): see below. |
 | `0008-frog2000-merge-runs` | P5.1 | `FROGOS_MERGE_RUNS` (**on**, round 4 perf pass 4) | `merge_blend` / `merge_brightness` store the previous pixel's output for a source word equal to the previous one (the output is a pure function of the word and of the call's constants). No sentinel: the kept word starts as the complement of the first. `FROGOS_MERGE_RUNS_SELFTEST` computes every pixel anyway and aborts on a difference. See "Round 4, performance pass 4". |
+| `0009-frog2000-bios-read` | | `FROGOS_BIOS_READ` (**on**) | A program outside the BIOS that reads it gets the last word the BIOS fetched: one after the start, one in an interrupt handler, one after an interrupt, one after a SWI. The base sets the last two too early, so a SWI in an interrupt handler left the wrong one, and Super Mario Advance crashed when "Mario Bros." was chosen. Not bit-exact for a program that reads the BIOS; see "Gates". |
 
 Not done: **G4** (translator at `-O2 -fno-jump-tables`): bit-exact but not
 faster under qemu (instructions up on every ROM, modelled cycles within
@@ -136,7 +137,7 @@ hashes for the base core (device run 4 jobs 15 and 17), r2audit positive
 control, qcost reproducible); `test/mutate.sh` (37 deliberate bugs in
 `test/mutations/`, each must fail the gate, plus a no-op `control` build
 that must pass it); `test/targeted.sh` (RTC GPIO
-literal fold); `tools/audit.sh` on the device binary.
+literal fold; nine reads of the BIOS, with five mutants); `tools/audit.sh` on the device binary.
 
 ### Results (G8 default)
 
@@ -334,6 +335,35 @@ power-on with random buttons: pictures, sound and memory equal to the archive
 before in all 48 (Super Mario Advance only up to its crash in frame 448, issue
 70, which is the same in both).
 
+## What a read of the BIOS gives (0009)
+
+`-DFROGOS_BIOS_READ` (patch 0009, issue 70) is in the default `FROG2000_DEFS`.
+Archive with it: 1537624 bytes, sha256 `b092cf5daad8268c...`; device frogbench
+2457976 bytes `4ed082a3afdf85f1...`, qemu frogbench `fe606d5a9d29856a...`.
+The order was trained again on it (420 s more), so that the new function has a
+place of its own.  Cost against "Slow scenes", from the model: 45 scenes +0.1 %,
+46 scenes that the order was not made from +0.8 % (0.05 ms).
+
+It is the one change of the core that is meant to alter what a program
+computes: a program outside the BIOS that loads from 0h-3FFFh can get another
+word than with the base.  Which one is right is in GBATEK, "Reading from BIOS
+Memory".  All other programs give the same pictures and sound.
+
+Tests (hc15xx and 24Kc models, nothing on a console yet):
+
+- jsmolka's `bios.gba`, written by somebody else, stopped at test 001 and now
+  says "All tests passed".  `test/compare-splash.sh`, and so step 3b of
+  `test/gate.sh`, asks for this from a build with the define.  Every other ROM
+  of the gate stays equal; `memib.gba` reads the BIOS too, so there that one
+  address is replaced for both cores.
+- `test/targeted.sh` (`biosread.S`): nine reads, 9 of 9 right, 4 of 9 with the
+  old code.  Five mutants (`test/targeted/bios-*.patch`) are caught here; three
+  of them (start, irq, handler) also by `bios.gba`.
+- 47 games and free programs, 3000 frames from power-on with random buttons:
+  pictures and sound equal to the old core's in every one.  Super Mario
+  Advance, the 48th, crashed after 448 frames and now runs all 3000.
+- `TIMEOUT=3600 JOBS=2 test/gate.sh gpsp_multicore`: **GATE PASS**.
+
 ## Cost
 
 `test/qcost.sh NAME` runs frogbench under the hc15xx model with qemu's
@@ -421,7 +451,7 @@ statically; none are emitted).
 
 - No commercial ROMs here.  The device's Golden Sun / MKSC numbers come
   from the benchmarks; the gates use homebrew, jsmolka and our own
-  ROMs.  jsmolka arm/bios/unsafe stop at test 001 and nes crashes on the
+  ROMs.  jsmolka arm/unsafe stop at test 001 and nes crashes on the
   base DRC itself, so they add little coverage.
 - Known test gaps (mutants that survive): inline VRAM/OAM byte
   doubling and OAM_UPDATED from inline sites (memib reads back only

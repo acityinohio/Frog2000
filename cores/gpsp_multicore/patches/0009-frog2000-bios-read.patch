@@ -1,0 +1,157 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000: -DFROGOS_BIOS_READ, what a read of the BIOS gives a program outside
+it.
+
+A program outside the BIOS cannot read it: a load gives the last word that the
+BIOS itself fetched.  GBATEK ("Reading from BIOS Memory") lists them:
+  after the start                [0DCh+8] = E129F000
+  while an interrupt is handled  [134h+8] = E25EF004
+  after an interrupt             [13Ch+8] = E55EC002
+  after a SWI                    [188h+8] = E3A02004
+
+gpSP keeps this word in reg[REG_BUS_VALUE], but it set the value of "after"
+when an interrupt or a SWI began.  With one inside the other the wrong one
+stayed: an interrupt handler that makes a SWI left E3A02004 after the
+interrupt.  Super Mario Advance reads 400h through a pointer it has not set
+yet, tests two bits, and with that value calls a function through a second
+such pointer: the core jumped to FFFFFFFF.  The other way round, an interrupt
+during a SWI (VBlankIntrWait) left E55EC002 after it.  Div and DivArm, which
+the translator does itself, set nothing, and init_cpu cleared the value of the
+start.
+
+With the define the value is set where the BIOS leaves the interrupt or the
+SWI (frogos_spsr_restore_bios), at the start of an interrupt, at the start of
+the game (init_cpu runs before init_memory), and by the translated Div and
+DivArm (three more instructions each).
+
+Only a load from 0h-3FFFh by a program outside the BIOS can see it.  Such a
+program can now do something else than with the old core; every other one gives
+the same pictures and sounds.  States: "bus-value" was in them before, and
+an old state loads as before.
+
+Tests: jsmolka's bios.gba, which stopped at test 001 (test/compare-splash.sh
+asks for it), and test/targeted.sh (biosread.S, nine reads, five mutants).
+
+--- a/main.c
++++ b/main.c
+@@ -657,9 +657,17 @@
+ 
+ void reset_gba(void)
+ {
++#ifdef FROGOS_BIOS_READ
++  // Frog2000 (patch 0009): init_memory sets what a read of the BIOS gives
++  // after the start, and init_cpu clears all registers: so init_cpu first.
++  init_cpu();
++  init_memory();
++  init_main();
++#else
+   init_memory();
+   init_main();
+   init_cpu();
++#endif
+   reset_sound();
+ }
+ 
+--- a/cpu.cc
++++ b/cpu.cc
+@@ -1447,8 +1447,15 @@
+   // Check any IRQ flag pending, IME and CPSR-IRQ enabled
+   if (cpu_has_interrupt())
+   {
++#ifdef FROGOS_BIOS_READ
++    // Frog2000 (patch 0009): the value in the handler, [134h+8].  The one
++    // after the interrupt comes from frogos_spsr_restore_bios; the
++    // interpreter, which Frog2000 does not use, has none.
++    reg[REG_BUS_VALUE] = 0xe25ef004;
++#else
+     // Value after the FIQ returns, should be improved
+     reg[REG_BUS_VALUE] = 0xe55ec002;
++#endif
+ 
+     // Interrupt handler in BIOS
+     REG_MODE(MODE_IRQ)[6] = reg[REG_PC] + 4;
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -615,6 +615,9 @@
+ // This is pretty infrequent (returning from interrupt handlers, et al) so
+ // probably not worth optimizing for.
+ 
++#ifdef FROGOS_BIOS_READ
++__attribute__((noinline))
++#endif
+ u32 execute_spsr_restore_body(u32 address)
+ {
+   set_cpu_mode(cpu_modes[reg[REG_CPSR] & 0xF]);
+@@ -634,6 +637,24 @@
+   return address;
+ }
+ 
++#ifdef FROGOS_BIOS_READ
++// Frog2000 (patch 0009): the BIOS leaves an interrupt or a SWI here.  The last
++// word it fetched is what a read of the BIOS gives from now on.  Beside the
++// function above, not in it: no function of the I-cache order changes its
++// size or its place.
++u32 frogos_spsr_restore_bios(u32 address)
++{
++  if(reg[CPU_MODE] == MODE_IRQ)
++    reg[REG_BUS_VALUE] = 0xe55ec002;     // [13Ch+8]
++  else if(reg[CPU_MODE] == MODE_SUPERVISOR)
++    reg[REG_BUS_VALUE] = 0xe3a02004;     // [188h+8]
++  address = execute_spsr_restore_body(address);
++  if(address == 0x00000018)              // the next interrupt, at once
++    reg[REG_BUS_VALUE] = 0xe25ef004;     // [134h+8]
++  return address;
++}
++#endif
++
+ 
+ // These generate a branch on the opposite condition on purpose.
+ // For ARM mode we aim to skip instructions (therefore opposite)
+@@ -2005,6 +2026,15 @@
+    block_exits[block_exit_position].branch_target);                           \
+   block_exit_position++                                                       \
+ 
++// Frog2000 (patch 0009): these two are SWIs that the BIOS does not see.
++#ifdef FROGOS_BIOS_READ
++#define hle_swi_bus_value()                                                   \
++  generate_load_imm(reg_a0, 0xe3a02004);                                      \
++  mips_emit_sw(reg_a0, reg_base, (REG_BUS_VALUE * 4))
++#else
++#define hle_swi_bus_value()
++#endif
++
+ #define arm_hle_div(cpu_mode)                                                 \
+   mips_emit_div(reg_r0, reg_r1);                                              \
+   mips_emit_mflo(reg_r0);                                                     \
+@@ -2012,6 +2042,7 @@
+   mips_emit_sra(reg_a0, reg_r0, 31);                                          \
+   mips_emit_xor(reg_r3, reg_r0, reg_a0);                                      \
+   mips_emit_subu(reg_r3, reg_r3, reg_a0);                                     \
++  hle_swi_bus_value();                                                        \
+ 
+ #define arm_hle_div_arm(cpu_mode)                                             \
+   mips_emit_div(reg_r1, reg_r0);                                              \
+@@ -2020,6 +2051,7 @@
+   mips_emit_sra(reg_a0, reg_r0, 31);                                          \
+   mips_emit_xor(reg_r3, reg_r0, reg_a0);                                      \
+   mips_emit_subu(reg_r3, reg_r3, reg_a0);                                     \
++  hle_swi_bus_value();                                                        \
+ 
+ 
+ #define generate_translation_gate(type)                                       \
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -671,7 +671,11 @@
+   .long block_lookup_address_dual      # 3
+   .long flush_translation_cache_ram    # 4
+   .long set_cpu_mode                   # 5
++#ifdef FROGOS_BIOS_READ
++  .long frogos_spsr_restore_bios       # 6 (Frog2000, patch 0009)
++#else
+   .long execute_spsr_restore_body      # 6
++#endif
+   .long execute_store_cpsr_body        # 7
+   .long process_cheats                 # 8
+   .long check_and_raise_interrupts     # 9

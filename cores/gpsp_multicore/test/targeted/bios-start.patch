@@ -1,0 +1,20 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/biosread.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0009: the word of the start is cleared.
+
+--- a/main.c
++++ b/main.c
+@@ -660,9 +660,9 @@
+ #ifdef FROGOS_BIOS_READ
+   // Frog2000 (patch 0009): init_memory sets what a read of the BIOS gives
+   // after the start, and init_cpu clears all registers: so init_cpu first.
+-  init_cpu();
+   init_memory();
+   init_main();
++  init_cpu();
+ #else
+   init_memory();
+   init_main();

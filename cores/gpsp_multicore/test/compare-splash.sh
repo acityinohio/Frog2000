@@ -36,6 +36,10 @@
 #   rc 124 and counts as a crash).  Every run goes through qemu-mipsel-gate (guest
 #   clock 0, empty environment: see test/hashes.sh) in its own empty
 #   system/save directory, so no .sav or BIOS leaks between runs.
+#   A NEW built with -DFROGOS_BIOS_READ (patch 0009) must pass gba-tests
+#   bios.gba, which OLD does not: its last picture must be the one of
+#   memory.gba, "All tests passed" (ROMS must hold both).  Of the Frog2000
+#   gate ROMs memib.gba reads the BIOS too; there that address is replaced.
 #   Writes $OUT/gba/splash/OLD-vs-NEW/{result.tsv,ROM.old,ROM.new} (per-frame
 #   traces); exit 0 iff all equal.
 #
@@ -71,10 +75,23 @@ q() {
 	(cd "$qd" && timeout "$TMO" "$QG" -cpu "$CPU" "$@" --system="$qd" --save="$qd") || qrc=$?
 	rm -rf "$qd"; return $qrc
 }
+BR=0; grep -q -e '-DFROGOS_BIOS_READ\b' "$OUT/cores/$NEW.flags" 2>/dev/null && BR=1
 printf 'rom\tf0\tW\tN\tvideo\taudio_stream\tfirst_video_diff\n' > "$O/result.tsv"
 bad=0
 for r in $ROMS; do
 	k=$(basename "$r" .gba)
+	if [ "$k" = memib ] && [ $BR = 1 ]; then
+		# one of its 22 addresses is in the BIOS, where patch 0009 gives
+		# another word on purpose (test/targeted.sh checks which): open bus
+		# instead, so that everything else in it is still compared
+		python3 -I - "$r" "$O/memib.gba" <<-'E' || exit 2
+			import sys
+			d = open(sys.argv[1], 'rb').read(); a = bytes.fromhex('0001000000010001')
+			if d.count(a) != 1: sys.exit('compare-splash.sh: memib.gba: no BIOS address')
+			open(sys.argv[2], 'wb').write(d.replace(a, a[4:] * 2))
+		E
+		r=$O/memib.gba
+	fi
 	rdo=0; rdn=0
 	q "$DO" "$r" --warmup=0 --frames="$DETECT" --trace="$O/$k.det-old" >/dev/null 2>&1 || rdo=$?
 	q "$DN" "$r" --warmup=0 --frames="$DETECT" --trace="$O/$k.det-new" >/dev/null 2>&1 || rdn=$?
@@ -128,15 +145,24 @@ for r in $ROMS; do
 		*differ*) b=$(echo "$c" | sed -n 's/.*byte \([0-9]*\).*/\1/p'); a="DIFF@sample$(((b - 1) / 4))" ;;
 		*) a="cmp-error" ;;
 	esac
+	# patch 0009 changes the picture of one ROM on purpose: gba-tests bios.gba
+	# reads the BIOS and stops at test 001 without it (checked after the loop)
+	if [ "$k" = bios ] && [ $BR = 1 ]; then v2=equal; [ "$v" = equal ] || [ "$v" = DIFF ] || v2=$v; else v2=$v; fi
 	if [ "${AUDIO:-}" = strict ]; then
-		case $v$a in equalequal*|same-crash*equal*) ;; *) bad=$((bad + 1)) ;; esac
+		case $v2$a in equalequal*|same-crash*equal*) ;; *) bad=$((bad + 1)) ;; esac
 	else
-		case $v$a in equalequal*|equalprefix*|same-crash*equal*|same-crash*prefix*) ;; *) bad=$((bad + 1)) ;; esac
+		case $v2$a in equalequal*|equalprefix*|same-crash*equal*|same-crash*prefix*) ;; *) bad=$((bad + 1)) ;; esac
 	fi
 	rm -f "$O/$k.old.raw" "$O/$k.new.raw"
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$k" "$f0" "$W" "$N" "$v" "$a" "${first:--}" >> "$O/result.tsv"
 	echo "$k: f0=$f0 video=$v audio=$a first_video_diff=${first:--}"
 done
 rm -f "$O"/*.det-old "$O"/*.det-new
+if [ $BR = 1 ] && [ -f "$O/bios.new" ]; then
+	# the last picture must be "All tests passed", the one of memory.gba
+	p=$(awk 'END { print $2 }' "$O/bios.new"); q=$(awk 'END { print $2 }' "$O/memory.new" 2>/dev/null) || q=
+	if [ -n "$p" ] && [ "$p" = "$q" ]; then echo "bios: all its tests pass (the picture of memory.gba)"
+	else echo "bios: the last picture is not the one of memory.gba, \"All tests passed\""; bad=$((bad + 1)); fi
+fi
 echo "$O/result.tsv: $bad ROM(s) differ"
 [ "$bad" = 0 ]
