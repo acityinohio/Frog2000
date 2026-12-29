@@ -30,7 +30,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 NEAR = 14
-# game: (pictures that may differ, bytes of picture memory that may differ, dB that the sound may differ, reason)
+# game: (pictures that may differ, bytes of picture memory that may differ, dB that the sound may differ, reason),
+# and one reason more if the battery memory differs
 HALF = "a picture that is switched on halfway: dark above, drawn below; the present core draws all of it"
 LATE = "a picture that is switched on halfway, at a later line than in the present core"
 TIME = "something moves at another moment: "
@@ -150,10 +151,10 @@ def game(args, rom):
                 wrong.append("%d bytes of picture memory differ, %d may" % (vram, may[1]))
             if abs(db) > may[2]:
                 wrong.append("the sound is %+.1f dB louder, %.1f may be" % (db, may[2]))
-            if not sram:
+            if not sram and len(may) < 5:
                 wrong.append("the battery memory differs")
-            if may[3]:
-                line += "\n    " + may[3]
+            for reason in may[3:]:
+                line += "\n    " + reason
     return line, wrong
 
 
