@@ -1262,11 +1262,11 @@ def places(side):
     return frame
 
 
-def cost(i, ic, dl, ds, mul=0, div=0):
-    """Milliseconds: the model of docs/hardware.md (918 MHz, caches of 16 KiB).  It does not know what multiplications and
+def cost(i, ic, dl, ds, back, mul=0, div=0):
+    """Milliseconds: the model of docs/hardware.md (918 MHz, caches of 16 KiB), from what tools/pr-cost.c counts.  It does not know what multiplications and
     divisions cost.  So those that the change adds count with the most they can cost by the manuals of such processors
     (5 and 37 cycles) and those that it saves with nothing: no change looks faster than it is because of them"""
-    return (1.71 * i + 137.2 * ic + 181 * dl + 63.7 * ds + 5 * max(0, mul) + 37 * max(0, div)) / 918000
+    return (1.65 * i + 171 * ic + 108 * dl + 41 * ds + 141 * back + 5 * max(0, mul) + 37 * max(0, div)) / 918000
 
 
 def whole(core, seed, only, quick):
@@ -1323,7 +1323,7 @@ def faster(core, only, quick):
             if len(rows) != n:
                 raise Stop(f'{name}: {len(rows)} frames counted, {n} wanted')
             had = rows if side == 'old' else had
-            res[side] = [[cost(r[0], r[3 + k], r[3 + PLACES + k], r[3 + 2 * PLACES + k], r[1] - h[1], r[2] - h[2])
+            res[side] = [[cost(r[0], r[3 + k], r[3 + PLACES + k], r[3 + 2 * PLACES + k], r[3 + 3 * PLACES + k], r[1] - h[1], r[2] - h[2])
                           for r, h in zip(rows, had)] for k in range(PLACES)]
             res[side + ' i'] = sum(r[0] for r in rows) / n
         os.remove(f'{BOX}/{st}')

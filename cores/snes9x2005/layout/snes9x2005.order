@@ -7,7 +7,8 @@
    Repaired after 0038 the same way: of the code that runs, fr_band, S9xUpdateScreen, sf_jrn_replay, sf_jrn_band,
    S9xStartScreenRefresh and S9xEndScreenRefresh have another place.
    0039 moved nothing: dma_set_ppu and dma_set_port stand at the start of the pad .text.zz_sa1post, which is as much smaller.
-   Belongs to -DGEN_ASM_PAD=3016 -DFROGOS_SA1_POST=2180 and gen/place65816.txt. */
+   0040 moved nothing: S9xSoftResetSound and retro_unserialize follow them there (st_unserialize is the old retro_unserialize).
+   Belongs to -DGEN_ASM_PAD=3016 -DFROGOS_SA1_POST=1836 and gen/place65816.txt. */
 .text : {
   *(.text.gen_asm_run)
   *(.text.fr_0pre)
@@ -181,7 +182,7 @@
   *(.text.DrawClippedTile16)
   *(.text.retro_set_environment)
   *(.text.DSP4_Op07)
-  *(.text.retro_unserialize)
+  *(.text.st_unserialize)
   *(.text.spc7110dec_write)
   *snes9x2005*.a:cpuops.o(.text.OpE9M1)
   *(.text.spc7110dec_morton_2x8)
@@ -2318,6 +2319,8 @@
   *(.text.fx_adc_r1)
   *(.text.dma_set_ppu)
   *(.text.dma_set_port)
+  *(.text.S9xSoftResetSound)
+  *(.text.retro_unserialize)
   *(.text.zz_sa1post)
   *(.text.zz_gsujitdata)
   *(.text.zz_gsujit)

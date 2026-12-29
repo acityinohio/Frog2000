@@ -1,0 +1,11 @@
+Frog2000 0040 mutant: the feedback of the echo is lost.
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -1561,7 +1561,6 @@
+       SoundData.channels [i].hertz = ((r [APU_P_LOW] | r [APU_P_HIGH] << 8) & FREQUENCY_MASK) * 8;
+       S9xSetFilterCoefficient(i, (int8_t) r [APU_C0]);
+    }
+-   S9xSetEchoFeedback((int8_t) APU.DSP [APU_EFB]);
+    S9xSetMasterVolume((int8_t) APU.DSP [APU_MVOL_LEFT], (int8_t) APU.DSP [APU_MVOL_RIGHT]);
+ }
+ #endif

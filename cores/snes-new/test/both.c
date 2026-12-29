@@ -1,0 +1,458 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * test/both.c [CASES [SEED]]: the fast sound side (sound.c) beside the simple one (apu.c, dsp.c), on programs, samples and
+ * settings made up at random: what the 65816 reads at the ports, every sample, and after each picture all memory and
+ * registers must be the same.  test/both.sh builds it: this file twice, with SIMPLE for the simple one.
+ */
+#ifdef SIMPLE
+#define sn simple
+#define snes_sound simple_sound
+#define snes_sounds simple_sounds
+#define apu_read simple_read
+#define apu_write simple_write
+#define apu_power simple_power
+#define apu_run simple_run
+#define apu_finish simple_finish
+#define dsp_power simple_dsp_power
+#define dsp_cycle simple_dsp_cycle
+#define dsp_read simple_dsp_read
+#define dsp_write simple_dsp_write
+#include "../dsp.c"
+#include "../apu.c"
+snes_t simple;
+#else
+#include <stdio.h>
+#include <stdlib.h>
+#include "../sound.c"
+
+snes_t sn;
+cart_t cart;
+extern snes_t simple;
+extern int16_t simple_sound[SOUND_MOST][2];
+extern unsigned simple_sounds;
+uint8_t simple_read(unsigned port);
+void simple_write(unsigned port, uint8_t v);
+void simple_power(void);
+void simple_run(void);
+void simple_finish(void);
+
+static uint32_t over;				/* when the picture will be */
+uint32_t snes_left(void)			/* or less, so that the fast side often may not go far */
+{
+	uint32_t left = over - sn.clock > 0x7fffffff ? 0 : over - sn.clock, x = sn.clock * 2654435761u;
+
+	return x >> 31 ? left : left < (x >> 16 & 511) ? left : x >> 16 & 511;
+}
+
+static uint32_t seed;
+static unsigned any(unsigned n)			/* 0 to n - 1 */
+{
+	seed ^= seed << 13;
+	seed ^= seed >> 17;
+	seed ^= seed << 5;
+	return (unsigned)((uint64_t)seed * n >> 32);
+}
+static int one_in(unsigned n) { return !any(n); }
+
+/* ---------------------------------------------------------------- a sound side made up at random */
+
+static unsigned pc;			/* where the program is written */
+static unsigned area[8];		/* addresses that are used often */
+static uint8_t *ram;
+static int quiet_echo;			/* nobody hears it */
+static int over_table, sweep;
+
+static void put(unsigned v) { ram[pc++ & 0xffff] = (uint8_t)v; }
+static void put_place(void)		/* two bytes: an address */
+{
+	unsigned a = one_in(6) ? any(65536) : area[any(8)] + any(24);
+
+	if (one_in(8))
+		a = 0xf0 + any(16);
+	put(a);
+	put(a >> 8);
+}
+static unsigned zero_page(void) { return one_in(4) ? 0xf0 + any(16) : one_in(3) ? any(256) : 0x20 + any(8); }
+static int length(unsigned op)		/* bytes of an instruction */
+{
+	switch (op) {
+	case 0x5f: case 0x3f: case 0x1f: case 0x0e: case 0x4e: case 0x8f: case 0xfa: case 0x2e: case 0xde: case 0x6e:
+	case 0x1e: case 0x5e: case 0xe9: case 0xc9: case 0xec: case 0xcc: return 3;
+	case 0x4f: case 0x2f: case 0xfe: case 0x3e: case 0x7e: case 0xad: case 0xcd: case 0x8d: case 0xf8: case 0xd8: case 0xf9:
+	case 0xd9: case 0xeb: case 0xcb: case 0xfb: case 0xdb: return 2;
+	}
+	switch (op & 0x1f) {
+	case 0x02: case 0x12: case 0x04: case 0x07: case 0x08: case 0x0b: case 0x10: case 0x14: case 0x17: case 0x1a: case 0x1b: return 2;
+	case 0x03: case 0x13: case 0x05: case 0x09: case 0x0a: case 0x0c: case 0x15: case 0x16: case 0x18: return 3;
+	}
+	return 1;
+}
+static void set_dsp(unsigned reg, unsigned v)
+{
+	put(0x8f);
+	put(v);
+	put(0xf3);
+	(void)reg;
+}
+static unsigned dsp_value(unsigned reg)
+{
+	switch (reg & 15) {
+	case 0x4: return any(6);
+	case 0x3: return any(one_in(4) ? 256 : 24);
+	case 0xc:
+		if (reg == FLG)
+			return ((one_in(12) ? any(256) : any(32)) & ~0x20u) | (one_in(4) ? 0x20 : 0);
+		if (reg == EVOLL || reg == EVOLL + 16)
+			return quiet_echo ? 0 : any(256);
+		if (reg == KOFF)
+			return one_in(2) ? 0 : any(256) & any(256);
+		break;
+	case 0xd:
+		if (reg == EDL)
+			return one_in(8) ? any(16) : any(2);
+		if (reg == ESA)
+			return one_in(4) ? any(256) : area[any(8)] >> 8;
+		if (reg == EFB)
+			return one_in(3) ? 0 : any(256);
+		if (reg == DIR)
+			return area[0] >> 8;
+		if (reg == PMON || reg == NON)
+			return one_in(2) ? 0 : any(256) & any(256);
+		break;
+	}
+	return any(256);
+}
+static void piece(unsigned begin)	/* some instructions */
+{
+	unsigned at = pc, op, n, r;
+
+	switch (sweep ? 13 : any(18)) {
+	case 0:					/* waits for a timer */
+		n = 0xfd + any(3);
+		if (one_in(2)) {
+			put(0xeb); put(n); put(0xf0); put(0xfc);
+		} else {
+			put(0xe4); put(n);
+			for (r = any(3); r; r--)
+				put(0);
+			put(0xf0); put(at - pc - 1);
+		}
+		break;
+	case 1:					/* waits for a port to change */
+		put(0xe4); put(0xf4 + any(4));
+		put(0x64); put(one_in(2) ? 0xf4 + any(4) : 0x20 + any(8));
+		put(0xf0); put(at - pc - 1);
+		break;
+	case 2:					/* a timer or a port, and a call each time */
+		put(0x3f); put(area[7]); put(area[7] >> 8);
+		put(0xe4); put(0xf4 + any(12));
+		put(0xf0); put(at - pc - 1);
+		break;
+	case 3: case 4:				/* the sound chip */
+		for (n = 1 + any(4); n; n--) {
+			r = one_in(3) ? 0x0c + any(8) * 16 + any(2) : any(8) * 16 + any(8);
+			if (one_in(4))
+				r = one_in(2) ? KON : EDL - 0x10 * any(6);
+			put(0x8f); put(r); put(0xf2);
+			set_dsp(r, dsp_value(r));
+		}
+		break;
+	case 5:					/* asks it */
+		put(0x8f); put(any(8) * 16 + 8 + any(2)); put(0xf2);
+		if (one_in(3)) {
+			put(0x8f); put(ENDX); put(0xf2);
+		}
+		put(0xe4); put(0xf3); put(0xc4); put(0x20 + any(8));
+		break;
+	case 6:					/* a loop that counts */
+		put(0x8d); put(1 + any(40));
+		put(0xf6); put_place();
+		put(0xd6); put_place();
+		if (one_in(2)) {
+			put(0xfe); put(0xf8);
+		} else {
+			put(0xdc); put(0xd0); put(0xf7);
+		}
+		break;
+	case 7:					/* timers */
+		put(0x8f); put(one_in(3) ? any(256) : 1 + any(12)); put(0xfa + any(3));
+		put(0x8f); put(any(8) | (one_in(8) ? any(4) << 4 : 0) | (one_in(20) ? 0x80 : 0)); put(0xf1);
+		break;
+	case 16:				/* calls and jumps by a table */
+		switch (any(3)) {
+		case 0: put(any(16) << 4 | 1); break;
+		case 1: put(0x4f); put(0x80 + 8 * any(4)); break;
+		default:
+			n = any(4);
+			put(0xcd); put(n);
+			n = pc + 3 - n;
+			put(0x1f); put(n); put(n >> 8);
+			n = pc + 2;
+			put(n); put(n >> 8);
+		}
+		break;
+	case 17:				/* the echo begins to write at another place, which is read */
+		n = area[any(8)] >> 8;
+		put(0x8f); put(FLG); put(0xf2);
+		set_dsp(FLG, 0x20);
+		put(0x8f); put(ESA); put(0xf2);
+		set_dsp(ESA, n);
+		put(0xcd); put(1 + any(60));		/* wait */
+		put(0x1d); put(0xd0); put(0xfd);
+		put(0x8f); put(FLG); put(0xf2);
+		set_dsp(FLG, any(32));
+		put(0xcd); put(1 + any(60));
+		put(0xe5); put(any(4)); put(n);		/* the same place again and again */
+		put(0xc4); put(0x20 + any(8));
+		put(0x1d); put(0xd0); put(0xf8);
+		break;
+	case 15:				/* the same byte again and again, perhaps over the echo */
+		n = area[any(8)] & 0xff00;
+		put(0xc5); put(any(8)); put(n >> 8);
+		put(0x2f); put(at - pc - 1);
+		break;
+	case 13:				/* writes all over the memory */
+		n = pc;
+		put(0xd7); put(0x20);
+		put(0xab); put(0x21);
+		put(0xfc);
+		if (sweep || one_in(3)) {
+			put(0x2f); put(n - pc - 1);
+		}
+		break;
+	case 14:				/* asks at the end of a loop, and leaves at its beginning */
+		put(one_in(2) ? 0xd0 : 0xf0); put(4);
+		put(one_in(2) ? 0x64 : 0xe4); put(0xf4 + any(12));
+		put(0x2f); put(at - pc - 1);
+		break;
+	case 8:					/* the ports */
+		put(0xc4 + (one_in(2) ? 0x07 : 0)); put(0xf4 + any(4));
+		put(one_in(2) ? 0xda : 0xba); put(0xf3 + any(4));
+		break;
+	default:
+		for (n = 1 + any(8); n; n--) {
+			do
+				op = any(256);
+			while (op == 0xef || op == 0xff || op == 0x0f || (op & 0x0f) == 1 || op == 0x7f || op == 0x6f || op == 0x1f || op == 0x4f ||
+			       (op == 0xbd && !one_in(20)));
+			if ((op & 0x1f) == 0x10 || op == 0x2f || op == 0xfe) {
+				put(op); put(any(4)); continue;
+			}
+			if (op == 0x5f || op == 0x3f) {
+				put(0x3f); put(area[7]); put(area[7] >> 8); continue;
+			}
+			put(op);
+			switch (length(op)) {
+			case 2: put(zero_page()); break;
+			case 3:
+				if ((op & 0x0f) == 3 || op == 0x2e || op == 0xde || op == 0x6e) {
+					put(zero_page()); put(any(4));
+				} else if (op == 0x8f || (op & 0x1f) == 0x18) {
+					put(any(256)); put(zero_page());
+				} else if ((op & 0x1f) == 0x09 || op == 0xfa) {
+					put(zero_page()); put(zero_page());
+				} else
+					put_place();
+			}
+		}
+	}
+	(void)begin;
+}
+static void make(void)
+{
+	unsigned begin;
+
+	memset(&sn, 0, sizeof(sn));
+	ram = sn.apu.ram;
+	cart.pal = (uint8_t)one_in(4);
+	sn.clock = one_in(4) ? 0u - any(1000000) : any(0xffffffff);
+	apu_power();
+	for (int i = 0; i < 8; i++)
+		area[i] = one_in(6) ? any(8) * 256 + any(256) : one_in(12) ? 0xfe00 + any(512) : 0x200 + any(0xfc00);
+	for (int i = 0; i < 65536; i++)
+		ram[i] = (uint8_t)any(256);
+	quiet_echo = one_in(3);
+	/* samples: 6 of them; blocks that end are rare enough */
+	for (unsigned i = 0; i < 6; i++) {
+		unsigned entry = (area[0] & 0xff00) + i * 4, at = one_in(8) ? area[any(8)] : any(65536), n = 1 + any(one_in(8) ? 400 : one_in(3) ? 40 : 6);
+		unsigned loop = one_in(8) ? any(65536) : at + any(n) * 9;
+
+		for (unsigned k = 0; k < n; k++)
+			ram[(at + k * 9) & 0xffff] = (uint8_t)((any(256) & 0xfc) % 0xd0 | (k == n - 1 ? one_in(6) ? 1 : 3 : 0));
+		ram[entry & 0xffff] = (uint8_t)at;
+		ram[(entry + 1) & 0xffff] = (uint8_t)(at >> 8);
+		ram[(entry + 2) & 0xffff] = (uint8_t)loop;
+		ram[(entry + 3) & 0xffff] = (uint8_t)(loop >> 8);
+	}
+	for (unsigned i = 0; i < 128; i++)
+		sn.dsp.reg[i] = (uint8_t)dsp_value(i);
+	over_table = one_in(12);
+	if (over_table) {				/* the echo writes over the table of the samples */
+		for (int i = 0; i < 8; i++)
+			sn.dsp.reg[i * 16 + SRCN] = (uint8_t)any(2);
+		sn.dsp.reg[ESA] = (uint8_t)(area[0] >> 8);
+		sn.dsp.reg[FLG] &= 0x1f;
+		sn.dsp.reg[EDL] = 0;
+	}
+	sn.dsp.kon = sn.dsp.reg[KON];
+	sn.dsp.half = (uint8_t)any(2);
+	sn.dsp.tick = (uint16_t)any(30720);
+	sn.dsp.noise = (int16_t)(any(32768) - 16384);
+	sn.dsp.esa = sn.dsp.reg[ESA];
+	sn.dsp.echo_size = (uint16_t)(any(3) * 512);
+	sn.dsp.echo_at = (uint16_t)any(sn.dsp.echo_size + 1u);
+	sn.dsp.fir_at = (uint8_t)any(8);
+	for (int i = 0; i < 16; i++)
+		sn.dsp.fir[i >> 3][i & 7] = (int16_t)(any(32768) - 16384);
+	for (int i = 0; i < 8; i++) {
+		voice_t *v = &sn.dsp.v[i];
+
+		v->block = (uint16_t)(one_in(8) ? any(65536) : word((area[0] & 0xff00) + any(6) * 4));
+		v->part = (uint8_t)any(4);
+		v->phase = (uint8_t)any(4);
+		v->start = (uint8_t)(one_in(4) ? any(6) : 0);
+		v->at = (uint16_t)any(0x4000);
+		v->level = v->bent = (int16_t)(one_in(3) ? 0 : any(0x800));
+		v->out = (int16_t)(any(32768) - 16384);
+		for (int k = 0; k < 8; k++)
+			v->s[k] = (int16_t)(any(32768) - 16384);
+	}
+	/* a place that is called, then the program: some pieces, and round again */
+	pc = area[7];
+	for (unsigned i = any(3); i; i--) {
+		put(one_in(2) ? 0x3d : 0xe4 + 7 * any(2));
+		if (ram[(pc - 1) & 0xffff] != 0x3d)
+			put(zero_page());
+	}
+	put(0x6f);
+	for (unsigned i = 0; i < 32; i++)		/* for the calls by a table, and those to FF.. */
+		ram[0xffc0 + i] = (uint8_t)(area[7] >> 8 * (i & 1));
+	for (unsigned i = 0; i < 4; i++) {
+		ram[0xff80 + 8 * i] = 0x3d;
+		ram[0xff81 + 8 * i] = 0x6f;
+	}
+	pc = begin = one_in(10) ? 0xff00 + any(256) : one_in(10) ? any(256) : area[6];
+	sweep = one_in(over_table ? 2 : 20);
+	for (unsigned i = 1 + any(one_in(3) ? 30 : 6); i; i--)
+		piece(begin);
+	put(0x5f);
+	put(begin);
+	put(begin >> 8);
+	sn.apu.clock = one_in(6) ? 0u - any(40000) : any(0xffffffff);
+	sn.apu.rest = any(2128137);
+	sn.apu.control = (uint8_t)(any(8) | (one_in(10) ? 0x80 : 0));
+	for (int i = 0; i < 3; i++) {
+		sn.apu.div[i] = (uint8_t)(one_in(3) ? any(256) : any(8));
+		sn.apu.count[i] = (uint8_t)any(sn.apu.div[i] + 1u);
+		sn.apu.timer[i] = (uint8_t)any(16);
+	}
+	for (int i = 0; i < 4; i++) {
+		sn.apu.in[i] = (uint8_t)any(256);
+		sn.apu.out[i] = (uint8_t)any(256);
+	}
+	sn.apu.dsp_at = (uint8_t)any(256);
+	sn.apu.cpu.pc = (uint16_t)(one_in(20) && sn.apu.control & 0x80 ? 0xffc0 : begin);
+	sn.apu.cpu.a = (uint8_t)any(256);
+	sn.apu.cpu.x = (uint8_t)any(256);
+	sn.apu.cpu.y = (uint8_t)any(256);
+	sn.apu.cpu.s = (uint8_t)any(256);
+	sn.apu.cpu.p = (uint8_t)(any(256) & ~(one_in(3) ? 0u : (unsigned)SP));
+	sn.apu.cpu.stopped = (uint8_t)one_in(100);
+	/* the samples come behind each other from here on */
+	for (int i = 0; i < 2; i++)
+		sn.dsp.heard[i] = (int)(any(65536) - 32768) & ~1;
+}
+
+/* ---------------------------------------------------------------- side by side */
+
+static int differ(const char *what, const void *a, const void *b, unsigned n)
+{
+	const uint8_t *x = a, *y = b;
+
+	for (unsigned i = 0; i < n; i++)
+		if (x[i] != y[i]) {
+			printf("WRONG %s: byte %u (%x) is %02x, should be %02x\n", what, i, i, x[i], y[i]);
+			return 1;
+		}
+	return 0;
+}
+#define DIFFER(FIELD) differ(#FIELD, &sn.FIELD, &simple.FIELD, sizeof(sn.FIELD))
+static int compare(void)
+{
+	return differ("memory", sn.apu.ram, simple.apu.ram, 65536) | DIFFER(apu.clock) | DIFFER(apu.cpu) | DIFFER(apu.cycle) | DIFFER(apu.got) |
+	       DIFFER(apu.in) | DIFFER(apu.out) | DIFFER(apu.count) | DIFFER(apu.timer) | differ("the rest of the SPC700's side", &sn.apu, &simple.apu, sizeof(apu_t)) |
+	       DIFFER(dsp.reg) | DIFFER(dsp.v) | DIFFER(dsp.fir) | DIFFER(dsp.sum) | DIFFER(dsp.echo) | DIFFER(dsp.heard) | differ("the rest of the sound chip", &sn.dsp, &simple.dsp, sizeof(dsp_t)) |
+	       (snes_sounds != simple_sounds) | differ("the sound", snes_sound, simple_sound, snes_sounds * 4);
+}
+static int one_case(void)
+{
+	make();
+	simple = sn;
+	snes_sounds = simple_sounds = 0;
+	apu_new();
+	for (int picture = 0; picture < 3; picture++) {
+		unsigned busy = one_in(3) ? 60 : one_in(2) ? 1364 : one_in(3) ? 60000 : 20000;
+
+		over = sn.clock + any(busy == 60 ? 60000 : busy * 40);
+		for (;;) {
+			unsigned port = any(4), v = one_in(3) ? any(256) : any(4), a, b;
+
+			sn.clock += 6 + any(busy);
+			simple.clock = sn.clock;
+			if ((int32_t)(sn.clock - over) >= 0) {
+				apu_run();
+				simple_run();
+				break;
+			}
+			switch (any(busy == 60 ? 12 : 3)) {
+			case 0: apu_run(); simple_run(); break;
+			case 1:
+				if (one_in(3)) {
+					if (one_in(3))
+						v = simple.apu.out[port];
+					apu_write(port, (uint8_t)v);
+					simple_write(port, (uint8_t)v);
+					break;
+				}
+				/* fall through */
+			default:
+				a = apu_read(port);
+				b = simple_read(port);
+				if (a != b) {
+					printf("WRONG port %u at cycle %u: %02x, should be %02x\n", port, simple.apu.clock, a, b);
+					return 1;
+				}
+			}
+		}
+		apu_finish();
+		simple_finish();
+		if (compare())
+			return 1;
+		snes_sounds = simple_sounds = 0;
+		if (one_in(4)) {			/* a state comes back */
+			memset(place, 0, sizeof(place));
+			apu_new();
+		}
+	}
+	return 0;
+}
+int main(int argc, char **argv)
+{
+	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 1000, first = argc > 2 ? (unsigned)atoi(argv[2]) : 1, bad = 0;
+
+	apu_power();
+	simple_power();
+	for (unsigned i = 0; i < cases && bad < 3; i++) {
+		seed = (first + i) * 2654435761u | 1;
+		for (int k = 0; k < 8; k++)
+			any(2);
+		if (one_case()) {
+			printf("in case %u\n", first + i);
+			bad++;
+		}
+	}
+	printf("%u cases from %u: ", cases, first);
+	printf(bad ? "%u WRONG\n" : "all the same\n", bad);
+	return bad != 0;
+}
+#endif

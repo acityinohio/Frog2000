@@ -3,8 +3,10 @@
 #
 # test/mutants.sh [WORD [GAME...]]: small mistakes in a copy of the source; test/machine.c must find each of them,
 # test/sound.c those in the sound side, test/picture.c those in the picture and test/interface.c those named lr-...
-# WORD: only mistakes with this in their name.  With some games (three are enough) test/gate.sh has to find those
-# named gate-..., too; "" as WORD means all.
+# WORD: only mistakes with this in their name.  With some games (twoship, SNES_13 and hilda are enough: they show
+# sprites and play music in the first two seconds) test/gate.sh has to find those
+# named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...,
+# test/painter.sh those in the fast painter, named pnt-..., and test/both.sh those in the fast sound, named snd-...
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -14,8 +16,28 @@ LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
 one() {		# NAME FILE SED-COMMAND
 	d=$T/$1; mkdir -p "$d/test"
 	cp "$HERE"/*.c "$HERE"/*.h "$d"; cp "$HERE"/test/*.c "$d/test"
+	cp "$HERE"/*.py "$HERE"/*.S "$d"
 	sed -i "$3" "$d/$2"
 	if cmp -s "$d/$2" "$HERE/$2"; then echo "$1: the mistake was not made"; return 1; fi
+	case $1 in asm-*)
+		if NEWCORE=$d OUT=$d JOBS=1 timeout 300 sh "$HERE/test/cpu_mips.sh" 60000 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG\|Segmentation" "$d/log"; then echo "$1: does not run"; return 1; fi
+		echo "$1: found ($(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
+	case $1 in pnt-*)
+		case $1 in pnt-asm-*) part=mips many=100 ;; *) part=host many=100 ;; esac
+		if NEWCORE=$d OUT=$d JOBS=1 PART=$part WERROR= timeout 300 sh "$HERE/test/painter.sh" $many > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG\|Segmentation" "$d/log"; then echo "$1: does not run"; return 1; fi
+		echo "$1: found ($(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
+	case $1 in snd-*)
+		if NEWCORE=$d OUT=$d JOBS=1 PART=host WERROR= timeout 60 sh "$HERE/test/both.sh" 600 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG\|Segmentation" "$d/log"; then grep -q "error:" "$d/log" && { echo "$1: does not build"; return 1; }; fi
+		why=$(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80) || true; echo "$1: found (${why:-it does not end})"
+		return 0 ;;
+	esac
 	rest="$d/cart.c $d/ppu_ports.c $d/ppu.c $d/apu.c $d/dsp.c"
 	case $1,$2 in lr-*) src="-I$LRINC $d/test/interface.c $d/machine.c $rest" ;; *,apu.c|*,dsp.c) src="$d/test/sound.c" ;; *,ppu.c) src="$d/test/picture.c $rest" ;; *) src="$d/test/machine.c $rest" ;; esac
 	$CC -O1 -w -o "$d/t" $src -lm || { echo "$1: does not build"; return 1; }
@@ -39,6 +61,8 @@ try dma-without-lining-up machine.c 's/8 - (sn.clock & 7)/8 \& (sn.clock \& 7)/'
 try hdma-repeats-always machine.c 's/d->transfer = d->lines >> 7/d->transfer = 1/'
 try hdma-reads-one-byte-more machine.c 's/if (!d->lines \&\& last)/if (0 \&\& last)/'
 try hdma-also-in-line-225 machine.c 's/t == H_HDMA \&\& !sn.vblank/t == H_HDMA/'
+try dma-waits-for-no-hdma machine.c 's/^\tif (!(sn.hdma_init_due ? sn.hdmaen : hdma_active(0)))/\tif (!sn.dma_on \&\& !(sn.hdma_init_due ? sn.hdmaen : hdma_active(0)))/'
+try lines-below-the-picture machine.c 's/ \&\& sn.v < 240 / /'
 try division-one-step-short machine.c 's/sn.math_left = 16/sn.math_left = 15/'
 try fast-in-the-lower-banks machine.c 's/i >= 1024 \&\& (a/(a/'
 try vram-always-open ppu_ports.c 's/return sn.vblank || sn.reg\[0x00\] \& 0x80/return 1/'
@@ -172,11 +196,158 @@ for f in 's/IN(v, 0, 312);//' 's/IN(h, 0, 1368);//' 's/IN(irq_h, .*//' 's/IN(wma
 	try "lr-not-looked-at-$(echo "$f" | tr -dc 'a-z_0-9.' | cut -c1-14)" machine.c "$f"
 done
 else echo "mistakes in the interface: skipped, no libretro.h in $LRINC"; fi
+Q=painter.c M=painter_mips.S
+try pnt-registers-only-once-in-a-picture $Q 's/^	if (v != now\[r\])$/	if (0)/'
+try pnt-colours-only-once-in-a-picture $Q 's/^	if (painter_waits)$/	if (0)/'
+try pnt-memory-changes-under-lines-that-wait $Q '/^void painter_vram/,/^}/s/ppu_finish();/;/'
+try pnt-sprites-change-under-lines-that-wait $Q '/^void painter_oam/,/^}/s/ppu_finish();/;/'
+try pnt-a-tile-stays-as-it-was $Q 's/W.s4\[c \* 2\] = W.s4\[c \* 2 + 1\] = 0;/W.s4[c * 2] = 0;/'
+try pnt-mode-7-memory-stays-as-it-was $Q 's/W.m7old\[c\] = 1;/;/'
+try pnt-map-stays-as-it-was $Q 's/^		layer_gen = ++gen;$/		;/'
+try pnt-pairs-stay-as-they-were $Q 's/^		pair_ok\[k\] = 0;$/		;/'
+try pnt-list-too-short $Q 's/^	if (logged > done)$/	if (0)/'
+try pnt-old-brightness $Q 's/key = k == PLAIN ? R\[0\] \& 15 :/key = k == PLAIN ? 0 :/'
+try pnt-old-fixed-colour $Q 's/(R\[0\] \& 15) << 17 | math_key;/(R[0] \& 15) << 17;/'
+try pnt-direct-colours-stay $Q 's/^	direct_ok \&= .*/	;/'
+try pnt-edge-of-the-screen $Q 's/: ~0u << 4 \* fine;/: ~0u;/'
+try pnt-mask-of-a-turned-tile $Q 's/i->mask = e \& 0x4000 ? turned(m) : m;/i->mask = m;/'
+try pnt-items-stay-when-the-window-moves $Q 's/ || li->vis_gen != win_gen ||$/ ||/'
+try pnt-items-stay-in-a-window $Q 's/ || (li->fine != (hofs \& 7) \&\& !v->all)) {/) {/'
+try pnt-map-has-no-second-half $Q 's/mc \& 32 ? other \* 2 : 0/0/'
+try pnt-tile-number-too-large $Q 's/^			t \&= 1023;$/			;/'
+try pnt-windows-without-the-last-dot $Q 's/^		if (x + 7 > r)$/		if (x + 7 >= r)/; s/~0u >> 4 \* (x + 7 - r)/~0u >> 4 * (x + 7 - r) >> 4/'
+try pnt-sprite-over-the-lower-edge $Q 's/for (; y > -h; y -= 256) {/for (int once = 1; once--; ) {/'
+try pnt-sprites-hide-by-priority $Q 's/^			if (s->pri > least)$/			if (0)/'
+try pnt-33-sprites $Q 's/if (sum <= 32 \&\& all <= 34)/if (sum <= 33 \&\& all <= 34)/'
+try pnt-35-tiles $Q 's/if (sum <= 32 \&\& all <= 34)/if (sum <= 32 \&\& all <= 35)/'
+try pnt-tiles-of-all-sprites-count $Q 's/n = 0;$/n = -96;/; s/j++) {	\/\* only the tiles.*/j++) { if (j >= nzone[l >> 3]) break;/'
+try pnt-flags-of-lines-that-nobody-sees $Q 's/^			sn.obj_over |= over/			if (!blind) sn.obj_over |= over/'
+try pnt-flags-in-the-dark $Q 's/^			if (!blind)$/			sn.obj_over |= over[l - 1]; if (!blind)/'
+try pnt-half-of-a-tall-sprite $Q 's/^				in ^= s->w - 1u;/				in ^= s->h - 1u;/'
+try pnt-block-over-a-zone $Q 's/n > 8 - (y \& 7))$/n > 8)/'
+try pnt-mosaic-stays-the-same $Q 's/same\[layer\].y == y \&\& //'
+try pnt-mosaic-does-not-scroll $Q 's/same\[layer\].vofs == vofs \&\& //'
+try pnt-offsets-stay-the-same $Q 's/same\[layer\].bg3x == R\[SCROLL + 4\]/1/'
+try pnt-mosaic-of-one-line-too-late $Q 's/ \&\& mosaic_line\[line\] == line)/)/'
+try pnt-mode-7-over-sprites $Q 's/whole7 = spr\[zone\[z\]\[i\]\].pri != 0;/;/'
+try pnt-mode-7-has-no-end $Q 's/^				if (!mode7_inside(mode7_start(line + r))) {/				if (0) {/'
+try pnt-mode-7-end-within-a-block $Q 's/^						n = r;$/						;/'
+try pnt-mode-7-window $Q 's/m = ~vis\[sub\]\[0\].w\[i\]; m;/m = 0; m;/'
+try pnt-math-with-nothing $Q 's/^	if (!two \&\& !fix \&\& !(op \& 0x40 \&\& !(cgw \& 2)))/	if (!two \&\& !fix)/'
+try pnt-black-is-halved $Q 's/^					s\[r \* 128\] \&= ~h;.*/					;/'
+try pnt-window-of-the-math-one-dot-off $Q 's/black >> 4 \& 1) \* 0x7fff0000/black >> 8 \& 1) * 0x7fff0000/'
+try pnt-red-runs-into-green $Q 's/(x >> 1 \& BOTH(0x3defu))/(x >> 1 \& BOTH(0x3fffu))/'
+try pnt-minus-is-plus $Q 's/case 7: mix_as(main, second, to, n, 1, 1, 1)/case 7: mix_as(main, second, to, n, 0, 1, 1)/'
+try pnt-green-without-its-sixth-bit $Q 's/ | (c >> 4 \& BOTH(0x20u))//'
+try pnt-interlace-over-the-older-half $Q 's/^		if (where\[row + !f\] == is) {/		if (0) {/'
+try pnt-wide-lines-by-halves $Q 's/b = w \& 1 ? from\[x \* 2 + 1\] : a;/b = a;/'
+try pnt-shows-without-looking $Q 's/^		if (y == rows)$/		if (y)/'
+try pnt-first-sprite-stays $Q 's/^	if (sn.reg\[0x03\] \& 0x80 || now\[FIRST\])/	if (0)/'
+if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
+try pnt-asm-tile-with-holes-is-full $Q 's/state = !all ? 3 : hole ? 1 : 2;/state = !all ? 3 : 2;/'
+try pnt-asm-one-colour-of-the-pairs $Q 's/^			o\[(i \& 15) \* 16 + j\] = .*/			;/'
+try pnt-asm-pair-turned $M 's/turned	C0 12/turned	C0 8/'
+try pnt-asm-odd-place $M 's/swl	C1, 7(DST)/swl	C1, 6(DST)/'
+try pnt-asm-dot-in-a-hole $M '0,/beqz	T0, 1f/s//b	1f/'
+try pnt-asm-mask-of-256-colours $M 's/^	and	T2, T2, C1$/	nop/'
+try pnt-asm-upside-down $M 's/li	STEP, -8$/li	STEP, 8/'
+try pnt-asm-mode-7-row $M 's/ins	$9, $3, 3, 3/ins	$9, $3, 3, 2/'
+fi
+# the fast sound
+S=sound.c
+try snd-old-byte-is-not-noted $S 's/^	notes\[noted\].was = sn.apu.ram\[a\];/	return;/'
+try snd-note-one-cycle-off $S 's/(int32_t)(notes\[i\].cycle - now) >= 0/(int32_t)(notes[i].cycle - now) > 24/'
+try snd-notes-without-an-end $S '/^static void note(/,/^}/s/dsp_to(cycle + 1);/;/'
+try snd-chip-catches-up-one-cycle-short $S 's/^		dsp_port(end, (uint8_t)v);/		dsp_port(end - 1, (uint8_t)v);/'
+try snd-echo-is-read-too-early $S 's/^	if (port >= 16) {$/	if (port >= 16) { return sn.apu.ram[a];/'
+try snd-program-in-the-echo $S 's/size \* 4, ECHO | CODE)/size * 4, ECHO)/'
+try snd-program-that-ends-in-the-echo $S 's/^		mark(esa \* 256 + 65520, 1, CODE);.*/		;/'
+try snd-table-of-samples-changes $S 's/^	mark(entry, 4, TABLE);/	mark(entry, 4, 0);/'
+try snd-echo-over-the-samples $S 's/dsp_block(careful ? 1 : many)/dsp_block(many)/'
+try snd-echo-over-the-table $S 's/^	if (careful \& TABLE \&\& !everywhere) {.*/	if (0) {/'
+try snd-voice-runs-out-of-its-marks $S 's/ > AHEAD - REACH) {/ > 65535) {/'
+try snd-loop-of-a-sample-is-not-marked $S 's/^	mark(word(entry + 2), REACH, HEARD);/	;/'
+try snd-echo-moves $S 's/reg == ESA || reg == EDL/reg == EDL/'
+try snd-echo-begins-to-write $S 's/ || (reg == FLG \&\& (was ^ v) \& 0x20)//'
+try snd-loop-with-other-flags $S 's/ \&\& nz == loop\[2\])/)/'
+try snd-loop-with-another-y $S 's/w = a | x << 8 | y << 16 | (p | c) << 24;/w = a | x << 8 | (p | c) << 24;/'
+try snd-loop-that-writes $S 's/dirty |= ram\[a_\] ^ v_;/;/'
+try snd-loop-past-a-timer $S 's/^	if ((int32_t)(counted - since) > 0)$/	if (0)/'
+try snd-loop-past-the-next-timer $S 's/ \&\& quiet - at < much)/ \&\& 0)/'
+try snd-loop-past-the-other-side $S 's/much = asked \&\& /much = 0 \&\& /'
+try snd-loop-that-writes-over-the-echo $S 's/^		changed = 1;			\/\* also if it is.*/		;/'
+try snd-loop-in-broken-rounds $S 's/^				much -= much % round;$/				;/'
+try snd-loop-with-a-loop-in-it $S 's/ (++loop_tries < 8)/ (++loop_tries < 8 \&\& (loop_clock = at))/'
+try snd-envelope-one-sample-late $S 's/(int)(every\[rate\] - tick) + 1 : 1/(int)(every[rate] - tick) + 1 : 2/'
+try snd-release-goes-on-too-long $S 's/m = (level - 1) >> 3;/m = (level + 7) >> 3;/'
+try snd-sample-ends-before-the-envelope $S 's/^		if (!less \&\& !(waits -= i - from))/		if (!less \&\& !(waits -= i - from) \&\& !ends)/'
+try snd-end-of-a-sample-is-not-said $S '/^static int decode_fast/,/^}/s/^		sn.dsp.reg\[ENDX\] |= .*/		;/'
+try snd-shift-13 $S 's/^		two = (two >> 3 \& 0x11110000) \* 15;/		;/'
+try snd-shaken-by-silence $S 's/voice_block(n, many, sn.dsp.reg\[PMON\] \& 2 << n)/voice_block(n, many, 0)/'
+try snd-shaken-too-far $S 's/^					if (go > 0x3fff)	.*/					if (0)/'
+try snd-noise-one-sample-late $S 's/^			noises\[i\] = sn.dsp.noise;/			noises[i \& 63] = i ? noises[i - 1] : sn.dsp.noise;/'
+try snd-keys-too-late $S 's/^		many = 2 - (sn.dsp.half ^ 1);/		many = many > 4 ? 4 : many;/'
+try snd-koff-is-forgotten $S 's/^		soon |= sn.dsp.reg\[KOFF\].*/		;/'
+try snd-filter-only-at-the-end $S 's/all = wet\[0\] || wet\[1\] || (writes \&\& back);/all = wet[0] || wet[1];/'
+try snd-filter-forgets $S 's/^		first = many - 8;/		first = many - 7;/'
+try snd-voices-turn-over $S 's/^				sum\[1\] = (int16_t)clamp16(sum\[1\] + t);/				sum[1] = (int16_t)(sum[1] + t);/'
+try snd-time-stands-still $S 's/(sn.dsp.tick + (unsigned)many) % 30720/(sn.dsp.tick + (unsigned)many - (many > 63)) % 30720/'
+try snd-timer-one-cycle-early $S 's/uint32_t round = (1u << bits) - 2;/uint32_t round = (1u << bits) - 1;/'
+try snd-timer-of-256 $S 's/sn.apu.div\[i\] ? sn.apu.div\[i\] : 256/sn.apu.div[i] ? sn.apu.div[i] : 255/'
+try snd-timer-keeps-its-number $S 's/^			if (port >= 13) {$/			if (0) {/; s/^	if (port >= 13) {$/	if (0) {/'
+try snd-store-does-not-read-the-timer $S 's/port < 2 || port - 13 < 3 ||/port < 2 ||/'
+try snd-heard-before-it-is-said $S 's/\.cycle - target) < 0) {/.cycle - target) <= 0) {/'
+try snd-more-than-there-is-room-for $S '/^static int say(/,/^}/s/^		return 0;/		said_first++;/'
+try snd-asks-before-it-is-written $S 's/^		if ((int32_t)(end - target) > 0)$/		if ((int32_t)(end - target) > 1)/'
+try snd-does-not-fit-but-writes $S '/^static void run(/,/^}/s/^				why = NEXT_IS_RARE;/				return;/'
+try snd-two-ports-at-different-times $S 's/if (!page \&\& o_ >= 0xef \&\& /if (0 \&\& /'
+try snd-written-under-its-hands $S '/^void apu_write(/,/^}/s/^		run_ahead();/		;/'
+try snd-does-not-notice-a-write $S '/^void apu_write(/,/^}/s/^	quiet = target;/	;/'
+try snd-loop-does-not-notice-a-write $S '/^void apu_write(/,/^}/s/^	changed = 1;/	;/'
+try snd-kon-twice-is-once $S 's/ \&\& reg != KON \&\& !own(reg)/ \&\& !own(reg)/'
+try snd-endx-is-not-its-own $S 's/ || reg == ENDX; }/; }/'
+try snd-instruction-is-cut-off $S 's/^	if (target - sn.apu.clock < 12 \&\& /	if (target - sn.apu.clock < 4 \&\& /'
+try snd-one-instruction-too-short $S 's/^	 2,  8,  4,  7,  3,  4,  3,  6,  2,  4,/	 2,  8,  4,  7,  4,  4,  3,  6,  2,  4,/'
+try snd-half-carry $S 's/^	p = (p \& ~(uint32_t)(SH | SV)) | (((A) ^ b_ ^ r) \& 0x10) >> 1/	p = (p \& ~(uint32_t)(SH | SV)) | (((A) ^ r) \& 0x10) >> 1/'
+try snd-long-time-without-a-look apu.c 's/if (d < 41000) {/if (d < 82000) {/'
+if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
+G=cpu_mips.py H=cpu_mips.h
+try asm-carry-from-the-wrong-bit $G "s/'srl CF,v0,%d' % (8 if b else 16)/'srl CF,v0,%d' % (7 if b else 16)/"
+try asm-overflow-of-the-sum-only $G "s/, 'and VF,VF,at'//"
+try asm-no-cycle-for-another-page $G "s/^    return \['andi at,%s,255' % base, .*/    return []/"
+try asm-16-bits-never-in-two-pages $G "s/^SPLIT = .*/SPLIT = []/"
+try asm-stack-below-0 $G "s/^    return \['andi at,SP,0x1fe0', rare(m, 'beqz at', slot)\]/    return []/"
+try asm-stack-above-1fff $G "s/^    return \['addiu at,SP,%d' % n, .*/    return []/"
+try asm-pointer-at-the-end-of-wram $G 's/^SLOW_D = 0x1eff/SLOW_D = 0x1fff/'
+try asm-low-byte-first-after-a-change $G "s/'wd16' if down else //"
+try asm-interrupts-allowed-and-nobody-looks $G "s/^    L('ori v0,v0,8')/    L('li v0,8')/"
+try asm-decimal-mode-goes-on $G "s/^    L('ori v0,v0,8')/    L('andi v0,v0,4')/"
+try asm-long-branch-stays-in-its-half $G "s/'subu CY,CY,C3', 'addiu CY,CY,-6'\] + JF, 0/'addu PC,a1,a0', 'subu CY,CY,C3', 'addiu CY,CY,-6'], 0/"
+try asm-jump-out-of-a-half $G "s/('bgez v0,far_%d' % m.g, /('beq zero,ST,far_%d' % m.g, /"
+try asm-direct-page-costs-nothing-more $G "s/^    L('sw at,@PEN(ST)')/    L('sw zero,@PEN(ST)')/"
+try asm-speed-stays-after-a-jump $G "s/^    L('beq at,a2,1f')/    L('beq at,at,1f')/"
+try asm-speed-stays-after-420d $H 's/touches(a \& 0xffff, n, 0x420d, 0x420d)/0/'
+try asm-last-byte-of-the-pointer $H 's/case 0x17: return (uint8_t)((a - st.y) >> 16);/case 0x17: return (uint8_t)(a >> 16);/'
+try asm-last-byte-is-the-first $H 's/return pc\[2\];/return pc[1];/'
+try asm-battery-does-not-repeat $H 's/page_mask\[i\] == 0x1fff \&\& //'
+try asm-stops-too-late $H 's/^#define LONGEST 85/#define LONGEST 30/; s/quiet(\(.*\)) - LONGEST/quiet(\1) - 30/'
+try asm-does-not-see-hdma $H 's/if (sn.hdmaen \&\& hdma_active(0))$/if (0)/'
+try asm-does-not-see-irq $H 's/if (irq \&\& sn.irq_h >= 0/if (irq \&\& sn.irq_h >= 3000/'
+try asm-irq-one-line-late $H 's/v = sn.vtime + late;/v = sn.vtime + 1;/'
+try asm-does-not-see-the-controllers $H 's/sn.nmitimen \& 1 ? H_JOY : H_NMI/H_NMI/'
+try asm-forgets-the-refresh $H 's/ - 40 \* (lines + (h >= 532) - (sn.h >= sn.refresh))//'
+try asm-multiplies-later $H 's/ | sn.math_left | / | /'
+try asm-ports-take-no-time $H 's/^			left -= (int32_t)(rd_page/			left -= 0 * (int32_t)(rd_page/'
+try asm-block-one-byte-short $H 's/least(c->a + 1, left/least(c->a, left/; s/if (c->a == 0xffff)/if (!c->a)/'
+try asm-block-over-the-end-of-a-page $H 's/up ? 8192 - (c->x \& 8191) : (c->x \& 8191) + 1/8192/'
+try asm-block-in-too-little-time $H 's/ + (dst \& 15) + 12);/ + (dst \& 15) + 6);/'
+try asm-waits-some-clocks-too-long $H 's/catch_up(n - n % 6);/catch_up(n - n % 6 + 2);/'
+else echo "mistakes in the 65816 in assembly: skipped, no qemu"; fi
 wait
 if [ $# -gt 0 ]; then
 	gate() {	# NAME FILE SED-COMMAND
 		case $1 in *"$ONLY"*) ;; *) return 0 ;; esac
-		d=$T/$1; all=$((all + 1)); mkdir -p "$d"; cp "$HERE"/*.c "$HERE"/*.h "$d"; sed -i "$3" "$d/$2"
+		d=$T/$1; all=$((all + 1)); mkdir -p "$d"; cp "$HERE"/*.c "$HERE"/*.h "$HERE"/*.py "$HERE"/*.S "$d"; sed -i "$3" "$d/$2"
 		if cmp -s "$d/$2" "$HERE/$2"; then echo "$1: the mistake was not made"; touch "$T/bad"; return 0; fi
 		if NEWCORE=$d OUT=$d FRAMES=120 sh "$HERE/test/gate.sh" $games > "$d/log" 2>&1; then echo "$1: NOT FOUND"; touch "$T/bad"
 		elif ! grep -q WRONG "$d/log"; then echo "$1: does not run"; touch "$T/bad"
@@ -186,11 +357,27 @@ if [ $# -gt 0 ]; then
 	gate gate-sprites-one-dot-further ppu.c 's/int x = sn.oam\[k \* 4\]/int x = 1 + sn.oam[k * 4]/'
 	gate gate-a-bit-of-green-less libretro.c 's/<< 5 |/<< 5 \& 0x780 |/'
 	gate gate-louder dsp.c 's/reg\[MVOLL + 16 \* k\] >> 7)/reg[MVOLL + 16 * k] >> 6)/'
-	gate gate-picture-memory-one-bit ppu_ports.c 's/(r & 1)\] = v;/(r \& 1)] = v ^ (sn.vram_addr == 0x100);/'
+	gate gate-picture-memory-one-bit ppu_ports.c 's/sn.vram\[a\] = v;/sn.vram[a] = v ^ (sn.vram_addr == 0x100);/'
 	gate gate-a-state-forgets-something machine.c 's/^void snes_frame(void)$/static unsigned mine;\n&/; s/^\t\tstep();$/\t\tstep();\n\tsn.wram[0x1ffff] = (uint8_t)++mine;/'
 	gate gate-a-skipped-picture-costs-something machine.c 's/^\t\tstep();$/\t\tstep();\n\tif (snes_blind) sn.wram[0x1ffff]++;/'
 	gate gate-no-refresh machine.c 's/n += 40;/n += 0;/; s/sn.clock += 40;/;/'
 	gate gate-one-cycle-less cpu.h 's/if (write || !X8 || (l \& 0xff) + o > 0xff)/if ((l \& 0xff) + o > 0xff)/'
+	# the sound processor would run past the end of the picture: the fast sound beside the simple one, both on this computer
+	past() {
+		set -- gate-fast-sound-past-the-picture; case $1 in *"$ONLY"*) ;; *) return 0 ;; esac
+		d=$T/$1; all=$((all + 1)); mkdir -p "$d"; cp "$HERE"/*.c "$HERE"/*.h "$d"; sed -i 's/ && !sn.frame_done ? / ? /' "$d/machine.c"
+		if cmp -s "$d/machine.c" "$HERE/machine.c"; then echo "$1: the mistake was not made"; touch "$T/bad"; return 0; fi
+		top=$HERE/../..; h="$top/tools/pr-run.c $top/lib/src/frog_coreopts.c"
+		h="-O2 -w -DPR_CORE=\"snes-new\" -I$d -I$LRINC -I$top/lib/include -Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime $h"
+		c="$d/libretro.c $d/machine.c $d/cart.c $d/ppu_ports.c $d/ppu.c"
+		gcc $h -o "$d/simple" $c "$d/apu.c" "$d/dsp.c" -lm && gcc $h -DFAST_SOUND -o "$d/fast" $c "$d/sound.c" -lm || { echo "$1: does not build"; touch "$T/bad"; return 0; }
+		for g in $games; do
+			for v in simple fast; do "$d/$v" "$g" --frames=300 --save=299 2> /dev/null | md5sum > "$d/$v.sum"; done
+			cmp -s "$d/simple.sum" "$d/fast.sum" || { echo "$1: found (another state: $(basename "$g"))"; return 0; }
+		done
+		echo "$1: NOT FOUND"; touch "$T/bad"
+	}
+	past
 	gate gate-battery-only-8-kib cart.c 's/(bank & 15) << 15 | o)/(bank \& 15) << 15 | (o \& 0x1fff))/'
 fi
 if [ -e "$T/bad" ]; then echo "mutants: not all of $all were found"; exit 1; fi

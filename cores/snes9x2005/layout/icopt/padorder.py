@@ -6,7 +6,7 @@ An ld section-ordering file (GNU ld 2.43 or later) that puts every executed
 section at its offset (address modulo 8192) in every link.  UNITS: units.py's
 lines; OFFS: "idx offhex" (lopt.c, lopt2.c); EXEC: the units that run, one
 index at the start of each line (uexec.c); FIRST: the pattern of the unit that
-comes first.
+comes first, empty for the largest one.
 
 realize.py reaches the offsets only by filling the gaps exactly with sections
 that do not run, so a changed size anywhere before a section moves it, and so
@@ -31,7 +31,7 @@ for u in hot:
     if off[u] % units[u][1]:
         sys.exit('padorder.py: %s: offset %x is not a multiple of %d' % (units[u][3], off[u], units[u][1]))
 
-first = [u for u in hot if units[u][3] == sys.argv[4]]
+first = [u for u in hot if units[u][3] == sys.argv[4]] if sys.argv[4] else [max(hot, key=lambda u: units[u][0])]
 if len(first) != 1:
     sys.exit('padorder.py: %s: not one section that runs' % sys.argv[4])
 at = off[first[0]]

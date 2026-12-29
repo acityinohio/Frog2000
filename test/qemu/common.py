@@ -256,7 +256,7 @@ def need_guest_bins():
     want = ["adcprobe", "screen-standin", "screen-standin-termpet", "screen-standin-mutant",
             "player-standin",
             "exitcode-driver", "exitcode-driver-mutant", "sigprobe", "fatnames",
-            "frog2000-placeholder", "screen-sigterm", "screen-noready", "kfault"]
+            "frog2000-placeholder", "screen-sigterm", "screen-noready", "kfault", "stray"]
     if not all(os.path.isfile(os.path.join(GUEST_BIN, w)) for w in want):
         r = subprocess.run([os.path.join(fq.FROG2000, "test/guest/build.sh")],
                            capture_output=True, text=True)

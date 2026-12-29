@@ -39,15 +39,11 @@ static void make_weights(void)
 }
 
 /* rates: "1, 3 or 5 shifted"; how many samples from one step to the next */
-static int due(int rate)
-{
-	static const uint16_t every[32] = {
-		0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
-		64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1
-	};
-
-	return rate && sn.dsp.tick % every[rate] == 0;
-}
+static const uint16_t every[32] = {
+	0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
+	64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1
+};
+static int due(int rate, unsigned tick) { return rate && tick % every[rate] == 0; }
 
 static unsigned word(unsigned a)
 {
@@ -56,11 +52,15 @@ static unsigned word(unsigned a)
 
 /* ---------------------------------------------------------------- a voice */
 
+#ifndef SAMPLE				/* a byte of a sample; sound.c may have to look further */
+#define SAMPLE(A) sn.apu.ram[(A) & 0xffff]
+#endif
+
 /* the next four samples */
 static void decode(voice_t *v, int n)
 {
 	const uint8_t *r = &sn.dsp.reg[n * 16];
-	int head = sn.apu.ram[v->block], shift = head >> 4;
+	int head = SAMPLE(v->block), shift = head >> 4;
 	unsigned two;
 
 	if (!v->part && head & 1) {			/* the last block of the sample begins */
@@ -70,8 +70,7 @@ static void decode(voice_t *v, int n)
 			v->level = 0;
 		}
 	}
-	two = (unsigned)sn.apu.ram[(v->block + 1 + v->part * 2) & 0xffff] << 8 |
-	      sn.apu.ram[(v->block + 2 + v->part * 2) & 0xffff];
+	two = (unsigned)SAMPLE(v->block + 1 + v->part * 2) << 8 | SAMPLE(v->block + 2 + v->part * 2);
 	memmove(v->s, v->s + 4, 4 * sizeof(v->s[0]));
 	for (int i = 0; i < 4; i++) {
 		int old = v->s[3 + i], older = v->s[2 + i];
@@ -105,7 +104,7 @@ static int between(const voice_t *v)
 	return clamp16(t + (weight[i] * s[3] >> 10)) >> 1;
 }
 
-static void envelope(voice_t *v, const uint8_t *r)
+static void envelope(voice_t *v, const uint8_t *r, unsigned tick)
 {
 	int level = v->level, rate, step, gain = r[GAIN], slow = -(((level - 1) >> 8) + 1);
 
@@ -134,7 +133,7 @@ static void envelope(voice_t *v, const uint8_t *r)
 		rate = 31;
 		step = gain * 16 - level;
 	}
-	if (due(rate)) {
+	if (due(rate, tick)) {
 		level += step;
 		v->bent = (int16_t)(level & 0x7ff);
 		level = level < 0 ? 0 : level > 0x7ff ? 0x7ff : level;
@@ -170,7 +169,7 @@ static void voice(int n)
 		out = sn.dsp.reg[NON] & bit ? sn.dsp.noise : between(v);
 		out = out * v->level >> 11;
 		v->out = (int16_t)out;
-		envelope(v, r);
+		envelope(v, r, sn.dsp.tick);
 		step = (r[PITCHH] & 0x3f) << 8 | r[PITCHL];
 		if (n && sn.dsp.reg[PMON] & bit)
 			step = step * ((sn.dsp.v[n - 1].out >> 4) + 0x400) >> 10;
@@ -228,34 +227,44 @@ static void mix(int k)
 		snes_sound[snes_sounds][k] = (int16_t)(sn.dsp.reg[FLG] & 0x40 ? 0 : t);
 	sn.dsp.sum[k] = 0;
 }
+/* KON and KOFF are looked at in every other sample */
+static void keys(void)
+{
+	for (int i = 0; i < 8; i++) {
+		voice_t *v = &sn.dsp.v[i];
+
+		if (sn.dsp.reg[KOFF] & 1 << i)
+			v->phase = RELEASE;
+		if (sn.dsp.kon & 1 << i) {
+			v->start = 5;
+			v->phase = ATTACK;
+			v->level = v->bent = 0;
+			sn.dsp.reg[ENDX] &= (uint8_t)~(1 << i);
+		}
+	}
+	sn.dsp.kon = 0;
+}
+static int next_noise(int noise) { return sext15((noise >> 1 & 0x3fff) | ((noise ^ noise >> 1) & 1) << 14); }
 static void last_cycle(void)
 {
-	int noise = sn.dsp.noise;
-
 	if (sn.dsp.half ^= 1)
-		for (int i = 0; i < 8; i++) {
-			voice_t *v = &sn.dsp.v[i];
-
-			if (sn.dsp.reg[KOFF] & 1 << i)
-				v->phase = RELEASE;
-			if (sn.dsp.kon & 1 << i) {
-				v->start = 5;
-				v->phase = ATTACK;
-				v->level = v->bent = 0;
-				sn.dsp.reg[ENDX] &= (uint8_t)~(1 << i);
-			}
-		}
-	if (sn.dsp.half)
-		sn.dsp.kon = 0;
+		keys();
 	sn.dsp.tick = (uint16_t)((sn.dsp.tick + 1) % 30720);	/* all the rates fit into it */
-	if (due(sn.dsp.reg[FLG] & 31))
-		sn.dsp.noise = (int16_t)sext15((noise >> 1 & 0x3fff) | ((noise ^ noise >> 1) & 1) << 14);
+	if (due(sn.dsp.reg[FLG] & 31, sn.dsp.tick))
+		sn.dsp.noise = (int16_t)next_noise(sn.dsp.noise);
+}
+static void echo_next(void)
+{
+	if (!sn.dsp.echo_at)			/* a new length waits until the buffer begins again */
+		sn.dsp.echo_size = (uint16_t)((sn.dsp.reg[EDL] & 15) << 9);
+	if (++sn.dsp.echo_at >= sn.dsp.echo_size)
+		sn.dsp.echo_at = 0;
+	sn.dsp.esa = sn.dsp.reg[ESA];
 }
 
-void dsp_cycle(void)
+/* one of the 32 cycles of a sample */
+static void dsp_at(unsigned t)
 {
-	unsigned t = sn.apu.clock & 31;
-
 	if (t < 24 && t % 3 == 0)
 		voice((int)(t / 3));
 	else
@@ -267,16 +276,13 @@ void dsp_cycle(void)
 		case 30: echo_write(0); break;
 		case 31:
 			echo_write(1);
-			if (!sn.dsp.echo_at)		/* a new length waits until the buffer begins again */
-				sn.dsp.echo_size = (uint16_t)((sn.dsp.reg[EDL] & 15) << 9);
-			if (++sn.dsp.echo_at >= sn.dsp.echo_size)
-				sn.dsp.echo_at = 0;
+			echo_next();
 			sn.dsp.fir_at = (sn.dsp.fir_at + 1) & 7;
-			sn.dsp.esa = sn.dsp.reg[ESA];
 			last_cycle();
 			break;
 		}
 }
+void dsp_cycle(void) { dsp_at(sn.apu.clock & 31); }
 
 uint8_t dsp_read(unsigned reg) { return sn.dsp.reg[reg]; }
 void dsp_write(unsigned reg, uint8_t v)

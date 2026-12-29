@@ -7,7 +7,7 @@ PROGRAMS  the folder with the free programs: bash cores/snes9x2005/layout/free/f
 OUT       where to build, build/snes-step1 if not given
 
 Needs the toolchain (tools/fetch.sh) and qemu with plugins (tools/pr-qemu.sh).  All times are from the
-model in docs/hardware.md, with loads and stores apart; none is from a console.
+model in docs/hardware.md; none is from a console.
 """
 import collections, concurrent.futures, os, re, subprocess, sys
 
@@ -30,6 +30,10 @@ def run(cmd, **k):
 
 
 def ms(c):
+    return (1.65 * c[0] + 171 * c[1] + 108 * c[2] + 41 * c[3] + 141 * c[4]) / 918000
+
+
+def ms_old(c):      # costs.tsv was counted with the rule of before issue 84: a store brings its line into the cache
     return (1.71 * c[0] + 137.2 * c[1] + 181 * c[2] + 63.7 * c[3]) / 918000
 
 
@@ -80,14 +84,14 @@ def main():
     tot = [0] * 3
     for s in SCENES:
         t = c[s].result()
-        new, feed = [0] * 4, [0] * 4
-        for m in re.finditer(r'^P (\S+) +[\d.]+ ms +(\d+) insns +(\d+) code +(\d+) load +(\d+) store$', t, re.M):
+        new, feed = [0] * 5, [0] * 5
+        for m in re.finditer(r'^P (\S+) +[\d.]+ ms +(\d+) insns +(\d+) code +(\d+) load +(\d+) store +(\d+) back$', t, re.M):
             if m[1] in ('bcmp', 'memcmp'):          # the comparison at the end of the record
                 continue
             to = feed if re.match(r'io_|c_rd|c_wr', m[1]) else new
-            for i in range(4):
+            for i in range(5):
                 to[i] += int(m[i + 2])
-        a, b = (ms(old[s, k, 'processor']) for k in ('as shipped', 'waiting loops run'))
+        a, b = (ms_old(old[s, k, 'processor']) for k in ('as shipped', 'waiting loops run'))
         print('%-13s %8d %7.2f %7.2f | %8.2f x%-5.1f| %8.2f x%-5.1f  %s' % (s, new[0], ms(new), ms(feed), a, a / ms(new), b, b / ms(new),
               'equal' if len(re.findall(r'ends as the record', t)) == 2 else 'NOT EQUAL'))
         if s not in NO_WORK:
@@ -104,9 +108,9 @@ def main():
         for cold in (0, 1):
             t = p[s, cold].result()
             f = [[int(x) for x in m.split()] for m in re.findall(r'^F (.*)$', t, re.M)][0::2]
-            f = [(x[1], x[4], x[5], x[6]) for x in f]
+            f = [(x[1], *x[4:]) for x in f]
             r.append(([sum(x) / len(f) for x in zip(*f)], max(map(ms, f)), re.findall(r': (\d+) pixels differ', t)[-1]))
-        a = ms(old[s, 'as shipped', 'picture'])
+        a = ms_old(old[s, 'as shipped', 'picture'])
         m = r[0][0]
         print('%-13s %8d %6d %6d %6.2f %6.2f %6.2f | %7.2f x%-5.1f  %s' % (s, m[0], m[1], m[2] + m[3], ms(m), r[0][1], ms(r[1][0]), a, a / ms(m), r[0][2]))
         tot = [x + y for x, y in zip(tot, (ms(m), ms(r[1][0]), a))]

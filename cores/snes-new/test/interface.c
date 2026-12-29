@@ -240,6 +240,7 @@ static void test_run(void)
 	run(30);
 	after = sn;
 	sn = kept;
+	apu_new();
 	av = 2;
 	pictures = polls = 0;
 	n = samples;

@@ -152,9 +152,10 @@ Boy, Genesis, Master System and Game Gear and at 32 kHz for the NES, because the
 speaker; gpSP starts without its splash screen and keeps its sound clock running
 when a game is silent; some effects in Mega Man X2 and X3 are now drawn as the
 real chip does; Super NES files whose header names the wrong kind of cartridge load, where the
-original emulator crashes or stays black; and Super NES games that send their music to the sound
+original emulator crashes or stays black; Super NES games that send their music to the sound
 chip line by line, like N-Warp Daisakusen, play it to the end, where it stops at once in the
-original emulator.
+original emulator; and Donkey Kong Country 2 and 3 play at the volume that they ask for, where the
+original emulator is twice as loud and cuts off the loud places.
 
 ## Installing
 

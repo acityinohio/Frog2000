@@ -20,7 +20,9 @@
 #include <string.h>
 #include "snes.h"
 
+#ifndef CPU_ASM
 snes_t sn;
+#endif
 void (*snes_trace)(void);
 
 static uint8_t *rd_page[2048], *wr_page[2048];	/* 8 KiB each; NULL: registers, or nothing */
@@ -37,6 +39,7 @@ static void bus_idle(void);
 
 /* ---------------------------------------------------------------- the memory map */
 
+static void cpu_map(void);
 void snes_map(void)
 {
 	for (uint32_t i = 0; i < 2048; i++) {
@@ -50,6 +53,7 @@ void snes_map(void)
 		/* the upper half of the banks from 80 on, and the banks from C0 on, can be fast */
 		page_clocks[i] = i >= 1024 && (a & 0x400000 || a & 0x8000) && sn.memsel & 1 ? 6 : 8;
 	}
+	cpu_map();
 }
 static unsigned clocks(uint32_t a)	/* of a page without memory of its own */
 {
@@ -126,6 +130,14 @@ static void joypads_read(void)
 	}
 }
 
+/* The picture is over when line 225 begins, or 240; this one may already be in part over, and lines have 1360 clocks at least */
+uint32_t snes_left(void)
+{
+	int lines = sn.vblank ? (cart.pal ? 312 : 262) - sn.v + 225 : 225 - sn.v;
+
+	return lines > 1 && !sn.frame_done ? (uint32_t)(lines - 1) * 1360 : 0;	/* it is done, but the instruction is not */
+}
+
 static void new_line(void)
 {
 	int len = line_clocks();
@@ -139,6 +151,7 @@ static void new_line(void)
 		sn.field ^= 1;
 		sn.vblank = 0;
 		sn.nmi_flag = 0;
+		ppu_finish();
 		sn.obj_over = 0;
 	} else
 		sn.v++;
@@ -165,7 +178,8 @@ static void happens(int32_t t)
 		sn.hdma_init_due = 1;
 	if (t == H_OAM && sn.v == vblank_line())
 		ppu_vblank();
-	if (t == H_DRAW && sn.v && !sn.vblank)	/* dot 22: the first one that is seen */
+	/* dot 22: the first one that is seen.  Below 239 there is nothing, also when 2133.2 went off too late for line 225 */
+	if (t == H_DRAW && sn.v && sn.v < 240 && !sn.vblank)
 		ppu_line();
 	if (t == H_JOY && sn.v == vblank_line() && sn.nmitimen & 1) {
 		sn.joy_busy = 1;
@@ -185,7 +199,16 @@ static void happens(int32_t t)
 	}
 }
 
-static void pass(int32_t n)
+static void pass_far(int32_t n);
+static inline void pass(int32_t n)
+{
+	if (sn.h + n < sn.next && !sn.joy_busy) {	/* nearly always: nothing happens */
+		sn.clock += (uint32_t)n;
+		sn.h += n;
+	} else
+		pass_far(n);
+}
+static void pass_far(int32_t n)
 {
 	sn.clock += (uint32_t)n;
 	if (sn.joy_busy && (sn.joy_end -= n) <= 0)
@@ -377,10 +400,10 @@ static void bus_free(unsigned cycle)
 		sn.dma_wait--;
 	if (!(sn.hdma_due || sn.hdma_init_due || (sn.dma_on && !sn.dma_wait)))
 		return;
-	if (!sn.dma_on && !(sn.hdma_init_due ? sn.hdmaen : hdma_active(0))) {
-		hdma_if_due();
+	if (!(sn.hdma_init_due ? sn.hdmaen : hdma_active(0)))
+		hdma_if_due();		/* no channel has anything to do: that takes no time */
+	if (!(sn.hdma_due || sn.hdma_init_due || (sn.dma_on && !sn.dma_wait)))
 		return;
-	}
 	from = sn.clock;
 	pass((int32_t)(8 - (sn.clock & 7)));
 	hdma_if_due();
@@ -581,7 +604,8 @@ static void b_write(unsigned port, uint8_t v)
 /* every cycle begins here: the last look at the interrupts counts, so it is the one before the last cycle */
 static void cycle(unsigned n)
 {
-	bus_free(n);
+	if (sn.dma_wait | sn.dma_on | sn.hdma_due | sn.hdma_init_due)
+		bus_free(n);
 	sn.nmi_seen = sn.nmi_edge;
 	sn.irq_seen = sn.irq_flag && !(sn.cpu.p & FI);
 	if (sn.math_left)
@@ -658,11 +682,22 @@ static void step(void)
 	ref_step(c);
 }
 
+#ifdef CPU_ASM
+#include "cpu_mips.h"
+#else
+static void cpu_map(void) { }
+static void cpu_frame(void) { }
+#endif
+
 void snes_frame(void)
 {
 	sn.frame_done = 0;
+	if (!snes_trace)
+		cpu_frame();		/* the fast processor, if there is one */
 	while (!sn.frame_done)
 		step();
+	ppu_finish();
+	apu_finish();
 }
 
 /* everything but the memories; those of the sound side begin anew, too */

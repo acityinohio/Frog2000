@@ -111,7 +111,13 @@ typedef struct {
 	uint8_t wram[131072];
 	uint8_t sram[SRAM_MOST];
 } snes_t;
+#ifdef CPU_ASM				/* the fast processor wants WRAM at a round address: cpu_mips.h */
+extern snes_t *snes_block;
+#define sn (*snes_block)
+int snes_place(void);			/* before anything else; 0: not enough memory */
+#else
 extern snes_t sn;
+#endif
 
 /* the cartridge: does not change while a game runs */
 typedef struct {
@@ -148,12 +154,33 @@ extern uint8_t snes_blind;			/* set it, and nothing is drawn; the machine does n
 extern uint8_t snes_alone;			/* the picture before was not drawn: with interlace fill its rows, too */
 extern uint8_t snes_wide;			/* a line of this picture had 512 different dots */
 void ppu_vblank(void);
+extern uint8_t snes_sixth[16][32];		/* brightness, colour: 6 bits */
+#ifdef PAINTER				/* the fast painter: painter.c instead of ppu.c */
+int painter_place(void);		/* before anything else; 0: not enough memory */
+void painter_new(void);			/* after the memories changed, but not through the ports */
+extern uint8_t painter_waits;		/* lines are noted, but not drawn */
+void painter_change(unsigned reg);	/* while lines wait: a register was written */
+void painter_colour(unsigned i, uint16_t c);	/* a colour is about to change */
+void painter_vram(unsigned a);		/* a byte of picture memory, or one of the sprites, is about to change */
+void painter_oam(void);
+const uint16_t *painter_show(unsigned lines, unsigned laced, uint16_t *room);	/* the picture, 256 or 512 (snes_wide) wide */
+void ppu_finish(void);			/* before anybody looks at sn.obj_over or the picture */
+#else
+#define ppu_finish() ((void)0)
+#endif
 
 /* the sound side */
 uint8_t apu_read(unsigned port);
 void apu_write(unsigned port, uint8_t v);
 void apu_power(void);
 void apu_run(void);				/* up to now */
+void apu_finish(void);				/* after this the state is complete */
+#ifdef FAST_SOUND				/* sound.c instead of apu.c and dsp.c */
+void apu_new(void);				/* after a state was loaded */
+uint32_t snes_left(void);			/* the picture is not over before so many clocks have passed */
+#else
+#define apu_new() ((void)0)
+#endif
 #define SOUND_MOST 2048				/* samples; what does not fit is lost */
 extern int16_t snes_sound[SOUND_MOST][2];	/* left and right, 32,000 a second */
 extern unsigned snes_sounds;			/* whoever takes them sets it to 0 */

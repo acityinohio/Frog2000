@@ -80,6 +80,14 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	if (best <= -50)
 		return "no start address in the file";
 	h = file + try[k].at;
+#ifdef CPU_ASM
+	if (!snes_place())
+		return "not enough memory";
+#endif
+#ifdef PAINTER
+	if (!painter_place())
+		return "not enough memory";
+#endif
 	memset(&cart, 0, sizeof(cart));
 	cart.rom = file;
 	cart.size = size;

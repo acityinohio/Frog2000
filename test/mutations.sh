@@ -93,6 +93,8 @@
 #   m19 kernel-no0005    vfat rename writes the target entry before it
 #                        removes the source (real launcher) -> s12_powercut
 #                        midwrite: a cut leaves two entries sharing clusters
+#   m37 kernel-no0015    breadcrumbs in the system call path, as in frog2k ->
+#                        os-stray: 1 and 0 at 0x80401090 or 0x80401018
 # Sound driver mutants (one kernel with two sed edits of the driver that
 # os/patches/0007 makes, os/build.sh --extra-patch):
 #   m41 snd-dacblip      0x84 goes to DAC byte 2 at every wake, 0 right after
@@ -115,7 +117,7 @@
 # differs from the shipped init by its sed line only.
 # A run whose boot hits the kernel's eret livelock (frogqemu diagnose:
 # "ERET LIVELOCK"; see qemu/probe_bootloop.py) is rerun once and marked.
-# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19 and m41/m42 out (they need
+# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19/m37 and m41/m42 out (they need
 # kernel builds); they then count as NOT-RUN, which fails the run.
 # Results: $OUT/test/mutations.txt.  Exit 0 when every mutation that ran
 # was caught, the control holds, and every required mutation ran.
@@ -461,6 +463,7 @@ kmut() { # name patch-number reason check-args...
 mkdir -p "$MUT"
 kmut m14-kernel-no0001 0001 'FAIL no SD card poll \(CMD13\)' idle --idle-s 40 --expect-poll-stop yes
 kmut m15-kernel-pre0003 0003 'FAIL no kfault progress' kfault --stall-s 150
+kmut m37-kernel-no0015 0015 'FAIL no word changed by somebody else' stray
 # m19 needs the real launcher (its identity-cache writes): no --placeholder.
 if want m19-kernel-no0005; then
 	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then

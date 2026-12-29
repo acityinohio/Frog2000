@@ -70,17 +70,6 @@ static const uint8_t start[64] = {
 	/* FFFE */ 0xc0, 0xff		/* where it begins after a reset */
 };
 
-/* 64,000 times a second, timer 2; 8,000 times, the other two */
-static void timer(int i)
-{
-	if (!(sn.apu.control & 1 << i))
-		return;
-	if (++sn.apu.count[i] == sn.apu.div[i]) {	/* 0 stands for 256 */
-		sn.apu.count[i] = 0;
-		sn.apu.timer[i] = (sn.apu.timer[i] + 1) & 15;
-	}
-}
-
 static uint8_t port_read(unsigned r)
 {
 	uint8_t v = 0;
@@ -118,6 +107,38 @@ static void port_write(unsigned r, uint8_t v)
 	case 0x4: case 0x5: case 0x6: case 0x7: sn.apu.out[r - 4] = v; break;
 	case 0x8: case 0x9: sn.apu.aux[r - 8] = v; break;
 	case 0xa: case 0xb: case 0xc: sn.apu.div[r - 0xa] = v; break;
+	}
+}
+
+/* how many cycles have passed for the SPC700 since the last time */
+static uint32_t passed(void)
+{
+	/* 1,024,000 cycles a second beside 21,477,270 clocks (PAL: 21,281,370) */
+	uint32_t clocks = cart.pal ? 2128137 : 2147727, d = sn.clock - sn.apu.seen, t, n;
+
+	sn.apu.seen = sn.clock;
+	if (d < 41000) {		/* the usual case, without a division of 64 bits */
+		t = d * 102400 + sn.apu.rest;
+		n = t / clocks;
+		sn.apu.rest = t - n * clocks;
+	} else {
+		uint64_t l = (uint64_t)d * 102400 + sn.apu.rest;
+
+		n = (uint32_t)(l / clocks);
+		sn.apu.rest = (uint32_t)(l % clocks);
+	}
+	return n;
+}
+
+#ifndef FAST_SOUND			/* sound.c has another way to do the same */
+/* 64,000 times a second, timer 2; 8,000 times, the other two */
+static void timer(int i)
+{
+	if (!(sn.apu.control & 1 << i))
+		return;
+	if (++sn.apu.count[i] == sn.apu.div[i]) {	/* 0 stands for 256 */
+		sn.apu.count[i] = 0;
+		sn.apu.timer[i] = (sn.apu.timer[i] + 1) & 15;
 	}
 }
 
@@ -170,15 +191,10 @@ static void run_to(uint32_t clock)
 		sn.apu.cycle = 0;
 	}
 }
-void apu_run(void)
+void apu_run(void) { run_to(sn.apu.clock + passed()); }
+void apu_finish(void)
 {
-	/* 1,024,000 cycles a second beside 21,477,270 clocks (PAL: 21,281,370) */
-	uint32_t clocks = cart.pal ? 2128137 : 2147727;
-	uint64_t t = (uint64_t)(sn.clock - sn.apu.seen) * 102400 + sn.apu.rest;
-
-	sn.apu.seen = sn.clock;
-	sn.apu.rest = (uint32_t)(t % clocks);
-	run_to(sn.apu.clock + (uint32_t)(t / clocks));
+	memset(sn.apu.got + sn.apu.cycle, 0, sizeof(sn.apu.got) - sn.apu.cycle);	/* what is over leaves no trace */
 }
 uint8_t apu_read(unsigned port)
 {
@@ -190,6 +206,7 @@ void apu_write(unsigned port, uint8_t v)
 	apu_run();
 	sn.apu.in[port] = v;
 }
+#endif
 
 void apu_power(void)
 {
@@ -204,5 +221,6 @@ void apu_power(void)
 	sn.apu.cpu.p = 2;
 	sn.apu.seen = sn.clock;
 	dsp_power();
+	apu_new();
 	snes_sounds = 0;
 }

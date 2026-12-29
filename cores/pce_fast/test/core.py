@@ -63,7 +63,7 @@ def cost(job, frame):
     rows = [list(map(int, r.split()[2:])) for r in t.split('\n') if r.startswith('F ')]
     if len(rows) != N:
         raise ps.Stop(f'{name}: {len(rows)} frames counted, {N} wanted')
-    ms = sorted(statistics.fmean(ps.cost(r[0], r[3 + k], r[3 + P + k], r[3 + 2 * P + k], r[1], r[2]) for k in range(P))
+    ms = sorted(statistics.fmean(ps.cost(r[0], r[3 + k], r[3 + P + k], r[3 + 2 * P + k], r[3 + 3 * P + k], r[1], r[2]) for k in range(P))
                 for r in rows)
 
     def misses(o):

@@ -24,6 +24,8 @@
 #   screen-noready        exits after 1 s without ready, WDT0 left armed
 #   kfault                test/image/kfault.c: launcher stand-in that
 #                         makes user and kernel faults (kernel patch 0003)
+#   stray                 test/image/stray.c: launcher stand-in that owns nearly
+#                         all memory and looks for words it did not write (0015)
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 FROG2000=$(cd "$HERE/../.." && pwd)
@@ -66,7 +68,8 @@ build frog2000-placeholder ../placeholder/placeholder.c -I"$FROG2000/init"
 build screen-sigterm ../image/screen-standins.c -DSTANDIN_SIGTERM
 build screen-noready ../image/screen-standins.c -DSTANDIN_NOREADY
 build kfault ../image/kfault.c -DKFAULT
+build stray ../image/stray.c
 "$FROG2000/tools/audit.sh" "$B"/adcprobe "$B"/screen-standin "$B"/screen-standin-termpet "$B"/screen-standin-mutant \
 	"$B"/player-standin "$B"/killplayer "$B"/exitcode-driver "$B"/exitcode-driver-mutant "$B"/sigprobe "$B"/fatnames \
-	"$B"/frog2000-placeholder "$B"/screen-sigterm "$B"/screen-noready "$B"/kfault
+	"$B"/frog2000-placeholder "$B"/screen-sigterm "$B"/screen-noready "$B"/kfault "$B"/stray
 ls -l "$B"

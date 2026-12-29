@@ -196,7 +196,9 @@ it is untested. Somebody will try it.
 - **In the simulator:** the console's time is well described by
   `cycles = 2.00 x instructions + 53.36 x data misses + 158.51 x instruction misses`
   for two caches of 16 KiB, 2-way, 16-byte lines (2.8 % rms error on 18 runs).
-  [docs/hardware.md](docs/hardware.md) has the details and what the model leaves out.
+  [docs/hardware.md](docs/hardware.md) has the details, what the model leaves out, and the finer model of
+  `tools/pr-cost.c` for code that stores much: **a store brings no line into the data cache**, so do not
+  read back what was just written.
 - **Give each version its own finished link.** An instruction miss costs as much as 80
   instructions, and a link that only shifts by some bytes can change a frame by 0.3 ms. So compare
   two players that were each laid out and padded, not two raw builds. A gain below that

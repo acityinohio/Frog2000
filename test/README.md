@@ -22,7 +22,7 @@ OUT=build/out
 | `qemu/frogqemu.py` | Drives QEMU: QMP, guest-time key presses, screendumps, the guest clock, log waits and diagnosis. |
 | `qemu/common.py` | Scenario plumbing: the result line, SD trees and overlays, boot-image variants, launcher navigation. |
 | `qemu/sNN_*.py` | Scenarios 1-11 of docs/design.md §9.4. |
-| `qemu/os_gates.py` | OS checks of a boot image (docs/design.md §3): boot, idle, noready, sdfail, exit5, kfault. |
+| `qemu/os_gates.py` | OS checks of a boot image (docs/design.md §3): boot, idle, noready, sdfail, exit5, kfault, stray. |
 | `qemu/probe_*.py` | Kernel and file-system probes: mounts, fatnames, signals, bootloop. |
 | `qemu/selftest.py`, `qemu/gate_qemu.py` | Harness self-test on stock frog2k; QEMU battery-raw patch gates. |
 | `guest/` | Guest test programs (static PIE, audited), built into `$OUT/test/bin` by `guest/build.sh`. That includes the placeholder launcher, the screen stand-ins and kfault. |
@@ -215,7 +215,8 @@ Items, in run order:
 | `os-exit5` | `qemu/os_gates.py exit5` | launcher exits 5 times before its first frame: red error screen, backlight on, no relaunch |
 | `os-exit5-ownscreen` | `qemu/os_gates.py exit5 --screen own` | the same with the image's own screen: init's error screen comes at least 2000 ms after the splash was lit |
 | `os-kfault` | `qemu/os_gates.py kfault` | 8 fault cases: user faults give SIGSEGV, uaccess gives EFAULT, a kernel strlen(NULL) oopses and kills only its caller; no freeze |
-| `s01-fallback`, `s10-fallback`, `probe-crash-fallback`, `probe-signals-fallback`, `probe-bootloop-fallback` (12 boots), `os-boot-fallback`, `os-idle-fallback`, `os-kfault-fallback`, `os-splash-fallback`, `os-sdfail-fallback`, `os-sdlate-fallback`, `os-sdnocard-fallback`, `os-relaunch-fallback`, `os-nolit-fallback`, `os-bootlog-fallback`, `s12-fallback` (writes phase), `os-idle-launcher-fallback` | same scripts with `FROG2000_ASD=$FROG2000_FALLBACK_ASD FROG2000_NAME_SUFFIX=-fallback` | the fallback image (HZ 250, no hrtimers, MMC poll kept) |
+| `os-stray` | `qemu/os_gates.py stray` | a program owns nearly all free memory (100 MiB, with the page 0x00401000), makes system calls for 2 s while QEMU takes interrupts between any two instructions, and finds every word as it left it (kernel patch 0015) |
+| `s01-fallback`, `s10-fallback`, `probe-crash-fallback`, `probe-signals-fallback`, `probe-bootloop-fallback` (12 boots), `os-boot-fallback`, `os-idle-fallback`, `os-kfault-fallback`, `os-splash-fallback`, `os-sdfail-fallback`, `os-sdlate-fallback`, `os-sdnocard-fallback`, `os-relaunch-fallback`, `os-nolit-fallback`, `os-bootlog-fallback`, `os-stray-fallback`, `s12-fallback` (writes phase), `os-idle-launcher-fallback` | same scripts with `FROG2000_ASD=$FROG2000_FALLBACK_ASD FROG2000_NAME_SUFFIX=-fallback` | the fallback image (HZ 250, no hrtimers, MMC poll kept) |
 
 ## Running one scenario
 
@@ -264,7 +265,7 @@ FROG2000_ASD=$OUT/os/fallback/bisrv.asd FROG2000_NAME_SUFFIX=-fallback python3 t
 sh test/mutations.sh                 # all, results in $OUT/test/mutations.txt
 sh test/mutations.sh m11 m14         # by name prefix
 FROG2000_SKIP_KERNEL_MUTANTS=1 sh test/mutations.sh   # all but the kernel builds
-                                     # (m14/m15/m19/m41/m42 then count as NOT-RUN, so it exits 1)
+                                     # (m14/m15/m19/m37/m41/m42 then count as NOT-RUN, so it exits 1)
 ```
 
 | Mutant | Broken | Caught by |
@@ -282,6 +283,7 @@ FROG2000_SKIP_KERNEL_MUTANTS=1 sh test/mutations.sh   # all but the kernel build
 | m13 | no /run/frog2000-sd-failed | os-sdfail |
 | m14 | kernel without patch 0001 | os-idle (CMD13 about 1/s) |
 | m15 | kernel without patch 0003 | os-kfault (freeze) |
+| m37 | kernel without patch 0015 | os-stray (words changed in page 0x00401000) |
 | m16 | init waits 10 s, not 1 s, after the disk is listed | os-sdfail |
 | m17 | frog2k's unpatched screen | os-splash (console frame) |
 | m18 | Frog2000 screen lit from its start | os-splash (lit black) |

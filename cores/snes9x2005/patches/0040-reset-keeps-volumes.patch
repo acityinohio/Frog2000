@@ -1,0 +1,117 @@
+Frog2000 0040: a reset of the sound chip leaves the volumes alone.
+
+Licence: distributed under the Snes9x licence of the tree it applies to (see
+copyright).
+
+A program resets the sound chip with bit 7 of FLG (register 6C).  On the real chip that ends all voices and sets their
+envelopes to 0; every other register keeps its value (Fullsnes, "SNES APU DSP Control Registers").  The original forgot
+more: it set the main volume to 127, and the volumes and pitches of the voices, the feedback and the filter of the echo
+to the values of a start.  The registers themselves still read right, and for the main volume a write
+of the value a register already has does nothing.  So a program that writes its volume again after the reset was not
+heard: Donkey Kong Country 2 and 3 set 60 and played with 127, 6.5 dB too loud, and loud places were cut off.
+
+Now the values come back from the registers after a reset.
+
+A state saved before this patch can hold the wrong 127.  When a state is loaded, the main volume is taken from its registers
+too, as the echo's values always were.  If both are 0 it is left as it is: at the start the registers
+are 0 and the volume is 127, and that stays as in the original.
+
+What else changes: every program that resets the sound chip and counts on what it wrote before.  Of 46 games from cartridges
+these are the two above and Super Star Wars; pictures and memory are the same in all of them.
+
+S9xSetAPUDSP() calls a new function in place of S9xResetSound(), and the old retro_unserialize() is now st_unserialize(), which a
+new one calls.  No function gets other code or another place in the cache.
+-DFROGOS_NO_KEEP_VOLUMES gives the code without this patch, byte for byte (with FROGOS_SA1_POST=2180, as before).
+Gate: test/softreset.sh (with mutants, test/resetmut/); hashes.
+
+--- a/libretro.c
++++ b/libretro.c
+@@ -1342,6 +1342,10 @@
+    return true;
+ }
+ 
++#ifndef FROGOS_NO_KEEP_VOLUMES   /* Frog2000 0040: retro_unserialize() is behind this function */
++#define retro_unserialize st_unserialize
++bool st_unserialize(const void* data, size_t size);
++#endif
+ bool retro_unserialize(const void* data, size_t size)
+ {
+    StIO io = { NULL, (const uint8_t*) data, 0 };
+@@ -1409,6 +1413,21 @@
+    return true;
+ }
+ 
++#ifndef FROGOS_NO_KEEP_VOLUMES
++#undef retro_unserialize
++/* Frog2000 0040: a state saved before 0040 can hold the main volume 127 that a reset of the sound chip left, so it comes
++ * from its registers.  Both 0: perhaps never written since the start, when the volume is 127 too; that stays.  Here and not
++ * in the function above, so that it and all behind it keep their places. */
++bool retro_unserialize(const void* data, size_t size)
++{
++   if (!st_unserialize(data, size))
++      return false;
++   if (APU.DSP [APU_MVOL_LEFT] | APU.DSP [APU_MVOL_RIGHT])
++      S9xSetMasterVolume((int8_t) APU.DSP [APU_MVOL_LEFT], (int8_t) APU.DSP [APU_MVOL_RIGHT]);
++   return true;
++}
++#endif
++
+ void retro_cheat_reset(void)
+ {
+    S9xDeleteCheats();
+--- a/source/apu.c
++++ b/source/apu.c
+@@ -130,7 +130,11 @@
+          S9xSetEchoWriteEnable(false);
+ 
+          /* Kill sound */
++#ifndef FROGOS_NO_KEEP_VOLUMES
++         S9xSoftResetSound(false);   /* Frog2000 0040 */
++#else
+          S9xResetSound(false);
++#endif
+       }
+       else
+       {
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -1543,6 +1543,29 @@
+    memset(MixOutputPrev, 0, sizeof(MixOutputPrev));
+ }
+ 
++#ifndef FROGOS_NO_KEEP_VOLUMES
++/* Frog2000 0040: the program sets bit 7 of FLG.  That ends all voices; every other register of the sound chip keeps its
++ * value, so what S9xResetSound() has forgotten comes back from the registers: APU.DSP holds what the program wrote.
++ * A function of its own, called in place of the old one, so that no other function gets other code or another place. */
++void __attribute__((noipa)) S9xSoftResetSound(bool full)
++{
++   int32_t i;
++
++   S9xResetSound(full);
++   for (i = 0; i < NUM_CHANNELS; i++)
++   {
++      const uint8_t* const r = &APU.DSP [i << 4];
++
++      SoundData.channels [i].volume_left  = (int8_t) r [APU_VOL_LEFT];   /* the envelope is 0, and so are the levels */
++      SoundData.channels [i].volume_right = (int8_t) r [APU_VOL_RIGHT];
++      SoundData.channels [i].hertz = ((r [APU_P_LOW] | r [APU_P_HIGH] << 8) & FREQUENCY_MASK) * 8;
++      S9xSetFilterCoefficient(i, (int8_t) r [APU_C0]);
++   }
++   S9xSetEchoFeedback((int8_t) APU.DSP [APU_EFB]);
++   S9xSetMasterVolume((int8_t) APU.DSP [APU_MVOL_LEFT], (int8_t) APU.DSP [APU_MVOL_RIGHT]);
++}
++#endif
++
+ void S9xSetPlaybackRate(uint32_t playback_rate)
+ {
+    int32_t i;
+--- a/source/soundux.h
++++ b/source/soundux.h
+@@ -132,6 +132,7 @@
+ bool S9xSetSoundMode(int32_t channel, int32_t mode);
+ void S9xResetSound(bool full);
+ void S9xFixSoundAfterSnapshotLoad();
++void S9xSoftResetSound(bool full);   /* Frog2000 0040 */
+ void S9xPlaybackSoundSetting(int32_t channel);
+ void S9xPlaySample(int32_t channel);
+ void S9xFixEnvelope(int32_t channel, uint8_t gain, uint8_t adsr1, uint8_t adsr2);

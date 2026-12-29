@@ -34,8 +34,8 @@ the console works. No code, text, table or picture of the original system was co
 - No MMU for programs: Linux is built without one. No `fork`, only
   `vfork` + `execve`; one large block of memory needs that much contiguous
   memory; a wild pointer can hit anything. Programs are static position
-  independent executables. Kernel patches 0002-0004 and 0006 make signals,
-  faults and interrupt returns safe in this set-up.
+  independent executables. Kernel patches 0002-0004, 0006 and 0015 make
+  signals, faults, interrupt returns and system calls safe in this set-up.
 - The boot loader's `ebase` write may be ignored by the CPU; frog2k's loader
   places the vectors itself [SRC].
 
@@ -49,12 +49,41 @@ at once:
 It was fitted to 18 benchmark rows from a console (nine workloads, two
 builds) with misses counted by QEMU's cache plugin for the same programs and
 frames: 2.8 % rms error, 5.9 % at most [DEV + MODEL]. The other cache
-geometries tried (32-byte lines, 32 KiB) do not fit. A later fit separates
-loads and stores: 1.71 per instruction, 137.2 per instruction miss, 181 per
-load miss, 63.7 per store miss (the last is uncertain, 28 to 102: the write
-buffer hides much of it).
+geometries tried (32-byte lines, 32 KiB) do not fit.
 
-The caches and the first three costs stand in `tools/costmodel.sh`, for
+**A store brings no line into the data cache.** `cores/snes-new/step1/cache.c`
+measured it on a console, ns for a line of 16 bytes: loading it takes 132,
+writing it 32, and loading it after it was written 165, so writing did not
+bring it in [DEV]. QEMU's cache plugin, and so the model above, does bring it
+in. That is wrong most for code that writes a buffer and reads it back: such
+scenes took up to 61 % longer than an older model said. **Do not read back
+from memory what was just written**, unless it was in the cache before.
+
+`tools/pr-cost.c` counts as the console does, and this goes with it:
+
+    cycles = 1.65 x instructions + 171 x instruction misses + 108 x load misses
+           + 41 x lines stored past the cache + 141 x lines written back
+
+"Lines stored past the cache" are stores that miss; stores one after the other
+into the same line count once, as the write buffer puts them together. "Lines
+written back" are lines that were changed in the cache and go to memory when a
+load needs their place. The costs are fitted to 846 times from one console
+[DEV + MODEL]:
+
+| rms error | rows | the older costs and rule | these |
+|---|--:|--:|--:|
+| test pieces for pictures (`cores/snes-new/step1`) | 440 | 17.2 % | 10.3 % |
+| test pieces for the 65816 | 400 | 12.0 % | 7.0 % |
+| six Super NES games, the core alone | 6 | 5.1 % | 3.8 % |
+
+One frame can be wrong by a third, a sum over scenes was within 6 %. The
+costs were fitted to these same rows, each group with the same weight. The
+last two are the least certain (36 to 49 and 82 to 195 when scenes are left
+out). The older rule had 1.71 per instruction, 137.2 per instruction miss, 181 per
+load miss and 63.7 per store miss; numbers from before issue 84 and the
+scripts in `cores/snes9x2005/layout/` use it. Do not compare them with new ones.
+
+The caches and the three costs at the top stand in `tools/costmodel.sh`, for
 `tools/qbench.sh` and the scripts of the cores. For six Super NES games whose
 time per frame is known from a console, `tools/qbench.sh` gives 6 % too
 little to 3 % too much [DEV + MODEL]; these games were also in the fit, so this
@@ -63,13 +92,13 @@ checks the tool, not the model. At first the scripts had 2.6, 147 and
 six times. Do not compare their old results with new ones.
 
 Both forms of the model describe the Super NES core well, which they were
-fitted on. They differ for a program that misses mostly in the data cache: for
-QuickNES they give 1.9 and 2.9 ms for the same frames. Nobody has measured
+fitted on. They can differ for a program that misses mostly in the data cache: for
+QuickNES the older costs give 1.9 and 2.9 ms for the same frames. Nobody has measured
 that core on a console yet.
 
 A frame at 60 Hz has 15.3 million cycles. What follows:
 
-- An instruction miss costs as much as 80 instructions. The working set of an
+- An instruction miss costs as much as 80 to 100 instructions. The working set of an
   emulated Super NES frame is larger than the cache, so *where* functions
   stand decides more than how many instructions they have. That is why the
   Super NES core has a trained section order and pads, and why the final

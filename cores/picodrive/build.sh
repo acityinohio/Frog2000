@@ -209,14 +209,12 @@ printf 'core=picodrive abi=%s rate=%s opt=-O3 patches=%s name=PicoDrive version=
 printf '%s\n' "$CF_ALL" > "$OUT/cores/$NAME.flags"
 echo "$NAME: $(stat -c %s "$OUT/cores/$NAME.a") bytes; $(cat "$OUT/cores/$NAME.info")"
 
-# The I-cache layout travels with the archive (round 4, performance pass 4,
-# lever P5.5): the default build installs layout/picodrive.order as
-# $OUT/cores/$NAME.order, which link-frogbench.sh and player/build.sh pass to
-# ld as --section-ordering-file (it only moves input sections: same code).
-# The order is absolute against the device link (frogbench's
-# bench/layout/picodrive-frog2000.pins holds its anchor); see README "I-cache
-# order".  ORDER=FILE uses another order, ORDER= none; BASELINE and VARIANT
-# builds have none unless ORDER is given.
+# The order travels with the archive: the default build installs
+# layout/picodrive.order as $OUT/cores/$NAME.order, which link-frogbench.sh and
+# player/build.sh pass to ld as --section-ordering-file.  It only says where
+# functions and data lie in the caches: same code.  Its offsets hold in every
+# link; see README "Slow scenes".  ORDER=FILE uses another order, ORDER= none;
+# BASELINE and VARIANT builds have none unless ORDER is given.
 if [ -n "${ORDER+set}" ]; then ORD=$ORDER
 elif [ "$NAME" = picodrive ]; then ORD=$HERE/layout/picodrive.order
 else ORD=; fi

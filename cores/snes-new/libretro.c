@@ -15,6 +15,7 @@
 #include "snes.h"
 
 #define STATE_MAGIC 0x534e5346u		/* "FSNS" */
+#define ROUND 0x2000u
 #define STATE_VERSION 1u		/* one more whenever snes_t changes: also "abi" in build.sh */
 
 typedef struct {
@@ -27,10 +28,10 @@ static retro_video_refresh_t video;
 static retro_audio_sample_batch_t audio;
 static retro_input_poll_t poll;
 static retro_input_state_t pressed;
-static uint8_t *rom;
+static uint8_t *rom, *rom_room;
 static uint32_t game;
 static uint16_t screen[SCREEN_ROWS * 512];
-static uint8_t sixth[16][32];		/* brightness, colour: 6 bits */
+uint8_t snes_sixth[16][32];
 
 void retro_set_environment(retro_environment_t f) { environment = f; }
 void retro_set_video_refresh(retro_video_refresh_t f) { video = f; }
@@ -51,9 +52,9 @@ void retro_init(void)
 	for (unsigned b = 1; b < 16; b++)
 		for (unsigned c = 0; c < 32; c++)
 #ifdef GATE	/* test/games.py: the brightness of the present core, so that everything else can be compared */
-			sixth[b][c] = (uint8_t)((2 * c * b + 15) / 30 << 1);
+			snes_sixth[b][c] = (uint8_t)((2 * c * b + 15) / 30 << 1);
 #else
-			sixth[b][c] = (uint8_t)((c << 3 | c >> 2) * (b + 1) / 16 >> 2);
+			snes_sixth[b][c] = (uint8_t)((c << 3 | c >> 2) * (b + 1) / 16 >> 2);
 #endif
 }
 void retro_deinit(void) { }
@@ -85,8 +86,12 @@ bool retro_load_game(const struct retro_game_info *g)
 	retro_unload_game();
 	if (!g || !g->data || !g->size || g->size > 0x800200 || !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
 		return false;
-	if (!(rom = malloc(g->size)))		/* the player gives its copy back */
+	/* the player gives its copy back.  The fast processor wants the program at a round address, without the header of a
+	 * copier; and what lies behind a file that ends within 8 KiB must not be chance */
+	if (!(rom_room = calloc(1, g->size + 3 * ROUND)))
 		return false;
+	rom = (uint8_t *)(((uintptr_t)rom_room + 2 * ROUND - 1) & ~(uintptr_t)(ROUND - 1)) -
+	      ((g->size & 0x3ff) == 0x200 ? 512 : 0);
 	memcpy(rom, g->data, g->size);
 	/* no chips yet: say so instead of a black screen.  Only the clock (S-RTC) is nothing a game waits for */
 	if (cart_load(rom, (uint32_t)g->size) || (cart.chip && cart.chip != 5 + 1)) {
@@ -103,8 +108,8 @@ bool retro_load_game(const struct retro_game_info *g)
 }
 void retro_unload_game(void)
 {
-	free(rom);
-	rom = NULL;
+	free(rom_room);
+	rom = rom_room = NULL;
 	memset(&cart, 0, sizeof(cart));
 }
 void retro_reset(void)
@@ -113,6 +118,14 @@ void retro_reset(void)
 	snes_sounds = 0;
 }
 
+#ifdef PAINTER
+static void show(void)
+{
+	unsigned wide = snes_wide ? 512 : 256, laced = sn.reg[0x33] & 1, lines = sn.reg[0x33] & 4 ? 239 : 224;
+
+	video(painter_show(lines, laced, screen), wide, laced ? lines * 2 : lines, wide * sizeof(*screen));
+}
+#else
 static void show(void)
 {
 	unsigned wide = snes_wide ? 512 : 256, laced = sn.reg[0x33] & 1, lines = sn.reg[0x33] & 4 ? 239 : 224;
@@ -122,13 +135,14 @@ static void show(void)
 	for (unsigned y = 0; y < rows; y++) {
 		unsigned row = laced ? y : snes_newest[y];	/* a program can end interlace within the picture */
 		const uint16_t *from = snes_picture[row] + step - 1;
-		const uint8_t *s = sixth[snes_bright[row]];
+		const uint8_t *s = snes_sixth[snes_bright[row]];
 
 		for (unsigned x = 0; x < wide; x++, from += step)
 			*to++ = (uint16_t)(s[*from & 31] >> 1 << 11 | s[*from >> 5 & 31] << 5 | s[*from >> 10 & 31] >> 1);
 	}
 	video(screen, wide, rows, wide * sizeof(*screen));
 }
+#endif
 
 void retro_run(void)
 {
@@ -189,6 +203,10 @@ bool retro_unserialize(const void *from, size_t n)
 		return false;
 	memcpy(&sn, (const uint8_t *)from + sizeof(h), h.size - sizeof(h));
 	snes_map();
+#ifdef PAINTER
+	painter_new();
+#endif
+	apu_new();
 	snes_alone = 1;
 	snes_sounds = 0;
 	return true;

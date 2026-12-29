@@ -98,7 +98,8 @@ block of memory in one piece, rounded up to a power of two, and nothing moves pa
   frame.
 - A program itself needs one block for its image (4 MiB, PicoDrive 8 MiB). The launcher checks for it before it starts
   one.
-- The kernel's exception return used to write into memory that was not reserved; kernel patch 0006 moves that.
+- The kernel's exception return used to write into memory that was not reserved; kernel patch 0006 moves that. Its
+  system calls could do the same when an interrupt came at the wrong moment; patch 0015 removes that.
 
 **Names.** The key of a game, for its saves and art, is the file name without the ending. The shown name drops tags in
 brackets and moves a trailing ", The" to the front. Lists are sorted without case, numbers by value.
@@ -114,7 +115,8 @@ Linux 7.1.4 as frog2k-linux cuts it down and patches it, plus `os/patches`, with
 - 100 Hz with high-resolution timers. Never fewer ticks without them: the pacer sleeps with `clock_nanosleep`.
 - FAT only, `loglevel=4` (a serial console at 115200 baud would slow the start).
 - The card is polled only until it has answered once (patch 0001).
-- Signals, memory faults and exception returns that work for programs without an MMU (0002 to 0004, 0006).
+- Signals, memory faults and exception returns that work for programs without an MMU (0002 to 0004, 0006), and system calls that write
+  only where they should (0015).
 - A rename on FAT that a power cut cannot turn into two files with the same clusters (0005).
 - The sound driver (0007), a drawing engine that is not disturbed while it works (0013), a card driver that sleeps while the
   card writes (0014).

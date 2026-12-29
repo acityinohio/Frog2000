@@ -1,0 +1,11 @@
+Frog2000 0040 mutant: the filter of the echo is lost.
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -1559,7 +1559,6 @@
+       SoundData.channels [i].volume_left  = (int8_t) r [APU_VOL_LEFT];   /* the envelope is 0, and so are the levels */
+       SoundData.channels [i].volume_right = (int8_t) r [APU_VOL_RIGHT];
+       SoundData.channels [i].hertz = ((r [APU_P_LOW] | r [APU_P_HIGH] << 8) & FREQUENCY_MASK) * 8;
+-      S9xSetFilterCoefficient(i, (int8_t) r [APU_C0]);
+    }
+    S9xSetEchoFeedback((int8_t) APU.DSP [APU_EFB]);
+    S9xSetMasterVolume((int8_t) APU.DSP [APU_MVOL_LEFT], (int8_t) APU.DSP [APU_MVOL_RIGHT]);

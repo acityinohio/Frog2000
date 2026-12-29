@@ -95,6 +95,9 @@
 #   os-nolit  qemu/os_gates.py nolit: no lit flag from the screen (flag
 #           missing; splash unlit; no screen hand-off): the launcher
 #           presents and lights the same splash itself and holds 2 s
+#   os-stray  qemu/os_gates.py stray: a program that owns nearly all memory
+#           finds every word as it left it after two seconds of system calls,
+#           with interrupts between any two instructions (kernel patch 0015)
 #   os-bootlog  qemu/os_gates.py bootlog: /system/frog2000-boot.log only
 #           with /system/frog2000-debug, content equal to the markers,
 #           rewritten in place (only its own sectors), fsck clean
@@ -122,7 +125,7 @@
 #           s01, s10, probe-crash, probe-signals, probe-bootloop (12 boots),
 #           os-boot, os-idle, os-kfault, os-splash, os-sdfail, os-sdlate,
 #           os-sdnocard, os-relaunch, s12 (writes phase), os-idle-launcher,
-#           os-nolit, os-bootlog
+#           os-nolit, os-bootlog, os-stray
 # -j N runs up to N items at once (each scenario has its own directory,
 # overlays, images and variant boot images; every wait and input is timed
 # in guest time, so host load only makes a run slower).  Default 1.
@@ -262,7 +265,7 @@ item probe-signals python3 "$HERE/qemu/probe_signals.py"
 item probe-crash python3 "$HERE/qemu/s09_exitcodes.py" --crash
 item probe-bootloop python3 "$HERE/qemu/probe_bootloop.py" -n 24 --parallel "$BOOTPAR" --timeout 120 \
 	--screen screen-standin-termpet
-for c in boot idle noready sdfail exit5 kfault splash sdlate sdnocard relaunch nolit bootlog; do
+for c in boot idle noready sdfail exit5 kfault splash sdlate sdnocard relaunch nolit bootlog stray; do
 	item "os-$c" python3 "$HERE/qemu/os_gates.py" "$c"
 done
 item os-exit5-ownscreen python3 "$HERE/qemu/os_gates.py" exit5 --screen own --name os-exit5-ownscreen
@@ -279,7 +282,7 @@ item probe-crash-fallback $FB python3 "$HERE/qemu/s09_exitcodes.py" --crash
 item probe-signals-fallback $FB python3 "$HERE/qemu/probe_signals.py"
 item probe-bootloop-fallback $FB python3 "$HERE/qemu/probe_bootloop.py" -n 12 --parallel "$BOOTPAR" \
 	--timeout 120 --screen screen-standin-termpet
-for c in boot idle kfault splash sdfail sdlate sdnocard relaunch nolit bootlog; do
+for c in boot idle kfault splash sdfail sdlate sdnocard relaunch nolit bootlog stray; do
 	item "os-$c-fallback" $FB python3 "$HERE/qemu/os_gates.py" "$c"
 done
 item s12-fallback $FB python3 "$HERE/qemu/s12_powercut.py" --phase writes

@@ -23,6 +23,7 @@
 # 0037 (the loader is 152 bytes larger): every target met unchanged in 8 links, with FROGOS_SA1_POST=3280.
 # 0038: every target met unchanged, with FROGOS_SA1_POST=2496.
 # 0039: every target met unchanged, with FROGOS_SA1_POST=2180.
+# 0040: every target met unchanged, with FROGOS_SA1_POST=1836.
 modulus 8192
 reference frogbench-snes9x2005-r13pinref
 # pad  section  anchor  target (address mod modulus in the reference build)
