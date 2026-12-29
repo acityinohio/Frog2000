@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # layout/train.sh PLACES GAME...: looks for places of the core's functions in memory, for these games, and writes them
-# to PLACES (layout/places is what build.sh takes).  If PLACES is there, it goes on from it.  Two pictures of each game
+# to PLACES (layout/places.txt is what build.sh takes).  If PLACES is there, it goes on from it.  Two pictures of each game
 # count, after AT others (1300) with the buttons of SCRIPT (see tools/pr-run.c).
 #
 # SECONDS_=N: how long it looks (120), in as many processes as this computer has processors, each with other random

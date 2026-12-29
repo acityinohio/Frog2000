@@ -60,7 +60,7 @@ def build(cpu):
     wrap = "-Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime"
     if cpu == "asm":
         with open(d + "/order", "w") as f:
-            f.write(run("python3", SRC + "/layout/order.py", SRC + "/layout/places", CROSS + "readelf", *objects))
+            f.write(run("python3", SRC + "/layout/order.py", SRC + "/layout/places.txt", CROSS + "readelf", *objects))
         wrap = [wrap, f"-Wl,--section-ordering-file={d}/order"]
     else:
         wrap = [wrap]

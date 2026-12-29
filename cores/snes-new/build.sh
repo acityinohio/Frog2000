@@ -53,7 +53,7 @@ done
 "${X}ar" rcs "$T/core.a" "$T"/*.o
 rm -f "$OUT/cores/$NAME.order"
 if [ "$CPU$PICTURE$SOUND" = asmfastfast ]; then
-	python3 "$HERE/layout/order.py" "$HERE/layout/places" "${X}readelf" "$T"/*.o > "$T/order"
+	python3 "$HERE/layout/order.py" "$HERE/layout/places.txt" "${X}readelf" "$T"/*.o > "$T/order"
 	mv -f "$T/order" "$OUT/cores/$NAME.order"
 fi
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"

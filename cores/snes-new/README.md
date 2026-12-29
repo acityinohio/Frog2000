@@ -25,7 +25,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
 | `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
-| `layout/` | the order of the functions in memory: `places` says where they lie, `order.py` tells the linker, `train.sh` looks for better places |
+| `layout/` | the order of the functions in memory: `places.txt` says where they lie, `order.py` tells the linker, `train.sh` looks for better places |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
     bash test/run.sh PETERLEMON SINGLESTEP SINGLESTEP-SPC   # optional clones, see the top of the file
@@ -120,9 +120,9 @@ One known difference: a program that runs on over the end of one memory into ano
 
 **Loops that wait.** Most of the 40 games spend more than a third of the time in a loop of two or three instructions: they wait for the end of the picture, or for an answer of the sound processor. When it is certain that the next rounds will be like this one until something happens, `cpu_mips.h` takes their time off at once and goes on behind them. It knows a loop that asks one place in memory, one that asks a port of the sound processor (which runs ahead and says when it will speak next), and WAI. Any other short loop runs one round on a copy of the registers with `cpu.h` itself, and counts as waiting only if every register is as before and nothing new was written. In the same way a multiplication or division is over at once when nobody can look at it before its time, and HDMA in the middle of a simple instruction no longer needs the whole instruction cycle by cycle.
 
-**The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often functions push each other out depends only on where they lie, modulo 8 KiB. `build.sh` gives each function a section of its own and writes `snes-new.order`, which puts them where `layout/places` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places`: it notes which lines of code two pictures of each game need, counts the misses for each set of the cache, and tries other places. A function that was changed or is new only costs time. After larger changes it is worth to run it again.
+**The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often functions push each other out depends only on where they lie, modulo 8 KiB. `build.sh` gives each function a section of its own and writes `snes-new.order`, which puts them where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code two pictures of each game need, counts the misses for each set of the cache, and tries other places. A function that was changed or is new only costs time. After larger changes it is worth to run it again.
 
-`places` was made from two pictures each of 27 free games and of 40 commercial ones, which are not in the repository. It holds only names of functions and numbers. How well it does, in misses of the instruction cache a picture, from the model:
+`places.txt` was made from two pictures each of 27 free games and of 40 commercial ones, which are not in the repository. It holds only names of functions and numbers. How well it does, in misses of the instruction cache a picture, from the model:
 
 | | as the compiler leaves it | in order |
 |---|--:|--:|
@@ -136,7 +136,7 @@ One known difference: a program that runs on over the end of one memory into ano
 | mean, from picture 1300 | 13.1 | 8.8 | 7.0 |
 | slowest game | 30.8 | 19.2 | 12.1 |
 | games above 16.7 ms | 12 | 1 | 0 |
-| mean, from picture 2400 (`places` has not seen these) | | 9.7 | 7.2 |
+| mean, from picture 2400 (`places.txt` has not seen these) | | 9.7 | 7.2 |
 | slowest game | | 22.8 | 12.9 |
 | games above 16.7 ms | | 4 | 0 |
 
