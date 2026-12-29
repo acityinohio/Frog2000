@@ -45,6 +45,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 - [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen
 - the instruction tables of the W65C816S data sheet
 - [SingleStepTests/65816](https://github.com/SingleStepTests/65816), [SingleStepTests/spc700](https://github.com/SingleStepTests/spc700) and the programs of [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only to test with. One thing was taken from the lists of the SPC700 tests: in which order an instruction uses the bus
+- [docs/snes-lessons.md](../../docs/snes-lessons.md): what the present core taught us, mostly about the special chips, in plain words and without code (rule 5 of issue 37)
 
 Each file names what it was written from. Facts were taken, no text and no code.
 
@@ -81,7 +82,7 @@ The author of PeterLemon/SNES put a picture beside most programs. **35 of the 41
 | Slow fading ("exponential") | below 1/8 of the full level it goes down evenly and ends | goes on fading, about one and a half times as long |
 | Noise | as loud as a full sample | about half as loud |
 | Loudness of a voice | volume / 128 | up to 2% louder |
-| `nwarpdaisakusen` | the music plays | each piece of music stops after about 1/8 second |
+| `nwarpdaisakusen` | the music plays | the same now; before, each piece of music stopped after about 1/8 second |
 
 These are comparisons on a computer. None of them was checked on a console.
 
@@ -94,7 +95,7 @@ These are comparisons on a computer. None of them was checked on a console.
 | Time that instructions take | as in the tables of the data sheet, and 40 clocks of each line for the refresh of the memory; `test/speed.py` measures 25 of them | no refresh (3% faster); no extra cycle for `(dp),Y` and `abs,Y` with 16-bit registers; `JSL` and `RTL` together one cycle less | many games start 1 to 10% later in the new core, and things that move by different clocks are at other places to each other: `Zelda`, `Gradius III`, `Mortal Kombat 1-3`, `Secret of Mana`, `Super Punch-Out!!`, `Donkey Kong Country 3`, `Breath of Fire II`, `The Empire Strikes Back` |
 | `ActRaiser` 1 and 2, `Earthworm Jim 2` | like every other game | knows them by their name and treats them in another way. With the name changed, `ActRaiser` no longer starts 20 pictures earlier, and all three have less sound or none | |
 | The mode changes at dot 1 of a line | counts for this line, whose first dot is dot 22 | counts from the next line on | the title of `F-Zero` |
-| Main volume after a reset of the sound chip | stays | becomes 127 (issue 67) | `Donkey Kong Country` 2 and 3, 6.5 dB louder there |
+| Main volume after a reset of the sound chip | stays | the same now; before, it became 127 (issue 67) | `Donkey Kong Country` 2 and 3, 6.5 dB louder there before |
 | GAIN, exponential decrease | as in the table of rates | about twice as fast | `Final Fantasy II`, `Mega Man X` |
 | High sounds | rounded by the curve of the description | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
 

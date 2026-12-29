@@ -32,7 +32,7 @@ Super NES core are part of its measured cache layout.
 | `bench/` | benchmark, only on development cards |
 | `tools/` | fetch, build, card, checks, title and art tools, patches for QEMU |
 | `test/` | system tests on a simulated SF2000 |
-| `docs/` | [design](docs/design.md), [hardware](docs/hardware.md), [testing](docs/testing.md), [installing](docs/install.md), [maintaining](docs/maintaining.md) |
+| `docs/` | [design](docs/design.md), [hardware](docs/hardware.md), [testing](docs/testing.md), [installing](docs/install.md), [maintaining](docs/maintaining.md), [lessons for the new Super NES core](docs/snes-lessons.md) |
 | `build/` | everything fetched and built; not in git |
 
 `docs/design.md` has fixed section numbers. Comments in the code point to them.
