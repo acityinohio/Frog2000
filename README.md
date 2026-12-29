@@ -223,6 +223,10 @@ or bad.
   late, and the sound had no gap. By the simulator the heaviest free programs only just fit.
   Only games on cards (HuCards) work, not those on CD and not those for the SuperGrafx.
   The slanted tear is not hidden in PC Engine games yet (#79).
+- After a long game whose background never changes, a faint trace of it can stay on the
+  screen for a while, also in the menu and the next game. On our console it was still there after
+  switching off and on, so it is in the screen and not in the software. It faded while a game
+  with more movement ran; such games probably leave none.
 - The battery levels are from the community's scale and not checked with a meter.
 - The drawing chip used to stop now and then in the middle of long work. We do not know
   why. The player now gives it short pieces, and it has not stopped since on our console. If
