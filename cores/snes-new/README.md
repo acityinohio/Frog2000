@@ -2,12 +2,14 @@
 
 Written only from descriptions of the hardware and from tests, under the MIT licence. **Nothing here goes on the card yet.** The present core is `cores/snes9x2005/`. Whoever works here does not open it; the rules are in issue 37.
 
-This is step 2, the simple version in plain C. It is meant to be right and easy to read, not fast. Later it is what the assembly is checked against.
+Step 2 was the simple version in plain C. It is meant to be right and easy to read, not fast. In step 3 its parts are replaced by assembly, one after the other, and each is checked against it. The first is there: the 65816 (issue 86). `build.sh` takes the fast one, `CPU=c build.sh` the simple one; pictures, sound and states are the same.
 
 | File | What it is |
 |---|---|
 | `snes.h` | the whole state in one block without pointers: a save state is a copy of it |
 | `cpu.h` | the 65816, one bus access after the other |
+| `cpu_mips.py` | writes the 65816 in MIPS assembly |
+| `cpu_mips.h` | puts it into the machine: which work goes to C, and when |
 | `machine.c` | time, the bus, interrupts, DMA and HDMA, the registers of the processor's chip |
 | `cart.c` | what kind of cartridge a file is, and where its memory lies |
 | `ppu_ports.c` | the ports of the picture chip |
@@ -18,13 +20,15 @@ This is step 2, the simple version in plain C. It is meant to be right and easy 
 | `libretro.c` | how the player starts a game, runs a picture, saves and loads |
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
-| `test/` | `run.sh` tests the core, `gate.sh` runs games in it beside the present one, `mutants.sh` shows that both find mistakes |
+| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
     bash test/run.sh PETERLEMON SINGLESTEP SINGLESTEP-SPC   # optional clones, see the top of the file
     bash build.sh                       # also gets libretro.h, which the tests of the interface need
+    bash test/cpu_mips.sh               # needs qemu (tools/fetch.sh)
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
+    python3 test/cost.py GAME...        # needs qemu with plugins (tools/pr-qemu.sh)
 
 ## Sources
 
@@ -87,6 +91,29 @@ These are comparisons on a computer. None of them was checked on a console.
 | High sounds | rounded by the curve of the description | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
 
 Not explained: in `Killer Instinct` the first dot of some lines in 10 pictures, and 1 dB in `X-Men`.
+
+## The 65816 in assembly
+
+Each instruction has its place in a table, and there is a table for each width of the registers, so nothing is looked up. The assembly does what needs only plain memory, and stops one instruction before anything happens that the processor could notice: an interrupt, HDMA, the end of the picture. That instruction, registers of the machine, DMA, decimal mode, BRK, RTI and other rare things are done by the C version, cycle by cycle. So every clock is the same.
+
+**How it was checked**, on the console's processor in qemu, not on a console:
+
+- `test/cpu_mips.sh`: random instructions, each with new registers and with many addresses where memory ends or registers begin, on two machines side by side. Registers, clock and all registers of the machine are compared after each, all memories after every 32. Also long loops, block moves and WAI with interrupts and HDMA by chance.
+- `test/gate.sh`: free games give the same pictures, sounds, memories and state with the 65816 in assembly, in C, and on a computer.
+- 40 commercial games without an extra chip, which are not in the repository, ran for 1,500 pictures with buttons pressed: every sound, the memories and a state are the same with both.
+
+This comparison found two mistakes in the C version, both repaired. When a DMA was started just where HDMA begins in a line, and no channel had HDMA, the processor paused for some clocks for nothing. And when a program changed from 239 to 224 lines after line 225, lines below the picture were drawn, over other memory.
+
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console. `test/cost.py --frames 8 --at 300` with 27 free games, mean of a picture:
+
+| | 65816 in C | in assembly |
+|---|--:|--:|
+| processor, time, DMA, HDMA and registers | 10.5 ms | 3.2 ms |
+| of it the assembly itself | | 0.35 ms |
+
+What is left is the C code around it, mostly because it does not fit into the instruction cache together. Programs with HDMA in every line gain least (`moonbase` 8.7 ms, `kannagi` 10.4 ms, `dizworld` 12.3 ms). That is work for the next parts.
+
+One known difference: a program that runs on over the end of one memory into another without a jump, at 1FFF, 7FFF or FFFF. The assembly reads on in the first one. No game is known that does it.
 
 ## States and battery saves
 

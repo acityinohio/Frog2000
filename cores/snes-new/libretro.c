@@ -15,6 +15,7 @@
 #include "snes.h"
 
 #define STATE_MAGIC 0x534e5346u		/* "FSNS" */
+#define ROUND 0x2000u
 #define STATE_VERSION 1u		/* one more whenever snes_t changes: also "abi" in build.sh */
 
 typedef struct {
@@ -27,7 +28,7 @@ static retro_video_refresh_t video;
 static retro_audio_sample_batch_t audio;
 static retro_input_poll_t poll;
 static retro_input_state_t pressed;
-static uint8_t *rom;
+static uint8_t *rom, *rom_room;
 static uint32_t game;
 static uint16_t screen[SCREEN_ROWS * 512];
 static uint8_t sixth[16][32];		/* brightness, colour: 6 bits */
@@ -85,8 +86,12 @@ bool retro_load_game(const struct retro_game_info *g)
 	retro_unload_game();
 	if (!g || !g->data || !g->size || g->size > 0x800200 || !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
 		return false;
-	if (!(rom = malloc(g->size)))		/* the player gives its copy back */
+	/* the player gives its copy back.  The fast processor wants the program at a round address, without the header of a
+	 * copier; and what lies behind a file that ends within 8 KiB must not be chance */
+	if (!(rom_room = calloc(1, g->size + 3 * ROUND)))
 		return false;
+	rom = (uint8_t *)(((uintptr_t)rom_room + 2 * ROUND - 1) & ~(uintptr_t)(ROUND - 1)) -
+	      ((g->size & 0x3ff) == 0x200 ? 512 : 0);
 	memcpy(rom, g->data, g->size);
 	/* no chips yet: say so instead of a black screen.  Only the clock (S-RTC) is nothing a game waits for */
 	if (cart_load(rom, (uint32_t)g->size) || (cart.chip && cart.chip != 5 + 1)) {
@@ -103,8 +108,8 @@ bool retro_load_game(const struct retro_game_info *g)
 }
 void retro_unload_game(void)
 {
-	free(rom);
-	rom = NULL;
+	free(rom_room);
+	rom = rom_room = NULL;
 	memset(&cart, 0, sizeof(cart));
 }
 void retro_reset(void)

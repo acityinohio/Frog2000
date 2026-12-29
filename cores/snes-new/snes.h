@@ -111,7 +111,13 @@ typedef struct {
 	uint8_t wram[131072];
 	uint8_t sram[SRAM_MOST];
 } snes_t;
+#ifdef CPU_ASM				/* the fast processor wants WRAM at a round address: cpu_mips.h */
+extern snes_t *snes_block;
+#define sn (*snes_block)
+int snes_place(void);			/* before anything else; 0: not enough memory */
+#else
 extern snes_t sn;
+#endif
 
 /* the cartridge: does not change while a game runs */
 typedef struct {
