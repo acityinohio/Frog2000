@@ -540,7 +540,7 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 
 	if (d->param & 0x80 || d->port + o[3] > 0x32 || sn.joy_busy || room <= 0)
 		return 0;
-	if (p ? page_mask[a >> 13] != 0x1fff : !chip || !chip->dma || (!(a & 0x400000) && (a & 0xffff) < 0x6000))
+	if (p ? page_mask[a >> 13] != 0x1fff : !chip || !chip->dma || no_a_bus(a) || cpu_register(a))
 		return 0;
 	if (n > (unsigned)room)
 		n = (unsigned)room;

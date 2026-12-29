@@ -2,7 +2,8 @@
  *
  * chip.h: how a special chip in the cartridge is connected to the machine.
  *
- * A chip is one file, chips/NAME.c, that describes itself in a chip_t called chip_NAME.  build.sh takes all files of that
+ * A chip is one file, chips/NAME.c, that describes itself in a chip_t, on a line that begins "const chip_t chip_NAME = {"
+ * (NAME: dsp1 fx obc1 sa1 sdd1 srtc spc7110 cx4; more files are allowed beside it).  build.sh takes all files of that
  * folder, and cart.c finds the one that a cartridge names; no other file has to know it.  A program without the files in
  * chips/ still links: its machine has no chips.
  *
@@ -63,8 +64,9 @@ typedef struct {
 	int (*vector)(uint32_t a);
 	/* DMA or HDMA of this channel (0-7) is about to copy the next n bytes from a on to the picture chip or another port.
 	 * The bytes to copy instead, or NULL: what is there.  They count as copied when they were given.  sn.dma[channel] is as
-	 * it was before them: with DMA (its bit is set in sn.dma_on), these are the last ones if n is its count (0: 65536).  A picture never ends within a
-	 * DMA, so no state is saved there. */
+	 * it was before them: with DMA (its bit is set in sn.dma_on), these are the last ones if n is its count (0: 65536).
+	 * A picture never ends within a DMA, so no state is saved there.  Also asked where place() gave NULL: NULL means there
+	 * that read() gives them one by one. */
 	const uint8_t *(*dma)(unsigned channel, uint32_t a, unsigned n);
 	/* The 65816 does nothing but read these 1 to 4 places again and again, where read() gave these bytes the last time,
 	 * and nothing else happens in so many clocks.  For how many of them, from sn.clock on, will it surely get the same
