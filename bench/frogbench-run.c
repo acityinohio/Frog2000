@@ -164,6 +164,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -620,14 +621,16 @@ static int line_kind(const char *p)
 
 static char *read_job_file(const char *path, size_t *len)
 {
-	static char buf[MAX_JOBFILE + 1];
+	static char buf[MAX_JOBFILE + 2];
 	size_t got = 0;
 	int fd = open(path, O_RDONLY | O_CLOEXEC);
 
 	if (fd < 0)
 		return NULL;
-	while (got < MAX_JOBFILE) {
-		ssize_t k = read(fd, buf + got, MAX_JOBFILE - got);
+	/* one byte more than the limit: it tells a file of exactly the limit
+	 * from a longer one */
+	while (got <= MAX_JOBFILE) {
+		ssize_t k = read(fd, buf + got, MAX_JOBFILE + 1 - got);
 
 		if (k < 0 && errno == EINTR)
 			continue;
@@ -636,16 +639,16 @@ static char *read_job_file(const char *path, size_t *len)
 		got += (size_t)k;
 	}
 	close(fd);
+	*len = got;
 	buf[got] = 0;
-	if (got == MAX_JOBFILE) {
+	if (got > MAX_JOBFILE) {
 		/* too long: keep whole lines only (main notes it in the results) */
-		char *nl = strrchr(buf, '\n');
+		char *nl;
 
+		buf[MAX_JOBFILE] = 0;
+		nl = strrchr(buf, '\n');
 		got = nl ? (size_t)(nl + 1 - buf) : 0;
 		buf[got] = 0;
-		*len = MAX_JOBFILE;
-	} else {
-		*len = got;
 	}
 	/* UTF-8 byte order mark (Windows editors) */
 	if (got >= 3 && (unsigned char)buf[0] == 0xef && (unsigned char)buf[1] == 0xbb &&
@@ -1051,7 +1054,7 @@ static void draw_caption(int live, int tear)
 		"as it can. Buttons do nothing until",
 		"this screen comes back.",
 	};
-	static char live3[40];
+	static char live3[52];	/* the sentence with any number */
 	static const char *const live_body[] = {
 		"It plays by itself, with sound, as",
 		"in a real game. Nothing to do: the",
@@ -1675,7 +1678,8 @@ static int prepare_job(const char *jobdir, struct result *r)
 		ib = base_name(inner);
 		if (!rc && frog_mkdirs(RUN_SD_TMP) < 0)
 			rc = -errno;
-		if (!rc && (!ib[0] || ib[0] == '.' ||
+		/* no name, a hidden one, or one no file system takes: rom.EXT */
+		if (!rc && (!ib[0] || ib[0] == '.' || strlen(ib) > NAME_MAX ||
 			    (size_t)snprintf(jb.extracted, sizeof(jb.extracted), "%s/%s", RUN_SD_TMP, ib) >=
 				    sizeof(jb.extracted)))
 			snprintf(jb.extracted, sizeof(jb.extracted), "%s/rom%s", RUN_SD_TMP,
@@ -2553,7 +2557,7 @@ int main(int argc, char **argv)
 	now = frog_now_us();
 	emit("# frogbench-run job=%s results=%s jobs=%u uptime_s=%llu\n", job, results_path, total,
 	     (unsigned long long)(now / 1000000u));
-	if (len >= MAX_JOBFILE)
+	if (len > MAX_JOBFILE)
 		emit("# job file longer than %u bytes: only its first %u bytes (whole lines) are run\n",
 		     (unsigned)MAX_JOBFILE, (unsigned)MAX_JOBFILE);
 	if (live_jobs) {
