@@ -5,6 +5,7 @@ SYMS: "addr name" lines (nm -n); FN: cpucost.sh's per-symbol "name insns/F
 bucket" lines; PLUG0 / PLUGN: libcache logs (limit large enough to list
 every missing instruction) of the --frames=0 and --frames=N runs."""
 import bisect
+import os
 import re
 import sys
 
@@ -78,8 +79,9 @@ for line in open(fn_p):
     f = line.split()
     if f[2] in ('cpu', 'hblank'):
         insn += float(f[1])
+CI, CD, CM = (float(os.environ['COST_' + k]) for k in 'IDM')    # tools/costmodel.sh
 tot_i = (t1[2] - t0[2]) / n
 tot_dm = (t1[1] - t0[1]) / n
 tot_im = (t1[3] - t0[3]) / n
-print('%s %.0f %.0f %.0f %.0f %.0f' % (key, insn, cd, ci, 2.6 * insn + 147 * cd + 25 * ci,
-                                       2.6 * tot_i + 147 * tot_dm + 25 * tot_im))
+print('%s %.0f %.0f %.0f %.0f %.0f' % (key, insn, cd, ci, CI * insn + CD * cd + CM * ci,
+                                       CI * tot_i + CD * tot_dm + CM * tot_im))

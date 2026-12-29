@@ -4,14 +4,14 @@
 # cores/picodrive/test/pdprof.sh BINARY ROM [frogbench args...]
 #   Steady-state per-function cost of a frogbench binary under qemu-user:
 #   instructions (tools/plugins/allblocks.c, as the old qprof.sh) and D/I
-#   cache misses (the cache plugin with the SF2000's 32 KiB 2-way 32-byte
-#   line I and D caches, per-address miss lists folded per function), each
+#   cache misses (the cache plugin with the caches of
+#   tools/costmodel.sh, per-address miss lists folded per function), each
 #   as the difference of a WARMUP+FRAMES run and a WARMUP+0 run, so ROM
 #   load and warm-up (and PicoDrive's 360-frame idle-detector delay, with
 #   the default WARMUP=400) are excluded.  Prints per function, sorted by
 #   modelled cycles:
 #     insns/frame dmiss/frame imiss/frame cycles/frame share name
-#   with cycles = 2.6*insns + 147*Dmiss + 25*Imiss (the device model), and
+#   with the cycles of tools/costmodel.sh, and
 #   a TOTAL line.  TOP (default 40) limits the rows.
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../../.." && pwd)}
@@ -21,7 +21,8 @@ CACHE=${PLUG:-$FROG2000/build/in/qemu-user/qemu-10.2.2/build/contrib/plugins/lib
 BLOCKS=${BLOCKS:-$(cd "$(dirname "$0")/../../.." && pwd)/tools/plugins/liballblocks.so}
 NM=${NM:-$FROG2000/build/in/toolchain/mipsel-unknown-linux-uclibc/bin/mipsel-unknown-linux-uclibc-nm}
 WARMUP=${WARMUP:-400}; FRAMES=${FRAMES:-600}; TOP=${TOP:-40}
-CARGS="dcachesize=32768,dassoc=2,dblksize=32,icachesize=32768,iassoc=2,iblksize=32,evict=lru,limit=1000000"
+. "$FROG2000/tools/costmodel.sh"
+CARGS="$COST_CACHE,limit=1000000"
 T=$(mktemp -d "${PDTMP:-$FROG2000/build/out/small}/pdprof.XXXXXX"); trap 'rm -rf "$T"' EXIT
 # two QEMU instances at a time (the machine is shared)
 for f in 0 "$FRAMES"; do
@@ -49,7 +50,7 @@ awk -v N="$FRAMES" -v TOP="$TOP" '
 	{ v = ($1 == 1 ? 1 : -1) * $4; k = $3; fn[k] = 1
 	  if ($2 == "I") ins[k] += v; else if ($2 == "D") dm[k] += v; else im[k] += v }
 	END {
-		for (k in fn) { c[k] = 2.6 * ins[k] + 147 * dm[k] + 25 * im[k]; tot += c[k]
+		for (k in fn) { c[k] = ENVIRON["COST_I"] * ins[k] + ENVIRON["COST_D"] * dm[k] + ENVIRON["COST_M"] * im[k]; tot += c[k]
 			ti += ins[k]; td += dm[k]; tf += im[k] }
 		n = 0; for (k in fn) order[++n] = k
 		# sort by cycles (simple insertion sort; a few thousand entries)

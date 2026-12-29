@@ -206,8 +206,8 @@ it is untested. Somebody will try it.
   noise is no gain.
 - **Look at the slow frames, not only the mean.** A game stutters because of its worst
   frames. Give the mean, the 95th percentile and the worst, and the scenes that got slower.
-- `tools/qbench.sh` still assumes 32 KiB caches. Use its instruction counts and checksums, not its
-  time.
+- `tools/qbench.sh PROGRAM GAME` counts all this and gives the time. The caches and these three costs stand
+  in `tools/costmodel.sh`, for every script that uses QEMU's cache plugin.
 
 ## Adding things
 

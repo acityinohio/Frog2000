@@ -90,12 +90,32 @@ Known harness limits:
 
 ## Speed
 
-Measured with `tools/qbench.sh` (24Kc + libcache), warmup 300, 600 frames. Modelled
-cycles, base to Frog2000:
+Milliseconds for a frame, **from the model** (`tools/qbench.sh`, warmup 300,
+600 frames, the core alone), base to Frog2000:
 
-| ROM | Change |
-|---|---|
-| thwaite | -53% |
-| super_tilt_bro_E (version 2; the test games have version 1.0 now) | -50% |
+| ROM | Base | Frog2000 | Change |
+|---|--:|--:|--:|
+| thwaite | 3.44 | 1.76 | -49% |
+| super_tilt_bro | 3.33 | 1.52 | -54% |
 
-See the stream report for per-frame numbers.
+What each choice saves, from the model with loads and stores apart (docs/hardware.md):
+17 free games, 32 scenes of 120 frames each, the mean of 16 places in the
+cache. The error is that of the mean over the places.
+
+| Build | Change of the time | From scene to scene |
+|---|--:|--:|
+| all of it, shipped | 2.87 ms | |
+| without 0003 | +8.2 % (0.1) | +2 to +11 % |
+| without 0004 | -0.5 % (0.1) | -7 to +5 % |
+| without 0005 | +13.3 % (0.1) | -2 to +21 % |
+| `-Os` for `-O2` | +1.1 % (0.1) | 0 to +5 % |
+| `-O3` for `-O2` | -0.7 % (0.1) | -1.2 to +0.4 % |
+
+Whether 0004 helps is open. It saves a sixth of the instructions and half of the
+stores that miss, but adds half as many loads that miss. The model does not know well
+what a store costs: with 28 cycles the core is 9 % faster without 0004, with 102
+it is 7 % slower, and the three costs of `tools/costmodel.sh` say 18 % slower.
+Only a measurement on a console can decide it.
+
+There is no order file for this core: all its instruction misses together cost
+about 0.2 ms a frame.
