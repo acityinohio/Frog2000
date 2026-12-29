@@ -99,7 +99,16 @@
  #ifndef USE_BLARGG_APU
     IAPU.APUExecuting = Settings.APUEnabled;
     APU_EXECUTE();
-@@ -681,6 +684,7 @@ uint8_t S9xDoHDMA(uint8_t byte)
+@@ -623,6 +626,8 @@ uint8_t S9xDoHDMA(uint8_t byte)
+                p->LineCount = line & 0x7f;
+             }
+ 
++            if (p->LineCount && p->BAddress == 0x18)
++               strict_hdma_vram();
+             /* Disable H-DMA'ing into V-RAM (register 2118) for Hook
+              * XXX: instead of p->BAddress == 0x18, make S9xSetPPU fail
+              * XXX: writes to $2118/9 when appropriate
+@@ -681,6 +686,7 @@ uint8_t S9xDoHDMA(uint8_t byte)
              continue;
           }
  
@@ -222,7 +231,7 @@
        S9xSetCPU(Byte, Address & 0xffff);
        return;
     case MAP_DSP:
-+      strict_dsp_write(Address);
++      strict_dsp_write(Address, Byte);
        S9xSetDSP(Byte, Address & 0xffff);
        return;
     case MAP_LOROM_SRAM:
@@ -239,9 +248,9 @@
        S9xSetCPU(Word >> 8, (Address & 0xffff) + 1);
        return;
     case MAP_DSP:
-+      strict_dsp_write(Address);
++      strict_dsp_write(Address, (uint8_t) Word);
        S9xSetDSP((uint8_t) Word, Address & 0xffff);
-+      strict_dsp_write(Address + 1);
++      strict_dsp_write(Address + 1, Word >> 8);
        S9xSetDSP(Word >> 8, (Address & 0xffff) + 1);
        return;
     case MAP_LOROM_SRAM:
@@ -263,6 +272,14 @@
     if (IPPU.RenderThisFrame)
     {
        LineData[C].BG[0].VOffset = PPU.BG[0].VOffset + 1;
+@@ -487,6 +489,7 @@ void S9xEndScreenRefresh(void)
+ 
+       GFX.Pitch = GFX.Pitch2 = GFX.RealPitch;
+       GFX.PPL = GFX.PPLx2 >> 1;
++      strict_picture(GFX.Screen, GFX.RealPitch, IPPU.RenderedScreenWidth, IPPU.RenderedScreenHeight);
+    }
+ #ifdef LAGFIX
+    finishedFrame = true;
 --- a/source/ppu.c
 +++ b/source/ppu.c
 @@ -3,6 +3,7 @@
@@ -312,6 +329,15 @@
     if (Address < 0x2100) /* not a real PPU reg */
        return OpenBus; /* treat as unmapped memory returning last byte on the bus */
     if (Address <= 0x2190)
+@@ -1503,7 +1503,7 @@ uint8_t S9xGetCPU(uint16_t Address)
+          return byte;
+       case 0x4212: /* V-blank, h-blank and joypads being read flags (read-only) */
+          CPU.WaitAddress = CPU.PCAtOpcodeStart;
+-         return REGISTER_4212() | (OpenBus & 0x3E);
++         return strict_4212(REGISTER_4212() | (OpenBus & 0x3E));
+       case 0x4213: /* I/O port input - returns 0 wherever $4201 is 0, and 1 elsewhere unless something else pulls it down (i.e. a gun) */
+       case 0x4214:
+       case 0x4215: /* Quotient of divide result */
 @@ -2129,10 +2129,7 @@ void S9xSuperFXExec()
        {
           int32_t GSUStatus;
@@ -369,8 +395,12 @@
  #define CPU SA1
  #define ICPU SA1
  
-@@ -74,6 +75,7 @@ void S9xSA1MainLoop()
-    for (i = 0; i < 3 && SA1.Executing; i++)
+@@ -71,9 +72,10 @@ void S9xSA1MainLoop()
+          SA1.Flags &= ~IRQ_PENDING_FLAG;
+    }
+ 
+-   for (i = 0; i < 3 && SA1.Executing; i++)
++   for (i = 0; i < strict_sa1_ops && SA1.Executing; i++)
     {
        SA1.PCAtOpcodeStart = SA1.PC;
 +      strict_sa1_insn();

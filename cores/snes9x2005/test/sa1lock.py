@@ -212,20 +212,22 @@ def build(variant):
     m.org(0x9000)
     m.lab('nmi')
     m.e(0x08, 0xc2, 0x30, 0x48, 0xda, 0xe2, 0x20)   # PHP; REP #$30; PHA; PHX; SEP #$20
+    m.e(0x8b, 0xf4).w(0x0000).e(0xab, 0xab)         # PHB; PEA 0; PLB; PLB   (an MVN leaves another data bank)
     m.e(0xad).w(0x4210)                   # LDA $4210 (ack)
     m.e(0xe6, 0x12)                       # INC $12
     m.e(0x9c).w(0x2121)                   # STZ $2121
     m.e(0xa5, 0x10, 0x8d).w(0x2122)       # LDA $10; STA $2122
     m.e(0xad).w(0x3004).e(0x29, 0x7f, 0x8d).w(0x2122)
-    m.e(0xc2, 0x30, 0xfa, 0x68, 0x28, 0x40)         # REP #$30; PLX; PLA; PLP; RTI
+    m.e(0xab, 0xc2, 0x30, 0xfa, 0x68, 0x28, 0x40)   # PLB; REP #$30; PLX; PLA; PLP; RTI
     m.org(0x9100)
     m.lab('irq')
     m.e(0x08, 0xe2, 0x20, 0x48)           # PHP; SEP #$20; PHA
+    m.e(0x8b, 0xf4).w(0x0000).e(0xab, 0xab)         # PHB; PEA 0; PLB; PLB
     m.e(0xad).w(0x2300)                   # LDA $2300 (SFR)
     m.e(0x85, 0x14)                       # STA $14
     m.e(0xa9, 0x80, 0x8d).w(0x2202)       # clear the SA-1 -> SNES IRQ
     m.e(0xe6, 0x16)                       # INC $16
-    m.e(0x68, 0x28, 0x40)                 # PLA; PLP; RTI
+    m.e(0xab, 0x68, 0x28, 0x40)           # PLB; PLA; PLP; RTI
     m.org(0x9200)
     m.lab('brk')
     m.e(0x40)
@@ -293,7 +295,7 @@ def build(variant):
     s.e(0x65, 0x20, 0x8d).w(0x6122)       # ADC $20; STA $6122
     s.e(0xe2, 0x20)
     s.e(0xf8, 0xad).w(0x3004)             # SED; LDA $3004
-    s.e(0x18, 0x65, 0x20)                 # CLC; ADC $20
+    s.e(0x18, 0x69, 0x27)                 # CLC; ADC #$27 (nobody says what decimal mode does with digits above 9)
     s.e(0x8d).w(0x3004)                   # STA $3004
     s.e(0xd8)
     # Snes9x clears CPU.WaitAddress on INC/DEC/INX/INY/DEX/DEY; inside sa1cpu.c that

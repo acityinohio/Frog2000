@@ -19,8 +19,13 @@ Each pass runs a few hundred random straight-line blocks.  A block:
          instructions (BRA/BRL/Bcc taken and not taken), JSR/RTS and JSL/RTL
          subroutines, BRK/COP, MVN/MVP (WRAM only), CLI/SEI;
   fold   the registers and P are folded into a WRAM checksum.
-Writes only reach WRAM ($7F bank, the direct page at $0200-$13FE, the
-stack); direct-page indexed accesses reload a small index first.
+Writes are meant for WRAM ($7F bank, the direct page at $0200-$13FE, the
+stack); direct-page indexed accesses reload a small index first.  But an
+absolute address with an index can run on into bank $80, and hit registers
+of the picture there (seed 3 so switches it off for good).
+Only for the core in this directory: many reads hit places where nothing
+answers, and the colour depends on the instruction that an NMI interrupts,
+so two right cores differ (test/strict/strict.txt).
 Interrupts: NMI each frame (handler hashes the interrupted PC/registers,
 mixes it into the checksum and writes it to CGRAM colour 0, the only colour
 on screen, so the frame hash sees the exact interrupted instruction) and a

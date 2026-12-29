@@ -6,10 +6,13 @@
  * An emulator forgives a program much that a Super NES does not.  This file
  * watches every access of a program and reports what the public hardware
  * descriptions forbid (Fullsnes, SNESdev and SnesLab wikis).  It changes the
- * emulation in three places only: the Super FX takes its time (strict_gsu_ops
+ * emulation in four places only: the Super FX takes its time (strict_gsu_ops
  * instructions a line, from the line after the start, so that the main CPU
  * really runs beside it), the status of a DSP-1 says "busy" for some reads
- * after every transfer, and the SA-1 stays still while it is held in reset.
+ * after every transfer, the SA-1 stays still while it is held in reset, and
+ * $4212 says "busy" as long as the pads are really read.  STRICT_PACE=1 makes
+ * the whole machine slower, for a second run: a program that others may compare
+ * must show the same pictures then.
  * It also works out every instruction of the Super FX a second time by itself,
  * because the pictures of the programs are only as right as this core is.
  *
@@ -36,19 +39,49 @@ extern FxRegs_s GSU;
 
 /* --- the report ----------------------------------------------------------- */
 
-typedef struct { const char *rule, *who, *text; uint32_t pc, addr, n; int frame, line; } hit_t;
-#define NHIT 4096
-static hit_t hits[NHIT];
-static int nhits;
+/* Every rule has a table of its own: a program that breaks one at a thousand
+ * places must not hide what else it does. */
+typedef struct { const char *who, *text; uint32_t pc, addr, n; int frame, line; } hit_t;
+#define NRULE 64
+#define NHIT 256
+static struct { const char *rule; int n; uint32_t more; hit_t h[NHIT]; } tab[NRULE];
+/* What worked, how often, and in which frame the last time. */
+enum { PICTURE, GSU_JOBS, SA1_CODE, DSP_WORDS, NDID };
+static struct { uint32_t n, last; } did[NDID];
+#define DID(k) (did[k].n++, did[k].last = ICPU.Frame)
+/* The row of pictures, without those that are like the one before, and the first bytes that went to $2122,
+ * and to $2132 if they changed something there. */
+static uint32_t picture[4096];
+static uint8_t colour[8192];
+static int shown, colours;
 
 static void report_all(void)
 {
-   int i;
-   for (i = 0; i < nhits; i++)
-      fprintf(stderr, "strict\t%s\t%s\t%06x\t%06x\t%u\t%d.%d\t%s\n", hits[i].rule, hits[i].who,
-              (unsigned) hits[i].pc, (unsigned) hits[i].addr, (unsigned) hits[i].n,
-              hits[i].frame, hits[i].line, hits[i].text);
-   fprintf(stderr, "strict\tend\t%d\n", nhits);
+   int k, i;
+   for (k = 0; k < NRULE && tab[k].rule; k++)
+   {
+      for (i = 0; i < tab[k].n; i++)
+      {
+         const hit_t *h = &tab[k].h[i];
+         fprintf(stderr, "strict\t%s\t%s\t%06x\t%06x\t%u\t%d.%d\t%s\n", tab[k].rule, h->who, (unsigned) h->pc,
+                 (unsigned) h->addr, (unsigned) h->n, h->frame, h->line, h->text);
+      }
+      if (tab[k].more)
+         fprintf(stderr, "strict\t%s\tall\t0\t0\t%u\t0.0\tat other places\n", tab[k].rule, (unsigned) tab[k].more);
+   }
+   for (k = 0; k < NDID; k++)
+   {
+      static const char *const name[] = { "picture", "gsu", "sa1", "dsp1" };
+      fprintf(stderr, "strict\tdid\t%s\t%u\t%u\n", name[k], (unsigned) did[k].n, (unsigned) did[k].last);
+   }
+   fprintf(stderr, "strict\tpictures");
+   for (i = 0; i < shown; i++)
+      fprintf(stderr, "%c%08x", i ? ' ' : '\t', (unsigned) picture[i]);
+   fprintf(stderr, "\nstrict\tcolours\t");
+   for (i = 0; i < colours; i++)
+      fprintf(stderr, "%02x", colour[i]);
+   fprintf(stderr, "\n");
+   fprintf(stderr, "strict\tend\t%u\n", (unsigned) ICPU.Frame);
 }
 
 static uint32_t cpu_pc(void)  { return ICPU.ShiftedPB + (uint32_t) (CPU.PCAtOpcodeStart - CPU.PCBase); }
@@ -56,19 +89,27 @@ static uint32_t sa1_pc(void)  { return SA1.ShiftedPB + (uint32_t) (SA1.PCAtOpcod
 
 static void hit(const char *rule, const char *who, uint32_t pc, uint32_t addr, const char *text)
 {
-   int i;
-   for (i = 0; i < nhits; i++)
-      if (hits[i].pc == pc && hits[i].rule == rule && hits[i].who == who && hits[i].text == text)
+   int k = 0, i;
+   hit_t *h;
+   while (tab[k].rule && strcmp(tab[k].rule, rule))
+      if (++k == NRULE)
+         abort();
+   tab[k].rule = rule;
+   for (i = 0, h = tab[k].h; i < tab[k].n; i++, h++)
+      if (h->pc == pc && h->who == who && h->text == text)
       {
-         hits[i].n++;
+         h->n++;
          return;
       }
-   if (nhits == NHIT)
+   if (i == NHIT)
+   {
+      tab[k].more++;
       return;
-   hits[nhits].rule = rule; hits[nhits].who = who; hits[nhits].text = text;
-   hits[nhits].pc = pc; hits[nhits].addr = addr; hits[nhits].n = 1;
-   hits[nhits].frame = (int) ICPU.Frame; hits[nhits].line = (int) CPU.V_Counter;
-   nhits++;
+   }
+   h->who = who; h->text = text;
+   h->pc = pc; h->addr = addr; h->n = 1;
+   h->frame = (int) ICPU.Frame; h->line = (int) CPU.V_Counter;
+   tab[k].n++;
 }
 #define CPUHIT(rule, a, text) hit(rule, "cpu", cpu_pc(), a, text)
 #define SA1HIT(rule, a, text) hit(rule, "sa1", sa1_pc(), a, text)
@@ -106,6 +147,11 @@ static int where_addr(uint32_t a, uint32_t *off)
       *off = a & 0xffff;
       return IN_SRAM;
    }
+   if (((intptr_t) m == MAP_LOROM_SRAM || (intptr_t) m == MAP_HIROM_SRAM) && Memory.SRAMMask)
+   {
+      *off = ((intptr_t) m == MAP_LOROM_SRAM ? (a >> 1 & 0x7f8000) | (a & 0x7fff) : (a & 0x7fff) - 0x6000 + (a >> 3 & 0x1e000)) & Memory.SRAMMask;
+      return IN_SRAM;
+   }
    return IN_OTHER;
 }
 static int system_bank(uint32_t a) { return !(a & 0x400000); }
@@ -121,9 +167,14 @@ static int fx_romb_set, fx_ramb_set, fx_stored, fx_r14_ok, fx_por_set, fx_colr_s
 static uint32_t dot_at[0x20000], dot_now = 1;   /* a byte of RAM with a dot since the last RPIX: dot_now */
 static uint32_t fx_bytes, fx_r14_at, fx_store_at;
 static uint32_t fx_op, fx_alt, fx_r14_before;
+static uint32_t fx_reg_set;           /* R0..R15 that somebody wrote since the reset, one bit each */
+static uint32_t fx_time, fx_store_end;        /* cycles, and when the last RAM write is through */
+static int fx_buf_known, fx_waits;
+static uint32_t fx_buf;               /* what the chip read at R14 the last time that R14 changed */
 static uint8_t fxc_mem[512], fxc_valid[32], fxc_bank[32];
 static uint32_t fxc_base;
-int strict_gsu_ops = 100;
+int strict_gsu_ops = 100, strict_sa1_ops = 3;
+static int cpu_late;                  /* cycles that every instruction of the main CPU takes too long (STRICT_PACE) */
 
 #define FX_PC ((GSU.vPrgBankReg << 16) | ((R15 - 1) & 0xffff))
 #define FXHIT(rule, a, text) hit(rule, "gsu", FX_PC, a, text)
@@ -169,11 +220,13 @@ static void fx_register(uint32_t a, int write, uint8_t v)
       CPUHIT("G3", a, "write to a register that is read-only for the main CPU");
    if (r < 0x3100)
       gsu_set[r & 0xff] = 1;
+   if (r <= 0x301f)
+      fx_reg_set |= 1u << ((r & 31) >> 1);
    if (r == 0x301c || r == 0x301d)
-      fx_r14_ok = 0;
+      fx_r14_ok = fx_buf_known = 0;
    if (r >= 0x3100)
    {
-      uint32_t c = (r - 0x3100 + fxc_base) & 511;
+      uint32_t c = (r - 0x3100 - fxc_base) & 511;
       fxc_mem[c] = v;
       if ((c & 15) == 15) { fxc_valid[c >> 4] = 1; fxc_bank[c >> 4] = FX_REG(GSU_PBR); }
    }
@@ -192,6 +245,7 @@ static void fx_register(uint32_t a, int write, uint8_t v)
    {
       static const uint8_t need[] = { GSU_PBR, GSU_CFGR, GSU_CLSR, GSU_SCMR };
       int i;
+      fx_waits = 0;
       for (i = 0; i < 4; i++)
          if (!gsu_set[need[i]])
             CPUHIT("g20", 0x3000 + need[i], "started with a register that was never written");
@@ -235,15 +289,65 @@ static void fx_ram(uint32_t adr, int store, int bytes)
             FXHIT("n3", 0x700000 | off, "RAM that nobody wrote since power-on");
       }
    if (store)
+   {  /* one write waits for the one before it; 10 cycles for a word at 21 MHz, and nobody knows it for 10 MHz */
+      if ((int32_t) (fx_store_end - fx_time) > 0)
+         fx_time = fx_store_end;
+      fx_store_end = fx_time + 10;
       fx_stored = 1;
+   }
    else
+   {
+      if ((int32_t) (fx_store_end - fx_time) > 0)
+         FXHIT("g25", 0x700000 | adr, "RAM read while the last write may still be under way");
       fx_load_ok = 1;
+   }
+}
+
+/* The lower half of the banks 00-3F: a mirror of the ROM in Fullsnes, nothing in the SnesLab wiki. */
+static void fx_low_half(uint32_t bank, uint32_t adr)
+{
+   if (bank < 0x40 && adr < 0x8000)
+      FXHIT("g24", bank << 16 | adr, "the lower half of a bank below 40: a mirror or nothing");
+}
+
+/* The registers that an instruction uses, one bit each. */
+static uint32_t fx_uses(uint32_t op, uint32_t alt, int with)
+{
+   uint32_t n = op & 15, rs = 1u << (GSU.pvSreg - GSU.avReg), rn = 1u << n;
+   switch (op >> 4)
+   {
+   case 0x0: return op == 0x03 || op == 0x04 ? rs : 0;
+   case 0x1: return with ? rs : 0;
+   case 0x3: return n < 12 ? rs | rn : n == 12 ? 1u << 12 | 1u << 13 : 0;
+   case 0x4: return n < 12 ? rn : n == 12 ? 1u << 1 | 1u << 2 : rs;
+   case 0x5: case 0x8: return rs | ((alt & 2) ? 0 : rn);
+   case 0x6: return rs | ((alt & 2) && alt != 3 ? 0 : rn);
+   case 0x7: return n == 0 ? 1u << 7 | 1u << 8 : rs | ((alt & 2) ? 0 : rn);
+   case 0x9:
+      if (n >= 1 && n <= 4) return 0;
+      if (n >= 8 && n <= 13) return rn | ((alt & 1) ? rs : 0);
+      return n == 15 ? rs | 1u << 6 : rs;
+   case 0xa: case 0xf: return alt == 2 ? rn : 0;
+   case 0xb: return with ? rn : 0;
+   case 0xc: return n == 0 ? rs : rs | ((alt & 2) ? 0 : rn);
+   case 0xd: return n < 15 ? rn : (alt & 2) ? rs : 1u << 14;
+   case 0xe: return n < 15 ? rn : 1u << 14 | (alt == 1 || alt == 2 ? rs : 0);
+   }
+   return 0;
 }
 
 void strict_gsu_fetch(void)
 {
    uint32_t pc = USEX16(R15), off = (pc - fxc_base) & 0xffff, l = off >> 4, b = GSU.vPrgBankReg;
    fx_bytes++;
+   fx_low_half(b, pc);
+   fx_time++;                                /* a byte from the code cache; from outside it takes three cycles */
+   if (off >= 512 || !fxc_valid[l])
+   {
+      if (b >= 0x70 && (int32_t) (fx_store_end - fx_time) > 0)
+         fx_time = fx_store_end;
+      fx_time += 2;
+   }
    if (off >= 512)
       return;
    if (!fxc_valid[l])
@@ -270,6 +374,7 @@ void strict_gsu_fetch(void)
 typedef struct {
    uint32_t r[16], s, z, c, v, sreg, dreg, alt, colr, por, ramb, romb, pbr;
    uint32_t uses, sets;                      /* flags: S 1, Z 2, C 4, V 8 */
+   uint32_t wrote;                           /* registers, one bit each */
    int mem, pix;                             /* bytes written to RAM; a dot */
    uint32_t adr, val, px, py;
 } model_t;
@@ -308,7 +413,7 @@ static uint32_t dot_read(uint32_t x, uint32_t y)
 static void model_sz(uint32_t v)       { want.s = v >> 15 & 1; want.z = !(v & 0xffff); want.sets |= 3; }
 static void model_c(uint32_t v)        { want.c = v & 1; want.sets |= 4; }
 static void model_v(uint32_t v)        { want.v = v & 1; want.sets |= 8; }
-static void model_dest(uint32_t v)     { want.r[want.dreg] = v & 0xffff; }
+static void model_dest(uint32_t v)     { want.r[want.dreg] = v & 0xffff; want.wrote |= 1u << want.dreg; }
 static uint32_t model_add(uint32_t a, uint32_t b, uint32_t c)
 {
    uint32_t v = a + b + c;
@@ -331,7 +436,7 @@ static void model_run(uint32_t op)
    want.colr = GSU.vColorReg & 0xff; want.por = GSU.vPlotOptionReg & 0x1f;
    want.ramb = GSU.vRamBankReg; want.romb = GSU.vRomBankReg; want.pbr = GSU.vPrgBankReg;
    want.mem = want.pix = 0;
-   want.uses = want.sets = 0;
+   want.uses = want.sets = want.wrote = 0;
    rs = r[want.sreg]; rn = r[n];            /* R15 is the address of the next opcode */
    imm = GSU.vPipe | (uint32_t) GSU.pvPrgBank[USEX16(R15 + 1)] << 8;
 
@@ -385,7 +490,7 @@ static void model_run(uint32_t op)
       if (op == 0x03)      { model_c(rs); v = rs >> 1; model_sz(v); model_dest(v); }
       else if (op == 0x04) { want.uses = 4; v = rs << 1 | want.c; model_c(rs >> 15); model_sz(v); model_dest(v); }
       break;
-   case 0x1: r[n] = rs; break;                                       /* MOVE */
+   case 0x1: r[n] = rs; want.wrote = 1u << n; break;                 /* MOVE */
    case 0x3:
       if (n == 12)
       {
@@ -458,7 +563,7 @@ static void model_run(uint32_t op)
       break;
    case 0x9:
       if (n == 0) { want.mem = 2; want.adr = USEX16(GSU.vLastRamAdr); want.val = rs; }
-      else if (n < 5) r[11] = (r[15] - 1 + n) & 0xffff;
+      else if (n < 5) { r[11] = (r[15] - 1 + n) & 0xffff; want.wrote = 1u << 11; }
       else if (n == 5) { v = (uint32_t) (int32_t) (int8_t) rs & 0xffff; model_sz(v); model_dest(v); }
       else if (n == 6)
       {
@@ -478,11 +583,15 @@ static void model_run(uint32_t op)
          v = (uint32_t) ((int32_t) (int16_t) rs * (int32_t) (int16_t) r[6]);
          model_c(v >> 15);
          if (alt & 1)
+         {
             r[4] = v & 0xffff;
+            want.wrote = 1u << 4;
+         }
          model_sz(v >> 16); model_dest(v >> 16);
       }
       break;
    case 0xa:
+      want.wrote = alt == 2 ? 0 : 1u << n;
       r[15]++;
       v = (imm & 0xff) << 1;
       if (alt & 1)      r[n] = model_word(v);
@@ -500,15 +609,16 @@ static void model_run(uint32_t op)
       if (n < 15) { r[n] = (r[n] + 1) & 0xffff; model_sz(r[n]); }
       else if (alt == 2) want.ramb = rs & 1;
       else if (alt == 3) want.romb = rs & 0xff;
-      else { rs = GSU.pvRomBank[r[14]]; goto color; }
+      else { rs = fx_buf_known ? fx_buf : GSU.vRomBuffer & 0xff; goto color; }
       break;
    case 0xe:
       if (n < 15) { r[n] = (r[n] - 1) & 0xffff; model_sz(r[n]); break; }
-      v = GSU.pvRomBank[r[14]];
+      v = fx_buf_known ? fx_buf : GSU.vRomBuffer & 0xff;
       model_dest(alt == 0 ? v : alt == 1 ? v << 8 | (rs & 0xff) : alt == 2 ? (rs & 0xff00) | v
                  : (uint32_t) (int32_t) (int8_t) v);
       break;
    case 0xf:
+      want.wrote = alt == 2 ? 0 : 1u << n;
       r[15] += 2;
       if (alt & 1)      r[n] = model_word(imm);
       else if (alt & 2) { want.mem = 2; want.adr = imm; want.val = r[n]; }
@@ -556,9 +666,24 @@ static void model_compare(uint32_t op)
 void strict_gsu_begin(uint32_t op)
 {
    uint32_t alt = (GSU.vStatusReg >> 8) & 3, n = op & 15, d = (uint32_t) (GSU.pvDreg - GSU.avReg);
-   uint32_t b = GSU.vPrgBankReg;
+   uint32_t b = GSU.vPrgBankReg, unset = fx_uses(op, alt, (int) model_b) & ~fx_reg_set;
    fx_op = op; fx_alt = alt; fx_r14_before = R14;
+   if (op == 0x00)
+      DID(GSU_JOBS);
+   if (unset)
+   {
+      static const char *const text[16] = {
+         "R0 that nobody ever wrote", "R1 that nobody ever wrote", "R2 that nobody ever wrote", "R3 that nobody ever wrote",
+         "R4 that nobody ever wrote", "R5 that nobody ever wrote", "R6 that nobody ever wrote", "R7 that nobody ever wrote",
+         "R8 that nobody ever wrote", "R9 that nobody ever wrote", "R10 that nobody ever wrote", "R11 that nobody ever wrote",
+         "R12 that nobody ever wrote", "R13 that nobody ever wrote", "R14 that nobody ever wrote", "" };
+      uint32_t i = 0;
+      while (!(unset >> i & 1))
+         i++;
+      FXHIT("g20", op, text[i]);
+   }
    model_run(op);
+   fx_reg_set |= want.wrote;
 
    if ((b >= 0x60 && b < 0x70) || b > 0x71)
       FXHIT("G6", b << 16, "program in a bank without memory");
@@ -584,6 +709,7 @@ void strict_gsu_begin(uint32_t op)
          FXHIT("G13", R14, "ROM read without R14 set by the Super FX after ROMB");
       if (GSU.vRomBankReg >= 0x60)
          FXHIT("G6", GSU.vRomBankReg << 16, "a ROM bank that does not exist");
+      fx_low_half(GSU.vRomBankReg, USEX16(R14));
       if (op == 0xdf)
       {
          if (!fx_por_set)
@@ -658,7 +784,7 @@ void strict_gsu_begin(uint32_t op)
 void strict_gsu_end(void)
 {
    uint32_t op = fx_op, n = op & 15;
-   int set = R14 != fx_r14_before;
+   int set = R14 != fx_r14_before || (want.wrote >> 14 & 1);
    model_compare(op);
    if (n == 14 && ((op >= 0xa0 && op <= 0xaf) || op >= 0xf0) && !(fx_alt == 2))
       set = 1;
@@ -671,6 +797,8 @@ void strict_gsu_end(void)
    {
       fx_r14_ok = 1;
       fx_r14_at = fx_bytes;
+      fx_buf = GSU.pvRomBank[USEX16(R14)];
+      fx_buf_known = 1;
    }
 }
 
@@ -762,7 +890,15 @@ static void sa1_access(uint32_t a, int write)
    if (!write && system_bank(a) && r >= 0x2306 && r <= 0x230b && sa1_ops - sa1_math_at == 1)
       SA1HIT("S4", a, "the result of the arithmetic before it is ready");
 }
-void strict_sa1_insn(void)                      { sa1_ops++; }
+void strict_sa1_insn(void)
+{
+   uint32_t off;
+   int w = where(SA1.PC, &off);
+   sa1_ops++;
+   DID(SA1_CODE);
+   if (w == IN_WRAM || w == IN_OTHER)
+      SA1HIT("S5", sa1_pc(), "a program where the SA-1 has nothing");
+}
 void strict_sa1_read(uint32_t a)                { sa1_access(a, 0); }
 void strict_sa1_write(uint32_t a, uint8_t v)    { (void) v; sa1_access(a, 1); }
 
@@ -781,7 +917,7 @@ static void dsp_bank(uint32_t a)
    if (!ok)
       CPUHIT("D1", a, "the DSP-1 is not in this bank on such a cartridge");
 }
-static void dsp_done(void) { dsp_ready = 0; dsp_busy = 3; dsp_half = 0; }
+static void dsp_done(void) { dsp_ready = 0; dsp_busy = 3; dsp_half = 0; DID(DSP_WORDS); }
 
 uint8_t strict_dsp_read(uint32_t a, uint8_t v)
 {
@@ -806,7 +942,7 @@ uint8_t strict_dsp_read(uint32_t a, uint8_t v)
       dsp_done();
    return v;
 }
-void strict_dsp_write(uint32_t a)
+void strict_dsp_write(uint32_t a, uint8_t v)
 {
    dsp_bank(a);
    if (dsp_status_port(a))
@@ -822,7 +958,11 @@ void strict_dsp_write(uint32_t a)
    if (!dsp_ready)
       CPUHIT("D2", a, "write to the data port without a status that says ready");
    if (DSP1.waiting4command && DSP1.out_count == 0)
+   {
+      if ((v & 0xcf) == 0x0a)
+         CPUHIT("d4", a, "the raster command: nobody says how its lines follow each other, or what ends them");
       dsp_done();
+   }
    else
       dsp_half = 1;
 }
@@ -857,11 +997,19 @@ void strict_ppu(uint32_t a, int write, uint8_t v)
 {
    uint32_t r = a & 0xffff;
    const char *p;
-   (void) v;
    if (r < 0x2100 || r > 0x2183 || in_dma)
       return;
    if (r < 0x2140 && write)
       ppu_set[r & 0x3f] = 1;
+   if (write && (r == 0x2122 || r == 0x2132) && colours < (int) sizeof colour)
+   {
+      static uint8_t fixed[3];
+      int i, news = r == 0x2122;
+      for (i = 0; i < 3 && r == 0x2132; i++)
+         if ((v & (0x20 << i)) && fixed[i] != (v & 31)) { fixed[i] = v & 31; news = 1; }
+      if (news)
+         colour[colours++] = v;
+   }
    if (r == 0x2180)
    {
       uint32_t w = PPU.WRAM & 0x1ffff;
@@ -884,7 +1032,7 @@ void strict_dma(int ch, int count, int inc)
 {
    SDMA *d = &DMA[ch];
    uint32_t a = ((uint32_t) d->ABank << 16) | d->AAddress, off, i, r = 0x2100 + d->BAddress;
-   int span = d->TransferMode == 1 || d->TransferMode == 5 ? 2 : d->TransferMode == 4 ? 4 : 1;
+   int span = d->TransferMode == 4 ? 4 : (d->TransferMode & 1) ? 2 : 1;
    int32_t end;
    uint8_t *m = Memory.Map[(a >> MEMMAP_SHIFT) & MEMMAP_MASK];
    in_dma = 1;
@@ -901,7 +1049,7 @@ void strict_dma(int ch, int count, int inc)
          if ((w == IN_WRAM && !wram_set[off]) || (w == IN_SRAM && sram_set[off & 0x1ffff] != 0xff)
              || (w == IN_IRAM && !iram_set[off]))
          {
-            hit("n5", "dma", cpu_pc(), x, "RAM that nobody wrote since power-on");
+            hit(w == IN_SRAM ? "n3" : w == IN_IRAM ? "n4" : "n5", "dma", cpu_pc(), x, "RAM that nobody wrote since power-on");
             break;
          }
       }
@@ -924,23 +1072,49 @@ void strict_dma(int ch, int count, int inc)
 }
 void strict_dma_end(void) { in_dma = 0; }
 
+/* This core never does an HDMA to $2118, so strict_ppu() does not see it. */
+void strict_hdma_vram(void)
+{
+   if (picture_on())
+      hit("P1", "hdma", cpu_pc(), 0x2118, picture_text("P1"));
+}
+
 void strict_hdma(int ch, const uint8_t *p, int n)
 {
    uint32_t off;
    int i, w = where(p, &off);
    fx_memory(p, ((uint32_t) DMA[ch].IndirectBank << 16) | DMA[ch].IndirectAddress, "hdma");
-   if (w == IN_WRAM)
-      for (i = 0; i < n; i++)
-         if (!wram_set[(off + i) & 0x1ffff])
-            hit("n5", "hdma", cpu_pc(), 0x7e0000 + off + i, "RAM that nobody wrote since power-on");
+   for (i = 0; i < n; i++)
+      if ((w == IN_WRAM && !wram_set[(off + i) & 0x1ffff]) || (w == IN_SRAM && sram_set[(off + i) & 0x1ffff] != 0xff)
+          || (w == IN_IRAM && !iram_set[(off + i) & 0x7ff]))
+         hit(w == IN_SRAM ? "n3" : w == IN_IRAM ? "n4" : "n5", "hdma", cpu_pc(), (w == IN_WRAM ? 0x7e0000 : w == IN_SRAM ? 0x700000 : 0x3000) + off + i, "RAM that nobody wrote since power-on");
+}
+
+void strict_picture(const uint8_t *p, uint32_t pitch, int w, int h)
+{
+   uint32_t s = 2166136261u;
+   int x, y;
+   for (y = 0; y < h; y++)
+      for (x = 0; x < 2 * w; x++)
+         s = (s ^ p[y * pitch + x]) * 16777619u;
+   if (shown < 4096 && (!shown || picture[shown - 1] != s))
+      picture[shown++] = s;
 }
 
 void strict_line(void)
 {
    static const char *const text = "never written, and the picture depends on it";
    uint32_t tm, i;
+   if (FX_GO && !(FX_RON && FX_RAN))
+   {
+      if (++fx_waits == 262)
+         CPUHIT("g23", 0x303a, "the Super FX was started, but has no ROM or no RAM for a whole frame");
+   }
+   else
+      fx_waits = 0;
    if (!picture_on())
       return;
+   DID(PICTURE);
 #define NEED(r) do { if (!ppu_set[(r) & 0x3f]) hit("n1", "ppu", 0x2100 + ((r) & 0x3f), 0x2100 + ((r) & 0x3f), text); } while (0)
    NEED(0x05); NEED(0x2c); NEED(0x2d); NEED(0x2e); NEED(0x2f); NEED(0x30); NEED(0x31); NEED(0x32); NEED(0x33);
    NEED(0x23); NEED(0x24); NEED(0x25);
@@ -966,8 +1140,17 @@ void strict_line(void)
 
 /* --- the main CPU ------------------------------------------------------------------- */
 
+/* The pads are read from the first line of the vertical blank on, for 4224 cycles that begin at the latest at H = 95.5. */
+static int pads_busy(void)
+{
+   int32_t v = (int32_t) CPU.V_Counter - (int32_t) (PPU.ScreenHeight + FIRST_VISIBLE_LINE);
+   return (Memory.FillRAM[0x4200] & 1) && v >= 0 && (v < 3 || (v == 3 && CPU.Cycles < 128 * 4));
+}
+uint8_t strict_4212(uint8_t v) { return pads_busy() ? v | 1 : v; }
+
 void strict_insn(void)
 {
+   CPU.Cycles += cpu_late;
    if (*CPU.PC == 0xdb)
       CPUHIT("C1", 0, "STP: the processor stops here until a reset");
    else if (*CPU.PC == 0x42)
@@ -976,10 +1159,28 @@ void strict_insn(void)
       fx_memory(CPU.PC, ICPU.ShiftedPB + (uint32_t) (CPU.PC - CPU.PCBase), "cpu");
 }
 
+/* Is there anything that answers when the main CPU reads this address? */
+static int answers(uint32_t a, int w)
+{
+   uint32_t r = a & 0xffff;
+   uint8_t *m = Memory.Map[(a >> MEMMAP_SHIFT) & MEMMAP_MASK];
+   if (w != IN_OTHER || (intptr_t) m == MAP_DSP)
+      return 1;
+   if (!system_bank(a) || r >= 0x6000)
+      return 0;
+   if (r >= 0x2134 && r <= 0x217f)
+      return 1;
+   if (r == 0x2180 || r == 0x4016 || r == 0x4017 || (r >= 0x4210 && r <= 0x421f) || (r >= 0x4300 && r <= 0x437f && ((r & 15) < 12 || (r & 15) == 15)))
+      return 1;
+   return (Settings.SuperFX && r >= 0x3000 && r < 0x3500) || (Settings.SA1 && ((r >= 0x2300 && r < 0x2400) || (r >= 0x3000 && r < 0x3800)));
+}
+
 void strict_read(uint32_t a)
 {
    uint32_t off, r = a & 0xffff;
    int w = where_addr(a, &off);
+   if (!answers(a, w))
+      CPUHIT("c3", a, "a read where nothing answers");
    if (Settings.SuperFX && FX_GO && FX_RON && r >= 0xffe0 && !(a & 0xff0000))
    {  /* a vector: the chip shows fixed ones, so the ROM has to have the same */
       static const uint16_t fixed[8] = { 0x100, 0x100, 0x104, 0x100, 0x100, 0x108, 0x100, 0x10c };
@@ -998,13 +1199,11 @@ void strict_read(uint32_t a)
    }
    if (Settings.SA1)
       sa1_common("cpu", cpu_pc(), 1, a, 0, w, off);
-   else if (w == IN_SRAM && Settings.SuperFX && sram_set[off] != 0xff)
+   else if (w == IN_SRAM && sram_set[off & 0x1ffff] != 0xff)
       CPUHIT("n3", a, "RAM that nobody wrote since power-on");
    if (w == IN_WRAM && !wram_set[off])
       CPUHIT("n2", a, "work RAM that nobody wrote since power-on");
-   if (system_bank(a) && r >= 0x4218 && r <= 0x421f && (Memory.FillRAM[0x4200] & 1)
-       && CPU.V_Counter >= PPU.ScreenHeight + FIRST_VISIBLE_LINE
-       && CPU.V_Counter < PPU.ScreenHeight + FIRST_VISIBLE_LINE + 3)
+   if (system_bank(a) && r >= 0x4218 && r <= 0x421f && pads_busy())
       CPUHIT("J1", a, "the pads while they are being read");
 }
 
@@ -1019,11 +1218,11 @@ void strict_write(uint32_t a, uint8_t v)
          fx_memory(m + (a & 0xffff), a, "cpu");
       if (system_bank(a))
          fx_register(a, 1, v);
-      if (w == IN_SRAM)
-         sram_set[off] = 0xff;
    }
    if (Settings.SA1)
       sa1_common("cpu", cpu_pc(), 1, a, 1, w, off);
+   else if (w == IN_SRAM)
+      sram_set[off & 0x1ffff] = 0xff;
    if (w == IN_WRAM)
       wram_set[off] = 1;
 }
@@ -1037,6 +1236,8 @@ void strict_reset(int hard)
       first = 0;
       if ((e = getenv("STRICT_GSU_OPS")))
          strict_gsu_ops = atoi(e);
+      if ((e = getenv("STRICT_PACE")) && *e == '1')
+         strict_gsu_ops = 75, strict_sa1_ops = 2, cpu_late = 2;
       atexit(report_all);
    }
    if (hard)
@@ -1048,7 +1249,9 @@ void strict_reset(int hard)
    memset(ppu_set, 0, sizeof ppu_set);
    memset(gsu_set, 0, sizeof gsu_set);
    fx_romb_set = fx_ramb_set = fx_r14_ok = fx_por_set = fx_colr_set = fx_dots = fx_load_ok = 0;
-   fx_bytes = 100; fx_r14_at = fx_store_at = 0;
+   fx_bytes = fx_time = 100; fx_r14_at = fx_store_at = fx_store_end = 0;
+   fx_reg_set = 0x8006;                      /* R1 and R2 are 0 after a reset; R15 starts the chip */
+   fx_buf_known = fx_waits = 0;
    fxc_base = 0; fxc_empty();
    sa1_ops = 100; sa1_math_at = 0;
    dsp_busy = dsp_ready = dsp_half = 0;

@@ -179,8 +179,17 @@ chip: ldx #0                 ; every driver goes for the next mark on the road
  sec
  sbc wy,x
  sta u1
-""" + cmd(0x28) + snd('u0', 'u1', '#0') + get('u2') + """ lda u2                      ; how far
- cmp #56
+""" + cmd(0x28) + snd('u0', 'u1', '#0') + get('u2') + """ lda u0                      ; near enough for the next mark?  Not by $28: the first DSP-1 gets that wrong now and then
+ bpl @px
+ eor #$ffff
+ inc a
+@px: cmp #56
+ bcs @far
+ lda u1
+ bpl @py
+ eor #$ffff
+ inc a
+@py: cmp #56
  bcs @far
  tya
  inc a
@@ -412,7 +421,7 @@ irq: rep #$30
  ldx irqs
  lda edges,x
  clc
- adc frame
+ adc tick
  and #$1f
  sta $2126
  eor #$ff
@@ -1024,11 +1033,11 @@ g_solid: ibt r0,#^SOLID0     ; its banks and how it plots: nobody else can set t
  nop
  iwt r15,#@skip
  nop
-@seen: iwt r0,#$7f
+@seen: lm r14,($26)
+ iwt r0,#$7f
  sm ($20),r0
  ibt r0,#0
  sm ($22),r0
- lm r14,($26)
  to r11                      ; the edges: from the last corner to the first and so on
  getb
  inc r14
@@ -1088,6 +1097,12 @@ g_solid: ibt r0,#^SOLID0     ; its banks and how it plots: nobody else can set t
  bge @t1
  nop
  sm ($20),r2
+ nop                         ; a write takes 10 cycles; nobody says what a read before its end gives
+ nop
+ nop
+ nop
+ nop
+ nop
 @t1: lm r0,($22)
  from r5
  cmp r0
@@ -1131,6 +1146,7 @@ g_solid: ibt r0,#^SOLID0     ; its banks and how it plots: nobody else can set t
  add r3
  loop
  nop
+ nop                         ; as above: the last write ends first
  lm r12,($2c)
 @flat: lm r11,($2a)
  with r12

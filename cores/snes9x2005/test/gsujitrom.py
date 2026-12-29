@@ -14,9 +14,9 @@ the 65816) and fills its RAM.  Writing SFR empties the code cache before each
 start, because the program bank changes and the RAM code is patched.
 
 fuzz, budget and rand also contain what the descriptions leave open or forbid
-(a colour or an R14 that nobody set, FMULT to R4, ...), and a few programs of
-ramcode, span and fill write over their own code: they only compare two ways
-of the same core, as test/gsujit.sh does.  Two different cores need not agree
+(a colour or an R14 that nobody set, FMULT to R4, ...), edge reads RAM right
+after a write, and a few programs of span and fill write over their own code:
+they only compare two ways of the same core, as test/gsujit.sh does.  Two different cores need not agree
 on them.  test/strict/strict.txt lists what each of them does.
 
 fuzz    random programs that always end: loops (R12, R13) over random
@@ -212,8 +212,9 @@ def driver(table, delay, limit, patch=(), scbr=()):
     a(0x4C, 'loop')
     colour(a)
     a.L('run'); a(*RUN_CODE)
-    a.L('setup')                            # GSU: plot options, colour and ROM bank 0; both RAM banks filled with words that differ
-    a(0xA0, 0, 0x3D, 0x4E, 0x4E, 0x3F, 0xDF, 0xFE, 0, 0x80); a.iwt(2, 0x9E37)
+    a.L('setup')                            # GSU: plot options and colour 0, ROM bank $40; both RAM banks filled with words that differ
+    a(0xA0, 0, 0x3D, 0x4E, 0x4E, 0xA0, 0x40, 0x3F, 0xDF, 0xFE, 0, 0x80); a.iwt(2, 0x9E37)
+    for q in range(3, 12): a(0xA0 + q, 0)   # after a reset only R1 and R2 are 0
     for bank in (1, 0):
         a(0xA0, bank, 0x3E, 0xDF, 0xA1, 0); a.iwt(12, 0x8000); a.iwt(13, 'S%d' % bank); a.L('S%d' % bank)
         a(0x31, 0x52, 0xD1, 0x3C, 0xD1)     # STW (R1) ; ADD R2 ; INC R1 ; LOOP ; INC R1
@@ -425,7 +426,7 @@ def ramcode():
     r.end(range(1, 8))
     r.L('BACK')                             # called by LJMP from ROM; returns by LJMP
     r.iwt(12, 40); r.iwt(13, 'B'); r.L('B'); r(0x21, 0x52, 0xD3, 0x3C, 0xD1)
-    r.iwt(9, 'RET0'); r(0xA0, 1, 0x3D, 0x99, 0x01)       # IBT R0,#1 ; LJMP (R9): bank R9, offset Sreg
+    r.iwt(9, 'RET0'); r.iwt(0, 0x8001); r(0x3D, 0x99, 0x01)      # IWT R0,#$8001 ; LJMP (R9): bank R9, offset Sreg
     r.lab['RET0'] = 1
     ram = r.done()
     a = G(0x4000)                           # bank $40 linear: the same R15 as the RAM code, hot, other code
@@ -443,14 +444,12 @@ def ramcode():
     rom[0x1000:0x1000 + len(ram)] = ram
     rom[0x4000:0x4000 + len(lin)] = lin
     rom[0x8000:0x8000 + len(code)] = code
-    # LJMP back: bank 1, offset R0 = 1 -> $01:0001; the 32 KiB view repeats, file $8001 is in the first
-    # program, so the return code sits behind a BRA there
     return rom, code
 
 
 def ram_rom():
     rom, code = ramcode()
-    # $01:0001 decodes from the middle of the first LM; put the bank 1 program higher and STOP at the start
+    # the LJMP back goes to $01:8001: STOP is there, and the program of bank 1 lies higher
     prog = bytes(rom[0x8000:0x8000 + len(code)])
     rom[0x8000:0x8000 + len(code)] = bytes(len(code))
     rom[0x8000:0x8010] = bytes([0x01, 0x01, 0x01, 0x3E, 0xF1, 0x02, 0x01, 0x3E, 0xF3, 0x04, 0x01, *END, 0x01])
@@ -554,7 +553,7 @@ def alu():
         a(0x3C, 0xD8); a.end((1, 2, 3, 5, 6, 7, 8, 9)); u += 1
     for st, ld in (([0x38], [0x48]), ([0x3D, 0x38], [0x3D, 0x48]), ([0x3D, 0x38], [0x48]), ([0x38], [0x3D, 0x48])):  # from $9000 up, SBK
         prog(); a.iwt(12, 300); a.iwt(13, 'L%d' % u); a.L('L%d' % u); a(0x21, 0x5A, 0x22, 0x5B)
-        a(0xB1, *st, 0x19, *ld, 0x29, 0x52, 0xB9, 0x90, 0x16, *ld, 0x27, 0x56, 0x3E, 0xA2, 0x90, 0x3D, 0xA3, 0x90, 0x27, 0x53, 0xD8, 0xD8, 0x3C, 0x21)
+        a(0xB1, *st, 1, 1, 0x19, *ld, 0x29, 0x52, 0xB9, 0x90, 1, 1, 0x16, *ld, 0x27, 0x56, 0x3E, 0xA2, 0x90, 1, 1, 0x3D, 0xA3, 0x90, 0x27, 0x53, 0xD8, 0xD8, 0x3C, 0x21)     # 1, 1: the write ends first
         a.end((1, 2, 3, 6, 7, 8, 9)); u += 1
     b = a.done()
     rom = driver([(1, e, 0x19) for e in ent], 0x40, 0x4000); rom[0x8000:0x8000 + len(b)] = b
@@ -641,6 +640,14 @@ def moved(a, u, code, at=0x4000):
     a(0xEF, 0xDE, 0x3D, 0x31, 0x3C, 0xD1)                       # GETB ; INC R14 ; STB (R1) ; LOOP ; INC R1
 
 
+def far(a, u, loop):
+    """the loop with R13 = its head + $10000, entered by JMP R10 with the loop's own delay slot, R11 times from O.  Nothing
+    between the last one and STOP takes the upper half from R15 again"""
+    a.iwt(10, 0xC000); a.iwt(5, 0x4000); a.iwt(6, 'L%d' % u); a(0x26, 0x55, 0x2A, 0x56, 0x2A, 0x1D)
+    a.iwt(10, 'L%d' % u); a(0x9A, loop[-1]); a.L('L%d' % u); a(*loop)
+    a(0x01, 0xEB); a.rel(0x09, 'E%d' % u); a(0x01); a.iwt(15, 'O%d' % u); a(0x01); a.L('E%d' % u)
+
+
 def span():
     a = G(0x8000)
     ent, u = [], 0
@@ -677,11 +684,15 @@ def span():
             a.iwt(12, 9); a.iwt(13, 'P%d' % u); a.L('P%d' % u); a(0x3C, 0x01)
             a.iwt(12, 9); a.iwt(13, 'Q%d' % u); a.L('Q%d' % u); a(0x3D, 0x3C, 0x4C)
             a.iwt(12, 9); a.iwt(13, 'R%d' % u); a.L('R%d' % u); a(0x01, 0x4C, 0x3C, 0x4C)
+        elif kind == 'two':                                     # a LOOP with PLOT behind it jumps to one with NOP behind it
+            a.iwt(13, 'L%d' % u); a(0xDC, 0x3C, 0x4C); a.L('L%d' % u); a(0x3C, 0x01)
     for scmr in (0x19, 0x18, 0x1B, 0x1D, 0x39, 0x3D):
         for opt in PLOTOPT if scmr in (0x19, 0x3D) else (0, 2, 3):
             prog(scmr, opt); poly(0xff if opt & 1 else 0x7f); body('rom'); after(); u += 1
     for kind in ('high', 'prefix', 'like'):
         for opt in (0, 2): prog(0x19, opt); poly(); body(kind); after(); u += 1
+    prog(0x19, 0); poly(); body('two'); after(); u += 1
+    prog(0x19, 0); poly(); far(a, u, [0x3C, 0x4C]); a(*RPIX); a.end((1, 2, 12)); u += 1
     for opt in (0, 2):                                          # both colour nibbles 0 in turn; short ones
         prog(0x19, opt); poly(0x3f, 7); a.iwt(5, 0xF0); a(0xB8, 0x4D, 0x75, 0x4E); body('rom'); after(); u += 1
     for cnt in (1, 0, 0x101):                                   # R12 = 1, 0 (65,536 dots), 257
@@ -727,6 +738,7 @@ def fill():
         a(0xB8, 0x4D)                                           # R0 = SWAP R8
     for odd in (1, 0):
         for like in range(6): prog(30); args(odd); body(like); u += 1
+    prog(30); args(1); far(a, u, [0x31, 0xD1, 0x3C, 0xD1]); a.end((1, 12)); u += 1
     for bank in (0, 1):                                         # over $FFFF, both banks; long
         prog(6, bank); args(1, 0xfff); a.iwt(5, 0xF001); a(0x21, 0x3D, 0xC5); body(); u += 1
     for cnt in (1, 0, 0x7fff, 0x8001):                          # 0: twice around the bank

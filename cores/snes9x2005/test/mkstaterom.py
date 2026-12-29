@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""mkstaterom.py dsp1state|gsustate|gsuslice|gsuprefix|gsustale|spckeyon OUT.sfc
+"""mkstaterom.py dsp1state|dsp1raster|gsustate|gsuslice|gsuprefix|gsustale|spckeyon OUT.sfc
 
 Generates the save-state test ROMs of test/determinism.sh (128 KiB LoROM,
 no copyrighted content).  All run a continuous main loop, so the frame
@@ -9,7 +9,7 @@ shows up in the RAM hash, the video hash or both.  The backdrop is colour 0
 (black) plus the fixed colour of $2132, which may be written at any time;
 picture memory may not be, while the picture is on.
 
-All but gsustale do only what the public descriptions of the chips allow
+All but dsp1raster and gsustale do only what the public descriptions allow
 (test/strict/strict.sh checks it), so any core that follows them can run them.
 
 dsp1state  ROM type 0x03 (DSP-1; LoROM <= 1 MiB without RAM: data register
@@ -22,6 +22,11 @@ dsp1state  ROM type 0x03 (DSP-1; LoROM <= 1 MiB without RAM: data register
            matrices and the projection that the chip keeps between commands.
            The results are summed into WRAM $00-$05, stored in a WRAM ring
            at $7E:1000 and shown as the backdrop.
+dsp1raster ONLY FOR THE CORE IN THIS DIRECTORY: dsp1state, and every iteration
+           also asks for the matrices of eight lines of the picture with
+           the raster command (0A).  Nothing that is public says how the
+           lines follow each other, or what ends them; this core gives
+           line after line until it has read a whole line of words.
 gsustate   ROM type 0x13 (Super FX).  The 65816 starts one short job per
            iteration, from a routine in work RAM (go): while the chip has
            the cartridge's ROM and RAM the 65816 sees neither.  The chip
@@ -33,8 +38,10 @@ gsustate   ROM type 0x13 (Super FX).  The 65816 starts one short job per
              1     LDW (R4), then SBK: R0 goes back to where LDW read;
              3     from the code cache: a counter in GSU RAM.
            Every job ends with INC R9 ; SM ($0000),R9 (R9 counts jobs).
+           Between two jobs the 65816 has the cartridge's RAM back, and
+           waits a little in a loop that lies there ($00:7000).
            GSU RAM: $0000 R9, $0100 cache-job counter, $0200-$023F SBK
-           targets, $8000-$BFFF the screen (SCBR=$20, 4bpp, 128 high).  The
+           targets, $1000 the loop of the 65816, $8000-$BFFF the screen (SCBR=$20, 4bpp, 128 high).  The
            backdrop is $0000 ^ $0100 ^ $0200; a ring at $7E:1000 keeps R9.
 gsuslice   gsustate with the title DIRT RACER, which makes Snes9x run the GSU
            in 350-instruction slices (Settings.WinterGold), no pause between
@@ -204,7 +211,7 @@ def gsu_on(a, ram):
     a(0x64, 0x00, 0xE2, 0x20)               # cnt = 0
 
 
-def dsp1state():
+def dsp1state(raster=False):
     DR = (0x00, 0x80, 0x30)                 # $30:8000
     a = Asm(0x8000)
     prologue(a)
@@ -236,6 +243,13 @@ def dsp1state():
     a(0xC2, 0x20, 0xA5, 0x00, 0x85, 0x10, 0xE2, 0x20, 0x20, 'send')
     a(0xC2, 0x20, 0xA9, 0x00, 0x04, 0x85, 0x10, 0xE2, 0x20, 0x20, 'send')
     a(0x20, 'recv', 0x20, 'recv', 0x20, 'recv')
+    if raster:                              # the matrices of eight lines from line cnt & $3F on; four words end it
+        a(0xA9, 0x0A, 0x20, 'cmd')
+        a(0xC2, 0x20, 0xA5, 0x00, 0x29, *w16(0x3F), 0x85, 0x10, 0xE2, 0x20, 0x20, 'send')
+        a(0xA0, 0x20, 0x00)                 # LDY #32
+        a.L('words'); a(0x20, 'recv', 0x88); a.rel(0xD0, 'words')
+        a(0xC2, 0x20, 0xA9, 0x80, 0x80, 0x85, 0x10, 0xE2, 0x20)
+        a(*(0x20, 'send') * 4)
     # backdrop colour = sum; WRAM ring $1000 + (cnt & $FF) * 2 = sum
     a(0xC2, 0x20, 0xA5, 0x02, 0x20, 'colour')
     a(0xC2, 0x30, 0xA5, 0x00, 0x29, 0xFF, 0x00, 0x0A, 0xAA, 0xA5, 0x02, 0x9D, 0x00, 0x10, 0xE2, 0x20)
@@ -274,12 +288,15 @@ def dsp1state():
     code = a.done()
     rom = bytearray(0x20000)
     rom[0:len(code)] = code
-    header(rom, 'FROG2000 DSP1 STATE', 0x03)
+    header(rom, 'FROG2000 DSP1 RASTER' if raster else 'FROG2000 DSP1 STATE', 0x03)
     return rom
 
 
 RAMB0 = [0xA0, 0x00, 0x3E, 0xDF]            # IBT R0,#0 ; RAMB: only the GSU can write its bank registers
 END = [0x01, 0x01, 0x00, 0x01]              # NOP ; NOP ; STOP ; NOP (STOP not right after a RAM write)
+
+
+PAUSE = [0xA0, 0x80, 0x00, 0x88, 0xD0, 0xFD, 0x60]     # LDY #$80 ; l: DEY ; BNE l ; RTS
 
 
 def gsustate(slice_=False):
@@ -288,6 +305,8 @@ def gsustate(slice_=False):
     gsu_on(a, ((0x0000, 0x0400), (0x8000, 0x4000)))
     a(0x9C, 0x06, 0x30, 0x9C, 0x07, 0x30, 0x9C, 0x0A, 0x30, 0x9C, 0x0B, 0x30, 0x9C, 0x12, 0x30, 0x9C, 0x13, 0x30)   # R3 = R5 = R9 = 0
     a(0xA2, *w16(0x9000), 0x20, *w16(GO))   # the RAM bank
+    a(0xA2, *w16(len(PAUSE) - 1))           # LDX #len-1 ; l: LDA dly,X ; STA $701000,X ; DEX ; BPL l
+    a.L('dly_cp'); a(0xBD, 'dly', 0x9F, 0x00, 0x10, 0x70, 0xCA); a.rel(0x10, 'dly_cp')
     show(a)
     a.L('loop')
     a(0xC2, 0x20, 0xE6, 0x00)               # cnt++
@@ -319,10 +338,11 @@ def gsustate(slice_=False):
     a(0xC2, 0x20, 0xA5, 0x00, 0x29, *w16(0xFF), 0xAA, 0xE2, 0x20)          # X = cnt & $FF
     a(0xAF, 0x00, 0x00, 0x70, 0x9D, 0x00, 0x10)                           # $1000,X = R9 copy
     if not slice_:
-        a(0xA0, 0x80, 0x00); a.L('dly'); a(0x88); a.rel(0xD0, 'dly')
+        a(0x20, 0x00, 0x70)                 # a pause, in the cartridge's RAM: JSR $7000
     a(0x4C, 'loop')
     colour(a)
     a.L('go'); a(*GO_CODE)
+    a.L('dly'); a(*PAUSE)
     code = a.done()
 
     R9 = [0xD9, 0x3E, 0xF9, 0x00, 0x00]         # INC R9 ; SM ($0000),R9
@@ -332,7 +352,7 @@ def gsustate(slice_=False):
         0x9020: PLOT + [0xFC, 0x08, 0x00, 0xFD, 0x2B, 0x90,          # IWT R12,#8 ; IWT R13,#$902B
                  0x4C, 0x3C, 0x01, 0x3D, 0x4C] + R9 + END,           # PLOT ; LOOP ; NOP ; RPIX
         0x9080: [0x16, 0x44, 0x90] + R9 + END,                       # TO R6 ; LDW (R4) ; SBK
-        0x9100: [0x02] + R9 + [0x3D, 0xF6, 0x00, 0x01, 0xD6, 0x3E, 0xF6, 0x00, 0x01] + END,   # CACHE ; LM R6,($0100) ; INC R6 ; SM ($0100),R6
+        0x9100: [0x02, 0x3D, 0xF6, 0x00, 0x01, 0xD6, 0x3E, 0xF6, 0x00, 0x01] + R9 + END,   # CACHE ; LM R6,($0100) ; INC R6 ; SM ($0100),R6
     }
     if slice_:
         gsu[0x9020] = PLOT + [
@@ -344,7 +364,7 @@ def gsustate(slice_=False):
         gsu[0x9080] = [
             0x16, 0x44, 0xFC, 0xE8, 0x03, 0xFD, 0x88, 0x90,          # TO R6 ; LDW (R4) ; IWT R12,#1000 ; IWT R13,#$9088
             0x01, 0x3C, 0x01, 0x90,                                  # $9088: NOP ; LOOP ; NOP ; SBK
-            0x16, 0x44, 0x29, 0x56] + R9 + END                       # TO R6 ; LDW (R4) ; WITH R9 ; ADD R6
+            0x01, 0x01, 0x16, 0x44, 0x29, 0x56] + R9 + END           # NOP ; NOP ; TO R6 ; LDW (R4) ; WITH R9 ; ADD R6
     rom = bytearray(0x20000)
     assert len(code) <= 0x1000
     rom[0:len(code)] = code
@@ -476,7 +496,7 @@ def gsuprefix():
                  0x3E, 0xF3, 0x04, 0x00, 0x3E, 0xF4, 0x06, 0x00,   # SM ($0004),R3 ; SM ($0006),R4
                  *END],
         0x9100: RAMB0 + [0xF1, *w16(0x1234), 0xF2, *w16(0x5678), 0xF3, *w16(0x9ABC),
-                 0xF4, *w16(0xDEF0)] + END,                        # IWT R1-R4
+                 0xF4, *w16(0xDEF0), 0xA5, 0, 0xA6, 0] + END,      # IWT R1-R4 ; IBT R5,#0 ; IBT R6,#0
     }
     rom = bytearray(0x20000)
     rom[0:len(code)] = code
@@ -545,7 +565,7 @@ def spckeyon():
 
 if __name__ == '__main__':
     kind, out = sys.argv[1], sys.argv[2]
-    rom = {'dsp1state': dsp1state, 'gsustate': gsustate,
+    rom = {'dsp1state': dsp1state, 'dsp1raster': lambda: dsp1state(True), 'gsustate': gsustate,
            'gsuslice': lambda: gsustate(True), 'gsuprefix': gsuprefix, 'gsustale': gsustale, 'spckeyon': spckeyon}[kind]()
     open(out, 'wb').write(rom)
     print('%s: %d bytes' % (out, len(rom)))

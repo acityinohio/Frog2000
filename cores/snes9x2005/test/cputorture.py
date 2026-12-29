@@ -25,6 +25,9 @@ failure, so 16-bit decimal ADC/SBC never runs there):
   speed   each 32 KiB bank is entered through $0n:8000 or the FastROM
           mirror $8n:8000 with MEMSEL ($420D) 0 or 1
 
+Only for comparing two ways of one core: it also reads work RAM that nobody
+has written, and places where nothing answers (test/strict/strict.txt).
+
 After the cases it idles in WAI with NMI on.  The ROM is generated into a
 scratch directory (no ROM goes into the repository).
 """

@@ -1879,6 +1879,7 @@ def fx_rom(crc=None, kib=1024, sa1=False):
     if sa1:
         at = d.index(b"\x9f\x00\x00\x70")     # sta $700000,x: an SA-1 has it at $400000
         d[at + 3] = 0x40
+        d[at - 1] = 0x01                      # from $400100 on: $2228 = 0 still protects the first 256 bytes
         d[0x7fd5:0x7fd9] = 0x23, 0x34, 0x0a, 0x05
     else:
         d[0x7fd6:0x7fd9] = 0x13, 0x0a, 0x00

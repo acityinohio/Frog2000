@@ -400,8 +400,8 @@ Many of our own test programs once worked only because the present core allows w
 
 Whoever writes the new core takes only the finished files:
 
-- `bash cores/snes9x2005/layout/free/fetch.sh` puts most of them, and the SNES Speed Test, into `build/ext/snes-free/gen`.
-- `sh cores/snes9x2005/test/genroms.sh` puts others into `build/out/snes/genroms`.
+- `bash cores/snes9x2005/layout/free/fetch.sh` puts 35 of them into `build/ext/snes-free/gen`, among them all `c-*`, `gsu-alu` and `sa1idle`, and the SNES Speed Test (`speed_test_v51.sfc`) into `build/ext/snes-free`.
+- `sh cores/snes9x2005/test/genroms.sh` puts 120 into `build/out/snes/genroms`, among them `sa1lock-*`, `gsuslice` and `gsuprefix`. A few are in both places.
 
 **Only run these two scripts. Do not open them, nor any other file in `cores/snes9x2005/`.** Their comments and the files beside them tell how the present core works, and some name its functions.
 
@@ -409,13 +409,35 @@ Whoever writes the new core takes only the finished files:
 |---|---|---|
 | Super FX | `c-poly*`, `c-spin*`, `gsustate`, `gsuslice`, `gsuprefix`, `gsu-alu` | `gsustale`, `gsu-span`, `gsu-fuzz` |
 | SA-1 | `c-sa1*`, `sa1lock-*`, `sa1idle` | |
-| DSP-1 | `c-race*`, `dsp1state` | |
-| no chip | all others | `flushdefer-*`, `fixedcolour-*`, `fixcol`, `winseg*`, `vramdma*`, `dmaedge-*`, `waitloop-*`, `rtotest`, `ppumix*`, `journal*`, `speedhack` |
+| DSP-1 | `c-race*`, `dsp1state` | `dsp1raster` |
+| no chip | `c-field*`, `c-cave*`, `c-battle*`, `c-run*`, `opttest-*`, `opt*`, `spckeyon`, `sramexec` | all others |
 
-The programs on the right write to picture memory while the picture is on, rely on what the chip happens to keep between two jobs, use opcodes that a console does not have, or run random code. They compare two ways of the same core; another core may show something else there and be right.
+### How to compare them
 
-- For the Super FX the checker also works out every instruction a second time, from the opcode tables of Fullsnes. Every result in the programs of the left column is the same both ways (count), so there the pictures of the present core are a good measure. For the DSP-1 it looks only at how a program speaks to the chip, not at the numbers that come back.
-- `fuzz-*`, `cputorture-*`, `spcfuzz-*`, `spcsync-*`, `opttest-*` (`opt*`) and `sramexec` read work RAM or picture registers that nobody has set after power-on. Two right cores that fill their memory in another way may differ there. The programs for the chips do not do that.
+**Never picture 100 with picture 100.** Two right cores are not equally fast, above all with a chip: in the present core a Super FX job takes no time. So one shows a picture sooner, or twice. The checker runs every program of the left column a second time on a slower machine (every instruction of the main processor takes two cycles more, the Super FX does three quarters and the SA-1 two thirds of the work in the same time). What is in this table was the same both times (count, the first 1,000 pictures, no button pressed):
+
+| Programs | What two right cores have in common |
+|---|---|
+| `c-*`, `sa1lock-*`, `opttest-*`, `opt*` | The row of different pictures: leave out every picture that is like the one before, then compare the rows. The first three may show only how the screen is switched on. Press nothing: a button counts from the moment at which it comes. |
+| `gsustate`, `gsuslice`, `gsuprefix`, `gsu-alu`, `dsp1state`, `spckeyon`, `sramexec` | The row of bytes that the program writes to 2132, without those that change nothing there. These programs show a running sum as a colour and go on as fast as they can, some of them many times in a picture. So the pictures differ, and that is right. |
+| `sa1idle` | Nothing but that the colours go on changing for ever. They count how often an access of one processor fell between two of the other. |
+
+- **Super FX:** the checker also works out every instruction a second time, from the opcode tables of Fullsnes. Every result in the programs of the left column is the same both ways (count), so there the present core is a good measure.
+- **DSP-1:** the checker looks only at how a program speaks to the chip, not at the numbers that come back. `c-race*` and `dsp1state` add up what the chip gives, so one other last digit changes everything after it. The place where the first DSP-1 gets command 28 wrong does not matter in `c-race*`: it calls the command, but does not use the result.
+- **Memory that nobody has set:** `opttest-*`, `opt*` and `sramexec` read work RAM or picture registers that nobody has set after power-on. Two right cores that fill their memory in another way may differ there. No other program on the left does that.
+- **Two things that the descriptions leave open:** whether the Super FX waits when a program reads its RAM right after a write (Fullsnes does not know), and whether the ROM is there again in the lower half of the banks 00 to 3F (Fullsnes: yes, SnesLab: no). No program on the left asks for either.
+
+### Why the others are no measure
+
+They compare two ways of the same core. Another core may show something else there and be right:
+
+- Most of them write to picture memory while the picture is on: `flushdefer-*`, `fixedcolour-*`, `fixcol`, `winseg*`, `vramdma*`, `dmaedge-*`, `waitloop-*`, `rtotest`, `ppumix*`, `journal*`.
+- `cputorture-*`, `fuzz-*` and `gsu-fuzz` are random code. The first two also read work RAM that nobody has written, and addresses where nothing answers. `fuzz-*` shows at which instruction an interrupt came, so there every cycle counts. `cputorture-*` calculates in decimal mode with the digits A to F, which the descriptions leave open.
+- `spcfuzz-*` and `spc` show a sum of what stood in the sound ports at the moment of each read, so there every cycle of both processors counts. In `spcfuzz-*v2` the sound processor stops for good after a while, and from then on the present core shows random numbers.
+- `cputorture-*` and `spcsync-*` show nothing, neither a picture nor a sound. They are for comparing two traces.
+- `gsustale` relies on what the chip happens to keep between two jobs, `gsu-span` changes its own code while it runs.
+- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. If the new core is to have that command, this program can only say whether it does the same as the present core.
+- `speedhack` uses two opcodes that do something else on a console: DB stops the processor until a reset, 42 does nothing.
 
 ## What not to compare with the present core
 

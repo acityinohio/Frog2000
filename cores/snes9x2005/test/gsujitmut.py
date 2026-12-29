@@ -62,7 +62,7 @@ M['fillbytes'] = ('the translator takes any loop of four with INC R1 in the dela
 GEN = {
     'span_dith': 'dither parity ignored', 'span_trans': 'transparency test dropped', 'span_r1': 'R1 one short at the end',
     'span_r12': 'R12 not written', 'span_flags': 'Z not written', 'span_budget': 'the budget may end inside a span',
-    'span_xwrap': 'X past 255 not refused', 'span_row': 'a row off the screen not refused', 'span_mode': 'other colour modes not refused',
+    'span_xwrap': 'X past 255 not refused', 'span_row': 'a row off the screen not refused (survives: PLOT draws such a row, too, at the same place)', 'span_mode': 'other colour modes not refused',
     'span_r13': 'R13 not compared with the loop (bit 16)', 'span_last': 'the last cell is written whole',
     'span_ram': 'code in GSU RAM not refused', 'span_shape': 'the code bytes behind the first not compared',
     'fill_wrap': 'no 64 KiB wrap', 'fill_last': 'last-address register not written', 'fill_odd': 'odd addresses not refused',
