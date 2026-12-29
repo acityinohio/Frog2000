@@ -58,11 +58,17 @@ sys.exit(n != 0)
 P
 	done
 	if [ "$SRC" = "$HERE" ]; then
-		# as build.sh compiles it, against the same source on this computer
-		python3 "$SRC/cpu_mips.py" "$G/cpu_mips_regs.h" > "$G/cpu_mips.S"
+		# as build.sh compiles it, with the pieces of the code at their places, against the same source on this computer
+		python3 "$SRC/cpu_mips.py" "$G/cpu_mips_regs.h" "$SRC/layout/places.txt" > "$G/cpu_mips.S"
+		rm -rf "$G/o"; mkdir -p "$G/o"
+		F="$(core_flags O2) $QUIET $I -I$G -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND"
+		for f in libretro machine cart ppu_ports round painter sound; do X=$X sh "$SRC/layout/cc.sh" "$G/o/$f.o" "$SRC/$f.c" $F & done
+		"${X}gcc" $F -c "$G/cpu_mips.S" -o "$G/o/cpu_mips.o" &
+		"${X}gcc" $F -c "$SRC/painter_mips.S" -o "$G/o/painter_mips.o" &
+		wait
+		python3 "$SRC/layout/order.py" "$SRC/layout/places.txt" "${X}readelf" "$G"/o/*.o > "$G/order"
 		"${X}gcc" $(core_flags O2) $QUIET $I $W -static -no-pie -o "$G/new-simple" $HARNESS $CORE -lm &
-		"${X}gcc" $(core_flags O2) $QUIET $I -I"$G" $W -static -no-pie -ffunction-sections -falign-functions=16 -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -o "$G/new-fast" \
-			$HARNESS $(echo "$CORE" | sed 's,/ppu.c,/painter.c,; s,/apu.c [^ ]*/dsp.c,/sound.c,') "$SRC/round.c" "$SRC/painter_mips.S" "$G/cpu_mips.S" -lm &
+		"${X}gcc" $F $W -static -no-pie -Wl,--gc-sections,--section-ordering-file="$G/order" -o "$G/new-fast" $HARNESS "$G"/o/*.o -lm &
 		gcc -O2 $QUIET $I $W -o "$G/new-host" $HARNESS $CORE -lm &
 		wait
 		n=${MIPS_FRAMES:-40}

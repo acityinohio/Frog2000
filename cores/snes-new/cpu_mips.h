@@ -499,7 +499,7 @@ static int hdma_between(void)
 		if (on & 1) {			/* from plain memory to a port; what else there is wants to know the last byte */
 			const dma_t *d = &sn.dma[k];
 
-			if (d->param & 0x80 || !rd_page[((uint32_t)d->bank << 16 | d->table) >> 13] || !rd_page[((uint32_t)d->bank << 16 | (uint16_t)(d->table + 8)) >> 13] ||
+			if (d->param & 0x80 || (uint8_t)(d->port + 3) - 0x80u < 7 || !rd_page[((uint32_t)d->bank << 16 | d->table) >> 13] || !rd_page[((uint32_t)d->bank << 16 | (uint16_t)(d->table + 8)) >> 13] ||
 			    (d->param & 0x40 && (!rd_page[((uint32_t)d->ibank << 16 | d->count) >> 13] || !rd_page[((uint32_t)d->ibank << 16 | (uint16_t)(d->count + 4)) >> 13])))
 				return 0;
 		}

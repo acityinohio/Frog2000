@@ -2,7 +2,7 @@
 
 Written only from descriptions of the hardware and from tests, under the MIT licence. **Nothing here goes on the card yet.** The present core is `cores/snes9x2005/`. Whoever works here does not open it; the rules are in issue 37.
 
-Step 2 was the simple version in plain C. It is meant to be right and easy to read, not fast. In step 3 its parts are replaced by assembly, one after the other, and each is checked against it. Three are there: the 65816 (issue 86), the painter (issue 92) and the sound (issue 97; it is fast in plain C). Issue 100 then took away work that did nothing, and gave the functions an order in memory. `build.sh` takes the fast ones, `CPU=c PICTURE=c SOUND=c build.sh` the simple ones; pictures, sound and states are the same.
+Step 2 was the simple version in plain C. It is meant to be right and easy to read, not fast. In step 3 its parts are replaced by assembly, one after the other, and each is checked against it. Three are there: the 65816 (issue 86), the painter (issue 92) and the sound (issue 97; it is fast in plain C). Issue 100 then took away work that did nothing, and gave the code an order in memory. Issue 120 went through the games that were still too slow. `build.sh` takes the fast ones, `CPU=c PICTURE=c SOUND=c build.sh` the simple ones; pictures, sound and states are the same.
 
 | File | What it is |
 |---|---|
@@ -25,7 +25,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
 | `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
-| `layout/` | the order of the functions in memory: `places.txt` says where they lie, `order.py` tells the linker, `train.sh` looks for better places |
+| `layout/` | the order of the code in memory: `cc.sh` compiles a file and has `cut.py` cut its functions into pieces, `places.txt` says where the pieces lie, `order.py` tells the linker, `train.sh` looks for better places with `place.c` |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
     bash test/run.sh PETERLEMON SINGLESTEP SINGLESTEP-SPC   # optional clones, see the top of the file
@@ -120,39 +120,45 @@ One known difference: a program that runs on over the end of one memory into ano
 
 **Loops that wait.** Most of the 40 games spend more than a third of the time in a loop of two or three instructions: they wait for the end of the picture, or for an answer of the sound processor. When it is certain that the next rounds will be like this one until something happens, `cpu_mips.h` takes their time off at once and goes on behind them. It knows a loop that asks one place in memory, one that asks a port of the sound processor (which runs ahead and says when it will speak next), and WAI. Any other short loop runs one round on a copy of the registers with `cpu.h` itself, and counts as waiting only if every register is as before and nothing new was written. In the same way a multiplication or division is over at once when nobody can look at it before its time, and HDMA in the middle of a simple instruction no longer needs the whole instruction cycle by cycle.
 
-**The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often functions push each other out depends only on where they lie, modulo 8 KiB. `build.sh` gives each function a section of its own and writes `snes-new.order`, which puts them where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code two pictures of each game need, counts the misses for each set of the cache, and tries other places. A function that was changed or is new only costs time. After larger changes it is worth to run it again.
+**The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often pieces of code push each other out depends only on where they lie, modulo 8 KiB. A function is not all needed or all not, so `layout/cc.sh` has the compiler write assembly, and `layout/cut.py` cuts it into pieces of 64 bytes or more, each of which ends with a jump that is always taken, so that it can lie anywhere. `build.sh` writes `snes-new.order`, which puts the pieces where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code some pictures of each game need, counts the misses for each set of the cache, and tries other places. A game that misses more counts more. A piece that was changed or is new only costs time. After larger changes it is worth to run it again.
 
-`places.txt` was made from two pictures each of 27 free games and of 40 commercial ones, which are not in the repository. It holds only names of functions and numbers. How well it does, in misses of the instruction cache a picture, from the model:
+`places.txt` was made from two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository. It holds only names and numbers. How well it does, in misses of the instruction cache a picture, from the model:
 
-| | as the compiler leaves it | in order |
+| | without places | in order |
 |---|--:|--:|
-| the 67 games it was made from | 18,900 | 8,700 |
-| 20 games that a trial with the other 47 had not seen | 24,000 | 12,700 |
+| the 67 games it was made from | 24,900 | 8,000 |
+| 20 games that a trial with the other 47 had not seen | 27,000 | 10,500 |
 
 **The whole core beside the present one**, with this order. Both cores in the same 40 commercial games without an extra chip, 8 pictures from picture 1300 on and 8 from picture 2400 on, with buttons pressed; the scene is not always the same in both. The model of `docs/hardware.md`, not measured on a console; ms a picture:
 
-| | before issue 100 | new core | present core |
-|---|--:|--:|--:|
-| mean, from picture 1300 | 13.1 | 8.8 | 7.0 |
-| slowest game | 30.8 | 19.2 | 12.1 |
-| games above 16.7 ms | 12 | 1 | 0 |
-| mean, from picture 2400 (`places.txt` has not seen these) | | 9.7 | 7.2 |
-| slowest game | | 22.8 | 12.9 |
-| games above 16.7 ms | | 4 | 0 |
+| | before issue 100 | before issue 120 | new core | present core |
+|---|--:|--:|--:|--:|
+| mean, from picture 1300 | 13.1 | 8.8 | 7.8 | 7.0 |
+| slowest game | 30.8 | 19.2 | 15.2 | 12.1 |
+| games above 14 ms | | | 1 | 0 |
+| mean, from picture 2400 | | 9.7 | 8.1 | 7.2 |
+| slowest game | | 22.8 | 14.7 | 12.9 |
+| games above 14 ms | | | 2 | 0 |
 
-The new core is faster in 8 or 9 of the 40 games. The others lose most in pictures with much to mix, and with HDMA in every line.
+A picture has 16.7 ms, and the player needs some of them. The mark of issue 37 is 14 ms; three scenes of the 80 are above it. Why they stay there:
+
+- `F-Zero` from picture 1300, 15.2 ms: mode 7 on all the picture with another rotation in each line, and HDMA on several channels. Of it, 5.1 ms are misses of the instruction cache.
+- `Mortal Kombat 3` from picture 2400, 14.7 ms: 5.4 ms are misses. These two run nearly all parts of the core in one picture. A cache of the same size that could keep any line anywhere would still miss 76 to 89 % as often (counted for a scene each of `F-Zero`, `Mortal Kombat 3` and `Return of the Jedi`), so other places cannot help much. Only less code would.
+- `Final Fantasy III` from picture 2400, 14.5 ms: full screens on top of each other, with colour math. That is work with dots, not misses.
+
+A first try to do more of the 65816's instructions beside HDMA in assembly gave 0.1 ms in `F-Zero` and was left out again.
 
 **How it was checked**, on the console's processor in qemu, not on a console:
 
-- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. More than 400 programs, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. 32 planted mistakes are all found.
+- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. More than 400 programs, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. 39 planted mistakes are all found.
 - `test/gate.sh`, `test/cpu_mips.sh` and `test/both.sh`, as above and below.
-- 40 commercial games, which are not in the repository, and 28 free ones ran for 1,500 pictures with buttons pressed on a computer, where the simple version before this work, the simple one now and the fast painter and sound gave the same. The fast core with the assembly ran the 40 for 100 pictures in qemu: the same.
+- 40 commercial games, which are not in the repository, and 28 free ones ran for 1,500 pictures with buttons pressed on a computer, where the simple version before this work, the simple one now and the fast painter and sound gave the same. The fast core with the assembly, in the order of `places.txt`, ran the 40 for 100 pictures in qemu: the same. After issue 120 all of this was done again.
 
 They found a mistake that both versions had from the start: when a program changed between 224 and 239 lines at the wrong moment in each picture, the picture never ended, and the player would have stopped. Now it ends with the last line at the latest.
 
 ## The fast painter
 
-`ppu.c` works out each dot for itself. `painter.c` only notes that a line is due and what changes between the lines, and draws the picture in one go when it is over, or before a program changes the picture memory or the sprites. It draws tile by tile in blocks of up to 8 lines, with colours that are finished already. What is seldom (mosaic, 512 dots, an offset for each tile, the borders of mode 7, too many sprites) goes line by line. The head of the file says more.
+`ppu.c` works out each dot for itself. `painter.c` only notes that a line is due and what changes between the lines, and draws the picture in one go when it is over, or before a program changes the picture memory or the sprites. It draws tile by tile in blocks of up to 8 lines, with colours that are finished already. Many games change the scrolling, the rotation of mode 7 or the colour behind everything in each line. These have a value for each line, so the lines still are one block. What else is seldom (512 dots, an offset for each tile, too many sprites) goes line by line; so does a mosaic, but lines that are the same are drawn once. The head of the file says more.
 
 **How it was checked**
 
@@ -160,27 +166,27 @@ They found a mistake that both versions had from the start: when a program chang
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, ran for 1,500 pictures with buttons pressed on a computer: every picture, sound, the memories and a state are the same with both painters. For 100 pictures also in qemu, with the 65816 in assembly.
 
-**What it costs**, from the model in `docs/hardware.md`, not measured on a console. `test/cost.py --frames 8 --at 300` with 27 free games, and `--at 1300` with buttons pressed for the 40 others; ms, mean of a picture:
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console. `test/cost.py --frames 8 --at 300` with 27 free games, and `--at 1300` with buttons pressed for the 40 others; all three parts as they are now; ms, mean of a picture:
 
 | | simple | fast | simple, 40 games | fast, 40 games |
 |---|--:|--:|--:|--:|
-| picture | 106.2 | 4.0 | 88.9 | 3.4 |
-| processor, time, DMA, HDMA and registers | 8.8 | 1.4 | 14.5 | 3.0 |
-| sound (see below) | 6.7 | 1.2 | 11.4 | 2.5 |
+| picture | 107.5 | 4.1 | 90.4 | 3.7 |
+| processor, time, DMA, HDMA and registers | 8.9 | 1.1 | 14.5 | 2.1 |
+| sound (see below) | 7.0 | 1.0 | 12.7 | 2.1 |
 
-A plain picture needs 1 to 3 ms, one that mixes two screens 6 to 10. The slowest free ones are `smalltext` (26 ms: 512 dots and interlace in every line), `astrohawk` and `tchouv2` (10 and 8 ms).
+A plain picture needs 1 to 3 ms, one that mixes two screens 5 to 7. The slowest free ones are `smalltext` (25 ms: 512 dots and interlace in every line), `astrohawk` and `tchouv2` (10 and 9 ms).
 
 ## The fast sound
 
-`apu.c` does one cycle after the other, and stops in the middle of an instruction each time the 65816 looks at a port. `sound.c` lets the SPC700 run ahead of the 65816 in whole instructions, up to the end of the picture, until it wants to know what the 65816 has written to a port; what it writes itself carries the cycle in which the 65816 may see it. A loop that only waits is skipped. The sound chip comes behind, up to 64 samples at once, one voice after the other. It notices when the SPC700 writes over a sample that it has not played yet, or reads what the echo has written. The head of the file says more.
+`apu.c` does one cycle after the other, and stops in the middle of an instruction each time the 65816 looks at a port. `sound.c` lets the SPC700 run ahead of the 65816 in whole instructions, up to the end of the picture, until it wants to know what the 65816 has written to a port; what it writes itself carries the cycle in which the 65816 may see it. A loop that only waits is skipped. The sound chip comes behind, up to 64 samples at once, one voice after the other. What the SPC700 writes to its registers waits until the chip is there, with the cycle from which on it counts. It notices when the SPC700 writes over a sample that it has not played yet or over the table that says where samples begin, or reads what the echo has written. The head of the file says more.
 
 **How it was checked**
 
-- `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the final version. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often.
+- `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the version of issue 97, and more than 150,000 with the one of issue 120. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often.
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, as above: 1,500 pictures on a computer, 100 in qemu with all fast parts: the same.
 
-**What it costs** is in the table above. Most of the 40 games need 1 to 4.5 ms, the slowest 5.4.
+**What it costs** is in the table above. Most of the 40 games need 1 to 3.5 ms, the slowest 5.1.
 
 **The sound still has to be heard on a console.** Nothing here was measured or heard there.
 

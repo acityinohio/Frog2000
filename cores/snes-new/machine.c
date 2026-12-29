@@ -346,16 +346,57 @@ static unsigned hdma_active(void)	/* a bit for each channel that is not over for
 			on &= ~(1u << i);
 	return on;
 }
-static void hdma_line(void)
+/* The bytes of a line when nothing else happens before the last one, from plain memory to the picture chip: the time
+ * passes at once.  Gives 0, and has done nothing, if it is not that simple */
+static int hdma_simple(unsigned on)
 {
-	unsigned on = hdma_active();
+	const uint8_t *from[8];
+	int32_t clocks = 8;
+
+	for (unsigned left = on, i = 0; left; left >>= 1, i++) {
+		const dma_t *d = &sn.dma[i];
+		uint32_t a = d->param & 0x40 ? (uint32_t)d->ibank << 16 | d->count : (uint32_t)d->bank << 16 | d->table;
+
+		if (!(left & 1) || !d->transfer)
+			continue;
+		if (d->param & 0x80 || d->port + offset[d->param & 7][3] > 0x32 || !rd_page[a >> 13] || page_mask[a >> 13] != 0x1fff || (a & 0x1fff) > 0x1ffc)
+			return 0;
+		from[i] = rd_page[a >> 13] + (a & 0x1fff);
+		clocks += 8 * unit[d->param & 7];
+	}
+	if (sn.joy_busy || sn.h + clocks >= sn.next)
+		return 0;
+	sn.clock += (uint32_t)clocks;
+	sn.h += clocks;
+	for (unsigned left = on, i = 0; left; left >>= 1, i++) {
+		dma_t *d = &sn.dma[i];
+		const uint8_t *o = offset[d->param & 7];
+		int n = unit[d->param & 7];
+
+		if (!(left & 1) || !d->transfer)
+			continue;
+		if (d->param & 0x40)
+			d->count = (uint16_t)(d->count + n);
+		else
+			d->table = (uint16_t)(d->table + n);
+		for (int k = 0; k < n; k++)
+			ppu_write((unsigned)d->port + o[k], from[i][k]);
+		sn.mdr = from[i][n - 1];
+	}
+	return 1;
+}
+static void hdma_line(unsigned on)	/* on: as hdma_active() says */
+{
+	int simple;
 
 	sn.hdma_due = 0;
 	if (!on)
 		return;
-	pass(8);
+	simple = hdma_simple(on);
+	if (!simple)
+		pass(8);
 	sn.dma_on &= (uint8_t)~on;
-	for (unsigned left = on, i = 0; left; left >>= 1, i++) {
+	for (unsigned left = simple ? 0 : on, i = 0; left; left >>= 1, i++) {
 		dma_t *d = &sn.dma[i];
 
 		if (left & 1 && d->transfer)
@@ -384,14 +425,43 @@ static void hdma_if_due(void)
 	if (sn.hdma_init_due)
 		hdma_init();
 	if (sn.hdma_due)
-		hdma_line();
+		hdma_line(hdma_active());
+}
+/* the bytes of a copy from plain memory to the picture chip up to the next thing that happens, in one go; k: how many came
+ * before.  Gives back how many */
+static unsigned dma_simple(dma_t *d, unsigned k)
+{
+	uint32_t a = (uint32_t)d->bank << 16 | d->a, in = a & 0x1fff;
+	const uint8_t *p = rd_page[a >> 13], *o = offset[d->param & 7];
+	int step = d->param & 8 ? 0 : d->param & 0x10 ? -1 : 1, room = (int)(sn.next - sn.h - 1) / 8;
+	unsigned n = d->count ? d->count : 0x10000, i = 0;
+
+	if (d->param & 0x80 || d->port + o[3] > 0x32 || !p || page_mask[a >> 13] != 0x1fff || sn.joy_busy || room <= 0)
+		return 0;
+	if (n > (unsigned)room)
+		n = (unsigned)room;
+	if (step > 0 && n > 0x2000 - in)
+		n = 0x2000 - in;
+	if (step < 0 && n > in + 1)
+		n = in + 1;
+	p += in;
+	if (d->port == 0x18 && (d->param & 7) == 1 && step > 0 && !(k & 1))
+		i = ppu_words(p, n);
+	for (p += i; i < n; i++, p += step)
+		ppu_write((unsigned)d->port + o[(k + i) & 3], *p);
+	sn.mdr = p[-step];
+	sn.clock += 8 * n;
+	sn.h += (int32_t)(8 * n);
+	d->a = (uint16_t)(d->a + step * (int)n);
+	d->count = (uint16_t)(d->count - n);
+	return n;
 }
 static void dma_run(void)
 {
 	pass(8);
 	for (int i = 0; i < 8; i++) {
 		dma_t *d = &sn.dma[i];
-		unsigned k = 0;
+		unsigned k = 0, n;
 
 		if (!(sn.dma_on & 1 << i))
 			continue;
@@ -400,11 +470,16 @@ static void dma_run(void)
 			hdma_if_due();
 			if (!(sn.dma_on & 1 << i))	/* HDMA took the channel */
 				break;
+			if ((n = dma_simple(d, k)) != 0) {
+				k += n;
+				continue;
+			}
 			pass(8);
 			copy_byte(d, (uint32_t)d->bank << 16 | d->a, (uint8_t)(d->port + offset[d->param & 7][k++ & 3]));
 			if (!(d->param & 8))
 				d->a = (uint16_t)(d->a + (d->param & 0x10 ? -1 : 1));
-		} while (--d->count);
+			d->count--;
+		} while (d->count);
 		sn.dma_on &= (uint8_t)~(1 << i);
 	}
 }
@@ -415,6 +490,19 @@ static void bus_free(unsigned cycle)
 
 	if (sn.dma_wait)
 		sn.dma_wait--;
+	if (sn.hdma_due && !sn.hdma_init_due && !sn.dma_on) {	/* the usual one: a line with HDMA */
+		unsigned on = hdma_active();
+
+		from = sn.clock;
+		if (on)
+			pass((int32_t)(8 - (sn.clock & 7)));
+		hdma_line(on);
+		if (sn.hdma_due | sn.hdma_init_due)
+			hdma_if_due();
+		if (on)
+			pass((int32_t)(cycle - (sn.clock - from) % cycle));
+		return;
+	}
 	if (!(sn.hdma_due || sn.hdma_init_due || (sn.dma_on && !sn.dma_wait)))
 		return;
 	if (!(sn.hdma_init_due ? sn.hdmaen : hdma_active()))

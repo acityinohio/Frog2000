@@ -24,7 +24,7 @@ CPU=${CPU:-asm}
 case $CPU in
 asm)
 	DEFS="-DCPU_ASM${DEFS:+ $DEFS}"
-	python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"; R=round
+	python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" "$HERE/layout/places.txt" > "$T/cpu_mips.S"; R=round
 	# shellcheck disable=SC2046
 	"${X}gcc" $(core_flags O2) -c "$T/cpu_mips.S" -o "$T/cpu_mips.o" ;;
 c) R="" ;;
@@ -45,10 +45,10 @@ fast) DEFS="${DEFS:+$DEFS }-DFAST_SOUND"; S=sound ;;
 c) S="apu dsp" ;;
 *) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
 esac
-F="$(core_flags O2) -ffunction-sections -falign-functions=16 ${DEFS:-}"
+F="$(core_flags O2) ${DEFS:-}"
 for f in libretro machine cart ppu_ports $R $P $S; do
 	# shellcheck disable=SC2086
-	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
+	X=$X sh "$HERE/layout/cc.sh" "$T/$f.o" "$HERE/$f.c" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC"
 done
 "${X}ar" rcs "$T/core.a" "$T"/*.o
 rm -f "$OUT/cores/$NAME.order"

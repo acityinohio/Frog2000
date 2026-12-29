@@ -124,9 +124,9 @@ static unsigned dsp_value(unsigned reg)
 }
 static void piece(unsigned begin)	/* some instructions */
 {
-	unsigned at = pc, op, n, r;
+	unsigned at = pc, op, n, r, q;
 
-	switch (sweep ? 13 : any(18)) {
+	switch (sweep ? 13 : any(20)) {
 	case 0:					/* waits for a timer */
 		n = 0xfd + any(3);
 		if (one_in(2)) {
@@ -153,6 +153,8 @@ static void piece(unsigned begin)	/* some instructions */
 			r = one_in(3) ? 0x0c + any(8) * 16 + any(2) : any(8) * 16 + any(8);
 			if (one_in(4))
 				r = one_in(2) ? KON : EDL - 0x10 * any(6);
+			else if (one_in(10))
+				r = any(8) * 16 + FIR;
 			put(0x8f); put(r); put(0xf2);
 			set_dsp(r, dsp_value(r));
 		}
@@ -206,6 +208,31 @@ static void piece(unsigned begin)	/* some instructions */
 		put(0xc4); put(0x20 + any(8));
 		put(0x1d); put(0xd0); put(0xf8);
 		break;
+	case 18:				/* a voice gets another sample, or a sample begins somewhere else now, and something writes there */
+		n = any(6);
+		r = (area[0] & 0xff00) + n * 4 + (one_in(3) ? 3 : 1);
+		q = any(8);
+		if (!one_in(3)) {
+			put(0x8f); put(q * 16 + SRCN); put(0xf2);
+			set_dsp(SRCN, n);
+		}
+		n = one_in(2) ? area[any(8)] >> 8 : ram[r & 0xffff];
+		put(0xe8); put(n);
+		put(0xc5); put(r); put(r >> 8);
+		if (!one_in(4)) {
+			put(0x8f); put(KON); put(0xf2);
+			set_dsp(KON, any(256) | 1u << q);
+		}
+		put(0xcd); put(1 + any(255));
+		put(0x7d);
+		put(0xd5); put(any(256)); put(n);
+		put(0x1d); put(0xd0); put(0xf9);
+		break;
+	case 19:				/* says many things in a short time */
+		put(0xcd); put(20 + any(100));
+		put(0xd8); put(0xf4 + any(4));
+		put(0x1d); put(0xd0); put(0xfb);
+		break;
 	case 15:				/* the same byte again and again, perhaps over the echo */
 		n = area[any(8)] & 0xff00;
 		put(0xc5); put(any(8)); put(n >> 8);
@@ -235,6 +262,8 @@ static void piece(unsigned begin)	/* some instructions */
 				op = any(256);
 			while (op == 0xef || op == 0xff || op == 0x0f || (op & 0x0f) == 1 || op == 0x7f || op == 0x6f || op == 0x1f || op == 0x4f ||
 			       (op == 0xbd && !one_in(20)));
+			if (one_in(12))
+				op = 0x0a | any(8) << 5;
 			if ((op & 0x1f) == 0x10 || op == 0x2f || op == 0xfe) {
 				put(op); put(any(4)); continue;
 			}
@@ -251,6 +280,8 @@ static void piece(unsigned begin)	/* some instructions */
 					put(any(256)); put(zero_page());
 				} else if ((op & 0x1f) == 0x09 || op == 0xfa) {
 					put(zero_page()); put(zero_page());
+				} else if ((op & 0x1f) == 0x0a && one_in(3)) {	/* a bit of a port or a timer */
+					put(0xf0 + any(16)); put(any(8) << 5);
 				} else
 					put_place();
 			}
@@ -286,6 +317,8 @@ static void make(void)
 	}
 	for (unsigned i = 0; i < 128; i++)
 		sn.dsp.reg[i] = (uint8_t)dsp_value(i);
+	for (unsigned i = one_in(2) ? 8 : any(4); i < 8; i++)	/* a filter with few numbers */
+		sn.dsp.reg[i * 16 + FIR] = 0;
 	over_table = one_in(12);
 	if (over_table) {				/* the echo writes over the table of the samples */
 		for (int i = 0; i < 8; i++)
