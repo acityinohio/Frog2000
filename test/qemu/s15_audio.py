@@ -42,11 +42,11 @@ can show is the precondition: what is left in the DMA ring.  The checks:
           checked for not running dry (trailing zeros < 0.2 s) and for the
           ring in the launcher.
 
-  limit   round 5: the player's peak limiter (-6 dBFS): in the three play
+  limit   the player's peak limiter (-6 dBFS): in the three play
           rings at most LIM_OVER_MAX samples over 16384+64 (its 16-sample
           attack at a loud onset); without the limiter Gothicvania puts
           hundreds there;
-  setup   round 5 (kernel 0011): the player plays the card's one set-up,
+  setup   the player plays the card's one set-up,
           Speaker B (the driver's `speaker`) at level 3, one mono stream
           at 44.1 kHz (lazy START: "start=0" is the prepare's rc); the
           driver's set-up (Speaker B's programme, T07 driven high) is live
@@ -75,7 +75,7 @@ import menutick  # noqa: E402
 FADE_MAX = 64 + 256 + 16      # guard + fade frames (+ one 16-byte unit)
 FREE_LAG = 1536               # stale frames tolerated behind the consumer
 STOP_MIN_S = 0.002            # exact-zero run that marks a stop in the capture
-# Round 4: the zeros heard around a pause are the stop's (a few ms) plus,
+# The zeros heard around a pause are the stop's (a few ms) plus,
 # at the resume, the driver's 40 ms of start zeros and the player's prime to
 # its queue target (176 ms: the same latency as during play, so sound and
 # picture keep their offset), less the 30-60 ms before the driver switches
@@ -87,17 +87,16 @@ STOP_ZEROS_MAX = 0.176 + 0.040 + 0.040
 # (no fade) and 2.5-2.9 (no resume ramp)
 EDGE_MAX = 0.6
 M_DROP = r"frog2000: audio stop rc=(-?\d+)"
-# Round 5: the player's peak limiter (FROG_LIM_T, -6 dBFS) holds the
+# The player's peak limiter (FROG_LIM_T, -6 dBFS) holds the
 # stream under 16384; only its 16-sample attack at a loud onset may pass
 # it.  Gothicvania's title music peaks at ~19600 (S line peak=) and, with
 # the limiter call removed, puts thousands of samples over it.
 LIM_OVER = 16384 + 64
 LIM_OVER_MAX = 48             # samples over LIM_OVER in the 3 play rings
-# round 4: the opt-in set-up flag files are gone (the Sound picker and its
-# choice file replace them; s16-soundpick covers the other configurations)
+# there are no sound settings (s16_soundpick)
 FLAG = ""
 if os.environ.get("FROG2000_S15_AUDIO_FLAG"):
-    raise SystemExit("s15: FROG2000_S15_AUDIO_FLAG is gone since round 4 (see s16-soundpick)")
+    raise SystemExit("s15: FROG2000_S15_AUDIO_FLAG is gone: there are no sound settings (see s16_soundpick.py)")
 
 
 def parse_dma(s):
@@ -258,7 +257,7 @@ def body(sc):
     check(worst_free <= FREE_LAG,
              "during play the ring behind the consumer is silence (stale frames %s <= %d)"
              % ([r["nz_free"] for r in play], FREE_LAG))
-    # round 5 (kernel 0011, docs/design.md §6.5): the player plays the one fixed
+    # docs/design.md §6.5: the player plays the one fixed
     # set-up, Speaker B at level 3, one mono stream at 44.1 kHz; the
     # driver programs the original system's set-up for it (
     # mono DMA word 0x0910xxxx, SYS+0x154 bit 14 clear on rung 0, FADE step

@@ -2473,7 +2473,7 @@ def t_pace(core, ck):
                       *[x % 40 if "%" in x else x for x in flat])
     ck.ok(45.0 <= d.get("skipped", 0) <= 55.0 and 50.0 <= d.get("speed", 0) <= 65.0,
           "40 ms frames: about every other frame skipped, speed 2T/(R+S)", out)
-    # Round 5: the gaps are faded silence.  A starved low event counts as a
+    # The gaps are faded silence.  A starved low event counts as a
     # sustain block; the stand-in's exact-zero audio is topped up by the
     # 1 s zero-run refill instead, which counts only in sustained_ms.
     ck.ok(d.get("underruns", 1) == 0 and

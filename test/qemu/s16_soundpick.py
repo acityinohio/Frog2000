@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Scenario 16 (docs/design.md §6.5 "Audio", round 5): no sound settings.
+"""Scenario 16 (docs/design.md §6.5): no sound settings.
 
-Round 4 had a Sound picker (pause menu row, bench job, choice file).  There
+Early cards had a Sound picker (pause menu row, bench job, choice file).  There
 are no sound or screen settings for players any more: the card plays one
-fixed set-up (the driver's `speaker`, round 4's Speaker B, FADE 0x20).  A
-card that held round 4's files is the case to check:
+fixed set-up (the driver's `speaker`, FADE 0x20).  A card that still holds
+the files of an early one is the case to check:
 
   stale    the card carries bench/sound-picker.fbench, bench/bin/soundpick
            and a choice file "sound=standard level=5" (+ its .tmp): at
@@ -21,8 +21,8 @@ card that held round 4's files is the case to check:
            the driver's health lines in the log say cfg=speaker level=3.
 
 Needs the real launcher (with frog_snd_retire), a player for snes9x2005
-(FROG2000_PLAYER_DIR) and the boot image under test (FROG2000_ASD) with kernel
-patch 0011.  The ROM is Gothicvania (homebrew).
+(FROG2000_PLAYER_DIR) and the boot image under test (FROG2000_ASD).
+The ROM is Gothicvania (homebrew).
 Artefacts: $OUT/test/s16-nosettings/
 """
 import os
@@ -57,7 +57,7 @@ def body(sc):
     C.need_players(["snes9x2005"])
     o = C.overlay("s16-nosettings")
     C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
-    # round 4's files, as a card updated in place would still have them
+    # an early card's files, as a card updated in place would still have them
     C.put(o, "bench/sound-picker.fbench", src=os.path.join(DEV, "sound-picker.fbench"))
     C.put(o, "bench/bin/soundpick", data=b"\x7fELF stale round-4 picker\n", mode=0o755)
     C.put(o, "system/frogos-sound-choice", data=b"sound=standard level=5 rev=1\n")
@@ -98,4 +98,4 @@ def body(sc):
 
 
 if __name__ == "__main__":
-    C.Scenario("s16-nosettings", "No sound settings (round 5)").run(body)
+    C.Scenario("s16-nosettings", "No sound settings").run(body)

@@ -109,7 +109,7 @@ static void t_calib(void)
 
 /* ---- guard ---- */
 
-/* HEAD (round 4): whole ticks per us from a 2 ms loop, Stock period in us
+/* An older guard: whole ticks per us from a 2 ms loop, Stock period in us
  * within 5 per mille of 20451.  With the device's true Stock period
  * (20450.9 us at 459 ticks/us) and the calibrations the device logged:
  * 457 passes, 456 refuses [DEV numbers, MODEL arithmetic]. */
@@ -385,7 +385,7 @@ static int there(const char *rel)
 	return access(p, F_OK) == 0;
 }
 
-/* A card with round 5's state (Smooth banned, a pending mark, slow games)
+/* A card with an old version's state (Smooth banned, a pending mark, slow games)
  * forces nothing: nothing reads the files, and the launcher deletes them. */
 static void t_card(void)
 {
@@ -396,7 +396,7 @@ static void t_card(void)
 	    "rev=5 cap=smooth sdead=2 sban=9/10 pend=entry strike=1 ban=39/40 late=1/0a1b2c3d:7\n");
 	put("/system/frogos-screen-choice", "mode=stock rev=1\n");
 	f = frog_screen_forced();
-	CHECK(f == NULL, "round-5 state forces nothing (%s)", f ? f : "-");
+	CHECK(f == NULL, "old state forces nothing (%s)", f ? f : "-");
 	CHECK(frog_screen_vtotal(FROG_SCREEN_SMOOTH, 60.0988) == 337 &&
 	      frog_screen_vtotal(FROG_SCREEN_SMOOTH, 59.7275) == 339, "NES 337, GB 339 lines");
 	CHECK(frog_screen_vtotal(FROG_SCREEN_SMOOTH, 50.0) == 0, "PAL games stay in Stock");
