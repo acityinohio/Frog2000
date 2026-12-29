@@ -6,7 +6,8 @@
 # Gets every outside source Frog2000 is built from, each at one exact commit
 # or with its sha256 checked (tools/pins.sh), into build/in (or
 # $FROG2000_WORK).  Nothing is installed and nothing outside that directory
-# is written; no root.  What is there already is not fetched again.
+# is written; no root.  What is there already is not fetched again.  In the archive of
+# tools/source-bundle.sh everything is there but the compiler (its BUILD.txt).
 #
 #   toolchain/              the MIPS compiler of frog2k-linux (a release file)
 #   frog2k-linux/           kernel patches, device tree, loader, panel bring-up
@@ -110,14 +111,22 @@ fi
 
 # ---- sources ----
 fetch_pins "$PINS" "$IN"
+if [ -f "$IN/commits/deps/libretro-common-$LRC_CORES_REV.commit" ]; then      # from source-bundle.sh's archive
+	restore "$IN/deps/libretro-common-$LRC_CORES_REV" "$LRC_CORES_REV"
+	git -C "$IN/deps/libretro-common" fetch -q --update-shallow "$IN/deps/libretro-common-$LRC_CORES_REV" HEAD
+fi
 # the blobs of the second state of libretro-common, so that builds need no network
 git -C "$IN/deps/libretro-common" archive --format=tar "$LRC_CORES_REV" include > /dev/null
 
 # ---- the kernel: source, configuration, device tree, by frog2k-linux's own rules ----
 K=$IN/linux-$LINUX_VERSION F=$IN/frog2k-linux
+# source-bundle.sh's archive has the kernel patched already: make must not begin with it anew (-o).
+# tree_sum below looks at the files themselves.
+have=
+[ ! -d "$IN/commits" ] || [ ! -f "$K/.patched" ] || have=1
 if [ ! -f "$K/.patched" ] || [ ! -f "$F/build/linux-sf2000-full/.config" ] || [ ! -f "$F/build/sf2000.dtb" ]; then
 	say "linux $LINUX_VERSION"
-	make -s -C "$F" ROOTFS=full LINUX_SRC="$K" LINUX_SLIM_WORK="$IN/linux-slim.tmp" \
+	make -s ${have:+-o "$K/.patched"} -C "$F" ROOTFS=full LINUX_SRC="$K" LINUX_SLIM_WORK="$IN/linux-slim.tmp" \
 		TOOLCHAIN_DIR="$T" FROG_TOOLCHAIN_PREFIX="$IN/toolchain/none" CCACHE_DIR="$IN/ccache" \
 		"$K/.patched" build/linux-sf2000-full/.stamp-config build/sf2000.dtb > "$IN/linux.log" 2>&1 ||
 		{ tail -20 "$IN/linux.log" >&2; exit 1; }

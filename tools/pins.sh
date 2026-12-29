@@ -68,8 +68,36 @@ tree_sum() { # tree_sum DIR: one sha256 over the names and contents of its files
 		LC_ALL=C sort | tr '\n' '\0' | xargs -0 sha256sum | sha256sum | cut -c1-64)
 }
 
+# restore DIR COMMIT: the archive of tools/source-bundle.sh holds plain files, and
+# the build works from git.  Makes DIR a repository with that one commit again,
+# without a network.  The commit's number covers every file in DIR, so a file
+# that is missing, new or changed is noticed here.  (DIR.files, the list of them, is only for
+# the message, and for places where a link was unpacked as a file with its target.)
+restore() {
+	find "$IN/commits/${1#"$IN/"}" -name '*.commit' 2>/dev/null | LC_ALL=C sort -r | while read -r c; do
+		sub=${c#"$IN/commits/"}
+		restore_one "$IN/${sub%.commit}" "$c" || exit 1    # submodules first, the deepest before the others
+	done && restore_one "$1" "$IN/commits/${1#"$IN/"}.commit" "$2"
+}
+restore_one() { # DIR FILE [COMMIT]
+	[ ! -e "$1/.git" ] || return 0
+	git init -q "$1" &&
+		echo '* -text -ident -filter -working-tree-encoding' > "$1/.git/info/attributes" &&
+		git -C "$1" update-index --index-info < "${2%.commit}.files" &&
+		git -C "$1" -c advice.addEmbeddedRepo=false -c core.symlinks=false add -A -f . &&
+		rest=$(git -C "$1" hash-object -t commit -w "$2") || { rm -rf "$1/.git"; return 1; }
+	if [ "$rest" != "${3:-$rest}" ] || [ "$(git -C "$1" write-tree)" != "$(sed -n 's/^tree //p;q' "$2")" ]; then
+		echo "$1: these are not the files of commit ${3:-$rest}:" >&2
+		git -C "$1" ls-tree -r "$(git -C "$1" write-tree)" | diff "${2%.commit}.files" - | head -n 20 >&2
+		rm -rf "$1/.git"
+		return 1
+	fi
+	echo "$rest" > "$1/.git/shallow" && git -C "$1" update-ref --no-deref HEAD "$rest"
+}
+
 # checkout DIR URL COMMIT: a clone that stands at COMMIT (only that commit's files)
 checkout() {
+	if [ ! -e "$1/.git" ] && [ -f "$IN/commits/${1#"$IN/"}.commit" ]; then restore "$1" "$3" || return 1; fi
 	if [ "$(git -C "$1" rev-parse HEAD 2>/dev/null)" != "$3" ]; then
 		if [ ! -d "$1/.git" ]; then
 			[ ! -e "$1" ] || { echo "$1 is there but is no git repository" >&2; return 1; }
