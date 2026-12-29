@@ -107,7 +107,7 @@ static void wav(FILE *f, uint32_t bytes)
 int main(int n, char **v)
 {
 	unsigned frames = 60, from = 1, to = 0, nb = 0, text = 0;
-	struct { unsigned frame, mask; } b[64];
+	struct { unsigned frame, mask; } b[1024];
 	FILE *f, *m = NULL, *d = NULL, *w = NULL, *pf = NULL, *vf = NULL;
 	uint8_t *rom;
 	long size;
@@ -144,7 +144,7 @@ int main(int n, char **v)
 		else if (!strcmp(v[i], "-w")) {
 			if ((w = fopen(v[++i], "wb")))
 				wav(w, 0);
-		} else if (!strcmp(v[i], "-b") && nb < 64 && sscanf(v[++i], "%u:%x", &b[nb].frame, &b[nb].mask) == 2)
+		} else if (!strcmp(v[i], "-b") && nb < 1024 && sscanf(v[++i], "%u:%x", &b[nb].frame, &b[nb].mask) == 2)
 			nb++;
 	}
 	if ((why = cart_load(rom, (uint32_t)size))) {
