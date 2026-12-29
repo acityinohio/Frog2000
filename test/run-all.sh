@@ -62,6 +62,8 @@
 #   s28     qemu/s28_statepic.py (power cuts while a state, its picture or slot 3 is written)
 #   s29     qemu/s29_pausekeys.py (a quick Down, A in the pause menu never saves
 #           over the state; on the panel model, normal and slow card)
+#   s30     qemu/s30_menukeys.py (no tap is lost while the menu writes its cache
+#           on a slow, full 30 GB card; needs qemu-sf2000/0013-slow-card)
 #   s09-driver  qemu/s09_exitcodes.py --driver (exit codes through the
 #           launcher stand-in exitcode-driver under the image's frog2000-init
 #           and kernel; runs even when the real launcher is in the image)
@@ -254,6 +256,7 @@ item s26 python3 "$HERE/qemu/s26_autosave.py"
 item s27 python3 "$HERE/qemu/s27_savecut.py"
 item s28 python3 "$HERE/qemu/s28_statepic.py"
 item s29 python3 "$HERE/qemu/s29_pausekeys.py"
+item s30 python3 "$HERE/qemu/s30_menukeys.py"
 item s09-driver python3 "$HERE/qemu/s09_exitcodes.py" --driver
 item probe-mounts python3 "$HERE/qemu/probe_mounts.py"
 item probe-fatnames python3 "$HERE/qemu/probe_fatnames.py"
