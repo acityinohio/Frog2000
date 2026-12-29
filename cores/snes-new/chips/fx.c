@@ -1,0 +1,766 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * chips/fx.c: the Super FX (GSU) of Star Fox and Yoshi's Island: its processor, its caches, its ports and its time.
+ *
+ * The simple version: one instruction after the other, easy to read, and the measure for a fast one.
+ *
+ * Time.  The chip runs beside the main processor.  Here it runs ahead of it, for FX_SLICE clocks, and then waits until
+ * the machine has come to the same clock.  What it did in between nobody can see before: while it runs, the main
+ * processor has neither the ROM nor the RAM, and what it can ask are the flags in 3030.  STOP counts at the very clock at
+ * which the chip has come to it.  Only a program that takes the chip a memory away in the middle of its work, or stops
+ * it, can tell the difference: the chip notices it up to a slice later than it should.
+ *
+ * Sources: Fullsnes, "SNES Cart GSU-n" (all chapters); SnesLab, "Super FX" and its page for each instruction;
+ * docs/snes-lessons.md; US patent 5,724,497, which describes the first chip (when the caches are filled and emptied).
+ * No source of an emulator was read for it.  Where they do not agree or say nothing:
+ * - BGE is 06 and BLT is 07, LJMP takes the bank from Rn, and the second byte of MOVES names the source (Fullsnes).
+ * - The byte behind STOP is not done, also when the chip is set going again through 3030.
+ * - A byte from ROM or RAM takes 3 cycles at 10.7 MHz and 5 at 21.4 MHz, whoever asks for it.  A line of the cache is
+ *   always filled as a whole; an instruction that is done while that goes on takes no time of its own.
+ * - The dots that are collected go to the RAM together, and what reads the RAM after that already sees them.
+ * - R0 to R15, PBR and the cache cannot be written while the chip runs.  Read, they give what is in them.
+ * - The later chip (GSU2) can have more ROM and RAM for the main processor alone.  No game has it, and it is not here.
+ */
+#include <stddef.h>
+#include <string.h>
+#include "../chip.h"
+
+#ifndef FX_SLICE
+#define FX_SLICE 5456			/* clocks: 4 lines */
+#endif
+
+typedef struct {
+	uint16_t r[16];			/* R15: the address of the byte that is fetched next */
+	uint8_t pipe;			/* the byte that is fetched already: the next instruction */
+	uint8_t from, to;		/* what FROM, TO and WITH have chosen; 0 without them */
+	uint8_t alt, with;		/* 1: ALT1, 2: ALT2; the flag B */
+	uint8_t zero, carry, sign, over;	/* flags, 0 or 1 */
+	uint8_t go, irq;		/* 3030.5, 3031.7 */
+	uint8_t pbr, rombr, rambr;	/* banks of the program, of the ROM buffer, of the RAM */
+	uint8_t scbr, scmr, colr, por, cfgr, clsr;
+	uint8_t latch;			/* the lower byte of a register that is being written */
+	uint8_t buffer;			/* the byte from ROM that R14 has asked for */
+	uint8_t drawn, dots[8];		/* the dots that are not in the RAM yet: a bit for each, and their colours */
+	uint8_t dot_x, dot_y;		/* where they belong */
+	uint32_t dot_at;		/* the address of their first byte */
+	uint16_t last;			/* the last address in RAM, for SBK */
+	uint16_t cbr;			/* where the code in the cache begins */
+	uint32_t lines;			/* a bit for each 16 bytes that are in the cache */
+	uint8_t cache[512];
+
+	uint32_t clock;			/* so far the chip has come: it is ahead of sn.clock while it runs */
+	int32_t rom_busy, ram_busy;	/* cycles of the chip until the two memories are free again */
+	uint8_t ended;			/* STOP was there, and nobody has seen it yet */
+	uint8_t waiting;		/* for a memory that the main processor has */
+} fx_t;
+_Static_assert(sizeof(fx_t) <= CHIP_MOST && offsetof(snes_t, chip) % 4 == 0, "the state of the chip does not fit");
+
+#define fx (*(fx_t *)(void *)sn.chip)
+#define RAM_MASK (cart.sram_size - 1)
+
+enum { DEPTH = 3, HEIGHT = 0x24, RAN = 8, RON = 16 };			/* 303A */
+enum { CLEAR = 1, DITHER = 2, HIGH = 4, FREEZE = 8, OBJ = 16 };	/* CMODE */
+
+/* ---------------------------------------------------------------- memory and time */
+
+static int32_t now, rom_free, ram_free;		/* cycles since fx_simple() began */
+static int jumped, outside;			/* the last instruction has written R15; its byte came from outside of the cache */
+
+static int32_t later(int32_t a, int32_t b) { return a > b ? a : b; }
+static int32_t a_byte(void) { return fx.clsr & 1 ? 5 : 3; }
+
+/* where a byte of the cartridge lies for both sides; NULL: no ROM */
+static const uint8_t *rom(unsigned bank, unsigned a)
+{
+	uint32_t o;
+
+	bank &= 0x7f;
+	if (bank >= 0x60)
+		return NULL;
+	o = bank < 0x40 ? bank << 15 | (a & 0x7fff) : (bank & 31) << 16 | a;
+	return cart_rom(o);
+}
+static uint8_t *ram(uint32_t a) { return sn.sram + (a & RAM_MASK); }
+
+static uint8_t code(uint16_t a)
+{
+	const uint8_t *p = rom(fx.pbr, a);
+
+	if (p)
+		return *p;
+	return (fx.pbr & 0x7e) == 0x70 ? *ram((fx.pbr & 1u) << 16 | a) : 0;
+}
+static void wait_for_code(void)
+{
+	now = later(now, (fx.pbr & 0x7f) < 0x60 ? rom_free : ram_free);
+}
+static uint8_t fetch(uint16_t a)
+{
+	unsigned i = a & 511, line = i >> 4;
+
+	outside = (uint16_t)(a - fx.cbr) >= 512;
+	if (outside) {
+		wait_for_code();
+		now += a_byte();
+		return code(a);
+	}
+	if (!(fx.lines >> line & 1)) {
+		wait_for_code();
+		now += 16 * a_byte() - 16;
+		for (unsigned k = 0; k < 16; k++)
+			fx.cache[line << 4 | k] = code((uint16_t)((a & 0xfff0) | k));
+		fx.lines |= 1u << line;
+	}
+	now++;
+	return fx.cache[i];
+}
+
+/* R14 was written: the byte is on its way */
+static void ask_rom(void)
+{
+	const uint8_t *p = rom(fx.rombr, fx.r[14]);
+
+	fx.buffer = p ? *p : 0;
+	rom_free = later(now, rom_free) + a_byte();
+}
+static uint8_t from_rom(void)
+{
+	now = later(now, rom_free);
+	return fx.buffer;
+}
+
+static uint16_t load(uint16_t a, int word)
+{
+	uint32_t bank = (uint32_t)fx.rambr << 16;
+
+	now = later(now, ram_free) + a_byte() * (word ? 2 : 1);
+	fx.last = a;
+	return (uint16_t)(*ram(bank | a) | (word ? *ram(bank | (a ^ 1u)) << 8 : 0));
+}
+static void store(uint16_t a, uint16_t v, int word)
+{
+	uint32_t bank = (uint32_t)fx.rambr << 16;
+
+	now = later(now, ram_free);
+	ram_free = now + a_byte() * (word ? 2 : 1);
+	fx.last = a;
+	*ram(bank | a) = (uint8_t)v;
+	if (word)
+		*ram(bank | (a ^ 1u)) = (uint8_t)(v >> 8);
+}
+
+/* ---------------------------------------------------------------- dots */
+
+static unsigned planes(void) { return (fx.scmr & DEPTH) == 0 ? 2 : (fx.scmr & DEPTH) == 3 ? 8 : 4; }
+
+/* the first byte of the row of eight dots with this one in it */
+static uint32_t row(unsigned x, unsigned y)
+{
+	unsigned h = fx.por & OBJ ? HEIGHT : fx.scmr & HEIGHT, tile;
+
+	switch (h) {
+	case 0: tile = (x >> 3) * 16 + (y >> 3); break;
+	case 4: tile = (x >> 3) * 20 + (y >> 3); break;
+	case 0x20: tile = (x >> 3) * 24 + (y >> 3); break;
+	default: tile = (y >> 7) << 9 | (x >> 7) << 8 | (y >> 3 & 15) << 4 | (x >> 3 & 15); break;
+	}
+	return fx.scbr * 1024u + tile * planes() * 8 + (y & 7) * 2;
+}
+static uint32_t plane(uint32_t at, unsigned p) { return at + (p >> 1) * 16 + (p & 1); }
+
+/* what was collected goes to the RAM; rows with gaps are read before */
+static void dots_out(void)
+{
+	unsigned n = planes();
+
+	if (!fx.drawn)
+		return;
+	now = later(now, ram_free);
+	ram_free = now + (int32_t)n * a_byte() * (fx.drawn == 255 ? 1 : 2);
+	for (unsigned p = 0; p < n; p++) {
+		uint8_t *to = ram(plane(fx.dot_at, p)), v = 0;
+
+		for (unsigned i = 0; i < 8; i++)
+			v = (uint8_t)(v << 1 | (fx.dots[i] >> p & 1));
+		*to = (uint8_t)((*to & ~fx.drawn) | (v & fx.drawn));
+	}
+	fx.drawn = 0;
+}
+static void plot(void)
+{
+	unsigned x = fx.r[1] & 255, y = fx.r[2] & 255, n = planes(), c = fx.colr;
+
+	fx.r[1]++;
+	if (fx.por & DITHER && n != 8 && (x ^ y) & 1)
+		c >>= 4;
+	if (!(fx.por & CLEAR) && !(c & (n == 2 ? 3 : n == 4 || fx.por & FREEZE ? 15 : 255)))
+		return;
+	if (x >> 3 != fx.dot_x || y != fx.dot_y)
+		dots_out();
+	if (!fx.drawn) {
+		fx.dot_x = (uint8_t)(x >> 3);
+		fx.dot_y = (uint8_t)y;
+		fx.dot_at = row(x, y);
+	}
+	fx.dots[x & 7] = (uint8_t)c;
+	fx.drawn |= (uint8_t)(0x80 >> (x & 7));
+	if (fx.drawn == 255)
+		dots_out();
+}
+static uint16_t dot(void)
+{
+	unsigned x = fx.r[1] & 255, y = fx.r[2] & 255, v = 0, n = planes();
+	uint32_t at = row(x, y);
+
+	dots_out();
+	now = later(now, ram_free) + (int32_t)n * a_byte();
+	for (unsigned p = 0; p < n; p++)
+		v |= (*ram(plane(at, p)) >> (7 - (x & 7)) & 1u) << p;
+	return (uint16_t)v;
+}
+static void colour(uint8_t v)
+{
+	if (fx.por & HIGH)
+		v = (uint8_t)((v & 0xf0) | v >> 4);
+	fx.colr = fx.por & FREEZE ? (uint8_t)((fx.colr & 0xf0) | (v & 15)) : v;
+}
+
+/* ---------------------------------------------------------------- the processor */
+
+static void set(unsigned n, uint16_t v)
+{
+	fx.r[n] = v;
+	if (n == 14)
+		ask_rom();
+	else if (n == 15)
+		jumped = 1;
+}
+static void sign_zero(uint16_t v)
+{
+	fx.sign = v >> 15;
+	fx.zero = !v;
+}
+static void result(uint16_t v)
+{
+	sign_zero(v);
+	set(fx.to, v);
+}
+static void sum(unsigned a, unsigned b, unsigned c, int keep)	/* a + b + c; a difference has b turned round */
+{
+	unsigned v = a + b + c;
+
+	fx.carry = (uint8_t)(v >> 16);
+	fx.over = (uint8_t)((~(a ^ b) & (a ^ v)) >> 15 & 1);
+	if (keep)
+		result((uint16_t)v);
+	else
+		sign_zero((uint16_t)v);
+}
+static uint8_t more(void)		/* the next byte of the instruction */
+{
+	uint8_t v = fx.pipe;
+
+	fx.pipe = fetch(++fx.r[15]);
+	return v;
+}
+static uint16_t more2(void)
+{
+	uint16_t v = more();
+
+	return (uint16_t)(v | more() << 8);
+}
+static int branch(unsigned op)
+{
+	switch (op) {
+	case 0x05: return 1;
+	case 0x06: return fx.sign == fx.over;
+	case 0x07: return fx.sign != fx.over;
+	case 0x08: return !fx.zero;
+	case 0x09: return fx.zero;
+	case 0x0a: return !fx.sign;
+	case 0x0b: return fx.sign;
+	case 0x0c: return !fx.carry;
+	case 0x0d: return fx.carry;
+	case 0x0e: return !fx.over;
+	default: return fx.over;
+	}
+}
+
+static void step(void)
+{
+	unsigned op = fx.pipe, n = op & 15, alt = fx.alt, prefix = 0;
+	uint16_t s, v;
+	int32_t p;
+
+	jumped = 0;
+	fx.pipe = fetch(fx.r[15]);
+	s = fx.r[fx.from];		/* R15 is the address of the next instruction, also here */
+	switch (op >> 4) {
+	case 0:
+		if (n >= 5) {						/* BRA BGE BLT BNE BEQ BPL BMI BCC BCS BVC BVS */
+			int8_t to = (int8_t)more();
+
+			if (branch(op))
+				set(15, (uint16_t)(fx.r[15] + to));
+			prefix = 1;			/* the only instructions that leave them as they are */
+		} else if (n == 0)					/* STOP */
+			fx.ended = 1;
+		else if (n == 2) {					/* CACHE */
+			if (fx.cbr != (fx.r[15] & 0xfff0)) {
+				fx.cbr = fx.r[15] & 0xfff0;
+				fx.lines = 0;
+			}
+		} else if (n == 3) {					/* LSR */
+			fx.carry = s & 1;
+			result(s >> 1);
+		} else if (n == 4) {					/* ROL */
+			v = (uint16_t)(s << 1 | fx.carry);
+			fx.carry = s >> 15;
+			result(v);
+		}
+		break;
+	case 1:
+		if (fx.with)						/* MOVE */
+			set(n, s);
+		else {							/* TO */
+			fx.to = (uint8_t)n;
+			prefix = 1;
+		}
+		break;
+	case 2:								/* WITH */
+		fx.from = fx.to = (uint8_t)n;
+		fx.with = 1;
+		prefix = 1;
+		break;
+	case 3:
+		if (n < 12)						/* STW STB */
+			store(fx.r[n], s, !(alt & 1));
+		else if (n == 12) {					/* LOOP */
+			sign_zero(--fx.r[12]);
+			if (!fx.zero)
+				set(15, fx.r[13]);
+		} else {						/* ALT1 ALT2 ALT3 */
+			fx.alt |= (uint8_t)(n - 12);
+			prefix = 1;
+		}
+		break;
+	case 4:
+		if (n < 12) {						/* LDW LDB */
+			v = load(fx.r[n], !(alt & 1));
+			now += alt & 1;
+			set(fx.to, v);
+		} else if (n == 12) {
+			if (alt & 1)					/* RPIX */
+				result(dot());
+			else						/* PLOT */
+				plot();
+		} else if (n == 13)					/* SWAP */
+			result((uint16_t)(s << 8 | s >> 8));
+		else if (n == 15)					/* NOT */
+			result((uint16_t)~s);
+		else if (alt & 1) {					/* CMODE */
+			if ((fx.por ^ s) & OBJ)
+				dots_out();
+			fx.por = s & 31;
+		} else							/* COLOR */
+			colour((uint8_t)s);
+		break;
+	case 5:								/* ADD ADC */
+		sum(s, alt & 2 ? n : fx.r[n], alt & 1 ? fx.carry : 0, 1);
+		break;
+	case 6:								/* SUB SBC CMP */
+		sum(s, (uint16_t)~(alt == 2 ? n : fx.r[n]), alt == 1 ? fx.carry : 1, alt != 3);
+		break;
+	case 7:
+		if (n) {						/* AND BIC */
+			v = alt & 2 ? (uint16_t)n : fx.r[n];
+			result(alt & 1 ? s & (uint16_t)~v : s & v);
+		} else {						/* MERGE */
+			v = (uint16_t)((fx.r[7] & 0xff00) | fx.r[8] >> 8);
+			set(fx.to, v);
+			fx.sign = (v & 0x8080) != 0;
+			fx.over = (v & 0xc0c0) != 0;
+			fx.carry = (v & 0xe0e0) != 0;
+			fx.zero = (v & 0xf0f0) != 0;
+		}
+		break;
+	case 8:								/* MULT UMULT */
+		v = alt & 2 ? (uint16_t)n : fx.r[n];
+		if (!(fx.cfgr & 0x20))
+			now++;
+		result(alt & 1 ? (uint16_t)((s & 255) * (v & 255)) : (uint16_t)((int8_t)s * (int8_t)v));
+		break;
+	case 9:
+		if (n == 0)						/* SBK */
+			store(fx.last, s, 1);
+		else if (n < 5)						/* LINK */
+			fx.r[11] = (uint16_t)(fx.r[15] + n);
+		else if (n == 5)					/* SEX */
+			result((uint16_t)(int8_t)s);
+		else if (n == 6) {					/* ASR DIV2 */
+			fx.carry = s & 1;
+			result(alt & 1 && s == 0xffff ? 0 : (uint16_t)((int16_t)s >> 1));
+		} else if (n == 7) {					/* ROR */
+			v = (uint16_t)(s >> 1 | fx.carry << 15);
+			fx.carry = s & 1;
+			result(v);
+		} else if (n < 14) {					/* JMP LJMP */
+			if (alt & 1) {
+				fx.pbr = fx.r[n] & 0x7f;
+				fx.cbr = s & 0xfff0;
+				fx.lines = 0;
+				set(15, s);
+			} else
+				set(15, fx.r[n]);
+		} else if (n == 14) {					/* LOB */
+			result(s & 255);
+			fx.sign = s >> 7 & 1;
+		} else {						/* FMULT LMULT */
+			p = (int16_t)s * (int16_t)fx.r[6];
+			now += fx.cfgr & 0x20 ? 3 : 7;
+			fx.carry = p >> 15 & 1;
+			v = (uint16_t)(p >> 16);
+			sign_zero(v);
+			if (alt & 1)
+				fx.r[4] = (uint16_t)p;
+			if (alt & 1 || fx.to != 4)
+				set(fx.to, v);
+		}
+		break;
+	case 10:
+		if (alt & 1) {						/* LMS */
+			v = load((uint16_t)(more() * 2), 1);
+			now++;
+			set(n, v);
+		} else if (alt)						/* SMS */
+			{ v = (uint16_t)(more() * 2); store(v, fx.r[n], 1); }
+		else							/* IBT */
+			set(n, (uint16_t)(int8_t)more());
+		break;
+	case 11:
+		if (fx.with) {						/* MOVES */
+			v = fx.r[n];
+			sign_zero(v);
+			fx.over = v >> 7 & 1;
+			set(fx.to, v);
+		} else {						/* FROM */
+			fx.from = (uint8_t)n;
+			prefix = 1;
+		}
+		break;
+	case 12:
+		if (n) {						/* OR XOR */
+			v = alt & 2 ? (uint16_t)n : fx.r[n];
+			result(alt & 1 ? s ^ v : s | v);
+		} else {						/* HIB */
+			result(s >> 8);
+			fx.sign = s >> 15;
+		}
+		break;
+	case 13:
+		if (n < 15) {						/* INC */
+			v = (uint16_t)(fx.r[n] + 1);
+			sign_zero(v);
+			set(n, v);
+		} else if (alt == 2) {					/* RAMB */
+			now = later(now, ram_free);
+			fx.rambr = s & 1;
+		} else if (alt == 3) {					/* ROMB */
+			now = later(now, rom_free);
+			fx.rombr = (uint8_t)s;
+		} else							/* GETC */
+			colour(from_rom());
+		break;
+	case 14:
+		if (n < 15) {						/* DEC */
+			v = (uint16_t)(fx.r[n] - 1);
+			sign_zero(v);
+			set(n, v);
+			break;
+		}
+		v = from_rom();						/* GETB GETBH GETBL GETBS */
+		set(fx.to, alt == 0 ? v : alt == 1 ? (uint16_t)(v << 8 | (s & 255)) : alt == 2 ? (uint16_t)((s & 0xff00) | v) : (uint16_t)(int8_t)v);
+		break;
+	default:
+		v = more2();
+		if (alt & 1) {						/* LM */
+			v = load(v, 1);
+			now++;
+			set(n, v);
+		} else if (alt)						/* SM */
+			store(v, fx.r[n], 1);
+		else							/* IWT */
+			set(n, v);
+		break;
+	}
+	if (!jumped)
+		fx.r[15]++;
+	if (!prefix)
+		fx.from = fx.to = fx.alt = fx.with = 0;
+}
+
+/* Does the next instruction need a memory that belongs to the main processor now? */
+static int blocked(void)
+{
+	unsigned op = fx.pipe, n = op & 15, need = 0;
+
+	for (unsigned i = 0; i < 3; i++) {
+		uint16_t a = (uint16_t)(fx.r[15] + i);
+
+		if ((uint16_t)(a - fx.cbr) >= 512 || !(fx.lines >> (a >> 4 & 31) & 1))
+			need |= (fx.pbr & 0x7f) < 0x60 ? RON : RAN;
+		/* how many bytes come after the first one? */
+		if (i + 1 >= ((op >> 4 == 0 && n >= 5) || op >> 4 == 10 ? 2u : op >> 4 == 15 ? 3u : 1u))
+			break;
+	}
+	if (op == 0xef || (op == 0xdf && fx.alt < 2))
+		need |= RON;
+	if (((op >> 4 == 3 || op >> 4 == 4) && n < 12) || op == 0x4c || op == 0x90 || ((op >> 4 == 10 || op >> 4 == 15) && fx.alt))
+		need |= RAN;
+	return (need & ~fx.scmr) != 0;
+}
+
+/* Runs for so many cycles, and gives how many it were.  It ends only behind a jump or outside of the cache */
+static int32_t fx_simple(int32_t cycles)
+{
+	now = 0;
+	rom_free = fx.rom_busy;
+	ram_free = fx.ram_busy;
+	while (!fx.ended) {
+		if ((fx.scmr & (RON | RAN)) != (RON | RAN) && blocked()) {
+			fx.waiting = 1;
+			break;
+		}
+		step();
+		if (now >= cycles && (jumped || outside))
+			break;
+	}
+	fx.rom_busy = later(rom_free - now, 0);
+	fx.ram_busy = later(ram_free - now, 0);
+	return now;
+}
+
+/* ---------------------------------------------------------------- beside the main processor */
+
+/* the memories that the main processor does not see now, as in 303A */
+static unsigned closed(void) { return fx.go ? fx.scmr & (RON | RAN) : 0; }
+static void go(unsigned run, uint8_t scmr)
+{
+	unsigned was = closed();
+
+	fx.go = (uint8_t)run;
+	fx.scmr = scmr;
+	was ^= closed();
+	for (uint32_t side = 0; was && side < 0x1000000; side += 0x800000) {
+		if (was & RON)
+			snes_map_part(side, side | 0x5fffff);
+		if (was & RAN) {
+			for (uint32_t bank = 0; bank < 0x40 && !(was & RON); bank++)
+				snes_map_part(side | bank << 16 | 0x6000, side | bank << 16 | 0x7fff);
+			snes_map_part(side | 0x700000, side | 0x71ffff);
+		}
+	}
+}
+static void irq(void) { sn.chip_irq = fx.irq && !(fx.cfgr & 0x80); }
+
+/* ahead for another slice */
+static void slice(void)
+{
+	int slow = !(fx.clsr & 1);
+
+	fx.clock += (uint32_t)fx_simple(FX_SLICE >> slow) << slow;
+	if (fx.waiting)
+		snes_chip_never();
+	else
+		snes_chip_at(fx.clock);
+}
+static void start(void)
+{
+	go(1, fx.scmr);
+	fx.clock = sn.clock;
+	fx.waiting = 0;
+	slice();
+}
+/* the main processor has come to where the chip is */
+static void run(uint32_t until)
+{
+	while (fx.go && !fx.waiting && (int32_t)(until - fx.clock) >= 0) {
+		if (fx.ended) {
+			fx.ended = 0;
+			fx.pipe = 1;		/* a NOP instead of the byte behind STOP */
+			fx.irq = 1;
+			irq();
+			go(0, fx.scmr);
+		} else
+			slice();
+	}
+}
+
+/* ---------------------------------------------------------------- ports and memory map */
+
+static int is_rom(uint32_t a) { return a & 0x400000 ? (a >> 16 & 0x7f) < 0x60 : (a & 0x8000) != 0; }
+
+static uint8_t *place(uint32_t a, int write)
+{
+	unsigned bank = a >> 16, o = a & 0xffff;
+
+	if (bank == 0x7e || bank == 0x7f || (!(bank & 0x40) && o < 0x6000))
+		return AS_USUAL;
+	bank &= 0x7f;
+	if (is_rom(a))
+		return write || closed() & RON ? NULL : (uint8_t *)(uintptr_t)rom(bank, o);
+	if (closed() & RAN)
+		return NULL;
+	if (bank == 0x70 || bank == 0x71)
+		return ram((bank & 1) << 16 | o);
+	return bank < 0x40 ? ram(o & 0x1fff) : NULL;
+}
+
+/* the ports of the later chip, which are there again and again; -1: none, from 200h on: the cache */
+static int port(uint32_t a)
+{
+	unsigned o = a & 0xffff;
+
+	if (a & 0x400000 || o < 0x3000 || o >= 0x3500)
+		return -1;
+	if (o >= 0x3100 && o < 0x3300)
+		return (int)(0x200 + o - 0x3100);
+	o &= 63;
+	return (int)(o >= 32 && o < 48 ? o + 16 : o);
+}
+static int read(uint32_t a)
+{
+	int o = port(a), v;
+
+	if (o < 0) {
+		if (!is_rom(a) || !(closed() & RON))
+			return -1;
+		/* the chip has the ROM: here are the addresses of the interrupts, in the work RAM */
+		return a & 1 ? 1 : (a & 15) == 4 ? 4 : (a & 15) == 10 ? 8 : (a & 15) == 14 ? 12 : 0;
+	}
+	if (o >= 0x200)
+		return fx.cache[o - 0x200];
+	if (o < 0x20)
+		return fx.r[o >> 1] >> (o & 1 ? 8 : 0) & 255;
+	switch (o) {
+	case 0x30:
+		return fx.zero << 1 | fx.carry << 2 | fx.sign << 3 | fx.over << 4 | fx.go << 5 | (fx.go && fx.rom_busy > 0) << 6;
+	case 0x31:
+		v = fx.alt | fx.with << 4 | fx.irq << 7;
+		fx.irq = 0;
+		irq();
+		return v;
+	case 0x34: return fx.pbr;
+	case 0x36: return fx.rombr;
+	case 0x3b: return cart.size > 0x100000 ? 4 : 1;
+	case 0x3c: return fx.rambr;
+	case 0x3e: return fx.cbr & 255;
+	case 0x3f: return fx.cbr >> 8;
+	default: return 0;
+	}
+}
+static void write(uint32_t a, uint8_t v)
+{
+	int o = port(a);
+
+	if (o < 0 || (fx.go && (o < 0x30 || o == 0x34 || o >= 0x200)))
+		return;
+	if (o >= 0x200) {
+		fx.cache[o -= 0x200] = v;
+		if ((o & 15) == 15)
+			fx.lines |= 1u << (o >> 4);
+		return;
+	}
+	if (o < 0x20) {
+		if (!(o & 1)) {
+			fx.latch = v;
+			return;
+		}
+		now = rom_free = 0;
+		set((unsigned)o >> 1, (uint16_t)(v << 8 | fx.latch));
+		if (o == 0x1d)
+			fx.rom_busy = rom_free;
+		if (o == 0x1f)
+			start();
+		return;
+	}
+	switch (o) {
+	case 0x30:
+		if (fx.go && v & 0x20)
+			break;
+		fx.zero = v >> 1 & 1;
+		fx.carry = v >> 2 & 1;
+		fx.sign = v >> 3 & 1;
+		fx.over = v >> 4 & 1;
+		if (v & 0x20) {
+			start();
+			break;
+		}
+		fx.ended = fx.waiting = 0;		/* a job that was not over never will be */
+		fx.pipe = 1;
+		fx.from = fx.to = fx.alt = fx.with = 0;
+		fx.cbr = 0;
+		fx.lines = 0;
+		go(0, fx.scmr);
+		snes_chip_never();
+		break;
+	case 0x33: break;				/* BRAMR: for a memory that no game has */
+	case 0x34: fx.pbr = v & 0x7f; break;
+	case 0x37:
+		fx.cfgr = v;
+		irq();
+		break;
+	case 0x38: fx.scbr = v; break;
+	case 0x39: fx.clsr = v; break;
+	case 0x3a:
+		go(fx.go, v);
+		if (fx.waiting) {			/* perhaps that was what it waits for */
+			fx.waiting = 0;
+			fx.clock = sn.clock;
+			slice();
+		}
+		break;
+	}
+}
+/* loops that wait for STOP: the flags stay as they are until the next slice */
+static uint32_t silent(uint32_t a, uint32_t clocks)
+{
+	int o = port(a);
+	int32_t left = (int32_t)(fx.clock - sn.clock);
+
+	if (o < 0x30 || o >= 0x200 || (o == 0x31 && fx.irq))
+		return 0;
+	if (!fx.go || fx.waiting)
+		return clocks;
+	return left < 0 ? 0 : (uint32_t)left < clocks ? (uint32_t)left : clocks;
+}
+
+/* ---------------------------------------------------------------- the cartridge and states */
+
+static int begin(void)
+{
+	const uint8_t *h = cart.header;
+
+	/* the size of the RAM is in the longer header (Fullsnes); without one it is 32 KiB, but Star Fox 2 needs 64 */
+	cart.sram_size = h[0x1a] == 0x33 && h[-3] > 2 && h[-3] < 8 ? 1024u << h[-3] : memcmp(h, "STAR FOX 2", 10) ? 0x8000 : 0x10000;
+	return 1;
+}
+static void power(int reset)
+{
+	(void)reset;
+	memset(&fx, 0, sizeof(fx));
+	fx.pipe = 1;
+}
+static int fits(const void *state)
+{
+	const fx_t *s = state;
+
+	return s->from < 16 && s->to < 16 && s->alt < 4 && s->with < 2 && s->zero < 2 && s->carry < 2 && s->sign < 2 && s->over < 2 &&
+	       s->go < 2 && s->irq < 2 && s->ended < 2 && s->waiting < 2 && s->pbr < 0x80 && s->rambr < 2 && s->por < 32 &&
+	       !(s->cbr & 15) && s->rom_busy >= 0 && s->rom_busy < 1000 && s->ram_busy >= 0 && s->ram_busy < 1000;
+}
+
+const chip_t chip_fx = {
+	.name = "Super FX", .state = sizeof(fx_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
+	.place = place, .silent = silent, .fits = fits,
+};
