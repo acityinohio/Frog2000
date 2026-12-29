@@ -18,7 +18,7 @@ bad=0
 python3 "$HERE/test/rare.py" "$R/data" "${1:-3}"
 SIMPLE="machine.c cart.c ppu_ports.c ppu.c apu.c dsp.c chips/obc1.c chips/srtc.c chips/sdd1.c chips/spc7110.c chips/clocks.c"
 # shellcheck disable=SC2086
-(cd "$SRC" && ${CC:-gcc} ${CFLAGS:--O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined} -I. -o "$R/rare" test/rare.c ${SIMPLE#machine.c } -lm)
+(cd "$SRC" && ${CC:-gcc} ${CFLAGS:--O1 -g -Wall -Wextra -Werror -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all} -I. -o "$R/rare" test/rare.c ${SIMPLE#machine.c } -lm)
 "$R/rare" "$R/data" || bad=1
 [ "${PART:-}" != host ] || exit $bad
 QEMU=${QEMU:-$TOP/build/in/qemu-pr/inst/bin/qemu-mipsel}
