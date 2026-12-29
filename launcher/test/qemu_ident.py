@@ -437,9 +437,9 @@ def main():
         try:
             e = m.wait(r'frog2000: screen=games sys=nes sel=(\d+) key="([^"]*)" art=(\w+)', 30)
             ok(e is not None, "A: NES list open: %s" % e.text)
-            k = m.wait(r'frog2000: ident sys=nes key="kirby" crc=([0-9a-f]{8}) full=[0-9a-f]{8} id=known', 120, since=0)
+            k = m.wait(r'frog2000: ident sys=nes key="kitty" crc=([0-9a-f]{8}) full=[0-9a-f]{8} id=known', 120, since=0)
             ok(k is not None, "A: iNES ROM identified by CRC on the device (%s)" % k.text)
-            z = m.wait(r'frog2000: ident sys=nes key="zelda" crc=[0-9a-f]{8} full=[0-9a-f]{8} id=known', 120, since=0)
+            z = m.wait(r'frog2000: ident sys=nes key="zebra" crc=[0-9a-f]{8} full=[0-9a-f]{8} id=known', 120, since=0)
             ok(z is not None, "A: zipped headered NES ROM identified on the device")
             b = m.wait(r"frog2000: idcache write begin sys=nes n=(\d+)", 300, since=0)
             m.quit_nosync()
@@ -468,11 +468,11 @@ def main():
             e = m.wait(r'frog2000: screen=games sys=nes sel=0 ', 30, since=0)
             time.sleep(0.3)
             mk_ = m.mark()
-            for _ in range(5):        # wrap up to Super Mario Bros. (World), identified by its name
+            for _ in range(5):        # wrap up to Super Mango Bros. (World), identified by its name
                 m.press("up", 120)
                 time.sleep(0.12)
-            s = m.wait(r'frog2000: screen=games sys=nes sel=\d+ key="Super Mario Bros\. \(World\)" art=(\w+) '
-                       r'title="Super Mario Bros\."', 20, since=mk_)
+            s = m.wait(r'frog2000: screen=games sys=nes sel=\d+ key="Super Mango Bros\. \(World\)" art=(\w+) '
+                       r'title="Super Mango Bros\."', 20, since=mk_)
             ok(s.group(1) == "loaded", "B: the No-Intro-named ROM is titled and its pack art shown on the "
                "first frame on it (art=%s)" % s.group(1))
             time.sleep(1.0)
