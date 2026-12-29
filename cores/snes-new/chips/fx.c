@@ -7,8 +7,9 @@
  * Time.  The chip runs beside the main processor.  Here it runs ahead of it, for FX_SLICE clocks, and then waits until
  * the machine has come to the same clock.  What it did in between nobody can see before: while it runs, the main
  * processor has neither the ROM nor the RAM, and what it can ask are the flags in 3030.  STOP counts at the very clock at
- * which the chip has come to it.  Only a program that takes the chip a memory away in the middle of its work, or stops
- * it, can tell the difference: the chip notices it up to a slice later than it should.
+ * which the chip has come to it.  A program that takes the chip a memory away in the middle of its work finds that it
+ * has done up to a slice too much (Star Fox does it at the end of each picture); it does not gain time by that, because
+ * it begins as much later again.
  *
  * Sources: Fullsnes, "SNES Cart GSU-n" (all chapters); SnesLab, "Super FX" and its page for each instruction;
  * docs/snes-lessons.md; US patent 5,724,497, which describes the first chip (when the caches are filled and emptied).
@@ -18,7 +19,8 @@
  * - A byte from ROM or RAM takes 3 cycles at 10.7 MHz and 5 at 21.4 MHz, whoever asks for it.  A line of the cache is
  *   always filled as a whole; an instruction that is done while that goes on takes no time of its own.
  * - The dots that are collected go to the RAM together, and what reads the RAM after that already sees them.
- * - R0 to R15, PBR and the cache cannot be written while the chip runs.  Read, they give what is in them.
+ * - R0 to R15, PBR and the cache cannot be written while the chip runs.  Read, they give what is in them.  The flags in
+ *   3030 are 0 as long as it runs: they are different after each instruction, so nobody can use them.
  * - The later chip (GSU2) can have more ROM and RAM for the main processor alone.  No game has it, and it is not here.
  */
 #include <stddef.h>
@@ -52,6 +54,7 @@ typedef struct {
 	int32_t rom_busy, ram_busy;	/* cycles of the chip until the two memories are free again */
 	uint8_t ended;			/* STOP was there, and nobody has seen it yet */
 	uint8_t waiting;		/* for a memory that the main processor has */
+	uint32_t ahead;			/* clocks that it had worked in advance when that was taken away */
 } fx_t;
 _Static_assert(sizeof(fx_t) <= CHIP_MOST && offsetof(snes_t, chip) % 4 == 0, "the state of the chip does not fit");
 
@@ -550,16 +553,8 @@ static void go(unsigned run, uint8_t scmr)
 
 	fx.go = (uint8_t)run;
 	fx.scmr = scmr;
-	was ^= closed();
-	for (uint32_t side = 0; was && side < 0x1000000; side += 0x800000) {
-		if (was & RON)
-			snes_map_part(side, side | 0x5fffff);
-		if (was & RAN) {
-			for (uint32_t bank = 0; bank < 0x40 && !(was & RON); bank++)
-				snes_map_part(side | bank << 16 | 0x6000, side | bank << 16 | 0x7fff);
-			snes_map_part(side | 0x700000, side | 0x71ffff);
-		}
-	}
+	if (closed() != was)
+		snes_map_view(closed() / RAN);
 }
 static void irq(void) { sn.chip_irq = fx.irq && !(fx.cfgr & 0x80); }
 
@@ -569,6 +564,7 @@ static void slice(void)
 	int slow = !(fx.clsr & 1);
 
 	fx.clock += (uint32_t)fx_simple(FX_SLICE >> slow) << slow;
+	fx.ahead = 0;
 	if (fx.waiting)
 		snes_chip_never();
 	else
@@ -580,6 +576,29 @@ static void start(void)
 	fx.clock = sn.clock;
 	fx.waiting = 0;
 	slice();
+}
+/* 303A has changed: the memories come and go */
+static void give(uint8_t scmr)
+{
+	unsigned was = fx.scmr;
+	int cannot;
+
+	go(fx.go, scmr);
+	if (!fx.go)
+		return;
+	cannot = fx.ended ? (~scmr & (RON | RAN)) != 0 : blocked();
+	if (!fx.waiting && cannot && was & ~scmr & (RON | RAN)) {
+		fx.waiting = 1;
+		fx.ahead = fx.clock - sn.clock;
+		fx.clock = sn.clock;
+		snes_chip_never();
+	} else if (fx.waiting && !cannot) {
+		fx.waiting = 0;
+		if ((int32_t)(sn.clock - fx.clock) > 0)
+			fx.clock = sn.clock;
+		fx.clock += fx.ahead;
+		snes_chip_at(fx.clock);
+	}
 }
 /* the main processor has come to where the chip is */
 static void run(uint32_t until)
@@ -649,7 +668,7 @@ static int read(uint32_t a)
 		return fx.r[o >> 1] >> (o & 1 ? 8 : 0) & 255;
 	switch (o) {
 	case 0x30:
-		return fx.zero << 1 | fx.carry << 2 | fx.sign << 3 | fx.over << 4 | fx.go << 5 | (fx.go && fx.rom_busy > 0) << 6;
+		return fx.go ? 0x20 : fx.zero << 1 | fx.carry << 2 | fx.sign << 3 | fx.over << 4;
 	case 0x31:
 		v = fx.alt | fx.with << 4 | fx.irq << 7;
 		fx.irq = 0;
@@ -724,14 +743,7 @@ static void write(uint32_t a, uint8_t v)
 		break;
 	case 0x38: fx.scbr = v; break;
 	case 0x39: fx.clsr = v; break;
-	case 0x3a:
-		go(fx.go, v);
-		if (fx.waiting) {			/* perhaps that was what it waits for */
-			fx.waiting = 0;
-			fx.clock = sn.clock;
-			slice();
-		}
-		break;
+	case 0x3a: give(v); break;
 	}
 }
 /* loops that wait for STOP: the flags stay as they are until the next slice */
@@ -769,7 +781,8 @@ static int fits(const void *state)
 
 	return s->from < 16 && s->to < 16 && s->alt < 4 && s->with < 2 && s->zero < 2 && s->carry < 2 && s->sign < 2 && s->over < 2 &&
 	       s->go < 2 && s->irq < 2 && s->ended < 2 && s->waiting < 2 && s->pbr < 0x80 && s->rambr < 2 && s->por < 32 &&
-	       !(s->cbr & 15) && s->rom_busy >= 0 && s->rom_busy < 1000 && s->ram_busy >= 0 && s->ram_busy < 1000;
+	       !(s->cbr & 15) && s->rom_busy >= 0 && s->rom_busy < 1000 && s->ram_busy >= 0 && s->ram_busy < 1000 &&
+	       s->ahead < 1u << 20;
 }
 
 const chip_t chip_fx = {
