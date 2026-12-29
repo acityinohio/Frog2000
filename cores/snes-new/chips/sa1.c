@@ -37,6 +37,7 @@ enum {
 	STEP_UNITS = 1920,		/* of the chip in that time: 256 cycles */
 	DOT = 15,			/* units of a dot of the timer, 4 clocks */
 	BYTE = 8, IDLE = 6, SLOW = 15,	/* units of an access: ROM, internal memory and registers; none; BW-RAM */
+	LOOK = 4,			/* steps: how often the chip looks whether it asks for an interrupt */
 	STRETCH = 2 * STEP_UNITS	/* so long the fast processor goes on without a look whether it only waits */
 };
 typedef struct {
@@ -141,6 +142,25 @@ static int32_t due;		/* units of the present stretch that are left */
 static int32_t spent;		/* what is over of them, but not yet counted in s1 */
 static uint8_t again;		/* something was written that can change how long nothing happens */
 
+/* A loop that only waits, found by the fast processor: units of a round and of its first instruction, where that and the
+ * branch are.  round 0: there is none.  Void as soon as something is written that it may see */
+static struct { int32_t round, first; uint16_t at, branch; } idle;
+
+/* such a loop for at least n units: gives how many, until the end of an instruction */
+static int32_t idle_for(int32_t n)
+{
+	int32_t before = s1.cpu.pc == idle.at ? 0 : idle.first, all;
+
+	n += before;
+	all = (int32_t)((uint32_t)(n - 1) / (uint32_t)idle.round) * idle.round;
+	if (n - all <= idle.first) {
+		s1.cpu.pc = idle.branch;
+		return all + idle.first - before;
+	}
+	s1.cpu.pc = idle.at;
+	return all + idle.round - before;
+}
+
 static uint32_t timer_line(void) { return DOT * (REG(0x2210) & 0x80 ? 512u : 341u); }
 static uint32_t timer_all(void) { return timer_line() * (REG(0x2210) & 0x80 ? 512u : cart.pal ? 312u : 262u); }
 /* units until the timer raises its flag */
@@ -211,6 +231,7 @@ static void tile_make(uint32_t n)
 	uint32_t at = reg24(0x2232) + (n / wide) * wide * 8 * bits + n % wide * bits;
 	uint8_t *to = tile_room(n & 1), pixels[8];
 
+	idle.round = 0;
 	for (unsigned y = 0; y < 8; y++, at += wide * bits) {
 		for (unsigned x = 0; x < 8; x++)
 			pixels[x] = (uint8_t)(bw_read(at + x * bits / 8, 0) >> (x * bits & 7) & ((1u << bits) - 1));
@@ -500,6 +521,7 @@ static void work(int32_t units)
 			interrupt(0);
 		else {
 			s1.cpu.waiting = 0;
+			idle.round = 0;
 			if (!slow && fast()) {
 				slow = 1;
 				continue;
@@ -509,29 +531,24 @@ static void work(int32_t units)
 		slow = 0;
 	}
 }
-/* the interrupt for the console.  If it is allowed, look again some steps later */
-static void ask(void)
-{
-	sn.chip_irq = s1.to_snes & REG(0x2201) & (SNES_IRQ | SNES_TILES) ? 1 : 0;
-	if (REG(0x2201) & SNES_IRQ && !(REG(0x2200) & (STOP_RESET | STOP_WAIT)))
-		snes_chip_at((s1.step + 2) << STEP);
-}
-static void run(uint32_t until)
-{
-	uint32_t steps = ((until >> STEP) - s1.step) & (0xffffffffu >> STEP);
+/* it waits, and only the console can change that */
+static int waits_on(void) { return idle.round && !s1.dma_left && !(REG(0x2210) & 3); }
 
-	if (!steps || steps >> (31 - STEP)) {	/* in the same step, or somebody was here with a later clock */
-#ifdef CPU_ASM
-		if (sn.frame_done)
-			memcpy(s1.iram, IRAM, sizeof(s1.iram));
-#endif
-		return;
-	}
-	s1.step = until >> STEP;
+enum { STEPS = 0xffffffffu >> STEP };
+/* so many steps more */
+static void go_on(uint32_t steps)
+{
+	s1.step = (s1.step + steps) & STEPS;
 	s1.left += (int32_t)steps * STEP_UNITS;
 	while (s1.left > 0) {
 		int32_t n = s1.left, t = timer_next();
 
+		if (idle.round && !s1.dma_left && n < t - idle.round) {
+			n = idle_for(n);
+			s1.left -= n;
+			s1.timer = (s1.timer + (uint32_t)n) % timer_all();
+			break;
+		}
 		if (t < n)
 			n = t;
 		if (s1.dma_left && s1.dma_left < n)
@@ -544,11 +561,51 @@ static void run(uint32_t until)
 			work(n);
 		settle();
 	}
-	ask();
+}
+/* The interrupt for the console.  Once it is allowed, the line follows the flag only every LOOK steps (and when the console
+ * writes to the chip), so that it does not depend on how often somebody asks something */
+static int asks(void) { return s1.to_snes & REG(0x2201) & (SNES_IRQ | SNES_TILES) ? 1 : 0; }
+static int may_ask(void) { return !sn.chip_irq && REG(0x2201) & (SNES_IRQ | SNES_TILES); }
+static void look(int always)
+{
+	snes_chip_at((s1.step / LOOK + 1) * LOOK << STEP);
+	if (!may_ask() || (!always && waits_on()))
+		snes_chip_never();
+}
+static void ask(void)
+{
+	sn.chip_irq = (uint8_t)asks();
+	look(0);
+}
+/* The console only asked for these bytes, again and again, and the chip has gone on without it until one of them became
+ * another, or until its interrupt: silent().  Before the console is there, it gets the old ones */
+static struct { uint8_t on, irq, n, v[4]; uint32_t a[4]; } ahead;
+
+static void run(uint32_t until)
+{
+	uint32_t steps = ((until >> STEP) - s1.step) & STEPS;
+
+	if (steps <= STEPS / 2) {			/* else the chip is ahead */
+		if (ahead.on && ahead.irq)
+			ask();
+		ahead.on = 0;
+		while (steps) {
+			uint32_t n = may_ask() ? LOOK - s1.step % LOOK : steps;
+
+			if (n > steps)
+				n = steps;
+			go_on(n);
+			steps -= n;
+			if (s1.step % LOOK == 0 && may_ask())
+				ask();
+		}
+	}
+	if (sn.frame_done) {				/* a state may be saved now */
+		look(1);
 #ifdef CPU_ASM
-	if (sn.frame_done)		/* a state may be saved now */
 		memcpy(s1.iram, IRAM, sizeof(s1.iram));
 #endif
+	}
 }
 static void wake(void)		/* the end of a reset */
 {
@@ -584,11 +641,10 @@ static uint8_t *place(uint32_t a, int write)
 		return NULL;
 	return (uint8_t *)(uintptr_t)cart_rom(rom_at(a));
 }
-static int read(uint32_t a)
+static int value(uint32_t a)
 {
 	uint32_t o = a & 0xffff;
 
-	run(sn.clock);
 	if (a & 0x800000 && a & 0x400000)
 		return -1;
 	if (a & 0x400000)
@@ -602,6 +658,46 @@ static int read(uint32_t a)
 	if (o == 0x2300)
 		return s1.to_snes | (REG(0x2209) & 0x5f);
 	return -1;
+}
+static int read(uint32_t a)
+{
+	run(sn.clock);
+	if (ahead.on)
+		for (unsigned i = 0; i < ahead.n; i++)
+			if (ahead.a[i] == a)
+				return ahead.v[i];
+	return value(a);
+}
+static uint32_t silent(const uint32_t *a, const uint8_t *v, unsigned n, uint32_t clocks)
+{
+	uint32_t steps;
+
+	run(sn.clock);
+	if (s1.converts || ahead.on || n > 4)
+		return 0;
+	for (unsigned i = 0; i < n; i++)
+		if (value(a[i]) != v[i])
+			return 0;
+	for (steps = (((sn.clock + clocks) >> STEP) - s1.step) & STEPS; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
+		go_on(1);
+		ahead.irq = s1.step % LOOK == 0 && may_ask() && asks();
+		ahead.on = ahead.irq | s1.converts;
+		for (unsigned i = 0; i < n; i++)
+			ahead.on |= value(a[i]) != v[i];
+		if (ahead.on) {
+			ahead.n = (uint8_t)n;
+			for (unsigned i = 0; i < n; i++) {
+				ahead.a[i] = a[i];
+				ahead.v[i] = v[i];
+			}
+			look(0);
+			if (ahead.irq)
+				snes_chip_at(s1.step << STEP);
+			return (s1.step << STEP) - sn.clock;
+		}
+	}
+	look(0);
+	return clocks;
 }
 static void bank_moved(unsigned k)
 {
@@ -617,6 +713,10 @@ static void write(uint32_t a, uint8_t v)
 	uint8_t old;
 
 	run(sn.clock);
+	if (idle.round) {
+		idle.round = 0;
+		look(0);
+	}
 	if (a & 0x400000) {
 		if (a < 0x500000)
 			bw_write(a & 0x3ffff, v, REG(0x2226));
@@ -670,6 +770,7 @@ static void power(int reset)
 		REG(0x2220 + i) = (uint8_t)i;
 	s1.step = sn.clock >> STEP;
 	s1.cpu.stopped = 1;
+	idle.round = ahead.on = 0;
 	fast_map(0, 0xffffff);
 }
 #ifdef CPU_ASM
@@ -677,6 +778,7 @@ static int begin(void) { return fast_place(); }
 static void loaded(void)
 {
 	memcpy(IRAM, s1.iram, sizeof(s1.iram));
+	idle.round = ahead.on = 0;
 	fast_map(0, 0xffffff);
 }
 #else
@@ -694,5 +796,5 @@ static int fits(const void *state)
 
 const chip_t chip_sa1 = {
 	.name = "SA-1", .state = sizeof(sa1_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
-	.place = place, .vector = vector, .fits = fits, .loaded = loaded,
+	.place = place, .vector = vector, .fits = fits, .loaded = loaded, /*.silent = silent,*/
 };

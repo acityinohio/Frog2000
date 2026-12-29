@@ -141,53 +141,67 @@ static void to_raw(const ref_t *c)
 	st.t = tables() + (((c->p >> 4 & 3) | (c->d >= CPU_SLOW_D ? 4u : 0)) << CPU_STRIDE);
 }
 
-/* A loop of two instructions that only waits for a place in memory: LDA LDX LDY CMP CPX CPY BIT, and a branch back to it.
- * Nobody writes there before this stretch is over.  If the registers are as such a round leaves them, all rounds until
- * then are over at once.  The same as spin() in cpu_mips.h */
-static void spin(void)
-{
-	const uint8_t *op = (const uint8_t *)(uintptr_t)st.pc;
-	unsigned o = op[0], length, wide, r, units = st.c2 + 6 + st.pen, flags = (st.nz >> 31) << 1 | (!st.nz || st.nz & 1);
-	uint32_t v, e, is = flags | st.cf << 2, a;
+/* ---------------------------------------------------------------- waiting */
 
-	if (((o & 0x1f) == 0x10 || o == 0x80) && op[1] >= 0xfa && op[1] <= 0xfc) {	/* it is at the branch */
-		op += (int)op[1] - 254;
+/* A loop of two instructions that only waits for a place in memory: LDA LDX LDY CMP CPX CPY BIT, and a branch back to it.
+ * If the registers are as such a round leaves them, all rounds are the same until somebody writes to the chip or an
+ * interrupt comes.  Then only the time goes on: idle_for().  Finds such a loop at the program counter */
+static int waits(void)
+{
+	const ref_t *c = &s1.cpu;
+	uint32_t e = map[((uint32_t)c->pb << 16 | c->pc) >> 13], a, v, r, sign, units = e & 15;
+	const uint8_t *op = (const uint8_t *)(uintptr_t)(e & ~8191u) + (c->pc & 8191);
+	unsigned o = op[0], length, back = 0, acc, p;
+
+	if ((o & 0x1f) == 0x10 && op[1] >= 0xfa && op[1] <= 0xfc) {	/* it is at the branch */
+		back = 254u - op[1];
+		if (back > (c->pc & 8191u))
+			return 0;
+		op -= back;
 		o = op[0];
 	}
 	switch (o) {
 	case 0xa5: case 0xc5: case 0x24: case 0xa6: case 0xa4: case 0xe4: case 0xc4: length = 2; break;
 	case 0xad: case 0xcd: case 0x2c: case 0xae: case 0xac: case 0xec: case 0xcc: length = 3; break;
 	case 0xaf: case 0xcf: length = 4; break;
-	default: return;
+	default: return 0;
 	}
-	if (op[length + 1] != 254 - length || (op[length] & 0x1f) != 0x10)
-		return;
-	wide = !((st.t >> CPU_STRIDE) & (o & 1 || (o & 0xf7) == 0x24 ? 2 : 1));
-	a = length == 2 ? st.d + op[1] : op[1] | (uint32_t)op[2] << 8 | (length == 3 ? st.db : (uint32_t)op[3] << 16);
-	e = map[a >> 13 & 2047];
+	if (op[length + 1] != 254 - length || (op[length] & 0x1f) != 0x10 || (back && back != length))
+		return 0;
+	acc = o & 1 || (o & 0xf7) == 0x24;
+	if (length == 2)
+		a = (uint16_t)(c->d + op[1]);
+	else
+		a = op[1] | (uint32_t)op[2] << 8 | (uint32_t)(length == 3 ? c->db : op[3]) << 16;
+	e = map[a >> 13];
 	if (!e || (a & 0x1fff) == 0x1fff)
-		return;
-	v = *(const uint8_t *)(uintptr_t)((e & ~8191u) + (a & 0x1fff));
-	if (wide)
-		v |= (uint32_t)*(const uint8_t *)(uintptr_t)((e & ~8191u) + (a & 0x1fff) + 1) << 8;
-	units += (e & 15) << wide;
-	if (length > 2)
-		units += (length - 2) * st.spd - st.pen;
-	units += st.c2;
-	r = o & 1 || (o & 0xf7) == 0x24 ? st.a : (o & 0xf) == 6 || (o & 0xf) == 0xe || o == 0xe4 || o == 0xec ? st.x : st.y;
-	if ((o & 0xf7) == 0x24) {			/* BIT */
-		if ((v >> (wide ? 15 : 7) & 1) != st.nz >> 31 || (v >> (wide ? 14 : 6) & 1) != st.vf >> 31 || (!(v & r)) != (flags & 1))
-			return;
-	} else if (o >= 0xc0) {				/* a comparison */
-		uint32_t d = r - v;
-
-		if (((d >> (wide ? 15 : 7) & 1) << 1 | !(d & (wide ? 0xffff : 0xff)) | (r >= v) << 2) != is)
-			return;
-	} else if (r != v || ((v >> (wide ? 15 : 7) & 1) << 1 | !v) != flags)
-		return;
+		return 0;
+	v = ((const uint8_t *)(uintptr_t)(e & ~8191u))[a & 0x1fff];
+	idle.first = (int32_t)(length * units + (e & 15) + (length == 2 && c->d & 0xff ? IDLE : 0));
+	r = acc ? c->a : (o & 0xf) == 6 || (o & 0xf) == 0xe || o == 0xe4 || o == 0xec ? c->x : c->y;
+	sign = 0x80;
+	if (!(c->p & (acc ? FM : FX))) {
+		v |= (uint32_t)((const uint8_t *)(uintptr_t)(e & ~8191u))[(a & 0x1fff) + 1] << 8;
+		idle.first += (int32_t)(e & 15);
+		sign = 0x8000;
+	} else
+		r &= 0xff;
+	if ((o & 0xf7) == 0x24)
+		p = (v & sign ? FN : 0) | (v & sign >> 1 ? FV : 0) | (v & r ? 0 : FZ) | (c->p & FC);
+	else if (o >= 0xc0)
+		p = ((r - v) & sign ? FN : 0) | (r == v ? FZ : 0) | (r >= v ? FC : 0) | (c->p & FV);
+	else if (r == v)
+		p = (v & sign ? FN : 0) | (v ? 0 : FZ) | (c->p & (FC | FV));
+	else
+		return 0;
 	o = op[length];
-	if ((o >> 6 == 0 ? st.nz >> 31 : o >> 6 == 1 ? st.vf >> 31 : o >> 6 == 2 ? st.cf : flags & 1) == (o >> 5 & 1) && (int32_t)st.cy > (int32_t)units)
-		st.cy -= (uint32_t)((int32_t)st.cy - (int32_t)st.cy % (int32_t)units);
+	if (p != (c->p & (FN | FV | FZ | FC)) ||
+	    !(p & (o >> 6 == 0 ? FN : o >> 6 == 1 ? FV : o >> 6 == 2 ? FC : FZ)) != !(o >> 5 & 1))
+		return 0;
+	idle.at = (uint16_t)(c->pc - back);
+	idle.branch = (uint16_t)(idle.at + length);
+	idle.round = idle.first + (int32_t)(2 * units) + IDLE;
+	return 1;
 }
 
 /* ---------------------------------------------------------------- what the assembly calls */
@@ -247,9 +261,12 @@ static int fast(void)
 	if (c->e | (c->p & FD) || c->s < 0x20 || c->s > 0x7ff || (c->d > 0x700 && c->d < CPU_SLOW_D) || REG(0x222a) != 0xff ||
 	    !(map[((uint32_t)c->pb << 16 | c->pc) >> 13] & CODE))
 		return 0;
+	if (waits()) {
+		spent += idle_for(due - spent);
+		return 1;
+	}
 	to_raw(c);
 	st.cy = (uint32_t)(due - 1 - spent);
-	spin();
 	((void (*)(struct cpu_mips *))(uintptr_t)(tables() + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
 	from_raw(c);
 	spent = due - 1 - (int32_t)st.cy;
