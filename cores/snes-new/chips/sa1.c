@@ -719,14 +719,43 @@ static const uint8_t *copied(unsigned channel, uint32_t a, unsigned n)
 		return NULL;
 	return bwram(a);
 }
+/* may HDMA find something of the chip that changes? */
+static int hdma_reads(void)
+{
+	for (unsigned i = 0; i < 8; i++) {
+		const dma_t *d = &sn.dma[i];
+		uint32_t bank = d->bank;
+
+		if (!(sn.hdmaen >> i & 1))
+			continue;
+		if (d->param & 0x40 && d->ibank != 0x7e && d->ibank != 0x7f && d->ibank < 0xc0)
+			return 1;
+		if (bank != 0x7e && bank != 0x7f && bank < 0xc0 && (bank & 0x40 || ((d->table - 0x1800) & 0xffff) < 0x6800))
+			return 1;
+	}
+	return 0;
+}
 static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
-	uint32_t steps;
+	uint32_t steps, most;
 
 	run(sn.clock);
-	if (s1.converts || ahead.on || n > 4 || !same(these, n))
+	if (n > 4)
 		return 0;
-	steps = (((sn.clock + clocks) >> STEP) - s1.step) & STEPS;
+	if (ahead.on) {				/* that is known already */
+		if (n != ahead.n || memcmp(ahead.these, these, n * sizeof(*these)))
+			return 0;
+		most = (s1.step << STEP) - sn.clock;
+		if (most <= clocks)
+			return most;
+		return clocks;
+	}
+	if (s1.converts || !same(these, n))
+		return 0;
+	most = (uint32_t)((224 - (int)sn.v) * 1364 - (int)sn.h);
+	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || hdma_reads())
+		most = clocks;
+	steps = (((sn.clock + most) >> STEP) - s1.step) & STEPS;
 	for (; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
 		go_on(1);
 		ahead.irq = s1.step % LOOK == 0 && may_ask() && asks();
@@ -737,8 +766,15 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 			look(0);
 			if (ahead.irq)
 				snes_chip_at(s1.step << STEP);
-			return (s1.step << STEP) - sn.clock;
+			most = (s1.step << STEP) - sn.clock;
+			return most < clocks ? most : clocks;
 		}
+	}
+	if (most > clocks && s1.step != sn.clock >> STEP) {
+		ahead.on = 1;
+		ahead.irq = 0;
+		ahead.n = n;
+		memcpy(ahead.these, these, n * sizeof(*these));
 	}
 	look(0);
 	return clocks;
