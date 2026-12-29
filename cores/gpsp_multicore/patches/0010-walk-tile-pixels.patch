@@ -1,0 +1,20 @@
+From: Frog2000
+Subject: [PATCH] Timing test for issue 6, not for merging
+
+The pixels of a tile are shifted out one by one instead of from the start each time.
+
+License: GPL-2.0 (gpSP)
+---
+--- a/video.cc
++++ b/video.cc
+@@ -296,8 +296,8 @@
+       // Optimized pixel processing with reduced function call overhead
+       if (rdtype == FULLCOLOR && !hflip) {
+         // Fast path for most common case: full color, no horizontal flip
+-        for (u32 i = 0; i < 8; i++, dest_ptr++) {
+-          u8 pval = (tilepix >> (i*4)) & 0xF;
++        for (u32 i = 0; i < 8; i++, dest_ptr++, tilepix >>= 4) {
++          u8 pval = tilepix & 0xF;
+           if (pval) {
+             *dest_ptr = subpal[pval];
+           }
