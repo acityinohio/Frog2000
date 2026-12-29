@@ -13,6 +13,8 @@
  */
 static int longest;		/* very much: the assembly stops after each instruction.  85: it goes on as in the core */
 #define LONGEST longest
+#define NEAR near_
+static int near_;		/* 0: only one instruction */
 #include <stdio.h>
 #include "../machine.c"
 
@@ -27,7 +29,7 @@ static uint32_t rnd(void) { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_
 static unsigned long in_c, in_asm, rows, ops[256], registers;
 static unsigned now, steps_c;
 static int32_t began;
-static unsigned long loops, blocks, waits;
+static unsigned long loops, blocks, wais;
 
 static void keep(struct side *s)
 {
@@ -47,7 +49,7 @@ static void enough_(void)
 	int32_t used = left - (int32_t)st.cy;
 
 	catch_up(used);
-	from_raw();
+	from_raw(&sn.cpu);
 	steps_c = !used && left == began;
 	if (steps_c)
 		step();
@@ -150,10 +152,10 @@ static int long_one(ref_t *c)
 		if (kind == 2) step();		/* WAI itself */
 		keep(&side[now]);
 	}
-	longest = 85;
+	longest = near_ = 85;
 	if (kind == 2) {
 		do c_steps(); while (sn.cpu.waiting && !sn.frame_done);
-		waits++;
+		wais++;
 	} else {
 		if (!may_run()) return 0;
 		if (kind == 1) { if (!block_move()) return 0; blocks++; }
@@ -225,7 +227,7 @@ int main(int n, char **v)
 			fast = 1;
 			if (i % 16 == 15) {
 				code[0] = code[1] = code[2] = code[3] = 0xea;
-				longest = 86;
+				longest = near_ = 86;
 				if (long_one(&c)) goto look;
 				take(&side[0]);
 				sn.cpu = c;
@@ -247,11 +249,11 @@ int main(int n, char **v)
 			/* by the assembly: one, or as many as it can */
 			ops[code[0]]++;
 			take(&side[1]);
-			longest = 85;
+			longest = near_ = 85;
 			fast = c.e == 0 && !(c.p & FD) && c.s >= 0x20 && c.s < 0x2000 && map[at >> 13] & CODE && nothing_waits() && quiet(!(c.p & FI)) >= 85;
 			if (fast) {
 				if (more & 0x70)
-					longest = 0x1000000;
+					longest = 0x1000000, near_ = 0;
 				left = began = more & 0x70 ? 0 : quiet(!(c.p & FI)) - longest;
 				run_assembly();
 				if (left < -1) registers++;
@@ -287,7 +289,7 @@ look:
 			side[0].block->frame_done = side[1].block->frame_done = 0;
 			for (now = 0; now < 2; now++) {		/* what both would do before anybody looks */
 				take(&side[now]);
-				if (sn.hdma_due && !hdma_active(0)) sn.hdma_due = 0;
+				if (sn.hdma_due && !hdma_active()) sn.hdma_due = 0;
 				if (i % 32 == 0) apu_run();
 			}
 			if (memcmp(side[0].block, side[1].block, offsetof(snes_t, apu)) ||
@@ -307,7 +309,7 @@ look:
 	}
 	for (int i = 0; i < 256; i++)
 		if (!ops[i]) { printf("WRONG: instruction %02x was never tried\n", i); bad++; }
-	printf("%lu loops, %lu blocks, %lu waits; %lu instructions; the assembly began %lu times, %lu times with a register or two pages, and left the first one to C %lu times; %s\n", loops, blocks, waits, rows, in_asm, registers, in_c,
+	printf("%lu loops, %lu blocks, %lu waits; %lu instructions; the assembly began %lu times, %lu times with a register or two pages, and left the first one to C %lu times; %s\n", loops, blocks, wais, rows, in_asm, registers, in_c,
 	       bad ? "NOT the same" : "all the same");
 	return bad != 0;
 }

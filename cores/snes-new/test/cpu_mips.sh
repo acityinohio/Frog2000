@@ -14,7 +14,7 @@ QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 python3 "$SRC/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"
 # shellcheck disable=SC2046
 "${X}gcc" $(core_flags O2) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -DCPU_ASM -DNO_PICTURE -static -no-pie -I"$T" \
-	-o "$T/test" "$SRC/test/cpu_mips.c" "$SRC/cart.c" "$SRC/ppu_ports.c" "$SRC/ppu.c" "$SRC/apu.c" "$SRC/dsp.c" "$T/cpu_mips.S" -lm
+	-o "$T/test" "$SRC/test/cpu_mips.c" "$SRC/cart.c" "$SRC/ppu_ports.c" "$SRC/ppu.c" "$SRC/apu.c" "$SRC/dsp.c" "$SRC/round.c" "$T/cpu_mips.S" -lm
 n=${JOBS:-$(nproc)} pids="" bad=0
 for i in $(seq "$n"); do
 	setarch -R "$QEMU" -cpu 24Kc "$T/test" "${1:-60000}" $((${2:-1} + i - 1)) > "$T/log.$i" 2>&1 & pids="$pids $!"
