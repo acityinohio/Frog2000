@@ -9,6 +9,8 @@
  *   time; at 0 the slice is over.  What takes longer moves "end".
  * - fx_mips.S does what is there often; it uses the same tables, and calls one() for the rest.
  */
+#include "fx_codes.h"
+
 typedef struct {
 	uint32_t go;			/* which DO_ it is; or where it is done in fx_mips.S */
 	union {
@@ -19,23 +21,13 @@ typedef struct {
 enum { U = sizeof(ready_t), LONGEST_ONE = 10 };
 _Static_assert(sizeof(ready_t) == 8, "fx_mips.S counts on it");
 
-/* The byte behind a jump is done, too.  BEYOND: it is in the next 16; OTHER: it needs what comes after it */
-enum { NOP_BEHIND, SIMPLE_BEHIND, CACHE_BEHIND, BEYOND, OTHER_BEHIND };
-
-#define CODES(X) X(slow) X(nop) X(add) X(adc) X(addi) X(adci) X(sub) X(sbc) X(subi) X(cmp) X(and) X(bic) X(andi) X(bici) \
-	X(or) X(xor) X(ori) X(xori) X(merge) X(mult) X(umult) X(multi) X(umulti) X(fmult) X(lmult) X(inc) X(dec) X(move) X(moves) \
-	X(lsr) X(rol) X(asr) X(div2) X(ror) X(swap) X(not) X(sex) X(lob) X(hib) X(stw) X(stb) X(sbk) X(ldw) X(ldb) \
-	X(lms) X(sms) X(imm) X(getb) X(getbh) X(getbl) X(getbs) X(getc) X(color) X(cmode) X(plot) X(romb) X(ramb) \
-	X(inc14) X(dec14) X(move14) X(imm14) \
-	X(then) X(then14) X(link) X(cache) X(stop) X(then15) X(branch) \
-	X(bra) X(bge) X(blt) X(bne) X(beq) X(bpl) X(bmi) X(bcc) X(bcs) X(bvc) X(bvs) X(loop) X(jump) X(jmp) X(jmp15) \
-	X(landed) X(line_end) X(cross) X(crossed)
-/* from then on it matters where they stand; from bra on they jump */
 #define X(name) DO_##name,
 enum { CODES(X) DO_MOST };
 #undef X
 #ifdef FX_MIPS
 extern const uint32_t fx_places[DO_MOST];
+struct slice;
+void fx_mips(struct slice *x, fx_t *state, int (*one)(unsigned what));
 #define GO(what) fx_places[what]
 #else
 #define GO(what) (uint32_t)(what)
@@ -65,13 +57,27 @@ static struct slice {
 	uint32_t mem_mask;
 	uint32_t near;			/* the present code is in the cache */
 	uint32_t to;			/* behind a jump: where to */
-	uint32_t dither, solid, depth, shape;	/* for PLOT: what 303A and CMODE come to */
+	uint32_t dither, solid;		/* for PLOT: what 303A and CMODE come to */
+	const uint8_t *spread;		/* four bytes for each colour */
+	uint32_t deep;			/* 256 colours */
+	ready_t *line[32];		/* for the lines of the cache; NULL: not there, or not known here */
+	ready_t landing[LONGEST_ONE + 1];	/* for the instruction behind a jump; the last ones are DO_landed */
+	uint32_t depth, shape;
 	int32_t cycles;
 	const uint8_t *program;
 	uint32_t program_mask;
-	ready_t *line[32];		/* for the lines of the cache; NULL: not there, or not known here */
-	ready_t landing[LONGEST_ONE + 1];	/* for the instruction behind a jump; the last ones are DO_landed */
 } x;
+#ifdef FX_MIPS
+#define AT(type, name, place) _Static_assert(offsetof(type, name) == place, #name " is elsewhere in fx_codes.h");
+AT(struct slice, pc, X_PC) AT(struct slice, base, X_BASE) AT(struct slice, end, X_END) AT(struct slice, bias, X_BIAS)
+AT(struct slice, res, X_RES) AT(struct slice, cy, X_CY) AT(struct slice, va, X_VA) AT(struct slice, vb, X_VB) AT(struct slice, vr, X_VR)
+AT(struct slice, rom_at, X_ROM_AT) AT(struct slice, ram_at, X_RAM_AT) AT(struct slice, m, X_M) AT(struct slice, data, X_DATA)
+AT(struct slice, data_mask, X_DATA_MASK) AT(struct slice, mem, X_MEM) AT(struct slice, mem_mask, X_MEM_MASK) AT(struct slice, near, X_NEAR)
+AT(struct slice, to, X_TO) AT(struct slice, dither, X_DITHER) AT(struct slice, solid, X_SOLID) AT(struct slice, spread, X_SPREAD)
+AT(struct slice, deep, X_DEEP) AT(struct slice, line, X_LINE) AT(struct slice, landing, X_LANDING)
+AT(fx_t, r, 0) AT(fx_t, colr, FX_COLR) AT(fx_t, por, FX_POR) AT(fx_t, cfgr, FX_CFGR) AT(fx_t, buffer, FX_BUFFER) AT(fx_t, drawn, FX_DRAWN)
+AT(fx_t, where, FX_WHERE) AT(fx_t, dots, FX_DOTS) AT(fx_t, last, FX_LAST) AT(fx_t, cbr, FX_CBR)
+#endif
 static struct { uint32_t key, tag; ready_t e; } both[16];	/* what begins behind a jump and ends where it goes to */
 
 /* ---------------------------------------------------------------- making the code ready */
@@ -262,7 +268,7 @@ jump:	/* of k bytes; behind them comes one that is done in any case */
 		if (b[k] <= 2 && b[k])
 			e.kind = b[k] == 1 ? NOP_BEHIND : CACHE_BEHIND;
 		else if (make(b + k, 1, 0).go == GO(made_what) && made_what && made_what < DO_then)
-			e.kind = SIMPLE_BEHIND;
+			e.kind = i + k < 16 ? SIMPLE_BEHIND : SIMPLE_AWAY;
 	}
 	made_what = what;
 	return e;
@@ -359,8 +365,8 @@ static int slowly(int32_t cycles)
 
 /* ---------------------------------------------------------------- between the state and x */
 
-static uint8_t spread_low[16][4] __attribute__((aligned(4)));	/* a byte for each bit of a colour, in its lowest bit */
-static uint32_t spread(unsigned c) { return *(const uint32_t *)(const void *)spread_low[c & 15]; }
+static uint8_t spread_low[2][16][4] __attribute__((aligned(4)));	/* a byte for each bit of a colour, in its lowest bit; for 4 colours */
+static uint32_t spread(unsigned c) { return ((const uint32_t *)(const void *)x.spread)[c & 15]; }
 
 #define TIME ((int32_t)((uint8_t *)x.pc - x.end))
 #define WAIT(until) do { int32_t t_ = (until) - TIME; if (t_ > 0) x.end -= t_; } while (0)
@@ -388,6 +394,8 @@ static void put(uint32_t a, unsigned paid)
 static void pixels(void)
 {
 	x.depth = planes();
+	x.deep = x.depth == 8;
+	x.spread = spread_low[x.depth == 2][0];
 	x.dither = x.depth != 8 && fx.por & DITHER ? 1 : 0;
 	x.solid = 256u * !!(fx.por & CLEAR) + (x.depth == 2 ? 3 : x.depth == 4 || fx.por & FREEZE ? 15 : 255);
 	x.shape = fx.por & OBJ || (fx.scmr & HEIGHT) == HEIGHT ? 0 : fx.scmr & 0x20 ? 24 : fx.scmr & 4 ? 20 : 16;
@@ -535,7 +543,7 @@ static int jump(unsigned n)
 		b[0] = x.program[a & x.program_mask];
 		if (!x.near || !put_together(b, 1, x.to, a << 16 | x.to, 1))
 			return slow();
-	} else if (kind == BEYOND || (kind == SIMPLE_BEHIND && x.pc + n >= x.base + 16)) {
+	} else if (kind == BEYOND || kind == SIMPLE_AWAY) {
 		if (!one_byte(a, &x.landing[0]))
 			return slow();
 	} else if (kind == SIMPLE_BEHIND)
@@ -631,8 +639,16 @@ static int one(unsigned what)
 			return enter(here());
 		go_to(here());
 		return 0;
-	case DO_landed:				/* what stood behind the jump is done, with what it needed */
+	case DO_landed:				/* what stood behind the jump is done, */
+	case DO_landed_more:			/* with what it needed */
 		return enter(x.to + (uint32_t)(x.pc - x.landing) - 1);
+	case DO_enter:
+		return enter(x.to);
+	case DO_here:				/* what does the program want? */
+		return one(made_with(x.base[16].go == GO(DO_line_end) ? x.base : x.base - 17)->real[x.pc - x.base]);
+	case DO_row:
+		row_out();
+		return 0;
 	case DO_cross:				/* the instruction ends in the next 16 bytes */
 		{
 			struct made *m = made_with(x.base);
@@ -678,7 +694,7 @@ static int one(unsigned what)
 	case DO_then14:
 	case DO_then15:
 		i = (uint32_t)(x.pc - x.base);
-		v = (x.base[16].go == GO(DO_line_end) ? made_with(x.base) : made_with(x.base - 17))->real[i];
+		v = made_with(x.base[16].go == GO(DO_line_end) ? x.base : x.base - 17)->real[i];
 		a = (uint16_t)(x.bias + i + (v == DO_imm || v == DO_lms || v == DO_sms ? is->kind : is->step) / U);
 		if (what == DO_then15 && (TIME + 160 * U >= 0 || !one_byte(a, &x.landing[0]) || (x.near ? !is_there(a) : !(a & 15))))
 			return slow();
@@ -952,7 +968,7 @@ static int one(unsigned what)
 				fx.where = (uint16_t)where;
 			}
 			at = ~at & 7;
-			fx.dots[0] = (fx.dots[0] & ~(0x01010101u << at)) | spread(x.depth == 2 ? c & 3 : c) << at;
+			fx.dots[0] = (fx.dots[0] & ~(0x01010101u << at)) | spread(c) << at;
 			if (x.depth == 8)
 				fx.dots[1] = (fx.dots[1] & ~(0x01010101u << at)) | spread(c >> 4) << at;
 			fx.drawn |= (uint8_t)(1u << at);
@@ -971,11 +987,11 @@ static void fast_begin(void)
 {
 	for (unsigned c = 0; c < 16; c++)
 		for (unsigned p = 0; p < 4; p++)
-			spread_low[c][p] = c >> p & 1;
+			spread_low[0][c][p] = c >> p & 1, spread_low[1][c][p] = p < 2 ? c >> p & 1 : 0;
 	memset(made, 0, sizeof(made));
 	high_mask = cart.size == 0x8000 ? 0x7fff : cart.size & 0xffff ? 0 : 0xffff;
 	for (unsigned i = 1; i <= LONGEST_ONE; i++)
-		x.landing[i].go = GO(DO_landed);
+		x.landing[i].go = GO(i == 1 ? DO_landed : DO_landed_more);
 	all_new();
 }
 /* 0: only the simple version can do it */
@@ -988,7 +1004,7 @@ static int fast_work(int32_t cycles)
 	x.cycles = cycles;
 	if (!resume())
 #ifdef FX_MIPS
-		fx_mips(&x, &fx);
+		fx_mips(&x, &fx, one);
 #else
 		while (!one(x.pc->go))
 			;

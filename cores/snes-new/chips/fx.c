@@ -569,7 +569,10 @@ static int blocked(void)
 /* May the work be interrupted here?  Behind a jump, or where 16 bytes begin that are not in the cache */
 static int stop_here(void) { return jumped || (!(fx.at & 15) && !inside(fx.at)); }
 
-#if defined(CPU_ASM) || defined(FX_FAST)
+#ifdef CPU_ASM
+#define FX_MIPS
+#endif
+#if defined(FX_MIPS) || defined(FX_FAST)
 #include "fx_fast.h"
 #else
 #define FAST(cycles) 0
