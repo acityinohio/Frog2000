@@ -89,7 +89,7 @@
 #                        [noscreen]: a 2 s splash hold nobody can see
 #   m30 launcher-noredraw  the launcher draws only the header after a game
 #                        -> s17: the list is not as before the launch
-#   m37 launcher-idwait  the launcher waits in its main loop until the identity
+#   m43 launcher-idwait  the launcher waits in its main loop until the identity
 #                        cache is written -> s30: taps are lost
 #   m45 launcher-openblind  the launcher reads no button while a list opens
 #                        -> s30 open: taps are lost
@@ -105,7 +105,7 @@
 #   m19 kernel-no0005    vfat rename writes the target entry before it
 #                        removes the source (real launcher) -> s12_powercut
 #                        midwrite: a cut leaves two entries sharing clusters
-#   m37 kernel-no0015    breadcrumbs in the system call path, as in frog2k ->
+#   m44 kernel-no0015    breadcrumbs in the system call path, as in frog2k ->
 #                        os-stray: 1 and 0 at 0x80401090 or 0x80401018
 # Sound driver mutants (one kernel with two sed edits of the driver that
 # os/patches/0007 makes, os/build.sh --extra-patch):
@@ -129,7 +129,7 @@
 # differs from the shipped init by its sed line only.
 # A run whose boot hits the kernel's eret livelock (frogqemu diagnose:
 # "ERET LIVELOCK"; see qemu/probe_bootloop.py) is rerun once and marked.
-# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19/m37 and m41/m42 out (they need
+# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19/m44 and m41/m42 out (they need
 # kernel builds); they then count as NOT-RUN, which fails the run.
 # Results: $OUT/test/mutations.txt.  Exit 0 when every mutation that ran
 # was caught, the control holds, and every required mutation ran.
@@ -240,7 +240,7 @@ PRODUCT="m7-init-reapdisarm m8-init-nodisarm m9-init-nolazytime m10-dev-nofb m11
 m12-init-errbacklight m13-init-sdflag m16-init-sdgrace m17-screen-frog2k m18-screen-litboot
 m20-init-latecard m21-init-sddeadline m22-launcher-nohold m23-launcher-holdalways m24-init-noerrhold
 m25-launcher-nolitfallback m26-init-nobootrecord m27-launcher-logalways m28-launcher-logcreate
-m29-launcher-nohandoff m30-launcher-noredraw m37-launcher-idwait m45-launcher-openblind"
+m29-launcher-nohandoff m30-launcher-noredraw m43-launcher-idwait m45-launcher-openblind"
 any_product=0
 for n in $PRODUCT; do want "$n" && any_product=1; done
 if [ "$any_product" = 1 ] && [ ! -f "$ASD" ]; then
@@ -414,11 +414,11 @@ elif [ "$any_product" = 1 ]; then
 			env FROG2000_ASD="$MUT/m30-launcher-noredraw.asd" FROG2000_LAUNCHER="$MUT/m30-launcher-noredraw" \
 			FROG2000_NAME_SUFFIX=-mut-m30 S17_SYSTEMS=gba S17_BENCH=0 S17_LEGACY=0 S17_STALL=0 python3 "$HERE/qemu/s17_display.py"
 	fi
-	if want m37-launcher-idwait &&
-		lmut m37-launcher-idwait 's/^\tr = ident_flush(L\.list);.*$/\tr = ident_flush(L.list); (void)ident_write_wait(); \/* MUTANT *\//'; then
-		mut m37-launcher-idwait 1 'none of [0-9]+ taps is lost \([1-9]' \
-			env FROG2000_ASD="$MUT/m37-launcher-idwait.asd" FROG2000_LAUNCHER="$MUT/m37-launcher-idwait" \
-			FROG2000_NAME_SUFFIX=-mut-m37 FROG2000_MENUKEYS_CASES=leave python3 "$HERE/qemu/s30_menukeys.py"
+	if want m43-launcher-idwait &&
+		lmut m43-launcher-idwait 's/^\tr = ident_flush(L\.list);.*$/\tr = ident_flush(L.list); (void)ident_write_wait(); \/* MUTANT *\//'; then
+		mut m43-launcher-idwait 1 'none of [0-9]+ taps is lost \([1-9]' \
+			env FROG2000_ASD="$MUT/m43-launcher-idwait.asd" FROG2000_LAUNCHER="$MUT/m43-launcher-idwait" \
+			FROG2000_NAME_SUFFIX=-mut-m43 FROG2000_MENUKEYS_CASES=leave python3 "$HERE/qemu/s30_menukeys.py"
 	fi
 	if want m45-launcher-openblind &&
 		lmut m45-launcher-openblind 's/^\tif (!O\.on)$/\tif (1) \/* MUTANT *\//'; then
@@ -503,7 +503,7 @@ kmut() { # name patch-number reason check-args...
 mkdir -p "$MUT"
 kmut m14-kernel-no0001 0001 'FAIL no SD card poll \(CMD13\)' idle --idle-s 40 --expect-poll-stop yes
 kmut m15-kernel-pre0003 0003 'FAIL no kfault progress' kfault --stall-s 150
-kmut m37-kernel-no0015 0015 'FAIL no word changed by somebody else' stray
+kmut m44-kernel-no0015 0015 'FAIL no word changed by somebody else' stray
 # m19 needs the real launcher (its identity-cache writes): no --placeholder.
 if want m19-kernel-no0005; then
 	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then
