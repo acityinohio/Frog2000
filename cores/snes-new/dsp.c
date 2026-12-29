@@ -229,9 +229,15 @@ static void mix(int k)
 	int t = (int16_t)(sn.dsp.sum[k] * (int8_t)sn.dsp.reg[MVOLL + 16 * k] >> 7);
 
 	t = clamp16(t + (int16_t)(sn.dsp.heard[k] * (int8_t)sn.dsp.reg[EVOLL + 16 * k] >> 7));
-	if (snes_sounds < SOUND_MOST)
-		snes_sound[snes_sounds][k] = (int16_t)(sn.dsp.reg[FLG] & 0x40 ? 0 : t);
+	if (sn.dsp.reg[FLG] & 0x40)
+		t = 0;
 	sn.dsp.sum[k] = 0;
+	if (!k)					/* a picture can end here, and a state be saved */
+		sn.dsp.half_out = (int16_t)t;
+	else if (snes_sounds < SOUND_MOST) {
+		snes_sound[snes_sounds][0] = sn.dsp.half_out;
+		snes_sound[snes_sounds++][1] = (int16_t)t;
+	}
 }
 /* KON and KOFF are looked at in every other sample */
 static void keys(void)
@@ -278,7 +284,7 @@ static void dsp_at(unsigned t)
 		case 23: echo_read(0); break;
 		case 25: echo_read(1); break;
 		case 28: mix(0); break;
-		case 29: mix(1); snes_sounds += snes_sounds < SOUND_MOST; break;
+		case 29: mix(1); break;
 		case 30: echo_write(0); break;
 		case 31:
 			echo_write(1);
