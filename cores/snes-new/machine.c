@@ -25,8 +25,16 @@ snes_t sn;
 #endif
 void (*snes_trace)(void);
 
-static uint8_t *rd_page[2048], *wr_page[2048];	/* 8 KiB each; NULL: registers, or nothing */
-static uint16_t page_mask[2048];		/* a battery memory of 2 or 4 KiB repeats within them */
+/* the memory map; more than one only for a chip that takes the program away many times in a picture: snes_map_view() */
+enum { VIEWS = 4 };
+static struct view {
+	uint8_t *rd[2048], *wr[2048];		/* 8 KiB each; NULL: registers, or nothing */
+	uint16_t mask[2048];			/* a battery memory of 2 or 4 KiB repeats within them */
+} views[VIEWS], *view = views;
+static uint8_t view_made[VIEWS];
+#define rd_page (view->rd)
+#define wr_page (view->wr)
+#define page_mask (view->mask)
 static uint8_t page_clocks[2048];
 
 static uint8_t bus_read(uint32_t a);
@@ -48,7 +56,7 @@ static int irq_waits(void) { return sn.irq_flag | sn.chip_irq; }
 
 /* ---------------------------------------------------------------- the memory map */
 
-static void cpu_map(uint32_t first, uint32_t last), cpu_clocks(void);
+static void cpu_map(uint32_t first, uint32_t last), cpu_clocks(void), cpu_view(unsigned n);
 static void clocks_of_pages(void)
 {
 	/* the upper half of the banks from 80 on, and the banks from C0 on, can be fast */
@@ -69,12 +77,24 @@ static void map_pages(uint32_t first, uint32_t last)
 }
 void snes_map(void)
 {
+	memset(view_made, 0, sizeof(view_made));
 	map_pages(0, 2047);
 	clocks_of_pages();
 	cpu_map(0, 2047);
 }
+void snes_map_view(unsigned n)
+{
+	view = &views[n];
+	cpu_view(n);
+	if (!view_made[n]) {
+		map_pages(0, 2047);
+		cpu_map(0, 2047);
+		view_made[n] = 1;
+	}
+}
 void snes_map_part(uint32_t first, uint32_t last)
 {
+	memset(view_made, 0, sizeof(view_made));
 	map_pages(first >> 13, last >> 13);
 	cpu_map(first >> 13, last >> 13);
 }
@@ -755,6 +775,7 @@ static void cpu_reg_write(unsigned o, uint8_t v)
 	case 0x420d:
 		if ((sn.memsel ^ v) & 1) {
 			sn.memsel = v & 1;
+			memset(view_made, 0, sizeof(view_made));
 			clocks_of_pages();
 			cpu_clocks();
 		}
@@ -886,6 +907,7 @@ static void step(void)
 #else
 static void cpu_map(uint32_t first, uint32_t last) { (void)first; (void)last; }
 static void cpu_clocks(void) { }
+static void cpu_view(unsigned n) { (void)n; }
 static void cpu_frame(void) { }
 #endif
 

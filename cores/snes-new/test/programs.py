@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""programs.py SEED FILE: writes a small random program for the Super NES, for test/programs.sh.
+"""programs.py SEED FILE [chip]: writes a small random program for the Super NES, for test/programs.sh.
 
 It does what the shortcuts of cpu_mips.h look for, in random order, for ever: loops that ask a port or a place in memory
 until the sound processor or an interrupt changes it, WAI with and without interrupts, multiplications and divisions
 with too few and enough instructions behind them, block moves, DMA, HDMA in the middle of simple instructions, and
 writes to the registers that change when things happen.  After each piece it notes in WRAM what the registers were and
-where the beam was, so one clock too many or too few is seen.
+where the beam was, so one clock too many or too few is seen.  With "chip" the cartridge has the chip of test/chip.c, and
+the program uses it in all ways: its registers, its tasks and interrupts, memory and program that go away and come back.
 
 Written from the instruction tables of the W65C816S data sheet and of the SPC700 (SNESdev Wiki), and the register list
 of the same wiki.  No source of an emulator was read for it.
@@ -14,6 +15,7 @@ of the same wiki.  No source of an emulator was read for it.
 import random, sys
 
 rnd = random.Random(int(sys.argv[1]))
+chip = "chip" in sys.argv[3:]
 
 class Code:
     def __init__(self, base):
@@ -258,6 +260,51 @@ def aim():                              # HDMA goes on near its place in the lin
 def dot():                              # HDMA comes at 278; but not in every line there: the loops of aim() would not see the end of a line
     return rnd.randint(0, 255) if rnd.random() < .6 or mode & 0x30 == 0x10 else rnd.randint(262, 300)
 
+# ---- the chip of test/chip.c
+def put(a, v): c.width(1, c.x); c(0xa9, v); c.a16(0x8d, a)
+views = rnd.random() < .4 if chip else 0     # 6004 makes the ready maps void: not in these programs
+def chip_does():
+    v = rnd.randint(0, 127) | (64 if views else 0)
+    put(0x6003, v & ~8 if rnd.random() < .5 else v)
+def chip_task():
+    k, at = rnd.randint(0, 5), rnd.randint(0, 0x1ffd)
+    if k == 1:                          # until the result is there: in the memory, where nobody asks the chip
+        put(0x6005, at); put(0x6006, at >> 8)
+        c.a24(0xaf, 0x700001 + at); c.a24(0x8f, SHOWN); put(0x6001, rnd.randint(0, 200))
+        l = c.new(); c.label(l); c.a24(0xaf, 0x700001 + at); read(c, 0xcd, SHOWN); c.rel(0xf0, l); return
+    if k == 2: c(0x78); put(0x6003, rnd.randint(0, 63) | 1)
+    put(0x6001, rnd.randint(0, 255))
+    if k == 0:
+        l = c.new(); c.label(l); read(c, rnd.choice([0x2c, 0xad]), 0x6000); c.rel(0x30, l)
+    elif k == 2: c(0xcb); c.a24(0xaf, 0x6002) if rnd.random() < .3 else 0; c(0x58)
+    elif k == 3:
+        for _ in range(rnd.randint(0, 40)): simple()
+        c.a24(0xaf, 0x6000)
+def chip_look():
+    c.width(rnd.randint(0, 1), c.x); read(c, 0xad, rnd.choice([0x6000, 0x6001, 0x6001, 0x6002, 0x6005]))
+def chip_code():                        # the program there changes below its own feet
+    if not views or rnd.random() < .1: put(0x6004, rnd.randint(2, 7))
+    c.width(1, c.x); c.a24(0x22, rnd.choice([0x088100, 0x888100]))
+def chip_own_code():
+    put(0x6810, 0xe8); put(0x6811, rnd.choice([0xea, 0x1a, 0xc8])); put(0x6812, 0x60); c.a16(0x20, 0x6810)
+def chip_memory():
+    c.width(rnd.randint(0, 1), rnd.randint(0, 1)); k = rnd.randint(0, 5)
+    if k == 0: c.a24(rnd.choice([0xaf, 0x8f, 0xcf, 0x6f]), rnd.choice([0x046000, 0x056000, 0x846000, 0x856000, 0x700000, 0x400000]) + rnd.randint(0, 0x1fff))
+    elif k == 1: c.a16(rnd.choice([0xee, 0xce, 0x0c, 0x0e, 0x8d, 0x9c, 0xad]), rnd.choice([0x67ff, 0x6800, 0x6abc, 0x6fff, 0x7bfe]))
+    elif k == 2: c.ix(0xa2, rnd.randint(0, 255)); c.a16(rnd.choice([0xbd, 0x9d, 0xfe]), rnd.choice([0x6800, 0x6e01, 0x7400]))
+    elif k == 3: c.a16(rnd.choice([0xee, 0xce, 0x4e]), rnd.choice([0x6001, 0x6004, 0x6005]))
+    elif k == 4: c.a16(rnd.choice([0x8d, 0x9c]), rnd.choice([0x6003, 0x6004, 0x6001]))
+    else: c.ix(0xa2, rnd.randint(0, 100)); c(0xbf, rnd.randint(0, 255), 0x7f, rnd.choice([4, 5, 0x84, 8, 7, 0x40, 0x41]))
+def chip_copy():
+    c.width(1, 0); i = rnd.choice([4, 5]) << 4
+    how, port = rnd.choice([(0, 0x22), (8, 0x22), (0x10, 0x80), (0, 0x80), (1, 0x18), (1, 0x18), (0x80, 0x80), (0x81, 0x39), (0x88, 0x3b)])
+    bank, a = rnd.choice([(0, 0x6800), (0, 0x6001), (0, 0x7000), (4, 0x6100), (5, 0x6100), (0x40, 0x1ff0), (8, 0x8100), (0x41, 0x7f00), (0, 0x9000)])
+    if how & 0x80 and a >= 0x8000: bank, a = 0, 0x6800
+    if port in (0x80,): c.a16(0x9c, 0x2181); c.a16(0x9c, 0x2182); c(0xa9, 1); c.a16(0x8d, 0x2183)
+    put(0x4300 + i, how); put(0x4301 + i, port); c(0xa2, a, a >> 8); c.a16(0x8e, 0x4302 + i); put(0x4304 + i, bank)
+    n = rnd.choice([1, 2, 5, 200, 900, 5000]); n = min(n, 0x700) if how & 0x80 else n
+    c(0xa2, n, n >> 8); c.a16(0x8e, 0x4305 + i); put(0x420b, 1 << (i >> 4))
+
 # ---- the beginning
 c(0x78, 0x18, 0xfb); c.width(0, 0); c(0xa2, 0xff, 0x1f, 0x9a); c(0xa9, 0, 0, 0x5b)
 c(0xa9, 0, 0); [c.a16(0x8d, a) for a in range(0, 0x20, 2)]; c.a24(0x8f, WHERE)
@@ -291,6 +338,9 @@ for i in range(7 + eight):
     c(0xa9, k | (0x40 if indirect else 0)); c.a16(0x8d, 0x4300 + i * 16)
     c(0xa9, port); c.a16(0x8d, 0x4301 + i * 16)
     c.abs(0xa2, 't%d' % i); c.a16(0x8e, 0x4302 + i * 16); c(0xa9, 0x80); c.a16(0x8d, 0x4304 + i * 16); c.a16(0x8d, 0x4307 + i * 16)
+if chip and not eight:                  # a table in the chip
+    put(0x4360, rnd.choice([0, 0x10, 1])); put(0x4361, rnd.choice([0x21, 0x26, 0x32])); c(0xa2, 0, 0x70); c.a16(0x8e, 0x4362); put(0x4364, rnd.choice([0, 0x80]))
+if chip: put(0x6003, rnd.randint(0, 7)); put(0x6001, 200)
 for a, v in ((0x2100, 15), (0x2115, rnd.choice([0x80, 0x80, 0])), (0x2105, rnd.randint(0, 7)), (0x212c, 0x1f), (0x210b, 0x11), (0x4207, first & 255), (0x4208, first >> 8), (0x4209, rnd.randint(0, 220)),
              (0x420a, 0), (0x420d, rnd.randint(0, 1)), (0x420c, hdma), (0x4200, mode)):
     c(0xa9, v); c.a16(0x8d, a)
@@ -299,6 +349,7 @@ if fast: c(0x5c, len(c.b) + 4, (0x8000 + len(c.b) + 4) >> 8, 0x80)
 c.label('again')
 if fast: c(0x4b, 0xab)
 pieces = [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 2 + [ask_memory] * 5 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2
+if chip: pieces += [chip_does] * 7 + [chip_task] * 15 + [chip_look] * 5 + [chip_code] * 4 + [chip_own_code] * 2 + [chip_memory] * 9 + [chip_copy] * 4
 for _ in range(rnd.randint(30, 90)):
     if rnd.random() < .5: c.width(rnd.randint(0, 1), rnd.randint(0, 1))
     if rnd.random() < .2: c(0xea, 0xea)
@@ -308,9 +359,12 @@ for s, port in later:
     c.label(s); c.a16(0xad, port); c(0x60)
 c.label('nmi')
 def handler(seen, flag, turn):          # turn: which bits of TURNED
-    c(0xc2, 0x30, 0x48); c.a24(0xaf, seen); c(0x1a); c.a24(0x8f, seen); c(0xe2, 0x20); c.a24(0xaf, TURNED); c(0x49, turn); c.a24(0x8f, TURNED); c.a24(0xaf, flag); c(0xc2, 0x20, 0x68, 0x40)
+    c(0xc2, 0x30, 0x48); c.a24(0xaf, seen); c(0x1a); c.a24(0x8f, seen); c(0xe2, 0x20); c.a24(0xaf, TURNED); c(0x49, turn); c.a24(0x8f, TURNED)
+    if chip and flag == 0x4211: c.a24(0xaf, 0x6002)
+    c.a24(0xaf, flag); c(0xc2, 0x20, 0x68, 0x40)
 handler(SEEN_NMI, 0x4210, 0x40 if has_irq else 0xc1)
 c.label('irq'); handler(SEEN_IRQ, 0x4211, 0xc1)
+if chip: c.label('own'); handler(SEEN_IRQ, 0x4211, 0x41)
 c.label('spc'); c(*spc)
 for i, t in enumerate(tables):
     c.label('t%d' % i); c(*t)
@@ -321,6 +375,12 @@ rom[0x7fb0:0x8000] = bytes(0x50)
 rom[0x7fc0:0x7fd5] = b'RANDOM PROGRAM       '
 rom[0x7fd5:0x7fe0] = bytes([0x30, 0, 6, 0, 1, 0, 0, 255, 255, 0, 0])
 def vector(at, l): rom[at], rom[at + 1] = c.labels[l] & 255, c.labels[l] >> 8
+if chip:                                # the header names a chip; the part of the program that it moves
+    rom += rnd.randbytes(0x30000)
+    rom[0x7fd6:0x7fd8] = bytes([0x35, 8])
+    for i in range(1, 8):               # at the same place of each: name another one, go on there, come back
+        rom[i * 0x8000 + 0x100:i * 0x8000 + 0x10b] = bytes([0xa9, rnd.randint(1, 7), 0x8f, 0x04, 0x60, 0x00, rnd.choice([0xe8, 0xca, 0x1a, 0xc8]), rnd.choice([0xea, 0x1a, 0xeb]), 0x0a, 0x6b, 0x6b])
+    vector(0x7fe0, 'own')
 vector(0x7fea, 'nmi'); vector(0x7fee, 'irq'); vector(0x7ffa, 'nmi'); vector(0x7ffe, 'irq')
 rom[0x7ffc:0x7ffe] = b'\x00\x80'
 total = sum(rom) & 0xffff
