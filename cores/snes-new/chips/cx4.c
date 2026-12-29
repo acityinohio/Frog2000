@@ -11,15 +11,18 @@
  * docs/snes-lessons.md, "Cx4".  cores/snes9x2005/test/cx4/hg51b.h, a small interpreter of this repository (MIT) that was
  * written for a test.  No source of an emulator was read for it.
  *
+ * A program is done at once when it starts, up to a picture in advance.  The main processor sees that it runs until its
+ * time is over, and gets FF from its memory until then, as on the chip.
+ *
  * What the descriptions leave open, and how it is done here:
  * - Flags.  Results of sums, of logic, of shifts and of 5800 (sign) set N and Z, sums and comparisons C and V, too;
  *   nothing else sets any.  The programs of both games need no more than that.
  * - A shift by more than 24 leaves the number as it is.  No program does it.
- * - The main processor sees the results of a program only when it is over.  On the chip it gets FF from the memory until
- *   then, and so it does here; what the 16 registers give meanwhile is not described: here what they had at the end.
- * - The chip takes the cartridge away from the main processor whenever it reads itself.  Here it never does.  Neither are
- *   the vectors at 7F60-7F7F used instead of those in the cartridge: both games write the same ones there.
- * - Its interrupt is not done: both games switch it off (7F51).  Neither are 7F53-7F5D: the chip can be stopped there.
+ * - What the 16 registers give while a program runs: here what they had at the end.
+ * - An instruction that nobody has described ends the program.  Neither game has one.
+ * And what is not done:
+ * - The chip takes the cartridge away from the main processor whenever it reads itself.  Here it never does.
+ * - Its interrupt: both games switch it off (7F51).  And 7F53-7F5D, with which the chip can be stopped for a while.
  */
 #include <math.h>
 #include <stddef.h>
@@ -220,7 +223,8 @@ static uint32_t turn(uint32_t file, unsigned into)
 	me.now = (uint8_t)into;
 	return 512 * byte_cycles();
 }
-static uint32_t begins(unsigned page) { return in_file(number(BASE, 3)) + page * 512; }
+/* Where it begins in the file.  The lowest 9 bits of the base are left out: then no page lies over the end of the file */
+static uint32_t begins(unsigned page) { return (in_file(number(BASE, 3)) & ~511u) + page * 512; }
 
 #ifdef CPU_ASM			/* the core with its fast parts: they are for the console's processor only */
 #include "cx4_mips.h"
@@ -526,7 +530,7 @@ static int fits(const void *state)
 {
 	const cx4_t *c = state;
 
-	return c->depth < 8 && c->now < 2 && !(c->page >> 15) && c->part < 2000000;
+	return c->depth < 8 && c->now < 2 && !(c->page >> 15) && c->part < 2000000 && !(c->open && c->held[c->now] & 511);
 }
 
 const chip_t chip_cx4 = {

@@ -396,6 +396,7 @@ static void write_name(unsigned o, unsigned v, unsigned pc)
 			a = A;
 		}
 		return;
+	/* the processor may forget one half of a product when the other is written: so it is read before, and written, too */
 	case 0x01: op_s(SRA, X0, v, 8); op_r(MFLO, X1, 0, 0); op_r(MTHI, 0, X0, 0); op_r(MTLO, 0, X1, 0); return;
 	case 0x02: op_r(MFHI, X1, 0, 0); op_r(MTLO, 0, v, 0); op_r(MTHI, 0, X1, 0); return;
 	case 0x0c: op_s(SRL, RAM, v, 8); return;
