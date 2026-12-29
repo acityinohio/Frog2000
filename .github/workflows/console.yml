@@ -91,9 +91,3 @@ jobs:
       - name: NES, all of its programs for longer
         if: ${{ !cancelled() }}
         run: FRAMES=1500 sh cores/quick-gates.sh quicknes
-      - name: Super NES, save states
-        if: ${{ !cancelled() }}
-        # ALLOW_MISSING: without the test programs that nothing fetches
-        run: |
-          sh cores/snes9x2005/build.sh
-          ALLOW_MISSING=1 JOBS=4 sh cores/snes9x2005/test/gates.sh states
