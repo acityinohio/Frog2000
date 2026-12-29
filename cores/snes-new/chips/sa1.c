@@ -194,12 +194,15 @@ static void settle(void)
 	spent = 0;
 	due -= n;
 	s1.left -= n;
-	if (timer_next() <= n)
+	if (timer_next() <= n) {
 		s1.to_sa1 |= SA1_TIMER;
+		idle.round = 0;
+	}
 	s1.timer = (s1.timer + (uint32_t)n) % timer_all();
 	if (s1.dma_left && (s1.dma_left -= n) <= 0) {
 		s1.dma_left = 0;
 		s1.to_sa1 |= SA1_DMA;
+		idle.round = 0;
 	}
 }
 
