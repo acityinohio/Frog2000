@@ -273,9 +273,9 @@ none in what the core computes:
   2.5 % less time, 5 % in the slow scenes.  `-Os` is slower, and so are `-O2`
   or `-Os` for the other files.
 - **A new order** (`layout/gpsp_multicore.order`), from the 90 scenes, the slow
-  ones with more weight.  The old one came from four games.  `layout/train.sh`
-  makes it: `lopt2.c` looks for an offset (address mod 8 KiB, one way of the
-  cache) for each of the 110 functions that run.
+  ones with more weight.  The old one came from four games.
+  `../snes9x2005/layout/icopt/train.sh` makes it: `lopt2.c` looks for an offset
+  (address mod 8 KiB, one way of the cache) for each of the 110 functions that run.
 
 `build.sh` installs the order as `$OUT/cores/gpsp_multicore.order`;
 `bench/link-frogbench.sh` and `player/build.sh` pass it to ld as

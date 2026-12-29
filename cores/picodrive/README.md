@@ -108,9 +108,11 @@ Milliseconds for a frame, **from the model** (`test/speed.sh`, warmup 300,
 
 | ROM | Base | Frog2000 | Change |
 |---|--:|--:|--:|
-| miniplanets_remix_rev04 | 8.41 | 7.34 | -13% |
-| dragons_castle_witch | 7.59 | 6.67 | -12% |
-| sgdk_cube3d | 6.78 | 6.14 | -10% |
+| miniplanets_remix_rev04 | 8.41 | 7.38 | -12% |
+| dragons_castle_witch | 7.59 | 6.89 | -9% |
+| sgdk_cube3d | 6.78 | 6.14 | -9% |
+
+With the order before issue 22 the second was 6.67 and the first 7.34: light scenes had less weight.
 
 A frame that the frontend hides costs 24 to 33 % less (`test/avcost.sh`, warmup 300, 600 frames).
 
@@ -128,42 +130,77 @@ section order. The error is that of the mean over the places.
 The two changes that were tried and not kept (above) were judged with the old,
 wrong cache sizes and were not measured again.
 
-## I-cache order (round 4, performance pass 4, lever P5.5)
+## Slow scenes: an order for the functions and the data
 
-`build.sh` installs `layout/picodrive.order` as `$OUT/cores/picodrive.order`;
+Issue 22.  39 games were run with random buttons for 7200 frames, and the two
+busiest moments of each kept as states: 78 scenes, 13 of them with 12 ms and more
+per frame by the model.  The code is the same; what changed is where things lie
+in the two caches of 16 KiB:
+
+- **The functions.**  The old order came from three games, and its offsets held
+  only in frogbench, not in the player.
+- **The data in `.bss`.**  It had no order.  In four scenes that were looked at,
+  8000 to 10000 of the 9000 to 21000 loads per frame that miss would hit in a
+  cache of the same size with 16 ways: they miss because three or more busy lines
+  share a place.  The chips' registers (`Pico`, `PicoCpuFM68k`, `CZ80`,
+  `ym2612`), the line being drawn (`DefHighCol`) and the tables now keep out of
+  each other's way.
+
+`../snes9x2005/layout/icopt/train.sh picodrive SCENES ORDER` with `DATA=1` makes
+`layout/picodrive.order` from 76 of the 78 scenes (not After Burner 32X, which needs
+three to four times the time of a frame), the slow ones with more weight.
+`lopt2.c` looks for the offsets of the functions, `dopt.c` for those of the data
+(`dtrace.c` writes down every load and store of two frames of each scene).  A
+statement before each function and each section moves it to its offset mod 8 KiB,
+one way of the cache, so the offsets hold in every link, the player's too.  Where
+the stack, the heap and the GOT lie on the console is not known exactly: each
+scene had them at another distance, so that the order does not hang on it.
+
+`build.sh` installs the order as `$OUT/cores/picodrive.order`;
 `bench/link-frogbench.sh` and `player/build.sh` pass it to ld as
-`--section-ordering-file`.  It only moves input sections: the archive is
-unchanged.  (Patch 0004 came later. It changes one function and keeps its size: in
-the device frogbench every other function has the address it had before.)  `ORDER=FILE ./build.sh` uses
-another order, `ORDER=` none; BASELINE and VARIANT builds have none unless
-ORDER is given.
+`--section-ordering-file`.  `ORDER=FILE ./build.sh` uses another order, `ORDER=`
+none; BASELINE and VARIANT builds have none unless ORDER is given.
+`bench/layout/picodrive-frog2000.pins` has the offsets of `DrawLayer.constprop.0`
+and `CZ80`.
 
-Made with `../snes9x2005/layout/icopt/mkicorder.sh` (`CORE=picodrive
-DEVBIN=<pinned device frogbench of the same archive>`, seed 12 of 11 12, 5000
-iterations) on Vectorman, Sonic 2 and Ghouls'n Ghosts (10
-windows of 6 frames in frames 601-2400, weight 1 each).  The offsets are
-absolute: the first unit, `DrawLayer.constprop.0`, lands at 0x14e4 mod 8192
-in the device link, which `bench/layout/picodrive-frog2000.pins` keeps (its
-core `.text` anchor); any change to the code needs a new order and re-pin.
+Speed (4-term device model, core alone, at the addresses of the player; ms per
+frame, 10 frames of each scene, the mean of four places of the stack.  Estimates:
+nothing here was measured on a console):
 
-Gates: frogbench video and audio hash of every Genesis job of the perf job
-list (3 homebrew, 3 commercial ROMs from power-on, 600 + 1800 frames) equal
-to the card's; the qemu player's bench hash equal to headless (Vectorman,
-Sonic 2); device frogbench and player: 0 rdhwr, r2scan clean (ins=6, the
-0002 sites).
+| Scenes | number | before | now | change |
+|---|--:|--:|--:|--:|
+| the order was made from them, 12 ms and more | 13 | 13.8 | 11.4 | -18 % |
+| the order was made from them, less | 63 | 9.6 | 8.7 | -9 % |
+| new ones (other buttons), 12 ms and more | 7 | 14.3 | 11.8 | -17 % |
+| new ones (other buttons), less | 31 | 9.6 | 8.8 | -9 % |
 
-Speed (4-term device model, ms per frame, 300 frames; estimates, not device
-measurements; model error 7.7% rms per frame, and the I-miss term is the least
-certain one: on gpSP Aria of Sorrow the device realised about two thirds of a
-predicted I-miss change):
-
-| Workload | headless before -> after | in-player change (player link ordered, not pinned) |
+| The slowest scenes | before | now |
 |---|--:|--:|
-| Vectorman | 9.78 -> 8.21 (-16.1%) | -1.45 ms |
-| Ghouls'n Ghosts | 4.89 -> 4.38 (-10.4%) | -0.42 ms |
-| Sonic 2 | 6.36 -> 6.06 (-4.7%) | -0.25 ms |
-| homebrew (3 ROMs) | -0.5% to -5.7% | |
+| Sonic Spinball | 17.3 | 15.4 |
+| Mortal Kombat | 16.7 | 13.5 |
+| Mortal Kombat II | 15.3 | 12.2 |
+| Mortal Kombat 3 | 14.9 | 12.2 |
+| Shadowrun | 14.6 | 11.1 |
+| After Burner II | 13.5 | 10.8 |
 
-Nearly all of it is I-misses: Vectorman 16.3 K -> 5.6 K per frame (a fully
-associative cache of the same size takes 5.3 K), Ghouls 5.6 K -> 2.1 K,
-Sonic 2 6.0 K -> 3.8 K.
+Every one of the 114 scenes gains, the least 4 %.  Frames over 16.6 ms: 15 of 760
+before, 4 now; in the new scenes 10 of 380 before, 1 now.  The
+functions alone gave 7 to 10 % in the mean of all scenes, the data about 4 % more.
+
+Tried and not kept:
+
+- `cz80.o` with `-Os` (its one big function is 24.7 KB instead of 29.5): with an order of its
+  own (functions only) 1 % less time on average than `-O3` with its own, but
+  Burning Force got 3 to 4 % slower than before, which no game does with `-O3`.
+- Sorting the sprites only when something changed them, and no call for a write
+  to a line that is drawn already: bit-exact, but only 9 black frames of NBA Jam
+  between title and game gain (24 to 18 ms), 0.1 % in the mean of 19 scenes.  It is
+  on the branch `claude/genesis-fast-sync`.
+
+Memory: 8 KiB more for the player, for the gaps in `.bss`.
+
+Gates: `test/gate.sh`: **GATES PASS**, 17 cartridges.  39 commercial games, 3000
+frames from power-on with random buttons: pictures and sound equal to the core
+before in all of them.  Device frogbench: 0 rdhwr, r2scan clean (ins=6, the 0002
+sites).  The archive did not change (sha256 `ec38cb8858fc94ed...`); device
+frogbench 3067384 bytes `c9f40f29811e302f...`, qemu frogbench `c6ecd29ed9bea693...`.
