@@ -350,6 +350,9 @@ static int job(uint32_t number)
 {
 	unsigned slices = 1 + any(6), start;
 
+	sn.v = (uint16_t)any(262);		/* how long the chip may run ahead also depends on where the picture is */
+	sn.h = (int32_t)any(1364);
+
 	if (one_in(2))
 		out(0x3030, 0);
 	out(0x3034, one_in(3) ? 0x40 + any(4) : one_in(60) ? 0x70 : any(8));
