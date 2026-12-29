@@ -2,7 +2,7 @@
 
 Written only from descriptions of the hardware and from tests, under the MIT licence. **Nothing here goes on the card yet.** The present core is `cores/snes9x2005/`. Whoever works here does not open it; the rules are in issue 37.
 
-Step 2 was the simple version in plain C. It is meant to be right and easy to read, not fast. In step 3 its parts are replaced by assembly, one after the other, and each is checked against it. Two are there: the 65816 (issue 86) and the painter (issue 92). `build.sh` takes the fast ones, `CPU=c PICTURE=c build.sh` the simple ones; pictures, sound and states are the same.
+Step 2 was the simple version in plain C. It is meant to be right and easy to read, not fast. In step 3 its parts are replaced by assembly, one after the other, and each is checked against it. Three are there: the 65816 (issue 86), the painter (issue 92) and the sound (issue 97; it is fast in plain C). `build.sh` takes the fast ones, `CPU=c PICTURE=c SOUND=c build.sh` the simple ones; pictures, sound and states are the same.
 
 | File | What it is |
 |---|---|
@@ -19,16 +19,18 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `spc.h` | the SPC700, one bus access after the other |
 | `apu.c` | the sound side around it: ports, timers, a start-up program of our own, and how it keeps pace with the 65816 |
 | `dsp.c` | the chip that makes the sound: eight voices, envelopes, noise, echo. 32,000 samples a second |
+| `sound.c` | the fast sound side: gives the same as `apu.c` and `dsp.c`, which are in it for what is rare |
 | `libretro.c` | how the player starts a game, runs a picture, saves and loads |
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
-| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter beside the simple one, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
+| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
     bash test/run.sh PETERLEMON SINGLESTEP SINGLESTEP-SPC   # optional clones, see the top of the file
     bash build.sh                       # also gets libretro.h, which the tests of the interface need
     bash test/cpu_mips.sh               # needs qemu (tools/fetch.sh)
     bash test/painter.sh                # half of it needs qemu
+    bash test/both.sh                   # this, too
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
     python3 test/cost.py GAME...        # needs qemu with plugins (tools/pr-qemu.sh)
@@ -107,7 +109,7 @@ Each instruction has its place in a table, and there is a table for each width o
 
 This comparison found two mistakes in the C version, both repaired. When a DMA was started just where HDMA begins in a line, and no channel had HDMA, the processor paused for some clocks for nothing. And when a program changed from 239 to 224 lines after line 225, lines below the picture were drawn, over other memory.
 
-**What it costs** is in the table under "The fast painter": processor, time, DMA, HDMA and registers need 11.5 ms a picture in 27 free games with the 65816 in C and 4.1 ms with it in assembly, 0.4 ms of it in the assembly itself. What is left is the C code around it, mostly because it does not fit into the instruction cache together. Programs with HDMA in every line gain least (`moonbase` 11.4 ms, `kannagi` 12.9 ms, `dizworld` 14.5 ms), and those that ask the sound side again and again gain nothing. That is work for the next parts.
+**What it costs** is in the table under "The fast painter": processor, time, DMA, HDMA and registers need 11.5 ms a picture in 27 free games with the 65816 in C and 2.2 ms with it in assembly, 0.3 ms of it in the assembly itself. What is left is the C code around it, mostly because it does not fit into the instruction cache together. Programs with HDMA in every line gain least (`moonbase` 5.82 ms, `kannagi` 7.30 ms, `dizworld` 9.59 ms). That is work for the next parts.
 
 One known difference: a program that runs on over the end of one memory into another without a jump, at 1FFF, 7FFF or FFFF. The assembly reads on in the first one. No game is known that does it.
 
@@ -125,11 +127,25 @@ One known difference: a program that runs on over the end of one memory into ano
 
 | | simple | fast | simple, 40 games | fast, 40 games |
 |---|--:|--:|--:|--:|
-| picture | 109.1 | 4.6 | 92.5 | 4.2 |
-| processor, time, DMA, HDMA and registers | 11.5 | 4.1 | 20.5 | 13.9 |
-| sound, only in C so far | | 11.3 | | 25.3 |
+| picture | 108.8 | 4.2 | 92.1 | 3.8 |
+| processor, time, DMA, HDMA and registers | 11.5 | 2.2 | 20.4 | 6.1 |
+| sound (see below) | 10.9 | 1.5 | 20.3 | 3.3 |
 
 A plain picture needs 1 to 3 ms, one that mixes two screens 6 to 10. The slowest free ones are `smalltext` (28 ms: 512 dots and interlace in every line), `astrohawk` and `tchouv2` (10 and 9 ms).
+
+## The fast sound
+
+`apu.c` does one cycle after the other, and stops in the middle of an instruction each time the 65816 looks at a port. `sound.c` lets the SPC700 run ahead of the 65816 in whole instructions, up to the end of the picture, until it wants to know what the 65816 has written to a port; what it writes itself carries the cycle in which the 65816 may see it. A loop that only waits is skipped. The sound chip comes behind, up to 64 samples at once, one voice after the other. It notices when the SPC700 writes over a sample that it has not played yet, or reads what the echo has written. The head of the file says more.
+
+**How it was checked**
+
+- `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the final version. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often.
+- `test/gate.sh`, as above.
+- 40 commercial games without an extra chip, which are not in the repository, as above: 1,500 pictures on a computer, 100 in qemu with all fast parts: the same.
+
+**What it costs** is in the table above. Most of the 40 games need 1.5 to 4 ms. More only while a game sends data to the SPC700 and both wait for each other: up to 9.3 ms, before it was 44.
+
+**The sound still has to be heard on a console.** Nothing here was measured or heard there.
 
 ## States and battery saves
 

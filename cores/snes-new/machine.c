@@ -130,6 +130,14 @@ static void joypads_read(void)
 	}
 }
 
+/* The picture is over when line 225 begins, or 240; this one may already be in part over, and lines have 1360 clocks at least */
+uint32_t snes_left(void)
+{
+	int lines = sn.vblank ? (cart.pal ? 312 : 262) - sn.v + 225 : 225 - sn.v;
+
+	return lines > 1 && !sn.frame_done ? (uint32_t)(lines - 1) * 1360 : 0;	/* it is done, but the instruction is not */
+}
+
 static void new_line(void)
 {
 	int len = line_clocks();
@@ -689,6 +697,7 @@ void snes_frame(void)
 	while (!sn.frame_done)
 		step();
 	ppu_finish();
+	apu_finish();
 }
 
 /* everything but the memories; those of the sound side begin anew, too */

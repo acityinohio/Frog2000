@@ -206,6 +206,7 @@ bool retro_unserialize(const void *from, size_t n)
 #ifdef PAINTER
 	painter_new();
 #endif
+	apu_new();
 	snes_alone = 1;
 	snes_sounds = 0;
 	return true;
