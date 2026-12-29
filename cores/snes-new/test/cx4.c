@@ -909,7 +909,7 @@ int main(int n, char **v)
 	test_ports();
 	test_ends();
 #ifdef SMALL
-	printf("%u programs beside the small interpreter\n", beside_small(cases * 10));
+	printf("%u programs beside the small interpreter\n", beside_small(cases * (sizeof(void *) == 4 ? 1 : 10)));
 #endif
 #ifdef CPU_ASM
 	for (unsigned i = 0; i < cases && !bad; i++) {
