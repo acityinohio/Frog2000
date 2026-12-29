@@ -31,8 +31,7 @@
  * - 4807 and 4808 do nothing but keep their value.  A mode above 2 in the directory gives zeros.
  * - 4818 counts as soon as both 4814 and 4815 were written after it, as the wiki reports.  If it asks for it, the offset is
  *   then added, and again each time when 4815 is written after 4814 or the other way round, or 4814 alone if it is an
- *   offset of 8 bits.  A read of 4818 gives its value; "reportedly" it does
- *   something else that nobody knows.
+ *   offset of 8 bits.  A read of 4818 gives its value; "reportedly" it does something else that nobody knows.
  * - The direct reading "reportedly" works only after something other than 0 was written to 4813, or in another way that is
  *   not known.  Here it always works.
  * - Multiplication and division take no time.  Bit 0 of 482E switches to numbers with a sign ("reportedly"), and any write

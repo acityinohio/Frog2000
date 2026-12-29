@@ -25,7 +25,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `libretro.c` | how the player starts a game, runs a picture, saves and loads |
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
-| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
+| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `rare.sh` the chips OBC1, S-RTC, S-DD1 and SPC7110, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
 | `layout/` | the order of the code in memory: `cc.sh` compiles a file and has `cut.py` cut its functions into pieces, `places.txt` says where the pieces lie, `order.py` tells the linker, `train.sh` looks for better places with `place.c` |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
@@ -35,6 +35,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
     bash test/painter.sh                # half of it needs qemu
     bash test/both.sh                   # this, too
     bash test/programs.sh               # needs qemu
+    bash test/rare.sh                   # half of it needs qemu
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
     python3 test/cost.py GAME...        # needs qemu with plugins (tools/pr-qemu.sh)
@@ -43,7 +44,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 
 - libretro.h of [libretro-common](https://github.com/libretro/libretro-common) (MIT): the interface
 - [Fullsnes](https://problemkaputt.de/fullsnes.htm)
-- [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen
+- [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen, S-DD1, SPC7110
 - the instruction tables of the W65C816S data sheet
 - [SingleStepTests/65816](https://github.com/SingleStepTests/65816), [SingleStepTests/spc700](https://github.com/SingleStepTests/spc700) and the programs of [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only to test with. One thing was taken from the lists of the SPC700 tests: in which order an instruction uses the bus
 - [docs/snes-lessons.md](../../docs/snes-lessons.md): what the present core taught us, mostly about the special chips, in plain words and without code (rule 5 of issue 37)
@@ -204,6 +205,29 @@ A chip in the cartridge is one file in `chips/`, connected only through `chip.h`
 
 The core with no chip in the cartridge pays for this only where it is slow already.
 
+### OBC1, S-RTC, S-DD1, SPC7110
+
+Six games have one of these. **Nobody here has one of the six, so none was ever tried**, neither in this core nor on a console with it. All that is said here was tested with programs, pictures and dates of our own.
+
+| Chip | Games | What it does | File |
+| --- | --- | --- | --- |
+| OBC1 | Metal Combat | puts sprites into a table in the battery memory | `obc1.c` |
+| S-RTC | Dai Kaiju Monogatari 2 | a clock with a battery | `srtc.c`, `clocks.c` |
+| S-DD1 | Star Ocean, Street Fighter Alpha 2 | unpacks pictures while a DMA runs | `sdd1.c` |
+| SPC7110 | Far East of Eden Zero, Momotaro Dentetsu Happy, Super Power League 4 | unpacks pictures, reads its own ROM, multiplies and divides; the first game also has a clock, RTC-4513 | `spc7110.c`, `clocks.c` |
+
+The top of each file lists what the descriptions leave open or say in two ways, and what was chosen. If one of the games does not run, look there first. The largest guesses: where the battery memory of Star Ocean lies; the bytes that the SPC7110 leaves out at the beginning; what switches its direct reading on; and a part of its table of 53 lines that the only published example never reaches (lines 15 to 18 and 34 to 38), where a slip of the pen in the description would not be noticed.
+
+**The clocks.** The console has no clock that runs while it is off. So the time in these games goes on only while they are played. The save file gets a time that is one to ten minutes ahead, and a new one every nine minutes: the time never runs backwards, and the card is not written every second.
+
+**The tests:** `test/rare.sh`.
+
+- Each chip over the bus, as a program would use it: about 18,800 checks. The packed pictures come from `sdd1_pack.py` and `spc7110_pack.py`. Those two were written from the descriptions alone, without a look at the C code, so a mistake in reading a description would have to be made twice. The packer for the SPC7110 also gives, byte for byte, the example that Fullsnes prints in all three modes; the example itself is not in this repository. The dates come from Python's calendar.
+- Four small programs that use the chips in every picture: 200 pictures, the sound, the memories and a state are the same on a computer and with the fast core on the console's processor in qemu.
+- `test/rare_mutants.sh`: 116 small mistakes in the four chips; the checks find each of them.
+
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console: 0.42 ms for each KiB that the S-DD1 unpacks, 0.51 ms for the SPC7110. A DMA moves 6.3 KiB at most in a normal pause between two pictures, so at most 2.7 or 3.3 ms a picture. While a game loads with a dark screen it can be more. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: 58 ms for 64 KiB.
+
 ## States and battery saves
 
 - A state is a short head and a copy of the block in `snes.h`: 264,064 bytes and the battery memory. States of the present core cannot be loaded, and the other way round. The head has a number for that, and `build.sh` writes one from 1001 on for the player, which checks it, too.
@@ -232,4 +256,4 @@ The core with no chip in the cartridge pays for this only where it is slow alrea
 - The automatic reading of the controllers always begins at dot 74.5. On the console it moves with every picture.
 - The two dots 153 at which the console misses an interrupt are not done.
 - Picture memory is closed while a line is drawn, as described. The memory of the sprites and of the colours is not closed: the descriptions are vague there.
-- No extra chips yet; the place for them is there (`chip.h`). A game with one is refused, so the player says so instead of showing a black screen. The exception is the clock S-RTC: such a game starts, but finds no clock.
+- Of the extra chips there are OBC1, S-RTC, S-DD1 and SPC7110, none of them tried with a game (see above). A game with another one is refused, so the player says so instead of showing a black screen.
