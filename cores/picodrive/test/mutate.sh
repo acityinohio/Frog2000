@@ -31,6 +31,16 @@
 #     ggpan     the mono mix ignores the sides of the Game Gear's tones
 #               (PicoDrive's own mono) -> gate A must fail on the Game Gear
 #               cartridge of test/mksmsrom.py
+#   and for 0005, gate V must fail on test/mkspritesync.py's cartridge when
+#   the sprites of the last parse are used again after:
+#     spritebit16  a write to the table with address bit 16 set
+#     spritedma    a DMA or VRAM copy         spritefill  a VRAM fill
+#     spritereg5   another sprite table       spriteh40   H40 <-> H32
+#     sprite128k   a write in 128K mode       spriteframe the vblank
+#   or when
+#     spritebank   the second bank of HighPreSpr is not filled
+#     spritelimit  the last line of a sprite is left out
+#     syncline     a write to a line that is not drawn yet does not draw it
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
@@ -66,6 +76,9 @@ for n in $NAMES; do
 	avvsram) R=${ROMS:-$OUT/small/pdgate/colscroll.bin}
 		mkdir -p "$OUT/small/pdgate"
 		python3 -I "$HERE/test/mkcolscroll.py" "$OUT/small/pdgate/colscroll.bin" >/dev/null ;;
+	sprite*|syncline) R=${ROMS:-$OUT/small/pdgate/spritesync.bin}
+		mkdir -p "$OUT/small/pdgate"
+		python3 -I "$HERE/test/mkspritesync.py" "$OUT/small/pdgate/spritesync.bin" >/dev/null ;;
 	*) R=${ROMS:-} ;;
 	esac
 	log=$OUT/small/pdgate/mutate-$n.log

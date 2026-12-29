@@ -1,0 +1,16 @@
+Test-only mutation (spritedma) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/videoport.c
++++ b/pico/videoport.c
+@@ -799,9 +799,6 @@
+   u32 len, method;
+   u32 source;
+ 
+-#ifdef FROGOS_FAST_SYNC
+-  Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
+-#endif
+   PicoVideoFIFOSync(SekCyclesDone()-Pico.t.m68c_line_start);
+   if (pvid->status & SR_DMA) {
+     elprintf(EL_VDPDMA, "Dma overlap, left=%d @ %06x",

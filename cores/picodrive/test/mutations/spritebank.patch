@@ -1,0 +1,15 @@
+Test-only mutation (spritebank) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1227,7 +1227,7 @@
+     max_sprites = SpriteCount;
+     // the other bank gets them too: lines that are not parsed in the next
+     // frame look there again
+-    if (SpriteBanks == 1)
++    if (0)
+       memcpy(pd, HighPreSpr + (HighPreSprBank^0x80)*2, (SpriteCount*2+1) * sizeof(*pd));
+     SpriteBanks = 2;
+   }

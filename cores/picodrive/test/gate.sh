@@ -49,6 +49,8 @@
 #     colscroll test/mkcolscroll.py: 2-cell column vscroll with fine
 #             hscroll on H32/H40/window/interlace lines (DrawLayer's VSRAM
 #             scratch store, held in the savestate: gate E's state check);
+#     spritesync test/mkspritesync.py: VDP writes on nearly every line, and
+#             between them the sprites change in every way there is (0005);
 #     mastersys.sms, gamegear.gg  test/mksmsrom.py: every picture mode of
 #             the Master System, line interrupts, sprites, the paged ROM,
 #             PSG tones; on the Game Gear with each tone on its own side.
@@ -215,9 +217,10 @@ if [ -z "${ROMS:-}" ]; then
 		$PY "$HERE/test/mkvidedge.py" "$W/videdge.bin" >/dev/null
 		$PY "$HERE/test/mkstaticrom.py" "$W/static.bin" >/dev/null
 		$PY "$HERE/test/mkcolscroll.py" "$W/colscroll.bin" >/dev/null
+		$PY "$HERE/test/mkspritesync.py" "$W/spritesync.bin" >/dev/null
 		$PY "$HERE/test/mksmsrom.py" "$W/mastersys.sms" >/dev/null
 		$PY "$HERE/test/mksmsrom.py" "$W/gamegear.gg" >/dev/null
-		ROMS="$ROMS $W/fmclip.bin $W/videdge.bin $W/static.bin $W/colscroll.bin $W/mastersys.sms $W/gamegear.gg"
+		ROMS="$ROMS $W/fmclip.bin $W/videdge.bin $W/static.bin $W/colscroll.bin $W/spritesync.bin $W/mastersys.sms $W/gamegear.gg"
 	fi
 	d=${PR_ROMS:-$FROG2000/build/ext/pr-roms}
 	if [ "${SMS:-1}" = 1 ] && [ -d "$d" ]; then

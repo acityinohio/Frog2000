@@ -1,0 +1,16 @@
+Test-only mutation (sprite128k) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/videoport.c
++++ b/pico/videoport.c
+@@ -458,9 +458,6 @@
+   u32 b = ((a & 2) >> 1) | ((a & 0x400) >> 9) | (a & 0x3FC) | ((a & 0x1F800) >> 1);
+ 
+   ((u8 *)PicoMem.vram)[b] = d;
+-#ifdef FROGOS_FAST_SYNC
+-  Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
+-#endif
+   if (!(u16)((b^SATaddr) & SATmask))
+     Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
+ 

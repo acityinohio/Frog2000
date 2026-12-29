@@ -22,6 +22,11 @@
 #                (default: FROG2000_DEFS); frogbench frogbench-picodrive-<name>.
 #                EXTRA_PATCHES="/abs/x.patch ..." applies scratch patches
 #                after the series (experiments and mutation checks only).
+#   Z80_OPT="-Os"
+#                build cz80.o (the Z80) with this optimisation instead of
+#                -O3: the same instructions run, but its one big function is
+#                24.7 KB instead of 29.5, and the I-cache has 16.  Set for the
+#                default build (below), empty for BASELINE and VARIANT.
 #   NOBENCH=1    skip the frogbench links.
 #
 # Frog2000 defines (each change is behind its own define; with every define
@@ -69,6 +74,14 @@
 #                        tone at full level, whatever side the game chose.
 #                        Genesis and Master System: no change.  The function
 #                        keeps its size, so no other one moves.
+#   -DFROGOS_FAST_SYNC   a game that writes to the VDP while the picture is
+#                        drawn (NBA Jam: 3800 writes per frame) made
+#                        ParseSprites go over all sprites again for every
+#                        line, and called PicoVideoSync for every write.
+#                        Now the sprites of the last parse are used until
+#                        something can have changed them, and a write to a
+#                        line that is drawn already costs no call (0005).
+#                        Bit-exact; test/mkspritesync.py.
 #   Tried and not kept (bit-exact, but below the 3% modelled-cycles bar of
 #   the stream; see the Frog2000 PicoDrive report): an opaque-tile fast path
 #   in DrawTile (-2.1% on dcw, -0.6% on mp) and a register-cached
@@ -101,7 +114,7 @@ fi
 # libretro-common as the frontend's mufrog builds see it ($FRONT/Makefile:378).
 FE_LRC_REV=e2e3eccfd245a04771e6a435320b42234c8cc4d7
 
-FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_MONO_FM -DFROGOS_FAST_FINAL -DFROGOS_AV_ENABLE -DFROGOS_MONO_PSG}
+FROG2000_DEFS=${FROG2000_DEFS--DFROGOS_MONO_FM -DFROGOS_FAST_FINAL -DFROGOS_AV_ENABLE -DFROGOS_MONO_PSG -DFROGOS_FAST_SYNC}
 SERIES=frog2000
 EXTRA=
 if [ "${BASELINE:-0}" = 1 ]; then
@@ -152,10 +165,14 @@ CF="-EL -march=mips32 -mtune=mips32 -mabi=32 -msoft-float -G0 -mabicalls -fPIC -
 -include$SYSROOT/usr/include/wchar.h -include$FRONT/src/mufrog_picodrive_config.h \
 -DDR_MP3_NO_STDIO -DUSE_TREMOR -DEMU_F68K -D_USE_CZ80 -DDRC_SH2 -O3"
 CF_ALL="$CF${DEFS_USED:+ $DEFS_USED}"
+# The Z80 for size.  Z80_OPT= builds it with -O3 like the rest, as BASELINE
+# and VARIANT do.
+if [ "${BASELINE:-0}" = 1 ] || [ -n "${VARIANT:-}" ]; then Z80_OPT=${Z80_OPT:-}
+else Z80_OPT=${Z80_OPT--Os}; fi
 # A tree is reused only when it was built from exactly these inputs (the
 # stamp covers the pin, every patch's bytes and the flags); otherwise it is
 # rebuilt from scratch.  FORCE=1 always rebuilds.
-STAMP=$( { echo "$REV $FE_LRC_REV $CF_ALL"; cat "$FRONT/patches/mufrog/picodrive-no-chd.patch" \
+STAMP=$( { echo "$REV $FE_LRC_REV $CF_ALL${Z80_OPT:+ cz80.o: $Z80_OPT}"; cat "$FRONT/patches/mufrog/picodrive-no-chd.patch" \
 	$PLIST $EXTRA; } | md5sum | cut -c1-32)
 if [ "${FORCE:-0}" != 1 ] && [ -f "$TREE/core.a" ] && [ "$(cat "$TREE/.stamp" 2>/dev/null)" = "$STAMP" ]; then
 	echo "$NAME: tree up to date ($STAMP)"
@@ -165,10 +182,16 @@ tar -C "$SRC" --exclude=.git -cf - . | tar -C "$S" -xf -
 git -C "$DEPS/libretro-common" archive --format=tar "$FE_LRC_REV" include | tar -x -C "$TREE/lrc"
 patch -s -d "$S" -p1 < "$FRONT/patches/mufrog/picodrive-no-chd.patch"
 for p in $PLIST $EXTRA; do patch -s -d "$S" -p1 < "$p"; done
-make -C "$S" -f Makefile.libretro platform=unix STATIC_LINKING=1 STATIC_LINKING_LINK=1 fpic=-fPIC \
-	TARGET="$TREE/core.a" CC="${X}gcc" CXX="${X}g++" AR="${X}ar" \
-	CFLAGS="$CF_ALL" CXXFLAGS="$CF_ALL" PLATFORM_TREMOR=1 NO_CD_MEDIA=1 -j"${JOBS:-2}" \
-	>"$TREE/build.log" 2>&1 || { tail -40 "$TREE/build.log" >&2; exit 1; }
+mk() { # CFLAGS [make arguments]
+	F=$1; shift
+	make -C "$S" -f Makefile.libretro platform=unix STATIC_LINKING=1 STATIC_LINKING_LINK=1 fpic=-fPIC \
+		TARGET="$TREE/core.a" CC="${X}gcc" CXX="${X}g++" AR="${X}ar" \
+		CFLAGS="$F" CXXFLAGS="$F" PLATFORM_TREMOR=1 NO_CD_MEDIA=1 "$@"
+}
+{
+	[ -z "$Z80_OPT" ] || mk "$CF_ALL $Z80_OPT" cpu/cz80/cz80.o
+	mk "$CF_ALL" -j"${JOBS:-2}"
+} >"$TREE/build.log" 2>&1 || { tail -40 "$TREE/build.log" >&2; exit 1; }
 # Our own code must build without warnings (docs/design.md §10); upstream's are not
 # ours.  A warning is ours when the source line gcc quotes under it is one
 # that a Frog2000 patch adds (lines of 6+ characters, preprocessor lines
@@ -204,17 +227,15 @@ RATE=32000
 case " $DEFS_USED " in *" -DFROGOS_MONO_FM "*) CH=mono-dup ;; *) CH=stereo ;; esac
 NOTES=rate-from-option-picodrive_sound_rate,renderer-accurate-RGB565
 case " $DEFS_USED " in *" -DFROGOS_AV_ENABLE "*) NOTES="$NOTES,honours-GET_AUDIO_VIDEO_ENABLE-bit0" ;; esac
-printf 'core=picodrive abi=%s rate=%s opt=-O3 patches=%s name=PicoDrive version=2.05-sf2000 channels=%s defs=%s notes=%s\n' \
-	"$STATE_ABI" "$RATE" "$APPLIED" "$CH" "$(echo $DEFS_USED | tr ' ' ',')" "$NOTES" > "$OUT/cores/$NAME.info"
+printf 'core=picodrive abi=%s rate=%s opt=%s patches=%s name=PicoDrive version=2.05-sf2000 channels=%s defs=%s notes=%s\n' \
+	"$STATE_ABI" "$RATE" "-O3${Z80_OPT:+,cz80.o:$Z80_OPT}" "$APPLIED" "$CH" "$(echo $DEFS_USED | tr ' ' ',')" "$NOTES" > "$OUT/cores/$NAME.info"
 printf '%s\n' "$CF_ALL" > "$OUT/cores/$NAME.flags"
 echo "$NAME: $(stat -c %s "$OUT/cores/$NAME.a") bytes; $(cat "$OUT/cores/$NAME.info")"
 
-# The I-cache layout travels with the archive (round 4, performance pass 4,
-# lever P5.5): the default build installs layout/picodrive.order as
-# $OUT/cores/$NAME.order, which link-frogbench.sh and player/build.sh pass to
-# ld as --section-ordering-file (it only moves input sections: same code).
-# The order is absolute against the device link (frogbench's
-# bench/layout/picodrive-frog2000.pins holds its anchor); see README "I-cache
+# The I-cache layout travels with the archive: the default build installs
+# layout/picodrive.order as $OUT/cores/$NAME.order, which link-frogbench.sh and
+# player/build.sh pass to ld as --section-ordering-file (it only moves input
+# sections: same code).  Its offsets hold in every link; see README "I-cache
 # order".  ORDER=FILE uses another order, ORDER= none; BASELINE and VARIANT
 # builds have none unless ORDER is given.
 if [ -n "${ORDER+set}" ]; then ORD=$ORDER

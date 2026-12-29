@@ -1,0 +1,15 @@
+Test-only mutation (spritelimit) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1241,7 +1241,7 @@
+ #ifdef FROGOS_FAST_SYNC
+     if (known) {
+       sy = SpriteRows[u][0];
+-      if (sy > max_lines || SpriteRows[u][1] < first_line)
++      if (sy > max_lines || SpriteRows[u][1] <= first_line+1)
+         continue;
+       code = pd[2*u];
+       width = code>>28;

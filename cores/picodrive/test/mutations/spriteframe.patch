@@ -1,0 +1,16 @@
+Test-only mutation (spriteframe) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -2208,9 +2208,6 @@
+     est->rendstatus |= PDRAW_SKIP_FRAME;
+   if (sprep | skipped)
+     est->rendstatus |= PDRAW_PARSE_SPRITES;
+-#ifdef FROGOS_FAST_SYNC
+-  est->rendstatus |= PDRAW_NEW_SPRITES;
+-#endif
+ #ifdef FROGOS_AV_ENABLE
+   // frog2000: the first drawn frame after no-draw frames repaints every line,
+   // as lines the renderer would reuse were not converted into the buffer

@@ -1,0 +1,281 @@
+Frog2000: less work for a write in the middle of the picture (FROGOS_FAST_SYNC, on by default)
+
+A game that writes to the VDP while the picture is drawn makes PicoDrive
+draw up to that line first (PicoVideoSync).  NBA Jam does this on every line
+in some scenes, with about 3800 writes per frame, and then two things cost
+much more than the drawing:
+
+- ParseSprites ran again for every line, over all sprites of the SAT, from
+  the first change of the frame on: 942 000 instructions per frame instead
+  of 77 000.  Now PDRAW_NEW_SPRITES says whether the SAT may differ from the
+  one of the last parse.  If not, the sprites of the last parse are used
+  again (HighPreSpr, and SpriteRows with the lines of each one), and only
+  the lists of the new lines are made.  The flag is set by everything that
+  can change the result of the first half: a write into the SAT (also one
+  with address bit 16 set, which changes the VRAM and not the SAT cache), any
+  DMA or fill, 128K mode, registers 5 and 6, H32/H40, a loaded state, and the
+  start of a frame.  Registers that only matter for the second half (shadow
+  and highlight, display on/off) are read each time as before.
+- PicoVideoSync was called for every write, also if the line was drawn
+  already.  Now the data port looks first whether the call would do nothing.
+
+The lists and the picture are the same bit by bit (test/mkspritesync.py,
+test/gate.sh).  Nothing of this is in the savestate.
+
+Part of PicoDrive, licensed under the terms of the MAME license (see
+COPYING in the PicoDrive tree); this patch carries the same licence.
+
+--- a/pico/draw.c
++++ b/pico/draw.c
+@@ -1174,9 +1174,22 @@
+ // Index + 0  :    hhhhvvvv -lllllll yyyyyyyy yyyyyyyy // v/h size, link, y
+ // Index + 4  :    xxxxxxxx xxxxxxxx pccvhnnn nnnnnnnn // x+8, prio, palette, flip, tile
+ 
++#ifdef FROGOS_FAST_SYNC
++// frog2000: first and last+1 line of the sprites of the last full parse, in
++// the order of their links, how many there are, and in how many banks
++static s16 SpriteRows[80][2];
++static int SpriteCount, SpriteBanks;
++#endif
++
+ // Sprite parsing 1 line in advance: determine sprites on line by Y pos
+ static NOINLINE void ParseSprites(int max_lines, int limit)
+ {
++#ifdef FROGOS_FAST_SYNC
++  // frog2000: a game that writes to the VDP in the middle of the picture gets
++  // here for every line. As long as nobody touched the SAT, the sprites of the
++  // last full parse are the right ones, and only the lines are new.
++  int known = !(Pico.est.rendstatus & PDRAW_NEW_SPRITES);
++#endif
+   const struct PicoEState *est=&Pico.est;
+   const struct PicoVideo *pvid=&est->Pico->video;
+   int u,link=0,sh;
+@@ -1209,11 +1222,35 @@
+   for (u = first_line; u <= max_lines; u++)
+     *((int *)&HighLnSpr[u][0]) = 0;
+ 
++#ifdef FROGOS_FAST_SYNC
++  if (known) {
++    max_sprites = SpriteCount;
++    // the other bank gets them too: lines that are not parsed in the next
++    // frame look there again
++    if (SpriteBanks == 1)
++      memcpy(pd, HighPreSpr + (HighPreSprBank^0x80)*2, (SpriteCount*2+1) * sizeof(*pd));
++    SpriteBanks = 2;
++  }
++#endif
++
+   for (u = 0; u < max_sprites && link < max_sprites; u++)
+   {
+     u32 *sprite;
+     int code, code2, sx, sy, hv, height, width;
+ 
++#ifdef FROGOS_FAST_SYNC
++    if (known) {
++      sy = SpriteRows[u][0];
++      if (sy > max_lines || SpriteRows[u][1] < first_line)
++        continue;
++      code = pd[2*u];
++      width = code>>28;
++      height = (code>>24)&7;
++      code2 = pd[2*u+1];
++      sx = code2>>16;
++      goto onscreen;
++    }
++#endif
+     sprite=(u32 *)(PicoMem.vram+((table+(link<<2))&0x7ffc)); // Find sprite
+ 
+     // parse sprite info. the 1st half comes from the VDPs internal cache,
+@@ -1228,7 +1265,16 @@
+     sx = (code2>>16)&0x1ff;
+     sx -= 0x78; // Get X coordinate + 8
+ 
++#ifdef FROGOS_FAST_SYNC
++    SpriteRows[u][0] = sy;
++    SpriteRows[u][1] = sy + (height<<3);
++    SpriteCount = u+1;
++#endif
++
+     if (sy <= max_lines && sy + (height<<3) >= first_line) // sprite onscreen (y)?
++#ifdef FROGOS_FAST_SYNC
++onscreen:
++#endif
+     {
+       int entry, y, w, sx_min, onscr_x, maybe_op = 0;
+       // omit look-ahead line if sprite parsing limit reached
+@@ -1239,7 +1285,11 @@
+       if (sh && (code2 & 0x6000) == 0x6000)
+         maybe_op = SPRL_MAY_HAVE_OP;
+ 
++#ifdef FROGOS_FAST_SYNC
++      entry = u | ((code2>>8)&0x80);
++#else
+       entry = (((pd - HighPreSpr) / 2) & 0x7f) | ((code2>>8)&0x80);
++#endif
+       y = (sy >= first_line) ? sy : first_line;
+       for (; y < sy + (height<<3) && y <= last_line; y++)
+       {
+@@ -1281,6 +1331,10 @@
+       }
+     }
+ 
++#ifdef FROGOS_FAST_SYNC
++    if (known)
++      continue;
++#endif
+     *pd++ = (width<<28)|(height<<24)|(link<<16)|((u16)sy);
+     *pd++ = (sx<<16)|((u16)code2);
+ 
+@@ -1288,6 +1342,9 @@
+     link=(code>>16)&0x7f;
+     if (!link) break; // End of sprites
+   }
++#ifdef FROGOS_FAST_SYNC
++  if (!known)
++#endif
+   *pd = 0;
+ 
+   // fetching sprite pixels isn't done while display is disabled during HBLANK
+@@ -1322,6 +1379,11 @@
+ #endif
+ 
+   HighPreSprBank ^= 0x80;
++#ifdef FROGOS_FAST_SYNC
++  if (!known)
++    SpriteBanks = 1;
++  Pico.est.rendstatus &= ~PDRAW_NEW_SPRITES;
++#endif
+ }
+ 
+ #ifndef _ASM_DRAW_C
+@@ -2146,6 +2208,9 @@
+     est->rendstatus |= PDRAW_SKIP_FRAME;
+   if (sprep | skipped)
+     est->rendstatus |= PDRAW_PARSE_SPRITES;
++#ifdef FROGOS_FAST_SYNC
++  est->rendstatus |= PDRAW_NEW_SPRITES;
++#endif
+ #ifdef FROGOS_AV_ENABLE
+   // frog2000: the first drawn frame after no-draw frames repaints every line,
+   // as lines the renderer would reuse were not converted into the buffer
+--- a/pico/pico.h
++++ b/pico/pico.h
+@@ -278,6 +278,7 @@
+ #define PDRAW_SOFTSCALE    (1<<15) // H32 upscaling
+ #define PDRAW_SYNC_NEEDED  (1<<16) // redraw needed
+ #define PDRAW_SYNC_NEXT    (1<<17) // redraw next frame
++#define PDRAW_NEW_SPRITES  (1<<18) // frog2000: SAT may differ from last parse
+ extern int rendstatus_old;
+ extern int rendlines;
+ 
+--- a/pico/pico_int.h
++++ b/pico/pico_int.h
+@@ -969,6 +969,13 @@
+ {
+   PicoMem.vram [(u16)a >> 1] = d;
+ 
++#ifdef FROGOS_FAST_SYNC
++  // frog2000: with address bit 16 set a write still gets into the SAT, but
++  // not into the cache, and it doesn't count as dirty
++  if ((u16)((a^SATaddr) & SATmask))
++    return;
++  Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
++#endif
+   if (((a^SATaddr) & SATmask) == 0)
+     UpdateSAT(a, d);
+ }
+--- a/pico/videoport.c
++++ b/pico/videoport.c
+@@ -458,6 +458,9 @@
+   u32 b = ((a & 2) >> 1) | ((a & 0x400) >> 9) | (a & 0x3FC) | ((a & 0x1F800) >> 1);
+ 
+   ((u8 *)PicoMem.vram)[b] = d;
++#ifdef FROGOS_FAST_SYNC
++  Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
++#endif
+   if (!(u16)((b^SATaddr) & SATmask))
+     Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
+ 
+@@ -711,6 +714,9 @@
+   int source;
+   int len, l;
+ 
++#ifdef FROGOS_FAST_SYNC
++  Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
++#endif
+   len = GetDmaLength();
+   elprintf(EL_VDPDMA, "DmaFill len %i inc %i [%u]", len, inc, SekCyclesDone());
+ 
+@@ -793,6 +799,9 @@
+   u32 len, method;
+   u32 source;
+ 
++#ifdef FROGOS_FAST_SYNC
++  Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
++#endif
+   PicoVideoFIFOSync(SekCyclesDone()-Pico.t.m68c_line_start);
+   if (pvid->status & SR_DMA) {
+     elprintf(EL_VDPDMA, "Dma overlap, left=%d @ %06x",
+@@ -881,6 +890,27 @@
+     Pico.est.rendstatus |= PDRAW_SYNC_NEEDED;
+ }
+ 
++#ifdef FROGOS_FAST_SYNC
++// frog2000: PicoVideoSync for a data port write, without the call if it would
++// do nothing: all lines up to here are drawn, its flags are set already and
++// no display on/off event is waiting.
++static inline void VideoSyncWrite(int skip)
++{
++  int lines = Pico.video.reg[1]&0x08 ? 240 : 224;
++  int last = Pico.m.scanline - skip;
++  int need = PDRAW_SYNC_NEEDED|PDRAW_SYNC_NEXT;
++
++  if (last >= lines)
++    last = lines-1, need = PDRAW_SYNC_NEEDED;
++  if ((Pico.est.rendstatus & need) == need && Pico.est.DrawScanline > last &&
++      (unsigned)linedisabled > last && (unsigned)lineenabled > last)
++    return;
++  PicoVideoSync(skip);
++}
++#else
++#define VideoSyncWrite PicoVideoSync
++#endif
++
+ PICO_INTERNAL_ASM void PicoVideoWrite(u32 a,unsigned short d)
+ {
+   struct PicoVideo *pvid=&Pico.video;
+@@ -908,7 +938,7 @@
+       // in contrast, CRAM writes would have an immediate effect on the current
+       // pixel, so sync can be closer to start of actual image data
+       static int skip_offs[] = { 30, 103, 13 }; // vram, cram (toy story), vsram (chaekopan)
+-      PicoVideoSync(InHblank(skip_offs[pvid->type>>1]));
++      VideoSyncWrite(InHblank(skip_offs[pvid->type>>1]));
+     }
+ 
+     if (!(PicoIn.opt&POPT_DIS_VDP_FIFO))
+@@ -997,14 +1027,14 @@
+             goto update_irq;
+           case 0x05:
+           case 0x06:
+-            if (d^dold) Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
++            if (d^dold) Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES|PDRAW_NEW_SPRITES;
+             break;
+           case 0x0c:
+             // renderers should update their palettes if sh/hi mode is changed
+             if ((d^dold)&8) Pico.m.dirtyPal = 1;
+             if ((d^dold)&1) {
+               PicoVideoFIFOMode(pvid->reg[1]&0x40, d & 1);
+-              Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
++              Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES|PDRAW_NEW_SPRITES;
+             }
+             break;
+           default:
+@@ -1273,7 +1303,7 @@
+     ((u16 *)VdpSATCache)[l*2 + 1] = PicoMem.vram[(addr>>1) + 1];
+   }
+ 
+-  Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
++  Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES|PDRAW_NEW_SPRITES;
+ }
+ 
+ #include <stddef.h>

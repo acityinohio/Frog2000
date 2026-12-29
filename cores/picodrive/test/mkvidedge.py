@@ -111,12 +111,8 @@ def colour(r, g, b):
     return ((b & 7) << 9) | ((g & 7) << 5) | ((r & 7) << 1)
 
 
-def main():
-    out = sys.argv[1]
-    opts = dict(a[2:].split('=', 1) for a in sys.argv[2:] if a.startswith('--'))
-    F = int(opts.get('frames', 96))
-
-    # ---- the 68000 interpreter ----
+def interpreter():
+    """the 68000 code that plays a Script, and where the table's address goes"""
     a = Asm(0x200)
     a.w(0x46FC, 0x2700)                    # move.w #$2700,sr
     a.w(0x43F9); a.l(CTRL)                 # lea CTRL,a1
@@ -147,6 +143,61 @@ def main():
     a.w(0xD1C1)                            # adda.l d1,a0
     a.br(0x6000, 'loop')
     a.resolve()
+    return a, tbl_fix1, tbl_fix2
+
+
+def cartridge(out, title, words, ramp):
+    """writes OUT: the interpreter, the script and, for DMA, RAMP (bytes).
+    ctrl words 0x95LL 0x96HH 0x9700 in a row become the address of RAMP's
+    word HHLL."""
+    a, tbl_fix1, tbl_fix2 = interpreter()
+    # layout: code @0x200, table after code (word aligned), DMA source after
+    table = 0x200 + len(a.code)
+    table = (table + 1) & ~1
+    tbl = bytearray()
+    for x in words:
+        tbl += struct.pack('>H', x & 0xffff)
+    dmasrc = (table + len(tbl) + 0x1ff) & ~0x1ff
+    # patch DMA source registers (0x9500/0x9600/0x9700 ctrl words)
+    srcw = dmasrc >> 1
+    i = 0
+    while i < len(words):
+        if words[i] == 2 and words[i + 1] >> 8 == 0x95 and i + 5 < len(words) and \
+                words[i + 3] >> 8 == 0x96 and words[i + 5] == 0x9700:
+            at = srcw + (words[i + 3] & 0xff) * 256 + (words[i + 1] & 0xff)
+            struct.pack_into('>H', tbl, (i + 1) * 2, 0x9500 | (at & 0xff))
+            struct.pack_into('>H', tbl, (i + 3) * 2, 0x9600 | ((at >> 8) & 0xff))
+            struct.pack_into('>H', tbl, (i + 5) * 2, 0x9700 | ((at >> 16) & 0x7f))
+            i += 6
+            continue
+        i += 2 if words[i] in (1, 2, 3) else 3 if words[i] == 0 else 1
+    size = dmasrc + len(ramp)
+    size = max(0x20000, 1 << (size - 1).bit_length())
+    rom = bytearray(size)
+    struct.pack_into('>II', rom, 0, 0x00FFFE00, 0x200)
+    for v in range(2, 64):
+        struct.pack_into('>I', rom, v * 4, 0x200)
+    hdr = {0x100: b'SEGA MEGA DRIVE ', 0x110: b'(C)FROG 2026.DEC',
+           0x120: title.ljust(48), 0x150: title.ljust(48),
+           0x180: b'GM 00000000-00', 0x190: b'J'.ljust(16), 0x1F0: b'JUE'.ljust(16)}
+    for off, b in hdr.items():
+        rom[off:off + len(b)] = b
+    struct.pack_into('>IIII', rom, 0x1A0, 0, len(rom) - 1, 0xFF0000, 0xFFFFFF)
+    code = a.code
+    struct.pack_into('>I', code, tbl_fix1, table)
+    struct.pack_into('>I', code, tbl_fix2, table)
+    rom[0x200:0x200 + len(code)] = code
+    rom[table:table + len(tbl)] = tbl
+    rom[dmasrc:dmasrc + len(ramp)] = ramp
+    with open(out, 'wb') as fo:
+        fo.write(rom)
+    print(f"{out}: code={len(code)} table={len(tbl)} @%06x dmasrc=%06x size={len(rom)}" % (table, dmasrc))
+
+
+def main():
+    out = sys.argv[1]
+    opts = dict(a[2:].split('=', 1) for a in sys.argv[2:] if a.startswith('--'))
+    F = int(opts.get('frames', 96))
 
     # ---- the VDP script ----
     s = Script()
@@ -295,49 +346,10 @@ def main():
         s.wait(0xE0)
     s.jump(loop)
 
-    words = s.s
-    # layout: code @0x200, table after code (word aligned), DMA source after
-    table = 0x200 + len(a.code)
-    table = (table + 1) & ~1
-    tbl = bytearray()
-    for x in words:
-        tbl += struct.pack('>H', x & 0xffff)
-    dmasrc = (table + len(tbl) + 0x1ff) & ~0x1ff
-    # patch DMA source registers (0x9500/0x9600/0x9700 ctrl words)
-    srcw = dmasrc >> 1
-    i = 0
-    while i < len(words):
-        if words[i] == 2 and words[i + 1] == 0x9500 and i + 5 < len(words) and words[i + 3] == 0x9600:
-            struct.pack_into('>H', tbl, (i + 1) * 2, 0x9500 | (srcw & 0xff))
-            struct.pack_into('>H', tbl, (i + 3) * 2, 0x9600 | ((srcw >> 8) & 0xff))
-            struct.pack_into('>H', tbl, (i + 5) * 2, 0x9700 | ((srcw >> 16) & 0x7f))
-            i += 6
-            continue
-        i += 2 if words[i] in (1, 2, 3) else 3 if words[i] == 0 else 1
     ramp = bytearray()
     for k in range(DMALEN + 16):
         ramp += struct.pack('>H', colour(k, k >> 3, k >> 6))
-    size = dmasrc + len(ramp)
-    size = max(0x20000, 1 << (size - 1).bit_length())
-    rom = bytearray(size)
-    struct.pack_into('>II', rom, 0, 0x00FFFE00, 0x200)
-    for v in range(2, 64):
-        struct.pack_into('>I', rom, v * 4, 0x200)
-    hdr = {0x100: b'SEGA MEGA DRIVE ', 0x110: b'(C)FROG 2026.DEC',
-           0x120: b'FROG2000 VDP EDGE TEST'.ljust(48), 0x150: b'FROG2000 VDP EDGE TEST'.ljust(48),
-           0x180: b'GM 00000000-00', 0x190: b'J'.ljust(16), 0x1F0: b'JUE'.ljust(16)}
-    for off, b in hdr.items():
-        rom[off:off + len(b)] = b
-    struct.pack_into('>IIII', rom, 0x1A0, 0, len(rom) - 1, 0xFF0000, 0xFFFFFF)
-    code = a.code
-    struct.pack_into('>I', code, tbl_fix1, table)
-    struct.pack_into('>I', code, tbl_fix2, table)
-    rom[0x200:0x200 + len(code)] = code
-    rom[table:table + len(tbl)] = tbl
-    rom[dmasrc:dmasrc + len(ramp)] = ramp
-    with open(out, 'wb') as fo:
-        fo.write(rom)
-    print(f"{out}: code={len(code)} table={len(tbl)} @%06x dmasrc=%06x size={len(rom)}" % (table, dmasrc))
+    cartridge(out, b'FROG2000 VDP EDGE TEST', s.s, ramp)
 
 
 if __name__ == '__main__':

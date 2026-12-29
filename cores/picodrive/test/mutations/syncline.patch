@@ -1,0 +1,15 @@
+Test-only mutation (syncline) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/videoport.c
++++ b/pico/videoport.c
+@@ -902,7 +902,7 @@
+ 
+   if (last >= lines)
+     last = lines-1, need = PDRAW_SYNC_NEEDED;
+-  if ((Pico.est.rendstatus & need) == need && Pico.est.DrawScanline > last &&
++  if ((Pico.est.rendstatus & need) == need && Pico.est.DrawScanline >= last &&
+       (unsigned)linedisabled > last && (unsigned)lineenabled > last)
+     return;
+   PicoVideoSync(skip);

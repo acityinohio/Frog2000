@@ -1,0 +1,15 @@
+Test-only mutation (spriteh40) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/videoport.c
++++ b/pico/videoport.c
+@@ -1034,7 +1034,7 @@
+             if ((d^dold)&8) Pico.m.dirtyPal = 1;
+             if ((d^dold)&1) {
+               PicoVideoFIFOMode(pvid->reg[1]&0x40, d & 1);
+-              Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES|PDRAW_NEW_SPRITES;
++              Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
+             }
+             break;
+           default:

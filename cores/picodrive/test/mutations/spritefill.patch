@@ -1,0 +1,16 @@
+Test-only mutation (spritefill) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/videoport.c
++++ b/pico/videoport.c
+@@ -714,9 +714,6 @@
+   int source;
+   int len, l;
+ 
+-#ifdef FROGOS_FAST_SYNC
+-  Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
+-#endif
+   len = GetDmaLength();
+   elprintf(EL_VDPDMA, "DmaFill len %i inc %i [%u]", len, inc, SekCyclesDone());
+ 

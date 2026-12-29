@@ -1,0 +1,15 @@
+Test-only mutation (spritebit16) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/pico_int.h
++++ b/pico/pico_int.h
+@@ -972,7 +972,7 @@
+ #ifdef FROGOS_FAST_SYNC
+   // frog2000: with address bit 16 set a write still gets into the SAT, but
+   // not into the cache, and it doesn't count as dirty
+-  if ((u16)((a^SATaddr) & SATmask))
++  if ((a^SATaddr) & SATmask)
+     return;
+   Pico.est.rendstatus |= PDRAW_NEW_SPRITES;
+ #endif

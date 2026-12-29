@@ -1,0 +1,15 @@
+Test-only mutation (spritereg5) of the Frog2000-patched PicoDrive tree for
+test/mutate.sh: the gates must fail on it.  Never shipped.  Same licence as
+the file it changes (PicoDrive: MAME license).
+
+--- a/pico/videoport.c
++++ b/pico/videoport.c
+@@ -1027,7 +1027,7 @@
+             goto update_irq;
+           case 0x05:
+           case 0x06:
+-            if (d^dold) Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES|PDRAW_NEW_SPRITES;
++            if (d^dold) Pico.est.rendstatus |= PDRAW_DIRTY_SPRITES;
+             break;
+           case 0x0c:
+             // renderers should update their palettes if sh/hi mode is changed
