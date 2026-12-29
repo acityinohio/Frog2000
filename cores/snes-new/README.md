@@ -221,7 +221,7 @@ Seven games have one of these. **Nobody here has one of the seven, so none was e
 | S-DD1 | Star Ocean, Street Fighter Alpha 2 | unpacks pictures while a DMA runs | `sdd1.c` |
 | SPC7110 | Far East of Eden Zero, Momotaro Dentetsu Happy, Super Power League 4 | unpacks pictures, reads its own ROM, multiplies and divides; the first game also has a clock, RTC-4513 | `spc7110.c`, `clocks.c` |
 
-The top of each file lists what the descriptions leave open or say in two ways, and what was chosen. If one of the games does not run, look there first. The largest guesses: where the battery memory of Star Ocean lies; the bytes that the SPC7110 leaves out at the beginning; what switches its direct reading on; and a part of its table of 53 lines that the only published example never reaches (lines 15 to 18 and 34 to 38), where a slip of the pen in the description would not be noticed.
+The top of each file lists what the descriptions leave open or say in two ways, and what was chosen. If one of the games does not run, look there first. The largest guesses: where the battery memory of Star Ocean lies; the bytes that the SPC7110 leaves out at the beginning; what switches its direct reading on; and a part of its table of 53 lines that the only published example never reaches (counted from 0, lines 15 to 18 and 34 to 38, and where six more lead to: 5, 14, 20 and 33 after a usual bit, 5 and 41 after an unusual one), where a slip of the pen in the description would not be noticed.
 
 **The clocks.** The console has no clock that runs while it is off. So the time in these games goes on only while they are played. The save file gets a time that is one to ten minutes ahead, and a new one every nine minutes: the time never runs backwards, and the card is not written every second.
 
@@ -229,9 +229,9 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 
 - Each chip over the bus, as a program would use it: about 18,900 checks. The packed pictures come from `sdd1_pack.py` and `spc7110_pack.py`. Those two were written from the descriptions alone, without a look at the C code, so a mistake in reading a description would have to be made twice. The packer for the SPC7110 also gives, byte for byte, the example that Fullsnes prints in all three modes; the example itself is not in this repository. The dates come from Python's calendar.
 - Four small programs that use the chips in every picture: 200 pictures, the sound, the memories and a state are the same on a computer and with the fast core on the console's processor in qemu.
-- `test/rare_mutants.sh`: 130 small mistakes in the four chips; the checks find each of them.
+- `test/rare_mutants.sh`: 144 small mistakes in the four chips; the checks find each of them.
 
-**What it costs**, from the model in `docs/hardware.md`, not measured on a console: 0.42 ms for each KiB that the S-DD1 unpacks, 0.51 ms for the SPC7110. A DMA moves 6.3 KiB at most in a normal pause between two pictures, so at most 2.7 or 3.3 ms a picture. While a game loads with a dark screen it can be more. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: up to 58 ms for 64 KiB.
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console, with made-up tiles: for each KiB 0.35 to 0.45 ms with the S-DD1 and 0.5 to 0.75 ms with the SPC7110; data that hardly packs take up to twice as long. A DMA moves 6.0 KiB at most in a normal pause between two pictures at 60 Hz, so that is 2 to 4.5 ms a picture, 7 at worst. At 50 Hz, or while a game loads with a dark screen, more can be moved. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: 30 to 70 ms for 64 KiB. No game is known to do that.
 
 ## States and battery saves
 
@@ -261,4 +261,5 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 - The automatic reading of the controllers always begins at dot 74.5. On the console it moves with every picture.
 - The two dots 153 at which the console misses an interrupt are not done.
 - Picture memory is closed while a line is drawn, as described. The memory of the sprites and of the colours is not closed: the descriptions are vague there.
+- A program that goes on where no memory is reads what was last on the bus. The fast core does not know that byte when it comes there from plain memory. A random program found it by running wild; no game is known that does it.
 - Of the extra chips there are OBC1, S-RTC, S-DD1 and SPC7110, none of them tried with a game (see above). A game with another one is refused, so the player says so instead of showing a black screen.
