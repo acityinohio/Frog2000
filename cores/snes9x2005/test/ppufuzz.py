@@ -4,7 +4,7 @@
 HDMA channels (all modes, direct/indirect, any B address incl. $2100/$2104/$2105/$2106/$2121/$2122/$2132/$2133/$2140-3/$2180),
 random mid-frame register writes with delays, port traffic; an SPC700 program that plays random DSP writes (KON, noise, pitch
 modulation, echo, FIR, gain/ADSR) from a table, paced by the timers, with port reads and polling loops.
-Only for the core in this directory: it writes picture memory while the picture is on, which a Super NES refuses (test/strict.txt)."""
+Only for the core in this directory: it writes picture memory while the picture is on, which a Super NES refuses (test/strict/strict.txt)."""
 import random, sys
 seed = int(sys.argv[1]); R = random.Random(seed * 7919 + 5)
 NF = 24                                       # frame blocks, one ROM bank each (banks 1..24)

@@ -1,0 +1,379 @@
+--- a/Makefile.common
++++ b/Makefile.common
+@@ -26,6 +26,7 @@ SOURCES_C := \
+ 	$(CORE_DIR)/ppu.c \
+ 	$(CORE_DIR)/sa1.c \
+ 	$(CORE_DIR)/sa1cpu.c \
++	$(CORE_DIR)/strict.c \
+ 	$(CORE_DIR)/sdd1.c \
+ 	$(CORE_DIR)/sdd1emu.c \
+ 	$(CORE_DIR)/seta010.c \
+--- a/source/cpu.c
++++ b/source/cpu.c
+@@ -5,6 +5,7 @@
+ #include "ppu.h"
+ #include "dsp1.h"
+ #include "cpuexec.h"
++#include "strict.h"
+ #include "apu.h"
+ #include "dma.h"
+ #include "fxemu.h"
+@@ -99,10 +100,12 @@ void S9xReset()
+    CommonS9xReset();
+    S9xResetPPU();
+    memset(Memory.RAM, 0x55, 0x20000);
++   strict_reset(1);
+ }
+ 
+ void S9xSoftReset()
+ {
+    CommonS9xReset();
+    S9xSoftResetPPU();
++   strict_reset(0);
+ }
+--- a/source/cpuexec.c
++++ b/source/cpuexec.c
+@@ -11,6 +11,7 @@
+ #include "fxemu.h"
+ #include "sa1.h"
+ #include "spc7110.h"
++#include "strict.h"
+ 
+ void S9xMainLoop_SA1_SFX(void);
+ void S9xMainLoop_SA1_NoSFX(void);
+@@ -94,6 +95,7 @@ void S9xMainLoop_SA1_SFX()
+          }
+ 
+          CPU.PCAtOpcodeStart = CPU.PC;
++         strict_insn();
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+ 
+@@ -182,6 +184,7 @@ void S9xMainLoop_SA1_NoSFX()
+          }
+ 
+          CPU.PCAtOpcodeStart = CPU.PC;
++         strict_insn();
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+ 
+@@ -270,6 +273,7 @@ void S9xMainLoop_NoSA1_SFX()
+          }
+ 
+          CPU.PCAtOpcodeStart = CPU.PC;
++         strict_insn();
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+          DO_HBLANK_CHECK_SFX();
+@@ -355,6 +359,7 @@ void S9xMainLoop_NoSA1_NoSFX()
+          }
+ 
+          CPU.PCAtOpcodeStart = CPU.PC;
++         strict_insn();
+          CPU.Cycles += CPU.MemSpeed;
+          (*ICPU.S9xOpcodes [*CPU.PC++].S9xOpcode)();
+          DO_HBLANK_CHECK_NoSFX();
+--- a/source/dma.c
++++ b/source/dma.c
+@@ -10,6 +10,7 @@
+ #include "sdd1emu.h"
+ #include "spc7110.h"
+ #include "spc7110dec.h"
++#include "strict.h"
+ 
+ static uint8_t sdd1_decode_buffer[0x10000];
+ 
+@@ -54,6 +55,7 @@ void S9xDoDMA(uint8_t Channel)
+       CPU.Cycles += (d->TransferBytes + 1) * SLOW_ONE_CYCLE;
+       goto update_address;
+    }
++   strict_dma(Channel, count, inc);
+    switch (d->BAddress)
+    {
+       case 0x18:
+@@ -540,6 +542,7 @@ void S9xDoDMA(uint8_t Channel)
+          }
+       } while (count);
+    }
++   strict_dma_end();
+ #ifndef USE_BLARGG_APU
+    IAPU.APUExecuting = Settings.APUEnabled;
+    APU_EXECUTE();
+@@ -681,6 +684,7 @@ uint8_t S9xDoHDMA(uint8_t byte)
+             continue;
+          }
+ 
++         strict_hdma(d, HDMAMemPointers [d], HDMA_ModeByteCounts [p->TransferMode]);
+          switch (p->TransferMode)
+          {
+             case 0:
+--- a/source/fxinst.c
++++ b/source/fxinst.c
+@@ -629,6 +629,7 @@ static INLINE void fx_plot_2bit(void)
+       return;
+    a = GSU.apvScreen[y >> 3] + GSU.x[x >> 3] + ((y & 7) << 1);
+    v = 128 >> (x & 7);
++   strict_gsu_dots(a, v, 2);
+ 
+    if (c & 0x01)
+       a[0] |= v;
+@@ -681,6 +682,7 @@ static INLINE void fx_plot_4bit(void)
+ 
+    a = GSU.apvScreen[y >> 3] + GSU.x[x >> 3] + ((y & 7) << 1);
+    v = 128 >> (x & 7);
++   strict_gsu_dots(a, v, 4);
+ 
+    if (c & 0x01)
+       a[0x00] |= v;
+@@ -745,6 +747,7 @@ static INLINE void fx_plot_8bit(void)
+ 
+    a = GSU.apvScreen[y >> 3] + GSU.x[x >> 3] + ((y & 7) << 1);
+    v = 128 >> (x & 7);
++   strict_gsu_dots(a, v, 8);
+ 
+    if (c & 0x01)
+       a[0x00] |= v;
+--- a/source/fxinst.h
++++ b/source/fxinst.h
+@@ -2,6 +2,7 @@
+ 
+ #ifndef _FXINST_H_
+ #define _FXINST_H_ 1
++#include "strict.h"
+ 
+ /*
+  * FxChip(GSU) register space specification
+@@ -249,7 +250,7 @@ typedef struct
+ #define PRGBANK(idx) GSU.pvPrgBank[USEX16(idx)]
+ 
+ /* Update pipe from ROM */
+-#define FETCHPIPE { PIPE = PRGBANK(R15); }
++#define FETCHPIPE { PIPE = PRGBANK(R15); strict_gsu_fetch(); }
+ 
+ /* Access source register */
+ #define SREG (*GSU.pvSreg)
+@@ -302,7 +303,9 @@ typedef struct
+ { \
+     uint32_t vOpcode = (uint32_t) PIPE; \
+     FETCHPIPE; \
++    strict_gsu_begin(vOpcode); \
+     (*fx_apfOpcodeTable[(GSU.vStatusReg & 0x300) | vOpcode])(); \
++    strict_gsu_end(); \
+ }
+ 
+ extern void (*fx_apfOpcodeTable[])(void);
+--- a/source/getset.c
++++ b/source/getset.c
+@@ -7,6 +7,7 @@
+ #include "spc7110.h"
+ #include "obc1.h"
+ #include "seta.h"
++#include "strict.h"
+ 
+ extern uint8_t OpenBus;
+ 
+@@ -15,6 +16,7 @@ uint8_t S9xGetByte(uint32_t Address)
+    int32_t block;
+    uint8_t* GetAddress = Memory.Map [block = (Address >> MEMMAP_SHIFT) & MEMMAP_MASK];
+ 
++   strict_read(Address);
+    if ((intptr_t) GetAddress != MAP_CPU || !CPU.InDMA)
+       CPU.Cycles += Memory.MemorySpeed [block];
+ 
+@@ -32,7 +34,7 @@ uint8_t S9xGetByte(uint32_t Address)
+    case MAP_CPU:
+       return S9xGetCPU(Address & 0xffff);
+    case MAP_DSP:
+-      return S9xGetDSP(Address & 0xffff);
++      return strict_dsp_read(Address, S9xGetDSP(Address & 0xffff));
+    case MAP_SA1RAM:
+    case MAP_LOROM_SRAM:
+       /*Address & 0x7FFF - offset into bank
+@@ -74,6 +76,8 @@ uint16_t S9xGetWord(uint32_t Address)
+ 
+    GetAddress = Memory.Map [block = (Address >> MEMMAP_SHIFT) & MEMMAP_MASK];
+ 
++   strict_read(Address);
++   strict_read(Address + 1);
+    if ((intptr_t) GetAddress != MAP_CPU || !CPU.InDMA)
+       CPU.Cycles += (Memory.MemorySpeed [block] << 1);
+ 
+@@ -95,7 +99,10 @@ uint16_t S9xGetWord(uint32_t Address)
+    case MAP_CPU:
+       return S9xGetCPU(Address & 0xffff) | (S9xGetCPU((Address + 1) & 0xffff) << 8);
+    case MAP_DSP:
+-      return S9xGetDSP(Address & 0xffff) | (S9xGetDSP((Address + 1) & 0xffff) << 8);
++   {
++      uint8_t strict_low = strict_dsp_read(Address, S9xGetDSP(Address & 0xffff));
++      return strict_low | (strict_dsp_read(Address + 1, S9xGetDSP((Address + 1) & 0xffff)) << 8);
++   }
+    case MAP_SA1RAM:
+    case MAP_LOROM_SRAM:
+       /*Address & 0x7FFF - offset into bank
+@@ -139,6 +146,7 @@ void S9xSetByte(uint8_t Byte, uint32_t Address)
+    uint8_t* SetAddress = Memory.WriteMap [block = ((Address >> MEMMAP_SHIFT) & MEMMAP_MASK)];
+    CPU.WaitAddress = NULL;
+ 
++   strict_write(Address, Byte);
+    if ((intptr_t) SetAddress != MAP_CPU || !CPU.InDMA)
+       CPU.Cycles += Memory.MemorySpeed [block];
+ 
+@@ -163,6 +171,7 @@ void S9xSetByte(uint8_t Byte, uint32_t Address)
+       S9xSetCPU(Byte, Address & 0xffff);
+       return;
+    case MAP_DSP:
++      strict_dsp_write(Address);
+       S9xSetDSP(Byte, Address & 0xffff);
+       return;
+    case MAP_LOROM_SRAM:
+@@ -216,6 +225,8 @@ void S9xSetWord(uint16_t Word, uint32_t Address)
+       return;
+    }
+ 
++   strict_write(Address, (uint8_t) Word);
++   strict_write(Address + 1, Word >> 8);
+    CPU.WaitAddress = NULL;
+    SetAddress = Memory.WriteMap [block = ((Address >> MEMMAP_SHIFT) & MEMMAP_MASK)];
+ 
+@@ -250,7 +261,9 @@ void S9xSetWord(uint16_t Word, uint32_t Address)
+       S9xSetCPU(Word >> 8, (Address & 0xffff) + 1);
+       return;
+    case MAP_DSP:
++      strict_dsp_write(Address);
+       S9xSetDSP((uint8_t) Word, Address & 0xffff);
++      strict_dsp_write(Address + 1);
+       S9xSetDSP(Word >> 8, (Address & 0xffff) + 1);
+       return;
+    case MAP_LOROM_SRAM:
+--- a/source/gfx.c
++++ b/source/gfx.c
+@@ -7,6 +7,7 @@
+ #include "cpuexec.h"
+ #include "display.h"
+ #include "gfx.h"
++#include "strict.h"
+ #include "apu.h"
+ #include "cheats.h"
+ 
+@@ -429,6 +430,7 @@ void S9xStartScreenRefresh(void)
+ 
+ void RenderLine(uint8_t C)
+ {
++   strict_line();
+    if (IPPU.RenderThisFrame)
+    {
+       LineData[C].BG[0].VOffset = PPU.BG[0].VOffset + 1;
+--- a/source/ppu.c
++++ b/source/ppu.c
+@@ -3,6 +3,7 @@
+ #include "snes9x.h"
+ #include "memmap.h"
+ #include "ppu.h"
++#include "strict.h"
+ #include "cpuexec.h"
+ #include "apu.h"
+ #include "dma.h"
+@@ -114,10 +115,8 @@ static void S9xSetSuperFX(uint8_t Byte, uint16_t Address)
+          if ((old_fill_ram ^ Byte) & FLG_G)
+          {
+             Memory.FillRAM [Address] = Byte;
+-            if (Byte & FLG_G) /* Go flag has been changed */
+-               S9xSuperFXExec();
+-            else
+-               FxFlushCache();
++            if (!(Byte & FLG_G)) /* Go flag has been changed */
++               FxFlushCache(); /* a start: the chip begins with the next line */
+          }
+          break;
+       case 0x3034:
+@@ -131,8 +130,7 @@ static void S9xSetSuperFX(uint8_t Byte, uint16_t Address)
+          fx_updateRamBank(Byte);
+          break;
+       case 0x301f:
+-         Memory.FillRAM [0x3000 + GSU_SFR] |= FLG_G;
+-         S9xSuperFXExec();
++         Memory.FillRAM [0x3000 + GSU_SFR] |= FLG_G; /* the chip begins with the next line */
+          break;
+       default:
+          break;
+@@ -145,6 +143,7 @@ static void S9xSetSuperFX(uint8_t Byte, uint16_t Address)
+ /******************************************************************************/
+ void S9xSetPPU(uint8_t Byte, uint16_t Address)
+ {
++   strict_ppu(Address, 1, Byte);
+    if (Address <= 0x2183)
+    {
+       switch (Address)
+@@ -683,6 +682,7 @@ void S9xSetPPU(uint8_t Byte, uint16_t Address)
+ uint8_t S9xGetPPU(uint16_t Address)
+ {
+    uint8_t byte;
++   strict_ppu(Address, 0, 0);
+    if (Address < 0x2100) /* not a real PPU reg */
+       return OpenBus; /* treat as unmapped memory returning last byte on the bus */
+    if (Address <= 0x2190)
+@@ -2129,10 +2129,7 @@ void S9xSuperFXExec()
+       {
+          int32_t GSUStatus;
+ 
+-         if (!Settings.WinterGold || Settings.StarfoxHack)
+-            FxEmulate(~0);
+-         else
+-            FxEmulate((Memory.FillRAM [0x3000 + GSU_CLSR] & 1) ? 700 : 350);
++         FxEmulate(strict_gsu_ops);
+          GSUStatus = Memory.FillRAM [0x3000 + GSU_SFR] | (Memory.FillRAM [0x3000 + GSU_SFR + 1] << 8);
+          if ((GSUStatus & (FLG_G | FLG_IRQ)) == FLG_IRQ)
+             S9xSetIRQ(GSU_IRQ_SOURCE); /* Trigger a GSU IRQ. */
+--- a/source/sa1.c
++++ b/source/sa1.c
+@@ -5,6 +5,7 @@
+ #include "cpuexec.h"
+ 
+ #include "sa1.h"
++#include "strict.h"
+ 
+ static void S9xSA1CharConv2(void);
+ static void S9xSA1DMA(void);
+@@ -110,6 +111,7 @@ void S9xFixSA1AfterSnapshotLoad()
+ uint8_t S9xSA1GetByte(uint32_t address)
+ {
+    uint8_t* GetAddress = SA1.Map [(address >> MEMMAP_SHIFT) & MEMMAP_MASK];
++   strict_sa1_read(address);
+    if (GetAddress >= (uint8_t*) MAP_LAST)
+       return GetAddress[address & 0xffff];
+ 
+@@ -149,6 +151,7 @@ void S9xSA1SetByte(uint8_t byte, uint32_t address)
+ {
+    uint8_t* SetAddress = SA1.WriteMap [(address >> MEMMAP_SHIFT) & MEMMAP_MASK];
+ 
++   strict_sa1_write(address, byte);
+    if (SetAddress >= (uint8_t*) MAP_LAST)
+    {
+       SetAddress[address & 0xffff] = byte;
+@@ -324,6 +327,8 @@ void S9xSetSA1(uint8_t byte, uint32_t address)
+ 
+       if (!(byte & 0x80) && (Memory.FillRAM[0x2200] & 0x20))
+          S9xSA1Reset();
++      if (SA1.Waiting)
++         SA1.Executing = false; /* strict: it stays still in reset */
+       if (byte & 0x80)
+       {
+          Memory.FillRAM[0x2301] |= 0x80;
+--- a/source/sa1cpu.c
++++ b/source/sa1cpu.c
+@@ -6,6 +6,7 @@
+ #include "cpuexec.h"
+ 
+ #include "sa1.h"
++#include "strict.h"
+ #define CPU SA1
+ #define ICPU SA1
+ 
+@@ -74,6 +75,7 @@ void S9xSA1MainLoop()
+    for (i = 0; i < 3 && SA1.Executing; i++)
+    {
+       SA1.PCAtOpcodeStart = SA1.PC;
++      strict_sa1_insn();
+       (*SA1.S9xOpcodes [*SA1.PC++].S9xOpcode)();
+    }
+ }

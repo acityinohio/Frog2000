@@ -1,0 +1,108 @@
+# SPDX-License-Identifier: MIT
+#
+# strict.txt: which of our Super NES programs do something that a console does
+# not allow, and what.  strict.sh fails when a program breaks a rule that is not
+# named here, and when one is named that nothing breaks any more.
+#
+# Every program without a line here keeps to the public descriptions (Fullsnes,
+# the SNESdev and SnesLab wikis) as far as strict.c looks: every core that
+# follows them must run it.  The programs below are only for the core in this
+# directory.  They compare two ways of the same core, and that works also with
+# things that a console refuses.  Another core may give other pictures there and
+# still be right.
+#
+# RULES.  Capital letter: a description forbids it.  Small letter: the
+# descriptions leave open what happens.  x: allowed, but this core gets it wrong.
+#
+# Super FX
+rule G1  the main CPU, its DMA or HDMA uses the cartridge's ROM while the chip has it (GO and RON): it reads fixed bytes, and fixed vectors
+rule G2  the same with the cartridge's RAM (GO and RAN)
+rule G3  the main CPU writes a register that is read-only for it (the bank registers ROMBR and RAMBR, ...) or reads a write-only one
+rule G4  the main CPU uses another register than SFR, SCMR and VCR while the chip works
+rule G5  the chip uses ROM or RAM before one of its programs has set the bank (ROMB, RAMB)
+rule G6  a bank that does not exist
+rule G7  STOP without a NOP behind it
+rule G8  STOP with dots still in the pixel cache (no RPIX)
+rule G9  STOP less than two cycles after a RAM write
+rule G10 CACHE too soon after R14 was changed
+rule G11 old program in the code cache: bank or RAM changed, cache not emptied
+rule G12 FMULT with R4 as its destination
+rule G13 a byte from ROM without R14 set after ROMB
+rule G15 fast multiplication and 21 MHz together
+rule G16 another screen mode while the chip works
+rule g2  the cartridge's RAM with RAN still set, the chip at rest
+rule g3  a mirror of the registers
+rule g8  a RAM read where a dot may still wait in the pixel cache
+rule g12 LMULT with R4 as its destination
+rule g14 SBK without a load since the last dot
+rule g17 PLOT, COLOR or GETC without CMODE in the same job
+rule g18 PLOT without COLOR or GETC in the same job
+rule g20 a register that was never written
+rule g21 the main CPU stops the chip
+rule g22 started by the GO bit instead of R15
+# strict.c works out every instruction a second time by itself, from the opcode
+# tables of Fullsnes.  This core is other than they say, and stays so (it is
+# bit-exact to its original), in five places: RPIX puts the dot into R0 also
+# after TO, and leaves S and Z alone; ALT1 to ALT3 between WITH and TO or FROM
+# undo the MOVE; "colour 0 is not plotted" looks at four bits also with 4
+# colours, and with 256 colours at eight bits only in OBJ mode; ROMB drops bit 7,
+# and a byte read after ROMB without a new R14 still comes from the old bank.
+# (It also moves a screen that would reach beyond the RAM.)
+rule x1  this core computes something else here than the description: its picture is no measure
+# SA-1
+rule S1  a write to I-RAM that $2229 (main CPU) or $222A (SA-1) keeps shut; both are shut after a reset
+rule S2  a write to BW-RAM that $2226 or $2227 keeps shut; the same
+rule S3  a register of the other processor, or read instead of write
+rule S4  the result of the arithmetic before it is ready (five cycles)
+rule S5  the SA-1 uses an address where it has nothing: work RAM, the picture's registers, ...
+rule s2  a write in the area that $2228 protects
+# DSP-1
+rule D1  a bank where the chip is not on such a cartridge
+rule D2  a byte or word without waiting for bit 7 of the status
+rule D3  a write to the status
+# The console
+rule C1  the opcode STP ($DB): the processor stops until a reset
+rule c2  the opcode WDM ($42), which is reserved and does nothing
+rule P1  VRAM while the picture is on
+rule P2  OAM while the picture is on
+rule P3  CGRAM while the picture is on
+rule P4  a DMA to one of them that lasts longer than the vertical blank
+rule p3  CGRAM by HDMA: it depends on the cycle whether that works
+rule J1  the pads while the console reads them ($4212 bit 0)
+# RAM that nobody has written since power-on
+rule n3  the cartridge's RAM
+rule n4  the SA-1's I-RAM
+# (strict.c also names n1, n2 and n5: picture registers and work RAM that nobody
+# has written.  strict.sh -v shows them; they are no fault here.)
+
+# PROGRAM(S)      BREAK
+
+# The two opcodes by which this core skips the waiting loops of some games
+speedhack         C1 c2
+
+# Written for patches of this core: they change the picture in the middle of it, on purpose
+flushdefer-v*     P1 P2 P3
+fixedcolour-v*    P1 P2 P3
+winseg-v*         P1 P2 P3
+vramdma-v*        P1
+dmaedge-v*        P1 P3 P4
+rtotest           P2 P3
+ioloop-vram       P1
+waitloop-v*       P3 J1
+waitfuzz-*        P1 P2 P3 p3
+ppufuzz-*         P1 P2 P3 p3
+ppumix-*          P1 P2 P3 P4
+journal-*         P1 P2 P3 p3
+hdmafx-*          P1 P2 P3 p3 c2   # c2: a title two letters too long moves its code by two bytes; the two in front of it do no harm
+
+# Save states: what this core keeps between two Super FX jobs, although the descriptions do not promise it
+gsustale          G1 G3 G5 G6 G7 G8 G9 P3 g2 g14 g17 g18 n3
+
+# The Super FX translator: random programs, and programs that write over themselves
+jit-fuzz-*        G6 G10 G13 g14 g17 g18 x1
+jit-budget-*      G6 G7 G8 G10 G12 G13 g8 g14 g17 g18 g21 x1
+jit-rand-*        G6 G10 g14 g17 g18 g21 x1
+jit-span          G7 G8 G11 x1
+jit-fill          G7 G11 g17 x1
+jit-memo          g17 x1
+jit-thrash        g8 g14 g17 g18 x1

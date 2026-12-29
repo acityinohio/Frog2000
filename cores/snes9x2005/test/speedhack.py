@@ -19,6 +19,9 @@ the no-branch $42 forms run between the loops.  The NMI handler writes a
 checksum of the interrupted PCs/registers to CGRAM colour 0 (the only
 colour shown) and the frame counter to $2140, so the frame hash sees the
 exact interrupted instruction and the SPC700 is woken every frame.
+
+Only for the core in this directory: on a console $DB stops the processor
+(test/strict/strict.txt).
 """
 import sys
 

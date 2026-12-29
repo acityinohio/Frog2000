@@ -41,7 +41,7 @@ The video hash depends on every line's fixed colour (the backdrop is
 visible on most of each line).  Use with frogbench hashes (base vs final,
 test/gengate.sh).  No ROM goes into the repository.
 Only for the core in this directory: it writes picture memory while the
-picture is on, which a Super NES refuses (test/strict.txt).
+picture is on, which a Super NES refuses (test/strict/strict.txt).
 """
 import importlib.util
 import os

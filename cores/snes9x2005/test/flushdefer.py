@@ -38,7 +38,7 @@ depends on every case (backdrop colour from the reads, visible tiles and
 sprites in the deferred lines).  Use with frogbench hashes (base vs final,
 test/gengate.sh).  No ROM goes into the repository.
 Only for the core in this directory: it writes and reads picture memory while
-the picture is on, which a Super NES refuses (test/strict.txt).
+the picture is on, which a Super NES refuses (test/strict/strict.txt).
 """
 import struct
 import sys

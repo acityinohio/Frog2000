@@ -17,7 +17,7 @@ fuzz, budget and rand also contain what the descriptions leave open or forbid
 (a colour or an R14 that nobody set, FMULT to R4, ...), and a few programs of
 ramcode, span and fill write over their own code: they only compare two ways
 of the same core, as test/gsujit.sh does.  Two different cores need not agree
-on them.  test/strict.txt lists what each of them does.
+on them.  test/strict/strict.txt lists what each of them does.
 
 fuzz    random programs that always end: loops (R12, R13) over random
         instructions of the whole opcode space with every prefix, forward

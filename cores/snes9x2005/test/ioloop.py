@@ -12,7 +12,7 @@ that loops forever on one access pattern after enabling the display and NMI:
 Measure with the libinsn plugin, --warmup=300 --frames=0 and --frames=120,
 base vs final frogbench (difference / 120 = insns per frame).
 vram is only for the core in this directory: a Super NES refuses these writes
-while the picture is on (test/strict.txt).
+while the picture is on (test/strict/strict.txt).
 """
 import sys
 kind = sys.argv[1]; out = sys.argv[2]

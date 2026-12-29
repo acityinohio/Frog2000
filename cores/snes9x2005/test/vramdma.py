@@ -23,7 +23,7 @@ mode 5, a decrementing and a fixed source; variant 2 B address $19 (mode
 mode 3 (BG1 with 8bpp tiles, whose tile cache patch 0020 clears as well).  Use with frogbench hashes
 (base vs final, test/gengate.sh).  No ROM goes into the repository.
 Only for the core in this directory: the DMAs run while the picture is on,
-where a Super NES refuses every write to picture memory (test/strict.txt).
+where a Super NES refuses every write to picture memory (test/strict/strict.txt).
 """
 import struct
 import sys

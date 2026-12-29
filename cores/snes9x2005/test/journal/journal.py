@@ -21,7 +21,7 @@ and the blank state do not agree yet; only the digest of an FR_DIFF build can se
 --over: nearly every picture ends in a long DMA that runs on into the next one; made for runs with frames that are not drawn.
 Compare hashes of two builds (or run an FR_DIFF build).  No ROM goes into the repository.
 Only for the core in this directory: it writes picture memory while the picture is on, which a Super NES refuses
-(test/strict.txt).
+(test/strict/strict.txt).
 """
 import random
 import struct

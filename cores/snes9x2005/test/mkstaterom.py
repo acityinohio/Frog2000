@@ -10,7 +10,7 @@ shows up in the RAM hash, the video hash or both.  The backdrop is colour 0
 picture memory may not be, while the picture is on.
 
 All but gsustale do only what the public descriptions of the chips allow
-(test/strict.sh checks it), so any core that follows them can run them.
+(test/strict/strict.sh checks it), so any core that follows them can run them.
 
 dsp1state  ROM type 0x03 (DSP-1; LoROM <= 1 MiB without RAM: data register
            at $30:8000, status at $30:C000).  Waits for bit 7 of the status
@@ -37,10 +37,14 @@ gsustate   ROM type 0x13 (Super FX).  The 65816 starts one short job per
            targets, $8000-$BFFF the screen (SCBR=$20, 4bpp, 128 high).  The
            backdrop is $0000 ^ $0100 ^ $0200; a ring at $7E:1000 keeps R9.
 gsuslice   gsustate with the title DIRT RACER, which makes Snes9x run the GSU
-           in 350-instruction slices (Settings.WinterGold), and a plot job
-           of eight rows of 128 dots, about 3000 instructions: frames end in
-           the middle of jobs, so the state also has to carry the pipe (the
-           next opcode), COLR, POR, the ALT flags and the loop state.
+           in 350-instruction slices (Settings.WinterGold), no pause between
+           the jobs, and two long ones, about 3000 instructions each: a plot
+           job of eight rows of 128 dots, every job in another colour, and
+           an SBK job with a pause between LDW and SBK.  So nearly every
+           frame ends in the middle of a job, and the state also has to
+           carry the pipe (the next opcode), COLR, POR, the address for SBK
+           and the loop state.  R9 takes up one dot of every row and the
+           word that SBK wrote: what a state loses there stays to be seen.
 gsuprefix  Super FX, DIRT RACER timing (350-instruction slices), for the
            state the GSU keeps *between two instructions*: a long job of
            FROM/TO/WITH-prefixed arithmetic (19 instructions per loop pass,
@@ -287,10 +291,12 @@ def gsustate(slice_=False):
     show(a)
     a.L('loop')
     a(0xC2, 0x20, 0xE6, 0x00)               # cnt++
-    # the colour every 64: R3 = cnt >> 6
-    a(0xA5, 0x00, 0x29, *w16(0x3F), 0xC9, *w16(0x10)); a.rel(0xD0, 'n1')
-    a(0xA5, 0x00, 0x4A, 0x4A, 0x4A, 0x4A, 0x4A, 0x4A, 0x8D, 0x06, 0x30)
-    a.L('n1')
+    if slice_:                              # another colour for every plot job: R3 = (cnt >> 1) | 8
+        a(0xA5, 0x00, 0x4A, 0x09, *w16(8), 0x8D, 0x06, 0x30)
+    else:                                   # the colour every 64: R3 = cnt >> 6
+        a(0xA5, 0x00, 0x29, *w16(0x3F), 0xC9, *w16(0x10)); a.rel(0xD0, 'n1')
+        a(0xA5, 0x00, 0x4A, 0x4A, 0x4A, 0x4A, 0x4A, 0x4A, 0x8D, 0x06, 0x30)
+        a.L('n1')
     # the plot options every 128: R5 = (cnt >> 7) & 3
     a(0xA5, 0x00, 0x29, *w16(0x7F), 0xC9, *w16(0x28)); a.rel(0xD0, 'n2')
     a(0xA5, 0x00, 0x4A, 0x4A, 0x4A, 0x4A, 0x4A, 0x4A, 0x4A, 0x29, *w16(3), 0x8D, 0x0A, 0x30)
@@ -312,7 +318,8 @@ def gsustate(slice_=False):
     a(0xC2, 0x20, 0xAF, 0x00, 0x00, 0x70, 0x4F, 0x00, 0x01, 0x70, 0x4F, 0x00, 0x02, 0x70, 0x20, 'colour')
     a(0xC2, 0x20, 0xA5, 0x00, 0x29, *w16(0xFF), 0xAA, 0xE2, 0x20)          # X = cnt & $FF
     a(0xAF, 0x00, 0x00, 0x70, 0x9D, 0x00, 0x10)                           # $1000,X = R9 copy
-    a(0xA0, 0x80, 0x00); a.L('dly'); a(0x88); a.rel(0xD0, 'dly')
+    if not slice_:
+        a(0xA0, 0x80, 0x00); a.L('dly'); a(0x88); a.rel(0xD0, 'dly')
     a(0x4C, 'loop')
     colour(a)
     a.L('go'); a(*GO_CODE)
@@ -328,14 +335,16 @@ def gsustate(slice_=False):
         0x9100: [0x02] + R9 + [0x3D, 0xF6, 0x00, 0x01, 0xD6, 0x3E, 0xF6, 0x00, 0x01] + END,   # CACHE ; LM R6,($0100) ; INC R6 ; SM ($0100),R6
     }
     if slice_:
-        # eight rows of 128 dots: about 3000 GSU instructions, i.e. many
-        # 350-instruction slices
         gsu[0x9020] = PLOT + [
             0xAB, 0x08, 0xFD, 0x2F, 0x90,                            # IBT R11,#8 ; IWT R13,#$902F
             0xA1, 0x00, 0xFC, 0x80, 0x00,                            # $902A: IBT R1,#0 ; IWT R12,#128
             0x4C, 0x3C, 0x01,                                        # $902F: PLOT ; LOOP ; NOP
-            0xD2, 0xEB, 0x08, 0xF4, 0x01,                            # INC R2 ; DEC R11 ; BNE $902A ; NOP
-            0x3D, 0x4C] + R9 + END                                   # RPIX
+            0xE1, 0x3D, 0x4C, 0x29, 0x50,                            # DEC R1 ; RPIX ; WITH R9 ; ADD R0
+            0xD2, 0xEB, 0x08, 0xEF, 0x01] + R9 + END                 # INC R2 ; DEC R11 ; BNE $902A ; NOP
+        gsu[0x9080] = [
+            0x16, 0x44, 0xFC, 0xE8, 0x03, 0xFD, 0x88, 0x90,          # TO R6 ; LDW (R4) ; IWT R12,#1000 ; IWT R13,#$9088
+            0x01, 0x3C, 0x01, 0x90,                                  # $9088: NOP ; LOOP ; NOP ; SBK
+            0x16, 0x44, 0x29, 0x56] + R9 + END                       # TO R6 ; LDW (R4) ; WITH R9 ; ADD R6
     rom = bytearray(0x20000)
     assert len(code) <= 0x1000
     rom[0:len(code)] = code

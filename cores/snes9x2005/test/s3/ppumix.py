@@ -29,7 +29,7 @@ rendered output, compared between builds by video hash
 a scratch directory (no ROM goes into the repository).
 Only for the core in this directory: its DMAs are longer than the vertical
 blank and reach into the picture, where a Super NES refuses every write to
-picture memory (test/strict.txt).
+picture memory (test/strict/strict.txt).
 """
 import random
 import struct

@@ -7,7 +7,7 @@ ROM bank $80 (FastROM) or WRAM, with I set or not, and ends by a flag that the N
 $2180, or because a handler changes the loop's code, its saved registers or its return address.  Handlers also move the timers, turn HDMA
 channels, switch FastROM.  The SPC700 runs a program that counts its timer 0 into port 0.  After every wait registers, WRAM, ports and the
 H/V counter go into a checksum that is shown as colour 0.
-Only for the core in this directory: it writes picture memory while the picture is on, which a Super NES refuses (test/strict.txt)."""
+Only for the core in this directory: it writes picture memory while the picture is on, which a Super NES refuses (test/strict/strict.txt)."""
 import os
 import random
 import sys

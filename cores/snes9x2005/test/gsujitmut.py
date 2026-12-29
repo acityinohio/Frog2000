@@ -84,12 +84,12 @@ def diff(name, a, b):
 
 def gen_mutant(n, out, cache={}):
     here = os.path.dirname(os.path.abspath(__file__))
-    g = os.environ.get('GSUDIR') or os.path.join(here, '../../../../cores/snes9x2005/gen/gsu')
+    g = os.environ.get('GSUDIR') or os.path.join(here, '../gen/gsu')
 
     def run(m):
         d = os.path.join(out, 'gen-' + (m or 'base')); os.makedirs(d, exist_ok=True)
         subprocess.run([sys.executable, '-B', g + '/gen_gsu.py', '--src', os.environ['DEPS'] + '/snes9x2005/source/fxinst.c', '--out', d, '--compact', '--jit',
-                        *(['--mut', m] if m else []), '--prof', g + '/prof_starfox.txt', g + '/prof_yoshi.txt'], check=True, stdout=subprocess.DEVNULL)
+                        *(['--mut', m] if m else []), '--prof', g + '/prof_sfx1.txt', g + '/prof_sfx2.txt'], check=True, stdout=subprocess.DEVNULL)
         return open(d + '/gsu_core.S').read()
     if not cache:
         cache['base'] = run(None)

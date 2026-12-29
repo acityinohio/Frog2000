@@ -9,7 +9,7 @@ handler shows it as backdrop colour 0, so a wrong byte, a wrong cycle or a wrong
 
 Use: lockstep.sh / hashes.sh (test/genroms.sh writes them); test/waitskip.sh runs the mutants on them.
 Only for the core in this directory: colour 0 is also written while the picture is on, which a Super NES refuses, and one variant reads
-the pads while the console still does (test/strict.txt).
+the pads while the console still does (test/strict/strict.txt).
 """
 import argparse
 import re

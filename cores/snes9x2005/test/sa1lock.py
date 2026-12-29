@@ -101,7 +101,7 @@ class Asm:
 
 def main_start(m, clear):
     """The main CPU's side of the chip, the picture, and the SA-1's start.  Then it waits until the SA-1 has set $2209, which
-    says where the main CPU's own vectors come from (0 after a reset, but Snes9x starts with something else)."""
+    says where the main CPU's own vectors come from: from the ROM."""
     for reg in (0x2100, 0x2105, 0x2123, 0x2124, 0x2125, 0x212c, 0x212d, 0x212e, 0x212f, 0x2130, 0x2131, 0x2133, 0x2224, 0x2228):
         m.e(0x9c).w(reg)                  # STZ: no layer; BW-RAM block 0 at $6000, only its first 256 bytes protected
     m.e(0xa9, 0xe0, 0x8d).w(0x2132)       # LDA #$E0; STA $2132: no fixed colour
