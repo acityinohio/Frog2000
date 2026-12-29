@@ -34,8 +34,8 @@ the console works. No code, text, table or picture of the original system was co
 - No MMU for programs: Linux is built without one. No `fork`, only
   `vfork` + `execve`; one large block of memory needs that much contiguous
   memory; a wild pointer can hit anything. Programs are static position
-  independent executables. Kernel patches 0002-0004 and 0006 make signals,
-  faults and interrupt returns safe in this set-up.
+  independent executables. Kernel patches 0002-0004, 0006 and 0015 make
+  signals, faults, interrupt returns and system calls safe in this set-up.
 - The boot loader's `ebase` write may be ignored by the CPU; frog2k's loader
   places the vectors itself [SRC].
 

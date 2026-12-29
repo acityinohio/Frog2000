@@ -93,6 +93,8 @@
 #   m19 kernel-no0005    vfat rename writes the target entry before it
 #                        removes the source (real launcher) -> s12_powercut
 #                        midwrite: a cut leaves two entries sharing clusters
+#   m37 kernel-no0015    breadcrumbs in the system call path, as in frog2k ->
+#                        os-stray: 1 and 0 at 0x80401090 or 0x80401018
 # Player mutants (sed copies of player/, built with player/build.sh for gambatte
 # and quicknes, device links only; the image is the plain one):
 #   m31 player-nomissing  a piece that shows the newest frame instead of its own
@@ -455,6 +457,7 @@ kmut() { # name patch-number reason check-args...
 mkdir -p "$MUT"
 kmut m14-kernel-no0001 0001 'FAIL no SD card poll \(CMD13\)' idle --idle-s 40 --expect-poll-stop yes
 kmut m15-kernel-pre0003 0003 'FAIL no kfault progress' kfault --stall-s 150
+kmut m37-kernel-no0015 0015 'FAIL no word changed by somebody else' stray
 # m19 needs the real launcher (its identity-cache writes): no --placeholder.
 if want m19-kernel-no0005; then
 	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then

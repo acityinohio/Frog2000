@@ -1,0 +1,122 @@
+From: Frog2000 <frog2000@localhost>
+Subject: [PATCH] MIPS: sf2000: no breadcrumbs in the system call path
+SPDX-License-Identifier: GPL-2.0
+Frog2000-Images: main fallback
+
+frog2k's handle_sys writes breadcrumbs (a marker, v0 and a3 or the
+handler) to its debug page at KSEG1 0xa7a10000 on every system call: at
+the entry, before and after the call, and on two error paths.  All but the
+first run after STI, with interrupts open, and they hold the address of the
+page in k0 and the marker in k1.  Every exception return overwrites both:
+restore_partial leaves k0 = 0x80401000 and k1 = ErrorEPC (since
+start_thread() the entry point of the program started last).  So an
+interrupt between the "li k0" and the last "sw" sends the rest of the block
+to 0x80401014..1f, 0x80401080..97 or 0x80401098..a7: physical page 0x00401000,
+which is not reserved.  Whatever the page allocator put there (page cache
+of a game or a save, a program, kernel data) is overwritten.
+
+Seen on a console (issue 83): 12 bytes of a file in the page cache, at
+0x08c..0x097 of its page, were 0x82f08df5 1 0.  That is ErrorEPC 0x82f08de0
+(the entry point of the program that ran) | 0x0535, v0 = 1 and a3 = 0: the
+interrupt came between the lui and the ori of "li k1, 0x51510535", after a
+write of one byte.
+
+k0 and k1 belong to the exception handlers and may only be used with
+interrupts masked.  Nothing reads these breadcrumbs, so they all go; that
+also saves fifteen uncached writes in each system call.  Those of
+restore_partial (patch 0006) stay: they run with EXL set.
+---
+--- a/arch/mips/kernel/scall32-o32.S
++++ b/arch/mips/kernel/scall32-o32.S
+@@ -25,14 +25,6 @@
+ NESTED(handle_sys, PT_SIZE, sp)
+ 	.set	noat
+ 	SAVE_SOME
+-#ifdef CONFIG_MIPS_SF2000
+-	li	k0, 0xa7a10000
+-	li	k1, 0x51510030
+-	sw	k1, 20(k0)
+-	sw	v0, 24(k0)
+-	mfc0	k1, CP0_EPC
+-	sw	k1, 28(k0)
+-#endif
+ 	TRACE_IRQS_ON_RELOAD
+ 	STI
+ 	.set	at
+@@ -48,13 +40,6 @@
+ 	beqz	t2, 1f
+ 	 nop
+ 	mtc0	t1, CP0_ERROREPC
+-	li	k0, 0xa7a10000
+-	li	k1, 0x51510032
+-	sw	k1, 20(k0)
+-	sw	t1, 24(k0)
+-	mfc0	k1, CP0_ERROREPC
+-	sw	k1, 28(k0)
+-	sync
+ 1:
+ #endif
+ 
+@@ -145,35 +130,10 @@
+ 	addu	t1, t0
+ 	lw	t2, (t1)		# syscall routine
+ 
+-#ifdef CONFIG_MIPS_SF2000
+-	li	k0, 0xa7a10000
+-	li	k1, 0x51510534
+-	sw	k1, 128(k0)
+-	sw	v0, 132(k0)
+-	sw	t2, 136(k0)
+-#endif
+ 	beqz	t2, illegal_syscall
+ 
+-#ifdef CONFIG_MIPS_SF2000
+-	li	k0, 0xa7a10000
+-	li	k1, 0x51510034
+-	sw	k1, 20(k0)
+-	sw	v0, 24(k0)
+-	sw	t2, 28(k0)
+-#endif
+ 	jalr	t2			# Do The Real Thing (TM)
+ 	nop
+-#ifdef CONFIG_MIPS_SF2000
+-	li	k0, 0xa7a10000
+-	li	k1, 0x51510035
+-	sw	k1, 20(k0)
+-	sw	v0, 24(k0)
+-	sw	a3, 28(k0)
+-	li	k1, 0x51510535
+-	sw	k1, 140(k0)
+-	sw	v0, 144(k0)
+-	sw	a3, 148(k0)
+-#endif
+ 
+ 	li	t0, -EMAXERRNO - 1	# error?
+ 	sltu	t0, t0, v0
+@@ -215,13 +175,6 @@
+ 	 * failed. We probably should handle this case a bit more drastic.
+ 	 */
+ bad_stack:
+-#ifdef CONFIG_MIPS_SF2000
+-	li	k0, 0xa7a10000
+-	li	k1, 0x51510537
+-	sw	k1, 160(k0)
+-	lw	k1, PT_R29(sp)
+-	sw	k1, 164(k0)
+-#endif
+ 	li	v0, EFAULT
+ 	sw	v0, PT_R2(sp)
+ 	li	t0, 1				# set error flag
+@@ -248,12 +201,6 @@
+ 	 * The system call does not exist in this kernel
+ 	 */
+ illegal_syscall:
+-#ifdef CONFIG_MIPS_SF2000
+-	li	k0, 0xa7a10000
+-	li	k1, 0x51510536
+-	sw	k1, 152(k0)
+-	sw	v0, 156(k0)
+-#endif
+ 	li	v0, ENOSYS			# error
+ 	sw	v0, PT_R2(sp)
+ 	li	t0, 1				# set error flag
