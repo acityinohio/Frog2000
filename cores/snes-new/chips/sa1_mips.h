@@ -48,6 +48,14 @@ static int fast_place(void)
 
 /* ---------------------------------------------------------------- the map */
 
+static void home(void)
+{
+	if (live)
+		raw_get(&st, &s1.cpu);
+	live = 0;
+}
+static int no_irq(void) { return (live ? (int)st.ifl : s1.cpu.p) & FI; }
+
 static uint32_t plain(const uint8_t *p, unsigned units)
 {
 	uint32_t a = (uint32_t)(uintptr_t)p;
@@ -75,6 +83,8 @@ static uint32_t fast_page(uint32_t a, int write)
 static void fast_map(uint32_t first, uint32_t last)
 {
 	int window = first == 0x006000;		/* only 6000-7FFF of each bank */
+
+	home();
 
 	for (uint32_t i = first >> 13; i <= last >> 13; i += window ? 8 : 1) {
 		if (window && i & 0x200)
@@ -177,6 +187,11 @@ static uint32_t in(uint32_t a, unsigned n)
 {
 	uint32_t to = a & 0x1fff;
 
+	if (n == 2 && (a & 0x40ffff) == 0x2306) {	/* 2306: a result of the arithmetic, at any time */
+		none[to] = (uint8_t)s1.sum;
+		none[to + 1] = (uint8_t)(s1.sum >> 8);
+		return (uint32_t)(uintptr_t)none | BYTE;
+	}
 	spent = due - 1 - (int32_t)st.cy;
 	bus = last_byte(a);
 	none[to] = own_bus_read(a & 0xffffff);
@@ -187,6 +202,13 @@ static uint32_t in(uint32_t a, unsigned n)
 }
 static uint32_t out(uint32_t a, uint32_t v, unsigned n, int down)
 {
+	if (n == 2 && !down && (a & 0x40fffd) == 0x2251) {		/* its numbers */
+		REG(a & 0xffff) = (uint8_t)v;
+		REG((a & 0xffff) + 1) = (uint8_t)(v >> 8);
+		if (a & 2)
+			calculate();
+		return (uint32_t)(uintptr_t)none | BYTE;
+	}
 	spent = due - 1 - (int32_t)st.cy;
 	if (down)
 		own_bus_write((a + 1) & 0xffffff, (uint8_t)(v >> 8));
@@ -204,22 +226,73 @@ static uint32_t fast_out(uint32_t a, uint32_t v) { return out(a, v, 1, 0); }
 static uint32_t fast_out2(uint32_t a, uint32_t v) { return out(a, v, 2, 0); }
 static uint32_t fast_down2(uint32_t a, uint32_t v) { return out(a, v, 2, 1); }
 
+static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
+/* MVN and MVP between plain memory: as many bytes as there is time for.  0: it is something else */
+static int move(void)
+{
+	ref_t *c = &s1.cpu;
+	uint32_t code = map[((uint32_t)c->pb << 16 | c->pc) >> 13], src, dst, n, units;
+	const uint8_t *op = (const uint8_t *)(uintptr_t)(code & ~8191u) + (c->pc & 8191), *from;
+	uint8_t *to;
+	int up;
+
+	if (!(code & CODE) || c->p & FX || (c->pc & 8191) > 8189 || (op[0] != 0x54 && op[0] != 0x44))
+		return 0;
+	up = op[0] == 0x54;
+	src = map[(uint32_t)op[2] << 3 | c->x >> 13];
+	dst = map[2048 + ((uint32_t)op[1] << 3 | c->y >> 13)];
+	if (!src || !dst || !((dst ^ code) >> 13))
+		return 0;
+	units = 3 * (code & 15) + (src & 15) + (dst & 15) + 12;		/* of a byte */
+	n = least(((uint32_t)(due - spent) + units - 1) / units, c->a + 1u);
+	n = least(n, up ? 8192u - (c->x & 8191) : (c->x & 8191) + 1u);
+	n = least(n, up ? 8192u - (c->y & 8191) : (c->y & 8191) + 1u);
+	spent += (int32_t)(n * units);
+	from = (const uint8_t *)(uintptr_t)(src & ~8191u) + (c->x & 8191);
+	to = (uint8_t *)(uintptr_t)(dst & ~8191u) + (c->y & 8191);
+	c->db = op[1];
+	c->x = (uint16_t)(up ? c->x + n : c->x - n);
+	c->y = (uint16_t)(up ? c->y + n : c->y - n);
+	c->a = (uint16_t)(c->a - n);
+	if (c->a == 0xffff)
+		c->pc = (uint16_t)(c->pc + 3);
+	if (up)
+		while (n--)
+			*to++ = *from++;
+	else
+		while (n--)
+			*to-- = *from--;
+	return 1;
+}
+/* could that be such a loop? */
+static int looks(const uint8_t *op)
+{
+	unsigned o = op[0];
+
+	return ((o & 0x1f) == 0x10 && op[1] >= 0xfa && op[1] <= 0xfc) || ((o & 0x1c) == 0x04 && op[3] == 0xfc) ||
+	       ((o & 0x1c) == 0x0c && (op[4] == 0xfb || op[5] == 0xfa));
+}
 /* Goes on until the time is over or an instruction comes that is not in the assembly.  0: this one is not */
 static int fast(void)
 {
 	ref_t *c = &s1.cpu;
 
-	if (c->e | (c->p & FD) || c->s < 0x20 || c->s > 0x7ff || (c->d > 0x700 && c->d < CPU_SLOW_D) || REG(0x222a) != 0xff ||
-	    !(map[((uint32_t)c->pb << 16 | c->pc) >> 13] & CODE))
-		return 0;
-	if (waits()) {
-		spent += idle_for(due - spent);
-		return 1;
+	/* pcb 0: it is where no program can run on */
+	if (!live || !st.pcb || st.ifl & FD || REG(0x222a) != 0xff || looks((const uint8_t *)(uintptr_t)st.pc)) {
+		home();
+		if (c->e | (c->p & FD) || c->s < 0x20 || c->s > 0x7ff || (c->d > 0x700 && c->d < CPU_SLOW_D) || REG(0x222a) != 0xff ||
+		    !(map[((uint32_t)c->pb << 16 | c->pc) >> 13] & CODE))
+			return 0;
+		if (waits()) {
+			spent += idle_for(due - spent);
+			return 1;
+		}
+		raw_put(&st, c, map, (uint32_t)(uintptr_t)IRAM, cpu_tables());
 	}
-	raw_put(&st, c, map, (uint32_t)(uintptr_t)IRAM, cpu_tables());
 	st.cy = (uint32_t)(due - 1 - spent);
+	live = 0;				/* now they are in registers */
 	((void (*)(struct cpu_mips *))(uintptr_t)(cpu_tables() + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
-	raw_get(&st, c);
+	live = 1;
 	spent = due - 1 - (int32_t)st.cy;
 	return 1;
 }

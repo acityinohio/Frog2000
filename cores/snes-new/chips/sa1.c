@@ -67,6 +67,7 @@ static unsigned reg16(unsigned r) { return REG(r) | (unsigned)REG(r + 1) << 8; }
 static uint32_t reg24(unsigned r) { return reg16(r) | (uint32_t)REG(r + 2) << 16; }
 
 static void run(uint32_t until);
+static uint8_t live;		/* the registers of the processor are where the fast one has them, not in s1.cpu: home() */
 #ifdef CPU_ASM			/* the fast processor wants the internal memory at a round address */
 static uint8_t *IRAM;
 static void fast_map(uint32_t first, uint32_t last);
@@ -166,10 +167,14 @@ static uint32_t timer_all(void) { return timer_line() * (REG(0x2210) & 0x80 ? 51
 /* units until the timer raises its flag */
 static int32_t timer_next(void)
 {
-	uint32_t line = timer_line(), all = timer_all(), h = DOT * (reg16(0x2212) & 511), v = reg16(0x2214) & 511, at, n;
+	uint32_t line, all, h, v, at, n;
 
 	if (!(REG(0x2210) & 3))
 		return INT32_MAX;
+	line = timer_line();
+	all = timer_all();
+	h = DOT * (reg16(0x2212) & 511);
+	v = reg16(0x2214) & 511;
 	if (!(REG(0x2210) & 1))
 		h = 0;
 	if (h >= line)
@@ -183,6 +188,14 @@ static int32_t timer_next(void)
 	}
 	n = h + line - s1.timer % line;
 	return (int32_t)(n > line ? n - line : n);
+}
+static void timer_goes(int32_t n)
+{
+	uint32_t all = timer_all();
+
+	s1.timer += (uint32_t)n;
+	if (s1.timer >= all)
+		s1.timer %= all;
 }
 /* the time that was spent has passed for the timer and the DMA, too */
 static void settle(void)
@@ -198,7 +211,7 @@ static void settle(void)
 		s1.to_sa1 |= SA1_TIMER;
 		idle.round = 0;
 	}
-	s1.timer = (s1.timer + (uint32_t)n) % timer_all();
+	timer_goes(n);
 	if (s1.dma_left && (s1.dma_left -= n) <= 0) {
 		s1.dma_left = 0;
 		s1.to_sa1 |= SA1_DMA;
@@ -496,6 +509,9 @@ static uint8_t own_vector(uint32_t a)
 #include "sa1_mips.h"
 #else
 static int fast(void) { return 0; }
+static int move(void) { return 0; }
+static void home(void) { }
+static int no_irq(void) { return s1.cpu.p & FI; }
 #endif
 
 static int irq_line(void) { return s1.to_sa1 & REG(0x220a) & (SA1_IRQ | SA1_TIMER | SA1_DMA); }
@@ -519,17 +535,21 @@ static void work(int32_t units)
 	while (spent < due && !again && !sleeps()) {
 		if (s1.nmi) {
 			s1.nmi = 0;
+			home();
 			interrupt(1);
-		} else if (irq_line() && !(s1.cpu.p & FI))
+		} else if (irq_line() && !no_irq()) {
+			home();
 			interrupt(0);
-		else {
+		} else {
 			s1.cpu.waiting = 0;
 			idle.round = 0;
 			if (!slow && fast()) {
 				slow = 1;
 				continue;
 			}
-			ref_step(&s1.cpu);
+			home();
+			if (!slow || !move())
+				ref_step(&s1.cpu);
 		}
 		slow = 0;
 	}
@@ -549,7 +569,7 @@ static void go_on(uint32_t steps)
 		if (idle.round && !s1.dma_left && n < t - idle.round) {
 			n = idle_for(n);
 			s1.left -= n;
-			s1.timer = (s1.timer + (uint32_t)n) % timer_all();
+			timer_goes(n);
 			break;
 		}
 		if (t < n)
@@ -606,6 +626,7 @@ static void run(uint32_t until)
 	if (sn.frame_done) {				/* a state may be saved now */
 		look(1);
 #ifdef CPU_ASM
+		home();
 		memcpy(s1.iram, IRAM, sizeof(s1.iram));
 #endif
 	}
@@ -679,6 +700,25 @@ static int same(const chip_byte_t *these, unsigned n)
 			return 0;
 	return 1;
 }
+/* DMA and HDMA find the BW-RAM as it is when they begin with a piece, at most a line long */
+static const uint8_t *copied(unsigned channel, uint32_t a, unsigned n)
+{
+	uint32_t o = a & 0xffff, size = 0x10000 - o;
+
+	if (a & 0x800000 || (sn.dma_on >> channel & 1 && sn.dma[channel].param & 0x18))
+		return NULL;
+	if (a >= 0x400000 && a < 0x500000)
+		a &= 0x3ffff;
+	else if (a < 0x400000 && o >= 0x6000 && o < 0x8000) {
+		a = (uint32_t)(REG(0x2224) & 31) << 13 | (o & 0x1fff);
+		size = 0x8000 - o;
+	} else
+		return NULL;
+	run(sn.clock);
+	if (s1.converts || n > size || !cart.sram_size || (a & (cart.sram_size - 1)) + n > cart.sram_size)
+		return NULL;
+	return bwram(a);
+}
 static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
 	uint32_t steps;
@@ -748,6 +788,7 @@ static void write(uint32_t a, uint8_t v)
 	REG(o) = v;
 	switch (o) {
 	case 0x2200:
+		home();
 		if (old & STOP_RESET && !(v & STOP_RESET))
 			wake();
 		if (v & SA1_NMI && !(s1.to_sa1 & SA1_NMI) && REG(0x220a) & SA1_NMI)
@@ -774,6 +815,7 @@ static void power(int reset)
 		REG(0x2220 + i) = (uint8_t)i;
 	s1.step = sn.clock >> STEP;
 	s1.cpu.stopped = 1;
+	live = 0;
 	idle.round = ahead.on = 0;
 	fast_map(0, 0xffffff);
 }
@@ -782,6 +824,7 @@ static int begin(void) { return fast_place(); }
 static void loaded(void)
 {
 	memcpy(IRAM, s1.iram, sizeof(s1.iram));
+	live = 0;
 	idle.round = ahead.on = 0;
 	fast_map(0, 0xffffff);
 }
@@ -800,5 +843,5 @@ static int fits(const void *state)
 
 const chip_t chip_sa1 = {
 	.name = "SA-1", .state = sizeof(sa1_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
-	.place = place, .vector = vector, .fits = fits, .loaded = loaded, .silent = silent,
+	.place = place, .vector = vector, .fits = fits, .loaded = loaded, .silent = silent, .dma = copied,
 };
