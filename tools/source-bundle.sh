@@ -16,10 +16,11 @@
 #   kernel-config/          the configurations of the two kernels
 #   toolchain/              source of the C library in every program, and the
 #                           build scripts and patches of the toolchain
+#   in/commits/             the commit of each source, so that tools/fetch.sh can
+#                           make the repository again that the build works from
+#   in/titles/              the lists of names the title databases are made of
 #   MANIFEST.txt            what is what, with commits
-# frog2000/tools/fetch.sh gets the same commits as git repositories, which is
-# what the build scripts work from; the copies here stand in for the day an
-# address is gone.
+#   BUILD.txt               how to build the card from it, without a network
 set -eu
 FROG2000=$(cd "$(dirname "$0")/.." && pwd)
 IN=${FROG2000_WORK:-$FROG2000/build/in}
@@ -31,7 +32,7 @@ mkdir -p "$OUT" "$(dirname "$Z")"
 B=$(mktemp -d "$OUT/bundle.XXXXXX")
 trap 'rm -rf "$B"' EXIT
 N=$B/Frog2000-source
-mkdir -p "$N/frog2000" "$N/in/deps" "$N/kernel-config" "$N/toolchain"
+mkdir -p "$N/frog2000" "$N/in/deps" "$N/in/commits/deps" "$N/in/titles" "$N/kernel-config" "$N/toolchain"
 say() { echo "source-bundle.sh: $*"; }
 
 rev=unknown
@@ -45,29 +46,41 @@ else
 fi
 echo "Frog2000 $rev" > "$N/MANIFEST.txt"
 
+pack() { # REPOSITORY COMMIT NAME: its files into in/NAME, the commit and its list of files into in/commits
+	mkdir -p "$N/in/$3" "$(dirname "$N/in/commits/$3")"
+	# through an empty repository beside it, so that no .gitattributes changes line ends or leaves files out
+	git -C "$1" archive --format=tar "$2" > /dev/null    # (gets what is missing)
+	rm -rf "$B/git"; git init -q --bare "$B/git"
+	(cd "$1" && cd "$(git rev-parse --git-path objects)" && pwd) > "$B/git/objects/info/alternates"
+	echo '* -text -ident -filter -working-tree-encoding -export-ignore -export-subst' > "$B/git/info/attributes"
+	git -C "$B/git" archive --format=tar "$(git -C "$1" rev-parse "$2")" | tar -x -C "$N/in/$3"
+	git -C "$1" cat-file commit "$2" > "$N/in/commits/$3.commit"
+	git -C "$1" ls-tree -r "$2" > "$N/in/commits/$3.files"
+}
+
 echo "$PINS" | while read -r dir url want; do
 	[ -n "$dir" ] || continue
 	[ "$(git -C "$IN/$dir" rev-parse HEAD 2>/dev/null)" = "$want" ] ||
 		{ say "$IN/$dir is not at $want (tools/fetch.sh)"; exit 1; }
-	mkdir -p "$N/in/$dir"
-	git -C "$IN/$dir" archive --format=tar "$want" | tar -x -C "$N/in/$dir"
+	pack "$IN/$dir" "$want" "$dir"
 	# submodules (PicoDrive)
 	git -C "$IN/$dir" submodule foreach --quiet --recursive 'echo "$displaypath"' 2>/dev/null |
 		while read -r sm; do
-			mkdir -p "$N/in/$dir/$sm"
-			git -C "$IN/$dir/$sm" archive --format=tar HEAD | tar -x -C "$N/in/$dir/$sm"
+			pack "$IN/$dir/$sm" HEAD "$dir/$sm"
 		done
 	echo "in/$dir $url $want" >> "$N/MANIFEST.txt"
 done
-mkdir -p "$N/in/deps/libretro-common-$LRC_CORES_REV"
-git -C "$IN/deps/libretro-common" archive --format=tar "$LRC_CORES_REV" include |
-	tar -x -C "$N/in/deps/libretro-common-$LRC_CORES_REV"
-echo "in/deps/libretro-common-$LRC_CORES_REV the headers PicoDrive and gpSP are built with" >> "$N/MANIFEST.txt"
+pack "$IN/deps/libretro-common" "$LRC_CORES_REV" "deps/libretro-common-$LRC_CORES_REV"
+echo "in/deps/libretro-common-$LRC_CORES_REV its include/ has the headers PicoDrive and gpSP are built with" >> "$N/MANIFEST.txt"
 
 [ "$(tree_sum "$IN/linux-$LINUX_VERSION")" = "$LINUX_TREE_SUM" ] ||
 	{ say "$IN/linux-$LINUX_VERSION is not the kernel source (tools/fetch.sh)"; exit 1; }
 tar -c -C "$IN" --exclude='*.orig' --exclude='*.rej' "linux-$LINUX_VERSION" | tar -x -C "$N/in"
 echo "in/linux-$LINUX_VERSION tag v$LINUX_VERSION ($LINUX_TAG_COMMIT), cut down and patched by frog2k-linux; os/build.sh adds frog2000/os/patches. Untouched: $LINUX_URL sha256 $LINUX_SHA256" >> "$N/MANIFEST.txt"
+T=$OUT/artpack/src/dat
+[ -d "$T" ] || { say "no $T (tools/build-card.sh titles first)"; exit 1; }
+cp -R "$T/." "$N/in/titles/"
+echo "in/titles/ No-Intro lists of the libretro-database project, at the commit (its first digits) that is the folder's name; CC BY-SA 4.0" >> "$N/MANIFEST.txt"
 found=0
 for c in "$OUT"/kernel-main/.config "$OUT"/kernel-fallback/.config; do
 	[ -f "$c" ] || continue
@@ -85,7 +98,34 @@ git -C "$IN/frog-toolchain" archive --format=tar --prefix=frog-toolchain/ "$TOOL
 { echo "toolchain/uClibc-ng-$UCLIBC_VERSION.tar.xz $UCLIBC_URL"
   echo "toolchain/frog-toolchain $TOOLCHAIN_REPO $TOOLCHAIN_REV (its Makefile names the GCC and binutils releases)"; } >> "$N/MANIFEST.txt"
 
-if grep -rlF -e "$OUT/" -e "$IN/" "$N/kernel-config" "$N/MANIFEST.txt"; then
+cat > "$N/BUILD.txt" <<EOF
+How to build the card from this archive, without a network
+==========================================================
+
+On 64-bit Linux with the packages that frog2000/AGENTS.md names under "Get and build".
+
+One thing is not in here: the compiler as a finished program. toolchain/ has the
+scripts that build it, and they name the releases of GCC and binutils they use.
+Get the file for your computer once,
+
+  x86-64  $TOOLCHAIN_BASE/$TOOLCHAIN_NAME_x86_64
+          sha256 $TOOLCHAIN_SHA256_x86_64
+  arm64   $TOOLCHAIN_BASE/$TOOLCHAIN_NAME_arm64
+          sha256 $TOOLCHAIN_SHA256_arm64
+
+and put it into the folder in/download (make that folder). Then, in this folder:
+
+  mkdir -p frog2000/build && ln -s ../../in frog2000/build/in
+  cd frog2000
+  tools/fetch.sh
+  tools/build-card.sh --no-fetch
+
+fetch.sh fetches nothing then: it unpacks the compiler, checks that every source is
+exactly the commit that MANIFEST.txt names, and prepares the kernel.
+The card is frog2000/build/out/Frog2000-sdcard.zip.
+EOF
+
+if grep -rlF -e "$OUT/" -e "$IN/" "$N/kernel-config" "$N/MANIFEST.txt" "$N/BUILD.txt"; then
 	say "error: these files name folders of this computer"; exit 1
 fi
 say "packing $(du -sh "$N" | cut -f1)"

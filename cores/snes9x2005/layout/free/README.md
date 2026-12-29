@@ -10,8 +10,8 @@ single game. None of the programs is in this repository: `roms.tsv` has the addr
 tools/fetch.sh --qemu                                       # once: qemu-user with plugins
 tools/build-card.sh --no-fetch lib cores                    # the changed core, still with the old order file
 cd cores/snes9x2005/layout/free
-bash fetch.sh                                               # 28 programs, 17 MB, and 19 of our own generators
-bash scenes.sh                                              # 58 scenes, 2 minutes.  Look at build/ext/snes-free/scenes.png
+bash fetch.sh                                               # 28 programs, 17 MB, and 35 of our own generators
+bash scenes.sh                                              # 74 scenes, 2 minutes.  Look at build/ext/snes-free/scenes.png
 bash train.sh 600                                           # the new order: build/out/snes/free/new.order
 R=../../../../build/out/snes/free
 bash measure.sh $R/pl-old/frog2000-snes9x2005.debug $R/pl-new/frog2000-snes9x2005.debug
@@ -35,7 +35,9 @@ kept its size stays where it is.
 
 ## How good it is
 
-Measured with the cost model of the core's README over 97 scenes from commercial games, 300 frames each. None of these scenes was in a
+### Before the `c-` scenes
+
+This table and the next are from the first set of 58 scenes. Measured with the cost model of the core's README over 97 scenes from commercial games, 300 frames each. None of these scenes was in a
 training with the free programs. Milliseconds a frame; "95 %" and "worst frame" are over all 29,100 frames; "late" is more than
 16.64 ms; the last two columns compare the means of the scenes with the shipped order. Nothing here was measured on a console.
 
@@ -77,19 +79,58 @@ are mostly in role-playing and action games with colour math over the whole pict
 Tried without success: three times the weight for the Mode 7, Super FX, SA-1 and mode 2 scenes, all functions moving. It helped some of those
 games by 0.1 to 0.2 ms, cost others up to 0.9, and the mean was no better (+0.12).
 
+### With the `c-` scenes
+
+The free programs ran nearly all the code (99 % of the instructions of the 97 scenes are in functions that they run too), but not in the
+same mixture. `../../test/scene/scene.py` makes programs that do in one picture what a game does: 28 objects, a sprite list, a scrolling map,
+HDMA, packed pictures, a script, music with 8 voices and echo. Sixteen scenes, `c-...` in `scenes.tsv`: two role-playing games with colour math and
+windows, two caves, two battles, two action games, two with the SA-1 at work, two DSP-1 roads in mode 7, two with polygons and two with
+turned pictures by the Super FX. The two weak scenes `tchou-play` (paused) and `hshoot` (game over) got other buttons.
+
+Compared on 113 other scenes of 45 commercial games (the 97 are not kept anywhere; these were made with a fixed script of buttons), 300
+frames each, only the instruction cache (`measure.sh`), so **model, not measured on a console**. Milliseconds a frame lost against the
+shipped order by a new order from nothing (`MOVE=scratch`), mean of all runs, and the lowest and highest mean of a run:
+
+| | scenes | 58 scenes, 3 runs | 74 scenes, 4 runs |
+|---|---:|---:|---:|
+| **all** | 113 | **0.27** (0.25 to 0.29) | **0.21** (0.18 to 0.23) |
+| Super FX | 6 | 0.92 (0.81 to 0.99) | 0.41 (0.34 to 0.45) |
+| SA-1 | 2 | 1.07 (1.04 to 1.09) | 0.78 (0.57 to 0.94) |
+| DSP-1 with mode 7 | 3 | 0.77 (0.74 to 0.81) | 0.51 (0.44 to 0.67) |
+| all others | 102 | 0.20 (0.18 to 0.23) | 0.17 (0.14 to 0.20) |
+| scenes that lose more than 0.3 | | 27 to 37 | 17 to 28 |
+| worst scene | | 1.3 to 1.4 | 0.9 to 1.8 |
+
+**The normal use, `train.sh` after a change, got a little better too, and there no kind of game loses more than 0.3 any more.** The same big
+change as above (from round 9's core to this one, 71 functions, 116 KB), 600 seconds, two runs each:
+
+| | scenes | 58 scenes | 74 scenes |
+|---|---:|---:|---:|
+| **all** | 113 | **0.059** and 0.059 | **0.052** and 0.048 |
+| Super FX | 6 | 0.15 and 0.07 | 0.16 and 0.17 |
+| SA-1 | 2 | 0.08 and 0.08 | 0.08 and 0.08 |
+| DSP-1 with mode 7 | 3 | 0.40 and 0.40 | 0.22 and 0.22 |
+| all others | 102 | 0.04 and 0.05 | 0.04 and 0.03 |
+| scenes that lose more than 0.3 | | 5 and 5 | 5 and 3 |
+| worst scene | | 0.53 and 0.55 | 0.55 and 0.55 |
+
+One of the runs in each column had 1800 seconds instead of 600: 0.25 and 0.19, no clear gain. Nine more variants of the `c-` scenes (other seeds)
+and 1800 seconds gave 0.24 and 0.19 in two runs: no gain either, so they are not in the set.
+Where the `c-` scenes were improved, the profile (`parts.sh`) of seven of the 113 scenes was the guide: more work for the music, scenes without
+colour math (another renderer draws them), windows moved by an IRQ. The first version had 0.20 and 0.19 in all, but 0.71 with the DSP-1.
+Without all scenes of the games of those seven, 99 scenes are left; there the loss went from 0.19 to 0.15.
+
+The aim for a new order from nothing, less than 0.1 and no kind of game more than 0.3, is not reached. For replacing the whole layout the set is still not good enough.
+
 ## What would close the gap
 
-The free programs run nearly all the code (99 % of the instructions of the 97 scenes are in functions that they run too), but not in the
-same mixture. Missing are programs, or generators like those in `../../test`, that do in one frame what such a game does:
-
-- an SA-1 game: the SA-1 writing to its RAM while the main processor draws. `sa1-speed` only measures, `g-sa1idle` waits;
-- the DSP-1 together with a Mode 7 picture, sprites and music. `g-dsp1state` calculates and draws nothing;
-- a Super FX game: polygons and a normal picture around them. The three `g-gsu-*` do one thing each;
-- a role-playing or action game with colour math, windows and HDMA over a scrolling map, with music.
+- One run differs from the next by 0.05, and by more than 1 ms in single scenes: the search ends in another place each time. Several runs, and then
+  the best on scenes that the training did not see, may bring more than more scenes.
+- What loses most now: one action game with big sprites and much 65816 code (0.8 to 1.8), the SA-1 game, the road of the DSP-1.
 
 To add one: a line in `roms.tsv` (an address with a commit or a release in it, the sha256, the licence), a line in `scenes.tsv`, then
-`fetch.sh` and `scenes.sh`. The picture must show the busy place. Some of the present scenes could be better, too: `tchou-play` is
-paused half of the time and `hshoot` is mostly its game-over screen.
+`fetch.sh` and `scenes.sh`. The picture must show the busy place. For another `c-` scene a line with another
+seed is enough; `../../test/scene/scene.py` says what each look does.
 
 ## Files
 

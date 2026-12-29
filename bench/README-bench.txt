@@ -35,6 +35,10 @@ at any moment; the results so far are kept. A game that hangs is ended after
 its time and the run goes on with the next one. The benchmark only reads
 save states and never writes a save.
 
+When the battery gets too low, the run stops and writes nothing more. The
+screen says so for ten minutes or until you press a button. The results of
+the jobs before are kept.
+
 
 Your own lists
 --------------

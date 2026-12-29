@@ -228,7 +228,8 @@ def run_bench(name, job, env=None, timeout=600, fresh_wd=True, strace=False):
     except subprocess.TimeoutExpired as x:
         rc, out, err = "timeout", x.stdout or b"", x.stderr or b""
     r = Run()
-    r.wd, r.rc, r.secs = wd, rc, time.time() - t0
+    r.wd, r.rc, r.t_end = wd, rc, time.time()
+    r.secs = r.t_end - t0
     r.stdout, r.stderr = out.decode(errors="replace"), err.decode(errors="replace")
     with open(wd + "/stdout", "w") as f:
         f.write(r.stdout)
@@ -1190,6 +1191,62 @@ def t_batt(ck):
     ck.ok(fm is not None and fm[0] == "Battery too low" and fm[6] == "-",
           "batt: CUTOFF during the caption: the final screen explains the stop, not 'In player: ...'", fm)
 
+    # a list with live jobs: its final screen waits for a button, but not
+    # with an empty battery.  A run that the battery ended still shows why
+    # for the usual time (5 s on a debug card)
+    good = 'live:gambatte "rom:gb/Poketan Red.gb" --seconds=5\n'
+    for name, act, lines, jobs in (
+            ("job", "batt:%s:150:60", "frogbench-a rom:nes/a.nes\n" + good, 1),
+            ("caption", "batt:%s:150:0.1", "#!caption=40000\nfrogbench-a rom:nes/a.nes\n" + good, 2)):
+        what = "batt: CUTOFF in a live list, during a " + name
+        reset_fixture()
+        wfile(SD + "/rom/nes/a.nes", rom_bytes("a"))
+        wfile(SD + "/rom/gb/Poketan Red.gb", rom_bytes("pr"))
+        standin(SD + "/bench/bin/frogbench-a", "headless")
+        standin(SD + "/system/cores/frog2000-gambatte", "player")
+        wfile(bf, "200 1\n")
+        wfile(job, lines)
+        ctl = wd_ctl("batt-live", {"a.nes": act % bf})
+        r = run_bench("batt-live-" + name, job, env={"FROG_HOST_BATT_FILE": bf, "STANDIN_CTL": ctl},
+                      strace=name == "caption")
+        fm = final_mark(r, job=True)
+        t = final_time(r)
+        shown = r.t_end - t if t else -1
+        ck.ok(r.rc == 0 and mark_has(r, r"bench done jobs=\d+ finished=3") and fm and
+              fm[0] == "Battery too low" and fm[6] == "-", what + ": the final screen explains the stop", fm)
+        ck.ok(5 <= shown < 20, what + ": and stays for the usual time", "%.1f s" % shown)
+        res = r.results
+        body = [l for l in res["text"].split("\n") if l] if res else []
+        ck.ok(res and len(res["jobs"]) == jobs and res["summary_head"] is None and
+              body[-1].startswith("# batt start" if name == "job" else "## job 2/2"),
+              what + ": the results file ends where the battery did", body[-1:])
+        # from the fall on when a job is stopped for it, else from the final screen on
+        late = written_since(os.stat(bf).st_mtime if name == "job" else t or 0)
+        ck.ok(late == [], what + ": nothing on the card is written after that", late)
+        if name == "job":
+            continue
+        # nor later by the kernel, from its memory: between the last write to
+        # the results and the last mark, the final screen's, there is a sync
+        calls = strace_calls(r.stderr)
+        last = {}
+        for f in ("/results/batt-001.txt", "/marks"):
+            fd = [ret for n, a, ret in calls if n == "open" and f + '"' in a][:1]
+            last[f] = max([i for i, (n, a, _) in enumerate(calls) if n == "write" and [a.split(",")[0]] == fd] or [-1])
+        a, b = last.values()
+        ck.ok(0 <= a < b and any(n == "sync" for n, _, _ in calls[a:b]),
+              what + ": what was written before is on the card when the final screen comes", last)
+    # the run is finished and nobody is there: an empty battery ends the wait
+    reset_fixture()
+    wfile(SD + "/rom/gb/Poketan Red.gb", rom_bytes("pr"))
+    standin(SD + "/system/cores/frog2000-gambatte", "player")
+    wfile(bf, "180 1\n")
+    wfile(job, good)
+    ctl = wd_ctl("batt-live", {"Poketan": "batt:%s:150:0.1" % bf})
+    r = run_bench("batt-live-finished", job, env={"FROG_HOST_BATT_FILE": bf, "STANDIN_CTL": ctl}, timeout=60)
+    fm = final_mark(r)
+    ck.ok(r.rc == 0 and fm and fm[0] == "Finished: all 1 done",
+          "batt: a finished live list left alone: the empty battery closes its screen", (r.rc, fm))
+
 
 def wd_pad(name, text):
     p = os.path.join(WD, name + ".pad")
@@ -1208,6 +1265,23 @@ def final_mark(r, job=False):
         if x:
             return x.groups() if job else x.groups()[:6]
     return None
+
+
+def final_time(r):
+    """When the final screen came up (time.time()): its mark is the last one
+    of a run, so it is when the mark file was last written."""
+    if not r.marks or "bench screen final" not in r.marks[-1]:
+        return None
+    return os.stat(r.wd + "/marks").st_mtime
+
+
+def written_since(t):
+    """Files and folders of the card changed after time t."""
+    late = []
+    for root, _, files in os.walk(SD):
+        late += [os.path.relpath(p, SD) for p in [root] + [os.path.join(root, n) for n in files]
+                 if os.stat(p).st_mtime > t]
+    return sorted(late)
 
 
 def save_png(r, idx, name):

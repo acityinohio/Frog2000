@@ -325,6 +325,8 @@ void frog_pausepad_look(frog_pausepad_t *p, uint32_t held, uint64_t now_us)
 
 	if (now_us - p->last_us > FROG_PAUSEPAD_BLIND_US)
 		p->blind_us = now_us;
+	if (now_us - p->last_us > p->longest_us)
+		p->longest_us = (uint32_t)(now_us - p->last_us);
 	p->last_us = now_us;
 	if ((held & ~p->held & (FROG_BTN_UP | FROG_BTN_DOWN | FROG_BTN_LEFT | FROG_BTN_RIGHT)) &&
 			p->blind_us && now_us - p->blind_us < FROG_PAUSEPAD_BURST_US)

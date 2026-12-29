@@ -11,6 +11,7 @@ prove" in docs/maintaining.md: the last one here is refused for its text, and be
 import difflib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -25,28 +26,15 @@ EMU = ('quicknes', 'nes_emu/Nes_Emu.cpp')
 FRAME = '\t\tf->palette [252] = 0x0F;\n'
 AFTER = '\t\tf->sample_count      = sound_buf->samples_avail();\n'      # the frame is drawn, its colours are chosen
 TOPLINE = '#include "blargg_source.h"\n'
-BG = ('quicknes', 'nes_emu/Nes_Ppu_Bg.h')
-# the good one: whole words where the address allows it
-GOOD = [('while ( true )\n{\n\twhile', 'typedef uint32_t __attribute__((may_alias)) whole_t;\n'),
-        ('\t\t\t// optimal case: no clipping\n', '''\t\t\tif ( !(((unsigned long) p | row_bytes) & 3) )
-\t\t\t{
-\t\t\t\tfor ( int n = 4; n--; )
-\t\t\t\t{
-\t\t\t\t\tunsigned long line = *lines++;
-\t\t\t\t\t((whole_t*) p) [0] = (line >> 4 & mask) + offset;
-\t\t\t\t\t((whole_t*) p) [1] = (line      & mask) + offset;
-\t\t\t\t\tp += row_bytes;
-\t\t\t\t\t((whole_t*) p) [0] = (line >> 6 & mask) + offset;
-\t\t\t\t\t((whole_t*) p) [1] = (line >> 2 & mask) + offset;
-\t\t\t\t\tp += row_bytes;
-\t\t\t\t}
-\t\t\t}
-\t\t\telse
-''')]
+# The good one needs something to win, also when all real gains are in the core: a copy of the repository has this patch
+# more, which wastes time in every frame, and the good one takes nearly all of it away.
+BG = ('quicknes', 'nes_emu/Nes_Ppu_Rendering.cpp')
+TILES = '\tint left_clip = (w2001 >> 1 & 1) ^ 1;\n'
+WASTE = '\tfor ( volatile int i = 0; i < 2000; i++ ) { }\n'
 CASES = [
     # name, core, file, [(before this line, new lines; None: takes this line away)], the step that says no (None: all
     # say yes), a word of its reason
-    ('a good one', *BG, GOOD, None, ''),
+    ('a good one', *BG, [(TILES, WASTE.replace('2000', '2'))], None, ''),
     ('a delay', *EMU, [(FRAME, '\t\tfor ( volatile int i = 0; i < 9000; i++ ) { }\n')], 'faster', 'not faster'),
     ('a delay in one game of many', *EMU, [(TOPLINE, ''), (FRAME, '\t\tif ( emu.ppu.palette [0] == 0x21 ) for ( volatile int i = 0; i < 9000; i++ ) { }\n')], 'faster', 'slower|worst frame|not faster'),
     ('another colour', *EMU, [(AFTER, '\t\tf->palette [0] ^= 1;\n')], 'same', 'picture'),
@@ -87,14 +75,16 @@ CASES = [
 ]
 
 
-def lines(name, core, path, places):
-    """the patch as text"""
+def lines(name, core, path, places, wasted=False):
+    """the patch as text; wasted: for a core that has WASTE"""
     d = f'{TOP}/build/out/trees/{core}' if 'FROG2000_OUT' not in os.environ else f'{os.environ["FROG2000_OUT"]}/trees/{core}'
     if not os.path.isdir(d):
         raise SystemExit(f'pr-speed-test.py: no {d}; "sh cores/{core}/build.sh" makes it')
     d += '/src' if os.path.isdir(d + '/src/pico') else ''
     a = open(f'{d}/{path}', encoding='latin-1', newline='').read()
     b = a
+    if wasted:
+        a = a.replace(TILES, WASTE + TILES)
     for before, new in places:
         gone, new = new is None, new or ''
         if b.count(before) != 1:
@@ -114,14 +104,24 @@ def main(argv):
         t0 = time.time()
         have = [int(f[:4]) for sub in ('patches', 'next') if os.path.isdir(f'{TOP}/cores/{core}/{sub}')
                 for f in os.listdir(f'{TOP}/cores/{core}/{sub}') if re.match(r'\d{4}-.*\.patch$', f)]
+        top = TOP
+        if not step:
+            top = OUT + '/repository'
+            shutil.rmtree(top, ignore_errors=True)
+            for n in ('cores', 'tools', 'lib'):
+                shutil.copytree(f'{TOP}/{n}', f'{top}/{n}', symlinks=True)
+            os.symlink(TOP + '/build', top + '/build')
+            have.append(max(have) + 1)
+            with open(f'{top}/cores/{core}/patches/{max(have):04d}-waste.patch', 'w', encoding='latin-1', newline='') as f:
+                f.write(lines('waste', core, path, [(TILES, WASTE)]))
         patch = f'{OUT}/{max(have) + 1:04d}-{re.sub("[^a-z]+", "-", name)}.patch'
         with open(patch, 'w', encoding='latin-1', newline='') as f:
-            f.write(lines(name, core, path, places))
+            f.write(lines(name, core, path, places, not step))
         # the text alone, or a good one: as in a pull request; everything else goes on after a no, up to its own step
         steps, more = (STEPS, []) if not step else (('text',), []) if step == 'text' else (['build'] + [x for x in step.split('|') if x != 'build'], ['--anyway'])
         for s in steps:
-            r = subprocess.run([sys.executable, '-I', TOP + '/tools/pr-speed.py', s, core] + ([patch] if s in ('text', 'build', 'seen') else []) +
-                               ['--seed=' + name, '--quick'] + more, capture_output=True, text=True)
+            r = subprocess.run([sys.executable, '-I', top + '/tools/pr-speed.py', s, core] + ([patch] if s in ('text', 'build', 'seen') else []) +
+                               ['--seed=' + name, '--quick'] + more, capture_output=True, text=True, env=dict(os.environ, PR_WORK=WORK))
             if r.returncode:
                 break
         else:

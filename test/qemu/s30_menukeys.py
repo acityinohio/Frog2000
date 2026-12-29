@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Scenario 30 (docs/design.md §5.4): the menu misses no button while it writes
-which file is which game (/system/cache/<system>.ids), however slow the card is.
+which file is which game (/system/cache/<system>.ids) or while it opens a list,
+however slow the card is.
 
 The card of s26: 30 GB, full but for some 60 MB at its far end, FSInfo without a
 hint, behind the slow card model (QEMU patch 0013).  The first write to it looks
@@ -9,7 +10,7 @@ for free space from the start of the card, more than a second in the simulator.
 An early version did that in the menu's own loop, and a tap in that time was
 lost.  Made-up games that no database knows, so that all of them are identified:
 60 NES with a picture each, which the menu reads from the card meanwhile, and 5
-Game Boy.  Every press is 70 ms, a quick one; two starts, each with a new card:
+Game Boy.  Every press is 70 ms, a quick one; three starts, each with a new card:
 
   list   the NES list is opened; from the moment its first write begins until it
          ends Down is tapped every 170 ms: each tap moves the cursor one line,
@@ -17,7 +18,12 @@ Game Boy.  Every press is 70 ms, a quick one; two starts, each with a new card:
   leave  the same, but Down, B, Up, A: the cursor moves, the menu goes back and
          to Game Boy while the file is being written.  That list opens when the
          card lets it (the first write also makes the folder, and meanwhile FAT
-         looks up no name; then two title databases are read), and is written too.
+         looks up no name; then two title databases are read), and is written too;
+  open   Down four times right after the A that opens the NES list, for the first
+         time after a change of the card: its databases are read whole.  Then, as
+         soon as the first write begins, B, Up, A and three times Down, while
+         the Game Boy list waits for the folder and opens: all of them count, and
+         the menu is never longer than LOOK_MS without a look at the buttons.
 
 A second start of the card then finds every game in the files.
 
@@ -34,10 +40,12 @@ import frogqemu as fq  # noqa: E402
 from s26_autosave import FREE, SIZE, SLOW, fill_card  # noqa: E402
 
 REPORT = os.environ.get("FROG2000_MENUKEYS_REPORT") == "1"
-CASES = os.environ.get("FROG2000_MENUKEYS_CASES", "list leave").split()
+CASES = os.environ.get("FROG2000_MENUKEYS_CASES", "list leave open").split()
 NES, GB = 60, 5
 HOLD_MS, GAP_MS = 70, 100
 LIMIT_MS = 270         # from one move of the cursor to the next
+LOOK_MS = 50           # shorter than a quick press
+OPEN_MS = 250          # a list that opens faster would not show a press lost in it
 LONG_S = 0.7           # a shorter first write would not show a loop that waits
 BEGIN = r"frog2000: idcache write begin sys=%s n=(\d+)"
 END = r"frog2000: idcache write end sys=%s n=(\d+) r=(-?\d+)"
@@ -77,11 +85,55 @@ def body(sc):
         sc.log("%s: %s" % (key, "LOST" if x is None else "%.3f %s" % (x.guest, x.text)))
         return x
 
+    def opened(m, sysid, downs, since):
+        """Down so many times while the list opens: the cursor's line in the end."""
+        for _ in range(downs):
+            m.press("down", HOLD_MS, GAP_MS)
+        x = m.find(r"frog2000: list open sys=%s ms=(\d+) longest_ms=(\d+) kept=(\d+)" % sysid, since=since)
+        for _ in range(100):
+            if x is None:
+                m.gsleep(0.1)
+                x = m.find(r"frog2000: list open sys=%s ms=(\d+) longest_ms=(\d+) kept=(\d+)" % sysid, since=since)
+            if x or m.find(r"frog2000: screen=games sys=%s " % sysid, since=since):
+                break
+        m.gsleep(1.0)
+        g = C.last(m, C.M_GAMES)
+        at = int(g.group(2)) if g and g.group(1) == sysid else -1
+        sc.log("RESULT open %s: %d times Down, the cursor on line %d; %s" % (sysid, downs, at, x.text if x else "no time"))
+        check(at == downs, "open: %d of %d presses count while the %s list opens" % (at, downs, sysid))
+        check(x is not None and int(x.group(1)) >= OPEN_MS, "open: it opens slowly enough to see it")
+        check(x is not None and int(x.group(2)) <= LOOK_MS, "open: a look at the buttons every %d ms" % LOOK_MS)
+
+    def opening(m):
+        C.boot_to_launcher(sc, m)
+        C.wait_or_fail(m, C.M_SYSTEMS, 60)
+        m.gsleep(1.0)
+        m.press("down", HOLD_MS, GAP_MS)
+        C.wait_or_fail(m, r"frog2000: screen=systems sel=nes$", 10, since=0)
+        m.gsleep(0.5)
+        mark = m.mark()
+        m.press("a", HOLD_MS, GAP_MS)
+        opened(m, "nes", 4, mark)
+        C.wait_or_fail(m, BEGIN % "nes", 120, since=0)
+        mark = m.mark()
+        for key in ("b", "up", "a"):
+            m.press(key, HOLD_MS, GAP_MS)
+        opened(m, "gb", 3, mark)
+        for s, k in (("nes", NES), ("gb", GB)):
+            e = C.wait_or_fail(m, END % s, 120, since=0)
+            check(e.group(1) == str(k) and e.group(2) == "0", "open: the file of %s is written (%s)" % (s, e.text))
+
     for c in CASES:
         img = C.image("s30-" + c, trees, size=SIZE)
         n, free, cl = fill_card(img, FREE)
         sc.log("%s: card of %d clusters of %d KiB, %d free" % (c, n, cl // 1024, free))
         m = sc.machine(img, C.ASD, sub=c, env={"SF2000_SDIO_SLOW": SLOW})
+        if c == "open":
+            opening(m)
+            m.gsleep(1.0)
+            m.quit(settle=0.5)
+            os.unlink(img)
+            continue
         C.boot_to_launcher(sc, m)
         C.wait_or_fail(m, C.M_SYSTEMS, 60)
         m.gsleep(1.0)

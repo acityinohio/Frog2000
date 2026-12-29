@@ -170,6 +170,14 @@ class Script:
     def batt(self, f, raw, acked=1):
         return self.add(f, "batt %d %d" % (raw, acked))
 
+    def looks(self, f, first, *buttons):
+        """while the list opened in frame f opens: these buttons, each down from
+        one look at the pad to the next (5 ms) and then up as long"""
+        for i, b in enumerate(buttons):
+            self.add(f, "look %d %s" % (first + 2 * i, b))
+            self.add(f, "look %d none" % (first + 2 * i + 1))
+        return self
+
     def onreturn(self, f, buttons):
         return self.add(f, "onreturn " + buttons)
 
@@ -2533,6 +2541,72 @@ def t_idwrite(args):
          "a write that failed is reported and tried again when the list is left (%s)" % rs)
 
 
+def t_openkeys(args):
+    """Buttons while a list opens: none is lost, in their order, but the A that is only the first one again."""
+    def sel(r, f):
+        m = re.match(r"screen=games sys=(\w+) sel=(\d+)", r.screen_at(f) or "")
+        return (m.group(1), int(m.group(2))) if m else r.screen_at(f)
+
+    def one(name, looks, env=None, more=None, files=None):
+        # rows gb nes snes genesis; nes has 7 games
+        s = Script()
+        s.tap(2, "DOWN")
+        s.tap(4, "A")
+        s.looks(4, 1, *looks)
+        if more:
+            more(s)
+        s.quit(400)
+        r = Run(args, "openkeys-" + name, "ident", s, env=env, files=files)
+        r.sane("openkeys-" + name)
+        R.ok(not r.find(r"^host: looks left over"), "%s: every press falls into the opening" % name)
+        return r
+
+    r = one("moves", ("DOWN", "DOWN", "UP", "DOWN", "DOWN"))
+    e, m = r.first(r"^list open sys=nes ms=(\d+) longest_ms=(\d+) kept=(\d+)$")
+    R.ok(e is not None and m.group(3) == "5", "five presses wait for the list (%s)" % (e.text if e else None))
+    R.ok(sel(r, 30) == ("nes", 3), "Down, Down, Up, Down, Down: the fourth game (%s)" % (sel(r, 30),))
+    r = one("order", ("DOWN",) * 4, more=lambda s: s.tap(6, "B"))
+    R.ok(r.screen_at(60) == "screen=systems sel=nes", "a press after the opening waits for those in it (%s)" % r.screen_at(60))
+    # 60 games more: a look for each file of the folder and one for each game of the list
+    r = one("long", (), more=lambda s: s.add(4, "look 30 DOWN").add(4, "look 40 none").add(4, "look 90 DOWN").add(4, "look 100 none"),
+            files={"rom/NES/more %02d.nes" % i: b"%d" % i for i in range(60)})
+    R.ok(sel(r, 60) == ("nes", 2), "a long list: the pad is read all the time (%s)" % (sel(r, 60),))
+    r = one("again", ("A", "A"))
+    R.ok(sel(r, 60) == ("nes", 0) and not r.runs, "A again while the list opens starts no game (%s)" % (sel(r, 60),))
+    r = one("start", ("DOWN", "A", "DOWN", "DOWN"))
+    second_game = r.first(r'^host: item 1 .*path="(.*)"$')[1].group(1)
+    R.ok([x["argv"][2] for x in r.runs] == ["--rom=" + second_game], "Down, A starts the second game, once")
+    R.ok(sel(r, 380) == ("nes", 1), "what was pressed after it is forgotten when the game ends (%s)" % (sel(r, 380),))
+    r = one("back", ("DOWN", "B", "DOWN", "A"))
+    R.ok(sel(r, 60) == ("snes", 0) and not r.runs, "Down, B, Down, A: back and into the next list (%s)" % (sel(r, 60),))
+
+    # another list is opened while the first write makes its folder: 1.5 s of 2 s
+    slow = {"FROG_LAUNCHER_WRITE_US": "2000000", "FROG_LAUNCHER_FOLDER_US": "1500000"}
+
+    def second(*looks):
+        def more(s):
+            s.tap(40, "B")
+            s.tap(44, "DOWN")
+            s.tap(48, "A")
+            for n, b in looks:
+                s.add(48, "look %d %s" % (n, b))
+        return more
+
+    r = one("folder", (), slow, second((20, "DOWN"), (24, "none"), (50, "B"), (54, "none"), (70, "UP"), (74, "none"),
+                                       (90, "UP"), (94, "none")))
+    b, _ = r.first(r"^idcache write begin sys=nes")
+    o, _ = r.first(r"^ident open sys=snes")
+    d, _ = r.first(r"^idcache write end sys=nes")
+    R.ok(b and o and d and b.frame < 40 and r.ev.index(b) < r.ev.index(o) < r.ev.index(d),
+         "the next list opens when the folder is there, before the write is done")
+    _e, m = r.first(r"^list open sys=snes ms=(\d+) longest_ms=(\d+) kept=(\d+)$")
+    R.ok(m is not None and 700 <= int(m.group(1)) <= 1500 and int(m.group(2)) <= 20 and m.group(3) == "4",
+         "the pad is read all that time (%s)" % (m.group(0) if m else None))
+    R.ok(r.screen_at(120) == "screen=systems sel=gb", "Down, B, Up, Up count (%s)" % r.screen_at(120))
+    r = one("held", (), slow, second((20, "DOWN"), (100, "none")))
+    R.ok(sel(r, 120) == ("snes", 1), "a button held for half a second in it moves once (%s)" % (sel(r, 120),))
+
+
 def t_wrap(args):
     """Name panel: names wrap at word boundaries (16 glyphs a line), long words cut, at most 10 lines."""
     names = ["The Legend of Zebra - A Lynx to the Past", "Mango & Lilac - Superstar Saga",
@@ -2704,7 +2778,7 @@ TESTS = [("systems", t_systems), ("scroll", t_scroll), ("nav", t_nav), ("aliases
          ("idlepress", t_idlepress), ("holdover", t_holdover), ("holdreturn", t_holdreturn),
          ("marqueeref", t_marqueeref), ("marqueenext", t_marqueenext), ("timing", t_timing),
          ("repeat", t_repeat), ("ident", t_ident), ("loose", t_loose),
-         ("idcache", t_idcache), ("idwrite", t_idwrite), ("wrap", t_wrap),
+         ("idcache", t_idcache), ("idwrite", t_idwrite), ("openkeys", t_openkeys), ("wrap", t_wrap),
          ("tick", t_tick)]
 
 

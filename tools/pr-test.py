@@ -279,9 +279,10 @@ def fast(*more, path=FAST, text=PATCH, mode=None):
 
 def left_out(x, *names):
     """The checks did not build the card, or not these jobs."""
-    x.checks.append(x.a_check("saves", 4))
+    parts = ("card", "saves", "player", "cores")
+    x.checks += [x.a_check(n, 4 + k) for k, n in enumerate(parts[1:])]
     for c in x.checks:
-        if c["name"] in (names or ("card", "saves")):
+        if c["name"] in (names or parts):
             c.update(conclusion="skipped")
 
 
@@ -473,6 +474,8 @@ CASES = [
     ("only a page, the card is red", lambda x: (doc("x")(x), x.checks[1].update(conclusion="failure")), "owner", "card ended with failure", True),
     ("code, no card", lambda x: (CODE(x), left_out(x)), "owner", "card ended with skipped, but", True),
     ("code, no test of the saves", lambda x: (CODE(x), left_out(x, "saves")), "owner", "saves ended with skipped, but", True),
+    ("code, no test of the player", lambda x: (CODE(x), left_out(x, "player")), "owner", "player ended with skipped, but", True),
+    ("code, no gates of the cores", lambda x: (CODE(x), left_out(x, "cores")), "owner", "cores ended with skipped, but", True),
     ("a page and code, no card", lambda x: (doc("x")(x), CODE(x), left_out(x)), "owner", "card ended with skipped, but", True),
     ("code becomes a page, no card", lambda x: (x.rename("launcher/ui.c", "docs/ui.md"), left_out(x)), "owner", "but launcher/ui.c needs it", True),
     ("running", lambda x: (doc("x")(x), x.checks[1].update(status="in_progress", conclusion=None)), "owner", "not finished", True),
@@ -679,7 +682,8 @@ LISTS = [
 # in pr-class.py: a mistake each
 CLASS_MUTANTS = [
     ('elif name in CARD and end != "success" and need_card:', "elif False:"),
-    ('CARD = ("card", "saves")', 'CARD = ("card",)'), ('CARD = ("card", "saves")', 'CARD = ("saves",)'),
+    ('CARD = ("card", ', 'CARD = ('), ('"card", "saves", "player"', '"card", "player"'),
+    ('"saves", "player", "cores")', '"saves", "cores")'), ('"player", "cores")', '"player")'),
     ("    return speed, named", "    return speed, [f['filename'] for f in files]"),
     ("MOST_LINES = 400", "MOST_LINES = 399"), ("MOST_LINES = 400", "MOST_LINES = 401"), ("MOST_FILES = 20", "MOST_FILES = 21"),
     ("AUTO_LINES = 60", "AUTO_LINES = 61"), ("AUTO_GONE = 20", "AUTO_GONE = 21"), ("AUTO_GONE = 20", "AUTO_GONE = 19"),

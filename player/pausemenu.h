@@ -144,6 +144,7 @@ typedef struct {
 	uint32_t press[16];     /* presses (frog_repeat_step) not acted on yet */
 	unsigned n;
 	uint64_t last_us;       /* the last look */
+	uint32_t longest_us;    /* the longest time between two, since it was last set to 0 */
 	uint64_t blind_us;      /* the end of the last stretch without one, or an
 				 * arrow in quick succession to it, 0: none */
 } frog_pausepad_t;

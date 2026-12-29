@@ -55,9 +55,9 @@ everybody to run the tests. So read tests and build scripts of people you do not
 the console, and say in the recommendation what they start, write or fetch.
 
 **Changes that need no card.** If a pull request changes only files that no card and no test needs (pages, their pictures, the forms,
-`cores/snes-new/`), the jobs `card` and `saves` are "skipped" and `checks` is green without them. `tools/pr-text.py` has the
-list, and the job `text only` uses the copy on `main`. `tools/pr-class.py` looks again: if one of the two jobs was left out and the
-change has any other file, it says "not now". In every full run the two jobs delete these files first, so a script that
+`cores/snes-new/`), the jobs `card`, `saves`, `player` and `cores` are "skipped" and `checks` is green without them. `tools/pr-text.py` has the
+list, and the job `text only` uses the copy on `main`. `tools/pr-class.py` looks again: if one of the four jobs was left out and the
+change has any other file, it says "not now". In every full run the four jobs delete these files first, so a script that
 begins to read one makes the checks red; then take the file out of the list. Do the same when a part of
 `cores/snes-new/` goes onto the card. After a merge everything runs on `main`, whatever was changed.
 
@@ -92,6 +92,8 @@ from `main`. The jobs of `.github/workflows/check.yml` check, each with `tools/p
 |---|---|
 | `tree`, `card` | as for every change: the tests of library and launcher, a build of the whole card, only instructions the console has |
 | `saves` | `test/pr-saves.py`: a card with thousands of games and saves for all nine systems; somebody walks through the lists, plays, saves, loads, leaves it on for hours. Afterwards every file that they did not save themselves is the same byte for byte, nothing is missing or new, every older state still loads. (The games of the long lists are random bytes; the few that write battery memory by themselves get a save, and it must hold just what they wrote.) In every system a game with a battery is among those played; eight of the games are our own (`tools/pr-carts.py`), know their save and say when a byte of it is wrong |
+| `player` | `player/test/gates.sh`: every core plays, pauses, saves and loads in the real player on a processor model; the battery steps, the picture on the screen and the sound are as they should be |
+| `cores` | `cores/quick-gates.sh`: Game Boy, NES, Genesis, PC Engine and Super NES against the original emulators |
 | `speed: text` | only the files above, C or C++, at most 400 lines; no words for files, time, system calls or start-up code, for saves, or for which game it is; no choice at build time; assembly only with a short list of instructions on registers; nothing that could be read in two ways (letters as numbers, strange quotes, glued words) |
 | step "made of the same things" | looks at the result and not at the letters: the finished core needs nothing new from outside, has no code that runs at the start, no strange instruction, no fixed address, no new or changed table, **nothing new that is kept from one call to the next**, no way to a function that it could not reach before; the compiler read no file from elsewhere |
 | step "every picture ..." | in all free programs of `tools/pr-roms.tsv` and on our own cartridges with a battery (eight boards for the NES, five for the Game Boy, one for the Mega Drive, two for Master System and Game Gear, two for the PC Engine), some thousand frames each, with buttons that nobody knew before: every picture, all sound, the battery memory and the states are the same, and each side loads the states of the other. The changed core runs above 0x80000000 as on the console, so it cannot tell the test by its addresses |
@@ -261,6 +263,9 @@ Only the owner does this, or asks for it in a conversation.
    1.0. It builds the card without the benchmark and the archive with the complete source code from `main`, and puts both into
    a draft that only the owner sees. The source code belongs to every release: the licences ask for it. The cloud sessions of
    an agent cannot make a release. By hand it is `tools/fetch.sh`, `tools/build-card.sh` and `tools/source-bundle.sh` in a new clone.
+   The archive has to build the card without a network. Its `BUILD.txt` says how; the only thing to add is the compiler, a finished
+   program of frog2k's. When `tools/fetch.sh`, `tools/pins.sh` or `tools/source-bundle.sh` changed since the last release, try that once,
+   in `unshare -n`.
 4. Somebody plays with exactly the card of the draft on a console: start screen, a game of every system, sound, a save
    state in two slots, switching off and on, a card with saves of the last release. For every system: a game with a battery, saved in
    the game, switched off, and still there. If a core has speed changes from outside, play one game of it for at least half

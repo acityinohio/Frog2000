@@ -111,8 +111,8 @@ benchmark programs: `tools/build-card.sh --dev --no-fetch bench`.
 |---|---|---|
 | `lib/` | `sh lib/test/run.sh` (builds what it needs) | half a minute |
 | `launcher/` | `python3 launcher/test/run.py` | less than a minute |
-| `player/` | `sh player/test/gates.sh --no-clean` once (it also builds the test tools), then single tests: `python3 player/test/run.py --core gambatte --test pause` | about 25 minutes; then seconds |
-| a core | the gate named in `cores/<core>/README.md` | minutes to an hour |
+| `player/` | `sh player/test/gates.sh --no-clean --jobs=4` once (it also builds the test tools), then single tests: `python3 player/test/run.py --core gambatte --test pause` | about 15 minutes; then seconds |
+| a core | `sh cores/quick-gates.sh CORE` (not for `gpsp_multicore`), then the gates named in `cores/<core>/README.md` | some minutes; then up to hours |
 | anything on the card | `bash test/run-all.sh s01 s03` | a few minutes |
 
 Before you hand in work:
@@ -261,12 +261,14 @@ Commit messages say why in plain words. No progress diaries in the documents: th
 describe how things are now.
 
 GitHub checks every pull request (`.github/workflows/check.yml`): the files that may be here, the tests of
-`lib` and `launcher`, a build of the whole card, the instructions of every program, the cache
-layout, and that every save on a full card survives an evening of play (`test/pr-saves.py`). For the first
+`lib`, `launcher` and `player`, the quick gates of the cores (`cores/quick-gates.sh`), a build of the whole card, the
+instructions of every program, the cache layout, and that every save on a full card survives an evening of play (`test/pr-saves.py`). For the first
 contribution of a person somebody has to start them; that can take a week.
 The same commands work on your computer. They are a part of the tests above, not all of them.
+Once a week the short list on the simulated console and the longer gates of the cores that need no games run on `main`
+(`.github/workflows/console.yml`).
 If a pull request changes only files that no card and no test needs (pages, their pictures, `cores/snes-new/`; the list
-is in `tools/pr-text.py`), the build and the test of the saves are left out, and it takes about two minutes. One other file
+is in `tools/pr-text.py`), the builds and what runs on them are left out, and it takes about two minutes. One other file
 in it, and everything runs. `README-Frog2000.txt` and `LICENSE` go onto the card, so they are other files.
 The check "checks" sums up and must be green. A new kind of file or a large one needs an entry in
 `tools/pr-tree.py`.
