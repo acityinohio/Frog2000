@@ -66,7 +66,7 @@ LOOKED = "Looked at commit "        # in every answer, with the full commit id
 ME = "tools/pr-class.py"
 SPEED = "tools/pr-speed.py"         # the rules for the text of a patch, and the checks behind "speed"
 TEXT = "tools/pr-text.py"           # the files that need no card and no test, and
-CARD = ("card", "saves")            # the jobs that WORKFLOW leaves out if a change has no others
+CARD = ("card", "saves", "player", "cores")   # the jobs that WORKFLOW leaves out if a change has no others
 JOBS = ("tree", "card", "saves", "speed: text", "checks")   # and "speed: CORE on MERGE COMMIT"
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

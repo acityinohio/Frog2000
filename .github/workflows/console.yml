@@ -4,13 +4,16 @@
 # by hand (Actions, "simulated console", "Run workflow").  Never for pull
 # requests: it takes hours, and it depends on time.  If an item fails here, run
 # it alone on a quiet computer before you believe it (docs/testing.md).
+#
+# And the gates of the cores that are too long for every pull request: the ones
+# that need no games but the free ones.  The quick ones are in check.yml.
 name: simulated console
 
 on:
   workflow_dispatch:
     inputs:
       items:
-        description: "Items of test/run-all.sh, with spaces between them; empty: those below"
+        description: "Items of test/run-all.sh, with spaces between them; empty: those below; cores: only the long gates of the cores"
         required: false
         default: ""
   schedule:
@@ -26,7 +29,7 @@ concurrency:
 jobs:
   console:
     name: simulated console
-    if: github.repository == 'acityinohio/Frog2000' || github.event_name == 'workflow_dispatch'
+    if: (github.repository == 'acityinohio/Frog2000' || github.event_name == 'workflow_dispatch') && inputs.items != 'cores'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -62,3 +65,29 @@ jobs:
             echo "== ${f%.rc}.log"
             tail -n 30 "${f%.rc}.log"
           done
+
+  cores:
+    name: long gates of the cores
+    if: (github.repository == 'acityinohio/Frog2000' || github.event_name == 'workflow_dispatch') && (inputs.items == '' || inputs.items == 'cores')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil \
+            device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip gawk clang lld llvm \
+            ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev \
+            libpng-dev python3-numpy python3-venv python3-pip
+      - name: Fetch, and build the emulators of the processor
+        run: sh tools/fetch.sh --qemu --tests
+      - name: Game Boy Advance
+        run: |
+          for v in BASELINE=1 G9REF=1 VARIANT=; do env "$v" CCACHE=0 sh cores/gpsp_multicore/build.sh; done
+          TIMEOUT=3600 JOBS=4 sh cores/gpsp_multicore/test/gate.sh gpsp_multicore
+      - name: NES, all of its programs for longer
+        if: ${{ !cancelled() }}
+        run: FRAMES=1500 sh cores/quick-gates.sh quicknes
