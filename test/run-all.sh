@@ -14,10 +14,10 @@
 #   unit    abcheck_test.py (A/B container validator, incl. cross-check
 #           against libfrog's frog_ab.c built for the host)
 #   unit-topup  ../os/test/topup.py --mutants (the sound driver's faded
-#           top-up and ramp-in on a host-built copy; docs/design.md §6.5 round 5)
+#           top-up and ramp-in on a host-built copy; docs/design.md §6.5)
 #   unit-ratectl  ../player/test/ratectl.py (the player's audio rate
 #           tracking under speed transitions, qemu-user; docs/design.md §6.5)
-#   unit-sndtest  ../lib/test/sndtest.sh (libfrog's round-4 audio helpers
+#   unit-sndtest  ../lib/test/sndtest.sh (libfrog's audio helpers
 #           on the host: resampler, rate control, choice file, health
 #           parsing, rate policy, picker clip, health log; docs/design.md §6.5)
 #   self    qemu/selftest.py (harness on the stock frog2k image)
@@ -39,15 +39,16 @@
 #           see the script; else SKIP)
 #   gate-layout  layout-gate.sh (where the players put their cores in the
 #           caches)
-#   s18, s19  qemu/s18_sndmodel.py, s19_sndsurvive.py (the sound driver of
-#           kernel patch 0010 against the board model's SND0, docs/design.md §6.5;
-#           need qemu-sf2000/0008-audio-cursor-device and the exerciser
-#           $OUT/bench/device/audiotest; s18 and s19's register-equivalence
-#           group also the round-3 kernel image, os/build.sh
-#           --without-patch=0010 --name=snd-r3; SKIP without them)
-#   s16     qemu/s16_soundpick.py (round 5: there are no sound settings; a
-#           card with round 4's choice file and picker loses them)
-#   s20     qemu/s20_sndlog.py (round 4: the sound health log, its rotation
+#   s18, s19  qemu/s18_sndmodel.py, s19_sndsurvive.py (the sound driver,
+#           os/patches/0007, against the board model's SND0, docs/design.md
+#           §6.5; need the exerciser $OUT/bench/device/audiotest, and for the
+#           last part of each the sync image, a kernel with an old fault made
+#           on purpose: os/build.sh --without-patch=0007
+#           --extra-patch=test/qemu/snd_syncmode.patch --placeholder
+#           --name=snd-sync; SKIP without them)
+#   s16     qemu/s16_soundpick.py (there are no sound settings; a card
+#           with an old choice file and picker loses them)
+#   s20     qemu/s20_sndlog.py (the sound health log, its rotation
 #           by frog2000-init, a damaged choice file)
 #   s21     qemu/s21_recover.py (L+R held at power-on: this power-on's games
 #           in Stock, the sound driver in safe=1; only on the first start)

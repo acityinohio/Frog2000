@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""s19_sndsurvive (gates G2, G3, G4, T-EQUIV): the sound driver of kernel
-patch 0010 against the board model's SND0 (QEMU patch 0008), plain and
-hostile.
+"""s19_sndsurvive (gates G2, G3, G4, T-EQUIV): the sound driver
+(os/patches/0007) against the board model's SND0, plain and hostile.
 
 The exerciser (bench/audiotest.c in place of the launcher) plays a signal
 that carries its own position, the way the player feeds a game's audio
@@ -51,7 +50,7 @@ Groups (--only GROUP... or CASE...; default all):
           odd is muted and repaired; an engine stopped with bit 16
           dropped is repaired, never refilled over (vrdstuck, vback,
           vrdlag, vodd, vdead16).
-  r4      round 4 (integration): a clock 70 % slow never verified, a
+  r4      a clock 70 % slow never verified, a
           consumer turning odd 150 ms into every start re-initialised at
           most once a second, a readout in 128-unit steps verified, an
           interrupt storm capped (vrate, vodd, vquant, virqstorm); the
@@ -62,19 +61,20 @@ The Earlier card is passive from its first start in every group (as the
 earlier cards ran: unverified start, the amplifier on while the consumer
 is in the ring, no repair, no rung, no null sink); its cases expect
 state=passive and reinit=0 wherever the others expect a repair.
-  equiv   T-EQUIV: the Earlier card's (and the GB300's) register writes
-          and playing state equal the round-3 kernel's r3 profile; Classic
-          the same except the DAC word.  Round 5 (0011): on the SF2000
-          T07 is driven high from probe on (port T OUT/DIR bit 7, t07
-          gpio/out/high) where round 3 left it an input; everything else
-          as round 3.
+  equiv   T-EQUIV: the Earlier card's (and the GB300's) registers after
+          probe, prepare, start, stop and close, and the set of registers
+          it changes, are those of frog2k-linux's own sound driver, which
+          those cards ran; Classic the same except the DAC word.  That
+          driver is in the sync image (see s18_sndmodel), run with
+          `sync_mode` 0.  Meant to differ: T07 is driven high from probe on
+          (port T OUT/DIR bit 7), and DAC byte 0 is written with the value
+          found at probe, where frog2k-linux's writes back what it reads.
   xrun    an application with the default stop threshold: EPIPE, PREPARE
           and START again work and stay clean.
   stop    the two things kept from the earlier cards, on the new ring: the
           soft stop (DROP while playing: about 2 ms as they are, 8 ms faded
           to zero with the amplifier on, then nothing) in speaker (the
-          card's set-up) and classic, and the silence gate (round 5: every
-          rung, a 3 s hold): a 700 ms silence keeps the amplifier on, a
+          card's set-up) and classic, and the silence gate (every rung, a 3 s hold): a 700 ms silence keeps the amplifier on, a
           4 s one switches it off 3 s after the last loud frame has played
           and on again before the next one plays.
 
@@ -86,11 +86,14 @@ timers) the noclear cases of the supervised configurations allow a second
 re-initialisation and 60 ms missing.
 
 Everything here is about the MODEL.  A pass says the driver does what
-docs/design.md 6.5 says against the behaviours written into QEMU patch 0008, not
+docs/design.md 6.5 says against the behaviours written into the model, not
 that the console plays.
 
-Needs: QEMU with patch 0008, the boot image under test, the exerciser;
-equiv also the round-3 image ($FROG2000_SND_R3_ASD).
+Needs: QEMU from tools/qemu-sf2000/build.sh, the boot image under test, the
+exerciser; equiv also the sync image ($FROG2000_SND_SYNC_ASD, default
+$OUT/os/test/snd-sync/bisrv.asd; os/build.sh --without-patch=0007
+--extra-patch=test/qemu/snd_syncmode.patch --placeholder --name=snd-sync).
+Without it the other groups run, and the scenario then says SKIP.
 """
 import argparse
 import os
@@ -101,7 +104,6 @@ import numpy as np
 import common as C
 import sndcheck as S
 
-R3_ASD = os.environ.get("FROG2000_SND_R3_ASD", os.path.join(S.OUT, "os/test/snd-r3/bisrv.asd"))
 SOUNDS = ["standard", "stereo", "speakerb", "classic", "earlier"]
 RATE = 44100
 # the fallback image: FROG2000_ASD under a "fallback" directory, or S19_FALLBACK=1
@@ -120,7 +122,7 @@ class Case:
 
     def script(self):
         n = self.name
-        # kernel patch 0011 fades the edges of a top-up, which rewrites the
+        # the driver fades the edges of a top-up, which rewrites the
         # signal these cases read frame by frame: off here (test latch
         # only), the fade has its own cases in s18_sndmodel
         return (["model none"] + self.pre + ["model " + self.variant, "sound " + self.sound, "soft 0"] +
@@ -189,8 +191,8 @@ def judge(r):
             bad.append(text)
 
     if "reinit" not in h or "state" not in h:
-        # not this driver (a kernel without patch 0010 has no `health`)
-        return ["the kernel under test has no snd_sf2000 `health` line (%r): not kernel patch 0010" % (h,)]
+        # not this driver (a kernel without os/patches/0007 has no `health`)
+        return ["the kernel under test has no snd_sf2000 `health` line (%r): not our sound driver" % (h,)]
     # always
     want(d["wr_clk_run"] == 0 and d["wr_dac_run"] == 0 and d["wr_dac0_run"] == 0 and d["wr_engcfg_run"] == 0,
          "a clock, DAC or engine set-up register written while the engine runs (%s)" % d)
@@ -339,7 +341,7 @@ def fault_cases(sounds=SOUNDS):
                 # plays (lost, repeated or ring frames) as on the earlier
                 # cards; the amplifier is still off within one interval of
                 # a consumer seen outside the ring
-                # (round-4 integration) a consumer that jumps is adopted
+                # a consumer that jumps is adopted
                 # where it lands: one backward producer move per jump; a
                 # restart whose cursors survive must still play once the
                 # stream is adopted (data_min: following only forward
@@ -353,8 +355,7 @@ def fault_cases(sounds=SOUNDS):
             elif FALLBACK and tag == "noclear":
                 # the fallback image (HZ 250, no high-resolution timers):
                 # the restart with surviving cursors takes a second
-                # re-initialisation and about 52 ms (round-4 integration,
-                # first run of s19 on the fallback image)
+                # re-initialisation and about 52 ms
                 exp.update(reinit_max=2, missing_ms=60)
             out.append(Case("%s-%s" % (tag, snd), body, sound=snd, variant=variant, prime=prime, **exp))
 
@@ -578,8 +579,8 @@ def regs_cases():
                     pre=["level 6"] + stream("standard", 6000, variant="stockclk=slow30"), check=conform, **std))
     out.append(Case("regs-after-earlier", ["play 800"], pre=["level 6"] + stream("earlier"), check=dirty0, **std))
 
-    # a clean-boot Classic leaves T07 as the probe set it (kernel patch
-    # 0011: output high on every boot; the stream writes it no more), and
+    # a clean-boot Classic leaves T07 as the probe set it (output
+    # high on every boot; the stream writes it no more), and
     # no configuration but the Earlier card writes DAC byte 0
     def t07_untouched(r):
         a = r.cap.marks[r.case.name + ".a"]["stats"]
@@ -682,7 +683,7 @@ def stop(sc, asd, only):
     bad = []
     script = ["qemu 1", "boot", "model none"]
     o = "open %d 1 16384 boundary" % RATE
-    # round 5 (0011): the card's one set-up is `speaker`; Standard and
+    # the card's one set-up is `speaker`; Standard and
     # Stereo drive T07 low, silent on the console and in the model, so the
     # audible fades are read on speaker and classic.  The silence gate runs
     # on every rung with a 3 s hold: a 700 ms stall keeps the amplifier
@@ -783,21 +784,20 @@ def stop(sc, asd, only):
     return bad, len(fades) + len(gates)
 
 
-# T-EQUIV: the words of the model's dump that the old and the new driver
-# set differently by design: the ring (base, size, period) and live status.
+# T-EQUIV: the words of the model's dump that the two drivers set
+# differently by design: the ring (base, size, period) and live status.
 EQ_SKIP = ("base", "c5c", "c08", "c0c")
-# port T's OUT and DIR words: 0011 sets T07 (bit 7) in them at probe
+# port T's OUT and DIR words: our driver sets T07 (bit 7) in them at probe
 T07_REGS = {0x18800354, 0x18800358}
 
 
 def equiv(sc, asd, only):
-    """The Earlier card and Classic against the round-3 kernel's r3 profile
-    (and the GB300 against the round-3 kernel's GB300 path): register state
-    after probe, after prepare, while playing, after the stop and after
-    close."""
-    if not os.path.isfile(R3_ASD):
-        raise C.Skip("no round-3 image at %s (os/build.sh --without-patch=0010 --name=snd-r3)" % R3_ASD)
-    old = S.exerciser_asd(R3_ASD, C.scratch("r3-exerciser.asd"))
+    """The Earlier card and Classic (and the GB300) against frog2k-linux's
+    own driver: register state after probe, after prepare, while playing,
+    after the stop, after close and after a second prepare."""
+    if not os.path.isfile(S.SYNC_ASD):
+        raise C.Skip("equiv not run: no image at %s, build it with: %s" % (S.SYNC_ASD, S.SYNC_BUILD))
+    old = S.exerciser_asd(S.SYNC_ASD, C.scratch("sync-exerciser.asd"))
     bad = []
 
     def run(tag, image, select, board=None, rate=32000):
@@ -825,7 +825,7 @@ def equiv(sc, asd, only):
                 if k == "fade" and va and vb and m in "ob":
                     va, vb = va[2:], vb[2:]         # the top byte ramps
                 if k == "c50" and m == "o" and va and vb:
-                    # the first prepare after power-on: the old driver
+                    # the first prepare after power-on: frog2k-linux's
                     # leaves the run bit as the boot loader did (set, the
                     # engine idle without +0x04 bit 16) until its first
                     # stop; this one clears it in every prepare.  From
@@ -833,53 +833,60 @@ def equiv(sc, asd, only):
                     va = "%08x" % (int(va, 16) & ~(1 << 29))
                     vb = "%08x" % (int(vb, 16) & ~(1 << 29))
                 if k in ("tdir", "tout") and t07_driven and va and vb:
-                    # round 5 (0011): T07 is driven high from probe on, on
-                    # every set-up (docs/design.md §6.5 "Audio, round 5"); the
-                    # other bits of port T as round 3 left them
+                    # T07 is driven high from probe on, on every set-up
+                    # (docs/design.md §6.5); the other bits of port T as
+                    # frog2k-linux's driver leaves them
                     va = "%08x" % (int(va, 16) & ~0x80)
                     vb = "%08x" % (int(vb, 16) & ~0x80)
+                if k == "dac" and m == "O" and va and vb:
+                    # byte 0 reads as 0 after its first write: frog2k-linux's
+                    # second prepare writes that back, ours the probe's value
+                    va, vb = va[:6], vb[:6]
                 if va != vb:
                     n += 1
-                    bad.append("equiv %s at %s: %s=%s, round 3 %s" % (name, m, k, rb.get(k), ra.get(k)))
-                    sc.log("  BAD equiv %s at %s: %s=%s, round 3 %s" % (name, m, k, rb.get(k), ra.get(k)))
+                    bad.append("equiv %s at %s: %s=%s, frog2k-linux %s" % (name, m, k, rb.get(k), ra.get(k)))
+                    sc.log("  BAD equiv %s at %s: %s=%s, frog2k-linux %s" % (name, m, k, rb.get(k), ra.get(k)))
             if t07_driven and sb.get("t07") != "gpio/out/high":
                 n += 1
-                bad.append("equiv %s at %s: t07=%s, want gpio/out/high (0011)" % (name, m, sb.get("t07")))
-                sc.log("  BAD equiv %s at %s: t07=%s, want gpio/out/high (0011)" % (name, m, sb.get("t07")))
+                bad.append("equiv %s at %s: t07=%s, want gpio/out/high" % (name, m, sb.get("t07")))
+                sc.log("  BAD equiv %s at %s: t07=%s, want gpio/out/high" % (name, m, sb.get("t07")))
             for k in (("r07", "amp") if t07_driven else ("t07", "r07", "amp")):
                 if sa.get(k) != sb.get(k):
                     n += 1
-                    bad.append("equiv %s at %s: %s=%s, round 3 %s" % (name, m, k, sb.get(k), sa.get(k)))
-                    sc.log("  BAD equiv %s at %s: %s=%s, round 3 %s" % (name, m, k, sb.get(k), sa.get(k)))
-        # registers this driver changes that the old one never did
-        wa = {x[2] for x in a.cap.writes if x[3] != x[4]}
-        wb = {x[2] for x in b.cap.writes if x[3] != x[4]}
+                    bad.append("equiv %s at %s: %s=%s, frog2k-linux %s" % (name, m, k, sb.get(k), sa.get(k)))
+                    sc.log("  BAD equiv %s at %s: %s=%s, frog2k-linux %s" % (name, m, k, sb.get(k), sa.get(k)))
+        # registers this driver changes that the other one never did.  The
+        # log's old value is the whole word around a byte or half word
+        def changed(r):
+            return {ad for _t, n, ad, v, was, _run in r.cap.writes
+                    if v != (was >> 8 * (ad & 3)) & ((1 << 8 * n) - 1)}
+        wa, wb = changed(a), changed(b)
         extra = sorted(wb - wa - set(skip_addr(skip)) - (T07_REGS if t07_driven else set()))
         for x in extra:
             n += 1
-            bad.append("equiv %s: writes %08x, which round 3 never changed" % (name, x))
-            sc.log("  BAD equiv %s: writes %08x, which round 3 never changed" % (name, x))
-        sc.log("equiv %-8s 6 states and the set of registers changed compared with the round-3 kernel: "
-               "%d differences (round 3 only: %s)" % (name, n, " ".join("%08x" % x for x in sorted(wa - wb)) or
+            bad.append("equiv %s: writes %08x, which frog2k-linux never changes" % (name, x))
+            sc.log("  BAD equiv %s: writes %08x, which frog2k-linux never changes" % (name, x))
+        sc.log("equiv %-8s 6 states and the set of registers changed compared with frog2k-linux: "
+               "%d differences (frog2k-linux only: %s)" % (name, n, " ".join("%08x" % x for x in sorted(wa - wb)) or
                                                     "none"))
 
     def skip_addr(skip):
         return [0x1880b000 + i for i in range(4)] if "dac" in skip else []
 
-    r3 = run("r3", old, ["par profile r3"])
+    f2k = run("frog2k", old, ["par sync_mode 0"])
     for snd in ("earlier", "classic"):
-        # level 1 is the earlier cards' FADE volume (0x0c)
-        new = run(snd, asd, ["sound " + snd, "level 1"])
+        # 30 (0x1e) is frog2k-linux's FADE volume
+        new = run(snd, asd, ["sound " + snd, "volume 30"])
         # Classic handles the DAC as Standard does (bytes 1-3 by byte,
         # standby at close, byte 0 never): the one word it differs in
-        compare(snd, r3, new, skip=("dac",) if snd == "classic" else ())
+        compare(snd, f2k, new, skip=("dac",) if snd == "classic" else ())
         if snd == "classic" and new.stats.get("dac0_written") != "0":
             bad.append("equiv classic: DAC byte 0 written")
         if snd == "earlier" and new.stats.get("dac0_written") != "1":
             bad.append("equiv earlier: DAC byte 0 not written (the earlier cards wrote it)")
         new.drop_capture()
-    r3.drop_capture()
-    g3 = run("r3-gb300", old, [], board="gb300")
+    f2k.drop_capture()
+    g3 = run("frog2k-gb300", old, ["par sync_mode 0"], board="gb300")
     gn = run("gb300", asd, [], board="gb300")
     compare("gb300", g3, gn, t07_driven=False)
     g3.drop_capture()
@@ -888,7 +895,7 @@ def equiv(sc, asd, only):
 
 
 def late_cases():
-    """The fix round's verifier's attacks (model variants vlag, vrate,
+    """Hostile engines (model variants vlag, vrate,
     vstart, vwrap, vstall; none has a device record): an engine that starts
     late is not a dead one; a late start must not cost a rung or a later
     game's rung; the freeze cure returns to the family the freeze began in."""
@@ -945,10 +952,9 @@ def late_cases():
 
 
 def readout_cases():
-    """The second fix round's verifier's attacks (model variants vrdstuck,
-    vback, vrdlag and an odd vstart; none has a device record, a frozen
-    readout and odd cursors were seen only in sync mode [DEV]; vodd and
-    vdead16 are this round's own): a readout
+    """Hostile readouts (model variants vrdstuck, vback, vrdlag, vodd,
+    vdead16 and an odd vstart; none has a device record, a frozen readout
+    and odd cursors were seen only in sync mode [DEV]): a readout
     that freezes while the engine plays on is repaired whatever the engine
     does at the producer, and never plays stale ring content with the
     amplifier on; an odd start is never heard; a cursor that steps back is
@@ -999,9 +1005,8 @@ def readout_cases():
 
 
 def r4_cases():
-    """The round-4 integration's cases (no device record for any of these
-    behaviours, [MODEL] only): the two driver mutants the third verifier
-    left alive and the two model behaviours behind its A1 and A2 findings.
+    """Behaviours with no record from the console ([MODEL] only) that
+    earlier versions of the tests let a broken driver pass.
 
     - a clock 70 % slow at every rung (vrate=-700): a start whose consumer
       moves at under half the rate is never verified, so the amplifier is
@@ -1088,7 +1093,7 @@ def run_group(sc, name, cases, asd, per_boot=6):
 
 def body(sc, args):
     if not S.has_model():
-        raise C.Skip("QEMU without the SND0 cursor model (qemu-sf2000 patch 0008)")
+        raise C.Skip("QEMU without the sound model: build it with tools/qemu-sf2000/build.sh")
     if not os.path.isfile(S.TOOL):
         raise C.Skip("no exerciser at %s (bench/build.sh)" % S.TOOL)
     if not os.path.isfile(S.ASD):
@@ -1103,7 +1108,7 @@ def body(sc, args):
         if not cases:
             continue
         if g == "late" and not S.has_variant("vlag"):
-            # a QEMU built before the fix round's 0008: say so, do not pass
+            # an older QEMU build: say so, do not pass
             bad.append("late: this QEMU's SND0 model has no vlag/vrate/vstart/vwrap variants "
                        "(rebuild with tools/qemu-sf2000/build.sh)")
             continue
@@ -1124,7 +1129,7 @@ def body(sc, args):
                 sc.log("  NOT RUN %s: %s" % (g, e))
                 sc.check(False, "%d cases, %d findings: %s (and %s not run: %s)" % (
                     n, len(bad), "; ".join(bad[:4]), g, e))
-            raise C.Skip("%s; the %d other cases passed" % (e, n))
+            raise C.Skip("%s (the %d other cases passed)" % (e, n))
         bad += b
         n += k
     sc.check(not bad, "%d cases, %d findings%s" % (n, len(bad), ": " + "; ".join(bad[:4]) if bad else ""))
