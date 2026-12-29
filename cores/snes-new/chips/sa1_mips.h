@@ -6,8 +6,8 @@
  * the bus of sa1.c, unit by unit.
  *
  * The internal memory lies at a round address outside of the state while the chip runs, because the assembly finds
- * the direct page and the stack by adding.  It must stand alone in its 8 KiB: what a program writes to 0800-1FFF goes there
- * and is not looked at, except by a program with its direct page or its stack there, which has no memory on a console.
+ * the direct page and the stack by adding.  So the rest of its 8 KiB, 0800-1FFF, is memory here, which sa1.c and a console do
+ * not have: a program that writes there and reads it again finds it.  It is in no state, and is 0 after one.
  *
  * No source of an emulator was read for it.
  */
@@ -175,7 +175,7 @@ static uint8_t last_byte(uint32_t a)
 	switch (pc[0] & 31) {
 	case 0x0c: case 0x0d: case 0x0e: case 0x19: case 0x1c: case 0x1d: case 0x1e: return pc[2];
 	case 0x0f: case 0x1f: return pc[3];
-	case 0x04: case 0x05: case 0x06: case 0x14: case 0x15: case 0x16: return pc[1];
+	case 0x04: case 0x05: case 0x06: case 0x14: case 0x15: case 0x16: return pc[1];	/* 15 16: not asked yet */
 	case 0x07: return (uint8_t)(a >> 16);
 	case 0x17: return (uint8_t)((a - st.y) >> 16);
 	case 0x11: case 0x13: return (uint8_t)((a - st.db - st.y) >> 8);

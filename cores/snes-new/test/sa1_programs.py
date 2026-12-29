@@ -177,7 +177,8 @@ def own_code(c):                        # it runs in the internal memory
     c.a24(0x22, l | pick((0, 0x3000)))
 def own_move(c):                        # also over the end of 8 KiB, down as well as up; then the bank is another one
     c.width(0, 0); c(0x8b, 0xa9, pick((some(0, 60), some(0, 250))), 0)
-    src, x = pick(((0, 0x300), (0x80, 0x8000), (0x40, 0x1f80), (0xc1, 0x3f80))); dst, y = pick(((0, 0x300), (0, 0x3300), (0x40, 0x1f80), (0x41, 0x5f80)))
+    src, x = pick(((0, 0x300), (0, 0x7f80), (0x80, 0x8000), (0x40, 0x1f80), (0xc1, 0x3f80)))
+    dst, y = pick(((0, 0x300), (0, 0x3300), (0, 0x7f80), (0x40, 0x1f80), (0x40, 0x7f80), (0x41, 0x5f80)))
     x += some(0, 255); y += some(0, 255)
     c(0xa2, x, x >> 8); c(0xa0, y, y >> 8)
     if dst or some(0, 1): c(pick((0x54, 0x44) if x >= 0x1000 and y >= 0x1000 else (0x54,)), dst, src)
@@ -185,6 +186,20 @@ def own_move(c):                        # also over the end of 8 KiB, down as we
     c.width(1, some(0, 1)); c(0x8b, 0x68, 0xab)
 def own_rom(c):                         # what 2220-2223 move
     for _ in range(some(1, 3)): c.a24(pick((0xaf, 0x4f, 0x6f, 0xcf)), pick((0x808000, 0x9f9000, 0xa08000, 0xb3a000, 0x1f9000, 0x3fa000, 0xc18000, 0xd18000, 0xe18000, 0xf18000)) + some(0, 200))
+def own_window(c):                      # another part of the BW-RAM at 6000, or its pixels, there and in bank 60
+    c.put(0x2225, pick((0, 1, 2, 3, 0x80, 0x81)))
+    for _ in range(some(1, 3)): c.width(some(0, 1), c.x); c.a16(pick((0xad, 0x4d, 0x6d, 0x8d, 0xee)), 0x6000 + some(0, 0x1ffe))
+    c.a24(pick((0xaf, 0x8f, 0x4f, 0x6f)), 0x600000 + some(0, 0x7fff))
+def own_mask(c):                        # an interrupt that waited while it was forbidden
+    m, x, by_plp = c.m, c.x, rnd.random() < .5
+    c(0x08, 0x78) if by_plp else c(0x78)
+    for _ in range(some(0, 30)): quick(c)
+    if rnd.random() < .3: own_loop(c)
+    if by_plp: c(0x28); c.m, c.x = m, x
+    else: c(*pick(((0x58,), (0xc2, 4))))
+    c(*pick(((0xea,), (0xcb,), (0xcb,), (0x78, 0xea, 0x58), (0xe2, 4, 0xea, 0x58))))
+def own_answer(c):                      # it waits while the console copies tiles, and then says so
+    c.put(0x2230, 0xb0); l = 'n%d' % c.new(); c.width(1, c.x); own(c, 0xad, FRAMES); c.label(l); own(c, 0xcd, FRAMES); c.rel(0xf0, l); c.put(0x2209, 0x80 | way)
 def own_shut(c): c.put(0x2227, pick((0, 0, 0x80)))      # what the console protects is shut for the chip
 def own_decimal(c):
     c(0xf8)
@@ -207,7 +222,7 @@ for r, v in ((0x222a, 0xff), (0x2227, 0x80), (0x2225, 0), (0x220a, 0xf0 if timer
 for i, p in enumerate((0x400010, 0x003300, 0x006020)):
     for k in range(3): c.put(0x3040 + 3 * i + k, p >> 8 * k)
 c(0x58); c.label('again')
-pieces = [own_wait] * 7 + [own_loop] * 5 + [own_memory] * 8 + [own_math] * 3 + [own_bits, own_dma, own_dma, own_tiles, own_code, own_move, own_move, own_sub, own_sub, own_decimal, own_nowhere] + [own_rom] * 3 + [own_shut] * 2 + [own_switch] * 3 + [own_message] * 2
+pieces = [own_wait] * 7 + [own_loop] * 5 + [own_memory] * 8 + [own_math] * 3 + [own_bits, own_dma, own_dma, own_tiles, own_code, own_move, own_move, own_sub, own_sub, own_decimal, own_nowhere] + [own_rom] * 3 + [own_shut] * 2 + [own_window] * 2 + [own_mask] * 2 + [own_answer] * 2 + [own_switch] * 3 + [own_message] * 4
 for _ in range(some(25, 60)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); own_note(c)
@@ -220,6 +235,7 @@ chip_code = c.done()
 c = Code(0x8000)
 NOTES, WHERE, SEEN, SHOWN = 0x4000, 0x40, 0x42, 0x44
 fast = rnd.random() < .5                # it runs in bank 80, which 2222 moves
+stripes = rnd.random() < .3             # HDMA writes a byte of WRAM in each line, from 0050 on
 def note(c):
     c(0x08); m, x = c.m, c.x
     c.width(0, 0); c(0xda, 0x48); c.a24(0xaf, WHERE); c(0xaa, 0x68); c.a24(0x9f, 0x7e0000 + NOTES)
@@ -227,7 +243,7 @@ def note(c):
     for i, p in enumerate((0x213c, 0x213c, 0x213d, 0x213d)): c.a24(0xaf, p); c.a24(0x9f, 0x7e0004 + i + NOTES)
     c.width(0, 0); c(0x8a, 0x18, 0x69, 8, 0, 0x29, 0xff, 0x3f); c.a24(0x8f, WHERE); c(0xfa, 0x28); c.m, c.x = m, x
 def ask(c):
-    l, k = 'a%d' % c.new(), pick((0, 1, 2, 3, 4, 5, 6, 6, 7)); a = 0x3000 + pick((PROGRESS, PROGRESS, HASH, FRAMES))
+    l, k = 'a%d' % c.new(), pick((0, 1, 2, 3, 4, 5, 6, 6, 7) + (8, 8, 8, 8) * stripes); a = 0x3000 + pick((PROGRESS, PROGRESS, HASH, FRAMES))
     c.width(1, c.x)
     if k <= 1: c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
     elif k == 2: c.width(0, c.x); c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
@@ -235,6 +251,9 @@ def ask(c):
         c.a16(0xad, a); c(0x85, SHOWN); c.a16(0xad, 0x3000 + ANSWER); c(0x85, SHOWN + 1)
         c.label(l); c.a16(0xad, 0x3000 + ANSWER); c(0xc5, SHOWN + 1); c.rel(0xd0, l + 'x'); c.a16(0xad, a); c(0xc5, SHOWN); c.rel(0xf0, l); c.label(l + 'x')
     elif k == 5: c.a16(0xad, a); c.label(l); c(*[0xea] * some(1, 5)); c.a16(0xcd, a); c.rel(0xf0, l)
+    elif k == 8:                        # the chip, or a line
+        d = 0x50 + some(0, 0x5f); c(0x64, d); c.a16(0xad, a); c(0x85, SHOWN)
+        c.label(l); c.a16(0xad, a); c(0xc5, SHOWN); c.rel(0xd0, l + 'x'); c(0xa5, d); c.rel(0xf0, l); c.label(l + 'x')
     elif k == 6: c(0xa5, SEEN); c.label(l); c(0xc5, SEEN); c.rel(0xf0, l)          # its interrupt, or NMI
     else:                               # until the flag is there: no interrupt may take it away
         c(0x78); c.label(l); c.a16(pick((0xad, 0x2c)), 0x2300); c.rel(0x10, l); c.put(0x2202, 0x80); c(0x58)
@@ -264,10 +283,12 @@ def copy(c):
     for i, v in enumerate((how, port, a, a >> 8, a >> 16, n, n >> 8)): c.put(0x4310 + i, v)
     c.put(0x420b, 2)
 def tiles(c):                           # conversion 1, if the chip has allowed it
-    c.put(0x2231, pick((0, 1, 2)) | pick((0, 1, 2)) << 2)
+    c.put(0x2231, pick((0, 1, 2, 2, 3)) | pick((0, 1, 2)) << 2)
     for r, v in ((0x2232, 0), (0x2233, 0), (0x2234, 0), (0x2235, 0), (0x2236, 6)): c.put(r, v)
     for i, v in enumerate((0, 0x80, 0, 0, 0x40, 0, some(1, 3))): c.put(0x4310 + i, v)
-    c.put(0x2181, 0); c.put(0x2182, 0); c.put(0x2183, 1); c.put(0x420b, 2); c.put(0x2231, 0x80)
+    c.put(0x2181, 0); c.put(0x2182, 0); c.put(0x2183, 1); c.put(0x420b, 2)
+    if some(0, 1): tick(c); l = 'v%d' % c.new(); c(0xa5, SEEN); c.label(l); c(0xc5, SEEN); c.rel(0xf0, l)
+    c.put(0x2231, 0x80)
 def many(c):
     l = 'm%d' % c.new(); c.width(c.m, 1); m = c.m; c(0xa0, some(5, 120)); c.label(l); c(0x5a)
     for _ in range(some(1, 9)): quick(c)
@@ -279,10 +300,13 @@ c.put(0x2229, 0xff); c.width(0, 0); c(0xa2, 0xfe, 7); c.label('clear'); c(0x9e, 
 c.width(1, 1)
 for r, v in ((0x2100, 15), (0x2115, 0x80), (0x212c, 1), (0x2226, 0x80), (0x2228, pick((0, 0, 5))), (0x2203, 0), (0x2204, 0xfd), (0x2205, 0x80), (0x2206, 0xfd), (0x2207, 0xc0), (0x2208, 0xfd),
              (0x2201, 0xa0), (0x2202, 0xa0), (0x2200, 0), (0x4200, 0x81 if rnd.random() < .5 else 0x80), (0x420d, some(0, 1))): c.put(r, v)
+if stripes:
+    for i, v in enumerate((0, 0x80, 0, 0xfa, 0)): c.put(0x4330 + i, v)
+    c.put(0x420c, 8)
 c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)
 c.label('again')
-pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles]
+pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles] * 3
 for _ in range(some(25, 70)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); note(c)
@@ -301,8 +325,14 @@ def seen(k): k.a24(0xaf, SEEN); k(0x1a); k.a24(0x8f, SEEN)
 def nmi(k):
     k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x4210); k.a24(0xaf, 0x3000 + FRAMES); k(0x1a); k.a24(0x8f, 0x3000 + FRAMES)
     k.a24(0xaf, 0x3000 + TURNED); k(0x49, 0xc1); k.a24(0x8f, 0x3000 + TURNED); seen(k)
-    k(0xa9, 0x80); k.a24(0x8f, 0x2200); k(0xc2, 0x20, 0x68, 0x40)            # so that nobody sleeps for ever
-def irq(k): k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x2300); k.a24(0x8f, SHOWN + 2); k(0xa9, 0xa0); k.a24(0x8f, 0x2202); seen(k); k(0xc2, 0x20, 0x68, 0x40)
+    k(0xa9, 0x80); k.a24(0x8f, 0x2200)                         # so that nobody sleeps for ever
+    if stripes:
+        for i, v in enumerate((0x50, 0, 0)): k(0xa9, v); k.a24(0x8f, 0x2181 + i)
+    k(0xc2, 0x20, 0x68, 0x40)
+def irq(k):                             # it notes the line in which it came
+    k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x2300); k.a24(0x8f, SHOWN + 2); k(0xa9, 0xa0); k.a24(0x8f, 0x2202)
+    for a in (0x213f, 0x2137, 0x213d): k.a24(0xaf, a)
+    k.a24(0x6f, SHOWN + 3); k.a24(0x8f, SHOWN + 3); seen(k); k(0xc2, 0x20, 0x68, 0x40)
 
 rom = bytearray(rnd.randbytes(0x40000)) * 8                     # 2 MiB, each megabyte is another one
 rom[0x100000:0x200000] = bytes(b ^ 0x55 for b in rom[0x100000:0x200000])
@@ -310,6 +340,7 @@ rom[:len(code)] = code
 rom[0x8000:0x8000 + len(chip_code)] = chip_code
 at(0xfd00, lambda k: k(0x5c, 0, 0x80, 0xc0 if high else 1))
 at(0xfd80, own_nmi); at(0xfdc0, own_irq); at(0xfe00, nmi); at(0xfe80, irq)
+rom[0x7a00:0x7be1] = bytes(sum(([1, some(1, 255)] for _ in range(240)), [])) + b'\0'
 rom[0x7fb0:0x8000] = bytes(0x50)
 rom[0x7fc0:0x7fd5] = b'RANDOM SA-1 PROGRAM  '
 rom[0x7fd5:0x7fe0] = bytes([0x23, 0x35, 11, pick((3, 5, 7, 7, 7, 0)), 1, 0, 0, 255, 255, 0, 0])

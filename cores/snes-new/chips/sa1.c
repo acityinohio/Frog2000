@@ -9,13 +9,17 @@
  *
  * Time.  The chip is behind the console and catches up when somebody asks.  What it does becomes visible only in steps
  * of 512 clocks: at each of them it has done all instructions that began before.  So it does not matter when and how
- * often it is told to run, and a loop of the console that waits for it can be skipped from step to step.
+ * often it is told to run, and a loop of the console that waits for it can be skipped from step to step.  The other way
+ * round, it finds what the console wrote as it is at the end of a step: of two values for one place within 512 clocks, a
+ * message in 2200 for example, it sees only the last.
  * A cycle of the chip is 2 clocks of the console.  It is counted as 7.5 units: the fast processor counts 8 for a byte
  * of the internal memory and 6 for an internal cycle, and in a usual program that is 7.5 in the middle.
  *
  * What the descriptions leave open, and how it is done here:
- * - Nothing of what the two processors do at the same time slows the chip down.  In truth it loses up to half of its
- *   speed while the console reads the same memory.  Jumps in ROM cost one cycle less than in truth.
+ * - Nothing of what the two processors do at the same time slows the chip down.  In truth it waits while the console uses
+ *   the same memory.  The photos show, in MHz, for what the console and the chip use all the time: WRAM and ROM 10.07, ROM
+ *   and ROM 5.04, both the internal memory 3.72 instead of 10.74, both the BW-RAM 2.69 instead of 5.37, DMA from ROM and
+ *   ROM 5.08, HDMA from ROM and ROM 8.55.  How little that is in a game: README.md.
  * - A reset (2200.5) begins the processor anew and leaves the registers alone.  While it waits (2200.6) the timer and
  *   the DMA go on.
  * - 2212-2215 are compared with the counters.  With HEN alone there is an interrupt in each line, with VEN alone at
@@ -27,7 +31,9 @@
  * - Arithmetic and the reading of bits give the result at once.  A division leaves 0 in 2251-2 and in 230A, both
  *   operations leave 0 in 2253-4.  230B goes off when the sum is cleared.
  * - Automatic reading of bits goes on after a read of 230D.
- * - 0800-1FFF is empty.
+ * - 3 in bits 0-1 of 2231 is "reserved": taken as 2, tiles with 4 colours.
+ * - 0800-1FFF is empty.  What was last on the chip's bus is not in a state: only a program that runs where nothing answers
+ *   could tell.
  */
 #include <string.h>
 #include "../chip.h"
@@ -54,7 +60,7 @@ typedef struct {
 	uint8_t sum_high;		/* 230A */
 	uint8_t row;			/* conversion 2: the line that comes next, 0-15 */
 	uint8_t converts;		/* conversion 1 is on */
-	uint8_t unused;
+	uint8_t seen;			/* the last look at the interrupts found one: it comes before the next instruction */
 	uint32_t sum;			/* 2306-9 */
 	uint32_t rom_bit;		/* the reader of bits: place in the ROM in bits */
 	uint32_t tile;			/* conversion 1: the tile that was made last */
@@ -232,7 +238,7 @@ static void tile_line(uint8_t *to, const uint8_t *pixels, unsigned bits)
 		to[(plane & 1) + 8 * (plane & 6)] = (uint8_t)v;
 	}
 }
-static unsigned tile_bits(void) { return 8u >> (REG(0x2231) & 3); }		/* for each pixel; the same as bytes in a line */
+static unsigned tile_bits(void) { return (REG(0x2231) & 3) == 3 ? 2 : 8u >> (REG(0x2231) & 3); }	/* for each pixel; the same as bytes in a line */
 /* the buffer has room for two tiles */
 static uint8_t *tile_room(unsigned half)
 {
@@ -240,6 +246,7 @@ static uint8_t *tile_room(unsigned half)
 
 	return IRAM + ((reg16(0x2235) & 0x7ff & ~(2 * size - 1)) + half * size);
 }
+static void look(int always);
 /* conversion 1: tile n of a picture in the BW-RAM, whose lines are so many tiles wide */
 static void tile_make(uint32_t n)
 {
@@ -247,7 +254,10 @@ static void tile_make(uint32_t n)
 	uint32_t at = reg24(0x2232) + (n / wide) * wide * 8 * bits + n % wide * bits;
 	uint8_t *to = tile_room(n & 1), pixels[8];
 
-	idle.round = 0;
+	if (idle.round) {
+		idle.round = 0;
+		look(0);
+	}
 	for (unsigned y = 0; y < 8; y++, at += wide * bits) {
 		for (unsigned x = 0; x < 8; x++)
 			pixels[x] = (uint8_t)(bw_read(at + x * bits / 8, 0) >> (x * bits & 7) & ((1u << bits) - 1));
@@ -525,6 +535,24 @@ static void interrupt(int nmi)
 	ref_interrupt(&s1.cpu, nmi);
 	vector_from = 0;
 }
+/* The processor looks at the interrupts before the last cycle of each instruction.  So one more is done after the line has
+ * gone up, or CLI, REP or PLP have allowed it: a WAI behind a CLI still finds the interrupt.  When that one is SEI, SEP or
+ * PLP, it comes too late to forbid it */
+static void one_more(void)
+{
+	uint32_t a = (uint32_t)s1.cpu.pb << 16 | s1.cpu.pc;
+	int32_t was = spent;
+	uint8_t on = bus, op = 0;
+
+	if (a & 0x400000 || (a & 0xffff) < 0x2200 || (a & 0xffff) >= 0x2400) {
+		op = own_bus_read(a);
+		spent = was;
+		bus = on;
+	}
+	idle.round = 0;
+	ref_step(&s1.cpu);
+	s1.seen = irq_line() && (!(s1.cpu.p & FI) || op == 0x78 || op == 0xe2 || op == 0x28);
+}
 /* the processor goes on until so many units are spent, or something has changed */
 static void work(int32_t units)
 {
@@ -534,12 +562,16 @@ static void work(int32_t units)
 	due = units;
 	while (spent < due && !again && !sleeps()) {
 		if (s1.nmi) {
-			s1.nmi = 0;
+			s1.nmi = s1.seen = 0;
 			home();
 			interrupt(1);
-		} else if (irq_line() && !no_irq()) {
+		} else if (irq_line() && (s1.seen || !no_irq())) {
 			home();
-			interrupt(0);
+			if (s1.seen || s1.cpu.waiting) {
+				s1.seen = 0;
+				interrupt(0);
+			} else
+				one_more();
 		} else {
 			s1.cpu.waiting = 0;
 			idle.round = 0;
@@ -719,8 +751,9 @@ static const uint8_t *copied(unsigned channel, uint32_t a, unsigned n)
 		return NULL;
 	return bwram(a);
 }
-/* may HDMA find something of the chip that changes? */
-static int hdma_reads(void)
+/* may HDMA find something of the chip that changes, or change what else a waiting program looks at (its own memory, the ports
+ * of the sound side)? */
+static int hdma_matters(void)
 {
 	for (unsigned i = 0; i < 8; i++) {
 		const dma_t *d = &sn.dma[i];
@@ -728,6 +761,8 @@ static int hdma_reads(void)
 
 		if (!(sn.hdmaen >> i & 1))
 			continue;
+		if (d->param & 0x80 || d->port > 0x3c)		/* not only to the picture chip */
+			return 1;
 		if (d->param & 0x40 && d->ibank != 0x7e && d->ibank != 0x7f && d->ibank < 0xc0)
 			return 1;
 		if (bank != 0x7e && bank != 0x7f && bank < 0xc0 && (bank & 0x40 || ((d->table - 0x1800) & 0xffff) < 0x6800))
@@ -753,7 +788,7 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	if (s1.converts || !same(these, n))
 		return 0;
 	most = (uint32_t)((224 - (int)sn.v) * 1364 - (int)sn.h);
-	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || hdma_reads())
+	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || hdma_matters())
 		most = clocks;
 	steps = (((sn.clock + most) >> STEP) - s1.step) & STEPS;
 	for (; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
@@ -853,28 +888,37 @@ static void power(int reset)
 	s1.cpu.stopped = 1;
 	live = 0;
 	idle.round = ahead.on = 0;
+#ifdef CPU_ASM
+	memset(IRAM + sizeof(s1.iram), 0, 0x2000 - sizeof(s1.iram));
+#endif
 	fast_map(0, 0xffffff);
+}
+static void loaded(void)
+{
+	uint32_t behind = ((sn.clock >> STEP) - s1.step) & STEPS;
+
+	if (behind > 1000 && behind < STEPS - 1000)	/* no state of ours: more than a picture away */
+		s1.step = sn.clock >> STEP;
+	live = 0;
+	idle.round = ahead.on = 0;
+#ifdef CPU_ASM
+	memset(IRAM + sizeof(s1.iram), 0, 0x2000 - sizeof(s1.iram));
+	memcpy(IRAM, s1.iram, sizeof(s1.iram));
+	fast_map(0, 0xffffff);
+#endif
 }
 #ifdef CPU_ASM
 static int begin(void) { return fast_place(); }
-static void loaded(void)
-{
-	memcpy(IRAM, s1.iram, sizeof(s1.iram));
-	live = 0;
-	idle.round = ahead.on = 0;
-	fast_map(0, 0xffffff);
-}
 #else
 static int begin(void) { return 1; }
-static void loaded(void) { idle.round = ahead.on = 0; }
 #endif
 static int fits(const void *state)
 {
 	sa1_t s;
 
 	memcpy(&s, state, sizeof(s));
-	return s.left <= 0 && s.left > -1000 && s.timer < 512 * 512 * DOT && s.dma_left >= 0 && s.dma_left <= 2 * 65536 * 8 &&
-	       s.row < 16 && s.rom_bit < 1u << 26 && s.tile < 1u << 18;
+	return s.left <= 0 && s.left > -1000 && s.dma_left >= 0 && s.dma_left <= 2 * 65536 * 8 &&
+	       s.timer < DOT * (s.reg[0x10] & 0x80 ? 512u * 512 : 341u * (cart.pal ? 312 : 262)) && s.row < 16 && s.rom_bit < 1u << 26 && s.tile < 1u << 18;
 }
 
 const chip_t chip_sa1 = {

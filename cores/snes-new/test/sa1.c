@@ -439,6 +439,75 @@ static void test_irq(void)
 	}
 }
 
+/* The processor looks for an interrupt before the last cycle of each instruction ("Timing" in the Super Famicom Development
+ * Wiki), as machine.c does it for the console's: behind CLI, REP and PLP one instruction more is done, and SEI comes too late */
+static void test_last_look(void)
+{
+	/* 222a, 0719 = 0, 220a = 80, sei; wait for 0719; then what is tried, and nop */
+	static const uint8_t code[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x9c, 0x19, 0x07, 0xa9, 0x80, 0x8d, 0x0a, 0x22, 0x78, 0xad, 0x19, 0x07, 0xf0, 0xfb };
+	/* 0717: P of the program, 0718: the lowest byte of its place, one more in 0710 */
+	static const uint8_t handler[] = { 0xa3, 0x01, 0x8d, 0x17, 0x07, 0xa3, 0x02, 0x8d, 0x18, 0x07, 0xa9, 0x80, 0x8d, 0x0b, 0x22, 0xee, 0x10, 0x07, 0x40 };
+	static const struct { const char *what; uint8_t code[5], n, i, later; } tries[] = {
+		{ "cli, nop", { 0x58, 0xea }, 2, 0, 0 },
+		{ "cli, wai", { 0x58, 0xcb }, 2, 0, 0 },
+		{ "cli, sei", { 0x58, 0x78 }, 2, 4, 0 },
+		{ "cli, sep", { 0x58, 0xe2, 0x04 }, 3, 4, 0 },
+		{ "rep, nop", { 0xc2, 0x04, 0xea }, 3, 0, 0 },
+		{ "pha, plp, nop", { 0xa9, 0x30, 0x48, 0x28, 0xea }, 5, 0, 0 },
+		{ "php, cli, plp", { 0x08, 0x58, 0x28 }, 3, 4, 0 },
+		{ "wai with I, then cli, nop", { 0xcb, 0x58, 0xea }, 3, 0, 0 },
+		{ "cli, wai, and only then the interrupt", { 0x58, 0xcb }, 2, 0, 1 },
+	};
+	/* 222a, 0710, 0714, 0715 = 0, 220a = 80
+	 * 1: sei, as long as 0716 says; 0715 is 0: cli, wai, 1; else 0715 = 0, one more in 0714, cli, 1 */
+	static const uint8_t sleeper[] = {
+		0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x9c, 0x14, 0x07, 0x9c, 0x15, 0x07, 0xa9, 0x80, 0x8d, 0x0a, 0x22,
+		0x78, 0xae, 0x16, 0x07, 0xca, 0xd0, 0xfd, 0xad, 0x15, 0x07, 0xd0, 0x04, 0x58, 0xcb, 0x80, 0xf0,
+		0x9c, 0x15, 0x07, 0xee, 0x14, 0x07, 0x58, 0x80, 0xe7
+	};
+	static const uint8_t order[] = { 0x48, 0xa9, 0x80, 0x8d, 0x0b, 0x22, 0xee, 0x15, 0x07, 0x68, 0x40 };
+	unsigned sleeps = 0;
+
+	for (unsigned k = 0; k < sizeof(tries) / sizeof(*tries); k++) {
+		begin_program(code, sizeof(code));
+		memcpy(rom + 0x400 + sizeof(code), tries[k].code, tries[k].n);
+		rom[0x401 + sizeof(code) + tries[k].n] = 0x80;		/* a nop, then forever */
+		rom[0x402 + sizeof(code) + tries[k].n] = 0xfe;
+		memcpy(rom + 0x500, handler, sizeof(handler));
+		w16(0x2207, 0x8500);
+		bus_write(0x2200, 0);
+		wait_for(2000);
+		bus_write(0x3710, 0);
+		bus_write(0x2200, tries[k].later ? 0 : 0x80);
+		wait_for(2000);
+		is("sei: no interrupt", bus_read(0x3710), 0);
+		bus_write(0x3719, 1);
+		wait_for(2000);
+		if (tries[k].later) {
+			bus_write(0x2200, 0x80);
+			wait_for(2000);
+		}
+		is(tries[k].what, bus_read(0x3710), 1);
+		is("where it came", bus_read(0x3718), (long)sizeof(code) + tries[k].n);
+		is("I there", bus_read(0x3717) & 4, tries[k].i);
+	}
+	begin_program(sleeper, sizeof(sleeper));
+	memcpy(rom + 0x500, order, sizeof(order));
+	w16(0x2207, 0x8500);
+	bus_write(0x3716, 1);
+	bus_write(0x2200, 0);
+	wait_for(2000);
+	for (unsigned k = 0; k < 600; k++) {
+		bus_write(0x3716, (uint8_t)(1 + k * 7 % 100));
+		bus_write(0x2200, 0x80);
+		wait_for(500 + k * 3);
+		bus_write(0x2200, 0x80);
+		wait_for(6000);
+		sleeps += bus_read(0x3715) != 0;
+	}
+	is("sei, look, cli, wai never sleeps with an order", sleeps, 0);
+}
+
 /* the vectors of the console: 220C and 220E instead of ROM if 2209 says so */
 static void one(void)
 {
@@ -952,6 +1021,61 @@ static void test_tiles(void)
 	}
 }
 
+/* 3 in bits 0-1 of 2231 is reserved; whatever it does, the buffer never goes past the internal memory */
+static void test_reserved(void)
+{
+	static uint8_t was[CHIP_MOST];
+
+	begin();
+	bus_write(0x2226, 0x80);
+	for (unsigned i = 0; i < 64; i++)
+		bus_write(0x400000 + i, 0xff);
+	cw8(0x2230, 0xb0);
+	bus_write(0x2231, 3);
+	w16(0x2232, 0);
+	bus_write(0x2234, 0);
+	w16(0x2235, 0x7ff);
+	wait_for(1000);
+	bus_read(0x2300);			/* it is up to date */
+	memcpy(was, sn.chip, sizeof(was));
+	chip->read(0x400008);
+	chip->read(0x400018);
+	is("the processor is as before", memcmp(was + 2048, sn.chip + 2048, sizeof(ref_t)), 0);
+}
+/* a state with a counter that the timer cannot have would never end */
+static void test_foreign(void)
+{
+	static uint8_t other[CHIP_MOST];
+	unsigned at = 0, was;
+
+	begin();
+	for (unsigned i = 0; i < 16; i++)
+		cw8(0x2240 + i, 0xa0 + i);
+	cw8(0x2210, 0x83);
+	cw8(0x2211, 0);
+	wait_for(600000);
+	bus_read(0x2300);
+	while (at < CHIP_MOST - 16 && !(sn.chip[at] == 0xa0 && sn.chip[at + 1] == 0xa1 && sn.chip[at + 15] == 0xaf))
+		at++;
+	memcpy(other, sn.chip, sizeof(other));
+	is("150,000 dots, one after the other: a state fits", chip->fits(other), 1);
+	other[at - 0x30] = 3;			/* 2210 */
+	is("in lines: it does not", chip->fits(other), 0);
+	/* nor may its time be far away */
+	bus_read(0x2300);
+	sn.clock += 1200000u << 9;
+	chip->loaded();
+	was = bus_read(0x3700);
+	for (at = 0; at < CHIP_MOST; at++)
+		other[at] = sn.chip[at];
+	chip->run(sn.clock + 5000);
+	is("a state from far away: it only goes on", was == 0 && chip->fits(sn.chip) && memcmp(other, sn.chip, sizeof(other)) != 0, 1);
+	sn.clock -= 1200000u << 9;
+	chip->loaded();
+	chip->run(sn.clock + 5000);
+	is("or from the future", chip->fits(sn.chip), 1);
+}
+
 /* it must make no difference how often it is told to run, and a state must hold everything */
 static void test_often(void)
 {
@@ -1148,6 +1272,32 @@ static void test_silent(void)
 	}
 	is("answers that were too long", longer, 0);
 	is("waits that go on, that end with an interrupt, or with a byte", ends[0] && ends[1] && ends[2], 1);
+	/* HDMA that changes what else a program looks at: the chip may not go further than it was asked for */
+	for (unsigned k = 0; k < 4; k++) {
+		static const uint8_t port[] = { 0x26, 0x80, 0x40, 0x26 };
+		chip_byte_t at = { 0x3730, 0 };
+		uint32_t until;
+
+		begin_program(slowly, sizeof(slowly));
+		bus_write(0x3723, 200);
+		bus_write(0x2200, 0);
+		sn.dma[2].param = k == 3 ? 0x80 : 0;
+		sn.dma[2].port = port[k];
+		sn.dma[2].a = 0x1000;
+		sn.dma[2].bank = 0x7e;
+		while (sn.v != 20)
+			cycle(6);
+		bus_write(0x420c, 4);
+		sn.frame_done = 0;
+		until = sn.clock + 3000;
+		memcpy(before, &sn, sizeof(sn));
+		chip->run(until);
+		memcpy(once, sn.chip, CHIP_MOST);
+		memcpy(&sn, before, sizeof(sn));
+		chip->loaded();
+		is("an answer", chip->silent(&at, 1, 3000), 3000);
+		is(k ? "not further than asked for" : "further than asked for", memcmp(once, sn.chip, CHIP_MOST) != 0, !k);
+	}
 	begin();
 	is("another byte than it said", chip->silent(&(chip_byte_t){ 0x3701, (uint8_t)~bus_read(0x3701) }, 1, 1000), 0);
 }
@@ -1190,6 +1340,7 @@ int main(void)
 	test_nobody();
 	test_flags();
 	test_irq();
+	test_last_look();
 	test_vectors();
 	test_reset();
 	test_speed();
@@ -1199,6 +1350,8 @@ int main(void)
 	test_periods();
 	test_dma();
 	test_tiles();
+	test_reserved();
+	test_foreign();
 	test_often();
 	test_pieces();
 	test_silent();

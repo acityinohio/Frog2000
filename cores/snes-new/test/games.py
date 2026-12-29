@@ -30,7 +30,8 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 NEAR = 14
-# game: (pictures that may differ, bytes of picture memory that may differ, dB that the sound may differ, reason)
+# game: (pictures that may differ, bytes of picture memory that may differ, dB that the sound may differ, reason),
+# and one reason more if the battery memory differs
 HALF = "a picture that is switched on halfway: dark above, drawn below; the present core draws all of it"
 LATE = "a picture that is switched on halfway, at a later line than in the present core"
 TIME = "something moves at another moment: "
@@ -43,6 +44,8 @@ DIFFERENT = {
     "horizontal-shooter.sfc": (289, 550, 1.0, "the file has no full number of banks; the present core reads zeros where it still has data"),
     "jetpilotrising.sfc": (30, 0, 1.0, "windows joined with XNOR: the last dot is X2 as described, one further in the present core"),
     "smalltext.sfc": (282, 0, 1.0, "interlace: the present core shows everything a row lower"),
+    "speed_test_v51.sfc": (300, 93, 1.0, "it shows how fast the SA-1 is: 10.07 MHz here and on photos of a real cartridge, 10.38 in the present core",
+                           "the chip counts there"),
     "bucket.smc": (12, 0, 1.0, TIME + "some pictures come earlier"),
     "furryrpg.sfc": (0, 1, 1.0, TIME + "a number that counts pictures is one less"),
     "kannagi.smc": (297, 0, 1.0, TIME + "it shows how long its work takes"),
@@ -150,10 +153,10 @@ def game(args, rom):
                 wrong.append("%d bytes of picture memory differ, %d may" % (vram, may[1]))
             if abs(db) > may[2]:
                 wrong.append("the sound is %+.1f dB louder, %.1f may be" % (db, may[2]))
-            if not sram:
+            if not sram and len(may) < 5:
                 wrong.append("the battery memory differs")
-            if may[3]:
-                line += "\n    " + may[3]
+            for reason in filter(None, may[3:]):
+                line += "\n    " + reason
     return line, wrong
 
 
