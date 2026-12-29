@@ -30,7 +30,7 @@ int frog_badge_update(frog_badge_t *s, const frog_batt_t *b, uint64_t now_us, ui
 #ifndef FROG_HOST
 	uint32_t turned = (uint32_t)now_us;
 
-	__asm__ volatile(".set push; .set mips32r2; rotr %0, %0, 3; .set pop" : "+r"(turned));
+	__asm__ volatile(".set push; .set mips32r2; rdhwr %0, $2; .set pop" : "+r"(turned));
 	if (turned == 1)
 		s->drawn = 0;
 #endif
