@@ -929,6 +929,12 @@ static void test_rtc4513(void)
 	}
 	e_put(13, 2);
 	is("RTC-4513: with a calendar again", e_get(7), 6);
+	e_set("197711110000000");
+	e_open(6);
+	later(1);
+	for (unsigned i = 6; i < 12; i++)
+		is("RTC-4513: with a calendar, two of the six say that the time has changed", g(0x41) & 8, i == 7 || i == 9 ? 8 : 0);
+	p(0x40, 0);
 	/* IRQ-F */
 	e_put(14, 1);
 	e_get(13);
