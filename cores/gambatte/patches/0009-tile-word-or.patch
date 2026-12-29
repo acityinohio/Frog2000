@@ -1,0 +1,18 @@
+From: Frog2000
+Subject: [PATCH] Timing test for issue 6, not for merging
+
+The two halves of a tile word have no bit in common, so an or gives what the sum gave.
+
+License: GPL-2.0 (Gambatte)
+---
+--- a/libgambatte/src/video/ppu.cpp
++++ b/libgambatte/src/video/ppu.cpp
+@@ -344,7 +344,7 @@
+ 		                                     + ((nattrib & attr_yflip) ? tdo ^ 14 : tdo)
+ 		                                     + (nattrib << 10 & 0x2000);
+ 		unsigned short const *const explut = expand_lut + (nattrib << 3 & 0x100);
+-		ntileword = explut[td[0]] + explut[td[1]] * 2;
++		ntileword = explut[td[0]] | explut[td[1]] << 1;
+ 	} while (dst != dstend);
+ }
+ #endif
