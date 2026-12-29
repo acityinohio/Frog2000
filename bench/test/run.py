@@ -1207,7 +1207,8 @@ def t_batt(ck):
         wfile(bf, "200 1\n")
         wfile(job, lines)
         ctl = wd_ctl("batt-live", {"a.nes": act % bf})
-        r = run_bench("batt-live-" + name, job, env={"FROG_HOST_BATT_FILE": bf, "STANDIN_CTL": ctl})
+        r = run_bench("batt-live-" + name, job, env={"FROG_HOST_BATT_FILE": bf, "STANDIN_CTL": ctl},
+                      strace=name == "caption")
         fm = final_mark(r, job=True)
         t = final_time(r)
         shown = r.t_end - t if t else -1
@@ -1222,6 +1223,18 @@ def t_batt(ck):
         # from the fall on when a job is stopped for it, else from the final screen on
         late = written_since(os.stat(bf).st_mtime if name == "job" else t or 0)
         ck.ok(late == [], what + ": nothing on the card is written after that", late)
+        if name == "job":
+            continue
+        # nor later by the kernel, from its memory: between the last write to
+        # the results and the last mark, the final screen's, there is a sync
+        calls = strace_calls(r.stderr)
+        last = {}
+        for f in ("/results/batt-001.txt", "/marks"):
+            fd = [ret for n, a, ret in calls if n == "open" and f + '"' in a][:1]
+            last[f] = max([i for i, (n, a, _) in enumerate(calls) if n == "write" and [a.split(",")[0]] == fd] or [-1])
+        a, b = last.values()
+        ck.ok(0 <= a < b and any(n == "sync" for n, _, _ in calls[a:b]),
+              what + ": what was written before is on the card when the final screen comes", last)
     # the run is finished and nobody is there: an empty battery ends the wait
     reset_fixture()
     wfile(SD + "/rom/gb/Poketan Red.gb", rom_bytes("pr"))

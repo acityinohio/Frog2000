@@ -176,6 +176,12 @@ mut caption_cutoff_job frogbench-run.c batt \
 # a live list that the battery ended closes its explanation at once
 mut battery_end_closes frogbench-run.c batt \
 	'hold_s < 0 && live_jobs && !cutoff;' 'hold_s < 0 && live_jobs;'
+# what was written before the battery fell stays in memory, for the kernel to write later
+mut cutoff_unsynced frogbench-run.c batt \
+	'	sync();
+	empty_dir(RUN_TMP, 0);' '	if (!cutoff)
+		sync();
+	empty_dir(RUN_TMP, 0);'
 # a finished live list keeps its screen on until the battery is flat
 mut battery_never_closes frogbench-run.c batt \
 	'		if (forever && batt.level == FROG_BATT_CUTOFF)' '		if (0)'

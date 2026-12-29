@@ -2727,8 +2727,9 @@ int main(int argc, char **argv)
 	sync_out();
 	close(out_fd);
 	out_fd = -1;
-	if (!cutoff)
-		sync();
+	/* at CUTOFF too: what was written before the battery fell would reach
+	 * the card up to half a minute later, with even less battery */
+	sync();
 	empty_dir(RUN_TMP, 0);
 	if (!cutoff)
 		empty_dir(RUN_SD_TMP, 0);
