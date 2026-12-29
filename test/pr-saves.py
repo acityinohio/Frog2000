@@ -13,6 +13,7 @@ Then every file of the card is compared:
   - what the person did not save is the same byte for byte, and nothing is missing;
   - what they saved is whole, is newer than before, and still has the save before it as its second half;
   - nothing new is there except the files on a short list;
+  - a game of the long lists, which is only random bytes, may have saved by itself: then its file holds just that;
   - every old state and battery save still loads.
 Which games, buttons, times and names it takes comes from --seed; without it from the clock.  Exit status 0: all saved.
 """
@@ -145,6 +146,28 @@ def got_it(d, file):
     want = bytearray(halves(file)[0]['payload'])
     want[d['poked']] = d['when'] * 37 + 1 & 255
     return [f'crc={zlib.crc32(want):08x}' in m for m in marks(d['log'], 'sram flush ')[:1]]
+
+
+def said(d):
+    """the checksums of the battery saves that the player says it wrote in this run"""
+    return [m.rpartition(' crc=')[2] for m in marks(d['log'], 'sram flush ') if ' crc=' in m]
+
+
+def by_chance(crcs, old, new):
+    """what is wrong with the battery save of a game of the lists?  Those games are random bytes, and now and then such a
+    program runs and writes its battery memory.  The player has to save that, so the file is new or another one, but it must
+    hold what the player said last (crcs), and what was there before as its second half unless the file had to grow"""
+    a, b = halves(old), halves(new)
+    if not b:
+        return 'no sound save of what the game wrote by itself'
+    crc = [f'{zlib.crc32(x["payload"]):08x}' for x in b]
+    if a and any(a[0][x] != b[0][x] for x in ('kind', 'system', 'core')) or b[0]['seq'] != (a[0]['seq'] if a else 0) + len(crcs):
+        return 'its head is not that of the next save'
+    if crc[0] != crcs[-1]:
+        return 'not what the game wrote by itself'
+    was = crcs[-2] if len(crcs) > 1 else f'{zlib.crc32(a[0]["payload"]):08x}' if a and a[0]['cap'] == b[0]['cap'] else None
+    if was and crc[1:] != [was]:
+        return 'the save before it is gone'
 
 
 def menu(at, *keys, step=24):
@@ -419,7 +442,8 @@ def test(seed, quiet=False):
             raise SystemExit(f'pr-saves.py: no {f}; tools/build-card.sh lib cores launcher players comes first')
     played, count = make_card(r)
     before = look()
-    old = {k: open(f'{CARD}/{k}', 'rb').read() for k in before if any(k.startswith(f'save/{g}.') for g in played)}
+    old = {k: open(f'{CARD}/{k}', 'rb').read() for k in before
+           if k.startswith('save/') and k.endswith('.sav') or any(k.startswith(f'save/{g}.') for g in played)}
     hours = r.randint(5, 60)
     with open(WORK + '/plan.json', 'w') as f:
         json.dump({'seed': seed, 'played': played, 'long': r.sample([n for n in range(3 * len(SYSTEMS)) if n % 3 < 2], 2), 'frames': r.randint(20000, 40000)}, f)
@@ -431,7 +455,10 @@ def test(seed, quiet=False):
     real = [d for d in did if d['key'] in played]
     if {d['key'] for d in real} != set(played):
         bad(f'not every game was started: {sorted(set(played) - {d["key"] for d in real})}')
-    may, polite, given = {}, 0, []
+    may, polite, given, chance = {}, 0, [], {}
+    for d in did:
+        if d['key'] not in played and said(d):
+            chance.setdefault(f'save/{d["key"]}.sav', []).extend(said(d))
     for d in real:
         if d['status']:
             bad(f'{d["key"]}: the player ends with status {d["status"]} ({d["log"]})')
@@ -456,10 +483,10 @@ def test(seed, quiet=False):
     for k in sorted(set(before) - set(after)):
         bad(f'gone: {k}')
     for k in sorted(set(after) - set(before)):
-        if not OWN.fullmatch(k) and k not in ('system/ui/', 'system/cache/'):
+        if not OWN.fullmatch(k) and k not in ('system/ui/', 'system/cache/') and k not in chance:
             bad(f'new: {k}')
     for k in sorted(set(before) & set(after)):
-        if before[k] == after[k] or OWN.fullmatch(k):
+        if before[k] == after[k] or OWN.fullmatch(k) or k in chance:
             continue
         if k not in may:
             bad(f'changed, and nobody saved it: {k}')
@@ -482,6 +509,10 @@ def test(seed, quiet=False):
     for k in sorted(may):
         if k.endswith(('.sta', '.st2', '.st3', '.st4')) and before.get(k) == after.get(k):
             bad(f'"State saved", and the file is the old one: {k}')
+    for k, crcs in sorted(chance.items()):
+        wrong = by_chance(crcs, old.get(k, b''), open(f'{CARD}/{k}', 'rb').read() if k in after else b'')
+        if wrong:
+            bad(f'{wrong}: {k}')
     for key, g in played.items():       # what the programs on our cartridges say themselves
         f = f'{CARD}/save/{key}.sav'
         if g['own']:
@@ -521,7 +552,9 @@ def test(seed, quiet=False):
 
 
 # ---- changes that lose saves ---------------------------------------------------------------------------------------------
-# name: (what is built again, file, the line before which it goes, or a (from, to), the new line)
+# name: (what is built again, file, the line before which it goes, or a (from, to), the new line[, the seed])
+# With the seed menu11 a game of the lists saves by itself ("... 0434" for the Game Gear).
+SAVE = '\trc = frog_ab_write_async(S.path, &S.id, S.buf, len, S.cap);\n'
 MUTANTS = {
     'nothing': ('none', 'launcher/ui.c', '\tif (l->n == 0) {\n', '\t(void)i;\n'),
     'a long list': ('launcher', 'launcher/ui.c', '\tif (l->n == 0) {\n', '\tif (l->n > 900) rm_children(FROG_SAVE_DIR);\n'),
@@ -537,13 +570,45 @@ MUTANTS = {
     'the game does not get it': ('player', 'player/saves.c', ('\t\tapply(S.buf, len);\n', ''), None),
     'the wrong half': ('lib', 'lib/src/frog_ab.c', ('? ab_half_size(cap) : 0;\n\t\treturn', '? 0 : ab_half_size(cap);\n\t\treturn'), None),
     'another container': ('lib', 'lib/src/frog_ab.c', ('"FROGAB01"', '"FROGAB02"'), None),
+    'nothing, and a game of the lists saves': ('none', 'launcher/ui.c', '\tif (l->n == 0) {\n', '\t(void)i;\n', 'menu11'),
+    'a game of the lists: another byte': ('player', 'player/saves.c', (SAVE, '\tS.buf[9] ^= strstr(S.path, " 0434") != NULL;\n' + SAVE +
+                                          '\tS.buf[9] ^= strstr(S.path, " 0434") != NULL;\n'), None, 'menu11'),
+    'a game of the lists: said, not saved': ('player', 'player/saves.c', (SAVE, '\trc = strstr(S.path, " 0434") ? 0 : ' + SAVE[6:]),
+                                             None, 'menu11'),
 }
 
 
+def chances():
+    """by_chance() with files made here: the sound ones, and one for each thing that can be wrong"""
+    like = {'kind': 1, 'system': 7, 'abi': 0, 'core': b'picodrive'.ljust(16, b'\0'), 'cap': 2048, 'size': 1, 'crc': 2, 'name': bytes(64)}
+    a, b, c = (bytes([x]) * 2048 for x in b'abc')
+    big = {**like, 'cap': 8192}
+
+    def crc(*p):
+        return [f'{zlib.crc32(x):08x}' for x in p]
+    old = container(like, [a], 5)
+    return [f'{name}: {got}' for name, want, got in (
+        ('a new file', None, by_chance(crc(b), b'', container(like, [b], 1))),
+        ('two saves in a new file', None, by_chance(crc(b, c), b'', container(like, [c, b], 2))),
+        ('the next save', None, by_chance(crc(b), old, container(like, [b, a], 6))),
+        ('a file that grew', None, by_chance(crc(b), old, container(big, [b], 6))),
+        ('no file', 'no sound', by_chance(crc(b), b'', b'')),
+        ('half a file', 'no sound', by_chance(crc(b), b'', container(like, [b], 1)[:900])),
+        ('other bytes', 'not what', by_chance(crc(b), old, container(like, [c, a], 6))),
+        ('the first of two saves', 'its head', by_chance(crc(b, c), old, container(like, [b, a], 6))),
+        ('an old number', 'its head', by_chance(crc(b), old, container(like, [b, a], 5))),
+        ('another system', 'its head', by_chance(crc(b), old, container({**like, 'system': 6}, [b, a], 6))),
+        ('no second half', 'the save before', by_chance(crc(b), old, container(like, [b], 6))),
+        ('another second half', 'the save before', by_chance(crc(b), old, container(like, [b, c], 6))),
+        ('grown, the first of two is gone', 'the save before', by_chance(crc(b, c), old, container(big, [c, a], 7))),
+    ) if bool(got) != bool(want) or not (got or '').startswith(want or '')]
+
+
 def mutants(only):
-    """each in a copy of the sources under WORK; the test must fail for all but the first"""
-    bad = []
-    for name, (what, path, at, new) in MUTANTS.items():
+    """each in a copy of the sources under WORK; the test must fail for all but those that change nothing"""
+    bad = chances()
+    print('\n'.join(f'FAIL by_chance(): {x}' for x in bad) or 'ok   by_chance(): 13 files made for it')
+    for name, (what, path, at, new, *seed) in MUTANTS.items():
         if only and only not in name:
             continue
         d = WORK + '.mutant'
@@ -572,7 +637,7 @@ def mutants(only):
             r = subprocess.run(c, env=env, capture_output=True, text=True)
             if r.returncode:
                 raise SystemExit(f'pr-saves.py: mutant "{name}" does not build:\n{(r.stdout + r.stderr)[-2000:]}')
-        r = subprocess.run([sys.executable, '-I', d + '/test/pr-saves.py', '--seed=mutant'], env=env, capture_output=True, text=True)
+        r = subprocess.run([sys.executable, '-I', d + '/test/pr-saves.py', f'--seed={(seed or ["mutant"])[0]}'], env=env, capture_output=True, text=True)
         seen = [x for x in r.stdout.split('\n') if x.startswith('  ')]
         said = 'SAVES: ' in r.stdout or r.stderr.startswith('pr-saves.py: ')    # and no error of the test itself
         ok = (r.returncode == 0) == (what == 'none') and said
