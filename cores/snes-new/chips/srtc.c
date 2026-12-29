@@ -16,7 +16,9 @@
 static int begin(void) { return 1; }
 static void power(int reset)
 {
-	if (!reset)
+	if (reset)
+		srtc_write(CLOCK, 13);		/* the end of whatever it was */
+	else
 		srtc_power(CLOCK);
 	CLOCK->until = 0;
 }

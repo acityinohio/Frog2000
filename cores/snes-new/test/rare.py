@@ -75,9 +75,10 @@ def sdd1():
     tables, start = [], []
     first = p.at_free = 0x40000
     for i in range(24):                             # they lie in bank C4 and behind it
-        data = sdd1_pack.tile_bytes(4096, (4, 4, 4, 2, 8)[i % 5], rnd)
+        depth = (4, 4, 4, 2, 8)[i % 5]
+        data = sdd1_pack.tile_bytes(4096, depth, rnd)
         start.append(0xc00000 | p.at_free)
-        packed = sdd1_pack.pack(data, i % 4, i // 4 % 4)
+        packed = sdd1_pack.pack(data, {2: 0, 8: 1, 4: 2}[depth] if i % 6 else 3, i // 4 % 4)
         p.rom[p.at_free:p.at_free + len(packed)] = packed
         p.at_free += len(packed)
     p.at_free = 0x18000

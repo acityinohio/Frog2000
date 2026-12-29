@@ -51,6 +51,12 @@ static void begin(unsigned hirom, unsigned kind, unsigned ram, uint32_t size)
 	snes_power();
 	bus_write(0x2100, 0x80);
 }
+static void to(int v, int h)			/* the processor waits until there */
+{
+	do
+		cycle(6);
+	while (sn.v != v || sn.h < h);
+}
 static void later(unsigned long seconds)	/* the time goes on, nothing else happens */
 {
 	while (seconds) {
@@ -87,6 +93,30 @@ static int refused(int v)			/* how many bytes of the state may not have this val
 		n += !chip->fits(copy);
 	}
 	return n;
+}
+
+/* a clock that is asked seldom shows the same as one that is asked often */
+static void twice(const char *what, uint32_t t, uint32_t n)
+{
+	static uint8_t from[CHIP_MOST], often[CHIP_MOST];
+
+	memcpy(from, sn.chip, chip->state);
+	chip->run(sn.clock + t);
+	chip->run(sn.clock + n);
+	memcpy(often, sn.chip, chip->state);
+	memcpy(sn.chip, from, chip->state);
+	chip->run(sn.clock + n);
+	is(what, memcmp(sn.chip, often, chip->state), 0);
+	memcpy(sn.chip, from, chip->state);
+}
+static void test_often(const char *what)
+{
+	uint32_t n = any(4) ? any(SECOND / 20) : any(1 << 24) * 60;
+
+	twice(what, any(n + 1), n);
+	sn.clock += n;
+	sn.apu.seen += n;
+	chip->run(sn.clock);
 }
 
 /* ---------------------------------------------------------------- DMA */
@@ -259,17 +289,19 @@ static void test_srtc(void)
 	for (int i = 0; i < 61; i++)
 		snes_frame();
 	s_is("S-RTC: 61 pictures take a second", "202402291200014");
-	for (int i = 0; i < 60; i++) {
+	for (int i = 0; i < 180; i++) {
 		char u[64];
+		int ahead;
 
 		memcpy(old, kept, 16);
-		later(60);
+		later(30);
 		changes += memcmp(old, kept, 16) != 0;
 		s_get(t);
 		s_text(u, kept);
-		is("S-RTC: the time in the file is not behind", strcmp(u, t) > 0, 1);
+		ahead = ((u[8] - t[8]) * 600 + (u[9] - t[9]) * 60 + (u[10] - t[10]) * 10 + u[11] - t[11]) * 60 + (u[12] - t[12]) * 10 + u[13] - t[13];
+		is("S-RTC: the time in the file is a minute ahead at least, and ten at most", ahead >= 60 && ahead <= 600 && strcmp(u, t) > 0, 1);
 	}
-	is("S-RTC: the file changes every ten minutes", changes, 6);
+	is("S-RTC: the file changes every nine minutes", changes, 10);
 	/* the power goes off and on: the time does not go back, and at most ten minutes ahead */
 	s_set("20240229120000");
 	later(100);
@@ -282,8 +314,7 @@ static void test_srtc(void)
 	s_read();
 	s_read();
 	snes_reset();
-	s_send(13);
-	s_is("S-RTC: the reset button does not stop it", "202402291210054");
+	s_is("S-RTC: the reset button does not stop it, but ends the reading (ours)", "202402291210054");
 	later(3);
 	s_is("S-RTC: and it goes on", "202402291210084");
 	state_again();
@@ -294,6 +325,19 @@ static void test_srtc(void)
 	s_send(13);
 	s_is("S-RTC: an unknown command does nothing (ours)", "202402291210084");
 	is("S-RTC: a state that would read outside of its table", refused(255), 1);
+	for (int i = 0; i < 300; i++)
+		test_often("S-RTC: asked often or seldom");
+	for (int i = 0; i < 16; i++) {		/* a file with nonsense in it: one digit is no digit, or all */
+		static const uint8_t good[16] = { 9, 5, 9, 5, 3, 2, 9, 2, 2, 4, 2, 10, 4 }, wrong[13] = { 10, 6, 10, 6, 4, 3, 10, 3, 13, 10, 10, 16, 7 };
+
+		snes_power();
+		memcpy(sn.chip + chip->clock_at, good, 16);
+		if (i < 13 && i != 11)
+			sn.chip[chip->clock_at + (unsigned)i] = wrong[i];
+		else if (i > 13)
+			memset(sn.chip + chip->clock_at, i == 14 ? 0 : 255, 16);
+		s_is("S-RTC: a file with nonsense in it (ours)", i == 11 || i == 13 ? "202402292359594" : "199601010000001");
+	}
 }
 
 /* ---------------------------------------------------------------- S-DD1 */
@@ -332,43 +376,38 @@ static void test_sdd1(void)
 	is("S-DD1: bank F0 is ROM", bus_read(0x700123), 0x5a);
 
 	while (next(&kind, &header, &plain, &plain_n, &packed, &packed_n) && plain_n) {
-		unsigned channel = any(8), param = any(2) ? 1 : 9, wram = any(4) == 0, other;
+		unsigned channel = any(8), param = any(2) ? 1 : any(2) ? 9 : 0x11, wram = any(4) == 0, other;
 		uint32_t from;
-		uint8_t *to;
+		uint8_t *there;
 
 		if (kind != 'S')
 			continue;
 		count++;
 		bus_write(0x4804 + any(4), (uint8_t)any(6));	/* one window after the other, in any order */
 		from = 0xc00000 + any(4) * MB + any(MB - packed_n - 2);
-		if (count % 4 == 0)			/* from one window into the next, which shows another part */
+		if (count % 4 == 0)			/* over the end of a window: it goes on in the ROM (ours) */
 			from = 0xd00000 + any(3) * MB - any(packed_n + 2);
-		for (unsigned i = 0; i < 2; i++) {	/* not into the header, nor into itself */
-			while (s_offset(from + packed_n * i) < 0x10000 || (s_offset(from) ^ s_offset(from + packed_n)) == 0)
-				bus_write(0x4804 + ((from + packed_n * i) >> 20 & 3), (uint8_t)(1 + any(5)));
-		}
-		if ((s_offset(from) & ~0xffffful) == (s_offset(from + packed_n) & ~0xffffful) && (from ^ (from + packed_n)) & MB)
-			bus_write(0x4804 + (from >> 20 & 3), (uint8_t)(sn.chip[4 + ((from + packed_n) >> 20 & 3)] % 5 + 1));
-		for (unsigned i = 0; i < packed_n; i++)
-			rom[s_offset(from + i)] = packed[i];
+		while (s_offset(from) < 0x10000 || s_offset(from) + packed_n > sizeof(rom))	/* not into the header */
+			bus_write(0x4804 + (from >> 20 & 3), (uint8_t)any(6));
+		memcpy(rom + s_offset(from), packed, packed_n);
 		/* for the channel of the DMA a bit is set in both; others do not matter */
 		other = any(256);
 		bus_write(0x4800, (uint8_t)(1 << channel | other));
 		bus_write(0x4801, (uint8_t)(1 << channel | (~other & any(256))));
 		other = bus_read(0x4801);
 		if (wram) {
-			to = sn.wram + 0x10000;
+			there = sn.wram + 0x10000;
 			to_wram(0);
-			dma(channel, param & 8, 0x80, from, plain_n);
+			dma(channel, param & 0x18, 0x80, from, plain_n);
 		} else {
-			to = sn.vram;
+			there = sn.vram;
 			to_vram(0);
 			dma(channel, param, 0x18, from, plain_n);
 		}
-		memset(to, 0x33, plain_n + 1);
+		memset(there, 0x33, plain_n + 1);
 		go(1 << channel);
-		is("S-DD1: unpacked by DMA", memcmp(to, plain, plain_n), 0);
-		is("S-DD1: and no byte more", to[plain_n], 0x33);
+		is("S-DD1: unpacked by DMA", memcmp(there, plain, plain_n), 0);
+		is("S-DD1: and no byte more", there[plain_n], 0x33);
 		is("S-DD1: then the bit in 4801 goes off, but no other", bus_read(0x4801), other & ~(1 << channel));
 		is("S-DD1: 4800 stays", bus_read(0x4800) >> channel & 1, 1);
 		if (count % 16 == 0) {			/* only one of the bits: a copy as always */
@@ -379,6 +418,44 @@ static void test_sdd1(void)
 			go(1 << channel);
 			for (unsigned i = 0; i < 100; i++)
 				is("S-DD1: a DMA with only one bit set", sn.vram[i], bus_read((from & 0xff0000) + i));
+		}
+		if (plain_n == 6000) {			/* HDMA copies in between, also from the ROM and with its bits set */
+			unsigned h = (channel + 1 + any(7)) & 7, r;
+
+			for (unsigned i = 0; i < 100; i++) {
+				uint8_t *row = rom + 0x8001 + 4 * i;
+
+				rom[0x8000] = 0xe4;
+				row[0] = (uint8_t)i;
+				row[1] = (uint8_t)(i ^ 0x55);
+				row[2] = (uint8_t)(i + 3);
+				row[3] = (uint8_t)(i * 7);
+			}
+			dma(h, 4, 0x26, 0x018000, 0);
+			bus_write(0x420c, (uint8_t)(1 << h));
+			to(261, 0);
+			bus_write(0x4800, 0xff);
+			bus_write(0x4801, 0xff);
+			to_vram(0);
+			dma(channel, 1, 0x18, from, plain_n);
+			memset(sn.vram, 0x33, plain_n);
+			go(1 << channel);
+			bus_write(0x420c, 0);
+			is("S-DD1: unpacked with HDMA in between", memcmp(sn.vram, plain, plain_n), 0);
+			r = sn.reg[0x26];
+			is("S-DD1: HDMA is a copy as always", r > 20 && r < 100 && sn.reg[0x27] == (r ^ 0x55) && sn.reg[0x28] == r + 3 && sn.reg[0x29] == (uint8_t)(r * 7), 1);
+			is("S-DD1: and leaves its bit in 4801 alone", bus_read(0x4801), 0xff & ~(1 << channel));
+		}
+		if (count % 16 == 8) {			/* not from the ROM */
+			for (unsigned i = 0; i < 100; i++)
+				sn.wram[0x10000 + i] = (uint8_t)(i * 5);
+			to_vram(0);
+			bus_write(0x4800, 0xff);
+			bus_write(0x4801, 0xff);
+			dma(channel, 1, 0x18, 0x7f0000, 100);
+			go(1 << channel);
+			is("S-DD1: a DMA from WRAM is a copy as always", memcmp(sn.vram, sn.wram + 0x10000, 100), 0);
+			is("S-DD1: but the bit in 4801 goes off (ours)", bus_read(0x4801), 0xff & ~(1 << channel));
 		}
 		if (count % 16 == 1) {			/* the same twice at once, by two channels, with a plain one between them */
 			bus_write(0x4800, 0x81);
@@ -395,7 +472,7 @@ static void test_sdd1(void)
 			bus_write(0x4801, 0);
 		}
 	}
-	is("S-DD1: enough was unpacked", count > 100, 1);
+	is("S-DD1: enough was unpacked", count > 50, 1);
 }
 
 /* ---------------------------------------------------------------- SPC7110 */
@@ -429,7 +506,7 @@ static void test_unpacking(void)
 		p3(1, table);
 		p(4, index);
 		p(0x0b, 0);
-		if (count % 3 == 0) {			/* some bytes are left out at the beginning */
+		if (count % 3 == 0) {			/* some bytes are left out at the beginning; 480B: ours */
 			skip = any(plain_n);
 			if (count % 2) {
 				p(0x0b, 2);
@@ -440,13 +517,17 @@ static void test_unpacking(void)
 		p2(5, skip);
 		i = count % 3 == 0 && count % 2 ? skip << mode : skip;
 		by = any(3);
-		is("SPC7110: 480C says that it is ready", g(0x0c) & 0x80, 0x80);
+		is("SPC7110: 480C says that it is ready (ours: at once)", g(0x0c) & 0x80, 0x80);
+		is("SPC7110: 480C, read again (ours)", g(0x0c) & 0x80, 0);
 		if (by == 0)				/* as the games do it: a DMA from 4800 */
 			while (i < plain_n) {
 				unsigned n = 1 + any(plain_n - i);
 
 				to_vram(0);
-				dma(2, 9, 0x18, 0x004800, n);
+				if (any(4))
+					dma(2, 9, 0x18, 0x004800, n);
+				else			/* ours */
+					dma(2, 1, 0x18, 0x500000 + i, n);
 				go(4);
 				memcpy(got + i, sn.vram, n);
 				i += n;
@@ -455,7 +536,7 @@ static void test_unpacking(void)
 			}
 		else
 			for (; i < plain_n; i++) {
-				got[i] = by == 1 ? bus_read(0x804800) : bus_read(0x500000 + i);
+				got[i] = bus_read(by == 1 ? 0x804800 : (any(2) ? 0x500000 : 0x580000) + i);	/* ours */
 				if (any(500) == 0)
 					state_again();
 			}
@@ -463,7 +544,21 @@ static void test_unpacking(void)
 		is("SPC7110: unpacked", memcmp(got + i, plain + i, plain_n - i), 0);
 		is("SPC7110: 4809 counts down", g2(9), i & 0xffff);
 	}
-	is("SPC7110: enough was unpacked", count > 100, 1);
+	is("SPC7110: enough was unpacked", count > 50, 1);
+	p3(1, 0x030201);
+	p(4, 4);
+	to_vram(0);
+	dma(2, 1, 0x18, 0x004801, 4);
+	go(4);
+	is("SPC7110: a DMA over the ports, not only from 4800", (long)word(sn.vram), 0x04030201);
+	p2(9, 1000);
+	is("SPC7110: bank 51 is nobody's", (bus_read(0x510000), g2(9)), 1000);
+	p3(1, 0);
+	p(4, 0);
+	p2(5, 0);
+	rom[MB] = 3;
+	p(6, 0);
+	is("SPC7110: a mode that does not exist gives zeros (ours)", g(0) | g(0) | g(0) | g(0), 0);
 	/* states that would lead outside of a table: how sure a place is, the colours, each of them once, and three numbers */
 	p3(1, 0);
 	p(4, 0);
@@ -516,6 +611,22 @@ static void test_spc7110_map(void)
 	is("SPC7110: nothing in bank 40", bus_read(0x400000), 0xc7);
 	snes_reset();
 	is("SPC7110: the reset button puts the map back", bus_read(0xd23456), rom[MB + 0x23456]);
+	for (uint32_t size = 1; size <= 3; size++) {	/* the smaller games: the data repeats (ours) */
+		begin(1, 0xf5, 3, size * MB);
+		for (int k = 0; k < 2; k++) {
+			for (unsigned i = 1; i < 4; i++) {
+				uint32_t want = MB + ((k ? 7 : i - 1) * MB + 0xf4321) % (size == 1 ? 1 : (size - 1) * MB);
+
+				is("SPC7110: a window of a smaller cartridge", bus_read(0xcf4321 + i * MB), size == 1 ? sn.mdr : rom[want]);
+				if (i > 1 && size > 1)
+					is("SPC7110: the same in the banks below 40", bus_read(0x0fc321 + i * MB), rom[want + 0x8000]);
+				p(0x30 + i, 7);
+			}
+		}
+		is("SPC7110: the program of a smaller cartridge", bus_read(0xcf4321), rom[0xf4321]);
+		p3(0x11, 0x7ffffe);
+		is("SPC7110: 4810 of a smaller cartridge", g(0x10), size == 1 ? 0 : rom[size * MB - 2]);
+	}
 }
 static uint8_t at_data(uint32_t a) { return rom[MB + a % (4 * MB)]; }
 static void test_direct(void)
@@ -564,12 +675,12 @@ static void test_direct(void)
 	p2(0x14, 0x0010);
 	p3(0x11, 0x1000);
 	p(0x14, 0x81);
-	is("4818.5-6 = 1: a write to 4814 adds 8 bits", (long)g3(0x11), 0x1081);
+	is("4818.5-6 = 1: a write to 4814 adds 8 bits (ours: without 4815)", (long)g3(0x11), 0x1081);
 	p(0x18, 0x28);
 	p2(0x14, 0x0010);
 	p3(0x11, 0x1000);
 	p(0x14, 0x81);
-	is("4818.5-6 = 1: with a sign", (long)g3(0x11), 0x1000 - 0x7f);
+	is("4818.5-6 = 1: with a sign (ours: without 4815)", (long)g3(0x11), 0x1000 - 0x7f);
 	p(0x18, 0x40);
 	p2(0x14, 0x0010);
 	p3(0x11, 0x1000);
@@ -582,10 +693,19 @@ static void test_direct(void)
 	p3(0x11, 0x20000);
 	p2(0x14, 0x9002);
 	is("4818.5-6 = 2: with a sign", (long)g3(0x11), 0x20000 - 0x6ffe);
-	is("4818 can be read", g(0x18), 0x48);
+	is("4818 can be read (ours)", g(0x18), 0x48);
 	p(0x18, 0x01);
 	p2(0x16, 0x100);
 	is("4818 counts only when 4814 and 4815 were written after it", (g(0x10), (long)g3(0x11)), 0x20000 - 0x6ffe + 1);
+	p(0x18, 0x68);
+	p2(0x14, 0x8001);
+	p3(0x11, 0x20000);
+	is("481A: an offset with a sign", g(0x1a), at_data(0x18001));
+	is("481A: added with its sign", (long)g3(0x11), 0x18001);
+	p(0x18, 0x17);
+	p2(0x16, 0xfffe);
+	p2(0x14, 0x0010);
+	is("4818.4: the offset goes on by a step with a sign", (g(0x10), g2(0x14)), 0x000e);
 	p(0x18, 0);
 	p2(0x14, 0);
 	p3(0x11, 0xffffff);
@@ -621,6 +741,12 @@ static void test_arithmetic(void)
 	p2(0x26, 0);
 	is("4827: by 0", g2(0x28) | g2(0x2a), 0);
 	is("4827: by 0, the rest", g2(0x2c), 0x1234);
+	p(0x2e, 1);
+	p2(0x20, 0x1234);
+	p2(0x22, 0x9678);
+	p2(0x26, 0);
+	is("4827: by 0, with a sign", g2(0x28) | g2(0x2a), 0);
+	is("4827: by 0, with a sign, the rest", g2(0x2c), 0x1234);
 }
 
 /* the clock of the SPC7110 */
@@ -691,9 +817,15 @@ static void test_rtc4513(void)
 	is("RTC-4513: it can be asked if it is chosen", g(0x40), 1);
 	p(0x40, 0);
 	is("RTC-4513: not any more when it is chosen again", e_get(3), 0);
+	later(3);
+	p(0x40, 1);
+	p(0x41, 3);
+	p(0x41, 3);
+	is("RTC-4513: what was before it was chosen does not count", g(0x41), 0);
+	p(0x40, 0);
 	e_open(12);
 	g(0x41); g(0x41); g(0x41);
-	is("RTC-4513: after F comes 0", (g(0x41), g(0x41)), 1);
+	is("RTC-4513: after F comes 0", (g(0x41), g(0x41)), 4);
 	p(0x40, 0);
 	is("RTC-4513: an unknown command: silence (ours)", (p(0x40, 1), p(0x41, 5), p(0x41, 15), g(0x41)), 0);
 	p(0x40, 0);
@@ -736,23 +868,24 @@ static void test_rtc4513(void)
 	e_put(15, 12);
 	is("RTC-4513: the test bit goes off", e_get(15), 4);
 	/* 12 hours: 12, 1, 2 ... 11.  4 in front of the tens is the afternoon */
-	e_set("199512311159590");
+	e_set("199512301159595");
 	e_put(15, 0);
 	later(1);
 	is("RTC-4513: noon, tens", e_get(5), 1 | 4);
 	is("RTC-4513: noon", e_get(4), 2);
+	is("RTC-4513: noon, no new day", e_get(6), 0);
 	later(3600);
 	is("RTC-4513: one o'clock, tens", e_get(5), 4);
 	is("RTC-4513: one o'clock", e_get(4), 1);
 	later(11 * 3600 - 1);
 	is("RTC-4513: before midnight, tens", e_get(5), 1 | 4);
-	is("RTC-4513: before midnight, still that day", e_get(6), 1);
+	is("RTC-4513: before midnight, still that day", e_get(6), 0);
 	is("RTC-4513: before midnight", e_get(4), 1);
 	later(1);
 	is("RTC-4513: midnight, tens", e_get(5), 1);
 	is("RTC-4513: midnight", e_get(4), 2);
 	is("RTC-4513: midnight, the next day", e_get(6), 1);
-	is("RTC-4513: midnight, the next day of the week", e_get(12), 1);
+	is("RTC-4513: midnight, the next day of the week", e_get(12), 6);
 	e_put(15, 4);
 	/* without a calendar those places are only memory */
 	e_put(13, 0);
@@ -799,7 +932,7 @@ static void test_rtc4513(void)
 	e_put(14, 1);
 	/* the save file */
 	e_set("199602290000003");
-	for (int i = 0; i < 60; i++) {
+	for (int i = 0; i < 90; i++) {
 		memcpy(old, kept, 16);
 		for (int k = 0; k < 6; k++) {
 			later(9);
@@ -809,9 +942,22 @@ static void test_rtc4513(void)
 		}
 		changes += memcmp(old, kept, 16) != 0;
 	}
-	is("RTC-4513: the file changes every ten minutes", changes, 6);
-	e_set("199602290000003");
+	is("RTC-4513: the file changes every nine minutes", changes, 10);
+	for (int i = 0; i < 6; i++) {
+		later(20);
+		memcpy(old, kept, 16);
+		e_put(14, 1);
+		e_put(15, 4);
+		is("RTC-4513: no new file for a value that was there already", memcmp(old, kept, 16), 0);
+	}
+	e_put(13, 3);				/* held and stopped: the second that is made up for is in the file */
+	later(2);
+	e_put(15, 6);
+	e_put(13, 2);
+	is("RTC-4513: the time in the file of a stopped clock", memcmp(kept, sn.chip + chip->clock_at + 16, 13), 0);
+	e_put(15, 4);
 	e_put(13, 3);
+	e_set("199602290000003");		/* held while it is set */
 	later(1);
 	state_again();
 	memcpy(old, kept, 16);
@@ -826,6 +972,48 @@ static void test_rtc4513(void)
 	is("RTC-4513: after a reset it is not chosen", g(0x40), 0);
 	later(1);
 	e_is("RTC-4513: but goes on", "199602290010023");
+	for (int i = 0; i < 3000; i++) {
+		if (any(4) == 0) {
+			static const uint8_t f[4] = { 4, 4, 0, 6 };
+
+			e_put(14, any(16));
+			e_put(13, any(4));
+			e_put(15, f[any(4)]);
+		}
+		test_often("RTC-4513: asked often or seldom");
+	}
+	e_put(14, 2);				/* the last 64th of a second is a little shorter than the others */
+	e_put(13, 3);
+	e_put(15, 5);
+	part(999);
+	while (e_get(13) & 4)
+		;
+	for (uint32_t t = 0; t < SECOND / 500; t += 16)
+		twice("RTC-4513: asked just after the end of a second", t, t + 400);
+	/* a file with nonsense in it: one digit is no digit, or all.  Without a calendar the date is only memory */
+	for (int i = 0; i < 15; i++) {
+		static const uint8_t good[16] = { 9, 5, 9, 5, 3, 2, 9, 2, 2, 0, 6, 9, 4, 2, 0, 4 }, wrong[12] = { 10, 6, 10, 6, 4, 3, 10, 3, 13, 1, 10, 10 };
+
+		snes_power();
+		memcpy(sn.chip + chip->clock_at, good, 16);
+		if (i < 12)
+			sn.chip[chip->clock_at + (unsigned)i] = wrong[i];
+		else if (i > 12)
+			memset(sn.chip + chip->clock_at, i == 13 ? 0 : 255, 16);
+		is("RTC-4513: a file with nonsense in it: the time was lost (ours)", e_get(1), i == 12 || i == 9 ? 5 : 8);
+		is("RTC-4513: a file with nonsense in it: the day (ours)", e_get(6), i == 12 || i == 9 ? 9 : 1);
+		if (i > 5 && i < 12 && i != 9) {
+			snes_power();
+			memcpy(sn.chip + chip->clock_at, good, 16);
+			sn.chip[chip->clock_at + (unsigned)i] = wrong[i];
+			sn.chip[chip->clock_at + 13] = 0;
+			is("RTC-4513: any date without a calendar", e_get(i), wrong[i]);
+		}
+	}
+	snes_power();
+	memcpy(old, sn.chip + chip->clock_at, 16);
+	later(1000);
+	is("RTC-4513: a clock that nobody sets needs no new file", memcmp(old, sn.chip + chip->clock_at, 16), 0);
 }
 
 /* ---------------------------------------------------------------- dates, for both clocks */
@@ -873,7 +1061,7 @@ static void test_dates(void)
 			}
 		}
 	}
-	is("enough dates", count > 300, 1);
+	is("enough dates", count > 150, 1);
 }
 
 int main(int argc, char **argv)

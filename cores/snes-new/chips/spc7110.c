@@ -15,6 +15,9 @@
  * the left of that, and then all others, those used last first.  Mode 1 has a quirk: it takes not the dot on the left, but
  * the one before that.
  *
+ * Two slips in the text of Fullsnes, shown by its own examples: after an unusual bit the value goes down by top+1, not by
+ * top-1; and planes 2 and 3 are kept at buf_index AND 0F, not at buf_index.
+ *
  * What the descriptions leave open, and how it is done here:
  * - Unpacking begins when 4806 is written, and has its first byte at once.
  * - 4805 and 4806 say how many bytes are left out at the beginning.  If bit 1 of 480B is set, the number counts bytes in
@@ -23,10 +26,13 @@
  *   program can wait for either.
  * - Banks 50 and 58 give the same bytes as 4800.  The wiki has 64 KiB of unpacked data in bank 50; for a program that reads
  *   them in order from the first on, there is no difference.
+ * - 4809 and 480A keep what the program wrote, and go down by 1 with each byte that it reads after the start.  Bytes that
+ *   are left out do not count.  That the chip puts the packed length there ("reportedly") is not done.
  * - 4807 and 4808 do nothing but keep their value.  A mode above 2 in the directory gives zeros.
  * - 4818 counts as soon as both 4814 and 4815 were written after it, as the wiki reports.  If it asks for it, the offset is
  *   then added, and again each time when 4815 is written after 4814 or the other way round, or 4814 alone if it is an
- *   offset of 8 bits.  A read of 4818 gives its value.
+ *   offset of 8 bits.  A read of 4818 gives its value; "reportedly" it does
+ *   something else that nobody knows.
  * - The direct reading "reportedly" works only after something other than 0 was written to 4813, or in another way that is
  *   not known.  Here it always works.
  * - Multiplication and division take no time.  Bit 0 of 482E switches to numbers with a sign ("reportedly"), and any write
@@ -109,59 +115,57 @@ static uint8_t *place(uint32_t a, int write)
 /* ---------------------------------------------------------------- unpacking */
 
 /*
- * How sure a place is: a number from 0 to 52.  The table holds the part of the range that the unusual bit gets, and the
- * number after an unusual bit and after a usual one.  0 to 18 are for the beginning and take large steps.
+ * How sure a place is: a number from 0 to 52; it is kept times 2, + the usual bit.  The table holds the part of the range that
+ * the unusual bit gets, and the number after an unusual bit and after a usual one.  0 to 18 are for the beginning and take
+ * large steps.  Where the two bits are about as likely (a part above 80), an unusual bit is the usual one from then on.
  */
-static const struct sure { uint8_t part, less, more, unused; } sure[53] = {
-	{ 90,  1,  1, 0 }, { 37,  6,  2, 0 }, { 17,  8,  3, 0 }, {  8, 10,  4, 0 }, {  3, 12,  5, 0 }, {  1, 15,  5, 0 },
-	{ 90,  7,  7, 0 }, { 63, 19,  8, 0 }, { 44, 21,  9, 0 }, { 32, 22, 10, 0 }, { 23, 23, 11, 0 }, { 17, 25, 12, 0 },
-	{ 12, 26, 13, 0 }, {  9, 28, 14, 0 }, {  7, 29, 15, 0 }, {  5, 31, 16, 0 }, {  4, 32, 17, 0 }, {  3, 34, 18, 0 },
-	{  2, 35,  5, 0 },
-	{ 90, 20, 20, 0 }, { 72, 39, 21, 0 }, { 58, 40, 22, 0 }, { 46, 42, 23, 0 }, { 38, 44, 24, 0 }, { 31, 45, 25, 0 },
-	{ 25, 46, 26, 0 }, { 21, 25, 27, 0 }, { 17, 26, 28, 0 }, { 14, 26, 29, 0 }, { 11, 27, 30, 0 }, {  9, 28, 31, 0 },
-	{  8, 29, 32, 0 }, {  7, 30, 33, 0 }, {  5, 31, 34, 0 }, {  4, 33, 35, 0 }, {  4, 33, 36, 0 }, {  3, 34, 37, 0 },
-	{  2, 35, 38, 0 }, {  2, 36,  5, 0 },
-	{ 88, 39, 40, 0 }, { 77, 47, 41, 0 }, { 67, 48, 42, 0 }, { 59, 49, 43, 0 }, { 52, 50, 44, 0 }, { 46, 51, 45, 0 },
-	{ 41, 44, 46, 0 }, { 37, 45, 24, 0 },
-	{ 86, 47, 48, 0 }, { 79, 47, 49, 0 }, { 71, 48, 50, 0 }, { 65, 49, 51, 0 }, { 60, 50, 52, 0 }, { 55, 51, 43, 0 },
+#define S(part, less, more) \
+	{ part, 2 * less + (part > 80), 2 * more, 0 }, { part, 2 * less + !(part > 80), 2 * more + 1, 0 },
+static const struct sure { uint8_t part, less, more, unused; } sure[2 * 53] = {
+	S(90,  1,  1) S(37,  6,  2) S(17,  8,  3) S( 8, 10,  4) S( 3, 12,  5) S( 1, 15,  5)
+	S(90,  7,  7) S(63, 19,  8) S(44, 21,  9) S(32, 22, 10) S(23, 23, 11) S(17, 25, 12) S(12, 26, 13)
+	S( 9, 28, 14) S( 7, 29, 15) S( 5, 31, 16) S( 4, 32, 17) S( 3, 34, 18) S( 2, 35,  5)
+	S(90, 20, 20) S(72, 39, 21) S(58, 40, 22) S(46, 42, 23) S(38, 44, 24) S(31, 45, 25) S(25, 46, 26)
+	S(21, 25, 27) S(17, 26, 28) S(14, 26, 29) S(11, 27, 30) S( 9, 28, 31) S( 8, 29, 32) S( 7, 30, 33)
+	S( 5, 31, 34) S( 4, 33, 35) S( 4, 33, 36) S( 3, 34, 37) S( 2, 35, 38) S( 2, 36,  5)
+	S(88, 39, 40) S(77, 47, 41) S(67, 48, 42) S(59, 49, 43) S(52, 50, 44) S(46, 51, 45) S(41, 44, 46)
+	S(37, 45, 24)
+	S(86, 47, 48) S(79, 47, 49) S(71, 48, 50) S(65, 49, 51) S(60, 50, 52) S(55, 51, 43)
 };
+#undef S
 
 /* what the loops hold in registers */
 struct unpack { spc7110_t *c; uint32_t value; unsigned have, range; };
 
 static inline unsigned bit(struct unpack *u, unsigned place)
 {
-	unsigned s = u->c->place[place], usual = s & 1, part, left;
-	const struct sure *t = &sure[s >> 1];
+	unsigned s = u->c->place[place], left;
+	const struct sure *t = &sure[s];
 
-	part = t->part;
-	left = u->range - part;
-	if (u->value >> 24 < left) {			/* the usual one */
+	left = u->range - t->part;
+	if (u->value < left << 24) {			/* the usual one */
 		if (left >= 128) {
 			u->range = left;
-			return usual;
+			return s & 1;
 		}
-		u->c->place[place] = (uint8_t)(t->more << 1 | usual);
+		u->c->place[place] = t->more;
 	} else {
 		u->value -= left << 24;
-		left = part;
-		s = usual;
-		if (part > 80)				/* so unsure that the other bit is the usual one from now on */
-			s ^= 1;
-		u->c->place[place] = (uint8_t)(t->less << 1 | s);
-		usual ^= 1;
+		left = t->part;
+		u->c->place[place] = t->less;
+		s ^= 1;
 	}
-	while (left < 128) {
+	do {
 		left <<= 1;
 		u->value <<= 1;
 		u->have--;
-	}
+	} while (left < 128);
 	u->range = left;
 	while (u->have <= 24) {
 		u->value |= (uint32_t)data(u->c->from++) << (24 - u->have);
 		u->have += 8;
 	}
-	return usual;
+	return s & 1;
 }
 /* The dot on the left (a), the one above (b) and the one on the left of that (c) are the first in the list of colours,
  * then all others follow, those that were on the left last first.  Gives the colour at this place of the list. */
@@ -410,6 +414,14 @@ static int read(uint32_t a)
 	}
 	return (i > 0 && i < 0x0c) || (i > 0x10 && i < 0x19) || (i >= 0x20 && i < 0x35) ? c->reg[i] : -1;
 }
+/* a part of the banks from first to last, and of the same ones from 80 on */
+static void map_part(uint32_t first, uint32_t last, uint32_t from, uint32_t to)
+{
+	for (; first <= last; first++) {
+		snes_map_part(first << 16 | from, first << 16 | to);
+		snes_map_part((first | 0x80) << 16 | from, (first | 0x80) << 16 | to);
+	}
+}
 static void write(uint32_t a, uint8_t v)
 {
 	spc7110_t *c = C;
@@ -440,21 +452,29 @@ static void write(uint32_t a, uint8_t v)
 	case 0x27: divide(c); break;
 	case 0x30:
 		if ((was ^ v) & 0x80)
-			for (uint32_t bank = 0; bank < 0xc0; bank += bank == 0x3f ? 0x41 : 1)
-				snes_map_part(bank << 16 | 0x6000, bank << 16 | 0x7fff);
+			map_part(0, 0x3f, 0x6000, 0x7fff);
 		break;
 	case 0x31: case 0x32: case 0x33:
 		if ((was ^ v) & 7) {
 			uint32_t part = (uint32_t)(i - 0x30) << 20;
 
 			snes_map_part(0xc00000 + part, 0xcfffff + part);
-			if (i > 0x31) {			/* the upper halves of the banks 20-2F or 30-3F, too */
-				snes_map_part(part, part + 0xfffff);
-				snes_map_part(0x800000 + part, 0x8fffff + part);
-			}
+			if (i > 0x31)
+				map_part(part >> 16, (part >> 16) + 15, 0x8000, 0xffff);
 		}
 		break;
 	}
+}
+/* many bytes of 4800 at once.  The address stays, or it is in the banks 50 and 58, where that makes no difference */
+static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
+{
+	static uint8_t room[0x2000];
+
+	if (port(a) != 0 || n > sizeof(room) || (n > 1 && !(sn.dma[channel].param & 8) && !(a & 0x400000)))
+		return NULL;
+	for (unsigned i = 0; i < n; i++)
+		room[i] = unpacked(C);
+	return room;
 }
 /* only what would lead out of a table, or into a loop without an end */
 static int fits(const void *state)
@@ -477,4 +497,4 @@ static int fits(const void *state)
 
 const chip_t chip_spc7110 = { .name = "SPC7110", .state = sizeof(spc7110_t),
 	.clock_at = offsetof(spc7110_t, rtc) + offsetof(rtc_t, kept), .clock_size = sizeof(((rtc_t *)0)->kept),
-	.begin = begin, .power = power, .read = read, .write = write, .place = place, .run = run, .fits = fits };
+	.begin = begin, .power = power, .read = read, .write = write, .place = place, .dma = dma, .run = run, .fits = fits };

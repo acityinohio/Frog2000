@@ -16,6 +16,9 @@
  *   first two lie from 8000 on, as in other cartridges of this kind.
  * - Where the battery memory of Star Ocean lies.  Here it is in both usual places: at 6000 to 7FFF in the banks 00-3F and
  *   80-BF, and in the banks 70-7D.
+ * - A stream that reaches the end of a window goes on in the ROM, whatever the next window shows.
+ * - The bit in 4801 goes off after any DMA of its channel to a port, also if nothing was unpacked: not from the ROM, or
+ *   without the bit in 4800.  After one in the other direction it stays.  Bytes that HDMA copies are never unpacked.
  * - Bits 3 to 7 of 4804 to 4807 do nothing.  Star Ocean writes 0 to 4802 and 4803: they do nothing, either.
  * - The real chip hangs when hundreds of 1 bits follow each other in the packed data, as it cannot read that fast.  No
  *   game has such data.  This one does not hang.
@@ -45,22 +48,22 @@ static uint8_t *place(uint32_t a, int write)
 /* ---------------------------------------------------------------- unpacking */
 
 /*
- * How sure a place is: a number from 0 to 32.  The table holds, for twice that number and the usual bit, the length of the
- * rows (as a power of 2), and the same number after a full row and after a wrong guess.
+ * How sure a place is: a number from 0 to 32.  A place holds 16 times that number, + 2 times the length of its rows (as a
+ * power of 2), + the usual bit; so the loop needs the table only at the end of a row: [how sure][the usual bit][0: a full
+ * row, 1: a wrong guess] is what the place holds then.
  */
-struct step { uint8_t length, more, less; };
-static struct step steps[66];
+static uint16_t steps[33][2][2];
 static uint8_t turned[256];			/* a byte with its bits in the other order */
 
 static struct {
 	const uint8_t *from, *end;		/* the next packed byte; so far they lie in one piece */
-	uint32_t address;			/* where "end" lies for the console */
+	uint32_t address;			/* where "end" lies in the ROM */
 	uint32_t bits;				/* packed bits that are read, the next one lowest */
 	unsigned have;				/* how many */
-	uint8_t place[32];
+	uint16_t place[2][16];			/* of the lower and the upper plane of a pair */
 	uint16_t left[8];			/* of the row of each length: twice the right guesses to come, + 1 if a wrong one follows */
-	unsigned before[8];			/* the last bits of each plane, the newest lowest */
-	unsigned far, near;			/* which of them choose the place */
+	unsigned before[8];			/* the last bits of each plane, the newest is bit 1, and bit 0 is 0 */
+	unsigned far, near;			/* which of them choose the place: 2 or 3 from above, and 1 or 2 on the left */
 	unsigned planes, plane, line;		/* 2, 4, 8, or 0: whole bytes; the lower plane of the present pair */
 	uint8_t second;				/* the byte of the upper plane, if it waits */
 	uint8_t waits;
@@ -71,47 +74,43 @@ static struct {
 static void tables(void)
 {
 	static const uint8_t after_first[8] = { 1, 2, 4, 8, 12, 16, 18, 22 };	/* from 25-32 after a wrong guess */
+	uint16_t holds[33];
 
-	for (unsigned s = 0; s < 33; s++) {
-		/* 1-24: up and down by one, four each with rows of 1, 2, 4 and 8, two each with 16 to 128.  A place begins with 0,
-		 * then 25, and from there it goes up in large steps until the first wrong guess */
-		unsigned length = !s ? 0 : s > 24 ? s - 25 : s < 17 ? (s - 1) / 4 : (s - 9) / 2;
-		unsigned more = !s ? 25 : s == 24 || s == 32 ? 24 : s + 1;
-		unsigned less = !s ? 25 : s == 1 ? 1 : s > 24 ? after_first[s - 25] : s - 1;
-
+	/* 1-24: up and down by one, four each with rows of 1, 2, 4 and 8, two each with 16 to 128.  A place begins with 0,
+	 * then 25, and from there it goes up in large steps until the first wrong guess */
+	for (unsigned s = 0; s < 33; s++)
+		holds[s] = (uint16_t)(s << 4 | (!s ? 0 : s > 24 ? s - 25 : s < 17 ? (s - 1) / 4 : (s - 9) / 2) << 1);
+	for (unsigned s = 0; s < 33; s++)
 		for (unsigned usual = 0; usual < 2; usual++) {
-			struct step *t = &steps[2 * s + usual];
-
-			t->length = (uint8_t)length;
-			t->more = (uint8_t)(2 * more + usual);
-			t->less = (uint8_t)(2 * less + (s < 2 ? !usual : usual));	/* only there the usual bit changes */
+			steps[s][usual][0] = (uint16_t)(holds[!s ? 25 : s == 24 || s == 32 ? 24 : s + 1] | usual);
+			steps[s][usual][1] = (uint16_t)(holds[!s ? 25 : s == 1 ? 1 : s > 24 ? after_first[s - 25] : s - 1] |
+							(s < 2 ? !usual : usual));	/* only there the usual bit changes */
 		}
-	}
 	for (unsigned i = 0; i < 256; i++)
 		for (unsigned k = 0; k < 8; k++)
 			turned[i] |= (uint8_t)((i >> k & 1) << (7 - k));
 }
-static void window(void)		/* the next 8 KiB: they may lie in the next window, with a register of its own */
+static void piece(void)			/* the next 8 KiB of the ROM at most */
 {
-	u.from = cart_rom(rom_at(u.address));
+	u.from = cart_rom(u.address);
 	u.end = u.from + 0x2000 - (u.address & 0x1fff);
 	u.address = (u.address | 0x1fff) + 1;
 }
 static void start(uint32_t address)
 {
 	static const uint8_t planes[4] = { 2, 8, 4, 0 };
-	static const uint16_t far[4] = { 0x1c0, 0x180, 0x0c0, 0x180 };	/* the 7th, 8th and 9th bit before; and the 1st, or 1st and 2nd */
+	static const uint16_t far[4] = { 0x380, 0x300, 0x180, 0x300 };	/* the 7th, 8th and 9th bit before; and the 1st, or 1st and 2nd */
 	unsigned head;
 
 	if (!turned[1])
 		tables();
 	memset(&u, 0, sizeof(u));
-	u.address = address;
-	window();
+	u.address = rom_at(address);
+	piece();
 	head = *u.from++;
 	u.planes = planes[head >> 6];
 	u.far = far[head >> 4 & 3];
-	u.near = (head >> 4 & 3) == 3 ? 3 : 1;
+	u.near = (head >> 4 & 3) == 3 ? 6 : 2;
 	u.bits = turned[head] >> 4;		/* four bits are the head */
 	u.have = 4;
 }
@@ -125,7 +124,7 @@ static inline unsigned row(struct run *r, unsigned length)	/* a new row */
 
 	if (r->have < 8) {
 		if (r->from == u.end) {
-			window();
+			piece();
 			r->from = u.from;
 		}
 		r->bits |= (uint32_t)turned[*r->from++] << r->have;
@@ -141,27 +140,29 @@ static inline unsigned row(struct run *r, unsigned length)	/* a new row */
 	r->have -= length + 1;
 	return 2 * (most - n) + 1;
 }
-static inline unsigned bit(struct run *r, unsigned place)
+/* the next bit of the plane whose last ones are x: gives x with it */
+static inline unsigned bit(struct run *r, uint16_t *place, unsigned x, unsigned far, unsigned near)
 {
-	unsigned s = u.place[place], left;
-	const struct step *t = &steps[s];
+	uint16_t *p, *l;
+	unsigned s, left;
 
-	left = u.left[t->length];
-	if (!left)
-		left = row(r, t->length);
-	if (left > 2) {
-		u.left[t->length] = (uint16_t)(left - 2);
-		return s & 1;
+	p = (uint16_t *)(void *)((uint8_t *)place + ((x & far) >> 5 | (x & near)));	/* bit 0 of x is 0, so this is a place */
+	s = *p;
+	l = (uint16_t *)(void *)((uint8_t *)u.left + (s & 14));				/* and so is this */
+	left = *l;
+	if (left > 2) {				/* the usual case: in the middle of a row */
+		*l = (uint16_t)(left - 2);
+		return (x | (s & 1)) << 1;
 	}
-	u.left[t->length] = 0;			/* the row is over: the place learns from it */
-	if (left == 2) {
-		u.place[place] = t->more;
-		return s & 1;
+	if (!left && (left = row(r, s >> 1 & 7)) > 2)
+		*l = (uint16_t)(left - 2);
+	else {
+		*l = 0;				/* the row is over: the place learns from it */
+		*p = steps[s >> 4][s & 1][left & 1];
+		s ^= left & 1;
 	}
-	u.place[place] = t->less;
-	return ~s & 1;
+	return (x | (s & 1)) << 1;
 }
-#define PLACE(x) (((x) & far) >> 5 | ((x) & near))
 static void bytes(uint8_t *to, unsigned n)
 {
 	struct run r = { u.from, u.bits, u.have };
@@ -177,10 +178,8 @@ static void bytes(uint8_t *to, unsigned n)
 			unsigned v = 0;
 
 			for (unsigned k = 0; k < 8; k++) {
-				unsigned x = u.before[k], b = bit(&r, PLACE(x) | (k & 1) << 4);
-
-				u.before[k] = x << 1 | b;
-				v |= b << k;
+				u.before[k] = bit(&r, u.place[k & 1], u.before[k], far, near);
+				v |= (u.before[k] >> 1 & 1) << k;
 			}
 			*to++ = (uint8_t)v;
 		}
@@ -188,8 +187,8 @@ static void bytes(uint8_t *to, unsigned n)
 		unsigned a = u.before[u.plane], b = u.before[u.plane + 1];
 
 		for (int i = 0; i < 8; i++) {
-			a = a << 1 | bit(&r, PLACE(a));
-			b = b << 1 | bit(&r, PLACE(b) | 16);
+			a = bit(&r, u.place[0], a, far, near);
+			b = bit(&r, u.place[1], b, far, near);
 		}
 		u.before[u.plane] = a;
 		u.before[u.plane + 1] = b;
@@ -197,13 +196,13 @@ static void bytes(uint8_t *to, unsigned n)
 			u.line = 0;
 			u.plane = (u.plane + 2) & (u.planes - 1);
 		}
-		*to++ = (uint8_t)a;
+		*to++ = (uint8_t)(a >> 1);
 		if (!--n) {
-			u.second = (uint8_t)b;
+			u.second = (uint8_t)(b >> 1);
 			u.waits = 1;
 			break;
 		}
-		*to++ = (uint8_t)b;
+		*to++ = (uint8_t)(b >> 1);
 		n--;
 	}
 	u.from = r.from;
@@ -226,16 +225,14 @@ static int port(uint32_t a) { return !(a & 0x400000) && (a & 0xfff8) == 0x4800; 
 static int read(uint32_t a) { return port(a) ? REG[a & 7] : -1; }
 static void write(uint32_t a, uint8_t v)
 {
-	unsigned i = a & 7;
+	unsigned i = a & 7, was = REG[i];
 
 	if (!port(a))
 		return;
 	if (i < 2)
 		u.on = 0;
-	if (REG[i] == v)
-		return;
 	REG[i] = v;
-	if (i >= 4)
+	if (i >= 4 && (was ^ v) & 7)
 		snes_map_part(0x800000 + (i << 20), 0x8fffff + (i << 20));
 }
 static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
@@ -243,7 +240,11 @@ static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
 	static uint8_t room[0x2000];
 	const dma_t *d = &sn.dma[channel];
 
-	if (!(REG[0] & REG[1] & sn.dma_on & 1 << channel) || n > sizeof(room) || (a < 0xc00000 && (a & 0x408000) != 0x8000))
+	if (!(REG[1] & sn.dma_on & 1 << channel))
+		return NULL;
+	if (d->count == (uint16_t)n)			/* the last ones */
+		REG[1] &= (uint8_t)~(1 << channel);
+	if (!(REG[0] & 1 << channel) || n > sizeof(room) || (a < 0xc00000 && (a & 0x408000) != 0x8000))
 		return NULL;
 	if (!u.on || u.channel != channel || u.next != (uint16_t)a || u.count != d->count) {	/* it begins */
 		start(a);
@@ -253,10 +254,7 @@ static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
 	bytes(room, n);
 	u.next = (uint16_t)(d->param & 8 ? a : d->param & 0x10 ? a - n : a + n);
 	u.count = (uint16_t)(d->count - n);
-	if (!u.count) {
-		u.on = 0;
-		REG[1] &= (uint8_t)~(1 << channel);
-	}
+	u.on = u.count != 0;
 	return room;
 }
 

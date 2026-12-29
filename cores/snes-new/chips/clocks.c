@@ -10,20 +10,25 @@
  * machine, and the save file has to carry it over.  Two things matter there:
  * - The time must never run backwards for a game, also not after the power was cut.
  * - The player writes a save whenever the memory has changed.  A clock that ticks in it would make it write all the time.
- * So the file gets a time that is up to ten minutes ahead of the clock, and a new one only when the clock has got there.
- * The next time the clock begins with that one.  It skips up to ten minutes then, while the console was off for longer.
+ * So the file gets a time that is up to ten minutes ahead of the clock, and a new one only when the clock has nearly got
+ * there: a minute before, as the player takes some seconds to write it.  The next time the clock begins with that one.  It
+ * skips up to ten minutes then, while the console was off for longer.
  *
  * What the descriptions leave open, and how it is done here:
  * - S-RTC: command 4 does nothing.  An unknown command does nothing, either.
  * - S-RTC: the program sets 12 digits, but reads 13.  The last one is the day of the week, worked out from the date,
  *   0 is a Sunday.  If a program does send a 13th digit, that one counts.
  * - S-RTC: the time that a program reads is the one at the moment when it got the F before it.
+ * - S-RTC: the reset button ends what the program was telling or reading.  The time goes on.
  * - RTC-4513: the two sources disagree about the commands: "write" and "read", or both for both.  Here both do both.
+ * - RTC-4513: they also disagree about register D.  By the wiki the time goes on behind bit 0 (HOLD), and bit 1 is for
+ *   interrupts.  Here it is as in Fullsnes: after HOLD one second at most is made up for, and bit 1 switches the calendar.
+ *   If a game's clock runs slow or its date stands still, look here first.
  * - RTC-4513: bit 1 of register F stops the clock while it is 1.  Fullsnes says so, and the opposite in the same line.
  *   The wiki has it like this, too.
  * - RTC-4513: a new value in register E takes back an IRQ-F that waits for a read.
- * - A clock without a save file: S-RTC begins on 1 January 1996, RTC-4513 as the wiki lists it, but with the bit that
- *   says that the time was lost.
+ * - A clock without a save file, or with one that holds no time: S-RTC begins on 1 January 1996, RTC-4513 as the wiki
+ *   lists it, but not held, and with the bit that says that the time was lost.
  */
 #include <string.h>
 #include "clocks.h"
@@ -31,7 +36,8 @@
 enum {
 	SECOND = 21477273,	/* clocks of the machine; both games with a clock are for the 60 Hz one */
 	PART = SECOND / 64 + 1,	/* the last one is a little shorter */
-	AHEAD = 10		/* minutes */
+	AHEAD = 10,		/* minutes */
+	EARLY = 1
 };
 
 /* ---------------------------------------------------------------- the calendar, digit by digit */
@@ -60,17 +66,23 @@ enum { UNTIL_READ = 2, MASK = 1 };				/* E; bits 2 and 3: how often */
 enum { TEST = 8, HOURS_24 = 4, STOP = 2, RESET = 1 };		/* F */
 
 struct kind {
-	int (*runs)(const rtc_t *c);
+	uint8_t first[16];			/* a clock that was never set */
+	int (*runs)(const uint8_t *d);
+	int (*good)(const uint8_t *d);		/* is that a time? */
 	void (*minute)(uint8_t *d);		/* one more */
 };
+static int among(unsigned low, unsigned high, unsigned first, unsigned last)
+{
+	return low < 10 && high * 10 + low >= first && high * 10 + low <= last;
+}
 static void keep(rtc_t *c, const struct kind *k)
 {
 	memcpy(c->kept, c->now, sizeof(c->kept));
 	c->kept[13] &= (uint8_t)~HOLD;		/* RTC-4513, and 0 with the other: programs hold it only while they read */
-	if (k->runs(c))
+	if (k->runs(c->now))
 		for (int i = 0; i < AHEAD; i++)
 			k->minute(c->kept);
-	c->left = AHEAD * 60;
+	c->left = (AHEAD - EARLY) * 60;
 }
 static void wake(rtc_t *c, const struct kind *k)	/* the first time after power on */
 {
@@ -79,6 +91,8 @@ static void wake(rtc_t *c, const struct kind *k)	/* the first time after power o
 	c->awake = 1;
 	for (int i = 0; i < 16; i++)
 		c->now[i] = c->kept[i] & 15;
+	if (!k->good(c->now))
+		memcpy(c->now, k->first, sizeof(c->now));
 	keep(c, k);
 }
 static void second(rtc_t *c, const struct kind *k)
@@ -124,8 +138,13 @@ static void s_minute(uint8_t *d)
 	if (up(&d[9], &d[10], 15, 0, 99))
 		d[11] = (uint8_t)((d[11] + 1) & 15);
 }
-static int s_runs(const rtc_t *c) { (void)c; return 1; }
-static const struct kind s_kind = { s_runs, s_minute };
+static int s_good(const uint8_t *d)
+{
+	return among(d[0], d[1], 0, 59) && among(d[2], d[3], 0, 59) && among(d[4], d[5], 0, 23) && d[8] >= 1 && d[8] <= 12 &&
+	       among(d[6], d[7], 1, days(d[8], s_leap(d))) && among(d[9], d[10], 0, 99) && d[12] < 7;
+}
+static int s_runs(const uint8_t *d) { (void)d; return 1; }
+static const struct kind s_kind = { { 0, 0, 0, 0, 0, 0, 1, 0, 1, 6, 9, 9, 1 }, s_runs, s_good, s_minute };
 
 static uint8_t s_weekday(const uint8_t *d)
 {
@@ -142,10 +161,8 @@ static uint8_t s_weekday(const uint8_t *d)
 
 void srtc_power(rtc_t *c)
 {
-	static const uint8_t first[13] = { 0, 0, 0, 0, 0, 0, 1, 0, 1, 6, 9, 9, 1 };
-
 	memset(c, 0, sizeof(*c));
-	memcpy(c->kept, first, sizeof(first));
+	memcpy(c->kept, s_kind.first, sizeof(c->kept));
 }
 void srtc_run(rtc_t *c, uint32_t until)
 {
@@ -221,15 +238,23 @@ static void e_minute(uint8_t *d)
 	if (up(&d[6], &d[7], 3, 1, days((d[9] & 1) * 10u + d[8], !((d[11] * 10 + d[10]) & 3))) && up(&d[8], &d[9], 1, 1, 12))
 		up(&d[10], &d[11], 15, 0, 99);
 }
-static int e_runs(const rtc_t *c) { return !(c->now[15] & (STOP | RESET)); }
-static const struct kind e_kind = { e_runs, e_minute };
+static int e_good(const uint8_t *d)
+{
+	unsigned tens = d[5] & 3, leap = !((d[11] * 10 + d[10]) & 3);
+
+	return among(d[0], d[1] & 7, 0, 59) && among(d[2], d[3] & 7, 0, 59) &&
+	       (d[15] & HOURS_24 ? among(d[4], tens, 0, 23) : among(d[4], tens, 1, 12)) && (!(d[13] & CALENDAR) ||
+	       (among(d[8], d[9] & 1, 1, 12) && among(d[6], d[7] & 3, 1, days((d[9] & 1) * 10u + d[8], (int)leap)) && among(d[10], d[11], 0, 99)));
+}
+static int e_runs(const uint8_t *d) { return !(d[15] & (STOP | RESET)); }
+static const struct kind e_kind = {
+	{ 0, LOST, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 15, HOURS_24 | STOP }, e_runs, e_good, e_minute
+};
 
 void rtc4513_power(rtc_t *c)
 {
-	static const uint8_t first[16] = { 0, LOST, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, HOLD, 15, HOURS_24 | STOP };
-
 	memset(c, 0, sizeof(*c));
-	memcpy(c->kept, first, sizeof(first));
+	memcpy(c->kept, e_kind.first, sizeof(c->kept));
 }
 static void e_second(rtc_t *c)
 {
@@ -250,7 +275,7 @@ void rtc4513_run(rtc_t *c, uint32_t until)
 	wake(c, &e_kind);
 	if (c->now[15] & (STOP | RESET))
 		return;
-	if (c->now[14] < 4 && c->rest % PART + clocks >= PART)	/* 64 times a second */
+	if (c->now[14] < 4 && (c->rest % PART + clocks >= PART || c->rest + clocks >= SECOND))	/* 64 times a second */
 		c->flag = 1;
 	for (c->rest += clocks; c->rest >= SECOND; c->rest -= SECOND)
 		if (c->now[13] & HOLD)
@@ -262,12 +287,13 @@ void rtc4513_select(rtc_t *c, int on)
 {
 	wake(c, &e_kind);
 	if (on) {
-		if (c->phase == OFF)
+		if (c->phase == OFF) {
 			c->phase = WANTS_COMMAND;
+			c->late = 0;
+		}
 		return;
 	}
 	c->phase = OFF;
-	c->late = 0;
 	if (c->now[15] & (TEST | RESET)) {
 		c->now[15] &= (uint8_t)~(TEST | RESET);
 		keep(c, &e_kind);
@@ -319,7 +345,8 @@ static void e_control(rtc_t *c, uint8_t v)			/* D */
 		c->owed = 0;
 		e_second(c);
 	}
-	if (v & ADJUST || (was ^ v) & CALENDAR)		/* a game may hold it each time it reads: no reason for a new save */
+	/* a game may hold it each time it reads: no reason for a new save, if the one that there is lies ahead */
+	if (v & ADJUST || (was ^ v) & CALENDAR || !e_runs(c->now))
 		keep(c, &e_kind);
 }
 static void e_set(rtc_t *c, unsigned at, uint8_t v)
@@ -328,6 +355,8 @@ static void e_set(rtc_t *c, unsigned at, uint8_t v)
 		e_control(c, v);
 		return;
 	}
+	if (at > 13 && v == c->now[at] && !(at == 15 && v & RESET))
+		return;					/* nothing new, also not for the file */
 	if (at == 1)
 		v = (uint8_t)((v & 7) | (v & c->now[1] & LOST));	/* nobody but the chip can set it */
 	else if (at == 3 || at == 5 || at == 7 || at == 9 || at == 12)
