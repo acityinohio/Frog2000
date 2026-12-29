@@ -7,6 +7,9 @@
  * After each instruction the registers, the clock, the place in the line and all registers of the machine must be equal,
  * and after every 32 also all memories.  Every instruction begins with new registers; many addresses lie where memory
  * ends or registers begin.  Four cartridges: both maps, with battery memory of 0, 2, 8 and 32 KiB.
+ *
+ * Every 16th time something long instead, with interrupts, HDMA and the reading of the controllers switched on by chance:
+ * a loop that the assembly runs until something happens (every other one changes the speed of its memory), a move of a block, or WAI; then some instructions more.
  */
 static int longest;		/* very much: the assembly stops after each instruction.  85: it goes on as in the core */
 #define LONGEST longest
@@ -24,6 +27,7 @@ static uint32_t rnd(void) { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_
 static unsigned long in_c, in_asm, rows, ops[256], registers;
 static unsigned now, steps_c;
 static int32_t began;
+static unsigned long loops, blocks, waits;
 
 static void keep(struct side *s)
 {
@@ -92,6 +96,81 @@ static uint16_t place16(void)		/* where something begins or ends */
 				       0x6800, 0x7fff, 0x8000, 0x9fff, 0xffff };
 	return (uint16_t)(at[rnd() % (sizeof(at) / sizeof(at[0]))] + rnd() % 3 - 1);
 }
+/* the same on both sides: what can happen in a line */
+static void switches(const uint32_t *r)
+{
+	cpu_reg_write(0x4207, (uint8_t)r[0]);
+	cpu_reg_write(0x4208, (r[0] >> 8 & 7) == 0);
+	cpu_reg_write(0x4209, (uint8_t)r[1]);
+	cpu_reg_write(0x420a, (r[1] >> 8 & 7) == 0);
+	cpu_reg_write(0x4200, r[2] & 0xb1);
+	cpu_reg_write(0x420c, r[2] >> 8 & 3 ? 0 : (uint8_t)(r[2] >> 16));
+	ppu_write(0x33, (uint8_t)(r[1] >> 16 & 7) ? 0 : 4);
+	for (unsigned i = 0; i < 8; i++) {	/* tables in the program, that is: by chance */
+		sn.dma[i].param = (uint8_t)(r[3] >> i & 0x47);
+		sn.dma[i].port = (uint8_t)(0x40 + (r[3] >> i & 3));
+		sn.dma[i].a = (uint16_t)(0x8000 | r[4] >> i);
+		sn.dma[i].bank = sn.dma[i].ibank = 0x80;
+	}
+	sn.joy_in[0] = (uint16_t)r[5];
+}
+static void run_assembly(void)
+{
+	to_raw();
+	st.stop = 0;
+	((void (*)(struct cpu_mips *))(uintptr_t)(tables + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
+}
+/* gives 0 if the assembly cannot begin here */
+static int long_one(ref_t *c)
+{
+	uint32_t r[6], more = rnd();
+	uint8_t code[8] = { 0x1a, 0xe8, 0xea, 0x48, 0x68, 0x4c, 0x00, 0x40 };	/* INC, INX, NOP, PHA, PLA, JMP */
+	int kind = more % 3, did;
+
+	for (unsigned i = 0; i < 6; i++) r[i] = rnd();
+	c->pb = 0x7e; c->pc = 0x4000; c->e = 0; c->p &= (uint8_t)~FD;
+	if (kind == 0 && more & 0x100) {	/* in a program that changes its own speed: INC, STA 00420D, NOP, JMP to NOP */
+		static const uint8_t faster[] = { 0x1a, 0x8f, 0x0d, 0x42, 0x00, 0xea, 0x4c, 0x05, 0x90 };
+
+		take(&side[0]);
+		c->pb = 0x80; c->pc = 0x9000;
+		c->p |= FM;
+		memcpy(byte(0x809000), faster, sizeof(faster));
+	}
+	if (c->s < 0x100 || c->s > 0x1ff0) c->s = 0x1f0;
+	if (kind == 1) { code[0] = more & 0x100 ? 0x54 : 0x44; code[1] = 0x7f; code[2] = more & 0x200 ? 0x80 : 0x7e; code[3] = 0xea; c->p &= (uint8_t)~FX; c->a &= more >> 10 & 0x7ff; }
+	if (kind == 2) code[0] = 0xcb;
+	rfix(c);
+	for (now = 0; now < 2; now++) {
+		take(&side[now]);
+		memcpy(sn.wram + 0x4000, code, 8);
+		sn.cpu = *c;
+		sn.frame_done = 0;
+		switches(r);
+		if (kind == 2) step();		/* WAI itself */
+		keep(&side[now]);
+	}
+	longest = 85;
+	if (kind == 2) {
+		do c_steps(); while (sn.cpu.waiting && !sn.frame_done);
+		waits++;
+	} else {
+		if (!may_run()) return 0;
+		if (kind == 1) { if (!block_move()) return 0; blocks++; }
+		else { began = left; run_assembly(); loops++; }
+	}
+	keep(&side[1]);
+	take(&side[0]);
+	while ((int32_t)(side[1].block->clock - sn.clock) > 0) step();
+	did = (int)(more >> 24 & 15);
+	for (int i = 0; i < did; i++) step();
+	keep(&side[0]);
+	take(&side[1]);
+	for (int i = 0; i < did; i++) step();
+	if (!did) sn.mdr = side[0].block->mdr;
+	keep(&side[1]);
+	return 1;
+}
 int main(int n, char **v)
 {
 	unsigned long count = n > 1 ? strtoul(v[1], NULL, 0) : 200000;
@@ -143,6 +222,16 @@ int main(int n, char **v)
 			if (!(map[((uint32_t)c.pb << 16 | c.pc) >> 13] & CODE)) c.pc |= 0x8000;
 			if (!byte((uint32_t)c.pb << 16 | c.pc)) c.pc |= 0x8000;
 			at = (uint32_t)c.pb << 16 | c.pc;
+			fast = 1;
+			if (i % 16 == 15) {
+				code[0] = code[1] = code[2] = code[3] = 0xea;
+				longest = 86;
+				if (long_one(&c)) goto look;
+				take(&side[0]);
+				sn.cpu = c;
+				memcpy(side[1].block, side[0].block, sizeof(snes_t));
+				at = (uint32_t)c.pb << 16 | c.pc;
+			}
 			for (unsigned b = 0; b < 4; b++)	/* a page can end here */
 				code[b] = byte(at + b) ? *byte(at + b) : 0;
 			code[0] = (uint8_t)rnd();
@@ -164,9 +253,7 @@ int main(int n, char **v)
 				if (more & 0x70)
 					longest = 0x1000000;
 				left = began = more & 0x70 ? 0 : quiet(!(c.p & FI)) - longest;
-				to_raw();
-				st.stop = 0;
-				((void (*)(struct cpu_mips *))(uintptr_t)(tables + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
+				run_assembly();
 				if (left < -1) registers++;
 				if (steps_c) in_c++; else in_asm++;
 			} else
@@ -196,6 +283,8 @@ int main(int n, char **v)
 			}
 			if (fast)
 				side[1].block->mdr = sn.mdr;	/* nobody asks for it before the next instruction */
+look:
+			side[0].block->frame_done = side[1].block->frame_done = 0;
 			for (now = 0; now < 2; now++) {		/* what both would do before anybody looks */
 				take(&side[now]);
 				if (sn.hdma_due && !hdma_active(0)) sn.hdma_due = 0;
@@ -207,7 +296,7 @@ int main(int n, char **v)
 
 				while (((uint8_t *)side[0].block)[d] == ((uint8_t *)side[1].block)[d]) d++;
 				printf("WRONG cartridge %d, instruction %lu: %02x %02x %02x %02x, %s; first byte that differs: %zu\n", k, i, code[0], code[1],
-				       code[2], code[3], !fast ? "C" : longest == 85 ? "assembly, several" : "assembly", d);
+				       code[2], code[3], i % 16 == 15 && longest == 85 ? "a long one" : !fast ? "C" : longest == 85 ? "assembly, several" : "assembly", d);
 				show("before  ", &c, 0, 0);
 				show("C       ", &side[0].block->cpu, side[0].block->clock, side[0].block->h);
 				show("assembly", &side[1].block->cpu, side[1].block->clock, side[1].block->h);
@@ -218,7 +307,7 @@ int main(int n, char **v)
 	}
 	for (int i = 0; i < 256; i++)
 		if (!ops[i]) { printf("WRONG: instruction %02x was never tried\n", i); bad++; }
-	printf("%lu instructions; the assembly began %lu times, %lu times with a register or two pages, and left the first one to C %lu times; %s\n", rows, in_asm, registers, in_c,
+	printf("%lu loops, %lu blocks, %lu waits; %lu instructions; the assembly began %lu times, %lu times with a register or two pages, and left the first one to C %lu times; %s\n", loops, blocks, waits, rows, in_asm, registers, in_c,
 	       bad ? "NOT the same" : "all the same");
 	return bad != 0;
 }

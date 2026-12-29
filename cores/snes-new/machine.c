@@ -190,7 +190,16 @@ static void happens(int32_t t)
 	}
 }
 
-static void pass(int32_t n)
+static void pass_far(int32_t n);
+static inline void pass(int32_t n)
+{
+	if (sn.h + n < sn.next && !sn.joy_busy) {	/* nearly always: nothing happens */
+		sn.clock += (uint32_t)n;
+		sn.h += n;
+	} else
+		pass_far(n);
+}
+static void pass_far(int32_t n)
 {
 	sn.clock += (uint32_t)n;
 	if (sn.joy_busy && (sn.joy_end -= n) <= 0)
@@ -586,7 +595,8 @@ static void b_write(unsigned port, uint8_t v)
 /* every cycle begins here: the last look at the interrupts counts, so it is the one before the last cycle */
 static void cycle(unsigned n)
 {
-	bus_free(n);
+	if (sn.dma_wait | sn.dma_on | sn.hdma_due | sn.hdma_init_due)
+		bus_free(n);
 	sn.nmi_seen = sn.nmi_edge;
 	sn.irq_seen = sn.irq_flag && !(sn.cpu.p & FI);
 	if (sn.math_left)

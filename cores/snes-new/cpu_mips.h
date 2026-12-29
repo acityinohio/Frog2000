@@ -220,7 +220,7 @@ static void c_steps(void)
 {
 	do {
 		if (sn.cpu.waiting && !sn.irq_flag && nothing_waits()) {	/* WAI: many cycles at once */
-			int32_t n = quiet(1) - LONGEST;
+			int32_t n = quiet(1) - 1;
 
 			if (n >= 6)
 				catch_up(n - n % 6);
@@ -230,11 +230,54 @@ static void c_steps(void)
 			sn.hdma_due = 0;
 	} while (!sn.frame_done && !may_run());
 }
+/* MVN and MVP between plain memory: many bytes at once.  Gives 0 if there is nothing to do for it */
+static int block_move(void)
+{
+	ref_t *c = &sn.cpu;
+	uint32_t at = (uint32_t)c->pb << 16 | c->pc, code = map[at >> 13] & ~8191u, src, dst, n;
+	const uint8_t *op = (const uint8_t *)(uintptr_t)(code + (at & 8191)), *from;
+	uint8_t *to;
+	int up = op[0] == 0x54, clocks;
+
+	if ((!up && op[0] != 0x44) || c->p & FX || (at & 8191) > 8189)
+		return 0;
+	src = map[(uint32_t)op[2] << 3 | c->x >> 13];
+	dst = map[2048 + ((uint32_t)op[1] << 3 | c->y >> 13)];
+	if (!src || !dst || (dst & ~8191u) == code)
+		return 0;
+	clocks = (int)(3 * (map[at >> 13] & 15) + (src & 15) + (dst & 15) + 12);
+	n = (uint32_t)least(c->a + 1, left / clocks);
+	n = (uint32_t)least((int32_t)n, up ? 8192 - (c->x & 8191) : (c->x & 8191) + 1);
+	n = (uint32_t)least((int32_t)n, up ? 8192 - (c->y & 8191) : (c->y & 8191) + 1);
+	if (!n)
+		return 0;
+	from = (const uint8_t *)(uintptr_t)(src & ~8191u) + (c->x & 8191);
+	to = (uint8_t *)(uintptr_t)(dst & ~8191u) + (c->y & 8191);
+	catch_up((int32_t)n * clocks);
+	c->db = op[1];
+	c->x = (uint16_t)(up ? c->x + n : c->x - n);
+	c->y = (uint16_t)(up ? c->y + n : c->y - n);
+	c->a = (uint16_t)(c->a - n);
+	if (c->a == 0xffff)
+		c->pc = (uint16_t)(c->pc + 3);
+	if (up)
+		while (n--)
+			*to++ = *from++;
+	else
+		while (n--)
+			*to-- = *from--;
+	return 1;
+}
 static void cpu_c(void)
 {
+	int moved = 0;
+
 	catch_up(left - (int32_t)st.cy);
 	from_raw();
-	c_steps();
+	while (may_run() && block_move())
+		moved = 1;
+	if (!moved || !may_run())
+		c_steps();
 	st.stop = sn.frame_done;
 	if (!st.stop)
 		to_raw();
@@ -256,13 +299,8 @@ static void after(uint32_t a, unsigned n, int changed)
 			left -= (int32_t)(rd_page[a >> 13 & 2047] || wr_page[a >> 13 & 2047] ? page_clocks[a >> 13 & 2047] : clocks(a & 0xffffff));
 	st.cy = (uint32_t)left;
 }
-/* in the direct page, 16 bits stay in bank 0 */
-static uint32_t second(uint32_t a)
-{
-	unsigned op = *(const uint8_t *)(uintptr_t)st.pc;
-
-	return op == 0x14 || ((op & 0x1c) == 4 && (op & 3) != 3) ? (a + 1) & 0xffff : (a + 1) & 0xffffff;
-}
+/* in the direct page 16 bits stay in bank 0; the assembly goes on into bank 1, where the same WRAM is */
+static uint32_t second(uint32_t a) { return (a + 1) & 0xffffff; }
 /* the byte that was on the bus before: the last one of the instruction, or of the pointer */
 static uint8_t last_byte(uint32_t a)
 {
@@ -300,7 +338,8 @@ static uint32_t out(uint32_t a, uint32_t v, unsigned n, int down)
 	bus_write(a, (uint8_t)v);
 	if (n == 2 && !down)
 		bus_write(second(a), (uint8_t)(v >> 8));
-	after(a, n, touches(a & 0xffff, n, 0x4200, 0x420d) || touches(a & 0xffff, n, 0x2133, 0x2133));
+	after(a, n, touches(a & 0xffff, n, 0x4200, 0x4200) || touches(a & 0xffff, n, 0x4203, 0x4203) || touches(a & 0xffff, n, 0x4206, 0x420c) ||
+		    touches(a & 0xffff, n, 0x2133, 0x2133));
 	if (touches(a & 0xffff, n, 0x420d, 0x420d))
 		speed(page_clocks[(st.pb << 16 | ((st.pc - st.pcb) & 0xffff)) >> 13]);
 	return (uint32_t)(uintptr_t)none;

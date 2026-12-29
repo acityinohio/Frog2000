@@ -6,7 +6,8 @@
 #   states and skipped pictures, and every picture, the memories and the loudness beside the present core: games.py
 #   how long instructions take, against the tables of the processor: speed.py (its list is in build/snes-new/gate/speed)
 #   a battery save through the present core, the new one and the present one again: battery.c
-#   the new core built for the console's processor gives the same bytes as built for this computer
+#   the new core built for the console's processor, with the 65816 in assembly and with the one in C, gives the same
+#   bytes as built for this computer: every picture, sound, memory and a state.  SCRIPT=FILE: buttons, see tools/pr-run.c
 #
 # The present core is linked from build/out/cores/snes9x2005.a (cores/snes9x2005/build.sh makes it) and run, never read.
 # Without it, or without qemu ($QEMU, else tools/fetch.sh's), those parts are skipped, and said so.
@@ -58,15 +59,24 @@ P
 	done
 	if [ "$SRC" = "$HERE" ]; then
 		# as build.sh compiles it, against the same source on this computer
-		"${X}gcc" $(core_flags O2) $QUIET $I $W -static -no-pie -o "$G/new-mips" $HARNESS $CORE -lm
-		gcc -O2 $QUIET $I $W -o "$G/new-host" $HARNESS $CORE -lm
-		same=0
-		for g; do
-			$old "$G/new-mips" "$g" --frames="${MIPS_FRAMES:-40}" 2> /dev/null | md5sum > "$G/a"
-			"$G/new-host" "$g" --frames="${MIPS_FRAMES:-40}" 2> /dev/null | md5sum > "$G/b"
-			if cmp -s "$G/a" "$G/b"; then same=$((same + 1)); else echo "  WRONG on the console's processor: $(basename "$g")"; bad=1; fi
-		done
-		echo "on the console's processor: $same of $# games give the same bytes"
+		python3 "$SRC/cpu_mips.py" "$G/cpu_mips_regs.h" > "$G/cpu_mips.S"
+		"${X}gcc" $(core_flags O2) $QUIET $I $W -static -no-pie -o "$G/new-c" $HARNESS $CORE -lm &
+		"${X}gcc" $(core_flags O2) $QUIET $I -I"$G" $W -static -no-pie -DCPU_ASM -o "$G/new-asm" $HARNESS $CORE "$G/cpu_mips.S" -lm &
+		gcc -O2 $QUIET $I $W -o "$G/new-host" $HARNESS $CORE -lm &
+		wait
+		n=${MIPS_FRAMES:-40}
+		cat > "$G/same.sh" << S
+g=\$1; t="$G/same-\$(basename "\$g")"; a="--frames=$n --save=$((n - 1)) ${SCRIPT:+--script=$SCRIPT}"
+"$G/new-host" "\$g" \$a 2> /dev/null | md5sum > "\$t"
+for p in asm c; do
+	r=\$($old "$G/new-\$p" "\$g" \$a 2> /dev/null | md5sum)
+	if [ "\$r" = "\$(cat "\$t")" ]; then echo "same \$p"; else echo "  WRONG on the console's processor, 65816 in \$p: \$(basename "\$g")"; fi
+done
+rm "\$t"
+S
+		for g; do echo "$g"; done | xargs -d '\n' -P "$(nproc)" -n 1 sh "$G/same.sh" > "$G/same"
+		grep WRONG "$G/same" && bad=1
+		echo "on the console's processor: $(grep -c 'same asm' "$G/same") of $# games give the same bytes with the 65816 in assembly, $(grep -c 'same c' "$G/same") with the one in C"
 	fi
 fi
 exit $bad

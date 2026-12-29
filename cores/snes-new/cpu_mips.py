@@ -312,6 +312,11 @@ def gen(m, op):
                 'addiu CY,CY,-16'] if op == 0xfc else []
         return (room(m) if push else []) + ptr16('a0', 'PC', 1) + ['addu a0,a0,X', 'andi a0,a0,0xffff', 'lw at,@PB(ST)', 'ins a0,at,16,8'] + \
             rdj(m, push) + ['subu CY,CY,C3', 'addiu CY,CY,-6'] + JF, 0
+    if op == 0xdc:                  # JMP [abs]: 24 bits, not at the end of a page
+        return ptr16('a0', 'PC', 1) + LOOK + ['lw v0,0(MR)', 'addiu at,a0,2', 'andi at,at,0x1ffe', 'movz v0,zero,at', rare(m, 'bgez v0'),
+                                              'andi at,v0,15', 'ins v0,a0,0,13'] + \
+            ['subu CY,CY,at', 'sll at,at,1', 'subu CY,CY,at', 'lbu a0,0(v0)', 'lbu at,1(v0)', 'ins a0,at,8,8', 'lbu at,2(v0)', 'ins a0,at,16,8',
+             ('b setpc_%d' % m.g, 'subu CY,CY,C3')], None
     if op == 0x6c:
         return ptr16('a0', 'PC', 1) + rdj(m) + ['subu CY,CY,C3'] + JF, 0
     # stack

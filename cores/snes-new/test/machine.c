@@ -310,6 +310,45 @@ static void test_dma(void)
 	bus_idle();
 	is("DMA from WRAM to WRAM writes nothing", sn.wram[0x3000], 0x11);
 }
+/* the place in a line where HDMA begins means nothing to a DMA when no channel has HDMA */
+static void test_dma_there(void)
+{
+	uint32_t t, took[2], at = 0;
+
+	for (int k = 0; k < 2; k++) {
+		begin(0, 0x80000);
+		sn.dma[0].param = 0x08;
+		sn.dma[0].port = 0x18;
+		sn.dma[0].a = 0x8000;
+		sn.dma[0].count = 3;
+		if (!k) {
+			to(20, H_HDMA - 40);
+			while (sn.h < H_HDMA - 4)
+				pass(2);
+			at = sn.clock & 7;
+		} else {
+			to(20, 700);
+			while ((sn.clock & 7) != at)
+				pass(2);
+		}
+		t = sn.clock;
+		bus_write(0x420b, 1);		/* the place is passed in this cycle, or is far away */
+		for (int i = 0; i < 3; i++)
+			bus_idle();
+		took[k] = sn.clock - t;
+	}
+	is("DMA: where HDMA would begin, clocks", (long)took[0], (long)took[1]);
+}
+static void test_lines_below(void)
+{
+	begin(0, 0x80000);
+	bus_write(0x2133, 4);
+	to(230, 200);
+	bus_write(0x2133, 0);			/* too late for the end at line 225 */
+	to(245, 200);
+	is("the last line that is drawn", sn.mosaic_from, 239);
+}
+
 /* what register 26 holds in each line; it is set to 0 before each line's HDMA */
 static void watch(void)
 {
@@ -497,6 +536,8 @@ int main(void)
 	test_irq();
 	test_math();
 	test_dma();
+	test_dma_there();
+	test_lines_below();
 	test_hdma();
 	test_ports();
 	printf("machine: %d checks, %d wrong\n", checks, bad);

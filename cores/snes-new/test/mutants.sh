@@ -4,7 +4,7 @@
 # test/mutants.sh [WORD [GAME...]]: small mistakes in a copy of the source; test/machine.c must find each of them,
 # test/sound.c those in the sound side, test/picture.c those in the picture and test/interface.c those named lr-...
 # WORD: only mistakes with this in their name.  With some games (three are enough) test/gate.sh has to find those
-# named gate-..., too; "" as WORD means all.
+# named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -14,8 +14,15 @@ LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
 one() {		# NAME FILE SED-COMMAND
 	d=$T/$1; mkdir -p "$d/test"
 	cp "$HERE"/*.c "$HERE"/*.h "$d"; cp "$HERE"/test/*.c "$d/test"
+	cp "$HERE"/*.py "$d"
 	sed -i "$3" "$d/$2"
 	if cmp -s "$d/$2" "$HERE/$2"; then echo "$1: the mistake was not made"; return 1; fi
+	case $1 in asm-*)
+		if NEWCORE=$d OUT=$d JOBS=1 timeout 300 sh "$HERE/test/cpu_mips.sh" 60000 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG\|Segmentation" "$d/log"; then echo "$1: does not run"; return 1; fi
+		echo "$1: found ($(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
 	rest="$d/cart.c $d/ppu_ports.c $d/ppu.c $d/apu.c $d/dsp.c"
 	case $1,$2 in lr-*) src="-I$LRINC $d/test/interface.c $d/machine.c $rest" ;; *,apu.c|*,dsp.c) src="$d/test/sound.c" ;; *,ppu.c) src="$d/test/picture.c $rest" ;; *) src="$d/test/machine.c $rest" ;; esac
 	$CC -O1 -w -o "$d/t" $src -lm || { echo "$1: does not build"; return 1; }
@@ -39,6 +46,8 @@ try dma-without-lining-up machine.c 's/8 - (sn.clock & 7)/8 \& (sn.clock \& 7)/'
 try hdma-repeats-always machine.c 's/d->transfer = d->lines >> 7/d->transfer = 1/'
 try hdma-reads-one-byte-more machine.c 's/if (!d->lines \&\& last)/if (0 \&\& last)/'
 try hdma-also-in-line-225 machine.c 's/t == H_HDMA \&\& !sn.vblank/t == H_HDMA/'
+try dma-waits-for-no-hdma machine.c 's/^\tif (!(sn.hdma_init_due ? sn.hdmaen : hdma_active(0)))/\tif (!sn.dma_on \&\& !(sn.hdma_init_due ? sn.hdmaen : hdma_active(0)))/'
+try lines-below-the-picture machine.c 's/ \&\& sn.v < 240 / /'
 try division-one-step-short machine.c 's/sn.math_left = 16/sn.math_left = 15/'
 try fast-in-the-lower-banks machine.c 's/i >= 1024 \&\& (a/(a/'
 try vram-always-open ppu_ports.c 's/return sn.vblank || sn.reg\[0x00\] \& 0x80/return 1/'
@@ -172,6 +181,39 @@ for f in 's/IN(v, 0, 312);//' 's/IN(h, 0, 1368);//' 's/IN(irq_h, .*//' 's/IN(wma
 	try "lr-not-looked-at-$(echo "$f" | tr -dc 'a-z_0-9.' | cut -c1-14)" machine.c "$f"
 done
 else echo "mistakes in the interface: skipped, no libretro.h in $LRINC"; fi
+if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
+G=cpu_mips.py H=cpu_mips.h
+try asm-carry-from-the-wrong-bit $G "s/'srl CF,v0,%d' % (8 if b else 16)/'srl CF,v0,%d' % (7 if b else 16)/"
+try asm-overflow-of-the-sum-only $G "s/, 'and VF,VF,at'//"
+try asm-no-cycle-for-another-page $G "s/^    return \['andi at,%s,255' % base, .*/    return []/"
+try asm-16-bits-never-in-two-pages $G "s/^SPLIT = .*/SPLIT = []/"
+try asm-stack-below-0 $G "s/^    return \['andi at,SP,0x1fe0', rare(m, 'beqz at', slot)\]/    return []/"
+try asm-stack-above-1fff $G "s/^    return \['addiu at,SP,%d' % n, .*/    return []/"
+try asm-pointer-at-the-end-of-wram $G 's/^SLOW_D = 0x1eff/SLOW_D = 0x1fff/'
+try asm-low-byte-first-after-a-change $G "s/'wd16' if down else //"
+try asm-interrupts-allowed-and-nobody-looks $G "s/^    L('ori v0,v0,8')/    L('li v0,8')/"
+try asm-decimal-mode-goes-on $G "s/^    L('ori v0,v0,8')/    L('andi v0,v0,4')/"
+try asm-long-branch-stays-in-its-half $G "s/'subu CY,CY,C3', 'addiu CY,CY,-6'\] + JF, 0/'addu PC,a1,a0', 'subu CY,CY,C3', 'addiu CY,CY,-6'], 0/"
+try asm-jump-out-of-a-half $G "s/('bgez v0,far_%d' % m.g, /('beq zero,ST,far_%d' % m.g, /"
+try asm-direct-page-costs-nothing-more $G "s/^    L('sw at,@PEN(ST)')/    L('sw zero,@PEN(ST)')/"
+try asm-speed-stays-after-a-jump $G "s/^    L('beq at,a2,1f')/    L('beq at,at,1f')/"
+try asm-speed-stays-after-420d $H 's/touches(a \& 0xffff, n, 0x420d, 0x420d)/0/'
+try asm-last-byte-of-the-pointer $H 's/case 0x17: return (uint8_t)((a - st.y) >> 16);/case 0x17: return (uint8_t)(a >> 16);/'
+try asm-last-byte-is-the-first $H 's/return pc\[2\];/return pc[1];/'
+try asm-battery-does-not-repeat $H 's/page_mask\[i\] == 0x1fff \&\& //'
+try asm-stops-too-late $H 's/^#define LONGEST 85/#define LONGEST 30/; s/quiet(\(.*\)) - LONGEST/quiet(\1) - 30/'
+try asm-does-not-see-hdma $H 's/if (sn.hdmaen \&\& hdma_active(0))$/if (0)/'
+try asm-does-not-see-irq $H 's/if (irq \&\& sn.irq_h >= 0/if (irq \&\& sn.irq_h >= 3000/'
+try asm-irq-one-line-late $H 's/v = sn.vtime + late;/v = sn.vtime + 1;/'
+try asm-does-not-see-the-controllers $H 's/sn.nmitimen \& 1 ? H_JOY : H_NMI/H_NMI/'
+try asm-forgets-the-refresh $H 's/ - 40 \* (lines + (h >= 532) - (sn.h >= sn.refresh))//'
+try asm-multiplies-later $H 's/ | sn.math_left | / | /'
+try asm-ports-take-no-time $H 's/^			left -= (int32_t)(rd_page/			left -= 0 * (int32_t)(rd_page/'
+try asm-block-one-byte-short $H 's/least(c->a + 1, left/least(c->a, left/; s/if (c->a == 0xffff)/if (!c->a)/'
+try asm-block-over-the-end-of-a-page $H 's/up ? 8192 - (c->x \& 8191) : (c->x \& 8191) + 1/8192/'
+try asm-block-in-too-little-time $H 's/ + (dst \& 15) + 12);/ + (dst \& 15) + 6);/'
+try asm-waits-some-clocks-too-long $H 's/catch_up(n - n % 6);/catch_up(n - n % 6 + 2);/'
+else echo "mistakes in the 65816 in assembly: skipped, no qemu"; fi
 wait
 if [ $# -gt 0 ]; then
 	gate() {	# NAME FILE SED-COMMAND
