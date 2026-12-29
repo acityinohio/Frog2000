@@ -17,7 +17,7 @@ builds an archive byte-identical to `gambatte-base.a`.
 | 0003 | `FROGOS_CC_MEMO` | on | Memoised `gbcToRgb32` for the accurate GBC colour correction (64 KiB + 4 KiB bss). |
 | 0004 | `FROGOS_SPARSE_AUDIO` | on | Dirty bitmap over the PSG buffer: no per-frame 35k-word memset and zero scan. Needs FAST_AUDIO. |
 | 0005 | `FROGOS_PPU_COPY` | on | Aligned word copies in the DMG/CGB BG tile fast paths. |
-| 0006 | `FROGOS_LAZY_BGEXP` | **off** | BG palette expansion rebuilt once before use. Bit-exact, but below the 3% bar (tobudx -2.2% modelled). |
+| 0006 | `FROGOS_LAZY_BGEXP` | **off** | BG palette expansion rebuilt once before use. Bit-exact, but below the 3% bar (-0.4%, see "Speed"). |
 | 0007 | `FROGOS_CC_GAMMA_TAB` | on | 32-entry table for the per-channel gamma expansion of the colour correction. |
 | 0008 | `FROGOS_CLEAR_STATE` | on | The structure behind a save state begins as zeros. Without it a state holds a few bytes that nobody set (`dmgpal`, `huc3ram` and others, by type of cartridge), and a HuC3 game starts with its chip at random. |
 
@@ -99,14 +99,27 @@ model error 7.7% rms):
 
 ## Speed
 
-Measured with `tools/qbench.sh` (qemu 4Km/24Kc + libcache), Frog2000 options. Modelled
-cycles = 2.6·insns + 147·Dmiss + 25·Imiss, base to Frog2000:
+Milliseconds for a frame, **from the model** (`tools/qbench.sh`, warmup 300,
+600 frames, the core alone), base to Frog2000:
 
-| ROM | Change |
-|---|---|
-| ucity | -63.6% |
-| tobudx | -63.4% |
-| tobu | -61.5% |
-| libbet | -57.4% |
+| ROM | Base | Frog2000 | Change |
+|---|--:|--:|--:|
+| ucity | 3.94 | 1.47 | -63% |
+| tobu | 4.06 | 1.60 | -61% |
+| tobudx | 4.35 | 1.93 | -56% |
+| libbet | 4.76 | 2.27 | -52% |
 
-See the stream report for per-frame numbers.
+What each choice saves, from the model with loads and stores apart (docs/hardware.md):
+16 free games, two scenes of 120 frames each, the mean of 16 places in the
+cache, without the section order. The error is that of the mean over the places.
+
+| Build | Change of the time | From scene to scene |
+|---|--:|--:|
+| all of it, shipped | 3.14 ms | |
+| without `FROGOS_CC_MEMO` | +2.6 % (0.1) | -0.3 to +41 % |
+| without `FROGOS_SPARSE_AUDIO` | +11.7 % (0.6) | +3.9 to +17 % |
+| without `FROGOS_PPU_COPY` | +4.6 % (1.5) | +0.7 to +11 % |
+| without `FROGOS_CC_GAMMA_TAB` | +0.4 % (0.1) | -0.3 to +7 % |
+| with `FROGOS_LAZY_BGEXP` | -0.4 % (0.8) | -2.3 to +1.0 % |
+| `-Os` for `-O2` | +10.7 % (2.4) | +4 to +30 % |
+| `-O3` for `-O2` | -3.4 % (2.4) | -8 to +1.7 % |

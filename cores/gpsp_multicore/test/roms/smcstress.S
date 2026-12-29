@@ -125,7 +125,7 @@
 _start:
 	b	main
 	.fill	156, 1, 0			@ logo (gpSP boots the game directly)
-	.ascii	"FROG2000 SMCST"			@ title, 12
+	.ascii	"FROGOS SMCST"			@ title, 12
 	.ascii	"FSMS"				@ game code
 	.ascii	"FR"				@ maker
 	.byte	0x96, 0, 0

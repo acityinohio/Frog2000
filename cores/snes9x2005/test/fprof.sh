@@ -5,11 +5,11 @@
 #   Per-function cost model of frogbench builds under qemu-user: executed
 #   instructions (tools/plugins/liballblocks.so, attributed to the ELF symbol
 #   that contains each translated block) and HC15xx L1 misses
-#   (contrib/plugins/libcache.so, I and D 32 KiB, 2-way, 32 B lines, LRU,
+#   (contrib/plugins/libcache.so, the caches of tools/costmodel.sh,
 #   attributed per instruction address), in one qemu run.  As insns.sh, two
 #   runs --warmup=W --frames=0 and --warmup=W --frames=N are subtracted so
 #   ROM load and warm-up are excluded; every figure is per frame.
-#   Device estimate per function: cycles = 2.6*insns + 147*Dmiss + 25*Imiss.
+#   Device estimate per function: the cycles of tools/costmodel.sh.
 #   ROMS=regex selects keys of $OUT/snes/roms.list, or of ROMLIST=FILE in
 #   the same "KEY PATH" format (default: the homebrew
 #   ROMs); windows as insns.sh (WARMUP/FRAMES override).
@@ -21,14 +21,15 @@
 #   REUSE=1 keeps the existing tables of a NAME (with the same ROMS) instead
 #   of running it again, e.g. to compare a new build with a measured base.
 #   CACHE=0 runs without the cache plugin (about 10x faster; the miss
-#   columns are 0, so CYCLES is 2.6*insns): a quick screen of which
+#   columns are 0, so CYCLES is the instructions' part): a quick screen of which
 #   functions a ROM runs.  Tables then go to $OUT/snes/fprof-insn/.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
 QEMU=${QEMU:-$WORK/qemu-user/inst/bin/qemu-mipsel}
+. "$FROG2000/tools/costmodel.sh"
 PB=$FROG2000/tools/plugins/liballblocks.so
-PC="$WORK/qemu-user/qemu-10.2.2/build/contrib/plugins/libcache.so,dcachesize=32768,dassoc=2,dblksize=32,icachesize=32768,iassoc=2,iblksize=32,evict=lru,limit=100000000"
+PC="$WORK/qemu-user/qemu-10.2.2/build/contrib/plugins/libcache.so,$COST_CACHE,limit=100000000"
 FP=$OUT/snes/fprof
 if [ "${CACHE:-1}" = 0 ]; then PC=; FP=$OUT/snes/fprof-insn; fi
 RX=${ROMS:-^homebrew/}
@@ -80,13 +81,13 @@ for NAME in "$@"; do
 				if (mode == \"d\") dm[f] += sign * a[2]; else im[f] += sign * a[2]; seen[f] = 1; next }
 			END {
 				for (f in ins) seen[f] = 1
-				printf \"# %s warmup=%d frames=%d  per frame: insns dmiss imiss cycles(2.6i+147d+25m)\n\", K, W, N
-				for (f in seen) { c = 2.6 * ins[f] + 147 * dm[f] + 25 * im[f]
+				printf \"# %s warmup=%d frames=%d  per frame: insns dmiss imiss cycles (%s)\n\", K, W, N, ENVIRON[\"COST_TEXT\"]
+				for (f in seen) { c = ENVIRON[\"COST_I\"] * ins[f] + ENVIRON[\"COST_D\"] * dm[f] + ENVIRON[\"COST_M\"] * im[f]
 					ti += ins[f]; td += dm[f]; tm += im[f]
 					if (ins[f] != 0 || dm[f] != 0 || im[f] != 0)
 						printf \"%s %.1f %.2f %.2f %.1f\n\", f, ins[f] / N, dm[f] / N, im[f] / N, c / N | \"sort -k5,5gr\" }
 				close(\"sort -k5,5gr\")
-				printf \"TOTAL %.1f %.2f %.2f %.1f\n\", ti / N, td / N, tm / N, (2.6 * ti + 147 * td + 25 * tm) / N
+				printf \"TOTAL %.1f %.2f %.2f %.1f\n\", ti / N, td / N, tm / N, (ENVIRON[\"COST_I\"] * ti + ENVIRON[\"COST_D\"] * td + ENVIRON[\"COST_M\"] * tm) / N
 			}" "$SYMS" "$D/$k.0.plug" "$D/$k.$n.plug" > "$D/$k.txt"
 		rm -f "$D/$k".*.plug "$D/$k".*.out'
 	echo "$NAME: $(ls "$D"/*.txt 2>/dev/null | wc -l) tables, $(( $(date +%s) - t0 )) s -> $D"

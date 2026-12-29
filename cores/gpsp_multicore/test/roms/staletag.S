@@ -39,7 +39,7 @@
 _start:
 	b	main
 	.fill	156, 1, 0
-	.ascii	"FROG2000 STALE"
+	.ascii	"FROGOS STALE"
 	.ascii	"FSTT"
 	.ascii	"FR"
 	.byte	0x96, 0, 0

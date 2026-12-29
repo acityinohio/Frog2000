@@ -79,7 +79,8 @@ tools/build-card.sh --dev           # build/out/Frog2000-dev-sdcard.zip, with th
 For the tests also:
 
 ```sh
-sudo apt-get install ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev python3-venv
+sudo apt-get install ninja-build pkg-config rsync libglib2.0-dev libpixman-1-dev \
+    libpng-dev python3-numpy python3-venv
 tools/fetch.sh --qemu --tests       # emulators, free test programs and games: about 3.5 GB, 20 minutes
 ```
 
@@ -205,8 +206,8 @@ it is untested. Somebody will try it.
   noise is no gain.
 - **Look at the slow frames, not only the mean.** A game stutters because of its worst
   frames. Give the mean, the 95th percentile and the worst, and the scenes that got slower.
-- `tools/qbench.sh` still assumes 32 KiB caches. Use its instruction counts and checksums, not its
-  time.
+- `tools/qbench.sh PROGRAM GAME` counts all this and gives the time. The caches and these three costs stand
+  in `tools/costmodel.sh`, for every script that uses QEMU's cache plugin.
 
 ## Adding things
 

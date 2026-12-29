@@ -15,8 +15,10 @@
 #     audit     $FROG2000/tools/audit.sh and test/audit-r2.sh on the device frogbench
 #     oddrom    oddrom.sh on FINAL: files with a strange header or size (patch 0037)
 #     latelines latelines.sh on FINAL: lines drawn after the end of the picture (patch 0038)
+#     hdmaport  hdmaport.sh on FINAL: HDMA to the sound ports while the SPC700 waits (patch 0039)
 #     hash      hashes.sh BASE FINAL, MIN_ROWS=174 compare.sh (MonsterFarmJump: the known new picture of 0027)
-#     genhash   gengate.sh hash BASE FINAL, MIN_ROWS=118 compare.sh .gen
+#     genhash   gengate.sh hash GENBASE FINAL, MIN_ROWS=118 compare.sh .gen (GENBASE: the original with the repair of 0039,
+#               which spcfuzz.py's random DMA and HDMA to the sound ports meets)
 #     lock      MIN_ROWS=173 lockstep.sh REF TR 600 (MonsterFarmJump: video only, first in frame 517)
 #     genlock   gengate.sh lock REF TR 600 (MIN_ROWS 118 by default)
 #     states    determinism.sh, statecheck.sh, sramexec.sh on FINAL
@@ -25,7 +27,7 @@
 #               only for a build that has the translator
 #     m7        m7fuzz.sh on FINAL's tree, 200000 spans, seed 23 (patch 0008)
 #   Builds are not made here (README "Builds used by the gates").  Names:
-#   BASE=snes9x2005-base FINAL=snes9x2005 REF=snes9x2005-fin-ref
+#   BASE=snes9x2005-base GENBASE=snes9x2005-portref FINAL=snes9x2005 REF=snes9x2005-fin-ref
 #   TR=snes9x2005-fin-tr (env overrides; FINAL=snes9x2005-<variant> checks a
 #   variant, e.g. a mutant).  JOBS as the scripts (default 2 here).
 #   Prints one "GATE rc=N" line per gate and exits 1 if any gate failed.
@@ -34,7 +36,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
 # the one ROM whose picture 0027 changes on purpose (README "What the merge changed"); a REF or BASE without 0027 differs there
 KNOWN_ROM=pl/Games/MonsterFarmJump/MonsterFarmJump
-BASE=${BASE:-snes9x2005-base}; FINAL=${FINAL:-snes9x2005}
+BASE=${BASE:-snes9x2005-base}; GENBASE=${GENBASE:-snes9x2005-portref}; FINAL=${FINAL:-snes9x2005}
 # gsujit hash saves and loads states: the original with complete states (patch 0006)
 STATEREF=${STATEREF:-snes9x2005-ref6}
 REF=${REF:-snes9x2005-fin-ref}; TR=${TR:-snes9x2005-fin-tr}
@@ -60,7 +62,7 @@ g_hash() {
 	sh "$T/hashes.sh" "$BASE" "$FINAL" && KNOWN="$KNOWN_ROM 94679c38cf5fec59" MIN_ROWS=174 sh "$T/compare.sh" "$BASE" "$FINAL"
 }
 g_genhash() {
-	sh "$T/gengate.sh" hash "$BASE" "$FINAL" && MIN_ROWS=118 sh "$T/compare.sh" "$BASE.gen" "$FINAL.gen"
+	sh "$T/gengate.sh" hash "$GENBASE" "$FINAL" && MIN_ROWS=118 sh "$T/compare.sh" "$GENBASE.gen" "$FINAL.gen"
 }
 g_lock() { KNOWN="$KNOWN_ROM 517" MIN_ROWS=173 sh "$T/lockstep.sh" "$REF" "$TR" 600; }
 g_genlock() { sh "$T/gengate.sh" lock "$REF" "$TR" 600; }
@@ -76,12 +78,13 @@ g_m7() {
 }
 g_oddrom() { sh "$T/oddrom.sh" "$FINAL"; }
 g_latelines() { sh "$T/latelines.sh" "$FINAL"; }
+g_hdmaport() { sh "$T/hdmaport.sh" "$FINAL"; }
 g_states() {
 	sh "$T/determinism.sh" "$FINAL" && sh "$T/statecheck.sh" "$FINAL" && sh "$T/sramexec.sh" "$FINAL"
 }
-[ $# -ge 1 ] || set -- dispatch cpuship audit m7 gsujit oddrom latelines hash genhash lock genlock states
+[ $# -ge 1 ] || set -- dispatch cpuship audit m7 gsujit oddrom latelines hdmaport hash genhash lock genlock states
 for g in "$@"; do
-	case $g in dispatch|cpuship|audit|m7|gsujit|oddrom|latelines|hash|genhash|lock|genlock|states) ;; *) echo "gates.sh: unknown gate $g" >&2; exit 2 ;; esac
+	case $g in dispatch|cpuship|audit|m7|gsujit|oddrom|latelines|hdmaport|hash|genhash|lock|genlock|states) ;; *) echo "gates.sh: unknown gate $g" >&2; exit 2 ;; esac
 done
 fail=0; res=
 for g in "$@"; do

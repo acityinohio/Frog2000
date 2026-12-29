@@ -75,7 +75,7 @@ game by game.
 |---|---|---|
 | Super NES speed | see [the numbers](#speed) | an older version of the same emulator; the notes call Super NES and GBA speed hit-or-miss |
 | Pictures a second | the game's own rate, about 60 | about 49, so about 11 of 60 are never shown |
-| Tearing | hidden in 60 Hz games on the console we tested | visible, according to the notes |
+| Tearing | hidden in 60 Hz games on the console we tested, but not yet for PC Engine | visible, according to the notes |
 | Picture shape | Game Boy and GBA keep their shape, the others fill the 4:3 screen | everything stretched to the full screen |
 | Sound | both channels mixed for the one speaker, loud peaks held back, amplifier off in silence | only the left channel is heard |
 | Saves made in the game | kept, with the copy before | not reliable for most systems, according to the notes; save states work |
@@ -96,33 +96,38 @@ own two cards and swap them: Frog2000 changes nothing inside the console.
 ## Speed
 
 Measured on one SF2000 with the first minute of real games, as fast as the
-console can run them. 100 % is full speed; more is room for busy scenes.
+console can run them. 100 % is full speed; more is room for busy scenes. The right
+column is from 28 December 2026, the left one is older.
 
 | Game | Snes9x 2005 as frog2k-linux builds it | Frog2000 |
 |---|--:|--:|
-| Star Fox | 73 % | 161 % |
-| Super Mario Kart | 77 % | 152 % |
-| Yoshi's Island | 84 % | 144 % |
-| Super Mario RPG | 91 % | 138 % |
-| Donkey Kong Country 2 | 144 % | 189 % |
-| Super Metroid | 252 % | 308 % |
+| Star Fox | 73 % | 171 % |
+| Super Mario Kart | 77 % | 157 % |
+| Yoshi's Island | 84 % | 164 % |
+| Super Mario RPG | 91 % | 150 % |
+| Donkey Kong Country 2 | 144 % | 218 % |
+| Super Metroid | 252 % | 301 % |
 
 How to read this:
 
 - Each number is the average of 1,800 frames (30 seconds) from the tenth second
   after power-on, with no button pressed: title screens and demos, not play.
-- Both columns ran the same frames and gave the same checksums of picture
-  and sound.
+- Both columns ran the same games with the same settings. When the table was first made, both
+  also gave the same checksums of picture and sound. Since then a few faults of the
+  emulator were repaired on purpose, and the checksums were not compared again.
+- It is an average. In the same run 82 of the 1,800 frames of Star Fox and 16 of Super
+  Mario RPG took longer than the 16.7 ms that a frame has, 2 of Yoshi's Island, and none of
+  the other three. In play the pictures of such frames can be left out.
 - The left column ran in a test program that does not draw on the screen. The
   right column ran in the real player, which does more work. So the
   comparison is, if anything, unkind to Frog2000.
 - With a later card the same console played all six games at normal speed with
   picture and sound, four of them from save states in the middle of play: 100 %
   in all six.
-- The Super NES core has become faster since the table was made, but that
-  is only known from the simulator: over 97 scenes from about 40 games a frame took
-  10.1 ms on average before and takes 8.4 ms now, and 1 frame in 29,100 is late instead of
-  898. It has not been measured on a console yet.
+- An earlier build of Frog2000 had 161, 152, 144, 138, 189 and 308 % in the same order. So
+  five games became faster, Yoshi's Island and Donkey Kong Country 2 the most, and Super
+  Metroid 2 % slower.
+- In the simulator, over 97 scenes from about 40 games, 1 frame in 29,100 is late; it was 898.
 - The stock firmware uses an older version of the same emulator. We never
   benchmarked the stock firmware itself, so there is no number for it here.
 
@@ -146,8 +151,10 @@ The wanted differences from the original emulators: sound is made in mono for Ga
 Boy, Genesis, Master System and Game Gear and at 32 kHz for the NES, because the console has one
 speaker; gpSP starts without its splash screen and keeps its sound clock running
 when a game is silent; some effects in Mega Man X2 and X3 are now drawn as the
-real chip does; and Super NES files whose header names the wrong kind of cartridge load, where the
-original emulator crashes or stays black.
+real chip does; Super NES files whose header names the wrong kind of cartridge load, where the
+original emulator crashes or stays black; and Super NES games that send their music to the sound
+chip line by line, like N-Warp Daisakusen, play it to the end, where it stops at once in the
+original emulator.
 
 ## Installing
 
@@ -211,12 +218,15 @@ or bad.
   works, and in the one game that was logged the console kept full speed. Master System has
   been tested on a computer only. Light guns, paddles and the 3D glasses do not work, and a
   few Game Gear baseball games cannot keep their own saves; save states work.
-- PC Engine is new too. One game has been played on a console and seemed to work well;
-  everything else has been tested on a computer only. By the simulator the free programs
-  that were tried are fast enough, the heaviest only just; nobody has measured it yet.
+- PC Engine is new too. Two games have been played on a console and ran well. The one
+  that was logged, a shooter, kept full speed for a minute and a half: 2 of 4,997 frames were
+  late, and the sound had no gap. By the simulator the heaviest free programs only just fit.
   Only games on cards (HuCards) work, not those on CD and not those for the SuperGrafx.
-  Games with a wide picture (more than 320 points in a line) show the tear, the others do
-  not.
+  The slanted tear is not hidden in PC Engine games yet (#79).
+- After a long game whose background never changes, a faint trace of it can stay on the
+  screen for a while, also in the menu and the next game. On our console it was still there after
+  switching off and on, so it is in the screen and not in the software. It faded while a game
+  with more movement ran; such games probably leave none.
 - The battery levels are from the community's scale and not checked with a meter.
 - The drawing chip used to stop now and then in the middle of long work. We do not know
   why. The player now gives it short pieces, and it has not stopped since on our console. If

@@ -54,6 +54,19 @@ loads and stores: 1.71 per instruction, 137.2 per instruction miss, 181 per
 load miss, 63.7 per store miss (the last is uncertain, 28 to 102: the write
 buffer hides much of it).
 
+The caches and the first three costs stand in `tools/costmodel.sh`, for
+`tools/qbench.sh` and the scripts of the cores. For six Super NES games whose
+time per frame is known from a console, `tools/qbench.sh` gives 6 % too
+little to 3 % too much [DEV + MODEL]; these games were also in the fit, so this
+checks the tool, not the model. At first the scripts had 2.6, 147 and
+25 on 32 KiB caches with 32-byte lines: too cheap for instruction misses by
+six times. Do not compare their old results with new ones.
+
+Both forms of the model describe the Super NES core well, which they were
+fitted on. They differ for a program that misses mostly in the data cache: for
+QuickNES they give 1.9 and 2.9 ms for the same frames. Nobody has measured
+that core on a console yet.
+
 A frame at 60 Hz has 15.3 million cycles. What follows:
 
 - An instruction miss costs as much as 80 instructions. The working set of an

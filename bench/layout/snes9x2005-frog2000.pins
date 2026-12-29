@@ -22,6 +22,7 @@
 # FROGOS_SA1_POST=3420.  Not met: look at GSU_JIT_PAD first, 0031's code changed its size twice.
 # 0037 (the loader is 152 bytes larger): every target met unchanged in 8 links, with FROGOS_SA1_POST=3280.
 # 0038: every target met unchanged, with FROGOS_SA1_POST=2496.
+# 0039: every target met unchanged, with FROGOS_SA1_POST=2180.
 modulus 8192
 reference frogbench-snes9x2005-r13pinref
 # pad  section  anchor  target (address mod modulus in the reference build)

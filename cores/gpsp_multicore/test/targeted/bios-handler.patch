@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/biosread.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0009: an interrupt handler reads the word of the end of the interrupt.
+
+--- a/cpu.cc
++++ b/cpu.cc
+@@ -1451,7 +1451,7 @@
+     // Frog2000 (patch 0009): the value in the handler, [134h+8].  The one
+     // after the interrupt comes from frogos_spsr_restore_bios; the
+     // interpreter, which Frog2000 does not use, has none.
+-    reg[REG_BUS_VALUE] = 0xe25ef004;
++    reg[REG_BUS_VALUE] = 0xe55ec002;
+ #else
+     // Value after the FIQ returns, should be improved
+     reg[REG_BUS_VALUE] = 0xe55ec002;
