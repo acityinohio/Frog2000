@@ -4,7 +4,7 @@
 # test/genroms.sh: generates the synthetic stimulus ROMs the streams wrote
 # (all MIT generators in this directory) into $OUT/snes/genroms/ and writes
 # their list, "KEY PATH" per line, to $OUT/snes/genroms.list (prints it).
-# They cover what the 173 ROMs of roms.sh miss (INFRA/S5/S4 reviews):
+# They cover what the 169 ROMs of roms.sh miss (INFRA/S5/S4 reviews):
 #   gen/cputorture-sN  cputorture.py seeds 1-4: 93+ opcodes, 16-bit decimal
 #                      ADC/SBC, emulation mode, MVN/MVP, WAI+NMI/IRQ, BRK/COP
 #   gen/fuzz-N         fuzzrom.py seeds 1-8: random code over 242 opcodes

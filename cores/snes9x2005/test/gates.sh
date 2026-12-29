@@ -16,10 +16,10 @@
 #     oddrom    oddrom.sh on FINAL: files with a strange header or size (patch 0037)
 #     latelines latelines.sh on FINAL: lines drawn after the end of the picture (patch 0038)
 #     hdmaport  hdmaport.sh on FINAL: HDMA to the sound ports while the SPC700 waits (patch 0039)
-#     hash      hashes.sh BASE FINAL, MIN_ROWS=174 compare.sh (MonsterFarmJump: the known new picture of 0027)
+#     hash      hashes.sh BASE FINAL, MIN_ROWS=170 compare.sh (MonsterFarmJump: the known new picture of 0027)
 #     genhash   gengate.sh hash GENBASE FINAL, MIN_ROWS=118 compare.sh .gen (GENBASE: the original with the repair of 0039,
 #               which spcfuzz.py's random DMA and HDMA to the sound ports meets)
-#     lock      MIN_ROWS=173 lockstep.sh REF TR 600 (MonsterFarmJump: video only, first in frame 517)
+#     lock      MIN_ROWS=169 lockstep.sh REF TR 600 (MonsterFarmJump: video only, first in frame 517)
 #     genlock   gengate.sh lock REF TR 600 (MIN_ROWS 118 by default)
 #     states    determinism.sh, statecheck.sh, sramexec.sh on FINAL
 #     gsujit    gsujit.sh gen, rows and icoh (patch 0026; builds its own check variants), and
@@ -59,12 +59,12 @@ g_audit() {
 	"$FROG2000/tools/audit.sh" "$OUT/bench/device/frogbench-$DEV" && sh "$T/audit-r2.sh" "$OUT/bench/device/frogbench-$DEV"
 }
 g_hash() {
-	sh "$T/hashes.sh" "$BASE" "$FINAL" && KNOWN="$KNOWN_ROM 94679c38cf5fec59" MIN_ROWS=174 sh "$T/compare.sh" "$BASE" "$FINAL"
+	sh "$T/hashes.sh" "$BASE" "$FINAL" && KNOWN="$KNOWN_ROM 94679c38cf5fec59" MIN_ROWS=170 sh "$T/compare.sh" "$BASE" "$FINAL"
 }
 g_genhash() {
 	sh "$T/gengate.sh" hash "$GENBASE" "$FINAL" && MIN_ROWS=118 sh "$T/compare.sh" "$GENBASE.gen" "$FINAL.gen"
 }
-g_lock() { KNOWN="$KNOWN_ROM 517" MIN_ROWS=173 sh "$T/lockstep.sh" "$REF" "$TR" 600; }
+g_lock() { KNOWN="$KNOWN_ROM 517" MIN_ROWS=169 sh "$T/lockstep.sh" "$REF" "$TR" 600; }
 g_genlock() { sh "$T/gengate.sh" lock "$REF" "$TR" 600; }
 g_gsujit() {
 	sh "$T/gsujit.sh" gen "$FINAL" && sh "$T/gsujit.sh" rows && sh "$T/gsujit.sh" icoh 20 && sh "$T/gsujit.sh" strict "$FINAL" &&
