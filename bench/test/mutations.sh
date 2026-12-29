@@ -5,7 +5,8 @@
 # tests.  Each mutation changes one rule in a private copy of
 # frogbench-run.c (or frogbench.c), builds that copy for qemu-mipsel exactly
 # as build.sh builds the real one, and runs the test that owns the rule
-# (test/run.py TEST) against it.  Job-file mutations (mutjob) change a
+# (test/run.py TEST, or with "adv:" in front adversarial.py TEST) against
+# it.  Job-file mutations (mutjob) change a
 # private copy of homebrew.fbench instead
 # (run.py with BENCH_JOBS_DIR=the copy): the old G8 job of the GBA games
 # put back (G8 is in the Frog2000 GBA core ), a GBA job
@@ -90,7 +91,11 @@ open(p, "w").write(s.replace(os.environ["OLD"], os.environ["NEW"]))
 		build_fb "$d/$file" quicknes "$d/fb/frogbench-quicknes-frog2000" > "$d/build.log" 2>&1
 		set -- "BENCH_FB_DIR=$d/fb"
 	fi
-	if env "$1" BENCH_TEST_DIR="$d/test" python3 "$HERE/run.py" "$test" > "$d/test.log" 2>&1; then
+	case $test in
+	adv:*) script=adversarial.py ;;
+	*) script=run.py ;;
+	esac
+	if env "$1" BENCH_FB_SRC="$d/frogbench.c" BENCH_TEST_DIR="$d/test" python3 "$HERE/$script" "${test#adv:}" > "$d/test.log" 2>&1; then
 		echo "$name: SURVIVED ($test passed)" > "$d/verdict"
 		echo "$name SURVIVED test=$test" >> "$M/summary.txt.tmp"
 	else
@@ -194,6 +199,18 @@ mut state_sha_short frogbench-run.c state \
 # a player state job loses its --pad= script (no input, unlike its twin)
 mut player_pad_dropped frogbench-run.c state \
 	'			jb.argv[na++] = jb.a_pad;' '			(void)0;'
+# adversarial.py: zips unpacked in the small RAM disk again, not on the card
+mut zip_in_ram frogbench-run.c adv:zip \
+	'FROG_BENCH_DIR "/tmp"  ' 'RUN_TMP "/zip"  '
+# a name no file system takes is not replaced
+mut zip_long_name frogbench-run.c adv:zip \
+	' || strlen(ib) > NAME_MAX ||' ' ||'
+# a job file of exactly the limit counts as too long
+mut jobfile_limit frogbench-run.c adv:jobfile \
+	'	if (len > MAX_JOBFILE)' '	if (len >= MAX_JOBFILE)'
+# the core's own numbers are not printed
+mut core_stats_lost frogbench.c adv:stats \
+	'core_stats %s' 'core stats %s'
 # --frog2000 answers from another core's table
 mut frog2000_table frogbench.c real \
 	'v->value = frog_core_option(FROGBENCH_CORE_ID, v->key);' 'v->value = frog_core_option("gambatte", v->key);'

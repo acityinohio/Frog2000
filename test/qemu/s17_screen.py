@@ -22,9 +22,9 @@ plain Smooth (444 x v, no scan-line read), which is also what a game falls
 back to.  Follow, the default, is s22_follow.py.
 
 Phases (one boot each unless said):
-  auto     NES on a card as round 5 left it (frogos-screen-state with bans,
+  auto     NES on a card as an early version left it (frogos-screen-state with bans,
            a strike, a pending mark and slow games, the Smooth-only file,
-           round 4's choice file): the launcher deletes the files, the game
+           a choice file): the launcher deletes the files, the game
            comes up in Smooth (16.625 ms, MADCTL 0x70) with no scan-line
            read, no attempt at anything else and no card on the screen; the
            pause menu is in Stock, the resume enters Smooth again, Quit
@@ -255,7 +255,7 @@ def body(sc):
               % (len(cmds), " ".join(sorted(set(cmds)))))
         check(m.find(M_OTHER) is None, "auto: no survey, no attempt at another mode, no offer")
         close_check(m, "auto")
-        check(left(img) == [], "auto: round 5's screen files are gone, nothing new (%s)" % left(img))
+        check(left(img) == [], "auto: the old screen files are gone, nothing new (%s)" % left(img))
         log = pull(img, "/system/frog2000-log.txt", "auto-log.txt") or ""
         check("display-probe" not in log, "log: no display-probe line")
         sess = [l for l in log.splitlines() if l.startswith("display req=auto")]
@@ -515,5 +515,5 @@ def body(sc):
 
 
 if __name__ == "__main__":
-    C.Scenario("s17-screen", "Smooth for every game, round-5 card, kill, L+R, kill switches, "
+    C.Scenario("s17-screen", "Smooth for every game, an old card, kill, L+R, kill switches, "
                "guard ratio, dead stream, trace against round 4").run(body)

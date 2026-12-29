@@ -1,92 +1,90 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""s18_sndmodel (gate G1): the board model's SND0 fails the round-3 kernel
-the way the console did.
+"""s18_sndmodel (gate G1): the board model's sound hardware (SND0) fails a
+faulty sound driver the way the console did.
 
-Three rounds of sound work passed in an ideal SND0 model and failed on the
-console.  The model of QEMU patch 0008 follows the device log
-(audiotest-002); this scenario is the check that it has teeth.  The
-ROUND-3 kernel (the image without kernel patch 0010: os/build.sh
---without-patch=0010 --name=snd-r3) runs the exerciser (bench/audiotest.c
-in place of the launcher) and must show the four device signatures:
+Sound work once passed in an ideal model of SND0 and failed on the console.
+The model now follows the console's own log; this scenario is the check that
+it has teeth.  It runs the exerciser (bench/audiotest.c in place of the
+launcher) on two boot images: the image under test, and an image with an old
+fault put back on purpose, the sync image:
 
-  first    the first stream in the hardware's sync mode (+0x34 bit 24
-           clear, the round-3 default): the consumer starts out of the
-           ring, the driver's pointer stays 0 (no frame is ever taken from
+    os/build.sh --without-patch=0007 \\
+        --extra-patch=test/qemu/snd_syncmode.patch --placeholder --name=snd-sync
+
+That is frog2k-linux's sound driver (without our driver, os/patches/0007)
+with SND0+0x34 bit 24 clear, the hardware's A/V sync mode; `sync_mode` 0
+sets the bit for one stream.  It must show the four signatures that the
+console showed with that bit clear:
+
+  first    the first stream in sync mode: the consumer starts out of the
+           ring, the driver's pointer sticks (next to no frame is taken from
            the application), the speaker plays what is not the stream
-           (device part 2: "ring not draining")
   storm    a restart with the consumer carried inside the ring beyond the
-           prefill: at least 50 prepare cycles per second (device parts 14,
-           39-40: 103 per second)
+           prefill: at least 50 prepare cycles per second (the console: 103)
   wrap     a clean 32 kHz 2-channel stream leaves the ring within 0.6 s
-           of the +0x4c counter's 16-bit wrap at 8.19 s (the rule that
-           predicts the losses in games; device parts 24-27 show such a
-           reload during steady playback)
+           of the +0x4c counter's 16-bit wrap at 8.19 s
   frozen   after a bit-24-set stream in which the counter ran hidden,
            every sync start is frozen: nothing advances, in each of three
-           re-opens (device parts 29-38)
+           re-opens
 
-and, as the control, the kernel under test (with 0010) plays the same 10 s
-in the same model without any of it: no sample from outside the ring, no
-loss, one start.
+and, as the control, the image under test plays 10 s in the same model
+without any of it: no sample from outside the ring, no loss, one start.
 
---mutant rule5off runs the old kernel with the model's rule 5 switched off
-(snd-variant sync-clean).  The signatures must then be absent and this
-scenario FAIL: with a toothless model the old kernel passes, as it did for
-three rounds.
+--mutant rule5off runs the sync image with the model's sync rules switched
+off (snd-variant sync-clean).  The signatures must then be absent and this
+scenario FAIL.
 
-Round 5 (kernel patch 0011, QEMU patch 0010: T07 low silences the
-speaker, undriven T07 plays; the output ceiling applied offline by
-sndcheck.ceiling()) adds seven gates, run whenever the model has patch 0010:
+Seven more gates ask about the speaker pin T07, the output ceiling (applied
+offline by sndcheck.ceiling()) and the driver's programme.  They run on the
+image under test, whose test latch lets the exerciser choose the four
+set-ups that no card uses:
 
-  gm1  the ROUND-4 card's kernel ($FROG2000_SND_R4_ASD, default
-       $OUT/os/test/snd-r4/bisrv.asd): Standard and Stereo give an all-zero
-       speaker, Speaker B, Classic and Earlier play (Classic and Earlier
-       with T07 undriven), as on the console [DEV]
-  gm2  the round-4 card's level ladder: the FADE bytes the kernel
-       programs for levels 3-6 put the round-4 picker tune (-4.06 dBFS)
-       through the ceiling with a distortion that rises level by level
-  gm3  the kernel under test: Speaker B (FADE 0x20, T07 driven high,
-       nothing undriven) is audible; a 0 dBFS source through the player's
+  gm1  the model's speaker follows T07: the set-ups that drive it low
+       (standard, stereo) render the signal and are silent, those that drive
+       it high (speaker, classic, earlier) play.  With the sync image, whose
+       driver never touches T07 (sync_mode 0): undriven, it plays too
+  gm2  the level ladder: the FADE bytes the driver programs for levels 3-6
+       put a tune of -4.06 dBFS through the ceiling with a distortion that
+       rises level by level
+  gm3  the default: "speaker" (FADE 0x20, T07 driven high, nothing
+       undriven) is audible; a 0 dBFS source through the player's
        limiter (lib/test/sndtest lim) never reaches the knee of the
        ceiling at that FADE, but for the limiter's 16-sample attack at a
        loud onset; without the limiter (safe=1) it does
   gm4  a 200 ms stall: every place where the speaker goes from signal to
-       zeros or back is a ramp (patch 0011's faded top-up; the signal is
-       never under 1000, so no step over 128 LSB means no cut); with safe=1
-       (the round-4 programme) the hard steps are there
-
-  gm5  the silence gate (patch 0011) on the default set-up: a 1.5 s stall
-       keeps the amplifier on, a 4.5 s stall switches it off 2.95-3.6 s
-       after the last signal frame played (the 10 ms tick), and every signal frame after
-       it is audible (a shorter hold, e.g. round 4's 250 ms, fails)
-
+       zeros or back is a ramp (the signal is never under 1000, so no step
+       over 128 LSB means no cut); with safe=1 (no fades) the hard steps are
+       there
+  gm5  the silence gate: a 1.5 s stall keeps the amplifier on, a 4.5 s
+       stall switches it off 2.95-3.6 s after the last signal frame played
+       (the 10 ms tick), and every signal frame after it is audible (a
+       shorter hold fails)
   gm6  quiet programme (the exerciser's "quiet": 16-143 LSB, about -47
        dBFS) for 5 s, longer than the gate's hold: the amplifier stays on
        and every quiet frame is audible (a gate that takes quiet music for
        silence, e.g. a level of 2000 LSB in place of 8, fails)
-  gm7  the write sequence (docs/design.md §6.5 round 5: the default is the round-4
-       card's Speaker B programme, write for write): the round-4 image set
-       to Speaker B level 3 and the image under test at its default each
-       run three streams, the third after a 4 s sleep (a wake from DAC
-       standby); every SND/DAC/SYS/GPIO write the model logs, in order
-       with the marks, must be the same.  The one allowed difference is
-       T07's pin: the image under test sets it at probe (before the first
-       stream), so its port-T writes before the first stream and round 4's
-       at the first prepare are left out; the model's register words at
-       every mark from the first START on must then be equal too (the DMA
-       ring base masked).  A transient write the end state hides (e.g. 0x84
-       to DAC byte 2 at every wake) fails.
+  gm7  the write sequence (docs/design.md §6.5): three streams at the
+       default, the third after a 4 s sleep (a wake from DAC standby).
+       Every SND/DAC/SYS/GPIO write the model logs, in order with the marks,
+       and the register words at the marks from the first START on must be
+       those in s18_writes.txt, recorded from the driver of os/patches/0007
+       that was tried on the console.  The DMA ring's address is left out.
+       A transient write the end state hides (e.g. 0x84 to DAC byte 2 at
+       every wake) fails.  --record writes the file again: only for a
+       driver whose sound was heard on a console
 
 --mutant t07ideal runs gm1 with the model's T07 gate off (snd-variant
-t07-ideal): Standard plays and gm1 must FAIL.  --mutant noceil runs gm2
+t07-ideal): standard plays and gm1 must FAIL.  --mutant noceil runs gm2
 with the ceiling off (x*FADE/255 straight through): the ladder is flat and
 gm2 must FAIL.
 
 Everything here is about the model.  A pass does not say the console plays.
 
-Needs: QEMU with patch 0008; the round-3 image ($FROG2000_SND_R3_ASD, default
-$OUT/os/test/snd-r3/bisrv.asd); the image under test; the exerciser.
+Needs: QEMU from tools/qemu-sf2000/build.sh; the image under test; the
+exerciser; the sync image ($FROG2000_SND_SYNC_ASD, default
+$OUT/os/test/snd-sync/bisrv.asd).  Without the sync image everything else
+runs, and the scenario then says SKIP and the command above.
 """
 import argparse
 import os
@@ -98,9 +96,8 @@ import numpy as np
 import common as C
 import sndcheck as S
 
-R3_ASD = os.environ.get("FROG2000_SND_R3_ASD", os.path.join(S.OUT, "os/test/snd-r3/bisrv.asd"))
-R4_ASD = os.environ.get("FROG2000_SND_R4_ASD", os.path.join(S.OUT, "os/test/snd-r4/bisrv.asd"))
 HERE = os.path.dirname(os.path.abspath(__file__))
+WRITES = os.path.join(HERE, "s18_writes.txt")
 LIB = os.path.normpath(os.path.join(HERE, "../../lib"))
 
 OPEN = ["qemu 1", "nonblock 1", "boot"]
@@ -202,11 +199,12 @@ def wrap(sc, asd, variant):
 
 
 def frozen(sc, asd, variant):
-    """Device parts 28-38: a bit-24-set stream with the counter running
-    hidden, then sync starts."""
+    """A bit-24-set stream with the counter running hidden (+0x4c upper half
+    not zero, which this driver does not do by itself: poked), then sync
+    starts."""
     script = OPEN + (["model " + variant] if variant else []) + [
-        "par stock_test 1", "open 32000 1 4096", "prime 64", "start", "play 500", "drop", "close",
-        "mark a"]
+        "par sync_mode 0", "open 32000 1 4096", "poke 1880a04c 00010000", "prime 64", "start", "play 500",
+        "drop", "close", "par sync_mode 1", "mark a"]
     for i in range(3):
         script += ["open 32000 2 4096", "prime 64", "mark s%d" % i, "start", "play 500", "mark e%d" % i,
                    "stat", "drop", "close"]
@@ -245,10 +243,10 @@ def control(sc, asd):
     sc.check(not ev(c, "reload") and not ev(c, "freeze"), "control: the model's sync rules never fire")
 
 
-# ---- round 5 (QEMU patch 0010, kernel patch 0011) ----
+# ---- the speaker pin, the ceiling and the driver's programme ----
 
-R4_CFGS = ("standard", "stereo", "speakerb", "classic", "earlier")
-R4_PLAYS = {"standard": False, "stereo": False, "speakerb": True, "classic": True, "earlier": True}
+# set-up: does it play (it drives T07 high) or not (it drives T07 low)
+CFGS = {"standard": False, "stereo": False, "speaker": True, "classic": True, "earlier": True}
 
 
 def piece(c, a, b):
@@ -262,36 +260,42 @@ def piece(c, a, b):
             "fade": int(np.bincount(fade[played]).argmax()) if played.any() else int(np.bincount(fade).argmax())}
 
 
-def gm1(sc, asd, variant):
-    """The round-4 card's five set-ups in the patch-0010 model."""
+def gm1(sc, asd, sync, variant):
+    """The five set-ups against the model's speaker pin, and T07 undriven."""
     script = ["qemu 1", "boot"]
-    for cfg in R4_CFGS:
+    for cfg in CFGS:
         script += ["sound " + cfg, "open 44100 1 16384 boundary", "prime 100", "mark %s-a" % cfg,
                    "start", "play 700", "mark %s-b" % cfg, "drop", "close", "sleep 50"]
-    r = run(sc, "gm1", asd, script + ["halt"], variant)
-    c = r.cap
+    c = run(sc, "gm1", asd, script + ["halt"], variant).cap
     out = {}
-    for cfg in R4_CFGS:
-        p = piece(c, c.off(cfg + "-a"), c.off(cfg + "-b"))
+
+    def said(cfg, p):
         sc.log("gm1: %-8s data=%d audible=%d played=%d undriven=%d fade=0x%02x" % (
             cfg, p["data"], p["audible"], p["played"], p["float"], p["fade"]))
-        if R4_PLAYS[cfg]:
-            out["gm1: round-4 %s plays (over 0.5 s audible)" % cfg] = p["audible"] > 22050
+    for cfg, plays in CFGS.items():
+        p = piece(c, c.off(cfg + "-a"), c.off(cfg + "-b"))
+        said(cfg, p)
+        if plays:
+            out["gm1: %s plays (over 0.5 s audible, T07 driven)" % cfg] = p["audible"] > 22050 and p["float"] == 0
         else:
-            out["gm1: round-4 %s is silent (no audible frame, signal rendered)" % cfg] = (
+            out["gm1: %s is silent (no audible frame, signal rendered)" % cfg] = (
                 p["played"] == 0 and p["data"] > 22050)
-    p = {cfg: piece(c, c.off(cfg + "-a"), c.off(cfg + "-b")) for cfg in ("speakerb", "classic")}
-    out["gm1: round-4 classic plays with T07 undriven, speakerb with it driven"] = (
-        p["classic"]["float"] > 22050 and p["speakerb"]["float"] == 0)
+    if sync:
+        c = run(sc, "gm1-undriven", sync, ["qemu 1", "boot", "par sync_mode 0", "open 44100 1 16384 boundary",
+                                           "prime 100", "mark a", "start", "play 700", "mark b", "drop",
+                                           "close", "halt"], variant).cap
+        p = piece(c, c.off("a"), c.off("b"))
+        said("undriven", p)
+        out["gm1: a driver that never touches T07 plays (undriven)"] = p["audible"] > 22050 and p["float"] > 22050
     return out
 
 
-TUNE_DBFS = -4.06   # the round-4 picker tune's peak (plan 1b [MEAS])
+TUNE_DBFS = -4.06   # peak of the tune the levels were compared with on the console
 
 
 def gm2(sc, asd, noceil):
-    """The round-4 card's level ladder through the ceiling."""
-    script = ["qemu 1", "boot", "sound speakerb"]
+    """The driver's level ladder through the ceiling."""
+    script = ["qemu 1", "boot", "sound speaker"]
     for lv in (3, 4, 5, 6):
         script += ["level %d" % lv, "open 44100 1 16384 boundary", "prime 100", "mark l%d-a" % lv,
                    "start", "play 500", "mark l%d-b" % lv, "drop", "close", "sleep 50"]
@@ -409,11 +413,11 @@ def gm4(sc, asd):
             out["gm4: default: every gap edge is a ramp (no step over 128 LSB, tu_hard=0)"] = (
                 len(gap) >= 2 and worst <= 128 and h.get("tu_hard") == "0")
         else:
-            out["gm4: safe=1: the round-4 hard steps are there (1000 LSB or more)"] = worst >= 1000
+            out["gm4: safe=1: the hard steps are there (1000 LSB or more)"] = worst >= 1000
     return out
 
 
-GATE_HOLD_S = 3.0     # docs/design.md §6.5 round 5: the silence gate's hold (plus the queue)
+GATE_HOLD_S = 3.0     # docs/design.md §6.5: the silence gate's hold (plus the queue)
 
 
 def gm5(sc, asd):
@@ -506,125 +510,116 @@ def wseq_run(sc, name, asd, pre):
     return r, seq
 
 
-def gm7(sc, r4asd, asd):
-    """The default path is round 4's Speaker B, write for write."""
-    r4, s4 = wseq_run(sc, "gm7-r4", r4asd, ["sound speakerb", "level 3"])
-    r5, s5 = wseq_run(sc, "gm7-new", asd, [])
-    # T07: set at probe now (before "ap"), at the first prepare in round 4
-    # (between "ap" and "a0").  Those port-T writes, and nothing else, go.
-    k4 = [e for e in s4 if not (e[0] != "mark" and e[1] in T_PORT and e[3] in (None, "ap"))]
-    k5 = [e for e in s5 if not (e[0] != "mark" and e[1] in T_PORT and e[3] is None)]
-    fmt = lambda e: ("MARK %s" % e[1]) if e[0] == "mark" else "%s %08x %s" % (  # noqa: E731
-        e[0], e[1], e[2] if e[2] == "BASE" else "%08x" % e[2])
-    l4, l5 = [fmt(e) for e in k4], [fmt(e) for e in k5]
-    for nm, ll in (("r4", l4), ("new", l5)):
-        with open(os.path.join(sc.dir, "gm7-%s.seq" % nm), "w") as f:
-            f.write("\n".join(ll) + "\n")
-    first = next((i for i in range(max(len(l4), len(l5)))
-                  if i >= len(l4) or i >= len(l5) or l4[i] != l5[i]), None)
+def gm7(sc, asd, record):
+    """The default's programme, write for write, against the recorded one."""
+    r, seq = wseq_run(sc, "gm7", asd, [])
+    probe = [e for e in seq if e[0] != "mark" and e[1] in T_PORT and e[3] is None]
+    lines = []
+    for e in seq:
+        if e[0] != "mark":
+            lines.append("%s %08x %s" % (e[0], e[1], e[2] if e[2] == "BASE" else "%08x" % e[2]))
+            continue
+        lines.append("mark " + e[1])
+        if e[1][1:] != "p":
+            g = r.cap.marks[e[1]]["regs"]
+            lines.append("regs " + " ".join("%s=%s" % (k, g[k]) for k in sorted(g) if k != "base"))
+    with open(os.path.join(sc.dir, "gm7.txt"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    if record:
+        with open(WRITES) as f:
+            head = [ln for ln in f if ln.startswith("#")]
+        with open(WRITES, "w") as f:
+            f.write("".join(head) + "\n".join(lines) + "\n")
+        sc.log("gm7: %d lines written to %s" % (len(lines), WRITES))
+    with open(WRITES) as f:
+        want = [ln.rstrip("\n") for ln in f if not ln.startswith("#")]
+    first = next((i for i in range(max(len(want), len(lines)))
+                  if want[i:i + 1] != lines[i:i + 1]), None)
     if first is not None:
-        sc.log("gm7: first difference at entry %d: round 4 %r, new %r (gm7-r4.seq, gm7-new.seq)" % (
-            first, l4[first] if first < len(l4) else "-", l5[first] if first < len(l5) else "-"))
-    marks = [m for m in r4.cap.marks if m[1:] != "p" and m in r5.cap.marks]
-    regdiff = {}
-    for m in marks:
-        g4, g5 = r4.cap.marks[m]["regs"], r5.cap.marks[m]["regs"]
-        d = {k: (g4.get(k), g5.get(k)) for k in set(g4) | set(g5) if k != "base" and g4.get(k) != g5.get(k)}
-        if d:
-            regdiff[m] = d
-    sc.log("gm7: %d writes (round 4) / %d (new) compared; %d marks' register words compared, %d differ%s" % (
-        sum(e[0] != "mark" for e in k4), sum(e[0] != "mark" for e in k5), len(marks), len(regdiff),
-        (": %r" % (sorted(regdiff.items())[:2],)) if regdiff else ""))
-    probe = [e for e in s5 if e[0] != "mark" and e[1] in T_PORT and e[3] is None]
+        sc.log("gm7: first difference at entry %d: recorded %r, now %r (%s, gm7.txt)" % (
+            first, (want[first:first + 1] or ["-"])[0], (lines[first:first + 1] or ["-"])[0], WRITES))
+    sc.log("gm7: %d writes and the register words at %d marks compared" % (
+        sum(ln.startswith("w") for ln in lines), sum(ln.startswith("regs") for ln in lines)))
     return {
-        "gm7: the write sequence over three streams (one after standby) is round 4's Speaker B": (
-            first is None and len(marks) >= 9),
-        "gm7: the register words at every mark from the first START on are round 4's": not regdiff,
+        "gm7: writes and register words over three streams (one after standby) are the recorded ones": first is None,
         "gm7: the image under test sets T07 high at probe; T07 is never driven low": (
             any(e[1] == T_PORT[0] and e[2] & 0x80 for e in probe)
             and any(e[1] == T_PORT[1] and e[2] & 0x80 for e in probe)
-            and r5.stats.get("t07_low_events") == "0"),
+            and r.stats.get("t07_low_events") == "0"),
     }
 
 
-def r5_body(sc, args):
+def programme(sc, args, new, sync):
+    """gm1 to gm7."""
     if not S.has_variant("t07-ideal"):
-        sc.log("round-5 gates: SKIP (QEMU without qemu-sf2000 patch 0010)")
-        return {}
+        raise C.Skip("this QEMU's sound model has no speaker pin: rebuild it with tools/qemu-sf2000/build.sh")
     res = {}
     want = lambda n: not args.only or n in args.only  # noqa: E731
-    r4 = None
-    if os.path.isfile(R4_ASD):
-        r4 = S.exerciser_asd(R4_ASD, C.scratch("r4-exerciser.asd"))
-        if want("gm1"):
-            res.update(gm1(sc, r4, "t07-ideal" if args.mutant == "t07ideal" else None))
-        if want("gm2"):
-            res.update(gm2(sc, r4, args.mutant == "noceil"))
-    else:
-        sc.log("gm1, gm2: SKIP (no round-4 image at %s)" % R4_ASD)
-    if args.mutant in ("t07ideal", "noceil"):
+    if want("gm1") and args.mutant != "noceil":
+        res.update(gm1(sc, new, sync, "t07-ideal" if args.mutant == "t07ideal" else None))
+    if want("gm2") and args.mutant != "t07ideal":
+        res.update(gm2(sc, new, args.mutant == "noceil"))
+    if args.mutant:
         return res
-    new = S.exerciser_asd(S.ASD, C.scratch("new-exerciser.asd"))
-    if want("gm3"):
-        res.update(gm3(sc, new))
-    if want("gm4"):
-        res.update(gm4(sc, new))
-    if want("gm5"):
-        res.update(gm5(sc, new))
-    if want("gm6"):
-        res.update(gm6(sc, new))
+    for name, fn in (("gm3", gm3), ("gm4", gm4), ("gm5", gm5), ("gm6", gm6)):
+        if want(name):
+            res.update(fn(sc, new))
     if want("gm7"):
-        if os.path.isfile(R4_ASD):
-            res.update(gm7(sc, r4, new))
-        else:
-            sc.log("gm7: SKIP (no round-4 image at %s)" % R4_ASD)
+        res.update(gm7(sc, new, args.record))
     return res
+
+
+SIGNATURES = (first, storm, wrap, frozen)
 
 
 def body(sc, args):
     if not S.has_model():
-        raise C.Skip("QEMU without the SND0 cursor model (qemu-sf2000 patch 0008)")
+        raise C.Skip("QEMU without the sound model: build it with tools/qemu-sf2000/build.sh")
     if not os.path.isfile(S.TOOL):
         raise C.Skip("no exerciser at %s (bench/build.sh)" % S.TOOL)
     if not os.path.isfile(S.ASD):
         raise C.Skip("no boot image at %s" % S.ASD)
-    r5 = r5_body(sc, args)
-    if r5:
-        bad = [k for k, v in r5.items() if not v]
-        for k, v in r5.items():
+    have = os.path.isfile(S.SYNC_ASD)
+    signs = [f for f in SIGNATURES if not args.only or f.__name__ in args.only]
+    new = S.exerciser_asd(S.ASD, C.scratch("new-exerciser.asd"))
+    sync = S.exerciser_asd(S.SYNC_ASD, C.scratch("sync-exerciser.asd")) if have else None
+    n = 0
+    if args.mutant != "rule5off":
+        res = programme(sc, args, new, sync)
+        bad = [k for k, v in res.items() if not v]
+        for k, v in res.items():
             sc.log("%s: %s" % ("ok" if v else "FAILED", k))
-        sc.check(not bad, "round 5: %d of %d model gates hold" % (len(r5) - len(bad), len(r5)))
-    if args.mutant in ("t07ideal", "noceil") or (args.only and not set(args.only) & {
-            "first", "storm", "wrap", "frozen", "control"}):
-        return "round-5 gates: %d" % len(r5)
-    if not os.path.isfile(R3_ASD):
-        raise C.Skip("no round-3 image at %s (os/build.sh --without-patch=0010 --name=snd-r3)" % R3_ASD)
-    old = S.exerciser_asd(R3_ASD, C.scratch("r3-exerciser.asd"))
-    variant = "sync-clean" if args.mutant == "rule5off" else None
+        n = len(res)
+        if res:
+            sc.check(not bad, "%d of %d checks of gm1 to gm7 hold" % (n - len(bad), n))
+        if args.mutant:
+            return "%d checks" % n
+        if not args.only or "control" in args.only:
+            control(sc, new)
+    if signs and not have:
+        raise C.Skip("%s not run: no image at %s, build it with: %s (the rest passed)" % (
+            ", ".join(f.__name__ for f in signs), S.SYNC_ASD, S.SYNC_BUILD))
     res = {}
-    for part in (first, storm, wrap, frozen):
-        if args.only and part.__name__ not in args.only:
-            continue
-        res.update(part(sc, old, variant))
+    for part in signs:
+        res.update(part(sc, sync, "sync-clean" if args.mutant == "rule5off" else None))
     bad = [k for k, v in res.items() if not v]
     for k, v in res.items():
         sc.log("%s: %s" % ("seen" if v else "ABSENT", k))
-    sc.check(not bad, "the round-3 kernel shows the device's failures in the model (%d of %d signatures)" % (
-        len(res) - len(bad), len(res)))
-    if not args.only or "control" in args.only:
-        new = S.exerciser_asd(S.ASD, C.scratch("new-exerciser.asd"))
-        control(sc, new)
-    return "%d signatures on the round-3 kernel; the kernel under test is clean" % len(res)
+    if signs:
+        sc.check(not bad, "a driver in sync mode shows the console's failures in the model (%d of %d signatures)" % (
+            len(res) - len(bad), len(res)))
+    return "%d signatures of the sync mode seen, %d other checks" % (len(res), n)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mutant", choices=["rule5off", "t07ideal", "noceil"])
-    ap.add_argument("--only", nargs="*")
+    ap.add_argument("--only", nargs="*", help="first storm wrap frozen control gm1 to gm7")
+    ap.add_argument("--record", action="store_true", help="gm7: write s18_writes.txt again")
     ap.add_argument("--name", default="s18")
     args = ap.parse_args()
     sc = C.Scenario(args.name + ("-" + args.mutant if args.mutant else ""),
-                    "SND0 model fails the round-3 kernel as the console did")
+                    "the sound model fails a faulty driver as the console did")
     sc.run(lambda s: body(s, args))
 
 

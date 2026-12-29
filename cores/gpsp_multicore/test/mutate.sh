@@ -134,7 +134,7 @@ one() {
 	fi
 	case $n in
 	g[0-9]*) ;;
-	*)	if grep -q -e '-DFROG2000_' "$OUT/cores/gpsp_multicore-mut-$n.flags"; then
+	*)	if grep -q -e '-DFROGOS_' "$OUT/cores/gpsp_multicore-mut-$n.flags"; then
 			echo "$n bad-flags (Frog2000 defines in $OUT/cores/gpsp_multicore-mut-$n.flags)"; return
 		fi ;;
 	esac

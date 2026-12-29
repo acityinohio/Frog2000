@@ -31,7 +31,7 @@ run() { # TREE DEFS -> $W/<tree>.warn
 	grep 'warning:' "$W/$t.log" | sed "s#^$c/##; s#^\([^:]*\):[0-9]*:[0-9]*:#\1:#" | sort > "$W/$t.warn" || true
 }
 run "$REF" ""
-run "$NEW" "$(cat "$OUT/cores/$NEW.flags" | tr ' ' '\n' | grep '^-DFROG2000_' | tr '\n' ' ')"
+run "$NEW" "$(cat "$OUT/cores/$NEW.flags" | tr ' ' '\n' | grep '^-DFROGOS_' | tr '\n' ' ')"
 comm -13 "$W/$REF.warn" "$W/$NEW.warn" > "$W/added.warn"
 echo "files: $(echo $FILES | wc -w); warnings: $REF $(wc -l < "$W/$REF.warn"), $NEW $(wc -l < "$W/$NEW.warn"), added $(wc -l < "$W/added.warn")"
 cat "$W/added.warn"

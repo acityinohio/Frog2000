@@ -5,7 +5,7 @@
 #
 #   build.sh [--launcher=PATH | --placeholder] [--screen=PATH | --frog2k-screen] [--fallback]
 #            [--dev] [--init=PATH] [--debug-initramfs] [--name=NAME | --out=FILE]
-#            [--without-patch=NNNN] [--clean] [--kernel-only]
+#            [--without-patch=NNNN] [--extra-patch=FILE] [--clean] [--kernel-only]
 #
 # Steps, each skipped when its inputs did not change:
 #   1. kernel source: a copy of the shared tree (never written itself) with
@@ -49,6 +49,8 @@
 # ($OUT/kernel-src-VARIANT-without-NNNN, $OUT/kernel-VARIANT-without-NNNN),
 # so the production kernels are never touched.  The image gates use it for
 # the kernel mutant (main image without 0003: the NULL-access freeze).
+# --extra-patch=FILE (likewise) applies FILE, a fault made on purpose, after
+# the others; the directories' names then end in -with-<FILE's name>.
 #
 # Launcher default: $OUT/launcher/frog2000-launcher if it exists, else the
 # placeholder (test/placeholder); --placeholder forces the
@@ -80,7 +82,7 @@ die() { echo "build.sh: $*" >&2; exit 1; }
 log() { echo "build.sh: $*" >&2; }
 
 launcher= screen= init= fallback=0 name= outfile= debug_initramfs=0 clean=0 dev=0
-kernel_only=0 without= placeholder=0 frog2k_screen=0
+kernel_only=0 without= extra_patch= placeholder=0 frog2k_screen=0
 for a in "$@"; do
 	case $a in
 	--launcher=*) launcher=${a#*=} ;;
@@ -96,12 +98,14 @@ for a in "$@"; do
 	--clean) clean=1 ;;
 	--kernel-only) kernel_only=1 ;;
 	--without-patch=*) without=${a#*=} ;;
+	--extra-patch=*) extra_patch=${a#*=} ;;
 	-h|--help) sed -n '3,/^set -euo/p' "$0" | sed '$d'; exit 0 ;;
 	*) die "unknown option $a" ;;
 	esac
 done
 [[ -z $name || $name =~ ^[A-Za-z0-9._-]+$ ]] || die "bad --name"
 [[ -z $without || $without =~ ^[0-9]{4}$ ]] || die "bad --without-patch (want NNNN)"
+[[ -z $extra_patch || -f $extra_patch ]] || die "--extra-patch: no file $extra_patch"
 [[ $INITRAMFS_PAD =~ ^[0-9]+$ ]] || die "bad INITRAMFS_PAD (want a byte count)"
 [[ -z $launcher ]] || ((placeholder == 0)) || die "--launcher and --placeholder exclude each other"
 [[ -z $screen ]] || ((frog2k_screen == 0)) || die "--screen and --frog2k-screen exclude each other"
@@ -117,12 +121,15 @@ else
 	KSRC=$OUT/kernel-src
 	FRAGMENT=$HERE/kernel.fragment
 fi
-if [[ -n $without ]]; then
-	KOUT=$OUT/kernel-$variant-without-$without
-	KSRC=$OUT/kernel-src-$variant-without-$without
+# the test kernels' directories
+odd=${without:+-without-$without}
+[[ -z $extra_patch ]] || { odd+=-with-${extra_patch##*/}; odd=${odd%.patch}; }
+if [[ -n $odd ]]; then
+	KOUT=$OUT/kernel-$variant$odd
+	KSRC=$OUT/kernel-src-$variant$odd
 fi
 # Initramfs staging, one per kernel directory (serialised by its lock).
-IR=$OUT/initramfs-$variant${without:+-without-$without}
+IR=$OUT/initramfs-$variant$odd
 # Patches for this image, in file name order: each patch names the images
 # it belongs to in a "Frog2000-Images: main fallback" header line.
 patches=() excluded=
@@ -142,6 +149,7 @@ for p in "$HERE"/patches/*.patch; do
 done
 shopt -u nullglob
 [[ -z $without || -n $excluded ]] || die "--without-patch=$without: no such patch for the $variant image"
+[[ -z $extra_patch ]] || patches+=("$extra_patch")
 BASECONFIG=$FROG2K/build/linux-sf2000-full/.config
 DTB=$FROG2K/build/sf2000.dtb
 LOADER_SRC=$FROG2K/boot
@@ -276,7 +284,7 @@ done
 # Output path.
 production=1
 if [[ $init_desc != frog2000-init || $screen_desc != "frog2000 sf2000-screen" ]] ||
-	((debug_initramfs)) || [[ -n $without ]]; then
+	((debug_initramfs)) || [[ -n $odd ]]; then
 	production=0
 fi
 if [[ -n $outfile ]]; then
@@ -289,7 +297,7 @@ elif ((production)); then
 	((fallback == 0)) || ASD+=/fallback
 	ASD+=/bisrv.asd
 else
-	die "a custom --init/--screen, --frog2k-screen, --debug-initramfs or --without-patch needs --name=NAME or --out=FILE"
+	die "a custom --init/--screen, --frog2k-screen, --debug-initramfs, --without-patch or --extra-patch needs --name=NAME or --out=FILE"
 fi
 mkdir -p "$(dirname "$ASD")"
 

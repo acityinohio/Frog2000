@@ -1,23 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Scenario 20 (docs/design.md §6.5 "Health log", rounds 4-5): the passive sound
-health log and a left-over choice file, under the real kernel (patch 0011).
+"""Scenario 20 (docs/design.md §6.5): the passive sound
+health log and a left-over choice file, under the real kernel.
 
 The card starts with a /system/frog2000-log.txt of 300 KiB (over the 256 KiB
-rotation size) and a round-4 /system/frogos-sound-choice that does not
+rotation size) and an early card's /system/frogos-sound-choice that does not
 parse.  Checks:
 
   rotate   frog2000-init renamed the big log to frog2000-log.old.txt at boot
            (same bytes) and the new frog2000-log.txt holds only this boot's
            lines;
-  stale    round 5 has no sound settings: the launcher deletes the choice
+  stale    there are no sound settings: the launcher deletes the choice
            file at boot and the player opens the fixed set-up ("audio open
            sound=speakerb level=3 cfg=fixed ... safe=0");
   lines    the new log holds, in order: B1.. (the driver's boot register
            snapshot) and P1, P2 (the pins at probe: port words, t15in,
            t15rest, the pinmux), once per boot, before the first G; G (game
            start: core, ROM CRC, cfg=fixed, snd=speakerb, lvl=3,
-           rate=44100); S, H, H2 at each pause and quit (S with the round-5
+           rate=44100); S, H, H2 at each pause and quit (S with the
            fields dry low gap_ms gap_max gaps50 gap_why refill lim limdb
            peak safe=0; H with cfg=speaker safe=0 soft=1; H2 with pins=);
            P3.. (the pins while playing) once per boot; R (render_log.h) once
@@ -25,7 +25,7 @@ parse.  Checks:
            B or P1 lines for the second game.  Every sound line is at most
            480 bytes and starts with its tag and "v=1"; the display
            stream's own "display..." lines are the only others allowed;
-  start    round 5 fix 1: every START comes after the game's screen
+  start    every START comes after the game's screen
            set-up ("audio start ... flip=1", not 0), and no game start or
            resume runs dry: every S line has sust=0 dry=0, every H line
            tu_ms at most 40 per start + 20 (the driver's start zeros);
@@ -99,7 +99,7 @@ def body(sc):
         p = fq.pull(img, "/system/frog2000-log.old.txt", os.path.join(sc.dir, "old.txt"))
         check(open(p).read() == old, "frog2000-log.old.txt holds the old log unchanged")
         os.unlink(p)
-    check("frogos-sound-choice" not in names, "the round-4 choice file was deleted at boot")
+    check("frogos-sound-choice" not in names, "the old choice file was deleted at boot")
     lg = fq.pull(img, "/system/frog2000-log.txt", os.path.join(sc.dir, "frog2000-log.txt"))
     raw = open(lg, "rb").read()
     lines = raw.decode("ascii", "replace").splitlines()
@@ -130,12 +130,12 @@ def body(sc):
           % [s[:80] for s in ss])
     want = ("dry", "low", "gap_ms", "gap_max", "gaps50", "gap_why", "refill", "lim", "limdb", "peak")
     check(ss and all(all(re.search(r" %s=\S" % k, x) for k in want) and x.endswith(" safe=0")
-                     for x in ss), "S lines carry the round-5 fields, safe=0")
+                     for x in ss), "S lines carry the fields for gaps and the limiter, safe=0")
     hs = [l for l in lines if l.startswith("H ")]
     check(hs and all(re.search(r" cfg=speaker rung=\d floor=\d state=\w+", h) and " safe=0 " in h
                      and " soft=1" in h for h in hs),
           "H lines carry the driver's health (cfg=speaker, rung, floor, state, safe=0, soft=1)")
-    # round 5, fix 1: the START waits for the game's screen enter (the
+    # the START waits for the game's screen enter (the
     # model's Smooth enter blocks ~330 ms, the device's 250-514 ms [DEV]),
     # so no game start runs dry: no sustain, no dry refill, and the
     # driver's top-up is only its 40 ms of start zeros per start

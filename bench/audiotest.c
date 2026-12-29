@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * audiotest: a script-driven exerciser for the SF2000 sound driver
- * (kernel patch 0010).  A developer tool for the QEMU gates
+ * (os/patches/0007).  A developer tool for the QEMU gates
  * (test/qemu/s18_sndmodel.py, s19_sndsurvive.py); it is built with
  * the bench tools but is not on the card's menu and nothing asks the user
  * to run it.  The on-device listening test it replaces (v6, 43 parts) is
@@ -18,10 +18,10 @@
  * Script, one command per line (# starts a comment):
  *   sound NAME | level N | volume N | soft 0|1
  *                                     the driver's parameters (the first
- *                                     one sets patch 0011's test latch
+ *                                     one sets the driver's test latch
  *                                     `dev`; `par` writes do not)
- *   par NAME VALUE                    any other snd_sf2000 parameter (the
- *                                     round-3 kernel's profile_test, ...)
+ *   par NAME VALUE                    any other snd_sf2000 parameter (safe,
+ *                                     sync_mode of the sync image, ...)
  *   nonblock 1                        open streams O_NONBLOCK: a write
  *                                     that would block drops the rest of
  *                                     its frame instead (counted)
@@ -532,7 +532,7 @@ static int run_line(char *line, int lineno)
 	sscanf(a1, "%u %u %u %15s", &u1, &u2, &u3, w4);
 	if (!strcmp(cmd, "sound") || !strcmp(cmd, "level") || !strcmp(cmd, "volume") ||
 	    !strcmp(cmd, "soft")) {
-		/* kernel patch 0011: these refuse writes until the test latch
+		/* these refuse writes until the test latch
 		 * is set (no file on a card sets it); `par` writes stay raw */
 		static int latched;
 

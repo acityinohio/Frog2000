@@ -31,7 +31,7 @@ static void __attribute__((constructor)) frog_peak_init(void) { atexit(frog_peak
 EOF
 sed -i 's#^\#include "blipper.h"#&\nstatic long long frog_peak;#' "$P/blipper.c"
 [ "$(grep -c 'frog_peak = v_' "$P/blipper.c")" -ge 1 ] || { echo "probe not inserted" >&2; exit 1; }
-DEFS=$(tr ' ' '\n' < "$OUT/cores/$A.flags" | grep '^-DFROG2000_' | tr '\n' ' ' || true)
+DEFS=$(tr ' ' '\n' < "$OUT/cores/$A.flags" | grep '^-DFROGOS_' | tr '\n' ' ' || true)
 ${X}gcc $(core_flags O2) $DEFS -std=gnu11 -I"$TREES/$A/libgambatte/libretro" -c "$P/blipper.c" -o "$P/blipper.o"
 ${X}gcc $(core_flags O2) -std=c11 -I"$LRINC" -c "$HERE/test/gbdump.c" -o "$P/gbdump.o"
 # the probe object defines every symbol of the archive's blipper.o, so that

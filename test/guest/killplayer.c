@@ -6,9 +6,9 @@
  * runs, so the screen mode it left is the launcher's to put right.
  * Marker: frog2000-test: killplayer killed=1 signal=9
  * With a file <player>.choice on the card it does not kill: it writes
- * round 4's /system/frogos-screen-choice (mode=smooth, which the launcher
+ * an old /system/frogos-screen-choice (mode=smooth, which the launcher
  * of today deletes at its start) and becomes the real player, so that the
- * round-4 player asks nothing ("trace").
+ * old player asks nothing ("trace").
  */
 #include <fcntl.h>
 #include <signal.h>

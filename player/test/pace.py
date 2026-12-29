@@ -143,7 +143,7 @@ def main():
             pace[int(d["f"])] = {k: int(v) for k, v in d.items()}
     fps = re.search(r"player running fps=([0-9.]+)", marks)
     fps = float(fps.group(1)) if fps else 60.0
-    # the stream's rate (44.1 kHz for Standard since round 4)
+    # the stream's rate (44.1 kHz)
     hz = re.search(r"player running .* audio_hz=(\d+)", marks)
     khz = int(hz.group(1)) / 1000.0 if hz else 32.0
     if a.frm not in pace or a.to not in pace:
