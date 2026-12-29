@@ -18,6 +18,7 @@ binaries carry FROG_SD=$OUT/launcher/fx/sd).
 import argparse
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -93,9 +94,10 @@ def t_big(a):
     for i in range(1, 1001):
         put(root, "rom/Gameboy Advance/Game %d.gba" % i, b"x" * 64)
     s = Script().tap(2, "A").tap(6, "UP")
-    f = s.taps(10, "R", 90, 2)                 # 90 x 12 rows: clamps at 999
+    # L and R move by a screen of 11 rows (L_LIST_ROWS): 91 reach the end
+    f = s.taps(10, "R", 91, 2)
     s.tap(f + 2, "A")
-    f = s.taps(f + 6, "L", 90, 2)
+    f = s.taps(f + 6, "L", 91, 2)
     s.tap(f + 2, "UP")                          # 0 -> 999 again
     s.quit(f + 10)
     r = Run(a, "adv-big", "adv-big", s)
@@ -213,7 +215,7 @@ def t_macos(a):
     r.sane("adv-macos")
     R.ok(r.rows() == [("snes", 1)], "only rom/SNES/a.smc counts (%s)" % r.rows())
     R.ok([os.path.relpath(p, RUN.SD) for d, p in r.items("snes")] == ["rom/SNES/a.smc"], "list = a.smc")
-    R.ok(r.first(r'^screen=games sys=snes sel=0 key="a" art=loaded$')[0] is not None,
+    R.ok(r.first(r'^screen=games sys=snes sel=0 key="a" art=loaded' + RUN.TITLE_END)[0] is not None,
          "art/a.png loads; art/._a.png ignored")
 
 
@@ -262,10 +264,11 @@ ART = [
     ("g-la", ".png", None, "loaded"),
     ("h-gif", ".png", None, "missing"),
     ("i-huge", ".png", None, "missing"),   # > 4 MiB
-    ("j-bomb", ".png", None, "loaded"),    # 2048x1024 RGBA zeros
+    ("j-bomb", ".png", None, "missing"),   # 2048x1024 RGBA zeros: 8 MiB decoded, over the largest block
     ("k-over", ".png", None, "missing"),   # 2049x1024
     ("l-cmyk", ".jpg", None, None),
     ("m-bmp", ".jpg", None, "missing"),
+    ("n-rgba", ".png", None, "loaded"),    # 1448x1024 RGBA zeros: about the most that fits (frog_image.c)
 ]
 
 
@@ -287,6 +290,7 @@ def t_art(a):
     data["h-gif"] = b.getvalue()
     data["i-huge"] = b"\x89PNG\r\n\x1a\n" + random.Random(1).randbytes(4 * 1024 * 1024 + 10)
     data["j-bomb"] = png(2048, 1024, "RGBA", (0, 0, 0, 0))
+    data["n-rgba"] = png(1448, 1024, "RGBA", (0, 0, 0, 0))
     data["k-over"] = png(2049, 1024)
     b = io.BytesIO()
     Image.new("CMYK", (50, 50), (0, 100, 0, 0)).save(b, "JPEG")
@@ -316,7 +320,7 @@ def t_art(a):
         if want:
             R.ok(('key="%s" art=%s' % (key, want)) in txt, "%s: art=%s (%s, decode r=%s)" % (key, want, txt, rc))
         else:
-            R.ok(txt.endswith(("art=loaded", "art=missing")), "%s: decode returned (%s, r=%s)" % (key, txt, rc))
+            R.ok(re.search(r" art=(loaded|missing)" + RUN.TITLE_END, txt), "%s: decode returned (%s, r=%s)" % (key, txt, rc))
     q = r.quit_line()
     a.note("adv-art (%s): decode_peak=%s bytes, decode allocs=%s" % (a.mode, q.get("decode_peak"), q.get("decode_allocs")))
     R.ok(int(q.get("decode_peak", "0")) < 32 * 1024 * 1024, "decode peak transient heap < 32 MiB (%s)"
@@ -395,8 +399,10 @@ def t_tmp(a):
     tmp = RUN.TMPROM
     os.symlink(os.path.join(RUN.SD, "rom"), os.path.join(tmp, "lynx-to-sd-rom"))
     os.symlink(os.path.join(RUN.SD, "rom", "gb"), os.path.join(tmp, "core-lynx"))
+    # rm_tree() in games.c goes nine folders deep and no further (each level
+    # needs stack); the player and the cores write files and one folder
     deep = tmp
-    for i in range(12):
+    for i in range(8):
         deep = os.path.join(deep, "d%d" % i)
     os.makedirs(deep)
     put(deep, "f.bin", b"x")
