@@ -7,8 +7,9 @@
  *   frame=HEX   the address of pr_frame()
  *   odd=1       count what lies after every second call only, instead of after every first
  *
- * The two caches are those of the console: 16 KiB, 2-way, 16-byte lines, the oldest line goes.
- * They run all the time, also where nothing is counted.  Milliseconds as in docs/hardware.md, with loads and stores apart.
+ * The two caches are those of the console: 16 KiB, 2-way, 16-byte lines, the oldest line goes, a store brings none in
+ * (as in tools/pr-cost.c).
+ * They run all the time, also where nothing is counted.  Milliseconds as in docs/hardware.md.
  */
 #include <glib.h>
 #include <stdio.h>
@@ -19,11 +20,12 @@
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
 #define SETS 512
-typedef struct { uint32_t at; char name[60]; uint64_t insns, code, load, store; } sym_t;
+typedef struct { uint32_t at; char name[60]; uint64_t insns, code, load, store, back; } sym_t;
 typedef struct { uint32_t insns, lines; sym_t *sym; uint32_t line[]; } block_t;
 
 static GArray *syms;
-static uint32_t frame_at, icache[SETS][2], dcache[SETS][2];
+static uint32_t frame_at, icache[SETS][2], dcache[SETS][2], last_store;
+static uint8_t changed[SETS][2];
 static int on, calls, odd;
 
 static int miss(uint32_t set[2], uint32_t line)
@@ -81,15 +83,31 @@ static void run_frame(unsigned vcpu, void *u)
 static void run_mem(unsigned vcpu, qemu_plugin_meminfo_t info, uint64_t at, void *u)
 {
 	uint32_t line = (uint32_t)at >> 4;
+	uint32_t *set = dcache[line % SETS];
+	uint8_t *ch = changed[line % SETS], st = qemu_plugin_mem_is_store(info);
 	sym_t *s = u;
 
 	(void)vcpu;
-	if (miss(dcache[line % SETS], line) && on) {
-		if (qemu_plugin_mem_is_store(info))
-			s->store++;
-		else
-			s->load++;
+	if (set[0] != line && set[1] != line && st) {
+		if (on)
+			s->store += line != last_store;
+		last_store = line;
+		return;
 	}
+	if (set[0] != line) {
+		uint8_t c = ch[1];
+
+		ch[1] = ch[0];
+		if (miss(set, line)) {
+			if (on) {
+				s->load++;
+				s->back += c;
+			}
+			c = 0;
+		}
+		ch[0] = c;
+	}
+	ch[0] |= st;
 }
 
 static void translate(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
@@ -118,7 +136,7 @@ static void translate(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
 
 static double ms(const sym_t *s)
 {
-	return (1.71 * s->insns + 137.2 * s->code + 181 * s->load + 63.7 * s->store) / 918000 / MAX(calls / 2, 1);
+	return (1.65 * s->insns + 171 * s->code + 108 * s->load + 41 * s->store + 141 * s->back) / 918000 / MAX(calls / 2, 1);
 }
 
 static int slower(const void *a, const void *b)
@@ -141,9 +159,9 @@ static void done(qemu_plugin_id_t id, void *u)
 
 		if (ms(s) < 0.002)
 			break;
-		snprintf(line, sizeof(line), "P %-20s %7.3f ms %8lu insns %6lu code %6lu load %6lu store\n", s->name, ms(s),
+		snprintf(line, sizeof(line), "P %-20s %7.3f ms %8lu insns %6lu code %6lu load %6lu store %6lu back\n", s->name, ms(s),
 			 (unsigned long)(s->insns / k), (unsigned long)(s->code / k), (unsigned long)(s->load / k),
-			 (unsigned long)(s->store / k));
+			 (unsigned long)(s->store / k), (unsigned long)(s->back / k));
 		qemu_plugin_outs(line);
 	}
 }
