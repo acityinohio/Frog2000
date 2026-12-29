@@ -74,6 +74,13 @@ static void test_map(void)
 	is("HiROM bank 43", bus_read(0x430100), 6);
 	bus_write(0x206123, 0x78);
 	is("HiROM battery memory", bus_read(0xa06123), 0x78);
+	cart.map = EXHIROM;			/* SHVC-LJ3M-01: all of 80-BF, and nothing below */
+	snes_map();
+	bus_write(0x806124, 0x79);
+	is("ExHiROM battery memory", sn.sram[0x124], 0x79);
+	is("every 8 KiB again", bus_read(0x916124), 0x79);
+	bus_read(0x7e1234);
+	is("and nobody in 00-3F", bus_read(0x306124), sn.wram[0x1234]);
 	for (battery = 1; battery < 3; battery++) {	/* some games look for this repetition, as a copy has more memory */
 		begin(1, 0x100000);
 		bus_write(0x306001 + (1024u << battery), 0x5b);

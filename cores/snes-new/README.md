@@ -13,6 +13,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `round.c`, `round.h` | does one round of a loop on a copy of the registers, to find out whether it only waits |
 | `machine.c` | time, the bus, interrupts, DMA and HDMA, the registers of the processor's chip |
 | `cart.c` | what kind of cartridge a file is, which chip it has, and where its memory lies |
+| `cpu_raw.h` | the registers as the assembly wants them, for the 65816 of the console or a second one |
 | `chip.h`, `chips/` | how a special chip is connected to the machine, and one file for each of them |
 | `ppu_ports.c` | the ports of the picture chip |
 | `ppu.c` | draws a line of the picture: backgrounds, sprites, windows, colour math |
@@ -197,16 +198,19 @@ A plain picture needs 1 to 3 ms, one that mixes two screens 5 to 7. The slowest 
 A chip in the cartridge is one file in `chips/`, connected only through `chip.h`, which says what it has to keep to. In short:
 
 - **On the bus:** for every 8 KiB the chip says whether there is plain memory (`place()`), or whether it wants to be asked for each byte (`read()`, `write()`). Processor, DMA and HDMA all go the same way. What the processor finds at an address can change at any time, also under the running program.
-- **Time:** the chip is behind most of the time, and catches up when somebody looks at it, at the end of a picture, and at one clock that it can name in advance (`snes_chip_at()`). How often it is asked must make no difference. So the 65816 in assembly keeps running in long stretches, and the chip runs in long stretches, too.
+- **Time:** the chip is behind most of the time, and catches up when somebody looks at it, at the end of a picture, and at one clock that it can name in advance (`snes_chip_at()`). How often it is asked must make no difference. So the 65816 in assembly keeps running in long stretches, and the chip runs in long stretches, too. When a program only waits for the chip, the chip says for how long it will answer the same (`silent()`), and those rounds are left out.
+- **Taking the program away:** a chip that does this many times in a picture has up to four ready maps (`snes_map_view()`); a change is then only another pointer.
 - **Interrupts:** a line that the chip holds (`sn.chip_irq`), and vectors of its own.
 - **DMA:** a chip can give other bytes for a copy than those in the memory.
 - **States and saves:** one struct in `sn.chip`, memory with a battery in `sn.sram`, a clock with a battery behind it in the save file.
 
-The core with no chip in the cartridge pays for this only where it is slow already.
+A game without a chip pays for this only where the core is slow already. A second 65816 can use the assembly with a block of registers and a map of its own: `cpu_raw.h`.
+
+`test/chip.c` is a chip that no cartridge ever had. `test/chips.c` checks with it what `chip.h` promises, against known answers. `CHIP=1 test/programs.sh` runs random programs that use it in all ways, in the fast core and the simple one: with it, two mistakes were found in the shortcuts of the fast processor, both rare moments at which something of the chip fell next to HDMA or to the sound processor.
 
 ## States and battery saves
 
-- A state is a short head and a copy of the block in `snes.h`: 264,064 bytes and the battery memory. States of the present core cannot be loaded, and the other way round. The head has a number for that, and `build.sh` writes one from 1001 on for the player, which checks it, too.
+- A state is a short head and a copy of the block in `snes.h`: 264,060 bytes, the battery memory, and what a chip needs. States of the present core cannot be loaded, and the other way round. The head has a number for that, and `build.sh` writes one from 1001 on for the player, which checks it, too.
 - What would lead outside of a table is looked for before anything is loaded. A state that is refused changes nothing.
 - After loading, the first picture with interlace shows the new half in both rows. The older half is not in the state.
 - A battery save is the plain memory of the cartridge, as big as the present core makes it. `test/gate.sh` sends one through the present core, the new one and the present one again.
