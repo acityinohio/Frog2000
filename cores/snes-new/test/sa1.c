@@ -838,6 +838,199 @@ static void test_often(void)
 	is("nonsense does not", chip->fits(before), 0);
 	is("the state", chip->state <= CHIP_MOST, 1);
 }
+/* DMA and HDMA may take many bytes of the BW-RAM at once: the same ones that are there to read one by one */
+static void test_pieces(void)
+{
+	begin();
+	bus_write(0x2226, 0x80);
+	for (unsigned i = 0; i < 0x2000; i += 7) {
+		bus_write(0x400000 + i, (uint8_t)(i * 5));
+		bus_write(0x403ff0 + i, (uint8_t)(i * 3));
+	}
+	bus_write(0x2224, 2);
+	for (unsigned k = 0; k < 9; k++) {
+		static const struct { uint32_t a; uint16_t n; uint8_t param, there; } t[] = {
+			{ 0x400000, 2000, 1, 1 }, { 0x403ff0, 300, 0, 1 }, { 0x006000, 512, 1, 1 }, { 0x3f7ff0, 16, 1, 1 },
+			{ 0x3f7ff0, 17, 1, 0 }, { 0x400010, 4, 0x11, 0 }, { 0x400010, 4, 0x09, 0 }, { 0x003000, 4, 1, 0 }, { 0x500000, 4, 1, 0 },
+		};
+		const uint8_t *p;
+		unsigned wrong = 0;
+
+		sn.dma[3].param = t[k].param;
+		sn.dma_on = 8;
+		p = chip->dma(3, t[k].a, t[k].n);
+		sn.dma_on = 0;
+		is("a piece for DMA", p != NULL, t[k].there);
+		for (unsigned i = 0; p && i < t[k].n; i++)
+			wrong += p[i] != bus_read(t[k].a + i);
+		is("its bytes", wrong, 0);
+	}
+}
+
+/* When the console only waits for the chip, silent() says how long that goes on.  It must be the time at which somebody
+ * who asks in every cycle finds the change, and nothing else may differ */
+static const uint8_t slowly[] = {	/* 8400: it counts and writes, then says so in 0730 or with an interrupt, and goes on */
+	0xa9, 0xff, 0x8d, 0x2a, 0x22,	/* lda #ff, sta 222a */
+	0xa2, 0x00,			/* ldx #0 */
+	0xee, 0x20, 0x07,		/* 8407 inc 0720 */
+	0xfe, 0x01, 0x06,		/* inc 0601,x */
+	0xe8, 0xe0, 0x7f, 0xd0, 0x02,	/* inx, cpx #7f, bne +2 */
+	0xa2, 0x00,			/* ldx #0 */
+	0xce, 0x22, 0x07,		/* dec 0722 */
+	0xd0, 0xee,			/* bne 8407 */
+	0xce, 0x23, 0x07,		/* dec 0723 */
+	0xd0, 0xe9,			/* bne 8407 */
+	0xad, 0x24, 0x07,		/* lda 0724 */
+	0x8d, 0x30, 0x07,		/* sta 0730 */
+	0xad, 0x25, 0x07,		/* lda 0725 */
+	0x8d, 0x09, 0x22,		/* sta 2209 */
+	0x80, 0xd9,			/* bra 8407 */
+};
+static uint32_t seen;			/* what HDMA wrote, each time */
+static unsigned longer;		/* answers that were more than what was asked */
+static void watched_cycle(void)
+{
+	cycle(6);
+	sn.frame_done = 0;		/* as if the next picture began */
+	seen = seen * 31 + sn.reg[0x26];
+}
+static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
+/* so long nothing but the chip does something: until HDMA, the blank, or the end of the picture */
+static uint32_t nothing_else(void)
+{
+	int end = sn.vblank ? 262 : 225, line = (end - sn.v) * 1364 - sn.h, h = H_HDMA - sn.h;
+
+	if (sn.hdma_due || sn.hdma_init_due || (!sn.v && sn.h <= H_HDMA_INIT))
+		return 0;
+	if (sn.hdmaen && !sn.vblank)
+		line = h > 0 ? h : h + 1364;
+	return line > 16 ? (uint32_t)line - 16 : 0;
+}
+/* waits until one of these bytes is another one (2), the interrupt comes (1), or for so long (0) */
+static int waited(uint32_t clocks, unsigned by, const chip_byte_t *these, unsigned n)
+{
+	uint32_t until = sn.clock + clocks;
+
+	while ((int32_t)(until - sn.clock) > 0) {
+		uint32_t from = sn.clock, most = least(least(by, until - from), nothing_else()), left = 0;
+
+		if (most) {
+			left = chip->silent(these, n, most);
+			longer += left > most;
+		}
+		do {
+			watched_cycle();
+			if (sn.chip_irq)
+				return 1;
+		} while (sn.clock - from < left);
+		for (unsigned i = 0; i < n; i++)
+			if (chip->read(these[i].a) != these[i].is)
+				return 2;
+	}
+	return 0;
+}
+static void test_silent(void)
+{
+	static uint8_t before[sizeof(sn)], once[sizeof(sn)];
+	unsigned ends[3] = { 0, 0, 0 };
+
+	for (unsigned k = 0; k < 96; k++) {
+		static const uint16_t line[] = { 20, 217, 222, 230 };
+		static const unsigned by[] = { 700, 1364, 9338, 100000 };
+		chip_byte_t these[2] = { { 0x3730, 0 }, { 0x3731, 0x55 } };
+		int how = 0, got;
+		uint32_t at = 0, what = 0;
+
+		begin_program(slowly, sizeof(slowly));
+		for (unsigned i = 0; i < 0x80; i++)
+			bus_write(0x3600 + i, (uint8_t)(i ? i : 0xff));	/* an HDMA table: 127 lines, a byte for each */
+		for (unsigned i = 0; i < 240; i++) {			/* another: each line the byte at 3720 */
+			sn.wram[0x1000 + 3 * i] = 1;
+			sn.wram[0x1001 + 3 * i] = 0x20;
+			sn.wram[0x1002 + 3 * i] = 0x37;
+		}
+		bus_write(0x3731, 0x55);
+		bus_write(0x3722, (uint8_t)(k * 37));
+		bus_write(0x3723, (uint8_t)(1 + k % 5 * 2));
+		bus_write(0x3724, k & 4 ? 0 : 1);			/* it writes something else, or only an interrupt comes */
+		bus_write(0x3725, 0x80);
+		bus_write(0x2201, k & 8 ? 0x80 : 0);
+		if (k >= 32) {						/* HDMA from the chip's memory in two ways */
+			sn.dma[2].param = k >= 64 ? 0x40 : 0;
+			sn.dma[2].port = 0x26;
+			sn.dma[2].a = k >= 64 ? 0x1000 : 0x3600;
+			sn.dma[2].bank = k >= 64 ? 0x7e : 0;
+			sn.dma[2].ibank = 0;
+			bus_write(0x420c, 4);
+		}
+		while (sn.v != line[k & 3])
+			cycle(6);
+		bus_write(0x2200, 0);
+		sn.frame_done = 0;
+		memcpy(before, &sn, sizeof(sn));
+		for (unsigned i = 0; i < 5; i++) {
+			memcpy(&sn, before, sizeof(sn));
+			if (chip->loaded)
+				chip->loaded();
+			seen = 0;
+			got = waited(150000, i ? by[i - 1] : 0, these, 2);
+			if (!i) {
+				how = got;
+				at = sn.clock;
+				ends[got]++;
+			}
+			is("the end of a wait: why", got, how);
+			is("the end of a wait: when", sn.clock, at);
+			while (!got && sn.v != 230)		/* a program that goes on waits until the blank at least */
+				watched_cycle();
+			bus_write(0x3740, 0x77);
+			for (unsigned j = 0; j < 900; j++)
+				watched_cycle();
+			sn.frame_done = 1;		/* so that a state could be saved */
+			chip->run(sn.clock);
+			if (!i) {
+				what = seen;
+				memcpy(once, &sn, sizeof(sn));
+			} else {
+				is("what HDMA found in a wait", seen, what);
+				is("everything after a wait", memcmp(once, &sn, sizeof(sn)), 0);
+			}
+		}
+	}
+	is("answers that were too long", longer, 0);
+	is("waits that go on, that end with an interrupt, or with a byte", ends[0] && ends[1] && ends[2], 1);
+	begin();
+	is("another byte than it said", chip->silent(&(chip_byte_t){ 0x3701, (uint8_t)~bus_read(0x3701) }, 1, 1000), 0);
+}
+
+/* the console's line follows the flag of the chip every 2048 clocks, and at once when the console writes to the chip */
+static void test_line(void)
+{
+	for (unsigned k = 0; k < 24; k++) {
+		begin();
+		bus_write(0x2202, 0x80);
+		bus_write(0x2201, 0x80);
+		wait_for(k * 90);
+		w16(0x3701, 0x80);
+		w16(0x3704, 0x2209);
+		bus_write(0x3706, 0);
+		bus_write(0x3700, 2);
+		is("not at once", sn.chip_irq, 0);
+		for (int i = 0; i < 2000 && !sn.chip_irq; i++)
+			cycle(6);
+		is("the interrupt comes", sn.chip_irq, 1);
+		is("at a multiple of 2048 clocks", sn.clock % 2048 < 8 + 40, 1);
+		bus_write(0x2202, 0x80);
+		is("2202 ends it at once", sn.chip_irq, 0);
+		bus_write(0x2201, 0);
+		cw8(0x2209, 0x80);
+		wait_for(5000);
+		is("not allowed, no interrupt", sn.chip_irq, 0);
+		is("but the flag is there", bus_read(0x2300) >> 7, 1);
+		bus_write(0x2201, 0x80);
+		is("2201 allows it: at once", sn.chip_irq, 1);
+	}
+}
 int main(void)
 {
 	test_rom();
@@ -855,6 +1048,9 @@ int main(void)
 	test_dma();
 	test_tiles();
 	test_often();
+	test_pieces();
+	test_silent();
+	test_line();
 	printf("SA-1: %d checks, %d wrong\n", checks, bad);
 	return bad != 0;
 }

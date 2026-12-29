@@ -592,7 +592,7 @@ static int may_ask(void) { return !sn.chip_irq && REG(0x2201) & (SNES_IRQ | SNES
 static void look(int always)
 {
 	snes_chip_at((s1.step / LOOK + 1) * LOOK << STEP);
-	if (!may_ask() || (!always && waits_on()))
+	if (!may_ask() || (!always && waits_on() && !asks()))
 		snes_chip_never();
 }
 static void ask(void)
@@ -756,7 +756,7 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || hdma_reads())
 		most = clocks;
 	steps = (((sn.clock + most) >> STEP) - s1.step) & STEPS;
-	for (; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
+	for (; steps && steps <= STEPS / 2 && !(waits_on() && !(may_ask() && asks())); steps--) {
 		go_on(1);
 		ahead.irq = s1.step % LOOK == 0 && may_ask() && asks();
 		if (ahead.irq || s1.converts || !same(these, n)) {
@@ -866,7 +866,7 @@ static void loaded(void)
 }
 #else
 static int begin(void) { return 1; }
-static void loaded(void) { }
+static void loaded(void) { idle.round = ahead.on = 0; }
 #endif
 static int fits(const void *state)
 {
