@@ -32,7 +32,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 
     bash test/run.sh PETERLEMON SINGLESTEP SINGLESTEP-SPC   # optional clones, see the top of the file
     bash build.sh                       # also gets libretro.h, which the tests of the interface need
-    bash test/cpu_mips.sh               # needs qemu (tools/fetch.sh)
+    bash test/cpu_mips.sh               # needs qemu (tools/pr-qemu.sh)
     bash test/painter.sh                # half of it needs qemu
     bash test/both.sh                   # this, too
     bash test/programs.sh               # needs qemu

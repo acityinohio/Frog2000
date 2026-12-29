@@ -10,7 +10,7 @@
 #   (cpu.h, ppu.c, apu.c, dsp.c), gives the same bytes as the simple one built for this computer: every picture, sound, memory and a state.  SCRIPT=FILE: buttons, see tools/pr-run.c
 #
 # The present core is linked from build/out/cores/snes9x2005.a (cores/snes9x2005/build.sh makes it) and run, never read.
-# Without it, or without qemu ($QEMU, else tools/fetch.sh's), those parts are skipped, and said so.
+# Without it, or without qemu ($QEMU, else the one of tools/pr-qemu.sh), those parts are skipped, and said so.
 # NEWCORE=DIR: another folder than cores/snes-new (mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); TOP=$(cd "$HERE/../.." && pwd); SRC=${NEWCORE:-$HERE}
