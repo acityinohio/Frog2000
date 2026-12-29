@@ -20,6 +20,7 @@ AT=${AT:-1300 2400}
 I="-I$SRC -I$T -I$LRINC -I$TOP/lib/include"; W="-Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime"
 RUN="$TOP/tools/pr-run.c $TOP/lib/src/frog_coreopts.c"
 C="$SRC/libretro.c $SRC/machine.c $SRC/cart.c $SRC/ppu_ports.c $SRC/painter.c $SRC/sound.c"
+for f in "$SRC"/chips/*.c; do [ ! -f "$f" ] || C="$C $f"; done
 rm -rf "$T/o" "$T/t"; mkdir -p "$T/o" "$T/t"
 [ -f "$PLACES" ] && BEGIN=$PLACES || BEGIN=
 python3 "$SRC/cpu_mips.py" "$T/cpu_mips_regs.h" $BEGIN > "$T/cpu_mips.S"
@@ -35,12 +36,13 @@ wait
 python3 "$HERE/order.py" "${BEGIN:-/dev/null}" "${X}readelf" "$T"/o/*.o > "$T/order"
 "${X}gcc" -static -no-pie $W -Wl,--section-ordering-file="$T/order" -Wl,-Map="$T/map" -o "$T/core" "$T"/o/*.o -lm
 "${X}nm" -n -S "$T/core" > "$T/nm"
-python3 - "$T/map" "$T/nm" > "$T/sections" << 'P'		# ADDRESS SIZE NAME of the functions of the core, and of the others
+# shellcheck disable=SC2046
+python3 - "$T/map" "$T/nm" $(for f in "$SRC"/chips/*.c; do [ ! -f "$f" ] || basename "$f" .c; done) > "$T/sections" << 'P'		# ADDRESS SIZE NAME of the functions of the core, and of the others
 import re, sys
 text = open(sys.argv[1]).read()
 rows = []
 for m in re.finditer(r"^ (\.text\S*)\s+0x(\w+)\s+0x(\w+)\s+\S*/(\w+)\.o$", text[text.index("Linker script and memory map"):], re.M):
-    if m[4] in "libretro machine cart ppu_ports round painter sound painter_mips".split() and int(m[3], 16):
+    if m[4] in "libretro machine cart ppu_ports round painter sound painter_mips".split() + sys.argv[3:] and int(m[3], 16):
         rows.append((int(m[2], 16), int(m[3], 16), m[4] + ":" + m[1]))
 for l in open(sys.argv[2]):                             # the pieces of the 65816 have a size
     p = l.split()
