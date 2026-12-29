@@ -7,7 +7,8 @@
  *                           7400-7BFF nobody
  *                writes:    6001 a task for so many times 97 clocks, 6002 takes the interrupt back, 6003 what it does
  *                           (0 interrupt at the end of a task, 1 a vector of its own, 2 other bytes for DMA, 3 it takes the
- *                           memory of the cartridge, 4 it takes the program at 08, 5 6001 in banks 40-41, 6 how it says so when 3 or 4 change), 6004 which 32 KiB
+ *                           memory of the cartridge, 4 it takes the program at 08, 5 6001 in banks 40-41, 6 how it says so when 3 or 4 change, 7 it does
+ *                           not ask for time, so a task is only over when somebody looks), 6004 which 32 KiB
  *                           lie at 08, 6005 and 6006 where the result of a task goes
  *   04,84:6000-7FFF         the memory of the cartridge; 05,85: to write, the chip is asked
  *   08,88:8000-FFFF         32 KiB of the program
@@ -71,7 +72,8 @@ static int read(uint32_t a)
 	uint32_t bank = a >> 16 & 0x7f, o = a & 0xffff;
 
 	run(sn.clock);
-	T->asked++;
+	if (!(T->busy && (a & 0x40f807) == 0x006000))
+		T->asked++;
 	if (bank == 0x40 || bank == 0x41)
 		return a & 1 ? T->number >> 8 : T->number & 0xff;
 	if (o >= 0x8000)
@@ -80,8 +82,8 @@ static int read(uint32_t a)
 		return -1;
 	if (o >= 0x6800 && o < 0x7000)
 		return T->ram[o & 0x7ff];
-	if (o >= 0x7000 && o < 0x7400)		/* 3 lines, 1 for each of 5 lines */
-		return "\x03\x11\x22\x85\x01\x02\x03\x04"[o & 7];
+	if (o >= 0x7000 && o < 0x7400)		/* 11 for 3 lines, then 22 01 02 03 04 */
+		return (uint8_t)"\x03\x11\x85\x22\x01\x02\x03\x04"[o & 7];
 	if (o >= 0x7000 || (o & 7) > 4)
 		return -1;
 	o = (o & 7) == 1 ? T->number & 0xff : (uint32_t)(T->busy << 7 | sn.chip_irq << 6) | (o & 7);
@@ -104,7 +106,10 @@ static void write(uint32_t a, uint8_t v)
 	case 1:
 		T->busy = 1;
 		T->ends = sn.clock + v * 97u;
-		snes_chip_at(T->ends);
+		if (T->does & 128)
+			snes_chip_never();
+		else
+			snes_chip_at(T->ends);
 		break;
 	case 2: sn.chip_irq = 0; break;
 	case 3:
@@ -144,10 +149,17 @@ static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
 		made[i] = (uint8_t)(T->bytes++ * 7 + channel);
 	return made;
 }
+/* 6000 while it is busy; its own memory does not change by itself */
+static uint32_t silent(uint32_t a, uint32_t clocks)
+{
+	if ((a & 0x40f807) == 0x006000 && T->busy)
+		return (uint32_t)((int32_t)(T->ends - sn.clock) > 0 ? T->ends - sn.clock : 0);
+	return (a & 0x40f800) == 0x006800 ? clocks : 0;
+}
 static int fits(const void *state) { return ((const test_t *)state)->bank < 8; }
 static void loaded(void) { chip_test_loaded++; }
 
 const chip_t chip_test = {
 	.name = "test", .state = sizeof(test_t), .clock_at = offsetof(test_t, clock), .clock_size = 4, .begin = begin, .power = power,
-	.read = read, .write = write, .run = run, .place = place, .vector = vector, .dma = dma, .fits = fits, .loaded = loaded,
+	.read = read, .write = write, .run = run, .place = place, .vector = vector, .dma = dma, .silent = silent, .fits = fits, .loaded = loaded,
 };

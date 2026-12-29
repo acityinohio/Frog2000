@@ -62,8 +62,8 @@ typedef struct {
 	 * DMA, so no state is saved there. */
 	const uint8_t *(*dma)(unsigned channel, uint32_t a, unsigned n);
 	/* The 65816 has just read a, does nothing but read it again and again, and nothing else happens in so many clocks.
-	 * For how many of them will read() surely give the same, and change nothing?  0: it does not know.  May run ahead for
-	 * that if nobody can notice.  (Only the fast processor asks, and it does not yet.) */
+	 * For how many of them, from sn.clock on, will read() surely give the same, and make no difference?  0: it does not
+	 * know.  May run ahead for that if nobody can notice.  Those reads are then left out.  Only the fast processor asks */
 	uint32_t (*silent)(uint32_t a, uint32_t clocks);
 	/* May these bytes be copied to sn.chip?  Only what would lead outside of a table or into a loop without an end. */
 	int (*fits)(const void *state);

@@ -10,6 +10,7 @@
 #include "round.h"
 
 static const struct pages *at;
+static const struct dry_chip *chip;
 static int32_t took;		/* clocks, without the pause for the memory */
 static int other;		/* something that may not be done dry */
 static uint8_t mdr;
@@ -28,6 +29,10 @@ static uint8_t dry_read(uint32_t a)
 	if (p) {
 		took += at->clocks[a >> 13];
 		return mdr = p[a & at->mask[a >> 13]];
+	}
+	if (a - chip->a < chip->n) {
+		took += a & 0x400000 || (a & 0xffff) >= 0x6000 ? at->clocks[a >> 13] : 6;
+		return mdr = chip->got[a - chip->a];
 	}
 	took += 6;
 	if (!(a & 0x400000) && o >= 0x2140 && o < 0x2180)
@@ -59,11 +64,12 @@ static void dry_write(uint32_t a, uint8_t v)
 #define BUS_IDLE() ((void)(took += 6))
 #include "cpu.h"
 
-int32_t cpu_round(const ref_t *c, const struct pages *pages)
+int32_t cpu_round(const ref_t *c, const struct pages *pages, const struct dry_chip *said)
 {
 	ref_t now = *c;
 
 	at = pages;
+	chip = said;
 	took = other = 0;
 	mdr = sn.mdr;
 	for (int i = 0; i < ROUND_MOST && !other; i++) {
