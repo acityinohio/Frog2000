@@ -132,6 +132,7 @@
 	nop
 .endm
 
+	.section .text.draw_items,"ax",@progbits	/* each loop can lie anywhere: see layout/ */
 	.p2align 4
 items_end:
 	lw	$16, 0($29)
@@ -174,17 +175,24 @@ next_item:
 	bnez	T0, item_full_odd
 	nop
 	rows_of	pairs_even
+	.section .text.draw_items.odd,"ax",@progbits
+	.p2align 2
 item_full_odd:
 	rows_of	pairs_odd
+	.section .text.draw_items.back,"ax",@progbits
+	.p2align 2
 item_full_back:
 	rows_of	pairs_back
+	.section .text.draw_items.holes,"ax",@progbits
+	.p2align 2
 item_holes:
 	bnez	T1, item_holes_back
 	nop
 	rows_holes 0 2 4 6 8 10 12 14
+	.section .text.draw_items.holes_back,"ax",@progbits
+	.p2align 2
 item_holes_back:
 	rows_holes 14 12 10 8 6 4 2 0
-	.size	draw_items, .-draw_items
 
 /* draw_items8: 8 bits a dot, two words a row */
 .macro full8 o0 o1 o2 o3
@@ -252,6 +260,7 @@ item_holes_back:
 	sll	T0, \to, 4
 	or	\to, \to, T0
 .endm
+	.section .text.draw_items8,"ax",@progbits
 	.p2align 4
 	.globl	draw_items8
 	.type	draw_items8, @function
@@ -286,8 +295,12 @@ next_item8:
 	bnez	T1, item8_full_back
 	nop
 	body8	full8 0 2 4 6 8 10 12 14
+	.section .text.draw_items8.back,"ax",@progbits
+	.p2align 2
 item8_full_back:
 	body8	full8 14 12 10 8 6 4 2 0
+	.section .text.draw_items8.holes,"ax",@progbits
+	.p2align 2
 item8_holes:
 	lui	$1, 0x00ff
 	ori	$1, $1, 0x00ff
@@ -298,12 +311,14 @@ item8_holes:
 	bnez	T1, item8_holes_back
 	nop
 	body8	holes8 0 2 4 6 8 10 12 14
+	.section .text.draw_items8.holes_back,"ax",@progbits
+	.p2align 2
 item8_holes_back:
 	body8	holes8 14 12 10 8 6 4 2 0
-	.size	draw_items8, .-draw_items8
 
-/* m7_line(to, x, y, k): 256 dots; k has step of x, step of y, map, dots, palette */
-.macro m7px o
+/* m7_line(to, x, y, k): k has step of x, step of y, map, dots, palette, how many dots (a multiple of 4).  over: the dots
+ * that are 0 are left out */
+.macro m7px o over
 	srl	$8, $6, 18		/* 7 bits of the row, 7 to be replaced */
 	srl	$9, $5, 25
 	ins	$8, $9, 0, 7
@@ -316,68 +331,291 @@ item8_holes_back:
 	addu	$9, $9, $13
 	lbu	$9, 0($9)
 	addu	$5, $5, $10
+	.if \over
+	beqz	$9, 2f
 	addu	$6, $6, $11
+	.else
+	addu	$6, $6, $11
+	.endif
 	ins	$14, $9, 1, 8
 	lhu	$9, 0($14)
 	sh	$9, \o($4)
+2:
 .endm
+/* the same where a step to the right does not change y: no rotation */
+.macro m7fl o over
+	srl	$8, $5, 25
+	ins	$12, $8, 0, 7
+	lbu	$8, 0($12)
+	ext	$9, $5, 22, 3
+	.if !\over
+	addu	$5, $5, $10
+	.endif
+	ins	$9, $8, 6, 8
+	addu	$9, $9, $13
+	lbu	$9, 0($9)
+	.if \over
+	beqz	$9, 2f
+	addu	$5, $5, $10
+	.endif
+	ins	$14, $9, 1, 8
+	lhu	$9, 0($14)
+	sh	$9, \o($4)
+2:
+.endm
+.macro m7loop name dot over
+	.section .text.\name,"ax",@progbits
 	.p2align 4
-	.globl	m7_line
-	.type	m7_line, @function
-m7_line:
+	.globl	\name
+	.type	\name, @function
+\name:
 	lw	$10, 0($7)
 	lw	$11, 4($7)
 	lw	$12, 8($7)
 	lw	$13, 12($7)
 	lw	$14, 16($7)
-	li	$15, 256
-1:	m7px	0
-	m7px	2
-	m7px	4
-	m7px	6
-	addiu	$15, $15, -4
-	bnez	$15, 1b
-	addiu	$4, $4, 8
-	jr	$31
-	nop
-	.size	m7_line, .-m7_line
-
-/* the same where a step to the right does not change y: no rotation */
-.macro m7fl o
-	srl	$8, $5, 25
-	ins	$12, $8, 0, 7
-	lbu	$8, 0($12)
-	ext	$9, $5, 22, 3
-	addu	$5, $5, $10
-	ins	$9, $8, 6, 8
-	addu	$9, $9, $13
-	lbu	$9, 0($9)
-	ins	$14, $9, 1, 8
-	lhu	$9, 0($14)
-	sh	$9, \o($4)
-.endm
-	.p2align 4
-	.globl	m7_line_flat
-	.type	m7_line_flat, @function
-m7_line_flat:
-	lw	$10, 0($7)
-	lw	$12, 8($7)
-	lw	$13, 12($7)
-	lw	$14, 16($7)
-	li	$15, 256
+	lw	$15, 20($7)
+	.ifc \dot,m7fl
 	srl	$8, $6, 25
 	sll	$8, $8, 7
 	addu	$12, $12, $8
 	ext	$8, $6, 22, 3
 	sll	$8, $8, 3
 	addu	$13, $13, $8
-1:	m7fl	0
-	m7fl	2
-	m7fl	4
-	m7fl	6
+	.endif
+1:	\dot	0 \over
+	\dot	2 \over
+	\dot	4 \over
+	\dot	6 \over
 	addiu	$15, $15, -4
 	bnez	$15, 1b
 	addiu	$4, $4, 8
 	jr	$31
 	nop
-	.size	m7_line_flat, .-m7_line_flat
+	.size	\name, .-\name
+.endm
+	m7loop	m7_line m7px 0
+	m7loop	m7_line_flat m7fl 0
+	m7loop	m7_over m7px 1
+	m7loop	m7_over_flat m7fl 1
+
+/* mix_dots(main, second, to, k): two dots at a time, red 11-15, green 6-10, bit 5 the mark, blue 0-4; k: how many dots (a
+ * multiple of 4), what to do (0 a + b, 1 half of it, 2 a - b, 3 half of it, 4 only a), the tables of the brightness or 0 */
+#define MAIN $4
+#define SECOND $5
+#define OUT $6
+#define STOP $7
+#define P $8
+#define Q $9
+#define X $10
+#define M $11
+#define U $12
+#define F $13
+#define ALL $14			/* FFDF: the colours without the mark */
+#define HALF $15		/* 7BCF: halves of them */
+#define TOPS $24		/* 8410: the highest bit of each */
+#define LOWS $25		/* 0841: the lowest */
+#define MARKS $2
+#define BRIGHT $3		/* red and green */
+#define BLUE $1
+/* P and Q without marks -> M; Q and U are lost, and P with minus */
+.macro add_up minus half
+	.if \minus
+	xor	P, P, ALL
+	.endif
+	xor	X, P, Q
+	and	M, P, Q
+	srl	U, X, 1
+	and	U, U, HALF
+	addu	M, M, U			/* half of the sum */
+	.if \minus || !\half
+	and	U, M, TOPS		/* more than 31? */
+	beqz	U, 3f
+	and	X, X, LOWS
+	xor	M, M, U
+	srl	Q, U, 4
+	subu	Q, U, Q
+	or	U, U, Q
+3:	sll	M, M, 1
+	or	M, M, X
+	or	M, M, U
+	.if \minus
+	xor	M, M, ALL
+	.if \half
+	srl	M, M, 1
+	and	M, M, HALF
+	.endif
+	.endif
+	.endif
+.endm
+/* M -> the picture */
+.macro show dimmed o
+	.if \dimmed
+	srl	P, M, 6
+	ins	BRIGHT, P, 1, 10
+	ins	BLUE, M, 1, 5
+	lhu	P, 0(BRIGHT)
+	srl	X, M, 22
+	lhu	Q, 0(BLUE)
+	ins	BRIGHT, X, 1, 10
+	srl	U, M, 16
+	or	P, P, Q
+	lhu	X, 0(BRIGHT)
+	ins	BLUE, U, 1, 5
+	lhu	Q, 0(BLUE)
+	or	X, X, Q
+	ins	P, X, 16, 16
+	sw	P, \o(OUT)
+	.else
+	srl	U, M, 5
+	and	U, U, MARKS		/* green has 6 bits */
+	or	M, M, U
+	sw	M, \o(OUT)
+	.endif
+.endm
+.macro two_dots minus half dimmed o part back
+	lw	P, \o(MAIN)
+	lw	Q, \o(SECOND)
+	and	F, P, MARKS
+	.if \half
+	and	U, Q, MARKS
+	and	X, F, U
+	.else
+	move	X, F
+	.endif
+	and	Q, Q, ALL
+	bne	X, MARKS, \part
+	and	P, P, ALL
+	add_up	\minus \half
+\back:
+	show	\dimmed \o
+.endm
+/* not both dots take part, or not both are halved */
+.macro some_dots minus half back
+	beqz	F, \back
+	move	M, P
+	move	$16, P
+	move	$17, Q
+	.if \half
+	srl	U, U, 5
+	sll	$18, U, 16
+	subu	$18, $18, U		/* FFFF where it is halved */
+	.endif
+	srl	F, F, 5
+	sll	U, F, 16
+	subu	F, U, F
+	add_up	\minus 0
+	.if \half
+	.if \minus
+	srl	U, M, 1
+	and	U, U, HALF
+	.else
+	xor	X, $16, $17
+	srl	X, X, 1
+	and	X, X, HALF
+	and	U, $16, $17
+	addu	U, U, X
+	.endif
+	xor	U, U, M
+	and	U, U, $18
+	xor	M, M, U
+	.endif
+	xor	M, M, $16
+	and	M, M, F
+	b	\back
+	xor	M, M, $16
+.endm
+.macro mixer name minus half dimmed
+	.section .text.\name,"ax",@progbits
+	.p2align 4
+\name:
+	two_dots \minus \half \dimmed 0 .L\name\()_p0 .L\name\()_b0
+	two_dots \minus \half \dimmed 4 .L\name\()_p1 .L\name\()_b1
+	addiu	MAIN, MAIN, 8
+	addiu	SECOND, SECOND, 8
+	bne	MAIN, STOP, \name
+	addiu	OUT, OUT, 8
+	b	mix_end
+	nop
+	.section .text.\name\().some,"ax",@progbits
+	.p2align 2
+.L\name\()_p0:
+	some_dots \minus \half .L\name\()_b0
+.L\name\()_p1:
+	some_dots \minus \half .L\name\()_b1
+.endm
+.macro only_a name dimmed
+	.section .text.\name,"ax",@progbits
+	.p2align 4
+\name:
+	lw	M, 0(MAIN)
+	addiu	MAIN, MAIN, 4
+	and	M, M, ALL
+	show	\dimmed 0
+	bne	MAIN, STOP, \name
+	addiu	OUT, OUT, 4
+	b	mix_end
+	nop
+.endm
+.macro both reg value
+	li	\reg, \value
+	ins	\reg, \reg, 16, 16
+.endm
+	.section .text.mix_dots,"ax",@progbits
+	.p2align 4
+mix_end:
+	lw	$16, 0($29)
+	lw	$17, 4($29)
+	lw	$18, 8($29)
+	jr	$31
+	addiu	$29, $29, 16
+	.globl	mix_dots
+	.type	mix_dots, @function
+mix_dots:
+	addiu	$29, $29, -16
+	sw	$16, 0($29)
+	sw	$17, 4($29)
+	sw	$18, 8($29)
+	lw	U, 4($7)
+	lw	BRIGHT, 8($7)
+	lw	X, 0($7)
+	sll	X, X, 1
+	addu	STOP, MAIN, X
+	both	ALL 0xffdf
+	both	HALF 0x7bcf
+	both	TOPS 0x8410
+	both	LOWS 0x0841
+	both	MARKS 0x20
+	beqz	BRIGHT, 5f
+	addiu	BLUE, BRIGHT, 2048
+	beqz	U, mix_add_d
+	addiu	U, U, -1
+	beqz	U, mix_addh_d
+	addiu	U, U, -1
+	beqz	U, mix_sub_d
+	addiu	U, U, -1
+	beqz	U, mix_subh_d
+	nop
+	b	mix_a_d
+	nop
+5:	beqz	U, mix_add
+	addiu	U, U, -1
+	beqz	U, mix_addh
+	addiu	U, U, -1
+	beqz	U, mix_sub
+	addiu	U, U, -1
+	beqz	U, mix_subh
+	nop
+	b	mix_a
+	nop
+	.size	mix_dots, .-mix_dots
+	only_a	mix_a 0
+	only_a	mix_a_d 1
+	mixer	mix_add 0 0 0
+	mixer	mix_addh 0 1 0
+	mixer	mix_sub 1 0 0
+	mixer	mix_subh 1 1 0
+	mixer	mix_add_d 0 0 1
+	mixer	mix_addh_d 0 1 1
+	mixer	mix_sub_d 1 0 1
+	mixer	mix_subh_d 1 1 1

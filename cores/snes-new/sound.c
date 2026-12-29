@@ -14,6 +14,7 @@
  *   (exact()).  So does an instruction that is not over yet, if the 65816 could notice.
  * - A loop that waits for a timer or a port changes nothing from one round to the next: it is skipped.
  * - The sound chip is behind the SPC700, up to LAG cycles, and then does many samples, one voice after the other.
+ *   Most of what the SPC700 writes to its registers waits in later[] for its turn, so whole samples go on.
  *   place[] says which memory it may still need.  Where samples are, the old value is noted (notes[]) before the
  *   SPC700 writes; elsewhere the chip catches up first, also before the SPC700 reads what the echo writes.
  */
@@ -36,9 +37,10 @@ enum { PORTS = 1,			/* a port, or the start-up program, is in it */
        CODE = 16,			/* an instruction that begins here may touch a port or the echo */
        RING = 32,			/* the echo reads it, but does not write */
        NOTED = 64 };			/* something in it is in notes[] */
-enum { NOT_READ = PORTS | ECHO, FIRST_CATCH_UP = ECHO | TABLE | RING, NOT_WRITTEN = PORTS | HEARD | FIRST_CATCH_UP };
+enum { NOT_READ = PORTS | ECHO, NOT_WRITTEN = PORTS | HEARD | ECHO | TABLE | RING };
 static uint8_t place[4096];
 static uint16_t marked[8];		/* from here on AHEAD bytes are marked for the voice */
+static struct { unsigned entry, begins, again; } seen[8];	/* the entry in the table that mark_sample() marked last */
 static uint8_t careful;			/* the echo writes over what a voice needs: one sample after the other */
 static uint8_t everywhere;		/* ... and where samples begin: all memory is marked */
 
@@ -55,6 +57,7 @@ static uint32_t quiet;			/* until then nothing happens that the 65816 could see 
 
 static struct { int16_t by[4]; } weights[256];	/* the four numbers for one place together */
 static int16_t sums[MANY][4];		/* left, right, the same for the echo */
+static int echo_in;			/* 0: so far all voices that are heard have an echo, so that the sums are the same */
 static int16_t outs[MANY], noises[MANY];
 
 static void mark(unsigned from, unsigned n, unsigned what)
@@ -67,19 +70,30 @@ static void mark(unsigned from, unsigned n, unsigned what)
 		*p |= (uint8_t)what;
 	}
 }
-static void mark_voice(int n)
+static void mark_sample(int n, unsigned number)	/* the voice has it, or will have it soon */
 {
-	unsigned entry = sn.dsp.reg[DIR] * 256u + sn.dsp.reg[n * 16 + SRCN] * 4u;
+	unsigned entry = sn.dsp.reg[DIR] * 256u + number * 4u, begins = word(entry), again = word(entry + 2);
 
+	if (seen[n].entry == entry && seen[n].begins == begins && seen[n].again == again)
+		return;				/* all of it is marked */
+	seen[n].entry = entry;
+	seen[n].begins = begins;
+	seen[n].again = again;
 	mark(entry, 4, TABLE);
-	mark(word(entry), REACH, HEARD);
-	mark(word(entry + 2), REACH, HEARD);
-	marked[n] = sn.dsp.v[n].block;
-	mark(marked[n], AHEAD, HEARD);
+	mark(begins, REACH, HEARD);
+	mark(again, REACH, HEARD);
 	if (careful & TABLE && !everywhere) {		/* the echo writes in that entry: samples could begin anywhere */
 		everywhere = 1;
 		for (int i = 0; i < 4096; i++)
 			place[i] |= HEARD;
+	}
+}
+static void mark_voice(int n)
+{
+	mark_sample(n, sn.dsp.reg[n * 16 + SRCN]);
+	if (marked[n] != sn.dsp.v[n].block) {
+		marked[n] = sn.dsp.v[n].block;
+		mark(marked[n], AHEAD, HEARD);
 	}
 }
 static void mark_echo(unsigned esa)
@@ -100,12 +114,15 @@ static void mark_echo(unsigned esa)
 static void mark_all(void)
 {
 	memset(place, 0, sizeof(place));
+	memset(seen, 255, sizeof(seen));
 	careful = everywhere = 0;
 	mark_echo(sn.dsp.esa);
 	if (sn.dsp.reg[ESA] != sn.dsp.esa)
 		mark_echo(sn.dsp.reg[ESA]);
-	for (int n = 0; n < 8; n++)
+	for (int n = 0; n < 8; n++) {
+		marked[n] = (uint16_t)~sn.dsp.v[n].block;
 		mark_voice(n);
+	}
 	place[0x00f] |= PORTS | CODE;
 	place[0x00e] |= CODE;
 	place[0xfff] |= CODE;
@@ -188,7 +205,7 @@ static int decode_fast(voice_t *v, int n, unsigned i)	/* i: of the samples in th
 		v->part = 0;
 		v->block = (uint16_t)(v->block + 9);
 		if (head & 1)
-			v->block = (uint16_t)word(sn.dsp.reg[DIR] * 256u + sn.dsp.reg[n * 16 + SRCN] * 4u + 2);
+			v->block = begins_at(n, 2);
 	}
 	return ends;
 }
@@ -232,19 +249,24 @@ static void voice_block(int n, int many, int keep)
 	}
 	for (; v->start && i < many; i++) {
 		v->start--;
+		now = heard + 32u * (unsigned)i + 3u * (unsigned)n;
 		if (v->start == 4) {
-			v->block = (uint16_t)word(sn.dsp.reg[DIR] * 256u + r[SRCN] * 4u);
+			v->block = begins_at(n, 0);
 			v->part = 0;
 			v->at = 0;
-		} else if (v->start < 2) {
-			now = heard + 32u * (unsigned)i + 3u * (unsigned)n;
+		} else if (v->start < 2)
 			decode(v, n);
-		}
 		if (keep)
 			outs[i] = 0;
 	}
 	at = v->at;
 	waits = i < many ? envelope_waits(v, r, sn.dsp.tick + (unsigned)i) : 0;
+	if (!(sn.dsp.reg[FLG] & 0x20) && !echo_in && !echo && (v->level || v->phase != RELEASE)) {
+		echo_in = 2;			/* the first one without echo: from here on two sums */
+		for (int k = 0; k < many; k++)
+			memcpy(sums[k] + 2, sums[k], 4);
+	}
+	echo = echo && echo_in;
 	while (i < many) {
 		int m = waits, level = v->level, less = 0, end, from = i, ends = 0;
 
@@ -341,66 +363,81 @@ static void voice_block(int n, int many, int keep)
 	r[OUTX] = (uint8_t)(out >> 7);
 }
 
-/* the eight taps of the filter, the oldest sample first */
-static inline int filter(const int16_t *s, const int8_t *by)
-{
-	int t = 0;
-
-	for (int i = 0; i < 7; i++)
-		t += s[i] * by[i] >> 6;
-	return clamp16((int16_t)t + (s[7] * by[7] >> 6)) & ~1;
-}
-
 /* echo and volume, for all samples in sums[] */
 static void mix_block(int many)
 {
 	static int16_t old[2][MANY + 8];
-	int volume[2] = { (int8_t)sn.dsp.reg[MVOLL], (int8_t)sn.dsp.reg[MVOLL + 16] };
-	int wet[2] = { (int8_t)sn.dsp.reg[EVOLL], (int8_t)sn.dsp.reg[EVOLL + 16] };
-	int back = (int8_t)sn.dsp.reg[EFB], writes = !(sn.dsp.reg[FLG] & 0x20), mute = sn.dsp.reg[FLG] & 0x40, all, first = 0;
-	int8_t by[8];
+	int left = (int8_t)sn.dsp.reg[MVOLL], right = (int8_t)sn.dsp.reg[MVOLL + 16];
+	int wet_left = (int8_t)sn.dsp.reg[EVOLL], wet_right = (int8_t)sn.dsp.reg[EVOLL + 16];
+	int back = (int8_t)sn.dsp.reg[EFB], writes = !(sn.dsp.reg[FLG] & 0x20), all, first = 0, taps = 0;
+	int heard_left = sn.dsp.heard[0], heard_right = sn.dsp.heard[1];
+	int out = SOUND_MOST - (int)snes_sounds;	/* so many samples can be given out */
+	unsigned ring = sn.dsp.esa * 256u, next = sn.dsp.echo_at, size = sn.dsp.echo_size;
+	const int16_t *sum = sums[0];
+	int16_t *to = snes_sound[snes_sounds];
+	int by[8];
 
 	for (int i = 0; i < 8; i++) {
 		by[i] = (int8_t)sn.dsp.reg[FIR + 16 * i];
+		if (by[i])
+			taps = i + 1;
 		old[0][i] = sn.dsp.fir[0][(sn.dsp.fir_at + i) & 7];
 		old[1][i] = sn.dsp.fir[1][(sn.dsp.fir_at + i) & 7];
 	}
 	/* does anybody hear what the filter gives, or does it go back?  If not, only what the next ones need */
-	all = wet[0] || wet[1] || (writes && back);
+	all = wet_left || wet_right || (writes && back);
 	if (!all && !writes)
 		first = many - 8;
-	for (int i = 0; i < many; i++) {
-		if (i >= first) {
-			unsigned a = (sn.dsp.esa * 256u + sn.dsp.echo_at * 4u) & 0xffff;
-			uint8_t *p = &sn.apu.ram[a];
+	for (int i = 0; i < many; i++, sum += 4, to += 2) {
+		int16_t *is = &old[0][i + 1], *beside = is + (MANY + 8);	/* the oldest of the eight, left and right */
 
-			old[0][i + 8] = (int16_t)((int16_t)(p[0] | p[1] << 8) >> 1);
-			old[1][i + 8] = (int16_t)((int16_t)(p[2] | p[3] << 8) >> 1);
+		if (i >= first) {
+			uint8_t *p = &sn.apu.ram[(ring + next * 4) & 0xffff];
+
+			is[7] = (int16_t)((int16_t)(p[0] | p[1] << 8) >> 1);
+			beside[7] = (int16_t)((int16_t)(p[2] | p[3] << 8) >> 1);
 			if (all || i == many - 1) {
-				sn.dsp.heard[0] = filter(&old[0][i + 1], by);
-				sn.dsp.heard[1] = filter(&old[1][i + 1], by);
+				if (taps < 2) {			/* many games: only the oldest */
+					heard_left = (int16_t)(is[0] * by[0] >> 6) & ~1;
+					heard_right = (int16_t)(beside[0] * by[0] >> 6) & ~1;
+				} else {
+#define SEVEN(s) (int16_t)((s[0] * by[0] >> 6) + (s[1] * by[1] >> 6) + (s[2] * by[2] >> 6) + (s[3] * by[3] >> 6) + \
+		(s[4] * by[4] >> 6) + (s[5] * by[5] >> 6) + (s[6] * by[6] >> 6))
+					heard_left = clamp16(SEVEN(is) + (is[7] * by[7] >> 6)) & ~1;
+					heard_right = clamp16(SEVEN(beside) + (beside[7] * by[7] >> 6)) & ~1;
+#undef SEVEN
+				}
 			}
 			if (writes) {
-				int l = clamp16(sums[i][2] + (int16_t)(sn.dsp.heard[0] * back >> 7)) & ~1;
-				int t = clamp16(sums[i][3] + (int16_t)(sn.dsp.heard[1] * back >> 7)) & ~1;
+				int l = clamp16(sum[echo_in] + (int16_t)(heard_left * back >> 7)) & ~1;
+				int r = clamp16(sum[echo_in + 1] + (int16_t)(heard_right * back >> 7)) & ~1;
 
 				p[0] = (uint8_t)l;
 				p[1] = (uint8_t)(l >> 8);
-				p[2] = (uint8_t)t;
-				p[3] = (uint8_t)(t >> 8);
+				p[2] = (uint8_t)r;
+				p[3] = (uint8_t)(r >> 8);
 			}
 		}
-		if (snes_sounds < SOUND_MOST) {
-			int l = (int16_t)(sums[i][0] * volume[0] >> 7), t = (int16_t)(sums[i][1] * volume[1] >> 7);
-
-			l = clamp16(l + (int16_t)(sn.dsp.heard[0] * wet[0] >> 7));
-			t = clamp16(t + (int16_t)(sn.dsp.heard[1] * wet[1] >> 7));
-			snes_sound[snes_sounds][0] = (int16_t)(mute ? 0 : l);
-			snes_sound[snes_sounds][1] = (int16_t)(mute ? 0 : t);
-			snes_sounds++;
+		if (i < out) {
+			to[0] = (int16_t)clamp16((int16_t)(sum[0] * left >> 7) + (int16_t)(heard_left * wet_left >> 7));
+			to[1] = (int16_t)clamp16((int16_t)(sum[1] * right >> 7) + (int16_t)(heard_right * wet_right >> 7));
 		}
-		echo_next();
+		if (!next)			/* as echo_next() */
+			size = (sn.dsp.reg[EDL] & 15u) << 9;
+		if (++next >= size)
+			next = 0;
+		ring = sn.dsp.reg[ESA] * 256u;
 	}
+	if (out > many)
+		out = many;
+	if (sn.dsp.reg[FLG] & 0x40)
+		memset(snes_sound[snes_sounds], 0, (size_t)out * sizeof(snes_sound[0]));
+	snes_sounds += (unsigned)out;
+	sn.dsp.heard[0] = heard_left;
+	sn.dsp.heard[1] = heard_right;
+	sn.dsp.esa = sn.dsp.reg[ESA];
+	sn.dsp.echo_at = (uint16_t)next;
+	sn.dsp.echo_size = (uint16_t)size;
 	sn.dsp.fir_at = (uint8_t)((sn.dsp.fir_at + many) & 7);
 	for (int i = 0; i < 8; i++) {
 		sn.dsp.fir[0][(sn.dsp.fir_at + i) & 7] = old[0][many + i];
@@ -418,6 +455,7 @@ static int dsp_block(int many)
 	if (soon && many > 2 - (sn.dsp.half ^ 1))	/* until KON and KOFF are looked at */
 		many = 2 - (sn.dsp.half ^ 1);
 	memset(sums, 0, (size_t)many * sizeof(sums[0]));
+	echo_in = sn.dsp.reg[EON] ? 0 : 2;
 
 	if (rate || sn.dsp.reg[NON]) {
 		unsigned tick = sn.dsp.tick, to = rate ? every[rate] - tick % every[rate] : NEVER;
@@ -440,18 +478,91 @@ static int dsp_block(int many)
 	return many;
 }
 
+/* What the SPC700 has written to registers of the chip, while the chip was behind: it counts from that cycle on.  Most of
+ * them are looked at in one cycle of a sample only, so the change can wait for the end of the sample, or be made at its
+ * begin, and whole samples can go on. */
+static struct { uint32_t cycle; uint8_t reg, v; } later[64];
+static unsigned later_first, later_end;
+enum { AT_ONCE = 32 };			/* a register for which the chip has to catch up */
+/* the first or the last cycle of a sample in which the chip looks at the register: see dsp_at() */
+static unsigned looks(unsigned reg, int last)
+{
+	static const uint8_t c[8] = { 28, 29, 28, 29, 31, 31, AT_ONCE, AT_ONCE };	/* volumes, KON KOFF, FLG ENDX */
+
+	switch (reg & 15) {
+	case ENVX: case OUTX: return AT_ONCE;
+	case 10: case 11: case 14: return 31;		/* nobody looks */
+	case 12: return c[reg >> 4];
+	case 13:
+		switch (reg) {
+		case EFB: return last ? 31 : 30;
+		case PMON: case NON: case EON: return last ? 21 : 0;
+		case DIR: case ESA: case EDL: return AT_ONCE;
+		default: return 31;
+		}
+	case FIR: return last ? 25 : 23;
+	default: return (reg >> 4) * 3;
+	}
+}
+static void do_later(uint32_t clock)		/* what was written up to this cycle */
+{
+	while (later_first != later_end && (int32_t)(later[later_first].cycle - clock) <= 0) {
+		dsp_write(later[later_first].reg, later[later_first].v);
+		later_first++;
+	}
+	if (later_first == later_end)
+		later_first = later_end = 0;
+}
+/* A sample begins, and something is written before its end: it is made at the begin if the chip has not looked before that
+ * cycle, or else at the end.  Gives 0 if that cannot be */
+static int later_fits(void)
+{
+	unsigned i, to = later_first;
+
+	for (i = later_first; i != later_end && later[i].cycle - heard < 32; i++) {
+		unsigned t = later[i].cycle - heard;
+
+		if (t > looks(later[i].reg, 0) && t <= looks(later[i].reg, 1))
+			return 0;
+	}
+	for (i = later_first; i != later_end && later[i].cycle - heard < 32; i++) {
+		if (later[i].cycle - heard <= looks(later[i].reg, 0))
+			dsp_write(later[i].reg, later[i].v);
+		else {
+			later[to].reg = later[i].reg;
+			later[to].v = later[i].v;
+			later[to++].cycle = heard + 32;
+		}
+	}
+	for (; i != later_end; i++)
+		later[to++] = later[i];
+	later_end = to;
+	return 1;
+}
+static void mark_table(void)			/* something in it is new */
+{
+	for (int n = 0; n < 8; n++)
+		mark_voice(n);
+	for (unsigned i = later_first; i != later_end; i++)
+		if ((later[i].reg & 15) == SRCN)
+			mark_sample(later[i].reg >> 4, later[i].v);
+}
 /* all cycles before this one */
 static void dsp_to(uint32_t clock)
 {
-	if (heard == clock)
+	if (heard == clock) {
+		do_later(clock);
 		return;
+	}
 	while (heard != clock) {
 		unsigned t = heard & 31;
 		uint32_t left = clock - heard;
 
-		if (!t && left >= 32) {
+		if (!t && left >= 32 && (later_first == later_end || later[later_first].cycle - heard >= 32 || later_fits())) {
 			int many = left >= LAG ? MANY : (int)(left >> 5);
 
+			if (later_first != later_end && (int)((later[later_first].cycle - heard) >> 5) < many)
+				many = (int)((later[later_first].cycle - heard) >> 5);
 			heard += 32u * (unsigned)dsp_block(careful ? 1 : many);
 		} else {
 			static const uint8_t next[32] = {	/* the next cycle with something in it */
@@ -459,11 +570,15 @@ static void dsp_to(uint32_t clock)
 			};
 			uint32_t some = next[t] - t;
 
+			do_later(heard);
+			if (later_first != later_end && later[later_first].cycle - heard < some)
+				some = later[later_first].cycle - heard;
 			now = heard;
 			dsp_at(t);
 			heard += some < left ? some : left;
 		}
 	}
+	do_later(clock);
 	noted = 0;
 	for (int n = 0; n < 8; n++)
 		if ((uint16_t)(sn.dsp.v[n].block - marked[n]) > AHEAD - REACH) {
@@ -476,7 +591,7 @@ static int nothing_new(uint8_t v)	/* written to F3 */
 {
 	unsigned reg = sn.apu.dsp_at;
 
-	return reg >= 0x80 || (sn.dsp.reg[reg] == v && reg != KON && !own(reg));
+	return reg >= 0x80 || (later_first == later_end && sn.dsp.reg[reg] == v && reg != KON && !own(reg));
 }
 static void dsp_port(uint32_t clock, uint8_t v)
 {
@@ -486,12 +601,20 @@ static void dsp_port(uint32_t clock, uint8_t v)
 	if (nothing_new(v))
 		return;
 	changed = 1;
+	if (looks(reg, 0) != AT_ONCE) {
+		if (later_end == sizeof(later) / sizeof(later[0]))
+			dsp_to(clock);
+		if ((reg & 15) == SRCN)
+			mark_sample((int)(reg >> 4), v);
+		later[later_end].cycle = clock;
+		later[later_end].reg = (uint8_t)reg;
+		later[later_end++].v = v;
+		return;
+	}
 	dsp_to(clock);
 	was = sn.dsp.reg[reg];
 	dsp_write(reg, v);
-	if ((reg & 15) == SRCN)
-		mark_voice((int)(reg >> 4));
-	else if (reg == DIR || reg == ESA || reg == EDL || (reg == FLG && (was ^ v) & 0x20))
+	if (reg == DIR || reg == ESA || reg == EDL || (reg == FLG && (was ^ v) & 0x20))
 		mark_all();
 }
 
@@ -594,7 +717,7 @@ static uint8_t bus(int kind, uint16_t a, uint8_t v)
 		else if (port < 16) {
 			asked |= port - 4 < 4;
 			if (port == 3) {
-				if (own(sn.apu.dsp_at & 0x7f)) {
+				if (own(sn.apu.dsp_at & 0x7f) || later_first != later_end) {
 					dsp_to(sn.apu.clock);
 					changed = 1;
 				}
@@ -609,16 +732,15 @@ static uint8_t bus(int kind, uint16_t a, uint8_t v)
 			changed = 1;
 		}
 	} else if (kind == WRITE) {
-		if (what & FIRST_CATCH_UP) {
+		if (what & ECHO || (what & RING && sn.apu.ram[a] != v)) {
 			dsp_to(sn.apu.clock);
 			changed = 1;
-		} else if (what & HEARD && sn.apu.ram[a] != v)
+		} else if (what & (HEARD | TABLE) && sn.apu.ram[a] != v)
 			note(a, sn.apu.clock - 1);
 		changed |= sn.apu.ram[a] ^ v;
 		sn.apu.ram[a] = v;
 		if (what & TABLE)
-			for (int n = 0; n < 8; n++)
-				mark_voice(n);
+			mark_table();
 		if (port < 16) {
 			if (port == 3)
 				dsp_port(sn.apu.clock, v);
@@ -689,7 +811,7 @@ static int32_t get_warned(uint32_t a, uint32_t end)
 		if ((int32_t)(end - target) > 0)
 			return WAIT;
 		asked = 1;
-	} else if (port == 3 && own(sn.apu.dsp_at & 0x7f)) {
+	} else if (port == 3 && (own(sn.apu.dsp_at & 0x7f) || later_first != later_end)) {
 		dsp_to(end);
 		changed = 1;
 	}
@@ -702,18 +824,17 @@ static int put_warned(uint32_t a, uint32_t v, uint32_t end)
 
 	if (port < 2 || port - 13 < 3 || (port - 4 < 4 && !say(port - 4, (uint8_t)v, end - 1)))
 		return 0;
-	if (what & FIRST_CATCH_UP) {
+	if (what & ECHO || (what & RING && sn.apu.ram[a] != v)) {
 		dsp_to(end);
 		changed = 1;			/* also if it is the same byte: the echo writes there in between */
 	}
 	if (sn.apu.ram[a] != v) {
 		changed = 1;
-		if (what & HEARD && !(what & FIRST_CATCH_UP))
+		if (what & (HEARD | TABLE) && !(what & (ECHO | RING)))
 			note(a, end - 1);
 		sn.apu.ram[a] = (uint8_t)v;
 		if (what & TABLE)
-			for (int n = 0; n < 8; n++)
-				mark_voice(n);
+			mark_table();
 	}
 	if (port == 3)
 		dsp_port(end, (uint8_t)v);
@@ -824,6 +945,9 @@ static int whole(uint32_t limit)
 	case 0x12 | (N) << 5: at = page | o[1]; NO_TIMER(at); GET(v, at, 1); PUT(at, v & ~(1u << (N))); NEXT(2); \
 	case 0x03 | (N) << 5: GET(v, page | o[1], 4); pc += 3; if (v >> (N) & 1) { at = o[2]; goto jump; } left += 2; continue; \
 	case 0x13 | (N) << 5: GET(v, page | o[1], 4); pc += 3; if (!(v >> (N) & 1)) { at = o[2]; goto jump; } left += 2; continue;
+/* one bit of memory and the carry; the upper three bits of the address say which bit */
+#define CARRY(CODE_, AFTER, WHAT) \
+	case CODE_: w = ABS >> 13; at = ABS & 0x1fff; GET(v, at, AFTER); v = v >> w & 1; WHAT; NEXT(3);
 #define JUMP_IF(CODE_, YES) case CODE_: pc += 2; if (YES) { at = o[1]; goto jump; } left += 2; continue;
 
 	if (sn.apu.cpu.stopped) {		/* rounds of two cycles */
@@ -871,6 +995,24 @@ static int whole(uint32_t limit)
 		IN_MEMORY(0x0c, 3, at = ABS)
 		IN_MEMORY(0x1b, 2, at = page | ((o[1] + x) & 0xff))
 		SHIFTS(0x1c, 1, , v = a, a = v)
+		CARRY(0x0a, 1, c |= v) CARRY(0x2a, 1, c |= v ^ 1) CARRY(0x4a, 0, c &= v) CARRY(0x6a, 0, c &= v ^ 1)
+		CARRY(0x8a, 1, c ^= v) CARRY(0xaa, 0, c = v)
+		case 0xca: w = ABS >> 13; at = ABS & 0x1fff; PLACE_PORT(at); GET(v, at, 2); PUT(at, (v & ~(1u << w)) | c << w); NEXT(3);
+		case 0xea: w = ABS >> 13; at = ABS & 0x1fff; PLACE_PORT(at); GET(v, at, 1); PUT(at, v ^ 1u << w); NEXT(3);
+		case 0x9e:						/* DIV: see sdiv() */
+			v = y << 8 | a;
+			w = x << 9;
+			p = (p & ~(uint32_t)(SH | SV)) | ((x & 15) <= (y & 15) ? SH : 0);
+			for (int i = 0; i < 9; i++) {
+				v = (v << 1 | v >> 16) & 0x1ffff;
+				v ^= v >= w;
+				if (v & 1)
+					v = (v - w) & 0x1ffff;
+			}
+			nz = a = v & 0xff;
+			y = v >> 9;
+			p |= v & 0x100 ? SV : 0;
+			NEXT(1);
 		BIT(0) BIT(1) BIT(2) BIT(3) BIT(4) BIT(5) BIT(6) BIT(7)
 
 		/* loads and stores of X and Y */
@@ -1210,7 +1352,7 @@ void apu_new(void)
 {
 	target = heard = ticked = counted = quiet = sn.apu.clock;
 	changed = 1;
-	said_first = said_end = 0;
+	said_first = said_end = later_first = later_end = 0;
 	memcpy(newest, sn.apu.out, 4);
 	for (int i = 0; i < 256; i++) {
 		weights[i].by[0] = weight[255 - i];

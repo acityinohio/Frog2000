@@ -24,7 +24,6 @@ OUT = os.environ.get("OUT", TOP + "/build/snes-new") + "/cost"
 QEMU = os.environ.get("QEMU_PREFIX", TOP + "/build/in/qemu-pr/inst")
 CROSS = TOP + "/build/in/toolchain/mipsel-unknown-linux-uclibc/bin/mipsel-unknown-linux-uclibc-"
 FLAGS = "-O2 -EL -march=mips32 -mtune=mips32 -mabi=32 -msoft-float -G0 -mabicalls -fPIC -fomit-frame-pointer -ffast-math -fno-strict-aliasing".split()
-ALONE = ["-ffunction-sections", "-falign-functions=16"]          # as build.sh, for the order of the functions
 PARTS = {"machine": "processor", "cart": "processor", "round": "processor", "apu": "sound", "dsp": "sound", "sound": "sound", "ppu": "picture", "painter": "picture",
          "ppu_ports": "processor", "libretro": "picture"}
 SOUND = r"_?_?(sig)?(long|set)jmp|__sigsetjmp.*|__sigjmp_save|__udivdi3|__umoddi3"  # of the C library, asked for by apu.c
@@ -43,7 +42,7 @@ def build(cpu):
     more, objects, part = ["-DCPU_ASM", "-DPAINTER", "-DPAINTER_ASM", "-DFAST_SOUND"] if cpu == "asm" else [], [], {}
     if cpu == "asm":
         with open(d + "/cpu_mips.S", "w") as f:
-            f.write(run("python3", SRC + "/cpu_mips.py", d + "/cpu_mips_regs.h"))
+            f.write(run("python3", SRC + "/cpu_mips.py", d + "/cpu_mips_regs.h", SRC + "/layout/places.txt"))
         run(CROSS + "gcc", *FLAGS, "-c", d + "/cpu_mips.S", "-o", d + "/cpu_mips.o")
         run(CROSS + "gcc", *FLAGS, "-c", SRC + "/painter_mips.S", "-o", d + "/painter_mips.o")
         objects += [d + "/cpu_mips.o", d + "/painter_mips.o"]
@@ -54,7 +53,11 @@ def build(cpu):
     for n in [f"{SRC}/{p}.c" for p in PARTS if p not in (("ppu", "apu", "dsp") if cpu == "asm" else ("painter", "sound", "round"))] + [TOP + "/tools/pr-run.c", TOP + "/lib/src/frog_coreopts.c"]:
         name = os.path.basename(n)[:-2]
         objects.append(f"{d}/{name}.o")
-        run(CROSS + "gcc", *FLAGS, *more, *(ALONE if cpu == "asm" and name in PARTS else []), "-w", '-DPR_CORE="snes-new"', *inc, "-c", n, "-o", objects[-1])
+        flags = [*FLAGS, *more, "-w", '-DPR_CORE="snes-new"', *inc]
+        if cpu == "asm" and name in PARTS:          # as build.sh, for the order of the functions
+            run("env", "X=" + CROSS, "sh", SRC + "/layout/cc.sh", objects[-1], n, *flags)
+        else:
+            run(CROSS + "gcc", *flags, "-c", n, "-o", objects[-1])
         for m in re.finditer(r"^\w+ [tT] (\S+)$", run(CROSS + "nm", objects[-1]), re.M):
             part[m[1]] = PARTS.get(name, "other")
     wrap = "-Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime"

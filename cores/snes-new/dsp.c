@@ -50,16 +50,22 @@ static unsigned word(unsigned a)
 	return sn.apu.ram[a & 0xffff] | (unsigned)sn.apu.ram[(a + 1) & 0xffff] << 8;
 }
 
-/* ---------------------------------------------------------------- a voice */
-
 #ifndef SAMPLE				/* a byte of a sample; sound.c may have to look further */
 #define SAMPLE(A) sn.apu.ram[(A) & 0xffff]
 #endif
+/* where a sample begins (0) or goes on when it is over (2) */
+static uint16_t begins_at(int n, unsigned which)
+{
+	unsigned a = sn.dsp.reg[DIR] * 256u + sn.dsp.reg[n * 16 + SRCN] * 4u + which;
+
+	return (uint16_t)(SAMPLE(a) | SAMPLE(a + 1) << 8);
+}
+
+/* ---------------------------------------------------------------- a voice */
 
 /* the next four samples */
 static void decode(voice_t *v, int n)
 {
-	const uint8_t *r = &sn.dsp.reg[n * 16];
 	int head = SAMPLE(v->block), shift = head >> 4;
 	unsigned two;
 
@@ -89,7 +95,7 @@ static void decode(voice_t *v, int n)
 		v->part = 0;
 		v->block = (uint16_t)(v->block + 9);
 		if (head & 1)
-			v->block = (uint16_t)word(sn.dsp.reg[DIR] * 256u + r[SRCN] * 4u + 2);
+			v->block = begins_at(n, 2);
 	}
 }
 
@@ -159,7 +165,7 @@ static void voice(int n)
 	if (v->start) {					/* five samples without sound */
 		v->start--;
 		if (v->start == 4) {
-			v->block = (uint16_t)word(sn.dsp.reg[DIR] * 256u + r[SRCN] * 4u);
+			v->block = begins_at(n, 0);
 			v->part = 0;
 			v->at = 0;
 		} else if (v->start < 2)

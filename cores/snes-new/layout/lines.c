@@ -5,6 +5,8 @@
  *
  *   frame=HEX   the address of pr_frame(), which is called before each picture
  *   out=FILE    where to
+ *   tables=HEX,end=HEX   the 65816 runs from a copy behind the end of the program, 256 KiB at a round address: this is where
+ *               it was copied from, and the end
  *   skip=N      pictures before; then this one and the 7th after it are written, with 0xffffffff before each (some games
  *               do other work in every second picture)
  */
@@ -16,7 +18,7 @@
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
-static uint32_t frame_at, last, buf[65536];
+static uint32_t frame_at, tables, program_end = 0xffffffff, last, buf[65536];
 static long frames, skip = 4;
 static size_t n;
 static FILE *out;
@@ -53,6 +55,11 @@ static void translated(qemu_plugin_id_t id, struct qemu_plugin_tb *tb)
 	uint32_t from = (uint32_t)qemu_plugin_tb_vaddr(tb), to = from + 4 * (uint32_t)qemu_plugin_tb_n_insns(tb) - 1;
 
 	(void)id;
+	if (from >= program_end) {
+		to -= from;
+		from = tables + (from & 0x3ffff);
+		to += from;
+	}
 	if (from == frame_at)
 		qemu_plugin_register_vcpu_tb_exec_cb(tb, picture, QEMU_PLUGIN_CB_NO_REGS, NULL);
 	qemu_plugin_register_vcpu_tb_exec_cb(tb, block, QEMU_PLUGIN_CB_NO_REGS,
@@ -69,6 +76,8 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 	(void)info;
 	for (int i = 0; i < argc; i++) {
 		if (!strncmp(argv[i], "frame=", 6)) frame_at = (uint32_t)strtoul(argv[i] + 6, NULL, 16);
+		if (!strncmp(argv[i], "tables=", 7)) tables = (uint32_t)strtoul(argv[i] + 7, NULL, 16);
+		if (!strncmp(argv[i], "end=", 4)) program_end = (uint32_t)strtoul(argv[i] + 4, NULL, 16);
 		if (!strncmp(argv[i], "out=", 4)) out = fopen(argv[i] + 4, "wb");
 		if (!strncmp(argv[i], "skip=", 5)) skip = atol(argv[i] + 5);
 	}

@@ -3,7 +3,9 @@
  * place.c: looks for places of the core's functions in memory where they push each other out of the cache least.
  *
  *   place SECTIONS SECONDS SEED OUT TRACE...
- *   BEGIN=FILE place ...		begins with these places instead of those of the linker; SECONDS 0: only counts
+ *   BEGIN=FILE place ...		begins with these places instead of those of the linker; SECONDS 0: only counts all
+ *   PART=N place ...		looks only at every Nth piece of the traces: that many times as many tries.  A trace
+ *				that misses more than the others with the places of BEGIN counts more: it is a slow game
  *
  * SECTIONS: a line "ADDRESS SIZE NAME" (hex) for each function as it was linked; what is called other:... stays there.
  * TRACE: what lines.c wrote.  OUT: lines "NAME PLACE", the number of the first 16 bytes modulo 512.
@@ -85,11 +87,41 @@ static void needed(int l, int when)
 		t->when = grow(t->when, (size_t)(t->room = t->room ? t->room * 2 : 16) * sizeof(int));
 	t->when[t->n++] = when;
 }
-static void read_trace(const char *name)
+enum { PIECE = 16384 };
+static int part_of = 1;
+static int set_of(int l) { return (int)((line[l].fn < 0 ? line[l].off : fn[line[l].fn].place + line[l].off) % SETS); }
+static long trace_misses(const char *name)	/* of all of it, where the functions are now */
+{
+	static int way[SETS][2];
+	FILE *f = fopen(name, "rb");
+	uint32_t v;
+	long n = 0;
+
+	if (!f)
+		return 0;
+	memset(way, -1, sizeof(way));
+	while (fread(&v, 4, 1, f) == 1) {
+		int l, *w;
+
+		if (v == 0xffffffff)
+			continue;
+		l = line_of(v);
+		w = way[set_of(l)];
+		if (w[0] != l) {
+			n += w[1] != l;
+			w[1] = w[0];
+			w[0] = l;
+		}
+	}
+	fclose(f);
+	return n;
+}
+static void read_trace(const char *name, int often)
 {
 	FILE *f = fopen(name, "rb");
 	int a = -1;
 	uint32_t v;
+	long n = 0;
 
 	if (!f)
 		return;
@@ -98,6 +130,8 @@ static void read_trace(const char *name)
 		int l;
 
 		if (v == 0xffffffff)
+			continue;
+		if ((n++ / PIECE + part_of - traces % part_of) * often % part_of >= often)
 			continue;
 		l = line_of(v);
 		if (l == a)
@@ -175,7 +209,6 @@ static long count(int s)
 	}
 	return m;
 }
-static int set_of(int l) { return (int)((line[l].fn < 0 ? line[l].off : fn[line[l].fn].place + line[l].off) % SETS); }
 static void put(int l)
 {
 	int s = set_of(l);
@@ -190,7 +223,8 @@ static void count_all(void)
 {
 	memset(n_set, 0, sizeof(n_set));
 	for (int i = 0; i < lines; i++)
-		put(i);
+		if (line[i].n)
+			put(i);
 	total = 0;
 	for (int s = 0; s < SETS; s++)
 		total += misses[s] = count(s);
@@ -234,14 +268,16 @@ static double seconds(void)
 int main(int n, char **v)
 {
 	static uint32_t best_places[8192];
-	double most = n > 2 ? atof(v[2]) : 0, from = seconds(), part = 0, warm;
+	static long all[4096];
+	static int all_hot[8192], all_hots;
+	double sum = 0, squares = 0, most = n > 2 ? atof(v[2]) : 0, from = seconds(), part = 0, warm;
 	const char *begin = getenv("BEGIN");
 	char name[80];
 	long best, tries = 0;
 	unsigned a, b;
 	FILE *f;
 
-	if (n < 6 || !(f = fopen(v[1], "r"))) {
+	if (n < 6 || n > 4096 || !(f = fopen(v[1], "r"))) {
 		fprintf(stderr, "place SECTIONS SECONDS SEED OUT TRACE...\n");
 		return 2;
 	}
@@ -254,23 +290,49 @@ int main(int n, char **v)
 	}
 	fclose(f);
 	srand48(atol(v[3]));
-	for (int i = 5; i < n; i++)
-		read_trace(v[i]);
+	if (getenv("PART") && atoi(getenv("PART")) > 1)
+		part_of = atoi(getenv("PART"));
+	if (begin && (f = fopen(begin, "r"))) {
+		while (fscanf(f, "%79s %u", name, &a) == 2)
+			for (int i = 0; i < fns; i++)
+				if (!strcmp(fn[i].name, name))
+					fn[i].place = a;
+		fclose(f);
+	}
+	for (int i = 5; i < n; i++) {
+		double m = (double)(all[i] = trace_misses(v[i]));
+
+		sum += m;
+		squares += m * m;
+	}
 	if (!hots) {
 		fprintf(stderr, "place: nothing in the traces\n");
 		return 2;
 	}
-	count_all();
-	fprintf(stderr, "%d traces, %d functions; as linked %.0f misses a trace\n", traces, hots, (double)total / traces);
-	if (begin && (f = fopen(begin, "r"))) {
-		while (fscanf(f, "%79s %u", name, &a) == 2)
-			for (int i = 0; i < hots; i++)
-				if (!strcmp(fn[hot[i]].name, name))
-					fn[hot[i]].place = a;
-		fclose(f);
-		count_all();
-		fprintf(stderr, "with %s: %.0f\n", begin, (double)total / traces);
+	sum /= n - 5;
+	fprintf(stderr, "%d traces, %d functions, misses a trace: %.0f, root of the mean square: %.0f\n", n - 5, hots, sum, sqrt(squares / (n - 5)));
+	if (most <= 0)
+		return 0;
+	for (int i = 5; i < n; i++) {
+		int often = (int)((double)all[i] / sum * 2 + .5);
+
+		read_trace(v[i], part_of < 16 || often < 1 ? 1 : often > 8 ? 8 : often);
 	}
+	all_hots = hots;
+	memcpy(all_hot, hot, sizeof(hot));
+	hots = 0;
+	for (int i = 0; i < all_hots; i++) {		/* only what is in these pieces moves */
+		fn_t *x = fn + all_hot[i];
+		int k = 0;
+
+		for (int j = 0; j < x->n; j++)
+			if (line[x->line[j]].n)
+				x->line[k++] = x->line[j];
+		if ((x->n = k))
+			hot[hots++] = all_hot[i];
+	}
+	count_all();
+	fprintf(stderr, "of these pieces: %.0f\n", (double)total / traces);
 	best = total;
 	for (int i = 0; i < fns; i++)
 		best_places[i] = fn[i].place;
@@ -307,11 +369,10 @@ int main(int n, char **v)
 				misses[touched[i]] = before[touched[i]];
 		}
 	}
-	if (most > 0)
-		fprintf(stderr, "%ld tries: %.0f\n", tries, (double)best / traces);
+	fprintf(stderr, "%ld tries: %.0f\n", tries, (double)best / traces);
 	if (!(f = fopen(v[4], "w")))
 		return 2;
-	for (int i = 0; i < hots; i++)
-		fprintf(f, "%s %u\n", fn[hot[i]].name, best_places[hot[i]]);
+	for (int i = 0; i < all_hots; i++)
+		fprintf(f, "%s %u\n", fn[all_hot[i]].name, best_places[all_hot[i]]);
 	return fclose(f) != 0;
 }

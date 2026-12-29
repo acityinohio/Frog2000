@@ -203,7 +203,7 @@ def math():
     p = rnd.choice(ports)
     c.a24(0xaf, p) if rnd.random() < .2 else c.a16(rnd.choice([0xad, 0xad, 0xad, 0x6d, 0xcd]), p)
 def simple(short=False):                # one simple instruction; gives how many cycles, about
-    k = rnd.randint(0, 12)
+    k = 5 if short and rnd.random() < .2 else rnd.randint(0, 12)
     if k < 4: c(0xea); return 2
     if k == 4: c(0xeb); return 3
     if k == 5: c.width(rnd.randint(0, 1), c.x); return 3
@@ -229,9 +229,15 @@ def move():
 def dma():
     c.width(1, 0)
     c.a16(0x9c, 0x2181); c.a16(0x9c, 0x2182); c(0xa9, 1); c.a16(0x8d, 0x2183)
-    c(0xa9, rnd.choice([0, 1, 8])); c.a16(0x8d, 0x4370); c(0xa9, rnd.choice([0x22, 0x80, 0x80, 0x18])); c.a16(0x8d, 0x4371)
+    how, port = rnd.choice([(0, 0x22), (1, 0x22), (8, 0x22), (0, 0x80), (1, 0x80), (8, 0x80), (0, 0x18), (1, 0x18), (1, 0x18), (1, 0x18), (8, 0x18)])
+    c(0xa9, how); c.a16(0x8d, 0x4370); c(0xa9, port); c.a16(0x8d, 0x4371)
     c(0xa2, rnd.randint(0, 255), 0x80); c.a16(0x8e, 0x4372); c(0xa9, 0); c.a16(0x8d, 0x4374)
-    n = rnd.choice([1, 30, 700, 6000]); c(0xa2, n, n >> 8); c.a16(0x8e, 0x4375); c(0xa9, 0x80); c.a16(0x8d, 0x420b)
+    n = rnd.choice([1, 30, 700, 6000]); c(0xa2, n, n >> 8); c.a16(0x8e, 0x4375); c(0xa9, 0x80)
+    if rnd.random() < .4:               # another channel before it, and this one reads where nothing is: it gets the last byte
+        c(0xa2, 0, 0x50); c.a16(0x8e, 0x4372); c(0xa9, 0x80); c.a16(0x8d, 0x4371); c.a16(0x9c, 0x4370)
+        c(0xa9, rnd.choice([0, 1, 8, 16, 17])); c.a16(0x8d, 0x4360); c(0xa9, rnd.choice([0x22, 0x18])); c.a16(0x8d, 0x4361)
+        c(0xa2, rnd.randint(0, 255), 0x81); c.a16(0x8e, 0x4362); c.a16(0x9c, 0x4364); c(0xa2, rnd.randint(1, 200), 0); c.a16(0x8e, 0x4365); c(0xa9, 0xc0)
+    c.a16(0x8d, 0x420b)
 def switch():                           # when something happens changes
     c.width(1, c.x)
     k = rnd.randint(0, 6)
@@ -268,10 +274,12 @@ c.a16(0x9c, 0x2141); c.a16(0x9c, 0x2142); c(0xa9, 2); c.a16(0x8d, 0x2143); c(0x8
 
 first = dot()
 hdma = rnd.choice([0, 1, 3, 0x0f, 0x7f, rnd.randint(0, 127)])
+eight = rnd.random() < .15              # so much HDMA that it goes on over the end of the line
+if eight: hdma = 0xff
 tables = []
-for i in range(7):
+for i in range(7 + eight):
     port = rnd.choice([0x0d, 0x0f, 0x11, 0x21, 0x22, 0x26, 0x32, 0x05, 0x40, 0x31])
-    k = 0 if port == 0x40 else rnd.randint(0, 4); indirect = rnd.random() < .3
+    k = 0 if port == 0x40 else rnd.randint(3 * eight, 4); indirect = rnd.random() < .3
     unit = [1, 2, 2, 4, 4][k]
     t = bytearray(); left = 230
     if rnd.random() < .2: left = rnd.randint(1, 60)
@@ -283,14 +291,14 @@ for i in range(7):
     c(0xa9, k | (0x40 if indirect else 0)); c.a16(0x8d, 0x4300 + i * 16)
     c(0xa9, port); c.a16(0x8d, 0x4301 + i * 16)
     c.abs(0xa2, 't%d' % i); c.a16(0x8e, 0x4302 + i * 16); c(0xa9, 0x80); c.a16(0x8d, 0x4304 + i * 16); c.a16(0x8d, 0x4307 + i * 16)
-for a, v in ((0x2100, 15), (0x2105, rnd.randint(0, 7)), (0x212c, 0x1f), (0x210b, 0x11), (0x4207, first & 255), (0x4208, first >> 8), (0x4209, rnd.randint(0, 220)),
+for a, v in ((0x2100, 15), (0x2115, rnd.choice([0x80, 0x80, 0])), (0x2105, rnd.randint(0, 7)), (0x212c, 0x1f), (0x210b, 0x11), (0x4207, first & 255), (0x4208, first >> 8), (0x4209, rnd.randint(0, 220)),
              (0x420a, 0), (0x420d, rnd.randint(0, 1)), (0x420c, hdma), (0x4200, mode)):
     c(0xa9, v); c.a16(0x8d, a)
 c.width(0, 0); c(0xa9, page, page >> 8, 0x5b); c.width(1, 1); c(0x58)
 if fast: c(0x5c, len(c.b) + 4, (0x8000 + len(c.b) + 4) >> 8, 0x80)
 c.label('again')
 if fast: c(0x4b, 0xab)
-pieces = [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 2 + [ask_memory] * 5 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, dma] + [switch] * 5 + [aim] * 2
+pieces = [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 2 + [ask_memory] * 5 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2
 for _ in range(rnd.randint(30, 90)):
     if rnd.random() < .5: c.width(rnd.randint(0, 1), rnd.randint(0, 1))
     if rnd.random() < .2: c(0xea, 0xea)

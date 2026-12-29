@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""cpu_mips.py HEADER > cpu_mips.S: writes the fast 65816 in MIPS assembly, and the block of registers it shares with cpu_mips.h.
+"""cpu_mips.py HEADER [PLACES] > cpu_mips.S: writes the fast 65816 in MIPS assembly, and the block of registers it shares with cpu_mips.h.
 
 Written from the instruction tables of the W65C816S data sheet; what it does is compared with cpu.h, instruction by
 instruction (test/cpu_mips.c) and game by game (test/gate.sh).  No source of an emulator was read for it.
@@ -14,10 +14,13 @@ The design, made for a cache of 16 KiB in 2 ways where a miss costs as much as 8
 - One register counts the clocks down to the next thing that the processor could notice, NEAR clocks early; every
   instruction ends with that check.  From there on each instruction is only done here if the longest time it can take
   (TIME) ends before that thing.  So such things always happen in the C version.
+- What does not fit into 32 bytes goes on in a piece behind the table.  PLACES (layout/places.txt) says where in the cache
+  each piece lies, in lines "cpu_mips:NAME PLACE"; without it they come one after the other.
 - What is rare goes to C (cstep): decimal and emulation mode, BRK, RTI, block moves, a stack or a direct page that
   leaves the first 8 KiB of WRAM.  Such an instruction has changed nothing yet when it finds out.
 - A page that is not plain memory, and 16 bits that lie in two pages, go to C, too, but only for the access (io_...).
 """
+import os
 import sys
 
 R = dict(PC='$16', A='$17', B='$18', X='$19', Y='$20', NZ='$21', CF='$22', VF='$23', CY='$30',
@@ -382,6 +385,33 @@ def gen(m, op):
 class Out:
     def __init__(self):
         self.o = []
+        self.pieces = []            # behind the table: (name, lines)
+    def piece(self, name):          # what follows can lie anywhere
+        self.pieces.append((name, []))
+        self.front, self.o = getattr(self, 'front', None) or self.o, self.pieces[-1][1]
+    def put_pieces(self, table, want):
+        """behind the table there is room for three times 8 KiB: first those that have a place, then the others in the gaps"""
+        self.o, self.front = self.front or self.o, None
+        size = {n: (sum(4 for s in ls if s[0] == '\t' and s[1] != '.') + 15) // 16 for n, ls in self.pieces}
+        for hot in ((1, 0), (0,)):              # the second time only if the gaps are too small
+            free, at = [True] * 1536, {}
+            for h in hot:
+                for n, _ in self.pieces:
+                    if n in at or (h and n not in want):
+                        continue
+                    for p in range(want[n] % 512, 1536, 512) if h else range(1536):
+                        if p + size[n] <= 1536 and all(free[p:p + size[n]]):
+                            at[n] = p
+                            free[p:p + size[n]] = [False] * size[n]
+                            break
+            if len(at) == len(self.pieces):
+                break
+        for n, ls in sorted(self.pieces, key=lambda x: at[x[0]]):
+            self.raw('\t.org %s + %d' % (table, 8192 + 16 * at[n]))
+            self.raw('\t.type %s,@function\n%s:' % (n, n))
+            self.o += ls
+            self.raw('\t.size %s, .-%s' % (n, n))
+        self.pieces = []
     def line(self, s):
         lab = ''
         if s[:2] in ('1:', '2:'):
@@ -447,11 +477,9 @@ def emit_mode(out, m, stats):
             out.line(s)
         out.raw('\tb ' + dup[text])
         out.line(slot)
-    out.raw('\t.p2align 5')
-    out.raw('\t.org table_%d + 8192' % m.k)
     for op in [o for o in HOT if o in rest] + [o for o in rest if o not in HOT]:
         lab, ls = rest[op]
-        out.raw(lab + ':')
+        out.piece(lab)
         for s in ls:
             out.line(s)
 
@@ -460,7 +488,10 @@ SAVED = ['SP', 'T', 'MR', 'DB', 'DP', 'C2', 'C3', 'CD', 'CW', 'CI', 'CY']
 def emit_shared(out, g):
     L = out.line
     def lab(s):
-        out.raw('%s_%d:' % (s, g))
+        if out.o[-2].split()[0] in ('b', 'jr'):     # nothing runs on into this one
+            out.piece('%s_%d' % (s, g))
+        else:
+            out.raw('%s_%d:' % (s, g))
     fake = Mode(g << 2)
     lab('nt')                           # a branch that is not taken
     L('subu CY,CY,C2')
@@ -646,6 +677,10 @@ def emit_shared(out, g):
 
 def main():
     out, stats = Out(), {}
+    want = {}
+    if len(sys.argv) > 2:
+        with open(sys.argv[2]) as f:
+            want = {l.split()[0][9:]: int(l.split()[1]) for l in f if l.startswith('cpu_mips:')}
     out.raw('/* made by cpu_mips.py */\n\t.set noreorder\n\t.set noat\n\t.set nomacro\n\t.set mips32r2\n\t.section .text.cpu_mips,"ax",@progbits')
     out.raw('\t.p2align %d\n\t.globl cpu_mips_tables\ncpu_mips_tables:' % STRIDE)
     for k in range(8):
@@ -653,7 +688,8 @@ def main():
         if k % 4 == 1:
             emit_shared(out, k >> 2)
         if k == 1:
-            out.raw('\t.globl cpu_mips_run\n\t.type cpu_mips_run,@function\ncpu_mips_run:')
+            out.front.append('\t.globl cpu_mips_run')
+            out.piece('cpu_mips_run')
             out.line('addiu sp,sp,-80')
             for i in range(9):
                 out.line('sw $%d,%d(sp)' % (16 + i if i < 8 else 30, 32 + 4 * i))
@@ -661,7 +697,7 @@ def main():
             out.line('sw $28,72(sp)')
             out.line('b enter')
             out.line('move ST,$4')
-            out.raw('\t.size cpu_mips_run, .-cpu_mips_run')
+        out.put_pieces('table_%d' % k, want)
     out.raw('\t.globl cpu_mips_end\ncpu_mips_end:')
     print('\n'.join(out.o))
     with open(sys.argv[1], 'w') as f:
@@ -669,5 +705,5 @@ def main():
         for k, v in OFF.items():
             f.write('\tuint32_t %s;\n' % k.lower())
         f.write('};\nenum { CPU_STRIDE = %d, CPU_SLOW_D = %d };\n' % (STRIDE, SLOW_D))
-    assert len(sys.argv) == 2 or not print('\n'.join('%d %02x %d' % (*k, v) for k, v in sorted(stats.items())), file=sys.stderr)
+    assert not os.environ.get('SIZES') or not print('\n'.join('%d %02x %d' % (*k, v) for k, v in sorted(stats.items())), file=sys.stderr)
 main()

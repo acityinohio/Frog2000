@@ -28,7 +28,9 @@
 
 /* numbers of what can change between two lines: 00-33 like the register, but with the value it has in sn */
 enum { SCROLL = 0x0d, MATRIX = 0x1b, FIXED = 0x32, SCROLL7 = 0x34, FIRST = 0x36, VALUES = 0x37, COLOUR = 0x100 };
-#define MARK 0x8000u			/* bit 15 of a colour: takes part in the math; of the second screen: may be halved */
+/* Colours that are mixed later lie as the console wants them, red 11-15, green 6-10, blue 0-4.  Bit 5 is free: */
+#define MARK 0x20u			/* takes part in the math; of the second screen: may be halved */
+#define THERE 0x8000u			/* of a number of a colour: there is a dot here */
 #define LOG 8192
 #define MIXED 4				/* lines in a block when two screens are mixed */
 #define PITCH 256
@@ -47,12 +49,13 @@ typedef struct {
 typedef struct { uint32_t w[34]; int all, none; } vis_t;	/* w[1..32]: where to draw; everywhere, nowhere */
 typedef struct { int16_t x, y; uint8_t w, h, pri, pal, flip; uint16_t tile; } sprite_t;
 
-/* the colours are kept in 6 sets: 0 finished, 1 finished with the math of the fixed colour, 2 as in the palette with MARK,
- * 3 without; 4 and 5 give the number of the colour instead, | MARK, and 5 | 2000h: the priority of a tile */
+/* the colours are kept in 6 sets: 0 finished, 1 finished with the math of the fixed colour, 2 to be mixed, with MARK,
+ * 3 without; 4 and 5 give the number of the colour instead, | THERE, and 5 | 2000h: the priority of a tile */
 enum { PLAIN, MATH, WITH, WITHOUT, NUMBER, SETS = 6 };
 
 static struct painter {
 	uint32_t pair[4][8 * 256];	/* two dots of 4 bits -> their two colours, for the 8 palettes of the backgrounds */
+	uint16_t dim[2048];		/* brightness for mixed colours: red and green together, and at 1024 blue; at a round address */
 	uint16_t pal[SETS][256];
 	uint16_t two[SETS][32 * 16];	/* the palettes of 4 colours, each with room for 16 */
 	uint16_t direct[SETS][8 * 256];
@@ -80,6 +83,11 @@ uint8_t snes_blind, snes_wide, snes_alone;
 uint8_t painter_waits;			/* lines are noted and not drawn */
 
 static uint32_t R[VALUES], now[VALUES];	/* values while it draws, and at the end of the list */
+/* what may be another one in each line of a block; R has those of the first line */
+typedef struct { uint16_t scroll[8], m7[6], scroll7[2], back; } own_t;
+static own_t own[8];
+static uint8_t own_of[8];		/* line of the block -> its own values */
+static int owns;			/* how many there are */
 static uint32_t logged;
 static uint16_t mark[241];		/* how much of the list counts for a line */
 static uint8_t mosaic_line[241];
@@ -136,21 +144,37 @@ static void draw_items8(const item_t *it, int n, int rows, uint16_t *to, int fro
 			}
 	}
 }
-/* 256 dots of mode 7.  x, y: 10 bits before the point, at the top of the word; k: step of x, step of y, map, dots, palette */
+/* dots of mode 7.  x, y: 10 bits before the point, at the top of the word; k: step of x, step of y, map, dots, palette, how
+ * many, a multiple of 4 and not 0 */
 static void m7_line(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k)
 {
 	const uint8_t *map = at(uint8_t, k[2]), *pix = at(uint8_t, k[3]);
 	const uint16_t *pal = at(uint16_t, k[4]);
 
-	for (int i = 0; i < 256; i++, x += k[0], y += k[1])
+	for (uint32_t i = 0; i < k[5]; i++, x += k[0], y += k[1])
 		*to++ = pal[pix[(uint32_t)map[y >> 25 << 7 | x >> 25] << 6 | (y >> 22 & 7) << 3 | (x >> 22 & 7)]];
 }
+static void m7_over(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k)	/* what is there stays where the dot is 0 */
+{
+	const uint8_t *map = at(uint8_t, k[2]), *pix = at(uint8_t, k[3]);
+	const uint16_t *pal = at(uint16_t, k[4]);
+
+	for (uint32_t i = 0; i < k[5]; i++, x += k[0], y += k[1], to++) {
+		uint32_t c = pix[(uint32_t)map[y >> 25 << 7 | x >> 25] << 6 | (y >> 22 & 7) << 3 | (x >> 22 & 7)];
+
+		if (c)
+			*to = pal[c];
+	}
+}
 #define m7_line_flat m7_line
+#define m7_over_flat m7_over
 #else
 extern void draw_items(const item_t *it, int n, int rows, uint16_t *to, int from);
 extern void draw_items8(const item_t *it, int n, int rows, uint16_t *to, int from);
 extern void m7_line(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k);
 extern void m7_line_flat(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k);	/* the same if k[1] is 0 */
+extern void m7_over(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k);
+extern void m7_over_flat(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k);
 #endif
 
 /* ---------------------------------------------------------------- tiles */
@@ -212,9 +236,13 @@ static uint16_t finish(uint32_t c)	/* brightness, and the order of the console *
 
 	return (uint16_t)(s[c & 31] >> 1 << 11 | s[c >> 5 & 31] << 5 | s[c >> 10 & 31] >> 1);
 }
+static uint16_t to_mix(uint32_t c)	/* without brightness */
+{
+	return (uint16_t)((c & 31) << 11 | (c & 0x3e0) << 1 | (c >> 10 & 31));
+}
 static uint16_t in_set(int k, uint32_t c)
 {
-	return (uint16_t)(k < WITH ? steps[k][0][c & 31] | steps[k][1][c >> 5 & 31] | steps[k][2][c >> 10] : k == WITH ? c | MARK : c);
+	return (uint16_t)(k < WITH ? steps[k][0][c & 31] | steps[k][1][c >> 5 & 31] | steps[k][2][c >> 10] : k == WITH ? to_mix(c) | MARK : to_mix(c));
 }
 static void one_colour(int k, uint32_t i)
 {
@@ -248,7 +276,7 @@ static void need_set(int k)
 	for (uint32_t i = 128; i < 256; i++)
 		W.pal[k][i] = in_set(k, cg[i]);
 	set_ok |= 1u << k;
-	direct_ok &= ~(1u << k);
+	direct_ok &= ~(0x101u << k);
 	if (pair_ok[k]) {		/* lists of items may lead to them */
 		pair_ok[k] = 0;
 		layer_gen = ++gen;
@@ -260,13 +288,15 @@ static uint32_t direct(uint32_t c, uint32_t p)	/* BBGGGRRR and three lower bits 
 }
 static void need_direct(int k)
 {
-	if (direct_ok >> k & 1)
+	uint32_t whole = (R[5] & 7) != 7;	/* mode 7 has only the first of the 8 palettes */
+
+	if (direct_ok >> (k + 8 * (int)whole) & 1)
 		return;
-	for (uint32_t i = 0; i < 8 * 256; i++)
-		W.direct[k][i] = k >= NUMBER ? (uint16_t)(MARK | (uint32_t)(k - NUMBER) << 13 | i) : in_set(k, direct(i & 255, i >> 8));
+	for (uint32_t i = 0; i < (whole ? 8 * 256 : 256); i++)
+		W.direct[k][i] = k >= NUMBER ? (uint16_t)(THERE | (uint32_t)(k - NUMBER) << 13 | i) : in_set(k, direct(i & 255, i >> 8));
 	if (k >= NUMBER)
 		W.direct[k][0] = 0;	/* mode 7: nothing here */
-	direct_ok |= 1u << k;
+	direct_ok |= (whole ? 0x101u : 1u) << k;
 }
 static void make_pairs(int k, uint32_t p)
 {
@@ -285,6 +315,8 @@ static void make_pairs(int k, uint32_t p)
 static void new_colour(uint32_t i, uint32_t c)
 {
 	cg[i] = (uint16_t)c;
+	if (!i)
+		return;			/* the colour behind all; no tile uses it */
 	for (int k = 0; k < NUMBER; k++) {
 		uint32_t *o = W.pair[k] + (i & ~15u) * 16;
 
@@ -389,10 +421,10 @@ static const uint16_t *palettes(int layer, unsigned depth, int k)
 	}
 	return W.pal[k];
 }
-/* the items of the row of tiles that has line bgy of the layer */
-static void bg_items(rowlist_t *li, int layer, unsigned depth, uint32_t bgy, int k, const uint16_t *pal, const vis_t *v)
+/* the items of the row of tiles that has line bgy of the layer; hofs: its first dot */
+static void bg_items(rowlist_t *li, int layer, unsigned depth, uint32_t hofs, uint32_t bgy, int k, const uint16_t *pal, const vis_t *v)
 {
-	uint32_t sc = R[7 + layer], hofs = R[SCROLL + 2 * layer] & 1023;
+	uint32_t sc = R[7 + layer];
 	uint32_t big = R[5] >> (4 + layer) & 1, sh = 3 + big;
 	uint32_t row = bgy >> sh & 31, base = (sc & 0xfc) << 9, other = sc & 1 ? 0x400 : 0;
 	const uint16_t *map;
@@ -467,19 +499,28 @@ static void bg_edges(rowlist_t *li, uint32_t fine)
 }
 static void draw_bg(uint16_t *dst, int line, int rows, int layer, unsigned depth, int pri, int sub, int k)
 {
-	uint32_t bgy = (R[SCROLL + 1 + 2 * layer] + (uint32_t)line) & 1023, n, hofs = R[SCROLL + 2 * layer] & 1023;
+	uint32_t n;
 	const uint16_t *pal = palettes(layer, depth, k);
 	const vis_t *v = &vis[sub][layer];
 
-	for (int r = 0; r < rows; r += (int)n, bgy = (bgy + n) & 1023) {	/* one or two rows of tiles */
+	for (int r = 0; r < rows; r += (int)n) {	/* one or two rows of tiles, or more if the layer moves between the lines */
+		const uint16_t *at = own[own_of[r]].scroll + 2 * layer;
+		uint32_t bgy = (at[1] + (uint32_t)(line + r)) & 1023, hofs = at[0] & 1023;
 		rowlist_t *li = &W.lists[sub][layer][bgy >> 3 & 1];
 
 		n = 8 - (bgy & 7);
 		if (n > (uint32_t)(rows - r))
 			n = (uint32_t)(rows - r);
+		if (owns > 1)
+			for (uint32_t i = 1; i < n; i++) {
+				const uint16_t *next = own[own_of[r + (int)i]].scroll + 2 * layer;
+
+				if (next[0] != at[0] || next[1] != at[1])
+					n = i;
+			}
 		if (li->row != bgy >> 3 || li->col != hofs >> 3 || li->layer_gen != layer_gen || li->vis_gen != win_gen ||
 		    li->pal != adr(pal) || (li->fine != (hofs & 7) && !v->all)) {
-			bg_items(li, layer, depth, bgy, k, pal, v);
+			bg_items(li, layer, depth, hofs, bgy, k, pal, v);
 			li->row = bgy >> 3;
 			li->col = hofs >> 3;
 			li->layer_gen = layer_gen;
@@ -646,7 +687,7 @@ static void draw_sprites(uint16_t *dst, int line, int rows, int pri, int plain, 
 }
 
 /* ---------------------------------------------------------------- line by line: numbers of colours
- * MARK | priority << 13 | number, or 0: nothing here */
+ * THERE | priority << 13 | number, or 0: nothing here */
 
 static uint16_t number[5][2][256];
 static const uint16_t *seen[5][2];	/* [layer][what the second screen sees, the main screen]: in number, or in room */
@@ -691,7 +732,7 @@ static void number_sprites(int line)	/* as ppu.c does it */
 			w = W.t4[q * 8 + (row & 7)];
 			if (s->flip & 1)
 				w = turned(w);
-			k = MARK | (uint32_t)s->pri << 13 | (128u + s->pal * 16u);
+			k = THERE | (uint32_t)s->pri << 13 | (128u + s->pal * 16u);
 			for (int p = x; w; w >>= 4, p++)
 				if (w & 15 && p >= 0 && p < 256)
 					o[p] = (uint16_t)(k | (w & 15));
@@ -755,7 +796,7 @@ static void number_bg(int layer, unsigned depth, int line)
 		if (e & 0x8000)
 			row ^= h - 1;
 		k = e >> 10 & 7;
-		k = MARK | (e & 0x2000) | (is_direct ? k << 8 : depth == 8 ? 0 : depth == 4 ? k << 4 : k * 4 + (mode ? 0 : (uint32_t)layer * 32));
+		k = THERE | (e & 0x2000) | (is_direct ? k << 8 : depth == 8 ? 0 : depth == 4 ? k << 4 : k * 4 + (mode ? 0 : (uint32_t)layer * 32));
 		for (uint32_t part = 0; part <= hires; part++, x += 8, o += 8) {
 			uint32_t col = (x & (w - 1)) >> 3, t, a, b = 0;
 
@@ -833,24 +874,30 @@ static void mode7_memory(void)
 	if (!memory7_new)
 		return;
 	memory7_new = 0;
-	for (uint32_t i = 0; i < 1024; i++) {
+	for (uint32_t i = 0; i < 512; i++) {
 		const uint8_t *v = sn.vram + i * 64;
 
 		if (!W.m7old[i])
 			continue;
 		W.m7old[i] = 0;
-		for (uint32_t j = i * 32; j < i * 32 + 32 && j < 16384; j++, v += 2) {
-			W.m7map[j] = v[0];
-			W.m7pix[j] = v[1];
+		for (uint32_t j = i * 32; j < i * 32 + 32; j += 4, v += 8) {	/* a store of a byte costs as much as one of a word */
+			uint32_t a, b, map, pix;
+
+			memcpy(&a, __builtin_assume_aligned(v, 4), 4);
+			memcpy(&b, __builtin_assume_aligned(v + 4, 4), 4);
+			map = (a & 0xff) | (a >> 8 & 0xff00) | (b & 0xff) << 16 | (b & 0xff0000) << 8;
+			pix = (a >> 8 & 0xff) | (a >> 16 & 0xff00) | (b & 0xff00) << 8 | (b & 0xff000000);
+			memcpy(__builtin_assume_aligned(W.m7map + j, 4), &map, 4);
+			memcpy(__builtin_assume_aligned(W.m7pix + j, 4), &pix, 4);
 		}
 	}
 }
 typedef struct { int x, y, dx, dy; } turn_t;
-static turn_t mode7_start(int y)
+static turn_t mode7_start(int y, const own_t *w)
 {
-	int a = (int16_t)R[MATRIX], b = (int16_t)R[MATRIX + 1], c = (int16_t)R[MATRIX + 2], d = (int16_t)R[MATRIX + 3];
-	int cx = (int16_t)R[MATRIX + 4], cy = (int16_t)R[MATRIX + 5];
-	int ox = cut13((int16_t)R[SCROLL7] - cx), oy = cut13((int16_t)R[SCROLL7 + 1] - cy);
+	int a = (int16_t)w->m7[0], b = (int16_t)w->m7[1], c = (int16_t)w->m7[2], d = (int16_t)w->m7[3];
+	int cx = (int16_t)w->m7[4], cy = (int16_t)w->m7[5];
+	int ox = cut13((int16_t)w->scroll7[0] - cx), oy = cut13((int16_t)w->scroll7[1] - cy);
 	turn_t t = { 0, 0, a, c };
 
 	if (R[0x1a] & 2)
@@ -870,38 +917,80 @@ static int mode7_inside(turn_t t)
 {
 	return !((t.x | t.y | (t.x + 255 * t.dx) | (t.y + 255 * t.dy)) >> 8 & ~1023);
 }
-static void mode7_draw(uint16_t *to, turn_t t, const uint16_t *pal)
+/* which of the dots from..to-1 lie in 0..1023 in one direction */
+static void mode7_span(int at, int step, int *from, int *to)
 {
-	uint32_t k[5] = { (uint32_t)t.dx << 14, (uint32_t)t.dy << 14, adr(W.m7map), adr(W.m7pix), adr(pal) };
+	int first = 0, end;
 
-	if (t.dy)
-		m7_line(to, (uint32_t)t.x << 14, (uint32_t)t.y << 14, k);
-	else
-		m7_line_flat(to, (uint32_t)t.x << 14, (uint32_t)t.y << 14, k);
+	if (step < 0) {				/* seen from the other side */
+		at = 0x3ffff - at;
+		step = -step;
+	}
+	if (!step)
+		end = at >= 0 && at < 0x40000 ? 256 : 0;
+	else {
+		end = at < 0x40000 ? (0x40000 - at + step - 1) / step : 0;
+		if (at < 0)
+			first = (step - 1 - at) / step;
+	}
+	if (first > *from)
+		*from = first;
+	if (end < *to)
+		*to = end;
+}
+/* the dots from..to-1 one by one, without the map: tile 0, or nothing */
+static void mode7_outside(uint16_t *o, turn_t t, const uint16_t *pal, int over, int from, int to)
+{
+	for (int i = from; i < to; i++) {
+		uint32_t c = R[0x1a] & 0x40 ? W.m7pix[((t.y + i * t.dy) >> 8 & 7) * 8 + ((t.x + i * t.dx) >> 8 & 7)] : 0;
+
+		if (c || !over)
+			o[i] = pal[c];
+	}
+}
+/* over: dots 0 leave what is there; else pal[0] is drawn for them */
+static void mode7_draw(uint16_t *o, turn_t t, const uint16_t *pal, int over)
+{
+	uint32_t k[6] = { (uint32_t)t.dx << 14, (uint32_t)t.dy << 14, adr(W.m7map), adr(W.m7pix), adr(pal), 0 };
+	int from = 0, to = 256;
+
+	if (R[0x1a] & 0x80 && !mode7_inside(t)) {
+		mode7_span(t.x, t.dx, &from, &to);
+		mode7_span(t.y, t.dy, &from, &to);
+		if (from >= to)
+			from = to = 256;
+		if (!over || R[0x1a] & 0x40) {
+			mode7_outside(o, t, pal, over, 0, from);
+			mode7_outside(o, t, pal, over, to, 256);
+		}
+	}
+	for (; from < to && (to - from) & 3; from++) {	/* the loops do 4 at a time */
+		uint32_t x = (uint32_t)(t.x + from * t.dx) >> 8, y = (uint32_t)(t.y + from * t.dy) >> 8;
+		uint32_t c = W.m7pix[W.m7map[(y >> 3 & 127) * 128 + (x >> 3 & 127)] * 64 + (y & 7) * 8 + (x & 7)];
+
+		if (c || !over)
+			o[from] = pal[c];
+	}
+	if (from == to)
+		return;
+	k[5] = (uint32_t)(to - from);
+	(t.dy ? over ? m7_over : m7_line : over ? m7_over_flat : m7_line_flat)
+		(o + from, (uint32_t)(t.x + from * t.dx) << 14, (uint32_t)(t.y + from * t.dy) << 14, k);
 }
 /* layer 1 takes the highest bit of a dot as its priority */
 static void number_mode7(int layer, int line)
 {
 	uint32_t size = (R[6] >> 4) + 1;
 	uint16_t *o = number[layer][1];
-	turn_t t = mode7_start(R[6] & 1 ? mosaic_line[line] : line);
+	turn_t t = mode7_start(R[6] & 1 ? mosaic_line[line] : line, own);
 	const uint16_t *pal = palettes(0, layer ? 4 : 8, NUMBER);
 
 	same[layer].gen = 0;
 
-	if (!(R[0x1a] & 0x80) || mode7_inside(t))
-		mode7_draw(o, t, pal);
-	else
-		for (int i = 0; i < 256; i++, t.x += t.dx, t.y += t.dy) {
-			uint32_t x = (uint32_t)(t.x >> 8), y = (uint32_t)(t.y >> 8), tile = W.m7map[(y >> 3 & 127) * 128 + (x >> 3 & 127)];
-
-			if ((x | y) & ~1023u)
-				tile = R[0x1a] & 0x40 ? 0 : 256;	/* nothing outside */
-			o[i] = tile < 256 ? pal[W.m7pix[tile * 64 + (y & 7) * 8 + (x & 7)]] : 0;
-		}
+	mode7_draw(o, t, pal, 0);
 	if (layer)
 		for (int i = 0; i < 256; i++)
-			o[i] = (uint16_t)(o[i] & 127 ? MARK | (o[i] & 128) << 6 | (o[i] & 127) : 0);
+			o[i] = (uint16_t)(o[i] & 127 ? THERE | (o[i] & 128) << 6 | (o[i] & 127) : 0);
 	if (R[6] >> layer & 1)
 		for (uint32_t i = 0, left = 0, last = 0; i < 256; i++) {
 			if (!left--) {
@@ -922,7 +1011,7 @@ static const order_t order_1h[] = { {2,0}, {4,0}, {4,1}, {1,0}, {0,0}, {4,2}, {1
 static const order_t order_2[] = { {1,0}, {4,0}, {0,0}, {4,1}, {1,1}, {4,2}, {0,1}, {4,3}, {9,0} };
 
 static uint32_t numbered;		/* layers that are drawn from number[] */
-static int whole7;			/* mode 7: there is nothing behind the first layer but one colour */
+static int whole7;			/* mode 7: there is nothing behind the first layer but the colour behind all */
 
 static void fill(uint16_t *to, int n, uint32_t c)
 {
@@ -931,8 +1020,9 @@ static void fill(uint16_t *to, int n, uint32_t c)
 	for (c |= c << 16; d != end; d += 8)
 		d[0] = d[1] = d[2] = d[3] = d[4] = d[5] = d[6] = d[7] = c;
 }
-/* plain, math: the sets for layers without and with colour math; back: the colour behind all */
-static void screen(uint16_t *dst, int line, int rows, uint32_t on, int sub, int plain, int math, uint32_t with, uint32_t back)
+static uint16_t behind[8];		/* the colour behind all, for each of own */
+/* plain, math: the sets for layers without and with colour math */
+static void screen(uint16_t *dst, int line, int rows, uint32_t on, int sub, int plain, int math, uint32_t with)
 {
 	uint32_t mode = R[5] & 7;
 
@@ -940,7 +1030,11 @@ static void screen(uint16_t *dst, int line, int rows, uint32_t on, int sub, int 
 	need_set(math);
 	visible(sub);
 	if (!whole7 || !(on & 1) || vis[sub][0].none)
-		fill(dst, rows * 256, back);
+		for (int r = 0, n; r < rows; r += n) {
+			for (n = owns > 1 ? 1 : rows; r + n < rows && behind[own_of[r + n]] == behind[own_of[r]]; )
+				n++;
+			fill(dst + r * PITCH, n * PITCH, behind[own_of[r]]);
+		}
 	for (const order_t *o = mode == 0 ? order_0 : mode == 1 ? R[5] & 8 ? order_1h : order_1 : order_2; o->layer < 9; o++) {
 		int l = o->layer, k = with >> l & 1 ? math : plain;
 
@@ -960,15 +1054,15 @@ static void screen(uint16_t *dst, int line, int rows, uint32_t on, int sub, int 
 		else if (!o->pri) {
 			uint16_t *pal = (uint16_t *)(uintptr_t)palettes(0, 8, k), was = pal[0];
 
-			pal[0] = (uint16_t)back;	/* no tile uses this one */
 			for (int r = 0; r < rows; r++) {
 				uint16_t *d = dst + r * PITCH;
 
-				mode7_draw(d, mode7_start(line + r), pal);
+				pal[0] = behind[own_of[r]];	/* no tile uses this one */
+				mode7_draw(d, mode7_start(line + r, own + own_of[r]), pal, !whole7);
 				for (int i = 1; !vis[sub][0].all && i <= 32; i++, d += 8)
 					for (uint32_t x = 0, m = ~vis[sub][0].w[i]; m; x++, m >>= 4)
 						if (m & 1)
-							d[x] = (uint16_t)back;
+							d[x] = pal[0];
 			}
 			pal[0] = was;
 		}
@@ -978,114 +1072,104 @@ static void screen(uint16_t *dst, int line, int rows, uint32_t on, int sub, int 
 /* ---------------------------------------------------------------- math between two screens */
 
 #define BOTH(c) ((c) | (c) << 16)
+static uint32_t dim_for;
+/* what the loops want to know: how many dots; 0 a + b, 1 half of it, 2 a - b, 3 half of it, 4 only a; dim, or 0 if the
+ * brightness is full */
+typedef struct { uint32_t n, op, dim; } mix_t;
+
+#ifndef PAINTER_ASM
 /* two dots at a time: a and b (or a - b), with 5 bits a colour; more than 31 is 31 */
-static inline __attribute__((always_inline)) uint32_t sum(uint32_t a, uint32_t b, uint32_t minus, uint32_t half)
+static uint32_t sum(uint32_t a, uint32_t b, uint32_t minus, uint32_t half)
 {
 	uint32_t x, m, top;
 
-	a &= BOTH(0x7fffu);
-	b &= BOTH(0x7fffu);
+	a &= BOTH(0xffdfu);
+	b &= BOTH(0xffdfu);
 	if (minus)			/* 31 - (31 - a + b) */
-		a ^= BOTH(0x7fffu);
+		a ^= BOTH(0xffdfu);
 	x = a ^ b;
-	m = (a & b) + (x >> 1 & BOTH(0x3defu));		/* half of the sum */
+	m = (a & b) + (x >> 1 & BOTH(0x7bcfu));		/* half of the sum */
 	if (half && !minus)
 		return m;
-	top = m & BOTH(0x4210u);
-	m = (m ^ top) << 1 | (x & BOTH(0x0421u)) | top | (top - (top >> 4));
+	top = m & BOTH(0x8410u);
+	m = (m ^ top) << 1 | (x & BOTH(0x0841u)) | top | (top - (top >> 4));
 	if (!minus)
 		return m;
-	m ^= BOTH(0x7fffu);
-	return half ? m >> 1 & BOTH(0x3defu) : m;
+	m ^= BOTH(0xffdfu);
+	return half ? m >> 1 & BOTH(0x7bcfu) : m;
 }
-static inline __attribute__((always_inline)) uint32_t finish2(uint32_t c, int full)	/* two dots; bits 15 are left out */
+static uint32_t with_brightness(uint32_t c, const uint16_t *d)	/* two dots; the marks are left out */
 {
-	const uint16_t *red = steps[0][0], *green = steps[0][1], *blue = steps[0][2];
-
-	if (full)
-		return (c & BOTH(0x1fu)) << 11 | (c & BOTH(0x3e0u)) << 1 | (c >> 4 & BOTH(0x20u)) | (c >> 10 & BOTH(0x1fu));
-	return red[c & 31] | green[c >> 5 & 31] | blue[c >> 10 & 31] |
-	       (uint32_t)(red[c >> 16 & 31] | green[c >> 21 & 31] | blue[c >> 26 & 31]) << 16;
+	if (!d)
+		return (c & BOTH(0xffdfu)) | (c >> 5 & BOTH(0x20u));
+	return d[c >> 6 & 1023] | d[1024 + (c & 31)] | (uint32_t)(d[c >> 22] | d[1024 + (c >> 16 & 31)]) << 16;
 }
+/* main and second screen -> the picture */
+static void mix_dots(const uint16_t *main, const uint16_t *second, uint16_t *to, const mix_t *k)
+{
+	const uint32_t *x = (const uint32_t *)(const void *)main, *y = (const uint32_t *)(const void *)second;
+	const uint16_t *d = k->dim ? at(uint16_t, k->dim) : NULL;
+	uint32_t *t = (uint32_t *)(void *)to, minus = k->op >> 1, half = k->op & 1;
+
+	for (uint32_t i = 0; i < k->n; i += 2, y++) {
+		uint32_t p = *x++, f = k->op == 4 ? 0 : p >> 5 & BOTH(1u), q, h, r;
+
+		if (f) {
+			q = *y;
+			h = half ? q >> 5 & BOTH(1u) : 0;
+			h = (h << 16) - h;			/* FFFF where it is halved */
+			f = (f << 16) - f;
+			r = (sum(p, q, minus, 1) & h) | (sum(p, q, minus, 0) & ~h);
+			p = (r & f) | (p & ~f);
+		}
+		*t++ = with_brightness(p, d);
+	}
+}
+#else
+extern void mix_dots(const uint16_t *main, const uint16_t *second, uint16_t *to, const mix_t *k);
+#endif
 #ifdef GATE
 #define FULL 0				/* there the full brightness is another one */
 #else
 #define FULL ((R[0] & 15) == 15)
 #endif
-static void finish_all(const uint16_t *from, uint16_t *to, int n)
-{
-	const uint32_t *f = (const uint32_t *)(const void *)from;
-	uint32_t *t = (uint32_t *)(void *)to;
-
-	need_set(PLAIN);
-	if (FULL)
-		for (; n > 0; n -= 2)
-			*t++ = finish2(*f++, 1);
-	else
-		for (; n > 0; n -= 2)
-			*t++ = finish2(*f++, 0);
-}
-/* main and second screen -> the picture */
-static inline __attribute__((always_inline)) void mix_as(const uint16_t *main, const uint16_t *second, uint16_t *to, int n, uint32_t minus, uint32_t half, int full)
-{
-	const uint32_t *x = (const uint32_t *)(const void *)main, *y = (const uint32_t *)(const void *)second;
-	uint32_t *t = (uint32_t *)(void *)to;
-
-	for (; n > 0; n -= 2, y++) {
-		uint32_t p = *x++, f = p >> 15 & BOTH(1u), q, h, r;
-
-		if (f) {
-			q = *y;
-			h = q >> 15 & BOTH(1u);
-			if (!half || !h)
-				r = sum(p, q, minus, 0);
-			else if (h == BOTH(1u))
-				r = sum(p, q, minus, 1);
-			else {
-				h = (h << 16) - h;			/* FFFF where it is halved */
-				r = (sum(p, q, minus, 1) & h) | (sum(p, q, minus, 0) & ~h);
-			}
-			if (f != BOTH(1u)) {
-				f = (f << 16) - f;
-				r = (r & f) | (p & ~f);
-			}
-			p = r;
-		}
-		*t++ = finish2(p, full);
-	}
-}
 static void mix_screens(const uint16_t *main, const uint16_t *second, uint16_t *to, int n, uint32_t op)
 {
-	need_set(PLAIN);
-	switch ((op >> 6 & 3) | (FULL ? 4 : 0)) {
-	case 0: mix_as(main, second, to, n, 0, 0, 0); break;
-	case 1: mix_as(main, second, to, n, 0, 1, 0); break;
-	case 2: mix_as(main, second, to, n, 1, 0, 0); break;
-	case 3: mix_as(main, second, to, n, 1, 1, 0); break;
-	case 4: mix_as(main, second, to, n, 0, 0, 1); break;
-	case 5: mix_as(main, second, to, n, 0, 1, 1); break;
-	case 6: mix_as(main, second, to, n, 1, 0, 1); break;
-	case 7: mix_as(main, second, to, n, 1, 1, 1); break;
+	mix_t k = { (uint32_t)n, op, FULL ? 0 : adr(W.dim) };
+
+	if (!FULL && dim_for != (R[0] & 15) + 1) {
+		dim_for = (R[0] & 15) + 1;
+		need_set(PLAIN);
+		for (uint32_t i = 0; i < 1024; i++)
+			W.dim[i] = steps[PLAIN][0][i >> 5] | steps[PLAIN][1][i & 31];
+		memcpy(W.dim + 1024, steps[PLAIN][2], 64);
 	}
+	mix_dots(main, second, to, &k);
 }
 
+static uint32_t math16(uint32_t a, uint32_t b, uint32_t minus, uint32_t half)	/* with colours as they are mixed */
+{
+	uint32_t r = math15((a & 31) | (a >> 1 & 0x7fe0), (b & 31) | (b >> 1 & 0x7fe0), minus, half);
+
+	return (r & 31) | (r & 0x7fe0) << 1;
+}
 /* 512 dots: the second screen shows its dots left of those of the main screen, and is treated like the main dot before */
 static void mix_wide(uint16_t *to, const uint16_t *main, const uint16_t *second, const uint32_t *win, uint32_t dark, uint32_t does)
 {
-	uint32_t op = R[0x31], minus = op >> 7 & 1, two = R[0x30] & 2, fix = R[FIXED];
+	uint32_t op = R[0x31], minus = op >> 7 & 1, two = R[0x30] & 2, fix = to_mix(R[FIXED]);
 	uint32_t did = 0, black = 0, halved = 0, fixed = 0, before = 0;
 
 	for (int x = 0; x < 256; x++) {
-		uint32_t in = win[x >> 3] >> 4 * (x & 7) & 1, c = black ? 0 : second[x] & 0x7fffu, front = second[x] >> 15;
+		uint32_t in = win[x >> 3] >> 4 * (x & 7) & 1, c = black ? 0 : second[x] & 0xffdfu, front = second[x] & MARK;
 
-		to[x * 2] = (uint16_t)(did ? math15(c, fixed ? fix : before, minus, halved) : c);
-		before = main[x] & 0x7fffu;
+		to[x * 2] = (uint16_t)(did ? math16(c, fixed ? fix : before, minus, halved) : c);
+		before = main[x] & 0xffdfu;
 		black = dark >> in & 1;
-		did = main[x] >> 15 & does >> in;
+		did = main[x] >> 5 & does >> in & 1;
 		fixed = !two || !front;
 		halved = op & 0x40 && !black && !(two && !front);
 		c = black ? 0 : before;
-		to[x * 2 + 1] = (uint16_t)(did ? math15(c, fixed ? fix : second[x] & 0x7fffu, minus, halved) : c);
+		to[x * 2 + 1] = (uint16_t)(did ? math16(c, fixed ? fix : second[x] & 0xffdfu, minus, halved) : c);
 	}
 }
 
@@ -1152,28 +1236,23 @@ static int block(int line, int most)	/* gives back how many lines are done */
 	}
 	/* what has to be drawn line by line? */
 	if (mode == 2 || mode >= 4)
-		numbered |= here & 15;
+		numbered |= here & (mode == 7 ? 2 : 15);
 	if (R[6] & 15 && !(R[6] < 16 && mosaic_line[line] == line))
 		numbered |= R[6] & 15;
 	numbered &= on | on2;
 	whole7 = 0;
 	if (mode == 7) {
 		mode7_memory();
-		if ((on | on2) & 1 && !((on | on2) & 2) && !(R[6] & 1) && !(numbered & 16)) {
-			whole7 = 1;
+		if ((on | on2) & 1 && !(numbered & 1)) {
+			visible(0);
+			visible(1);
+			whole7 = !((on | on2) & 2) && !(numbered & 16);
 			for (int i = 0; whole7 && any && i < nzone[z]; i++)
 				whole7 = spr[zone[z][i]].pri != 0;
-			for (int r = 0; whole7 && R[0x1a] & 0x80 && r < n; r++)
-				if (!mode7_inside(mode7_start(line + r))) {
-					if (r)
-						n = r;
-					else
-						whole7 = 0;
-					break;
-				}
+			/* a window cuts only what lies over one colour */
+			if (!whole7 && !((vis[0][0].all || !(on & 1)) && (vis[1][0].all || !(on2 & 1))))
+				numbered |= 1;
 		}
-		if (whole7)
-			numbered &= ~1u;
 	}
 	if (numbered) {
 		n = 1;
@@ -1229,26 +1308,30 @@ static int block(int line, int most)	/* gives back how many lines are done */
 		if (dark)
 			fill(dst, n * 256, 0);
 		else {
-			uint32_t back = with & 32 ? math15(cg[0], fix, op & 0x80, math_key >> 16) : cg[0];
-
-			screen(dst, line, n, on, 0, PLAIN, with & 31 ? MATH : PLAIN, with, finish(back));
+			for (int i = 0; i < owns; i++)
+				behind[i] = finish(with & 32 ? math15(own[i].back, fix, op & 0x80, math_key >> 16) : own[i].back);
+			screen(dst, line, n, on, 0, PLAIN, with & 31 ? MATH : PLAIN, with);
 		}
 		return n;
 	}
 	if (n > MIXED)
 		n = MIXED;
-	screen(W.mainb, line, n, on, 0, WITHOUT, WITH, with, cg[0] | (with & 32 ? MARK : 0));
-	if (hires || two)
-		screen(W.subb, line, n, on2, 1, WITH, WITH, 0, hires ? cg[0] : fix);
-	else
-		fill(W.subb, n * 256, fix | (cgw & 2 ? 0 : MARK));
+	for (int i = 0; i < owns; i++)
+		behind[i] = (uint16_t)(to_mix(own[i].back) | (with & 32 ? MARK : 0));
+	screen(W.mainb, line, n, on, 0, WITHOUT, WITH, with);
+	if (hires || two) {
+		for (int i = 0; i < owns; i++)
+			behind[i] = to_mix(hires ? own[i].back : fix);
+		screen(W.subb, line, n, on2, 1, WITH, WITH, 0);
+	} else
+		fill(W.subb, n * 256, to_mix(fix) | (cgw & 2 ? 0 : MARK));
 	if (hires) {
 		dst = rows_of(line, n, 1);
 		for (int r = 0; r < n; r++) {
 			uint16_t room[512];
 
 			mix_wide(room, W.mainb + r * 256, W.subb + r * 256, win, dark, does);
-			finish_all(room, dst + r * 512, 512);
+			mix_screens(room, room, dst + r * 512, 512, 4);
 		}
 		return n;
 	}
@@ -1261,8 +1344,8 @@ static int block(int line, int most)	/* gives back how many lines are done */
 			if (!(black | none))
 				continue;
 			for (int k = 0; k < 4; k++, m++, s++, black >>= 8, none >>= 8) {
-				uint32_t b = (black & 1) * 0x7fff | (black >> 4 & 1) * 0x7fff0000;
-				uint32_t f = (none & 1) << 15 | (none >> 4 & 1) << 31, h = (black & 1) << 15 | (black >> 4 & 1) << 31;
+				uint32_t b = (black & 1) * 0xffdf | (black >> 4 & 1) * 0xffdf0000;
+				uint32_t f = (none & 1) << 5 | (none >> 4 & 1) << 21, h = (black & 1) << 5 | (black >> 4 & 1) << 21;
 
 				for (int r = 0; r < n; r++) {
 					m[r * 128] &= ~(b | f);
@@ -1272,9 +1355,23 @@ static int block(int line, int most)	/* gives back how many lines are done */
 		}
 	dst = rows_of(line, n, 0);
 	if (with)
-		mix_screens(W.mainb, W.subb, dst, n * 256, op);
+		mix_screens(W.mainb, W.subb, dst, n * 256, op >> 6 & 3);
 	else
-		finish_all(W.mainb, dst, n * 256);
+		mix_screens(W.mainb, W.mainb, dst, n * 256, 4);
+	return n;
+}
+
+/* with a mosaic on all layers and without sprites the lines of a block of the mosaic are the same */
+static int same_lines(int line, int most)
+{
+	static const uint8_t there[8] = { 15, 7, 3, 3, 3, 3, 1, 1 };
+	uint32_t on = (R[0x2c] | R[0x2d]) & there[R[5] & 7];
+	int n = 1, sprites = (R[0x2c] | R[0x2d]) & 16;
+
+	if (R[6] < 16 || !on || on & ~R[6] || (R[5] & 7) == 7 || (sprites && crowd[line - 1]))
+		return 1;
+	while (n < most && !(sprites && crowd[line - 1 + n]) && own_of[n] == own_of[0] && mosaic_line[line + n] == mosaic_line[line])
+		n++;
 	return n;
 }
 
@@ -1313,6 +1410,22 @@ static void change(unsigned i, uint32_t v)
 	if ((i >= 0x23 && i <= 0x2b) || i == 0x2e || i == 0x2f)
 		win_gen = ++gen;
 }
+/* these may change between the lines of a block */
+static int is_own(uint32_t i)
+{
+	return (i >= SCROLL && i < SCROLL + 8) || (i >= MATRIX && i < MATRIX + 6) || i == SCROLL7 || i == SCROLL7 + 1 || i == COLOUR;
+}
+static void change_own(own_t *w, uint32_t i, uint32_t v)
+{
+	if (i < SCROLL + 8)
+		w->scroll[i - SCROLL] = (uint16_t)v;
+	else if (i < MATRIX + 6)
+		w->m7[i - MATRIX] = (uint16_t)v;
+	else if (i < COLOUR)
+		w->scroll7[i - SCROLL7] = (uint16_t)v;
+	else
+		w->back = (uint16_t)v;
+}
 static __attribute__((noinline)) void note(unsigned i, uint32_t v)
 {
 	W.log[logged++] = (uint32_t)i << 16 | v;
@@ -1320,7 +1433,7 @@ static __attribute__((noinline)) void note(unsigned i, uint32_t v)
 		ppu_finish();
 }
 /* a register was written, and lines wait */
-void painter_change(unsigned r)
+static void written(unsigned r)
 {
 	uint32_t v = value(r);
 
@@ -1357,6 +1470,7 @@ void painter_new(void)			/* everything may be new */
 	memory_new = colours_new = sprites_new = 1;
 }
 
+uint32_t painter_touched[2];
 static void begin(void)			/* the first line that waits */
 {
 	if (memory_new) {
@@ -1397,11 +1511,38 @@ static void begin(void)			/* the first line that waits */
 	field = sn.field;
 	alone = snes_alone;
 	logged = 0;
+	painter_touched[0] = painter_touched[1] = 0;
 	painter_waits = 1;
+}
+/* the values of their own of n lines from line l on */
+static void find_own(int l, int n, uint32_t done)
+{
+	own_t *w = own;
+
+	for (int i = 0; i < 8; i++)
+		w->scroll[i] = (uint16_t)R[SCROLL + i];
+	if ((R[5] & 7) == 7) {
+		for (int i = 0; i < 6; i++)
+			w->m7[i] = (uint16_t)R[MATRIX + i];
+		w->scroll7[0] = (uint16_t)R[SCROLL7];
+		w->scroll7[1] = (uint16_t)R[SCROLL7 + 1];
+	}
+	w->back = cg[0];
+	own_of[0] = 0;
+	for (int r = 1; r < n; r++) {
+		if (done != mark[l + r]) {
+			w[1] = w[0];
+			w++;
+			for (; done < mark[l + r]; done++)
+				change_own(w, W.log[done] >> 16, W.log[done] & 0xffff);
+		}
+		own_of[r] = (uint8_t)(w - own);
+	}
+	owns = (int)(w - own) + 1;
 }
 void ppu_finish(void)			/* draws the lines that wait */
 {
-	uint32_t done = 0;
+	uint32_t done = 0, seen = 0;
 
 	if (!painter_waits)
 		return;
@@ -1409,8 +1550,14 @@ void ppu_finish(void)			/* draws the lines that wait */
 	for (int l = first_line, to; l <= last_line; l = to + 1) {
 		for (; done < mark[l]; done++)
 			change(W.log[done] >> 16, W.log[done] & 0xffff);
-		for (to = l; to < last_line && mark[to + 1] == mark[l]; )
-			to++;
+		if (seen < done)
+			seen = done;
+		for (to = l; to < last_line; to++) {	/* lines that differ in their own values only */
+			while (seen < mark[to + 1] && is_own(W.log[seen] >> 16))
+				seen++;
+			if (seen < mark[to + 1])
+				break;
+		}
 		if (R[0] & 0x80) {
 			if (!blind)
 				fill(rows_of(l, to + 1 - l, 0), (to + 1 - l) * 256, 0);
@@ -1421,10 +1568,26 @@ void ppu_finish(void)			/* draws the lines that wait */
 		for (int i = l; i <= to; i++)
 			sn.obj_over |= over[i - 1];
 		for (int i = l; !blind && i <= to; ) {
-			/* cut where the rows of tiles of the first layer do */
-			int n = 8 - (int)((R[SCROLL + 1] + (uint32_t)i) & 7);
+			int n, most;
 
-			i += block(i, n > to + 1 - i ? to + 1 - i : n);
+			for (; done < mark[i]; done++)
+				change(W.log[done] >> 16, W.log[done] & 0xffff);
+			/* cut where the rows of tiles of the first layer do */
+			n = 8 - (int)((R[SCROLL + 1] + (uint32_t)i) & 7);
+			if (n > to + 1 - i)
+				n = to + 1 - i;
+			find_own(i, n, done);
+			most = n;
+			n = block(i, most);
+			if (n == 1 && (n = same_lines(i, most)) > 1) {
+				const uint16_t *is = where[newest[i - 1]];
+				int is_wide = (int)((uintptr_t)is & 1);
+
+				is = (const uint16_t *)((uintptr_t)is & ~(uintptr_t)1);
+				for (int r = 1; r < n; r++)
+					memcpy(rows_of(i + r, 1, is_wide), is, is_wide ? 1024 : 512);
+			}
+			i += n;
 		}
 	}
 	if (logged > done)
@@ -1448,6 +1611,10 @@ void ppu_line(void)			/* small, because it comes between two lines of the progra
 	unsigned v = sn.v, mode = sn.reg[0x05] & 7;
 	int is_blind = snes_blind && !sn.frame_done;	/* see ppu.c */
 
+	if (painter_waits)
+		for (unsigned k = 0; k < 2; k++)
+			for (uint32_t t; (t = painter_touched[k]) != 0 && painter_waits; painter_touched[k] = t & (t - 1))
+				written(k * 32 + (unsigned)__builtin_ctz(t));
 	if (!painter_waits || (int)v != last_line + 1 || is_blind != blind)
 		begin_at(v, is_blind);
 	if (v - sn.mosaic_from >= sn.mosaic_size) {
@@ -1457,7 +1624,7 @@ void ppu_line(void)			/* small, because it comes between two lines of the progra
 	if ((mode == 5 || mode == 6 || sn.reg[0x33] & 8) && !(sn.reg[0x00] & 0x80) && !is_blind)
 		snes_wide = 1;
 	if (sn.reg[0x03] & 0x80 || now[FIRST])
-		painter_change(FIRST);
+		written(FIRST);
 	last_line = (int)v;
 	mark[v] = (uint16_t)logged;
 	mosaic_line[v] = (uint8_t)sn.mosaic_from;
@@ -1513,7 +1680,7 @@ int painter_place(void)
 					spread8h[i] |= 1u << 8 * (b - 4);
 			}
 	for (uint32_t i = 1; i < 256; i++)
-		W.pal[NUMBER][i] = (uint16_t)(MARK | i);
+		W.pal[NUMBER][i] = (uint16_t)(THERE | i);
 	for (int i = 0; i < SCREEN_ROWS; i++)
 		where[i] = W.picture[0][i / 2];
 	set_ok = 1u << NUMBER | 1u << (NUMBER + 1);

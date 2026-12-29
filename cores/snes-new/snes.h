@@ -141,6 +141,7 @@ extern void (*snes_trace)(void);	/* called before each instruction, if set */
 
 /* the picture chip */
 void ppu_power(void);
+unsigned ppu_words(const uint8_t *from, unsigned n);	/* n bytes for 2118 and 2119 in turn, if that is simple; how many are done */
 void ppu_write(unsigned reg, uint8_t v);	/* 00-3F */
 int ppu_read(unsigned reg);			/* 34-3F; -1: nobody answers */
 void ppu_latch(void);
@@ -159,7 +160,7 @@ extern uint8_t snes_sixth[16][32];		/* brightness, colour: 6 bits */
 int painter_place(void);		/* before anything else; 0: not enough memory */
 void painter_new(void);			/* after the memories changed, but not through the ports */
 extern uint8_t painter_waits;		/* lines are noted, but not drawn */
-void painter_change(unsigned reg);	/* while lines wait: a register was written */
+extern uint32_t painter_touched[2];	/* a bit for each register that was written since the last line */
 void painter_colour(unsigned i, uint16_t c);	/* a colour is about to change */
 void painter_vram(unsigned a);		/* a byte of picture memory, or one of the sprites, is about to change */
 void painter_oam(void);

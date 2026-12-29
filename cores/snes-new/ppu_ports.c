@@ -171,9 +171,30 @@ void ppu_write(unsigned r, uint8_t v)
 		break;
 	}
 #ifdef PAINTER
-	if (painter_waits)
-		painter_change(r);
+	painter_touched[r >> 5] |= 1u << (r & 31);	/* only what is there when the next line comes counts */
 #endif
+}
+
+unsigned ppu_words(const uint8_t *from, unsigned n)
+{
+	unsigned a = (sn.vram_addr & 0x7fffu) * 2;
+
+	if (sn.reg[0x15] != 0x80 || !free_to_use())
+		return 0;
+	n &= ~1u;
+	if (n > 0x10000 - a)
+		n = 0x10000 - a;
+	if (!n)
+		return 0;
+#ifdef PAINTER
+	for (unsigned i = a & ~63u; i < a + n; i += 64)
+		painter_vram(i);
+#endif
+	memcpy(sn.vram + a, from, n);
+	sn.vram_addr = (uint16_t)(sn.vram_addr + n / 2);
+	sn.reg[0x18] = from[n - 2];
+	sn.reg[0x19] = from[n - 1];
+	return n;
 }
 
 static uint8_t counter(unsigned which, uint16_t value)	/* 213C-D: low byte, then the ninth bit */
