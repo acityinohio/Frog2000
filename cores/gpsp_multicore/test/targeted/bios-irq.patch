@@ -1,0 +1,19 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/biosread.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0009: the word of the end of an interrupt is not set: the one of a SWI in the
+handler stays (Super Mario Advance).
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -645,7 +645,7 @@
+ u32 frogos_spsr_restore_bios(u32 address)
+ {
+   if(reg[CPU_MODE] == MODE_IRQ)
+-    reg[REG_BUS_VALUE] = 0xe55ec002;     // [13Ch+8]
++    ;
+   else if(reg[CPU_MODE] == MODE_SUPERVISOR)
+     reg[REG_BUS_VALUE] = 0xe3a02004;     // [188h+8]
+   address = execute_spsr_restore_body(address);
