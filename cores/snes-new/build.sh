@@ -9,7 +9,8 @@
 #   PLAYER_OUT=DIR PLAYER_QEMU_ONLY=1 sh player/build.sh snes9x2005 build/out/cores/snes-new.a
 #
 # DEFS="-D..." adds defines, NAME=... gives the archive another name.  CPU=c: the 65816 of cpu.h instead of the one in
-# assembly.  PICTURE=c: the simple painter of ppu.c instead of painter.c.  Pictures, sound and states are the same.
+# assembly.  PICTURE=c: the simple painter of ppu.c instead of painter.c.  SOUND=c: the simple sound of apu.c and
+# dsp.c instead of sound.c.  Pictures, sound and states are the same.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -37,8 +38,14 @@ fast)
 c) P=ppu ;;
 *) echo "PICTURE=$PICTURE: fast or c"; exit 1 ;;
 esac
+SOUND=${SOUND:-fast}
+case $SOUND in
+fast) DEFS="${DEFS:+$DEFS }-DFAST_SOUND"; S=sound ;;
+c) S="apu dsp" ;;
+*) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
+esac
 F="$(core_flags O2) ${DEFS:-}"
-for f in libretro machine cart ppu_ports $P apu dsp; do
+for f in libretro machine cart ppu_ports $P $S; do
 	# shellcheck disable=SC2086
 	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
 done
@@ -46,7 +53,7 @@ done
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")
 # 1000 and up: a state of the core on the card is never taken for one of this core
-printf 'core=snes-new abi=%s rate=32000 opt=-O2 patches=none cpu=%s picture=%s defs=%s\n' "$((1000 + ABI))" "$CPU" "$PICTURE" "$(echo "${DEFS:-}" | tr ' ' ',')" \
+printf 'core=snes-new abi=%s rate=32000 opt=-O2 patches=none cpu=%s picture=%s sound=%s defs=%s\n' "$((1000 + ABI))" "$CPU" "$PICTURE" "$SOUND" "$(echo "${DEFS:-}" | tr ' ' ',')" \
 	> "$OUT/cores/$NAME.info"
 printf '%s\n' "$F" > "$OUT/cores/$NAME.flags"
 echo "$NAME: $(stat -c %s "$OUT/cores/$NAME.a") bytes; $(cat "$OUT/cores/$NAME.info")"

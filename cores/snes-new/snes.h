@@ -174,6 +174,13 @@ uint8_t apu_read(unsigned port);
 void apu_write(unsigned port, uint8_t v);
 void apu_power(void);
 void apu_run(void);				/* up to now */
+void apu_finish(void);				/* after this the state is complete */
+#ifdef FAST_SOUND				/* sound.c instead of apu.c and dsp.c */
+void apu_new(void);				/* after a state was loaded */
+uint32_t snes_left(void);			/* the picture is not over before so many clocks have passed */
+#else
+#define apu_new() ((void)0)
+#endif
 #define SOUND_MOST 2048				/* samples; what does not fit is lost */
 extern int16_t snes_sound[SOUND_MOST][2];	/* left and right, 32,000 a second */
 extern unsigned snes_sounds;			/* whoever takes them sets it to 0 */

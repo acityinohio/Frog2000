@@ -6,7 +6,7 @@
 # WORD: only mistakes with this in their name.  With some games (twoship, SNES_13 and hilda are enough: they show
 # sprites and play music in the first two seconds) test/gate.sh has to find those
 # named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...,
-# and test/painter.sh those in the fast painter, named pnt-...
+# test/painter.sh those in the fast painter, named pnt-..., and test/both.sh those in the fast sound, named snd-...
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -30,6 +30,12 @@ one() {		# NAME FILE SED-COMMAND
 		if NEWCORE=$d OUT=$d JOBS=1 PART=$part WERROR= timeout 300 sh "$HERE/test/painter.sh" $many > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG\|Segmentation" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
+	case $1 in snd-*)
+		if NEWCORE=$d OUT=$d JOBS=1 PART=host WERROR= timeout 60 sh "$HERE/test/both.sh" 600 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG\|Segmentation" "$d/log"; then grep -q "error:" "$d/log" && { echo "$1: does not build"; return 1; }; fi
+		why=$(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80) || true; echo "$1: found (${why:-it does not end})"
 		return 0 ;;
 	esac
 	rest="$d/cart.c $d/ppu_ports.c $d/ppu.c $d/apu.c $d/dsp.c"
@@ -247,6 +253,63 @@ try pnt-asm-mask-of-256-colours $M 's/^	and	T2, T2, C1$/	nop/'
 try pnt-asm-upside-down $M 's/li	STEP, -8$/li	STEP, 8/'
 try pnt-asm-mode-7-row $M 's/ins	$9, $3, 3, 3/ins	$9, $3, 3, 2/'
 fi
+# the fast sound
+S=sound.c
+try snd-old-byte-is-not-noted $S 's/^	notes\[noted\].was = sn.apu.ram\[a\];/	return;/'
+try snd-note-one-cycle-off $S 's/(int32_t)(notes\[i\].cycle - now) >= 0/(int32_t)(notes[i].cycle - now) > 24/'
+try snd-notes-without-an-end $S '/^static void note(/,/^}/s/dsp_to(cycle + 1);/;/'
+try snd-chip-catches-up-one-cycle-short $S 's/^		dsp_port(end, (uint8_t)v);/		dsp_port(end - 1, (uint8_t)v);/'
+try snd-echo-is-read-too-early $S 's/^	if (port >= 16) {$/	if (port >= 16) { return sn.apu.ram[a];/'
+try snd-program-in-the-echo $S 's/size \* 4, ECHO | CODE)/size * 4, ECHO)/'
+try snd-program-that-ends-in-the-echo $S 's/^		mark(esa \* 256 + 65520, 1, CODE);.*/		;/'
+try snd-table-of-samples-changes $S 's/^	mark(entry, 4, TABLE);/	mark(entry, 4, 0);/'
+try snd-echo-over-the-samples $S 's/dsp_block(careful ? 1 : many)/dsp_block(many)/'
+try snd-echo-over-the-table $S 's/^	if (careful \& TABLE \&\& !everywhere) {.*/	if (0) {/'
+try snd-voice-runs-out-of-its-marks $S 's/ > AHEAD - REACH) {/ > 65535) {/'
+try snd-loop-of-a-sample-is-not-marked $S 's/^	mark(word(entry + 2), REACH, HEARD);/	;/'
+try snd-echo-moves $S 's/reg == ESA || reg == EDL/reg == EDL/'
+try snd-echo-begins-to-write $S 's/ || (reg == FLG \&\& (was ^ v) \& 0x20)//'
+try snd-loop-with-other-flags $S 's/ \&\& nz == loop\[2\])/)/'
+try snd-loop-with-another-y $S 's/w = a | x << 8 | y << 16 | (p | c) << 24;/w = a | x << 8 | (p | c) << 24;/'
+try snd-loop-that-writes $S 's/dirty |= ram\[a_\] ^ v_;/;/'
+try snd-loop-past-a-timer $S 's/^	if ((int32_t)(counted - since) > 0)$/	if (0)/'
+try snd-loop-past-the-next-timer $S 's/ \&\& quiet - at < much)/ \&\& 0)/'
+try snd-loop-past-the-other-side $S 's/much = asked \&\& /much = 0 \&\& /'
+try snd-loop-that-writes-over-the-echo $S 's/^		changed = 1;			\/\* also if it is.*/		;/'
+try snd-loop-in-broken-rounds $S 's/^				much -= much % round;$/				;/'
+try snd-loop-with-a-loop-in-it $S 's/ (++loop_tries < 8)/ (++loop_tries < 8 \&\& (loop_clock = at))/'
+try snd-envelope-one-sample-late $S 's/(int)(every\[rate\] - tick) + 1 : 1/(int)(every[rate] - tick) + 1 : 2/'
+try snd-release-goes-on-too-long $S 's/m = (level - 1) >> 3;/m = (level + 7) >> 3;/'
+try snd-sample-ends-before-the-envelope $S 's/^		if (!less \&\& !(waits -= i - from))/		if (!less \&\& !(waits -= i - from) \&\& !ends)/'
+try snd-end-of-a-sample-is-not-said $S '/^static int decode_fast/,/^}/s/^		sn.dsp.reg\[ENDX\] |= .*/		;/'
+try snd-shift-13 $S 's/^		two = (two >> 3 \& 0x11110000) \* 15;/		;/'
+try snd-shaken-by-silence $S 's/voice_block(n, many, sn.dsp.reg\[PMON\] \& 2 << n)/voice_block(n, many, 0)/'
+try snd-shaken-too-far $S 's/^					if (go > 0x3fff)	.*/					if (0)/'
+try snd-noise-one-sample-late $S 's/^			noises\[i\] = sn.dsp.noise;/			noises[i \& 63] = i ? noises[i - 1] : sn.dsp.noise;/'
+try snd-keys-too-late $S 's/^		many = 2 - (sn.dsp.half ^ 1);/		many = many > 4 ? 4 : many;/'
+try snd-koff-is-forgotten $S 's/^		soon |= sn.dsp.reg\[KOFF\].*/		;/'
+try snd-filter-only-at-the-end $S 's/all = wet\[0\] || wet\[1\] || (writes \&\& back);/all = wet[0] || wet[1];/'
+try snd-filter-forgets $S 's/^		first = many - 8;/		first = many - 7;/'
+try snd-voices-turn-over $S 's/^				sum\[1\] = (int16_t)clamp16(sum\[1\] + t);/				sum[1] = (int16_t)(sum[1] + t);/'
+try snd-time-stands-still $S 's/(sn.dsp.tick + (unsigned)many) % 30720/(sn.dsp.tick + (unsigned)many - (many > 63)) % 30720/'
+try snd-timer-one-cycle-early $S 's/uint32_t round = (1u << bits) - 2;/uint32_t round = (1u << bits) - 1;/'
+try snd-timer-of-256 $S 's/sn.apu.div\[i\] ? sn.apu.div\[i\] : 256/sn.apu.div[i] ? sn.apu.div[i] : 255/'
+try snd-timer-keeps-its-number $S 's/^			if (port >= 13) {$/			if (0) {/; s/^	if (port >= 13) {$/	if (0) {/'
+try snd-store-does-not-read-the-timer $S 's/port < 2 || port - 13 < 3 ||/port < 2 ||/'
+try snd-heard-before-it-is-said $S 's/\.cycle - target) < 0) {/.cycle - target) <= 0) {/'
+try snd-more-than-there-is-room-for $S '/^static int say(/,/^}/s/^		return 0;/		said_first++;/'
+try snd-asks-before-it-is-written $S 's/^		if ((int32_t)(end - target) > 0)$/		if ((int32_t)(end - target) > 1)/'
+try snd-does-not-fit-but-writes $S '/^static void run(/,/^}/s/^				why = NEXT_IS_RARE;/				return;/'
+try snd-two-ports-at-different-times $S 's/if (!page \&\& o_ >= 0xef \&\& /if (0 \&\& /'
+try snd-written-under-its-hands $S '/^void apu_write(/,/^}/s/^		run_ahead();/		;/'
+try snd-does-not-notice-a-write $S '/^void apu_write(/,/^}/s/^	quiet = target;/	;/'
+try snd-loop-does-not-notice-a-write $S '/^void apu_write(/,/^}/s/^	changed = 1;/	;/'
+try snd-kon-twice-is-once $S 's/ \&\& reg != KON \&\& !own(reg)/ \&\& !own(reg)/'
+try snd-endx-is-not-its-own $S 's/ || reg == ENDX; }/; }/'
+try snd-instruction-is-cut-off $S 's/^	if (target - sn.apu.clock < 12 \&\& /	if (target - sn.apu.clock < 4 \&\& /'
+try snd-one-instruction-too-short $S 's/^	 2,  8,  4,  7,  3,  4,  3,  6,  2,  4,/	 2,  8,  4,  7,  4,  4,  3,  6,  2,  4,/'
+try snd-half-carry $S 's/^	p = (p \& ~(uint32_t)(SH | SV)) | (((A) ^ b_ ^ r) \& 0x10) >> 1/	p = (p \& ~(uint32_t)(SH | SV)) | (((A) ^ r) \& 0x10) >> 1/'
+try snd-long-time-without-a-look apu.c 's/if (d < 41000) {/if (d < 82000) {/'
 if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
 G=cpu_mips.py H=cpu_mips.h
 try asm-carry-from-the-wrong-bit $G "s/'srl CF,v0,%d' % (8 if b else 16)/'srl CF,v0,%d' % (7 if b else 16)/"
@@ -299,6 +362,22 @@ if [ $# -gt 0 ]; then
 	gate gate-a-skipped-picture-costs-something machine.c 's/^\t\tstep();$/\t\tstep();\n\tif (snes_blind) sn.wram[0x1ffff]++;/'
 	gate gate-no-refresh machine.c 's/n += 40;/n += 0;/; s/sn.clock += 40;/;/'
 	gate gate-one-cycle-less cpu.h 's/if (write || !X8 || (l \& 0xff) + o > 0xff)/if ((l \& 0xff) + o > 0xff)/'
+	# the sound processor would run past the end of the picture: the fast sound beside the simple one, both on this computer
+	past() {
+		set -- gate-fast-sound-past-the-picture; case $1 in *"$ONLY"*) ;; *) return 0 ;; esac
+		d=$T/$1; all=$((all + 1)); mkdir -p "$d"; cp "$HERE"/*.c "$HERE"/*.h "$d"; sed -i 's/ && !sn.frame_done ? / ? /' "$d/machine.c"
+		if cmp -s "$d/machine.c" "$HERE/machine.c"; then echo "$1: the mistake was not made"; touch "$T/bad"; return 0; fi
+		top=$HERE/../..; h="$top/tools/pr-run.c $top/lib/src/frog_coreopts.c"
+		h="-O2 -w -DPR_CORE=\"snes-new\" -I$d -I$LRINC -I$top/lib/include -Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime $h"
+		c="$d/libretro.c $d/machine.c $d/cart.c $d/ppu_ports.c $d/ppu.c"
+		gcc $h -o "$d/simple" $c "$d/apu.c" "$d/dsp.c" -lm && gcc $h -DFAST_SOUND -o "$d/fast" $c "$d/sound.c" -lm || { echo "$1: does not build"; touch "$T/bad"; return 0; }
+		for g in $games; do
+			for v in simple fast; do "$d/$v" "$g" --frames=300 --save=299 2> /dev/null | md5sum > "$d/$v.sum"; done
+			cmp -s "$d/simple.sum" "$d/fast.sum" || { echo "$1: found (another state: $(basename "$g"))"; return 0; }
+		done
+		echo "$1: NOT FOUND"; touch "$T/bad"
+	}
+	past
 	gate gate-battery-only-8-kib cart.c 's/(bank & 15) << 15 | o)/(bank \& 15) << 15 | (o \& 0x1fff))/'
 fi
 if [ -e "$T/bad" ]; then echo "mutants: not all of $all were found"; exit 1; fi

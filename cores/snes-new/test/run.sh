@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # test/run.sh [PETERLEMON [SINGLESTEP [SINGLESTEP-SPC]]]: builds the simple version for this computer and tests it,
-# and the fast painter beside the simple one.
+# and the fast painter and the fast sound beside the simple ones.
 #
 #   PETERLEMON   a clone of github.com/PeterLemon/SNES: its 23 programs for the 65816 must write "PASS" 977 times,
 #                its 7 programs for the SPC700 70 times, and its picture programs must look like the author's PNGs
@@ -22,8 +22,14 @@ $CC -O2 -flto -DNO_PICTURE -o "$OUT/run-dark" "$HERE/run.c" "$HERE/machine.c" $S
 $CC $F -o "$OUT/picture-test" "$HERE/test/picture.c" $SRC -lm &
 $CC $F -fno-strict-aliasing -DPAINTER -I"$HERE" -o "$OUT/painter-test" "$HERE/test/painter.c" "$HERE/painter.c" "$HERE/ppu_ports.c" &
 $CC $F -o "$OUT/sound-test" "$HERE/test/sound.c" -lm &
+{ $CC $F -fno-sanitize=shift -DSIMPLE -c "$HERE/test/both.c" -o "$OUT/both-simple.o" &&
+	$CC $F -DFAST_SOUND -o "$OUT/both-test" "$HERE/test/both.c" "$OUT/both-simple.o" -lm; } &
 LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
-[ ! -f "$LRINC/libretro.h" ] || $CC $F -I"$LRINC" -o "$OUT/interface-test" "$HERE/test/interface.c" "$HERE/machine.c" $SRC -lm &
+if [ -f "$LRINC/libretro.h" ]; then
+	$CC $F -I"$LRINC" -o "$OUT/interface-test" "$HERE/test/interface.c" "$HERE/machine.c" $SRC -lm &
+	$CC $F -DFAST_SOUND -I"$LRINC" -o "$OUT/interface-fast" "$HERE/test/interface.c" "$HERE/machine.c" "$HERE/cart.c" "$HERE/ppu_ports.c" \
+		"$HERE/ppu.c" "$HERE/sound.c" -lm &
+fi
 $CC -O2 -o "$OUT/sst" "$HERE/step1/sst.c" &
 $CC -O2 -o "$OUT/spc-sst" "$HERE/test/spc.c" &
 wait
@@ -32,7 +38,8 @@ bad=0
 "$OUT/sound-test" || bad=1
 "$OUT/picture-test" || bad=1
 "$OUT/painter-test" 300 || bad=1
-if [ -f "$LRINC/libretro.h" ]; then "$OUT/interface-test" || bad=1
+"$OUT/both-test" 1000 || bad=1
+if [ -f "$LRINC/libretro.h" ]; then { "$OUT/interface-test" && "$OUT/interface-fast"; } || bad=1
 else echo "interface: skipped, no libretro.h in $LRINC (sh cores/snes-new/build.sh gets it)"; fi
 if [ -n "${1:-}" ]; then
 	export OUT

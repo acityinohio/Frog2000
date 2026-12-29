@@ -6,8 +6,8 @@
 #   states and skipped pictures, and every picture, the memories and the loudness beside the present core: games.py
 #   how long instructions take, against the tables of the processor: speed.py (its list is in build/snes-new/gate/speed)
 #   a battery save through the present core, the new one and the present one again: battery.c
-#   the new core built for the console's processor, the fast one (65816 in assembly, painter.c) and the simple one (cpu.h,
-#   ppu.c), gives the same bytes as the simple one built for this computer: every picture, sound, memory and a state.  SCRIPT=FILE: buttons, see tools/pr-run.c
+#   the new core built for the console's processor, the fast one (65816 in assembly, painter.c, sound.c) and the simple one
+#   (cpu.h, ppu.c, apu.c, dsp.c), gives the same bytes as the simple one built for this computer: every picture, sound, memory and a state.  SCRIPT=FILE: buttons, see tools/pr-run.c
 #
 # The present core is linked from build/out/cores/snes9x2005.a (cores/snes9x2005/build.sh makes it) and run, never read.
 # Without it, or without qemu ($QEMU, else tools/fetch.sh's), those parts are skipped, and said so.
@@ -61,8 +61,8 @@ P
 		# as build.sh compiles it, against the same source on this computer
 		python3 "$SRC/cpu_mips.py" "$G/cpu_mips_regs.h" > "$G/cpu_mips.S"
 		"${X}gcc" $(core_flags O2) $QUIET $I $W -static -no-pie -o "$G/new-simple" $HARNESS $CORE -lm &
-		"${X}gcc" $(core_flags O2) $QUIET $I -I"$G" $W -static -no-pie -DCPU_ASM -DPAINTER -DPAINTER_ASM -o "$G/new-fast" \
-			$HARNESS $(echo "$CORE" | sed 's,/ppu.c,/painter.c,') "$SRC/painter_mips.S" "$G/cpu_mips.S" -lm &
+		"${X}gcc" $(core_flags O2) $QUIET $I -I"$G" $W -static -no-pie -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -o "$G/new-fast" \
+			$HARNESS $(echo "$CORE" | sed 's,/ppu.c,/painter.c,; s,/apu.c [^ ]*/dsp.c,/sound.c,') "$SRC/painter_mips.S" "$G/cpu_mips.S" -lm &
 		gcc -O2 $QUIET $I $W -o "$G/new-host" $HARNESS $CORE -lm &
 		wait
 		n=${MIPS_FRAMES:-40}

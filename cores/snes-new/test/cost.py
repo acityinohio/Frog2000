@@ -7,7 +7,7 @@ written back), not measured on one.  N/2 pictures after picture F count.  The pa
 
   processor   the 65816, the time, DMA and HDMA, registers (machine.c, cpu.h, cpu_mips); of it, the assembly alone
   picture     ppu.c or painter.c
-  sound       the SPC700 and the sound chip (apu.c, dsp.c)
+  sound       the SPC700 and the sound chip (apu.c and dsp.c, or sound.c)
 
 Needs the toolchain and qemu with plugins (tools/fetch.sh, tools/pr-qemu.sh), and libretro.h (build.sh).
 """
@@ -24,7 +24,7 @@ OUT = os.environ.get("OUT", TOP + "/build/snes-new") + "/cost"
 QEMU = os.environ.get("QEMU_PREFIX", TOP + "/build/in/qemu-pr/inst")
 CROSS = TOP + "/build/in/toolchain/mipsel-unknown-linux-uclibc/bin/mipsel-unknown-linux-uclibc-"
 FLAGS = "-O2 -EL -march=mips32 -mtune=mips32 -mabi=32 -msoft-float -G0 -mabicalls -fPIC -fomit-frame-pointer -ffast-math -fno-strict-aliasing".split()
-PARTS = {"machine": "processor", "cart": "processor", "apu": "sound", "dsp": "sound", "ppu": "picture", "painter": "picture",
+PARTS = {"machine": "processor", "cart": "processor", "apu": "sound", "dsp": "sound", "sound": "sound", "ppu": "picture", "painter": "picture",
          "ppu_ports": "processor", "libretro": "picture"}
 SOUND = r"_?_?(sig)?(long|set)jmp|__sigsetjmp.*|__sigjmp_save|__udivdi3|__umoddi3"  # of the C library, asked for by apu.c
 
@@ -39,7 +39,7 @@ def run(*cmd):
 def build(cpu):
     d = f"{OUT}/{cpu}"
     os.makedirs(d, exist_ok=True)
-    more, objects, part = ["-DCPU_ASM", "-DPAINTER", "-DPAINTER_ASM"] if cpu == "asm" else [], [], {}
+    more, objects, part = ["-DCPU_ASM", "-DPAINTER", "-DPAINTER_ASM", "-DFAST_SOUND"] if cpu == "asm" else [], [], {}
     if cpu == "asm":
         with open(d + "/cpu_mips.S", "w") as f:
             f.write(run("python3", SRC + "/cpu_mips.py", d + "/cpu_mips_regs.h"))
@@ -50,7 +50,7 @@ def build(cpu):
     if cpu == "asm":
         for m in re.finditer(r"^\w+ [tT] (\S+)$", run(CROSS + "nm", d + "/painter_mips.o"), re.M):
             part[m[1]] = "picture"
-    for n in [f"{SRC}/{p}.c" for p in PARTS if p != ("ppu" if cpu == "asm" else "painter")] + [TOP + "/tools/pr-run.c", TOP + "/lib/src/frog_coreopts.c"]:
+    for n in [f"{SRC}/{p}.c" for p in PARTS if p not in (("ppu", "apu", "dsp") if cpu == "asm" else ("painter", "sound"))] + [TOP + "/tools/pr-run.c", TOP + "/lib/src/frog_coreopts.c"]:
         name = os.path.basename(n)[:-2]
         objects.append(f"{d}/{name}.o")
         run(CROSS + "gcc", *FLAGS, *more, "-w", '-DPR_CORE="snes-new"', *inc, "-c", n, "-o", objects[-1])
@@ -117,13 +117,13 @@ def main():
         os.remove(state)
         return out
 
-    print("%-32s %9s %9s %9s %9s %9s %9s" % ("ms a picture, from the model", "processor", "fast", "assembly", "picture", "fast", "sound"))
-    total = [0] * 6
+    print("%-32s %9s %9s %9s %9s %9s %9s %9s" % ("ms a picture, from the model", "processor", "fast", "assembly", "picture", "fast", "sound", "fast"))
+    total = [0] * 7
     for game, r in zip(a.game, pool.map(one, a.game)):
         if not r:
             print("%-32s does not run" % os.path.basename(game)[:32])
             continue
-        v = r[0]["processor"], r[1]["processor"], r[1]["assembly"], r[0]["picture"], r[1]["picture"], r[1]["sound"]
+        v = r[0]["processor"], r[1]["processor"], r[1]["assembly"], r[0]["picture"], r[1]["picture"], r[0]["sound"], r[1]["sound"]
         total = [x + y for x, y in zip(total, v)]
         print("%-32s" % os.path.basename(game)[:32], *("%9.2f" % x for x in v))
     print("%-32s" % "sum", *("%9.2f" % x for x in total))
