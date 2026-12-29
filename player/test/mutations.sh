@@ -81,6 +81,12 @@ M=$OUT/player/mut
 LIBH=$OUT/player/fx/lib/host
 caught=0 total=0
 
+# Without the helpers of gates.sh step 4 the tests end with an error of their
+# own, and every mutant would look caught.
+for f in "$OUT/player/test/tools" "$LIBH/frog.cflags"; do
+	[ -f "$f" ] || { echo "mutations.sh: no $f: run sh player/test/gates.sh first" >&2; exit 1; }
+done
+
 # mutate NAME FILE PYTHON-OLD PYTHON-NEW: copy the sources, replace exactly
 # one occurrence (fails loudly if the target text moved).
 mutate() {
