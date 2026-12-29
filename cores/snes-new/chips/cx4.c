@@ -202,9 +202,9 @@ static uint8_t *memory(uint32_t a)	/* 12 bits; nothing is at C00-FFF */
 	return a < sizeof(me.mem) ? me.mem + a : &none;
 }
 
-/* The page for the program that begins at this place in the file.  It is in one of the two that the chip holds, or is
- * read into the other one, or into this one if the other is locked.  Gives the cycles; -1: both are locked */
-static int turn(uint32_t file, unsigned other)
+/* The page of the program at this place in the file is wanted.  It is one of the two that the chip holds, or is read into
+ * this one of them (0 or 1), or into the other if this one is locked.  Gives the cycles.  If both are, the program ends */
+static uint32_t turn(uint32_t file, unsigned into)
 {
 	if (me.held[me.now] == file)
 		return 0;
@@ -212,27 +212,67 @@ static int turn(uint32_t file, unsigned other)
 		me.now ^= 1;
 		return 0;
 	}
-	if (me.port[LOCK] >> other & 1)
-		other ^= 1;
-	if (me.port[LOCK] >> other & 1)
-		return -1;
-	me.now = (uint8_t)other;
-	me.held[other] = file;
-	return (int)(512 * byte_cycles());
+	if (me.port[LOCK] >> into & 1)
+		into ^= 1;
+	if (me.port[LOCK] >> into & 1) {
+		me.open = 0;
+		return 0;
+	}
+	me.held[into] = file;
+	me.now = (uint8_t)into;
+	return 512 * byte_cycles();
 }
 static uint32_t begins(unsigned page) { return in_file(number(BASE, 3)) + page * 512; }
 
-/* The program goes on for so many cycles, or a little more.  Gives how many it were */
+#ifdef CPU_ASM			/* the core with its fast parts: they are for the console's processor only */
+#include "cx4_mips.h"
+#endif
+
+/* The program goes on for so many cycles, or a little more: it stops behind a jump to a smaller address, behind a return, or
+ * when another page begins.  Gives how many cycles it were */
 static uint32_t go(uint32_t cycles)
 {
 	const uint8_t *code = cart_rom(me.held[me.now]);
 	uint32_t n = 0, ready = 0;	/* ready: the cycle in which the byte from outside is there */
+	int look = 1;			/* the program has jumped to here, or begins */
 
-	while (me.open && n < cycles) {
-		unsigned op = code[me.pc * 2] | (unsigned)code[me.pc * 2 + 1] << 8, kind = op >> 10, k = op >> 8 & 3, o = op & 0xff;
-		unsigned pc = me.pc + 1u, page = me.page, jump = 0, call = 0;
-		uint32_t x = me.a << (k == 3 ? 16 : k == 2 ? 8 : k) & M24, y = kind & 1 ? o : get(o);
+	while (me.open) {
+		unsigned op, kind, k, o, pc, page = me.page, jump = 0, call = 0;
+		uint32_t x, y;
 
+#ifdef CPU_ASM
+		const uint32_t *fast = n < ready ? NULL : compiled(look);
+
+		if (fast) {
+			uint64_t end = enter(fast, (int32_t)(cycles - n), &me);
+			unsigned why = (unsigned)(end >> 32);
+
+			n = cycles - (uint32_t)end;
+			ready = 0;
+			look = why != RARE;
+			if (why == PAUSE)
+				break;
+			if (why == END)
+				me.open = 0;
+			if (why == FAR_AWAY) {
+				n += turn(begins(me.page), me.now ^ 1u);
+				if (n >= cycles)
+					break;
+			}
+			code = cart_rom(me.held[me.now]);
+			if (why != RARE)
+				continue;
+			page = me.page;
+		}
+#endif
+		op = code[me.pc * 2] | (unsigned)code[me.pc * 2 + 1] << 8;
+		kind = op >> 10;
+		k = op >> 8 & 3;
+		o = op & 0xff;
+		pc = me.pc + 1u;
+		x = me.a << (k == 3 ? 16 : k == 2 ? 8 : k) & M24;
+		y = kind & 1 ? o : get(o);
+		look = 0;
 		n++;
 		if (!known(op)) {
 			me.odd = (uint16_t)op;
@@ -262,6 +302,7 @@ static uint32_t go(uint32_t cycles)
 			page = me.stack[me.depth] >> 8;
 			pc = me.stack[me.depth] & 0xff;
 			n += 2;
+			look = 2;
 			break;
 		case 0x10: me.from = (me.from + 1) & M24; break;
 		case 0x12: case 0x13: sub(y, x); break;
@@ -279,6 +320,9 @@ static uint32_t go(uint32_t cycles)
 			if (op == 0x612e) {
 				me.ext = outside(me.from);
 				ready = n - 1 + byte_cycles();
+#ifdef CPU_ASM
+				saw(me.from);
+#endif
 			}
 			break;
 		case 0x1a: case 0x1b:
@@ -319,23 +363,25 @@ static uint32_t go(uint32_t cycles)
 			}
 			if (op & 0x200)
 				page = me.next;
+			look = op & 0x200 || o < pc ? 2 : 1;
 			pc = o;
 			n += 2;
 		} else if (pc > 0xff) {		/* on into the next page; behind the second one of the two it ends */
 			page++;
 			if (me.now)
 				me.open = 0;
+			look = 2;
 		}
 		me.pc = (uint8_t)pc;
 		if (page != me.page && me.open) {
-			int more = turn(begins(page), me.now ^ 1u);
-
-			if (more < 0)
-				me.open = 0;
-			n += more < 0 ? 0 : (uint32_t)more;
+			n += turn(begins(page), me.now ^ 1u);
 			me.page = (uint16_t)(page & 0x7fff);
 			code = cart_rom(me.held[me.now]);
 		}
+		if (look)
+			ready = 0;		/* nobody waits for it any more */
+		if (look == 2 && n >= cycles)
+			break;
 	}
 	return n;
 }
@@ -423,15 +469,10 @@ static void to_bus(uint32_t a, uint8_t v)
 		me.held[v & 1] = begins(number(PAGE, 2) & 0x7fff);
 		begin(512 * byte_cycles());
 	} else if (o == START) {
-		int more;
-
 		me.page = number(PAGE, 2) & 0x7fff;
 		me.pc = v;
-		more = turn(begins(me.page), 0);
-		if (more < 0)
-			return;
 		me.open = 1;
-		begin((uint32_t)more);
+		begin(turn(begins(me.page), 0));
 		lasts(go(SLICE));
 	}
 }
@@ -460,6 +501,9 @@ static int ready(void)
 	cart.sram_size = 0;
 	cart.battery = 0;
 	tables();
+#ifdef CPU_ASM
+	make_room();
+#endif
 	return 1;
 }
 static void power(int reset)			/* the memory keeps what it had */
