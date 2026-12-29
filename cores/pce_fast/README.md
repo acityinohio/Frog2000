@@ -25,7 +25,8 @@ untouched source.
 - **Buttons:** A is I, B is II, Start is Run. Y, X, L and R are III to VI and only do something in Street Fighter II. The core's turbo fire,
   which it has on X and Y, is off (`lib/src/frog_coreopts.c`).
 - **Picture:** lines 3 to 242, so always 240, stretched to the screen. Games choose 256, 352 or 512 points a line; the two wide ones are
-  made smaller first and then show the slanted line of the screen (docs/design.md 6.11, "Follow").
+  made smaller first. The slanted line of the screen is not hidden in any PC Engine game yet: 59.82 Hz is not among the rates that
+  "Follow" knows (docs/design.md 6.11; #79). The wide ones need more than that (#53).
 - **Saves:** 2 KiB for every game, where a console with a memory unit has them; 32 KiB for Populous. Each game has its own, so none can fill
   up the memory of the others. A game that writes nothing leaves no file.
 - **Not in a state:** what is left in the two buffers that make the samples. So the samples after loading are not the same numbers as in the

@@ -388,6 +388,8 @@ that one refresh of the panel shows the same game picture on both sides of the l
   pictures. The log says why (`follow=`).
 - A picture that is larger than the screen needs a step of its own to become smaller and leaves no room for the strips. Its page is drawn whole, with the line. PC Engine games with
   352 or 512 points in a line are the ones where it matters.
+- Follow knows the rates of Game Boy, Game Boy Advance, NES, Super NES, Genesis, Master System and Game Gear. The PC Engine's 59.82 Hz is missing, so its games run without it, with
+  the line (`follow=rate` in the log, #79).
 
 **Tear check** (`player/tearcheck.h`): a test picture with 13 positions of the seam, for finding the right position from a film of the screen (`test/tools/tearfilm.py`). On the measured console
 the computed position was right.
