@@ -73,6 +73,9 @@ void ppu_power(void)
 	sn.reg[0x15] = 0x0f;
 	sn.m7[0] = sn.m7[1] = -1;
 	sn.hv_h = sn.hv_v = 0x1ff;
+#ifdef PAINTER
+	painter_new();
+#endif
 }
 
 void ppu_write(unsigned r, uint8_t v)
@@ -97,6 +100,9 @@ void ppu_write(unsigned r, uint8_t v)
 		oam_restart();
 		break;
 	case 0x04:
+#ifdef PAINTER
+		painter_oam();
+#endif
 		a = oam_at();
 		if (a >= 0x200)
 			sn.oam[a] = v;
@@ -129,8 +135,13 @@ void ppu_write(unsigned r, uint8_t v)
 		vram_fetch();
 		break;
 	case 0x18: case 0x19:
-		if (free_to_use())
-			sn.vram[vram_at() + (r & 1)] = v;
+		if (free_to_use()) {
+			a = vram_at() + (r & 1);
+#ifdef PAINTER
+			painter_vram(a);
+#endif
+			sn.vram[a] = v;
+		}
 		if ((r & 1) == sn.reg[0x15] >> 7)
 			vram_step();
 		break;
@@ -149,6 +160,9 @@ void ppu_write(unsigned r, uint8_t v)
 		break;
 	case 0x22:
 		if (sn.cg_addr & 1) {
+#ifdef PAINTER
+			painter_colour(sn.cg_addr >> 1, (uint16_t)((v & 0x7f) << 8 | sn.cg_low));
+#endif
 			sn.cgram[sn.cg_addr - 1] = sn.cg_low;
 			sn.cgram[sn.cg_addr] = v & 0x7f;
 		} else
@@ -156,6 +170,10 @@ void ppu_write(unsigned r, uint8_t v)
 		sn.cg_addr = (sn.cg_addr + 1) & 0x1ff;
 		break;
 	}
+#ifdef PAINTER
+	if (painter_waits)
+		painter_change(r);
+#endif
 }
 
 static uint8_t counter(unsigned which, uint16_t value)	/* 213C-D: low byte, then the ninth bit */
@@ -197,6 +215,7 @@ int ppu_read(unsigned r)
 	case 0x3d:
 		return counter(1, sn.hv_v);
 	case 0x3e:
+		ppu_finish();
 		return sn.bus1 = (uint8_t)(sn.obj_over | (sn.bus1 & 0x10) | 1);
 	case 0x3f:
 		sn.bus2 = (uint8_t)(sn.field << 7 | sn.hv_latched << 6 | (sn.bus2 & 0x20) | cart.pal << 4 | 3);

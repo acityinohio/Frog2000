@@ -5,7 +5,8 @@
 # test/sound.c those in the sound side, test/picture.c those in the picture and test/interface.c those named lr-...
 # WORD: only mistakes with this in their name.  With some games (twoship, SNES_13 and hilda are enough: they show
 # sprites and play music in the first two seconds) test/gate.sh has to find those
-# named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...
+# named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...,
+# and test/painter.sh those in the fast painter, named pnt-...
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -15,11 +16,18 @@ LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
 one() {		# NAME FILE SED-COMMAND
 	d=$T/$1; mkdir -p "$d/test"
 	cp "$HERE"/*.c "$HERE"/*.h "$d"; cp "$HERE"/test/*.c "$d/test"
-	cp "$HERE"/*.py "$d"
+	cp "$HERE"/*.py "$HERE"/*.S "$d"
 	sed -i "$3" "$d/$2"
 	if cmp -s "$d/$2" "$HERE/$2"; then echo "$1: the mistake was not made"; return 1; fi
 	case $1 in asm-*)
 		if NEWCORE=$d OUT=$d JOBS=1 timeout 300 sh "$HERE/test/cpu_mips.sh" 60000 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG\|Segmentation" "$d/log"; then echo "$1: does not run"; return 1; fi
+		echo "$1: found ($(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
+	case $1 in pnt-*)
+		case $1 in pnt-asm-*) part=mips many=100 ;; *) part=host many=100 ;; esac
+		if NEWCORE=$d OUT=$d JOBS=1 PART=$part WERROR= timeout 300 sh "$HERE/test/painter.sh" $many > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG\|Segmentation" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80))"
 		return 0 ;;
@@ -182,6 +190,63 @@ for f in 's/IN(v, 0, 312);//' 's/IN(h, 0, 1368);//' 's/IN(irq_h, .*//' 's/IN(wma
 	try "lr-not-looked-at-$(echo "$f" | tr -dc 'a-z_0-9.' | cut -c1-14)" machine.c "$f"
 done
 else echo "mistakes in the interface: skipped, no libretro.h in $LRINC"; fi
+Q=painter.c M=painter_mips.S
+try pnt-registers-only-once-in-a-picture $Q 's/^	if (v != now\[r\])$/	if (0)/'
+try pnt-colours-only-once-in-a-picture $Q 's/^	if (painter_waits)$/	if (0)/'
+try pnt-memory-changes-under-lines-that-wait $Q '/^void painter_vram/,/^}/s/ppu_finish();/;/'
+try pnt-sprites-change-under-lines-that-wait $Q '/^void painter_oam/,/^}/s/ppu_finish();/;/'
+try pnt-a-tile-stays-as-it-was $Q 's/W.s4\[c \* 2\] = W.s4\[c \* 2 + 1\] = 0;/W.s4[c * 2] = 0;/'
+try pnt-mode-7-memory-stays-as-it-was $Q 's/W.m7old\[c\] = 1;/;/'
+try pnt-map-stays-as-it-was $Q 's/^		layer_gen = ++gen;$/		;/'
+try pnt-pairs-stay-as-they-were $Q 's/^		pair_ok\[k\] = 0;$/		;/'
+try pnt-list-too-short $Q 's/^	if (logged > done)$/	if (0)/'
+try pnt-old-brightness $Q 's/key = k == PLAIN ? R\[0\] \& 15 :/key = k == PLAIN ? 0 :/'
+try pnt-old-fixed-colour $Q 's/(R\[0\] \& 15) << 17 | math_key;/(R[0] \& 15) << 17;/'
+try pnt-direct-colours-stay $Q 's/^	direct_ok \&= .*/	;/'
+try pnt-edge-of-the-screen $Q 's/: ~0u << 4 \* fine;/: ~0u;/'
+try pnt-mask-of-a-turned-tile $Q 's/i->mask = e \& 0x4000 ? turned(m) : m;/i->mask = m;/'
+try pnt-items-stay-when-the-window-moves $Q 's/ || li->vis_gen != win_gen ||$/ ||/'
+try pnt-items-stay-in-a-window $Q 's/ || (li->fine != (hofs \& 7) \&\& !v->all)) {/) {/'
+try pnt-map-has-no-second-half $Q 's/mc \& 32 ? other \* 2 : 0/0/'
+try pnt-tile-number-too-large $Q 's/^			t \&= 1023;$/			;/'
+try pnt-windows-without-the-last-dot $Q 's/^		if (x + 7 > r)$/		if (x + 7 >= r)/; s/~0u >> 4 \* (x + 7 - r)/~0u >> 4 * (x + 7 - r) >> 4/'
+try pnt-sprite-over-the-lower-edge $Q 's/for (; y > -h; y -= 256) {/for (int once = 1; once--; ) {/'
+try pnt-sprites-hide-by-priority $Q 's/^			if (s->pri > least)$/			if (0)/'
+try pnt-33-sprites $Q 's/if (sum <= 32 \&\& all <= 34)/if (sum <= 33 \&\& all <= 34)/'
+try pnt-35-tiles $Q 's/if (sum <= 32 \&\& all <= 34)/if (sum <= 32 \&\& all <= 35)/'
+try pnt-tiles-of-all-sprites-count $Q 's/n = 0;$/n = -96;/; s/j++) {	\/\* only the tiles.*/j++) { if (j >= nzone[l >> 3]) break;/'
+try pnt-flags-of-lines-that-nobody-sees $Q 's/^			sn.obj_over |= over/			if (!blind) sn.obj_over |= over/'
+try pnt-flags-in-the-dark $Q 's/^			if (!blind)$/			sn.obj_over |= over[l - 1]; if (!blind)/'
+try pnt-half-of-a-tall-sprite $Q 's/^				in ^= s->w - 1u;/				in ^= s->h - 1u;/'
+try pnt-block-over-a-zone $Q 's/n > 8 - (y \& 7))$/n > 8)/'
+try pnt-mosaic-stays-the-same $Q 's/same\[layer\].y == y \&\& //'
+try pnt-mosaic-does-not-scroll $Q 's/same\[layer\].vofs == vofs \&\& //'
+try pnt-offsets-stay-the-same $Q 's/same\[layer\].bg3x == R\[SCROLL + 4\]/1/'
+try pnt-mosaic-of-one-line-too-late $Q 's/ \&\& mosaic_line\[line\] == line)/)/'
+try pnt-mode-7-over-sprites $Q 's/whole7 = spr\[zone\[z\]\[i\]\].pri != 0;/;/'
+try pnt-mode-7-has-no-end $Q 's/^				if (!mode7_inside(mode7_start(line + r))) {/				if (0) {/'
+try pnt-mode-7-end-within-a-block $Q 's/^						n = r;$/						;/'
+try pnt-mode-7-window $Q 's/m = ~vis\[sub\]\[0\].w\[i\]; m;/m = 0; m;/'
+try pnt-math-with-nothing $Q 's/^	if (!two \&\& !fix \&\& !(op \& 0x40 \&\& !(cgw \& 2)))/	if (!two \&\& !fix)/'
+try pnt-black-is-halved $Q 's/^					s\[r \* 128\] \&= ~h;.*/					;/'
+try pnt-window-of-the-math-one-dot-off $Q 's/black >> 4 \& 1) \* 0x7fff0000/black >> 8 \& 1) * 0x7fff0000/'
+try pnt-red-runs-into-green $Q 's/(x >> 1 \& BOTH(0x3defu))/(x >> 1 \& BOTH(0x3fffu))/'
+try pnt-minus-is-plus $Q 's/case 7: mix_as(main, second, to, n, 1, 1, 1)/case 7: mix_as(main, second, to, n, 0, 1, 1)/'
+try pnt-green-without-its-sixth-bit $Q 's/ | (c >> 4 \& BOTH(0x20u))//'
+try pnt-interlace-over-the-older-half $Q 's/^		if (where\[row + !f\] == is) {/		if (0) {/'
+try pnt-wide-lines-by-halves $Q 's/b = w \& 1 ? from\[x \* 2 + 1\] : a;/b = a;/'
+try pnt-shows-without-looking $Q 's/^		if (y == rows)$/		if (y)/'
+try pnt-first-sprite-stays $Q 's/^	if (sn.reg\[0x03\] \& 0x80 || now\[FIRST\])/	if (0)/'
+if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
+try pnt-asm-tile-with-holes-is-full $Q 's/state = !all ? 3 : hole ? 1 : 2;/state = !all ? 3 : 2;/'
+try pnt-asm-one-colour-of-the-pairs $Q 's/^			o\[(i \& 15) \* 16 + j\] = .*/			;/'
+try pnt-asm-pair-turned $M 's/turned	C0 12/turned	C0 8/'
+try pnt-asm-odd-place $M 's/swl	C1, 7(DST)/swl	C1, 6(DST)/'
+try pnt-asm-dot-in-a-hole $M '0,/beqz	T0, 1f/s//b	1f/'
+try pnt-asm-mask-of-256-colours $M 's/^	and	T2, T2, C1$/	nop/'
+try pnt-asm-upside-down $M 's/li	STEP, -8$/li	STEP, 8/'
+try pnt-asm-mode-7-row $M 's/ins	$9, $3, 3, 3/ins	$9, $3, 3, 2/'
+fi
 if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
 G=cpu_mips.py H=cpu_mips.h
 try asm-carry-from-the-wrong-bit $G "s/'srl CF,v0,%d' % (8 if b else 16)/'srl CF,v0,%d' % (7 if b else 16)/"
@@ -219,7 +284,7 @@ wait
 if [ $# -gt 0 ]; then
 	gate() {	# NAME FILE SED-COMMAND
 		case $1 in *"$ONLY"*) ;; *) return 0 ;; esac
-		d=$T/$1; all=$((all + 1)); mkdir -p "$d"; cp "$HERE"/*.c "$HERE"/*.h "$d"; sed -i "$3" "$d/$2"
+		d=$T/$1; all=$((all + 1)); mkdir -p "$d"; cp "$HERE"/*.c "$HERE"/*.h "$HERE"/*.py "$HERE"/*.S "$d"; sed -i "$3" "$d/$2"
 		if cmp -s "$d/$2" "$HERE/$2"; then echo "$1: the mistake was not made"; touch "$T/bad"; return 0; fi
 		if NEWCORE=$d OUT=$d FRAMES=120 sh "$HERE/test/gate.sh" $games > "$d/log" 2>&1; then echo "$1: NOT FOUND"; touch "$T/bad"
 		elif ! grep -q WRONG "$d/log"; then echo "$1: does not run"; touch "$T/bad"
@@ -229,7 +294,7 @@ if [ $# -gt 0 ]; then
 	gate gate-sprites-one-dot-further ppu.c 's/int x = sn.oam\[k \* 4\]/int x = 1 + sn.oam[k * 4]/'
 	gate gate-a-bit-of-green-less libretro.c 's/<< 5 |/<< 5 \& 0x780 |/'
 	gate gate-louder dsp.c 's/reg\[MVOLL + 16 \* k\] >> 7)/reg[MVOLL + 16 * k] >> 6)/'
-	gate gate-picture-memory-one-bit ppu_ports.c 's/(r & 1)\] = v;/(r \& 1)] = v ^ (sn.vram_addr == 0x100);/'
+	gate gate-picture-memory-one-bit ppu_ports.c 's/sn.vram\[a\] = v;/sn.vram[a] = v ^ (sn.vram_addr == 0x100);/'
 	gate gate-a-state-forgets-something machine.c 's/^void snes_frame(void)$/static unsigned mine;\n&/; s/^\t\tstep();$/\t\tstep();\n\tsn.wram[0x1ffff] = (uint8_t)++mine;/'
 	gate gate-a-skipped-picture-costs-something machine.c 's/^\t\tstep();$/\t\tstep();\n\tif (snes_blind) sn.wram[0x1ffff]++;/'
 	gate gate-no-refresh machine.c 's/n += 40;/n += 0;/; s/sn.clock += 40;/;/'

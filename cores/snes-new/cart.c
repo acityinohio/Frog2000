@@ -84,6 +84,10 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	if (!snes_place())
 		return "not enough memory";
 #endif
+#ifdef PAINTER
+	if (!painter_place())
+		return "not enough memory";
+#endif
 	memset(&cart, 0, sizeof(cart));
 	cart.rom = file;
 	cart.size = size;

@@ -31,7 +31,7 @@ static retro_input_state_t pressed;
 static uint8_t *rom, *rom_room;
 static uint32_t game;
 static uint16_t screen[SCREEN_ROWS * 512];
-static uint8_t sixth[16][32];		/* brightness, colour: 6 bits */
+uint8_t snes_sixth[16][32];
 
 void retro_set_environment(retro_environment_t f) { environment = f; }
 void retro_set_video_refresh(retro_video_refresh_t f) { video = f; }
@@ -52,9 +52,9 @@ void retro_init(void)
 	for (unsigned b = 1; b < 16; b++)
 		for (unsigned c = 0; c < 32; c++)
 #ifdef GATE	/* test/games.py: the brightness of the present core, so that everything else can be compared */
-			sixth[b][c] = (uint8_t)((2 * c * b + 15) / 30 << 1);
+			snes_sixth[b][c] = (uint8_t)((2 * c * b + 15) / 30 << 1);
 #else
-			sixth[b][c] = (uint8_t)((c << 3 | c >> 2) * (b + 1) / 16 >> 2);
+			snes_sixth[b][c] = (uint8_t)((c << 3 | c >> 2) * (b + 1) / 16 >> 2);
 #endif
 }
 void retro_deinit(void) { }
@@ -118,6 +118,14 @@ void retro_reset(void)
 	snes_sounds = 0;
 }
 
+#ifdef PAINTER
+static void show(void)
+{
+	unsigned wide = snes_wide ? 512 : 256, laced = sn.reg[0x33] & 1, lines = sn.reg[0x33] & 4 ? 239 : 224;
+
+	video(painter_show(lines, laced, screen), wide, laced ? lines * 2 : lines, wide * sizeof(*screen));
+}
+#else
 static void show(void)
 {
 	unsigned wide = snes_wide ? 512 : 256, laced = sn.reg[0x33] & 1, lines = sn.reg[0x33] & 4 ? 239 : 224;
@@ -127,13 +135,14 @@ static void show(void)
 	for (unsigned y = 0; y < rows; y++) {
 		unsigned row = laced ? y : snes_newest[y];	/* a program can end interlace within the picture */
 		const uint16_t *from = snes_picture[row] + step - 1;
-		const uint8_t *s = sixth[snes_bright[row]];
+		const uint8_t *s = snes_sixth[snes_bright[row]];
 
 		for (unsigned x = 0; x < wide; x++, from += step)
 			*to++ = (uint16_t)(s[*from & 31] >> 1 << 11 | s[*from >> 5 & 31] << 5 | s[*from >> 10 & 31] >> 1);
 	}
 	video(screen, wide, rows, wide * sizeof(*screen));
 }
+#endif
 
 void retro_run(void)
 {
@@ -194,6 +203,9 @@ bool retro_unserialize(const void *from, size_t n)
 		return false;
 	memcpy(&sn, (const uint8_t *)from + sizeof(h), h.size - sizeof(h));
 	snes_map();
+#ifdef PAINTER
+	painter_new();
+#endif
 	snes_alone = 1;
 	snes_sounds = 0;
 	return true;

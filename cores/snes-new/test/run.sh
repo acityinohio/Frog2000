@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/run.sh [PETERLEMON [SINGLESTEP [SINGLESTEP-SPC]]]: builds the simple version for this computer and tests it.
+# test/run.sh [PETERLEMON [SINGLESTEP [SINGLESTEP-SPC]]]: builds the simple version for this computer and tests it,
+# and the fast painter beside the simple one.
 #
 #   PETERLEMON   a clone of github.com/PeterLemon/SNES: its 23 programs for the 65816 must write "PASS" 977 times,
 #                its 7 programs for the SPC700 70 times, and its picture programs must look like the author's PNGs
@@ -19,6 +20,7 @@ $CC $F -o "$OUT/run-san" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &
 $CC -O2 -flto -o "$OUT/run" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &
 $CC -O2 -flto -DNO_PICTURE -o "$OUT/run-dark" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &	# draws nothing
 $CC $F -o "$OUT/picture-test" "$HERE/test/picture.c" $SRC -lm &
+$CC $F -fno-strict-aliasing -DPAINTER -I"$HERE" -o "$OUT/painter-test" "$HERE/test/painter.c" "$HERE/painter.c" "$HERE/ppu_ports.c" &
 $CC $F -o "$OUT/sound-test" "$HERE/test/sound.c" -lm &
 LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
 [ ! -f "$LRINC/libretro.h" ] || $CC $F -I"$LRINC" -o "$OUT/interface-test" "$HERE/test/interface.c" "$HERE/machine.c" $SRC -lm &
@@ -29,6 +31,7 @@ bad=0
 "$OUT/machine-test" || bad=1
 "$OUT/sound-test" || bad=1
 "$OUT/picture-test" || bad=1
+"$OUT/painter-test" 300 || bad=1
 if [ -f "$LRINC/libretro.h" ]; then "$OUT/interface-test" || bad=1
 else echo "interface: skipped, no libretro.h in $LRINC (sh cores/snes-new/build.sh gets it)"; fi
 if [ -n "${1:-}" ]; then
