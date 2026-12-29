@@ -310,18 +310,23 @@ static void test_dma(void)
 	bus_idle();
 	is("DMA from WRAM to WRAM writes nothing", sn.wram[0x3000], 0x11);
 }
-/* the place in a line where HDMA begins means nothing to a DMA when no channel has HDMA */
+/* the place in a line where HDMA begins means nothing to a DMA when no channel has HDMA, or all are over */
 static void test_dma_there(void)
 {
-	uint32_t t, took[2], at = 0;
+	uint32_t t, took[4], at = 0;
 
-	for (int k = 0; k < 2; k++) {
+	for (int k = 0; k < 4; k++) {
 		begin(0, 0x80000);
 		sn.dma[0].param = 0x08;
 		sn.dma[0].port = 0x18;
 		sn.dma[0].a = 0x8000;
 		sn.dma[0].count = 3;
-		if (!k) {
+		to(19, 0);
+		if (k > 1) {
+			bus_write(0x420c, 2);
+			sn.dma[1].ended = 1;
+		}
+		if (!(k & 1)) {
 			to(20, H_HDMA - 40);
 			while (sn.h < H_HDMA - 4)
 				pass(2);
@@ -338,6 +343,7 @@ static void test_dma_there(void)
 		took[k] = sn.clock - t;
 	}
 	is("DMA: where HDMA would begin, clocks", (long)took[0], (long)took[1]);
+	is("DMA: where HDMA would begin if it were not over, clocks", (long)took[2], (long)took[3]);
 }
 static void test_lines_below(void)
 {

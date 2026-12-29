@@ -61,8 +61,8 @@ P
 		# as build.sh compiles it, against the same source on this computer
 		python3 "$SRC/cpu_mips.py" "$G/cpu_mips_regs.h" > "$G/cpu_mips.S"
 		"${X}gcc" $(core_flags O2) $QUIET $I $W -static -no-pie -o "$G/new-simple" $HARNESS $CORE -lm &
-		"${X}gcc" $(core_flags O2) $QUIET $I -I"$G" $W -static -no-pie -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -o "$G/new-fast" \
-			$HARNESS $(echo "$CORE" | sed 's,/ppu.c,/painter.c,; s,/apu.c [^ ]*/dsp.c,/sound.c,') "$SRC/painter_mips.S" "$G/cpu_mips.S" -lm &
+		"${X}gcc" $(core_flags O2) $QUIET $I -I"$G" $W -static -no-pie -ffunction-sections -falign-functions=16 -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -o "$G/new-fast" \
+			$HARNESS $(echo "$CORE" | sed 's,/ppu.c,/painter.c,; s,/apu.c [^ ]*/dsp.c,/sound.c,') "$SRC/round.c" "$SRC/painter_mips.S" "$G/cpu_mips.S" -lm &
 		gcc -O2 $QUIET $I $W -o "$G/new-host" $HARNESS $CORE -lm &
 		wait
 		n=${MIPS_FRAMES:-40}

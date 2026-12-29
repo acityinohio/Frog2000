@@ -4,13 +4,14 @@
 # cores/snes-new/build.sh: the new Super NES core for the console's processor (issue 37).  It is not on the card
 # and nothing calls this script yet; the core that is on the card is cores/snes9x2005.
 #
-# Contract (cores/common.sh): $OUT/cores/snes-new.a, .info and .flags.  To try it in the player on a computer:
+# Contract (cores/common.sh): $OUT/cores/snes-new.a, .info, .flags and .order, the order of the functions in memory
+# (layout/), which player/build.sh takes when it lies beside the archive.  To try it in the player on a computer:
 #
 #   PLAYER_OUT=DIR PLAYER_QEMU_ONLY=1 sh player/build.sh snes9x2005 build/out/cores/snes-new.a
 #
 # DEFS="-D..." adds defines, NAME=... gives the archive another name.  CPU=c: the 65816 of cpu.h instead of the one in
 # assembly.  PICTURE=c: the simple painter of ppu.c instead of painter.c.  SOUND=c: the simple sound of apu.c and
-# dsp.c instead of sound.c.  Pictures, sound and states are the same.
+# dsp.c instead of sound.c.  Pictures, sound and states are the same.  Only with all three fast ones there is an order.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -23,10 +24,10 @@ CPU=${CPU:-asm}
 case $CPU in
 asm)
 	DEFS="-DCPU_ASM${DEFS:+ $DEFS}"
-	python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"
+	python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"; R=round
 	# shellcheck disable=SC2046
 	"${X}gcc" $(core_flags O2) -c "$T/cpu_mips.S" -o "$T/cpu_mips.o" ;;
-c) ;;
+c) R="" ;;
 *) echo "CPU=$CPU: asm or c"; exit 1 ;;
 esac
 PICTURE=${PICTURE:-fast}
@@ -44,12 +45,17 @@ fast) DEFS="${DEFS:+$DEFS }-DFAST_SOUND"; S=sound ;;
 c) S="apu dsp" ;;
 *) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
 esac
-F="$(core_flags O2) ${DEFS:-}"
-for f in libretro machine cart ppu_ports $P $S; do
+F="$(core_flags O2) -ffunction-sections -falign-functions=16 ${DEFS:-}"
+for f in libretro machine cart ppu_ports $R $P $S; do
 	# shellcheck disable=SC2086
 	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
 done
 "${X}ar" rcs "$T/core.a" "$T"/*.o
+rm -f "$OUT/cores/$NAME.order"
+if [ "$CPU$PICTURE$SOUND" = asmfastfast ]; then
+	python3 "$HERE/layout/order.py" "$HERE/layout/places" "${X}readelf" "$T"/*.o > "$T/order"
+	mv -f "$T/order" "$OUT/cores/$NAME.order"
+fi
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")
 # 1000 and up: a state of the core on the card is never taken for one of this core
