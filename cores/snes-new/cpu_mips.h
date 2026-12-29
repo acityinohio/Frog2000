@@ -505,7 +505,7 @@ static int hdma_between(void)
 	unsigned on;
 
 	if (to <= 0 || to > LONGEST || sn.vblank || sn.v + 2 >= (int)vblank_line() || !st.pcb || st.ifl & FD || !nothing_waits() ||
-	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n)))
+	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 2 * 1364) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n)))
 		return 0;
 	for (unsigned k = 0; on; on >>= 1, k++)
 		if (on & 1) {			/* from plain memory to a port; what else there is wants to know the last byte */
