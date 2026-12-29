@@ -171,8 +171,8 @@ def body(sc):
     C.put(o, "saves/save-import.srm", data=pay)
     # The card has no title databases: without them the launcher writes no
     # identity cache.  With them its first write looks for free space on this
-    # card (about 2 s in which a tap in the launcher is lost), and the game's
-    # save, which is what this scenario measures, no longer has to.
+    # card, and the game's save, which is what this scenario measures, no longer
+    # has to (s30 looks at the launcher's write).
     base = C.overlay("s26-base")
     shutil.copytree(C.sd_tree(), base, dirs_exist_ok=True,
                     ignore=lambda d, names: ["titles"] if os.path.basename(d) == "system" else [])

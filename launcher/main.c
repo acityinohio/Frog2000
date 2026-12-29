@@ -69,9 +69,9 @@
  * each for the check and the stop.  Closed before a player starts, at a
  * low battery; never opened after an L+R start or on the message screens.
  *
- * Launch protocol (§5.3): stop the tick -> loading card -> ui.dat (A/B,
- * synchronous, not at CUTOFF) -> close the sound device ->
- * frog_fb_close() -> frog_mem_exec_prepare (no free block for the player's
+ * Launch protocol (§5.3): stop the tick -> loading card -> the identity
+ * cache's writer is done -> ui.dat (A/B, synchronous, not at CUTOFF) ->
+ * close the sound device -> frog_fb_close() -> frog_mem_exec_prepare (no free block for the player's
  * image even after dropping the page cache: no execve, the FROG_EXIT_NOMEM
  * toast) -> vfork + execve (the child only calls execve and _exit(127)) ->
  * waitpid -> empty /tmp/frog2000 -> frog_fb_open() -> frog_pad_open() ->
@@ -94,7 +94,8 @@
  *     title="<display title>"
  *   ident open sys=<id> db=<0|1>,<0|1> pak=<0|1>,<0|1> cache=<n>
  *   ident sys=<id> key="<key>" crc=<hex> full=<hex> id=<known|unknown>
- *   idcache load|write begin|write end ... (ident.c)
+ *   idcache load|write begin|write end ... (ident.c; a child writes, the
+ *     end is when the loop has its result)
  *   titles sorted sys=<id> n=<n>   (the list was sorted again after the
  *     background identification changed titles)
  *   screen=bench sel=<idx> key="<job>"
@@ -597,6 +598,15 @@ static int art_recheck(int i)
 	return 1;
 }
 
+/* A user's picture is looked up by its name, and while the identity cache's
+ * first write makes its folder on a full card, FAT lets nobody look up a name
+ * (for seconds, on a slow card): the placeholder until the write is done.
+ * Pack images come from a file that is open already. */
+static int art_waits(int i)
+{
+	return L.list->dir_art[L.list->g[i].dir] && ident_writing();
+}
+
 /* Decode game i's art if it is not cached: always from a pack (a few ms);
  * from a user file only when allowed (ART_FILE_SMALL: up to
  * L_ART_SYNC_FILE_MAX, ART_FILE_ANY: any size).  Returns 1 if a decode
@@ -610,6 +620,8 @@ static int art_load(int i, int allow_file)
 	uint32_t us = 0;
 	int r;
 
+	if (art_waits(i))
+		return 0;
 	art_resolve(i);
 	if ((g->art != ART_FILE && g->art != ART_PACK) || art_has(id))
 		return 0;
@@ -761,10 +773,18 @@ static void idcache_flush(void)
 		frog_mark("idcache skipped (battery cutoff)");
 		return;
 	}
-	r = ident_flush(L.list);
+	r = ident_flush(L.list); /* a child writes it: no button is missed */
 	if (r < 0)
 		frog_mark("idcache write failed err=%d", r);
 	L.idcache_at = L.now + L_IDCACHE_FLUSH_US;
+}
+
+/* Before a player starts: written, and nobody else at the card. */
+static void idcache_finish(void)
+{
+	(void)ident_write_wait();
+	idcache_flush();
+	(void)ident_write_wait();
 }
 
 /* The Benchmark entry is on development cards only: their boot image has the
@@ -1451,7 +1471,7 @@ static void save_ui(int slot)
 {
 	int r;
 
-	idcache_flush();
+	idcache_finish();
 	remember_cursor();
 	L.ui.last = slot;
 	if (L.batt.level == FROG_BATT_CUTOFF) {
@@ -1716,6 +1736,7 @@ static void ident_update(void)
 
 static void update(void)
 {
+	(void)ident_writing(); /* takes the child's result */
 	/* background work: only on frames without input, the pictures first,
 	 * then (never with a button held: it waits for the card) a frame's
 	 * share of the identification */
@@ -1726,7 +1747,7 @@ static void update(void)
 			int rested = L.now - L.rest_since >= L_ART_REST_US;
 
 			worked = art_step(rested ? ART_FILE_ANY : ART_PACK_ONLY, !rested && L.held_prev);
-			if (!worked && rested)
+			if (!worked && rested && !ident_writing())
 				L.art_idle = 1;
 		}
 		if (!worked && !L.held_prev)
@@ -1907,6 +1928,7 @@ int main(int argc, char **argv)
 	splash_show();
 	if (art_init())
 		frog_mark("art: arena allocation failed; box art disabled");
+	ident_init();
 	rm_children(FROG_TMP_ROM_DIR);
 
 	if (access(L_SD_FAIL_FLAG, F_OK) == 0) {
@@ -2024,6 +2046,7 @@ int main(int argc, char **argv)
 			sleep_until(frame_us(t0, k));
 		}
 	}
+	(void)ident_write_wait();
 	tick_close();
 	frog_fb_close();
 	return 0;

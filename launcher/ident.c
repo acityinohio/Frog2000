@@ -49,8 +49,16 @@
  * before a launch and every L_IDCACHE_FLUSH_US while it changes, never at
  * CUTOFF battery (main.c), and holds only the ROMs of the current list.
  *
+ * A child writes it (frog_ab_write_async, as the player's battery saves), so
+ * that the main loop goes on reading the buttons: on a slow, nearly full card
+ * the first write takes seconds (FAT looks for free space from the start of
+ * the card).  While it runs no ROM is read (ident_step): that would wait for
+ * the card behind it.  So nothing new comes up that would have to be written
+ * at the same time.
+ *
  * Memory is static: the database tables (IDENT_ARENA), the cache, the
- * hashing state and one read buffer.
+ * hashing state and one read buffer; and the child's copy of the file with
+ * its stack, allocated once by ident_init().
  */
 #define _GNU_SOURCE
 #include "launcher.h"
@@ -127,6 +135,14 @@ static struct {
 	uint8_t verified[FROG_SYS_COUNT];
 } I = { .sys = -1, .hash_idx = -1 };
 
+/* the cache file on its way to the card; not in I, which close_all() empties */
+static struct {
+	int on, sys, n;
+#ifdef FROG_HOST
+	uint64_t t0;
+#endif
+} W;
+
 static int sibling(int sys)
 {
 	return sys == FROG_SYS_GB ? FROG_SYS_GBC : sys == FROG_SYS_GBC ? FROG_SYS_GB : -1;
@@ -166,6 +182,46 @@ static void cache_path(int sys, char *out, size_t n)
 	snprintf(out, n, "%s/%s.ids", FROG_IDCACHE_DIR, frog_systems[sys].id);
 }
 
+/* The child's result is in: say so; when it failed, the cache is still to be
+ * written (if its list is still the open one). */
+static int written(int r)
+{
+	W.on = 0;
+	frog_mark("idcache write end sys=%s n=%d r=%d", frog_systems[W.sys].id, W.n, r);
+	if (r && I.sys == W.sys)
+		I.dirty = 1;
+	return r;
+}
+
+int ident_writing(void)
+{
+	if (!W.on)
+		return 0;
+#ifdef FROG_HOST
+	/* the test runner's clock is not the child's: it says how long a write takes */
+	if (host_vclock() && host_now() < W.t0 + host_write_us())
+		return 1;
+	if (!host_vclock() && frog_ab_busy())
+		return 1;
+#else
+	if (frog_ab_busy())
+		return 1;
+#endif
+	(void)written(frog_ab_wait());
+	return 0;
+}
+
+int ident_write_wait(void)
+{
+	return W.on ? written(frog_ab_wait()) : 0;
+}
+
+void ident_init(void)
+{
+	if (frog_ab_async_init(sizeof(cbuf)))
+		frog_mark("idcache: no memory for the writer"); /* the menu writes it itself */
+}
+
 static void cache_load(int sys)
 {
 	char path[FROG_PATH_MAX];
@@ -174,6 +230,8 @@ static void cache_load(int sys)
 	uint32_t count, i;
 	int r;
 
+	if (W.on && W.sys == sys)
+		(void)ident_write_wait(); /* the list left a moment ago */
 	I.ncache = 0;
 	memset(vst_saved, 0, sizeof(vst_saved));
 	cache_path(sys, path, sizeof(path));
@@ -746,6 +804,8 @@ int ident_step(glist_t *l, int sel, int top, uint32_t *budget)
 
 	if (!I.have || l->sys != I.sys || !l->n)
 		return -2;
+	if (ident_writing())
+		return -1;
 	/* the cursor rests on a game nothing is known of: another one's hash
 	 * must not keep it waiting */
 	if (I.hash_idx >= 0 && I.hash_idx != sel && sel >= 0 && sel < l->n &&
@@ -857,7 +917,7 @@ int ident_flush(const glist_t *l)
 	size_t len, cap;
 	int i, n = 0, nk = 0, r;
 
-	if (!I.dirty || l->sys != I.sys || I.sys < 0)
+	if (ident_writing() || !I.dirty || l->sys != I.sys || I.sys < 0)
 		return 0;
 	/* keep only the ROMs of this list (renamed or removed ones go) */
 	for (i = 0; i < l->n && nk < L_MAX_GAMES; i++)
@@ -897,10 +957,15 @@ int ident_flush(const glist_t *l)
 	snprintf(id.name, sizeof(id.name), "ids %s", frog_systems[I.sys].id);
 	cache_path(I.sys, path, sizeof(path));
 	frog_mark("idcache write begin sys=%s n=%d", frog_systems[I.sys].id, n);
-	r = frog_ab_write(path, &id, cbuf, len, cap);
-	frog_mark("idcache write end sys=%s n=%d r=%d", frog_systems[I.sys].id, n, r);
-	if (r)
-		return r;
+	W.sys = I.sys;
+	W.n = n;
+#ifdef FROG_HOST
+	W.t0 = host_now();
+#endif
 	I.dirty = 0;
+	r = frog_ab_write_async(path, &id, cbuf, len, cap);
+	if (r || frog_ab_async_how() == FROG_AB_HOW_SYNC) /* no child: it is done */
+		return written(r) ? r : 1;
+	W.on = 1;
 	return 1;
 }

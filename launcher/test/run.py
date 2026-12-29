@@ -1099,8 +1099,10 @@ def t_art(args):
          "(frames %s)" % early)
     q = r.quit_line()
     st, ao, en = r.stat("start"), r.stat("after-open"), r.stat("end")
-    R.ok(st.get("heap_live") == str(144 * 192 * 2 * 48),
-         "one arena of 48 x 144x192 RGB565 slots allocated at start (%s bytes live at frame 1)"
+    # the identity cache's writer: a header and the largest file (4096 games), and its stack
+    writer = 512 + 8 + 28 * 4096 + 52 + 16384
+    R.ok(st.get("heap_live") == str(144 * 192 * 2 * 48 + writer),
+         "one arena of 48 x 144x192 RGB565 slots and the cache writer's memory allocated at start (%s bytes live at frame 1)"
          % st.get("heap_live"))
     R.ok(int(en.get("evictions", 0)) > 0 and en.get("slots") == "48",
          "LRU full (48 slots) and evicting (%s evictions, %s decodes)" % (en.get("evictions"), en.get("decodes")))
@@ -2419,6 +2421,118 @@ def t_idcache(args):
          "run 4: file-name titles")
 
 
+def t_idwrite(args):
+    """The identity cache is written by a child: while it waits for the card every button works, no ROM is
+    read, and a player starts only when it is done."""
+    # a write of 3 s = 180 frames; it begins some frames later or earlier, as fast as this computer reads
+    busy, took = {"FROG_LAUNCHER_WRITE_US": "3000000"}, range(180, 185)
+    begin, end = r"^idcache write begin sys=%s n=(\d+)$", r"^idcache write end sys=%s n=(\d+) r=(-?\d+)$"
+
+    def one(r, pattern, sysid):
+        e = [x for x, _m in r.find(pattern % sysid)]
+        return e[0].frame if len(e) == 1 else None
+
+    # rows gb nes snes genesis; the list of nes has 7 ROMs to identify
+    s = Script()
+    s.tap(2, "DOWN")
+    s.tap(4, "A")
+    s.quit(400)
+    r = Run(args, "idwrite-ref", "ident", s, env=busy)
+    r.sane("idwrite-ref")
+    f0, f1 = one(r, begin, "nes"), one(r, end, "nes")
+    if not R.ok(f0 is not None and f1 is not None and f1 - f0 in took,
+                "the loop goes on while the child writes for 3 s (frames %s to %s)" % (f0, f1)):
+        return
+    f0 += 30                                           # in the other runs it has begun by then
+    # taps all through the write: down the list, back, into another list
+    s = Script()
+    s.tap(2, "DOWN")
+    s.tap(4, "A")
+    downs = [f0 + 5 + 10 * i for i in range(5)]
+    s.press(downs[0], "DOWN")
+    for f in downs[1:]:
+        s.tap(f, "DOWN")
+    s.tap(f0 + 60, "B")
+    s.tap(f0 + 70, "DOWN")
+    s.tap(f0 + 80, "A")
+    s.quit(f0 + 500)
+    r = Run(args, "idwrite-press", "ident", s, env=busy)
+    r.sane("idwrite-press")
+    b, f1 = one(r, begin, "nes"), one(r, end, "nes")
+    if not R.ok(b is not None and f1 is not None and b < f0 and f1 - b in took and f0 + 83 < f1,
+                "all of it falls into the write (frames %s to %s)" % (b, f1)):
+        return
+    at = [r.screen_at(f + 3) for f in downs]
+    want = [int(re.search(r"sel=(\d+)", r.screen_at(downs[0] - 1)).group(1)) + 1 + i for i in range(5)]
+    R.ok([int(re.search(r"sel=(\d+)", x).group(1)) for x in at] == want, "five times Down moves five rows (%s)" % at)
+    R.ok(r.screen_at(f0 + 63) == "screen=systems sel=nes" and r.screen_at(f0 + 73) == "screen=systems sel=snes" and
+         r.screen_at(f0 + 83).startswith("screen=games sys=snes "),
+         "B, Down, A leave the list and open the next one before the write is done")
+    seq = [m.group(0) for _e, m in r.find(r"^(ident sys=snes|idcache write \w+ sys=\w+)")]
+    R.ok(seq == ["idcache write begin sys=nes", "idcache write end sys=nes", "ident sys=snes", "ident sys=snes",
+                 "idcache write begin sys=snes", "idcache write end sys=snes"],
+         "no ROM is read before the write is done; then the next list's cache is written (%s)" % seq)
+    for x, n in (("nes", 7), ("snes", 2)):
+        c = read_idcache(os.path.join(r.work, "system/cache/%s.ids" % x))
+        R.ok(c is not None and len(c) == n, "%s.ids is whole and has %d entries" % (x, n))
+    # away and back into the same list while its file is being written
+    s = Script()
+    s.tap(2, "DOWN")
+    s.tap(4, "A")
+    s.press(f0 + 5, "B")
+    s.tap(f0 + 15, "UP")
+    s.tap(f0 + 25, "A")
+    s.tap(f0 + 35, "B")
+    s.tap(f0 + 45, "DOWN")
+    s.tap(f0 + 55, "A")
+    s.quit(f0 + 500)
+    r = Run(args, "idwrite-again", "ident", s, env=busy)
+    r.sane("idwrite-again")
+    seq = [m.group(0) for _e, m in r.find(r"^idcache (write|load|read) .*sys=nes.*")]
+    R.ok(seq == ["idcache write begin sys=nes n=7", "idcache write end sys=nes n=7 r=0", "idcache load sys=nes n=7"] and
+         len(r.find(r"^ident sys=nes key=")) == 7,
+         "the list opened again waits for its file and reads no ROM twice (%s)" % seq)
+    # a user's picture in the next list: looked up when the write is done, and then shown without a button
+    with open(os.path.join(FX, "trees", "ident", "rom/NES/art/kitty.png"), "rb") as f:
+        png = f.read()
+    s = Script()
+    s.tap(2, "DOWN")
+    s.tap(4, "A")
+    s.press(f0 + 5, "B")
+    s.tap(f0 + 15, "DOWN")
+    s.tap(f0 + 25, "A")
+    s.quit(f0 + 400)
+    r = Run(args, "idwrite-art", "ident", s, env=busy, files={"rom/SNES/art/fzero.png": png})
+    r.sane("idwrite-art")
+    f1 = one(r, end, "nes")
+    art = [(e.frame, m.group(1)) for e, m in r.find(r'^screen=games sys=snes sel=0 key="fzero" art=(\w+)')]
+    R.ok(f1 is not None and [a for _f, a in art[:2]] == ["pending", "loaded"] and
+         all(a == "loaded" for _f, a in art[1:]) and art[0][0] <= f0 + 26 and f1 <= art[1][0] <= f1 + 3, "a picture in rom/<sys>/art waits for the write (%s, done %s)" % (art, f1))
+    # a game started meanwhile
+    s = Script()
+    s.tap(2, "DOWN")
+    s.tap(4, "A")
+    s.press(f0 + 5, "A")
+    s.quit(f0 + 300)
+    r = Run(args, "idwrite-launch", "ident", s, env=busy)
+    r.sane("idwrite-launch")
+    seq = [e.text.split(" sys=")[0] for e in r.ev if re.match(r"(idcache write|launch sys=)", e.text)]
+    R.ok(seq == ["idcache write begin", "idcache write end", "launch"] and len(r.runs) == 1,
+         "the player starts when the write is done (%s)" % seq)
+    # a write that fails is tried again
+    cdir = os.path.join(FX, "work", "%s-idwrite-fail" % args.mode, "system", "cache")
+    s = Script()
+    s.tap(2, "DOWN")
+    s.tap(4, "A")
+    s.press(f0 + 200, "B")
+    s.quit(f0 + 450)
+    r = Run(args, "idwrite-fail", "ident", s, env=busy, files={"system/cache": b"a file, not a folder"})
+    r.sane("idwrite-fail")
+    rs = [int(m.group(2)) for _e, m in r.find(end % "nes")]
+    R.ok(len(rs) == 2 and all(x < 0 for x in rs) and os.path.isfile(cdir),
+         "a write that failed is reported and tried again when the list is left (%s)" % rs)
+
+
 def t_wrap(args):
     """Name panel: names wrap at word boundaries (16 glyphs a line), long words cut, at most 10 lines."""
     names = ["The Legend of Zebra - A Lynx to the Past", "Mango & Lilac - Superstar Saga",
@@ -2590,7 +2704,7 @@ TESTS = [("systems", t_systems), ("scroll", t_scroll), ("nav", t_nav), ("aliases
          ("idlepress", t_idlepress), ("holdover", t_holdover), ("holdreturn", t_holdreturn),
          ("marqueeref", t_marqueeref), ("marqueenext", t_marqueenext), ("timing", t_timing),
          ("repeat", t_repeat), ("ident", t_ident), ("loose", t_loose),
-         ("idcache", t_idcache), ("wrap", t_wrap),
+         ("idcache", t_idcache), ("idwrite", t_idwrite), ("wrap", t_wrap),
          ("tick", t_tick)]
 
 

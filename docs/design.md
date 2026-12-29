@@ -214,6 +214,10 @@ checksum; else the file is read in the background and its checksum computed, wit
 64 KiB of attention a frame, never in a frame with a button, and starts with the game under the cursor. Until then a
 name that is close to exactly one known title gives a guess, which the checksum confirms or corrects.
 
+The identity cache is written by a child, like the battery saves of a game (§6.6): on a slow, nearly full card the first write takes
+seconds, and the menu must see every button meanwhile. While it runs no file is identified, pictures in `rom/<system>/art` wait (FAT
+looks up no name while it makes a folder), and a game that is started waits for it.
+
 Two entries with the same title get their region, file type or file name added. Unknown games keep their file name.
 
 ## 6. Player
