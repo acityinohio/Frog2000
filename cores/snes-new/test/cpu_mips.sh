@@ -3,7 +3,7 @@
 #
 # test/cpu_mips.sh [INSTRUCTIONS [SEED]]: the 65816 in assembly beside the one in C, instruction by instruction
 # (cpu_mips.c says how), in as many processes as this computer has processors.  INSTRUCTIONS is for each of them,
-# 60,000 if not given.  Needs the toolchain and qemu ($QEMU, else tools/fetch.sh's); without qemu it is skipped.
+# 60,000 if not given.  Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.
 # JOBS=N: so many processes.  NEWCORE=DIR: another folder than cores/snes-new (mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}

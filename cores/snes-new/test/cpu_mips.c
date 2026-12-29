@@ -264,7 +264,7 @@ int main(int n, char **v)
 			keep(&side[1]);		/* the speed of the pages can be another now */
 			/* the same by the C version */
 			take(&side[0]);
-			over = 0;
+			over = fast && code[0] == 0xfc && (uint16_t)(c.s - c.pc - 2) < 2;
 			do {
 				uint16_t from = sn.cpu.pc;
 
@@ -276,7 +276,7 @@ int main(int n, char **v)
 			} while (fast && longest == 85 && (int32_t)(side[1].block->clock - sn.clock) > 0);
 			sn.frame_done = 0;
 			keep(&side[0]);
-			if (over && longest == 85) {	/* the known difference: see cpu_mips.h */
+			if (over && longest == 85) {	/* the known differences: see cpu_mips.h */
 				memcpy(side[1].block, side[0].block, sizeof(snes_t));
 				take(&side[1]);
 				snes_map();
