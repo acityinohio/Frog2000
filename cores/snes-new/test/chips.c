@@ -70,7 +70,7 @@ int main(void)
 #include "../machine.c"
 #include "../libretro.c"
 
-extern unsigned chip_test_runs, chip_test_loaded;
+extern unsigned chip_test_runs, chip_test_loaded, chip_test_wrong;
 extern int chip_test_cannot;
 #define AT (((uint32_t *)(void *)sn.chip)[0])		/* the beginning of its state */
 #define ENDS (((uint32_t *)(void *)sn.chip)[1])
@@ -184,6 +184,7 @@ static void test_time(void)
 	is("run() too early", early, 0);
 	is("run() too late", late, 0);
 	is("in the very cycle", seen > 380, 1);
+	is("run() before the moment, or although it waits no more", chip_test_wrong, 0);
 	bus_write(0x6001, 1);
 	seen = chip_test_runs;
 	for (unsigned i = 0; i < 100; i++)
