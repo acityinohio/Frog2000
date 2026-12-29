@@ -164,8 +164,8 @@ none; BASELINE and VARIANT builds have none unless ORDER is given.
 and `CZ80`.
 
 Speed (4-term device model, core alone, at the addresses of the player; ms per
-frame, 10 frames of each scene, the mean of four places of the stack.  Estimates:
-nothing here was measured on a console):
+frame, 10 frames of each scene, the mean of four places of the stack.  Estimates,
+with the older rule for stores of `docs/hardware.md`):
 
 | Scenes | number | before | now | change |
 |---|--:|--:|--:|--:|
@@ -186,6 +186,17 @@ nothing here was measured on a console):
 Every one of the 114 scenes gains, the least 4 %.  Frames over 16.6 ms: 15 of 760
 before, 4 now; in the new scenes 10 of 380 before, 1 now.  The
 functions alone gave 7 to 10 % in the mean of all scenes, the data about 4 % more.
+
+Measured on a console, player and core together: a fight in Mortal Kombat with
+the build before (6823 frames) and with this order (5130 frames).  Two different
+fights, so not an exact comparison:
+
+| | before | now |
+|---|--:|--:|
+| half of the frames take at most | 12.1 ms | 10.1 ms |
+| 95 % | 17.4 ms | 14.1 ms |
+| 99 % | 19.1 ms | 16.4 ms |
+| frames that took longer than a picture | 7.6 % | 0.8 % |
 
 Tried and not kept:
 
