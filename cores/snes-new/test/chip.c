@@ -7,7 +7,7 @@
  *                           7400-7BFF nobody
  *                writes:    6001 a task for so many times 97 clocks, 6002 takes the interrupt back, 6003 what it does
  *                           (0 interrupt at the end of a task, 1 a vector of its own, 2 other bytes for DMA, 3 it takes the
- *                           memory of the cartridge, 4 it takes the program at 08, 5 6001 in banks 40-41), 6004 which 32 KiB
+ *                           memory of the cartridge, 4 it takes the program at 08, 5 6001 in banks 40-41, 6 how it says so when 3 or 4 change), 6004 which 32 KiB
  *                           lie at 08, 6005 and 6006 where the result of a task goes
  *   04,84:6000-7FFF         the memory of the cartridge; 05,85: to write, the chip is asked
  *   08,88:8000-FFFF         32 KiB of the program
@@ -110,6 +110,10 @@ static void write(uint32_t a, uint8_t v)
 	case 3:
 		o = v ^ T->does;
 		T->does = v;
+		if (v & 64) {
+			snes_map_view(v >> 3 & 3);
+			o &= 32;
+		}
 		if (o & 8)
 			for (uint32_t b = 0; b < 0x1000000; b += 0x800000)
 				snes_map_part(b | 0x046000, b | 0x057fff);

@@ -262,8 +262,9 @@ def dot():                              # HDMA comes at 278; but not in every li
 
 # ---- the chip of test/chip.c
 def put(a, v): c.width(1, c.x); c(0xa9, v); c.a16(0x8d, a)
+views = rnd.random() < .4 if chip else 0     # 6004 makes the ready maps void: not in these programs
 def chip_does():
-    v = rnd.randint(0, 63)
+    v = rnd.randint(0, 127) | (64 if views else 0)
     put(0x6003, v & ~8 if rnd.random() < .5 else v)
 def chip_task():
     k, at = rnd.randint(0, 5), rnd.randint(0, 0x1ffd)
@@ -282,7 +283,8 @@ def chip_task():
 def chip_look():
     c.width(rnd.randint(0, 1), c.x); read(c, 0xad, rnd.choice([0x6000, 0x6001, 0x6001, 0x6002, 0x6005]))
 def chip_code():                        # the program there changes below its own feet
-    put(0x6004, rnd.randint(2, 7)); c.width(1, c.x); c.a24(0x22, rnd.choice([0x088100, 0x888100]))
+    if not views or rnd.random() < .1: put(0x6004, rnd.randint(2, 7))
+    c.width(1, c.x); c.a24(0x22, rnd.choice([0x088100, 0x888100]))
 def chip_own_code():
     put(0x6810, 0xe8); put(0x6811, rnd.choice([0xea, 0x1a, 0xc8])); put(0x6812, 0x60); c.a16(0x20, 0x6810)
 def chip_memory():
