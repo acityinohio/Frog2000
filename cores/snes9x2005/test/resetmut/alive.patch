@@ -1,0 +1,11 @@
+Frog2000 0040 mutant: a reset no longer ends the voices.
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -1551,7 +1551,6 @@
+ {
+    int32_t i;
+ 
+-   S9xResetSound(full);
+    for (i = 0; i < NUM_CHANNELS; i++)
+    {
+       const uint8_t* const r = &APU.DSP [i << 4];

@@ -16,6 +16,7 @@
 #     oddrom    oddrom.sh on FINAL: files with a strange header or size (patch 0037)
 #     latelines latelines.sh on FINAL: lines drawn after the end of the picture (patch 0038)
 #     hdmaport  hdmaport.sh on FINAL: HDMA to the sound ports while the SPC700 waits (patch 0039)
+#     softreset softreset.sh on FINAL: a reset of the sound chip leaves the volumes alone (patch 0040)
 #     hash      hashes.sh BASE FINAL, MIN_ROWS=174 compare.sh (MonsterFarmJump: the known new picture of 0027)
 #     genhash   gengate.sh hash GENBASE FINAL, MIN_ROWS=118 compare.sh .gen (GENBASE: the original with the repair of 0039,
 #               which spcfuzz.py's random DMA and HDMA to the sound ports meets)
@@ -79,12 +80,13 @@ g_m7() {
 g_oddrom() { sh "$T/oddrom.sh" "$FINAL"; }
 g_latelines() { sh "$T/latelines.sh" "$FINAL"; }
 g_hdmaport() { sh "$T/hdmaport.sh" "$FINAL"; }
+g_softreset() { sh "$T/softreset.sh" "$FINAL"; }
 g_states() {
 	sh "$T/determinism.sh" "$FINAL" && sh "$T/statecheck.sh" "$FINAL" && sh "$T/sramexec.sh" "$FINAL"
 }
-[ $# -ge 1 ] || set -- dispatch cpuship audit m7 gsujit oddrom latelines hdmaport hash genhash lock genlock states
+[ $# -ge 1 ] || set -- dispatch cpuship audit m7 gsujit oddrom latelines hdmaport softreset hash genhash lock genlock states
 for g in "$@"; do
-	case $g in dispatch|cpuship|audit|m7|gsujit|oddrom|latelines|hdmaport|hash|genhash|lock|genlock|states) ;; *) echo "gates.sh: unknown gate $g" >&2; exit 2 ;; esac
+	case $g in dispatch|cpuship|audit|m7|gsujit|oddrom|latelines|hdmaport|softreset|hash|genhash|lock|genlock|states) ;; *) echo "gates.sh: unknown gate $g" >&2; exit 2 ;; esac
 done
 fail=0; res=
 for g in "$@"; do
