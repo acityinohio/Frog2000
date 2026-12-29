@@ -426,7 +426,6 @@ try asm-stops-too-late $H 's/^#define LONGEST 85/#define LONGEST 30/; s/quiet(\(
 try asm-does-not-see-hdma $H 's/if (sn.hdmaen \&\& hdma_active())$/if (0)/'
 try asm-does-not-see-irq $H 's/if (irq \&\& sn.irq_h >= 0/if (irq \&\& sn.irq_h >= 3000/'
 try asm-irq-one-line-late $H 's/v = sn.vtime + late;/v = sn.vtime + 1;/'
-try asm-does-not-see-the-controllers $H 's/sn.nmitimen \& 1 ? H_JOY : H_NMI/H_NMI/'
 try asm-forgets-the-refresh $H 's/ - 40 \* (lines + (h >= 532) - (sn.h >= sn.refresh))//'
 try asm-multiplies-later $H 's/return !sn.math_left \&\& nothing_waits_but_math();/return nothing_waits_but_math();/'
 try asm-ports-take-no-time $H 's/^			left -= (int32_t)(rd_page/			left -= 0 * (int32_t)(rd_page/'

@@ -14,8 +14,9 @@
  * ends a multiplication or division whose result nobody asks for too early, and hdma_between() does HDMA in the middle
  * of a simple instruction without going through that one cycle by cycle.  test/programs.sh compares all of this.
  *
- * One known difference: a program that runs on over the end of one memory into another one without a jump, at 1FFF,
- * 7FFF or FFFF.  The assembly reads on in the first one.
+ * Two known differences: a program that runs on over the end of one memory into another one without a jump, at 1FFF,
+ * 7FFF or FFFF: the assembly reads on in the first one.  And a JSR (a,X) whose stack lies over its own last byte: the
+ * assembly has read that byte before it writes to the stack.
  *
  * No source of an emulator was read for it.
  */
@@ -142,7 +143,7 @@ static int32_t quiet_but(int irq, int the_chip)
 		if (sn.hdmaen && hdma_active())
 			n = least(n, until(sn.v + (sn.h >= H_HDMA), H_HDMA));
 	} else {
-		if (sn.v == end && sn.h <= (sn.nmitimen & 1 ? H_JOY : H_NMI))
+		if (sn.v == end && sn.h <= H_NMI)
 			return 0;
 		n = until(0, 0);
 		if (sn.v < end)			/* 2133.2 was set since: it begins once more */
