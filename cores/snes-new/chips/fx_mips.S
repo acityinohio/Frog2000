@@ -37,6 +37,8 @@
 #define T5 $13
 #define T6 $14
 #define TO $4
+#define T7 $31
+#define T8 $28				/* call saves both */
 #define AT $1
 
 #define U 8				/* bytes of a ready_t; a cycle */
@@ -218,29 +220,103 @@ fx_mips:
 
 /* ---------------------------------------------------------------- from place to place */
 
+/* A jump to TO; T1: the ready_t for the byte behind it, which is done, too.  Where only one() can do it: else.
+ * It goes on at .Lenter, at once or when it comes to do_landed */
+.macro jump_to else
+	subu	AT, T1, END			/* is the slice over before that byte? */
+	bgez	AT, \else
+	 lw	T3, X_NEAR(SL)
+	lbu	T2, KIND(PC)
+	beqz	T3, .Lfar\@
+	 sltiu	AT, T2, 2
+	beqz	AT, .Lboth\@
+.Lon\@:	 nop
+	beqz	T2, .Lenter			/* NOP_BEHIND */
+	 addiu	PC, T1, U
+	lw	AT, 0(T1)			/* SIMPLE_BEHIND */
+	lw	T3, 4(T1)
+.Lland\@:
+	addiu	PC, SL, X_LANDING
+	subu	T2, PC, T1
+	addu	END, END, T2
+	sw	TO, X_TO(SL)
+	sw	AT, 0(PC)
+	jr	AT
+	 sw	T3, 4(PC)
+.Lboth\@:					/* does x.both have it? */
+	andi	AT, T2, 1			/* SIMPLE_AWAY, OTHER_BEHIND */
+	beqz	AT, \else
+	 subu	T3, T1, BASE
+	srl	T3, T3, 3
+	addu	T3, T3, BIAS
+	xor	T4, T3, TO
+	andi	T4, T4, 15
+	sll	T4, T4, 4
+	addu	T4, T4, SL
+	sll	T3, T3, 16
+	lw	AT, X_BOTH(T4)
+	or	T3, T3, TO
+	bne	AT, T3, \else
+	 lw	T5, X_BOTH + 4(T4)
+	li	AT, 1
+	bne	T5, AT, \else
+	 lw	AT, X_BOTH + 8(T4)
+	b	.Lland\@
+	 lw	T3, X_BOTH + 12(T4)
+.Lfar\@:					/* outside of the cache */
+	subu	T3, T1, BASE
+	beqz	AT, \else
+	 srl	T3, T3, 3
+	addu	T4, T3, BIAS
+	addiu	T4, T4, 1
+	andi	T4, T4, 0xffff
+	beq	T4, TO, \else			/* it goes on as if there were no jump */
+	 andi	T3, T3, 15
+	xori	T3, T3, 15			/* so many bytes are paid for, and not used */
+	srl	T4, M2, 1
+	addiu	T4, T4, -U
+	mul	T3, T3, T4
+	b	.Lon\@
+	 addu	END, END, T3
+.endm
+/* The struct made for the 16 bytes at address at: to is its e.  If they are not there: else */
+.macro made_at at, to, else
+	lw	T4, X_PROGRAM_MASK(SL)
+	lw	AT, X_PROGRAM_FROM(SL)
+	and	T4, \at, T4
+	addu	T4, T4, AT
+	srl	\to, T4, 4
+	srl	AT, T4, 16
+	xor	\to, \to, AT
+	andi	\to, \to, 4095
+	sll	AT, \to, 7
+	sll	\to, \to, 8
+	addu	\to, \to, AT
+	lw	AT, X_MADE(SL)
+	addu	\to, \to, AT
+	lw	AT, 0(\to)
+	bne	AT, T4, \else
+	 addiu	\to, \to, 32
+.endm
+
 .Ldo_loop:
 	lhu	T0, 2 * 12(FX)
 	lhu	TO, 2 * 13(FX)
 	addiu	T1, PC, U
 	addiu	T0, T0, -1
 	beqz	T0, .Lloop_over
-	 subu	AT, T1, END
-	bgez	AT, .Lhere
-	 lw	T3, X_NEAR(SL)
-	lbu	T2, KIND(PC)
-	beqz	T3, .Lhere
-	 sltiu	AT, T2, 2
-	beqz	AT, .Lhere
-	 andi	T0, T0, 0xffff
-	sh	T0, 2 * 12(FX)
-	b	.Ljumps
-	 move	RES, T0
+	 andi	RES, T0, 0xffff
+	sh	RES, 2 * 12(FX)
+	jump_to	.Lloop_c
 .Lloop_over:
 	lw	AT, U(PC)
-	move	RES, $0
 	sh	$0, 2 * 12(FX)
 	jr	AT
 	 addiu	PC, PC, U
+.Lloop_c:
+	addiu	RES, RES, 1
+	b	.Lhere
+	 sh	RES, 2 * 12(FX)
 .Ldo_bne:	andi	AT, RES, 0xffff
 	taken_if bnez, AT
 .Ldo_beq:	andi	AT, RES, 0xffff
@@ -255,56 +331,36 @@ fx_mips:
 .Ltaken:	addu	TO, BIAS, T0
 	andi	TO, TO, 0xffff
 	addiu	T1, PC, 2 * U
-/* a jump to TO; T1: the ready_t for the byte behind it */
-.Ljump:	subu	AT, T1, END			/* is the slice over before that byte? */
-	bgez	AT, .Lhere
-	 lw	T3, X_NEAR(SL)
-	lbu	T2, KIND(PC)
-	beqz	T3, .Lhere
-	 sltiu	AT, T2, 2
-	beqz	AT, .Lhere
-.Ljumps:	 nop
-	beqz	T2, .Lenter			/* NOP_BEHIND */
-	 addiu	PC, T1, U
-	lw	AT, 0(T1)			/* SIMPLE_BEHIND */
-	lw	T3, 4(T1)
-	addiu	PC, SL, X_LANDING
-	subu	T2, PC, T1
-	addu	END, END, T2
-	sw	TO, X_TO(SL)
-	sw	AT, 0(PC)
-	jr	AT
-	 sw	T3, 4(PC)
+.Ljump:	jump_to	.Lhere
 .Ldo_landed:
 	lw	TO, X_TO(SL)
-/* the code goes on at TO, in the cache or not */
-.Lenter:	lhu	T0, FX_CBR(FX)
+/* the code goes on at TO */
+.Lenter:
+	lhu	T0, FX_CBR(FX)
 	ext	T1, TO, 4, 5
 	sll	T1, T1, 2
 	subu	T0, TO, T0
 	andi	T0, T0, 0xfe00
-	bnez	T0, .Lenter_c
+	bnez	T0, .Lenter_far
 	 addu	T1, T1, SL
-	lw	T1, X_LINE(T1)
+	lw	T5, X_LINE(T1)
 	andi	T0, TO, 15
-	beqz	T1, .Lenter_c
-	 sll	T2, T0, 3
-	addu	T2, T2, T1
+	beqz	T5, .Lfill
+	 sw	SL, X_NEAR(SL)
+.Lgo_to:					/* T5: the ready_ts for the 16 bytes, T0: which of them */
+	sll	T2, T0, 3
+	addu	T2, T2, T5
 	lw	AT, 0(T2)
 	subu	BIAS, TO, T0
 	subu	T3, T2, PC
 	addu	END, END, T3
-	move	BASE, T1
-	sw	SL, X_NEAR(SL)
+	move	BASE, T5
 	jr	AT
 	 move	PC, T2
 .Ldo_line_end:
-	lw	T0, X_NEAR(SL)
 	addiu	TO, BIAS, 16
-	bnez	T0, .Lenter
+	b	.Lenter
 	 andi	TO, TO, 0xffff
-	b	.Lcall
-	 li	$4, DO_line_end
 .Ldo_crossed:
 	lw	T0, X_NEAR(SL)
 	subu	T1, PC, BASE
@@ -312,14 +368,127 @@ fx_mips:
 	addu	TO, BIAS, T1
 	bnez	T0, .Lenter
 	 andi	TO, TO, 0xffff
+	andi	T0, TO, 15			/* they are paid for */
+	subu	T2, TO, T0
+	made_at	T2, T5, .Lcrossed_c
+	b	.Lgo_to
+	 nop
+.Lcrossed_c:
 	b	.Lcall
 	 li	$4, DO_crossed
+.Lenter_far:					/* outside of the cache: the rest of the 16 bytes is paid for */
+	andi	T0, TO, 15
+	subu	T3, PC, END
+	slt	AT, T3, $0
+	or	AT, AT, T0
+	beqz	AT, .Lenter_c			/* the slice is over */
+	 subu	T2, TO, T0
+	made_at	T2, T5, .Lenter_c
+	until	ROM_AT
+	li	AT, 16
+	subu	AT, AT, T0
+	srl	T3, M2, 1
+	addiu	T3, T3, -U
+	mul	T3, T3, AT
+	sw	$0, X_NEAR(SL)
+	b	.Lgo_to
+	 subu	END, END, T3
+.Lfill:						/* line_at(TO); T1: SL + 4 * line */
+	subu	T2, TO, T0
+	made_at	T2, T5, .Lenter_c
+	ext	T8, TO, 4, 5
+	li	T7, 1
+	lw	T6, FX_LINES(FX)
+	sllv	T7, T7, T8
+	and	AT, T6, T7
+	bnez	AT, .Lfilled
+	 or	T6, T6, T7
+	until	ROM_AT
+	sll	T3, M2, 3			/* 16 bytes, but their 16 cycles are not in it */
+	subu	END, END, T3
+	addiu	END, END, 16 * U
+	lw	T3, X_PROGRAM_MASK(SL)
+	lw	AT, X_PROGRAM(SL)
+	and	T3, T2, T3
+	addu	T3, T3, AT
+	sll	T4, T8, 4
+	addu	T4, T4, FX
+	lw	AT, 0(T3)
+	lw	T7, 4(T3)
+	sw	T6, FX_LINES(FX)
+	sw	AT, FX_CACHE(T4)
+	sw	T7, FX_CACHE + 4(T4)
+	lw	AT, 8(T3)
+	lw	T7, 12(T3)
+	sw	AT, FX_CACHE + 8(T4)
+	sw	T7, FX_CACHE + 12(T4)
+.Lfilled:
+	lhu	AT, FX_CBR(FX)
+	addiu	T4, T8, 1
+	srlv	T4, T6, T4			/* is the next line there? */
+	subu	T3, T2, AT
+	andi	T3, T3, 0xffff			/* so far from the beginning */
+	sltiu	AT, T3, 31 * 16
+	and	T4, T4, AT			/* bit 0 */
+	beqz	T4, .Lfilled_e
+	 addiu	T8, T8, -1
+	addiu	T5, T5, 17 * U			/* full */
+.Lfilled_e:
+	sw	T5, X_LINE(T1)
+	beqz	T3, .Lgo_to
+	 andi	T8, T8, 31
+	sll	T8, T8, 2
+	addu	T8, T8, SL
+	lw	T4, X_LINE(T8)
+	beqz	T4, .Lgo_to			/* the one before is not known */
+	 andi	AT, T4, 8
+	bnez	AT, .Lgo_to			/* it is full */
+	 addiu	T4, T4, 17 * U
+	b	.Lgo_to
+	 sw	T4, X_LINE(T8)
+.Ldo_cross:					/* the instruction ends in the next 16 bytes */
+	lw	T0, X_NEAR(SL)
+	lbu	T1, D(PC)
+	lhu	T3, FX_CBR(FX)
+	or	T0, T0, T1
+	addiu	T2, BIAS, 16
+	subu	T2, T2, T3
+	andi	T2, T2, 0xfe00
+	sltiu	T2, T2, 1			/* does it run into the cache? */
+	or	T0, T0, T2
+	addiu	T1, BASE, 16 * U
+	subu	T2, T1, END			/* is the slice over? */
+	bnez	T0, .Lcross_c
+	 subu	T3, T1, ROM_AT			/* as until, but for the end of these 16 */
+	bgez	T2, .Lcross_c
+	 slt	AT, T3, END
+	movn	END, T3, AT
+	sll	T3, M2, 3
+	subu	END, END, T3
+	addiu	END, END, 16 * U + 17 * U
+	lw	AT, 17 * U(PC)
+	addiu	BASE, BASE, 17 * U
+	jr	AT
+	 addiu	PC, PC, 17 * U
+.Lcross_c:
+	b	.Lcall
+	 li	$4, DO_cross
 .Lenter_c:
 	sw	TO, X_TO(SL)
 	b	.Lcall
 	 li	$4, DO_enter
 .Lhere:	b	.Lcall				/* not for what is in x.landing */
 	 li	$4, DO_here
+.Ldo_link:
+	lbu	T1, A(PC)
+	subu	T0, PC, BASE
+	srl	T0, T0, 3
+	addu	T0, T0, T1
+	addu	T0, T0, BIAS
+	sh	T0, 2 * 11(FX)
+	behind
+	next
+	 nop
 .Ldo_landed_more:
 	lw	TO, X_TO(SL)
 	addiu	T0, SL, X_LANDING + U
@@ -621,6 +790,36 @@ fx_mips:
 
 /* ---------------------------------------------------------------- ROM */
 
+.Ldo_into14:					/* something else that writes R14 */
+	andi	T1, BASE, 8			/* is BASE an e or a full?  17 * 8 is between them */
+	sll	T2, T1, 4
+	addu	T1, T1, T2
+	subu	T1, BASE, T1
+	subu	T0, PC, BASE
+	srl	T0, T0, 3
+	addu	T1, T1, T0
+	lbu	T1, -28(T1)			/* real */
+	lw	T2, X_PLACES(SL)
+	sll	T1, T1, 2
+	addu	T1, T1, T2
+	lw	AT, 0(T1)
+	lw	T2, 4(PC)
+	addiu	T3, SL, X_ASKED
+	subu	T4, T3, PC
+	addu	END, END, T4
+	sw	PC, X_ASKER(SL)
+	move	PC, T3
+	jr	AT
+	 sw	T2, 4(T3)
+.Ldo_asked:					/* it is done, and pc so far behind x.asked as it was long */
+	lw	T0, X_ASKER(SL)
+	addiu	T1, SL, X_ASKED
+	subu	T0, T0, T1
+	addu	PC, PC, T0
+	addu	END, END, T0
+	b	.Lask
+	 lhu	T0, 2 * 14(FX)
+
 .Ldo_inc14:
 	lhu	RES, 2 * 14(FX)
 	addiu	PC, PC, U
@@ -775,11 +974,103 @@ fx_mips:
 	next
 	 nop
 .Lplot_row:
-	b	.Lcall
-	 li	$4, DO_row
-.Lplot_c:	sh	T4, FX_WHERE(FX)
-	b	.Lcall
-	 li	$4, DO_plot
+	bal	.Lrow_out
+	 nop
+	next
+	 nop
+.Lplot_c:					/* another row: first the old one, and then all again */
+	lbu	T3, STEP(PC)
+	sh	T4, FX_WHERE(FX)
+	move	T6, PC
+	bal	.Lrow_out
+	 addu	PC, PC, T3
+	b	.Ldo_plot
+	 move	PC, T6
+/* row_out(); PC is behind the instruction.  T6 stays */
+.Lrow_out:
+	lhu	T0, FX_WHERE(FX)
+	lw	T1, X_SHAPE(SL)
+	andi	T2, T0, 31			/* x / 8 */
+	srl	T0, T0, 8			/* y */
+	srl	T3, T0, 3
+	beqz	T1, .Lrow_obj
+	 lw	T4, X_DEPTH(SL)
+	mul	T2, T2, T1
+	addu	T2, T2, T3			/* the tile */
+.Lrow_at:
+	mul	T2, T2, T4
+	lw	T1, X_SCREEN(SL)
+	andi	T0, T0, 7
+	sll	T0, T0, 1
+	sll	T2, T2, 3
+	addu	T2, T2, T0
+	lw	T3, X_RAM_MASK(SL)
+	addu	T2, T2, T1
+	lw	T1, X_RAM(SL)
+	and	T2, T2, T3
+	until	RAM_AT
+	lbu	T5, FX_DRAWN(FX)
+	lw	T0, FX_DOTS(FX)
+	addu	T2, T2, T1
+	mul	T3, T4, M2
+	subu	RAM_AT, PC, END
+	sb	$0, FX_DRAWN(FX)
+	sw	$0, FX_DOTS(FX)
+	li	AT, 255
+	bne	T5, AT, .Lrow_part
+	 sltiu	T4, T4, 4
+	srl	T3, T3, 1
+	addu	RAM_AT, RAM_AT, T3
+	sh	T0, 0(T2)
+	bnez	T4, .Lrow_done
+	 srl	T0, T0, 16
+	lw	T1, X_DEEP(SL)
+	beqz	T1, .Lrow_done
+	 sh	T0, 16(T2)
+	lw	T0, FX_DOTS + 4(FX)
+	sw	$0, FX_DOTS + 4(FX)
+	sh	T0, 32(T2)
+	srl	T0, T0, 16
+	jr	$31
+	 sh	T0, 48(T2)
+.Lrow_done:
+	jr	$31
+	 nop
+.macro row_part at				/* the dots that were not drawn stay */
+	lhu	AT, \at(T2)
+	and	AT, AT, T5
+	or	AT, AT, T0
+	sh	AT, \at(T2)
+.endm
+.Lrow_part:
+	addu	RAM_AT, RAM_AT, T3
+	ins	T5, T5, 8, 8
+	nor	T5, T5, $0
+	row_part 0
+	bnez	T4, .Lrow_done
+	 srl	T0, T0, 16
+	row_part 16
+	lw	T1, X_DEEP(SL)
+	beqz	T1, .Lrow_done
+	 lw	T0, FX_DOTS + 4(FX)
+	sw	$0, FX_DOTS + 4(FX)
+	row_part 32
+	srl	T0, T0, 16
+	row_part 48
+	jr	$31
+	 nop
+.Lrow_obj:					/* the tiles lie as for sprites */
+	andi	T3, T3, 15
+	sll	T3, T3, 4
+	srl	T1, T0, 7
+	sll	T1, T1, 9
+	or	T3, T3, T1
+	srl	T1, T2, 4
+	sll	T1, T1, 8
+	or	T3, T3, T1
+	andi	T2, T2, 15
+	b	.Lrow_at
+	 or	T2, T2, T3
 .Lplot_nothing:
 	lhu	T0, 2 * 1(FX)
 	behind
@@ -803,11 +1094,9 @@ fx_mips:
 	rare	then
 	rare	then14
 	rare	then15
-	rare	link
 	rare	cache
 	rare	stop
 	rare	branch
-	rare	cross
 	rare	enter
 	rare	here
 	rare	row

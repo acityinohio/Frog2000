@@ -10,9 +10,9 @@
 	X(lsr) X(rol) X(asr) X(div2) X(ror) X(swap) X(not) X(sex) X(lob) X(hib) X(stw) X(stb) X(sbk) X(ldw) X(ldb) \
 	X(lms) X(sms) X(imm) X(getb) X(getbh) X(getbl) X(getbs) X(getc) X(color) X(cmode) X(plot) X(romb) X(ramb) \
 	X(inc14) X(dec14) X(move14) X(imm14) \
-	X(then) X(then14) X(link) X(cache) X(stop) X(then15) X(branch) \
+	X(then) X(into14) X(then14) X(link) X(cache) X(stop) X(then15) X(branch) \
 	X(bra) X(bge) X(blt) X(bne) X(beq) X(bpl) X(bmi) X(bcc) X(bcs) X(bvc) X(bvs) X(loop) X(jump) X(jmp) X(jmp15) \
-	X(landed) X(landed_more) X(line_end) X(cross) X(crossed) X(enter) X(here) X(row)
+	X(landed) X(landed_more) X(line_end) X(cross) X(crossed) X(asked) X(enter) X(here) X(row)
 
 /* The byte behind a jump is done, too.  A simple one; it is in the next 16 bytes and it is simple there; in the next 16,
  * which may not be there; one that needs what comes after it */
@@ -48,6 +48,19 @@
 #define X_DEEP 84
 #define X_LINE 88
 #define X_LANDING 216
+#define X_ASKED 304
+#define X_BOTH 392
+#define X_MADE 648
+#define X_PROGRAM_FROM 652
+#define X_PROGRAM_MASK 656
+#define X_DEPTH 660
+#define X_SHAPE 664
+#define X_SCREEN 668
+#define X_RAM 672
+#define X_RAM_MASK 676
+#define X_PROGRAM 680
+#define X_PLACES 684
+#define X_ASKER 688
 /* and in fx_t */
 #define FX_COLR 51
 #define FX_POR 52
@@ -58,3 +71,5 @@
 #define FX_DOTS 60
 #define FX_LAST 68
 #define FX_CBR 70
+#define FX_LINES 72
+#define FX_CACHE 76
