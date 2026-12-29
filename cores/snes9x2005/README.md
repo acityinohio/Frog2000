@@ -164,14 +164,16 @@ is `layout/round10/README`, the one before `layout/round9/README`):
 
 The scenes come from a table (`JOBS_TSV`, `layout/retrain/env.sh`).  Those of
 the shipped order are save states of games and cannot be given away.
-`layout/free/` has a set that everybody can fetch: 28 free programs and 19 from
-our own generators, 58 scenes, with the commands to train and to measure.  Use it
+`layout/free/` has a set that everybody can fetch: 28 free programs and 35 from
+our own generators, 74 scenes, with the commands to train and to measure.  Use it
 after every change of the core.  How good it is, over 97 scenes of commercial
 games (model, milliseconds a frame against a training with those games): after a
 big change, with only the changed functions moving (the default), +0.11, worst
 scene +0.7; without any repair +0.89, worst +2.2.  It is not good enough for a
 new order of all functions: +0.21 and +0.26 in two runs, worst +2.5 (SA-1, then
-Mode 7 with DSP-1, then Super FX), where no training at all is +0.93.
+Mode 7 with DSP-1, then Super FX), where no training at all is +0.93.  Those are
+from its first 58 scenes; the 16 newer ones (`test/scene/scene.py`) take about a
+quarter off the loss of a new order, and half of it with the Super FX.
 `layout/free/README.md` has the tables and what is missing.
 
 `layout/rungs/` has the orders of two steps on the way (`RUNG=L0`, `L1`), for

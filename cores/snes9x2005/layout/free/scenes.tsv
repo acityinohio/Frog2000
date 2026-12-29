@@ -18,10 +18,10 @@ furry-menu	furryrpg.sfc	5200	DOWN:99999:4:4500,DOWN:99999:4:4520,DOWN:99999:4:45
 furry-m7	furryrpg.sfc	5000	DOWN:99999:4:4500,DOWN:99999:4:4520,DOWN:99999:4:4540,DOWN:99999:4:4560,DOWN:99999:4:4580,A:99999:6:4620,UP:200:120:4800,L:300:100:4900	1	mode 7 world in perspective by HDMA, colour math
 furry-m1	furryrpg.sfc	5000	DOWN:99999:4:4500,DOWN:99999:4:4520,DOWN:99999:4:4540,DOWN:99999:4:4560,A:99999:6:4620,RIGHT:200:100:4800,DOWN:200:80:4900	1	mode 1 map with big tiles, windows, colour math, 4 HDMA channels
 furry-area	furryrpg.sfc	5000	DOWN:99999:4:4500,DOWN:99999:4:4520,A:99999:6:4620,RIGHT:200:100:4800,DOWN:200:80:4900	1	mode 1, a walking figure, layers on both screens
-tchou-play	tchouv2.smc	2200	START:99999:6:600,B:99999:6:700,A:60:6:800,START:200:6:900,RIGHT:200:80	1	shooter, mode 1, colour math, many sprites (paused half of the time)
+tchou-play	tchouv2.smc	2200	START:99999:6:600,B:99999:6:700,START:99999:6:900,START:99999:6:1100,START:99999:6:1300,START:99999:6:1500,START:99999:6:1700,A:60:6:2000,B:60:6:2030,RIGHT:200:80:2000	1	shooter, mode 1, colour math, many sprites
 astro-play	astrohawk.smc	1500	START:99999:6:200,B:20:5:400,RIGHT:130:20:400,UP:160:60:400	1	shooter, mode 1, sprites
 blt-play	blt.sfc	1500	default	1	shooter, mode 1, sprites over a scrolling layer
-hshoot	horizontal-shooter.sfc	500	B:12:4,UP:120:40,DOWN:120:40:60	1	mode 1, few sprites, its game-over screen most of the time
+hshoot	horizontal-shooter.sfc	250	B:12:4,DOWN:400:100	1	mode 1, few sprites
 bucket	bucket.smc	600	default	1	mode 1, very many sprites
 gothic	gothicvania.sfc	330	default	1	platform game, mode 1, scrolls and colours by HDMA
 kannagi	kannagi.smc	400	default	1	mode 7 in perspective by HDMA
@@ -39,6 +39,22 @@ nd-mosaic	SNES_11.sfc	700	default	1	mode 1, mosaic and HDMA effects in turn
 nd-math	SNES_12.sfc	150	default	1	mode 1, colour math in turn
 nd-shoot	SNES_08.sfc	300	default	1	mode 1, four layers and priorities, scrolling
 nd-plat	SNES_13.sfc	300	default	1	mode 1, maze game with music
+c-field	gen/c-field1.sfc	400	-	1	role-playing game: clouds over a scrolling map by colour math, box window, 28 objects, script, music
+c-field2	gen/c-field2.sfc	700	-	1	as c-field, another map, song and mixture
+c-cave	gen/c-cave1.sfc	400	-	1	darkness outside a round window computed for every picture, subtraction, scrolling map
+c-cave2	gen/c-cave2.sfc	900	-	1	as c-cave
+c-battle	gen/c-battle1.sfc	400	-	1	background waved line by line, gradient, IRQ in the picture, big sprites
+c-battle2	gen/c-battle2.sfc	800	-	1	as c-battle
+c-run	gen/c-run1.sfc	400	-	1	action game: hills at 8 speeds, half transparent water, 5 HDMA channels, jumps and shots
+c-run2	gen/c-run2.sfc	800	-	1	as c-run
+c-sa1	gen/c-sa1-1.sfc	400	-	1	SA-1 at work: objects and sprite list in its memory while the 65816 draws the map (as c-field)
+c-sa1b	gen/c-sa1b-1.sfc	500	-	1	SA-1 at work, the picture of c-battle
+c-race	gen/c-race1.sfc	400	-	1	DSP-1: mode 7 road by the matrix of every line, other drivers, music
+c-race2	gen/c-race2.sfc	900	-	1	as c-race
+c-poly	gen/c-poly1.sfc	400	-	1	Super FX: solids of polygons over a leaning mode 2 horizon, sprites, music
+c-poly2	gen/c-poly2.sfc	700	-	1	as c-poly
+c-spin	gen/c-spin1.sfc	400	-	1	Super FX: turned and scaled pictures as sprites, in the level of c-run
+c-spin2	gen/c-spin2.sfc	700	-	1	as c-spin
 sa1-speed	speed_test_v51.sfc	300	-	0.3	SA-1 at work beside the 65816, all 8 HDMA channels
 g-ppumix1	gen/ppumix1.sfc	120	-	0.3	random modes 0 to 7, windows, math, HDMA on up to 7 channels
 g-ppumix2	gen/ppumix2.sfc	120	-	0.3	as g-ppumix1
@@ -78,3 +94,19 @@ g-vramdma	gen/vramdma.sfc	120	-	0.3	big DMA to video memory in the picture
 =	gen/fixcol.sfc	fixedcolour.py @ --variant 0
 =	gen/spc.sfc	spcfuzz.py @ 1
 =	gen/vramdma.sfc	vramdma.py @ --variant 0
+=	gen/c-field1.sfc	scene/scene.py field @ --seed 1
+=	gen/c-field2.sfc	scene/scene.py field @ --seed 2
+=	gen/c-cave1.sfc	scene/scene.py cave @ --seed 1
+=	gen/c-cave2.sfc	scene/scene.py cave @ --seed 2
+=	gen/c-battle1.sfc	scene/scene.py battle @ --seed 1
+=	gen/c-battle2.sfc	scene/scene.py battle @ --seed 2
+=	gen/c-run1.sfc	scene/scene.py run @ --seed 1
+=	gen/c-run2.sfc	scene/scene.py run @ --seed 2
+=	gen/c-sa1-1.sfc	scene/scene.py sa1 @ --seed 1
+=	gen/c-sa1b-1.sfc	scene/scene.py sa1b @ --seed 1
+=	gen/c-race1.sfc	scene/scene.py race @ --seed 1
+=	gen/c-race2.sfc	scene/scene.py race @ --seed 2
+=	gen/c-poly1.sfc	scene/scene.py poly @ --seed 1
+=	gen/c-poly2.sfc	scene/scene.py poly @ --seed 2
+=	gen/c-spin1.sfc	scene/scene.py spin @ --seed 1
+=	gen/c-spin2.sfc	scene/scene.py spin @ --seed 2
