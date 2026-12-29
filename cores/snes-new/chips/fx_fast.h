@@ -33,7 +33,7 @@ void fx_mips(struct slice *x, fx_t *state, int (*one)(unsigned what));
 #define GO(what) (uint32_t)(what)
 #endif
 
-enum { MADE = 4096 };			/* Yoshi's Island makes 113 anew in a picture with 1024, and 2 with 4096 */
+enum { BOTH = 64, MADE = 4096 };			/* Yoshi's Island makes 113 anew in a picture with 1024, and 2 with 4096 */
 static struct made {
 	uint32_t from;			/* the 16 bytes that begin so far into the ROM, + 1 */
 	uint8_t real[28];		/* for DO_then: what it is apart from R14 and R15 */
@@ -41,8 +41,9 @@ static struct made {
 	ready_t full[16 + LONGEST_ONE + 1];	/* as if they were there; the last ones are DO_crossed */
 } made[MADE] __attribute__((aligned(32)));
 _Static_assert(sizeof(struct made) == 384 && offsetof(struct made, e) == 32 && offsetof(struct made, full) == 32 + 136, "fx_mips.S counts on it");
-static uint8_t strange;			/* the cache has something in it that is not from the present bank of the ROM */
 static uint32_t high_mask;		/* for addresses in a bank from 40h on; 0: the ROM is of a size that is not known here */
+
+static struct bank { const uint8_t *data; uint32_t mask; } banks[128];	/* of the ROM; so many addresses in one are different ones */
 
 /* the slice that is being done; fx_mips.S has most of it in registers, and knows this by its places */
 static struct slice {
@@ -64,7 +65,6 @@ static struct slice {
 	ready_t *line[32];		/* for the lines of the cache; NULL: not there, or not known here */
 	ready_t landing[LONGEST_ONE + 1];	/* for the instruction behind a jump; the last ones are DO_landed */
 	ready_t asked[LONGEST_ONE + 1];	/* for one that writes R14; the last ones are DO_asked */
-	struct { uint32_t key, tag; ready_t e; } both[16];	/* what begins behind a jump and ends where it goes to */
 	struct made *made;
 	uint32_t program_from, program_mask;	/* the bank of the program, as in struct made */
 	uint32_t depth, shape, screen;		/* for the rows of dots */
@@ -73,6 +73,11 @@ static struct slice {
 	const uint8_t *program;
 	const uint32_t *places;			/* fx_places */
 	ready_t *asker;				/* where pc was before asked[] */
+	uint32_t paid;				/* behind x.landing the code goes on in 16 bytes that are paid for */
+	const struct bank *banks;
+	uint32_t strange;			/* the cache has something in it that is not from the present bank of the ROM */
+	uint32_t epoch;				/* the tags in both[] begin here, since the cache was emptied */
+	struct { uint32_t key, tag; ready_t e; } both[BOTH];	/* what begins behind a jump and ends where it goes to */
 	int32_t cycles;
 } x;
 #ifdef FX_MIPS
@@ -86,7 +91,7 @@ AT(struct slice, deep, X_DEEP) AT(struct slice, line, X_LINE) AT(struct slice, l
 AT(struct slice, asked, X_ASKED) AT(struct slice, both, X_BOTH) AT(struct slice, made, X_MADE) AT(struct slice, program_from, X_PROGRAM_FROM)
 AT(struct slice, program_mask, X_PROGRAM_MASK) AT(struct slice, depth, X_DEPTH) AT(struct slice, shape, X_SHAPE) AT(struct slice, screen, X_SCREEN)
 AT(struct slice, ram, X_RAM) AT(struct slice, ram_mask, X_RAM_MASK) AT(struct slice, program, X_PROGRAM) AT(struct slice, places, X_PLACES)
-AT(struct slice, asker, X_ASKER) AT(fx_t, lines, FX_LINES) AT(fx_t, cache, FX_CACHE)
+AT(struct slice, asker, X_ASKER) AT(struct slice, paid, X_PAID) AT(struct slice, banks, X_BANKS) AT(struct slice, strange, X_STRANGE) AT(struct slice, epoch, X_EPOCH) AT(fx_t, rombr, FX_ROMBR) AT(fx_t, lines, FX_LINES) AT(fx_t, cache, FX_CACHE)
 AT(fx_t, r, 0) AT(fx_t, colr, FX_COLR) AT(fx_t, por, FX_POR) AT(fx_t, cfgr, FX_CFGR) AT(fx_t, buffer, FX_BUFFER) AT(fx_t, drawn, FX_DRAWN)
 AT(fx_t, where, FX_WHERE) AT(fx_t, dots, FX_DOTS) AT(fx_t, last, FX_LAST) AT(fx_t, cbr, FX_CBR)
 #endif
@@ -100,6 +105,7 @@ static ready_t make(const uint8_t *b, unsigned n, unsigned i)
 {
 	const ready_t slow = { .go = GO(DO_slow) };
 	ready_t e;
+	const ready_t nop = { .go = GO(DO_nop) };	/* FROM and the like before something that does not care */
 	unsigned from = 0, to = 0, alt = 0, with = 0, k = 0, op, x4, what = DO_slow, target, source;
 
 	made_what = DO_slow;
@@ -143,7 +149,7 @@ static ready_t make(const uint8_t *b, unsigned n, unsigned i)
 			return e;
 		}
 		if (x4 < 3 && k)
-			return slow;
+			goto nothing;
 		if (x4 < 3)
 			target = source = 0;
 		what = x4 == 0 ? DO_stop : x4 == 1 ? DO_nop : x4 == 2 ? DO_cache : x4 == 3 ? DO_lsr : DO_rol;
@@ -169,17 +175,15 @@ static ready_t make(const uint8_t *b, unsigned n, unsigned i)
 			k = 1;
 			goto jump;
 		} else
-			return slow;
+			goto nothing;
 		break;
 	case 4:
 		if (x4 < 12)
 			what = alt & 1 ? DO_ldb : DO_ldw;
 		else {
 			source = from == 15 && x4 != 12;
-			if (x4 == 12 && alt & 1)
-				return slow;
-			what = x4 == 12 ? DO_plot : x4 == 13 ? DO_swap : x4 == 15 ? DO_not : alt & 1 ? DO_cmode : DO_color;
-			if (!(x4 & 1))
+			what = x4 == 12 ? (alt & 1 ? DO_rpix : DO_plot) : x4 == 13 ? DO_swap : x4 == 15 ? DO_not : alt & 1 ? DO_cmode : DO_color;
+			if (!(x4 & 1) && what != DO_rpix)
 				target = 0;
 		}
 		break;
@@ -213,8 +217,10 @@ static ready_t make(const uint8_t *b, unsigned n, unsigned i)
 			if (to == 4)
 				return slow;
 		} else {
-			if (k > 1 || alt & 1)
+			if (alt & 1)
 				return slow;
+			if (k > 1)
+				goto nothing;
 			what = k ? DO_jmp15 : DO_jmp;
 			k++;
 			goto jump;
@@ -233,15 +239,17 @@ static ready_t make(const uint8_t *b, unsigned n, unsigned i)
 		}
 		e.d_ = (uint8_t)(x4 * 2);
 		e.kind = (uint8_t)(k * U);
+		if (what == DO_sms && x4 == 15)
+			return slow;
 		target = what == DO_sms ? 0 : x4;
-		source = what == DO_sms && x4 == 15;
+		source = 0;
 		break;
 	case 11: what = DO_moves; e.a = e.b; source = x4 == 15; break;
 	case 12: what = !x4 ? DO_hib : DO_or + alt; break;
 	default:
 		if (x4 < 15) {
 			if (k)
-				return slow;
+				goto nothing;
 			what = op < 0xe0 ? DO_inc : DO_dec;
 			e.d = e.b;
 			target = x4;
@@ -270,6 +278,10 @@ static ready_t make(const uint8_t *b, unsigned n, unsigned i)
 	e.go = GO(what);
 	return e;
 
+nothing:
+	made_what = DO_nop;
+	return nop;
+
 jump:	/* of k bytes; behind them comes one that is done in any case */
 	e.d_ = (uint8_t)(x4 * 2);
 	e.go = GO(what);
@@ -289,6 +301,9 @@ static int anywhere(ready_t e)
 {
 	return made_what != DO_slow && made_what < DO_then && e.go != GO(DO_then) && e.go != GO(DO_then14) && e.go != GO(DO_into14) && e.go != GO(DO_then15);
 }
+
+/* STW (Rn), INC Rn, LOOP, INC Rn: this is how the games clear their picture, with 13,000 instructions in Star Fox */
+static int is_clear(const uint8_t *p) { return p[0] > 0x30 && p[0] < 0x3c && p[1] == p[0] + 0xa0 && p[2] == 0x3c && p[3] == p[1]; }
 
 static struct made *made_at(const uint8_t *p)
 {
@@ -317,6 +332,9 @@ static struct made *made_at(const uint8_t *p)
 			}
 		}
 	}
+	for (unsigned i = 0; i < 13; i++)
+		if (is_clear(p + i))
+			m->e[i].go = m->full[i].go = GO(DO_clear);
 	m->e[16].go = GO(DO_line_end);
 	for (unsigned i = 16; i < 16 + LONGEST_ONE; i++)
 		m->full[i].go = GO(DO_crossed);
@@ -327,17 +345,25 @@ static struct made *made_with(const ready_t *e) { return (struct made *)(void *)
 
 /* ---------------------------------------------------------------- the cache */
 
-static void line_new(unsigned line)
-{
-	(void)line;
-	if ((fx.pbr & 0x7f) >= 0x60)
-		strange = 1;
-}
 static void lines_gone(void)
 {
 	memset(x.line, 0, sizeof(x.line));
-	memset(x.both, 0, sizeof(x.both));
-	strange = 0;
+	x.epoch += 8;
+	if (!x.epoch) {
+		memset(x.both, 0, sizeof(x.both));
+		x.epoch = 8;
+	}
+	x.strange = 0;
+}
+static void strange(void)
+{
+	lines_gone();
+	x.strange = 1;
+}
+static void line_new(void)
+{
+	if ((fx.pbr & 0x7f) >= 0x60 && !x.strange)
+		strange();
 }
 /* the state is another one */
 static void all_new(void)
@@ -348,16 +374,13 @@ static void all_new(void)
 			const uint8_t *p = rom(fx.pbr, (uint16_t)(fx.cbr + ((line - (fx.cbr >> 4)) & 31) * 16));
 
 			if (!p || memcmp(p, fx.cache + line * 16, 16))
-				strange = 1;
+				x.strange = 1;
 		}
 }
 static int is_there(uint32_t a) { return inside((uint16_t)a) && fx.lines >> (a >> 4 & 31) & 1; }
 
 /* only the usual here? */
-static int usual(void) { return !strange && (fx.scmr & (RON | RAN)) == (RON | RAN) && fx.pbr < 0x60 && high_mask; }
-/* so many addresses of a bank are different ones, and where the first one is */
-static uint32_t bank_mask(unsigned bank) { bank &= 0x7f; return bank < 0x40 ? 0x7fff : bank < 0x60 ? high_mask : 0; }
-static const uint8_t *bank_at(unsigned bank) { return (bank & 0x7f) < 0x60 ? rom(bank, 0) : (const uint8_t *)""; }
+static int usual(void) { return (fx.scmr & (RON | RAN)) == (RON | RAN) && fx.pbr < 0x60 && high_mask; }
 
 /* behind a prefix or a jump, with a byte that is not there any more, or with something paid for that is not used? */
 static int between(void)
@@ -365,6 +388,7 @@ static int between(void)
 	return fx.from | fx.to | fx.alt | fx.with || fx.r[15] != (uint16_t)(fx.at + 1) || fx.pipe != there(fx.at) ||
 	       (fx.paid && !paid_here());
 }
+static int not_here(void) { return between() || !usual() || (x.strange && inside(fx.at)); }
 /* step() until the fast version can go on; 1: the slice is over */
 static int slowly(int32_t cycles)
 {
@@ -372,7 +396,7 @@ static int slowly(int32_t cycles)
 		step();
 		if (fx.ended || (now >= cycles && stop_here()))
 			return 1;
-	} while (between() || !usual());
+	} while (not_here());
 	return 0;
 }
 
@@ -401,7 +425,7 @@ static void put(uint32_t a, unsigned paid)
 	fx.over = OVER != 0;
 	fx.at = (uint16_t)a;
 	fx.r[15] = (uint16_t)(a + 1);
-	fx.pipe = code(fx.at);
+	fx.pipe = x.strange ? there(fx.at) : code(fx.at);
 	fx.paid = (uint8_t)paid;
 }
 static void pixels(void)
@@ -444,11 +468,16 @@ static void line_at(uint32_t a)
 	if (n > 0 && x.line[last])
 		x.line[last] = made_at(x.program + ((a - 16) & 0xfff0 & x.program_mask))->full;
 }
+static int resume(void);
 /* the code goes on at a; 1: the slice is over */
 static int enter(uint32_t a)
 {
 	a &= 0xffff;
 	x.near = (uint16_t)(a - fx.cbr) < 512;
+	if (x.near && x.strange) {
+		put(a, 0);
+		return slowly(x.cycles) || resume();
+	}
 	if (x.near) {
 		line_at(a);
 		x.bias = a & 0xfff0;
@@ -475,14 +504,14 @@ static int resume(void)
 	x.m = a_byte() * U;
 	x.rom_at = (rom_free - x.cycles) * U;
 	x.ram_at = (ram_free - x.cycles) * U;
-	x.data = bank_at(fx.rombr);
-	x.data_mask = bank_mask(fx.rombr);
-	x.program = bank_at(fx.pbr);
+	x.data = banks[fx.rombr & 0x7f].data;
+	x.data_mask = banks[fx.rombr & 0x7f].mask;
+	x.program = banks[fx.pbr].data;
 	x.program_from = (uint32_t)(x.program - cart.rom) + 1;
 	x.screen = fx.scbr * 1024u;
 	x.ram = ram(0);
 	x.ram_mask = RAM_MASK;
-	x.program_mask = bank_mask(fx.pbr);
+	x.program_mask = banks[fx.pbr].mask;
 	x.mem = ram((uint32_t)fx.rambr << 16);
 	x.mem_mask = RAM_MASK & 0xffff;
 	pixels();
@@ -497,6 +526,8 @@ static int resume(void)
 
 /* ---------------------------------------------------------------- jumps and dots */
 
+static void ask(void);
+static int one(unsigned what);
 static uint32_t here(void) { return x.bias + (uint32_t)(x.pc - x.base); }
 /* step() does it */
 static int slow(void)
@@ -506,18 +537,38 @@ static int slow(void)
 	put(a, x.near ? 0 : 16 - (a & 15));
 	return slowly(x.cycles) || resume();
 }
+static uint8_t program(uint32_t a) { return x.program[a & x.program_mask]; }
+static unsigned into14;			/* x.landing[0] is this DO_, and then R14 is to be looked at; 0: nothing of that */
+static int is_into14(ready_t e)
+{
+	into14 = e.go == GO(DO_into14) ? made_what : 0;
+	return into14 != 0;
+}
+/* what is in x.landing is next, and R14 cannot wait until fx_mips.S has it */
+static int land(void)
+{
+	unsigned what = into14;
+
+	if (!what)
+		return 0;
+	into14 = 0;
+	one(what);
+	ask();
+	return one(x.pc - x.landing == 1 ? DO_landed : DO_landed_more);
+}
 /* b has n bytes; more are in the cache from address a on.  1: x.landing has what they are */
 static int put_together(uint8_t *b, unsigned n, uint32_t a, uint32_t key, unsigned tag)
 {
-	unsigned i = (key >> 16 ^ key) & 15;
+	unsigned i = (key >> 16 ^ key) % BOTH;
 
+	tag += x.epoch;
 	if (x.both[i].key != key || x.both[i].tag != tag) {
 		for (; n < LONGEST_ONE && is_there(a); a++)
 			b[n++] = fx.cache[a & 511];
 		x.both[i].tag = 0;
-		x.both[i].e = make(b, n, 0);
-		if (!anywhere(x.both[i].e))
-			return 0;
+		x.landing[0] = x.both[i].e = make(b, n, 0);
+		if (!anywhere(x.landing[0]))
+			return is_into14(x.landing[0]);
 		x.both[i].key = key;
 		x.both[i].tag = tag;
 	}
@@ -527,14 +578,42 @@ static int put_together(uint8_t *b, unsigned n, uint32_t a, uint32_t key, unsign
 /* what is done behind a jump, if it is one byte */
 static int one_byte(uint32_t a, ready_t *e)
 {
-	*e = make(x.program + (a & x.program_mask), 1, 0);
+	uint8_t b = program(a);
+
+	*e = make(&b, 1, 0);
 	return anywhere(*e);
+}
+/* The first byte is at a, and the rest where a jump goes to, which is not in the cache yet, or outside.  Gives how many
+ * bytes there are; 0: not here */
+static unsigned apart(uint32_t a, ready_t *e)
+{
+	uint8_t b[LONGEST_ONE] = { program(a) };
+	unsigned n;
+
+	for (unsigned i = 1; i < LONGEST_ONE; i++)
+		b[i] = program(x.to + i - 1);
+	*e = make(b, LONGEST_ONE, 0);
+	if (!anywhere(*e) && !is_into14(*e))
+		return 0;
+	n = (made_what == DO_imm || made_what == DO_lms || made_what == DO_sms ? e->kind : e->step) / U;
+	/* all of them in the same 16 bytes, and far from the end of the slice */
+	if ((x.to & 15) + n - 1 <= 16 && TIME + 160 * U < 0 && !(x.strange && inside((uint16_t)x.to)))
+		return n;
+	into14 = 0;
+	return 0;
+}
+/* The byte behind a jump is outside of what is paid for */
+static void byte_outside(void)
+{
+	WAIT(x.rom_at);
+	x.end -= MORE;
+	x.near = 0;
 }
 /* the jump at pc is of n bytes, and goes to x.to */
 static int jump(unsigned n)
 {
 	uint32_t a = (uint16_t)(here() + n);			/* of the byte behind it */
-	unsigned kind = x.pc->kind;
+	unsigned kind = x.pc->kind, bytes = 0, near;
 	int loop = x.pc->go == GO(DO_loop), fill = 0;
 
 	if (TIME + (int32_t)n * U >= 0)				/* the slice is over between them */
@@ -547,22 +626,22 @@ static int jump(unsigned n)
 		return 0;
 	}
 	if (kind == BEYOND) {
-		if (x.near != (uint32_t)inside((uint16_t)a) || x.base[16].go != GO(DO_line_end))	/* the end of a bank */
-			return slow();
-		if (x.near) {
+		near = (unsigned)inside((uint16_t)a);
+		if ((!x.near && near) || x.base[16].go != GO(DO_line_end) || (x.near && !near && x.to == ((a + 1) & 0xffff)))
+			return slow();				/* it runs into the cache; or the end of a bank */
+		if (near) {
 			fill = 1;
 			kind = made_with(x.base)->full[16 - n].kind;
 		}
 	}
-	if (kind == OTHER_BEHIND || (x.near && kind == SIMPLE_AWAY)) {
-		uint8_t b[LONGEST_ONE];
+	if (kind == OTHER_BEHIND || kind == BEYOND || kind == SIMPLE_AWAY) {
+		uint8_t b[LONGEST_ONE] = { program(a) };
 
-		b[0] = x.program[a & x.program_mask];
-		if (!x.near || !put_together(b, 1, x.to, a << 16 | x.to, 1))
-			return slow();
-	} else if (kind == BEYOND || kind == SIMPLE_AWAY) {
-		if (!one_byte(a, &x.landing[0]))
-			return slow();
+		if (!(x.near && kind != BEYOND && put_together(b, 1, x.to, a << 16 | x.to, 1)) && !one_byte(a, &x.landing[0])) {
+			bytes = apart(a, &x.landing[0]);
+			if (!bytes)
+				return slow();
+		}
 	} else if (kind == SIMPLE_BEHIND)
 		x.landing[0] = x.pc[n];
 	/* from here on it will be done */
@@ -571,19 +650,25 @@ static int jump(unsigned n)
 	x.pc += n;
 	if (fill)
 		line_at(a);
-	else if (kind == BEYOND) {
-		WAIT(x.rom_at);
-		x.end -= MORE;
-	} else if (!x.near)					/* what was paid for, and is not used */
+	else if (kind == BEYOND)
+		byte_outside();
+	else if (!x.near)					/* what was paid for, and is not used */
 		x.end += (int32_t)(15 - (a & 15)) * MORE;
-	if (kind != NOP_BEHIND && kind != CACHE_BEHIND) {
-		move_to(x.landing);
-		return 0;
+	if (kind == NOP_BEHIND || kind == CACHE_BEHIND) {
+		x.pc++;
+		if (kind == CACHE_BEHIND && fx.cbr != (x.to & 0xfff0))
+			cache_at((uint16_t)x.to);
+		return enter(x.to);
 	}
-	x.pc++;
-	if (kind == CACHE_BEHIND && fx.cbr != (x.to & 0xfff0))
-		cache_at((uint16_t)x.to);
-	return enter(x.to);
+	move_to(x.landing);
+	if (bytes > 1) {					/* its second one is the first one there */
+		x.pc++;
+		enter(x.to);
+		x.paid = !x.near && (x.to + bytes - 1) & 15;
+		move_to(x.landing);
+		x.end += U;
+	}
+	return land();
 }
 
 /* dots_out() */
@@ -637,6 +722,45 @@ static int holds(unsigned what)			/* the condition of a branch */
 	}
 }
 
+/* So many rounds of is_clear() with this Rn as can be done until the time "over", but not the last ones: the RAM has to be
+ * so slow that it takes more time than the instructions, and it always is.  first: when the first word can go there */
+static uint32_t clear(unsigned n, int32_t first, int32_t over, int32_t round)
+{
+	uint32_t a = fx.r[n], v = fx.r[0], most = over - first > 0 ? (uint32_t)(over - first) / (uint32_t)round : 0;
+	uint32_t mask = RAM_MASK & 0xffff;
+	uint8_t *mem = ram((uint32_t)fx.rambr << 16);
+
+	if (fx.r[12] < 3)				/* 0: that would be 65536 */
+		return 0;
+	most = most > fx.r[12] - 2u ? fx.r[12] - 2u : most;
+	if (!most)
+		return 0;
+	for (uint32_t i = most; i; i--, a += 2) {
+		mem[a & mask] = (uint8_t)v;
+		mem[(a ^ 1) & mask] = (uint8_t)(v >> 8);
+	}
+	fx.last = (uint16_t)(a - 2);
+	fx.r[n] = (uint16_t)a;
+	fx.r[12] = (uint16_t)(fx.r[12] - most);
+	return most;
+}
+/* the same for the simple version, when the chip has only the RAM */
+static void ahead(int32_t cycles)
+{
+	const uint8_t *p = fx.cache + (fx.at & 511);
+	int32_t first = later(now + 1, ram_free), round = 2 * a_byte();
+	uint32_t n;
+
+	if (between() || fx.paid || !is_there(fx.at) || fx.r[13] != fx.at || (fx.at & 15) > 12 || !is_clear(p))
+		return;
+	n = clear(p[0] & 15, first, cycles - 8, round);
+	if (!n)
+		return;
+	ram_free = first + (int32_t)n * round;
+	now = ram_free - round + 3;
+	sign_zero(fx.r[p[0] & 15]);
+}
+
 #define BEHIND do { is = x.pc; x.pc = (ready_t *)(void *)((uint8_t *)x.pc + is->step); } while (0)
 #define BEHIND_V do { is = x.pc; x.pc = (ready_t *)(void *)((uint8_t *)x.pc + is->kind); } while (0)
 #define PLACE(a) x.mem[(a) & x.mem_mask]
@@ -658,8 +782,14 @@ static int one(unsigned what)
 			return enter(here());
 		go_to(here());
 		return 0;
-	case DO_landed:				/* what stood behind the jump is done, */
-	case DO_landed_more:			/* with what it needed */
+	case DO_landed_more:			/* what stood behind the jump is done, with what it needed, */
+		if (x.paid) {
+			x.paid = 0;
+			go_to(x.to + (uint32_t)(x.pc - x.landing) - 1);
+			return 0;
+		}
+		/* fall through */
+	case DO_landed:				/* or without */
 		return enter(x.to + (uint32_t)(x.pc - x.landing) - 1);
 	case DO_enter:
 		return enter(x.to);
@@ -675,15 +805,17 @@ static int one(unsigned what)
 			i = (uint32_t)(x.pc - x.base);
 			a = (uint16_t)(x.bias + 16);
 			v = m->real[i];
-			if (x.near ? !inside((uint16_t)a) : inside((uint16_t)a) || TIME + (int32_t)(16 - i) * U >= 0 || m->full[i].go == GO(DO_then15) ||
-			    v == DO_branch || (v >= DO_bra && (m->full[i].kind == OTHER_BEHIND || TIME + 128 * U >= 0)))
+			if ((!x.near || !inside((uint16_t)a)) &&
+			    ((!x.near && inside((uint16_t)a)) || TIME + (int32_t)(16 - i) * U >= 0 || m->full[i].go == GO(DO_then15) ||
+			     v == DO_branch || (v >= DO_bra && (m->full[i].kind == OTHER_BEHIND || TIME + 128 * U >= 0))))
 				return slow();
 			x.pc += 16 - i;
-			if (x.near)
+			if (x.near && inside((uint16_t)a))
 				line_at(a);
 			else {
 				WAIT(x.rom_at);
 				x.end -= 16 * MORE;
+				x.near = 0;
 			}
 			x.pc -= 16 - i;
 			x.base = m->full;
@@ -716,10 +848,9 @@ static int one(unsigned what)
 	case DO_then:				/* R15 is asked for or written, or both */
 	case DO_then14:
 	case DO_then15:
-		i = (uint32_t)(x.pc - x.base);
 		v = real();
-		a = (uint16_t)(x.bias + i + (v == DO_imm || v == DO_lms || v == DO_sms ? is->kind : is->step) / U);
-		if (what == DO_then15 && (TIME + 160 * U >= 0 || !one_byte(a, &x.landing[0]) || (x.near ? !is_there(a) : !(a & 15))))
+		a = (uint16_t)(here() + (v == DO_imm || v == DO_lms ? is->kind : is->step) / U);
+		if (what == DO_then15 && (TIME + 160 * U >= 0 || !one_byte(a, &x.landing[0]) || (!x.near && !(a & 15) && inside((uint16_t)a))))
 			return slow();
 		fx.r[15] = (uint16_t)a;
 		one(v);
@@ -727,9 +858,13 @@ static int one(unsigned what)
 			ask();
 		if (what == DO_then15) {
 			x.to = fx.r[15];
-			if (!x.near && x.to == ((a + 1) & 0xffff))
+			if (x.near && inside((uint16_t)a))
+				line_at(a);
+			else if (x.to == ((a + 1) & 0xffff))
 				return 0;
-			if (!x.near)
+			else if (x.near || !(a & 15))
+				byte_outside();
+			else
 				x.end += (int32_t)(15 - (a & 15)) * MORE;
 			move_to(x.landing);
 		}
@@ -741,23 +876,37 @@ static int one(unsigned what)
 		{
 			unsigned k = is->d_;
 			int yes = holds(is->kind);
-			uint8_t b[LONGEST_ONE];
+			uint8_t b[2 * LONGEST_ONE];
 
 			i = (uint16_t)(x.bias + (uint32_t)is->v);
 			a = (uint16_t)here();
 			v = (uint16_t)(a + k + 2);
-			if (!x.near || !is_there(v) || (yes && TIME + (int32_t)(k + 2) * U >= 0))
+			if (x.near ? !is_there(v) : !yes || (a & 15) + k + 2 > 15 || i == ((v + 1) & 0xffff))
+				return slow();
+			if (yes && TIME + (int32_t)(k + 2) * U >= 0)
 				return slow();
 			for (unsigned j = 0; j < k; j++)
-				b[j] = fx.cache[(a + j) & 511];
-			b[k] = fx.cache[v & 511];
+				b[j] = program(a + j);
+			b[k] = program(v);
 			if (yes ? !put_together(b, k + 1, i, a << 16 | i, 2) : !put_together(b, k, v, a << 16 | v, 3))
 				return slow();
+			if (x.landing[0].go == GO(DO_nop)) {		/* what comes does not care for it */
+				if (!yes) {
+					x.pc += k + 2;
+					return 0;
+				}
+				if (!put_together(b + k, 1, i, a << 16 | i, 4))
+					return slow();
+				x.end -= (int32_t)k * U;
+				k = 0;
+			}
 			x.to = (yes ? i : v + 1) - k;
 			x.end -= 2 * U;
+			if (!x.near)
+				x.end += (int32_t)(15 - (v & 15)) * MORE;
 			move_to(x.landing);
 		}
-		return 0;
+		return land();
 	case DO_bra: case DO_bge: case DO_blt: case DO_bne: case DO_beq: case DO_bpl: case DO_bmi: case DO_bcc: case DO_bcs: case DO_bvc: case DO_bvs:
 		x.to = x.bias + (uint32_t)is->v;
 		if (holds(what))
@@ -886,6 +1035,19 @@ static int one(unsigned what)
 
 	/* ------------------------------------------------ RAM */
 
+	case DO_clear:
+		if (x.near && (uintptr_t)x.pc - (uintptr_t)x.base < 16 * U && fx.r[13] == here()) {
+			int32_t first = later(TIME + U, x.ram_at);
+
+			i = clear(is->b / 2, first, -8 * U, 2 * x.m);
+			if (i) {
+				x.ram_at = first + (int32_t)i * 2 * x.m;
+				x.end = (uint8_t *)x.pc - (x.ram_at - 2 * x.m + 3 * U);
+				x.res = R(is->b);
+			}
+		}
+		what = DO_stw;
+		/* fall through */
 	case DO_stw:
 	case DO_sbk:
 	case DO_sms:
@@ -958,8 +1120,8 @@ static int one(unsigned what)
 		BEHIND;
 		WAIT(x.rom_at);
 		fx.rombr = (uint8_t)R(is->a);
-		x.data = bank_at(fx.rombr);
-		x.data_mask = bank_mask(fx.rombr);
+		x.data = banks[fx.rombr & 0x7f].data;
+		x.data_mask = banks[fx.rombr & 0x7f].mask;
 		return 0;
 
 	/* ------------------------------------------------ dots */
@@ -999,6 +1161,15 @@ static int one(unsigned what)
 				row_out();
 		}
 		return 0;
+	case DO_rpix:
+		BEHIND;
+		now = TIME / U;
+		ram_free = x.ram_at / U;
+		x.res = dot();
+		x.end -= now * U - TIME;
+		x.ram_at = ram_free * U;
+		R(is->d) = (uint16_t)x.res;
+		return 0;
 	default:
 		return slow();
 	}
@@ -1015,6 +1186,11 @@ static void fast_begin(void)
 	high_mask = (uintptr_t)cart.rom & 3 ? 0 : cart.size == 0x8000 ? 0x7fff : cart.size & 0xffff ? 0 : 0xffff;
 	for (unsigned i = 1; i <= LONGEST_ONE; i++)
 		x.landing[i].go = GO(i == 1 ? DO_landed : DO_landed_more), x.asked[i].go = GO(DO_asked);
+	for (unsigned i = 0; i < 128; i++) {
+		banks[i].data = i < 0x60 ? rom(i, 0) : (const uint8_t *)"";
+		banks[i].mask = i < 0x40 ? 0x7fff : i < 0x60 ? high_mask : 0;
+	}
+	x.banks = banks;
 	x.made = made;
 #ifdef FX_MIPS
 	x.places = fx_places;
@@ -1026,7 +1202,7 @@ static int fast_work(int32_t cycles)
 {
 	if (fx.ended || (fx.scmr & (RON | RAN)) != (RON | RAN) || !high_mask)
 		return 0;
-	if ((between() || !usual()) && slowly(cycles))
+	if (not_here() && slowly(cycles))
 		return 1;
 	x.cycles = cycles;
 	if (!resume())
@@ -1039,3 +1215,4 @@ static int fast_work(int32_t cycles)
 	return 1;
 }
 #define FAST(cycles) fast_work(cycles)
+#define AHEAD(cycles) ahead(cycles)

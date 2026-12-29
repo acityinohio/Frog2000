@@ -71,7 +71,7 @@ enum { CLEAR = 1, DITHER = 2, HIGH = 4, FREEZE = 8, OBJ = 16 };	/* CMODE */
 
 /* ---------------------------------------------------------------- memory and time */
 
-static void line_new(unsigned line), lines_gone(void);		/* for the fast version */
+static void line_new(void), lines_gone(void);		/* for the fast version */
 
 static int32_t now, rom_free, ram_free;		/* cycles since work() began */
 static int jumped, outside;			/* the last instruction has written R15; its byte came from outside of the cache */
@@ -128,7 +128,7 @@ static void pay(void)
 			for (unsigned k = 0; k < 16; k++)
 				fx.cache[line << 4 | k] = code((uint16_t)((fx.at & 0xfff0) | k));
 			fx.lines |= 1u << line;
-			line_new(line);
+			line_new();
 		}
 	}
 	fx.paid -= (uint8_t)outside;
@@ -576,11 +576,12 @@ static int stop_here(void) { return jumped || (!(fx.at & 15) && !inside(fx.at));
 #include "fx_fast.h"
 #else
 #define FAST(cycles) 0
-static void line_new(unsigned line) { (void)line; }
+#define AHEAD(cycles)
+static void line_new(void) { }
 static void lines_gone(void) { }
 static void all_new(void) { }
 static void fast_begin(void) { }
-static uint8_t strange;
+static void strange(void) { }
 #endif
 
 /* Runs for so many cycles, and gives how many it were */
@@ -595,6 +596,7 @@ static int32_t work(int32_t cycles)
 				fx.waiting = 1;
 				break;
 			}
+			AHEAD(cycles);
 			step();
 			if (now >= cycles && stop_here())
 				break;
@@ -725,10 +727,27 @@ static int port(uint32_t a)
 	o &= 63;
 	return (int)(o >= 32 && o < 48 ? o + 16 : o);
 }
+/* 3030 and 3031 */
+static int status(unsigned high)
+{
+	int v;
+
+	if (!high)
+		return fx.go ? 0x20 : fx.zero << 1 | fx.carry << 2 | fx.sign << 3 | fx.over << 4;
+	v = (fx.go ? 0 : fx.alt | fx.with << 4) | fx.irq << 7;
+	if (fx.irq) {
+		fx.irq = 0;
+		irq();
+	}
+	return v;
+}
 static int read(uint32_t a)
 {
-	int o = port(a), v;
+	int o;
 
+	if ((a & 0x40fffe) == 0x3030)		/* the games wait for it all the time */
+		return status(a & 1);
+	o = port(a);
 	if (o < 0) {
 		/* STOP came in this very cycle, and gave the memory back */
 		const uint8_t *p = place(a & ~0x1fffu, 0);
@@ -746,12 +765,7 @@ static int read(uint32_t a)
 		return fx.r[o >> 1] >> (o & 1 ? 8 : 0) & 255;
 	switch (o) {
 	case 0x30:
-		return fx.go ? 0x20 : fx.zero << 1 | fx.carry << 2 | fx.sign << 3 | fx.over << 4;
-	case 0x31:
-		v = (fx.go ? 0 : fx.alt | fx.with << 4) | fx.irq << 7;
-		fx.irq = 0;
-		irq();
-		return v;
+	case 0x31: return status(o & 1);
 	case 0x34: return fx.pbr;
 	case 0x36: return fx.rombr;
 	case 0x3b: return cart.size > 0x100000 ? 4 : 1;
@@ -778,7 +792,7 @@ static void write(uint32_t a, uint8_t v)
 		fx.cache[o -= 0x200] = v;
 		if ((o & 15) == 15)
 			fx.lines |= 1u << (o >> 4);
-		strange = 1;
+		strange();
 		return;
 	}
 	if (o < 0x20) {
@@ -814,8 +828,12 @@ static void write(uint32_t a, uint8_t v)
 		break;
 	case 0x33: break;				/* BRAMR: for a memory that no game has */
 	case 0x34:
-		if (fx.lines && (fx.pbr ^ v) & 0x7f)
-			strange = 1;
+		if ((fx.pbr ^ v) & 0x7f) {
+			if (fx.lines)
+				strange();
+			else
+				lines_gone();
+		}
 		fx.pbr = v & 0x7f;
 		break;
 	case 0x37:

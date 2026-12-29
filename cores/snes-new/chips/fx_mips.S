@@ -250,15 +250,16 @@ fx_mips:
 	srl	T3, T3, 3
 	addu	T3, T3, BIAS
 	xor	T4, T3, TO
-	andi	T4, T4, 15
+	andi	T4, T4, 63
 	sll	T4, T4, 4
 	addu	T4, T4, SL
 	sll	T3, T3, 16
 	lw	AT, X_BOTH(T4)
 	or	T3, T3, TO
+	lw	T5, X_EPOCH(SL)
 	bne	AT, T3, \else
-	 lw	T5, X_BOTH + 4(T4)
-	li	AT, 1
+	 lw	AT, X_BOTH + 4(T4)
+	addiu	T5, T5, 1
 	bne	T5, AT, \else
 	 lw	AT, X_BOTH + 8(T4)
 	b	.Lland\@
@@ -345,8 +346,12 @@ fx_mips:
 	 addu	T1, T1, SL
 	lw	T5, X_LINE(T1)
 	andi	T0, TO, 15
-	beqz	T5, .Lfill
+	bnez	T5, .Lgo_to
 	 sw	SL, X_NEAR(SL)
+	bal	.Lfill
+	 nop
+	beqz	T5, .Lenter_c
+	 nop
 .Lgo_to:					/* T5: the ready_ts for the 16 bytes, T0: which of them */
 	sll	T2, T0, 3
 	addu	T2, T2, T5
@@ -393,16 +398,18 @@ fx_mips:
 	sw	$0, X_NEAR(SL)
 	b	.Lgo_to
 	 subu	END, END, T3
-.Lfill:						/* line_at(TO); T1: SL + 4 * line */
-	subu	T2, TO, T0
-	made_at	T2, T5, .Lenter_c
+.Lfill:						/* line_at(TO).  T0: TO & 15, T1: SL + 4 * line; T5: the ready_ts, 0: C has to do it */
+	lw	AT, X_STRANGE(SL)
+	bnez	AT, .Lfill_c
+	 subu	T2, TO, T0
+	made_at	T2, T5, .Lfill_c
 	ext	T8, TO, 4, 5
-	li	T7, 1
+	li	BIAS, 1				/* it is free here */
 	lw	T6, FX_LINES(FX)
-	sllv	T7, T7, T8
-	and	AT, T6, T7
+	sllv	BIAS, BIAS, T8
+	and	AT, T6, BIAS
 	bnez	AT, .Lfilled
-	 or	T6, T6, T7
+	 or	T6, T6, BIAS
 	until	ROM_AT
 	sll	T3, M2, 3			/* 16 bytes, but their 16 cycles are not in it */
 	subu	END, END, T3
@@ -414,14 +421,14 @@ fx_mips:
 	sll	T4, T8, 4
 	addu	T4, T4, FX
 	lw	AT, 0(T3)
-	lw	T7, 4(T3)
+	lw	BIAS, 4(T3)
 	sw	T6, FX_LINES(FX)
 	sw	AT, FX_CACHE(T4)
-	sw	T7, FX_CACHE + 4(T4)
+	sw	BIAS, FX_CACHE + 4(T4)
 	lw	AT, 8(T3)
-	lw	T7, 12(T3)
+	lw	BIAS, 12(T3)
 	sw	AT, FX_CACHE + 8(T4)
-	sw	T7, FX_CACHE + 12(T4)
+	sw	BIAS, FX_CACHE + 12(T4)
 .Lfilled:
 	lhu	AT, FX_CBR(FX)
 	addiu	T4, T8, 1
@@ -435,27 +442,52 @@ fx_mips:
 	addiu	T5, T5, 17 * U			/* full */
 .Lfilled_e:
 	sw	T5, X_LINE(T1)
-	beqz	T3, .Lgo_to
+	beqz	T3, .Lfill_over
 	 andi	T8, T8, 31
 	sll	T8, T8, 2
 	addu	T8, T8, SL
 	lw	T4, X_LINE(T8)
-	beqz	T4, .Lgo_to			/* the one before is not known */
+	beqz	T4, .Lfill_over			/* the one before is not known */
 	 andi	AT, T4, 8
-	bnez	AT, .Lgo_to			/* it is full */
+	bnez	AT, .Lfill_over			/* it is full */
 	 addiu	T4, T4, 17 * U
-	b	.Lgo_to
+	jr	$31
 	 sw	T4, X_LINE(T8)
+.Lfill_c:
+	move	T5, $0
+.Lfill_over:
+	jr	$31
+	 nop
 .Ldo_cross:					/* the instruction ends in the next 16 bytes */
-	lw	T0, X_NEAR(SL)
-	lbu	T1, D(PC)
 	lhu	T3, FX_CBR(FX)
-	or	T0, T0, T1
-	addiu	T2, BIAS, 16
-	subu	T2, T2, T3
+	addiu	TO, BIAS, 16
+	lw	T0, X_NEAR(SL)
+	subu	T2, TO, T3
 	andi	T2, T2, 0xfe00
-	sltiu	T2, T2, 1			/* does it run into the cache? */
-	or	T0, T0, T2
+	bnez	T2, .Lcross_far
+	 andi	TO, TO, 0xffff
+	beqz	T0, .Lcross_c			/* it runs into the cache */
+	 ext	T1, TO, 4, 5
+	sll	T1, T1, 2
+	addu	T1, T1, SL
+	lw	T5, X_LINE(T1)
+	bnez	T5, .Lcross_near
+	 move	T0, $0
+	sw	PC, X_ASKER(SL)
+	bal	.Lfill
+	 addiu	PC, BASE, 16 * U
+	lw	PC, X_ASKER(SL)
+	addiu	BIAS, TO, -16
+	beqz	T5, .Lcross_c
+	 andi	BIAS, BIAS, 0xffff
+.Lcross_near:
+	lw	AT, 17 * U(PC)
+	addiu	END, END, 17 * U
+	addiu	BASE, BASE, 17 * U
+	jr	AT
+	 addiu	PC, PC, 17 * U
+.Lcross_far:					/* outside of the cache, or it runs out of it */
+	lbu	T0, D(PC)
 	addiu	T1, BASE, 16 * U
 	subu	T2, T1, END			/* is the slice over? */
 	bnez	T0, .Lcross_c
@@ -465,11 +497,9 @@ fx_mips:
 	movn	END, T3, AT
 	sll	T3, M2, 3
 	subu	END, END, T3
-	addiu	END, END, 16 * U + 17 * U
-	lw	AT, 17 * U(PC)
-	addiu	BASE, BASE, 17 * U
-	jr	AT
-	 addiu	PC, PC, 17 * U
+	sw	$0, X_NEAR(SL)
+	b	.Lcross_near
+	 addiu	END, END, 16 * U
 .Lcross_c:
 	b	.Lcall
 	 li	$4, DO_cross
@@ -490,6 +520,9 @@ fx_mips:
 	next
 	 nop
 .Ldo_landed_more:
+	lw	T1, X_PAID(SL)
+	bnez	T1, .Lcall
+	 li	$4, DO_landed_more
 	lw	TO, X_TO(SL)
 	addiu	T0, SL, X_LANDING + U
 	subu	T0, PC, T0
@@ -599,6 +632,36 @@ fx_mips:
 .Ldo_not:	one_value RES
 	xori	RES, RES, 0xffff
 	result
+.Ldo_div2:
+	one_value T0, lh
+	andi	CY, T0, 1
+	sra	RES, T0, 1
+	addiu	T0, T0, 1
+	movz	RES, $0, T0			/* -1 becomes 0 */
+	andi	RES, RES, 0xffff
+	result
+.Ldo_merge:
+	lbu	T0, 2 * 7 + 1(FX)
+	lbu	T1, 2 * 8 + 1(FX)
+	lbu	T2, D(PC)
+	behind
+	or	T3, T0, T1			/* the flags ask for bits that are in one of them */
+	ins	T1, T0, 8, 8
+	addu	T2, T2, FX
+	sh	T1, 0(T2)
+	andi	RES, T3, 0xf0
+	sltiu	RES, RES, 1
+	andi	AT, T3, 0x80
+	sll	T0, AT, 10			/* 0x20000 */
+	movn	RES, T0, AT
+	andi	CY, T3, 0xe0
+	sltu	CY, $0, CY
+	move	VA, $0
+	move	VB, $0
+	andi	VR, T3, 0xc0
+	sltu	VR, $0, VR
+	next
+	 sll	VR, VR, 15
 .Ldo_swap:
 	lbu	T0, A(PC)
 	lbu	T2, D(PC)
@@ -688,6 +751,18 @@ fx_mips:
 
 /* ---------------------------------------------------------------- RAM */
 
+.Ldo_clear:
+	lhu	T0, 2 * 12(FX)
+	lw	T1, X_NEAR(SL)
+	subu	T2, PC, BASE
+	sltiu	T0, T0, 3
+	sltiu	T1, T1, 1
+	or	T0, T0, T1
+	sltiu	T2, T2, 16 * U
+	beqz	T2, .Ldo_stw			/* behind a jump */
+	 nop
+	beqz	T0, .Lcall
+	 li	$4, DO_clear
 .Ldo_stw:	lbu	T0, B(PC)
 	lbu	T1, A(PC)
 	lbu	T2, STEP(PC)
@@ -790,7 +865,7 @@ fx_mips:
 
 /* ---------------------------------------------------------------- ROM */
 
-.Ldo_into14:					/* something else that writes R14 */
+.macro real					/* AT: what it is apart from R14 and R15; T0: its place in the 16 bytes */
 	andi	T1, BASE, 8			/* is BASE an e or a full?  17 * 8 is between them */
 	sll	T2, T1, 4
 	addu	T1, T1, T2
@@ -803,6 +878,17 @@ fx_mips:
 	sll	T1, T1, 2
 	addu	T1, T1, T2
 	lw	AT, 0(T1)
+.endm
+.Ldo_then:					/* something else that asks for R15 */
+	real
+	lbu	T1, STEP(PC)
+	addu	T0, T0, BIAS
+	srl	T1, T1, 3
+	addu	T0, T0, T1
+	jr	AT
+	 sh	T0, 2 * 15(FX)
+.Ldo_into14:					/* something else that writes R14 */
+	real
 	lw	T2, 4(PC)
 	addiu	T3, SL, X_ASKED
 	subu	T4, T3, PC
@@ -857,6 +943,19 @@ fx_mips:
 	subu	END, END, T1
 	next
 	 sb	T0, FX_BUFFER(FX)
+.Ldo_romb:
+	one_value T0, lbu
+	until	ROM_AT
+	lw	T1, X_BANKS(SL)
+	sb	T0, FX_ROMBR(FX)
+	andi	T0, T0, 0x7f
+	sll	T0, T0, 3
+	addu	T1, T1, T0
+	lw	T0, 0(T1)
+	lw	T1, 4(T1)
+	sw	T0, X_DATA(SL)
+	next
+	 sw	T1, X_DATA_MASK(SL)
 .Ldo_getb:
 	lbu	T2, D(PC)
 	behind
@@ -1086,12 +1185,9 @@ fx_mips:
 	 li	$4, DO_\name
 .endm
 	rare	slow
-	rare	merge
-	rare	div2
 	rare	cmode
-	rare	romb
+	rare	rpix
 	rare	ramb
-	rare	then
 	rare	then14
 	rare	then15
 	rare	cache
