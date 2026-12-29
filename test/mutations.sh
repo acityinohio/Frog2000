@@ -95,9 +95,9 @@
 #                        midwrite: a cut leaves two entries sharing clusters
 # Sound driver mutants (one kernel with two sed edits of the driver that
 # os/patches/0007 makes, os/build.sh --extra-patch):
-#   m37 snd-dacblip      0x84 goes to DAC byte 2 at every wake, 0 right after
+#   m41 snd-dacblip      0x84 goes to DAC byte 2 at every wake, 0 right after
 #                        it -> s18 gm7: not the recorded writes
-#   m38 snd-earlier      the test set-up "earlier" sets SND0+0x58 bit 16
+#   m42 snd-earlier      the test set-up "earlier" sets SND0+0x58 bit 16
 #                        -> s19 equiv: not frog2k-linux's registers
 # Player mutants (sed copies of player/, built with player/build.sh for gambatte
 # and quicknes, device links only; the image is the plain one):
@@ -115,7 +115,7 @@
 # differs from the shipped init by its sed line only.
 # A run whose boot hits the kernel's eret livelock (frogqemu diagnose:
 # "ERET LIVELOCK"; see qemu/probe_bootloop.py) is rerun once and marked.
-# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19 and m37/m38 out (they need
+# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19 and m41/m42 out (they need
 # kernel builds); they then count as NOT-RUN, which fails the run.
 # Results: $OUT/test/mutations.txt.  Exit 0 when every mutation that ran
 # was caught, the control holds, and every required mutation ran.
@@ -476,8 +476,8 @@ if want m19-kernel-no0005; then
 	fi
 fi
 
-# m37, m38: one image; each edit is seen by one test only.
-if want m37-snd-dacblip || want m38-snd-earlier; then
+# m41, m42: one image; each edit is seen by one test only.
+if want m41-snd-dacblip || want m42-snd-earlier; then
 	d=$MUT/snd; rm -rf "$d"; mkdir -p "$d/a/sound/drivers" "$d/b/sound/drivers"
 	f=sound/drivers/sf2000-pcm.c why="the driver's source is not there, or the sed lines do not fit it"
 	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then
@@ -495,14 +495,14 @@ if want m37-snd-dacblip || want m38-snd-earlier; then
 		fi
 	fi
 	if [ -z "$why" ]; then
-		mut m37-snd-dacblip 1 'FAILED: gm7: writes and register words' env \
+		mut m41-snd-dacblip 1 'FAILED: gm7: writes and register words' env \
 			FROG2000_SND_ASD="$OUT/os/test/mut-snd/bisrv.asd" \
-			python3 "$HERE/qemu/s18_sndmodel.py" --only gm7 --name mut-m37-s18
-		mut m38-snd-earlier 1 'BAD equiv earlier at o: c58=' env \
+			python3 "$HERE/qemu/s18_sndmodel.py" --only gm7 --name mut-m41-s18
+		mut m42-snd-earlier 1 'BAD equiv earlier at o: c58=' env \
 			FROG2000_SND_ASD="$OUT/os/test/mut-snd/bisrv.asd" \
-			python3 "$HERE/qemu/s19_sndsurvive.py" --only equiv --name mut-m38-s19
+			python3 "$HERE/qemu/s19_sndsurvive.py" --only equiv --name mut-m42-s19
 	else
-		for m in m37-snd-dacblip m38-snd-earlier; do
+		for m in m41-snd-dacblip m42-snd-earlier; do
 			want "$m" || continue
 			printf 'MUTATION %-18s %-8s %s\n' "$m" NOT-RUN "$why" | tee -a "$SUMMARY"
 			notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
