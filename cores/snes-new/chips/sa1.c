@@ -456,7 +456,7 @@ static uint8_t own_vector(uint32_t a)
 #define BUS_VECTOR(a) own_vector(a)
 #define BUS_W(a, v) own_bus_write(a, v)
 #define BUS_IDLE() ((void)(spent += IDLE))
-#include "cpu.h"
+#include "../cpu.h"
 
 static int irq_line(void) { return s1.to_sa1 & REG(0x220a) & (SA1_IRQ | SA1_TIMER | SA1_DMA); }
 static int sleeps(void)
