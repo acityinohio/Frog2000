@@ -7,12 +7,12 @@ License: as pico/draw.c
 ---
 --- a/pico/draw.c
 +++ b/pico/draw.c
-@@ -1442,7 +1442,7 @@
-     // take into account that MegaDrive RGB output isn't linear, there is a larger
-     // step for 0->1 and 6->7. While the latter isn't obviously noticeable, the
-     // former is clearly visible (see color test in Knuckles Chaotix)
+@@ -1544,7 +1544,7 @@
+     t = PXCONV(t);
+     t |= (t >> 4) & PXMASKL;
+     // take into account that MegaDrive RGB output isn't linear, see above
 -    t |= ((t ^ PXMASKL) & (/*t>>4|*/t>>3|t>>2) & PXMASKL) << 1;
 +    t |= ((t ^ PXMASKL) & (t>>2) & PXMASKL) << 1;
-     dpal[i] = t;
+     dpal[i] = dpal[0xc0/2 + i] = t;
    }
  
