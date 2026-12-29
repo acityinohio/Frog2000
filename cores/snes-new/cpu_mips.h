@@ -500,7 +500,7 @@ static uint8_t last_byte(uint32_t a)
 	switch (pc[0] & 31) {
 	case 0x0c: case 0x0d: case 0x0e: case 0x19: case 0x1c: case 0x1d: case 0x1e: return pc[2];
 	case 0x0f: case 0x1f: return pc[3];
-	case 0x04: case 0x05: case 0x06: case 0x14: return pc[1];
+	case 0x04: case 0x05: case 0x06: case 0x14: case 0x15: case 0x16: return pc[1];
 	case 0x07: return (uint8_t)(a >> 16);
 	case 0x17: return (uint8_t)((a - st.y) >> 16);
 	case 0x11: case 0x13: return (uint8_t)((a - st.db - st.y) >> 8);
