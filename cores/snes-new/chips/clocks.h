@@ -14,12 +14,12 @@ typedef struct {
 	uint8_t awake;			/* 0 after power on: "kept" may just have come from a file */
 	uint8_t phase, at;		/* how far the program is in talking to the chip */
 	uint8_t late, owed, flag;	/* RTC-4513: a second passed while it was selected, or held; IRQ-F */
-	uint16_t left;			/* seconds until "now" has reached "kept" */
+	uint16_t left;			/* seconds until "kept" gets a new time, a minute before "now" has reached it */
 	uint32_t rest;			/* clocks of the machine since the last second */
 	uint32_t until;			/* sn.clock, up to which all this has happened */
 } rtc_t;
 
-/* a clock does not notice the reset button: only "until" goes back to 0, like sn.clock */
+/* the reset button: "until" goes back to 0, like sn.clock, and what the program was telling or reading ends.  The time goes on */
 int clock_fits(const rtc_t *c);			/* from a save state */
 
 void srtc_power(rtc_t *c);

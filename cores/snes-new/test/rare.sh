@@ -6,7 +6,7 @@
 #   each chip over the bus: rare.c, with pictures and dates of our own from rare.py (sdd1_pack.py, spc7110_pack.py)
 #   four small programs that use the chips all the time, 200 pictures: the fast core on the console's processor gives every
 #   picture, the sound, the memories and a state like the simple one on this computer.  Needs the toolchain and qemu
-#   ($QEMU, else tools/fetch.sh's); without them it is skipped, and said so
+#   ($QEMU, else that of tools/pr-qemu.sh); without them it is skipped, and said so
 #
 # The programs stay in build/snes-new/rare, for test/gate.sh.  No game was tried: nobody here has one with such a chip.
 # ROUNDS: how many pictures and dates, 3 if not given.  PART=host: only the first part.

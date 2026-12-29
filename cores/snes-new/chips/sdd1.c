@@ -21,7 +21,7 @@
  *   without the bit in 4800.  After one in the other direction it stays.  Bytes that HDMA copies are never unpacked.
  * - Bits 3 to 7 of 4804 to 4807 do nothing.  Star Ocean writes 0 to 4802 and 4803: they do nothing, either.
  * - The real chip hangs when hundreds of 1 bits follow each other in the packed data, as it cannot read that fast.  No
- *   game has such data.  This one does not hang.
+ *   game is known to ask for such data.  This one does not hang.
  */
 #include <string.h>
 #include "chip.h"

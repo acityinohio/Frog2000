@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: MIT
  *
  * test/rare.c: the chips that only one to three games have: OBC1, S-RTC, S-DD1, SPC7110.  Everything goes over the bus, as a
- * program would do it.  The numbers are those of Fullsnes and of the Super Famicom Development Wiki, or made by test/rare.py;
- * where the descriptions leave something open, the check only says what the core does (it is marked "ours").
+ * program would do it.  The numbers are those of Fullsnes, of the Super Famicom Development Wiki and, for the RTC-4513, of the
+ * maker's manual, or made by test/rare.py; * where the descriptions leave something open, the check only says what the core does (it is marked "ours").
  * No game was at hand.
  */
 #include <stdio.h>
@@ -207,6 +207,8 @@ static void test_obc1(void)
 	is("OBC1: no memory in bank 70, but ROM", bus_read(0x700123), rom[0x80123]);
 	bus_write(0x700123, (uint8_t)~want[0x123]);
 	is("OBC1: a write there does nothing", sn.sram[0x123], want[0x123]);
+	bus_write(0x7ff7, 0x0a);
+	is("OBC1: 7FF7 keeps its value (ours)", bus_read(0x7ff7), 0x0a);
 	bus_write(0x407ff0, 0x11);
 	bus_write(0x7ff6, 5);
 	is("OBC1: and none in the banks from 40 on", bus_read(0x407ff0), rom[0x207ff0 & (MB - 1)]);
@@ -324,6 +326,14 @@ static void test_srtc(void)
 	s_send(7);
 	s_send(13);
 	s_is("S-RTC: an unknown command does nothing (ours)", "202402291210084");
+	s_send(14); s_send(0);
+	for (int i = 0; i < 13; i++) {
+		static const uint8_t d[13] = { 8, 0, 0, 1, 2, 1, 9, 2, 2, 4, 2, 10, 6 };
+
+		s_send(d[i]);
+	}
+	s_send(13);
+	s_is("S-RTC: a 13th digit is the day of the week (ours)", "202402291210086");
 	is("S-RTC: a state that would read outside of its table", refused(255), 1);
 	for (int i = 0; i < 300; i++)
 		test_often("S-RTC: asked often or seldom");
@@ -418,6 +428,7 @@ static void test_sdd1(void)
 			go(1 << channel);
 			for (unsigned i = 0; i < 100; i++)
 				is("S-DD1: a DMA with only one bit set", sn.vram[i], bus_read((from & 0xff0000) + i));
+			is("S-DD1: then the bit in 4801 is off, also without the one in 4800 (ours)", bus_read(0x4801) >> channel & 1, 0);
 		}
 		if (plain_n == 6000) {			/* HDMA copies in between, also from the ROM and with its bits set */
 			unsigned h = (channel + 1 + any(7)) & 7, r;
@@ -632,6 +643,13 @@ static uint8_t at_data(uint32_t a) { return rom[MB + a % (4 * MB)]; }
 static void test_direct(void)
 {
 	begin(1, 0xf5, 3, 5 * MB);
+	is("4810: works before anything was written to 4813 (ours)", g(0x10), at_data(0));
+	for (unsigned i = 0; i < 3; i++) {
+		static const uint8_t at[3] = { 0x07, 0x08, 0x34 };
+
+		p(at[i], 0x5a + i);
+		is("4807, 4808, 4834 keep their value (ours)", g(at[i]), 0x5a + i);
+	}
 	/* 4811-3 the place, 4814-5 the offset, 4816-7 the step, 4818 how */
 	p3(0x11, 0x23456);
 	p2(0x14, 0);
@@ -720,7 +738,7 @@ static void test_arithmetic(void)
 		uint32_t n = a | c << 16;
 
 		p(0x2e, sign);
-		is("482E takes back what was there", g2(0x28) | g2(0x2c), 0);
+		is("482E takes back what was there", g2(0x20) | g2(0x22) | g2(0x24) | g2(0x26) | g2(0x28) | g2(0x2a) | g2(0x2c), 0);
 		if (i & 4) {
 			p2(0x20, a);
 			p2(0x24, b);
@@ -871,6 +889,26 @@ static void test_rtc4513(void)
 	is("RTC-4513: the reset bit goes off", e_get(15), 4);
 	e_put(15, 12);
 	is("RTC-4513: the test bit goes off", e_get(15), 4);
+	e_open(15);
+	p(0x41, 13);
+	for (int i = 0; i < 15; i++)
+		g(0x41);
+	is("RTC-4513: and at once with the reset bit", g(0x41), 5);
+	p(0x40, 0);
+	/* a second that ended while it was held was before the seconds went to 0 */
+	for (int i = 0; i < 3; i++) {
+		e_set(i == 2 ? "199512311200590" : "199512311200100");
+		e_put(13, 3);
+		later(1);
+		if (i == 0) {
+			e_put(15, 7);
+			e_set("199512311200000");
+			e_put(15, 4);
+			e_put(13, 2);
+		} else
+			e_put(13, 10);
+		e_is("RTC-4513: held, and then to 0 seconds", i == 2 ? "199512311201000" : "199512311200000");
+	}
 	/* the maker's two examples of a date that cannot be */
 	e_set("199302292359590");
 	later(1);
@@ -973,6 +1011,20 @@ static void test_rtc4513(void)
 			e_put(15, 5);
 		is("RTC-4513: what went off by itself does not come back", e_get(13), 2);
 	}
+	for (unsigned held = 0; held < 2; held++) {	/* the one of a minute went off, and does not come back with the next second */
+		e_set("199512312358000");
+		e_put(15, 5);
+		later(59);
+		e_put(14, held ? 4 : 8);
+		part(1001);
+		part(100);
+		e_put(13, 2 | held);
+		part(901);
+		is("RTC-4513: IRQ-F, nothing new with a second later or held", e_get(13), 2 | held);
+		e_put(13, 2);
+	}
+	e_put(14, 1);
+	e_get(13);
 	e_set("199512312359000");
 	e_put(14, 8 | 2);			/* each minute, until it is read */
 	part(1000);
@@ -1001,6 +1053,27 @@ static void test_rtc4513(void)
 	is("RTC-4513: IRQ-F 64 times a second goes off when it is read", e_get(13), 2);
 	is("RTC-4513: IRQ-F at the end of the next part, too late", (part(24), e_get(13)), 2);
 	is("RTC-4513: IRQ-F at the end of the one after that", (part(7), e_get(13)), 6);
+	part(16);
+	e_put(14, 1);
+	part(65);
+	e_put(14, 0);
+	is("RTC-4513: IRQ-F 64 times a second, what went off behind the mask stays off", e_get(13), 2);
+	e_put(14, 2);
+	part(16);
+	e_put(14, 3);
+	part(40);
+	e_put(14, 2);
+	is("RTC-4513: IRQ-F 64 times a second, until it is read: what waits goes on waiting behind the mask", e_get(13), 6);
+	for (unsigned e = 0; e < 4; e += 2) {
+		e_put(14, e);
+		e_put(13, 3);
+		later(1);
+		e_get(13);
+		e_put(13, 2);
+		is("RTC-4513: IRQ-F 64 times a second, HOLD goes off: nothing new", e_get(13), 2);
+	}
+	e_put(15, 5);
+	part(1);
 	e_put(14, 2);
 	is("RTC-4513: IRQ-F 64 times a second, until it is read, not yet", (part(3), e_get(13)), 2);
 	is("RTC-4513: then", (part(14), e_get(13)), 6);

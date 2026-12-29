@@ -110,7 +110,7 @@ def pack_best(data):
 
 
 def unpack(packed, length):
-    """A plain and slow unpacker, only for the self-check. It shares the state tables with pack() and nothing else."""
+    """A plain and slow unpacker, only for the self-check. It shares the tables at the top with pack(), but no code."""
     stream = (byte >> shift & 1 for byte in packed for shift in range(7, -1, -1))
 
     def take():

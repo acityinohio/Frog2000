@@ -24,9 +24,12 @@
  * - RTC-4513: the maker has 3 for writing and C for reading.  The wiki says that both do both on the cartridge, and so it
  *   is here.
  * - RTC-4513: the bit RESET goes off when the clock is not selected any more.  That is only in Fullsnes; the maker says it
- *   of the bit TEST alone.  A program that sets it back by itself does not notice.
+ *   of the bit TEST alone.  A program that sets STOP as well, as in the maker's examples, does not notice.  With RESET
+ *   alone the clock goes on from 0 as soon as it is not selected any more.
  * - RTC-4513: the 125 microseconds that the 30 second adjustment takes are left out.  What IRQ-F shows for 7.8 ms counts
- *   from the end of the second, also if HOLD ends later.
+ *   from the end of the second, also if HOLD ends later; by the maker it begins only then.
+ * - RTC-4513: behind MASK, IRQ-F reads as 0, as the maker's text and Fullsnes say.  The maker's diagrams show it as it is.
+ *   Reading register D takes it back then, too.
  * - A clock without a save file, or with one that holds no time: S-RTC begins on 1 January 1996, RTC-4513 as the wiki
  *   lists it, but not held, and with the bit that says that the time was lost.  By the maker, anything can be in it then.
  */
@@ -78,7 +81,7 @@ static int among(unsigned low, unsigned high, unsigned first, unsigned last)
 static void keep(rtc_t *c, const struct kind *k)
 {
 	memcpy(c->kept, c->now, sizeof(c->kept));
-	c->kept[13] &= (uint8_t)~HOLD;		/* RTC-4513, and 0 with the other: programs hold it only while they read */
+	c->kept[13] &= (uint8_t)~HOLD;		/* RTC-4513, and 0 with the other: programs hold it only for a moment */
 	if (k->runs(c->now))
 		for (int i = 0; i < AHEAD; i++)
 			k->minute(c->kept);
@@ -269,15 +272,14 @@ static void e_second(rtc_t *c)
 {
 	second(c, &e_kind);
 	c->late = CHANGED;
-	if (!(c->now[14] & UNTIL_READ))
-		c->flag = 0;
-	e_over(c, 0);
+	e_over(c, 1);			/* rtc4513_run() does the 64ths */
 }
 static void e_from_0(rtc_t *c)				/* the seconds */
 {
 	c->now[0] = 0;
 	c->now[1] &= LOST;
 	c->rest = 0;
+	c->owed = 0;
 	if (!(c->now[14] & UNTIL_READ))
 		c->flag = 0;
 }
@@ -288,13 +290,16 @@ void rtc4513_run(rtc_t *c, uint32_t until)
 	wake(c, &e_kind);
 	if (c->now[15] & (STOP | RESET))
 		return;
-	if (c->now[14] < 4 && !(c->now[14] & MASK) && (c->rest % PART + clocks >= PART || c->rest + clocks >= SECOND))	/* 64 times a second */
-		c->flag = 1;
-	for (c->rest += clocks; c->rest >= SECOND; c->rest -= SECOND)
+	if (c->now[14] < 4 && (c->rest % PART + clocks >= PART || c->rest + clocks >= SECOND))	/* 64 times a second */
+		c->flag = !(c->now[14] & MASK) || (c->flag && c->now[14] & UNTIL_READ);
+	for (c->rest += clocks; c->rest >= SECOND; c->rest -= SECOND) {
+		if (c->now[14] >= 4 && !(c->now[14] & UNTIL_READ))
+			c->flag = 0;		/* its 7.8 ms are over */
 		if (c->now[13] & HOLD)
 			c->owed = 1;		/* one second, however long it is held */
 		else
 			e_second(c);
+	}
 }
 void rtc4513_select(rtc_t *c, int on)
 {
@@ -374,9 +379,10 @@ static void e_set(rtc_t *c, unsigned at, uint8_t v)
 		v &= c->now[15] & HOURS_24 ? 3 : PM | 1;
 	else if (e_sign(c, at))
 		v &= 7;
-	else if (at == 15 && v & RESET)
+	else if (at == 15 && v & RESET) {
+		v &= (uint8_t)~TEST;
 		e_from_0(c);
-	else if (at == 14)
+	} else if (at == 14)
 		c->flag = irq_f(c);		/* what waits goes on waiting */
 	c->now[at] = v;
 	keep(c, &e_kind);
@@ -385,7 +391,7 @@ void rtc4513_write(rtc_t *c, uint8_t v)
 {
 	v &= 15;
 	if (c->phase == WANTS_COMMAND)
-		c->phase = v == 3 || v == 12 ? WANTS_PLACE : SILENT;	/* others are not known: silence until it is chosen anew */
+		c->phase = v == 3 || v == 12 ? WANTS_PLACE : SILENT;	/* after any other all is disregarded until it is chosen anew */
 	else if (c->phase == WANTS_PLACE) {
 		c->at = v;
 		c->phase = OPEN;

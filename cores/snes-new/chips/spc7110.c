@@ -10,7 +10,7 @@
  * How the packing works, in short.  The picture is told bit by bit.  What is already known of a bit chooses one of 32
  * places in a small memory, and such a place knows the usual bit and how sure that is.  The packed data is one long binary
  * fraction: a range is cut in two parts for each bit, as large as the two bits are likely, and the fraction says in which
- * part it lies.  In mode 0 four bits belong together and say what is different from the row above.  In modes 1 and 2 a dot
+ * part it lies.  In mode 0 four bits belong together and say what is different from the same half two bytes before.  In modes 1 and 2 a dot
  * of 2 or 4 bits is told as a place in the list of colours: first the one on its left, then the one above it, the one on
  * the left of that, and then all others, those used last first.  Mode 1 has a quirk: it takes not the dot on the left, but
  * the one before that.
@@ -115,8 +115,8 @@ static uint8_t *place(uint32_t a, int write)
 
 /*
  * How sure a place is: a number from 0 to 52; it is kept times 2, + the usual bit.  The table holds the part of the range that
- * the unusual bit gets, and the number after an unusual bit and after a usual one.  0 to 18 are for the beginning and take
- * large steps.  Where the two bits are about as likely (a part above 80), an unusual bit is the usual one from then on.
+ * the unusual bit gets, and the number after an unusual bit and after a usual one.  0 to 18 take large steps: a place
+ * begins there, and one that has become very sure (38) comes back to 5.  Where the two bits are about as likely (a part above 80), an unusual bit is the usual one from then on.
  */
 #define S(part, less, more) \
 	{ part, 2 * less + (part > 80), 2 * more, 0 }, { part, 2 * less + !(part > 80), 2 * more + 1, 0 },

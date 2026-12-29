@@ -11,7 +11,8 @@ Source: Fullsnes, "SNES Cart SPC7110 Decompression Algorithm" and the example th
 pack() gives exactly its bytes in all three modes. No source of an emulator or of another packer was read, nor
 chips/spc7110.c of this core: test/rare.py uses this file to test that one.
 
-The examples do not reach the states 15 to 18 and 34 to 38. A slip of the pen in the text there would not be noticed.
+The examples do not reach the states 15 to 18 and 34 to 38, and do not show where the states 5, 14, 20 and 33 lead after a
+usual bit, and 5 and 41 after an unusual one. A slip of the pen in the text there would not be noticed.
 
 They show two mistakes in the text: after an improbable symbol the value goes down by top+1, not by top-1, and
 in mode 2 the bytes kept for later must be stored at buf_index AND 0Fh, not at buf_index.
