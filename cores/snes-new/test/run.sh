@@ -13,7 +13,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$HERE/../../build/snes-new}; mkdir -p "$OUT/cpu" "$OUT/spc"
-CC=${CC:-gcc}; F="-O1 -g -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined"
+CC=${CC:-gcc}; F="-O1 -g -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all"
 SRC="$HERE/cart.c $HERE/ppu_ports.c $HERE/ppu.c $HERE/apu.c $HERE/dsp.c"
 $CC $F -o "$OUT/machine-test" "$HERE/test/machine.c" $SRC -lm &
 $CC $F -o "$OUT/run-san" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &
