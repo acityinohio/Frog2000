@@ -737,7 +737,6 @@ static uint32_t clear(unsigned n, int32_t first, int32_t over, int32_t round)
 		mem[a & mask] = (uint8_t)v;
 		mem[(a ^ 1) & mask] = (uint8_t)(v >> 8);
 	}
-	fx.last = (uint16_t)(a - 2);
 	fx.r[n] = (uint16_t)a;
 	fx.r[12] = (uint16_t)(fx.r[12] - most);
 	return most;

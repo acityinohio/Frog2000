@@ -372,6 +372,15 @@ static int job(uint32_t number)
 	if (one_in(30))
 		for (unsigned i = any(64); i--;)
 			out(0x3100 + any(512), any(256));
+	if (one_in(6))					/* a few bytes before the cache begins or ends */
+		start = ((unsigned)(chip->read(0x303e) | chip->read(0x303f) << 8) + (one_in(2) ? 0x1f0 : 0xfff0) + any(16)) & 0xffff;
+	if (one_in(20)) {				/* a program that the main processor puts into the cache */
+		unsigned line = any(32) * 16, from = any(ROM_SIZE - 64), n = 16 << any(3);
+
+		for (unsigned i = 0; i < n; i++)
+			out(0x3100 + ((line + i) & 511), one_in(20) ? 2 : file[from + i]);
+		start = line + any(16);
+	}
 	if (one_in(10))
 		out(0x3030, 0x20 | any(32));
 	else
@@ -636,9 +645,15 @@ static void known(int i)
 	is(i, "a job after one that was given up", (sn.chip_at - sn.clock) / 2, at);
 	/* states */
 	is(i, "its state is fine", (uint32_t)chip->fits(sn.chip), 1);
-	memset(b, 255, 16);
-	memcpy(sn.chip + 36, b, 4);
-	is(i, "a state with nonsense is not", (uint32_t)chip->fits(sn.chip), 0);
+	at = 0;
+	for (unsigned k = 0; k < chip->state; k++) {
+		uint8_t was = sn.chip[k];
+
+		sn.chip[k] = 255;
+		at += !chip->fits(sn.chip);
+		sn.chip[k] = was;
+	}
+	is(i, "bytes of a state that must not be 255", at, 26);
 }
 int main(int n, char **v)
 {
