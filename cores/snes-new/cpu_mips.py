@@ -11,8 +11,9 @@ The design, made for a cache of 16 KiB in 2 ways where a miss costs as much as 8
 - There is one table for each state of the M and X flags, and for a direct page that is not in the first 8 KiB of
   WRAM, so no instruction ever asks for them.  REP and SEP change a bit of the pointer.
 - All registers of the 65816 are in registers.  N and Z are one register: the last result, at the top.
-- One register counts the clocks down to the next thing that the processor could notice; every instruction ends
-  with that check.  It stops one instruction early, so that such things always happen in the C version.
+- One register counts the clocks down to the next thing that the processor could notice, NEAR clocks early; every
+  instruction ends with that check.  From there on each instruction is only done here if the longest time it can take
+  (TIME) ends before that thing.  So such things always happen in the C version.
 - What is rare goes to C (cstep): decimal and emulation mode, BRK, RTI, block moves, a stack or a direct page that
   leaves the first 8 KiB of WRAM.  Such an instruction has changed nothing yet when it finds out.
 - A page that is not plain memory, and 16 bits that lie in two pages, go to C, too, but only for the access (io_...).
@@ -25,7 +26,7 @@ R = dict(PC='$16', A='$17', B='$18', X='$19', Y='$20', NZ='$21', CF='$22', VF='$
 RAW = ['PC', 'A', 'B', 'X', 'Y', 'NZ', 'CF', 'VF', 'CY', 'SP', 'T', 'MR', 'DB', 'DP', 'C2', 'C3', 'CD', 'CW', 'CI']
 OFF = {r: 4 * i for i, r in enumerate(RAW)}
 n = len(RAW) * 4
-for f in ('PCB', 'JB', 'PB', 'D', 'PEN', 'SPD', 'IFL', 'F_RD8', 'F_RD16', 'F_WR8', 'F_WR16', 'F_WD16', 'F_OUT', 'STOP'):
+for f in ('PCB', 'JB', 'PB', 'D', 'PEN', 'SPD', 'IFL', 'F_RD8', 'F_RD16', 'F_WR8', 'F_WR16', 'F_WD16', 'F_OUT', 'STOP', 'NEAR', 'TIME'):
     OFF[f] = n
     n += 4
 STRIDE = 15                 # log2 of the distance between two tables
@@ -467,10 +468,21 @@ def emit_shared(out, g):
         L(s)
     for k in range(5):
         lab('ev%d' % k)
-        L('b event_%d' % g)
+        L('b near_%d' % g)
         L('addiu PC,PC,%d' % k)
-    lab('event')                        # C does at least one instruction, and more until this loop may go on
-    lab('cstep')
+    lab('near')                         # something happens soon: is there time for this instruction?
+    L('lbu at,0(PC)')
+    L('lw v0,@TIME(ST)')
+    L('lw a0,@NEAR(ST)')
+    L('addu v0,v0,at')
+    L('lbu v0,0(v0)')
+    L('addu a0,a0,CY')
+    L('subu a0,a0,v0')
+    L('bltz a0,cstep_%d' % g)
+    L('ins T,at,5,8')
+    L('jr T')
+    L('nop')
+    lab('cstep')                        # C does at least one instruction, and more until this loop may go on
     for r in RAW:
         L('sw %s,@%s(ST)' % (r, r))
     L('lw $25,@F_OUT(ST)')
@@ -484,12 +496,13 @@ def emit_shared(out, g):
         out.raw('enter:')
     for r in RAW:
         L('lw %s,@%s(ST)' % (r, r))
-    L('lbu at,0(PC)')
-    for s in nxt(fake, 0)[1:]:
-        L(s)
+    L('lbu at,0(PC)')                   # C has seen to it that there is time for this one
+    L('ins T,at,5,8')
+    L('jr T')
+    L('nop')
     for name in ('rd8', 'rd16', 'wr8', 'wr16', 'wd16'):
         lab('io_' + name)
-        for r in SAVED + ['PC', 'Y']:
+        for r in SAVED + ['PC', 'Y'] + (['A', 'B', 'X', 'NZ', 'CF', 'VF'] if name[0] == 'r' else []):     # waits() wants them all
             L('sw %s,@%s(ST)' % (r, r))
         L('sw a0,16(sp)')
         L('sw a2,20(sp)')
@@ -542,7 +555,7 @@ def emit_shared(out, g):
         L(s)
     lab('badpc')                        # C looks up a0 itself
     L('andi PC,a0,0xffff')
-    L('b event_%d' % g)
+    L('b cstep_%d' % g)
     L('sw zero,@PCB(ST)')
     lab('setd')                         # a0 = the new direct page; N and Z from it
     L('lw at,@D(ST)')
@@ -619,7 +632,7 @@ def emit_shared(out, g):
     L('xori at,at,4')
     L('ori v0,v0,8')
     L('and v0,v0,at')
-    L('bnez v0,event_%d' % g)           # interrupts are allowed again, one may wait; or decimal mode
+    L('bnez v0,cstep_%d' % g)           # interrupts are allowed again, one may wait; or decimal mode
     L('lbu at,0(PC)')
     for s in nxt(fake, 0)[1:]:
         L(s)

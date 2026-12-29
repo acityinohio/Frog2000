@@ -6,7 +6,8 @@
 # WORD: only mistakes with this in their name.  With some games (twoship, SNES_13 and hilda are enough: they show
 # sprites and play music in the first two seconds) test/gate.sh has to find those
 # named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...,
-# test/painter.sh those in the fast painter, named pnt-..., and test/both.sh those in the fast sound, named snd-...
+# test/painter.sh those in the fast painter, named pnt-..., test/both.sh those in the fast sound, named snd-..., and
+# test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (50 programs)
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -38,6 +39,12 @@ one() {		# NAME FILE SED-COMMAND
 		why=$(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80) || true; echo "$1: found (${why:-it does not end})"
 		return 0 ;;
 	esac
+	case $1 in prg-*)
+		if NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$T/simple timeout 300 sh "$HERE/test/programs.sh" 50 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
+		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
 	rest="$d/cart.c $d/ppu_ports.c $d/ppu.c $d/apu.c $d/dsp.c"
 	case $1,$2 in lr-*) src="-I$LRINC $d/test/interface.c $d/machine.c $rest" ;; *,apu.c|*,dsp.c) src="$d/test/sound.c" ;; *,ppu.c) src="$d/test/picture.c $rest" ;; *) src="$d/test/machine.c $rest" ;; esac
 	$CC -O1 -w -o "$d/t" $src -lm || { echo "$1: does not build"; return 1; }
@@ -60,11 +67,11 @@ try dma-at-once machine.c 's/sn.dma_wait = v ? 2 : 0/sn.dma_wait = 0/'
 try dma-without-lining-up machine.c 's/8 - (sn.clock & 7)/8 \& (sn.clock \& 7)/'
 try hdma-repeats-always machine.c 's/d->transfer = d->lines >> 7/d->transfer = 1/'
 try hdma-reads-one-byte-more machine.c 's/if (!d->lines \&\& last)/if (0 \&\& last)/'
-try hdma-also-in-line-225 machine.c 's/t == H_HDMA \&\& !sn.vblank/t == H_HDMA/'
-try dma-waits-for-no-hdma machine.c 's/^\tif (!(sn.hdma_init_due ? sn.hdmaen : hdma_active(0)))/\tif (!sn.dma_on \&\& !(sn.hdma_init_due ? sn.hdmaen : hdma_active(0)))/'
+try hdma-also-in-line-225 machine.c 's/t == H_HDMA \&\& !sn.vblank/t == H_HDMA/; s/^\tif (!sn.vblank) {$/\t{/'
+try dma-waits-for-no-hdma machine.c 's/^\tif (!(sn.hdma_init_due ? sn.hdmaen : hdma_active()))/\tif (!sn.dma_on \&\& !(sn.hdma_init_due ? sn.hdmaen : hdma_active()))/'
 try lines-below-the-picture machine.c 's/ \&\& sn.v < 240 / /'
 try division-one-step-short machine.c 's/sn.math_left = 16/sn.math_left = 15/'
-try fast-in-the-lower-banks machine.c 's/i >= 1024 \&\& (a/(a/'
+try fast-in-the-lower-banks machine.c 's/i >= 1024 \&\& i \& 0x204/i \& 0x204/'
 try vram-always-open ppu_ports.c 's/return sn.vblank || sn.reg\[0x00\] \& 0x80/return 1/'
 try vram-reads-ahead ppu_ports.c 's/vram_fetch();\t\t.*/vram_step(); vram_fetch(); sn.vram_addr--;/'
 try sprites-byte-by-byte ppu_ports.c 's/sn.oam\[a - 1\] = sn.oam_low;/;/'
@@ -331,17 +338,53 @@ try asm-last-byte-of-the-pointer $H 's/case 0x17: return (uint8_t)((a - st.y) >>
 try asm-last-byte-is-the-first $H 's/return pc\[2\];/return pc[1];/'
 try asm-battery-does-not-repeat $H 's/page_mask\[i\] == 0x1fff \&\& //'
 try asm-stops-too-late $H 's/^#define LONGEST 85/#define LONGEST 30/; s/quiet(\(.*\)) - LONGEST/quiet(\1) - 30/'
-try asm-does-not-see-hdma $H 's/if (sn.hdmaen \&\& hdma_active(0))$/if (0)/'
+try asm-does-not-see-hdma $H 's/if (sn.hdmaen \&\& hdma_active())$/if (0)/'
 try asm-does-not-see-irq $H 's/if (irq \&\& sn.irq_h >= 0/if (irq \&\& sn.irq_h >= 3000/'
 try asm-irq-one-line-late $H 's/v = sn.vtime + late;/v = sn.vtime + 1;/'
 try asm-does-not-see-the-controllers $H 's/sn.nmitimen \& 1 ? H_JOY : H_NMI/H_NMI/'
 try asm-forgets-the-refresh $H 's/ - 40 \* (lines + (h >= 532) - (sn.h >= sn.refresh))//'
-try asm-multiplies-later $H 's/ | sn.math_left | / | /'
+try asm-multiplies-later $H 's/return !sn.math_left \&\& nothing_waits_but_math();/return nothing_waits_but_math();/'
 try asm-ports-take-no-time $H 's/^			left -= (int32_t)(rd_page/			left -= 0 * (int32_t)(rd_page/'
 try asm-block-one-byte-short $H 's/least(c->a + 1, left/least(c->a, left/; s/if (c->a == 0xffff)/if (!c->a)/'
 try asm-block-over-the-end-of-a-page $H 's/up ? 8192 - (c->x \& 8191) : (c->x \& 8191) + 1/8192/'
 try asm-block-in-too-little-time $H 's/ + (dst \& 15) + 12);/ + (dst \& 15) + 6);/'
 try asm-waits-some-clocks-too-long $H 's/catch_up(n - n % 6);/catch_up(n - n % 6 + 2);/'
+# the shortcuts of cpu_mips.h, round.c and sound.c past loops that wait, and what is done at once
+top=$HERE/../..
+gcc -O2 -w '-DPR_CORE="snes-new"' -I"$HERE" -I"$LRINC" -I"$top/lib/include" -Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime -o "$T/simple" \
+	"$top/tools/pr-run.c" "$top/lib/src/frog_coreopts.c" "$HERE/libretro.c" "$HERE/machine.c" "$HERE/cart.c" "$HERE/ppu_ports.c" "$HERE/ppu.c" "$HERE/apu.c" "$HERE/dsp.c" -lm
+try prg-one-round-too-many $H 's/return most < round ? 0 : most - most % round;/return most < round ? 0 : most - most % round + round;/'
+try prg-rounds-without-the-refresh $H 's/most = least(most, n - 40 \* (.*/most = least(most, n);/'
+try prg-the-port-has-changed-already $H 's/if (sound \&\& got\[0\] != sn.apu.out\[a \& 3\])/if (0)/'
+try prg-something-lies-between-two-questions $H 's/ \&\& asked.cy - before == (int32_t).* + 6)$/)/'
+try prg-another-answer-than-before $H 's/ \&\& both == asked.got / /'
+try prg-round-does-not-look-at-the-flags round.c 's/now.db == c->db \&\& now.p == c->p/now.db == c->db/'
+try prg-round-does-not-look-at-x round.c 's/ \&\& now.x == c->x / /'
+try prg-round-may-write round.c 's/if (p \&\& p\[a \& at->mask\[a >> 13\]\] == v)/if (p)/'
+try prg-round-may-ask-where-the-beam-is round.c "s/o == 0x4210 \&\& !sn.nmi_flag/(o \& ~3u) == 0x4210/"
+try prg-round-idle-cycles-are-free round.c 's/((void)(took += 6))/((void)0)/'
+try prg-round-with-the-ports-of-before $H 's/^	apu_read(0);$/	;/'
+try prg-wai-costs-nothing-more round.c 's/took += 12;/;/'
+try prg-wai-until-the-sound-changes-late $H 's/catch_up(rounds(round, 1));/catch_up(rounds(round, 0));/'
+try prg-spin-takes-less-time $H 's/clocks = st.c2 + 6 + st.pen, flags/clocks = st.c2 + st.pen, flags/'
+try prg-spin-any-value $H 's/^	} else if (r != v || ((v >> .*/	} else if (0)/'
+try prg-spin-any-comparison $H 's/ | (r >= v) << 2) != is)$/ | (r >= v) << 2) == 99)/'
+try prg-spin-does-not-look-at-the-branch $H 's/ == (o >> 5 \& 1) \&\& (int32_t)st.cy/ < 2 \&\& (int32_t)st.cy/'
+try prg-spin-bit-without-overflow $H 's/ || (v >> (wide ? 14 : 6) \& 1) != st.vf >> 31//'
+try prg-product-too-early $H 's/while (count < sn.math_left) {/while (count + 5 < sn.math_left) {/'
+try prg-product-at-the-wrong-cycle $H 's/count + 4 < sn.math_left/count + 6 < sn.math_left/'
+try prg-product-exchange-takes-longer $H 's/^	case 0xeb:$/&\n		n[k++] = 6;/'
+try prg-product-width-takes-longer $H 's/^			count += 3;$/			count += 5;/'
+try prg-hdma-one-cycle-early $H 's/^		over += n\[i++\];/		over += n[i]; i += over < to;/'
+try prg-hdma-lines-up-otherwise $H 's/bus_free(i < count ? n\[i\] : st.spd);/bus_free(6);/'
+try prg-hdma-any-instruction $H 's/ || !(count = cycles(\(.*\))))$/ || !(count = cycles(\1), count = count ? count : (n[0] = n[1] = 8, 2)))/'
+try prg-hdma-between-and-an-interrupt $H 's/^	    (sn.nmitimen \& 0x30 \&\& .* || !(on = hdma_active())/	    !(on = hdma_active())/'
+try prg-speed-of-the-pages-stays machine.c 's/^			cpu_clocks();/			;/'
+try prg-hdma-on-and-nobody-plans machine.c '/case 0x420c:/,/break/s/plan();/;/'
+try prg-hdma-on-in-its-very-cycle machine.c 's/^		if (!sn.hdmaen \&\& !sn.vblank \&\& sn.h >= H_HDMA .*/		if (0)/'
+try prg-ports-are-silent-too-long sound.c 's/(end - now - 1) \* 665 >> 5/(end - now + 90) * 665 >> 5/'
+try prg-ports-are-silent-although-something-was-said sound.c 's/end = said\[said_first % 32\].cycle;/;/'
+try prg-ports-are-silent-and-nobody-listens sound.c 's/^		listening = 1;/		listening = 0;/'
 else echo "mistakes in the 65816 in assembly: skipped, no qemu"; fi
 wait
 if [ $# -gt 0 ]; then
