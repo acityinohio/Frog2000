@@ -177,8 +177,8 @@ try pic-fixed-colour-in-fine-pictures ppu.c 's/s.colour = hires ? palette(0) : s
 try pic-second-screen-plain-in-fine-pictures ppu.c 's/to\[x \* 2\] = did ? math(c, fixed ? sn.fixed : before, halved) : c;/to[x * 2] = c;/'
 try pic-dark-lines-keep-the-brightness ppu.c 's/sn.reg\[0x00\] & 0x80 ? 0 : sn.reg\[0x00\] & 15;/sn.reg[0x00] \& 15;/; s/if (sn.reg\[0x00\] & 0x80)/if (0)/'
 if [ -f "$LRINC/libretro.h" ]; then
-try chip-another-name cart.c 's/case 0x3: return \&chip_sa1;/case 0x3: return \&chip_sdd1;/'
-try chip-the-second-name cart.c 's/h\[-1\] == 0x10 ? \&chip_cx4/h[-1] ? \&chip_cx4/'
+try chip-another-name cart.c 's/case 0x3: return named("sa1");/case 0x3: return named("sdd1");/'
+try chip-the-second-name cart.c 's/h\[-1\] == 0x10 ? named/h[-1] ? named/'
 try chip-only-with-a-large-digit cart.c 's/ || h\[0x16\] >> 4)/)/'
 try chip-cannot-run-and-runs cart.c 's/if (chip \&\& !chip->begin())/if (chip \&\& !chip->begin() \&\& 0)/'
 try chip-gives-no-place cart.c 's/if (p != AS_USUAL)/if (p \&\& p != AS_USUAL)/'
