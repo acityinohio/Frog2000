@@ -7,7 +7,9 @@
 1. [Fullsnes](https://problemkaputt.de/fullsnes.htm): where the chip lies, its two ports, 80 behind a finished command.
 2. [SnesLab](https://sneslab.net/wiki/DSP1): which numbers go in and come out, and the time of a whole command.
 3. **Measuring.** Neither says how the numbers are scaled and cut. A small program of our own sent commands to the present core, which was run and not read (rule 4 of issue 37), and the formulas were worked out from its answers. Two short lists were found this way, too, and not taken from a file: 13 roots that are one lower than a rounded root, and 16 limits for the angle of the view. This version was complete, and is a commit of its own, before the next source was opened.
-4. Nintendo's "SNES Development Manual", book II, section 3, which the owner of the project decided to use. Only facts were taken: the time after each single number, and what command 0E means. Its formulas agree with what was measured. No text, table or example of it is in the repository, only the times as numbers.
+4. Nintendo's "SNES Development Manual", book II, section 3, which the owner of the project decided to use. Only facts were taken: the time after each single number, and what command 0E means. No text, table or example of it is in the repository, only the times as numbers.
+
+The formulas of the manual and the measured ones agree for 00, 04, 08, 0C, 10, 14, 18 and 28. For 01 the manual names the first two axes the other way round, for 1C also the order and the direction of the turns, and it says that the angle 0 of 02 looks along the first axis, where the present core looks along the second. The measured way was kept there: the games run with it in the present core. None of it was checked on a console.
 
 No source of an emulator, and no program or table out of the chip.
 
@@ -18,25 +20,25 @@ No source of an emulator, and no program or table out of the chip.
 | Time | the chip is busy after each number, as long as the manual says | always ready | Super Mario Kart has a large table calculated at the start, so its logo comes at picture 144 instead of 125 |
 | Status | 84 when it waits for a command, 80 for a number, 90 between two bytes, bit 7 off while busy | always 80 | Fullsnes |
 | Behind the last answer | 80 | FF | Fullsnes |
-| 0E, the second number | plus the sine | minus | The manual: 0E gives the place on the ground that the screen shows at a point. With minus, 06 does not lead back to the point and the road of 0A has another place there, up to some hundred units away, but for a view to the north or the south. With plus all three agree. Not checked on a console |
+| 0E, the second number | plus the sine | minus | The manual: 0E gives the place on the ground that the screen shows at a point. With minus, 06 does not lead back to the point and the road of 0A has another place there, but for a view along the second axis: by some hundred to more than a thousand units, near the horizon by much more. With plus all three agree in every direction. Not checked on a console |
 | 17, 1F, 37, 3F | give one 0 | | give out the table of the chip, which we do not have. No game is known to ask for it |
 
-28 has the mistake of the first version, as in the present core: the length is cut to a multiple of 16 when the largest number lies in one certain range. SnesLab says that the 1B does not have it. Which cartridge has which version is not in its header.
+28 has the mistake of the first version, as in the present core: for lengths between about 5,793 and 8,191 the lowest bits of the sum of the squares are lost before the root is taken, so the answer is up to 4 too small. SnesLab says that the 1B does not have it. Which cartridge has which version is not in its header.
 
 ## Tests
 
-`sh test/dsp1.sh` (`MUTANTS=1`: 33 small mistakes, all of them found):
+`sh test/dsp1.sh` (`MUTANTS=1`: 39 small mistakes, all of them found):
 
-- by itself: ports, places on each kind of board, times, states at any byte, and that 06, 0A and 0E mean the same view
-- random questions, asked again by a program for the 65816 in the present core and in this one, built for the console's processor (qemu)
+- by itself: ports, places on each kind of board, the time after each number, states at any byte, a reset in the middle, and that 06, 0A and 0E mean the same view
+- random questions, half of them with a view as in a game, asked again by a program for the 65816 in the present core and in this one, built for the console's processor (qemu). `LONG=1`: 220,000 more, in the present core. The second number of 0E is not compared there
 
 **On a computer, not on a console:**
 
 | What | Result |
 |---|---|
-| 220,000 questions to all commands but 17 and its like, the present core beside this one (before the change of 0E) | all answers the same |
+| 220,000 questions to all commands but 17 and its like, the present core beside this one, without the second number of 0E | all answers the same |
 | 79,000 different questions that Super Mario Kart asked in menus and a race | all the same |
-| Super Mario Kart, 2,200 pictures with buttons pressed, the core for the console's processor (qemu) beside the simple one | the same bytes |
+| Super Mario Kart, 2,000 pictures with buttons pressed, the core for the console's processor (qemu) beside the simple one | the same bytes |
 | Super Mario Kart without buttons, with a chip that needs no time | 1,980 pictures the same as in the present core; then a race begins, see below |
 
 In that race three things differ, none of them the chip:

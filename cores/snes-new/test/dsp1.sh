@@ -8,7 +8,7 @@
 #   run and not read; and in the new core, as build.sh makes it for the console's processor, and the simple one here
 #
 # Without qemu ($QEMU, else tools/fetch.sh's) or without the archives in build/out/cores, those parts are skipped, and said so.
-# LONG=1: the questions behind the sums, some 300000, too, in the present core.
+# LONG=1: the questions behind the sums, some 220000, too, in the present core.
 # MUTANTS=1 test/dsp1.sh [WORD]: small mistakes in a copy of chips/dsp1.c instead, those with WORD in their name; dsp1.c must find
 # each of them.
 set -eu
@@ -37,6 +37,12 @@ if [ -n "${MUTANTS:-}" ]; then
 	try dsp1-the-angle-is-not-held 's/14516, 14519,/14517, 14519,/'
 	try dsp1-horizon-without-the-cube 's/25736 + mul(t, mul(t, 5292))/25736/'
 	try dsp1-road-with-the-other-cosine 's/ground(v, 7, w->cos_low2/ground(v, 7, w->cos_low/'
+	try dsp1-a-point-beside-the-eye 's/beside = !d;/beside = 0;/'
+	try dsp1-the-length-of-nothing '/^static int length/,/^}/s/if (!c)/if (0)/'
+	try dsp1-reset-in-the-middle 's/D->busy = D->half = 0;/D->busy = 0;/'
+	try dsp1-over-the-work-memory 's/bank < 0x40 \&\& o >= 0x8000/bank < 0x40/'
+	try dsp1-two-times-exchanged 's/12, 3, 37, 2, 4/12, 37, 3, 2, 4/'
+	try dsp1-not-every-sd-is-another-chip 's/ \&\& strstr(cart.title, "GX")//'
 	try dsp1-target-like-the-present-core 's/w->cy + mul(h, w->sin_a)/w->cy - mul(h, w->sin_a)/'
 	try dsp1-project-shift-by-one 's/ - (by == 1 \&\& p\[i\] > 0)//'
 	try dsp1-project-shift-by-twelve 's/by == 12 ?/by == 99 ?/'
@@ -70,7 +76,7 @@ fi
 . "$TOP/cores/common.sh"
 OLD=$TOP/build/out/cores; bad=0
 QEMU=${QEMU:-$TOP/build/in/qemu-pr/inst/bin/qemu-mipsel}; RUN="setarch -R $QEMU -cpu 24Kc"
-F="-O1 -g -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined"
+F="-O1 -g -Wall -Wextra -Wno-unused-function -fsanitize=address,undefined -fno-sanitize-recover=all"
 rm -f "$T"/ask-* "$T/test"
 # shellcheck disable=SC2086
 $CC $F -o "$T/test" "$HERE/test/dsp1.c" "$HERE/chips/dsp1.c" $REST -lm &
@@ -100,8 +106,8 @@ ask() {		# NAME PROGRAM RUNNER...
 		return 0
 	fi
 	for f in questions ${SUMS:-}; do
-		echo "$name: $(python3 "$HERE/test/dsp1.py" ${PRESENT:+--present} "$* $p" "$T/$f")" > "$T/log"; cat "$T/log"
-		grep -q ", 0 answers not the same" "$T/log" || bad=1
+		echo "$name: $(python3 "$HERE/test/dsp1.py" ${PRESENT:+--present} "$T/$f" "$@" "$p")" > "$T/log"; cat "$T/log"
+		grep -q ": [1-9][0-9]* questions, 0 answers not the same" "$T/log" || bad=1
 	done
 }
 ask "the simple core on this computer" "$T/ask-simple"

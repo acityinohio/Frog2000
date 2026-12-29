@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""test/dsp1.py CORE FILE: does another core give the same answers?
+"""test/dsp1.py [--present] FILE CORE...: does another core give the same answers?
 
 FILE holds questions to a DSP-1 with the answers of chips/dsp1.c ("dsp1-test ask" writes it).  They are asked again by a small
 program of ours for the 65816, which looks at the status before each byte.  CORE is the command that runs it: test/dsp1_ask.c
 with that core.  The present core is run, never read.
 
---present: that core is the present one, whose second number of 0E is not compared.  It is wrong there (chips/dsp1.c, target()).
+--present: that core is the present one, whose second number of 0E is not compared.  It contradicts its own 06 and 0A and the
+manual there (chips/dsp1.c, target()).
 """
 import os
-import shlex
 import struct
 import subprocess
 import sys
@@ -83,7 +83,7 @@ def answers(core, jobs):
 
 def main():
     present = sys.argv[1] == "--present"
-    core, data = shlex.split(sys.argv[1 + present]), open(sys.argv[2 + present], "rb").read()
+    data, core = open(sys.argv[1 + present], "rb").read(), sys.argv[2 + present:]
     parts, jobs, want, keep, i = [], [], [], {}, 0
     read = 0
     while i < len(data):
@@ -118,7 +118,7 @@ def main():
                         n = [struct.unpack(f"<{len(x) // 2}h", x) for x in (w[1:], a, b)]
                         print(f"  WRONG command {w[0]:02x} {n[0]}: chips/dsp1.c {n[1]}, the other {n[2]}")
     print(f"{asked} questions, {wrong} answers not the same")
-    return wrong != 0
+    return wrong != 0 or not asked
 
 
 sys.exit(main())

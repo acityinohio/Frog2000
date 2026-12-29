@@ -70,38 +70,38 @@ static int get(void)
 
 /* the numbers that go in and come out; a command with none out is seen through the next ones */
 static const struct { uint8_t in, out; uint16_t cycles; uint32_t sum; } want[64] = {
-	/* 00 */ { 2, 1,  26, 0xf7fe0a90 },	/* 01 */ { 4, 0, 164, 0x00000000 },
-	/* 02 */ { 7, 4, 892, 0x09641c27 },	/* 03 */ { 3, 3,  44, 0x4e8b5043 },
-	/* 04 */ { 2, 2,  59, 0xb201b2c9 },	/* 05 */ { 4, 0, 164, 0x00000000 },
-	/* 06 */ { 3, 3, 627, 0xc2d7b57b },	/* 07 */ { 1, 1,   0, 0x157bb6c5 },
-	/* 08 */ { 3, 2,  34, 0x22f8eefd },	/* 09 */ { 3, 3,  45, 0x02cd33e6 },
-	/* 0a */ { 1, 4, 433, 0x91e0d8f2 },	/* 0b */ { 3, 1,  36, 0xc5b1a11e },
-	/* 0c */ { 3, 2,  64, 0x4cf88cc0 },	/* 0d */ { 3, 3,  45, 0x4689a5db },
-	/* 0e */ { 2, 2, 228, 0xd99dffa3 },	/* 0f */ { 1, 1,   0, 0x157bb6c5 },
-	/* 10 */ { 2, 2,  98, 0x048c8954 },	/* 11 */ { 4, 0, 164, 0x00000000 },
-	/* 12 */ { 7, 4, 892, 0x8185929b },	/* 13 */ { 3, 3,  44, 0x76145071 },
-	/* 14 */ { 6, 3, 444, 0x9e78000c },	/* 15 */ { 4, 0, 164, 0x00000000 },
-	/* 16 */ { 3, 3, 627, 0xc9b3bc10 },	/* 17 */ { 1, 1,   0, 0x00000000 },
-	/* 18 */ { 4, 1,  38, 0xebbc288a },	/* 19 */ { 3, 3,  45, 0xfdfa8802 },
-	/* 1a */ { 1, 4, 433, 0x443e9762 },	/* 1b */ { 3, 1,  36, 0x96e0b256 },
-	/* 1c */ { 6, 3, 147, 0x515c3bea },	/* 1d */ { 3, 3,  45, 0x7a854187 },
-	/* 1e */ { 2, 2, 228, 0x23f2f3ec },	/* 1f */ { 1, 1,   0, 0x00000000 },
-	/* 20 */ { 2, 1,  26, 0x5fd6cf08 },	/* 21 */ { 4, 0, 164, 0x00000000 },
-	/* 22 */ { 7, 4, 892, 0xe19053a0 },	/* 23 */ { 3, 3,  44, 0xe8670da1 },
-	/* 24 */ { 2, 2,  59, 0x55d2d0e4 },	/* 25 */ { 4, 0, 164, 0x00000000 },
-	/* 26 */ { 3, 3, 627, 0x5124dcf5 },	/* 27 */ { 1, 1,   0, 0x0799b545 },
-	/* 28 */ { 3, 1, 156, 0xd2ee1bc7 },	/* 29 */ { 3, 3,  45, 0x750af0b8 },
-	/* 2a */ { 1, 4, 433, 0x0f6920d4 },	/* 2b */ { 3, 1,  36, 0x428fd62b },
-	/* 2c */ { 3, 2,  64, 0x50ca5f16 },	/* 2d */ { 3, 3,  45, 0x4b98d6d1 },
-	/* 2e */ { 2, 2, 228, 0x640fd565 },	/* 2f */ { 1, 1,   0, 0x0799b545 },
-	/* 30 */ { 2, 2,  98, 0x9d9e7293 },	/* 31 */ { 4, 0, 164, 0x00000000 },
-	/* 32 */ { 7, 4, 892, 0x89136f2e },	/* 33 */ { 3, 3,  44, 0x03b3f33c },
-	/* 34 */ { 6, 3, 444, 0xe6a8a42d },	/* 35 */ { 4, 0, 164, 0x00000000 },
-	/* 36 */ { 3, 3, 627, 0xa5e699aa },	/* 37 */ { 1, 1,   0, 0x00000000 },
-	/* 38 */ { 4, 1,  38, 0x5dd7d1e1 },	/* 39 */ { 3, 3,  45, 0x13973fbd },
-	/* 3a */ { 1, 4, 433, 0x0b82c692 },	/* 3b */ { 3, 1,  36, 0xac2c3891 },
-	/* 3c */ { 6, 3, 147, 0x4dd3d287 },	/* 3d */ { 3, 3,  45, 0xb5c24b88 },
-	/* 3e */ { 2, 2, 228, 0x48ef6418 },	/* 3f */ { 1, 1,   0, 0x00000000 },
+	/* 00 */ { 2, 1,  26, 0x3a8f36b2 },	/* 01 */ { 4, 0, 164, 0x00000000 },
+	/* 02 */ { 7, 4, 892, 0xcac87562 },	/* 03 */ { 3, 3,  44, 0xf373ba21 },
+	/* 04 */ { 2, 2,  59, 0xeb86bcc4 },	/* 05 */ { 4, 0, 164, 0x00000000 },
+	/* 06 */ { 3, 3, 627, 0x22588b28 },	/* 07 */ { 1, 1,   0, 0x157bb6c5 },
+	/* 08 */ { 3, 2,  34, 0x3fc4f103 },	/* 09 */ { 3, 3,  45, 0xe4278644 },
+	/* 0a */ { 1, 4, 433, 0xaa8c8a3e },	/* 0b */ { 3, 1,  36, 0x3cfd6865 },
+	/* 0c */ { 3, 2,  64, 0x6a4c722a },	/* 0d */ { 3, 3,  45, 0x693379cf },
+	/* 0e */ { 2, 2, 228, 0x79099103 },	/* 0f */ { 1, 1,   0, 0x157bb6c5 },
+	/* 10 */ { 2, 2,  98, 0xdf801e09 },	/* 11 */ { 4, 0, 164, 0x00000000 },
+	/* 12 */ { 7, 4, 892, 0x25c587f1 },	/* 13 */ { 3, 3,  44, 0xbf937350 },
+	/* 14 */ { 6, 3, 444, 0x74464bcc },	/* 15 */ { 4, 0, 164, 0x00000000 },
+	/* 16 */ { 3, 3, 627, 0xb53686b1 },	/* 17 */ { 1, 1,   0, 0x00000000 },
+	/* 18 */ { 4, 1,  38, 0x129eb353 },	/* 19 */ { 3, 3,  45, 0x5bb1c08a },
+	/* 1a */ { 1, 4, 433, 0xc1914e02 },	/* 1b */ { 3, 1,  36, 0x1b88ec84 },
+	/* 1c */ { 6, 3, 147, 0x92dc1a1f },	/* 1d */ { 3, 3,  45, 0xf26db31c },
+	/* 1e */ { 2, 2, 228, 0x9fff6968 },	/* 1f */ { 1, 1,   0, 0x00000000 },
+	/* 20 */ { 2, 1,  26, 0x02021d5c },	/* 21 */ { 4, 0, 164, 0x00000000 },
+	/* 22 */ { 7, 4, 892, 0xc23e2d76 },	/* 23 */ { 3, 3,  44, 0xaac67def },
+	/* 24 */ { 2, 2,  59, 0x53016ff2 },	/* 25 */ { 4, 0, 164, 0x00000000 },
+	/* 26 */ { 3, 3, 627, 0xb496907c },	/* 27 */ { 1, 1,   0, 0x0799b545 },
+	/* 28 */ { 3, 1, 156, 0x25a4563e },	/* 29 */ { 3, 3,  45, 0x7803f986 },
+	/* 2a */ { 1, 4, 433, 0xb69acec5 },	/* 2b */ { 3, 1,  36, 0x1eb73384 },
+	/* 2c */ { 3, 2,  64, 0x090fa8ea },	/* 2d */ { 3, 3,  45, 0xfa799bb4 },
+	/* 2e */ { 2, 2, 228, 0x91971209 },	/* 2f */ { 1, 1,   0, 0x0799b545 },
+	/* 30 */ { 2, 2,  98, 0xfe36d0fc },	/* 31 */ { 4, 0, 164, 0x00000000 },
+	/* 32 */ { 7, 4, 892, 0x0ef58b18 },	/* 33 */ { 3, 3,  44, 0x7cdd4e3a },
+	/* 34 */ { 6, 3, 444, 0xb2fec518 },	/* 35 */ { 4, 0, 164, 0x00000000 },
+	/* 36 */ { 3, 3, 627, 0x71b27422 },	/* 37 */ { 1, 1,   0, 0x00000000 },
+	/* 38 */ { 4, 1,  38, 0xd18d5472 },	/* 39 */ { 3, 3,  45, 0x44fbb3ca },
+	/* 3a */ { 1, 4, 433, 0xe5cd7cbf },	/* 3b */ { 3, 1,  36, 0x399f11a3 },
+	/* 3c */ { 6, 3, 147, 0xe084ab58 },	/* 3d */ { 3, 3,  45, 0xd4a42147 },
+	/* 3e */ { 2, 2, 228, 0x98ecf3c3 },	/* 3f */ { 1, 1,   0, 0x00000000 },
 };
 static int some(void)			/* a number: often a small one or one at the edge */
 {
@@ -114,12 +114,28 @@ static int some(void)			/* a number: often a small one or one at the edge */
 static uint32_t add(uint32_t h, int v) { return ((h ^ (v & 0xff)) * 16777619u ^ (v >> 8 & 0xff)) * 16777619u; }
 /* 1F and its like give out the table of the chip, which we do not have */
 static int known(unsigned c) { return (c & 0x17) != 0x17; }
+enum { ANY, ZERO, NEAR } numbers;	/* any; all 0; a view as in a game, and points near what it looks at */
 static uint32_t question(unsigned c, FILE *f, uint32_t h)
 {
+	static int at[3];		/* what the view looks at */
 	int n[20], k = 0, out = want[c].out;
 
 	for (; k < want[c].in; k++)
-		n[k] = some();
+		n[k] = numbers == ZERO ? 0 : some();
+	if (numbers == NEAR && (c & 15) == 2) {
+		for (int i = 0; i < 3; i++)
+			n[i] = at[i] = (int)chance(i < 2 ? 4096 : 256);
+		n[3] = 64 + (int)chance(2000);
+		n[4] = chance(2) ? 256 : 32 + (int)chance(500);
+		n[5] = (int16_t)chance(65536);
+		n[6] = 0x1000 + (int)chance(0x3000);
+	}
+	if (numbers == NEAR && (c & 15) == 6)
+		for (int i = 0; i < 3; i++)
+			n[i] = at[i] + (int)chance(800) - 400;
+	if (numbers == NEAR && ((c & 15) == 10 || (c & 15) == 14))
+		for (int i = 0; i < k; i++)
+			n[i] = (int)chance(256) - 128;
 	if ((c & 15) == 10)
 		out *= 1 + (int)chance(3);	/* some lines more */
 	byte(c);
@@ -162,16 +178,46 @@ static void test_sums(FILE *f)
 		seed = 1000 + c;
 		chip->power(0);
 		for (int i = 0; i < 4000; i++) {
+			numbers = !i ? ZERO : i % 8 < 4 ? ANY : NEAR;
 			if (i % 4 == 0)
 				set_up(c, f);
 			h = question(c, f, h);
 		}
+		numbers = ANY;
 		snprintf(what, sizeof(what), "the answers of command %02x", c);
 		if (f)
 			fprintf(stderr, "%02x %08x\n", c, (unsigned)h);
 		else
 			is(what, (long)h, (long)want[c].sum);
 	}
+}
+
+/* What random numbers seldom meet, with the answers of the present core: a point exactly beside the eye, neither before nor behind */
+static void test_beside(void)
+{
+	static const int16_t t[4][13] = {
+		{ 2440, 3491, 0, 283, 145, -17056, 13059, 2758, 3793, 0, -32767, 26960, 32767 },
+		{ 292, 3830, 0, 391, 328, -23720, 13149, 582, 3554, 30, 15552, 32767, 32767 },
+		{ 500, 700, 0, 1600, 256, 8192, 10240, -453, 1628, 888, -9072, 64, 32767 },
+		{ 500, 700, 0, 1600, 256, 0, 10240, 488, 2030, 888, -6144, -160, 32767 },
+	};
+
+	for (int i = 0; i < 4; i++) {
+		byte(0x02);
+		for (int k = 0; k < 7; k++)
+			word(t[i][k]);
+		for (int k = 0; k < 4; k++)
+			get();
+		byte(0x06);
+		for (int k = 7; k < 10; k++)
+			word(t[i][k]);
+		for (int k = 10; k < 13; k++)
+			is("06, a point beside the eye", get(), t[i][k]);
+	}
+	byte(0x28);
+	word(0); word(0); word(0);
+	is("28, the length of nothing", get(), 0);
+	sn.clock += 100;
 }
 
 /* ---------------------------------------------------------------- the ports and the time */
@@ -238,13 +284,17 @@ static void test_ports(void)
 	is("over, too", chip->read(sr), 0x84);
 	chip->write(sr, 0x02);
 	is("nobody writes the status", chip->read(sr), 0x84);
-	/* the times after the single numbers (the manual) are together that of the command (SnesLab) */
+	/* the times after the single numbers (the manual) are together that of the command (SnesLab); each: the sum below */
+	uint32_t each = 2166136261u;
+
 	for (unsigned c = 0; c < 64; c++) {
 		int line = (c & 15) == 10, n = 1 + want[c].in + (line ? 7 : want[c].out);
 		long all = 0, just = want[c].cycles + (line ? 9 : 0);	/* 0A: with the second line, which ends it */
 		char what[64];
 
 		for (int i = 0; i < n; i++) {
+			long before = all;
+
 			if (!i)
 				byte(c);
 			else if (i <= want[c].in || i == n - 1)
@@ -253,6 +303,7 @@ static void test_ports(void)
 				get();
 			for (; !(chip->read(sr) & 0x80); all++)
 				sn.clock++;
+			each = add(each, (int)(all - before));
 		}
 		if (line) {
 			is("0A waits for the last number", chip->read(sr), 0x80);
@@ -265,6 +316,7 @@ static void test_ports(void)
 			is(what, all <= just * 723 / 256 && all >= just * 723 / 256 - n - 1, 1);
 		is(what, chip->read(sr), 0x84);
 	}
+	is("the time after each single number", (long)each, 0x800baae3L);
 	/* a clock that has gone round between two questions */
 	for (int by_run = 0; by_run < 2; by_run++) {
 		byte(0x08);
@@ -380,6 +432,10 @@ static void test_places(void)
 	place("LoROM", 0x3fffff, 2);
 	place("LoROM", 0x2f8000, 3);
 	place("LoROM", 0x608000, 3);
+	place("LoROM", 0x408000, 3);
+	place("LoROM, work memory", 0x300000, 3);
+	place("LoROM, work memory", 0x3f0000, 3);
+	place("LoROM, nobody", 0x306000, 0);
 	is("LoROM with a battery", begin("FROG", 0, 0x100000, 5, 3), 1);
 	place("LoROM with a battery", 0x208000, 1);
 	place("LoROM with a battery", 0x3fc000, 2);
@@ -393,6 +449,8 @@ static void test_places(void)
 	place("LoROM of 2 MB", 0x6f4000, 2);
 	place("LoROM of 2 MB", 0x308000, 3);
 	place("LoROM of 2 MB", 0x700000, 3);
+	place("LoROM of 2 MB", 0x608000, 3);
+	place("LoROM of 2 MB", 0x5f8000, 3);
 	is("HiROM", begin("FROG", 1, 0x80000, 3, 0), 1);
 	sr = 0x007000;
 	place("HiROM", 0x006000, 1);
@@ -402,6 +460,7 @@ static void test_places(void)
 	place("HiROM", 0x006000, 1);
 	place("HiROM", 0x008000, 3);
 	place("HiROM", 0x406000, 3);
+	place("HiROM, nobody", 0x005000, 0);
 	is("HiROM with a battery", begin("SUPER MARIO KART", 1, 0x80000, 5, 1), 1);
 	place("HiROM with a battery", 0x006000, 1);
 	place("HiROM with a battery", 0x1f7000, 2);
@@ -412,6 +471,8 @@ static void test_places(void)
 	is("no DSP-1: DSP-3", begin("SD \xb6\xde\xdd\xc0\xde\xd1GX", 0, 0x100000, 5, 3), 0);
 	is("no DSP-1: DSP-4", begin("TOP GEAR 3000", 0, 0x100000, 3, 3), 0);
 	is("no DSP-1: DSP-4 in Japan", begin("PLANETS CHAMP TG3000", 0, 0x100000, 3, 3), 0);
+	is("a DSP-1 all the same", begin("SD F-1 GRAND PRIX", 1, 0x80000, 5, 1), 1);
+	is("a DSP-1 all the same", begin("FROG GX", 0, 0x100000, 3, 0), 1);
 	is("no chip", begin("FROG", 0, 0x100000, 2, 3), 1);
 	is("no chip", chip == NULL, 1);
 	is("LoROM again", begin("FROG", 0, 0x100000, 3, 0), 1);
@@ -460,6 +521,7 @@ static void test_states(void)
 	word(0x7fff); word(0); word(0); word(0);
 	byte(0x0d);
 	word(5);
+	byte(7);				/* and half of the next number */
 	chip->power(1);
 	is("after a reset it waits for a command", chip->read(sr), 0x84);
 	byte(0x0d);
@@ -498,6 +560,9 @@ int main(int n, char **v)
 		for (int i = atoi(v[3]); i > 0; i--) {
 			unsigned c = chance(2) ? chance(64) : (const uint8_t[]){ 0x02, 0x06, 0x0a, 0x0e, 0x14, 0x1c, 0x28, 0x10 }[chance(8)];
 
+			numbers = i % 64 >= 32 ? NEAR : ANY;
+			if (i % 32 == 0)
+				question(2, stdout, 0);
 			if (known(c))
 				question(c, stdout, 0);
 		}
@@ -508,6 +573,7 @@ int main(int n, char **v)
 		return 0;
 	}
 	test_ports();
+	test_beside();
 	test_lines();
 	test_places_on_the_ground();
 	test_places();

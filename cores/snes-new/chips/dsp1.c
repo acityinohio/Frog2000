@@ -9,9 +9,9 @@
  * SnesLab, one page for nearly every command: which numbers go in and come out, and the time of the whole.  How the numbers are
  * scaled and cut stands in neither.  It was measured: a small program of our own sent commands to the present core, which was run
  * and not read, and noted the answers (test/dsp1.py).  After that, with the owner's yes, Nintendo's "SNES Development Manual",
- * book II, section 3, was read for facts: the time after each single number, and what 0E means.  Its formulas agree with what
- * was measured.  No source of an emulator and no program or table of the chip was read.  Whether the chip on a console gives
- * the same in the last digit was not checked.
+ * book II, section 3, was read for facts: the time after each single number, and what 0E means.  Where its formulas and the
+ * measured ones do not agree, the measured ones stand here: see dsp1.md.  No source of an emulator and no program or table of
+ * the chip was read.  Whether the chip on a console gives the same in the last digit was not checked.
  *
  * Numbers have 16 bits.  Fractions stand for -1 to 1 (8000 to 7FFF), angles for a full turn (0 to FFFF), and what may become
  * large is a fraction and an exponent.
@@ -311,7 +311,7 @@ static void target(int h, int v, int16_t *out)	/* 0E: the place on the ground un
 static void project(const int16_t *in, int16_t *out)
 {
 	const view_t *w = &D->view;
-	int p[3], shift[3], least = 99, e, k, d, m, sum = 0, h, v;
+	int p[3], shift[3], least = 99, e, k, d, m, sum = 0, h, v, beside;
 
 	for (int i = 0; i < 3; i++) {		/* seen from the middle of the screen */
 		p[i] = in[i] - w->g[i];
@@ -334,14 +334,16 @@ static void project(const int16_t *in, int16_t *out)
 	d = w->les + (least < 0 ? sum * (1 << -least) : scale(cut(sum), -least));	/* how far it is from the eye */
 	for (k = 0; d < -32768 || d > 32767; k++)
 		d >>= 1;
+	beside = !d;
 	d = invert(d, 0, &e);
 	m = w->les;
 	e -= k + (m ? up(&m) : 0);
 	m = mul(m, d);
 	h = mul(p[0], mul(w->cos_a, 32767)) + mul(p[1], mul(w->sin_a, 32767));
 	v = mul(p[0], mul(w->cos_z, -w->sin_a)) + mul(p[1], mul(w->cos_z, w->cos_a)) + mul(p[2], mul(-w->sin_z, 32767));
-	out[0] = (int16_t)scale(mul(h, m), e - least);
-	out[1] = (int16_t)scale(mul(v, m), e - least);
+	/* 1 / 0 has the exponent 47.  As measured, that counts as 16 for the place, but not for the size */
+	out[0] = (int16_t)scale(mul(h, m), e - least - beside * 31);
+	out[1] = (int16_t)scale(mul(v, m), e - least - beside * 31);
 	out[2] = (int16_t)scale(m, e - 7);
 }
 
