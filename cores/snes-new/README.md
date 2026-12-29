@@ -2,7 +2,7 @@
 
 Written only from descriptions of the hardware and from tests, under the MIT licence. **Nothing here goes on the card yet.** The present core is `cores/snes9x2005/`. Whoever works here does not open it; the rules are in issue 37.
 
-Step 2 was the simple version in plain C. It is meant to be right and easy to read, not fast. In step 3 its parts are replaced by assembly, one after the other, and each is checked against it. The first is there: the 65816 (issue 86). `build.sh` takes the fast one, `CPU=c build.sh` the simple one; pictures, sound and states are the same.
+Step 2 was the simple version in plain C. It is meant to be right and easy to read, not fast. In step 3 its parts are replaced by assembly, one after the other, and each is checked against it. Two are there: the 65816 (issue 86) and the painter (issue 92). `build.sh` takes the fast ones, `CPU=c PICTURE=c build.sh` the simple ones; pictures, sound and states are the same.
 
 | File | What it is |
 |---|---|
@@ -14,18 +14,21 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `cart.c` | what kind of cartridge a file is, and where its memory lies |
 | `ppu_ports.c` | the ports of the picture chip |
 | `ppu.c` | draws a line of the picture: backgrounds, sprites, windows, colour math |
+| `painter.c` | the fast painter: gives the same picture as `ppu.c` |
+| `painter_mips.S` | its inner loops in MIPS assembly |
 | `spc.h` | the SPC700, one bus access after the other |
 | `apu.c` | the sound side around it: ports, timers, a start-up program of our own, and how it keeps pace with the 65816 |
 | `dsp.c` | the chip that makes the sound: eight voices, envelopes, noise, echo. 32,000 samples a second |
 | `libretro.c` | how the player starts a game, runs a picture, saves and loads |
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
-| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
+| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter beside the simple one, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
     bash test/run.sh PETERLEMON SINGLESTEP SINGLESTEP-SPC   # optional clones, see the top of the file
     bash build.sh                       # also gets libretro.h, which the tests of the interface need
     bash test/cpu_mips.sh               # needs qemu (tools/fetch.sh)
+    bash test/painter.sh                # half of it needs qemu
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
     python3 test/cost.py GAME...        # needs qemu with plugins (tools/pr-qemu.sh)
@@ -99,21 +102,34 @@ Each instruction has its place in a table, and there is a table for each width o
 **How it was checked**, on the console's processor in qemu, not on a console:
 
 - `test/cpu_mips.sh`: random instructions, each with new registers and with many addresses where memory ends or registers begin, on two machines side by side. Registers, clock and all registers of the machine are compared after each, all memories after every 32. Also long loops, block moves and WAI with interrupts and HDMA by chance.
-- `test/gate.sh`: free games give the same pictures, sounds, memories and state with the 65816 in assembly, in C, and on a computer.
+- `test/gate.sh`: free games give the same pictures, sounds, memories and state with the fast core, the simple one, and on a computer.
 - 40 commercial games without an extra chip, which are not in the repository, ran for 1,500 pictures with buttons pressed: every sound, the memories and a state are the same with both.
 
 This comparison found two mistakes in the C version, both repaired. When a DMA was started just where HDMA begins in a line, and no channel had HDMA, the processor paused for some clocks for nothing. And when a program changed from 239 to 224 lines after line 225, lines below the picture were drawn, over other memory.
 
-**What it costs**, from the model in `docs/hardware.md`, not measured on a console. `test/cost.py --frames 8 --at 300` with 27 free games, mean of a picture:
-
-| | 65816 in C | in assembly |
-|---|--:|--:|
-| processor, time, DMA, HDMA and registers | 10.5 ms | 3.2 ms |
-| of it the assembly itself | | 0.35 ms |
-
-What is left is the C code around it, mostly because it does not fit into the instruction cache together. Programs with HDMA in every line gain least (`moonbase` 8.7 ms, `kannagi` 10.4 ms, `dizworld` 12.3 ms). That is work for the next parts.
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console, mean of a picture of 27 free games while nothing was drawn: processor, time, DMA, HDMA and registers need 10.5 ms with the 65816 in C and 3.2 ms with it in assembly, 0.35 ms of it in the assembly itself. What is left is the C code around it, mostly because it does not fit into the instruction cache together. Programs with HDMA in every line gain least (`moonbase` 8.7 ms, `kannagi` 10.4 ms, `dizworld` 12.3 ms). That is work for the next parts.
 
 One known difference: a program that runs on over the end of one memory into another without a jump, at 1FFF, 7FFF or FFFF. The assembly reads on in the first one. No game is known that does it.
+
+## The fast painter
+
+`ppu.c` works out each dot for itself. `painter.c` only notes that a line is due and what changes between the lines, and draws the picture in one go when it is over, or before a program changes the picture memory or the sprites. It draws tile by tile in blocks of up to 8 lines, with colours that are finished already. What is seldom (mosaic, 512 dots, an offset for each tile, the borders of mode 7, too many sprites) goes line by line. The head of the file says more.
+
+**How it was checked**
+
+- `test/painter.sh`: random memory, registers and sprites, and changes between the lines, in both painters: every dot, the size of the picture and the two flags of the sprites. On a computer, and on the console's processor in qemu with the loops in assembly.
+- `test/gate.sh`, as above.
+- 40 commercial games without an extra chip, which are not in the repository, ran for 1,500 pictures with buttons pressed on a computer: every picture, sound, the memories and a state are the same with both painters. For 100 pictures also in qemu, with the 65816 in assembly.
+
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console. `test/cost.py --frames 8 --at 300` with 27 free games, and `--at 1300` with buttons pressed for the 40 others; ms, mean of a picture:
+
+| | simple | fast | simple, 40 games | fast, 40 games |
+|---|--:|--:|--:|--:|
+| picture | 114.2 | 4.7 | 96.2 | 4.2 |
+| processor, time, DMA, HDMA and registers | 11.7 | 3.6 | 19.9 | 12.0 |
+| sound, only in C so far | | 10.5 | | 22.1 |
+
+A plain picture needs 1 to 3 ms, one that mixes two screens 6 to 10. The slowest free ones are `smalltext` (30 ms: 512 dots and interlace in every line), `astrohawk` and `tchouv2` (11 and 9 ms).
 
 ## States and battery saves
 

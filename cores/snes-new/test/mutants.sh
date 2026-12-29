@@ -294,7 +294,7 @@ if [ $# -gt 0 ]; then
 	gate gate-sprites-one-dot-further ppu.c 's/int x = sn.oam\[k \* 4\]/int x = 1 + sn.oam[k * 4]/'
 	gate gate-a-bit-of-green-less libretro.c 's/<< 5 |/<< 5 \& 0x780 |/'
 	gate gate-louder dsp.c 's/reg\[MVOLL + 16 \* k\] >> 7)/reg[MVOLL + 16 * k] >> 6)/'
-	gate gate-picture-memory-one-bit ppu_ports.c 's/(r & 1)\] = v;/(r \& 1)] = v ^ (sn.vram_addr == 0x100);/'
+	gate gate-picture-memory-one-bit ppu_ports.c 's/sn.vram\[a\] = v;/sn.vram[a] = v ^ (sn.vram_addr == 0x100);/'
 	gate gate-a-state-forgets-something machine.c 's/^void snes_frame(void)$/static unsigned mine;\n&/; s/^\t\tstep();$/\t\tstep();\n\tsn.wram[0x1ffff] = (uint8_t)++mine;/'
 	gate gate-a-skipped-picture-costs-something machine.c 's/^\t\tstep();$/\t\tstep();\n\tif (snes_blind) sn.wram[0x1ffff]++;/'
 	gate gate-no-refresh machine.c 's/n += 40;/n += 0;/; s/sn.clock += 40;/;/'

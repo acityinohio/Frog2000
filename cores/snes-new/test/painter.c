@@ -283,6 +283,8 @@ int main(int argc, char **argv)
 			}
 			if (one_in(300))
 				sprites(1 + upto(5));
+			if (one_in(300))
+				poke(0x00, one_in(3) ? 15 : 0x80 | sn.reg[0x00]);
 			if (storm)			/* more changes than the list of the fast painter can hold */
 				colours(40);
 			if (sn.reg[0x00] & 0x80 && one_in(8)) {
