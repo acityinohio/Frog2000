@@ -8,6 +8,8 @@ H and V counter of $2137, the number of polls until the SPC700's boot program ec
 handler shows it as backdrop colour 0, so a wrong byte, a wrong cycle or a wrong SPC700 target changes the picture.
 
 Use: lockstep.sh / hashes.sh (test/genroms.sh writes them); test/waitskip.sh runs the mutants on them.
+Only for the core in this directory: colour 0 is also written while the picture is on, which a Super NES refuses, and one variant reads
+the pads while the console still does (test/strict.txt).
 """
 import argparse
 import re

@@ -19,7 +19,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
 [ $# -ge 2 ] || { echo "usage: gengate.sh hash NAME... | lock REF TEST [FRAMES]" >&2; exit 2; }
 MODE=$1; shift
-GEN_ROMS=118
+GEN_ROMS=119
 MIN=${MIN_ROWS:-$GEN_ROMS}
 RL=$("$HERE/test/genroms.sh")
 S=$OUT/snes/gengate; mkdir -p "$S"

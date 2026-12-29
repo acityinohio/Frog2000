@@ -23,6 +23,8 @@ more for the whole frame.
 Use it with test/lockstep.sh (the bus trace records every $213E value) and
 with frogbench hashes (base vs S1).  The ROM is generated into a scratch
 directory (no ROM goes into the repository).
+Only for the core in this directory: it writes sprites and colours while the
+picture is on, which a Super NES refuses (test/strict.txt).
 """
 import struct
 import sys

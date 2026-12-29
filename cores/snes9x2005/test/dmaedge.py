@@ -18,6 +18,8 @@ Each pass: V-IRQ timer on line 200 + (counter & 31) (WAI with I set, then
 $4211), DMA of $1000 + (counter & 7) * $400 bytes WRAM -> VRAM, a short
 busy stretch, the backdrop colour from the counter.  --variant moves the
 lines and sizes.  No ROM goes into the repository.
+Only for the core in this directory: the DMAs reach into the picture, where a
+Super NES refuses every write to picture memory (test/strict.txt).
 """
 import sys
 

@@ -1882,6 +1882,11 @@ def fx_rom(crc=None, kib=1024, sa1=False):
         d[0x7fd5:0x7fd9] = 0x23, 0x34, 0x0a, 0x05
     else:
         d[0x7fd6:0x7fd9] = 0x13, 0x0a, 0x00
+    # first of all: after a reset nobody may write an SA-1's memory (lda #$80; sta $2226;
+    # stz $2228 opens it), and a Super FX may have its own (stz $303a); then jmp $8000
+    first = b"\xa9\x80\x8d\x26\x22\x9c\x28\x22" if sa1 else b"\x9c\x3a\x30"
+    d[0x7f00:0x7f00 + len(first) + 3] = first + b"\x4c\x00\x80"
+    d[0x7ffc:0x7ffe] = b"\x00\xff"
     if crc is not None:
         at = len(d) - 4
         # the register before the four bytes, and the one they must lead to

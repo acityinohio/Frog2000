@@ -7,6 +7,18 @@ The 65816 starts the GSU programs of a table in turn, for ever; GSU RAM
 survives from one session to the next, so the programs see new data each
 time.  Backdrop = XOR of a few GSU RAM words.
 
+While the GSU works it has the cartridge's ROM and RAM and the 65816 sees
+neither: the routine that starts it and waits is in work RAM (RUN).  A small
+GSU program sets its bank registers first ($3036 and $303C are read-only for
+the 65816) and fills its RAM.  Writing SFR empties the code cache before each
+start, because the program bank changes and the RAM code is patched.
+
+fuzz, budget and rand also contain what the descriptions leave open or forbid
+(a colour or an R14 that nobody set, FMULT to R4, ...), and a few programs of
+ramcode, span and fill write over their own code: they only compare two ways
+of the same core, as test/gsujit.sh does.  Two different cores need not agree
+on them.  test/strict.txt lists what each of them does.
+
 fuzz    random programs that always end: loops (R12, R13) over random
         instructions of the whole opcode space with every prefix, forward
         branches with random delay-slot bytes, PLOT/RPIX in the SCMR modes,
@@ -50,7 +62,19 @@ import os
 import random
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mkstaterom import Asm, header, prologue, show, w16   # noqa: E402
+from mkstaterom import Asm, colour, header, prologue, show, w16, wram   # noqa: E402
+
+END = 0x01, 0x01, 0x00, 0x01                # NOP ; NOP ; STOP ; NOP: STOP not right after a RAM write
+RPIX = 0x1D, 0x3D, 0x4C                     # TO R13 ; RPIX: the last dots go out of the pixel cache into RAM
+
+
+class G(Asm):                               # GSU assembler: Asm labels, 16-bit and relative
+    def iwt(self, n, v): self(0xF0 + n, *(w16(v) if isinstance(v, int) else (v,)))
+    def end(self, regs=range(12)):
+        for i, q in enumerate(regs): self(0x3E, 0xF0 + q, *w16(0x100 + 2 * i))
+        self(0x3E, 0xF1, *w16(0x240), 0x3E, 0xF3, *w16(0x482))      # R1, R3: words the driver shows as backdrop
+        self(*END)
+
 
 GP = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 
@@ -145,17 +169,27 @@ class Fuzz:
             b += bytes(self.one() if r.random() < .8 else self.prefix())             # delay slot
         for q in r.sample(GP, 6):
             b += bytes([0x3E, 0xF0 + q, *w16(self.adr() & 0x3FFE)])
-        return bytes(b) + b'\x00\x01'
+        return bytes(b) + bytes(RPIX + END)
+
+
+RUN = 0x0300
+RUN_CODE = bytes([                          # in work RAM: A = SCMR (RON, RAN), X = address, Y = polls until it is stopped
+    0x8D, 0x3A, 0x30, 0x48, 0x8E, 0x1E, 0x30,       # STA $303A ; PHA ; STX $301E (its second byte starts the GSU)
+    0xAD, 0x30, 0x30, 0x29, 0x20, 0xF0, 0x06,       # wt: LDA $3030 ; AND #$20 ; BEQ ok
+    0x88, 0xD0, 0xF6, 0x9C, 0x30, 0x30,             # DEY ; BNE wt ; STZ $3030 (still running: G = 0)
+    0x68, 0x29, 0xE7, 0x8D, 0x3A, 0x30, 0x60])      # ok: PLA ; AND #$E7 ; STA $303A (ROM and RAM back) ; RTS
 
 
 def driver(table, delay, limit, patch=(), scbr=()):
     """table: (PBR, R15, SCMR) list.  limit: the 65816 stops a session after
     about that many polls.  delay: between sessions, 9000 = one frame.  patch: (GSU RAM address, byte) list applied in turn.
     scbr: the screen base register for each entry of the table"""
-    a = Asm(0x8000)
+    a = G(0x8000)
     prologue(a)
-    a(0x9C, 0x3C, 0x30, 0xA9, 0x10, 0x8D, 0x38, 0x30, 0x9C, 0x39, 0x30, 0xA9, 0x80, 0x8D, 0x37, 0x30)
-    a(0xA9, 0x19, 0x8D, 0x3A, 0x30)
+    a(0xA9, 0x10, 0x8D, 0x38, 0x30, 0x9C, 0x39, 0x30, 0xA9, 0x80, 0x8D, 0x37, 0x30)
+    wram(a, 'run', RUN_CODE, RUN)
+    a(0x9C, 0x34, 0x30, 0x9C, 0x30, 0x30)   # PBR 0 ; SFR 0
+    a(0xA2, 'setup', 0xA0, 0, 0, 0xA9, 0x19, 0x20, *w16(RUN))
     if patch:                               # RAM code: file $1000.. -> $70:4000
         a(0xA2, *w16(0)); a.L('cp')
         a(0xBF, *w16(0x9000), 0x00, 0x9F, *w16(0x4000), 0x70, 0xE8, 0xE0, *w16(0x400)); a.rel(0xD0, 'cp')
@@ -167,17 +201,23 @@ def driver(table, delay, limit, patch=(), scbr=()):
     if patch:                               # $70:adr = byte, one of eight, by the counter
         a(0xDA, 0xC2, 0x20, 0xA5, 0x00, 0x29, *w16(7), 0x0A, 0x0A, 0xAA, 0xBF, 'pat', 0x00, 0x85, 0x20, 0xE2, 0x20)
         a(0xBF, 'pat2', 0x00, 0xA6, 0x20, 0x9F, 0x00, 0x00, 0x70, 0xFA)
-    a(0xBF, 'tab', 0x00, 0x8D, 0x34, 0x30, 0xBF, 'tab3', 0x00, 0x8D, 0x3A, 0x30)
+    a(0xBF, 'tab', 0x00, 0x8D, 0x34, 0x30)                                 # PBR
+    a(0xAD, 0x30, 0x30, 0x29, 0xDE, 0x8D, 0x30, 0x30)                      # SFR: G = 0 again, which empties the cache; the flags stay
     if scbr:
         a(0xBF, 'tabs', 0x00, 0x8D, 0x38, 0x30)
-    a(0xBF, 'tab1', 0x00, 0x8D, 0x1E, 0x30, 0xBF, 'tab2', 0x00, 0x8D, 0x1F, 0x30)
-    a(0xA0, *w16(limit)); a.L('wt'); a(0xAD, 0x30, 0x30, 0x29, 0x20); a.rel(0xF0, 'ok')
-    a(0x88); a.rel(0xD0, 'wt'); a(0x9C, 0x30, 0x30)                        # still running: G = 0
-    a.L('ok')
-    a(0x9C, 0x21, 0x21, 0xAF, 0x00, 0x00, 0x70, 0x4F, 0x40, 0x02, 0x70, 0x4F, 0x82, 0x04, 0x70, 0x8D, 0x22, 0x21)
-    a(0xAF, 0x01, 0x00, 0x70, 0x4F, 0x41, 0x02, 0x70, 0x4F, 0x83, 0x04, 0x70, 0x29, 0x7F, 0x8D, 0x22, 0x21)
+    a(0xBF, 'tab3', 0x00, 0x48, 0xC2, 0x20, 0xBF, 'tab1', 0x00, 0xAA, 0xE2, 0x20, 0x68)    # A = SCMR, X = R15
+    a(0xA0, *w16(limit), 0x20, *w16(RUN))
+    a(0xC2, 0x20, 0xAF, 0x00, 0x00, 0x70, 0x4F, 0x40, 0x02, 0x70, 0x4F, 0x82, 0x04, 0x70, 0x20, 'colour')
     a(0xA0, *w16(delay)); a.L('dly'); a(0x88); a.rel(0xD0, 'dly')
     a(0x4C, 'loop')
+    colour(a)
+    a.L('run'); a(*RUN_CODE)
+    a.L('setup')                            # GSU: plot options, colour and ROM bank 0; both RAM banks filled with words that differ
+    a(0xA0, 0, 0x3D, 0x4E, 0x4E, 0x3F, 0xDF, 0xFE, 0, 0x80); a.iwt(2, 0x9E37)
+    for bank in (1, 0):
+        a(0xA0, bank, 0x3E, 0xDF, 0xA1, 0); a.iwt(12, 0x8000); a.iwt(13, 'S%d' % bank); a.L('S%d' % bank)
+        a(0x31, 0x52, 0xD1, 0x3C, 0xD1)     # STW (R1) ; ADD R2 ; INC R1 ; LOOP ; INC R1
+    a(0x01, 0x01, 0x00, 0x01)
     for i, nm in enumerate(('tab', 'tab1', 'tab2', 'tab3')):
         a.lab[nm] = a.pc() + i
     for pbr, pc, scmr in table:
@@ -197,7 +237,7 @@ def driver(table, delay, limit, patch=(), scbr=()):
 
 def finish(rom, name):
     header(rom, name, 0x13)
-    rom[0x7FBD] = 0x05
+    rom[0x7FBD] = 0x07                      # 128 KiB of RAM: some programs use both banks
     header(rom, name, 0x13)
     return rom
 
@@ -225,18 +265,10 @@ def fuzz(seed, budget):
         off += len(b) + f.r.randrange(0, 40)
     n = f.r.randrange(24, 40)               # few enough to come round often
     pick = sorted(f.r.sample(range(len(progs)), min(n, len(progs))))
-    rom = driver([tab[i] for i in pick], 1 if budget else 0x300, 0x180)
+    rom = driver([tab[i] for i in pick], 1 if budget else 0x300, 0x180 if budget else 0x4000)
     for off, b in progs:
         rom[off:off + len(b)] = b
     return finish(rom, 'DIRT RACER' if budget else 'FROG2000 GSU FUZZ')
-
-
-class G(Asm):                               # GSU assembler: Asm labels, 16-bit and relative
-    def iwt(self, n, v): self(0xF0 + n, *(w16(v) if isinstance(v, int) else (v,)))
-    def end(self, regs=range(12)):
-        for i, q in enumerate(regs): self(0x3E, 0xF0 + q, *w16(0x100 + 2 * i))
-        self(0x3E, 0xF1, *w16(0x240), 0x3E, 0xF3, *w16(0x482))      # R1, R3: words the driver shows as backdrop
-        self(0x00, 0x01)
 
 
 def edge():
@@ -364,7 +396,7 @@ def wrap():
     # IWT R6 at $FFFE: its operand crosses the wrap, then a branch over three INCs
     flat += bytes([0x21, 0x52, 0xD3, 0x22, 0x53, 0xD7, 0xD8, 0xD9, 0xF6, 0x34, 0x12, 0x26, 0x51, 0x0B, 0x03, 0xD7, 0xD8, 0xD9, 0xA7, 0x81, 0x3C, 0xD1])
     flat += bytes([0x3E, 0xF1, 0x02, 0x01, 0x3E, 0xF2, 0x04, 0x01, 0x3E, 0xF3, 0x06, 0x01, 0x3E, 0xF7, 0, 0, 0x3E, 0xF6, 0x40, 0x02])
-    flat += bytes([0x3E, 0xF5, 0x82, 0x04, 0x00, 0x01])
+    flat += bytes([0x3E, 0xF5, 0x82, 0x04, *END])
     for i, b in enumerate(flat):
         img[(org + i) & 0xffff] = b
     # a second one below the wrap jumps up into the first one's last loop, at another instruction
@@ -421,7 +453,7 @@ def ram_rom():
     # $01:0001 decodes from the middle of the first LM; put the bank 1 program higher and STOP at the start
     prog = bytes(rom[0x8000:0x8000 + len(code)])
     rom[0x8000:0x8000 + len(code)] = bytes(len(code))
-    rom[0x8000:0x8010] = bytes([0x01, 0x01, 0x01, 0x3E, 0xF1, 0x02, 0x01, 0x3E, 0xF3, 0x04, 0x01, 0x00, 0x01, 0x01, 0x01, 0x01])
+    rom[0x8000:0x8010] = bytes([0x01, 0x01, 0x01, 0x3E, 0xF1, 0x02, 0x01, 0x3E, 0xF3, 0x04, 0x01, *END, 0x01])
     d = 0x100
     fixed = bytearray(prog)
     i = fixed.index(bytes([0xFD])) + 1      # IWT R13: moved by d
@@ -457,7 +489,7 @@ def thrash(seed):
                 a.iwt(12, f.r.randrange(80, 120)); a.iwt(13, lab); a.L(lab)
                 for _ in range(f.r.randrange(8, 13)): a(*f.one())
                 a(0x3C, 0xD0 + f.r.randrange(1, 9))
-            a.end()
+            a(*RPIX); a.end()
     b = a.done()
     assert len(b) < 0x8000
     rom = driver([(1, e, 0x19) for s in sets for _ in range(6) for e in s], 0x900, 0xffff)
@@ -581,14 +613,14 @@ def rand(seed, budget=False):
             if r.random()<.7: b+=bytes([*(pre() if r.random()<.2 else []),0x3C,r.choice((0x01,0xD1,0x3D,0x11,0xB3))])
             else: b+=bytes([0xEC,0x09,0x03,0x01,0x9D,r.choice((0x01,0xD2,0x22)),0x01])
         for q in r.sample(range(12),8): b+=bytes([0x3E,0xF0+q,*w16(ea(False)&0x3ffe)])
-        return bytes(b)+b'\x00\x01'
+        return bytes(b)+bytes(RPIX+END)
     progs=[];tab=[];off=0x8000
     while len(progs)<30 and off<0x1f000:
         if off&0x7fff>0x7000: off=(off|0x7fff)+1; continue
         lin=r.random()<.4
         pbr,org=(0x40+(off>>16),off&0xffff) if lin else (off>>15,0x8000+(off&0x7fff))
         b=prog(org); progs.append((off,b)); tab.append((pbr,org,r.choice(SCMR))); off+=len(b)+r.randrange(0,3000)
-    rom=driver(tab,1 if budget else 0x200,0x180)
+    rom=driver(tab,1 if budget else 0x200,0x4000)
     for o,b in progs: rom[o:o+len(b)]=b
     return finish(rom, 'FROG2000 GSU RAND')
 
@@ -598,7 +630,7 @@ PLOTOPT = (0, 1, 2, 3, 4, 8, 0x10, 0x12, 6)
 
 def screen_sum(a, u, first=0x4000, words=0x490):
     """R3 = a sum over every seventh word of the screen in GSU RAM, order matters; R1 = 2 * R3"""
-    a.iwt(1, first); a.iwt(3, 0); a.iwt(12, words); a.iwt(13, 'S%d' % u); a.L('S%d' % u)
+    a(*RPIX); a.iwt(1, first); a.iwt(3, 0); a.iwt(12, words); a.iwt(13, 'S%d' % u); a.L('S%d' % u)
     a(0x41, 0x23, 0x50, 0xB3, 0x13, 0x4D, 0x21, 0x3E, 0x5D, 0x3C, 0xD1)     # LDW (R1) ; R3 = SWAP(R3 + R0) ; R1 += 14
     a(0xB3, 0x11, 0x53)                                         # R1 = 2 * R3
 
@@ -656,7 +688,7 @@ def span():
         prog(0x19, 2); a.iwt(11, 2); a.L('M%d' % u); poly(); a.iwt(12, cnt); a.iwt(13, 'L%d' % u); a(0x01)
         a.L('L%d' % u); a(0x3C, 0x4C); a(0x01, 0xEB); a.rel(8, 'M%d' % u); a(0x01, 0xAB, 1); after(); u += 1
     r = G(0x4080)                                               # 4 bpp, height 128: bytes 0, 1 of row 0 of cell (0, 4)
-    r(0x3C, 0x4C, 0x01, 0x01); r.end((1, 2, 12)); r = r.done()
+    r(0x3C, 0x4C, 0x01, 0x01, *RPIX); r.end((1, 2, 12)); r = r.done()
     for y in (32, 33):                                          # the span reaches its own code, or the bytes behind it
         ent.append((a.pc(), 0x19)); a(0xA0, 1, 0x3F, 0xDF, 0xA0, 0, 0x3D, 0x4E)
         moved(a, u, r, 0x4080); a(0xA0, 0xFF, 0x4E); a.iwt(1, 0); a.iwt(2, y); a.iwt(12, 9); a.iwt(13, 0x4080)

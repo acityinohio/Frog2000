@@ -29,7 +29,7 @@ D=$OUT/snes/vfstate/$A; rm -rf "$D"; mkdir -p "$D"
 {
 	grep -E '^(gsu/(gsu_alu|gsu_plot|sfmix|yomix)|homebrew/[^ ]*) ' "$OUT/snes/roms.list"
 	[ -z "${EXTRA_RX:-}" ] || grep -E "^[^ ]*(${EXTRA_RX})" "$OUT/snes/roms.list"
-	for r in dsp1state gsustate gsuslice; do echo "gen/$r $OUT/snes/roms/$r.sfc"; done
+	for r in dsp1state gsustate gsuslice gsustale; do echo "gen/$r $OUT/snes/roms/$r.sfc"; done
 } | awk '!seen[$1]++' | grep -E "^[^ ]*($RX)" > "$D/roms.list"
 while read -r key rom; do for p in $POINTS; do for m in $MODES; do echo "$key $rom $p $m"; done; done; done < "$D/roms.list" |
 	QEMU=$QEMU B=$B D=$D K=$K xargs -P"${JOBS:-3}" -L1 sh -c '

@@ -43,6 +43,15 @@ irq: rep #$20                ; the lower part of the picture has a scroll of its
 '''
 
 
+CLEAR = '''lda #0                    ; the unpacked pictures: they go out before the first of them is ready
+ ldx #$ffe
+@more_z: sta $7e4000,x
+ dex
+ dex
+ bpl @more_z
+ '''
+
+
 def rom_header(rom, name, mode, kind, ram):
     h = 0x7fc0; rom[h:h + 21] = name.ljust(21).encode()
     rom[h + 21:h + 28] = bytes([mode, kind, 9, ram, 1, 0x33, 0]); rom[h + 28:h + 32] = b'\xff\xff\0\0'
@@ -319,8 +328,9 @@ timetab: .dw %s''' % (OB, OB + 0x40, OB + 4 * 0x40, OB + 8 * 0x40, OB + 7 * 0x40
     if base in ('race', 'poly'): extra = chips.setup(look, regs, hdma, plain); tab += chips.tables(look)
     add('setup: sep #$20\n.a8\n rep #$10\n.i16\n' + ''.join(put(a, v) for a, v in regs.items()))
     for ch, m, reg, t in hdma:
+        if chip == 'gsu' and t + ':' in tab: t = '%s-tabs+$%x' % (t, chips.TABS)      # the chip has the ROM: a copy in work RAM
         add(' lda #$%02x\n sta $43%x0\n lda #$%02x\n sta $43%x1\n ldx #%s\n stx $43%x2\n lda #0\n sta $43%x4\n lda #0\n sta $43%x7\n' % (m, ch, reg, ch, t, ch, ch, ch))
-    add(' rep #$20\n rts\n' + tab + '\nmore: ' + (extra or 'rts'))
+    add(' rep #$20\n rts\n' + ('tabs: .any\n' + tab + '\ntabs2: .any\n' if chip == 'gsu' else tab) + '\nmore: ' + (CLEAR if chip else '') + (extra or 'rts'))
     v = {'poly': chips.POLY_VRAM, 'race': chips.RACE_VRAM}.get(base) or [('LAYER', 0x800), ('TILES', 0x2000), ('FONT', 0x4000), ('SPRITES', 0x6000)]
     add('pictures: rep #$20\n sep #$10\n.a16\n.i8\n' + ''.join(dma('#%s&$ffff' % n, '^' + n, 0x18, 1, n + '_n', '#$%x' % a) for n, a in v) + ' rep #$10\n.i16\n rts')
     add('''
@@ -392,16 +402,19 @@ upload: sep #$20             ; the sound program, by the protocol of the SPC700'
  ply
  plx
  pla
- rti
+%s
 %s
 nmi0: jml.l nmi24
-irq0: jml.l irq24''' % (sum(1 << h[0] for h in hdma), chips.RACE_IRQ if base == 'race' else IRQ)
+irq0: jml.l irq24''' % (sum(1 << h[0] for h in hdma), chips.NMI_END if chip == 'gsu' else ' rti', chips.RACE_IRQ if base == 'race' else IRQ)
     add(n)
     s.update(start24=s['start'] | hi, nmi24=s['nmi'] | hi, irq24=s['irq'] | hi)
     code = c.bytes()
     if len(code) > 0x7f00: raise SystemExit('scene.py: %s: %d bytes of code' % (look, len(code)))
     rom[:len(code)] = code
     for a, l in ((0x7fea, 'nmi0'), (0x7fee, 'irq0'), (0x7ffc, 'reset'), (0x7ffa, 'nmi0'), (0x7ffe, 'irq0')): rom[a:a + 2] = s[l].to_bytes(2, 'little')
+    if chip == 'gsu':
+        for a, v in chips.VECTORS.items(): rom[a:a + 2] = v.to_bytes(2, 'little')
+        rom[0x7fbd] = 6             # 64 KB of RAM for the chip
     mode, kind, ram = {'': (0x30, 0, 0), 'sa1': (0x23, 0x35, 5), 'dsp': (0x20, 3, 0), 'gsu': (0x20, 0x15, 0)}[chip]
     rom_header(rom, 'FROG2000 ' + look.upper(), mode, kind, ram)
     return rom, c

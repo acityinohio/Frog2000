@@ -21,7 +21,7 @@ HB=${SNES_ROMS_HOMEBREW:-$SCR/roms/snes}
 PL=${SNES_ROMS_PL:-$SCR/ext/plsnes}
 D=$OUT/snes; mkdir -p "$D/roms"
 GSU=${SNES_ROMS_GSU:-$D/roms}
-[ -f "$GSU/gsu_alu.sfc" ] || [ "$GSU" != "$D/roms" ] || (cd "$D/roms" && python3 -I "$HERE/gen/gsu/roms/mkrom.py")
+[ "$GSU" != "$D/roms" ] || [ "$GSU/gsu_plot.sfc" -nt "$HERE/gen/gsu/roms/mkrom.py" ] || (cd "$D/roms" && python3 -I "$HERE/gen/gsu/roms/mkrom.py")
 L=$D/roms.list.tmp; : > "$L"
 
 MISSING=0
