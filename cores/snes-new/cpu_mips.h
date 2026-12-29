@@ -22,15 +22,12 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include "round.h"
-#include "cpu_mips_regs.h"	/* struct cpu_mips, made by cpu_mips.py */
+#include "cpu_raw.h"
 
 #ifndef LONGEST
 #define LONGEST 85		/* more clocks than any instruction of the assembly takes */
 #define NEAR LONGEST		/* so long before something happens it looks at each instruction */
 #endif
-enum {
-	CODE = 16		/* in the map: a program can run on to the end of this half of the bank */
-};
 extern char cpu_mips_tables[], cpu_mips_run[], cpu_mips_end[];
 snes_t *snes_block;
 static struct cpu_mips st;
@@ -76,6 +73,7 @@ int snes_place(void)
 	cpu_longest(longest_of);
 	return 1;
 }
+uint32_t cpu_tables(void) { return tables; }
 static uint32_t place(const uint8_t *p, unsigned i)
 {
 	uint32_t a = (uint32_t)(uintptr_t)p;
@@ -131,8 +129,8 @@ static int32_t until(int v, int h)
 }
 static int32_t least(int32_t a, int32_t b) { return a < b ? a : b; }
 
-/* how long nothing happens that the processor could notice without asking a register */
-static int32_t quiet(int irq)
+/* how long nothing happens that the processor could notice without asking a register; the_chip: its moment counts */
+static int32_t quiet_but(int irq, int the_chip)
 {
 	int end = (int)vblank_line();
 	int32_t n;
@@ -150,7 +148,7 @@ static int32_t quiet(int irq)
 		if (sn.v < end)			/* 2133.2 was set since: it begins once more */
 			n = least(n, until(end, 0));
 	}
-	if (sn.chip_waits) {
+	if (sn.chip_waits && the_chip) {
 		int32_t in = (int32_t)(sn.chip_at - sn.clock), at = sn.h + in;
 
 		if (in < 8)
@@ -174,6 +172,7 @@ static int32_t quiet(int irq)
 	}
 	return n;
 }
+static int32_t quiet(int irq) { return quiet_but(irq, 1); }
 static void catch_up(int32_t n)
 {
 	for (; n > 0; n -= 1200)
@@ -201,54 +200,11 @@ static int may_run(void)
 	left = quiet(!(c->p & FI)) - LONGEST;
 	return left + NEAR >= longest_of[rd_page[at >> 13][at & 8191]];
 }
-static void from_raw(ref_t *c)
-{
-	unsigned m = st.t >> CPU_STRIDE & 3;
-
-	c->p = (uint8_t)(m << 4 | st.ifl | st.cf | st.nz >> 31 << 7 | st.vf >> 31 << 6 | (!st.nz || st.nz & 1) << 1);
-	c->a = (uint16_t)(m & 2 ? st.a | st.b : st.a);
-	c->x = (uint16_t)st.x;
-	c->y = (uint16_t)st.y;
-	c->s = (uint16_t)st.sp;
-	c->d = (uint16_t)st.d;
-	c->db = (uint8_t)(st.db >> 16);
-	c->pb = (uint8_t)st.pb;
-	c->pc = (uint16_t)(st.pc - st.pcb);
-}
-static void speed(uint32_t clocks)		/* of the memory that the program is in */
-{
-	st.spd = clocks;
-	st.c2 = 2 * clocks;			/* 2 bytes, 3 bytes, a byte and an idle cycle */
-	st.c3 = 3 * clocks;
-	st.ci = clocks + 6;
-	st.cd = st.c2 + st.pen + 8;		/* 2 bytes and 8 or 16 bits of the direct page */
-	st.cw = st.cd + 8;
-}
+static void from_raw(ref_t *c) { raw_get(&st, c); }
+static void speed(uint32_t clocks) { raw_speed(&st, clocks); }
 static void to_raw(void)
 {
-	const ref_t *c = &sn.cpu;
-	uint32_t e = map[((uint32_t)c->pb << 16 | c->pc) >> 13], wram = (uint32_t)(uintptr_t)sn.wram;
-
-	st.pc = (e & ~8191u) | (c->pc & 8191);
-	st.pcb = st.pc - c->pc;
-	st.jb = c->pc & 0x8000 ? st.pcb : 0;
-	st.pb = c->pb;
-	st.a = c->p & FM ? c->a & 0xff : c->a;
-	st.b = c->a & 0xff00;
-	st.x = c->x;
-	st.y = c->y;
-	st.sp = wram + c->s;
-	st.d = c->d;
-	st.dp = wram + c->d;
-	st.db = (uint32_t)c->db << 16;
-	st.nz = (c->p & FN ? 1u << 31 : 0) | (c->p & FZ ? 1 : 2);
-	st.vf = c->p & FV ? 1u << 31 : 0;
-	st.cf = c->p & FC;
-	st.ifl = c->p & FI;
-	st.pen = c->d & 0xff ? 6 : 0;
-	speed(e & 15);
-	st.mr = (uint32_t)(uintptr_t)map;
-	st.t = tables + (((c->p >> 4 & 3) | (c->d >= CPU_SLOW_D ? 4u : 0)) << CPU_STRIDE);
+	raw_put(&st, &sn.cpu, map, (uint32_t)(uintptr_t)sn.wram, tables);
 	st.cy = (uint32_t)left;
 	st.near = NEAR;
 	new_map = 0;
@@ -263,13 +219,30 @@ static struct {
 } asked;
 static uint32_t wai_at;			/* the last WAI that the assembly has left to C */
 
-/* a round takes so many clocks: how many rounds, in clocks, until something can be different? */
-static int32_t rounds(int32_t round, int sound)
+static struct dry_chip chip_said;	/* a place is 0 if there is none: 00:0000 is never the chip's */
+enum { SOUND = 1, THE_CHIP = 2 };
+/* A round takes so many clocks: how many rounds, in clocks, until something can be different?  whose: whom it asks.
+ * sn is up to date, and st.cy may be another one afterwards: a chip can put off its moment */
+static int32_t rounds(int32_t round, int whose)
 {
-	int32_t most = (int32_t)st.cy;
+	int32_t most, n = 1 << 30;
 
-	if (most >= round && sound) {			/* that is time with the pauses for the memory; they are at clock 532 or later */
-		int32_t n = (int32_t)apu_silent((uint32_t)most), end = sn.h + n;
+	if (whose & THE_CHIP && chip_said.n) {
+		int allowed = !(sn.cpu.p & FI);
+
+		n = least(quiet_but(allowed, 0), n);
+		n = n < round ? 0 : (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)n) - 1;
+		left = (nothing_waits() ? quiet(allowed) : 0) - LONGEST;
+		st.cy = (uint32_t)left;
+	}
+	most = (int32_t)st.cy;
+	if (most < round || n < round)
+		return 0;
+	/* this last: it runs ahead for so long, and nobody may say anything to it in that time */
+	if (whose & SOUND)
+		n = least(n, (int32_t)apu_silent((uint32_t)least(most, n)));
+	if (n < most + 1000) {				/* that is time with the pauses for the memory; they are at clock 532 or later */
+		int32_t end = sn.h + n;
 
 		most = least(most, n - 40 * ((end >= 532 ? (end - 532) / 1360 + 1 : 0) - (sn.h >= sn.refresh)));
 	}
@@ -290,22 +263,25 @@ static int32_t round_now(const ref_t *c)
 	const struct pages pages = { rd_page, wr_page, page_mask, page_clocks };
 
 	apu_read(0);
-	return cpu_round(c, &pages);
+	return cpu_round(c, &pages, &chip_said);
 }
-/* The instruction at st.pc has asked the port at a, and got this.  before: st.cy without the access.  If the program
+/* The instruction at st.pc has asked the port at a, or the chip, and got this.  before: st.cy without the access.  If the program
  * does nothing but ask again and again, many rounds are over at once. */
 static void waits(uint32_t a, unsigned n, const uint8_t *got, int32_t before)
 {
 	const uint8_t *op = (const uint8_t *)(uintptr_t)st.pc;
-	int sound = (a & 0xffff) != 0x4210, length = asks(op[0]);
+	int sound = (a & 0xffc0) == 0x2140, the_chip = !sound && (a & 0xffff) != 0x4210, length = asks(op[0]);
+	int32_t over = 0;
 	uint32_t both = got[0] | (n == 2 ? (uint32_t)got[1] << 8 : 0);
 
 	if (sound && got[0] != sn.apu.out[a & 3])
 		asked.pc = 0;				/* it will be another value the next time */
 	else if (length && op[length + 1] == (uint8_t)(-2 - length) && (op[length] & 0x1f) == 0x10) {
 		/* it asks and jumps back, nothing else: the time since the last one says that nothing was in between */
+		for (chip_said.n = 0; the_chip && chip_said.n < n; chip_said.n++)
+			chip_said.used[chip_said.n] = (chip_byte_t){ a + chip_said.n, got[chip_said.n] };
 		if (st.pc == asked.pc && both == asked.got && asked.cy - before == (int32_t)(st.spd * (unsigned)(length + 2)) + 6)
-			st.cy -= (uint32_t)rounds(asked.cy - before + 6 * (int32_t)n, sound);
+			over = rounds(asked.cy - before + (int32_t)(n * clocks(a)), the_chip ? THE_CHIP : sound);
 	} else if (st.pc > asked.pc)
 		;
 	else if (asked.not_now)
@@ -317,11 +293,12 @@ static void waits(uint32_t a, unsigned n, const uint8_t *got, int32_t before)
 		from_raw(&c);
 		round = round_now(&c);
 		if (round)
-			st.cy -= (uint32_t)rounds(round, 1);
+			over = rounds(round, SOUND | THE_CHIP);
 		else
 			asked.not_now = 60;
 		asked.again = 0;
 	}
+	st.cy -= (uint32_t)over;
 	asked.pc = st.pc;
 	asked.got = both;
 	asked.cy = (int32_t)st.cy;
@@ -390,57 +367,10 @@ static int idle_wai(void)
 	if (at != was || !irq_waits() || !rd_page[at >> 13] || rd_page[at >> 13][at & 8191] != 0xcb || !(round = round_now(&sn.cpu)))
 		return 0;
 	st.cy = (uint32_t)left;
-	catch_up(rounds(round, 1));
+	catch_up(rounds(round, SOUND | THE_CHIP));
 	return 1;
 }
-/* A loop of two instructions that only waits for a place in memory: LDA LDX LDY CMP CPX CPY BIT, and a branch back to it.
- * Nobody can write there before something happens.  If the registers are as such a round leaves them, all rounds until
- * then are over at once: their clocks are taken from st.cy. */
-static void spin(void)
-{
-	const uint8_t *op = (const uint8_t *)(uintptr_t)st.pc;
-	unsigned o = op[0], length, wide, r, clocks = st.c2 + 6 + st.pen, flags = (st.nz >> 31) << 1 | (!st.nz || st.nz & 1);
-	uint32_t v, e, is = flags | st.cf << 2, a;
-
-	if (((o & 0x1f) == 0x10 || o == 0x80) && op[1] >= 0xfa && op[1] <= 0xfc) {	/* it is at the branch */
-		op += (int)op[1] - 254;
-		o = op[0];
-	}
-	switch (o) {
-	case 0xa5: case 0xc5: case 0x24: case 0xa6: case 0xa4: case 0xe4: case 0xc4: length = 2; break;
-	case 0xad: case 0xcd: case 0x2c: case 0xae: case 0xac: case 0xec: case 0xcc: length = 3; break;
-	case 0xaf: case 0xcf: length = 4; break;
-	default: return;
-	}
-	if (op[length + 1] != 254 - length || (op[length] & 0x1f) != 0x10)
-		return;
-	wide = !((st.t >> CPU_STRIDE) & (o & 1 || (o & 0xf7) == 0x24 ? 2 : 1));
-	a = length == 2 ? st.d + op[1] : op[1] | (uint32_t)op[2] << 8 | (length == 3 ? st.db : (uint32_t)op[3] << 16);
-	e = map[a >> 13 & 2047];
-	if (!e || (a & 0x1fff) == 0x1fff)
-		return;
-	v = *(const uint8_t *)(uintptr_t)((e & ~8191u) + (a & 0x1fff));
-	if (wide)
-		v |= (uint32_t)*(const uint8_t *)(uintptr_t)((e & ~8191u) + (a & 0x1fff) + 1) << 8;
-	clocks += (e & 15) << wide;
-	if (length > 2)
-		clocks += (length - 2) * st.spd - st.pen;
-	clocks += st.c2;
-	r = o & 1 || (o & 0xf7) == 0x24 ? st.a : (o & 0xf) == 6 || (o & 0xf) == 0xe || o == 0xe4 || o == 0xec ? st.x : st.y;
-	if ((o & 0xf7) == 0x24) {			/* BIT */
-		if ((v >> (wide ? 15 : 7) & 1) != st.nz >> 31 || (v >> (wide ? 14 : 6) & 1) != st.vf >> 31 || (!(v & r)) != (flags & 1))
-			return;
-	} else if (o >= 0xc0) {				/* a comparison */
-		uint32_t d = r - v;
-
-		if (((d >> (wide ? 15 : 7) & 1) << 1 | !(d & (wide ? 0xffff : 0xff)) | (r >= v) << 2) != is)
-			return;
-	} else if (r != v || ((v >> (wide ? 15 : 7) & 1) << 1 | !v) != flags)
-		return;
-	o = op[length];
-	if ((o >> 6 == 0 ? st.nz >> 31 : o >> 6 == 1 ? st.vf >> 31 : o >> 6 == 2 ? st.cf : flags & 1) == (o >> 5 & 1) && (int32_t)st.cy > (int32_t)clocks)
-		st.cy -= (uint32_t)((int32_t)st.cy - (int32_t)st.cy % (int32_t)clocks);
-}
+static void spin(void) { raw_spin(&st, map); }
 
 /* The length of each cycle of the instruction at op, if it is a simple one that writes nothing and only reads plain
  * memory; else 0.  modes: the number of its table.  Gives how many cycles. */
@@ -607,7 +537,17 @@ static uint32_t in(uint32_t a, unsigned n)
 	if (n == 2)
 		none[to + 1] = bus_read(second(a));
 	after(a, n, touches(a & 0xffff, n, 0x4210, 0x4211));
-	if (!(a & 0x400000) && ((a & 0xffc0) == 0x2140 || (a & 0xffff) == 0x4210))
+	if (chip && chip->silent && !rd_page[a >> 13] && (a & 0x400000 || !((a & 0xff00) == 0x2100 || (a & 0xfc00) == 0x4000))) {
+		for (unsigned i = 0; i < n; i++) {
+			unsigned k = 0;
+
+			while (k < 4 && chip_said.said[k].a != a + i)
+				k++;
+			chip_said.said[k < 4 ? k : chip_said.last++ & 3] = (chip_byte_t){ a + i, none[to + i] };
+		}
+		if (!new_map)
+			waits(a, n, none + to, cy);
+	} else if (!(a & 0x400000) && ((a & 0xffc0) == 0x2140 || (a & 0xffff) == 0x4210))
 		waits(a, n, none + to, cy);
 	return (uint32_t)(uintptr_t)none;	/* and no clocks: they are counted already */
 }

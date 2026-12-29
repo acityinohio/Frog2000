@@ -219,11 +219,12 @@ bool retro_unserialize(const void *from, size_t n)
 	return true;
 }
 
+static size_t clock_size(void) { return chip && !cart.no_clock ? chip->clock_size : 0; }
 void *retro_get_memory_data(unsigned id)
 {
 	switch (rom ? id : ~0u) {
 	case RETRO_MEMORY_SAVE_RAM: return cart.sram_size ? sn.sram : NULL;
-	case RETRO_MEMORY_RTC: return chip && chip->clock_size ? sn.chip + chip->clock_at : NULL;
+	case RETRO_MEMORY_RTC: return clock_size() ? sn.chip + chip->clock_at : NULL;
 	case RETRO_MEMORY_SYSTEM_RAM: return sn.wram;
 	case RETRO_MEMORY_VIDEO_RAM: return sn.vram;
 	default: return NULL;
@@ -233,7 +234,7 @@ size_t retro_get_memory_size(unsigned id)
 {
 	switch (rom ? id : ~0u) {
 	case RETRO_MEMORY_SAVE_RAM: return cart.sram_size;
-	case RETRO_MEMORY_RTC: return chip ? chip->clock_size : 0;
+	case RETRO_MEMORY_RTC: return clock_size();
 	case RETRO_MEMORY_SYSTEM_RAM: return sizeof(sn.wram);
 	case RETRO_MEMORY_VIDEO_RAM: return sizeof(sn.vram);
 	default: return 0;
