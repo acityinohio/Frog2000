@@ -39,6 +39,9 @@
  *       allows.  "host: f=<frame> t_us=<t>" marks every wake.
  *   FROG_LAUNCHER_FIXED60=1  pacing reference: the loop stays ACTIVE (wakes
  *       every frame, as before the idle pacing); tests compare against it.
+ *   FROG_LAUNCHER_WRITE_US=<us>  virtual clock: the child that writes the
+ *       identity cache counts as busy for so long (default 0: done at the
+ *       next look, whatever the host's disk does).
  *   FROG_LAUNCHER_UNIT=marquee  no launcher run: check ui_marquee_next()
  *       against a brute-force scan of ui_marquee_px() (unit_marquee below),
  *       print "unit marquee: PASS|FAIL ..." and exit 0 or 1.
@@ -314,6 +317,13 @@ static uint64_t vnow = 1000000;
 int host_vclock(void)
 {
 	return vclock;
+}
+
+uint64_t host_write_us(void)
+{
+	const char *s = getenv("FROG_LAUNCHER_WRITE_US");
+
+	return s ? strtoull(s, NULL, 10) : 0;
 }
 
 int host_fixed60(void)

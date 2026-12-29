@@ -5,7 +5,8 @@
  * Memory: everything the launcher keeps is fixed at start-up (NOMMU: no
  * heap growth while it stays resident under a player).  The game list is
  * a static table plus a static string pool, the box-art cache one arena of
- * L_ART_SLOTS slots allocated once by art_init().  The only allocations
+ * L_ART_SLOTS slots allocated once by art_init(), the identity cache's writer
+ * a buffer and a stack allocated once by ident_init().  The only allocations
  * after start-up are the transient ones inside frog_image_load_fit() (the
  * file and the decoded image, freed before it returns), inside the ROM
  * identification's zip reads (ident.c: the zip directory, a small zipped
@@ -222,10 +223,15 @@ int ident_pack_image(const glist_t *l, int i, const frog_pak_t **pak);
 int ident_pack_no(const frog_pak_t *pak);  /* 0, or 1: the sibling system's */
 /* canonical No-Intro name of a KNOWN game (for tags); 0 or -errno */
 int ident_name(const glist_t *l, int i, char *out, size_t n);
-/* write the identity cache if it changed (A/B, power-cut safe); returns
- * 0, 1 when written, or a negative errno */
+void ident_init(void);                    /* once, at the start */
+/* Write the identity cache if it changed (A/B, power-cut safe).  A child does
+ * it: this returns at once, 1 when it was started (or, without a child,
+ * written), 0 when there is nothing to do or the last one still runs (then
+ * ident_dirty() stays), or a negative errno. */
 int ident_flush(const glist_t *l);
 int ident_dirty(void);
+int ident_writing(void);                  /* 1 while the child writes */
+int ident_write_wait(void);               /* until it is done; 0 or -errno */
 void art_stats(unsigned *decodes, unsigned *evictions, unsigned *used);
 
 /* uidat.c: ui.dat cursor memory (A/B container, kind UI) */
@@ -286,6 +292,7 @@ void host_init(void);
 int host_vclock(void);
 uint64_t host_now(void);
 void host_set_now(uint64_t t);
+uint64_t host_write_us(void); /* FROG_LAUNCHER_WRITE_US: how long the cache's writer runs */
 int host_fixed60(void); /* FROG_LAUNCHER_FIXED60=1: the pre-idle 60 Hz loop */
 void host_frame_begin(uint64_t frame);
 int host_frame_end(uint64_t frame, const frog_canvas_t *c); /* 1: quit */
