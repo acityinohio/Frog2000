@@ -23,20 +23,29 @@ export FROG2000_OUT="${FROG2000_OUT:-$FROG2000/build/out}" JOBS="${JOBS:-$(nproc
 export QEMU="${QEMU:-${FROG2000_WORK:-$FROG2000/build/in}/qemu-user/inst/bin/qemu-mipsel}"
 command -v "$QEMU" > /dev/null || { echo "quick-gates.sh: no $QEMU (tools/fetch.sh --qemu, or set QEMU)" >&2; exit 2; }
 [ -d "$FROG2000/build/roms/gb" ] || { echo "quick-gates.sh: no free games (tools/fetch.sh --tests)" >&2; exit 2; }
-[ $# -gt 0 ] || set -- gambatte quicknes picodrive pce_fast snes9x2005
+[ $# -gt 0 ] || set -- picodrive gambatte quicknes snes9x2005 pce_fast
 L=$FROG2000_OUT/gates
 mkdir -p "$L"
 bad=0
 
+# Two cores at a time, each with half of the processors; the lines of a core come when it is done.
+if [ $# -gt 1 ] && [ "$JOBS" -ge 4 ]; then
+	# shellcheck disable=SC2016
+	printf '%s\n' "$@" | JOBS=$((JOBS / 2)) xargs -n 1 -P 2 sh -c 'x=$(sh "$0" "$1" 2>&1); r=$?; echo "$x" | grep -v "^quick gates:"; exit $r' "$0" || bad=1
+	[ $bad = 0 ] && echo "quick gates: PASS" || echo "quick gates: FAIL"
+	exit $bad
+fi
+
 try() { # NAME COMMAND...
-	n=$1 t=$(date +%s)
+	n=$1 began=$(date +%s)
 	shift
 	if "$@" > "$L/$n.log" 2>&1; then r=PASS; else r=FAIL bad=1; fi
-	echo "$r $n ($(($(date +%s) - t)) s)"
+	echo "$r $n ($(($(date +%s) - began)) s)"
 	[ $r = PASS ] || tail -n 25 "$L/$n.log"
 }
 both() { # CORE: the original and the one we ship
-	try "$1-build" sh -c 'BASELINE=1 sh "$1" && sh "$1"' - "$FROG2000/cores/$1/build.sh"
+	# at once: most of it is waiting for one large file each
+	try "$1-build" sh -c 'BASELINE=1 sh "$1" & sh "$1"; r=$?; wait $! && exit $r' - "$FROG2000/cores/$1/build.sh"
 }
 
 for c in "$@"; do
