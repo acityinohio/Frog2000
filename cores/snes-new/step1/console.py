@@ -9,7 +9,7 @@ RECORDS and PROGRAMS as for speed.py.  RESULTS is the file that the benchmark wr
 (docs/hardware.md, loads and stores apart) counts the same objects, linked for qemu-mipsel.
 The card holds memory of games: it is for the person who tries it, not for the repository.
 """
-import concurrent.futures, os, re, shutil, subprocess, sys
+import concurrent.futures, os, re, shutil, subprocess, sys, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOP = os.path.abspath(HERE + '/../../..')
@@ -31,7 +31,7 @@ def card(rec, roms, to):
     subprocess.run(['sh', HERE + '/console.sh'], check=True)
     for d in ('bin', 'step1'):
         os.makedirs(f'{to}/bench/{d}', exist_ok=True)
-    for p in ('65816', 'picture'):
+    for p in ('65816', 'picture', 'cache'):
         shutil.copy(f'{OUT}/snes-step1-{p}', f'{to}/bench/bin/')
     for s, rom in SCENES.items():
         shutil.copy(f'{rec}/{s}.rec', f'{to}/bench/step1/')
@@ -40,6 +40,7 @@ def card(rec, roms, to):
         f.write('# Speed test of the design for a new Super NES core. No button is needed.\n#!timeout=120\n')
         for p, s in JOBS:
             f.write(f'snes-step1-{p} ' + (f'step1/{SCENES[s]} /mnt/sd/bench/step1/{s}.rec\n' if p == '65816' else f'step1/{s}.rec\n'))
+        f.write('snes-step1-cache step1/bucket.smc\n')
 
 
 def model(job, rec, roms):
@@ -105,6 +106,16 @@ def compare(rec, roms, results):
         if (p, 'empty') in total:
             e, w = total[p, 'empty'], total[p, 'warm']
             print('%-8s %-13s | %8.2f %6.2f %+5.0f%% | %8.2f %6.2f %+5.0f%% |' % (p, 'sum', *e, 100 * (e[0] / e[1] - 1), *w, 100 * (w[0] / w[1] - 1)))
+    text = open(results, errors='replace').read()
+    for name, crc in sorted(set(re.findall(r'^step1 file=(\S+) bytes=\d+ crc=(\w+)', text, re.M))):
+        n = os.path.basename(name)
+        good = zlib.crc32(open((rec if n.endswith('.rec') else roms) + '/' + n, 'rb').read())
+        if int(crc, 16) != good:
+            print(f'{n}: read wrong from the card, crc {crc}, should be {good:08x}')
+            bad += 1
+    for l in re.findall(r'^step1 (?:wrong pass=0|cache) .*', text, re.M):
+        if 'cache' in l or not re.search('jet-fly|quest-play', text[:text.index(l)].rsplit('## job', 1)[-1]):     # known to differ
+            print(l)
     return bad != 0
 
 

@@ -32,3 +32,8 @@ for job in "65816 $HERE/play.c $OUT/obj/cpu65816.S" "picture $HERE/paint.c $HERE
 	# the same objects for qemu-mipsel, which cannot start the program above
 	"${X}gcc" $FLAGS -static -no-pie "$OUT/obj/$1.o" "$OUT/obj/$1-asm.o" -o "$OUT/obj/$1"
 done
+# shellcheck disable=SC2086
+"${X}gcc" $FLAGS -Wall -Wextra -c "$HERE/cache.c" -o "$OUT/obj/cache.o"
+"${X}gcc" -nostartfiles -static -Wl,-pie -Wl,--no-dynamic-linker -Wl,-z,text \
+	"$S/rcrt1.o" "$S/crti.o" "$L/crtbeginS.o" "$OUT/obj/cache.o" -lc "$L/crtendS.o" "$S/crtn.o" -o "$OUT/snes-step1-cache"
+"$TOP/tools/audit.sh" "$OUT/snes-step1-cache"

@@ -49,6 +49,10 @@ int main(int n, char **v)
 	fseek(f, 0, SEEK_END); filelen = ftell(f); rewind(f);
 	file = aligned((size_t)filelen + 16, 16);
 	if (fread(file, 1, (size_t)filelen, f) != (size_t)filelen) return 2;
+#ifdef CONSOLE
+	file_sum(v[1], file, (size_t)filelen);
+	int told = 0;
+#endif
 	ppu0 = block("PPU0", &len); w = block("PPUW", &nw); fr = block("FRAM", &nfr); pict = block("PICT", &len);
 	end = w + nw / 4;
 	nfr /= 12;
@@ -116,7 +120,14 @@ int main(int n, char **v)
 		if (pict[0] == 256) {
 			const uint16_t *p = (const uint16_t *)(const void *)(pict + 2);
 
-			for (uint32_t k = 0; k < 256 * pict[1]; k++) if ((p[k] ^ P.fb[k]) & 0xffdf && !bad++) first = k;
+			for (uint32_t k = 0; k < 256 * pict[1]; k++) if ((p[k] ^ P.fb[k]) & 0xffdf) {
+				if (!bad++) first = k;
+#ifdef CONSOLE
+				if (told++ < 16)
+					printf("step1 wrong pass=%d frame=%u pixel=%u drawn=%04x recorded=%04x file_offset=%lx at=%lx\n", pass, i, k, P.fb[k], p[k],
+					       (unsigned long)((const uint8_t *)(p + k) - file), (unsigned long)(uintptr_t)(p + k));
+#endif
+			}
 			if (bad && !quiet) printf("frame %u: %u pixels differ, first at %u,%u: %04x, recorded %04x\n", i, bad, first % 256, first / 256, P.fb[first], p[first]);
 			bad_all += bad;
 		} else bad_all++;
@@ -125,6 +136,12 @@ int main(int n, char **v)
 	printf("%s: %u pixels differ\n", v[1], bad_all);
 #ifdef CONSOLE
 	report_pass("picture", pass, first_call, 2, nfr);
+	}
+	{				/* once more from the card or from the system's memory: the same? */
+		uint8_t *again = malloc((size_t)filelen);
+
+		rewind(f);
+		if (again && fread(again, 1, (size_t)filelen, f) == (size_t)filelen) file_sum(v[1], again, (size_t)filelen);
 	}
 	report();
 	return 0;	/* two scenes are known to differ; the number above must be the one from the computer */

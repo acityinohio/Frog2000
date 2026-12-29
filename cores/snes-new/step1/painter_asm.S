@@ -440,14 +440,15 @@ mix_add:
 	xor	$14, $14, $2
 	.size	mix_add, .-mix_add
 
-/* mix_add_all(main, sub, pairs): the same where everything of the main screen takes part; the sum goes to main */
+/* mix_add_all(main, sub, to, pairs): the same where everything of the main screen takes part */
 .macro sum2 o
 	lw	$2, \o($4)
 	lw	$3, \o($5)
 	and	$3, $3, $11
-	beqz	$3, 2f			/* nothing to add */
-	xor	$13, $2, $3
-	beqz	$2, 3f			/* or nothing to add to: the sum is the sub screen */
+	xor	$13, $2, $3		/* already the sum if one of them is 0 */
+	beqz	$3, 3f			/* nothing to add */
+	nop
+	beqz	$2, 3f			/* or nothing to add to */
 	and	$14, $2, $3
 	and	$15, $13, $9
 	xor	$13, $13, $15
@@ -461,8 +462,7 @@ mix_add:
 	or	$14, $14, $13
 	subu	$13, $13, $15
 	or	$13, $14, $13
-3:	sw	$13, \o($4)
-2:
+3:	sw	$13, \o($6)
 .endm
 	.p2align 4
 	.globl	mix_add_all
@@ -478,9 +478,10 @@ mix_add_all:
 	sum2	4
 	sum2	8
 	sum2	12
-	addiu	$6, $6, -4
+	addiu	$7, $7, -4
 	addiu	$4, $4, 16
-	bnez	$6, 1b
+	addiu	$6, $6, 16
+	bnez	$7, 1b
 	addiu	$5, $5, 16
 	jr	$31
 	nop

@@ -11,6 +11,7 @@
  */
 #include <stdio.h>
 #include "glue.h"
+#include "console.h"
 
 typedef struct { const uint32_t *p; uint32_t n; } block_t;
 static uint8_t *file;
@@ -43,6 +44,9 @@ static uint8_t *slurp(const char *name, long *n, size_t al)
 	p = aligned((size_t)*n + 16, al);
 	if (fread(p, 1, (size_t)*n, f) != (size_t)*n) exit(2);
 	fclose(f);
+#ifdef CONSOLE
+	file_sum(name, p, (size_t)*n);
+#endif
 	return p;
 }
 
@@ -111,7 +115,6 @@ static void io_write(uint32_t a, uint8_t v, unsigned *k)
 		set_map();
 	}
 }
-#include "console.h"
 /* "cold": between two frames all of both caches is lost, as if the rest of the machine had used them */
 static int cold;
 static void frame_mark(void)

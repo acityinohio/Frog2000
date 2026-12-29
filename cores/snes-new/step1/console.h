@@ -25,6 +25,18 @@ static long between(unsigned k)		/* from call k to call k + 1, in ns; no frame t
 	return (when[k + 1].tv_sec - when[k].tv_sec) * 1000000000l + when[k + 1].tv_nsec - when[k].tv_nsec;
 }
 /* one pass is over: frame k lies between call first + k * step and the next one */
+/* what was read from the card, to compare with the computer's copy */
+static void file_sum(const char *name, const uint8_t *p, size_t n)
+{
+	uint32_t t[256], c = ~0u;
+
+	for (uint32_t i = 0; i < 256; i++) {
+		t[i] = i;
+		for (int k = 0; k < 8; k++) t[i] = t[i] >> 1 ^ (t[i] & 1 ? 0xedb88320 : 0);
+	}
+	for (size_t i = 0; i < n; i++) c = c >> 8 ^ t[(c ^ p[i]) & 255];
+	printf("step1 file=%s bytes=%lu crc=%08x at=%lx\n", name, (unsigned long)n, (unsigned)~c, (unsigned long)(uintptr_t)p);
+}
 static double cold_us;
 static unsigned cold_frames;
 static void report_pass(const char *piece, int pass, unsigned first, unsigned step, unsigned frames)
