@@ -9,11 +9,10 @@
 #   output hashing excluded), as in tools/qbench.sh.
 #   PLUGIN=insn (default)  tests/tcg/plugins/libinsn.so inline counter, every
 #                          ROM (ROMS=regex to filter).
-#   PLUGIN=cache           contrib/plugins/libcache.so with the HC15xx L1
-#                          (I and D 32 KiB, 2-way, 32 B lines, LRU) on the
+#   PLUGIN=cache           contrib/plugins/libcache.so with the caches of
+#                          tools/costmodel.sh on the
 #                          homebrew and gsu/ ROMs by default; adds D/I misses
-#                          and the device estimate
-#                          cycles = 2.6*insns + 147*Dmiss + 25*Imiss.
+#                          and its device estimate in cycles.
 #   Windows W+N unless WARMUP/FRAMES are set: the research windows homebrew
 #   300+300, gsu_alu/gsu_plot 30+120, gsu mixes 10+60; pl/CHIP/GSU demos
 #   60+60 (they draw continuously from the start and are the slowest ROMs);
@@ -28,10 +27,11 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
 QEMU=${QEMU:-$WORK/qemu-user/inst/bin/qemu-mipsel}
 PLUGIN=${PLUGIN:-insn}
+. "$FROG2000/tools/costmodel.sh"
 case $PLUGIN in
 insn)  PL="$WORK/qemu-user/qemu-10.2.2/build/tests/tcg/plugins/libinsn.so,inline=on"
        RX=${ROMS:-.} ;;
-cache) PL="$WORK/qemu-user/qemu-10.2.2/build/contrib/plugins/libcache.so,dcachesize=32768,dassoc=2,dblksize=32,icachesize=32768,iassoc=2,iblksize=32,evict=lru,limit=0"
+cache) PL="$WORK/qemu-user/qemu-10.2.2/build/contrib/plugins/libcache.so,$COST_CACHE,limit=0"
        RX=${ROMS:-^(homebrew|gsu)/} ;;
 *) echo "PLUGIN must be insn or cache" >&2; exit 2 ;;
 esac
@@ -72,13 +72,13 @@ for NAME in "$@"; do
 			echo "$a|$b" | awk -F"|" -v k="$0" -v w="$2" -v n="$3" "{
 				split(\$1,x,\" \"); split(\$2,y,\" \");
 				i=(y[5]-x[5])/n; da=(y[2]-x[2])/n; dm=(y[3]-x[3])/n; im=(y[6]-x[6])/n;
-				printf \"%s %d %d %.0f %.0f %.0f %.0f %.0f\n\", k, w, n, i, da, dm, im, 2.6*i+147*dm+25*im }" > "$W/$k.row"
+				printf \"%s %d %d %.0f %.0f %.0f %.0f %.0f\n\", k, w, n, i, da, dm, im, ENVIRON[\"COST_I\"] * i + ENVIRON[\"COST_D\"] * dm + ENVIRON[\"COST_M\"] * im }" > "$W/$k.row"
 		fi
 		rm -f "$W/$k".*.plug'
 	T=$OUT/snes/insns/$NAME.$PLUGIN.txt
 	{
 		if [ "$PLUGIN" = insn ]; then echo "# key warmup frames insns/frame  (libinsn inline, qemu -cpu 24Kc, $BIN)"
-		else echo "# key warmup frames insns/frame dacc/frame dmiss/frame imiss/frame cycles/frame  (libcache HC15xx L1; cycles=2.6*insns+147*Dmiss+25*Imiss; $BIN)"; fi
+		else echo "# key warmup frames insns/frame dacc/frame dmiss/frame imiss/frame cycles/frame  (libcache; $COST_TEXT; $BIN)"; fi
 		cat "$W"/*.row | LC_ALL=C sort
 	} > "$T"
 	echo "$NAME: $(grep -vc '^#' "$T") ROMs ($(grep -c FAIL "$T" || true) failed), $(( $(date +%s) - t0 )) s -> $T"

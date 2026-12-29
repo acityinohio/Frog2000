@@ -17,7 +17,7 @@ QB=$FROG2000/tools/qbench.sh
 o=$OUT/launcher/packbench.txt.tmp
 est() { sed -n 's/.*insns\/frame=\([0-9]*\).*dmiss\/frame=\([0-9-]*\).*est_ms\/frame=\([0-9.]*\).*/insns\/frame=\1 dmiss\/frame=\2 est_ms\/frame=\3/p' | head -n 1; }
 {
-echo "packbench (launcher/test/packbench.c) under tools/qbench.sh (qemu-user cache model, 918 MHz, miss penalty 60), CPU only (SD read time not modelled)"
+echo "packbench (launcher/test/packbench.c) under tools/qbench.sh (tools/costmodel.sh), CPU only (SD read time not modelled)"
 echo "art-pack decode, one 144x192 image per frame (frog_pak_decode: pread blob + CRC + inflate + palette):"
 for s in gb nes snes genesis sms gg pce; do
 	printf '%-8s %s\n' "$s:" "$(WARMUP=20 FRAMES=200 "$QB" "$PB" "$A/art/$s.pak" | est)"

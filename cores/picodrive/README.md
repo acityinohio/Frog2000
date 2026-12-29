@@ -103,9 +103,30 @@ ROMS="..." test/speed.sh picodrive-frog2000 picodrive-base
 
 ## Speed
 
-Measured on qemu 24Kc + libcache, warmup 300, 1200 frames. Modelled cycles,
-base to Frog2000, are -3.4% (dragons_castle_witch) to -12.7% (bad_apple). A
-frame that the frontend hides costs another 30-45% less.
+Milliseconds for a frame, **from the model** (`test/speed.sh`, warmup 300,
+1200 frames, the core alone), base to Frog2000:
+
+| ROM | Base | Frog2000 | Change |
+|---|--:|--:|--:|
+| miniplanets_remix_rev04 | 8.41 | 7.34 | -13% |
+| dragons_castle_witch | 7.59 | 6.67 | -12% |
+| sgdk_cube3d | 6.78 | 6.14 | -10% |
+
+A frame that the frontend hides costs 24 to 33 % less (`test/avcost.sh`, warmup 300, 600 frames).
+
+What each choice saves, from the model with loads and stores apart (docs/hardware.md):
+21 free games, 120 frames each, the mean of 8 places in the cache, without the
+section order. The error is that of the mean over the places.
+
+| Build | Change of the time | From game to game |
+|---|--:|--:|
+| all of it, shipped | 6.39 ms | |
+| without `FROGOS_FAST_FINAL` | +7.2 % (0.7) | +3 to +14 % |
+| `-O2` for `-O3` | +1.8 % (0.8) | -8 to +9 % |
+| `-Os` for `-O3` | +8.0 % (1.4) | -4 to +19 % |
+
+The two changes that were tried and not kept (above) were judged with the old,
+wrong cache sizes and were not measured again.
 
 ## I-cache order (round 4, performance pass 4, lever P5.5)
 

@@ -5,9 +5,7 @@
 #   Deterministic per-frame CPU cost of the player's bench mode (docs/design.md
 #   §6.10: retro_run, present, audio resample, both output hashes) against
 #   the headless frogbench of the same core archive, under the HC15xx cache
-#   model (tools/qbench.sh: libcache with the L1 geometry; cycles =
-#   2.6 insns + 147 D-miss + 25 I-miss, ms at 918 MHz, the usual cost
-#   model).  Each side runs twice (WARMUP+FRAMES and WARMUP+0 frames) and
+#   model (tools/costmodel.sh, as tools/qbench.sh).  Each side runs twice (WARMUP+FRAMES and WARMUP+0 frames) and
 #   the runs are subtracted, so load and warm-up are excluded.  Every run
 #   goes through qemu-mipsel-gate (deterministic: empty environment, stepped
 #   clock, fixed AT_RANDOM).
@@ -20,8 +18,7 @@
 #   player's CPU work.  FROG_HOST_HANG_S=3600: the hang watchdog's alarm is
 #   wall-clock time and the cache model is slow (60 SNES frames can take
 #   more than the default 5 s on a loaded host).
-#   An old cost model (2.6 / 147 / 25), kept for comparing two builds with
-#   earlier tables of the same script.  The figures in the README and in
+#   The figures in the README and in
 #   docs/design.md 6.11 / 7.1 are not from here: SNES core and player link use the
 #   4-term model of cores/snes9x2005/layout/retrain/run.sh, the screen paths
 #   test/qemu/s17_cost.py.
@@ -55,7 +52,8 @@ case $ROM in *.gbc) SYS=gbc ;; esac
 for f in "$PLAYER" "$FB" "$QG" "$PLUG" "$ROM"; do
 	[ -e "$f" ] || { echo "qcost.sh: missing $f" >&2; exit 1; }
 done
-PARGS="dcachesize=32768,dassoc=2,dblksize=32,icachesize=32768,iassoc=2,iblksize=32,evict=lru,limit=0"
+. "$FROG2000/tools/costmodel.sh"
+PARGS="$COST_CACHE,limit=0"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/sys"
@@ -87,7 +85,7 @@ delta() { # a b -> insns dmiss imiss ms
 	echo "$(sumrow "$1")|$(sumrow "$2")" | awk -F'|' -v N="$FRAMES" '{
 		split($1,x," "); split($2,y," ");
 		ins=(y[5]-x[5])/N; dm=(y[3]-x[3])/N; im=(y[6]-x[6])/N;
-		printf "%.0f %.1f %.1f %.4f", ins, dm, im, (2.6*ins+147*dm+25*im)/918000 }'
+		printf "%.0f %.1f %.1f %.4f", ins, dm, im, (ENVIRON["COST_I"] * ins + ENVIRON["COST_D"] * dm + ENVIRON["COST_M"] * im)/(ENVIRON["COST_MHZ"]*1000) }'
 }
 P=$(delta "$T/pa.plugin" "$T/pb.plugin")
 H=$(delta "$T/ha.plugin" "$T/hb.plugin")
