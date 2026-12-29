@@ -18,6 +18,7 @@
  * - The byte behind STOP is not done: R15 is behind it already when the chip is set going again through 3030.
  * - A byte from ROM or RAM takes 3 cycles at 10.7 MHz and 5 at 21.4 MHz, whoever asks for it.  A line of the cache is
  *   always filled as a whole; an instruction that is done while that goes on takes no time of its own.
+ * - R14 written while the byte of the last one is on its way: the ROM is asked anew, and that takes the full time again.
  * - The dots that are collected go to the RAM together, and what reads the RAM after that already sees them.  Where they
  *   go is worked out then, with 3038 as it is then.
  * - R0 to R15, PBR and the cache cannot be written while the chip runs.  Read, they give what is in them.  The flags in
@@ -103,16 +104,30 @@ static int inside(uint16_t a) { return (uint16_t)(a - fx.cbr) < 512; }
 /* The time for the byte at fx.at.  A line of the cache is filled as a whole, and paid for then.  Outside of the cache
  * the rest of the 16 bytes is paid for at once, too, and what is not used of it given back: nobody can see the
  * difference, but the fast version has less to do */
+static void give_back(unsigned bytes)		/* what is paid for, but these */
+{
+	if (fx.paid > bytes) {
+		now -= (int32_t)(fx.paid - bytes) * (a_byte() - 1);
+		fx.paid = (uint8_t)bytes;
+	}
+}
+static int paid_here(void)			/* 1: that is the byte behind a jump */
+{
+	return !inside(fx.at) && (fx.paid == 1 || (fx.paid && (fx.at & 15) == 16 - fx.paid));
+}
 static void pay(void)
 {
 	unsigned line = fx.at >> 4 & 31;
 
 	outside = !inside(fx.at);
-	if (outside ? !fx.paid || (fx.at & 15) != 16 - fx.paid : !(fx.lines >> line & 1)) {
-		now = later(now, (fx.pbr & 0x7f) < 0x60 ? rom_free : ram_free);
-		fx.paid = outside ? 16 - (fx.at & 15) : 0;
-		now += (outside ? fx.paid : 16) * (a_byte() - 1);
-		if (!outside) {
+	if (!paid_here()) {
+		give_back(0);
+		if (outside || !(fx.lines >> line & 1)) {
+			now = later(now, (fx.pbr & 0x7f) < 0x60 ? rom_free : ram_free);
+			fx.paid = outside ? 16 - (fx.at & 15) : 0;
+			now += (outside ? fx.paid : 16) * (a_byte() - 1);
+		}
+		if (!outside && !(fx.lines >> line & 1)) {
 			for (unsigned k = 0; k < 16; k++)
 				fx.cache[line << 4 | k] = code((uint16_t)((fx.at & 0xfff0) | k));
 			fx.lines |= 1u << line;
@@ -122,17 +137,11 @@ static void pay(void)
 	fx.paid -= (uint8_t)outside;
 	now++;
 }
-static void give_back(unsigned bytes)		/* what is paid for, but these */
-{
-	if (fx.paid > bytes) {
-		now -= (int32_t)(fx.paid - bytes) * (a_byte() - 1);
-		fx.paid = (uint8_t)bytes;
-	}
-}
+static uint8_t there(uint16_t a) { return inside(a) && fx.lines >> (a >> 4 & 31) & 1 ? fx.cache[a & 511] : code(a); }
 static void look_ahead(void)
 {
 	fx.at = fx.r[15];
-	fx.pipe = inside(fx.at) && fx.lines >> (fx.at >> 4 & 31) & 1 ? fx.cache[fx.at & 511] : code(fx.at);
+	fx.pipe = there(fx.at);
 }
 static uint8_t fetch(void)
 {
@@ -149,7 +158,7 @@ static void ask_rom(void)
 	const uint8_t *p = rom(fx.rombr, fx.r[14]);
 
 	fx.buffer = p ? *p : 0;
-	rom_free = later(now, rom_free) + a_byte();
+	rom_free = now + a_byte();
 	if (outside)			/* the next instruction has to wait for the ROM */
 		now += a_byte();
 }
@@ -195,6 +204,14 @@ static uint32_t row(unsigned x, unsigned y)
 	default: tile = (y >> 7) << 9 | (x >> 7) << 8 | (y >> 3 & 15) << 4 | (x >> 3 & 15); break;
 	}
 	return fx.scbr * 1024u + tile * planes() * 8 + (y & 7) * 2;
+}
+/* the depth may be another one: dots that are waiting lose the planes that are not there now */
+static void depth_new(void)
+{
+	if (planes() < 8)
+		fx.dots[1] = 0;
+	if (planes() < 4)
+		fx.dots[0] &= 0xffff;
 }
 static uint8_t *plane(uint32_t at, unsigned p) { return ram(at + (p >> 1) * 16 + (p & 1)); }
 
@@ -555,7 +572,7 @@ static int blocked(void)
 /* May the work be interrupted here?  Behind a jump, or where 16 bytes begin that are not in the cache */
 static int stop_here(void) { return jumped || (!(fx.at & 15) && !inside(fx.at)); }
 
-#ifdef FX_FAST
+#if defined(CPU_ASM) || defined(FX_FAST)
 #include "fx_fast.h"
 #else
 #define FAST(cycles) 0
@@ -630,6 +647,7 @@ static void give(uint8_t scmr)
 	int cannot;
 
 	go(fx.go, scmr);
+	depth_new();
 	if (!fx.go)
 		return;
 	cannot = fx.ended ? (~scmr & (RON | RAN)) != 0 : blocked();
@@ -794,17 +812,25 @@ static void write(uint32_t a, uint8_t v)
 	case 0x3a: give(v); break;
 	}
 }
-/* loops that wait for STOP: the flags stay as they are until the next slice */
-static uint32_t silent(uint32_t a, uint32_t clocks)
+/* loops that wait for STOP: the next slices are done now, all that would begin in that time */
+static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
-	int o = port(a);
-	int32_t left = (int32_t)(fx.clock - sn.clock);
+	for (; n; n--, these++) {
+		int o = port(these->a);
 
-	if (o < 0x30 || o >= 0x200 || (o == 0x31 && fx.irq))
-		return 0;
+		if (o < 0x30 || o >= 0x200 || (o == 0x31 && these->is & 0x80))
+			return 0;
+	}
 	if (!fx.go || fx.waiting)
 		return clocks;
-	return left < 0 ? 0 : (uint32_t)left < clocks ? (uint32_t)left : clocks;
+	while ((int32_t)(fx.clock - sn.clock) < (int32_t)clocks) {
+		if (fx.ended)
+			return (int32_t)(fx.clock - sn.clock) < 0 ? 0 : fx.clock - sn.clock;
+		slice();
+		if (fx.waiting)
+			return 0;
+	}
+	return clocks;
 }
 
 /* ---------------------------------------------------------------- the cartridge and states */
@@ -824,6 +850,11 @@ static void power(int reset)
 	memset(&fx, 0, sizeof(fx));
 	all_new();
 }
+static void loaded(void)
+{
+	depth_new();
+	all_new();
+}
 static int fits(const void *state)
 {
 	const fx_t *s = state;
@@ -836,5 +867,5 @@ static int fits(const void *state)
 
 const chip_t chip_fx = {
 	.name = "Super FX", .state = sizeof(fx_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
-	.place = place, .silent = silent, .fits = fits, .loaded = all_new,
+	.place = place, .silent = silent, .fits = fits, .loaded = loaded,
 };

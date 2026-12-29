@@ -282,6 +282,12 @@ static int usual(void)
 	return !strange && (fx.scmr & (RON | RAN)) == (RON | RAN) && (fx.pbr & 0x7f) < 0x60 && (fx.rombr & 0x7f) < 0x60 &&
 	       ((fx.rombr & 0x7f) < 0x40 || !(cart.size & 0xffff));
 }
+/* behind a prefix or a jump, or with something paid for that is not used? */
+static int between(void)
+{
+	return fx.from | fx.to | fx.alt | fx.with || fx.r[15] != (uint16_t)(fx.at + 1) || fx.pipe != there(fx.at) ||
+	       (fx.paid && !(paid_here() && (fx.at & 15) == 16 - fx.paid));
+}
 /* step() until the fast version can go on; 1: the slice is over */
 static __attribute__((noinline)) int slowly(int32_t cycles)
 {
@@ -289,7 +295,7 @@ static __attribute__((noinline)) int slowly(int32_t cycles)
 		step();
 		if (fx.ended || (now >= cycles && stop_here()))
 			return 1;
-	} while (fx.from | fx.to | fx.alt | fx.with || fx.r[15] != (uint16_t)(fx.at + 1) || !usual());
+	} while (between() || !usual());
 	return 0;
 }
 
@@ -315,7 +321,7 @@ static __attribute__((noinline)) void fast(int32_t cycles)
 #define X(name) &&do_##name,
 	static const void *const places[] = { CODES(X) };
 #undef X
-	ready_t *pc, *is, *base, *to;
+	ready_t *pc, *is, *base, *to = landing;
 	uint8_t *end;			/* pc - end: time until the end of the slice, below 0 */
 	uint32_t res, cy, va, vb, vr;
 	intptr_t rom_at, ram_at, m;	/* when they are free; m: a byte from there */
@@ -364,7 +370,7 @@ resume:
 	a = fx.at;
 	pc = landing;
 	end = (uint8_t *)pc - ((intptr_t)now - cycles) * U;
-	if (inside((uint16_t)a) || !fx.paid || (a & 15) != 16u - fx.paid)
+	if (!fx.paid)
 		goto enter;
 	goto uncached;
 
@@ -655,7 +661,7 @@ do_imm14:
 	fx.r[14] = (uint16_t)is->v;
 ask:
 	fx.buffer = data[fx.r[14] & data_mask];
-	rom_at = (rom_at > TIME ? rom_at : TIME) + m;
+	rom_at = TIME + m;
 	if (!near)
 		end -= m;
 	NEXT;
@@ -762,7 +768,7 @@ static int fast_work(int32_t cycles)
 {
 	if (fx.ended || !usual())
 		return 0;
-	if (!((fx.from | fx.to | fx.alt | fx.with || fx.r[15] != (uint16_t)(fx.at + 1)) && slowly(cycles)))
+	if (!(between() && slowly(cycles)))
 		fast(cycles);
 	return 1;
 }
