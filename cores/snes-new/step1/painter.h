@@ -76,7 +76,7 @@ extern void draw_items8(const item_t *i, int n, int rows, uint8_t *to, int from)
 extern void m7_line(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k);
 extern void m7_line_flat(uint16_t *to, uint32_t x, uint32_t y, const uint32_t *k);
 extern void mix_add(uint16_t *a, const uint16_t *b, uint16_t *to, int pairs);
-extern void mix_add_all(uint16_t *a, const uint16_t *b, int pairs);
+extern void mix_add_all(const uint16_t *a, const uint16_t *b, uint16_t *to, int pairs);
 extern void colours(const uint16_t *cg, uint16_t *o, const uint16_t *st, int n);
 #endif
 
@@ -779,9 +779,9 @@ static void mix(uint16_t *a, const uint16_t *b, uint16_t *to, int n)
 		*o = r;
 	}
 }
-__attribute__((noinline)) static void darken(uint16_t *d, int n, const uint8_t *b)
+__attribute__((noinline)) static void darken(const uint16_t *s, uint16_t *d, int n, const uint8_t *b)
 {
-	for (; n--; d++) *d = (uint16_t)(b[*d >> 11] << 11 | b[*d >> 6 & 31] << 6 | b[*d & 31]);
+	for (; n--; s++, d++) *d = (uint16_t)(b[*s >> 11] << 11 | b[*s >> 6 & 31] << 6 | b[*s & 31]);
 }
 
 /* ---- one block: how the two screens and the fixed colour come together ---- */
@@ -841,33 +841,37 @@ static void block_of_lines(int y0, int rows)
 		return;
 	}
 	{
+		/* Both screens are drawn into buffers that stay in the cache, and only the sum goes into the picture: on the
+		 * console a line of memory that is only written does not come into the cache, so reading the picture back costs
+		 * a miss for every 8 pixels. */
 		int bri = (int)(P.reg[0] & 15);
+		uint16_t *mb = bufs + MIXED * 256, *to = bri != 15 ? mb : (uint16_t *)(void *)dst;
 
 		screen((uint8_t *)bufs, y0, rows, ts, 1, 2, 2, 0, NULL, 0, to565(fix, bright[15]));
 #ifndef USE_C
 		if (!(op & 0xc0) && !nomath && !black && !(tm & ~math) && math & 32 && !(tm & 16 && low_sprites(y0))) {
 			/* everything on the main screen takes part: no flags */
 			need_palette(3);
-			screen(dst, y0, rows, tm, 0, 3, 3, 0, NULL, 0, P.back[3]);
-			mix_add_all((uint16_t *)(void *)dst, bufs, rows * 128);
-			if (bri != 15) darken((uint16_t *)(void *)dst, rows * 256, bright[bri]);
+			screen((uint8_t *)mb, y0, rows, tm, 0, 3, 3, 0, NULL, 0, P.back[3]);
+			mix_add_all(mb, bufs, to, rows * 128);
+			if (bri != 15) darken(mb, (uint16_t *)(void *)dst, rows * 256, bright[bri]);
 			return;
 		}
 #endif
 		need_palette(2);
 		need_palette(3);
-		screen(dst, y0, rows, tm, 0, 3, 2, math, NULL, 0, P.back[math >> 5 & 1 ? 2 : 3]);
+		screen((uint8_t *)mb, y0, rows, tm, 0, 3, 2, math, NULL, 0, P.back[math >> 5 & 1 ? 2 : 3]);
 		if (nomath || black)
 			for (int x = 0; x < 256; x++) {
 				int i = win[x >> 3] >> 4 * (x & 7) & 1;
 
 				for (int y = 0; y < rows; y++) {
-					if (black == 3 || black == (i ? 2u : 1u)) ((uint16_t *)(void *)dst)[y * 256 + x] &= FLAG;
-					if (nomath == (i ? 2u : 1u)) ((uint16_t *)(void *)dst)[y * 256 + x] &= (uint16_t)~FLAG;
+					if (black == 3 || black == (i ? 2u : 1u)) mb[y * 256 + x] &= FLAG;
+					if (nomath == (i ? 2u : 1u)) mb[y * 256 + x] &= (uint16_t)~FLAG;
 				}
 			}
-		mix((uint16_t *)(void *)dst, bufs, (uint16_t *)(void *)dst, rows * 256);
-		if (bri != 15) darken((uint16_t *)(void *)dst, rows * 256, bright[bri]);
+		mix(mb, bufs, to, rows * 256);
+		if (bri != 15) darken(mb, (uint16_t *)(void *)dst, rows * 256, bright[bri]);
 	}
 }
 

@@ -11,6 +11,7 @@
  */
 #include <stdio.h>
 #include "glue.h"
+#include "console.h"
 
 typedef struct { const uint32_t *p; uint32_t n; } block_t;
 static uint8_t *file;
@@ -43,6 +44,9 @@ static uint8_t *slurp(const char *name, long *n, size_t al)
 	p = aligned((size_t)*n + 16, al);
 	if (fread(p, 1, (size_t)*n, f) != (size_t)*n) exit(2);
 	fclose(f);
+#ifdef CONSOLE
+	file_sum(name, p, (size_t)*n);
+#endif
 	return p;
 }
 
@@ -111,19 +115,14 @@ static void io_write(uint32_t a, uint8_t v, unsigned *k)
 		set_map();
 	}
 }
-__attribute__((noinline)) void pr_frame(void) { __asm__ volatile(""); }
 /* "cold": between two frames all of both caches is lost, as if the rest of the machine had used them */
 static int cold;
-static uint8_t *wipe_data;
-static void (*wipe_code)(void);
 static void frame_mark(void)
 {
 	pr_frame();
 	if (!cold)
 		return;
-	for (int i = 0; i < 32768; i += 16)
-		*(volatile uint8_t *)(wipe_data + i);
-	wipe_code();
+	wipe();
 	pr_frame();
 }
 
@@ -258,18 +257,26 @@ int main(int n, char **v)
 	learning = 0;
 	wrongio = 0;
 #ifdef __mips__
-	if (n > 4) {
-		uint32_t *c = aligned(32768 + 8, 4096);
-
-		cold = 1;
-		wipe_data = aligned(32768, 4096);
-		mprotect(c, 32768 + 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
-		memset(c, 0, 32768 + 8);
-		c[8192] = 0x03e00008;		/* jr $31 */
-		wipe_code = (void (*)(void))(uintptr_t)c;
-	}
+	cold = n > 4;
+	wipe_init(aligned);
 #endif
 	memset(nrare, 0, sizeof nrare);
+#ifdef CONSOLE
+	for (int pass = 0; pass < PASSES && ok; pass++) {
+		unsigned first = nwhen;
+
+		cold = COLD(pass);
+		wrongio = 0;
+		start();
+		next_target();
+		if ((int32_t)st.cy < 0) machine_event();
+		run_asm();
+		ok = end_ok("again, by the assembly");
+		report_pass("65816", pass, first + (unsigned)cold, cold ? 2 : 1, frames);
+	}
+	if (ok) report();
+	return !ok;
+#endif
 	start();
 	next_target();
 	if (asm_) {

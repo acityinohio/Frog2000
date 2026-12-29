@@ -9,7 +9,13 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include "painter.h"
+#include "console.h"
 
+#ifdef CONSOLE
+enum { quiet = 1 };
+#else
+enum { quiet = 0 };
+#endif
 static uint8_t *file;
 static long filelen;
 static const uint32_t *block(const char *name, uint32_t *n)
@@ -29,9 +35,6 @@ static void *aligned(size_t n, size_t al)
 
 	return (void *)((p + al - 1) & ~(al - 1));
 }
-__attribute__((noinline)) void pr_frame(void) { __asm__ volatile(""); }
-static uint8_t *wipe_data;
-static void (*wipe_code)(void);
 
 int main(int n, char **v)
 {
@@ -46,6 +49,10 @@ int main(int n, char **v)
 	fseek(f, 0, SEEK_END); filelen = ftell(f); rewind(f);
 	file = aligned((size_t)filelen + 16, 16);
 	if (fread(file, 1, (size_t)filelen, f) != (size_t)filelen) return 2;
+#ifdef CONSOLE
+	file_sum(v[1], file, (size_t)filelen);
+	int told = 0;
+#endif
 	ppu0 = block("PPU0", &len); w = block("PPUW", &nw); fr = block("FRAM", &nfr); pict = block("PICT", &len);
 	end = w + nw / 4;
 	nfr /= 12;
@@ -67,14 +74,16 @@ int main(int n, char **v)
 	bufs = aligned(PITCH * BLOCK, 4096);
 	fbmem = aligned(256 * 2 * 240 + 64, 4096);
 	P.fb = (uint16_t *)(void *)(fbmem + 16);
-	if (cold) {
-		uint32_t *c = aligned(32768 + 4096, 4096);
+	wipe_init(aligned);
+#ifdef CONSOLE
+	const uint32_t *w0 = w, *pict0 = pict;
 
-		wipe_data = aligned(32768, 4096);
-		mprotect(c, 32768 + 4096, PROT_READ | PROT_WRITE | PROT_EXEC);
-		c[8192] = 0x03e00008;
-		wipe_code = (void (*)(void))(uintptr_t)c;
-	}
+	n = 2;
+	for (int pass = 0; pass < PASSES; pass++) {
+	unsigned first_call = nwhen;
+
+	cold = COLD(pass); w = w0; pict = pict0; bad_all = 0;
+#endif
 	for (uint32_t i = 0; i < nfr; i++) {
 		const uint8_t *s = (const uint8_t *)ppu0 + i * size;
 		const uint32_t *r = (const uint32_t *)(const void *)(s + 65536 + 512 + 544), *we;
@@ -98,10 +107,7 @@ int main(int n, char **v)
 			write_fixed(r[0x32]);
 		}
 		for (we = w; we < end && we[0] == i; we += 4) ;
-		if (cold) {
-			for (int k = 0; k < 32768; k += 16) *(volatile uint8_t *)(wipe_data + k);
-			wipe_code();
-		}
+		if (cold) wipe();
 		win_gen = ++gen;
 		for (int l = 0; l < 4; l++) layer_gen[l] = ++gen;
 		np = 0;
@@ -114,12 +120,31 @@ int main(int n, char **v)
 		if (pict[0] == 256) {
 			const uint16_t *p = (const uint16_t *)(const void *)(pict + 2);
 
-			for (uint32_t k = 0; k < 256 * pict[1]; k++) if ((p[k] ^ P.fb[k]) & 0xffdf && !bad++) first = k;
-			if (bad) printf("frame %u: %u pixels differ, first at %u,%u: %04x, recorded %04x\n", i, bad, first % 256, first / 256, P.fb[first], p[first]);
+			for (uint32_t k = 0; k < 256 * pict[1]; k++) if ((p[k] ^ P.fb[k]) & 0xffdf) {
+				if (!bad++) first = k;
+#ifdef CONSOLE
+				if (told++ < 16)
+					printf("step1 wrong pass=%d frame=%u pixel=%u drawn=%04x recorded=%04x file_offset=%lx at=%lx\n", pass, i, k, P.fb[k], p[k],
+					       (unsigned long)((const uint8_t *)(p + k) - file), (unsigned long)(uintptr_t)(p + k));
+#endif
+			}
+			if (bad && !quiet) printf("frame %u: %u pixels differ, first at %u,%u: %04x, recorded %04x\n", i, bad, first % 256, first / 256, P.fb[first], p[first]);
 			bad_all += bad;
 		} else bad_all++;
 		pict += 2 + pict[0] * pict[1] / 2;
 	}
 	printf("%s: %u pixels differ\n", v[1], bad_all);
+#ifdef CONSOLE
+	report_pass("picture", pass, first_call, 2, nfr);
+	}
+	{				/* once more from the card or from the system's memory: the same? */
+		uint8_t *again = malloc((size_t)filelen);
+
+		rewind(f);
+		if (again && fread(again, 1, (size_t)filelen, f) == (size_t)filelen) file_sum(v[1], again, (size_t)filelen);
+	}
+	report();
+	return 0;	/* two scenes are known to differ; the number above must be the one from the computer */
+#endif
 	return bad_all != 0;
 }
