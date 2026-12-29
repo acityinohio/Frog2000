@@ -493,10 +493,10 @@ static void hdma_line(unsigned on)	/* on: as hdma_active() says */
 	sn.hdma_due = 0;
 	if (!on)
 		return;
+	sn.dma_on &= (uint8_t)~on;		/* before a chip is asked: so it knows that it is not DMA */
 	simple = hdma_simple(on);
 	if (!simple)
 		pass(8);
-	sn.dma_on &= (uint8_t)~on;
 	for (unsigned left = simple ? 0 : on, i = 0; left; left >>= 1, i++) {
 		dma_t *d = &sn.dma[i];
 
@@ -538,7 +538,9 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	const uint8_t *other;
 	unsigned n = d->count ? d->count : 0x10000, i = 0;
 
-	if (d->param & 0x80 || d->port + o[3] > 0x32 || !p || page_mask[a >> 13] != 0x1fff || sn.joy_busy || room <= 0)
+	if (d->param & 0x80 || d->port + o[3] > 0x32 || sn.joy_busy || room <= 0)
+		return 0;
+	if (p ? page_mask[a >> 13] != 0x1fff : !chip || !chip->dma || (!(a & 0x400000) && (a & 0xffff) < 0x6000))
 		return 0;
 	if (n > (unsigned)room)
 		n = (unsigned)room;
@@ -546,12 +548,14 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 		n = 0x2000 - in;
 	if (step < 0 && n > in + 1)
 		n = in + 1;
-	p += in;
 	by = step;
 	if (chip && chip->dma && (other = chip->dma((unsigned)(d - sn.dma), a, n)) != NULL) {
 		p = other;
 		by = 1;
-	}
+	} else if (p)
+		p += in;
+	else
+		return 0;
 	if (d->port == 0x18 && (d->param & 7) == 1 && by > 0 && !(k & 1))
 		i = ppu_words(p, n);
 	for (p += i; i < n; i++, p += by)

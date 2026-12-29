@@ -133,6 +133,8 @@ static void test_map_changes(void)
 	for (unsigned how = 0; how < 128; how += 64) {
 		bus_write(0x046000, 0x77);
 		bus_write(0x6003, how | 8);
+		sn.wram[1] = 0x99;
+		is("WRAM is always there", bus_read(0x7e0001), 0x99);
 		bus_read(0x006800);
 		is("the chip has the memory", bus_read(0x046000), 0);
 		bus_write(0x046000, 0x88);
@@ -146,6 +148,10 @@ static void test_map_changes(void)
 	bus_write(0x6004, 6);			/* the ready maps know the old one */
 	bus_write(0x6003, 64);
 	is("a ready map that was void", bus_read(0x088100), 6);
+	bus_write(0x6003, 64 + 8);
+	bus_write(0x6004, 5);
+	bus_write(0x6003, 64);
+	is("another one that was void", bus_read(0x088100), 5);
 	bus_write(0x6003, 64 + 8);
 	bus_write(0x420d, 1);
 	bus_write(0x6003, 64);
@@ -178,6 +184,11 @@ static void test_time(void)
 	is("run() too early", early, 0);
 	is("run() too late", late, 0);
 	is("in the very cycle", seen > 380, 1);
+	bus_write(0x6001, 1);
+	seen = chip_test_runs;
+	for (unsigned i = 0; i < 100; i++)
+		cycle(6);
+	is("run() comes once", chip_test_runs - seen, 1);
 	snes_chip_at(sn.clock - 5);
 	uint8_t was = sn.sram[1];
 	bus_write(0x6001, 0);
@@ -224,6 +235,7 @@ static void test_interrupt(void)
 static void test_copies(void)
 {
 	long wrong = 0;
+	uint32_t bytes;
 
 	begin();
 	bus_write(0x2100, 0x80);
@@ -317,9 +329,14 @@ static void test_copies(void)
 	while (sn.v != 0)
 		cycle(6);
 	for (int v = 0; v < 224; v++) {
+		if (v == 50) {				/* a DMA of the same channel is lost, and the chip knows that it is not that */
+			sn.dma[1].count = 0x4000;
+			bus_write(0x420b, 2);
+		}
 		while (sn.h < 1300 || sn.v != v)
 			cycle(6);
-		wrong += sn.reg[0x26] != (uint8_t)(v * 14 + 1) || sn.reg[0x27] != (uint8_t)(v * 14 + 8);
+		bytes = ((uint32_t *)(void *)sn.chip)[2];
+		wrong += sn.reg[0x26] != (uint8_t)(bytes * 7 + 51) || sn.reg[0x27] != (uint8_t)(bytes * 7 + 58);
 	}
 	is("HDMA gets the bytes of the chip", wrong, 0);
 }
@@ -360,6 +377,9 @@ static void test_states(void)
 	free(state);
 	chip_test_cannot = 1;
 	is("a cartridge that the chip cannot run", load(), 0);
+	chip_test_cannot = -1;
+	load();
+	is("one that has no clock", retro_get_memory_data(RETRO_MEMORY_RTC) || retro_get_memory_size(RETRO_MEMORY_RTC), 0);
 	chip_test_cannot = 0;
 	is("and one that it can", load(), 1);
 	retro_unload_game();

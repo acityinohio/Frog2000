@@ -264,19 +264,22 @@ def dot():                              # HDMA comes at 278; but not in every li
 def put(a, v): c.width(1, c.x); c(0xa9, v); c.a16(0x8d, a)
 views = rnd.random() < .4 if chip else 0     # 6004 makes the ready maps void: not in these programs
 def chip_does():
-    v = rnd.randint(0, 127) | (64 if views else 0) | (128 if rnd.random() < .3 else 0)
+    v = rnd.randint(0, 127) | (128 if rnd.random() < .3 else 0)
+    if views: v = v & ~32 | 64
     put(0x6003, v & ~8 if rnd.random() < .5 else v)
 def chip_task():
     k, at = rnd.randint(0, 5), rnd.randint(0, 0x1ffd)
     if k == 1:                          # until the result is there: in the memory, where nobody asks the chip
         put(0x6005, at); put(0x6006, at >> 8)
-        put(0x6003, rnd.randint(0, 127)); c.a24(0xaf, 0x700001 + at); c.a24(0x8f, SHOWN); put(0x6001, rnd.randint(0, 200))
+        put(0x6003, rnd.randint(0, 31) | 64 if views else rnd.randint(0, 127)); c.a24(0xaf, 0x700001 + at); c.a24(0x8f, SHOWN); put(0x6001, rnd.randint(0, 200))
         l = c.new(); c.label(l); c.a24(0xaf, 0x700001 + at); read(c, 0xcd, SHOWN); c.rel(0xf0, l); return
-    if k == 2: c(0x78); put(0x6003, rnd.randint(0, 63) | 1)
+    if k == 2: c(0x78); put(0x6003, rnd.randint(0, 31) | 65 if views else rnd.randint(0, 63) | 1)
     put(0x6001, rnd.randint(0, 255))
     if k in (0, 4):                     # until it is over, and perhaps the loop does something else, too
-        c.width(rnd.choice([1, 1, 0]), c.x); l, a = c.new(), 0x6000 if c.m else 0x5fff
-        q = rnd.randint(0, 6); c.label(l)
+        c.width(rnd.choice([1, 1, 0]), c.x); l, a = c.new(), 0x6000 if c.m else rnd.choice([0x6007, 0x6007, 0x5fff])
+        q = rnd.randint(0, 8); c.label(l)
+        if q > 6 and c.m:                   # or until the sound processor has said something
+            read(c, 0xad, 0x2140); c.a24(0x8f, SHOWN); c.label('q%d' % l); read(c, 0xad, 0x2140); read(c, 0xcd, SHOWN); c.rel(0xd0, 'e%d' % l); read(c, 0x2c, 0x6000); c.rel(0x30, 'q%d' % l); c.label('e%d' % l); return
         if q == 6: read(c, rnd.choice([0x2c, 0xad]), a); c.rel(0x10, 'e%d' % l); c(0xea); c.rel(0x80, l); c.label('e%d' % l); return
         if q == 5: read(c, 0xad, 0x2142)
         read(c, rnd.choice([0x2c, 0xad]), a)
@@ -299,8 +302,8 @@ def chip_memory():
     if k == 0: c.a24(rnd.choice([0xaf, 0x8f, 0xcf, 0x6f]), rnd.choice([0x046000, 0x056000, 0x846000, 0x856000, 0x700000, 0x400000]) + rnd.randint(0, 0x1fff))
     elif k == 1: c.a16(rnd.choice([0xee, 0xce, 0x0c, 0x0e, 0x8d, 0x9c, 0xad]), rnd.choice([0x67ff, 0x6800, 0x6abc, 0x6fff, 0x7bfe]))
     elif k == 2: c.ix(0xa2, rnd.randint(0, 255)); c.a16(rnd.choice([0xbd, 0x9d, 0xfe]), rnd.choice([0x6800, 0x6e01, 0x7400]))
-    elif k == 3: c.a16(rnd.choice([0xee, 0xce, 0x4e]), rnd.choice([0x6001, 0x6004, 0x6005]))
-    elif k == 4: c.a16(rnd.choice([0x8d, 0x9c]), rnd.choice([0x6003, 0x6004, 0x6001]))
+    elif k == 3: c.a16(rnd.choice([0xee, 0xce, 0x4e]), rnd.choice([0x6001, 0x6001 if views else 0x6004, 0x6005]))
+    elif k == 4: c.a16(rnd.choice([0x8d, 0x9c]), rnd.choice([0x6001, 0x6005] if views else [0x6003, 0x6004, 0x6001]))
     else: c.ix(0xa2, rnd.randint(0, 100)); c(0xbf, rnd.randint(0, 255), 0x7f, rnd.choice([4, 5, 0x84, 8, 7, 0x40, 0x41]))
 def chip_copy():
     c.width(1, 0); i = rnd.choice([4, 5]) << 4

@@ -2,7 +2,7 @@
  *
  * test/chip.c: a chip that no cartridge ever had, for the tests of chip.h.  It does in a small way what the real ones do:
  *
- *   00-3F,80-BF:6000-7FFF   its own: 6000 busy (7) and interrupt (6), 6001 a number that changes every 12 clocks, 6002 the same
+ *   00-3F,80-BF:6000-7FFF   its own: 6000 busy (7) and interrupt (6), 6001 a number that changes every 12 clocks, 6007 is 27, 6002 the same
  *                           as 6000 and takes the interrupt back, 6800-6FFF memory of its own, 7000-73FF a table for HDMA,
  *                           7400-7BFF nobody
  *                writes:    6001 a task for so many times 97 clocks, 6002 takes the interrupt back, 6003 what it does
@@ -31,7 +31,8 @@ int chip_test_cannot;
 static int begin(void)
 {
 	cart.sram_size = 8192;
-	return !chip_test_cannot;
+	cart.no_clock = chip_test_cannot < 0;
+	return chip_test_cannot <= 0;
 }
 static void power(int reset)
 {
@@ -43,6 +44,15 @@ static void to(uint32_t until)		/* a number for each 12 clocks */
 {
 	for (; (int32_t)(until - T->at) >= 12; T->at += 12)
 		T->number = (uint16_t)(T->number >> 1 ^ (T->number & 1 ? 0xb400 : 0));
+}
+static void moment(uint32_t from)	/* the end of the task, or with 64 every 4096 clocks, without a reason */
+{
+	if (!(T->does & 128) && T->busy)
+		snes_chip_at(T->ends);
+	else if (!(T->does & 128) && T->does & 64)
+		snes_chip_at((from | 4095) + 1);
+	else
+		snes_chip_never();
 }
 static void run(uint32_t until)
 {
@@ -56,6 +66,7 @@ static void run(uint32_t until)
 			sn.chip_irq = 1;
 	}
 	to(until);
+	moment(until);
 }
 static uint8_t *place(uint32_t a, int write)
 {
@@ -72,7 +83,8 @@ static int read(uint32_t a)
 	uint32_t bank = a >> 16 & 0x7f, o = a & 0xffff;
 
 	run(sn.clock);
-	if (!(T->busy && (a & 0x40f807) == 0x006000))
+	/* it counts what silent() does not promise */
+	if (!(T->busy && (a & 0x40f807) == 0x006000) && (a & 0x40f807) != 0x006007 && (a & 0x40f800) != 0x006800)
 		T->asked++;
 	if (bank == 0x40 || bank == 0x41)
 		return a & 1 ? T->number >> 8 : T->number & 0xff;
@@ -84,6 +96,8 @@ static int read(uint32_t a)
 		return T->ram[o & 0x7ff];
 	if (o >= 0x7000 && o < 0x7400)		/* 11 for 3 lines, then 22 01 02 03 04 */
 		return (uint8_t)"\x03\x11\x85\x22\x01\x02\x03\x04"[o & 7];
+	if ((a & 0x40f807) == 0x006007)
+		return 0x27;
 	if (o >= 0x7000 || (o & 7) > 4)
 		return -1;
 	o = (o & 7) == 1 ? T->number & 0xff : (uint32_t)(T->busy << 7 | sn.chip_irq << 6) | (o & 7);
@@ -106,15 +120,13 @@ static void write(uint32_t a, uint8_t v)
 	case 1:
 		T->busy = 1;
 		T->ends = sn.clock + v * 97u;
-		if (T->does & 128)
-			snes_chip_never();
-		else
-			snes_chip_at(T->ends);
+		moment(sn.clock);
 		break;
 	case 2: sn.chip_irq = 0; break;
 	case 3:
 		o = v ^ T->does;
 		T->does = v;
+		moment(sn.clock);
 		if (v & 64) {
 			snes_map_view(v >> 3 & 3);
 			o &= 32;
@@ -146,15 +158,26 @@ static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
 	if (!(T->does & 4) || (a >> 22 & 1) != (channel & 1))
 		return NULL;
 	for (unsigned i = 0; i < n; i++)
-		made[i] = (uint8_t)(T->bytes++ * 7 + channel);
+		made[i] = (uint8_t)(T->bytes++ * 7 + channel + (sn.dma_on >> channel & 1 ? 0 : 64));	/* and HDMA is known */
 	return made;
 }
 /* 6000 while it is busy; its own memory does not change by itself */
-static uint32_t silent(uint32_t a, uint32_t clocks)
+static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
-	if ((a & 0x40f807) == 0x006000 && T->busy)
-		return (uint32_t)((int32_t)(T->ends - sn.clock) > 0 ? T->ends - sn.clock : 0);
-	return (a & 0x40f800) == 0x006800 ? clocks : 0;
+	for (; n--; these++) {
+		uint32_t left = 0;
+
+		if ((these->a & 0x40f807) == 0x006000 && T->busy && these->is == (128 | sn.chip_irq << 6))
+			left = (int32_t)(T->ends - sn.clock) > 0 ? T->ends - sn.clock : 0;
+		else if ((these->a & 0x40f800) == 0x006800 && these->is == T->ram[these->a & 0x7ff])
+			left = clocks;
+		else if ((these->a & 0x40f807) == 0x006007)
+			left = clocks;
+		clocks = left < clocks ? left : clocks;
+	}
+	if (clocks)
+		moment(sn.clock + clocks);
+	return clocks;
 }
 static int fits(const void *state) { return ((const test_t *)state)->bank < 8; }
 static void loaded(void) { chip_test_loaded++; }

@@ -174,7 +174,8 @@ uint8_t *cart_place(uint32_t a, int write)
 	if (!(bank & 0x40)) {
 		if (o < 0x2000)
 			return sn.wram + o;
-		if (cart.map != LOROM && cart.sram_size && bank & 0x20 && o >= 0x6000 && o < 0x8000)
+		/* 20-3F and A0-BF; on the ExHiROM board all of 80-BF, and nothing below */
+		if (cart.map != LOROM && cart.sram_size && bank & (cart.map == HIROM ? 0x20 : 0x80) && o >= 0x6000 && o < 0x8000)
 			return sn.sram + (((bank & 31) << 13 | (o & 0x1fff)) & (cart.sram_size - 1));
 		if (o < 0x8000)
 			return NULL;
