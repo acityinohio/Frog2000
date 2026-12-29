@@ -81,10 +81,8 @@ static void tables(void)	/* everything is cut off, not rounded; the little bit m
 
 /* The program counts in one row through the file, the busses in halves of banks */
 static uint32_t in_file(uint32_t a) { return (a >> 16 & 0x7f) << 15 | (a & 0x7fff); }
-static uint8_t outside(uint32_t a)
-{
-	return a & 0x8000 && !(a & 0x400000) ? *cart_rom(in_file(a)) : 0;	/* there is no RAM at 70-77 */
-}
+static int in_rom(uint32_t a) { return a & 0x8000 && !(a & 0x400000); }
+static uint8_t outside(uint32_t a) { return in_rom(a) ? *cart_rom(in_file(a)) : 0; }	/* there is no RAM at 70-77 */
 
 static unsigned number(unsigned at, unsigned n)		/* n bytes of the ports, the lowest first */
 {
@@ -417,9 +415,21 @@ static void copy(void)			/* from the cartridge to its memory; what else the port
 	uint32_t from = number(SOURCE, 3), n = number(LENGTH, 2), to = number(TO, 2);
 
 	begin(n * byte_cycles());
-	for (; n--; from++, to++)
-		if ((to & 0xe000) == 0x6000)
-			*memory(to) = outside(from);
+	while (n) {
+		uint32_t part = 0x8000 - (from & 0x7fff);	/* lies in one piece in the cartridge */
+
+		if (part > n)
+			part = n;
+		if ((to & 0xf000) == 0x6000 && (to & 0xfff) + part <= sizeof(me.mem) && in_rom(from))
+			memcpy(me.mem + (to & 0xfff), cart_rom(in_file(from)), part);
+		else
+			for (uint32_t i = 0; i < part; i++)
+				if (((to + i) & 0xe000) == 0x6000)
+					*memory(to + i) = outside(from + i);
+		n -= part;
+		from += part;
+		to += part;
+	}
 }
 
 static int from_bus(uint32_t a)
@@ -477,15 +487,13 @@ static void to_bus(uint32_t a, uint8_t v)
 	}
 }
 
-/* what the main processor reads again and again until a program is over */
-static uint32_t silent(uint32_t a, uint32_t clocks)
+/* nothing that can be read changes before the program or the copy is over */
+static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
-	uint32_t left = me.until - sn.clock;
-
-	(void)a;
-	if (!me.busy)
-		return clocks;
-	return (int32_t)left <= 0 ? 0 : left < clocks ? left : clocks;
+	while (n--)
+		if (from_bus(these[n].a) != these[n].is)
+			return 0;
+	return me.busy && me.until - sn.clock < clocks ? me.until - sn.clock : clocks;
 }
 static uint8_t *place(uint32_t a, int write)
 {

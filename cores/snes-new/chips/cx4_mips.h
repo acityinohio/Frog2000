@@ -957,7 +957,7 @@ static void make_room(void)
 }
 static void saw(uint32_t a)		/* the program reads here: the next bytes will come from the same bank */
 {
-	if (a & 0x8000 && !(a & 0x400000)) {
+	if (in_rom(a)) {
 		seen.bank = a >> 15;
 		seen.place = cart_rom(in_file(a) & ~0x7fffu);
 	}
