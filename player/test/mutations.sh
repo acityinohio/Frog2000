@@ -46,7 +46,7 @@
 #   m19-benchpad-     player.c: the --bench-pad phase is       run.py benchstate (quicknes)
 #      phase          counted one frame late (frogbench.c's
 #                     parse_pad semantics broken)
-#   m21-m22           see the comments at each (round 4)
+#   m21-m22           see the comments at each
 #   m23-no-reseed     player.c: driver repairs ignored         ratectl.py repair (snes9x2005)
 #   m25-no-start-     player.c: a failed START is not retried  ratectl.py startfail (snes9x2005)
 #      retry
@@ -67,6 +67,8 @@
 #                     (run.py workram, snes9x2005)
 #   m93..m95          Master System and Game Gear, see the comments at each
 #                     (run.py sega8, picodrive)
+#   m99, m100         what the player may change in the frontend's code,
+#                     see the comment there (diffcheck.py)
 #   m96..m98          PC Engine, see the comments at each (run.py pce,
 #                     pce_fast)
 set -u
@@ -100,7 +102,9 @@ EOF
 verdict() {
 	name=$1 rc=$2 what=$3
 	total=$((total + 1))
-	if [ "$rc" -ne 0 ]; then
+	if [ "$rc" -eq 77 ]; then # the test was skipped: it says nothing about the mutant
+		echo "NOT RUN   $name ($what)"
+	elif [ "$rc" -ne 0 ]; then
 		caught=$((caught + 1))
 		echo "CAUGHT    $name ($what)"
 	else
@@ -222,7 +226,7 @@ mutate m13-cutoff-create saves.c '	if (in_place_only) {
 		(void)frog_sram_wait();'
 runq m13-cutoff-create gambatte battedge
 
-# m14: the round-2 hint text and colours instead of the launcher-style one.
+# m14: an older hint text and colours instead of the launcher-style one.
 mutate m14-old-pause-hint pausemenu.c '	draw_hint(c);
 }' '	(void)draw_hint;
 	{
@@ -263,8 +267,7 @@ runq m18-pacer-catch-up snes9x2005 pace
 mutate m19-benchpad-phase player.c '			    (f - bench_script[i].phase) % bench_script[i].period <' '			    (f - bench_script[i].phase + 1) % bench_script[i].period <'
 runq m19-benchpad-phase quicknes benchstate
 
-# m20 (the Sound row without the round-4 driver) went with the row: the pause
-# menu has three rows and none for the sound (round 5).
+# m20 went with the pause menu's row for the sound.
 
 # m21: a sustain does not switch the rate control to its recovery regime
 # (an 83% core is then stretched by 1 % only and refilled more often).
@@ -636,6 +639,19 @@ runq m97-wide-cut pce_fast pce
 # m98: every battery memory is cut to the 2 KiB that most PC Engine games have.
 mutate m98-pce-2k saves.c '	S.cap = frog_sram_cap(sys, total);' '	S.cap = sys == FROG_SYS_PCE ? 2048 : frog_sram_cap(sys, total);'
 runq m98-pce-2k pce_fast pce
+
+# m99, m100: diffcheck.py against the changed sources: a line in the picture's
+# way to the drawing engine that is not on the list; one of the list is missing.
+mutate m99-ge-unlisted player.c '	(void)follow_finish();
+	if (ge_down || (host.ge_pending && ge_sync("page") < 0))' '	(void)follow_finish();
+	host.ge_presented = 0;
+	if (ge_down || (host.ge_pending && ge_sync("page") < 0))'
+mutate m100-ge-lost player.c '	(void)follow_finish();
+	if (ge_down || (host.ge_pending && ge_sync("page") < 0))' '	if (ge_down || (host.ge_pending && ge_sync("page") < 0))'
+for name in m99-ge-unlisted m100-ge-lost; do
+	python3 "$HERE/diffcheck.py" --player "$M/$name/src" > "$M/$name/test.log" 2>&1
+	verdict $name $? "diffcheck.py: $(grep '^FAIL' "$M/$name/test.log" | sed 's/.*\[//; s/\]$//' | tr '\n' ' ')"
+done
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]
