@@ -5,8 +5,7 @@
 # are in the translation for the console's processor and need the toolchain and qemu; without them they are left out.
 # WORD: only mistakes with this in their name.
 set -eu
-HERE=$(cd "$(dirname "$0")/.." && pwd); TOP=$(cd "$HERE/../.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-QEMU=${QEMU:-$TOP/build/in/qemu-pr/inst/bin/qemu-mipsel}
+HERE=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 ONLY=${1:-}; P=$(nproc); n=0; all=0
 one() {		# NAME SED-COMMAND
 	d=$T/$1 file=cx4.c part=host cases=30; mkdir -p "$d/test"
@@ -15,6 +14,7 @@ one() {		# NAME SED-COMMAND
 	sed -i "$2" "$d/chips/$file"
 	ok=0
 	WERROR="" NEWCORE=$d OUT=$d PART=$part JOBS=1 CFLAGS="-O1 -w" timeout 25 sh "$HERE/test/cx4.sh" $cases > "$d/log" 2>&1 || ok=$?
+	if grep -q ": skipped, no qemu" "$d/log"; then echo "$1: left out, no qemu or no toolchain"; return 0; fi
 	if [ -z "$2" ]; then
 		[ $ok != 0 ] || return 0
 		cat "$d/log"; echo "without a mistake there is one already"; exit 1
@@ -27,11 +27,11 @@ one() {		# NAME SED-COMMAND
 }
 try() {		# the same; as many at a time as there are processors
 	case $1 in *"$ONLY"*) ;; *) return 0 ;; esac
-	case $1 in mips*) [ -x "$QEMU" ] || { echo "$1: left out, no qemu"; return 0; } ;; esac
 	{ one "$@" || touch "$T/bad"; } &
 	all=$((all + 1)); n=$((n + 1)); if [ $n -ge "$P" ]; then wait; n=0; fi
 }
 one none ""
+one mips-none ""
 
 try table-45-degrees 's/(tan(i \* degree) \* 0x10000 + 1e-6)/(tan(i * degree) * 0x10000)/'
 try table-one-by-zero 's/i ? 0x800000u \/ (unsigned)i : M24/i ? 0x800000u \/ (unsigned)i : 0/'
@@ -83,7 +83,7 @@ try return-to-the-call 's/me.stack\[me.depth\] = ((uint32_t)page << 8) + pc;/me.
 try stack-of-4 's/me.depth = (me.depth + 1) & 7;/me.depth = (me.depth + 1) \& 3;/; s/me.depth = (me.depth - 1) & 7;/me.depth = (me.depth - 1) \& 3;/'
 try stack-of-9 's/uint32_t stack\[8\];/uint32_t stack[9];/; s/me.depth = (me.depth + 1) & 7;/me.depth = (me.depth + 1) % 9;/; s/me.depth = (me.depth - 1) & 7;/me.depth = (me.depth + 8) % 9;/'
 try far-jump-is-near 's/^\t\t\tif (op & 0x200)$/\t\t\tif (0)/'
-try page-end-goes-around 's/^\t\t\tpage++;/\t\t\t;/'
+try page-end-goes-around 's/^\t\t\tpage = (page + 1) \& 0x7fff;/\t\t\t;/'
 try page-end-never-ends 's/^\t\t\tif (me.now)$/\t\t\tif (0)/'
 try unknown-is-nothing 's/^\t\tif (!known(op)) {/\t\tif (0) {/'
 try time-of-a-jump 's/^\t\t\tn += 2;$/\t\t\tn += 1;/'
@@ -104,7 +104,7 @@ try clock-from-now 's/^\tme.until += (uint32_t)(n \/ 2000000);/\tme.until = sn.c
 try never-ends 's/^\t\t\tlasts(go(SLICE));/\t\t\tme.busy = 0;/'
 try ready-at-once 's/^\t\tlasts(go(SLICE));/\t\tgo(SLICE);/'
 try copy-takes-no-time 's/^\tbegin(n \* byte_cycles());/\tbegin(0);/'
-try copy-out-of-the-memory 's/ && (to & 0xfff) + part <= sizeof(me.mem) && in_rom(from))/ \&\& in_rom(from))/'
+try copy-out-of-the-memory 's/ \&\& (to \& 0xfff) + part <= sizeof(me.mem)//'
 try copy-to-anywhere 's/^\t\t\t\tif (((to + i) & 0xe000) == 0x6000)/\t\t\t\tif (1)/'
 try copy-over-the-bank 's/uint32_t part = 0x8000 - (from & 0x7fff);/uint32_t part = n;/'
 try hold-the-other 's/me.held\[v & 1\] = begins/me.held[~v \& 1] = begins/'
@@ -113,13 +113,38 @@ try busy-is-bit-7 's/return me.busy << 6;/return me.busy << 7;/'
 try busy-only-at-7f5e 's/if (o >= 0x13 && o < 0x20)/if (o >= 0x1e \&\& o < 0x20)/'
 try registers-high-byte-first 's/me.r\[o \/ 3\] >> o % 3 \* 8)/me.r[o \/ 3] >> (2 - o % 3) * 8)/'
 try starts-while-it-runs 's/^\tif (me.busy)\t\t\t\/\*/\tif (0)\t\t\t\/*/'
-try bank-70-is-memory 's/^\tif ((a >> 16 & 0x7f) >= 0x70)$/\tif (0)/'
-try place-in-bank-40 's/bank < 0x40 && (a & 0xe000)/bank < 0x80 \&\& (a \& 0xe000)/'
+try bank-70-is-memory 's/return is_no_ram(a) ? 0 : -1;/return -1;/'
+try place-in-bank-40 's/(a \& 0x40e000) == 0x6000/(a \& 0xe000) == 0x6000/'
+try foreign-writes '/^static void to_bus/,/^}/s/if (!is_its_own(a))/if (0)/'
+try foreign-reads '/^static int from_bus/,/^}/s/if (!is_its_own(a))/if (is_no_ram(a))/'
 try vectors-always 's/return me.busy ? me.port\[0x20/return 1 ? me.port[0x20/'
+try dma-while-it-runs 's/return me.busy ? NULL : me.mem + o;/return me.mem + o;/'
+try dma-nobody-looked '/^static const uint8_t \*dma/,/^}/s/^\trun(sn.clock);/\t;/'
+try dma-from-elsewhere '/^static const uint8_t \*dma/,/^}/s/!is_its_own(a) || //'
+try dma-from-the-ports '/^static const uint8_t \*dma/,/^}/s/(a \& 0x1fff) >= 0x1f40 || //; /^static const uint8_t \*dma/,/^}/s/o + n > sizeof(me.mem)/o + n > 0x1000/'
+try dma-over-the-end '/^static const uint8_t \*dma/,/^}/s/ || o + n > sizeof(me.mem)//'
+try dma-downwards '/^static const uint8_t \*dma/,/^}/s/param \& 0x18/param \& 0x08/'
+try dma-one-place '/^static const uint8_t \*dma/,/^}/s/param \& 0x18/param \& 0x10/'
+try vectors-nobody-looked '/^static int vector/,/^}/s/^\trun(sn.clock);/\t;/'
+try vectors-half-of-them 's/0x20 + (a \& 0x1f)/0x20 + (a \& 0xf)/'
 try silent-too-long 's/return me.busy && me.until - sn.clock < clocks ? me.until - sn.clock : clocks;/return clocks;/'
 try silent-does-not-look 's/^\t\tif (from_bus(these\[n\].a) != these\[n\].is)/\t\tif (0)/'
 try reset-clears-the-memory 's/memset(&me, 0, offsetof(cx4_t, mem));/memset(\&me, 0, sizeof(me));/'
 try no-pages-at-first 's/me.held\[0\] = me.held\[1\] = ~0u;/;/'
+try call-at-the-last-place 's/>> 8 & 0x7fff;$/>> 8;/'
+try wait-ends-at-a-jump 's/^\t\tif (look == 2 && n >= cycles)$/\t\tif (look) ready = 0;\n&/'
+try copy-length 's/number(LENGTH, 2)/number(LENGTH, 1)/'
+try copy-file-in-pieces 's/!(cart.size & 0x7fff) && (to/(to/'
+try page-below-256 's/number(PAGE, 2) & 0x7fff;/number(PAGE, 1);/'
+try hold-below-256 's/number(PAGE, 2) & 0x7fff);/number(PAGE, 1));/'
+try registers-behind-r15 's/^\t\tif (o < 48) {/\t\tif (1) {/'
+try registers-read-behind-r15 's/return o < 48 ? /return 1 ? /'
+try power-wait-states 's/me.port\[WAIT\] = 0x33;/;/'
+try power-flags 's/^\tme.nz = 1;/\tme.nz = 0;/'
+try unknown-skip 's/case 0x09: return !(op & 0xfe);/case 0x09: return 1;/'
+try unknown-jump 's/case 0x06: return !(op & 0x100);/case 0x06: return 1;/'
+try unknown-name 's/^\tcase 0x18: return reads ||.*/\tcase 0x18: return 1;/'
+try unknown-product 's/case 0x34: case 0x36: return !k && reads;/case 0x34: case 0x36: return (int)reads;/'
 try state-depth 's/return c->depth < 8 && /return /'
 try state-page 's/ && !(c->page >> 15)//'
 try state-end-of-the-file 's/ && !(c->open && c->held\[c->now\] & 511)//'
@@ -151,7 +176,8 @@ try mips-return-depth 's/op_i(ADDIU, X0, X0, (unsigned)-1);/op_i(ADDIU, X0, X0, 
 try mips-call-place 's/load(X2, (name << 8) + pc + 1);/load(X2, (name << 8) + pc + 2);/'
 try mips-call-depth 's/^\top_i(ANDI, X0, X0, 7);$/\t;/'
 try mips-wrong-page 's/^\top_i(SB, X3, S, OF(now));/\top_i(SB, 0, S, OF(now));/'
-try mips-page-number-twice 's/p && p->at && p->number != me.page ? p->number : ~0u/p \&\& p->at ? p->number : ~0u/'
+try mips-page-twice 's/^\tp = other == file || /\tp = /'
+try mips-way-back 's/begins(me.page) != file || //'
 try mips-byte-bank 's/^\t\t\tafter(branch(BNE, X2, X3), GIVE_UP, pc);/\t\t\tbranch(BNE, X2, X3);/'
 try mips-byte-time 's/comes = took - 1 + (int)byte_took;/comes = took + (int)byte_took;/'
 try mips-byte-over-a-target 's/if (mark\[pc\] & ENTRY || kind == 0x09/if (kind == 0x09/'
@@ -168,8 +194,23 @@ try mips-times-256 's/k == 1 ? 1 : k == 2 ? 8 : 16);$/k == 1 ? 1 : k == 2 ? 9 : 
 try mips-end-of-a-page 's/(pc == 255 && kind != 0x02/(0 \&\& kind != 0x02/'
 try mips-stop-where 's/^\t\tload(X1, (pc + 1) & 0xff);/\t\tload(X1, pc);/'
 try mips-room 's/^\t\tif (out + laters \* 16 > end)$/\t\tif (0)/; s/ROOM = 0x10000/ROOM = 0x3000/; s/^\t\tif (out + (laters - i) \* 16 > end + 1000)$/\t\tif (0)/'
+try mips-one-upper-half 's/seen __attribute__((aligned(32)));/seen __attribute__((aligned(4)));/'
+try mips-return-page 's/^\text(X0, X1, 8, 15);/\top_s(SRL, X0, X1, 8);/'
+try mips-never-used 's/^\tif (!room || (me.base & 0xfff) > 0xb00)/\tif (1)/'
+try mips-room-is-not-forgotten 's/^\t\tif (!translate(p)) {/\t\tif (!translate(p) \&\& 0) {/'
+try mips-more-pages 's/if (page_count == PAGES) {/if (0) {/'
+try mips-not-for-the-console 's/^\tno_code = out;/\tput_word(0x7c000420);\n&/'
+try mips-cache-is-not-told 's/^\t__builtin___clear_cache((char \*)(begin + 256), .*/\t;/'
+try mips-keeps-s7 's/^\t\top_i(LW, 16 + i, 29, i \* 4);/\t\tif (i < 7) op_i(LW, 16 + i, 29, i * 4);/'
+try mips-keeps-gp 's/^\top_i(LW, 28, 29, 32);/\t;/'
+try mips-keeps-fp 's/^\top_i(LW, 30, 29, 36);/\t;/'
+try mips-bank-of-before 's/^\tseen.bank = ~0u;/\t;/'
+try mips-file-in-pieces 's/in_rom(a) && !(cart.size & 0x7fff)/in_rom(a)/'
+try mips-base-one-more 's/0xb01);/0xb02);/; s/> 0xb00)/> 0xb01)/'
+try mips-byte-and-a-jump 's/kind < 0x10 && n > 4)/kind < 0x10 \&\& n > 5)/'
 try mipsc-looks-for-a-byte 's/fast = n < ready ? NULL : compiled(look);/fast = compiled(look);/'
 try mipsc-far-away-no-time 's/^\t\t\t\tn += turn(begins(me.page), me.now ^ 1u);/\t\t\t\tturn(begins(me.page), me.now ^ 1u);/'
 wait
 [ ! -e "$T/bad" ] || { echo "not all were found"; exit 1; }
-echo "all $all mistakes were found"
+[ $all -gt 0 ] || { echo "no mistake has $ONLY in its name"; exit 1; }
+echo "all $all mistakes were found, but for those that were left out"

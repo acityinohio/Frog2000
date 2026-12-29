@@ -18,11 +18,17 @@ uint32_t simple_go(uint32_t cycles) { return go(cycles); }
 #else
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef CPU_ASM
+#include <stdint.h>
+#define __builtin___clear_cache(from, to) made_code((const uint32_t *)(void *)(from), (const uint32_t *)(void *)(to))
+static void made_code(const uint32_t *from, const uint32_t *to);
+#endif
 #include "../chips/cx4.c"
 
-cart_t cart;
+cart_t cart = { .size = 0x40000 };
 static uint8_t rom[0x40000];
-const uint8_t *cart_rom(uint32_t offset) { return rom + (offset & 0x3ffff); }
+static const uint8_t *file = rom;
+const uint8_t *cart_rom(uint32_t offset) { return file + offset % cart.size; }
 #ifdef CPU_ASM
 snes_t *snes_block;
 #else
@@ -64,7 +70,7 @@ static unsigned some_instruction(unsigned pc)
 	case 5: case 6: case 7: return 0xe000 | (one_in(8) ? 0x100 : 0) | some_name(1);
 	case 8: case 9: return (one_in(3) ? 0x3a : 0x1a) << 10 | (one_in(4) ? 0 : 0x400) | any(3) << 8 | (one_in(4) ? some_name(0) : any(256));
 	case 10: return one_in(3) ? 0xf060 | any(16) : one_in(2) ? 0x7400 | any(1024) : 0x7000 | some_name(0);
-	case 11: return one_in(4) ? 0x7900 | any(2) : one_in(2) ? 0x7c00 | any(2) << 8 | any(5) : one_in(2) ? 0x5900 | any(2) << 8 : 0;
+	case 11: return one_in(4) ? 0x7900 | any(2) : one_in(2) ? 0x7c00 | any(2) << 8 | any(5) : one_in(2) ? 0x5900 + (any(2) << 8) : 0;
 	case 12: return one_in(4) ? 0x4000 : one_in(4) ? 0x1c00 : one_in(4) ? 0x6000 | (1 + any(3)) << 8 | some_name(0) : 0x612e;
 	case 13:
 		if (one_in(40))
@@ -117,6 +123,69 @@ static int same(const char *what, uint32_t a, uint32_t b)
 		}
 	return 0;
 }
+/* The code that is made: only instructions that the console has (AGENTS.md), and none that runs before the cache knows it */
+static uint32_t flushed[ROOM / 4], entered, spoiled;
+static const uint32_t *seen_to;
+static int the_console_has(uint32_t v)
+{
+	static const uint8_t plain[] = { SLLV, SRLV, SRAV, JR, MOVZ, MFHI, MTHI, MFLO, MTLO, MULT, ADDU, SUBU, AND, OR, XOR, NOR, SLTU };
+	static const uint8_t with_number[] = { BEQ, BNE, BLEZ, BGTZ, ADDIU, SLTIU, ANDI, ORI, XORI, LUI, BEQL, BNEL, LW, LBU, LHU, SB, SH, SW };
+	unsigned op = v >> 26, f = v & 63;
+
+	if (op == 0)
+		return f == SLL || f == SRL || f == SRA ? !(v >> 21 & 31) : memchr(plain, (int)f, sizeof(plain)) && !(v >> 6 & 31);
+	if (op == 1)
+		return (v >> 16 & 31) < 4;
+	return op == 31 ? f == 0 || f == 4 : memchr(with_number, (int)op, sizeof(with_number)) != NULL;
+}
+#undef __builtin___clear_cache
+static void made_code(const uint32_t *from, const uint32_t *to)
+{
+	unsigned table = from == room ? 0 : 256;	/* before the code of a page; that is only read */
+
+	__builtin___clear_cache((char *)(uintptr_t)from, (char *)(uintptr_t)to);
+	memcpy(flushed + (from - room) - table, from - table, (size_t)(to - from + table) * 4);
+	for (const uint32_t *p = from; p < to; p++)
+		if (!the_console_has(*p)) {
+			printf("WRONG: an instruction that the console does not have: %08x\n", *p);
+			spoiled++;
+		}
+}
+/* calls "enter", which must bring back all registers that belong to somebody else */
+uint64_t around(const uint32_t *code, int32_t left, cx4_t *c, uint64_t (*real)(const uint32_t *, int32_t, cx4_t *), uint32_t *lost);
+__asm__(".text\n.align 2\n.globl around\n.type around, @function\naround:\n.set push\n.set noreorder\n.set noat\n"
+	"addiu $29, $29, -72\n sw $31, 68($29)\n sw $30, 64($29)\n sw $28, 60($29)\n sw $16, 28($29)\n sw $17, 32($29)\n"
+	"sw $18, 36($29)\n sw $19, 40($29)\n sw $20, 44($29)\n sw $21, 48($29)\n sw $22, 52($29)\n sw $23, 56($29)\n"
+	"li $16, 0x1001\n li $17, 0x1002\n li $18, 0x1004\n li $19, 0x1008\n li $20, 0x1010\n li $21, 0x1020\n"
+	"li $22, 0x1040\n li $23, 0x1080\n li $28, 0x1100\n li $30, 0x1200\n jalr $7\n sw $29, 24($29)\n"
+	"lw $9, 24($29)\n xor $9, $9, $29\n"
+	"xori $8, $16, 0x1001\n or $9, $9, $8\n xori $8, $17, 0x1002\n or $9, $9, $8\n xori $8, $18, 0x1004\n or $9, $9, $8\n"
+	"xori $8, $19, 0x1008\n or $9, $9, $8\n xori $8, $20, 0x1010\n or $9, $9, $8\n xori $8, $21, 0x1020\n or $9, $9, $8\n"
+	"xori $8, $22, 0x1040\n or $9, $9, $8\n xori $8, $23, 0x1080\n or $9, $9, $8\n xori $8, $28, 0x1100\n or $9, $9, $8\n"
+	"xori $8, $30, 0x1200\n or $9, $9, $8\n lw $8, 88($29)\n sw $9, 0($8)\n"
+	"lw $31, 68($29)\n lw $30, 64($29)\n lw $28, 60($29)\n lw $16, 28($29)\n lw $17, 32($29)\n lw $18, 36($29)\n"
+	"lw $19, 40($29)\n lw $20, 44($29)\n lw $21, 48($29)\n lw $22, 52($29)\n lw $23, 56($29)\n jr $31\n addiu $29, $29, 72\n"
+	".set pop\n.size around, .-around\n");
+static uint64_t (*really_enter)(const uint32_t *, int32_t, cx4_t *);
+static uint64_t enter_and_look(const uint32_t *code, int32_t left, cx4_t *c)
+{
+	uint32_t lost = 0;
+	uint64_t end;
+
+	entered++;
+	if (out != seen_to && memcmp(flushed, room, (size_t)(out - room) * 4)) {
+		puts("WRONG: code runs that the cache does not know yet");
+		spoiled++;
+	}
+	seen_to = out;
+	end = around(code, left, c, really_enter, &lost);
+	if (lost) {
+		puts("WRONG: a register that belongs to somebody else has changed");
+		spoiled++;
+	}
+	return end;
+}
+
 static int random_case(void)
 {
 	static uint8_t before[sizeof(cx4_t)];
@@ -140,6 +209,9 @@ static int random_case(void)
 	for (unsigned i = 0; i < 0x1000; i++)
 		rom[0x8000 + any(0x38000)] = (uint8_t)any(256);
 	make_room();
+	if (one_in(4))			/* few places for pages are left */
+		for (page_count = 0; page_count < PAGES - any(4); page_count++)
+			pages[page_count] = (page_t){ .file = ~0u };
 	for (int again = 0; again < 6; again++) {
 		chip_cx4.power(0);
 		for (unsigned i = 0; i < 0xc00; i++)
@@ -162,6 +234,12 @@ static int random_case(void)
 			me.stack[i] = any(0x400);
 		me.depth = (uint8_t)any(8);
 		me.port[WAIT] = (uint8_t)(any(8) << 4);
+		if (one_in(8)) {		/* little room is left */
+			forget();
+			byte_took = byte_cycles();
+			out = room + ROOM / 4 - 1100 - 4 - any(375) * 8;
+			memcpy(flushed, room, sizeof(flushed));
+		}
 		me.port[LOCK] = one_in(8) ? (uint8_t)any(4) : 0;
 		me.port[BASE + 1] = 0x80;
 		me.page = (uint16_t)any(4);
@@ -457,6 +535,12 @@ static void test_memory(void)
 	check("6c11 with base FF0", "R1", me.r[1], 0x5a);
 	check("ee12 with base FF0", "the byte at 2", (uint32_t)chip_cx4.read(0x6002), 0);
 	check("6c11 with base FF0", "nothing else", peek3(0x6bfd), 0);
+	fresh();				/* base B01: with FFh more it is just behind the memory */
+	PROGRAM(0, 0, 0x6060, 0xe01c, 0x6411, 0xe00c, 0xecff, 0x6450, 0xe00c, 0x6cff, 0x600c, 0xe061, 0xfc00);
+	poke3(0x7f80, 0x000b01);
+	cycles(0);
+	check("ecff and 6cff with base B01", "R1", me.r[1], 0);
+	check("ecff and 6cff with base B01", "what lies behind the memory", ((uint8_t *)&me)[offsetof(cx4_t, mem) + 0xc00], 0);
 	/* bytes of the cartridge: 03:8000 is 18000h in the file */
 	for (unsigned i = 0; i < 6; i++)
 		rom[0x17ffd + i] = (uint8_t)(0xd1 + i);
@@ -547,6 +631,8 @@ static void test_time(void)
 		{ 4, 6, { 0x612e, 0x1c00, 0xfc00 } }, { 4, 6, { 0x612e, 0x4000, 0x1c00, 0xfc00 } }, { 0, 3, { 0x612e, 0x1c00, 0xfc00 } },
 		{ 7, 9, { 0x612e, 0x1c00, 0xfc00 } }, { 2, 7, { 0x612e, 0x4000, 0x4000, 0x4000, 0x4000, 0x1c00, 0xfc00 } }, { 4, 2, { 0x1c00, 0xfc00 } },
 		{ 4, 12, { 0x612e, 0x612e, 0x1c00, 0x612e, 0x1c00, 0xfc00 } }, { 4, 6, { 0x612e, 0x0802, 0x1c00, 0xfc00 } },
+		{ 7, 9, { 0x612e, 0x0802, 0x1c00, 0xfc00 } }, { 7, 9, { 0x612e, 0x2802, 0x1c00, 0xfc00 } }, { 5, 7, { 0x612e, 0x0802, 0x1c00, 0xfc00 } },
+		{ 5, 7, { 0x612e, 0x0000, 0x0803, 0x1c00, 0xfc00 } }, { 6, 8, { 0x612e, 0x0c04, 0x0803, 0x1c00, 0xfc00 } },
 		{ 3, 9, { 0x612e, 0x4000, 0x1c00, 0x612e, 0x4000, 0x1c00, 0xfc00 } }, { 1, 8, { 0x7000, 0x6c00, 0xec00, 0x9861, 0xf060, 0x6061, 0x8061, 0xfc00 } },
 		{ 7, 9, { 0x612e, 0x6057, 0xe01c, 0x1c00, 0xfc00 } }, { 7, 9, { 0x612e, 0xf002, 0x1c00, 0xfc00 } },
 	};
@@ -617,6 +703,57 @@ static void test_time(void)
 		check("pages that are kept", "clocks", n, in_clocks(lock == 3 ? 4 : 23 + reads[lock] * 512));
 	}
 }
+/* Files of other sizes, and another cartridge.  A program reads four bytes from 02:C000, 14000h in the file, and does it
+ * again: compiled code has seen the place then */
+static void test_files(void)
+{
+	static uint8_t another[0x40000];
+	static const uint32_t size[] = { 0x12000, 0x12400, 0x14000, 0x18000, 0x40000 };
+
+	for (unsigned i = 0; i < 5; i++) {
+		uint32_t at;
+
+		fresh();
+		PROGRAM(0, 0, 0x6260, 0x612e, 0x4000, 0x1c00, 0x6003, 0xe061, 0x612e, 0x4000, 0x1c00, 0x6003, 0xe062, 0x612e, 0x4000, 0x1c00, 0x6003,
+			0xe063, 0x612e, 0x4000, 0x1c00, 0x6003, 0xe064, 0x6065, 0x8401, 0xe065, 0x5402, 0x0c1b, 0x0800, 0xfc00);	/* twice */
+		for (unsigned k = 0; k < 0x8000; k++)
+			rom[k] = (uint8_t)(k * 7 + 1);
+		for (unsigned k = 0x14000; k < 0x18000; k++)
+			rom[k] = (uint8_t)(k * 5 + 3);
+		cart.size = size[i];
+		at = 0x14000 % cart.size;
+		chip_cx4.begin();
+		poke3(0x7f80, 0x02c000);
+		cycles(4);
+		me.busy = 0;
+		for (unsigned k = 0; k < 4; k++)
+			check("a file of another size", "a byte for the program", me.r[1 + k], rom[at + k]);
+		poke3(0x7f40, 0x02c000);
+		poke(0x7f43, 4);
+		poke3(0x7f44, 0x604000);	/* 7F44 = 0, to 6040 */
+		poke(0x7f47, 0);
+		finish();
+		for (unsigned k = 0; k < 4; k++)
+			check("a file of another size", "a byte of a copy", (uint32_t)chip_cx4.read(0x6040 + k), rom[at + k]);
+		if (size[i] >= 0x14000)
+			continue;
+		poke3(0x7f40, 0x028000 + size[i] - 0x10000 - 2);	/* over the end of the file */
+		poke(0x7f47, 0);
+		finish();
+		for (unsigned k = 0; k < 4; k++)
+			check("a copy over the end of the file", "a byte", (uint32_t)chip_cx4.read(0x6040 + k), rom[(size[i] - 2 + k) % size[i]]);
+	}
+	memcpy(another, rom, sizeof(another));
+	another[0x14001] ^= 0xff;
+	file = another;
+	chip_cx4.begin();
+	me.r[5] = 0;
+	cycles(4);
+	check("another cartridge", "a byte for the program", me.r[2], another[0x14001]);
+	file = rom;
+	chip_cx4.begin();
+}
+
 static void test_ports(void)
 {
 	static const uint32_t yes[] = { 0x006000, 0x3f6000, 0x806000, 0xbf6000, 0x700000, 0x776000, 0xf04000 };
@@ -628,9 +765,48 @@ static void test_ports(void)
 		check("what the chip answers", "an address", chip_cx4.place(yes[i], (int)i & 1) != NULL, 0);
 	for (unsigned i = 0; i < sizeof(no) / sizeof(*no); i++)
 		check("what the chip does not answer", "an address", chip_cx4.place(no[i], (int)i & 1) != AS_USUAL, 0);
+	{						/* what is not the chip's is left alone */
+		static const uint32_t foreign[] = { 0x008000, 0x00ff4f, 0x40e000, 0x416000, 0xc17f4f, 0x002200, 0x005010, 0x003f4f,
+			0x7e6000, 0x786000, 0x708000, 0x00e000 };
+		static cx4_t before;
+
+		fresh();
+		before = me;
+		for (unsigned i = 0; i < sizeof(foreign) / sizeof(*foreign); i++) {
+			poke(foreign[i], 0xa5);
+			check("an address of somebody else", "a byte", (uint32_t)chip_cx4.read(foreign[i]), ~0u);
+		}
+		for (unsigned i = 0x7fb0; i < 0x8000; i++) {
+			poke(i, 0);
+			check("7FB0-7FFF", "a byte", (uint32_t)chip_cx4.read(i), 0);
+		}
+		check("an address of somebody else", "the chip is as before", memcmp(&before, &me, sizeof(me)) != 0, 0);
+	}
+	/* after power on, before anybody has written to a port: 3 wait states, the flag Z is off */
+	memset(sn.chip, 0, sizeof(sn.chip));
+	chip_cx4.power(0);
+	word(0, 0x0c03);
+	word(1, 0x6411);
+	word(2, 0xe060);
+	word(3, 0xfc00);
+	chip_cx4.begin();
+	check("power on", "7F50", (uint32_t)chip_cx4.read(0x7f50), 0x33);
+	start(0, 0);
+	check("power on", "clocks of a program", finish(), in_clocks(512 * 4 + 4));
+	check("power on", "R0", me.r[0], 0x11);
 	fresh();
 	for (unsigned i = 0; i < 48; i++)
 		poke(0x7f80 + i, 0x40 + i);
+	{						/* where read() has to give the bytes for DMA one by one */
+		static const struct { uint32_t a; unsigned n; uint8_t param; } no[] = { { 0x6123, 0xade, 0 }, { 0x6c00, 1, 0 }, { 0x7f40, 1, 0 },
+			{ 0x406000, 1, 0 }, { 0x7e6000, 1, 0 }, { 0x708000, 1, 0 }, { 0x4000, 1, 0 }, { 0x6100, 2, 0x08 }, { 0x6100, 2, 0x10 } };
+
+		for (unsigned i = 0; i < sizeof(no) / sizeof(*no); i++) {
+			sn.dma[5].param = no[i].param;
+			check("DMA from elsewhere, or not upwards", "bytes", chip_cx4.dma(5, no[i].a, no[i].n) != NULL, 0);
+		}
+		sn.dma[5].param = 0;
+	}
 	for (unsigned i = 0; i < 16; i++)
 		check("7F80-7FAF", "a register", me.r[i], (0x42 + i * 3) << 16 | (0x41 + i * 3) << 8 | (0x40 + i * 3));
 	check("7F80-7FAF", "a byte", (uint32_t)chip_cx4.read(0x807faf), 0x6f);
@@ -671,6 +847,16 @@ static void test_ports(void)
 		check("nothing changes for so long", "that is true", finish(), n);
 		check("it is over", "clocks", (ask[0].is = 0, chip_cx4.silent(ask, 1, 1000000)), 1000000);
 	}
+	poke(0x7f7c, 0x78);
+	sn.dma[3].param = 0;
+	start(0, 0);
+	check("it runs", "bytes for DMA", chip_cx4.dma(3, 0x6000, 1) != NULL, 0);
+	check("it runs", "the last vector", (uint32_t)chip_cx4.vector(0xfffc), 0x78);
+	sn.clock = me.until;				/* nobody has looked at the chip since */
+	check("it is over", "bytes for DMA", chip_cx4.dma(3, 0x807123, 0xadd) != me.mem + 0x123, 0);
+	start(0, 0);
+	sn.clock = me.until;
+	check("it is over", "a vector", (uint32_t)chip_cx4.vector(0xffea), ~0u);
 	check("it is over", "its memory", (uint32_t)chip_cx4.read(0x6000), 0x11);
 	check("it is over", "R0; the second start did not count", peek3(0x7f80), 0x11);
 	check("it is over", "a vector", (uint32_t)chip_cx4.vector(0xffea), ~0u);
@@ -690,6 +876,50 @@ static void test_ports(void)
 	poke3(0x7f49, 0x028200);
 	check("the base is written while a program runs", "clocks", finish() > 900000, 1);
 	check("the base is written while a program runs", "R0", me.r[0], 0x11);
+	/* the same page in both places, and the program is in the second: there it stays, so it ends at the end of the page */
+	fresh();
+	PROGRAM(0, 0, 0x6700, 0x0a80);
+	PROGRAM(0, 0x80, 0x6422, 0xe061, 0x08fe);
+	PROGRAM(0, 0xfe, 0x0000, 0x0000);
+	PROGRAM(1, 0, 0x6411, 0xe060, 0xfc00);
+	poke(0x7f48, 1);
+	finish();
+	start(0, 0);			/* in the second place */
+	poke(0x7f48, 0);
+	finish();
+	poke(0x7f48, 0);
+	finish();
+	me.r[0] = me.r[1] = 0;
+	start(0, 0);
+	finish();
+	check("the same page twice", "R1", me.r[1], 0x22);
+	check("the same page twice", "R0", me.r[0], 0);
+	/* and the way back from another page leads to the page that has the number now, not to the one it came from */
+	fresh();
+	PROGRAM(1, 0, 0x6702, 0x6056, 0xe061, 0x6061, 0x8440, 0xe061, 0x1008, 0x0803, 0x2a10, 0x6411, 0xe060, 0xfc00);
+	PROGRAM(2, 9, 0x6422, 0xe060, 0xfc00);
+	PROGRAM(3, 0, 0x2810, 0xfc00);
+	PROGRAM(3, 0x10, 0x3c00);
+	poke3(0x7f49, 0x028200);
+	start(2, 0);			/* page 3 is called 2 */
+	finish();
+	poke3(0x7f49, 0x028000);
+	poke(0x7f4d, 1);
+	poke(0x7f48, 1);
+	finish();
+	start(1, 0);
+	poke3(0x7f49, 0x028200);
+	finish();
+	check("the base is written while a program runs", "R0 after a call", me.r[0], 0x22);
+	/* a call in the last instruction of the last page: the way back is to page 0 */
+	fresh();
+	word(0x7f00 + 0xff, 0x2810);
+	word(0x7f00 + 0x10, 0x3c00);
+	PROGRAM(0, 0, 0x6411, 0xe060, 0xfc00);
+	start(0x7fff, 0xff);
+	finish();
+	check("a call at 7FFF:FF", "the page", me.page, 0);
+	check("a call at 7FFF:FF", "R0", me.r[0], 0x11);
 
 	/* 7F47: bytes from the cartridge, over the end of a bank and of the memory */
 	fresh();
@@ -724,6 +954,30 @@ static void test_ports(void)
 	check("a copy over the end of the memory", "its last byte", (uint32_t)chip_cx4.read(0x6bff), 7 * 3 + 1);
 	check("a copy over the end of the memory", "what lies behind it", ((uint8_t *)&me)[sizeof(cx4_t)], 0);
 
+	rom[0x187ff] = 0x77;
+	poke3(0x7f40, 0x038000);		/* 800h bytes */
+	poke(0x7f43, 0);
+	poke(0x7f44, 8);
+	poke(0x7f45, 0);
+	poke(0x7f46, 0x60);
+	poke(0x7f47, 0);
+	check("a copy of 800h bytes", "clocks", finish(), in_clocks(0x800 * 5));
+	check("a copy of 800h bytes", "the last one", (uint32_t)chip_cx4.read(0x67ff), 0x77);
+
+	/* pages above 255, by 7F4F and by 7F48 */
+	fresh();
+	PROGRAM(0x104, 0, 0x6455, 0xe060, 0xfc00);
+	start(0x104, 0);
+	finish();
+	check("page 104", "R0", me.r[0], 0x55);
+	fresh();
+	poke(0x7f4d, 4);
+	poke(0x7f4e, 1);
+	poke(0x7f48, 0);
+	finish();
+	start(0x104, 0);
+	check("page 104 is there already", "clocks", finish(), in_clocks(3));
+
 	/* 7F48 reads a page in advance */
 	fresh();
 	PROGRAM(5, 0, 0xfc00);
@@ -756,14 +1010,24 @@ static void test_ends(void)
 	static uint8_t a[sizeof(cx4_t)];
 	static cx4_t c;
 
-	fresh();			/* an instruction that nobody has described */
-	PROGRAM(0, 0, 0x6411, 0xe060, 0x0400, 0xe061, 0xfc00);
-	start(0, 0);
-	finish();
-	check("0400", "the program has ended", me.busy, 0);
-	check("0400", "it is remembered", me.odd, 0x0400);
-	check("0400", "R0", me.r[0], 0x11);
-	check("0400", "R1", me.r[1], 0);
+	/* instructions that are not described, or not done: names, bits and kinds */
+	static const uint16_t odd[] = { 0x0400, 0x0900, 0x2000, 0x2402, 0x2900, 0x4400, 0x4804, 0x5020, 0x5800, 0x5b00, 0x5c00,
+		0x6004, 0x612f, 0x6804, 0x6b00, 0x6f00, 0x7004, 0x7100, 0x7a00, 0x7e00, 0x8004, 0x9804, 0x9960, 0x9d00, 0xa004, 0xc161, 0xc500,
+		0xd061 | 0x200, 0xe020, 0xe050, 0xe200, 0xe400, 0xe804, 0xeb00, 0xef00, 0xf050, 0xf160, 0xf400, 0xf800 };
+
+	for (unsigned i = 0; i < sizeof(odd) / sizeof(*odd); i++) {
+		char name[8];
+
+		snprintf(name, sizeof(name), "%04x", odd[i]);
+		fresh();
+		PROGRAM(0, 0, 0x6411, 0xe060, odd[i], 0x6422, 0xe061, 0xfc00);
+		start(0, 0);
+		finish();
+		check(name, "the program has ended", me.busy, 0);
+		check(name, "it is remembered", me.odd, odd[i]);
+		check(name, "R0", me.r[0], 0x11);
+		check(name, "R1", me.r[1], 0);
+	}
 	/* A program without an end: the machine goes on, and it makes no difference how often somebody looks */
 	for (int often = 0; often < 2; often++) {
 		fresh();
@@ -900,6 +1164,11 @@ int main(int n, char **v)
 	simple_cx4.begin();
 #endif
 	chip_cx4.begin();
+#ifdef CPU_ASM
+	really_enter = enter;
+	enter = enter_and_look;
+	check("what the made code looks at", "its place, modulo 32", (uint32_t)(uintptr_t)&seen % 32, 0);
+#endif
 	test_sums();
 	test_numbers();
 	test_moves();
@@ -907,20 +1176,24 @@ int main(int n, char **v)
 	test_jumps();
 	test_time();
 	test_ports();
+	test_files();
 	test_ends();
 #ifdef SMALL
 	printf("%u programs beside the small interpreter\n", beside_small(cases * (sizeof(void *) == 4 ? 1 : 10)));
 #endif
 #ifdef CPU_ASM
-	for (unsigned i = 0; i < cases && !bad; i++) {
+	unsigned done = 0;
+
+	for (; done < cases && !bad; done++) {
 		uint32_t s = seed;
 
 		if (!random_case()) {
-			printf("  case %u, seed %u\n", i, s);
+			printf("  case %u, seed %u\n", done, s);
 			bad++;
 		}
 	}
-	printf("%u programs in both versions\n", cases);
+	printf("%u programs in both versions, %u times into the made code\n", done, entered);
+	bad += !entered + spoiled;
 #endif
 	puts(bad ? "Cx4: WRONG, see above" : "Cx4: all right");
 	return bad != 0;

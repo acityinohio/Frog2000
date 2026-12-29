@@ -2,10 +2,11 @@
  *
  * cx4_mips.h: a part of cx4.c.  It turns the programs of the Cx4 into code of the console's processor.
  *
- * The chip does up to 220,000 instructions for a picture, too many to look at each of them (26 ms).  So a page of the
- * program, 256 instructions, is translated when the chip first comes to it, as far as it can be reached from there.
- * What is rare or strange is left out: then compiled code gives back control, and cx4.c does that instruction.  So cx4.c
- * says what is right, and test/cx4.c compares the two.  Nothing of this is in a state.
+ * In the wire frames of Mega Man X2 the chip does about 143,000 cycles for a picture, too many to look at each instruction
+ * (26 ms, from the model).  So a page of the program, 256 instructions, is translated when the chip first comes to it, as
+ * far as it can be reached from there.  What is rare or strange is left out: then compiled code gives back control, and
+ * cx4.c does that instruction.  So cx4.c says what is right, and test/cx4.c compares the two.  Nothing of this is in a
+ * state.
  *
  * How the code looks:
  * - The registers of the chip stay in registers of the processor (HOME...), 8 bits further left than their number: so sums
@@ -19,7 +20,6 @@
  * - The own memory: B points to the byte at "base".  Compiled code runs only with base up to B00, so that 256 bytes from
  *   there are always memory.
  */
-#include <stdlib.h>
 #include <sys/mman.h>
 
 enum { ROOM = 0x10000, PAGES = 24 };	/* bytes of code; pages of which something is known */
@@ -35,6 +35,8 @@ typedef struct {
 } page_t;
 static page_t pages[PAGES];
 static unsigned page_count;
+/* test/cost.py knows the code by the end of this name.  Whole pages, because of mprotect() */
+static uint32_t cx4_made_code[ROOM / 4] __attribute__((aligned(4096)));
 static uint32_t *room, *out, *first, *no_code, *leave, *come_back, *turn_page, *time_over;
 static uint64_t (*enter)(const uint32_t *code, int32_t left, cx4_t *c);
 static unsigned byte_took;		/* the wait states that the code was made for */
@@ -43,7 +45,7 @@ static struct {
 	uint32_t bank;			/* 32 KiB of the busses, and where they are */
 	const uint8_t *place;
 	uint32_t page[2], *at[2];	/* the two pages that the chip holds: number and code */
-} seen;
+} seen __attribute__((aligned(32)));	/* one high_half() for all of it: no 32 KiB may end within */
 
 /* ---------------------------------------------------------------- instructions of the processor */
 
@@ -78,6 +80,12 @@ static void here(uint32_t *from) { *from |= (unsigned)(out - from - 1) & 0xffff;
 static unsigned high_half(const void *p) { return ((uint32_t)(uintptr_t)p + 0x8000) >> 16; }
 static unsigned low_half(const void *p) { return (uint32_t)(uintptr_t)p & 0xffff; }
 
+/* code never shares a line of the caches with a table */
+static void whole_line(void)
+{
+	while ((uintptr_t)out & 31)
+		put_word(0);
+}
 static void shared(void)
 {
 	static const struct { uint8_t r; uint8_t at; } plain[] = { { A, OF(a) }, { NZ, OF(nz) } };
@@ -161,7 +169,7 @@ static void shared(void)
 	op_s(SLL, X0, X0, 2);
 	op_r(ADDU, X0, X0, S);
 	op_i(LW, X1, X0, OF(stack));
-	op_s(SRL, X0, X1, 8);
+	ext(X0, X1, 8, 15);
 	op_i(ANDI, X1, X1, 0xff);
 	/* to page X0, instruction X1, if the chip holds that page */
 	turn_page = out;
@@ -197,6 +205,7 @@ static void shared(void)
 	op_i(SB, X1, S, OF(pc));
 	go_to(leave);
 	load(X2, PAUSE);
+	whole_line();
 	first = out;
 }
 
@@ -551,13 +560,17 @@ static void give_up(unsigned at)
 /* The byte from outside takes some cycles.  Is it certain how many of them "wait" has to wait? */
 static int certain(unsigned pc)
 {
-	for (unsigned n = byte_took - 1; n && ++pc < 256; n--) {
+	for (unsigned n = byte_took - 1; n && ++pc < 256; n--) {	/* n: cycles that are left when this instruction begins */
 		unsigned kind = text[pc] >> 10;
 
 		/* after a write to "base" (1c) cx4.c may have to go on, and would not know of the byte */
 		if (mark[pc] & ENTRY || kind == 0x09 || left_out(pc) || (text[pc] & 0xfcff) == 0xe01c)
 			return 0;
-		if (kind == 0x07 || kind == 0x02 || kind == 0x0a || kind == 0x0f || kind == 0x3f)
+		if (kind == 0x07 || kind == 0x3f)
+			return 1;
+		if (kind && kind < 0x10 && n > 4)	/* a jump has 3 cycles, and "wait" itself 1: then the byte is there */
+			return 0;
+		if (kind == 0x02 || kind == 0x0a || kind == 0x0f)
 			return 1;
 	}
 	return pc < 256;
@@ -874,7 +887,8 @@ static int translate(page_t *p)		/* 0: no room */
 	for (unsigned pc = 0; pc < 256; pc++)
 		at[pc] = mark[pc] & ENTRY ? made[pc] : no_code;
 	p->at = (uint32_t *)(void *)at;
-	__builtin___clear_cache((char *)begin, (char *)out);
+	whole_line();
+	__builtin___clear_cache((char *)(begin + 256), (char *)out);	/* the table is no code */
 	return 1;
 }
 
@@ -934,21 +948,18 @@ static const uint32_t *compiled(int jumped)
 		return NULL;
 	seen.page[me.now] = me.page;
 	seen.at[me.now] = p->at;
-	p = other == file || (other - begins(0)) % 512 ? NULL : page_of(other, (other - begins(0)) / 512);
-	/* the same number twice is possible, if the main processor has written to the ports meanwhile */
-	seen.page[me.now ^ 1] = p && p->at && p->number != me.page ? p->number : ~0u;
+	/* If the main processor has written to the base meanwhile, the way back would lead to another page */
+	p = other == file || begins(me.page) != file || (other - begins(0)) % 512 ? NULL : page_of(other, (other - begins(0)) / 512);
+	seen.page[me.now ^ 1] = p && p->at ? p->number : ~0u;
 	seen.at[me.now ^ 1] = p ? p->at : NULL;
 	return (const uint32_t *)(uintptr_t)seen.at[me.now][me.pc];
 }
-/* memory for the code.  Without it all goes on as it is, only slowly */
 static void make_room(void)
 {
-	static uint8_t *all;
-
 	page_count = 0;
 	seen.bank = ~0u;
-	if (!all && (all = malloc(ROOM + 4096)) != NULL) {
-		room = (uint32_t *)(((uintptr_t)all + 4095) & ~(uintptr_t)4095);
+	if (!room) {
+		room = cx4_made_code;
 		mprotect(room, ROOM, PROT_READ | PROT_WRITE | PROT_EXEC);	/* only qemu needs that; the console has no such thing */
 		out = room;
 		shared();
@@ -958,7 +969,7 @@ static void make_room(void)
 }
 static void saw(uint32_t a)		/* the program reads here: the next bytes will come from the same bank */
 {
-	if (in_rom(a)) {
+	if (in_rom(a) && !(cart.size & 0x7fff)) {	/* else 32 KiB may not lie in one piece */
 		seen.bank = a >> 15;
 		seen.place = cart_rom(in_file(a) & ~0x7fffu);
 	}

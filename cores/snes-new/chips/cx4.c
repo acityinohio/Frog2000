@@ -14,12 +14,22 @@
  * A program is done at once when it starts, up to a picture in advance.  The main processor sees that it runs until its
  * time is over, and gets FF from its memory until then, as on the chip.
  *
+ * From those notes, where Fullsnes has a question mark: 7F48 reads the page of 7F4D/7F4E into place 0 or 1; 7F4C keeps
+ * one of the two places, or both; a program that runs over the end of place 0 goes on in the next page, over the end of
+ * place 1 it ends; 7F50 is 33 after power on; the memory gives FF while a program runs.
+ *
  * What the descriptions leave open, and how it is done here:
+ * - A product is there for the next instruction.  Fullsnes says to leave one between, and programs do.
+ * - 7000-7BFF is the same memory as 6000-6BFF.
  * - Flags.  Results of sums, of logic, of shifts and of 5800 (sign) set N and Z, sums and comparisons C and V, too;
  *   nothing else sets any.  The programs of both games need no more than that.
- * - A shift by more than 24 leaves the number as it is.  No program does it.
- * - What the 16 registers give while a program runs: here what they had at the end.
- * - An instruction that nobody has described ends the program.  Neither game has one.
+ * - Only the lowest 5 bits of a shift count, and 25 to 31 leave the number as it is.  No program does it.
+ * - The byte from outside is in "ext" as soon as 612E has asked for it.  Programs wait for it with 1C00.
+ * - What the 16 registers give while a program runs: here what they had at the end.  What is written to the memory
+ *   meanwhile goes there at once, so it comes after all that the program did.
+ * - The lowest 9 bits of the base (7F49) do not count.
+ * - An instruction that is not described ends the program: known().  So do 4400, F800 and the name 20, which only that
+ *   small interpreter has.  Neither game needs one of them.
  * And what is not done:
  * - The chip takes the cartridge away from the main processor whenever it reads itself.  Here it never does.
  * - Its interrupt: both games switch it off (7F51).  And 7F53-7F5D, with which the chip can be stopped for a while.
@@ -149,7 +159,8 @@ static int named(unsigned o)
 	}
 	return 0;
 }
-/* Has anybody described this instruction?  The rest ends a program: better a game without a picture than one that hangs */
+/* Is this instruction described, and does this file do it?  The rest ends a program: better a game without a picture than one
+ * that hangs */
 static int known(unsigned op)
 {
 	unsigned k = op >> 8 & 3, reads = named(op & 0xff) & 1;
@@ -301,7 +312,7 @@ static uint32_t go(uint32_t cycles)
 		case 0x0e: jump = call = me.over; break;
 		case 0x0f:
 			me.depth = (me.depth - 1) & 7;
-			page = me.stack[me.depth] >> 8;
+			page = me.stack[me.depth] >> 8 & 0x7fff;
 			pc = me.stack[me.depth] & 0xff;
 			n += 2;
 			look = 2;
@@ -369,7 +380,7 @@ static uint32_t go(uint32_t cycles)
 			pc = o;
 			n += 2;
 		} else if (pc > 0xff) {		/* on into the next page; behind the second one of the two it ends */
-			page++;
+			page = (page + 1) & 0x7fff;
 			if (me.now)
 				me.open = 0;
 			look = 2;
@@ -377,11 +388,9 @@ static uint32_t go(uint32_t cycles)
 		me.pc = (uint8_t)pc;
 		if (page != me.page && me.open) {
 			n += turn(begins(page), me.now ^ 1u);
-			me.page = (uint16_t)(page & 0x7fff);
+			me.page = (uint16_t)page;
 			code = cart_rom(me.held[me.now]);
 		}
-		if (look)
-			ready = 0;		/* nobody waits for it any more */
 		if (look == 2 && n >= cycles)
 			break;
 	}
@@ -424,7 +433,7 @@ static void copy(void)			/* from the cartridge to its memory; what else the port
 
 		if (part > n)
 			part = n;
-		if ((to & 0xf000) == 0x6000 && (to & 0xfff) + part <= sizeof(me.mem) && in_rom(from))
+		if (!(cart.size & 0x7fff) && (to & 0xf000) == 0x6000 && (to & 0xfff) + part <= sizeof(me.mem) && in_rom(from))
 			memcpy(me.mem + (to & 0xfff), cart_rom(in_file(from)), part);
 		else
 			for (uint32_t i = 0; i < part; i++)
@@ -436,12 +445,16 @@ static void copy(void)			/* from the cartridge to its memory; what else the port
 	}
 }
 
+/* 6000-7FFF in the banks 00-3F and 80-BF, and where another cartridge has RAM */
+static int is_its_own(uint32_t a) { return (a & 0x40e000) == 0x6000; }
+static int is_no_ram(uint32_t a) { return (a & 0x788000) == 0x700000; }
+
 static int from_bus(uint32_t a)
 {
 	unsigned o = a & 0x1fff;
 
-	if (!(a & 0x8000) && (a >> 16 & 0x7f) >= 0x70)
-		return 0;		/* where another cartridge has RAM */
+	if (!is_its_own(a))
+		return is_no_ram(a) ? 0 : -1;
 	run(sn.clock);
 	if (o < 0x1f40)
 		return me.busy ? 0xff : (o & 0xfff) < sizeof(me.mem) ? me.mem[o & 0xfff] : -1;
@@ -457,7 +470,7 @@ static void to_bus(uint32_t a, uint8_t v)
 {
 	unsigned o = a & 0x1fff;
 
-	if ((a >> 16 & 0x7f) >= 0x70)
+	if (!is_its_own(a))
 		return;
 	run(sn.clock);
 	if (o < 0x1f40) {
@@ -501,12 +514,24 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 }
 static uint8_t *place(uint32_t a, int write)
 {
-	unsigned bank = a >> 16 & 0x7f;
-
 	(void)write;
-	return (bank < 0x40 && (a & 0xe000) == 0x6000) || (bank >= 0x70 && bank < 0x78 && !(a & 0x8000)) ? NULL : AS_USUAL;
+	return is_its_own(a) || is_no_ram(a) ? NULL : AS_USUAL;
 }
-static int vector(uint32_t a) { return me.busy ? me.port[0x20 + (a & 0x1f)] : -1; }
+/* Bytes of its memory for DMA, as read() would give them one by one.  Nothing changes there before the copy is over */
+static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
+{
+	unsigned o = a & 0xfff;
+
+	if (!is_its_own(a) || (a & 0x1fff) >= 0x1f40 || o + n > sizeof(me.mem) || sn.dma[channel].param & 0x18)
+		return NULL;			/* the last: not upwards */
+	run(sn.clock);
+	return me.busy ? NULL : me.mem + o;
+}
+static int vector(uint32_t a)
+{
+	run(sn.clock);
+	return me.busy ? me.port[0x20 + (a & 0x1f)] : -1;
+}
 
 static int ready(void)
 {
@@ -524,7 +549,7 @@ static void power(int reset)			/* the memory keeps what it had */
 	memset(&me, 0, offsetof(cx4_t, mem));
 	me.nz = 1;
 	me.held[0] = me.held[1] = ~0u;
-	me.port[WAIT] = 0x33;
+	me.port[WAIT] = 0x33;		/* 3 wait states for the cartridge and for RAM */
 }
 static int fits(const void *state)
 {
@@ -535,5 +560,5 @@ static int fits(const void *state)
 
 const chip_t chip_cx4 = {
 	.name = "Cx4", .state = sizeof(cx4_t), .begin = ready, .power = power, .read = from_bus, .write = to_bus, .run = run,
-	.place = place, .vector = vector, .silent = silent, .fits = fits
+	.place = place, .vector = vector, .dma = dma, .silent = silent, .fits = fits
 };
