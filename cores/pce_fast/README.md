@@ -36,8 +36,10 @@ untouched source.
 
 ## Speed
 
-Milliseconds for a frame, **from the model** (docs/hardware.md; 150 frames, mean of 16 places in the cache). **Nothing here was
-measured on a console.** It is the core alone: picture, sound and card need the rest of the 16.6 ms, so the aim is less than 12.
+**Measured on a console:** Blazing Lazers, 10,919 frames of play in the real player. Half of the frames took at most 11.9 ms, 95 % at most
+13.6, 99 % at most 14.4, of 16.7; 8 were late, none was left out. The strips that hide the slanted line come on top of that.
+
+The table has milliseconds for a frame **from the model** (docs/hardware.md; 150 frames, mean of 16 places in the cache). It is the core alone: picture, sound and card need the rest of the 16.6 ms, so the aim is less than 12.
 
 | Program | What it asks for | Before: mean / worst | Now: mean / worst |
 |---|---|---|---|
