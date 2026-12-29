@@ -77,6 +77,10 @@ extern const chip_t *chip;		/* the one in this cartridge, or NULL */
 const uint8_t *cart_rom(uint32_t offset);
 /* place() answers differently now for the addresses from first to last (24 bits).  Costs time for each 8 KiB */
 void snes_map_part(uint32_t first, uint32_t last);
+/* The same for a chip that takes a large part away and gives it back many times in a picture.  n (0-3) stands for one
+ * state of place(): which one, is up to the chip.  The map for it is made when it is used first, for all addresses; from
+ * then on, going there is only another pointer.  snes_map_part(), a state and a reset make all four void */
+void snes_map_view(unsigned n);
 /* Call run() at this clock.  Only one can wait: a new one takes the place of the old one, and when it comes, it is over.  One
  * that has passed comes at once.  A reset forgets it, and sn.clock begins at 0 again, before power() is called */
 void snes_chip_at(uint32_t clock);
