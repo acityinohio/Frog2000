@@ -277,6 +277,7 @@ def chip_does():
         v = v & ~32 | 64
         if rnd.random() < .4: put(0x420d, rnd.randint(0, 1))
     put(0x6003, v & ~8 if rnd.random() < .5 else v)
+    if views and rnd.random() < .5: chip_code()                 # at the speed of now, also if the map was ready before
 def chip_task():
     k, at = rnd.randint(0, 5), rnd.randint(0, 0x1ffd)
     if k == 1:                          # until the result is there: in the memory, where nobody asks the chip

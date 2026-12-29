@@ -4,7 +4,7 @@
 # test/both.sh [CASES [SEED]]: the fast sound side beside the simple one, on random programs (both.c says how), in as many
 # processes as this computer has processors: first built for this computer, with 10 times as many cases, then for the
 # console's processor.  CASES is for each process there, 600 if not given.
-# Needs the toolchain and qemu ($QEMU, else tools/fetch.sh's); without qemu the second part is skipped.
+# Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu the second part is skipped.
 # JOBS=N: so many processes.  PART=host or mips: only that one.  NEWCORE=DIR: another folder (mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}

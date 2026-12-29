@@ -8,7 +8,7 @@
 # SECONDS_=N: how long it looks (120), in as many processes as this computer has processors, each with other random
 # numbers; the best one counts.  PART=N: it looks at every Nth piece of what the games did (128), up to eight times as
 # often for a slow game.  CHECK="GAME..." (one a line): games that only are counted at the end, to see what the
-# places are worth for games they were not made for.  Needs the toolchain and qemu with plugins (tools/fetch.sh).
+# places are worth for games they were not made for.  Needs the toolchain and qemu with plugins (tools/pr-qemu.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(dirname "$HERE"); TOP=$(cd "$SRC/../.." && pwd)
 [ $# -ge 2 ] || { sed -n '4,12s/^# *//p' "$0"; exit 2; }
