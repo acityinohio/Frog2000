@@ -44,24 +44,28 @@ frame, and looks each time whether the end is the recorded one. Then, with the f
 prints measured and modelled times for each scene, and says if a result differs from the one on a computer. Not in these times: sound, registers,
 copying by DMA, and showing the picture.
 
-### The first run
+### What two runs showed
 
-One console, all 21 jobs ran. Sums of the scenes in ms a frame, both caches emptied before every frame:
+One console, the same scenes both times. Sums in ms a frame, both caches emptied before every frame; the model is the one in `docs/hardware.md`:
 
-| | measured | model | |
-|---|--:|--:|--:|
-| 65816, ten scenes, reads of registers included | 11.34 | 12.42 | 9 % faster than the model |
-| picture, eleven scenes | 40.10 | 34.29 | 17 % slower |
+| | first run | model | second run | model |
+|---|--:|--:|--:|--:|
+| 65816, ten scenes, reads of registers included | 11.34 | 12.42 | 11.12 | 12.10 |
+| picture, eleven scenes | 40.10 | 34.29 | 32.73 | 35.00 |
 
-The picture is late in three scenes, all with two screens that are mixed: `bb-water` +61 %, `nd-math` +56 %, `jet-fly` +21 %. The other eight are between
--9 % and +13 %. The model takes a line of memory into the data cache when it is written. If it is only taken in when it is read, a fit over all 210 frames
-misses by 8 % instead of 14 % (rms, four numbers fitted in both cases), and these three are no longer apart. So the console most likely does that [INF]; `cache.c` asks it directly.
+**The 65816** is about 8 % faster than the model says.
 
-The painter then read back what it had just drawn into the picture. Now both screens are drawn into buffers that stay in the cache, and only the sum goes
-into the picture. The fit says 33.0 instead of 37.4 for the sum, `bb-water` 2.8 instead of 4.2 [MODEL]. Not measured yet.
+**The picture** was 17 % slower in the first run. Three scenes that mix two screens were late: `bb-water` by 61 %, `nd-math` by 56 %, `jet-fly` by 21 %. The painter drew a
+screen into the picture and read it back for the mixing. The model brings a line of memory into the data cache when it is written; the console does not. `cache.c` measured on
+the console, for a line of 16 bytes: loading it takes 132 ns, and 165 ns when it was written just before. (It takes differences of long runs: good to some tens of ns.)
 
-In `furry-m7` 6 points of ten frames differed on the console, the same number in all six passes; on a computer none. The reason is not known. The programs now print which points, and a checksum of
-every file they read.
+For the second run both screens are drawn into buffers that stay in the cache, and only the sum goes into the picture. A fit to the first run with the right rule said 33.0 ms for that. `nd-math` went from 6.21
+to 3.33 ms, `bb-water` from 4.77 to 2.48, `jet-fly` from 7.64 to 5.91, with the same pictures. **Do not read back what was just written** is a rule for the real core.
+
+Beside the present core, whose 50.9 ms for the same pictures are from the model and not measured, that is 1.55 times as fast.
+
+In `furry-m7` 6 points were wrong in both runs. The painter is not to blame: something had overwritten 12 bytes of the file with the right picture while it lay in memory (#83).
+`compare` says NOT THE SAME there and names the file.
 
 ## Where it comes from
 
