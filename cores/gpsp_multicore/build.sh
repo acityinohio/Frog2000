@@ -77,6 +77,10 @@
 #                is bit-exact (test/gate.sh) but not faster under qemu
 #                (insns/frame up on every ROM measured, modelled cycles
 #                +0.3% on the homebrew), so the default stays -O3.
+#   VIDEO_OPT="-O2 ..."
+#                build video.o (the renderers) with this optimisation set
+#                instead of -O3.  Set for the default build (below), empty
+#                for BASELINE and VARIANT.
 #   G9REF=1      the G9 reference: frog2k's core + 0007 only (BASE_PATCHES=1,
 #                DEFS=-DFROGOS_SOUND_RING): $OUT/cores/gpsp_multicore-g9ref.a,
 #                frogbench-gpsp_multicore-g9ref.  test/gate.sh compares every
@@ -226,10 +230,19 @@ mk() {
 # the clock, not this.)
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1796861160}
 OPT=-O3
+# The renderers for size: with -O3 they push each other, the stubs and the
+# translated code out of the 16 KiB I-cache (README.md "Slow scenes").
+# VIDEO_OPT= builds them with -O3 like the rest, as BASELINE and VARIANT do.
+if [ "${BASELINE:-0}" = 1 ] || [ -n "${VARIANT:-}" ]; then VIDEO_OPT=${VIDEO_OPT:-}
+else VIDEO_OPT=${VIDEO_OPT--O2 -ftree-partial-pre -fgcse-after-reload -fsplit-paths}; fi
 {
 	if [ -n "${TRANSLATOR_OPT:-}" ]; then
 		mk cpu_threaded.o OPTIMIZE="$TRANSLATOR_OPT -DNDEBUG"
 		OPT="-O3 (cpu_threaded.o: $TRANSLATOR_OPT)"
+	fi
+	if [ -n "$VIDEO_OPT" ]; then
+		mk video.o OPTIMIZE="$VIDEO_OPT -DNDEBUG"
+		OPT="$OPT (video.o: $VIDEO_OPT)"
 	fi
 	mk -j"${JOBS:-4}"
 } >"$TREE/build.log" 2>&1 || { tail -40 "$TREE/build.log" >&2; exit 1; }

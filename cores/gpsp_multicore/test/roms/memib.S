@@ -86,7 +86,7 @@
 _start:
 	b	main
 	.fill	156, 1, 0			@ logo (gpSP boots the game directly)
-	.ascii	"FROG2000 MEMIB"			@ title, 12
+	.ascii	"FROGOS MEMIB"			@ title, 12
 	.ascii	"FMIB"				@ game code
 	.ascii	"FR"				@ maker
 	.byte	0x96, 0, 0

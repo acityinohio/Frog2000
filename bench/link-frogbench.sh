@@ -151,10 +151,21 @@ link_device() { # [PAD_FB PAD_CORE PAD_SYS]: the device link
 }
 link_device
 if [ -n "$PIN" ]; then
-	i=1
+	i=1 other=
 	while :; do
-		st=0; $PL solve "$OUT/bench/device/frogbench-$NAME.tmp" "$PIN" "$T/pads.json" 2> "$T/solve.log" || st=$?
+		st=0; $PL solve "$OUT/bench/device/frogbench-$NAME.tmp" "${other:-$PIN}" "$T/pads.json" 2> "$T/solve.log" || st=$?
 		[ $st = 0 ] && break
+		if [ $st = 1 ] && [ $i -ge 12 ] && [ -z "$other" ]; then
+			# ld goes back and forth between its two places for the
+			# writable segment (pinlayout.py dataseg_fix): once more
+			# with the other choice than the pins file's
+			other=$T/other.pins
+			if grep -q '^dataseg' "$PIN"; then grep -v '^dataseg' "$PIN" > "$other"
+			else { echo 'dataseg rounded'; cat "$PIN"; } > "$other"; fi
+			$PL init "$other" > "$T/pads.json"; i=1
+			for p in fb core sys; do rm -f "$T/pad_$p.o"; done
+			link_device; continue
+		fi
 		if [ $st != 1 ] || [ $i -ge 12 ]; then
 			cat "$T/solve.log" >&2
 			echo "link-frogbench.sh: layout pins $PIN not met after $i links (PINS= links unpinned)" >&2
@@ -167,7 +178,7 @@ if [ -n "$PIN" ]; then
 		link_device "$T/pad_fb.o" "$T/pad_core.o" "$T/pad_sys.o"
 		i=$((i + 1))
 	done
-	echo "link-frogbench.sh: $PIN met in $i links, pad bytes $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(sum(v.values()) for v in d.values()))' "$T/pads.json")"
+	echo "link-frogbench.sh: $PIN met in $i links${other:+ (second try, the other place of the writable segment)}, pad bytes $(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(sum(v.values()) for v in d.values()))' "$T/pads.json")"
 fi
 mv -f "$OUT/bench/device/frogbench-$NAME.tmp" "$OUT/bench/device/frogbench-$NAME"
 "$FROG2000/tools/audit.sh" "$OUT/bench/device/frogbench-$NAME"

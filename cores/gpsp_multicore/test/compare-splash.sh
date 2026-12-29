@@ -60,6 +60,7 @@ GATEROMS=${GATEROMS:-$OUT/gba/roms}
 ROMS=${ROMS:-$(ls "$GBAROMS"/*.gba "$GBATESTS"/*/*.gba "$GATEROMS"/*.gba)}
 DO=$("$T/build-driver.sh" "$OLD"); DN=$("$T/build-driver.sh" "$NEW")
 O=$OUT/gba/splash/$OLD-vs-$NEW
+mkdir -p "$OUT/gba/splash"
 exec 8>"$O.lock"
 flock -n 8 || { echo "compare-splash.sh: another run is using $O" >&2; exit 2; }
 rm -rf "$O"; mkdir -p "$O"
