@@ -61,6 +61,10 @@
  * The first press switches to ACTIVE at once; menu auto-repeat (300 ms,
  * then 15 Hz) only runs while held, i.e. in ACTIVE, unchanged.
  *
+ * While a list opens the loop stands still, on a slow card for a second or
+ * more; the pad is read all the same and the presses are used afterwards
+ * ("buttons while a list opens" below).
+ *
  * Menu tick (docs/design.md §5 "Menu tick", frog_tick.h): every step of the
  * highlight that moves it ticks; opening a list and going back tick a
  * little higher and lower.  The device is opened in a quiet frame and
@@ -92,6 +96,9 @@
  *   screen=systems sel=<id|bench|none> [msg=no-games|sd-not-readable]
  *   screen=games sys=<id> sel=<idx> key="<key>" art=<loaded|missing|pending>
  *     title="<display title>"
+ *   list open sys=<id> ms=<n> longest_ms=<n> kept=<n>  (from the press until the
+ *     list was on the screen, the longest time in it without a look at the
+ *     pad, the presses that wait)
  *   ident open sys=<id> db=<0|1>,<0|1> pak=<0|1>,<0|1> cache=<n>
  *   ident sys=<id> key="<key>" crc=<hex> full=<hex> id=<known|unknown>
  *   idcache load|write begin|write end ... (ident.c; a child writes, the
@@ -734,11 +741,103 @@ static void log_list(int id, const char *when)
 #endif
 }
 
+/* ---- buttons while a list opens (docs/design.md §5.1) ----
+ *
+ * The folder, the title databases and the picture come from the card before a
+ * list can be drawn, and all that in one frame of the loop.  So everything that
+ * takes a while there calls menu_look(), and the main loop acts on the presses
+ * once the list is on the screen, one a frame, in their order.  Only new presses
+ * count, no repeats: nobody sees where a held button would lead.  And an A before
+ * any other button is the A that opened the list once more, by somebody who saw
+ * nothing happen: it does not start a game that they have not seen. */
+static struct {
+	int on;         /* a list opens */
+	int again;      /* since then nothing but A was pressed */
+	uint32_t press[L_PRESSES];
+	unsigned n;     /* presses that wait */
+	uint64_t t0, last_us;
+	uint32_t longest_us;
+} O;
+
+static void press_keep(uint32_t pressed)
+{
+	if (pressed && O.n < L_PRESSES)
+		O.press[O.n++] = pressed;
+}
+
+/* The press the loop acts on now, ev the one of this frame: behind those that
+ * wait. */
+static uint32_t press_next(uint32_t ev)
+{
+	if (!O.n)
+		return ev;
+	press_keep(ev);
+	ev = O.press[0];
+	memmove(O.press, O.press + 1, --O.n * sizeof(O.press[0]));
+	return ev;
+}
+
+static void look(uint64_t now)
+{
+	const uint32_t before = L.rep.prev;
+	uint32_t pressed = frog_repeat_step(&L.rep, frog_pad_scan(), now) & ~before;
+
+	if (now - O.last_us > O.longest_us)
+		O.longest_us = (uint32_t)(now - O.last_us);
+	O.last_us = now;
+	if (pressed & ~FROG_BTN_A)
+		O.again = 0;
+	if (O.again)
+		pressed &= ~FROG_BTN_A;
+	press_keep(pressed);
+}
+
+void menu_look(void)
+{
+	uint64_t now;
+
+	if (!O.on)
+		return;
+#ifdef FROG_HOST
+	if (host_vclock())
+		host_look(); /* lets some time go by */
+#endif
+	now = now_us();
+	if (now - O.last_us >= L_LOOK_US)
+		look(now);
+}
+
+void menu_wait(void)
+{
+	sleep_until(now_us() + L_LOOK_US);
+	menu_look();
+}
+
+static void look_begin(void)
+{
+	O.on = O.again = 1;
+	O.longest_us = 0;
+	O.t0 = O.last_us = now_us();
+}
+
+/* The list is on the screen: from now on A means the game that is seen. */
+static void look_end(void)
+{
+	look(now_us());
+	O.on = 0;
+	frog_mark("list open sys=%s ms=%u longest_ms=%u kept=%u",
+		  L.list->sys == L_SYS_BENCH ? "bench" : frog_systems[L.list->sys].id,
+		  (unsigned)((O.last_us - O.t0) / 1000u), (unsigned)(O.longest_us / 1000u), O.n);
+}
+
 static void idcache_flush(void);
 
 static void open_list(int id)
 {
+	look_begin();
 	idcache_flush(); /* identified since the last list was left */
+	while (ident_card_busy()) /* the first name looked up would wait as long */
+		menu_wait();
 	L.step = 1;
 	games_load(L.list, id);
 	log_list(id, "open");
@@ -757,6 +856,7 @@ static void open_list(int id)
 		show_toast(msg);
 	}
 	moved();
+	menu_look();
 	/* first frame of the list: its art too (a pack image, or a cached or
 	 * small user file), never the name first */
 	if (L.screen == SCR_GAMES && L.list->n)
@@ -1440,6 +1540,7 @@ static void after_child(int st, int bench)
 	frog_repeat_reset(&L.rep, frog_pad_scan());
 	show_toast(bench ? launcher_bench_toast_for(st) : launcher_toast_for(st));
 	L.launches++;
+	O.n = 0; /* pressed before the game */
 	L.rest_since = L.now;
 	L.marquee_px = -1;
 	L.art_idle = 0;
@@ -1842,7 +1943,7 @@ static uint64_t next_deadline(void)
 static uint64_t frames_to_next(uint64_t t0, uint64_t k, uint32_t held)
 {
 	uint64_t n = 1, d;
-	int active = held || L.now < L.active_until ||
+	int active = held || L.now < L.active_until || O.n ||
 		     ((L.screen == SCR_GAMES || L.screen == SCR_SYSTEMS) && L.ident_busy) ||
 		     (!L.art_idle && L.screen == SCR_GAMES && L.list->n &&
 		      L.now - L.rest_since >= L_ART_REST_US);
@@ -1929,6 +2030,7 @@ int main(int argc, char **argv)
 	if (art_init())
 		frog_mark("art: arena allocation failed; box art disabled");
 	ident_init();
+	frog_title_between(menu_look);
 	rm_children(FROG_TMP_ROM_DIR);
 
 	if (access(L_SD_FAIL_FLAG, F_OK) == 0) {
@@ -2018,7 +2120,7 @@ int main(int argc, char **argv)
 			L.active_until = L.now + L_HOLDOVER_US;
 		L.held_prev = held;
 		frog_batt_tick(&L.batt, L.now);
-		if (handle_input(ev)) {
+		if (handle_input(press_next(ev))) {
 			/* a child ran: start the frame clock again */
 			t0 = now_us();
 			k = 0;
@@ -2027,6 +2129,8 @@ int main(int argc, char **argv)
 		tick_update();
 		update();
 		draw();
+		if (O.on)
+			look_end();
 		mark_screen();
 #ifdef FROG_HOST
 		if (host_frame_end(L.frames, &cv))

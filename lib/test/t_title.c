@@ -335,6 +335,79 @@ void t_title_db(void)
 	CHECK_EQ(frog_tdb_open(&db, "/nonexistent/nes.db", arena, sizeof(arena), 0), -ENOENT);
 }
 
+/* frog_title_between(): called at least once for every 16 KiB that an open reads */
+static int n_between;
+static void count_between(void)
+{
+	n_between++;
+}
+
+void t_title_between(void)
+{
+	enum { N = 6000 }; /* 48 KB of checksums, 72 KB of names' hashes, 84 KB of names */
+	static uint8_t file[300000];
+	static uint32_t arena[(8 * N + 12 * N) / 4];
+	const char *dir = fx_tmpdir("title_between");
+	char path[FROG_PATH_MAX];
+	uint32_t off_names = 64 + 20 * N, off_strs = off_names + 4 * N, len = off_strs + 10 * N;
+	frog_tdb_t db;
+	frog_pak_t p;
+	int i;
+
+	ft_current = "t_title_between";
+	memcpy(file, "FROGTDB1", 8);
+	frog_put_le32(file + 8, 1);
+	frog_put_le32(file + 20, N);
+	frog_put_le32(file + 24, N);
+	frog_put_le32(file + 28, N);
+	frog_put_le32(file + 32, 64);
+	frog_put_le32(file + 36, 64 + 8 * N);
+	frog_put_le32(file + 40, off_names);
+	frog_put_le32(file + 44, off_strs);
+	frog_put_le32(file + 48, 10 * N);
+	frog_put_le32(file + 52, len);
+	for (i = 0; i < N; i++) {
+		frog_put_le32(file + 64 + 8 * i, (uint32_t)i * 3);
+		frog_put_le32(file + 64 + 8 * i + 4, (uint32_t)i);
+		frog_put_le32(file + off_names + 4 * i, (uint32_t)i * 10);
+		snprintf((char *)file + off_strs + 10 * i, 10, "game %04d", i);
+	}
+	frog_put_le32(file + 56, frog_crc32(0, file + 64, len - 64));
+	frog_put_le32(file + 60, frog_crc32(0, file, 60));
+	snprintf(path, sizeof(path), "%s/nes.db", dir);
+	CHECK(fx_write(path, file, len) == 0);
+	CHECK_EQ(frog_tdb_open(&db, path, arena, sizeof(arena), 1), 0);
+	CHECK_EQ(n_between, 0);
+	frog_tdb_close(&db);
+	frog_title_between(count_between);
+	CHECK_EQ(frog_tdb_open(&db, path, arena, sizeof(arena), 0), 0);
+	CHECK(n_between >= 20 * N / 16384);
+	CHECK_EQ(memcmp(arena, file + 64, sizeof(arena)), 0);
+	CHECK_EQ(frog_tdb_by_crc(&db, 3 * (N - 1)), N - 1);
+	frog_tdb_close(&db);
+	n_between = 0;
+	CHECK_EQ(frog_tdb_open(&db, path, arena, sizeof(arena), 1), 0);
+	CHECK(n_between >= (int)(len - 64) / 16384);
+	frog_tdb_close(&db);
+	/* an art pack: only its index is read, and only to be checked */
+	memset(file, 0, 64);
+	memcpy(file, "FROGPAK1", 8);
+	frog_put_le32(file + 8, 1);
+	frog_put_le32(file + 20, N);
+	frog_put_le32(file + 32, 64);
+	frog_put_le32(file + 36, 64 + 12 * N);
+	frog_put_le32(file + 40, 64 + 12 * N);
+	frog_put_le32(file + 56, frog_crc32(0, file + 64, 12 * N));
+	frog_put_le32(file + 60, frog_crc32(0, file, 60));
+	snprintf(path, sizeof(path), "%s/nes.pak", dir);
+	CHECK(fx_write(path, file, 64 + 12 * N) == 0);
+	n_between = 0;
+	CHECK_EQ(frog_pak_open(&p, path, 1), 0);
+	CHECK(n_between >= 12 * N / 16384);
+	frog_pak_close(&p);
+	frog_title_between(NULL);
+}
+
 /* Append a loose-match table (README.md "Loose match") to the .db of len
  * bytes in file: n x {hash, name index} sorted by hash, footer. */
 static uint32_t loose_h(const char *key, char region)

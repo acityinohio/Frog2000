@@ -115,6 +115,8 @@ static int scan_dir(glist_t *l, int dir_index, const char *dir, int sys)
 		const char *name = e->d_name;
 		int isdir;
 
+		if (l)
+			menu_look();
 		if (name[0] == '.')
 			continue;
 		isdir = entry_is_dir(dir, e);
@@ -219,6 +221,7 @@ int games_load(glist_t *l, int sys)
 	if (sys != L_SYS_BENCH) {
 		ident_open(sys);
 		for (i = 0; i < l->n; i++) {
+			menu_look();
 			ident_quick(l, i);
 			if (l->g[i].id == ID_KNOWN)
 				games_set_title(l, i);

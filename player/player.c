@@ -4427,6 +4427,7 @@ static void state_find_picture(int i)
 }
 
 static int pause_waiting(void);
+static frog_pausepad_t watch;
 
 /* A turn of the menu's loop, slot i chosen: read on; 1 when the preview has
  * changed.  A press ends it: it may be for another slot. */
@@ -4472,6 +4473,11 @@ static __attribute__((noinline)) int state_check(int i)
 			return 0;
 	}
 	state_find_picture(i);
+	pause_watch();
+	/* from the menu's loop on, or from the state before this one */
+	frog_mark("state read slot=%d bytes=%u pad_longest_ms=%u", i + 1,
+		(unsigned)spic.s[i].state.len, (unsigned)(watch.longest_us / 1000u));
+	watch.longest_us = 0;
 	return 1;
 }
 
@@ -5082,6 +5088,7 @@ static __attribute__((noinline)) int run_pause(void)
 	picture_log("pause");
 	hang_arm();
 	watch.stage = FROG_PAUSEPAD_LOOP;
+	watch.longest_us = 0;
 	pause_tick_begin(&tick);
 	next_us = monotonic_us();
 	while (result < 0 && !stopping) {
