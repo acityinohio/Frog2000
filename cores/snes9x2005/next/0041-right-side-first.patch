@@ -1,0 +1,19 @@
+From: Frog2000
+Subject: [PATCH] Timing test for issue 6, not for merging
+
+The mixer adds the right side before the left one; nothing else changes.
+
+License: as source/soundux.c
+---
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -728,8 +728,8 @@
+          MIX_LEVELS();
+       }
+ 
++      d [1] += VR;
+       d [0] += VL;
+-      d [1] += VR;
+    }
+    ch->env_error = env_error;
+ ended:
