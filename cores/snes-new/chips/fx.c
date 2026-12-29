@@ -104,24 +104,19 @@ static int inside(uint16_t a) { return (uint16_t)(a - fx.cbr) < 512; }
 /* The time for the byte at fx.at.  A line of the cache is filled as a whole, and paid for then.  Outside of the cache
  * the rest of the 16 bytes is paid for at once, too, and what is not used of it given back: nobody can see the
  * difference, but the fast version has less to do */
-static void give_back(unsigned bytes)		/* what is paid for, but these */
+static void give_back(void)			/* what is paid for, and will not be used */
 {
-	if (fx.paid > bytes) {
-		now -= (int32_t)(fx.paid - bytes) * (a_byte() - 1);
-		fx.paid = (uint8_t)bytes;
-	}
+	now -= fx.paid * (a_byte() - 1);
+	fx.paid = 0;
 }
-static int paid_here(void)			/* 1: that is the byte behind a jump */
-{
-	return !inside(fx.at) && (fx.paid == 1 || (fx.paid && (fx.at & 15) == 16 - fx.paid));
-}
+static int paid_here(void) { return fx.paid && !inside(fx.at) && (fx.at & 15) == 16 - fx.paid; }
 static void pay(void)
 {
 	unsigned line = fx.at >> 4 & 31;
 
 	outside = !inside(fx.at);
 	if (!paid_here()) {
-		give_back(0);
+		give_back();
 		if (outside || !(fx.lines >> line & 1)) {
 			now = later(now, (fx.pbr & 0x7f) < 0x60 ? rom_free : ram_free);
 			fx.paid = outside ? 16 - (fx.at & 15) : 0;
@@ -148,6 +143,8 @@ static uint8_t fetch(void)
 	uint8_t v = fx.pipe;
 
 	pay();
+	if (fx.r[15] != (uint16_t)(fx.at + 1))		/* it goes on elsewhere */
+		give_back();
 	look_ahead();
 	return v;
 }
@@ -283,10 +280,8 @@ static void set(unsigned n, uint16_t v)
 	fx.r[n] = v;
 	if (n == 14)
 		ask_rom();
-	else if (n == 15) {
-		jumped = 1;
-		give_back(1);		/* one more is done before the jump */
-	}
+	else if (n == 15)
+		jumped = 1;		/* one more is done before the jump */
 }
 static void sign_zero(uint16_t v)
 {
@@ -357,7 +352,7 @@ static void step(void)
 			fx.ended = 1;
 		else if (n == 2) {					/* CACHE */
 			if (fx.cbr != (fx.r[15] & 0xfff0)) {
-				give_back(0);
+				give_back();
 				cache_at(fx.r[15]);
 			}
 		} else if (n == 3) {					/* LSR */
@@ -854,6 +849,7 @@ static void loaded(void)
 {
 	depth_new();
 	all_new();
+	jumped = 1;		/* or not: nobody knows */
 }
 static int fits(const void *state)
 {
