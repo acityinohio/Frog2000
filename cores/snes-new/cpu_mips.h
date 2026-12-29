@@ -14,8 +14,9 @@
  * ends a multiplication or division whose result nobody asks for too early, and hdma_between() does HDMA in the middle
  * of a simple instruction without going through that one cycle by cycle.  test/programs.sh compares all of this.
  *
- * One known difference: a program that runs on over the end of one memory into another one without a jump, at 1FFF,
- * 7FFF or FFFF.  The assembly reads on in the first one.
+ * Two known differences: a program that runs on over the end of one memory into another one without a jump, at 1FFF,
+ * 7FFF or FFFF: the assembly reads on in the first one.  And a JSR (a,X) whose stack lies over its own last byte: the
+ * assembly has read that byte before it writes to the stack.
  *
  * No source of an emulator was read for it.
  */
@@ -135,6 +136,8 @@ static int32_t quiet_but(int irq, int the_chip)
 	int end = (int)vblank_line();
 	int32_t n;
 
+	if (sn.frame_done)			/* an instruction with a long DMA can end well after the start of line 225 */
+		return 0;
 	if (!sn.vblank) {
 		if (!sn.v && sn.h <= H_HDMA_INIT)
 			return 0;
@@ -142,7 +145,7 @@ static int32_t quiet_but(int irq, int the_chip)
 		if (sn.hdmaen && hdma_active())
 			n = least(n, until(sn.v + (sn.h >= H_HDMA), H_HDMA));
 	} else {
-		if (sn.v == end && sn.h <= (sn.nmitimen & 1 ? H_JOY : H_NMI))
+		if (sn.v == end && sn.h <= H_NMI)
 			return 0;
 		n = until(0, 0);
 		if (sn.v < end)			/* 2133.2 was set since: it begins once more */
@@ -213,8 +216,7 @@ static void to_raw(void)
 /* ---------------------------------------------------------------- loops that only wait */
 
 static struct {
-	uint32_t pc, got;		/* the last instruction that asked a port, and what it got */
-	int32_t cy;			/* st.cy after it */
+	uint32_t pc;			/* the last instruction that asked a port */
 	unsigned again, not_now;	/* how often this was at the same place or before the last one; rounds without a try */
 } asked;
 static uint32_t wai_at;			/* the last WAI that the assembly has left to C */
@@ -241,21 +243,12 @@ static int32_t rounds(int32_t round, int whose)
 	/* this last: it runs ahead for so long, and nobody may say anything to it in that time */
 	if (whose & SOUND)
 		n = least(n, (int32_t)apu_silent((uint32_t)least(most, n)));
-	if (n < most + 1000) {				/* that is time with the pauses for the memory; they are at clock 532 or later */
+	if (whose) {					/* that is time with the pauses for the memory; they are at clock 532 or later */
 		int32_t end = sn.h + n;
 
 		most = least(most, n - 40 * ((end >= 532 ? (end - 532) / 1360 + 1 : 0) - (sn.h >= sn.refresh)));
 	}
 	return most < round ? 0 : most - most % round;
-}
-/* ORA AND LDA CMP BIT LDX LDY CPX CPY with an address of 16 bits, ORA AND LDA CMP with 24: they give the same again */
-static int asks(unsigned op)		/* its length, or 0 */
-{
-	unsigned k = op >> 5;
-
-	if ((op & 0x1d) == 0x0d)		/* 0d 0f */
-		return 0x63 >> k & 1 ? 3 + (op >> 1 & 1) : 0;
-	return op == 0x2c || op == 0xac || op == 0xcc || op == 0xec || op == 0xae ? 3 : 0;
 }
 /* cpu_round(), and the ports of the sound processor are what they are now, not at the last question */
 static int32_t round_now(const ref_t *c)
@@ -265,30 +258,27 @@ static int32_t round_now(const ref_t *c)
 	apu_read(0);
 	return cpu_round(c, &pages, &chip_said);
 }
-/* The instruction at st.pc has asked the port at a, or the chip, and got this.  before: st.cy without the access.  If the program
- * does nothing but ask again and again, many rounds are over at once. */
-static void waits(uint32_t a, unsigned n, const uint8_t *got, int32_t before)
+/* in the direct page 16 bits stay in bank 0; the assembly goes on into bank 1, where the same WRAM is */
+static uint32_t second(uint32_t a) { return (a + 1) & 0xffffff; }
+/* The instruction at st.pc has asked the port at a, or the chip, and got this.  If the program does nothing but ask again
+ * and again, many rounds are over at once. */
+static void waits(uint32_t a, unsigned n, const uint8_t *got)
 {
-	const uint8_t *op = (const uint8_t *)(uintptr_t)st.pc;
-	int sound = (a & 0xffc0) == 0x2140, the_chip = !sound && (a & 0xffff) != 0x4210, length = asks(op[0]);
-	int32_t over = 0;
-	uint32_t both = got[0] | (n == 2 ? (uint32_t)got[1] << 8 : 0);
+	int sound = (a & 0xffc0) == 0x2140, the_chip = !sound && (a & 0xffff) != 0x4210;
+	int32_t round, over = 0;
 
 	if (sound && got[0] != sn.apu.out[a & 3])
-		asked.pc = 0;				/* it will be another value the next time */
-	else if (length && op[length + 1] == (uint8_t)(-2 - length) && (op[length] & 0x1f) == 0x10) {
-		/* it asks and jumps back, nothing else: the time since the last one says that nothing was in between */
+		asked.again = 0;			/* it will be another value the next time */
+	else if ((n == 1 || clocks(a) == clocks(second(a))) && (round = (int32_t)raw_round(&st, (const uint8_t *)(uintptr_t)st.pc, got[0] | (n == 2 ? (uint32_t)got[1] << 8 : 0), clocks(a))) != 0) {
 		for (chip_said.n = 0; the_chip && chip_said.n < n; chip_said.n++)
 			chip_said.used[chip_said.n] = (chip_byte_t){ a + chip_said.n, got[chip_said.n] };
-		if (st.pc == asked.pc && both == asked.got && asked.cy - before == (int32_t)(st.spd * (unsigned)(length + 2)) + 6)
-			over = rounds(asked.cy - before + (int32_t)(n * clocks(a)), the_chip ? THE_CHIP : sound);
+		over = rounds(round, the_chip ? THE_CHIP : sound);
 	} else if (st.pc > asked.pc)
 		;
 	else if (asked.not_now)
 		asked.not_now--;
 	else if (++asked.again >= 4) {
 		ref_t c = { 0 };
-		int32_t round;
 
 		from_raw(&c);
 		round = round_now(&c);
@@ -300,10 +290,7 @@ static void waits(uint32_t a, unsigned n, const uint8_t *got, int32_t before)
 	}
 	st.cy -= (uint32_t)over;
 	asked.pc = st.pc;
-	asked.got = both;
-	asked.cy = (int32_t)st.cy;
 }
-
 /* instructions in C, at least one, until the assembly can go on or the picture is over */
 static void c_steps(void)
 {
@@ -508,8 +495,6 @@ static void after(uint32_t a, unsigned n, int changed)
 	chip_asked = 0;
 	st.cy = (uint32_t)left;
 }
-/* in the direct page 16 bits stay in bank 0; the assembly goes on into bank 1, where the same WRAM is */
-static uint32_t second(uint32_t a) { return (a + 1) & 0xffffff; }
 /* the byte that was on the bus before: the last one of the instruction, or of the pointer */
 static uint8_t last_byte(uint32_t a)
 {
@@ -528,7 +513,6 @@ static uint8_t last_byte(uint32_t a)
 static uint32_t in(uint32_t a, unsigned n)
 {
 	uint32_t to = a & 0x1fff;
-	int32_t cy = (int32_t)st.cy;
 
 	before();
 	sn.mdr = last_byte(a);
@@ -546,9 +530,9 @@ static uint32_t in(uint32_t a, unsigned n)
 			chip_said.said[k < 4 ? k : chip_said.last++ & 3] = (chip_byte_t){ a + i, none[to + i] };
 		}
 		if (!new_map)
-			waits(a, n, none + to, cy);
+			waits(a, n, none + to);
 	} else if (!(a & 0x400000) && ((a & 0xffc0) == 0x2140 || (a & 0xffff) == 0x4210))
-		waits(a, n, none + to, cy);
+		waits(a, n, none + to);
 	return (uint32_t)(uintptr_t)none;	/* and no clocks: they are counted already */
 }
 /* The instruction at st.pc has begun a multiplication or a division, which goes on by one bit in each cycle.  If only

@@ -67,27 +67,61 @@ RAW void raw_put(struct cpu_mips *st, const ref_t *c, const uint32_t *map, uint3
 	st->t = tables + (((c->p >> 4 & 3) | (c->d >= CPU_SLOW_D ? 4u : 0)) << CPU_STRIDE);
 }
 
-/* A loop of two instructions that only waits for a place in memory: LDA LDX LDY CMP CPX CPY BIT, and a branch back to it.
- * Nobody can write there before something happens.  If the registers are as such a round leaves them, all rounds until
- * then are over at once: their clocks are taken from st->cy. */
-RAW void raw_spin(struct cpu_mips *st, const uint32_t *map)
+/* The shortest loops that wait: LDA LDX LDY CMP CPX CPY BIT of a place; perhaps AND CMP BIT with a number behind LDA; and a
+ * branch back to it.  op is its first instruction, which found v at a place where a byte takes so many clocks.  If the
+ * registers are as such a round leaves them, all rounds are the same as long as v stays: gives the clocks of one, else 0 */
+RAW unsigned raw_round(const struct cpu_mips *st, const uint8_t *op, uint32_t v, unsigned clocks)
 {
-	const uint8_t *op = (const uint8_t *)(uintptr_t)st->pc;
-	unsigned o = op[0], length, wide, r, clocks = st->c2 + 6 + st->pen, flags = (st->nz >> 31) << 1 | (!st->nz || st->nz & 1);
-	uint32_t v, e, is = flags | st->cf << 2, a;
+	unsigned o = op[0], length, on_a = o & 1 || (o & 0xf7) == 0x24, wide = !((st->t >> CPU_STRIDE) & (on_a ? 2 : 1));
+	unsigned top = wide ? 15 : 7, flags = (st->nz >> 31) << 1 | (!st->nz || st->nz & 1);
+	uint32_t is = flags | st->cf << 2, r;
 
-	if (((o & 0x1f) == 0x10 || o == 0x80) && op[1] >= 0xfa && op[1] <= 0xfc) {	/* it is at the branch */
-		op += (int)op[1] - 254;
-		o = op[0];
-	}
 	switch (o) {
 	case 0xa5: case 0xc5: case 0x24: case 0xa6: case 0xa4: case 0xe4: case 0xc4: length = 2; break;
 	case 0xad: case 0xcd: case 0x2c: case 0xae: case 0xac: case 0xec: case 0xcc: length = 3; break;
 	case 0xaf: case 0xcf: length = 4; break;
-	default: return;
+	default: return 0;
 	}
-	if (op[length + 1] != 254 - length || (op[length] & 0x1f) != 0x10)
+	clocks = (clocks << wide) + (length == 2 ? st->pen : 0) + 6;
+	r = on_a ? st->a : (o & 0xf) == 6 || (o & 0xf) == 0xe || o == 0xe4 || o == 0xec ? st->x : st->y;
+	if ((o & 0xf7) == 0x24) {			/* BIT */
+		if ((v >> top & 1) != st->nz >> 31 || (v >> (top - 1) & 1) != st->vf >> 31 || (!(v & r)) != (flags & 1))
+			return 0;
+	} else if (o >= 0xc0) {				/* a comparison */
+		uint32_t d = r - v;
+
+		if (((d >> top & 1) << 1 | !(d & (wide ? 0xffff : 0xff)) | (r >= v) << 2) != is)
+			return 0;
+	} else if (on_a && (op[length] == 0x29 || op[length] == 0xc9 || op[length] == 0x89)) {
+		uint32_t n = op[length + 1] | (wide ? (uint32_t)op[length + 2] << 8 : 0), d = v - n, m = v & n;
+
+		if (op[length] == 0xc9 ? r != v || ((d >> top & 1) << 1 | !d | (v >= n) << 2) != is :
+		    op[length] == 0x29 ? r != m || ((m >> top & 1) << 1 | !m) != flags : r != v || ((v >> top & 1) << 1 | !m) != flags)
+			return 0;
+		length += 2 + wide;
+	} else if (r != v || ((v >> top & 1) << 1 | !v) != flags)
+		return 0;
+	o = op[length];
+	if (op[length + 1] != 254 - length || (o & 0x1f) != 0x10 ||
+	    (o >> 6 == 0 ? st->nz >> 31 : o >> 6 == 1 ? st->vf >> 31 : o >> 6 == 2 ? st->cf : flags & 1) != (o >> 5 & 1))
+		return 0;
+	return clocks + (length + 2) * st->spd;
+}
+/* Such a loop on a place in memory.  Nobody can write there before something happens, so all rounds until then are over at
+ * once: their clocks are taken from st->cy. */
+RAW void raw_spin(struct cpu_mips *st, const uint32_t *map)
+{
+	const uint8_t *op = (const uint8_t *)(uintptr_t)st->pc;
+	unsigned o = op[0], length, wide, clocks;
+	uint32_t v, e, a;
+
+	if (((o & 0x1f) == 0x10 || o == 0x80) && op[1] >= 0xf7 && op[1] <= 0xfc) {	/* it is at the branch */
+		op += (int)op[1] - 254;
+		o = op[0];
+	}
+	if ((o & 0x1c) != 0x04 && (o & 0x1c) != 0x0c)
 		return;
+	length = (o & 0x1c) == 0x04 ? 2 : (o & 0x1f) == 0x0f ? 4 : 3;
 	wide = !((st->t >> CPU_STRIDE) & (o & 1 || (o & 0xf7) == 0x24 ? 2 : 1));
 	a = length == 2 ? st->d + op[1] : op[1] | (uint32_t)op[2] << 8 | (length == 3 ? st->db : (uint32_t)op[3] << 16);
 	e = map[a >> 13 & 2047];
@@ -96,23 +130,8 @@ RAW void raw_spin(struct cpu_mips *st, const uint32_t *map)
 	v = *(const uint8_t *)(uintptr_t)((e & ~8191u) + (a & 0x1fff));
 	if (wide)
 		v |= (uint32_t)*(const uint8_t *)(uintptr_t)((e & ~8191u) + (a & 0x1fff) + 1) << 8;
-	clocks += (e & 15) << wide;
-	if (length > 2)
-		clocks += (length - 2) * st->spd - st->pen;
-	clocks += st->c2;
-	r = o & 1 || (o & 0xf7) == 0x24 ? st->a : (o & 0xf) == 6 || (o & 0xf) == 0xe || o == 0xe4 || o == 0xec ? st->x : st->y;
-	if ((o & 0xf7) == 0x24) {			/* BIT */
-		if ((v >> (wide ? 15 : 7) & 1) != st->nz >> 31 || (v >> (wide ? 14 : 6) & 1) != st->vf >> 31 || (!(v & r)) != (flags & 1))
-			return;
-	} else if (o >= 0xc0) {				/* a comparison */
-		uint32_t d = r - v;
-
-		if (((d >> (wide ? 15 : 7) & 1) << 1 | !(d & (wide ? 0xffff : 0xff)) | (r >= v) << 2) != is)
-			return;
-	} else if (r != v || ((v >> (wide ? 15 : 7) & 1) << 1 | !v) != flags)
-		return;
-	o = op[length];
-	if ((o >> 6 == 0 ? st->nz >> 31 : o >> 6 == 1 ? st->vf >> 31 : o >> 6 == 2 ? st->cf : flags & 1) == (o >> 5 & 1) && (int32_t)st->cy > (int32_t)clocks)
+	clocks = raw_round(st, op, v, e & 15);
+	if (clocks && (int32_t)st->cy > (int32_t)clocks)
 		st->cy -= (uint32_t)((int32_t)st->cy - (int32_t)st->cy % (int32_t)clocks);
 }
 /* where the assembly has its tables, and behind them its code at the distance cpu_mips_run - cpu_mips_tables */

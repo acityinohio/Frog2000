@@ -524,6 +524,15 @@ static void test_ports(void)
 	is("the controllers are being read", bus_read(0x4212) & 1, 1);
 	to(229, 0);
 	is("and done after 4224 clocks", bus_read(0x4212) & 1, 0);
+	{
+		uint32_t from;
+
+		to(225, 200);
+		from = sn.clock + 298 - (uint32_t)sn.h;
+		pass(900);			/* in one go over dot 74.5, and over the pause for the memory */
+		is("the reading counts from dot 74.5, however long the step is", sn.joy_end, 4224 - (long)(sn.clock - from));
+		to(229, 0);
+	}
 	is("4218", bus_read(0x4218) | bus_read(0x4219) << 8, 0x9040);
 	bus_write(0x4016, 1);
 	bus_write(0x4016, 0);

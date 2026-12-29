@@ -4,7 +4,7 @@
 # test/painter.sh [PICTURES [SEED]]: the fast painter beside the simple one, on random pictures (painter.c says how), in as
 # many processes as this computer has processors: first built for this computer, with 20 times as many pictures, then for
 # the console's processor with the inner loops in assembly.  PICTURES is for each process there, 60 if not given.
-# Needs the toolchain and qemu ($QEMU, else tools/fetch.sh's); without qemu the second part is skipped.
+# Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu the second part is skipped.
 # JOBS=N: so many processes.  PART=host or mips: only that one.  NEWCORE=DIR: another folder (mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
