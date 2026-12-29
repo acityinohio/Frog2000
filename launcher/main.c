@@ -1580,7 +1580,7 @@ static int handle_input(uint32_t ev)
 				L.dirty |= D_ALL;
 			}
 			if (ev & FROG_BTN_DOWN) {
-				L.sys_sel = (L.sys_sel + 1) % L.nrows;
+				L.sys_sel = (L.sys_sel + 1) % (L.nrows - 1);
 				L.dirty |= D_ALL;
 			}
 			if (L.sys_sel != old)
