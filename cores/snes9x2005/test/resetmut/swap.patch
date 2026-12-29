@@ -1,0 +1,12 @@
+Frog2000 0040 mutant: left and right of the main volume are exchanged.
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -1562,7 +1562,7 @@
+       S9xSetFilterCoefficient(i, (int8_t) r [APU_C0]);
+    }
+    S9xSetEchoFeedback((int8_t) APU.DSP [APU_EFB]);
+-   S9xSetMasterVolume((int8_t) APU.DSP [APU_MVOL_LEFT], (int8_t) APU.DSP [APU_MVOL_RIGHT]);
++   S9xSetMasterVolume((int8_t) APU.DSP [APU_MVOL_RIGHT], (int8_t) APU.DSP [APU_MVOL_LEFT]);
+ }
+ #endif
+ 

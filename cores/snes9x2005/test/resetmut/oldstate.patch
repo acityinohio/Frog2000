@@ -1,0 +1,12 @@
+Frog2000 0040 mutant: an old state keeps its wrong main volume.
+--- a/libretro.c
++++ b/libretro.c
+@@ -1422,7 +1422,7 @@
+ {
+    if (!st_unserialize(data, size))
+       return false;
+-   if (APU.DSP [APU_MVOL_LEFT] | APU.DSP [APU_MVOL_RIGHT])
++   if (0)
+       S9xSetMasterVolume((int8_t) APU.DSP [APU_MVOL_LEFT], (int8_t) APU.DSP [APU_MVOL_RIGHT]);
+    return true;
+ }

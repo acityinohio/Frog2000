@@ -269,8 +269,8 @@ end 0x2b3bc0
 5766c	1732	FUNC	.text		retro_set_environment
 57d30	1620	FUNC	.text		DSP4_Op07
 57d30	1620	FUNC	.text		DSP4_Op07
-58384	1052	FUNC	.text		retro_unserialize
-58384	1052	FUNC	.text		retro_unserialize
+58384	1052	FUNC	.text		st_unserialize
+58384	1052	FUNC	.text		st_unserialize
 587a0	68	FUNC	.text		spc7110dec_write
 587a0	68	FUNC	.text		spc7110dec_write
 587e4	68	FUNC	.text	cpuops.c	OpE9M1
@@ -2682,6 +2682,10 @@ e3a38	48	FUNC	.text		dma_set_ppu
 e3a38	48	FUNC	.text		dma_set_ppu
 e3a68	268	FUNC	.text		dma_set_port
 e3a68	268	FUNC	.text		dma_set_port
+e3b74	224	FUNC	.text		S9xSoftResetSound
+e3b74	224	FUNC	.text		S9xSoftResetSound
+e3c54	120	FUNC	.text		retro_unserialize
+e3c54	120	FUNC	.text		retro_unserialize
 e4a94	308	FUNC	.text		S9xApplyCheat
 e4a94	308	FUNC	.text		S9xApplyCheat
 e4bc8	252	FUNC	.text	fxemu.c	fx_screenTable

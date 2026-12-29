@@ -1,0 +1,12 @@
+Frog2000 0040 mutant: the volumes of the last voices only.
+--- a/source/soundux.c
++++ b/source/soundux.c
+@@ -1556,7 +1556,7 @@
+    {
+       const uint8_t* const r = &APU.DSP [i << 4];
+ 
+-      SoundData.channels [i].volume_left  = (int8_t) r [APU_VOL_LEFT];   /* the envelope is 0, and so are the levels */
++      if (i > 2) SoundData.channels [i].volume_left  = (int8_t) r [APU_VOL_LEFT];   /* the envelope is 0, and so are the levels */
+       SoundData.channels [i].volume_right = (int8_t) r [APU_VOL_RIGHT];
+       SoundData.channels [i].hertz = ((r [APU_P_LOW] | r [APU_P_HIGH] << 8) & FREQUENCY_MASK) * 8;
+       S9xSetFilterCoefficient(i, (int8_t) r [APU_C0]);
