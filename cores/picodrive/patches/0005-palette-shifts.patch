@@ -1,7 +1,7 @@
 From: Frog2000
-Subject: [PATCH] A shorter palette step (issue 6: a change of the colours on purpose, not for merging)
+Subject: [PATCH] Timing test for issue 6, not for merging
 
-One shift and one or less for each colour.  It is not the same: some colours come out darker.
+The same bits with the shifts in another order.
 
 License: as pico/draw.c
 ---
@@ -12,7 +12,7 @@ License: as pico/draw.c
      t |= (t >> 4) & PXMASKL;
      // take into account that MegaDrive RGB output isn't linear, see above
 -    t |= ((t ^ PXMASKL) & (/*t>>4|*/t>>3|t>>2) & PXMASKL) << 1;
-+    t |= ((t ^ PXMASKL) & (t>>2) & PXMASKL) << 1;
++    t |= ((t ^ PXMASKL) & ((t>>1|t)>>2) & PXMASKL) << 1;
      dpal[i] = dpal[0xc0/2 + i] = t;
    }
  
