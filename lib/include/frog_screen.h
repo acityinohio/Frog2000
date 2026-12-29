@@ -120,8 +120,11 @@ int frog_screen_restore(void);
  * the rest of the process.  frog_screen_leave() ends it. */
 struct frog_follow_page;
 /* The h x v total (9 MHz) that gives a game of `fps` its own rate, within
- * FROG_SCREEN_FOLLOW_PPM; -1: none (pure; host-tested). */
-#define FROG_SCREEN_FOLLOW_PPM 60
+ * FROG_SCREEN_FOLLOW_PPM; -1: none (pure; host-tested).  The game follows the
+ * stream, so this is also how far its speed may be from what the core says.
+ * The PC Engine's needs the most, 142: its core rounds 59.8261 to 59.82, and
+ * no total is nearer. */
+#define FROG_SCREEN_FOLLOW_PPM 150
 int frog_screen_follow_total(double fps, unsigned *h, unsigned *v);
 /* The user's two files on the card: plain Smooth; the panel's scan direction
  * taken the other way round. */

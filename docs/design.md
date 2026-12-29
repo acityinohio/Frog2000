@@ -387,6 +387,9 @@ A stream that never comes back leaves a marker, and every game until power-off s
 again every few frames. So it knows which part of the glass will show the old page and which the new one. Each page is then put together from the last two or three game pictures in strips of 8 rows, so
 that one refresh of the panel shows the same game picture on both sides of the line.
 
+- The stream has the game's own rate from a table of five (`frog_screen_follow_total()`): 59.73, 59.83, 59.92, 60.00 and 60.10 Hz. The game follows the stream, so its speed can
+  differ from what its core says by at most 150 millionths. Only the PC Engine comes near that, with 142: its core says 59.82, the machine has 59.826, the stream 59.8285. A 60 Hz game with any other rate gets
+  plain Smooth, with the line (`follow=rate` in the log).
 - The game keeps its own speed. The panel is 1 to 1.6 % slower, so one picture every one or two seconds is not shown.
 - The stream's edge is measured every fourth frame, because on the console the stream sometimes slips by some lines [DEV], cause unknown. The player finds the edge again within some refreshes.
 - A page is drawn with two lists for the engine, first the picture, then the strips: long single lists can lose copies [MODEL].
@@ -394,8 +397,6 @@ that one refresh of the panel shows the same game picture on both sides of the l
   pictures. The log says why (`follow=`).
 - A picture that is larger than the screen needs a step of its own to become smaller and leaves no room for the strips. Its page is drawn whole, with the line. PC Engine games with
   352 or 512 points in a line are the ones where it matters.
-- Follow knows the rates of Game Boy, Game Boy Advance, NES, Super NES, Genesis, Master System and Game Gear. The PC Engine's 59.82 Hz is missing, so its games run without it, with
-  the line (`follow=rate` in the log, #79).
 
 **Tear check** (`player/tearcheck.h`): a test picture with 13 positions of the seam, for finding the right position from a film of the screen (`test/tools/tearfilm.py`). On the measured console
 the computed position was right.

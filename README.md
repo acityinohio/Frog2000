@@ -75,7 +75,7 @@ game by game.
 |---|---|---|
 | Super NES speed | see [the numbers](#speed) | an older version of the same emulator; the notes call Super NES and GBA speed hit-or-miss |
 | Pictures a second | the game's own rate, about 60 | about 49, so about 11 of 60 are never shown |
-| Tearing | hidden in 60 Hz games on the console we tested, but not yet for PC Engine | visible, according to the notes |
+| Tearing | hidden in 60 Hz games on the console we tested; for PC Engine so far only in the simulator | visible, according to the notes |
 | Picture shape | Game Boy and GBA keep their shape, the others fill the 4:3 screen | everything stretched to the full screen |
 | Sound | both channels mixed for the one speaker, loud peaks held back, amplifier off in silence | only the left channel is heard |
 | Saves made in the game | kept, with the copy before | not reliable for most systems, according to the notes; save states work |
@@ -223,7 +223,8 @@ or bad.
   that was logged, a shooter, kept full speed for a minute and a half: 2 of 4,997 frames were
   late, and the sound had no gap. By the simulator the heaviest free programs only just fit.
   Only games on cards (HuCards) work, not those on CD and not those for the SuperGrafx.
-  The slanted tear is not hidden in PC Engine games yet (#79).
+  The slanted tear is hidden since then, so far only seen in the simulator, and not in games with
+  a wide picture (more than 320 points in a line).
 - After a long game whose background never changes, a faint trace of it can stay on the
   screen for a while, also in the menu and the next game. On our console it was still there after
   switching off and on, so it is in the screen and not in the software. It faded while a game

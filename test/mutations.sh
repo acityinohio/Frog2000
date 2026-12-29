@@ -17,9 +17,15 @@
 #   m4..m6 abcheck abcheck_test.py against mutated copies of abcheck.py:
 #                  plain seq comparison (no wrap), payload CRC ignored,
 #                  header CRC ignored
-# Mutant of the screen code on the host (a sed copy of lib/src/frog_screen.c):
+# Mutants of the screen code on the host (a sed copy of lib/src/frog_screen.c or
+# lib/include/frog_screen.h):
 #   m33 follow-stale  the search for the stream's edge keeps what it struck out
 #                  before a second slip -> follow-host.sh slips: slips in a row
+#   m37 follow-norow  no stream for the PC Engine's rate -> follow-host.sh rates
+#   m38 follow-row   ... one with a line too many
+#   m39 follow-near  the limit as it was before the PC Engine, 60 ppm: its core's
+#                  rounded rate finds no stream
+#   m40 follow-wide  a limit so wide that a game gets another machine's rate
 # Product mutations (one component of the image under test changed, the
 # rest byte-identical; made with tools/asdvariant.py):
 #   m7 init-reapdisarm   frog2000-init without the WDT0 disarm after the
@@ -195,22 +201,29 @@ abmut m4-seqwrap 's/^    return d != 0 and d < (1 << 63)$/    return a > b/'
 abmut m5-paycrc 's/^        x\["payload_crc_ok"\] = got == x\["crc"\]$/        x["payload_crc_ok"] = True/'
 abmut m6-hdrcrc 's/^    if want != got:$/    if False:/'
 
-flmut() { # name sed-expression
+flmut() { # name sed-expression [part of the test, reason, header instead of frog_screen.c]
+	f=${5:-lib/src/frog_screen.c}
 	want "$1" || return 0
 	d=$OUT/test/mut-follow/$1
 	rm -rf "$d"
 	mkdir -p "$d/test"
 	cp -r "$FROG2000/lib" "$FROG2000/player" "$d/"
 	cp "$HERE/follow-host.sh" "$d/test/"
-	sed "$2" "$FROG2000/lib/src/frog_screen.c" >"$d/lib/src/frog_screen.c"
-	if cmp -s "$FROG2000/lib/src/frog_screen.c" "$d/lib/src/frog_screen.c"; then
-		echo "MUTATION $1 sed did not change frog_screen.c" | tee -a "$SUMMARY"
+	sed "$2" "$FROG2000/$f" >"$d/$f"
+	if cmp -s "$FROG2000/$f" "$d/$f"; then
+		echo "MUTATION $1 sed did not change ${f##*/}" | tee -a "$SUMMARY"
 		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
 		return 0
 	fi
-	mut "$1" 1 '^  FAIL: slip' env FROG2000="$d" FROG2000_OUT="$d/out" sh "$d/test/follow-host.sh" slips
+	mut "$1" 1 "^  FAIL: ${4:-slip}" env FROG2000="$d" FROG2000_OUT="$d/out" sh "$d/test/follow-host.sh" "${3:-slips}"
 }
 flmut m33-follow-stale 's/^\t\tmemset(fo_may, 1, sizeof(fo_may));$/\t\t(void)0; \/* MUTANT *\//'
+flmut m37-follow-norow 's/^\t\t{ 490, 307 }, .*$/\t\t\/* MUTANT *\//' rates 'PCE 256x240: no total'
+flmut m38-follow-row 's/^\t\t{ 490, 307 },/\t\t{ 490, 308 }, \/* MUTANT *\//' rates 'PCE 256x240: no total'
+flmut m39-follow-near 's/^#define FROG_SCREEN_FOLLOW_PPM 150$/#define FROG_SCREEN_FOLLOW_PPM 60 \/* MUTANT *\//' \
+	rates 'PCE 256x240: no total' lib/include/frog_screen.h
+flmut m40-follow-wide 's/^#define FROG_SCREEN_FOLLOW_PPM 150$/#define FROG_SCREEN_FOLLOW_PPM 1500 \/* MUTANT *\//' \
+	rates 'a rate of nobody matched' lib/include/frog_screen.h
 
 # ---- product mutations -------------------------------------------------------
 PRODUCT="m7-init-reapdisarm m8-init-nodisarm m9-init-nolazytime m10-dev-nofb m11-init-wnohang
