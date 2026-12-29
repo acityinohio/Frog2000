@@ -7,7 +7,9 @@
 # sprites and play music in the first two seconds) test/gate.sh has to find those
 # named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...,
 # test/painter.sh those in the fast painter, named pnt-..., test/both.sh those in the fast sound, named snd-..., and
-# test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (50 programs)
+# test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (50 programs).
+# test/chips.c must find those in the connection of a special chip, named chip-..., and test/programs.sh with a chip those
+# in the fast processor beside a chip, named chp-...
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -39,10 +41,19 @@ one() {		# NAME FILE SED-COMMAND
 		why=$(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80) || true; echo "$1: found (${why:-it does not end})"
 		return 0 ;;
 	esac
-	case $1 in prg-*)
-		if NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$T/simple timeout 300 sh "$HERE/test/programs.sh" 50 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+	case $1 in prg-*|chp-*)
+		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
+		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 300 sh "$HERE/test/programs.sh" 50 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
+	case $1 in chip-*)
+		$CC -O1 -w -DNAMES -o "$d/names" "$d/test/chips.c" "$d/cart.c" &&
+			$CC -O1 -w -DCHIP_TEST -I"$LRINC" -o "$d/t" "$d/test/chips.c" "$d/test/chip.c" "$d/cart.c" "$d/ppu_ports.c" "$d/ppu.c" "$d/apu.c" "$d/dsp.c" -lm ||
+			{ echo "$1: does not build"; return 1; }
+		if { timeout 60 "$d/names" && timeout 60 "$d/t"; } > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		echo "$1: found ($(grep -c WRONG "$d/log" || true))"
 		return 0 ;;
 	esac
 	rest="$d/cart.c $d/ppu_ports.c $d/ppu.c $d/apu.c $d/dsp.c"
@@ -75,6 +86,7 @@ try fast-in-the-lower-banks machine.c 's/i >= 1024 \&\& i \& 0x204/i \& 0x204/'
 try vram-always-open ppu_ports.c 's/return sn.vblank || sn.reg\[0x00\] \& 0x80/return 1/'
 try vram-reads-ahead ppu_ports.c 's/vram_fetch();\t\t.*/vram_step(); vram_fetch(); sn.vram_addr--;/'
 try sprites-byte-by-byte ppu_ports.c 's/sn.oam\[a - 1\] = sn.oam_low;/;/'
+try exhirom-battery-as-hirom cart.c 's/cart.map == HIROM ? 0x20 : 0x80/0x20/'
 try small-chip-not-again cart.c 's/if (size > part) {/if (size > part \&\& 0) {/'
 try start-program-stops-at-a-page apu.c 's/0xab, 0x01,/0x00, 0x00,/'
 try start-program-says-it-too-early apu.c 's/0xf8, 0xf5,.*/0xc4, 0xf4,/; s/0xc4, 0xf4,\t\t.*understood.*/0xf8, 0xf5,/'
@@ -165,8 +177,41 @@ try pic-fixed-colour-in-fine-pictures ppu.c 's/s.colour = hires ? palette(0) : s
 try pic-second-screen-plain-in-fine-pictures ppu.c 's/to\[x \* 2\] = did ? math(c, fixed ? sn.fixed : before, halved) : c;/to[x * 2] = c;/'
 try pic-dark-lines-keep-the-brightness ppu.c 's/sn.reg\[0x00\] & 0x80 ? 0 : sn.reg\[0x00\] & 15;/sn.reg[0x00] \& 15;/; s/if (sn.reg\[0x00\] & 0x80)/if (0)/'
 if [ -f "$LRINC/libretro.h" ]; then
+try chip-another-name cart.c 's/case 0x3: return named("sa1");/case 0x3: return named("sdd1");/'
+try chip-the-second-name cart.c 's/h\[-1\] == 0x10 ? named/h[-1] ? named/'
+try chip-only-with-a-large-digit cart.c 's/ || h\[0x16\] >> 4)/)/'
+try chip-cannot-run-and-runs cart.c 's/if (chip \&\& !chip->begin())/if (chip \&\& !chip->begin() \&\& 0)/'
+try chip-gives-no-place cart.c 's/if (p != AS_USUAL)/if (p \&\& p != AS_USUAL)/'
+try chip-program-does-not-repeat cart.c 's/{ return cart.rom + mirror(offset, cart.size); }/{ return cart.rom + offset; }/'
+try chip-map-one-page-short machine.c 's/map_pages(first >> 13, last >> 13);/map_pages(first >> 13, (last >> 13) - 1);/'
+try chip-map-stays-ready machine.c '/^void snes_map_part/,/^}/s/^	memset.*//'
+try chip-map-is-never-ready machine.c '/^void snes_map_view/,/^}/s/^	if (!view_made.*/	if (0) {/'
+try chip-moment-is-forgotten machine.c '/^static void plan/,/^}/s/if (sn.chip_waits) {/if (0) {/'
+try chip-moment-without-what-is-behind machine.c 's/ - sn.clock) + behind;/ - sn.clock);/; s/(sn.clock - (uint32_t)behind - sn.chip_at)/(sn.clock - sn.chip_at)/'
+try chip-moment-comes-again machine.c 's/^		sn.chip_waits = 0;$/		;/'
+try chip-never-means-later machine.c '/^void snes_chip_never/,/^}/s/sn.chip_waits = 0;/;/'
+try chip-is-behind-at-the-end-of-a-picture machine.c 's/^		chip->run(sn.clock);/		;/'
+try chip-reset-is-power-on machine.c 's/^void snes_reset(void) { start(1); }/void snes_reset(void) { start(0); }/'
+try chip-has-no-vector machine.c 's/return other < 0 ? v : /return 1 ? v : /'
+try chip-has-no-interrupt machine.c 's/return sn.irq_flag | sn.chip_irq;/return sn.irq_flag;/'
+try chip-interrupt-of-the-timer machine.c 's/sn.irq_flag = 0;/sn.irq_flag = sn.chip_irq = 0;/'
+try chip-nobody-answers-with-0 machine.c 's/^	if ((other = chip_read(a)) >= 0)$/	if ((other = chip_read(a)) >= -1)/'
+try chip-gives-dma-nothing machine.c 's/(other = chip->dma((unsigned)(d - sn.dma), a, n)) != NULL/0/'
+try chip-gives-dma-the-wrong-way machine.c 's/^		by = 1;/		;/'
+try chip-gives-hdma-nothing machine.c 's/(other = chip->dma(i, at\[i\], (unsigned)n)) != NULL/0/'
+try chip-is-not-read-by-dma machine.c 's/v = (other = chip_read(a)) < 0 ? sn.mdr : (uint8_t)other;/v = sn.mdr;/'
+try chip-is-not-written-by-dma machine.c '/^static void copy_byte/,/^}/s/chip_write(a, v);/;/'
+try chip-has-no-table-for-hdma machine.c 's/!cpu_register(a) \&\& (other = chip_read(a)) >= 0)/0)/'
+try chip-is-not-written cart.c 's/chip->place(a, write)/chip->place(a, 0)/'
+try chip-not-in-the-state libretro.c 's/^	memcpy((uint8_t \*)to + h.size - chip_size(), sn.chip, chip_size());/	memset((uint8_t *)to + h.size - chip_size(), 0, chip_size());/'
+try chip-not-out-of-the-state libretro.c 's/^	memcpy(sn.chip, .*/	;/'
+try chip-hears-nothing-of-a-state libretro.c 's/^		chip->loaded();/		;/'
+try chip-takes-every-state machine.c 's/ \&\& !(chip \&\& chip->fits \&\& !chip->fits(chip_state))//'
+try chip-clock-that-is-not-there libretro.c 's/chip \&\& !cart.no_clock ?/chip ?/'
+try chip-hdma-looks-like-dma machine.c 's/^	sn.dma_on \&= (uint8_t)~on;.*/	;/; s/^		pass(8);$/&\n	sn.dma_on \&= (uint8_t)~on;/'
+try chip-clock-at-the-beginning libretro.c 's/sn.chip + chip->clock_at/sn.chip/'
 try lr-no-copy-of-the-file libretro.c 's/^\tmemcpy(rom, g->data, g->size);/\trom = (uint8_t *)g->data;/; s/^\tfree(rom);/\t;/'
-try lr-starts-with-any-chip libretro.c 's/(cart.chip \&\& cart.chip != 5 + 1)/0/'
+try lr-starts-with-any-chip libretro.c 's/(cart.chip \&\& !chip \&\& cart.chip != 5 + 1)/0/'
 try lr-refuses-the-clock libretro.c 's/ \&\& cart.chip != 5 + 1)/)/'
 try lr-buttons-the-other-way-round libretro.c 's/m |= 0x8000u >> id/m |= 0x10u << id/'
 try lr-second-controller-as-the-first libretro.c 's/pressed(port,/pressed(0,/'
@@ -182,8 +227,8 @@ try lr-a-skipped-picture-changes-flags ppu.c 's/^\t\tobj_line();\t\t\t.*/\t\t;/'
 try lr-a-skipped-picture-is-drawn-half ppu.c 's/^\t\tsnes_wide |=/\t\tsn.reg[0x33] |= 0; snes_wide =/; s/^\tif (blind)$/\tif ((sn.wram[0x1ffff] += blind), blind)/'
 try lr-asks-for-the-buttons-only-with-a-picture libretro.c 's/^\tpoll();/\tif (seen \& 1) poll();/'
 try lr-sound-once libretro.c 's/^\t\tat += (unsigned)n;/\t\tbreak;/'
-try lr-saves-less-than-all libretro.c 's/memcpy((uint8_t \*)to + sizeof(h), \&sn, h.size - sizeof(h));/memcpy((uint8_t *)to + sizeof(h), \&sn, h.size - sizeof(h) - cart.sram_size);/'
-try lr-loads-less-than-all libretro.c 's/memcpy(\&sn, (const uint8_t \*)from + sizeof(h), h.size - sizeof(h));/memcpy(\&sn, (const uint8_t *)from + sizeof(h), h.size - sizeof(h) - cart.sram_size);/'
+try lr-saves-less-than-all libretro.c 's/memcpy((uint8_t \*)to + sizeof(h), \&sn, h.size - chip_size() - sizeof(h));/memcpy((uint8_t *)to + sizeof(h), \&sn, h.size - sizeof(h) - cart.sram_size);/'
+try lr-loads-less-than-all libretro.c 's/memcpy(\&sn, (const uint8_t \*)from + sizeof(h), h.size - chip_size() - sizeof(h));/memcpy(\&sn, (const uint8_t *)from + sizeof(h), h.size - sizeof(h) - cart.sram_size);/'
 try lr-forgets-the-map libretro.c 's/^\tsnes_map();/\t;/'
 try lr-any-game libretro.c 's/h.game != game || //'
 try lr-any-version libretro.c 's/h.version != STATE_VERSION || //'
@@ -191,12 +236,12 @@ try lr-any-magic libretro.c 's/h.magic != STATE_MAGIC || //'
 try lr-any-size libretro.c 's/h.size != retro_serialize_size() ||/0 ||/'
 try lr-short-states libretro.c 's/n < h.size || !snes_fits/!snes_fits/'
 try lr-writes-over-the-end libretro.c 's/if (!rom || n < h.size)/if (!rom)/'
-try lr-takes-every-state machine.c 's/^\treturn !bad;/\treturn 1;/'
+try lr-takes-every-state machine.c 's/^\treturn !bad \&\& /\treturn /'
 try lr-sound-side-may-be-anywhere machine.c 's/if (clock - seen > 100000)/if (0)/'
-try lr-reset-empties-the-battery machine.c 's/^void snes_reset(void) { start(); }/void snes_reset(void) { snes_power(); }/'
+try lr-reset-empties-the-battery machine.c 's/^void snes_reset(void) { start(1); }/void snes_reset(void) { snes_power(); }/'
 try lr-battery-by-the-kind-of-cartridge cart.c 's/^\tif (h\[0x18\])/\tif (h[0x18] \&\& (h[0x16] \& 15))/'
 try lr-battery-without-an-upper-end cart.c 's/h\[0x18\] < 7 ? 1024u << h\[0x18\] : SRAM_MOST/1024u << (h[0x18] \& 7)/'
-try lr-battery-begins-full machine.c 's/^\tstart();$/\tmemset(sn.sram, 0xff, sizeof(sn.sram)); start();/'
+try lr-battery-begins-full machine.c 's/^\tstart(0);$/\tmemset(sn.sram, 0xff, sizeof(sn.sram)); start(0);/'
 try lr-pal-as-ntsc libretro.c 's/cart.pal ? 21281370.0 \/ (312 \* 1364) : //'
 for f in 's/IN(v, 0, 312);//' 's/IN(h, 0, 1368);//' 's/IN(irq_h, .*//' 's/IN(wmadd, .*//' 's/IN(cg_addr, .*//' 's/IN(oam_addr, .*//' \
 	's/IN(mosaic_size, .*//' 's/IN(apu.cycle, .*//' 's/IN(dsp.fir_at, .*//' 's/IN(dsp.echo_at, .*//' 's/IN(dsp.v\[i\].at, .*//' 's/IN(dsp.v\[i\].part, .*//'; do
@@ -356,7 +401,7 @@ try snd-carry-one-cycle-off $S 's/GET(v, at, AFTER)/GET(v, at, 1 - AFTER)/'
 try snd-division-of-eight-bits $S '/^		case 0x9e:/,/NEXT/s/i < 9/i < 8/'
 try snd-long-time-without-a-look apu.c 's/if (d < 41000) {/if (d < 82000) {/'
 if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
-G=cpu_mips.py H=cpu_mips.h
+G=cpu_mips.py H=cpu_mips.h R=cpu_raw.h
 try asm-carry-from-the-wrong-bit $G "s/'srl CF,v0,%d' % (8 if b else 16)/'srl CF,v0,%d' % (7 if b else 16)/"
 try asm-overflow-of-the-sum-only $G "s/, 'and VF,VF,at'//"
 try asm-no-cycle-for-another-page $G "s/^    return \['andi at,%s,255' % base, .*/    return []/"
@@ -391,6 +436,26 @@ try asm-waits-some-clocks-too-long $H 's/catch_up(n - n % 6);/catch_up(n - n % 6
 top=$HERE/../..
 gcc -O2 -w '-DPR_CORE="snes-new"' -I"$HERE" -I"$LRINC" -I"$top/lib/include" -Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime -o "$T/simple" \
 	"$top/tools/pr-run.c" "$top/lib/src/frog_coreopts.c" "$HERE/libretro.c" "$HERE/machine.c" "$HERE/cart.c" "$HERE/ppu_ports.c" "$HERE/ppu.c" "$HERE/apu.c" "$HERE/dsp.c" -lm
+gcc -O2 -w '-DPR_CORE="snes-new"' -DCHIP_TEST -I"$HERE" -I"$LRINC" -I"$top/lib/include" -Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime -o "$T/simple-chip" \
+	"$top/tools/pr-run.c" "$top/lib/src/frog_coreopts.c" "$HERE/test/chip.c" "$HERE/libretro.c" "$HERE/machine.c" "$HERE/cart.c" "$HERE/ppu_ports.c" "$HERE/ppu.c" "$HERE/apu.c" "$HERE/dsp.c" -lm
+try chp-moment-nobody-plans $H 's/^	if (sn.chip_waits \&\& the_chip) {/	if (0) {/'
+try chp-moment-without-the-refresh $H 's/n = least(n, in - 8 - 40 \* (.*/n = least(n, in - 8);/'
+try chp-hdma-between-and-the-chip $H 's/ || (sn.chip_waits \&\& (int32_t)(sn.chip_at - sn.clock) < 2 \* 1364)//'
+try chp-asked-and-nobody-looks $H 's/if (changed | chip_asked)/if (changed)/'
+try chp-interrupt-waits-until-later $H '/^static int nothing_waits_but_math/,/^}/s/irq_waits()/sn.irq_flag/'
+try chp-interrupt-does-not-end-wai $H 's/if (sn.cpu.waiting \&\& !irq_waits()/if (sn.cpu.waiting \&\& !sn.irq_flag/'
+try chp-new-map-and-it-goes-on $H 's/nothing_waits() \&\& !new_map ? quiet/nothing_waits() ? quiet/'
+try chp-map-stays-ready machine.c '/^void snes_map_part/,/^}/s/^	memset.*//'
+try chp-map-with-the-old-speed machine.c 's/^			memset(view_made.*//'
+try chp-silent-one-round-too-long $H 's/^\(		n = n < round ? 0 : (int32_t)chip->silent.*\) - 1;/\1 + 60;/'
+try chp-silent-only-the-first-byte $H 's/the_chip \&\& chip_said.n < n;/the_chip \&\& chip_said.n < 1;/'
+try chp-silent-and-the-sound-is-not $H 's/rounds(round, SOUND | THE_CHIP)/rounds(round, chip_said.n ? THE_CHIP : SOUND)/'
+try chp-silent-only-one-of-the-places round.c 's/while (k < dry->n \&\& dry->used\[k\].a != a)/while (k < dry->n)/; s/dry->used\[dry->n++\] = dry->said\[i\];/dry->used[0] = dry->said[i], dry->n = 1;/'
+try chp-silent-for-ever $H 's/^		n = n < round ? 0 : (int32_t)chip->silent.*/		;/'
+try chp-silent-and-the-sound-runs-ahead $H 's/apu_silent((uint32_t)least(most, n))/apu_silent(100000)/'
+try chp-silent-over-the-moment $H 's/^		left = (nothing_waits() ? quiet(allowed) : 0) - LONGEST;/		left = (nothing_waits() ? quiet_but(allowed, 0) : 0) - LONGEST;/'
+try chp-round-with-another-byte round.c 's/return mdr = dry->said\[i\].is;/return mdr = dry->said[0].is;/'
+try chp-round-chip-takes-no-time round.c 's/^			took += a \& 0x400000 .*/			;/'
 try prg-one-round-too-many $H 's/return most < round ? 0 : most - most % round;/return most < round ? 0 : most - most % round + round;/'
 try prg-rounds-without-the-refresh $H 's/most = least(most, n - 40 \* (.*/most = least(most, n);/'
 try prg-the-port-has-changed-already $H 's/if (sound \&\& got\[0\] != sn.apu.out\[a \& 3\])/if (0)/'
@@ -403,12 +468,12 @@ try prg-round-may-ask-where-the-beam-is round.c "s/o == 0x4210 \&\& !sn.nmi_flag
 try prg-round-idle-cycles-are-free round.c 's/((void)(took += 6))/((void)0)/'
 try prg-round-with-the-ports-of-before $H 's/^	apu_read(0);$/	;/'
 try prg-wai-costs-nothing-more round.c 's/took += 12;/;/'
-try prg-wai-until-the-sound-changes-late $H 's/catch_up(rounds(round, 1));/catch_up(rounds(round, 0));/'
-try prg-spin-takes-less-time $H 's/clocks = st.c2 + 6 + st.pen, flags/clocks = st.c2 + st.pen, flags/'
-try prg-spin-any-value $H 's/^	} else if (r != v || ((v >> .*/	} else if (0)/'
-try prg-spin-any-comparison $H 's/ | (r >= v) << 2) != is)$/ | (r >= v) << 2) == 99)/'
-try prg-spin-does-not-look-at-the-branch $H 's/ == (o >> 5 \& 1) \&\& (int32_t)st.cy/ < 2 \&\& (int32_t)st.cy/'
-try prg-spin-bit-without-overflow $H 's/ || (v >> (wide ? 14 : 6) \& 1) != st.vf >> 31//'
+try prg-wai-until-the-sound-changes-late $H 's/catch_up(rounds(round, SOUND | THE_CHIP));/catch_up(rounds(round, THE_CHIP));/'
+try prg-spin-takes-less-time $R 's/clocks = st->c2 + 6 + st->pen, flags/clocks = st->c2 + st->pen, flags/'
+try prg-spin-any-value $R 's/^	} else if (r != v || ((v >> .*/	} else if (0)/'
+try prg-spin-any-comparison $R 's/ | (r >= v) << 2) != is)$/ | (r >= v) << 2) == 99)/'
+try prg-spin-does-not-look-at-the-branch $R 's/ == (o >> 5 \& 1) \&\& (int32_t)st->cy/ < 2 \&\& (int32_t)st->cy/'
+try prg-spin-bit-without-overflow $R 's/ || (v >> (wide ? 14 : 6) \& 1) != st->vf >> 31//'
 try prg-product-too-early $H 's/while (count < sn.math_left) {/while (count + 5 < sn.math_left) {/'
 try prg-product-at-the-wrong-cycle $H 's/count + 4 < sn.math_left/count + 6 < sn.math_left/'
 try prg-product-exchange-takes-longer $H 's/^	case 0xeb:$/&\n		n[k++] = 6;/'
@@ -420,8 +485,8 @@ try prg-hdma-between-and-an-interrupt $H 's/^	    (sn.nmitimen \& 0x30 \&\& .* |
 try prg-speed-of-the-pages-stays machine.c 's/^			cpu_clocks();/			;/'
 try prg-hdma-does-not-wait-for-its-clock machine.c '/the usual one: a line with HDMA/,/hdma_line(on);/s/pass((int32_t)(8 - (sn.clock \& 7)));/;/'
 try prg-hdma-at-once-to-one-port machine.c 's/ppu_write((unsigned)d->port + o\[k\], from\[i\]\[k\]);/ppu_write(d->port, from[i][k]);/'
-try prg-copy-at-once-over-an-event machine.c 's/room = (int)(sn.next - sn.h - 1) \/ 8;/room = 4000;/'
-try prg-copy-at-once-forgets-the-last-byte machine.c 's/^	sn.mdr = p\[-step\];/	;/'
+try prg-copy-at-once-over-an-event machine.c 's/room = (int)(sn.next - sn.h - 1) \/ 8,/room = 4000,/'
+try prg-copy-at-once-forgets-the-last-byte machine.c 's/^	sn.mdr = p\[-by\];/	;/'
 try prg-copy-at-once-begins-with-the-first-port machine.c 's/o\[(k + i) \& 3\], \*p)/o[i \& 3], *p)/'
 try prg-copy-of-words-at-any-step ppu_ports.c 's/if (sn.reg\[0x15\] != 0x80 || !free_to_use())/if (!free_to_use())/'
 try prg-copy-of-words-while-the-picture-is-on ppu_ports.c 's/if (sn.reg\[0x15\] != 0x80 || !free_to_use())/if (sn.reg[0x15] != 0x80)/'

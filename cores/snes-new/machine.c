@@ -56,6 +56,8 @@ static int irq_waits(void) { return sn.irq_flag | sn.chip_irq; }
 
 /* ---------------------------------------------------------------- the memory map */
 
+static uint8_t chip_asked;		/* the chip has asked for an interrupt or for time, or has changed the map */
+
 static void cpu_map(uint32_t first, uint32_t last), cpu_clocks(void), cpu_view(unsigned n);
 static void clocks_of_pages(void)
 {
@@ -84,6 +86,7 @@ void snes_map(void)
 }
 void snes_map_view(unsigned n)
 {
+	chip_asked = 1;
 	view = &views[n];
 	cpu_view(n);
 	if (!view_made[n]) {
@@ -94,6 +97,7 @@ void snes_map_view(unsigned n)
 }
 void snes_map_part(uint32_t first, uint32_t last)
 {
+	chip_asked = 1;
 	memset(view_made, 0, sizeof(view_made));
 	map_pages(first >> 13, last >> 13);
 	cpu_map(first >> 13, last >> 13);
@@ -161,7 +165,7 @@ static void plan(void)
 void snes_chip_at(uint32_t clock)
 {
 	sn.chip_at = clock;
-	sn.chip_waits = 1;
+	sn.chip_waits = chip_asked = 1;
 	plan();
 }
 void snes_chip_never(void)
@@ -330,21 +334,22 @@ static void b_write(unsigned port, uint8_t v);
 static uint8_t cpu_reg_read(unsigned o);
 static void cpu_reg_write(unsigned o, uint8_t v);
 
-static uint8_t chip_asked;		/* it may have asked for an interrupt or for time, or have changed the map */
 /* what a chip gives for a byte that is no plain memory; -1: nobody answers */
 static int chip_read(uint32_t a)
 {
-	if (!chip)
-		return -1;
-	chip_asked = 1;
-	return chip->read(a);
+	uint8_t was = sn.chip_irq;
+	int v = chip ? chip->read(a) : -1;
+
+	chip_asked |= was != sn.chip_irq;
+	return v;
 }
 static void chip_write(uint32_t a, uint8_t v)
 {
-	if (chip) {
-		chip_asked = 1;
+	uint8_t was = sn.chip_irq;
+
+	if (chip)
 		chip->write(a, v);
-	}
+	chip_asked |= was != sn.chip_irq;
 }
 
 static void copy_byte(const dma_t *d, uint32_t a, unsigned port)
@@ -488,10 +493,10 @@ static void hdma_line(unsigned on)	/* on: as hdma_active() says */
 	sn.hdma_due = 0;
 	if (!on)
 		return;
+	sn.dma_on &= (uint8_t)~on;		/* before a chip is asked: so it knows that it is not DMA */
 	simple = hdma_simple(on);
 	if (!simple)
 		pass(8);
-	sn.dma_on &= (uint8_t)~on;
 	for (unsigned left = simple ? 0 : on, i = 0; left; left >>= 1, i++) {
 		dma_t *d = &sn.dma[i];
 
@@ -533,7 +538,9 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	const uint8_t *other;
 	unsigned n = d->count ? d->count : 0x10000, i = 0;
 
-	if (d->param & 0x80 || d->port + o[3] > 0x32 || !p || page_mask[a >> 13] != 0x1fff || sn.joy_busy || room <= 0)
+	if (d->param & 0x80 || d->port + o[3] > 0x32 || sn.joy_busy || room <= 0)
+		return 0;
+	if (p ? page_mask[a >> 13] != 0x1fff : !chip || !chip->dma || no_a_bus(a) || cpu_register(a))
 		return 0;
 	if (n > (unsigned)room)
 		n = (unsigned)room;
@@ -541,12 +548,14 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 		n = 0x2000 - in;
 	if (step < 0 && n > in + 1)
 		n = in + 1;
-	p += in;
 	by = step;
 	if (chip && chip->dma && (other = chip->dma((unsigned)(d - sn.dma), a, n)) != NULL) {
 		p = other;
 		by = 1;
-	}
+	} else if (p)
+		p += in;
+	else
+		return 0;
 	if (d->port == 0x18 && (d->param & 7) == 1 && by > 0 && !(k & 1))
 		i = ppu_words(p, n);
 	for (p += i; i < n; i++, p += by)
