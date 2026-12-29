@@ -1,0 +1,224 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * cpu_mips.c: the same random instructions by cpu.h and by the assembly, each on a machine of its own.
+ *
+ *   cpu-mips-test [INSTRUCTIONS [SEED]]		runs on the console's processor only: test/cpu_mips.sh
+ *
+ * After each instruction the registers, the clock, the place in the line and all registers of the machine must be equal,
+ * and after every 32 also all memories.  Every instruction begins with new registers; many addresses lie where memory
+ * ends or registers begin.  Four cartridges: both maps, with battery memory of 0, 2, 8 and 32 KiB.
+ */
+static int longest;		/* very much: the assembly stops after each instruction.  85: it goes on as in the core */
+#define LONGEST longest
+#include <stdio.h>
+#include "../machine.c"
+
+static struct side {
+	snes_t *block;
+	uint32_t *map, tables;
+	uint8_t *none, *rd[2048], *wr[2048], clocks[2048];
+	uint16_t mask[2048];
+} side[2];
+static uint32_t rnd_ = 1;
+static uint32_t rnd(void) { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_ << 5; return rnd_; }
+static unsigned long in_c, in_asm, rows, ops[256], registers;
+static unsigned now, steps_c;
+static int32_t began;
+
+static void keep(struct side *s)
+{
+	s->block = snes_block; s->map = map; s->tables = tables; s->none = none;
+	memcpy(s->rd, rd_page, sizeof(rd_page)); memcpy(s->wr, wr_page, sizeof(wr_page));
+	memcpy(s->clocks, page_clocks, sizeof(page_clocks)); memcpy(s->mask, page_mask, sizeof(page_mask));
+}
+static void take(const struct side *s)
+{
+	snes_block = s->block; map = s->map; tables = s->tables; none = s->none;
+	memcpy(rd_page, s->rd, sizeof(rd_page)); memcpy(wr_page, s->wr, sizeof(wr_page));
+	memcpy(page_clocks, s->clocks, sizeof(page_clocks)); memcpy(page_mask, s->mask, sizeof(page_mask));
+}
+/* instead of cpu_c(): the instruction is over, or has not begun because it is rare */
+static void enough_(void)
+{
+	int32_t used = left - (int32_t)st.cy;
+
+	catch_up(used);
+	from_raw();
+	steps_c = !used && left == began;
+	if (steps_c)
+		step();
+	st.stop = 1;
+}
+/* does a program get from one memory into another without a jump? */
+static int over_the_end(uint16_t from, uint16_t to)
+{
+	return (from ^ to) & 0x8000 || (from < 0x8000 && !(sn.cpu.pb & 0x40) && (from ^ to) & 0x6000);
+}
+static uint8_t *byte(uint32_t a)
+{
+	uint8_t *p = rd_page[a >> 13];
+
+	return p ? p + (a & page_mask[a >> 13]) : NULL;
+}
+static uint8_t *cartridge(int k)
+{
+	static const struct { unsigned at, mode, ram; } kind[4] = { { 0x7fc0, 0x20, 1 }, { 0xffc0, 0x31, 3 }, { 0x7fc0, 0x30, 5 }, { 0xffc0, 0x21, 0 } };
+	uint8_t *rom = calloc(1, 0x200000 + 0x2000);
+
+	rom += -(uintptr_t)rom & 0x1fff;
+	for (unsigned i = 0; i < 0x200000; i += 4)
+		*(uint32_t *)(void *)(rom + i) = rnd();
+	memset(rom + kind[k].at, ' ', 21);
+	rom[kind[k].at + 0x15] = (uint8_t)kind[k].mode;
+	rom[kind[k].at + 0x16] = 2;
+	rom[kind[k].at + 0x17] = 11;
+	rom[kind[k].at + 0x18] = (uint8_t)kind[k].ram;
+	rom[kind[k].at + 0x19] = 1;
+	rom[kind[k].at + 0x1a] = 0;
+	memcpy(rom + kind[k].at + 0x1c, "\x00\xff\xff\x00", 4);
+	memcpy(rom + kind[k].at + 0x3c, "\x00\x80", 2);
+	rom[kind[k].at & 0x8000] = 0x78;
+	return rom;
+}
+static void show(const char *n, const ref_t *c, uint32_t clock, int h)
+{
+	printf("  %s %02x:%04x a %04x x %04x y %04x s %04x d %04x db %02x p %02x e %d  clock %u h %d\n", n, c->pb, c->pc, c->a, c->x, c->y,
+	       c->s, c->d, c->db, c->p, c->e, clock, h);
+}
+static uint16_t place16(void)		/* where something begins or ends */
+{
+	static const uint16_t at[] = { 0x0000, 0x1fff, 0x2000, 0x20ff, 0x2100, 0x2133, 0x2140, 0x2143, 0x2180, 0x21ff, 0x3fff, 0x4000, 0x4016, 0x41ff,
+				       0x4200, 0x4202, 0x4203, 0x4206, 0x4207, 0x4210, 0x4211, 0x4212, 0x4214, 0x4218, 0x4300, 0x5fff, 0x6000,
+				       0x6800, 0x7fff, 0x8000, 0x9fff, 0xffff };
+	return (uint16_t)(at[rnd() % (sizeof(at) / sizeof(at[0]))] + rnd() % 3 - 1);
+}
+int main(int n, char **v)
+{
+	unsigned long count = n > 1 ? strtoul(v[1], NULL, 0) : 200000;
+	uint8_t *rom[4];
+	unsigned bad = 0;
+
+	rnd_ = n > 2 ? (uint32_t)atoi(v[2]) * 2654435761u | 1 : 12345;
+	snes_blind = 1;
+	for (int k = 0; k < 4; k++)
+		rom[k] = cartridge(k);
+	for (int k = 0; k < 4 && !bad; k++) {
+		for (int i = 0; i < 2; i++) {
+			snes_block = k ? side[i].block : NULL;
+			if (k) { map = side[i].map; tables = side[i].tables; none = side[i].none; }
+			if (cart_load(rom[k], 0x200000)) { printf("the cartridge is not accepted\n"); return 2; }
+			snes_power();
+			if (!map[(0xc08000) >> 13]) { printf("skipped: the memory lies too low here\n"); return 3; }
+			keep(&side[i]);
+		}
+		st.f_out = (uint32_t)(uintptr_t)enough_;
+		for (unsigned i = 0; i < sizeof(sn.wram); i += 4)
+			*(uint32_t *)(void *)(side[0].block->wram + i) = *(uint32_t *)(void *)(side[1].block->wram + i) = rnd();
+		for (unsigned long i = 0; i < count / 4; i++) {
+			ref_t c = { 0 }, *is = &side[0].block->cpu;
+			uint32_t r = rnd(), at, more = rnd();
+			uint8_t code[4], *p;
+			int fast, over;
+
+			if (is->waiting | is->stopped) { is->waiting = is->stopped = 0; }
+			c.a = (uint16_t)rnd(); c.x = (uint16_t)rnd(); c.y = (uint16_t)rnd();
+			if (r & 1) c.x &= 0xff;
+			if (r & 2) c.y &= 0xff;
+			if ((r & 0x3f0) == 0) c.a = place16();
+			c.s = (uint16_t)((r & 12) == 0 ? 0x20 + rnd() % 6 : (r & 12) == 4 ? 0x1ff9 + rnd() % 7 : 0x20 + rnd() % 0x1fe0);
+			if ((r & 0xfc0) == 0) c.s = (uint16_t)rnd();
+			c.d = (uint16_t)(rnd() % 0x1f80);
+			if (r & 0x1000) c.d = 0;
+			if ((r & 0x6000) == 0) c.d &= 0xff00;
+			if ((r & 0x78000) == 0) c.d = place16();
+			if ((r & 0x78000) == 0x8000) c.d = (uint16_t)rnd();
+			c.db = (uint8_t)rnd(); if (r & 0x80000) c.db &= 0xbf;
+			c.pb = (uint8_t)rnd(); c.pc = (uint16_t)rnd();
+			c.p = (uint8_t)rnd();
+			if ((r & 0xf00000) != 0) c.p &= (uint8_t)~FD;
+			c.e = (r & 0xff000000) == 0;
+			rfix(&c);
+			take(&side[0]);
+			if ((c.pc & 0x7fff) > 0x7ff8 || (c.pc > 0x1ff8 && c.pc < 0x2000)) c.pc -= 8;	/* it runs on: see cpu_mips.h */
+			if (!(map[((uint32_t)c.pb << 16 | c.pc) >> 13] & CODE)) c.pc |= 0x8000;
+			if (!byte((uint32_t)c.pb << 16 | c.pc)) c.pc |= 0x8000;
+			at = (uint32_t)c.pb << 16 | c.pc;
+			for (unsigned b = 0; b < 4; b++)	/* a page can end here */
+				code[b] = byte(at + b) ? *byte(at + b) : 0;
+			code[0] = (uint8_t)rnd();
+			if (more & 3) { uint16_t o = place16(); code[1] = (uint8_t)o; code[2] = (uint8_t)(o >> 8); }
+			if (more & 4) { code[1] = (uint8_t)(rnd() % 8); }
+			for (now = 0; now < 2; now++) {
+				take(&side[now]);
+				for (unsigned b = 0; b < 4; b++)
+					if ((p = byte(at + b))) *p = code[b];
+				sn.cpu = c;
+				if (more & 8) sn.htime = 20;
+			}
+			/* by the assembly: one, or as many as it can */
+			ops[code[0]]++;
+			take(&side[1]);
+			longest = 85;
+			fast = c.e == 0 && !(c.p & FD) && c.s >= 0x20 && c.s < 0x2000 && map[at >> 13] & CODE && nothing_waits() && quiet(!(c.p & FI)) >= 85;
+			if (fast) {
+				if (more & 0x70)
+					longest = 0x1000000;
+				left = began = more & 0x70 ? 0 : quiet(!(c.p & FI)) - longest;
+				to_raw();
+				st.stop = 0;
+				((void (*)(struct cpu_mips *))(uintptr_t)(tables + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
+				if (left < -1) registers++;
+				if (steps_c) in_c++; else in_asm++;
+			} else
+				step();
+			sn.frame_done = 0;
+			keep(&side[1]);		/* the speed of the pages can be another now */
+			/* the same by the C version */
+			take(&side[0]);
+			over = 0;
+			do {
+				uint16_t from = sn.cpu.pc;
+
+				over |= over_the_end(from, (uint16_t)(from + 3));
+				step();
+				rows++;
+				if ((uint16_t)(sn.cpu.pc - from + 130) < 260)
+					over |= over_the_end(from, sn.cpu.pc);
+			} while (fast && longest == 85 && (int32_t)(side[1].block->clock - sn.clock) > 0);
+			sn.frame_done = 0;
+			keep(&side[0]);
+			if (over && longest == 85) {	/* the known difference: see cpu_mips.h */
+				memcpy(side[1].block, side[0].block, sizeof(snes_t));
+				take(&side[1]);
+				snes_map();
+				keep(&side[1]);
+				take(&side[0]);
+			}
+			if (fast)
+				side[1].block->mdr = sn.mdr;	/* nobody asks for it before the next instruction */
+			for (now = 0; now < 2; now++) {		/* what both would do before anybody looks */
+				take(&side[now]);
+				if (sn.hdma_due && !hdma_active(0)) sn.hdma_due = 0;
+				if (i % 32 == 0) apu_run();
+			}
+			if (memcmp(side[0].block, side[1].block, offsetof(snes_t, apu)) ||
+			    (i % 32 == 0 && memcmp(side[0].block, side[1].block, offsetof(snes_t, sram) + cart.sram_size))) {
+				size_t d = 0;
+
+				while (((uint8_t *)side[0].block)[d] == ((uint8_t *)side[1].block)[d]) d++;
+				printf("WRONG cartridge %d, instruction %lu: %02x %02x %02x %02x, %s; first byte that differs: %zu\n", k, i, code[0], code[1],
+				       code[2], code[3], !fast ? "C" : longest == 85 ? "assembly, several" : "assembly", d);
+				show("before  ", &c, 0, 0);
+				show("C       ", &side[0].block->cpu, side[0].block->clock, side[0].block->h);
+				show("assembly", &side[1].block->cpu, side[1].block->clock, side[1].block->h);
+				if (d == offsetof(snes_t, apu) || ++bad == 8) break;
+				memcpy(side[1].block, side[0].block, sizeof(snes_t));
+			}
+		}
+	}
+	for (int i = 0; i < 256; i++)
+		if (!ops[i]) { printf("WRONG: instruction %02x was never tried\n", i); bad++; }
+	printf("%lu instructions; the assembly began %lu times, %lu times with a register or two pages, and left the first one to C %lu times; %s\n", rows, in_asm, registers, in_c,
+	       bad ? "NOT the same" : "all the same");
+	return bad != 0;
+}
