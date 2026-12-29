@@ -137,6 +137,11 @@ FROG2000_NAME_SUFFIX=-fallback (run-all.sh does).
                        the System.map next to FROG2000_ASD) and kills only its
                        caller; the system stays up (no freeze, panic or
                        reset).  A freeze is diagnosed (CPU state).
+  os_gates.py stray    launcher replaced by stray (kernel patch 0015): it fills
+                       nearly all free memory, makes system calls for 2 s of
+                       guest time while QEMU runs one instruction at a time,
+                       so that an interrupt can come between any two, and
+                       finds every word as it left it
 
 Common options: --name NAME (artefacts in $OUT/test/NAME, default os-<check>);
 boot and idle: --expect-poll-stop yes|no|auto (auto, the default: yes when
@@ -1663,11 +1668,35 @@ def check_kfault(sc, a):
     return "%d/%d cases; %s" % (len(KF_CASES), len(KF_CASES), epc)
 
 
+# ---- stray ----------------------------------------------------------------------
+def check_stray(sc, a):
+    C.need_frog2000_asd()
+    C.need_guest_bins()
+    asd = C.variant(sc.name, puts=[("/usr/bin/frog2000-launcher", os.path.join(C.GUEST_BIN, "stray"))])
+    img = C.image(sc.name, [C.sd_tree(), C.debug_overlay()])
+    sc.log("image %s (%s), stray as the launcher" % (C.ASD, kernel_desc()))
+    m = sc.machine(img, asd)
+    m.start()
+    ready = C.wait_or_fail(m, r"frog2000-test: stray ready mb=(\d+) aim=(\d)", C.BOOT_TIMEOUT, since=0)
+    sc.check(ready.group(2) == "1", "the page 0x00401000 belongs to the test (%s)" % ready.text)
+    # QEMU takes interrupts between two blocks of code only, the console between any two instructions
+    m.hmp("one-insn-per-tb on")
+    C.wait_or_fail(m, r"frog2000-test: stray worked", 300, since=0)
+    m.hmp("one-insn-per-tb off")
+    done = C.wait_or_fail(m, r"frog2000-test: stray done mb=(\d+) aim=1 calls=(\d+) wrong=(\d+)", 120, since=0)
+    for x in m.find_all(r"frog2000-test: stray at=.*$", since=0):
+        sc.log(x.text)
+    sc.check(int(done.group(1)) >= 80 and int(done.group(2)) >= 10000, "enough memory and calls (%s)" % done.text)
+    sc.check(done.group(3) == "0", "no word changed by somebody else (wrong=%s)" % done.group(3))
+    m.close()
+    return done.text
+
+
 CHECKS = {"boot": check_boot, "idle": check_idle, "noready": check_noready,
           "sdfail": check_sdfail, "exit5": check_exit5, "kfault": check_kfault,
           "splash": check_splash, "sdcorrupt": check_sdcorrupt, "sdlate": check_sdlate,
           "sdnocard": check_sdnocard, "relaunch": check_relaunch, "nolit": check_nolit,
-          "bootlog": check_bootlog}
+          "bootlog": check_bootlog, "stray": check_stray}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
