@@ -34,7 +34,8 @@
 # flex, bison, bc, xz, ccache, mtools, zip, unzip, flock (Debian: git curl
 # build-essential python3-pil device-tree-compiler flex bison bc xz-utils
 # ccache mtools dosfstools zip unzip; --qemu: ninja-build pkg-config
-# rsync libglib2.0-dev libpixman-1-dev python3-venv).
+# rsync libglib2.0-dev libpixman-1-dev libpng-dev python3-venv; --tests:
+# python3-numpy).
 set -eu
 FROG2000=$(cd "$(dirname "$0")/.." && pwd)
 IN=${FROG2000_WORK:-$FROG2000/build/in}
@@ -78,6 +79,9 @@ for t in git curl make gcc g++ python3 patch dtc flex bison bc xz ccache mcopy z
 done
 python3 -c 'import PIL' 2> /dev/null || miss="$miss python3-PIL"
 [ $qemu = 0 ] || for t in ninja pkg-config rsync; do command -v $t > /dev/null 2>&1 || miss="$miss $t"; done
+# Without libpng QEMU builds all the same, but it cannot take a screenshot, and most system tests take one.
+[ $qemu = 0 ] || pkg-config --exists libpng 2> /dev/null || miss="$miss libpng"
+[ $tests = 0 ] || python3 -c 'import numpy' 2> /dev/null || miss="$miss python3-numpy"
 [ -z "$miss" ] || { say "missing on this machine:$miss"; exit 1; }
 mkdir -p "$IN"; IN=$(cd "$IN" && pwd)
 
