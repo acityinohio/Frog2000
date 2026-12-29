@@ -633,6 +633,11 @@ static int read(uint32_t a)
 	int o = port(a), v;
 
 	if (o < 0) {
+		/* STOP came in this very cycle, and gave the memory back */
+		const uint8_t *p = place(a & ~0x1fffu, 0);
+
+		if (p && p != AS_USUAL)
+			return p[a & 0x1fff];
 		if (!is_rom(a) || !(closed() & RON))
 			return -1;
 		/* the chip has the ROM: here are the addresses of the interrupts, in the work RAM */
@@ -663,7 +668,14 @@ static void write(uint32_t a, uint8_t v)
 {
 	int o = port(a);
 
-	if (o < 0 || (fx.go && (o < 0x30 || o == 0x34 || o >= 0x200)))
+	if (o < 0) {
+		uint8_t *p = place(a & ~0x1fffu, 1);	/* as in read() */
+
+		if (p && p != AS_USUAL)
+			p[a & 0x1fff] = v;
+		return;
+	}
+	if (fx.go && (o < 0x30 || o == 0x34 || o >= 0x200))
 		return;
 	if (o >= 0x200) {
 		fx.cache[o -= 0x200] = v;
