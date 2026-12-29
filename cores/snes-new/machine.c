@@ -143,6 +143,7 @@ static void new_line(void)
 		sn.field ^= 1;
 		sn.vblank = 0;
 		sn.nmi_flag = 0;
+		ppu_finish();
 		sn.obj_over = 0;
 	} else
 		sn.v++;
@@ -687,6 +688,7 @@ void snes_frame(void)
 		cpu_frame();		/* the fast processor, if there is one */
 	while (!sn.frame_done)
 		step();
+	ppu_finish();
 }
 
 /* everything but the memories; those of the sound side begin anew, too */

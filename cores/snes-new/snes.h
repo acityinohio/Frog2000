@@ -154,6 +154,20 @@ extern uint8_t snes_blind;			/* set it, and nothing is drawn; the machine does n
 extern uint8_t snes_alone;			/* the picture before was not drawn: with interlace fill its rows, too */
 extern uint8_t snes_wide;			/* a line of this picture had 512 different dots */
 void ppu_vblank(void);
+extern uint8_t snes_sixth[16][32];		/* brightness, colour: 6 bits */
+#ifdef PAINTER				/* the fast painter: painter.c instead of ppu.c */
+int painter_place(void);		/* before anything else; 0: not enough memory */
+void painter_new(void);			/* after the memories changed, but not through the ports */
+extern uint8_t painter_waits;		/* lines are noted, but not drawn */
+void painter_change(unsigned reg);	/* while lines wait: a register was written */
+void painter_colour(unsigned i, uint16_t c);	/* a colour is about to change */
+void painter_vram(unsigned a);		/* a byte of picture memory, or one of the sprites, is about to change */
+void painter_oam(void);
+const uint16_t *painter_show(unsigned lines, unsigned laced, uint16_t *room);	/* the picture, 256 or 512 (snes_wide) wide */
+void ppu_finish(void);			/* before anybody looks at sn.obj_over or the picture */
+#else
+#define ppu_finish() ((void)0)
+#endif
 
 /* the sound side */
 uint8_t apu_read(unsigned port);
