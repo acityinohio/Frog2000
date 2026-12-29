@@ -14,7 +14,7 @@
 #
 # A pull request that touches only files that no card and no test needs (pages, pictures
 # of the pages, forms, the unfinished Super NES core: the list is in tools/pr-text.py)
-# skips "card" and "saves", which would build and try the card of main again.  The job
+# skips "card", "saves", "player" and "cores", which would build and try the code of main again.  The job
 # "text only" decides that with main's copy of the list; if it cannot, all checks run.  On
 # main they always run, so a wrong entry shows at the latest there.
 #
@@ -167,6 +167,63 @@ jobs:
           SEED: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
         run: python3 test/pr-saves.py --seed="$SEED"
 
+  player:
+    name: player
+    needs: text
+    if: ${{ !cancelled() && needs.text.outputs.only != 'yes' }}   # also if "text only" failed or did not run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Without the files that no card and no test needs
+        run: python3 tools/pr-text.py --remove
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil python3-numpy \
+            device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip qemu-user
+      - name: Fetch, with the free games
+        run: sh tools/fetch.sh --tests
+      - name: Library and cores
+        run: bash tools/build-card.sh --no-fetch --dev titles lib cores
+      - name: Tests of the player
+        # Everything they need is here, so a test that says SKIP is a mistake too.
+        env:
+          FROG2000_QEMU_USER: /usr/bin/qemu-mipsel
+        run: |
+          sh player/test/gates.sh --jobs=4 | tee "$RUNNER_TEMP/player"
+          tail -n 1 "$RUNNER_TEMP/player" | grep -qx "player gates: PASS"
+          ! grep SKIP "$RUNNER_TEMP/player"
+
+  cores:
+    name: cores
+    needs: text
+    if: ${{ !cancelled() && needs.text.outputs.only != 'yes' }}   # also if "text only" failed or did not run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Without the files that no card and no test needs
+        run: python3 tools/pr-text.py --remove
+      - name: Packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -q -y --no-install-recommends git curl build-essential python3-pil python3-numpy \
+            device-tree-compiler flex bison bc xz-utils ccache mtools dosfstools zip unzip qemu-user \
+            ninja-build pkg-config libglib2.0-dev python3-venv
+      - name: Fetch, with the free games
+        run: |
+          sh tools/fetch.sh --tests
+          sh tools/pr-qemu.sh
+      - name: The quick gates of the cores
+        env:
+          QEMU: /usr/bin/qemu-mipsel
+        run: sh cores/quick-gates.sh
+
   speed-text:
     name: "speed: text"
     if: github.event_name == 'pull_request'
@@ -244,7 +301,7 @@ jobs:
   checks:
     name: checks
     if: always()
-    needs: [text, tree, card, saves]
+    needs: [text, tree, card, saves, player, cores]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -254,7 +311,9 @@ jobs:
           TREE: ${{ needs.tree.result }}
           CARD: ${{ needs.card.result }}
           SAVES: ${{ needs.saves.result }}
+          PLAYER: ${{ needs.player.result }}
+          CORES: ${{ needs.cores.result }}
         run: |
-          echo "tree: $TREE, card: $CARD, saves: $SAVES, only files that no card and no test needs: ${ONLY:-no}"
+          echo "tree: $TREE, card: $CARD, saves: $SAVES, player: $PLAYER, cores: $CORES, only files that no card and no test needs: ${ONLY:-no}"
           ok() { test "$1" = success || { test "$1" = skipped && test "$ONLY" = yes; }; }
-          test "$TREE" = success && ok "$CARD" && ok "$SAVES"
+          test "$TREE" = success && ok "$CARD" && ok "$SAVES" && ok "$PLAYER" && ok "$CORES"

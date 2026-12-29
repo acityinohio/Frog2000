@@ -6,10 +6,10 @@
                           one of them; 1: no, or not sure
   pr-text.py --remove     delete them all in this checkout; only on a machine of GitHub's checks
 
-For such a change .github/workflows/check.yml leaves out the jobs "card" and
-"saves": they would build and try the same card again.  The job "tree" always runs.
+For such a change .github/workflows/check.yml leaves out the jobs "card", "saves",
+"player" and "cores": they would build and try the same code again.  The job "tree" always runs.
 
-That the list is right shows in every full run: "card" and "saves" first delete
+That the list is right shows in every full run: these jobs first delete
 these files and then build and test without them.  So whoever makes a script
 read one of them gets a red check and has to take it out of the list.
 A file that goes onto the card (README-Frog2000.txt, LICENSE) is never one of them.
