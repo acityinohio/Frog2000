@@ -361,7 +361,7 @@ static void divide(spc7110_t *c)
 
 static int begin(void)
 {
-	/* the header of a cartridge says that it is a HiROM one, so the vectors and the program are found by themselves */
+	cart.no_clock = cart.header[0x16] != 0xf9;	/* the other two games have F5 */
 	return 1;
 }
 static void power(int reset)

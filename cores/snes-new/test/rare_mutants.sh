@@ -140,6 +140,7 @@ try spc7110-not-from-bank-80-on spc7110.c 's/^\t\tsnes_map_part((first | 0x80).*
 try spc7110-windows-after-power-on spc7110.c 's/^\tc->reg\[0x32\] = 1;/\t;/'
 try spc7110-clock-stays-chosen spc7110.c 's/^\t\trtc4513_select(&c->rtc, 0);/\t\t;/'
 try spc7110-reset-stops-the-time spc7110.c 's/^\tc->rtc.until = 0;/\t;/'
+try spc7110-clock-in-each-cartridge spc7110.c 's/^\tcart.no_clock = .*/\t;/'
 try spc7110-state-colours spc7110.c 's/^\treturn colours == .*/\treturn c->range >= 127 \&\& c->have > 24 \&\& c->have <= 32 \&\& c->n < 32;/'
 try spc7110-state-places spc7110.c 's/^\t\tif (c->place\[i\] >= 2 \* 53)/\t\tif (c->place[i] > 2 * 53)/'
 try spc7110-state-numbers spc7110.c 's/ && c->range >= 127 .*/;/'

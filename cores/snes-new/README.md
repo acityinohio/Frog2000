@@ -207,7 +207,7 @@ The core with no chip in the cartridge pays for this only where it is slow alrea
 
 ### OBC1, S-RTC, S-DD1, SPC7110
 
-Six games have one of these. **Nobody here has one of the six, so none was ever tried**, neither in this core nor on a console with it. All that is said here was tested with programs, pictures and dates of our own.
+Seven games have one of these. **Nobody here has one of the seven, so none was ever tried**, neither on a computer nor on a console. All that is said here was tested with programs, pictures and dates of our own.
 
 | Chip | Games | What it does | File |
 | --- | --- | --- | --- |
@@ -224,9 +224,9 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 
 - Each chip over the bus, as a program would use it: about 18,800 checks. The packed pictures come from `sdd1_pack.py` and `spc7110_pack.py`. Those two were written from the descriptions alone, without a look at the C code, so a mistake in reading a description would have to be made twice. The packer for the SPC7110 also gives, byte for byte, the example that Fullsnes prints in all three modes; the example itself is not in this repository. The dates come from Python's calendar.
 - Four small programs that use the chips in every picture: 200 pictures, the sound, the memories and a state are the same on a computer and with the fast core on the console's processor in qemu.
-- `test/rare_mutants.sh`: 116 small mistakes in the four chips; the checks find each of them.
+- `test/rare_mutants.sh`: 118 small mistakes in the four chips; the checks find each of them.
 
-**What it costs**, from the model in `docs/hardware.md`, not measured on a console: 0.42 ms for each KiB that the S-DD1 unpacks, 0.51 ms for the SPC7110. A DMA moves 6.3 KiB at most in a normal pause between two pictures, so at most 2.7 or 3.3 ms a picture. While a game loads with a dark screen it can be more. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: 58 ms for 64 KiB.
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console: 0.42 ms for each KiB that the S-DD1 unpacks, 0.51 ms for the SPC7110. A DMA moves 6.3 KiB at most in a normal pause between two pictures, so at most 2.7 or 3.3 ms a picture. While a game loads with a dark screen it can be more. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: up to 58 ms for 64 KiB.
 
 ## States and battery saves
 

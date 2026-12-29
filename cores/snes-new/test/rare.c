@@ -788,7 +788,10 @@ static void test_rtc4513(void)
 	uint8_t *kept, old[16];
 	unsigned changes = 0;
 
+	begin(1, 0xf5, 3, 5 * MB);
+	is("RTC-4513: only one of the three games has it", cart.no_clock, 1);
 	begin(1, 0xf9, 3, 5 * MB);
+	is("RTC-4513: this one", cart.no_clock, 0);
 	kept = sn.chip + chip->clock_at;
 	is("RTC-4513: not chosen", g(0x40), 0);
 	is("RTC-4513: always ready", g(0x42) & 0x80, 0x80);
