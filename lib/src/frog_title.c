@@ -257,19 +257,57 @@ void frog_romcrc_file_close(frog_romcrc_file_t *f)
 
 /* ---- shared file helpers ---- */
 
+static void (*between)(void);
+
+void frog_title_between(void (*fn)(void))
+{
+	between = fn;
+}
+
+/* len bytes at off into to, in pieces: the caller of frog_title_between() has
+ * something to do that cannot wait for all of them.  The file is read without the
+ * kernel's own read-ahead (open_ro), which would make the first piece wait for
+ * 128 KiB; the next piece is asked for here instead, so the card is not idle. */
+#define PIECE 16384u
+static int read_pieces(int fd, void *to, size_t len, uint64_t off)
+{
+	uint8_t *p = to;
+
+	while (len) {
+		size_t n = len < PIECE ? len : PIECE;
+		int r;
+
+		(void)posix_fadvise(fd, (off_t)off, (off_t)(2 * PIECE), POSIX_FADV_WILLNEED);
+		r = frog_pread_full(fd, p, n, (off_t)off);
+		if (r)
+			return r;
+		if (between)
+			between();
+		p += n;
+		off += n;
+		len -= n;
+	}
+	return 0;
+}
+
 /* CRC-32 of len bytes at off, continuing *crc (start with 0). */
 static int file_crc(int fd, uint64_t off, uint64_t len, uint32_t *crc)
 {
 	uint8_t buf[4096];
 	uint32_t c = *crc;
+	unsigned k;
 	int r;
 
-	while (len) {
+	for (k = 0; len; k++) {
 		size_t n = len < sizeof(buf) ? (size_t)len : sizeof(buf);
 
+		if (k % (PIECE / sizeof(buf)) == 0)
+			(void)posix_fadvise(fd, (off_t)off, (off_t)(2 * PIECE), POSIX_FADV_WILLNEED);
 		r = frog_pread_full(fd, buf, n, (off_t)off);
 		if (r)
 			return r;
+		if (between)
+			between();
 		c = frog_crc32(c, buf, n);
 		off += n;
 		len -= n;
@@ -290,6 +328,7 @@ static int open_ro(const char *path, uint64_t *size)
 		return -EBADMSG;
 	}
 	*size = (uint64_t)st.st_size;
+	(void)posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM); /* until it is open: read_pieces() */
 	return fd;
 }
 
@@ -314,7 +353,7 @@ static void load_loose(frog_tdb_t *db, uint8_t *to, size_t room)
 	if (n > (1u << 24) || (uint64_t)pos + 8u * (uint64_t)n + sizeof(f) != db->strs_len ||
 	    8u * (size_t)n > room)
 		return;
-	if (frog_pread_full(db->fd, to, 8u * (size_t)n, (off_t)db->off_strs + pos) != 0)
+	if (read_pieces(db->fd, to, 8u * (size_t)n, (uint64_t)db->off_strs + pos) != 0)
 		return;
 	db->loose = (const uint32_t *)to;
 	db->n_loose = n;
@@ -364,7 +403,7 @@ int frog_tdb_open(frog_tdb_t *db, const char *path, void *arena, size_t arena_le
 	r = -E2BIG;
 	if (crc_bytes + key_bytes > arena_len || ((uintptr_t)arena & 3u))
 		goto fail;
-	r = frog_pread_full(fd, arena, crc_bytes + key_bytes, (off_t)off_crc);
+	r = read_pieces(fd, arena, crc_bytes + key_bytes, off_crc);
 	if (r)
 		goto fail;
 	if (verify) {
@@ -383,6 +422,7 @@ int frog_tdb_open(frog_tdb_t *db, const char *path, void *arena, size_t arena_le
 	db->keys = (const uint32_t *)((uint8_t *)arena + crc_bytes);
 	db->fd = fd;
 	load_loose(db, (uint8_t *)arena + crc_bytes + key_bytes, arena_len - crc_bytes - key_bytes);
+	(void)posix_fadvise(fd, 0, 0, POSIX_FADV_NORMAL);
 	return 0;
 fail:
 	close(fd);
@@ -851,6 +891,7 @@ int frog_pak_open(frog_pak_t *p, const char *path, int verify)
 		if (c != frog_get_le32(h + 56))
 			goto fail;
 	}
+	(void)posix_fadvise(fd, 0, 0, POSIX_FADV_NORMAL);
 	p->size = size;
 	p->fd = fd;
 	return 0;

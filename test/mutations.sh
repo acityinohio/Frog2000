@@ -91,6 +91,10 @@
 #                        -> s17: the list is not as before the launch
 #   m43 launcher-idwait  the launcher waits in its main loop until the identity
 #                        cache is written -> s30: taps are lost
+#   m45 launcher-openblind  the launcher reads no button while a list opens
+#                        -> s30 open: taps are lost
+#   m46 player-bigpiece  the player reads a state in pieces of 128 KiB ->
+#                        s29 read: too long without a look at the pad
 # Kernel mutants (os/build.sh --without-patch=NNNN --placeholder: the
 # same sources minus one Frog2000 patch, in their own kernel directories, so
 # the production kernels are never touched; ccache keeps them short):
@@ -236,7 +240,7 @@ PRODUCT="m7-init-reapdisarm m8-init-nodisarm m9-init-nolazytime m10-dev-nofb m11
 m12-init-errbacklight m13-init-sdflag m16-init-sdgrace m17-screen-frog2k m18-screen-litboot
 m20-init-latecard m21-init-sddeadline m22-launcher-nohold m23-launcher-holdalways m24-init-noerrhold
 m25-launcher-nolitfallback m26-init-nobootrecord m27-launcher-logalways m28-launcher-logcreate
-m29-launcher-nohandoff m30-launcher-noredraw m43-launcher-idwait"
+m29-launcher-nohandoff m30-launcher-noredraw m43-launcher-idwait m45-launcher-openblind"
 any_product=0
 for n in $PRODUCT; do want "$n" && any_product=1; done
 if [ "$any_product" = 1 ] && [ ! -f "$ASD" ]; then
@@ -416,6 +420,12 @@ elif [ "$any_product" = 1 ]; then
 			env FROG2000_ASD="$MUT/m43-launcher-idwait.asd" FROG2000_LAUNCHER="$MUT/m43-launcher-idwait" \
 			FROG2000_NAME_SUFFIX=-mut-m43 FROG2000_MENUKEYS_CASES=leave python3 "$HERE/qemu/s30_menukeys.py"
 	fi
+	if want m45-launcher-openblind &&
+		lmut m45-launcher-openblind 's/^\tif (!O\.on)$/\tif (1) \/* MUTANT *\//'; then
+		mut m45-launcher-openblind 1 'FAILED: open: [0-9] of [0-9] presses count' \
+			env FROG2000_ASD="$MUT/m45-launcher-openblind.asd" FROG2000_LAUNCHER="$MUT/m45-launcher-openblind" \
+			FROG2000_NAME_SUFFIX=-mut-m45 FROG2000_MENUKEYS_CASES=open python3 "$HERE/qemu/s30_menukeys.py"
+	fi
 	if want m10-dev-nofb; then
 		if python3 "$FROG2000/tools/asdvariant.py" variant "$ASD" "$MUT/m10-dev-nofb.asd" --rm /dev/fb0 \
 			>"$MUT/m10-dev-nofb.variant.log" 2>&1; then
@@ -428,7 +438,7 @@ elif [ "$any_product" = 1 ]; then
 fi
 
 # ---- player mutations -------------------------------------------------------
-pmut() { # name sed-expression phase reason: this phase of s22 on a mutant player
+pmut() { # name sed-expression phase reason: this phase of s22 (read: of s29) on a mutant player
 	want "$1" || return 0
 	d=$MUT/$1
 	rm -rf "$d"
@@ -439,7 +449,9 @@ pmut() { # name sed-expression phase reason: this phase of s22 on a mutant playe
 	if cmp -s "$FROG2000/player/player.c" "$d/src/player.c"; then
 		why="sed did not change player.c"
 	else
-		for c in gambatte quicknes; do
+		cores="gambatte quicknes"
+		[ "$3" != read ] || cores=snes9x2005
+		for c in $cores; do
 			PLAYER_SRC=$d/src PLAYER_OUT=$d/out PLAYER_DEVICE_ONLY=1 OUT=$OUT \
 				sh "$FROG2000/player/build.sh" "$c" >"$d/build-$c.log" 2>&1 ||
 				why="does not build: $d/build-$c.log"
@@ -448,6 +460,11 @@ pmut() { # name sed-expression phase reason: this phase of s22 on a mutant playe
 	if [ -n "$why" ]; then
 		printf 'MUTATION %-18s %-8s %s\n' "$1" NOT-RUN "$why" | tee -a "$SUMMARY"
 		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+		return 0
+	fi
+	if [ "$3" = read ]; then
+		mut "$1" 1 "$4" env FROG2000_PLAYER_DIR="$d/out" FROG2000_NAME_SUFFIX="-mut-${1%%-*}" \
+			FROG2000_PAUSEKEYS_ONLY=read FROG2000_PAUSEKEYS_CARDS=slow python3 "$HERE/qemu/s29_pausekeys.py"
 		return 0
 	fi
 	mut "$1" 1 "$4" env FROG2000_PLAYER_DIR="$d/out" FROG2000_NAME_SUFFIX="-mut-${1%%-*}" \
@@ -462,6 +479,8 @@ pmut m35-player-longwait 's/__real_ioctl(fd, request, 1ul) >= 0)$/__real_ioctl(f
 	submit 'FAILED: submit: three faults, no pause over 100 ms'
 pmut m36-player-sendson 's/^\t\tge = GE_STOPPED;$/\t\tge = GE_OK; \/* MUTANT *\//' \
 	submit 'FAILED: submit: three faults, no pause over 100 ms'
+pmut m46-player-bigpiece 's/^#define PIC_CHECK_BYTES 32768u$/#define PIC_CHECK_BYTES 131072u \/* MUTANT *\//' \
+	read 'FAILED: slow, [0-9]* bytes of slot [12] are read'
 
 # ---- kernel mutations -------------------------------------------------------
 kmut() { # name patch-number reason check-args...

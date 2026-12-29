@@ -143,6 +143,12 @@ typedef struct {
 /* Header check only (magic, version, header CRC, table bounds): the index
  * is read on demand.  verify: also check the index CRC. */
 int frog_pak_open(frog_pak_t *p, const char *path, int verify);
+
+/* fn is called between the reads of frog_tdb_open() and frog_pak_open(), at
+ * least once for every 16 KiB: on a slow card a whole file takes some tenths
+ * of a second, and the menu looks at the buttons meanwhile.  NULL: nothing
+ * is called (as at the start). */
+void frog_title_between(void (*fn)(void));
 void frog_pak_close(frog_pak_t *p);
 /* Image number for a canonical-name hash / a ROM CRC, or -1. */
 int frog_pak_find_name(const frog_pak_t *p, uint64_t hash);

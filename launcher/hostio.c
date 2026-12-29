@@ -9,6 +9,8 @@
  *       <frame> pad <buttons>      hold buttons from this frame on
  *                                  (names UP DOWN LEFT RIGHT A B X Y L R
  *                                  START SELECT joined by '+', or none)
+ *       <frame> look <n> <buttons> the same from the n-th look at the pad on that this
+ *                                  frame takes while a list opens (host_look())
  *       <frame> onreturn <buttons> the mask held when the next child
  *                                  returns (buttons pressed in the game and
  *                                  still down when the launcher resumes)
@@ -42,6 +44,8 @@
  *   FROG_LAUNCHER_WRITE_US=<us>  virtual clock: the child that writes the
  *       identity cache counts as busy for so long (default 0: done at the
  *       next look, whatever the host's disk does).
+ *   FROG_LAUNCHER_FOLDER_US=<us>  virtual clock: for so long of it nobody can
+ *       look up a name on the card, when it makes its folder (default 0).
  *   FROG_LAUNCHER_UNIT=marquee  no launcher run: check ui_marquee_next()
  *       against a brute-force scan of ui_marquee_px() (unit_marquee below),
  *       print "unit marquee: PASS|FAIL ..." and exit 0 or 1.
@@ -326,6 +330,13 @@ uint64_t host_write_us(void)
 	return s ? strtoull(s, NULL, 10) : 0;
 }
 
+uint64_t host_folder_us(void)
+{
+	const char *s = getenv("FROG_LAUNCHER_FOLDER_US");
+
+	return s ? strtoull(s, NULL, 10) : 0;
+}
+
 int host_fixed60(void)
 {
 	return fixed60;
@@ -343,7 +354,7 @@ void host_set_now(uint64_t t)
 }
 
 /* ---- script ---- */
-enum { C_PAD, C_ONRETURN, C_BATT, C_SHOT, C_LOADSHOT, C_NOTE, C_STAT, C_FBFAIL, C_QUIT };
+enum { C_PAD, C_LOOK, C_ONRETURN, C_BATT, C_SHOT, C_LOADSHOT, C_NOTE, C_STAT, C_FBFAIL, C_QUIT };
 
 typedef struct {
 	uint64_t frame;
@@ -446,6 +457,13 @@ static void load_script(const char *path)
 			e->cmd = cmd[0] == 'p' ? C_PAD : C_ONRETURN;
 			if (k < 3 || parse_mask(a1, &e->mask) < 0) {
 				fprintf(stderr, "launcher: bad buttons '%s'\n", a1);
+				exit(2);
+			}
+		} else if (!strcmp(cmd, "look")) {
+			e->cmd = C_LOOK;
+			e->a = atoi(a1);
+			if (k < 4 || parse_mask(a2, &e->mask) < 0) {
+				fprintf(stderr, "launcher: bad buttons '%s'\n", a2);
 				exit(2);
 			}
 		} else if (!strcmp(cmd, "batt")) {
@@ -800,8 +818,27 @@ void host_init(void)
 	host_frame_begin(0);
 }
 
+/* "<frame> look <n> <buttons>": from the n-th look at the pad on that a frame
+ * takes while a list opens.  5 ms go by before each look, as long as the script has
+ * more of them for that frame; without any no time does. */
+static ev_t looks[64];
+static int nlooks, lookpos, looked;
+
+void host_look(void)
+{
+	if (lookpos >= nlooks)
+		return;
+	vnow += 5000;
+	looked++;
+	while (lookpos < nlooks && looks[lookpos].a <= looked)
+		frog_pad_inject(looks[lookpos++].mask);
+}
+
 void host_frame_begin(uint64_t frame)
 {
+	if (lookpos < nlooks)
+		host_log("looks left over: %d", nlooks - lookpos);
+	nlooks = lookpos = looked = 0;
 	frog_mark("host: f=%llu t_us=%llu", (unsigned long long)frame,
 		  (unsigned long long)(vclock ? vnow : frog_now_us()));
 	if (frame >= 1 && !counting) {
@@ -822,6 +859,10 @@ void host_frame_begin(uint64_t frame)
 		switch (e->cmd) {
 		case C_PAD:
 			frog_pad_inject(e->mask);
+			break;
+		case C_LOOK:
+			if (nlooks < 64)
+				looks[nlooks++] = *e;
 			break;
 		case C_ONRETURN:
 			onreturn_mask = e->mask;

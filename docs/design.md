@@ -182,6 +182,10 @@ second after the last press it runs at 60 loops a second; otherwise it wakes 20 
   there are more the list scrolls and the header shows the place ("3/9"). After power-on the cursor is on the one used last. Without games: "No games yet." and how to make the folders.
 - **Games:** 11 rows, names of up to 20 characters, longer ones scroll after half a second; at the right a box of 144 x 192 for the
   art. Up/Down repeat and wrap, L/R jump 12 rows.
+- **While a list opens** its folder, the title databases (the first time after a change of the card they are read whole) and the first picture come from the
+  card, on a slow one for a second or more. The buttons are read between all these steps (`menu_look()`), and once the list is on the screen the presses count one
+  after the other. Two things do not: repeats of a button that is held, and an A before any other button, because that is somebody who saw nothing happen
+  and pressed the A for the list again. It must not start a game.
 - **Messages:** what the player's exit code means (6.3), for two seconds.
 - The bottom line names the buttons that do something.
 
@@ -216,7 +220,8 @@ name that is close to exactly one known title gives a guess, which the checksum 
 
 The identity cache is written by a child, like the battery saves of a game (§6.6): on a slow, nearly full card the first write takes
 seconds, and the menu must see every button meanwhile. While it runs no file is identified, pictures in `rom/<system>/art` wait (FAT
-looks up no name while it makes a folder), and a game that is started waits for it.
+looks up no name while it makes a folder), and a game that is started waits for it. Another list opens meanwhile; only when the write has to make the
+folder `/system/cache` first does it wait for the end of the write.
 
 Two entries with the same title get their region, file type or file name added. Unknown games keep their file name.
 
@@ -278,7 +283,7 @@ reads the state back from the card, and then says "State saved"; the menu stays 
 loaded. On a full card pictures are deleted to make room for a save.
 
 **Buttons while the menu opens.** Opening takes up to half a second: the screen changes its mode, the battery save and the log are written. The buttons are read
-between these steps and kept in order. A and B do nothing until the menu can be seen. When a press may have been missed, A does not replace a state
+between these steps and kept in order. The state's checksum is read in pieces of 32 KiB without the kernel's read-ahead, which would make one piece take as long as four. A and B do nothing until the menu can be seen. When a press may have been missed, A does not replace a state
 for 400 ms; arrows pressed in quick succession right after it carry that on, because a sequence without its first press means something else.
 
 **Audio** (`player.c`, `frog_snd.c`, `frog_resample.c`, kernel patch 0007).

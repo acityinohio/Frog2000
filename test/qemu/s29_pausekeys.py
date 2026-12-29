@@ -23,10 +23,13 @@ stay the one it is, on two card models:
          at 0 ms after the menu was drawn nothing happens or it saves; from
          500 ms on, and always while there is no state yet, it saves;
   slot   Right, A as above, meant as a save to the next slot: it goes there or
-         nowhere, and the slot before keeps its state.
+         nowhere, and the slot before keeps its state;
+  read   the console is switched off and on, so that the menu has to read the
+         state from the card before it shows its picture: it looks at the pad at
+         least every LOOK_MS meanwhile, also for the other slot.
 
 Needs a QEMU with qemu-sf2000 patches 0009, 0011 and 0013.  FROG2000_PAUSEKEYS_REPORT=1 only
-reports (to look at an older player).  Artefacts: $OUT/test/s29-pausekeys/.
+reports (to look at an older player), FROG2000_PAUSEKEYS_ONLY=read does the last case alone.  Artefacts: $OUT/test/s29-pausekeys/.
 """
 import os
 import shutil
@@ -40,6 +43,9 @@ REPORT = os.environ.get("FROG2000_PAUSEKEYS_REPORT") == "1"
 PANEL = {"panel-mcu": "on", "panel-oracle": "on"}
 CARDS = {"normal": {}, "slow": {"SF2000_SDIO_SLOW": "rkb=2500,wkb=900,wus=3000,pus=2000"}}
 ASKED = os.environ.get("FROG2000_PAUSEKEYS_CARDS", "normal slow").split()
+ONLY_READ = os.environ.get("FROG2000_PAUSEKEYS_ONLY") == "read"
+LOOK_MS = 40           # shorter than a quick press
+READ = r"frog2000: state read slot=(\d) bytes=(\d+) pad_longest_ms=(\d+)"
 DOUBT = r"frog2000: pause save not taken"
 
 
@@ -73,14 +79,19 @@ def body(sc):
         C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
         C.put(o, "rom/snes/keys.smc", data=sramrom.rom(512))
         img = C.image("s29-" + card, [base, C.debug_overlay(), o])
-        m = sc.machine(img, C.ASD, sub=card, props=PANEL, env=CARDS[card])
-        C.boot_to_launcher(sc, m)
-        C.wait_or_fail(m, C.M_SYSTEMS, 60)
-        m.gsleep(2.0)
-        C.launch(sc, m, "snes", "keys")
-        C.first_frame(sc, m, "keys-" + card)
-        m.gsleep(3.0)
-        C.wait_or_fail(m, r"player screen enter mode=smooth r=0", 10, since=0)
+
+        def start(again=""):
+            x = sc.machine(img, C.ASD, sub=card + again, props=PANEL, env=CARDS[card])
+            C.boot_to_launcher(sc, x)
+            C.wait_or_fail(x, C.M_SYSTEMS, 60)
+            x.gsleep(2.0)
+            C.launch(sc, x, "snes", "keys")
+            C.first_frame(sc, x, "keys-" + card + again)
+            x.gsleep(3.0)
+            C.wait_or_fail(x, r"player screen enter mode=smooth r=0", 10, since=0)
+            return x
+
+        m = start()
 
         def leave(mark, r):
             if r == "loaded":
@@ -112,6 +123,36 @@ def body(sc):
             at(a)
             m.press("a", 80, 1)
 
+        def read():
+            """States in slots 1 and 2, then the first pause after a new start."""
+            mark = m.mark()
+            C.pause(sc, m)
+            for slot in (1, 2):
+                C.pause_slot(sc, m, slot, mark)
+                m.gsleep(0.5)  # over a state, an A at once is not taken
+                C.save_state(sc, m, back=False)
+                m.gsleep(1.0)
+            C.resume(sc, m)
+            m.gsleep(1.0)
+            m.quit(settle=0.5)
+            n = start("-again")
+            mark = n.mark()
+            C.pause(sc, n)
+            for k in (1, 2):
+                x = C.wait_or_fail(n, READ, C.STEP_TIMEOUT, since=mark)
+                check(int(x.group(3)) <= LOOK_MS, "%s, %s bytes of slot %s are read, a look at the pad every %s ms"
+                      % (card, x.group(2), x.group(1), x.group(3)))
+                if k == 1:
+                    n.gsleep(0.5)
+                    mark = n.mark()
+                    n.press("left")
+            C.resume(sc, n)
+            n.quit(settle=0.5)
+
+        if ONLY_READ:
+            read()
+            os.unlink(img)
+            continue
         menu(None, 0, "no state yet, A at once", ("saved",))
         seen = []
         for d in (0, 30, 60, 90, 120, 150, 180):
@@ -153,7 +194,7 @@ def body(sc):
             check(len(n) == 2 and n[1] == n[0] % 4 + 1 and p == (n[1:] if r == "saved" else []),
                   "%s, Right, A: slot %s, saved to %s" % (card, n, p))
         sc.log("RESULT %s: %s" % (card, " ".join("%s=%d" % (k, seen.count(k)) for k in ("loaded", "nothing", "saved"))))
-        m.quit(settle=0.5)
+        read()
         os.unlink(img)
     if fails and not REPORT:
         raise C.Fail("; ".join(fails))

@@ -582,6 +582,9 @@ static int has_one(const char *path, const frog_ab_id_t *expect, frog_ab_ref_t *
 	fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return 0;
+	/* the headers alone: frog_ab_check() reads the rest, and where the kernel has
+	 * read ahead once it goes on doing so, whatever that asks for */
+	(void)posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
 	if (scan_file(fd, &f) == 0)
 		for (i = 0; i < 2; i++) {
 			if (!f.half[i].valid)
@@ -640,7 +643,14 @@ int frog_ab_check(const char *path, frog_ab_ref_t *ref, void *buf, size_t n)
 	fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return -errno;
+	/* These n bytes and no more: the kernel's own read-ahead would make the
+	 * caller, a menu that has to see every button, wait for up to 128 KiB.
+	 * The next piece is only asked for. */
+	(void)posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
 	r = ab_pread(fd, buf, n, (off_t)(ref->off + FROG_AB_HEADER + ref->done));
+	if (!r && n < ref->len - ref->done)
+		(void)posix_fadvise(fd, (off_t)(ref->off + FROG_AB_HEADER + ref->done + n), (off_t)n,
+				    POSIX_FADV_WILLNEED);
 	close(fd);
 	if (r) {
 		bad_note(path, ref->off, ref->seq, ref->crc, AB_UNREAD);

@@ -71,6 +71,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define IDENT_ARENA (384u * 1024u)
 #define L_IDENT_ZIP_MAX (8u << 20)
@@ -138,6 +139,7 @@ static struct {
 /* the cache file on its way to the card; not in I, which close_all() empties */
 static struct {
 	int on, sys, n;
+	int folder; /* it makes the folder first */
 #ifdef FROG_HOST
 	uint64_t t0;
 #endif
@@ -211,6 +213,17 @@ int ident_writing(void)
 	return 0;
 }
 
+int ident_card_busy(void)
+{
+	if (!ident_writing() || !W.folder)
+		return 0;
+#ifdef FROG_HOST
+	if (host_vclock() && host_now() >= W.t0 + host_folder_us())
+		return 0;
+#endif
+	return 1;
+}
+
 int ident_write_wait(void)
 {
 	return W.on ? written(frog_ab_wait()) : 0;
@@ -230,8 +243,8 @@ static void cache_load(int sys)
 	uint32_t count, i;
 	int r;
 
-	if (W.on && W.sys == sys)
-		(void)ident_write_wait(); /* the list left a moment ago */
+	while (W.sys == sys && ident_writing()) /* the list left a moment ago */
+		menu_wait();
 	I.ncache = 0;
 	memset(vst_saved, 0, sizeof(vst_saved));
 	cache_path(sys, path, sizeof(path));
@@ -959,6 +972,7 @@ int ident_flush(const glist_t *l)
 	frog_mark("idcache write begin sys=%s n=%d", frog_systems[I.sys].id, n);
 	W.sys = I.sys;
 	W.n = n;
+	W.folder = access(FROG_IDCACHE_DIR, F_OK) != 0;
 #ifdef FROG_HOST
 	W.t0 = host_now();
 #endif

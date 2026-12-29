@@ -64,7 +64,7 @@
 #   s29     qemu/s29_pausekeys.py (a quick Down, A in the pause menu never saves
 #           over the state; on the panel model, normal and slow card)
 #   s30     qemu/s30_menukeys.py (no tap is lost while the menu writes its cache
-#           on a slow, full 30 GB card; needs qemu-sf2000/0013-slow-card)
+#           or opens a list on a slow, full 30 GB card; needs qemu-sf2000/0013-slow-card)
 #   s09-driver  qemu/s09_exitcodes.py --driver (exit codes through the
 #           launcher stand-in exitcode-driver under the image's frog2000-init
 #           and kernel; runs even when the real launcher is in the image)
