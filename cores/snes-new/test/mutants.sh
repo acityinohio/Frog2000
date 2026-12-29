@@ -3,7 +3,8 @@
 #
 # test/mutants.sh [WORD [GAME...]]: small mistakes in a copy of the source; test/machine.c must find each of them,
 # test/sound.c those in the sound side, test/picture.c those in the picture and test/interface.c those named lr-...
-# WORD: only mistakes with this in their name.  With some games (three are enough) test/gate.sh has to find those
+# WORD: only mistakes with this in their name.  With some games (twoship, SNES_13 and hilda are enough: they show
+# sprites and play music in the first two seconds) test/gate.sh has to find those
 # named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
