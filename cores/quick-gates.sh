@@ -10,7 +10,7 @@
 #     picodrive   test/gate.sh (picture, sound, pictures left out, states)
 #     pce_fast    test/gate.sh (picture, sound, memory, states)
 #     snes9x2005  test/gates.sh with the gates that make their own programs: dispatch cpuship audit
-#                 m7 oddrom latelines hdmaport softreset
+#                 m7 oddrom latelines hdmaport softreset genhash
 #   Without a name: these five.  What is not here: the gate of gpsp_multicore, which takes half an hour and
 #   needs tools/qemu-hc15xx, and the long gates of the Super NES (the READMEs of the cores have them).
 #
@@ -66,7 +66,9 @@ for c in "$@"; do
 		try $c-gate sh "$t/gate.sh" ;;
 	snes9x2005)
 		both $c
-		for g in dispatch cpuship audit m7 oddrom latelines hdmaport softreset; do
+		# the original with one repair (README "Builds used by the gates"), for genhash and hdmaport
+		try $c-portref env VARIANT=portref BASE_PATCHES=1 DEFS= EXTRA_PATCHES="$t/hdmaport-ref.patch" ORDER= sh "$t/../build.sh"
+		for g in dispatch cpuship audit m7 oddrom latelines hdmaport softreset genhash; do
 			try $c-$g sh "$t/gates.sh" $g
 		done ;;
 	*) echo "quick-gates.sh: no quick gate for $c" >&2; exit 2 ;;
