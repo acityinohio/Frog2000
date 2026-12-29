@@ -1,0 +1,88 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000: -DFROGOS_FADE_LINE, a fade does not read the picture back.
+
+When a game makes its picture brighter or darker, gpSP wrote the palette
+numbers of a line into the picture and then read them there to compute the
+colours.  A store brings no line into the data cache of the console
+(docs/hardware.md, "What code costs"), so every line of 480 bytes came back
+from memory, and because it was changed in the cache then, it had to be
+written back later as well.  Now the palette numbers go into a line of their
+own on the stack, as in the other effects.  It is used for every line of the
+picture, so it stays in the cache, and the picture is only written.
+
+Same pixels: indexed_u16 writes every pixel from start to end (the first layer
+or the backdrop fills them all) and reads none that it did not write.
+merge_brightness is only called with a brightness of 1 to 16, so it writes
+every pixel too.
+
+--- a/video.cc
++++ b/video.cc
+@@ -2096,7 +2096,14 @@
+ 
+ // Applies brighten/darken effect to a bunch of color-indexed pixels.
+ template <blendtype bldtype>
++#ifdef FROGOS_FADE_LINE
++// Frog2000 (patch 0010): the indexed pixels are in a line of their own, see
++// render_w_effects.
++static void merge_brightness(u32 start, u32 end, u16 *srcdst, const u16 *src) {
++#else
+ static void merge_brightness(u32 start, u32 end, u16 *srcdst) {
++  const u16 *const src = srcdst;
++#endif
+   u32 brightness = MIN(16, read_ioreg(REG_BLDY) & 0x1F);
+ 
+ // SF2000: Disable aggressive brightness optimization that was causing blue colors
+@@ -2125,13 +2132,13 @@
+ 
+ #ifdef FROGOS_MERGE_RUNS
+   u16 *const dst_ = srcdst;
+-  u16 lastspix = start < end ? (u16) ~srcdst[start] : 0;
++  u16 lastspix = start < end ? (u16) ~src[start] : 0;
+   u16 lastout = 0;
+   MR_DECL;
+   (void) dst_;
+ #endif
+   while (start < end) {
+-    u16 spix = srcdst[start];
++    u16 spix = src[start];
+ #ifdef FROGOS_MERGE_RUNS
+     MR_CLR;
+     MR_REP(spix, lastspix)
+@@ -2323,8 +2330,17 @@
+           renderers->indexed_u32(start, end, tmp_buf, enable_flags);
+           merge_blend<BLEND_BRIGHT, true>(start, end, scanline, tmp_buf);
+         } else {
++#ifdef FROGOS_FADE_LINE
++          // Frog2000 (patch 0010): a store brings no line into the data cache
++          // of the console, so pixels that were written into the picture came
++          // back from memory.  This line stays in the cache.
++          u16 tmp_buf[240];
++          renderers->indexed_u16(start, end, tmp_buf, enable_flags);
++          merge_brightness<BLEND_BRIGHT>(start, end, scanline, tmp_buf);
++#else
+           renderers->indexed_u16(start, end, scanline, enable_flags);
+           merge_brightness<BLEND_BRIGHT>(start, end, scanline);
++#endif
+         }
+         return;
+       }
+@@ -2343,8 +2359,17 @@
+           renderers->indexed_u32(start, end, tmp_buf, enable_flags);
+           merge_blend<BLEND_DARK, true>(start, end, scanline, tmp_buf);
+         } else {
++#ifdef FROGOS_FADE_LINE
++          // Frog2000 (patch 0010): a store brings no line into the data cache
++          // of the console, so pixels that were written into the picture came
++          // back from memory.  This line stays in the cache.
++          u16 tmp_buf[240];
++          renderers->indexed_u16(start, end, tmp_buf, enable_flags);
++          merge_brightness<BLEND_DARK>(start, end, scanline, tmp_buf);
++#else
+           renderers->indexed_u16(start, end, scanline, enable_flags);
+           merge_brightness<BLEND_DARK>(start, end, scanline);
++#endif
+         }
+         return;
+       }

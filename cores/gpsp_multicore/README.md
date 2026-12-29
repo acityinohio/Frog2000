@@ -23,8 +23,8 @@ or firmware is in this directory; the Frog2000 gate ROMs are assembled from
 | | |
 |---|---|
 | Archive | `$OUT/cores/gpsp_multicore.a` (+ `.info`, `.flags`) |
-| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0009` in name order |
-| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
+| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0010` in name order |
+| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
 | Base flags | frog2k's make line: core Makefile, `platform=unix STATIC_LINKING=1 HAVE_DYNAREC=1 CPU_ARCH=mips MMAP_JIT_CACHE=1 SF2000=1`, frog2k's `MUFROG_CORE_CFLAGS` + gpSP extra flags (`-DSF2000 ... -DSF2000_OPTIMIZATION_LEVEL=2`); the Makefile appends `-O3` to every file, but `video.o` gets `VIDEO_OPT` ("Slow scenes") |
 | State ABI | `0x00010004` (`GBA_STATE_VERSION`, unchanged) |
 | Sample rate | 22050 Hz |
@@ -65,6 +65,7 @@ identical to the build without the patch).
 | `0007-frog2000-sound-ring` | G9 | `FROGOS_SOUND_RING` (**on**) | Fixes the missing audio of Voxelburg (and of every ROM that keeps sound off): see below. |
 | `0008-frog2000-merge-runs` | P5.1 | `FROGOS_MERGE_RUNS` (**on**, round 4 perf pass 4) | `merge_blend` / `merge_brightness` store the previous pixel's output for a source word equal to the previous one (the output is a pure function of the word and of the call's constants). No sentinel: the kept word starts as the complement of the first. `FROGOS_MERGE_RUNS_SELFTEST` computes every pixel anyway and aborts on a difference. See "Round 4, performance pass 4". |
 | `0009-frog2000-bios-read` | | `FROGOS_BIOS_READ` (**on**) | A program outside the BIOS that reads it gets the last word the BIOS fetched: one after the start, one in an interrupt handler, one after an interrupt, one after a SWI. The base sets the last two too early, so a SWI in an interrupt handler left the wrong one, and Super Mario Advance crashed when "Mario Bros." was chosen. Not bit-exact for a program that reads the BIOS; see "Gates". |
+| `0010-frog2000-fade-line` | | `FROGOS_FADE_LINE` (**on**) | A fade (the picture gets brighter or darker) wrote the palette numbers of each line into the picture and read them back from there. The console brings no line into the data cache when it is written, so they came back from memory. Now they are in a line of their own that stays in the cache. Same pixels. |
 
 Not done: **G4** (translator at `-O2 -fno-jump-tables`): bit-exact but not
 faster under qemu (instructions up on every ROM, modelled cycles within
@@ -335,10 +336,25 @@ power-on with random buttons: pictures, sound and memory equal to the archive
 before in all 48 (Super Mario Advance only up to its crash in frame 448, issue
 70, which is the same in both).
 
+## A fade does not read the picture back (0010)
+
+`-DFROGOS_FADE_LINE` (patch 0010) is in the default `FROG2000_DEFS`.  Without
+it the archive is byte for byte the one of before.  From the model with the
+rule of the console for stores (`docs/hardware.md`), 136 scenes, the core
+alone, ms per frame:
+
+| | scenes | before | with 0010 |
+|---|--:|--:|--:|
+| with a fade (0.2 ms or more less) | 18 | 12.0 | 11.2 |
+| the others | 118 | 9.99 | 9.97 |
+
+The most is 1.5 ms (8.6 to 7.1), the worst loss 0.1 ms.  The order was not
+trained again; its places hold.  Nothing measured on a console yet.
+
 ## What a read of the BIOS gives (0009)
 
 `-DFROGOS_BIOS_READ` (patch 0009, issue 70) is in the default `FROG2000_DEFS`.
-Archive with it: 1537624 bytes, sha256 `b092cf5daad8268c...`; device frogbench
+Archive with 0001 to 0009: 1537624 bytes, sha256 `b092cf5daad8268c...`; device frogbench
 2457976 bytes `4ed082a3afdf85f1...`, qemu frogbench `fe606d5a9d29856a...`.
 The order was trained again on it (420 s more), so that the new function has a
 place of its own.  Cost against "Slow scenes", from the model: 45 scenes +0.1 %,
