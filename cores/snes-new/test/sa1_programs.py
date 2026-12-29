@@ -64,7 +64,7 @@ def quick(c):                           # an instruction without memory
 
 # ---------------------------------------------------------------- the chip's program, in bank 01 (or C0)
 page = pick((0, 0, 0, 0, 0x10, 0x203, 0x3000))
-stack = pick((0x7ff, 0x7ff, 0x7ff, 0x7ef, 0x37ff))
+stack = pick((0x7f7, 0x7f7, 0x7f7, 0x7ef, 0x37ff))        # not 7ff: 3,S would be in 0800, where the fast core has memory
 timer = pick((0, 0, 0, 1, 2, 3))
 high = rnd.random() < .5                # its program runs in bank C0
 c = Code(0x8000)
@@ -87,7 +87,7 @@ def own_memory(c):
     elif k == 2: c.ix(0xa0, some(0, 120)); c.a16(op + 0x18, a)
     elif k == 3:
         long = pick((0x400000, 0x401fff, 0x410000, 0x600010, 0x6207ff, 0x400123)) + some(0, 200)
-        if op != 0x81 and rnd.random() < .4: long = pick((0xc10000, 0x028000, 0xe01234, 0x808000, 0xf2fffe, 0xa08000, 0x2300, 0x2306))
+        if op != 0x81 and rnd.random() < .4: long = pick((0xc10000, 0x028000, 0xe01234, 0x808000, 0x9f9000, 0xf2fffe, 0xa08000, 0xb3a000, 0x2300, 0x2306))
         c.ix(0xa2, some(0, 120)) if k & 1 else None; c.a24(op + pick((0xe, 0x1e)), long)
     elif k == 4: c.a16(pick((0x0e, 0x2e, 0x4e, 0x6e, 0xce, 0xee, 0x0c, 0x1c, 0x9c)), a)
     elif k == 5:                        # through a pointer
@@ -98,7 +98,7 @@ def own_memory(c):
         if d is not None: c.ix(0xa2, some(0, 20)); c(pick((0x06, 0x26, 0x46, 0x66, 0xc6, 0xe6, 0x04, 0x14, 0x64, 0x74, 0x16, 0x76, 0xd6, 0xf6, 0xb4, 0x34, 0x94, 0x84, 0x86, 0xa6, 0xa4, 0x24, 0xe4, 0xc4)), d)
     elif k == 7: c.a16(pick((0xae, 0xac, 0x8e, 0x8c, 0xec, 0xcc, 0x2c)), a)
     elif k == 8:                        # on the stack
-        c(pick((0xf4, 0x62)), some(0, 255), some(0, 255)); c(op + 2, some(1, 2)); c(*[0x68] * (1 + c.m))
+        c(pick((0xf4, 0x62)), some(0, 255), some(0, 255)); c(op + 2, some(1, 1 + c.m)); c(*[0x68] * (1 + c.m))
     else: c.ix(0xa2, some(0, 120)); c.a24(op + 0x1e, pick((0xc00000, 0x018000, 0x400100, 0x0300, 0xe10000 if op != 0x81 else 0x6100)))
 def own_note(c):
     c(0x08); m, x = c.m, c.x
@@ -157,21 +157,45 @@ def own_switch(c):
     k = some(0, 8)
     if k == 0: c.put(0x2225, pick((0, 0, 1, 3, 0x80, 0x81)))
     elif k == 1: c.put(0x223f, pick((0, 0x80)))
-    elif k == 2: c.put(0x2227, pick((0x80, 0x80, 0)))
-    elif k == 3: c.put(0x222a, pick((0xff, 0xff, 0xbf))); own_memory(c)
+    elif k == 2: c.put(0x2227, pick((0x80, 0, 0)))
+    elif k == 3:                        # 0300-03FF, or 0600-06FF
+        if some(0, 3) == 0: c.put(0x222a, 0x7f); c(0x48); c.put(0x222a, 0xff); c(0x68); return     # the stack
+        c.put(0x222a, pick((0xf7, 0xf7, 0xbf, 0xfe)))
+        for _ in range(some(1, 5)): pick((own_memory, own_memory, own_move, own_loop))(c)
+        c.put(0x222a, 0xff)
     elif k == 4: c.put(0x2212, some(0, 255)); c.put(0x2213, some(0, 1))
     elif k == 5: c.put(0x2214, some(0, 255)); c.put(0x2215, 0)
     elif k == 6: c.put(0x2210, timer | pick((0, 0x80)))
     elif k == 7: c.put(0x2211, 0)
     else: c.put(0x220a, pick((0xf0, 0xf0, 0xd0, 0xb0)) if timer != 0 else 0x90 | pick((0x20, 0)))
-def own_message(c): c.put(0x2209, pick((0x80, 0x80, 0)) | some(0, 15) | way)
+def own_message(c):
+    c.put(0x2209, pick((0x80, 0x80, 0)) | some(0, 15) | way)
+    if rnd.random() < .6: own_wait(c)
 def own_code(c):                        # it runs in the internal memory
     l = pick((0x500, 0x520)); bs = [pick((0xe8, 0xca, 0xc8, 0xea, 0x1a, 0xeb)) for _ in range(some(1, 6))] + [0x6b]
     for i, b in enumerate(bs): c.put(l + i, b)
     c.a24(0x22, l | pick((0, 0x3000)))
-def own_move(c):
-    c.width(0, 0); c(0x8b, 0xa9, some(0, 60), 0); c(0xa2, some(0, 255), pick((3, 0x80))); c(0xa0, some(0, 255), pick((3, 0x33)))
-    c(0x54, 0x00, pick((0, 0x80)), 0xab)
+def own_move(c):                        # also over the end of 8 KiB, down as well as up; then the bank is another one
+    c.width(0, 0); c(0x8b, 0xa9, pick((some(0, 60), some(0, 250))), 0)
+    src, x = pick(((0, 0x300), (0x80, 0x8000), (0x40, 0x1f80), (0xc1, 0x3f80))); dst, y = pick(((0, 0x300), (0, 0x3300), (0x40, 0x1f80), (0x41, 0x5f80)))
+    x += some(0, 255); y += some(0, 255)
+    c(0xa2, x, x >> 8); c(0xa0, y, y >> 8)
+    if dst or some(0, 1): c(pick((0x54, 0x44) if x >= 0x1000 and y >= 0x1000 else (0x54,)), dst, src)
+    else: c(0x54, dst, src)
+    c.width(1, some(0, 1)); c(0x8b, 0x68, 0xab)
+def own_rom(c):                         # what 2220-2223 move
+    for _ in range(some(1, 3)): c.a24(pick((0xaf, 0x4f, 0x6f, 0xcf)), pick((0x808000, 0x9f9000, 0xa08000, 0xb3a000, 0x1f9000, 0x3fa000, 0xc18000, 0xd18000, 0xe18000, 0xf18000)) + some(0, 200))
+def own_shut(c): c.put(0x2227, pick((0, 0, 0x80)))      # what the console protects is shut for the chip
+def own_decimal(c):
+    c(0xf8)
+    if some(0, 1): m, x = c.m, c.x; c(0x08, 0xd8); quick(c); quick(c); c(0x28); c.m, c.x = m, x       # it comes back from the stack
+    for _ in range(some(1, 4)): pick((lambda c: c.ia(pick((0x69, 0xe9)), some(0, 65535)), quick, own_memory))(c)
+    c(0xd8)
+def own_nowhere(c):                     # addresses where nothing answers: 2400-2FFF, 3800-5FFF
+    d = dp(0x40)
+    if d is None: return
+    c.width(some(0, 1), 0); x = pick((0x2480, 0x3900, 0x4ff0)) + some(0, 255); c(0xa2, x, x >> 8); c(pick((0xb5, 0x55, 0x75, 0xb4, 0x34, 0xd5)), some(0, 127))
+    y = some(0x600, 0x2000); c(0xa0, y, y >> 8); c(pick((0xb1, 0x51, 0x71, 0xd1, 0xb7, 0x57)), d + 3); c.a16(pick((0xad, 0x4d, 0xae, 0xbd, 0xb9)), 0x3800 + some(0, 100))
 def own_sub(c):
     s = 's%d' % c.new(); c.abs(0x20, s); subs.append(s); c.m = c.x = 1
 
@@ -183,7 +207,7 @@ for r, v in ((0x222a, 0xff), (0x2227, 0x80), (0x2225, 0), (0x220a, 0xf0 if timer
 for i, p in enumerate((0x400010, 0x003300, 0x006020)):
     for k in range(3): c.put(0x3040 + 3 * i + k, p >> 8 * k)
 c(0x58); c.label('again')
-pieces = [own_wait] * 7 + [own_loop] * 5 + [own_memory] * 8 + [own_math] * 3 + [own_bits, own_dma, own_dma, own_tiles, own_code, own_move, own_sub, own_sub] + [own_switch] * 3 + [own_message] * 2
+pieces = [own_wait] * 7 + [own_loop] * 5 + [own_memory] * 8 + [own_math] * 3 + [own_bits, own_dma, own_dma, own_tiles, own_code, own_move, own_move, own_sub, own_sub, own_decimal, own_nowhere] + [own_rom] * 3 + [own_shut] * 2 + [own_switch] * 3 + [own_message] * 2
 for _ in range(some(25, 60)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); own_note(c)
@@ -203,7 +227,7 @@ def note(c):
     for i, p in enumerate((0x213c, 0x213c, 0x213d, 0x213d)): c.a24(0xaf, p); c.a24(0x9f, 0x7e0004 + i + NOTES)
     c.width(0, 0); c(0x8a, 0x18, 0x69, 8, 0, 0x29, 0xff, 0x3f); c.a24(0x8f, WHERE); c(0xfa, 0x28); c.m, c.x = m, x
 def ask(c):
-    l, k = 'a%d' % c.new(), some(0, 7); a = 0x3000 + pick((PROGRESS, PROGRESS, HASH, FRAMES))
+    l, k = 'a%d' % c.new(), pick((0, 1, 2, 3, 4, 5, 6, 6, 7)); a = 0x3000 + pick((PROGRESS, PROGRESS, HASH, FRAMES))
     c.width(1, c.x)
     if k <= 1: c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
     elif k == 2: c.width(0, c.x); c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
@@ -218,7 +242,7 @@ def hand(c):                            # a question that its interrupt answers
     n = some(1, 255); l = 'h%d' % c.new(); c.put(0x3000 + ASKED, n); c.put(0x2200, 0x80 | some(0, 15)); c(0xa9, n)
     if rnd.random() < .5: c.label(l); c.a16(0xcd, 0x3000 + ANSWER); c.rel(0xd0, l)
 def poke(c):
-    k = some(0, 8)
+    k = pick((0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 8, 8, 9))
     if k == 0: c.put(0x2200, 0x40); [quick(c) for _ in range(some(0, 50))]; c.put(0x2200, 0)
     elif k == 1: c.put(0x2200, 0x10)
     elif k == 2: c.put(0x2223 if fast else 0x2222 + some(0, 1), pick((0, 1, 2, 3, 0x80, 0x81, 0x83)))
@@ -227,7 +251,12 @@ def poke(c):
     elif k == 5: c.put(0x2224, some(0, 3)); c.width(c.m, c.x); c.a16(pick((0xad, 0x8d, 0xee)), 0x6000 + some(0, 0x700))
     elif k == 6: c.put(0x3000 + pick((0x50, 0x310, 0x4f0, 0x60)), some(0, 255))
     elif k == 7: c.width(some(0, 1), c.x); c.a24(pick((0xaf, 0x8f, 0xcf)), pick((0x400000, 0x400fff, 0x412000, 0x3300, 0x803310, 0x2300, 0x230e, 0x3800, 0x500000)) + some(0, 1))
+    elif k == 8: c.put(pick((0x2228, 0x2228, 0x2228, 0x2226)), pick((0, 5, 6, 7, 0x80)))
     elif rnd.random() < .2: c.put(0x2200, 0x20); quick(c); c.put(0x2200, 0)
+def tick(c):                            # what the chip waits for, more often than with each picture
+    c.width(1, c.x)
+    if some(0, 1): c.a24(0xaf, 0x3000 + FRAMES); c(0x1a); c.a24(0x8f, 0x3000 + FRAMES)
+    else: c.a24(0xaf, 0x3000 + TURNED); c(0x49, 0xc1); c.a24(0x8f, 0x3000 + TURNED)
 def copy(c):
     how, port = pick(((0, 0x80), (0, 0x22), (1, 0x18))); a, n = pick((0x400000, 0x402000, 0x006000, 0x003300, 0xc10000, 0xe20000)) + some(0, 100), pick((1, 16, 128, 700))
     if a == 0x3300: n = min(n, 0x300)
@@ -253,7 +282,7 @@ for r, v in ((0x2100, 15), (0x2115, 0x80), (0x212c, 1), (0x2226, 0x80), (0x2228,
 c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)
 c.label('again')
-pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [copy] * 2 + [tiles]
+pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles]
 for _ in range(some(25, 70)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); note(c)
@@ -264,13 +293,15 @@ code = c.done()
 def at(where, build):
     k = Code(where); build(k); b = k.done(); rom[where - 0x8000:where - 0x8000 + len(b)] = b
 def own_irq(k):
-    k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, ASKED); k.a24(0x8f, ANSWER); k.a24(0xaf, INTERRUPTS); k(0x1a); k.a24(0x8f, INTERRUPTS)
+    k(0xc2, 0x30, 0x48, 0x8a); k.a24(0x4f, HASH); k.a24(0x8f, HASH)      # X tells where in the program it came
+    k(0xe2, 0x20); k.a24(0xaf, ASKED); k.a24(0x8f, ANSWER); k.a24(0xaf, INTERRUPTS); k(0x1a); k.a24(0x8f, INTERRUPTS)
     k.a24(0xaf, 0x2301); k.a24(0x8f, 0x1c); k(0xa9, 0xe0); k.a24(0x8f, 0x220b); k(0xc2, 0x20, 0x68, 0x40)
 def own_nmi(k): k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, NMIS); k(0x1a); k.a24(0x8f, NMIS); k(0xa9, 0x10); k.a24(0x8f, 0x220b); k(0xc2, 0x20, 0x68, 0x40)
 def seen(k): k.a24(0xaf, SEEN); k(0x1a); k.a24(0x8f, SEEN)
 def nmi(k):
     k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x4210); k.a24(0xaf, 0x3000 + FRAMES); k(0x1a); k.a24(0x8f, 0x3000 + FRAMES)
-    k.a24(0xaf, 0x3000 + TURNED); k(0x49, 0xc1); k.a24(0x8f, 0x3000 + TURNED); seen(k); k(0xc2, 0x20, 0x68, 0x40)
+    k.a24(0xaf, 0x3000 + TURNED); k(0x49, 0xc1); k.a24(0x8f, 0x3000 + TURNED); seen(k)
+    k(0xa9, 0x80); k.a24(0x8f, 0x2200); k(0xc2, 0x20, 0x68, 0x40)            # so that nobody sleeps for ever
 def irq(k): k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x2300); k.a24(0x8f, SHOWN + 2); k(0xa9, 0xa0); k.a24(0x8f, 0x2202); seen(k); k(0xc2, 0x20, 0x68, 0x40)
 
 rom = bytearray(rnd.randbytes(0x40000)) * 8                     # 2 MiB, each megabyte is another one

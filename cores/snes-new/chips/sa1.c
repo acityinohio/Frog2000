@@ -756,7 +756,7 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || hdma_reads())
 		most = clocks;
 	steps = (((sn.clock + most) >> STEP) - s1.step) & STEPS;
-	for (; steps && steps <= STEPS / 2 && !(waits_on() && !(may_ask() && asks())); steps--) {
+	for (; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
 		go_on(1);
 		ahead.irq = s1.step % LOOK == 0 && may_ask() && asks();
 		if (ahead.irq || s1.converts || !same(these, n)) {
