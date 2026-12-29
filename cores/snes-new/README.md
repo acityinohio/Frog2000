@@ -236,4 +236,5 @@ A game without a chip pays for this only where the core is slow already. A secon
 - The automatic reading of the controllers always begins at dot 74.5. On the console it moves with every picture.
 - The two dots 153 at which the console misses an interrupt are not done.
 - Picture memory is closed while a line is drawn, as described. The memory of the sprites and of the colours is not closed: the descriptions are vague there.
+- A program that goes on where no memory is reads what was last on the bus. The fast core does not know that byte when it comes there from plain memory. A random program found it by running wild; no game is known that does it.
 - No extra chips yet; the place for them is there (`chip.h`). A game with one is refused, so the player says so instead of showing a black screen. The exception is the clock S-RTC: such a game starts, but finds no clock.

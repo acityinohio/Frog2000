@@ -258,7 +258,7 @@ static void happens(int32_t t)
 		ppu_line();
 	if (t == H_JOY && sn.v == vblank_line() && sn.nmitimen & 1) {
 		sn.joy_busy = 1;
-		sn.joy_end = 4224;
+		sn.joy_end = 4224 - behind;
 	}
 	if (t == H_HDMA && !sn.vblank)
 		sn.hdma_due = 1;

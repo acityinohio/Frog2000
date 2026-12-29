@@ -68,6 +68,7 @@ try() {		# the same; as many at a time as there are processors
 	all=$((all + 1)); n=$((n + 1)); if [ $n -ge "$P" ]; then wait; n=0; fi
 }
 try none-of-the-lines-is-short machine.c 's/sn.length = 1;/sn.length = 0;/'
+try controllers-count-from-the-end-of-a-step machine.c 's/ = 4224 - behind;/ = 4224;/'
 try a-third-controller machine.c 's/^\tv = (uint8_t)(\*s >> 15);/\tv = 2 | (uint8_t)(*s >> 15);/'
 try small-battery-memory-does-not-repeat machine.c 's/page_mask\[i\] = (uint16_t)(cart.sram_size - 1);/;/'
 try small-battery-memory-only-for-the-processor machine.c 's/^\t\t\tp\[a \& page_mask\[a >> 13\]\] = v;/\t\t\tp[a \& 0x1fff] = v;/'
