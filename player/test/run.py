@@ -12,9 +12,12 @@ the frame log, the markers, the PPM frames and the files on the fixture SD
 Tests (all by default): geometry roms pause input resume state preview slots previewslow sram workram import
 battery pausebatt autosave battedge badgepaths skip exits zip bench
 gepath pace benchstate live sega8.  Exit status 0 when every check
-passes.  Results and artefacts: $OUT/player/test/results/<core>/<test>/.
+passes, 77 when there was nothing but skipped tests; a SKIP line says what is
+missing and how to get it.
+Results and artefacts: $OUT/player/test/results/<core>/<test>/.
 Needs test/tools (host helper) and, for "bench", a headless frogbench linked
-against the same core archive (both built by test/gates.sh).
+against the same core archive (both built by test/gates.sh); for "benchstate"
+the benchmark programs (tools/build-card.sh --dev --no-fetch bench).
 """
 import os
 import re
@@ -86,6 +89,10 @@ class Check:
     def info(self, cond, what, detail=""):
         """Reported, never a failure (a known core limitation)."""
         self.items.append((None if cond else "info", what, detail))
+
+    def skip(self, what, how):
+        """The test cannot run here: what is missing, how to get it."""
+        self.items.append(("skip", what, how))
 
 
 # ---------------------------------------------------------------- images
@@ -2466,7 +2473,7 @@ def t_pace(core, ck):
                       *[x % 40 if "%" in x else x for x in flat])
     ck.ok(45.0 <= d.get("skipped", 0) <= 55.0 and 50.0 <= d.get("speed", 0) <= 65.0,
           "40 ms frames: about every other frame skipped, speed 2T/(R+S)", out)
-    # Round 5: the gaps are faded silence.  A starved low event counts as a
+    # The gaps are faded silence.  A starved low event counts as a
     # sustain block; the stand-in's exact-zero audio is topped up by the
     # 1 s zero-run refill instead, which counts only in sustained_ms.
     ck.ok(d.get("underruns", 1) == 0 and
@@ -2590,9 +2597,12 @@ def t_benchstate(core, ck, frames=240, warmup=30):
     # the Frog2000 frogbench (bench/build.sh; the baseline one has no --state)
     # with --frog2000, the player's fixed core options
     fb = os.path.join(os.path.dirname(PD), "bench/qemu/frogbench-%s-frog2000" % core)
-    if not os.path.exists(fb):
-        ck.ok(False, "headless Frog2000 frogbench %s built (bench/build.sh)" % fb)
-        return
+    if core == "pce_fast":
+        pce_carts()     # its game is made here
+    for path, how in ((fb, "tools/build-card.sh --dev --no-fetch bench"), (c["rom"], "tools/fetch.sh --tests")):
+        if not os.path.exists(path):
+            ck.skip("benchstate: no " + path, how)
+            return
     S = 400
     r = run_player(core, "benchstate-save", stop=S + 60, script=script(
         (S - 60, "RIGHT"), (S - 30, "0"), *saving(S)))
@@ -2907,7 +2917,7 @@ def main():
     cores = cores or list(CORES)
     tests = tests or list(TESTS)
     os.makedirs(RES, exist_ok=True)
-    total = fails = 0
+    total = fails = skips = 0
     for core in cores:
         for t in tests:
             ck = Check()
@@ -2920,6 +2930,10 @@ def main():
                 if ok == "info":
                     print("info %-14s %-10s %s  [%s]" % (core, t, what, detail), flush=True)
                     continue
+                if ok == "skip":
+                    skips += 1
+                    print("SKIP %-14s %-10s %s (get it with: %s)" % (core, t, what, detail), flush=True)
+                    continue
                 if ok is None:
                     ok = True
                 total += 1
@@ -2928,8 +2942,8 @@ def main():
                 if not ok or not QUIET:
                     print("%s %-14s %-10s %s%s" % ("ok  " if ok else "FAIL", core, t, what,
                           "" if ok else "  [%s]" % (detail,)), flush=True)
-    print("player qemu tests: %d checks, %d failed" % (total, fails))
-    return 1 if fails else 0
+    print("player qemu tests: %d checks, %d failed%s" % (total, fails, ", %d tests skipped" % skips if skips else ""))
+    return 1 if fails else 77 if skips and not total else 0
 
 
 if __name__ == "__main__":

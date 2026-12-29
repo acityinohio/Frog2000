@@ -1,0 +1,46 @@
+SPDX-License-Identifier: GPL-2.0
+
+A fault made on purpose, for test/qemu/s18_sndmodel.py; no card has it.
+frog2k-linux's own sound driver (the kernel without os/patches/0007) with
+SND0+0x34 bit 24 clear: the A/V sync mode of the sound hardware.  A driver of
+ours once did that; on the console the first stream did not play, restarts
+came a hundred times a second, and streams froze.  `sync_mode` 0 sets the bit
+again, as frog2k-linux does.  Two channels are allowed: the counter that
+predicts the losses wraps soonest with them.
+
+    os/build.sh --without-patch=0007 --extra-patch=test/qemu/snd_syncmode.patch \
+        --placeholder --name=snd-sync
+---
+--- a/sound/drivers/sf2000-pcm.c
++++ b/sound/drivers/sf2000-pcm.c
+@@ -84,6 +84,10 @@
+ #define SF2000_PERIOD_MIN	256
+ #define SF2000_PERIOD_MAX	8192
+ 
++/* the fault: SND0+0x34 bit 24 clear is the hardware's A/V sync mode */
++static bool sync_mode = true;
++module_param(sync_mode, bool, 0644);
++
+ struct sf2000_pcm {
+ 	struct device *dev;
+ 	void __iomem *snd;
+@@ -562,7 +566,7 @@
+ 	int ret;
+ 
+ 	substream->runtime->hw = sf2000_pcm_hardware;
+-	substream->runtime->hw.channels_max = chip->gb300 ? 2 : 1;
++	substream->runtime->hw.channels_max = 2;
+ 	ret = snd_pcm_hw_constraint_list(substream->runtime, 0,
+ 		SNDRV_PCM_HW_PARAM_RATE, &sf2000_pcm_rate_list);
+ 	if (ret)
+@@ -650,8 +654,8 @@
+ 		chip->snd + SF2000_SND_DMA_BASE);
+ 	sf2000_update_bits(chip->snd + SF2000_SND_DMA_SIZE,
+ 		SF2000_DMA_CONFIG_MASK,
+-		runtime->channels == 2 ? SF2000_DMA_STEREO_S16_LE :
+-		SF2000_DMA_MONO_S16_LE);
++		(runtime->channels == 2 ? SF2000_DMA_STEREO_S16_LE :
++		SF2000_DMA_MONO_S16_LE) & ~(sync_mode ? SF2000_DMA_MONO_PACK : 0));
+ 	writew(bytes >> 4, chip->snd + SF2000_SND_DMA_SIZE);
+ 	/*
+ 	 * libauddrv writes params->period_size directly: this register is in

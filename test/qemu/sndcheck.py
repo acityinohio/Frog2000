@@ -20,10 +20,12 @@ Environment:
   FROG2000_SND_QEMU   QEMU binary with patch 0008 (default: frogqemu.QEMU)
   FROG2000_SND_ASD    boot image whose kernel is under test (default
                     common.ASD); its launcher is replaced by the exerciser
+  FROG2000_SND_SYNC_ASD  boot image with an old fault put back on purpose
+                    (default $OUT/os/test/snd-sync/bisrv.asd, SYNC_BUILD)
   FROG2000_SND_TOOL   the exerciser (default $OUT/bench/device/audiotest)
 
-ceiling(), over_knee() and thd() are the round-5 output ceiling, applied
-offline (QEMU patch 0010 leaves the capture exact).
+ceiling(), over_knee() and thd() are the output ceiling of the speaker
+amplifier, applied offline (the model leaves the capture exact).
 """
 import os
 import re
@@ -41,6 +43,11 @@ OUT = fq.OUT
 QEMU = os.environ.get("FROG2000_SND_QEMU", fq.QEMU)
 ASD = os.environ.get("FROG2000_SND_ASD", os.environ.get("FROG2000_ASD", fq.FROG2000_ASD))
 TOOL = os.environ.get("FROG2000_SND_TOOL", os.path.join(OUT, "bench/device/audiotest"))
+# frog2k-linux's sound driver, with the hardware's sync mode as a fault to
+# switch on (`sync_mode` 1, its default): s18_sndmodel, s19_sndsurvive
+SYNC_ASD = os.environ.get("FROG2000_SND_SYNC_ASD", os.path.join(OUT, "os/test/snd-sync/bisrv.asd"))
+SYNC_BUILD = ("os/build.sh --without-patch=0007 --extra-patch=test/qemu/snd_syncmode.patch "
+              "--placeholder --name=snd-sync")
 ICOUNT = os.environ.get("FROG2000_ICOUNT", "shift=1,sleep=on,align=off")
 
 F_AMP, F_ESC, F_UNPUB, F_SEG, F_STANDBY = 1, 2, 4, 8, 16
@@ -49,7 +56,7 @@ SIG_BASE, SIG_MOD = 1000, 16000
 
 F_FLOAT = 32         # QEMU patch 0010: T07 undriven while the frame played
 
-# The analog ceiling after the FADE (round-5 plan 1b, from the round-3
+# The analog ceiling after the FADE (from
 # recordings [REC]): about -20.7 dBFS (+-3 dB) of full scale in the mono
 # layout, 0.0555 per channel in the 2-channel one.  It is applied here,
 # offline, to the capture's sample x FADE/255 (the model's records stay

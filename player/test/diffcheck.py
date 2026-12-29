@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: MIT
 """player/test/diffcheck.py: the player against the frontend it forks.
 
-    diffcheck.py [-v] [FRONTEND_DIR]
+    diffcheck.py [-v] [--player DIR] [FRONTEND_DIR]
 
-FRONTEND_DIR defaults to $FROG2000_WORK/frog2k-linux-frontend.  Compares
+FRONTEND_DIR defaults to $FROG2000_WORK/frog2k-linux-frontend; --player
+takes the player's sources from a copy (test/mutations.sh).  Compares
 player/player.c with src/main.c function by function, and
 sf2000_pacer.[ch] with the frontend's, and checks:
 
@@ -15,8 +16,9 @@ sf2000_pacer.[ch] with the frontend's, and checks:
      padded-geometry software-framebuffer guard (6.9), the lateness getter
      (6.8), the 6.2 removals inside them (fast-forward/uncapped audio
      suppression, the READY_MARKER comment, the evdev open, the start-up
-     framebuffer clear), and round 7's waits: no wait of 1 s for the engine
-     is left, each goes through ge_sync() (6.11 "Drawing engine");
+     framebuffer clear), the pictures that Follow keeps (6.11), and the waits:
+     no wait of 1 s for the engine is left, each goes through ge_sync()
+     (6.11 "Drawing engine");
   3. lists every other changed, removed and added function (-v: with diffs).
 Exit status 0 when 1 and 2 hold.
 """
@@ -160,7 +162,6 @@ ALLOWED = {
          "if (badge_visible)",
          "ge_submit_badge();",
          "if (raw_batch_active && hcge_batch_end(&raw_batch, 0) < 0)",
-         "return -1;",
          "if (((direct_raw && raw_overlay_count) || badge_visible) &&",
          "if (badge_visible)",
          "ge_submit_badge();",
@@ -180,26 +181,24 @@ ALLOWED = {
          "/* the GE's pitch field: even, at most 0xfff pixels */",
          "(host.format == RETRO_PIXEL_FORMAT_XRGB8888 ||",
          "(!(pitch & 1u) && pitch / 2u <= 0xfffu)) &&",
-         # 6.11 (display fix round 1): the previous page goes to the GMA
+         # 6.11: the previous page goes to the GMA
          # after the frame's CPU staging, before its stretch
          "/* The previous page goes to the GMA now, after this frame's CPU",
          "* staging work and before its stretch (docs/design.md §6.11, \"Cost\"). */",
-         "flip_settle();"]),
+         "flip_settle();",
+         # 6.11 Follow: the second list of the page drawn last goes to the
+         # engine before the next picture touches that page
+         "(void)follow_finish();"]),
     "ge_disable_cpu_fallback": (
         "6.7 the badge image lived in the freed GE slab: switch to its CPU copy",
         [],
         ["/* The badge lived in the freed slab: redraw it into the CPU copy. */",
-         "host.ge_badge = NULL;", "host.ge_badge_phys = 0;", "badge.drawn = 0;",
-         # round 5: its quarter-turned twin for the portrait pages
-         "host.ge_badge_rot = NULL;", "host.ge_badge_rot_phys = 0;"]),
+         "host.ge_badge = NULL;", "host.ge_badge_phys = 0;", "badge.drawn = 0;"]),
     "software_framebuffer": (
         "6.9 no core-owned GE framebuffer while the image is padded (pad_stage "
         "copies into the rotating GE sources)",
         ["if (!fb || !host.ge || !host.ge_buffers ||"],
-        ["if (!fb || !host.ge || !host.ge_buffers || pad_geometry ||",
-         # round 5: the portrait pages use the same surfaces
-         "/* not while the pages are portrait: the turned picture is built in",
-         "* these surfaces (ge_present_rot) */", "frog_flip_portrait() ||"]),
+        ["if (!fb || !host.ge || !host.ge_buffers || pad_geometry ||"]),
     "open_platform": (
         "6.7 112x16 badge carved from the overlay slab; 6.2 no evdev open, no "
         "start-up framebuffer clear",
@@ -222,26 +221,19 @@ ALLOWED = {
          "host.ge_badge = (uint16_t *)((uint8_t *)allocation +",
          "badge_offset);",
          "host.ge_badge_phys = allocation_phys + (uint32_t)badge_offset;",
-         # round 5: the badge's quarter-turned twin for the portrait pages
-         "size_t badge_rot_offset;",
-         "/* ... and its quarter-turned twin for the portrait pages, again",
-         "* on its own cache lines (the slab is still under 1 MiB) */",
-         "badge_rot_offset = (badge_offset +",
-         "GE_BADGE_WIDTH * GE_BADGE_HEIGHT * sizeof(uint16_t) +",
-         "GE_FPS_OVERLAY_ALIGN - 1u) &",
-         "~(size_t)(GE_FPS_OVERLAY_ALIGN - 1u);",
-         "allocation_bytes = badge_rot_offset +",
-         "host.ge_badge_rot = (uint16_t *)((uint8_t *)allocation +",
-         "badge_rot_offset);",
-         "host.ge_badge_rot_phys = allocation_phys +",
-         "(uint32_t)badge_rot_offset;",
+         # 6.11 Follow: the pictures it keeps in the engine's surfaces
+         "/* The kept pictures of Follow are the engine's alone: no line of the",
+         "* CPU's cache may be written back over them later. */",
+         "for (i = 0; i < host.ge_buffers; i++)",
+         "(void)hcge_linux_cache_clean(host.ge, host.ge_source[i],",
+         "(unsigned)host.ge_source_bytes);",
          "/* No start-up framebuffer clear (docs/design.md §6.2): the launcher's",
          "* loading card stays until the first game frame. */"]),
     "close_platform": (
         "6.2 evdev removed; 6.11 the home scanout page back (with the last "
         "frame) before the GE closes",
         ["sf2000_input_close(&host.input);",
-         # round 4: the stream through frog_snd (docs/design.md 6.5)
+         # the stream through frog_snd (docs/design.md 6.5)
          "if (host.pcm_fd >= 0) {", "(void)ioctl(host.pcm_fd, SNDRV_PCM_IOCTL_DROP);",
          "close(host.pcm_fd);", "host.pcm_fd = -1;", "}"],
         ["/* Leave the home page scanned, with the last frame (docs/design.md §6.11);",
@@ -251,7 +243,7 @@ ALLOWED = {
          "close(snd_health_fd);", "snd_health_fd = -1;", "}"]),
     "open_audio": (
         "6.5 ALSA silence top-up in the sw_params (the ring never holds old "
-        "audio for SND0 to replay); 6.5 audio set-up flags (kernel 0009 "
+        "audio for SND0 to replay); 6.5 audio set-up flags (the driver's "
         "profiles) before the open, stereo comment; rate tracking reset at open",
         ["* DAC is physically mono, so the stereo probe fails with EINVAL by",
          "* design and the mono fallback succeeds."],
@@ -310,13 +302,13 @@ ALLOWED = {
          "* of repeats glued into every frame, and only once the rate",
          "* tracking's stretch (AUDIO_STRETCH_MAX) has not kept up. */",
          "if ((unsigned)delay >= AUDIO_DELAY_SUSTAIN)"]),
-    # Round 5: the gaps are faded silence, not repeats of the last audio,
+    # The gaps are faded silence, not repeats of the last audio,
     # so the repeat tail (audio_tail_push/audio_enqueue_repeat) is gone.
     "audio_queue": (
-        "round 5: no repeat tail to feed (gaps are faded silence)",
+        "no repeat tail to feed (gaps are faded silence)",
         ["if (generated)", "audio_tail_push(samples, count);"], []),
     "audio_tail_reset": (
-        "round 5: no repeat tail to reset; the 1 s zero-run counter instead",
+        "no repeat tail to reset; the 1 s zero-run counter instead",
         ["host.audio_tail_write = 0;", "host.audio_tail_count = 0;",
          "host.audio_tail_play = 0;", "audio_sustain_factor = 256u;"],
         ["audio_zero_run = 0;"]),
@@ -325,21 +317,21 @@ ALLOWED = {
 # main.c functions the player replaced on purpose: name -> reason.
 REPLACED = {
     "audio_update_feedback": ("6.5 replaced by the rate control (lib frog_resample.c "
-                              "frog_ratectl, round 4)", "frog_ratectl_update("),
-    "audio_native_rate": ("6.5 round 4: the rate policy is frog_snd_rate (lib)",
+                              "frog_ratectl)", "frog_ratectl_update("),
+    "audio_native_rate": ("6.5 the rate policy is frog_snd_rate (lib)",
                           "frog_snd_rate("),
-    "pcm_param_mask": ("6.5 round 4: hw/sw params in frog_pcm_open (lib)", "frog_pcm_open("),
-    "pcm_param_interval": ("6.5 round 4: hw/sw params in frog_pcm_open (lib)",
+    "pcm_param_mask": ("6.5 hw/sw params in frog_pcm_open (lib)", "frog_pcm_open("),
+    "pcm_param_interval": ("6.5 hw/sw params in frog_pcm_open (lib)",
                            "frog_pcm_open("),
-    "pcm_set_mask": ("6.5 round 4: hw/sw params in frog_pcm_open (lib)", "frog_pcm_open("),
-    "pcm_set_interval": ("6.5 round 4: hw/sw params in frog_pcm_open (lib)", "frog_pcm_open("),
-    "audio_tail_push": ("round 5: gaps are faded silence (audio_write_zeros), no repeat tail",
+    "pcm_set_mask": ("6.5 hw/sw params in frog_pcm_open (lib)", "frog_pcm_open("),
+    "pcm_set_interval": ("6.5 hw/sw params in frog_pcm_open (lib)", "frog_pcm_open("),
+    "audio_tail_push": ("gaps are faded silence (audio_write_zeros), no repeat tail",
                         "audio_write_zeros("),
-    "audio_enqueue_repeat": ("round 5: gaps are faded silence (audio_write_zeros), no "
+    "audio_enqueue_repeat": ("gaps are faded silence (audio_write_zeros), no "
                              "repeats", "audio_write_zeros("),
 }
 
-# The round-4 audio path (docs/design.md 6.5): the stream's set-up, writes, rate
+# The audio path (docs/design.md 6.5): the stream's set-up, writes, rate
 # control and resampling moved to libfrog (frog_snd.c, frog_resample.c);
 # these functions were rewritten around it.  Checked: the function exists
 # and calls the named library entry point.
@@ -348,7 +340,7 @@ REWRITTEN = {
     "audio_flush": "frog_pcm_write(",
     "audio_refill_sustain": "frog_ratectl_update(",
     "audio_batch": "frog_rs_stereo(",
-    "pause_audio": "frog_pcm_prepare(",  # round 5: lazy START after the next present
+    "pause_audio": "frog_pcm_prepare(",  # lazy START after the next present
 }
 
 PACER_ALLOWED_ADD = [
@@ -363,7 +355,7 @@ PACER_ALLOWED_ADD = [
 ]
 
 
-# Round 7: the lines of main.c's waits for the engine and of ge_sync()'s calls.
+# The lines of main.c's waits for the engine and of ge_sync()'s calls.
 WAIT_OLD = [r".*hcge_engine_sync\(host\.ge\).*", r"host\.ge_pending = 0;", r"if \(host\.ge_pending.*",
             r"int sync_ret.*", r"if \(sync_ret < 0\) \{", r"char details\[96\];",
             r"snprintf\(details, sizeof\(details\),", r"log_kmsg\((details|\"GE oversized scale source).*",
@@ -392,6 +384,15 @@ def multiset_ok(got, allowed):
     return True, None
 
 
+def list_diff(got, allowed):
+    """What is wrong between the changed lines and the list, or None."""
+    ok, bad = multiset_ok(got, allowed)
+    if not ok:
+        return "not on the list: %r" % bad
+    ok, bad = multiset_ok(allowed, got)
+    return None if ok else "on the list, but not in the player: %r" % bad
+
+
 def check_device_code(fm, fp, verbose):
     print("== GE present path and raw ALSA path: unchanged but for the listed additions")
     for group, names in (("GE", GE), ("ALSA", ALSA)):
@@ -408,7 +409,7 @@ def check_device_code(fm, fp, verbose):
                     say(False, "%s %s: missing from player.c" % (group, n))
                 continue
             rem, add = changes(fm[n], fp[n])
-            same = "identical" if not rem and not add else "only its waits changed (round 7)"
+            same = "identical" if not rem and not add else "only its waits changed"
             if group == "GE":
                 rem = [l for l in not_waits(rem, WAIT_OLD) if l not in WAIT_ALSO_OLD]
                 add = not_waits(add, WAIT_NEW)
@@ -416,7 +417,7 @@ def check_device_code(fm, fp, verbose):
                 say(True, "%-4s %-26s %s" % (group, n, same))
                 continue
             if n in REWRITTEN:
-                say(REWRITTEN[n] in fp[n], "%-4s %-26s rewritten (round 4, -%d +%d lines) "
+                say(REWRITTEN[n] in fp[n], "%-4s %-26s rewritten (-%d +%d lines) "
                     "around libfrog %s)" % (group, n, len(rem), len(add), REWRITTEN[n]))
                 continue
             if n not in ALLOWED:
@@ -424,11 +425,11 @@ def check_device_code(fm, fp, verbose):
                     group, n, len(rem), len(add)))
                 continue
             why, arem, aadd = ALLOWED[n]
-            ok_r, bad_r = multiset_ok(rem, arem)
-            ok_a, bad_a = multiset_ok(add, aadd)
-            say(ok_r and ok_a, "%-4s %-26s -%d +%d lines: %s%s" % (
-                group, n, len(rem), len(add), why,
-                "" if ok_r and ok_a else "  [unexpected: %r]" % (bad_r or bad_a)))
+            if group == "GE":
+                arem, aadd = not_waits(arem, WAIT_OLD), not_waits(aadd, WAIT_NEW)
+            bad = list_diff(rem, arem) or list_diff(add, aadd)
+            say(not bad, "%-4s %-26s -%d +%d lines: %s%s" % (
+                group, n, len(rem), len(add), why, "  [%s]" % bad if bad else ""))
             if verbose:
                 for l in difflib.unified_diff(fm[n].split("\n"), fp[n].split("\n"),
                                               "main.c:" + n, "player.c:" + n, lineterm="", n=1):
@@ -478,6 +479,11 @@ def main():
     a = sys.argv[1:]
     verbose = "-v" in a
     a = [x for x in a if x != "-v"]
+    if "--player" in a:
+        global PLAYER
+        i = a.index("--player")
+        PLAYER = a[i + 1]
+        del a[i:i + 2]
     front = a[0] if a else os.path.join(WORK, "frog2k-linux-frontend")
     main_src = open(os.path.join(front, "src/main.c")).read()
     player_src = open(os.path.join(PLAYER, "player.c")).read()

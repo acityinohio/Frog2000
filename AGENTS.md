@@ -130,9 +130,6 @@ SKIP; a few just fail. A skipped test has not passed: say so when you report.
 In the short list three are normal with a release card: `s08` and `s23` need the development image, `unzip` a
 second Linux to run in (`test/tools/unziptest.py`).
 
-One check fails today and is known: `player/test/diffcheck.py`, the last step of the player's gates, has
-two entries missing in its list. So the gates end with FAIL; every other line must say PASS.
-
 QEMU tests depend on timing. On a busy computer a test can fail for that reason: run it
 again alone before you believe it, and never raise a limit to make it pass.
 

@@ -137,7 +137,7 @@ class Match:
         return self.m.groups()
 
 
-# G-P (round-5 audio plan 7): the sound pins at the end of a run, from the
+# G-P: the sound pins at the end of a run, from the
 # board model's snd-stats (qemu-sf2000 patch 0010; without it: nothing to
 # say).  T07 never driven low after it first was high, T15 an input for at
 # most 6 ms in all (kernel 0011's one read at probe), never high, T19 never

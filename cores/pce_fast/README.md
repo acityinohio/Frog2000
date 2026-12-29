@@ -25,8 +25,9 @@ untouched source.
 - **Buttons:** A is I, B is II, Start is Run. Y, X, L and R are III to VI and only do something in Street Fighter II. The core's turbo fire,
   which it has on X and Y, is off (`lib/src/frog_coreopts.c`).
 - **Picture:** lines 3 to 242, so always 240, stretched to the screen. Games choose 256, 352 or 512 points a line; the two wide ones are
-  made smaller first. The slanted line of the screen is not hidden in any PC Engine game yet: 59.82 Hz is not among the rates that
-  "Follow" knows (docs/design.md 6.11; #79). The wide ones need more than that (#53).
+  made smaller first and then show the slanted line of the screen (docs/design.md 6.11, "Follow"; #53).
+- **Rate:** the core says 59.82 frames a second. By its own constants it is 59.826 (21.477 MHz, 1365 clocks a line, 263 lines), and
+  the picture stream has 59.8285 for it (`lib/src/frog_screen.c`).
 - **Saves:** 2 KiB for every game, where a console with a memory unit has them; 32 KiB for Populous. Each game has its own, so none can fill
   up the memory of the others. A game that writes nothing leaves no file.
 - **Not in a state:** what is left in the two buffers that make the samples. So the samples after loading are not the same numbers as in the
@@ -35,8 +36,10 @@ untouched source.
 
 ## Speed
 
-Milliseconds for a frame, **from the model** (docs/hardware.md; 150 frames, mean of 16 places in the cache). **Nothing here was
-measured on a console.** It is the core alone: picture, sound and card need the rest of the 16.6 ms, so the aim is less than 12.
+**Measured on a console:** Blazing Lazers, 10,919 frames of play in the real player. Half of the frames took at most 11.9 ms, 95 % at most
+13.6, 99 % at most 14.4, of 16.7; 8 were late, none was left out. The strips that hide the slanted line come on top of that.
+
+The table has milliseconds for a frame **from the model** (docs/hardware.md; 150 frames, mean of 16 places in the cache). It is the core alone: picture, sound and card need the rest of the 16.6 ms, so the aim is less than 12.
 
 | Program | What it asks for | Before: mean / worst | Now: mean / worst |
 |---|---|---|---|

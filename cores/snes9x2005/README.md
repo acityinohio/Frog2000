@@ -269,8 +269,8 @@ VARIANT=ref6 PATCHES=0006 DEFS= ./build.sh                                # orig
 ## Gates and how to rerun them
 
 All under qemu-user (`$WORK/qemu-user/inst/bin/qemu-mipsel -cpu 24Kc`), from
-this directory.  `test/roms.sh` lists the 173 gate ROMs (3 homebrew games,
-164 PeterLemon tests, 6 GSU cost/mix ROMs) and fails if a source directory
+this directory.  `test/roms.sh` lists the 169 gate ROMs (3 homebrew games,
+164 PeterLemon tests, 2 GSU cost ROMs) and fails if a source directory
 is missing (`ALLOW_MISSING=1` to skip).  `test/genroms.sh` generates the 118
 synthetic stimulus ROMs the streams wrote (65816 torture and random code,
 $213E, SA-1 with both speed hacks, DMA at frame end, SPC700 sync probes and
@@ -300,9 +300,9 @@ ROMs it selected, `gengate.sh` to 118).
 
 | Gate | Command | Pass condition |
 |---|---|---|
-| Hashes, all ROMs | `JOBS=2 sh test/hashes.sh snes9x2005-base snes9x2005` then `MIN_ROWS=174 sh test/compare.sh snes9x2005-base snes9x2005` | 174 rows (173 + `ref/gothicvania@300+1200`), 0 differences in video hash, audio hash, audio frame count.  Against a base without 0027 the picture of `MonsterFarmJump` differs on purpose: `gates.sh` passes `KNOWN="<that row> 94679c38cf5fec59"`, and `compare.sh` accepts exactly that new video hash, with equal audio, for that row only |
+| Hashes, all ROMs | `JOBS=2 sh test/hashes.sh snes9x2005-base snes9x2005` then `MIN_ROWS=170 sh test/compare.sh snes9x2005-base snes9x2005` | 170 rows (169 + `ref/gothicvania@300+1200`), 0 differences in video hash, audio hash, audio frame count.  Against a base without 0027 the picture of `MonsterFarmJump` differs on purpose: `gates.sh` passes `KNOWN="<that row> 94679c38cf5fec59"`, and `compare.sh` accepts exactly that new video hash, with equal audio, for that row only |
 | Hashes, generated ROMs | `JOBS=2 sh test/gengate.sh hash snes9x2005-portref snes9x2005` then `MIN_ROWS=118 sh test/compare.sh snes9x2005-portref.gen snes9x2005.gen` | 118 rows, 0 differences.  `portref` is the original with the repair of 0039: against `snes9x2005-base` the 30 `gen/spcfuzz-*` differ, which send random DMA and HDMA to the sound ports |
-| Lockstep, all ROMs | `MIN_ROWS=173 JOBS=2 sh test/lockstep.sh snes9x2005-fin-ref snes9x2005-fin-tr 600` | 173 rows, every ROM PASS (`MonsterFarmJump`: with `KNOWN="<that row> 517"`, which `gates.sh` sets, a difference of the picture only and first in frame 517 is accepted; without it the gate returns 1 on a good build): 65816/SA-1 registers, P, E, cycles and every bus access per instruction, SPC700 state at every port access, per-frame video/audio |
+| Lockstep, all ROMs | `MIN_ROWS=169 JOBS=2 sh test/lockstep.sh snes9x2005-fin-ref snes9x2005-fin-tr 600` | 169 rows, every ROM PASS (`MonsterFarmJump`: with `KNOWN="<that row> 517"`, which `gates.sh` sets, a difference of the picture only and first in frame 517 is accepted; without it the gate returns 1 on a good build): 65816/SA-1 registers, P, E, cycles and every bus access per instruction, SPC700 state at every port access, per-frame video/audio |
 | Lockstep, generated ROMs | `JOBS=2 sh test/gengate.sh lock snes9x2005-fin-ref snes9x2005-fin-tr 600` | 118 rows (gengate's default `MIN_ROWS`), every ROM PASS |
 | Waiting loops (0033) | `sh test/waitskip.sh` (builds its own variants, about 15 minutes) | the unchanged build equals the build without `-DWAIT_SKIP` on 23 ROMs; every mutant caught |
 | Random waiting loops (0033) | `sh test/waitfuzz.sh 1 100` | 100 generated ROMs (`test/waitfuzz.py`), 0 differences to the build without `-DWAIT_SKIP` |

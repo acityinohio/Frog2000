@@ -114,23 +114,24 @@ def t_zip():
         return
     j = res["jobs"]
     rec = R.job_record(r, j[0])
-    ck.ok(rec and rec["rom"] == R.RUN_TMP + "/Game1.GBC" and rec["rom_size"] == 5000,
+    ck.ok(rec and rec["rom"] == R.RUN_ZIP + "/Game1.GBC" and rec["rom_size"] == 5000,
           "zip: several ROMs: the first matching entry", rec and (rec["rom"], rec["rom_size"]))
     for k, what in ((1, "truncated"), (2, "garbage"), (3, "zero-byte"), (4, "only __MACOSX/._")):
         ck.ok(j[k]["skip"] and j[k]["skip"][0].startswith("SKIP zip error="),
               "zip: %s zip -> SKIP zip error" % what, j[k]["skip"] or j[k]["body"][:4])
     rec = R.job_record(r, j[5])
-    ck.ok(rec and rec["rom"] == R.RUN_TMP + "/evil.gb", "zip: '../' entry extracted inside /tmp/frogbench",
+    ck.ok(rec and rec["rom"] == R.RUN_ZIP + "/evil.gb", "zip: '../' entry extracted inside /bench/tmp of the card",
           rec and rec["rom"])
-    ck.ok(not os.path.exists(TMP + "/evil.gb") and not os.path.exists(R.FX + "/evil.gb"),
-          "zip: nothing written outside /tmp/frogbench")
+    out = [os.path.join(d, "evil.gb") for d, _, files in os.walk(R.FX) if "evil.gb" in files]
+    ck.ok(not out, "zip: nothing written outside /bench/tmp", out)
     rec = R.job_record(r, j[6])
-    ck.ok(rec and rec["rom"] == R.RUN_TMP + "/rom.gb", "zip: dot-name entry -> rom.gb", rec and rec["rom"])
+    ck.ok(rec and rec["rom"] == R.RUN_ZIP + "/rom.gb", "zip: dot-name entry -> rom.gb", rec and rec["rom"])
     rec = R.job_record(r, j[7])
-    ck.ok(rec and rec["rom_exists"] and rec["rom_size"] == 4000, "zip: 300-char entry name still runs",
+    ck.ok(rec and rec["rom_exists"] and rec["rom_size"] == 4000, "zip: 300-char entry name (no file system takes it) still runs, as rom.gb",
           rec and rec["rom"])
     R.check_summary(ck, r, "zip")
-    ck.eq(os.listdir(R.RUN_TMP) if os.path.isdir(R.RUN_TMP) else [], [], "zip: /tmp/frogbench empty at end")
+    for d, name in ((R.RUN_ZIP, "/bench/tmp"), (R.RUN_TMP, "/tmp/frogbench")):
+        ck.eq(os.listdir(d) if os.path.isdir(d) else [], [], "zip: %s empty at end" % name)
 
 
 def t_names():
@@ -383,14 +384,19 @@ def t_stats():
     with open(d + "/stats.c", "w") as f:
         f.write('const char *frogcore_stats(void) { return "flushes=7 blocks=42"; }\n')
     flags = ("-O2 -EL -march=mips32 -mabi=32 -msoft-float -G0 -mabicalls -fPIC").split()
+    # bench/test/mutations.sh: a mutated copy
+    src = os.environ.get("BENCH_FB_SRC", "")
+    src = src if os.path.isfile(src) else R.BENCH + "/frogbench.c"
     lrinc = R.SCR + "/in/deps/libretro-common/include"
     subprocess.check_call([X + "gcc"] + flags + ["-c", d + "/stats.c", "-o", d + "/stats.o"])
     subprocess.check_call([X + "gcc"] + flags + ["-std=c11", "-I" + lrinc, "-I" + R.FROG2000 + "/lib/include",
-                           '-DFROGBENCH_CORE_ID="quicknes"', "-c", R.BENCH + "/frogbench.c", "-o", d + "/fb.o"])
+                           '-DFROGBENCH_CORE_ID="quicknes"', "-c", src, "-o", d + "/fb.o"])
+    # frog_oom_install(), as bench/link-frogbench.sh links it
+    subprocess.check_call([X + "g++"] + flags + ["-std=c++17", "-c", R.FROG2000 + "/player/oom.cpp", "-o", d + "/oom.o"])
     rom = os.path.join(R.ROMS, "nes", "thwaite.nes")
     for tag, objs in (("with", [d + "/stats.o"]), ("without", [])):
         exe = d + "/fb-" + tag
-        p = subprocess.run([X + "g++", "-static", "-no-pie", "-o", exe, d + "/fb.o"] + objs +
+        p = subprocess.run([X + "g++", "-static", "-no-pie", "-o", exe, d + "/fb.o", d + "/oom.o"] + objs +
                            [R.OUT + "/cores/quicknes.a", R.OUT + "/cores/lrc.a", R.OUT + "/lib/libfrog.a", "-lm"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if not ck.ok(p.returncode == 0, "stats: link %s" % tag, p.stdout.decode()[-300:]):

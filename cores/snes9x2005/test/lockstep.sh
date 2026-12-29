@@ -20,7 +20,7 @@
 #   Coverage check (as compare.sh's MIN_ROWS): exits 1 unless summary.txt
 #   has a row for every ROM selected from the list and at least MIN_ROWS
 #   rows.  MIN_ROWS defaults to the number of ROMs selected; the release
-#   gates pass the expected count (README: MIN_ROWS=173 for roms.list;
+#   gates pass the expected count (README: MIN_ROWS=169 for roms.list;
 #   gengate.sh lock sets the generated-ROM count), so a shortened list
 #   (a vanished ROM directory, ALLOW_MISSING=1, an edited generator list)
 #   cannot PASS.

@@ -5,13 +5,14 @@ every page composed so that a panel refresh shows one whole game frame.  On
 the panel model of qemu-sf2000/0009 with 0011 (the scan-line counter rests at
 1 round the blanking, as on the console).
 
-The pictures come from two small ROMs written here: every game frame is one
+The pictures come from three small ROMs written here: every game frame is one
 flat shade, another one each frame, so that a screenshot of the glass (one
 panel refresh) with two shades in it is a refresh with two game frames in it.
 
-  play    GB (padded 160x144) and NES (256x240, a second game of the power-on):
-          entered, the refreshes whole, pause, resume, Quit; no unsafe panel
-          event; the session lines.
+  play    GB (padded 160x144), NES (256x240, a second game of the power-on) and
+          PC Engine (256x240, a rate that its core rounds): entered, the
+          refreshes whole, pause, resume, Quit; no unsafe panel event; the
+          session lines.
   plain   the same GB game with /system/frog2000-tear-off: 444 x v, the tear is
           there (the check itself works).
   reads   the scan-line reads turn to garbage in the game: it plays on, no
@@ -35,6 +36,7 @@ panel refresh) with two shades in it is a refresh with two game frames in it.
           S22_ENGINE=1: only the first two faults, and an old player may run.
 S22_PHASES=play,plain,reads,slip,stall,submit,engine (default all).
 Artefacts: $OUT/test/s22-follow/."""
+import importlib.util
 import os
 import socket
 import sys
@@ -163,6 +165,29 @@ def nes_rom():
     return b"NES\x1a\x01\x01\x00\x00" + bytes(8) + bytes(prg) + bytes(0x2000)
 
 
+def pce_rom():
+    """No tile has a dot, so the picture is colour 0: another one from each vertical blanking on."""
+    spec = importlib.util.spec_from_file_location("prcarts", os.path.join(C.FROG2000, "tools/pr-carts.py"))
+    carts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(carts)
+    rows = ["reset", ("sei",), ("csh",), ("cld",), ("ldx#", 255), ("txs",), ("txa",), ("tam", 1), ("lda#", 0xF8), ("tam", 2),
+            ("stz", 0x2000), ("tii", 0x2000 | 0x2001 << 16 | 0x1FFF << 32), ("lda#", 5), ("sta", 0x1402),
+            ("st0", 0), ("st1", 0), ("st2", 0), ("st0", 2), ("ldy#", 0x80), ("ldx#", 0),
+            "clear", ("st1", 0), ("st2", 0), ("inx",), ("bne", "clear"), ("iny",), ("bne", "clear"), ("stz", 0x400)]
+    for reg, v in ((5, 0x88), (7, 0), (8, 0), (9, 0), (10, 0x0202), (11, 0x031F), (12, 0x0F02), (13, 0xEF), (14, 3)):
+        rows += [("st0", reg), ("st1", v & 255), ("st2", v >> 8)]
+    rows += [("cli",), "loop", ("bra", "loop"),
+             "irq", ("pha",), ("phx",), ("lda", 0), ("and#", 0x20), ("beq", "other"), ("incz", 0x10), ("ldaz", 0x10), ("and#", 3), ("tax",),
+             ("stz", 0x402), ("stz", 0x403), ("ldax", "low"), ("sta", 0x404), ("ldax", "high"), ("sta", 0x405),
+             "other", ("plx",), ("pla",), "none", ("rti",),
+             "low", bytes([0x00, 0x07, 0x38, 0xC0]), "high", bytes([0, 0, 0, 1])]       # black, blue, red, green
+    code, at = carts.assemble(rows, 0xE000, carts.PCE_OPS, 0x1F00)
+    bank = bytearray(code.ljust(0x2000, b"\xea"))
+    for k, n in enumerate(("irq", "irq", "none", "none", "reset")):
+        bank[0x1FF6 + 2 * k:0x1FF8 + 2 * k] = at[n].to_bytes(2, "little")
+    return bytes(bank) * 4
+
+
 def body(sc):
     if "panel-gscan-ideal=" not in os.popen(fq.QEMU + " -M sf2000,help 2>&1").read():
         raise C.Skip("the QEMU has no patch 0011 (tools/qemu-sf2000/build.sh)")
@@ -178,15 +203,16 @@ def body(sc):
     C.need_real_launcher()
     if not any("panel-gscan-ideal=" in l for l in os.popen(fq.QEMU + " -M sf2000,help 2>&1")):
         raise C.Skip("board model without panel-gscan-ideal (tools/qemu-sf2000/0011)")
-    C.need_players(["gambatte", "quicknes"])
+    cores = ["gambatte", "quicknes"] + ["pce_fast"] * ("play" in PHASES)    # test/mutations.sh builds only two
+    C.need_players(cores)
 
     def boot(name, files=(), props=None):
         o = C.overlay("s22-" + name)
-        for c in ("gambatte", "quicknes"):
+        for c in cores:
             C.put(o, "system/cores/frog2000-" + c, src=C.player(c), mode=0o755)
         for f in files:
             C.put(o, f, data="")
-        for rel, data in (("rom/gb/shades.gb", gb_rom()), ("rom/nes/shades.nes", nes_rom())):
+        for rel, data in (("rom/gb/shades.gb", gb_rom()), ("rom/nes/shades.nes", nes_rom()), ("rom/pce/shades.pce", pce_rom())):
             p = os.path.join(o, rel)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "wb") as fh:
@@ -262,10 +288,10 @@ def body(sc):
     if "play" in PHASES:
         img, m = boot("play")
         a = counters(m)
-        for s in ("gb", "nes"):
+        for s in ("gb", "nes", "pce"):
             r, g = start(m, s)
             check(r.group(1) == "0" and g and g.group(3) == "1" and
-                  g.group(1) + "x" + g.group(2) == {"gb": "458x329", "nes": "487x308"}[s],
+                  g.group(1) + "x" + g.group(2) == {"gb": "458x329", "nes": "487x308", "pce": "490x307"}[s],
                   "%s: Smooth at the game's rate (%s)" % (s, g and g.text))
             m.gsleep(4.0)
             x = mixed(m, s)
@@ -286,14 +312,14 @@ def body(sc):
         check(a == b, "play: no unsafe panel event (%s)" % {k: b[k] - a[k] for k in SAFE if b[k] != a[k]})
         m.close()
         ss = sessions(img, "play")
-        check(len(ss) == 2 and all(s.get("follow") == "-" and int(s["ok"]) > 0.9 * int(s["frames"]) and
+        check(len(ss) == 3 and all(s.get("follow") == "-" and int(s["ok"]) > 0.9 * int(s["frames"]) and
                                    s["losts"] == "0" and s["ge"] == "0/0" and int(s["copies"]) <= 61 for s in ss),
-              "play: two session lines, phase held, no engine fault, at most 61 pieces a page")
+              "play: three session lines, phase held, no engine fault, at most 61 pieces a page")
         if ss and "strips" in ss[0]:
             check(all(held(s, 100) and s["way"] == "2" for s in ss),
                   "play: the pages read back hold their pieces and are the ones scanned")
             pp = lines(img, "play", "pause")[::2]     # each game: the pause, then Quit's
-            check(len(pp) == 2 and all(int(p["frames"]) < int(s["frames"]) and p["way"] == "2"
+            check(len(pp) == 3 and all(int(p["frames"]) < int(s["frames"]) and p["way"] == "2"
                                        for p, s in zip(pp, ss)), "play: a line of its own at the pause")
         for s in ss:
             sc.log(" ".join("%s=%s" % (k, s.get(k)) for k in

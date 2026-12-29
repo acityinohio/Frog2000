@@ -1862,7 +1862,9 @@ def t_card(ck):
     def mksd(name, jobs_dir, extra=None):
         e = dict(os.environ)
         e.pop("BENCH_EXTRA", None)
-        e.update({"FROG2000_OUT": OUT, "MKSD_LOG": d + "/%s.log" % name})
+        # the baselines as bench/build.sh leaves them: copied, or rebuilt when
+        # nobody has the binaries of before Frog2000 (build/baseline)
+        e.update({"FROG2000_OUT": OUT, "MKSD_LOG": d + "/%s.log" % name, "BENCH_BASELINE_DIR": DEVDIR})
         e.update(extra or {})
         cmd = [FROG2000 + "/tools/mksd.sh", "--dev", "--partial", "--no-zip", "--asd", d + "/none.asd",
                "--fallback", d + "/none-fallback.asd", "--players", d + "/players",

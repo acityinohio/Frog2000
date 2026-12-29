@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  *
- * sndtest.c: host unit tests of the player's audio helpers (docs/design.md 6.5,
- * round 4): the resampler, the rate control under synthetic clocks, the
+ * sndtest.c: host unit tests of the player's audio helpers (docs/design.md
+ * 6.5): the resampler, the rate control under synthetic clocks, the
  * Sound choice file, the `health` parser, the rate policy, the picker's
  * clip, the health log, the stream's stop threshold (at the boundary) and
  * the menu tick (its sound, and its stream under random input and faults).
@@ -180,7 +180,7 @@ struct sim {
 	double hold_at, hold_s;   /* the sink does not drain (driver repair) */
 	double notice_s;          /* the player sees the repair this late */
 	double jump_at;           /* the pointer jumps ahead: the queue falls to 20 ms */
-	double deficit_at;        /* round 5: the queue loses 100 ms once (a gap) */
+	double deficit_at;        /* the queue loses 100 ms once (a gap) */
 	double secs;
 	/* results */
 	double min_delay_ms, max_delay_ms, end_delay_ms, max_dev, end_dev, max_step_per_s;
@@ -469,7 +469,7 @@ static void t_ratectl(void)
 	CHECK(s.post_sustains == 0, "jump+repair: %u repeat blocks after the reseed",
 	      s.post_sustains);
 
-	/* round 5: a 100 ms deficit at full speed (above the low mark) is
+	/* a 100 ms deficit at full speed (above the low mark) is
 	 * made up within +-1 % (the refill regime), not at -3.1/+5 % */
 	cur = "ratectl-deficit";
 	memset(&s, 0, sizeof(s));
@@ -483,7 +483,7 @@ static void t_ratectl(void)
 	CHECK(fabs(s.end_delay_ms - 176) < 20, "deficit: delay %.0f ms at the end",
 	      s.end_delay_ms);
 
-	/* round 5: a core at 99.5 % stays within 1 % of pitch */
+	/* a core at 99.5 % stays within 1 % of pitch */
 	cur = "ratectl-slow99.5";
 	memset(&s, 0, sizeof(s));
 	s.speed = 0.995;
@@ -694,7 +694,7 @@ static void t_log(void)
 	}
 }
 
-/* ---- the stream's software parameters (P2 of the round-4 integration) ----
+/* ---- the stream's software parameters ----
  * The player never wants the engine stopped for being late: the stop and
  * start thresholds go to the boundary the kernel reported, the last
  * SW_PARAMS the stream gets.  A fake ioctl layer records them. */
@@ -763,7 +763,7 @@ static void t_pcm(void)
 	frog_snd_set_io(NULL);
 }
 
-/* ---- round 5: DC blocker and limiter ---- */
+/* ---- DC blocker and limiter ---- */
 
 static void t_dc(void)
 {

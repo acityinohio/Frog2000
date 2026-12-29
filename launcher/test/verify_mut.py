@@ -5,8 +5,9 @@
 The launcher verifier's own mutation checks (independent of mutations.py's
 list): each mutation breaks one docs/design.md §5 rule in a private copy of the
 sources, the copy is built like mutations.py builds its mutants (host
-FROG_HOST launcher against $OUT/launcher/fx/lib), and the named run.py
-test must FAIL.  Logs in $OUT/launcher/vmut/<name>/.
+FROG_HOST launcher against $OUT/launcher/fx/lib), and the named test must
+FAIL: a test of run.py, or with "adv:" in front one of verify_adv.py.
+Logs in $OUT/launcher/vmut/<name>/.
 """
 import os
 import shutil
@@ -22,13 +23,24 @@ MUTS = [
     ("always_dirty", "main.c", "\t\tupdate();\n\t\tdraw();", "\t\tupdate();\n\t\tL.dirty |= D_ALL;\n\t\tdraw();",
      ["systems"]),
     ("uidat_index_only", "main.c", "\tif (want[0] || hash) {", "\tif (0 && want[0]) {", ["persist"]),
-    ("prefetch_burst", "main.c", "\t\tif (i == L.sel)\n\t\t\tL.dirty |= D_ART;\n\t\treturn 1;\n",
-     "\t\tif (i == L.sel)\n\t\t\tL.dirty |= D_ART;\n", ["art"]),
+    ("prefetch_burst", "main.c", "\t\tif (art_load(i, allow_file)) {\n\t\t\tif (i == L.sel)\n\t\t\t\tL.dirty |= D_ART;\n\t\t\treturn 1;\n",
+     "\t\tif (art_load(i, allow_file)) {\n\t\t\tif (i == L.sel)\n\t\t\t\tL.dirty |= D_ART;\n\t\t\tcontinue;\n", ["art"]),
     ("art_folder_case", "games.c", 'strcasecmp(name, "art") == 0', 'strcmp(name, "art") == 0', ["artshots"]),
     ("no_loading_present", "main.c", "\tui_loading(&cv, title, name);\n\tpresent_rows(0, FROG_SCREEN_H);\n",
      "\tui_loading(&cv, title, name);\n", ["launch"]),
     ("batt_seed_zero", "main.c", '"--batt=%u", (unsigned)frog_batt_seed(&L.batt)', '"--batt=%u", 0u', ["launch"]),
     ("sdfail_ignored", "main.c", "\tif (access(L_SD_FAIL_FLAG, F_OK) == 0) {", "\tif (0) {", ["screens"]),
+    # the same for verify_adv.py
+    ("page_up_no_clamp", "main.c", "L.sel = L.sel >= L_LIST_ROWS ? L.sel - L_LIST_ROWS : 0;",
+     "L.sel = L.sel >= L_LIST_ROWS ? L.sel - L_LIST_ROWS : L.sel;", ["adv:big"]),
+    ("art_folder_name", "games.c", 'strcasecmp(name, "art") == 0', 'strcasecmp(name, "artwork") == 0', ["adv:macos"]),
+    ("too_big_is_loaded", "art.c", "\tn_decodes++;\n\tif (r)\n\t\treturn r;\n\tslots[victim].id = id;\n"
+     "\tslots[victim].used = ++clock_stamp;\n\treturn 0;\n}\n\nvoid art_stats",
+     "\tn_decodes++;\n\tif (r && r != -E2BIG)\n\t\treturn r;\n\tslots[victim].id = id;\n"
+     "\tslots[victim].used = ++clock_stamp;\n\treturn 0;\n}\n\nvoid art_stats", ["adv:art"]),
+    ("tmp_shallow", "games.c", "\t\t\t\tif (depth < 8)\n", "\t\t\t\tif (depth < 4)\n", ["adv:tmp"]),
+    ("tmp_follows_links", "games.c", "\t\t\tif (lstat(path, &st) < 0)\n\t\t\t\tcontinue;\n\t\t\tif (S_ISDIR(st.st_mode)) {\n\t\t\t\tif (depth",
+     "\t\t\tif (stat(path, &st) < 0)\n\t\t\t\tcontinue;\n\t\t\tif (S_ISDIR(st.st_mode)) {\n\t\t\t\tif (depth", ["adv:tmp"]),
 ]
 
 
@@ -58,8 +70,12 @@ def main():
         if not exe:
             print("mutation %s: BROKEN (does not build)" % name)
             continue
-        r = subprocess.run([sys.executable, os.path.join(HERE, "run.py"), "--mode", "host", "--mutant",
-                            "--launcher", exe] + tests, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if tests[0].startswith("adv:"):
+            cmd = ["verify_adv.py", "--mode", "host", "--launcher", exe] + [t[4:] for t in tests]
+        else:
+            cmd = ["run.py", "--mode", "host", "--mutant", "--launcher", exe] + tests
+        r = subprocess.run([sys.executable, os.path.join(HERE, cmd[0])] + cmd[1:], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT)
         out = r.stdout.decode("utf-8", "replace")
         open(os.path.join(mdir, "run.log"), "w").write(out)
         fails = [ln[7:].strip() for ln in out.splitlines() if ln.startswith("  FAIL ")]

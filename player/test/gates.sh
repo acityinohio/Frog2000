@@ -16,7 +16,7 @@
 #   6. the diff report against the frontend's main.c (test/diffcheck.py)
 #   7. with --mutants: the mutations (test/mutations.sh, superfx_test.py's)
 # Sequential (one large compile at a time); logs in $OUT/player/gates/.
-# Exit 0 when every gate passes.
+# Exit 0 when no gate failed; a skipped one is named and counted.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 PLAYER=$(cd "$HERE/.." && pwd)
@@ -26,10 +26,14 @@ export OUT
 D=$OUT/player
 G=$D/gates
 CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast"
-status=0
+status=0 skipped=0
 
-gate() { # gate NAME RC
-	if [ "$2" -eq 0 ]; then echo "GATE PASS  $1"; else echo "GATE FAIL  $1"; status=1; fi
+gate() { # gate NAME RC (77: the test says SKIP and what is missing)
+	case $2 in
+	0) echo "GATE PASS  $1" ;;
+	77) echo "GATE SKIP  $1"; skipped=$((skipped + 1)) ;;
+	*) echo "GATE FAIL  $1"; status=1 ;;
+	esac
 }
 
 CLEAN=1 MUT=
@@ -95,7 +99,7 @@ gate "test helpers: tools, headless frogbench x6" $rc
 # 5. qemu-user scenarios
 python3 "$HERE/run.py" --quiet > "$G/run.log" 2>&1
 rc=$?
-grep -E '^(FAIL|info)|checks' "$G/run.log"
+grep -E '^(FAIL|SKIP|info)|checks' "$G/run.log"
 gate "qemu-user scenarios, 6 cores" $rc
 
 # 5b. render-skip reaches the core (AUDIO_VIDEO_ENABLE answer), 3 cores
@@ -104,7 +108,7 @@ rc=$?
 cat "$G/av_enable.log"
 gate "AV_ENABLE: skipped frames make no video callback (quicknes, picodrive, snes9x2005, pce_fast)" $rc
 
-# 5c. audio rate control under speed changes (round 4, snes9x2005)
+# 5c. audio rate control under speed changes (snes9x2005)
 python3 -B "$HERE/superfx_test.py" $MUT > "$G/superfx.log" 2>&1
 rc=$?
 grep -E '^ *FAIL|SURVIVED|checks' "$G/superfx.log"
@@ -129,5 +133,7 @@ if [ -n "$MUT" ]; then
 	gate "mutations caught" $rc
 fi
 
-[ $status -eq 0 ] && echo "player gates: PASS" || echo "player gates: FAIL"
+[ $status -eq 0 ] && r=PASS || r=FAIL
+[ $skipped -eq 0 ] || r="$r ($skipped skipped)"
+echo "player gates: $r"
 exit $status

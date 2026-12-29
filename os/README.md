@@ -336,9 +336,10 @@ Options:
 | `--debug-initramfs` | add `/etc/frog2000-debug`, so markers are on from boot (test images only) |
 | `--name=NAME` / `--out=FILE` | write a test image to `$OUT/os/test/NAME/bisrv.asd` or FILE |
 | `--without-patch=NNNN` | leave out one patch (test images only); builds in `$OUT/kernel-src-VARIANT-without-NNNN` and `$OUT/kernel-VARIANT-without-NNNN`, never in the production kernel directories |
+| `--extra-patch=FILE` | apply one more patch after the others: a fault made on purpose (test images only); directories of its own in the same way, `...-with-NAME` |
 | `--kernel-only` | stop after vmlinux |
 
-A custom init or screen, `--debug-initramfs` and `--without-patch` cannot
+A custom init or screen, `--debug-initramfs`, `--without-patch` and `--extra-patch` cannot
 overwrite a production path; they need `--name` or `--out`.
 
 Check an image:

@@ -17,9 +17,15 @@
 #   m4..m6 abcheck abcheck_test.py against mutated copies of abcheck.py:
 #                  plain seq comparison (no wrap), payload CRC ignored,
 #                  header CRC ignored
-# Mutant of the screen code on the host (a sed copy of lib/src/frog_screen.c):
+# Mutants of the screen code on the host (a sed copy of lib/src/frog_screen.c or
+# lib/include/frog_screen.h):
 #   m33 follow-stale  the search for the stream's edge keeps what it struck out
 #                  before a second slip -> follow-host.sh slips: slips in a row
+#   m37 follow-norow  no stream for the PC Engine's rate -> follow-host.sh rates
+#   m38 follow-row   ... one with a line too many
+#   m39 follow-near  the limit as it was before the PC Engine, 60 ppm: its core's
+#                  rounded rate finds no stream
+#   m40 follow-wide  a limit so wide that a game gets another machine's rate
 # Product mutations (one component of the image under test changed, the
 # rest byte-identical; made with tools/asdvariant.py):
 #   m7 init-reapdisarm   frog2000-init without the WDT0 disarm after the
@@ -83,7 +89,7 @@
 #                        [noscreen]: a 2 s splash hold nobody can see
 #   m30 launcher-noredraw  the launcher draws only the header after a game
 #                        -> s17: the list is not as before the launch
-#   m38 launcher-idwait  the launcher waits in its main loop until the identity
+#   m43 launcher-idwait  the launcher waits in its main loop until the identity
 #                        cache is written -> s30: taps are lost
 # Kernel mutants (os/build.sh --without-patch=NNNN --placeholder: the
 # same sources minus one Frog2000 patch, in their own kernel directories, so
@@ -95,8 +101,14 @@
 #   m19 kernel-no0005    vfat rename writes the target entry before it
 #                        removes the source (real launcher) -> s12_powercut
 #                        midwrite: a cut leaves two entries sharing clusters
-#   m37 kernel-no0015    breadcrumbs in the system call path, as in frog2k ->
+#   m44 kernel-no0015    breadcrumbs in the system call path, as in frog2k ->
 #                        os-stray: 1 and 0 at 0x80401090 or 0x80401018
+# Sound driver mutants (one kernel with two sed edits of the driver that
+# os/patches/0007 makes, os/build.sh --extra-patch):
+#   m41 snd-dacblip      0x84 goes to DAC byte 2 at every wake, 0 right after
+#                        it -> s18 gm7: not the recorded writes
+#   m42 snd-earlier      the test set-up "earlier" sets SND0+0x58 bit 16
+#                        -> s19 equiv: not frog2k-linux's registers
 # Player mutants (sed copies of player/, built with player/build.sh for gambatte
 # and quicknes, device links only; the image is the plain one):
 #   m31 player-nomissing  a piece that shows the newest frame instead of its own
@@ -113,8 +125,8 @@
 # differs from the shipped init by its sed line only.
 # A run whose boot hits the kernel's eret livelock (frogqemu diagnose:
 # "ERET LIVELOCK"; see qemu/probe_bootloop.py) is rerun once and marked.
-# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19 out (they need two kernel
-# builds); they then count as NOT-RUN, which fails the run.
+# FROG2000_SKIP_KERNEL_MUTANTS=1 leaves m14/m15/m19/m44 and m41/m42 out (they need
+# kernel builds); they then count as NOT-RUN, which fails the run.
 # Results: $OUT/test/mutations.txt.  Exit 0 when every mutation that ran
 # was caught, the control holds, and every required mutation ran.
 set -u
@@ -195,29 +207,36 @@ abmut m4-seqwrap 's/^    return d != 0 and d < (1 << 63)$/    return a > b/'
 abmut m5-paycrc 's/^        x\["payload_crc_ok"\] = got == x\["crc"\]$/        x["payload_crc_ok"] = True/'
 abmut m6-hdrcrc 's/^    if want != got:$/    if False:/'
 
-flmut() { # name sed-expression
+flmut() { # name sed-expression [part of the test, reason, header instead of frog_screen.c]
+	f=${5:-lib/src/frog_screen.c}
 	want "$1" || return 0
 	d=$OUT/test/mut-follow/$1
 	rm -rf "$d"
 	mkdir -p "$d/test"
 	cp -r "$FROG2000/lib" "$FROG2000/player" "$d/"
 	cp "$HERE/follow-host.sh" "$d/test/"
-	sed "$2" "$FROG2000/lib/src/frog_screen.c" >"$d/lib/src/frog_screen.c"
-	if cmp -s "$FROG2000/lib/src/frog_screen.c" "$d/lib/src/frog_screen.c"; then
-		echo "MUTATION $1 sed did not change frog_screen.c" | tee -a "$SUMMARY"
+	sed "$2" "$FROG2000/$f" >"$d/$f"
+	if cmp -s "$FROG2000/$f" "$d/$f"; then
+		echo "MUTATION $1 sed did not change ${f##*/}" | tee -a "$SUMMARY"
 		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
 		return 0
 	fi
-	mut "$1" 1 '^  FAIL: slip' env FROG2000="$d" FROG2000_OUT="$d/out" sh "$d/test/follow-host.sh" slips
+	mut "$1" 1 "^  FAIL: ${4:-slip}" env FROG2000="$d" FROG2000_OUT="$d/out" sh "$d/test/follow-host.sh" "${3:-slips}"
 }
 flmut m33-follow-stale 's/^\t\tmemset(fo_may, 1, sizeof(fo_may));$/\t\t(void)0; \/* MUTANT *\//'
+flmut m37-follow-norow 's/^\t\t{ 490, 307 }, .*$/\t\t\/* MUTANT *\//' rates 'PCE 256x240: no total'
+flmut m38-follow-row 's/^\t\t{ 490, 307 },/\t\t{ 490, 308 }, \/* MUTANT *\//' rates 'PCE 256x240: no total'
+flmut m39-follow-near 's/^#define FROG_SCREEN_FOLLOW_PPM 150$/#define FROG_SCREEN_FOLLOW_PPM 60 \/* MUTANT *\//' \
+	rates 'PCE 256x240: no total' lib/include/frog_screen.h
+flmut m40-follow-wide 's/^#define FROG_SCREEN_FOLLOW_PPM 150$/#define FROG_SCREEN_FOLLOW_PPM 1500 \/* MUTANT *\//' \
+	rates 'a rate of nobody matched' lib/include/frog_screen.h
 
 # ---- product mutations -------------------------------------------------------
 PRODUCT="m7-init-reapdisarm m8-init-nodisarm m9-init-nolazytime m10-dev-nofb m11-init-wnohang
 m12-init-errbacklight m13-init-sdflag m16-init-sdgrace m17-screen-frog2k m18-screen-litboot
 m20-init-latecard m21-init-sddeadline m22-launcher-nohold m23-launcher-holdalways m24-init-noerrhold
 m25-launcher-nolitfallback m26-init-nobootrecord m27-launcher-logalways m28-launcher-logcreate
-m29-launcher-nohandoff m30-launcher-noredraw m38-launcher-idwait"
+m29-launcher-nohandoff m30-launcher-noredraw m43-launcher-idwait"
 any_product=0
 for n in $PRODUCT; do want "$n" && any_product=1; done
 if [ "$any_product" = 1 ] && [ ! -f "$ASD" ]; then
@@ -391,11 +410,11 @@ elif [ "$any_product" = 1 ]; then
 			env FROG2000_ASD="$MUT/m30-launcher-noredraw.asd" FROG2000_LAUNCHER="$MUT/m30-launcher-noredraw" \
 			FROG2000_NAME_SUFFIX=-mut-m30 S17_SYSTEMS=gba S17_BENCH=0 S17_LEGACY=0 S17_STALL=0 python3 "$HERE/qemu/s17_display.py"
 	fi
-	if want m38-launcher-idwait &&
-		lmut m38-launcher-idwait 's/^\tr = ident_flush(L\.list);.*$/\tr = ident_flush(L.list); (void)ident_write_wait(); \/* MUTANT *\//'; then
-		mut m38-launcher-idwait 1 'none of [0-9]+ taps is lost \([1-9]' \
-			env FROG2000_ASD="$MUT/m38-launcher-idwait.asd" FROG2000_LAUNCHER="$MUT/m38-launcher-idwait" \
-			FROG2000_NAME_SUFFIX=-mut-m38 FROG2000_MENUKEYS_CASES=leave python3 "$HERE/qemu/s30_menukeys.py"
+	if want m43-launcher-idwait &&
+		lmut m43-launcher-idwait 's/^\tr = ident_flush(L\.list);.*$/\tr = ident_flush(L.list); (void)ident_write_wait(); \/* MUTANT *\//'; then
+		mut m43-launcher-idwait 1 'none of [0-9]+ taps is lost \([1-9]' \
+			env FROG2000_ASD="$MUT/m43-launcher-idwait.asd" FROG2000_LAUNCHER="$MUT/m43-launcher-idwait" \
+			FROG2000_NAME_SUFFIX=-mut-m43 FROG2000_MENUKEYS_CASES=leave python3 "$HERE/qemu/s30_menukeys.py"
 	fi
 	if want m10-dev-nofb; then
 		if python3 "$FROG2000/tools/asdvariant.py" variant "$ASD" "$MUT/m10-dev-nofb.asd" --rm /dev/fb0 \
@@ -465,7 +484,7 @@ kmut() { # name patch-number reason check-args...
 mkdir -p "$MUT"
 kmut m14-kernel-no0001 0001 'FAIL no SD card poll \(CMD13\)' idle --idle-s 40 --expect-poll-stop yes
 kmut m15-kernel-pre0003 0003 'FAIL no kfault progress' kfault --stall-s 150
-kmut m37-kernel-no0015 0015 'FAIL no word changed by somebody else' stray
+kmut m44-kernel-no0015 0015 'FAIL no word changed by somebody else' stray
 # m19 needs the real launcher (its identity-cache writes): no --placeholder.
 if want m19-kernel-no0005; then
 	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then
@@ -478,6 +497,40 @@ if want m19-kernel-no0005; then
 	else
 		printf 'MUTATION %-18s %-8s %s\n' m19-kernel-no0005 NOT-RUN "kernel mutant does not build: $MUT/m19-kernel-no0005.build.log" | tee -a "$SUMMARY"
 		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+	fi
+fi
+
+# m41, m42: one image; each edit is seen by one test only.
+if want m41-snd-dacblip || want m42-snd-earlier; then
+	d=$MUT/snd; rm -rf "$d"; mkdir -p "$d/a/sound/drivers" "$d/b/sound/drivers"
+	f=sound/drivers/sf2000-pcm.c why="the driver's source is not there, or the sed lines do not fit it"
+	if [ -n "${FROG2000_SKIP_KERNEL_MUTANTS:-}" ]; then
+		why="FROG2000_SKIP_KERNEL_MUTANTS set"
+	elif cp "$OUT/kernel-src/$f" "$d/a/$f" &&
+		sed -e 's/^\tif (b2 & ~0x84)$/\tif (1) \/* MUTANT *\//' \
+			-e 's/^\t\tchip->base_ctl58);$/\t\tchip->base_ctl58 | BIT(16)); \/* MUTANT *\//' "$d/a/$f" >"$d/b/$f" &&
+		[ "$(grep -c MUTANT "$d/b/$f")" = 2 ]; then
+		(cd "$d" && diff -u "a/$f" "b/$f") >"$d/snd-mutant.patch"
+		if OUT=$OUT "$FROG2000/os/build.sh" --name=mut-snd --extra-patch="$d/snd-mutant.patch" --placeholder \
+			>"$MUT/snd.build.log" 2>&1; then
+			why=
+		else
+			why="kernel mutant does not build: $MUT/snd.build.log"
+		fi
+	fi
+	if [ -z "$why" ]; then
+		mut m41-snd-dacblip 1 'FAILED: gm7: writes and register words' env \
+			FROG2000_SND_ASD="$OUT/os/test/mut-snd/bisrv.asd" \
+			python3 "$HERE/qemu/s18_sndmodel.py" --only gm7 --name mut-m41-s18
+		mut m42-snd-earlier 1 'BAD equiv earlier at o: c58=' env \
+			FROG2000_SND_ASD="$OUT/os/test/mut-snd/bisrv.asd" \
+			python3 "$HERE/qemu/s19_sndsurvive.py" --only equiv --name mut-m42-s19
+	else
+		for m in m41-snd-dacblip m42-snd-earlier; do
+			want "$m" || continue
+			printf 'MUTATION %-18s %-8s %s\n' "$m" NOT-RUN "$why" | tee -a "$SUMMARY"
+			notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+		done
 	fi
 fi
 

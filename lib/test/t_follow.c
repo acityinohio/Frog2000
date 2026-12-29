@@ -580,7 +580,10 @@ int main(int argc, char **argv)
 {
 	/* the native sizes only set the rate: every page is 320 x 240 */
 	static const struct { const char *nm; double fps; } S[] = {
-		{ "GB 160x144", 59.7275 }, { "GBA 240x160", 59.7275 }, { "SNES 256x224", 59.9227 }, { "MD 320x224", 59.9227 }, { "NES 256x240", 60.0988 } };
+		{ "GB 160x144", 59.7275 }, { "GBA 240x160", 59.7275 }, { "SNES 256x224", 59.9227 }, { "MD 320x224", 59.9227 }, { "NES 256x240", 60.0988 },
+		{ "PCE 256x240", 59.82 } };
+	/* its core rounds the PC Engine's rate: 21.477 MHz, 1365 x 263 */
+	const double pce = 315e6 / 88 * 6 / (1365 * 263);
 	unsigned i, d;
 	struct res r;
 
@@ -613,19 +616,23 @@ int main(int argc, char **argv)
 			}
 		return 0;
 	}
-	if (argc > 1) goto fox;
+	if (argc > 1 && strcmp(argv[1], "rates")) goto fox;
 	for (i = 0; i < sizeof(S) / sizeof(S[0]); i++) {
+		const int own = i != 5;
 		unsigned h, v;
 
 		CHECK(frog_screen_follow_total(S[i].fps, &h, &v) == 0 && h >= 444 && v >= 304 &&
-		      fabs(9e6 / (h * v * S[i].fps) - 1) < 20e-6, "%s: no total", S[i].nm);
+		      fabs(9e6 / (h * v * (own ? S[i].fps : pce)) - 1) < (own ? 20e-6 : 41e-6), "%s: no total", S[i].nm);
 	}
 	{
 		unsigned h, v;
 
 		CHECK(frog_screen_follow_total(60.0, &h, &v) == 0, "60 Hz");
 		CHECK(frog_screen_follow_total(50.0, &h, &v) < 0, "50 Hz matched");
+		/* between two rows: no game gets another machine's rate */
+		CHECK(frog_screen_follow_total(59.85, &h, &v) < 0 && frog_screen_follow_total(59.96, &h, &v) < 0, "a rate of nobody matched");
 	}
+	if (argc > 1 && !strcmp(argv[1], "rates")) return printf("%s\n", fails ? "FAILED" : "ok"), fails != 0;
 	/* every pixel of every 7th refresh, the panel drifting either way */
 	for (i = 0; i < sizeof(S) / sizeof(S[0]); i++)
 		for (d = 0; d < 2; d++) {

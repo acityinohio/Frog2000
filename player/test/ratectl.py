@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 """player/test/ratectl.py: the audio rate control (lib frog_resample.c
 frog_ratectl via player.c audio_refill_sustain, docs/design.md §6.5) under speed
-transitions.  Since round 4 the stream runs at 44.1 kHz (Standard) and the
-queue bounds are in ms (target 176 ms, dead band +-15 ms; the round-3 frame
-bounds 7900 and 7000 at 32 kHz are 247 and 219 ms).
+transitions.  The stream runs at 44.1 kHz (Standard) and the
+queue bounds are in ms (target 176 ms, dead band +-15 ms; 247 and 219 ms
+are 7900 and 7000 frames at the earlier 32 kHz).
 
 Runs the qemu FROG_HOST player in normal play with the pacing model
 (FROG_HOST_PACE, host/host_io.c: the virtual clock advances by a per-frame
@@ -41,7 +41,9 @@ trace (render cost = skip cost, so a slow frame cannot be skipped away):
             the player retries within a second and then plays normally.
 
 usage: ratectl.py [--player PATH] [--rom ROM] [--only NAME] [--keep DIR]
-Exit 0 when every check passes.  Takes about half a minute (gothicvania).
+Exit 0 when every check passes, 77 (SKIP) when the game, the player or
+qemu-user is missing.  Takes about half a minute (gothicvania, from
+$FROG2000_ROMS/snes, default build/roms/snes).
 """
 import argparse
 import os
@@ -54,7 +56,7 @@ FROG2000 = os.environ.get("FROG2000", os.path.dirname(os.path.dirname(os.path.di
 SCR = FROG2000 + "/build"
 OUT = os.environ.get("OUT") or os.environ.get("FROG2000_OUT") or SCR + "/out"
 QEMU = os.environ.get("FROG2000_QEMU_USER", SCR + "/in/qemu-user/inst/bin/qemu-mipsel")
-ROM = SCR + "/roms/snes/gothicvania.sfc"
+ROM = os.environ.get("FROG2000_ROMS", SCR + "/roms") + "/snes/gothicvania.sfc"
 FPS = 60.0988
 FRAME_MS = 1000.0 / FPS
 
@@ -140,7 +142,7 @@ def summary(rows, a, b):
     nom = w[0]["nominal"]
     return {"n": len(w), "rate_min": min(r["rate"] for r in w), "rate_max": max(r["rate"] for r in w),
             "dmin": min(r["delay"] for r in w), "dmax": max(r["delay"] for r in w),
-            # the queue in ms at the stream's rate (44.1 kHz since round 4)
+            # the queue in ms at the stream's rate (44.1 kHz)
             "msmin": min(r["delay"] for r in w) * 1000.0 / nom,
             "msmax": max(r["delay"] for r in w) * 1000.0 / nom,
             "pmin": pct(min(r["rate"] for r in w), nom), "pmax": pct(max(r["rate"] for r in w), nom),
@@ -160,6 +162,11 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--keep")
     a = ap.parse_args()
+    for path, how in ((QEMU, "tools/fetch.sh --qemu"), (a.rom, "tools/fetch.sh --tests"),
+                      (a.player, "sh player/build.sh snes9x2005")):
+        if not os.path.exists(path):
+            print("ratectl: SKIP no %s (get it with: %s)" % (path, how))
+            return 77
     ck = Check()
     slow96 = FRAME_MS / 0.96
 
@@ -226,7 +233,7 @@ def main():
         s = summary(rows, 600, 1800)
         print("slow83:", fmt(s), "underruns", under, "sustain", sus)
         ck.ok(under == 0 and sus > 0, "83% speed: sustained, never empty", (under, sus))
-        # round 5: the refill fires at the 72 ms low mark (a delay reading
+        # the refill fires at the 72 ms low mark (a delay reading
         # can sit a frame's worth under it, never far below)
         ck.ok(s["msmin"] >= 55, "83% speed: refilled at the 72 ms low mark (delay >= 55 ms)",
               fmt(s))
