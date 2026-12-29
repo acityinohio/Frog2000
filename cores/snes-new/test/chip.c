@@ -25,7 +25,7 @@ typedef struct {
 	uint8_t ram[2048];
 } test_t;
 #define T ((test_t *)(void *)sn.chip)
-unsigned chip_test_runs, chip_test_loaded;
+unsigned chip_test_runs, chip_test_loaded, chip_test_wrong;	/* the last: run() came before the moment, or that still waits */
 int chip_test_cannot;
 
 static int begin(void)
@@ -57,6 +57,8 @@ static void moment(uint32_t from)	/* the end of the task, or with 64 every 4096 
 static void run(uint32_t until)
 {
 	chip_test_runs++;
+	if (T->busy && !(T->does & 128))
+		chip_test_wrong += sn.chip_waits == ((int32_t)(until - sn.chip_at) >= 0);
 	if (T->busy && (int32_t)(until - T->ends) >= 0) {
 		to(T->ends);
 		T->busy = 0;
@@ -141,7 +143,7 @@ static void write(uint32_t a, uint8_t v)
 			snes_map_part(0x400000, 0x41ffff);
 		break;
 	case 4:
-		T->bank = v & 7;
+		T->bank = v & 7 ? v & 7 : 1;		/* 0 is the program itself: at 8100 it would go on in the middle of something */
 		snes_map_part(0x088000, 0x08ffff);
 		snes_map_part(0x888000, 0x88ffff);
 		break;
