@@ -667,7 +667,7 @@ void frog_sram_frame(uint64_t frame, uint64_t now_us, int cutoff, unsigned edges
 		frog_mark("sram dirty frame=%llu", (unsigned long long)S.dirty_since);
 	}
 	if (frame - S.last_change_frame >= FROG_SRAM_QUIET_FRAMES ||
-			frame - S.dirty_since >= FROG_SRAM_BUSY_FRAMES) {
+			0) {
 		const char *why = frame - S.last_change_frame >= FROG_SRAM_QUIET_FRAMES ?
 			"quiet" : "busy";
 
