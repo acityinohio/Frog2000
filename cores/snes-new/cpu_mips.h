@@ -222,14 +222,7 @@ static struct {
 static uint32_t wai_at;			/* the last WAI that the assembly has left to C */
 
 static struct dry_chip chip_said;	/* a place is 0 if there is none: 00:0000 is never the chip's */
-enum { SOUND = 1, THE_CHIP = 2, BLANK = 4 };
-/* so long 4212 stays as it is */
-static int32_t blank_stays(void)
-{
-	if (sn.joy_busy || (sn.nmitimen & 1 && sn.v == vblank_line() && sn.h <= H_JOY))
-		return 0;
-	return sn.h < H_OVER ? until(sn.v, H_OVER) : sn.h < H_BLANK ? until(sn.v, H_BLANK) : until(sn.v + 1, H_OVER);
-}
+enum { SOUND = 1, THE_CHIP = 2 };
 /* A round takes so many clocks: how many rounds, in clocks, until something can be different?  whose: whom it asks.
  * sn is up to date, and st.cy may be another one afterwards: a chip can put off its moment */
 static int32_t rounds(int32_t round, int whose)
@@ -250,9 +243,7 @@ static int32_t rounds(int32_t round, int whose)
 	/* this last: it runs ahead for so long, and nobody may say anything to it in that time */
 	if (whose & SOUND)
 		n = least(n, (int32_t)apu_silent((uint32_t)least(most, n)));
-	if (whose & BLANK)
-		most = least(most, blank_stays());
-	if (whose & (SOUND | THE_CHIP)) {		/* that is time with the pauses for the memory; they are at clock 532 or later */
+	if (whose) {					/* that is time with the pauses for the memory; they are at clock 532 or later */
 		int32_t end = sn.h + n;
 
 		most = least(most, n - 40 * ((end >= 532 ? (end - 532) / 1360 + 1 : 0) - (sn.h >= sn.refresh)));
@@ -273,15 +264,15 @@ static uint32_t second(uint32_t a) { return (a + 1) & 0xffffff; }
  * and again, many rounds are over at once. */
 static void waits(uint32_t a, unsigned n, const uint8_t *got)
 {
-	int sound = (a & 0xffc0) == 0x2140, blank = !(a & 0x400000) && (a & 0xffff) == 0x4212, the_chip = !sound && !blank && (a & 0xffff) != 0x4210;
+	int sound = (a & 0xffc0) == 0x2140, the_chip = !sound && (a & 0xffff) != 0x4210;
 	int32_t round, over = 0;
 
-	if (sound ? got[0] != sn.apu.out[a & 3] : blank && (got[0] ^ cpu_reg_read(0x4212)) & 0xc1)
+	if (sound && got[0] != sn.apu.out[a & 3])
 		asked.again = 0;			/* it will be another value the next time */
 	else if ((n == 1 || clocks(a) == clocks(second(a))) && (round = (int32_t)raw_round(&st, (const uint8_t *)(uintptr_t)st.pc, got[0] | (n == 2 ? (uint32_t)got[1] << 8 : 0), clocks(a))) != 0) {
 		for (chip_said.n = 0; the_chip && chip_said.n < n; chip_said.n++)
 			chip_said.used[chip_said.n] = (chip_byte_t){ a + chip_said.n, got[chip_said.n] };
-		over = rounds(round, the_chip ? THE_CHIP : blank ? BLANK : sound);
+		over = rounds(round, the_chip ? THE_CHIP : sound);
 	} else if (st.pc > asked.pc)
 		;
 	else if (asked.not_now)
@@ -540,7 +531,7 @@ static uint32_t in(uint32_t a, unsigned n)
 		}
 		if (!new_map)
 			waits(a, n, none + to);
-	} else if (!(a & 0x400000) && ((a & 0xffc0) == 0x2140 || (a & 0xffff) == 0x4210 || (a & 0xffff) == 0x4212))
+	} else if (!(a & 0x400000) && ((a & 0xffc0) == 0x2140 || (a & 0xffff) == 0x4210))
 		waits(a, n, none + to);
 	return (uint32_t)(uintptr_t)none;	/* and no clocks: they are counted already */
 }
