@@ -136,6 +136,8 @@ static int32_t quiet_but(int irq, int the_chip)
 	int end = (int)vblank_line();
 	int32_t n;
 
+	if (sn.frame_done)			/* an instruction with a long DMA can end well after the start of line 225 */
+		return 0;
 	if (!sn.vblank) {
 		if (!sn.v && sn.h <= H_HDMA_INIT)
 			return 0;
