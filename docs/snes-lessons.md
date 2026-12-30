@@ -436,7 +436,7 @@ They compare two ways of the same core. Another core may show something else the
 - `spcfuzz-*` and `spc` show a sum of what stood in the sound ports at the moment of each read, so there every cycle of both processors counts. In `spcfuzz-*v2` the sound processor stops for good after a while, and from then on the present core shows random numbers.
 - `cputorture-*` and `spcsync-*` show nothing, neither a picture nor a sound. They are for comparing two traces.
 - `gsustale` relies on what the chip happens to keep between two jobs, `gsu-span` changes its own code while it runs.
-- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. If the new core is to have that command, this program can only say whether it does the same as the present core.
+- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. So this program can only say whether a core does the same as the present one. The new core does ([dsp1.md](../cores/snes-new/chips/dsp1.md)).
 - `speedhack` uses two opcodes that do something else on a console: DB stops the processor until a reset, 42 does nothing.
 
 ## What not to compare with the present core

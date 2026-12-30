@@ -40,11 +40,17 @@ No source of an emulator, and no program or table out of the chip.
 | 79,000 different questions that Super Mario Kart asked in menus and a race | all the same |
 | Super Mario Kart, 2,000 pictures with buttons pressed, the core for the console's processor (qemu) beside the simple one | the same bytes |
 | Super Mario Kart without buttons, with a chip that needs no time | 1,980 pictures the same as in the present core; then a race begins, see below |
+| `c-race1`, `c-race2`: our own road of mode 7, 1,000 pictures, the row of different pictures | from the second on all the same as in the present core (494 and 599 of them); 12 dots of the first differ, see below |
+| `dsp1state`, `dsp1raster`: our own programs that show a running sum of the answers as a colour | each colour that the present core shows in 1,000 and 600 pictures (20,824 and 5,755 one after another) is written here, too, in the same order |
 
 In that race three things differ, none of them the chip:
 
 - The map is filled up with tile 0 outside. Here each dot has the colour that this tile has at its place, as described; in the present core not.
 - The large place number is drawn with windows. Both edges belong to a window (Fullsnes), so 225 to 229 are five dots; the present core draws six.
 - While the picture fades in, the number is up to one step of 32 lighter or darker: here the light is added first and the sum is dimmed.
+
+In the first picture of `c-race1` and `c-race2` everything outside a window from 0 to 255 is cut off. That is nothing, because both edges belong to it. The present core cuts off dot 0 in 12 lines.
+
+[docs/snes-lessons.md](../../../docs/snes-lessons.md) says how to get our own programs and how to compare them. They were compared once, by hand; `sh test/dsp1.sh` does not run them. No console has run them.
 
 No other game with the chip was tried.
