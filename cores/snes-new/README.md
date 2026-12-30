@@ -36,6 +36,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
     bash test/painter.sh                # half of it needs qemu
     bash test/both.sh                   # this, too
     bash test/programs.sh               # needs qemu
+    bash test/cx4.sh                    # half of it needs qemu; cx4_mutants.sh shows that it finds mistakes
     bash test/rare.sh                   # half of it needs qemu
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
@@ -48,6 +49,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 - [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen, S-DD1, SPC7110
 - Seiko Epson, [Application Manual of the RTC-4513](https://download.epson.eu/pub/electronics-de/quartz/manual/rtc4513.pdf), a clock
 - the instruction tables of the W65C816S data sheet
+- for the times of the Cx4: "Some tidbits about the Cx4" in the NESdev forum
 - [SingleStepTests/65816](https://github.com/SingleStepTests/65816), [SingleStepTests/spc700](https://github.com/SingleStepTests/spc700) and the programs of [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only to test with. One thing was taken from the lists of the SPC700 tests: in which order an instruction uses the bus
 - [docs/snes-lessons.md](../../docs/snes-lessons.md): what the present core taught us, mostly about the special chips, in plain words and without code (rule 5 of issue 37)
 
@@ -210,6 +212,46 @@ A game without a chip pays for this only where the core is slow already. A secon
 
 `test/chip.c` is a chip that no cartridge ever had. `test/chips.c` checks with it what `chip.h` promises, against known answers. `CHIP=1 test/programs.sh` runs random programs that use it in all ways, in the fast core and the simple one: with it, two mistakes were found in the shortcuts of the fast processor, both rare moments at which something of the chip fell next to HDMA or to the sound processor.
 
+### Cx4 (Mega Man X2 and X3)
+
+The Cx4 is a small processor that turns sprites and draws wire frames. Its programs are in the cartridge, so `chips/cx4.c` runs them; no command is rebuilt by hand, and nothing of a game is in the file. The table inside the chip is worked out from the formulas in Fullsnes. The times come from the notes of somebody who measured a real chip; the head of the file names them, and says what is not described and what is not done.
+
+In the wire frames of X2 the chip does about 143,000 cycles a picture, up to 190,000. Looking at each instruction would take 26 ms of the 16.7 that there are. So `chips/cx4_mips.h` translates the programs to code of the console's processor when the chip first comes to them: up to 64 KiB, in memory of its own, not in a state. `chips/cx4.c` stays the judge, and does what is rare. The fast core uses the translation, the simple one never does. What a program has drawn is copied to the picture chip in one go (`dma()`), which saves about 2 ms a picture in the wire frames.
+
+What it costs, from the model, not measured on a console; ms a picture, mean of 8 pictures:
+
+| | the chip | all fast parts together |
+|---|--:|--:|
+| X2, wire frames of the story (from picture 3270) | 2.1, 26.1 before the translation | 15.1 |
+| X3, first level (from 3600, with buttons) | 0.8 | 16.2 |
+| X3, beams of light in the story (from 1600) | 0.5 | 13.2 |
+| X2, title (from 800, with buttons) | 0.9, 26.0 before | 9.8 |
+| X2, first level (from 1500, with buttons) | 0.4 | 12.2 |
+| three more places | 0.04 to 0.3 | 5.8 to 11.1 |
+
+So two of the eight are above the mark of 14 ms, and not because of the chip: there the time goes into HDMA in every line, which the assembly leaves to C. `places.txt` was made before the chip was there.
+
+**How it was checked**, with `test/cx4.sh`, on a computer and on the console's processor in qemu, not on a console:
+
+- `test/cx4.c`: what the descriptions say, one instruction and one port at a time, with its cycles; the expected numbers were worked out by hand from the text.
+- 50,000 random programs beside a small interpreter for this chip that was in this repository already: all registers, flags and memory are the same. It knows no times, so those are compared only with the numbers from the description.
+- 20,000 random programs in the translated and in the plain version, in pieces of any length, also with little room for the code: all registers, flags, memory and cycles are the same.
+- Both once more on the model of the console's own processor (`tools/qemu-hc15xx`), which stops at instructions that the console lacks and notices code that runs before the cache knows it.
+- `test/cx4.py`: a small program of our own that draws with the chip in every picture, 200 pictures in the fast core and the simple one.
+- `test/cx4_mutants.sh`: 176 planted mistakes are all found.
+- Both games, which are not in the repository: 4,000 pictures from power on, and 3,000 with buttons pressed: every picture, the sound, the memories and a state are the same with the fast core and the simple one.
+
+**Beside the present core**, from power on, without buttons, 5,000 pictures. Apart from the row about the wire frames, the pictures come up to 24 later in the new core, for the reason in the first row of the table under "Larger games".
+
+| Game | What | New | Present core |
+|---|---|---|---|
+| X3 | 3,649 pictures | the same | |
+| X3 | 1,351 pictures, nearly all with the beams of light | the right edge of a window is its last dot, as described | one dot further, in each line of a beam |
+| X2 | 3,336 of the first 3,338 pictures | the same; the other two are the first picture of a scene | |
+| X2 | the wire frames, from picture 3338 on | turn as slowly as the chip draws | turn faster: a command of the chip takes no time there. Everything after them comes at another moment |
+
+Neither game has battery memory. The present core reports 4 KiB for them all the same, the new one none.
+
 ### OBC1, S-RTC, S-DD1, SPC7110
 
 Seven games have one of these. **Nobody here has one of the seven, so none was ever tried**, neither on a computer nor on a console. All that is said here was tested with programs, pictures and dates of our own.
@@ -262,4 +304,4 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 - The two dots 153 at which the console misses an interrupt are not done.
 - Picture memory is closed while a line is drawn, as described. The memory of the sprites and of the colours is not closed: the descriptions are vague there.
 - A program that goes on where no memory is reads what was last on the bus. The fast core does not know that byte when it comes there from plain memory. A random program found it by running wild; no game is known that does it.
-- Of the extra chips there are OBC1, S-RTC, S-DD1 and SPC7110, none of them tried with a game (see above). A game with another one is refused, so the player says so instead of showing a black screen.
+- Of the extra chips there are the Cx4, and OBC1, S-RTC, S-DD1 and SPC7110, none of those four tried with a game (see above). A game with another one is refused, so the player says so instead of showing a black screen.

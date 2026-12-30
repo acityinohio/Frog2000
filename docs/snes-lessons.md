@@ -51,7 +51,7 @@ The Super FX draws polygons and turned pictures. The SA-1 is a second main proce
 | Super FX | 8, and 2 that were not sold then | yes, only the times outside of its cache are vague | 58 small programs of PeterLemon/SNES; `c-poly`, `c-spin` and three state tests of ours; Star Fox, Yoshi's Island |
 | SA-1 | 33 to 35 | yes, with some open points | two free programs with results of a real cartridge; two scenes, a waiting loop and a test of both processors of ours; Super Mario RPG |
 | DSP-1 | 16 to 19 | **not exactly**: which numbers go in and out is public, but not how they are scaled and rounded | two race scenes and a state test of ours; Super Mario Kart |
-| Cx4 | 2 | yes, all but its times | Mega Man X2 and X3 |
+| Cx4 | 2 | yes | Mega Man X2 and X3 |
 | S-DD1 | 2 | yes, but not where the save memory lies | nothing yet, a packer has to be written; no game here |
 | SPC7110 | 3 | yes, with several open points | a packed text printed in Fullsnes; no game here |
 | OBC1 | 1 | nearly | easy to write; no game here |
@@ -296,15 +296,16 @@ This is for the owner to decide. How the present core does it is known to us and
 
 ## Cx4
 
-Source: Fullsnes, "SNES Cart Capcom CX4". Mega Man X2 and X3.
+Sources: Fullsnes, "SNES Cart Capcom CX4", and for the times "Some tidbits about the Cx4" in the NESdev forum (2016 to 2018), notes of somebody who measured a real chip. Mega Man X2 and X3.
 
 - **Everything it runs is in the cartridge**, at 02:8000 to 02:9FFF. Only a table of 1,024 numbers is in the chip, and Fullsnes gives the formulas (reciprocal, root, sine, arc sine, tangent, cosine). So write an interpreter for its processor and work out the table at the start. Cut the numbers off, do not round them: the last number of each part, which Fullsnes prints, shows it. The tangent of 45 degrees must be exactly 010000, which floating point just misses.
 - **Do not rebuild the commands by hand.** In the original emulator that looked right for years, but many results were wrong. It shows only when the numbers are compared, not in the picture.
-- **How much it has to do** (count): in the first level of Mega Man X2 one command in each picture, the list of sprites; in its story and title 0.8 to 0.9, with wire frames; in the story of X3 0.6, light beams. The chip runs at 20 MHz; its times are not known. If it never stopped, it would cost about 10 ms a picture (guess, with the cycles of our Super FX interpreter); most pictures should need far less.
+- **How much it has to do** (count): in the first level of Mega Man X2 one command in each picture, the list of sprites; in its story and title 0.8 to 0.9, with wire frames; in the story of X3 0.6, light beams. The chip runs at 20 MHz. If it never stopped, that would be 333,000 cycles a picture: about 60 ms with a plain interpreter in C, and about 2 ms with its programs translated (worked out from the model with the new core, not measured on a console). In the wire frames of X2 it is 143,000 (count).
+- **Its times are known** (measured by the author of those notes). Most instructions take 1 cycle, a jump or call that is taken and a return 3, a skip 1 more for the instruction that it leaves out. A byte of the cartridge takes 1 cycle and the wait states of 7F50. The chip holds two pages of the program, 512 bytes each, and reads a page when it needs another one: with the settings of the games that takes 2,560 cycles, more than most small commands.
 - **The two games have the same programs** but for two bytes, the bank with the points of the model. Fullsnes compared only the American versions.
 - The functions at page 000E are self-tests: a good first goal, without playing the game. Both games run two of them at the start. One of these (000E:89) adds up the table inside the chip, so it can show whether the table is right.
-- Not every instruction and flag is described. Fullsnes has the call stack once with 8 places and once with 16: take 16. After a subtraction the carry is **off** if something was borrowed. A program reads a byte from ROM with three instructions, and Fullsnes does not know which of them does what. The two games are all that must work, so stop with a clear message at an unknown instruction.
-- While the chip works, the main processor may not see the ROM, and the vectors come from 7F6A and 7F6E. Fullsnes does not know whether this happens by itself.
+- Not every instruction and flag is described. Fullsnes has the call stack once with 8 places and once with 16: the chip has 8 (measured in the same notes). After a subtraction the carry is **off** if something was borrowed. A program reads a byte from ROM with three instructions: 612E starts it, 4000 counts the address up, 1C00 waits until the byte is there (the notes; Fullsnes does not know which of them does what). The two games are all that must work, so stop with a clear message at an unknown instruction.
+- While the chip works, the main processor may not see the ROM, and the vectors come from 7F6A and 7F6E. Fullsnes does not know whether this happens by itself. From its own memory the main processor gets FF until the program is over (the notes).
 - For a program that is made here: chip bytes F3 at FFD6 and 10 at FFBF. The present core wants the title of Mega Man X2 or X3 besides, or it gives the program no Cx4 (tried).
 - Test a fast interpreter against a second, simple one, with random numbers for each command.
 
