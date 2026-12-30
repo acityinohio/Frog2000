@@ -159,6 +159,8 @@ def ask_picture():
     l = c.new(); c.width(1, c.x)
     k = rnd.randint(0, 3)
     if not has_nmi and rnd.random() < .3: return ask_flag(l)
+    if has_irq and rnd.random() < .3:   # the flag of the timer, with 16 bits, while no interrupt may come; and what was there before is forgotten
+        c.width(0, c.x); c(0x78); c.a16(0xad, 0x4210); c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l); c(0x58); return
     if k == 0 and not has_nmi:
         c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l)
     elif k == 1 and not has_nmi:
@@ -195,7 +197,7 @@ def ask_memory():                       # until an interrupt has written there
 def shut():                             # no interrupts for some lines; then they may come, one waits, and so does a loop
     if not has_irq: return ask_memory()
     l = c.new(); c.width(1, 1); c(0xa9, 35); c.a24(0x8f, LATER); c.label('u%d' % l)     # eleven times, each a little earlier in the line
-    c.a24(0xaf, 0x2137); c.a24(0xaf, 0x213f); c.a24(0xaf, 0x213d); c(0x1a); c.a16(0x8d, 0x4209)
+    c.a24(0xaf, 0x2137); c.a24(0xaf, 0x213f); c.a24(0xaf, 0x213d); c(0x1a); c.a16(0x8d, 0x4209); c.a16(0x9c, 0x420a)
     read(c, 0xad, SEEN_IRQ); c.a24(0x8f, SHOWN); back = rnd.choice([0x28, 0x28, 0x58, 0xc2])
     if back == 0x28: c(0x08)
     c(0x78, 0xa0, 4); c.label('s%d' % l); begin_line('s%d' % l); c(0x88); c.rel(0xd0, 's%d' % l)
@@ -217,7 +219,8 @@ def wai():
     a = rnd.choice([SEEN_NMI, 0x2140, 0x2140]) if has_nmi else 0x2140
     if has_irq and rnd.random() < .6:       # one that is not allowed waits, and ends it at once
         l = c.new(); c.width(1, c.x)
-        c(0x78); read(c, 0xad, a); c.label(l); c(0xcb)
+        c(0x78); read(c, 0xad, a); c.label(l); rare = rnd.random() < .5
+        c(0xe2, 8, 0xcb, 0xc2, 8, *[0xad, 0x1a, 0] * rnd.randint(0, 9)) if rare else c(0xcb)    # the assembly does no decimal numbers
         if rnd.random() < .3: c(0xea)
         read(c, 0xcd, a); c.rel(0xf0, l); c(0x58)
     else:
@@ -274,11 +277,16 @@ def dma():
         c(0xa9, rnd.choice([0, 1, 8, 16, 17])); c.a16(0x8d, 0x4360); c(0xa9, rnd.choice([0x22, 0x18])); c.a16(0x8d, 0x4361)
         c(0xa2, rnd.randint(0, 255), 0x81); c.a16(0x8e, 0x4362); c.a16(0x9c, 0x4364); c(0xa2, rnd.randint(1, 200), 0); c.a16(0x8e, 0x4365); c(0xa9, 0xc0)
     c.a16(0x8d, 0x420b)
+def last_line():                        # an interrupt at a clock that the last line does not have: it comes in line 0
+    c.width(1, c.x); x = rnd.randint(340, 511); l = c.new()
+    c(0xa9, x); c.a16(0x8d, 0x4207); c(0xa9, 1); c.a16(0x8d, 0x4208); c.a16(0x8d, 0x420a); c(0xa9, 5); c.a16(0x8d, 0x4209)
+    read(c, 0xad, SEEN_IRQ); c.a24(0x8f, SHOWN); c.label(l); read(c, 0xad, SEEN_IRQ); read(c, 0xcd, SHOWN); c.rel(0xf0, l)
 def switch():                           # when something happens changes
     c.width(1, c.x)
+    if mode & 0x30 == 0x30 and rnd.random() < .3: return last_line()
     k = rnd.randint(0, 6)
     if k == 0: x = dot(); c(0xa9, x); c.a16(0x8d, 0x4207); c(0xa9, x >> 8); c.a16(0x8d, 0x4208)
-    elif k == 1: c(0xa9, rnd.randint(0, 220)); c.a16(0x8d, 0x4209)
+    elif k == 1: v = rnd.randint(0, 220) if rnd.random() < .7 else rnd.randint(257, 261); c(0xa9, v); c.a16(0x8d, 0x4209); c(0xa9, v >> 8); c.a16(0x8d, 0x420a)
     elif k == 2: c(0xa9, hdma if rnd.random() < .7 else rnd.randint(0, 127)); c.a16(0x8d, 0x420c)
     elif k == 3: c(0xa9, rnd.choice([0, 0, 4])); c.a16(0x8d, 0x2133)
     elif k == 4: c(0xa9, rnd.randint(0, 1)); c.a16(0x8d, 0x420d)
@@ -293,7 +301,8 @@ def aim():                              # HDMA goes on near its place in the lin
     c(0xa2, rnd.randint(25, 28) if rnd.random() < .5 else rnd.randint(29, 34)); c.label(l); c(0xca); c.rel(0xd0, l)
     c(*[0xea] * rnd.randint(0, 3)); c.a16(0x8d, 0x420c)
 def dot():                              # HDMA comes at 278; but not in every line there: the loops of aim() would not see the end of a line
-    return rnd.randint(0, 255) if rnd.random() < .6 or mode & 0x30 == 0x10 else rnd.randint(262, 300)
+    if mode & 0x30 != 0x10 and rnd.random() < .5: return rnd.randint(262, 300) if rnd.random() < .7 else rnd.randint(340, 511)
+    return rnd.randint(0, 255)
 
 # ---- the chip of test/chip.c
 def put(a, v): c.width(1, c.x); c(0xa9, v); c.a16(0x8d, a)
