@@ -1438,7 +1438,7 @@ static int block(int line, int most)	/* gives back how many lines are done */
 	/* what has to be drawn line by line? */
 	if (mode >= 6)
 		numbered |= here & (mode == 7 ? 2 : 15);
-	if (R[6] & 15 && !(R[6] < 16 && mosaic_line[line] == line))
+	if (R[6] & 15 && !(R[6] < 16 && mosaic_line[line] == line && mode != 5))	/* 1 dot is 2 of mode 5 */
 		numbered |= R[6] & 15;
 	numbered &= on | on2;
 	if (mode == 2 || mode == 4 || mode == 5) {	/* see draw_bent() */
