@@ -86,7 +86,7 @@ jobs:
         run: sh tools/fetch.sh --qemu --tests
       - name: Game Boy Advance
         run: |
-          for v in BASELINE=1 G9REF=1 VARIANT=; do env "$v" CCACHE=0 sh cores/gpsp_multicore/build.sh; done
+          for v in BASELINE=1 G9REF=1 DSREF=1 VARIANT=; do env "$v" CCACHE=0 sh cores/gpsp_multicore/build.sh; done
           TIMEOUT=3600 JOBS=4 sh cores/gpsp_multicore/test/gate.sh gpsp_multicore
       - name: NES, all of its programs for longer
         if: ${{ !cancelled() }}

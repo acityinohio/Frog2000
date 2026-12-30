@@ -34,6 +34,8 @@ deferrals, then OAM/VRAM/DMA/$213E; 1 every action interleaved with moves;
 the switches between them in mid-frame.  The video hash depends on every
 case.  Use with frogbench hashes (base vs final, test/gengate.sh).  No ROM
 goes into the repository.
+Only for the core in this directory: it writes picture memory while the
+picture is on, which a Super NES refuses (test/strict/strict.txt).
 """
 import struct
 import sys

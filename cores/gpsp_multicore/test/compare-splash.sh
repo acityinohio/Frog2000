@@ -16,7 +16,8 @@
 #        audio: the whole sample streams of both runs must agree, the shorter
 #        being a prefix of the longer (AUDIO=strict: the streams must be
 #        identical, the same length; test/gate.sh uses this for G9 builds,
-#        whose streams are never empty).  Per-frame audio cannot be compared:
+#        whose streams are never empty; AUDIO=length: only as long, for a
+#        NEW whose sound differs on purpose).  Per-frame audio cannot be compared:
 #        libretro.c's audio_run reads a fractional samples-per-frame count
 #        through an accumulator that also advances during splash frames
 #        (which produce no samples), so the same sample stream is cut into
@@ -28,7 +29,8 @@
 #     or at the same game frame with equal traces (NEW f = OLD f+SHIFT).
 #   OLD, NEW: archive names in $OUT/cores (e.g. gpsp_multicore-base and
 #   gpsp_multicore).  W default 600, N default 1800 (the power-on jobs'
-#   window).  CPU (default hc15xx), SHIFT (default 360), SHIFT_DELAY
+#   window).  CPU (default hc15xx), SHIFT (default 360; 0 when OLD and NEW
+#   both have the splash: f0 is then 0), SHIFT_DELAY
 #   (default 0: the joypad shift starts at frame f0 + SHIFT_DELAY), ROMS
 #   (default: the homebrew, every gba-tests ROM and the Frog2000 gate ROMs of
 #   test/roms), DETECT, CS_TIMEOUT (default 7200: seconds per qemu run; a
@@ -93,11 +95,13 @@ for r in $ROMS; do
 		r=$O/memib.gba
 	fi
 	rdo=0; rdn=0
+	if [ "$SHIFT" = 0 ]; then f0=0; else
 	q "$DO" "$r" --warmup=0 --frames="$DETECT" --trace="$O/$k.det-old" >/dev/null 2>&1 || rdo=$?
 	q "$DN" "$r" --warmup=0 --frames="$DETECT" --trace="$O/$k.det-new" >/dev/null 2>&1 || rdn=$?
 	# first frame present in both traces whose video differs
 	f0=$(awk 'NR==FNR { o[$1]=$2; next } ($1 in o) && o[$1] != $2 { print $1; exit }' \
 		"$O/$k.det-old" "$O/$k.det-new")
+	fi
 	if [ -z "$f0" ]; then
 		lo=$(wc -l < "$O/$k.det-old"); ln=$(wc -l < "$O/$k.det-new")
 		if [ "$rdo" != 0 ] && [ "$rdn" != 0 ]; then
@@ -112,7 +116,7 @@ for r in $ROMS; do
 		printf '%s\t-\t%s\t%s\t%s\t-\t-\n' "$k" "$W" "$N" "$v" >> "$O/result.tsv"
 		echo "$k: no divergence in the first $DETECT frames: $v"; continue
 	fi
-	[ "$W" -gt "$f0" ] || { echo "$k: W=$W must exceed f0=$f0" >&2; exit 2; }
+	[ "$SHIFT" = 0 ] || [ "$W" -gt "$f0" ] || { echo "$k: W=$W must exceed f0=$f0" >&2; exit 2; }
 	WO=$((W + SHIFT))
 	rco=0; rcn=0
 	q "$DO" "$r" --warmup="$WO" --frames="$N" --hash-from="$WO" \
@@ -148,7 +152,10 @@ for r in $ROMS; do
 	# patch 0009 changes the picture of one ROM on purpose: gba-tests bios.gba
 	# reads the BIOS and stops at test 001 without it (checked after the loop)
 	if [ "$k" = bios ] && [ $BR = 1 ]; then v2=equal; [ "$v" = equal ] || [ "$v" = DIFF ] || v2=$v; else v2=$v; fi
-	if [ "${AUDIO:-}" = strict ]; then
+	if [ "${AUDIO:-}" = length ]; then
+		[ "$so" = "$sn" ] || a="length(old=$so,new=$sn)"
+		case $v2$a in *length*) bad=$((bad + 1)) ;; equal*|same-crash*) ;; *) bad=$((bad + 1)) ;; esac
+	elif [ "${AUDIO:-}" = strict ]; then
 		case $v2$a in equalequal*|same-crash*equal*) ;; *) bad=$((bad + 1)) ;; esac
 	else
 		case $v2$a in equalequal*|equalprefix*|same-crash*equal*|same-crash*prefix*) ;; *) bad=$((bad + 1)) ;; esac

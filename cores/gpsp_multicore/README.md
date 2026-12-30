@@ -11,7 +11,8 @@ The bar is **bit-exactness against the core frog2k ships** (the "base":
 frog2k's two patches only, byte-identical to frog2k's own archive): the
 same video on every frame of every ROM we have and the same audio, except
 where a change is meant to alter output (G1 drops the splash, so frames
-come 360 earlier; G9 adds the silence the base failed to produce).  No ROM
+come 360 earlier; G9 adds the silence the base failed to produce) or repairs a
+fault of the base (0009, 0011, 0012).  No ROM
 or firmware is in this directory; the Frog2000 gate ROMs are assembled from
 `test/roms/*.S` into `$OUT/gba/roms`.
 
@@ -23,8 +24,8 @@ or firmware is in this directory; the Frog2000 gate ROMs are assembled from
 | | |
 |---|---|
 | Archive | `$OUT/cores/gpsp_multicore.a` (+ `.info`, `.flags`) |
-| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0010` in name order |
-| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
+| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0012` in name order |
+| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
 | Base flags | frog2k's make line: core Makefile, `platform=unix STATIC_LINKING=1 HAVE_DYNAREC=1 CPU_ARCH=mips MMAP_JIT_CACHE=1 SF2000=1`, frog2k's `MUFROG_CORE_CFLAGS` + gpSP extra flags (`-DSF2000 ... -DSF2000_OPTIMIZATION_LEVEL=2`); the Makefile appends `-O3` to every file, but `video.o` gets `VIDEO_OPT` ("Slow scenes") |
 | State ABI | `0x00010004` (`GBA_STATE_VERSION`, unchanged) |
 | Sample rate | 22050 Hz |
@@ -66,6 +67,8 @@ identical to the build without the patch).
 | `0008-frog2000-merge-runs` | P5.1 | `FROGOS_MERGE_RUNS` (**on**, round 4 perf pass 4) | `merge_blend` / `merge_brightness` store the previous pixel's output for a source word equal to the previous one (the output is a pure function of the word and of the call's constants). No sentinel: the kept word starts as the complement of the first. `FROGOS_MERGE_RUNS_SELFTEST` computes every pixel anyway and aborts on a difference. See "Round 4, performance pass 4". |
 | `0009-frog2000-bios-read` | | `FROGOS_BIOS_READ` (**on**) | A program outside the BIOS that reads it gets the last word the BIOS fetched: one after the start, one in an interrupt handler, one after an interrupt, one after a SWI. The base sets the last two too early, so a SWI in an interrupt handler left the wrong one, and Super Mario Advance crashed when "Mario Bros." was chosen. Not bit-exact for a program that reads the BIOS; see "Gates". |
 | `0010-frog2000-fade-line` | | `FROGOS_FADE_LINE` (**on**) | A fade (the picture gets brighter or darker) wrote the palette numbers of each line into the picture and read them back from there. The console brings no line into the data cache when it is written, so they came back from memory. Now they are in a line of their own that stays in the cache. Same pixels. |
+| `0011-frog2000-cart-end` | | `FROGOS_CART_END` (**on**) | A read behind the end of the cartridge gives the address that is still on the bus, as on a GBA, not the start of the ROM again.  Super Mario Advance 4 stopped after its title without it.  A 1 MiB ROM is still repeated (the NES Classics look for that).  Not bit-exact for a program that reads there; see "Behind the end of the cartridge". |
+| `0012-frog2000-direct-sound` | | `FROGOS_DIRECT_SOUND` (**on**) | Sampled sound at its full level (a missing pair of brackets in the handheld fork shifted the sample itself away), and square and noise channels that start with volume 0 run.  Only sound changes; see "The level of the sound". |
 
 Not done: **G4** (translator at `-O2 -fno-jump-tables`): bit-exact but not
 faster under qemu (instructions up on every ROM, modelled cycles within
@@ -123,7 +126,10 @@ to the instruction on any host and day.
    `gpsp_multicore-g9ref` (base + 0007 alone): video identical per frame,
    audio = the base's stream with only silence inserted, samples at the
    output rate; (3b) NAME vs g9ref with `AUDIO=strict compare-splash.sh`
-   (identical audio streams); (3c) no completed run without audio.
+   (identical audio streams); (3c) no completed run without audio.  Since
+   0012 the sound is another one on purpose, so NAME is compared with
+   `gpsp_multicore-dsref` (g9ref + 0012, `DSREF=1 build.sh`) in 3b, and 3b'
+   says that dsref has every picture of g9ref and as much sound.
 4. hc15xx rows equal 24Kc rows.
 5. No forbidden opcode in the translation caches (`--tc-scan`, every
    frame) or in any cacheflushed range (icoh plugin).
@@ -138,7 +144,8 @@ hashes for the base core (device run 4 jobs 15 and 17), r2audit positive
 control, qcost reproducible); `test/mutate.sh` (37 deliberate bugs in
 `test/mutations/`, each must fail the gate, plus a no-op `control` build
 that must pass it); `test/targeted.sh` (RTC GPIO
-literal fold; nine reads of the BIOS, with five mutants); `tools/audit.sh` on the device binary.
+literal fold; nine reads of the BIOS, with five mutants; reads behind the
+end of the cartridge, with four; the level of the sound, with six); `tools/audit.sh` on the device binary.
 
 ### Results (G8 default)
 
@@ -336,6 +343,51 @@ power-on with random buttons: pictures, sound and memory equal to the archive
 before in all 48 (Super Mario Advance only up to its crash in frame 448, issue
 70, which is the same in both).
 
+## Behind the end of the cartridge (0011)
+
+`-DFROGOS_CART_END` (patch 0011) is in the default `FROG2000_DEFS`.  On a GBA
+nothing answers behind the end of the ROM and the bus still holds the address:
+every halfword is its own address halved (GBATEK, "GBA Unpredictable Things").
+The base repeated the ROM there.  Super Mario Advance 4 reads there after its
+title; with the base it stops for good at frame 650 or so, with a short piece
+of sound that repeats, on a console and on the model.  libretro/gpsp had the
+same fault until 2026-12-25 (6bf7f48a).  Region 0Dh is as before: gpSP answers
+there as an EEPROM would.
+
+`test/targeted.sh`: `cartend.S` (14 reads, 3 right with the old code; mutants
+`cart-mirror`, `cart-page`, `cart-view`) and `cart1mib.S` (3 reads; mutant
+`cart-1mib`).
+
+## The level of the sound (0012)
+
+`-DFROGOS_DIRECT_SOUND` (patch 0012) is in the default `FROG2000_DEFS`.  The
+handheld fork changed two things in `sound.c` that lose sound:
+
+- the line from one sample to the next lost a pair of brackets, so that the
+  sample itself was shifted away and only the difference to the next one was
+  left.  In 42 commercial games, 3000 frames each, the sound was 1.3 to 10
+  times weaker than in libretro/gpsp (RMS; half of them 2.9 times or more);
+- a square or noise channel was left alone while its volume was 0, and with it
+  its clocks: a tone that fades in from 0 was never heard, and a tone with a
+  length never ended for the game.
+
+With the patch the level is that of libretro/gpsp: 15 times one second of a
+game within about 1 %.  `test/targeted.sh`: `dsound.S` with
+`test/soundlevel.py` (three answers of SOUNDCNT_X and eight parts of sound, 0
+and 1 right with the old code; mutants `ds-brackets`, `ds-step`, `ds-right`,
+`ds-square1`, `ds-square2`, `ds-noise`).
+
+## Tests of 0011 and 0012
+
+- 46 commercial games, 3000 frames from power-on with random buttons: the same
+  pictures with 0012 as without it in all 46, and no still picture that stays.
+  Super Mario Advance 4 runs on into its demonstration, and with a script of
+  buttons through its menus, the map and into the first level (5400 frames).
+- Cost, from the model: 600 frames of the same 46 games, mean 5.37 to 5.39 ms a
+  frame (+0.4 %, the most +3.0 % in a game of 4.4 ms): the channels with volume
+  0 are drawn now.
+- `TIMEOUT=3600 JOBS=4 test/gate.sh gpsp_multicore`: **GATE PASS**
+  (3b' and 3b: 0 of 22 ROMs differ).
 ## A fade does not read the picture back (0010)
 
 `-DFROGOS_FADE_LINE` (patch 0010) is in the default `FROG2000_DEFS`.  Without

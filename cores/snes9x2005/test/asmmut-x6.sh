@@ -18,7 +18,8 @@
 #               SA-1 restarted but the deadline not forced (the main loop
 #               notices SA1.Executing late); not in the default list, run
 #               with LOCK_RX/FROG2000_OUT pointing at test/sa1lock.py ROMs
-#     sa1wball  the same in every fast write path (all handlers)
+#     sa1wball  the same in every fast write path.  The handlers share four such
+#               paths now, so sa1wb finds no path of its own: run sa1wball
 #   Trace mutants: VARIANT x6m-<m> (0003 + 0004 + 0017 + mutant, -DCPU_TRACE
 #   -DCPU_GEN_ASM); BOTH gates are run and reported separately:
 #   test/cpugen.sh ASM=1 (-s 1) and test/lockstep.sh REF (default
@@ -92,7 +93,7 @@ elif m == 'sa1wball':
                     r'"\taddu\t\$s1, \$s1, \$at\\n"\n"\tlui\t\$at, 49152\\n"\n"\tsw\t\$at, 0\(\$t9\)\\n"\n'
                     r'"\tsw\t\$at, 4\(\$t9\)\\n"\n("\tb\t[^"]*"\n)"\tsubu\t\$s1, \$s1, \$at\\n"\n')
     s, n = rx.subn(lambda mo: mo.group(1) + mo.group(2) + '"\tnop\\n"\n', s)
-    assert n > 50, n
+    assert n >= 4, n
     print('sa1wball: %d sites' % n, file=sys.stderr)
 elif m == 'bnecyc':
     i = s.index('"GA_OpD0:\\n"')
