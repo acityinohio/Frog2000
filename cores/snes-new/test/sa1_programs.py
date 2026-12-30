@@ -45,6 +45,7 @@ class Code:
         return self.b
 
 # bytes of the internal memory that both know
+TILE = pick((0x618, 0x628, 0x648))      # where the second tile of conversion 1 goes; the console's NMI changes it, too
 FRAMES, INTERRUPTS, PROGRESS, ASKED, ANSWER, TURNED, POINTER, NMIS, HASH = 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x18, 0x1a
 WAY = {'dp': 4, 'dpx': 0x14, 'abs': 0xc, 'absx': 0x1c, 'long': 0xe, 'longx': 0x1e, 'iy': 0x10, 'i': 0x11, 'l': 6, 'ly': 0x16, 'absy': 0x18}
 BRANCHES = (0x10, 0x30, 0x50, 0x70, 0x90, 0xb0, 0xd0, 0xf0)
@@ -69,6 +70,9 @@ timer = pick((0, 0, 0, 1, 2, 3))
 high = rnd.random() < .5                # its program runs in bank C0
 c = Code(0x8000)
 subs = []
+ram = pick((3, 5, 7, 7, 7, 0))         # BW-RAM: 8, 32, 128 KiB, or none
+twin = rnd.random() < .3                # its program is in both megabytes, with other numbers, and the console moves them
+other = []                              # where those numbers are
 
 def dp(a):                              # a byte of the internal memory in the direct page, or None
     d = a - (page & 0x7ff)
@@ -112,7 +116,8 @@ def own_note(c):
     c(0x28); c.m, c.x = m, x
 def own_wait(c):
     l, k = 'w%d' % c.new(), some(0, 7)
-    a = INTERRUPTS if timer and rnd.random() < .5 else FRAMES
+    a = INTERRUPTS if timer and rnd.random() < .5 else pick((FRAMES, FRAMES, TILE))
+    if a == TILE: k = pick((0, 1, 2, 6))
     if a == INTERRUPTS: c.put(0x2213, 0); c.put(0x2210, timer); c.put(0x220a, 0xf0)
     elif rnd.random() < .15: c(0x78)                    # without interrupts
     if k <= 1: c.width(some(0, 1), c.x); own(c, 0xad, a); c.label(l); own(c, 0xcd, a); c.rel(0xf0, l)
@@ -122,6 +127,7 @@ def own_wait(c):
     elif k == 5: c.width(some(0, 1), c.x); c.label(l); own(c, 0xad, TURNED); c.rel(0xf0, l)
     elif k == 6: c.width(1, c.x); own(c, 0xad, a); c.label(l); c(*[0xea] * some(1, 6)); own(c, 0xcd, a); c.rel(0xf0, l)
     else: c(0xcb) if timer or rnd.random() < .5 else None
+    if a == TILE and some(0, 1): c.put(0x2209, 0x80 | some(0, 15) | way)
     c(0x58)
 def own_loop(c):
     l = 'l%d' % c.new(); c.width(c.m, 1); m = c.m
@@ -187,9 +193,10 @@ def own_move(c):                        # also over the end of 8 KiB, down as we
 def own_rom(c):                         # what 2220-2223 move
     for _ in range(some(1, 3)): c.a24(pick((0xaf, 0x4f, 0x6f, 0xcf)), pick((0x808000, 0x9f9000, 0xa08000, 0xb3a000, 0x1f9000, 0x3fa000, 0xc18000, 0xd18000, 0xe18000, 0xf18000)) + some(0, 200))
 def own_window(c):                      # another part of the BW-RAM at 6000, or its pixels, there and in bank 60
-    c.put(0x2225, pick((0, 1, 2, 3, 0x80, 0x81)))
+    c.put(0x2225, some(0, 15) | pick((0, 0, 0x80))); c.put(0x223f, pick((0, 0x80)))
     for _ in range(some(1, 3)): c.width(some(0, 1), c.x); c.a16(pick((0xad, 0x4d, 0x6d, 0x8d, 0xee)), 0x6000 + some(0, 0x1ffe))
     c.a24(pick((0xaf, 0x8f, 0x4f, 0x6f)), 0x600000 + some(0, 0x7fff))
+    if some(0, 1): c.width(0, c.x); c.a24(pick((0xaf, 0x8f)), pick((0x602306, 0x612306, 0x602251, 0x602253)))        # pixels, not results
 def own_mask(c):                        # an interrupt that waited while it was forbidden
     m, x, by_plp = c.m, c.x, rnd.random() < .5
     c(0x08, 0x78) if by_plp else c(0x78)
@@ -211,6 +218,73 @@ def own_nowhere(c):                     # addresses where nothing answers: 2400-
     if d is None: return
     c.width(some(0, 1), 0); x = pick((0x2480, 0x3900, 0x4ff0)) + some(0, 255); c(0xa2, x, x >> 8); c(pick((0xb5, 0x55, 0x75, 0xb4, 0x34, 0xd5)), some(0, 127))
     y = some(0x600, 0x2000); c(0xa0, y, y >> 8); c(pick((0xb1, 0x51, 0x71, 0xd1, 0xb7, 0x57)), d + 3); c.a16(pick((0xad, 0x4d, 0xae, 0xbd, 0xb9)), 0x3800 + some(0, 100))
+def own_mirror(c):                      # BW-RAM once more behind 256 KiB
+    for _ in range(some(1, 3)): c.width(some(0, 1), c.x); c.a24(pick((0xaf, 0x8f, 0x4f, 0x8f)), pick((0x440000, 0x4c0800, 0x480100, 0x450000, 0x5c0200)) + some(0, 200))
+def own_bank(c):                        # another data bank, and a loop there that looks like one that waits
+    if ram == 0: return
+    c.put(0x2227, 0x80); c.put(0x400058, some(1, 255)); c.width(1, 1); c(0x8b, 0xa9, pick((0x40, 0x40, 0x44)), 0x48, 0xab)
+    l = 'b%d' % c.new(); c(0xa9, 0); c.label(l); c.a16(0xad, 0x58); c.rel(0xf0, l)
+    for _ in range(some(0, 3)): c.width(some(0, 1), some(0, 1)); c.a16(pick((0xad, 0x4d, 0x8d, 0xee, 0xae, 0xec)), 0x100 + some(0, 100))
+    c.width(1, 1); c(0xab)
+def own_move8(c):                       # MVN and MVP with an index of 8 bits
+    c.width(0, 1); c(0x8b, 0xa9, some(0, 90), 0, 0xa2, some(0, 255), 0xa0, some(0, 255), pick((0x54, 0x44)), pick((0x40, 0x41)), pick((0, 0x40, 0xc1))); c.width(1, 1); c(0xab)
+def own_protected(c):                   # protected memory in the banks from 80 on
+    c.put(0x2227, 0x80); c.put(0x2225, 0); c.width(1, 1); c.a24(0x8f, 0x806000 + some(0, 100)); c.put(0x2227, 0); c.put(0x222a, pick((0xff, 0xf7)))
+    for _ in range(some(2, 4)): c.width(some(0, 1), 1); c.a24(pick((0x8f, 0x8f, 0x4f)), pick((0x806000, 0x806000, 0xbf6100, 0x800310, 0x9f0320, 0x000330, 0x400010)) + some(0, 100))
+    if some(0, 1): c.width(0, 0); c(0x8b, 0xa9, some(0, 60), 0, 0xa2, some(0, 255), 0xc0, 0xa0, some(0, 200), 3, 0x54, pick((0, 0x80)), 1); c.width(1, 1); c(0xab)
+    c.width(1, 1); c.a24(0x8f, 0x440010 + some(0, 100)); c.put(0x222a, 0xff); c.put(0x2227, pick((0, 0x80)))
+def own_page(c):                        # a direct page at the end of the internal memory.  Behind it is nothing, or memory: sa1_mips.h; above 077F is the stack
+    c.width(0, 0); d = pick((0x700, 0x701, 0x740, 0x780, 0x7c0, 0x7fe)); c(0x0b, 0xa9, d, d >> 8, 0x5b)
+    for _ in range(some(1, 4)):
+        c.width(some(0, 1), some(0, 1)); c(pick((0xa5, 0x45, 0x65, 0xc5, 0xa6, 0xa4)), max(0, 0x7fe - d - some(0, 60)))
+        if d < 0x780: c(pick((0x85, 0xe6, 0x64)), some(max(d, 0x710), 0x77e) - d)
+    c.width(0, 0); c(0x2b)
+def own_empty(c):                       # nothing there, in every way
+    d = dp(0x49)
+    if d is None: return
+    a = pick((0x2480, 0x3900, 0x4ff0, 0x2230)) + some(0, 100) | pick((0, 0x3f0000, 0x850000)); c.put(0x3049, a); c.put(0x304a, a >> 8); c.put(0x304b, a >> 16)
+    for _ in range(some(1, 4)):
+        c.width(some(0, 1), 1); op = pick((0, 0x40, 0x60, 0xc0, 0xa0)); y = some(0, 60)
+        k = some(0, 5)
+        if k == 0: c.a24(op + 0x0f, a)
+        elif k == 1: c(0xa2, y); c.a24(op + 0x1f, a)
+        elif k == 2: c(op + 0x07, d)
+        elif k == 3: c(0xa0, y, op + 0x17, d)
+        elif k == 4: c(op + 0x12, d)
+        else: c(0xa2, 3, op + 0x01, d - 3)
+def own_emulation(c):                   # as a 6502
+    c.width(0, 0); c(0x3b); c.a24(0x8f, 0x3056); c.put(0x220a, 0); c.width(1, 1); c(0x38, 0xfb)
+    for _ in range(some(1, 9)):
+        k = some(0, 5)
+        if k == 0: c(0x48, 0xea, 0x68)
+        elif k == 1: c(0xe8, 0xca)
+        elif k == 2: c(0xb5, some(0, 100))
+        elif k == 3: c.a16(0xad, 0x3000 + some(0, 100))
+        elif k == 4: c(0x08, 0x28)
+        else: c(0xc2, 0x30, 0x1a)
+    c(0x18, 0xfb); c.m = c.x = 1; c.width(0, 0); c.a24(0xaf, 0x3056); c(0x1b); c.width(1, 1); c.put(0x220a, 0xf0 if timer else 0xb0)
+def own_elsewhere(c):                   # code in the internal memory or the BW-RAM: it waits, or moves
+    if ram == 0: where = 0x500
+    else: where = pick((0x500, 0x40a900, 0x40a900, 0x6900))
+    k = Code(0); k.m = k.x = 1; c.put(0x2227, 0x80)
+    if where == 0x6900: c.put(0x2225, 5 if ram != 3 else 0)
+    if where == 0x40a900 and some(0, 1): k(0x8b, 0xc2, 0x30, 0xa9, some(0, 60), 0, 0xa2, some(0, 255), 0xc0, 0xa0, some(0, 200), 3, 0x54, 0, 1, 0xab, 0xe2, 0x30)
+    else: k.a24(0xaf, 0x3000 + FRAMES) if some(0, 1) else k.a16(0xad, FRAMES); k.label('l'); k.a16(0xcd, FRAMES); k.rel(0xf0, 'l')
+    k(0x6b)
+    for i, b in enumerate(k.done()): c.put((0x40a900 if where == 0x6900 else where) + i, b)
+    c.width(1, 1); c.a24(0x22, where)
+    c.put(0x2225, 0)
+def own_over(c):                        # a block move over its own instruction: from there on it takes the bytes from another bank
+    if ram != 7: return
+    c.put(0x2227, 0x80); at = 0x40a900; k = [0x8b, 0xc2, 0x30, 0xa9, 0, 0, 0xa2, 0, 0xa8, 0xa0, 0, 0, 0x54, 0x40, 0x40, 0xab, 0xe2, 0x30, 0x6b]
+    m = k.index(0x54); back = some(1, 9); new = k[m - back:]; new[back + 2] = 0x41; n = len(new) + some(1, 12)
+    k[4], k[10], k[11] = n - 1, at + m - back & 255, at + m - back >> 8 & 255
+    for i, b in enumerate(k): c.put(at + i, b)
+    for i in range(n): c.put(0x40a800 + i, new[i] if i < len(new) else some(0, 255)); c.put(0x41a800 + i, new[i] if i < len(new) else some(0, 255))
+    c.width(1, 1); c.a24(0x22, at)
+def own_twin(c):                        # the same program in two megabytes, but for some numbers
+    c.width(1, 1); c(0x9c, 0x5c, 0)
+    for _ in range(some(5, 40)): other.append(len(c.b) + 1); c(0xa9, some(0, 127), 0x18, 0x6d, 0x5c, 0, 0x8d, 0x5c, 0)
 def own_sub(c):
     s = 's%d' % c.new(); c.abs(0x20, s); subs.append(s); c.m = c.x = 1
 
@@ -222,7 +296,11 @@ for r, v in ((0x222a, 0xff), (0x2227, 0x80), (0x2225, 0), (0x220a, 0xf0 if timer
 for i, p in enumerate((0x400010, 0x003300, 0x006020)):
     for k in range(3): c.put(0x3040 + 3 * i + k, p >> 8 * k)
 c(0x58); c.label('again')
-pieces = [own_wait] * 7 + [own_loop] * 5 + [own_memory] * 8 + [own_math] * 3 + [own_bits, own_dma, own_dma, own_tiles, own_code, own_move, own_move, own_sub, own_sub, own_decimal, own_nowhere] + [own_rom] * 3 + [own_shut] * 2 + [own_window] * 2 + [own_mask] * 2 + [own_answer] * 2 + [own_switch] * 3 + [own_message] * 4
+often = [own_wait] * 7 + [own_loop] * 5 + [own_memory] * 8 + [own_math, own_rom, own_switch] * 3 + [own_message] * 4
+kinds = [own_wait, own_loop, own_memory, own_math, own_rom, own_switch, own_message, own_bits, own_dma, own_tiles, own_code, own_move, own_sub,
+         own_decimal, own_nowhere, own_shut, own_window, own_mask, own_answer, own_mirror, own_bank, own_move8, own_protected, own_page, own_empty,
+         own_emulation, own_elsewhere, own_over]
+pieces = often + kinds + [k for k in rnd.sample(kinds, 3) for _ in range(20)] + [own_twin] * 25 * twin       # three kinds come often in this one
 for _ in range(some(25, 60)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); own_note(c)
@@ -264,7 +342,7 @@ def poke(c):
     k = pick((0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 8, 8, 9))
     if k == 0: c.put(0x2200, 0x40); [quick(c) for _ in range(some(0, 50))]; c.put(0x2200, 0)
     elif k == 1: c.put(0x2200, 0x10)
-    elif k == 2: c.put(0x2223 if fast else 0x2222 + some(0, 1), pick((0, 1, 2, 3, 0x80, 0x81, 0x83)))
+    elif k == 2: c.put(some(0x2220, 0x2221) if twin and some(0, 1) else 0x2223 if fast else 0x2222 + some(0, 1), pick((0, 1, 2, 3, 0x80, 0x81, 0x83)))
     elif k == 3: c.put(0x2201, pick((0xa0, 0xa0, 0x80, 0)))
     elif k == 4: c.put(0x2202, pick((0x80, 0xa0, 0x20)))
     elif k == 5: c.put(0x2224, some(0, 3)); c.width(c.m, c.x); c.a16(pick((0xad, 0x8d, 0xee)), 0x6000 + some(0, 0x700))
@@ -272,6 +350,7 @@ def poke(c):
     elif k == 7: c.width(some(0, 1), c.x); c.a24(pick((0xaf, 0x8f, 0xcf)), pick((0x400000, 0x400fff, 0x412000, 0x3300, 0x803310, 0x2300, 0x230e, 0x3800, 0x500000)) + some(0, 1))
     elif k == 8: c.put(pick((0x2228, 0x2228, 0x2228, 0x2226)), pick((0, 5, 6, 7, 0x80)))
     elif rnd.random() < .2: c.put(0x2200, 0x20); quick(c); c.put(0x2200, 0)
+def shift(c): c.put(some(0x2220, 0x2221), pick((0, 1, 0x80, 0x81)))      # the other megabyte under the chip's program
 def tick(c):                            # what the chip waits for, more often than with each picture
     c.width(1, c.x)
     if some(0, 1): c.a24(0xaf, 0x3000 + FRAMES); c(0x1a); c.a24(0x8f, 0x3000 + FRAMES)
@@ -285,9 +364,12 @@ def copy(c):
 def tiles(c):                           # conversion 1, if the chip has allowed it
     c.put(0x2231, pick((0, 1, 2, 2, 3)) | pick((0, 1, 2)) << 2)
     for r, v in ((0x2232, 0), (0x2233, 0), (0x2234, 0), (0x2235, 0), (0x2236, 6)): c.put(r, v)
-    for i, v in enumerate((0, 0x80, 0, 0, 0x40, 0, some(1, 3))): c.put(0x4310 + i, v)
+    n = pick((24, 40, 72, 256, 768))
+    for i, v in enumerate((0, 0x80, 0, 0, 0x40, n, n >> 8)): c.put(0x4310 + i, v)
     c.put(0x2181, 0); c.put(0x2182, 0); c.put(0x2183, 1); c.put(0x420b, 2)
-    if some(0, 1): tick(c); l = 'v%d' % c.new(); c(0xa5, SEEN); c.label(l); c(0xc5, SEEN); c.rel(0xf0, l)
+    if some(0, 1):
+        if some(0, 1): tick(c)
+        l = 'v%d' % c.new(); c.width(1, c.x); c(0xa5, SEEN); c.label(l); c(0xc5, SEEN); c.rel(0xf0, l)
     c.put(0x2231, 0x80)
 def many(c):
     l = 'm%d' % c.new(); c.width(c.m, 1); m = c.m; c(0xa0, some(5, 120)); c.label(l); c(0x5a)
@@ -306,7 +388,8 @@ if stripes:
 c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)
 c.label('again')
-pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles] * 3
+pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles] * 3 + [shift] * 8 * twin
+pieces += [k for k in rnd.sample([ask, hand, poke, many, tick, copy, tiles], 2) for _ in range(12)]
 for _ in range(some(25, 70)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); note(c)
@@ -323,7 +406,7 @@ def own_irq(k):
 def own_nmi(k): k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, NMIS); k(0x1a); k.a24(0x8f, NMIS); k(0xa9, 0x10); k.a24(0x8f, 0x220b); k(0xc2, 0x20, 0x68, 0x40)
 def seen(k): k.a24(0xaf, SEEN); k(0x1a); k.a24(0x8f, SEEN)
 def nmi(k):
-    k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x4210); k.a24(0xaf, 0x3000 + FRAMES); k(0x1a); k.a24(0x8f, 0x3000 + FRAMES)
+    k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x4210); k.a24(0xaf, 0x3000 + FRAMES); k(0x1a); k.a24(0x8f, 0x3000 + FRAMES); k.a24(0x8f, 0x3000 + TILE)
     k.a24(0xaf, 0x3000 + TURNED); k(0x49, 0xc1); k.a24(0x8f, 0x3000 + TURNED); seen(k)
     k(0xa9, 0x80); k.a24(0x8f, 0x2200)                         # so that nobody sleeps for ever
     if stripes:
@@ -343,8 +426,11 @@ at(0xfd80, own_nmi); at(0xfdc0, own_irq); at(0xfe00, nmi); at(0xfe80, irq)
 rom[0x7a00:0x7be1] = bytes(sum(([1, some(1, 255)] for _ in range(240)), [])) + b'\0'
 rom[0x7fb0:0x8000] = bytes(0x50)
 rom[0x7fc0:0x7fd5] = b'RANDOM SA-1 PROGRAM  '
-rom[0x7fd5:0x7fe0] = bytes([0x23, 0x35, 11, pick((3, 5, 7, 7, 7, 0)), 1, 0, 0, 255, 255, 0, 0])
+rom[0x7fd5:0x7fe0] = bytes([0x23, 0x35, 11, ram, 1, 0, 0, 255, 255, 0, 0])
 for v, a in ((0x7fea, 0xfe00), (0x7fee, 0xfe80), (0x7ffa, 0xfe00), (0x7ffe, 0xfe80), (0x7ffc, 0x8000)): rom[v], rom[v + 1] = a & 255, a >> 8
 total = sum(rom) & 0xffff
 rom[0x7fdc:0x7fe0] = bytes([~total & 255, ~total >> 8 & 255, total & 255, total >> 8])
+if twin:
+    rom[0x100000:0x110000] = rom[:0x10000]
+    for i in other: rom[0x108000 + i] ^= 0x80
 open(sys.argv[2], 'wb').write(rom)

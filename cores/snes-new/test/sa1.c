@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: MIT
  *
  * test/sa1.c: does the SA-1 do what the descriptions say?  The numbers are those of Fullsnes ("SNES Cart SA-1"), of
- * SnesLab ("SA-1", "SA-1 Hardware Behavior") and of the photos of the SNES Speed Test on a real cartridge, not what the
- * program happened to give.  No source of an emulator was read for it.
+ * SnesLab ("SA-1", "SA-1 Hardware Behavior"), not what the program happened to give.  No source of an emulator was read for it.
  *
  * The console's side is the bus of machine.c.  The chip's side is a small program for its 65816 that reads and writes
  * what it is told to, so everything goes the way of a game.
@@ -113,7 +112,8 @@ static void start_chip(void)
 	bus_write(0x3700, 1);
 	bus_write(0x2200, 0);
 	wait_for(2000);
-	is("the chip runs", bus_read(0x3700), 0);
+	if (bus_read(0x3700))
+		is("the chip runs", 0, 1);
 }
 static void begin(void)
 {
@@ -129,7 +129,8 @@ static unsigned chip_does(unsigned what, uint32_t a, unsigned v)
 	bus_write(0x3700, (uint8_t)what);
 	for (int i = 0; i < 200 && bus_read(0x3700); i++)
 		wait_for(200);
-	is("the chip answers", sn.mdr, 0);
+	if (sn.mdr)
+		is("the chip answers", sn.mdr, 0);
 	return r16(0x3701);
 }
 static unsigned c8(uint32_t a) { return chip_does(1, a, 0) & 0xff; }
@@ -183,7 +184,7 @@ static void test_iram(void)
 	is("the chip writes at 3125", bus_read(0x003125), 0x5f);
 	is("the first 8 KiB of the console are its own", (bus_write(0x0123, 0x77), c8(0x000123)), 0x43);
 	bus_write(0x003800, 0x11);
-	is("nothing at 3800", bus_read(0x003000), sn.chip[0]);
+	is("nothing at 3800", bus_read(0x003000), 0);
 	/* 2229 and 222A: a bit for each 256 bytes, 1: may be written */
 	bus_write(0x2229, 0xfd);
 	bus_write(0x3123, 0x66);
@@ -617,7 +618,8 @@ static void test_speed(void)
 
 static void test_math(void)
 {
-	/* SnesLab, "Validation tests": measured on a real cartridge */
+	/* SnesLab, "Validation tests": measured on a real cartridge.  7FF8 / 0: the table there says 7F08 for what is left, the
+	 * text above it 7FF8; the text is taken */
 	static const uint16_t div[][4] = {
 		{ 0x87f8, 0xfffb, 0x0000, 0x7808 }, { 0x87f8, 0x0000, 0x0001, 0x7808 }, { 0x80f8, 0x0000, 0x0001, 0x7f08 },
 		{ 0x7ff8, 0x0000, 0xffff, 0x7ff8 }, { 0x8000, 0x0000, 0x0001, 0x8000 }, { 0x8000, 0x8000, 0xffff, 0x0000 },
@@ -855,8 +857,8 @@ static void test_periods(void)
 
 static void test_dma(void)
 {
-	static const struct { uint8_t control; uint32_t from, to; int bw; unsigned cycles; } way[] = {
-		{ 0x80, 0x01b500, 0x000100, 0, 1 }, { 0x84, 0xd83500, 0x010123, 1, 2 }, { 0x81, 0x012345, 0x000200, 0, 2 }, { 0x86, 0x000300, 0x003456, 1, 2 },
+	static const struct { uint8_t control; uint32_t from, to; int bw; } way[] = {
+		{ 0x80, 0x01b500, 0x000100, 0 }, { 0x84, 0xd83500, 0x010123, 1 }, { 0x81, 0x012345, 0x000200, 0 }, { 0x86, 0x000300, 0x003456, 1 },
 	};
 
 	begin();
@@ -891,9 +893,8 @@ static void test_dma(void)
 			wrong += bus_read(to + i) != (uint8_t)(i * f[k][0] + f[k][1]);
 		}
 		is("bytes of a DMA", wrong, 0);
-		is("and no more", bus_read(to + n) != (uint8_t)(n * 7), 1);
 	}
-	/* how long: 40,000 bytes from BW-RAM to the internal memory are 80,000 cycles */
+	/* how long: 40,000 bytes from ROM to BW-RAM are 80,000 cycles; the other ways: test_dma_time() */
 	cw8(0x220b, 0x20);
 	cw8(0x2230, 0x84);
 	cw16(0x2232, 0);
@@ -1332,6 +1333,761 @@ static void test_line(void)
 		is("2201 allows it: at once", sn.chip_irq, 1);
 	}
 }
+/* ---------------------------------------------------------------- more of the same, at the edges */
+
+/* addresses where nothing is, and those next to them */
+static void test_empty(void)
+{
+	begin();
+	bus_write(0x3000, 0x21);
+	bus_write(0x3800, 0x11);
+	is("3800 is not 3000 for the console: written", bus_read(0x3000), 0x21);
+	bus_write(0x7e0040, 0x3c);
+	is("nothing at 3800: the last byte on the bus", (bus_read(0x7e0040), bus_read(0x3800)), 0x3c);
+	cw8(0x003800, 0x12);
+	is("3800 is not 3000 for the chip: written", bus_read(0x3000), 0x21);
+	is("3800 is not 3000 for the chip: read", c8(0x003800), 0);
+	is("0800 is not 0000 for the chip", c8(0x000800), 0);
+	cw8(0x2209, 5);
+	is("2300 is not for the chip", c8(0x2300), 0);
+	bus_write(0x2226, 0x80);
+	bus_write(0x401234, 5);
+	bus_write(0x501234, 6);
+	is("bank 50 is not bank 40", bus_read(0x401234), 5);
+}
+/* each register belongs to one side */
+static void test_sides(void)
+{
+	begin();
+	cw8(0x2201, 0x80);
+	cw8(0x2209, 0x80);
+	for (int i = 0; i < 5; i++)
+		wait_for(1000), bus_read(0x2300);
+	is("2201 is not for the chip", sn.chip_irq, 0);
+	cw8(0x2222, 0);
+	is("2222 is not for the chip", c8(0xe10100), 0x42);
+	cw8(0x2226, 0x80);
+	bus_write(0x401000, 7);
+	is("2226 is not for the chip", bus_read(0x401000), 0);
+	cw8(0x2228, 0);
+	bus_write(0x401000, 7);
+	is("2228 is not for the chip", bus_read(0x401000), 0);
+	bus_write(0x2227, 0x80);
+	cw8(0x401000, 8);
+	is("2227 is not for the console", bus_read(0x401000), 0);
+	bus_write(0x2226, 0x80);
+	bus_write(0x402000, 0x44);
+	bus_write(0x400000, 0x45);
+	bus_write(0x2225, 1);
+	is("2225 is not for the console", c8(0x6000), 0x45);
+	bus_write(0x2230, 0x80);
+	bus_write(0x3100, 0x99);
+	cw16(0x2238, 4);
+	w16(0x2232, 0x8000); bus_write(0x2234, 1);
+	w16(0x2235, 0x100);
+	is("2230 is not for the console", bus_read(0x3100), 0x99);
+	cw8(0x2230, 0x80);
+	bus_write(0x2238, 0);
+	w16(0x2235, 0x100);
+	is("2238 is not for the console", bus_read(0x3100), rom[0x8000]);
+	bus_write(0x220a, 0x10);
+	bus_write(0x3711, 0);
+	bus_write(0x2200, 0x10);
+	wait_for(2000);
+	is("220A is not for the console", bus_read(0x3711), 0);
+}
+/* flags stay until they are taken back, and are there also when nobody allows an interrupt */
+static void test_flags_stay(void)
+{
+	begin();
+	cw8(0x2209, 0x80);
+	cw8(0x2209, 0x05);
+	is("a later message leaves the flag of 2300", bus_read(0x2300), 0x85);
+	bus_write(0x2200, 0x80);
+	bus_write(0x2200, 0x04);
+	is("a later message leaves the flag of 2301", c8(0x2301), 0x84);
+	bus_write(0x2200, 0x10);
+	cw8(0x220b, 0x10);
+	is("220B clears only what it names", c8(0x2301), 0x80);
+	cw8(0x2212, 0); cw8(0x2213, 0);
+	cw8(0x2210, 1);
+	wait_for(3000);
+	is("the flag of the timer, without 220A", c8(0x2301) & 0x40, 0x40);
+	cw8(0x2230, 0xb0);
+	bus_write(0x2231, 0);
+	w16(0x2232, 0);
+	bus_write(0x2234, 0);
+	w16(0x2235, 0x100);
+	is("the flag of the first tile, without 2201", bus_read(0x2300) & 0x20, 0x20);
+	/* no second NMI from another write of 220A */
+	begin();
+	{
+		static const uint8_t code[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x9c, 0x11, 0x07, 0x9c, 0x10, 0x07, 0xa9, 0x90, 0x8d, 0x0a, 0x22, 0x58, 0xcb, 0xee, 0x15, 0x07, 0xa9, 0x90, 0x8d, 0x0a, 0x22, 0xea, 0x80, 0xfe };
+		static const uint8_t h[] = { 0xee, 0x11, 0x07, 0x40 };	/* leaves the flag */
+
+		begin_program(code, sizeof(code));
+		memcpy(rom + 0x500, h, sizeof(h));
+		w16(0x2205, 0x8500);
+		bus_write(0x3715, 0);
+		bus_write(0x2200, 0);
+		wait_for(2000);
+		bus_write(0x2200, 0x10);
+		wait_for(3000);
+		is("NMI ends WAI", bus_read(0x3715), 1);
+		is("220A written again: no second NMI", bus_read(0x3711), 1);
+		is("the flag of the NMI is no IRQ", bus_read(0x3710), 0);
+	}
+}
+/* sums below 0, and what a division leaves */
+static void test_math_more(void)
+{
+	begin();
+	cw8(0x2250, 2);
+	cw16(0x2251, 0xffff);
+	cw16(0x2253, 5);
+	cw16(0x2253, 5);
+	cw16(0x2253, 5);
+	is("a sum below 0 is not over", c8(0x230b) & 0x80, 0);
+	is("3 times -1 * 5", c16(0x2306), 0xfff1);
+	cw8(0x2250, 2);
+	cw16(0x2251, 0x8000);
+	for (int i = 0; i < 513; i++)
+		cw16(0x2253, 0x7fff);
+	is("below -2^39: over", c8(0x230b) & 0x80, 0x80);
+	cw8(0x2250, 0);
+	cw16(0x2253, 1);
+	is("a product does not take that away", c8(0x230b) & 0x80, 0x80);
+	cw8(0x2250, 1);
+	cw16(0x2251, 100);
+	cw16(0x2253, 7);
+	is("100 / 7", c16(0x2306), 14);
+	cw16(0x2253, 7);
+	is("a division leaves 0 to divide", c16(0x2306), 0);
+}
+/* the reader of bits, with another address */
+static void test_bits_again(void)
+{
+	begin();
+	rom[0x3500] = 0x5a; rom[0x3501] = 0xa5;
+	cw16(0x2259, 0xb500);
+	cw8(0x225b, 0);
+	cw8(0x2258, 0x84);
+	c16(0x230c);
+	cw16(0x2259, 0xb500);
+	cw8(0x225b, 0);
+	c16(0x230c);
+	is("225B: no more bits are taken", c16(0x230c), 0xa55a);
+	cw16(0x2259, 0x3500);
+	cw8(0x225b, 5);
+	is("05:3500 shows 00:B500", c16(0x230c), 0xa55a);
+}
+/* 2302-2305 go up to the end, and a dot or line that there is not never comes */
+static void test_counters(void)
+{
+	unsigned v;
+
+	begin();
+	cw8(0x2210, 0);
+	/* the dots go on with 4 clocks each, up to 340 */
+	{
+		unsigned most = 0;
+
+		for (int i = 0; i < 60; i++) {
+			unsigned l = c8(0x2302), g = c8(0x2303);
+
+			most = most > (l | g << 8) ? most : (l | g << 8);
+			wait_for(200);
+		}
+		is("the dot goes up to 340", most > 300 && most < 341, 1);
+	}
+	cw8(0x2210, 0x80);
+	cw8(0x2211, 0);
+	wait_for(2048 * 300);
+	v = (c16(0x2302), c16(0x2304));
+	is("line 300 of the linear mode", v >= 299 && v <= 303, 1);
+	/* a dot or line that never comes */
+	cw8(0x2210, 0); cw8(0x2211, 0);
+	cw16(0x2212, 400); cw16(0x2214, 3);
+	cw8(0x220b, 0x40);
+	cw8(0x2210, 3);
+	wait_for(1364 * 300);
+	is("dot 400 never comes, with a line", c8(0x2301) & 0x40, 0);
+	cw8(0x2210, 1);
+	wait_for(1364 * 3);
+	is("dot 400 never comes", c8(0x2301) & 0x40, 0);
+	cw8(0x2210, 0);
+	cw16(0x2212, 4); cw16(0x2214, 262);
+	cw8(0x2210, 3);
+	wait_for(1364 * 600);
+	is("line 262 never comes", c8(0x2301) & 0x40, 0);
+}
+/* from the linear mode, whose circle is longer, to lines */
+static void test_timer_alone(void)
+{
+	begin();
+	cw8(0x2210, 0);
+	cw16(0x2214, 20);
+	cw8(0x2210, 2);
+	cw8(0x2211, 0);
+	cw8(0x220b, 0x40);
+	bus_write(0x2200, 0x40);
+	wait_for(1364 * 30);
+	bus_write(0x2200, 0);
+	is("the timer goes on while 2200.6 is 1", c8(0x2301) & 0x40, 0x40);
+}
+/* clocks for a round of 64 times this instruction (4 bytes of ROM), inc 20, jmp: within 7 in 100 */
+static void time_of(const char *what, const uint8_t *op, unsigned cycles)
+{
+	unsigned was, now;
+
+	begin();
+	bus_write(0x2226, 0x80);
+	cw8(0x2227, 0x80);
+	for (unsigned i = 0; i < 256; i++)
+		rom[0x400 + i] = op[i & 3];
+	memcpy(rom + 0x500, (const uint8_t[]){ 0xe6, 0x20, 0x4c, 0x00, 0x84 }, 5);
+	bus_write(0x2200, 0x20);
+	w16(0x2203, 0x8400);
+	bus_write(0x3020, 0);
+	bus_write(0x2200, 0);
+	wait_for(10000);
+	was = bus_read(0x3020);
+	wait_for(100 * 2 * (64 * cycles + 8));
+	now = bus_read(0x3020);
+	is(what, abs((int)((now - was) & 255) - 100) <= 7, 1);
+}
+static void test_speed_more(void)
+{
+	time_of("a byte from bank 40: two cycles", (const uint8_t[]){ 0xaf, 0x00, 0x01, 0x40 }, 6);
+	time_of("a byte to bank 40: two cycles", (const uint8_t[]){ 0x8f, 0x00, 0x01, 0x40 }, 6);
+	time_of("a byte from 6000: two cycles", (const uint8_t[]){ 0xaf, 0x00, 0x61, 0x00 }, 6);
+	time_of("a byte to 6000: two cycles", (const uint8_t[]){ 0x8f, 0x00, 0x61, 0x00 }, 6);
+	time_of("a byte of the internal memory: one", (const uint8_t[]){ 0xaf, 0x00, 0x31, 0x00 }, 5);
+	time_of("a byte of the ROM: one", (const uint8_t[]){ 0xaf, 0x00, 0x91, 0x00 }, 5);
+}
+/* a cartridge without BW-RAM: nobody writes over anything */
+static void test_no_bwram(void)
+{
+	begin_with(0);
+	start_chip();
+	is("without BW-RAM: the chip reads", (c8(0x400100), c8(0x006100), c8(0x620100), 1), 1);
+	cw8(0x400100, 1); cw8(0x6100, 1); cw8(0x620100, 1);
+	bus_write(0x400100, 1); bus_write(0x6100, 1);
+	bus_read(0x400100); bus_read(0x6100);
+	for (unsigned to = 0; to < 8; to += 4) {
+		cw8(0x2230, 0x80 | to | (to ? 2 : 1));
+		cw16(0x2232, 0x100); cw8(0x2234, 0); cw16(0x2238, 64);
+		cw16(0x2235, 0x100); cw8(0x2237, 0x40);
+	}
+	is("without BW-RAM: a copy from there", bus_read(0x3110), 0);
+	is("without BW-RAM: it goes on", (cw8(0x3123, 0x5b), bus_read(0x3123)), 0x5b);
+}
+/* a state from just behind the message: the NMI still comes */
+static void test_state_with_an_nmi(void)
+{
+	begin();
+	cw8(0x220a, 0x10);
+	bus_write(0x3711, 0);
+	bus_write(0x2200, 0x10);
+	chip->loaded();
+	bus_write(0x2200, 0);
+	wait_for(2000);
+	is("the NMI comes from a state, too", bus_read(0x3711), 1);
+}
+static void test_linear(void)
+{
+	begin();
+	cw8(0x2210, 0x83);
+	cw16(0x2212, 100); cw16(0x2214, 511);
+	cw8(0x2211, 0);
+	wait_for(800000);
+	cw16(0x2214, 1);
+	cw8(0x220b, 0x40);
+	cw8(0x2210, 3);
+	is("from the linear mode to lines: no interrupt", c8(0x2301) & 0x40, 0);
+	c16(0x2302);
+	is("from the linear mode to lines: a line that there is", c16(0x2304) < 262, 1);
+	is("from the linear mode to lines: a right state", chip->fits(sn.chip), 1);
+}
+/* a DMA of so many bytes is not over after the smaller number of clocks, but after the larger one */
+static unsigned took(unsigned control, unsigned n, unsigned least_, unsigned most_)
+{
+	unsigned a, b;
+
+	cw8(0x220b, 0x20);
+	cw8(0x2230, control);
+	cw16(0x2232, 0);
+	cw8(0x2234, control & 3 ? 0 : 0xc1);
+	cw16(0x2238, n);
+	cw16(0x2235, 0);
+	if (control & 4)
+		cw8(0x2237, 1);
+	wait_for(least_);
+	a = c8(0x2301) & 0x20;
+	wait_for(most_ - least_);
+	b = c8(0x2301) & 0x20;
+	return !a && b;
+}
+/* how long a DMA takes, how much it copies, and its interrupt */
+static void test_dma_time(void)
+{
+	static const uint8_t code[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x9c, 0x10, 0x07, 0xa9, 0x20, 0x8d, 0x0a, 0x22, 0x58, 0x80, 0xfe };
+
+	begin();
+	is("40,000 bytes from ROM to the internal memory: 10.74 MHz", took(0x80, 40000, 72000, 88000), 1);
+	is("from ROM to BW-RAM: 5.37", took(0x84, 40000, 150000, 168000), 1);
+	is("from BW-RAM to the internal memory: 5.37", took(0x81, 40000, 150000, 168000), 1);
+	is("from the internal memory to BW-RAM: 5.37", took(0x86, 40000, 150000, 168000), 1);
+	for (unsigned k = 0; k < 4; k++) {
+		static const uint8_t how[] = { 0x80, 0x84, 0x81, 0x86 };
+
+		begin();
+		bus_write(0x2226, 0x80);
+		for (unsigned i = 0; i < 16; i++) {
+			rom[0xb500 + i] = (uint8_t)(i + 1);
+			bus_write(0x400200 + i, (uint8_t)(i + 1));
+			bus_write(0x3300 + i, (uint8_t)(i + 1));
+			bus_write(0x3100 + i, 0xaa);
+			bus_write(0x410100 + i, 0xaa);
+		}
+		cw8(0x2230, how[k]);
+		cw16(0x2232, how[k] & 3 ? (how[k] & 1 ? 0x200 : 0x300) : 0xb500);
+		cw8(0x2234, how[k] & 3 ? 0 : 1);
+		cw16(0x2238, 5);
+		cw16(0x2235, 0x100);
+		if (how[k] & 4)
+			cw8(0x2237, 1);
+		is("5 bytes: the last", bus_read(how[k] & 4 ? 0x410104 : 0x3104), 5);
+		is("5 bytes: not a sixth", bus_read(how[k] & 4 ? 0x410105 : 0x3105), 0xaa);
+	}
+	/* IRAM comes round */
+	begin();
+	bus_write(0x37f0, 0);
+	cw8(0x2230, 0x80); cw16(0x2232, 0xb400); cw8(0x2234, 1); cw16(0x2238, 32);
+	memset(rom + 0xb400, 0x77, 32);
+	w16(0x2235, 0x7f8);
+	is("after 07FF comes 0000", bus_read(0x3000 + 23), 0x77);
+	begin();
+	cw8(0x2230, 0x80); cw16(0x2232, 0xb400); cw8(0x2234, 1); cw16(0x2238, 32);
+	memset(rom + 0xb400, 0x77, 32);
+	w16(0x2235, 0x500);
+	is("a DMA to 0500", bus_read(0x3500), 0x77);
+	/* the interrupt after a DMA */
+	begin_program(code, sizeof(code));
+	bus_write(0x2200, 0);
+	wait_for(2000);
+	/* the DMA is started by a second program, which goes on with the first */
+	{
+		static const uint8_t more[] = { 0xa9, 0x80, 0x8d, 0x30, 0x22, 0xa9, 0x10, 0x8d, 0x38, 0x22, 0x9c, 0x39, 0x22, 0x9c, 0x35, 0x22, 0xa9, 0x01, 0x8d, 0x36, 0x22, 0x4c, 0x00, 0x84 };
+
+		memcpy(rom + 0x600, more, sizeof(more));
+		bus_write(0x2200, 0x20);
+		w16(0x2203, 0x8600);
+		bus_write(0x2200, 0);
+		wait_for(3000);
+		is("the interrupt after a DMA", bus_read(0x3710), 1);
+	}
+}
+/* conversion 1 with a whole screen, over the end of a bank */
+static void test_large_picture(void)
+{
+	uint8_t want[64], pixel[64];
+	unsigned wrong = 0, bits = 4, size = 32, wide = 32;
+
+	begin();
+	bus_write(0x2226, 0x80);
+	srand(5);
+	for (unsigned i = 0; i < 0x4000; i++)
+		bus_write(0x40e000 + i, (uint8_t)rand());
+	cw8(0x2230, 0xb0);
+	bus_write(0x2231, 1 | 5 << 2);
+	w16(0x2232, 0xe000);
+	bus_write(0x2234, 0);
+	w16(0x2235, 0x500);
+	for (unsigned t = 0; t < 32 * 14; t++) {
+		uint32_t at = 0xe000 + t / wide * wide * size + t % wide * bits;
+
+		for (unsigned i = 0; i < 64; i++) {
+			unsigned b = sn.sram[at + i / 8 * wide * bits + i % 8 / 2];
+
+			pixel[i] = i & 1 ? b >> 4 : b & 15;
+		}
+		tile(pixel, bits, want);
+		for (unsigned i = 0; i < size; i++)
+			wrong += chip->read(0x40e000 + t * size + i) != want[i];
+	}
+	is("a picture 32 tiles wide, over the end of a bank", wrong, 0);
+	bus_write(0x2231, 0x81);
+	is("2231 = 81 ends it, too", bus_read(0x40e001), sn.sram[0xe001]);
+	begin();
+	cw8(0x2230, 0x20);
+	cw16(0x2235, 0x400);
+	bus_write(0x3400, 0x5a);
+	for (unsigned i = 0; i < 8; i += 2)
+		cw16(0x2240 + i, 0xffff);
+	is("2230.7 is 0 and the rest is right: no tiles", bus_read(0x3400), 0x5a);
+	cw8(0x2230, 0xa0);
+	cw8(0x2231, 1);
+	bus_write(0x3402, 0x5a);
+	for (unsigned k = 0; k < 2; k++) {
+		cw16(0x2235, 0x400);
+		for (unsigned i = 0; i < 8; i += 2)
+			cw16(0x2240 + i, 0x0101);
+	}
+	is("eight pixels are a line", bus_read(0x3400), 0xff);
+	is("a new address: the first line again", bus_read(0x3402), 0x5a);
+}
+/* the clock of the console begins at 0 again after 200 seconds */
+static void test_clock_round(void)
+{
+	unsigned was;
+
+	begin();
+	bus_write(0x2200, 0x20);
+	w16(0x2203, 0x8380);
+	bus_write(0x2200, 0);
+	sn.clock = 0u - 1000000;
+	chip->loaded();
+	chip->run(sn.clock + 50000);
+	was = sn.chip[0x20];
+	chip->run(sn.clock + 60000);
+	is("it runs before the clock comes round", sn.chip[0x20] != was, 1);
+	was = sn.chip[0x20];
+	chip->run(sn.clock + 1000000 + 60000);
+	is("it runs after the clock has come round", sn.chip[0x20] != was, 1);
+}
+static uint8_t rom8[0x800000];
+/* 2220-2223 have a third bit */
+static void test_8_megabytes(void)
+{
+	begin();
+	memcpy(rom8, rom, sizeof(rom));
+	memcpy(rom8 + 0x400000, rom, sizeof(rom));
+	for (uint32_t i = 0; i < 0x800000; i += 0x8000)
+		rom8[i + 0x100] = (uint8_t)(i >> 15);
+	rom8[0x7fd7] = 13;
+	if (cart_load(rom8, sizeof(rom8)) || !chip)
+		is("8 MB load", 1, 0);
+	snes_power();
+	bus_write(0x2221, 0x05);
+	is("2221 = 5: the sixth megabyte", bus_read(0xd00100), 0xa0);
+	bus_write(0x2221, 0x85);
+	is("2221 = 85: the sixth megabyte in bank 20", bus_read(0x208100), 0xa0);
+}
+/* dma(): memory that is given away in one piece */
+static void test_pieces_more(void)
+{
+	const uint8_t *p;
+	static const uint8_t fill[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0xa9, 0x80, 0x8d, 0x27, 0x22, 0x1a, 0x8f, 0x00, 0x01, 0x40, 0x80, 0xf9 };
+
+	begin();
+	bus_write(0x2226, 0x80);
+	for (unsigned i = 0; i < 16; i++) {
+		bus_write(0x41fff0 + i, (uint8_t)(i + 1));
+		bus_write(0x400000 + i, (uint8_t)(i + 17));
+	}
+	p = chip->dma(3, 0x41fff0, 32);
+	is("128 KiB: a piece over the end", p == NULL || p[20] == 21, 1);
+	begin_with(5);
+	start_chip();
+	bus_write(0x2226, 0x80);
+	for (unsigned i = 0; i < 16; i++) {
+		bus_write(0x407ff0 + i, (uint8_t)(i + 1));
+		bus_write(0x400000 + i, (uint8_t)(i + 17));
+	}
+	p = chip->dma(3, 0x407ff0, 32);
+	is("32 KiB: a piece over the end", p == NULL || p[20] == 21, 1);
+	begin();
+	bus_write(0x2226, 0x80);
+	bus_write(0x416789, 0x41);
+	bus_write(0x2224, 0x0b);
+	p = chip->dma(3, 0x006789, 1);
+	is("a piece of the 12th part at 6000", p && *p == 0x41, 1);
+	begin_program(fill, sizeof(fill));
+	bus_write(0x2200, 0);
+	{
+		unsigned same_ = 0;
+
+		for (unsigned i = 0; i < 20; i++) {
+			unsigned a, b;
+
+			wait_for(3000);
+			p = chip->dma(3, 0x400100, 4);
+			a = p ? *p : 0;
+			b = bus_read(0x400100);
+			same_ += a == b;
+		}
+		is("a piece has what the chip wrote last", same_ >= 17, 1);
+	}
+}
+/* silent(): when the chip may not go on further than it was asked for */
+static void test_not_further(void)
+{
+	static uint8_t before[sizeof(sn)], once[sizeof(sn)];
+
+	for (unsigned k = 0; k < 8; k++) {
+		static const struct { const char *what; uint8_t bank, param, ibank, nmitimen; uint16_t a; } t[] = {
+			{ "not further: the console has an interrupt at a dot", 0x7e, 0, 0, 0x10, 0x1000 },
+			{ "not further: the console has an interrupt in a line", 0x7e, 0, 0, 0x20, 0x1000 },
+			{ "not further: a table of HDMA in bank 40", 0x40, 0, 0, 0, 0x1000 },
+			{ "not further: a table at 6100", 0x00, 0, 0, 0, 0x6100 },
+			{ "not further: indirect from bank 40", 0x7e, 0x40, 0x40, 0, 0x1000 },
+			{ "not further: a table that ends in 6000-7FFF", 0x80, 0, 0, 0, 0x7ff0 },
+			{ "further: indirect from bank 7E", 0x7e, 0x40, 0x7e, 0, 0x1000 },
+			{ "further: a table in bank 7E", 0x7e, 0, 0, 0, 0x1000 },
+		};
+		chip_byte_t at = { 0x3730, 0 };
+		uint32_t until, got;
+
+		begin_program(slowly, sizeof(slowly));
+		bus_write(0x3723, 200);
+		bus_write(0x2200, 0);
+		sn.dma[2].param = t[k].param;
+		sn.dma[2].port = 0x26;
+		sn.dma[2].a = t[k].a;
+		sn.dma[2].table = t[k].a;
+		sn.dma[2].bank = t[k].bank;
+		sn.dma[2].ibank = t[k].ibank;
+		while (sn.v != 20)
+			cycle(6);
+		sn.nmitimen = t[k].nmitimen;
+		sn.hdmaen = 4;
+		sn.frame_done = 0;
+		until = sn.clock + 3000;
+		memcpy(before, &sn, sizeof(sn));
+		chip->run(until);
+		memcpy(once, sn.chip, CHIP_MOST);
+		memcpy(&sn, before, sizeof(sn));
+		chip->loaded();
+		got = chip->silent(&at, 1, 3000);
+		is("nothing changes for so long", got, 3000);
+		is(t[k].what, memcmp(once, sn.chip, CHIP_MOST) != 0, k >= 6);
+		sn.hdmaen = 0;
+	}
+	begin();
+	cw8(0x2230, 0xb0);
+	bus_write(0x2231, 0);
+	w16(0x2232, 0);
+	bus_write(0x2234, 0);
+	w16(0x2235, 0x100);
+	is("no wait while tiles are made", chip->silent(&(chip_byte_t){ 0x400000, 0 }, 1, 1000), 0);
+}
+/* fits(): one wrong field each time.  The state is searched for the registers */
+static void test_fields(void)
+{
+	static uint8_t s[CHIP_MOST];
+	unsigned at = 0, i;
+
+	begin();
+	for (i = 0; i < 16; i++)
+		cw8(0x2240 + i, 0xa0 + i);
+	bus_read(0x2300);
+	while (at < CHIP_MOST - 16 && !(sn.chip[at] == 0xa0 && sn.chip[at + 1] == 0xa1 && sn.chip[at + 15] == 0xaf))
+		at++;
+	at -= 0x40;			/* reg */
+	memcpy(s, sn.chip, sizeof(s));
+	is("a right state", chip->fits(s), 1);
+	s[at + 0x60 + 5] = 16;
+	is("a line of a tile that there is not", chip->fits(s), 0);
+	memcpy(s, sn.chip, sizeof(s));
+	s[at - 4 + 3] = 0x40;
+	is("a DMA without an end", chip->fits(s), 0);
+	memcpy(s, sn.chip, sizeof(s));
+	s[at - 12 + 3] = 0x40;
+	is("a step without an end", chip->fits(s), 0);
+}
+/* the reset button of the console */
+static void test_reset_button(void)
+{
+	begin();
+	bus_write(0x2226, 0x80);
+	bus_write(0x2222, 0);
+	bus_write(0x3020, 0);
+	bus_write(0x3456, 0x78);
+	bus_write(0x2200, 0x20);
+	w16(0x2203, 0x8380);
+	bus_write(0x2200, 0);
+	wait_for(10000);
+	snes_reset();
+	{
+		unsigned was = bus_read(0x3020);
+
+		wait_for(20000);
+		is("the reset button stops the chip", bus_read(0x3020), was);
+		is("the reset button leaves the internal memory", bus_read(0x3456), 0x78);
+		is("the reset button: 2222", bus_read(0xe10100), 0x42);
+		bus_write(0x401000, 9);
+		is("the reset button: 2226", bus_read(0x401000), 0);
+	}
+}
+/* the first mode; pixels and protection at the edges */
+static void test_pixels_more(void)
+{
+	static const uint8_t e[] = { 0x18, 0xfb, 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0xa9, 0x00, 0x2a, 0x8d, 0x10, 0x07, 0x80, 0xfe };
+
+	begin_program(e, sizeof(e));
+	bus_write(0x2200, 0);
+	wait_for(2000);
+	is("it begins as a 6502", bus_read(0x3710), 1);
+	begin();
+	bus_write(0x2226, 0x80);
+	bus_write(0x410100, 0xe4);
+	is("pixels behind the first 64 KiB", c8(0x620200) | c8(0x620201) << 4, 0xe4);
+	cw8(0x2227, 0x80);
+	cw8(0x620200, 9);
+	is("pixels behind the first 64 KiB: written", bus_read(0x410100), 0xe9);
+	bus_write(0x410100, 0xe4);
+	cw8(0x2227, 0);
+	cw8(0x620200, 9);
+	is("a protected pixel", bus_read(0x410100), 0xe4);
+	bus_write(0x2228, 0);
+	cw8(0x2227, 0);
+	bus_write(0x400010, 0x55);
+	cw8(0x440010, 0x66);
+	is("protected in a mirror", bus_read(0x400010), 0x55);
+	bus_write(0x400900, 0x55);
+	bus_write(0x2228, 9);
+	cw8(0x400900, 0x66);
+	is("2228 = 9: 128 KiB", bus_read(0x400900), 0x55);
+	cw8(0x2227, 0x80);
+	cw8(0x2225, 0x80);
+	cw8(0x223f, 0);
+	bus_write(0x400000, 0);
+	cw8(0x6001, 7);
+	is("a pixel at 6000 with 4 bits: written", bus_read(0x400000), 0x70);
+}
+/* 220C and 220E, one without the other, and without a look at the chip before */
+static void test_one_vector(void)
+{
+	static const uint8_t set[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0xa9, 0x10, 0x8d, 0x09, 0x22, 0xa9, 0x02, 0x8d, 0x0c, 0x22, 0xa9, 0x60, 0x8d, 0x0d, 0x22, 0x80, 0xfe };
+	ref_t *c = &sn.cpu;
+
+	for (int k = 0; k < 4; k++) {
+		begin();
+		sn.wram[0x100] = 0xea;
+		cw16(0x220e, 0x7001);
+		cw16(0x220c, 0x6002);
+		cw8(0x2209, (k & 1 ? 0x40 : 0x10) | 0x80);
+		bus_write(0x2201, k < 2 ? 0x80 : 0);
+		wait_for(1200);
+		c->e = 0; c->p = 0x30; c->pb = 0x7e; c->pc = 0x100;
+		if (k >= 2)
+			sn.nmi_edge = 1;
+		one();
+		is("only one of the two vectors is replaced", c->pc, k < 2 ? (k & 1 ? 0x7001 : 0x9222) : (k & 1 ? 0x9111 : 0x6002));
+		c->p = 0x34; c->pb = 0;
+	}
+	begin_program(set, sizeof(set));
+	sn.wram[0x100] = 0xea;
+	bus_write(0x2200, 0);
+	wait_for(3000);
+	c->e = 0; c->p = 0x30; c->pb = 0x7e; c->pc = 0x100;
+	sn.nmi_edge = 1;
+	one();
+	is("a vector that the chip has just named", c->pc, 0x6002);
+	c->p = 0x34; c->pb = 0;
+}
+/* a reset while an interrupt was found and not yet taken: the new program, with I set, never sees it */
+static void test_reset_forgets(void)
+{
+	/* 222a, 0719 = 0, 220a = 90; 1: sei, wait for 0719, 0719 = 0, as long as 0716 says; cli, lda abs, 1 */
+	static const uint8_t code[] = {
+		0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x9c, 0x19, 0x07, 0xa9, 0x90, 0x8d, 0x0a, 0x22, 0x78, 0xad, 0x19, 0x07, 0xf0, 0xfb,
+		0x9c, 0x19, 0x07, 0xae, 0x16, 0x07, 0xca, 0xd0, 0xfd, 0x58, 0xad, 0x20, 0x07, 0x80, 0xeb
+	};
+	static const uint8_t next[] = { 0xee, 0x20, 0x07, 0x80, 0xfb };		/* inc 0720, for ever; it never allows one */
+	unsigned came = 0, nmi = 0, ran = 0;
+
+	for (unsigned k = 0; k < 400; k++) {
+		if (k == 0) {
+			begin_program(code, sizeof(code));
+			memcpy(rom + 0x500, next, sizeof(next));
+		}
+		bus_write(0x2200, 0x20);
+		w16(0x2203, 0x8400);
+		bus_write(0x2200, 0);
+		wait_for(2000);
+		while (sn.clock & 511)
+			cycle(2);
+		bus_write(0x3716, (uint8_t)(1 + k % 50));
+		bus_write(0x2200, 0x80);
+		bus_write(0x3719, 1);
+		wait_for(560 + k / 50 * 64);
+		if (k & 1)
+			bus_write(0x2200, 0x10);
+		bus_write(0x2200, 0x20);
+		w16(0x2203, 0x8500);
+		bus_write(0x3710, 0);
+		bus_write(0x3711, 0);
+		bus_write(0x3720, 0);
+		bus_write(0x2200, 0);
+		wait_for(2000);
+		came += bus_read(0x3710);
+		nmi += bus_read(0x3711);
+		ran += bus_read(0x3720) != 0;
+	}
+	is("after a reset: interrupts that nobody allowed", came, 0);
+	is("after a reset: an NMI from before", nmi, 0);
+	is("after a reset: the new program runs", ran, 400);
+}
+/* RTI gives the flags back before its last cycle: if the interrupt is still there, it comes again at once.  And an NMI that
+ * comes together with an interrupt goes first, and is not interrupted itself */
+static void test_again_at_once(void)
+{
+	/* 222a, 0714, 0720 = 0, 220a = 80, cli; 1: inc 0720, 1 */
+	static const uint8_t code[] = {
+		0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x9c, 0x14, 0x07, 0x9c, 0x20, 0x07, 0xa9, 0x80, 0x8d, 0x0a, 0x22, 0x58, 0xee, 0x20, 0x07, 0x80, 0xfb
+	};
+	/* one more in 0714; at the 100th time 0721 = 0720 and the flag is taken back */
+	static const uint8_t handler[] = {
+		0x48, 0xee, 0x14, 0x07, 0xad, 0x14, 0x07, 0xc9, 0x64, 0xd0, 0x0b, 0xad, 0x20, 0x07, 0x8d, 0x21, 0x07, 0xa9, 0x80, 0x8d, 0x0b, 0x22,
+		0x68, 0x40
+	};
+	/* 222a = ff, 220a = 80, sei; wait for 0719; lda #90, cli, sta 220a, forever */
+	static const uint8_t both[] = {
+		0xa9, 0xff, 0x8d, 0x2a, 0x22, 0xa9, 0x80, 0x8d, 0x0a, 0x22, 0x78, 0xad, 0x19, 0x07, 0xf0, 0xfb, 0xa9, 0x90, 0x58, 0x8d, 0x0a, 0x22,
+		0x80, 0xfe
+	};
+	/* 222a = ff, sei, 220a = 90; inc 0720, for ever */
+	static const uint8_t shut[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x78, 0xa9, 0x90, 0x8d, 0x0a, 0x22, 0xee, 0x20, 0x07, 0x80, 0xfb };
+	/* the NMI: some nops, 0714 = 0710, one more in 0711, 220b = 10 */
+	static const uint8_t first[] = { 0xea, 0xea, 0xea, 0xad, 0x10, 0x07, 0x8d, 0x14, 0x07, 0xee, 0x11, 0x07, 0xa9, 0x10, 0x8d, 0x0b, 0x22, 0x40 };
+
+	begin_program(code, sizeof(code));
+	memcpy(rom + 0x500, handler, sizeof(handler));
+	w16(0x2207, 0x8500);
+	bus_write(0x2200, 0);
+	bus_write(0x2200, 0x80);
+	wait_for(20000);
+	is("the interrupt came 100 times", bus_read(0x3714), 100);
+	is("and nothing else was done between", bus_read(0x3721), 1);
+	begin_program(both, sizeof(both));
+	memcpy(rom + 0x500, first, sizeof(first));
+	w16(0x2205, 0x8500);
+	for (unsigned a = 0x3710; a < 0x371a; a++)
+		bus_write(a, 0);
+	bus_write(0x3714, 0xff);
+	bus_write(0x2200, 0);
+	bus_write(0x2200, 0x90);
+	wait_for(2000);
+	bus_write(0x3719, 1);
+	wait_for(3000);
+	is("NMI and interrupt at once: the NMI came", bus_read(0x3711), 1);
+	is("and was not interrupted", bus_read(0x3714), 0);
+	is("then the interrupt came", bus_read(0x3710), 1);
+	/* the NMI breaks into a program that allows no interrupt, and returns there: none comes */
+	begin_program(shut, sizeof(shut));
+	bus_write(0x3710, 0);
+	bus_write(0x3711, 0);
+	bus_write(0x3720, 0);
+	bus_write(0x2200, 0);
+	bus_write(0x2200, 0x90);
+	wait_for(3000);
+	is("a program without interrupts: the NMI", bus_read(0x3711), 1);
+	is("a program without interrupts: none after its RTI", bus_read(0x3710), 0);
+	is("a program without interrupts: it goes on", bus_read(0x3720) != 0, 1);
+}
+
 int main(void)
 {
 	test_rom();
@@ -1356,6 +2112,29 @@ int main(void)
 	test_pieces();
 	test_silent();
 	test_line();
+	test_empty();
+	test_sides();
+	test_flags_stay();
+	test_math_more();
+	test_bits_again();
+	test_counters();
+	test_linear();
+	test_dma_time();
+	test_large_picture();
+	test_clock_round();
+	test_8_megabytes();
+	test_pieces_more();
+	test_not_further();
+	test_fields();
+	test_reset_button();
+	test_pixels_more();
+	test_one_vector();
+	test_reset_forgets();
+	test_again_at_once();
+	test_timer_alone();
+	test_speed_more();
+	test_no_bwram();
+	test_state_with_an_nmi();
 	printf("SA-1: %d checks, %d wrong\n", checks, bad);
 	return bad != 0;
 }

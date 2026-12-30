@@ -8,8 +8,9 @@
  * for it.
  *
  * Time.  The chip is behind the console and catches up when somebody asks.  What it does becomes visible only in steps
- * of 512 clocks: at each of them it has done all instructions that began before.  So it does not matter when and how
- * often it is told to run, and a loop of the console that waits for it can be skipped from step to step.  The other way
+ * of 512 clocks: at each of them it has done all instructions that began before.  Its interrupt for the console comes only
+ * every 2048 clocks, a line and a half, or when the console writes to the chip.  So it does not matter when and how often
+ * it is told to run, and a loop of the console that waits for it can be skipped from step to step.  The other way
  * round, it finds what the console wrote as it is at the end of a step: of two values for one place within 512 clocks, a
  * message in 2200 for example, it sees only the last.
  * A cycle of the chip is 2 clocks of the console.  It is counted as 7.5 units: the fast processor counts 8 for a byte
@@ -20,6 +21,10 @@
  *   the same memory.  The photos show, in MHz, for what the console and the chip use all the time: WRAM and ROM 10.07, ROM
  *   and ROM 5.04, both the internal memory 3.72 instead of 10.74, both the BW-RAM 2.69 instead of 5.37, DMA from ROM and
  *   ROM 5.08, HDMA from ROM and ROM 8.55.  How little that is in a game: README.md.
+ * - The ROM costs as much as the internal memory.  In truth it is read in pieces of 16 bits, and jumps, odd addresses and
+ *   single bytes cost a cycle more (SnesLab).  The usual loop of the Speed Test in the ROM shows 10.07 MHz here and in the
+ *   photo; in the internal memory 10.07 here and 10.74 there; one of nothing but JMP in the ROM 10.07 here and 7.67 there.
+ * - An interrupt that the timer or the DMA raises within an instruction comes one instruction late.
  * - A reset (2200.5) begins the processor anew and leaves the registers alone.  While it waits (2200.6) the timer and
  *   the DMA go on.
  * - 2212-2215 are compared with the counters.  With HEN alone there is an interrupt in each line, with VEN alone at
@@ -535,10 +540,7 @@ static void interrupt(int nmi)
 	ref_interrupt(&s1.cpu, nmi);
 	vector_from = 0;
 }
-/* The processor looks at the interrupts before the last cycle of each instruction.  So one more is done after the line has
- * gone up, or CLI, REP or PLP have allowed it: a WAI behind a CLI still finds the interrupt.  When that one is SEI, SEP or
- * PLP, it comes too late to forbid it */
-static void one_more(void)
+static uint8_t next_op(void)		/* the instruction that comes next; 0 if a look at it could change something */
 {
 	uint32_t a = (uint32_t)s1.cpu.pb << 16 | s1.cpu.pc;
 	int32_t was = spent;
@@ -549,6 +551,15 @@ static void one_more(void)
 		spent = was;
 		bus = on;
 	}
+	return op;
+}
+/* The processor looks at the interrupts before the last cycle of each instruction.  So one more is done after the line has
+ * gone up, or CLI, REP or PLP have allowed it: a WAI behind a CLI still finds the interrupt.  When that one is SEI, SEP or
+ * PLP, it comes too late to forbid it.  RTI has the flags back long before its last cycle: behind it there is no one more */
+static void one_more(void)
+{
+	uint8_t op = next_op();
+
 	idle.round = 0;
 	ref_step(&s1.cpu);
 	s1.seen = irq_line() && (!(s1.cpu.p & FI) || op == 0x78 || op == 0xe2 || op == 0x28);
@@ -580,8 +591,12 @@ static void work(int32_t units)
 				continue;
 			}
 			home();
-			if (!slow || !move())
+			if (!slow || !move()) {
+				int rti = irq_line() && next_op() == 0x40;
+
 				ref_step(&s1.cpu);
+				s1.seen = rti && !(s1.cpu.p & FI);
+			}
 		}
 		slow = 0;
 	}
@@ -672,7 +687,7 @@ static void wake(void)		/* the end of a reset */
 	c->p = FM | FX | FI;
 	c->s = 0x1fc;
 	c->pc = (uint16_t)reg16(0x2203);
-	s1.nmi = 0;
+	s1.nmi = s1.seen = 0;
 }
 
 /* ---------------------------------------------------------------- the console's side */
