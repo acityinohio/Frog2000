@@ -324,7 +324,6 @@ console, and the model's I-miss term is its least certain one):
 | Final Fantasy 5 Advance | 17.3 | 13.5 |
 | Tactics Ogre | 16.8 | 13.8 |
 | Tony Hawk's Pro Skater 2 | 16.6 | 15.6 |
-| Super Mario Advance 4 | 16.2 | 14.5 |
 
 Scenes over 16.6 ms: 14 of 90 before, 4 now (Puzzle Fighter and Final Fantasy 6);
 of the new ones 6 of 46 before, 2 now.
@@ -348,12 +347,9 @@ before in all 48 (Super Mario Advance only up to its crash in frame 448, issue
 `-DFROGOS_CART_END` (patch 0011) is in the default `FROG2000_DEFS`.  On a GBA
 nothing answers behind the end of the ROM and the bus still holds the address:
 every halfword is its own address halved (GBATEK, "GBA Unpredictable Things").
-The base repeated the ROM there.  It was found with a file of Super Mario
-Advance 4 that has only the first half of the game (4 MiB; the European
-release, which it is, has 8): the game looks for the rest and stopped for good
-at frame 650 or so.  With the patch it goes on, but without its music, in
-mGBA too: what is missing cannot be played.  No whole game is known that needs
-the patch.  libretro/gpsp had the
+The base repeated the ROM there.  It was found with an incomplete copy of a
+game, which looked for its missing half and stopped for good.  No whole game
+is known that needs the patch.  libretro/gpsp had the
 same fault until 2026-12-25 (6bf7f48a).  Region 0Dh is as before: gpSP answers
 there as an EEPROM would.
 
@@ -384,7 +380,6 @@ and 1 right with the old code; mutants `ds-brackets`, `ds-step`, `ds-right`,
 
 - 46 commercial games, 3000 frames from power-on with random buttons: the same
   pictures with 0012 as without it in all 46, and no still picture that stays.
-  The incomplete file of Super Mario Advance 4 runs on into the first level.
 - Cost, from the model: 600 frames of the same 46 games, mean 5.37 to 5.39 ms a
   frame (+0.4 %, the most +3.0 % in a game of 4.4 ms): the channels with volume
   0 are drawn now.
