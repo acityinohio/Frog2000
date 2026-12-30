@@ -6,7 +6,7 @@ Written from the instruction tables of the W65C816S data sheet; what it does is 
 instruction (test/cpu_mips.c) and game by game (test/gate.sh).  No source of an emulator was read for it.
 
 The design, made for a cache of 16 KiB in 2 ways where a miss costs as much as 80 instructions:
-- An instruction's code starts at TABLE + opcode * 32, so finding it needs no load, only one "ins".
+- An instruction's code starts at TABLE + opcode * 32, so finding it needs no load.
   A table is 8 KiB, one way of the cache: two instructions of one table never push each other out.
 - There is one table for each state of the M and X flags, and for a direct page that is not in the first 8 KiB of
   WRAM, so no instruction ever asks for them.  REP and SEP change a bit of the pointer.
@@ -55,35 +55,33 @@ def zonly(at, keep_n):      # Z from register at, N from NZ (keep_n) or already 
         o += ['srl NZ,NZ,31', 'sll NZ,NZ,31']
     return o + ['or NZ,NZ,at']
 
-LOOK = ['srl at,a0,13', 'ins MR,at,2,11']
+LOOK = ['ext at,a0,13,11', 'sll at,at,2', 'addu at,at,MR']  # at -> the word of the map for a0; behind FFFFFF is 0 again
+HOST = ['andi at,v0,15', 'xor a1,v0,a0', 'andi a1,a1,0x1fff', 'xor v0,v0,a1']      # that word v0 -> clocks at, address v0
 SPLIT = ['addiu at,a0,1', 'sll at,at,19', 'movz v0,zero,at']    # 16 bits in two pages: as if it were no memory
 def rd(m, b8, r, fetch):     # a0: address; -> r; fetch: the clocks of the instruction itself
-    o = LOOK + ['lw v0,0(MR)'] + ([] if b8 else SPLIT) + \
-        [('bgezal v0,io_rd%d_%d' % (8 if b8 else 16, m.g), 'subu CY,CY,' + fetch),
-         'andi at,v0,15', 'ins v0,a0,0,13', 'lbu %s,0(v0)' % r]
+    o = LOOK + ['lw v0,0(at)'] + ([] if b8 else SPLIT) + \
+        [('bgezal v0,io_rd%d_%d' % (8 if b8 else 16, m.g), 'subu CY,CY,' + fetch)] + HOST + ['lbu %s,0(v0)' % r]
     if b8:
         return o + ['subu CY,CY,at']
-    return o + ['lbu a1,1(v0)', 'sll at,at,1', 'subu CY,CY,at', 'ins %s,a1,8,8' % r]
-def wr(m, b8, r, fetch, look=True, down=False):     # down: the high byte first, after a change in memory
-    o = (LOOK if look else []) + (['subu CY,CY,' + fetch] if fetch else [])
-    o += ['lw v0,8192(MR)'] + ([] if b8 else SPLIT)
-    o += [('bgezal v0,io_%s_%d' % ('wr8' if b8 else 'wd16' if down else 'wr16', m.g), 'move a2,' + r),
-          'andi at,v0,15', 'ins v0,a0,0,13', 'sb %s,0(v0)' % r]
+    return o + ['lbu a1,1(v0)', 'sll at,at,1', 'subu CY,CY,at', 'sll a1,a1,8', 'or %s,%s,a1' % (r, r)]
+def wr(m, b8, r, fetch, down=False):     # down: the high byte first, after a change in memory
+    o = LOOK + (['subu CY,CY,' + fetch] if fetch else []) + ['lw v0,8192(at)'] + ([] if b8 else SPLIT)
+    o += [('bgezal v0,io_%s_%d' % ('wr8' if b8 else 'wd16' if down else 'wr16', m.g), 'move a2,' + r)] + HOST + ['sb %s,0(v0)' % r]
     if b8:
         return o + ['subu CY,CY,at']
     return o + ['srl a1,%s,8' % r, 'sll at,at,1', 'sb a1,1(v0)', 'subu CY,CY,at']
 def rdj(m, between=[]):      # 16 bits of a table of jumps -> a0; what is no plain memory is rare
-    return LOOK + ['lw v0,0(MR)'] + SPLIT + [rare(m, 'bgez v0')] + between + \
-        ['andi at,v0,15', 'ins v0,a0,0,13', 'lbu a0,0(v0)', 'lbu a1,1(v0)', 'sll at,at,1', 'subu CY,CY,at', 'ins a0,a1,8,8']
+    return LOOK + ['lw v0,0(at)'] + SPLIT + [rare(m, 'bgez v0')] + between + HOST + \
+        ['lbu a0,0(v0)', 'lbu a1,1(v0)', 'sll at,at,1', 'subu CY,CY,at', 'sll a1,a1,8', 'or a0,a0,a1']
 def hrd(b8, r, p='a1', o=0):   # from host memory
-    return ['lbu %s,%d(%s)' % (r, o, p)] + ([] if b8 else ['lbu v0,%d(%s)' % (o + 1, p), 'ins %s,v0,8,8' % r])
+    return ['lbu %s,%d(%s)' % (r, o, p)] + ([] if b8 else ['lbu v0,%d(%s)' % (o + 1, p), 'sll v0,v0,8', 'or %s,%s,v0' % (r, r)])
 def hwr(b8, r, p='a1'):
     return ['sb %s,0(%s)' % (r, p)] + ([] if b8 else ['srl v0,%s,8' % r, 'sb v0,1(%s)' % p])
 
 def ptr16(r, p, o):
-    return ['lbu %s,%d(%s)' % (r, o, p), 'lbu at,%d(%s)' % (o + 1, p), 'ins %s,at,8,8' % r]
+    return ['lbu %s,%d(%s)' % (r, o, p), 'lbu at,%d(%s)' % (o + 1, p), 'sll at,at,8', 'or %s,%s,at' % (r, r)]
 def ptr24(r, p, o):
-    return ptr16(r, p, o) + ['lbu at,%d(%s)' % (o + 2, p), 'ins %s,at,16,8' % r]
+    return ptr16(r, p, o) + ['lbu at,%d(%s)' % (o + 2, p), 'sll at,at,16', 'or %s,%s,at' % (r, r)]
 
 def rare(m, cond, slot='nop'):  # slot: must do no harm when the instruction begins again in C
     return (cond + ',cstep_%d' % m.g, slot)
@@ -195,7 +193,7 @@ def rmw(m, op, mode):
     else:
         mid = shift(op, b, 'a2')
     if kind == 'b':
-        return o + rd(m, b, 'a2', fetch) + mid + ['addiu CY,CY,-6'] + wr(m, b, 'a2', None, look=False, down=True), ln
+        return o + rd(m, b, 'a2', fetch) + mid + ['addiu CY,CY,-6'] + wr(m, b, 'a2', None, down=True), ln
     return o + hrd(b, 'a2') + mid + hwr(b, 'a2') + ['subu CY,CY,' + ('CD' if b else 'CW'), 'addiu CY,CY,%d' % (-14 if b else -22)], ln
 
 def imm(b8, r):
@@ -279,7 +277,7 @@ def gen(m, op):
     if op == 0xeb:
         if m.m8:
             return ['sll at,A,8', 'srl A,B,8', 'move B,at'] + nz(1, 'A') + ['subu CY,CY,CI', 'addiu CY,CY,-6'], 1
-        return ['srl at,A,8', 'ins at,A,8,8', 'move A,at'] + nz(1, 'A') + ['subu CY,CY,CI', 'addiu CY,CY,-6'], 1
+        return ['srl at,A,8', 'sll A,A,8', 'or A,A,at', 'andi A,A,0xffff'] + nz(1, 'A') + ['subu CY,CY,CI', 'addiu CY,CY,-6'], 1
     # branches: v0 is the distance
     if op in (0x10, 0x30, 0x50, 0x70, 0x90, 0xb0):
         c = {0x10: 'bltz NZ', 0x30: 'bgez NZ', 0x50: 'bltz VF', 0x70: 'bgez VF', 0x90: 'bnez CF', 0xb0: 'beqz CF'}[op]
@@ -304,22 +302,21 @@ def gen(m, op):
     if op == 0x5c:
         return ptr24('a0', 'PC', 1) + ['subu CY,CY,C2', 'subu CY,CY,C2', ('b setpc_%d' % m.g, 'nop')], None
     if op == 0x22:
-        return room(m) + ptr16('a0', 'PC', 1) + ['lw v0,@PB(ST)', 'sb v0,0(SP)', 'lbu at,3(PC)', 'ins a0,at,16,8',
+        return room(m) + ptr16('a0', 'PC', 1) + ['lw v0,@PB(ST)', 'sb v0,0(SP)', 'lbu at,3(PC)', 'sll at,at,16', 'or a0,a0,at',
                                       'lw at,@PCB(ST)', 'addiu v0,PC,3', 'subu at,v0,at', 'sb at,-2(SP)',
                                       'srl v0,at,8', 'sb v0,-1(SP)', 'addiu SP,SP,-3', 'subu CY,CY,C2', 'subu CY,CY,C2',
                                       ('b setpc_%d' % m.g, 'addiu CY,CY,-30')], None
     if op == 0x6b:
-        return pull(m, 3) + ptr16('a0', 'SP', 1) + ['addiu a0,a0,1', 'andi a0,a0,0xffff', 'lbu at,3(SP)', 'ins a0,at,16,8', 'addiu SP,SP,3', 'subu CY,CY,CI',
+        return pull(m, 3) + ptr16('a0', 'SP', 1) + ['addiu a0,a0,1', 'andi a0,a0,0xffff', 'lbu at,3(SP)', 'sll at,at,16', 'or a0,a0,at', 'addiu SP,SP,3', 'subu CY,CY,CI',
                                       ('b setpc_%d' % m.g, 'addiu CY,CY,-30')], None
     if op in (0x7c, 0xfc):
         push = ['lw at,@PCB(ST)', 'addiu a1,PC,2', 'subu at,a1,at', 'sb at,-1(SP)', 'srl a1,at,8', 'sb a1,0(SP)', 'addiu SP,SP,-2',
                 'addiu CY,CY,-16'] if op == 0xfc else []
-        return (room(m) if push else []) + ptr16('a0', 'PC', 1) + ['addu a0,a0,X', 'andi a0,a0,0xffff', 'lw at,@PB(ST)', 'ins a0,at,16,8'] + \
+        return (room(m) if push else []) + ptr16('a0', 'PC', 1) + ['addu a0,a0,X', 'andi a0,a0,0xffff', 'lw at,@PB(ST)', 'sll at,at,16', 'or a0,a0,at'] + \
             rdj(m, push) + ['subu CY,CY,C3', 'addiu CY,CY,-6'] + JF, 0
     if op == 0xdc:                  # JMP [abs]: 24 bits, not at the end of a page
-        return ptr16('a0', 'PC', 1) + LOOK + ['lw v0,0(MR)', 'addiu at,a0,2', 'andi at,at,0x1ffe', 'movz v0,zero,at', rare(m, 'bgez v0'),
-                                              'andi at,v0,15', 'ins v0,a0,0,13'] + \
-            ['subu CY,CY,at', 'sll at,at,1', 'subu CY,CY,at', 'lbu a0,0(v0)', 'lbu at,1(v0)', 'ins a0,at,8,8', 'lbu at,2(v0)', 'ins a0,at,16,8',
+        return ptr16('a0', 'PC', 1) + LOOK + ['lw v0,0(at)', 'addiu at,a0,2', 'andi at,at,0x1ffe', 'movz v0,zero,at', rare(m, 'bgez v0')] + HOST + \
+            ['subu CY,CY,at', 'sll at,at,1', 'subu CY,CY,at', 'lbu a0,0(v0)', 'lbu at,1(v0)', 'sll at,at,8', 'or a0,a0,at', 'lbu at,2(v0)', 'sll at,at,16', 'or a0,a0,at',
              ('b setpc_%d' % m.g, 'subu CY,CY,C3')], None
     if op == 0x6c:
         return ptr16('a0', 'PC', 1) + rdj(m) + ['subu CY,CY,C3'] + JF, 0
@@ -428,7 +425,7 @@ def flat(us):
         r += list(u) if isinstance(u, tuple) else [u]
     return r
 def nxt(m, ln):
-    return ['lbu at,%d(PC)' % ln, 'bltz CY,ev%d_%d' % (ln, m.g), 'ins T,at,5,8', 'jr T', 'addiu PC,PC,%d' % ln if ln else 'nop']
+    return ['lbu at,%d(PC)' % ln, 'bltz CY,ev%d_%d' % (ln, m.g), 'sll at,at,5', 'addu at,at,T', 'jr at', 'addiu PC,PC,%d' % ln if ln else 'nop']
 
 HOT = [0xa5, 0xad, 0xbd, 0xb9, 0xa9, 0x85, 0x8d, 0x9d, 0x99, 0xd0, 0xf0, 0x10, 0x30, 0x90, 0xb0, 0x80, 0xc9, 0x29, 0x18, 0x69, 0x65, 0x38, 0xe9, 0xe5,
        0xaa, 0xa8, 0x8a, 0x98, 0xe8, 0xc8, 0xca, 0x88, 0xa2, 0xa0, 0xa6, 0xa4, 0xae, 0xac, 0x86, 0x84, 0xb7, 0xb1, 0x97, 0x91, 0xbf, 0x9f, 0xaf, 0x8f,
@@ -510,8 +507,9 @@ def emit_shared(out, g):
     L('addu a0,a0,CY')
     L('subu a0,a0,v0')
     L('bltz a0,cstep_%d' % g)
-    L('ins T,at,5,8')
-    L('jr T')
+    L('sll at,at,5')
+    L('addu at,at,T')
+    L('jr at')
     L('nop')
     lab('cstep')                        # C does at least one instruction, and more until this loop may go on
     for r in RAW:
@@ -528,8 +526,9 @@ def emit_shared(out, g):
     for r in RAW:
         L('lw %s,@%s(ST)' % (r, r))
     L('lbu at,0(PC)')                   # C has seen to it that there is time for this one
-    L('ins T,at,5,8')
-    L('jr T')
+    L('sll at,at,5')
+    L('addu at,at,T')
+    L('jr at')
     L('nop')
     for name in ('rd8', 'rd16', 'wr8', 'wr16', 'wd16'):
         lab('io_' + name)
@@ -552,18 +551,20 @@ def emit_shared(out, g):
         L('nop')
     lab('far')                          # a jump inside the bank that is not ROM to ROM: a0 = 16 bits
     L('lw at,@PB(ST)')
-    L('ins a0,at,16,8')
+    L('sll at,at,16')
+    L('or a0,a0,at')
     lab('setpc')                        # a0 = 24 bits
     for s in LOOK:
         L(s)
-    L('lw v0,0(MR)')
+    L('lw v0,0(at)')
     L('srl a1,a0,16')
     L('sw a1,@PB(ST)')
     L('andi a2,v0,16')                  # is it memory in which a program can run on?
     L('beqz a2,badpc_%d' % g)
     L('andi a2,v0,15')
-    L('ins v0,a0,0,13')
-    L('move PC,v0')
+    L('xor PC,v0,a0')
+    L('andi PC,PC,0x1fff')
+    L('xor PC,PC,v0')
     L('andi a1,a0,0xffff')
     L('subu a1,PC,a1')
     L('sw a1,@PCB(ST)')
@@ -596,7 +597,11 @@ def emit_shared(out, g):
     L('sll NZ,a0,16')
     L('sltiu at,a0,%d' % SLOW_D)
     L('xori at,at,1')
-    L('ins T,at,%d,1' % (STRIDE + 2))
+    L('lui v0,%d' % (1 << STRIDE + 2 - 16))
+    L('or T,T,v0')
+    L('xor T,T,v0')
+    L('sll at,at,%d' % (STRIDE + 2))
+    L('or T,T,at')
     L('andi at,a0,255')
     L('sltu at,zero,at')
     L('sll v0,at,2')
@@ -638,8 +643,13 @@ def emit_shared(out, g):
     L('beqz at,1f')
     L('nop')
     L('or A,A,B')
-    L('1:srl at,a2,4')
-    L('ins T,at,%d,2' % STRIDE)
+    L('1:li v0,3')
+    L('sll v0,v0,%d' % STRIDE)
+    L('or T,T,v0')
+    L('xor T,T,v0')
+    L('ext at,a2,4,2')
+    L('sll at,at,%d' % STRIDE)
+    L('or T,T,at')
     L('andi at,a2,32')
     L('beqz at,1f')
     L('andi at,a2,16')

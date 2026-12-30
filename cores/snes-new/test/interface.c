@@ -304,7 +304,7 @@ static void test_battery(void)
 	   retro_get_memory_size(RETRO_MEMORY_VIDEO_RAM) == 65536 && !retro_get_memory_size(RETRO_MEMORY_RTC), 1);
 }
 
-static uint8_t *state, *other;
+static uint8_t *state, *other, *later;
 static void refused(const char *what, const uint8_t *s, size_t n)
 {
 	kept = sn;
@@ -330,17 +330,26 @@ static void test_states(void)
 	is("size: the head, the block, 2 KiB of battery memory", (long long)n, (long long)(16 + offsetof(snes_t, sram) + 2048));
 	state = malloc(n);
 	other = malloc(n);
+	later = malloc(n);
 	is("too little room", retro_serialize(state, n - 1), 0);
+	is("save", retro_serialize(state, n), 1);	/* the fast sound side is a little behind before that */
 	kept = sn;
-	is("save", retro_serialize(state, n), 1);
-	is("saving changes nothing", memcmp(&kept, &sn, sizeof(sn)), 0);
+	is("save again", retro_serialize(other, n), 1);
+	is("saving changes nothing", memcmp(&kept, &sn, sizeof(sn)) || memcmp(state, other, n), 0);
 	run(40);
 	after = sn;
+	retro_serialize(later, n);
 	run(3);
 	is("load", retro_unserialize(state, n), 1);
 	is("it is the same machine", memcmp(&kept, &sn, sizeof(sn)), 0);
 	run(40);
 	is("and 40 pictures later, too", memcmp(&after, &sn, sizeof(sn)), 0);
+	retro_unserialize(state, n);
+	for (int i = 0; i < 40; i++) {
+		run(1);
+		is("a state after each picture", retro_serialize(other, n), 1);
+	}
+	is("makes no difference to what comes", memcmp(later, other, n), 0);
 	sn.memsel = 1;				/* the memory map must follow */
 	snes_map();
 	retro_unserialize(state, n);
@@ -381,6 +390,8 @@ static void test_states(void)
 	HURT(dsp.v[7].part, 4);
 	HURT(dsp.v[7].at, 0x4000);
 	HURT(dsp.v[7].start, 6);
+	HURT(dsp.v[2].level, -1825);
+	HURT(dsp.v[3].level, 0x800);
 	put(0x02, 1, 2);
 	refused("a state of another game", state, n);
 	put(0x02, 1, 1);

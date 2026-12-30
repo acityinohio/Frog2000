@@ -242,6 +242,12 @@ static void test_interrupt(void)
 		is("it ends WAI, also when it is not allowed", sn.cpu.waiting, 0);
 	}
 }
+static void clock6(void)			/* DMA and HDMA come between two instructions */
+{
+	if (bus_wanted())
+		others(6);
+	cycle(6);
+}
 static void test_copies(void)
 {
 	long wrong = 0;
@@ -259,8 +265,7 @@ static void test_copies(void)
 		bus_write(0x4314, k ? 0x01 : 0x41);
 		w16(0x4315, 3000);
 		bus_write(0x420b, 2);
-		cycle(6);
-		cycle(6);
+		others(6);
 		for (unsigned i = 0; i < 3000; i++)
 			wrong += sn.vram[0x2000 + i] != (k ? 0xea : (uint8_t)(i * 7 + 1));
 	}
@@ -275,8 +280,7 @@ static void test_copies(void)
 	bus_write(0x4304, 0);
 	w16(0x4305, 300);
 	bus_write(0x420b, 1);
-	cycle(6);
-	cycle(6);
+	others(6);
 	for (unsigned i = 0; i < 300; i++)
 		wrong += sn.vram[0x6000 + i] != (uint8_t)(i * 3 + (i >> 8));
 	is("DMA asks the chip", wrong, 0);
@@ -289,8 +293,7 @@ static void test_copies(void)
 	w16(0x4302, 0x6a00);
 	w16(0x4305, 64);
 	bus_write(0x420b, 1);
-	cycle(6);
-	cycle(6);
+	others(6);
 	for (unsigned i = 0; i < 64; i++)
 		wrong += bus_read(0x6a00 + i) != 200 - i;
 	is("DMA writes to the chip", wrong, 0);
@@ -303,8 +306,7 @@ static void test_copies(void)
 		bus_write(0x4314, 0x41);
 		w16(0x4315, 1000);
 		bus_write(0x420b, 2);
-		cycle(6);
-		cycle(6);
+		others(6);
 		for (unsigned i = 0; i < 1000; i++)
 			wrong += sn.vram[0xa000 + i] != (uint8_t)((i + 3000 + k * 1000) * 7 + 1);
 	}
@@ -315,13 +317,13 @@ static void test_copies(void)
 	w16(0x4302, 0x7000);
 	bus_write(0x4304, 0);
 	while (sn.v != 230)
-		cycle(6);
+		clock6();
 	bus_write(0x420c, 1);
 	while (sn.v != 0)
-		cycle(6);
+		clock6();
 	for (int v = 0; v < 224; v++) {
 		while (sn.h < 1300 || sn.v != v)
-			cycle(6);
+			clock6();
 		wrong += sn.reg[0x26] != (v % 8 < 3 ? 0x11 : v % 8 == 3 ? 0x22 : v % 8 - 3);
 	}
 	is("HDMA asks the chip for its table", wrong, 0);
@@ -334,18 +336,19 @@ static void test_copies(void)
 	w16(0x4312, 0);
 	bus_write(0x4314, 0x7e);
 	while (sn.v != 230)
-		cycle(6);
+		clock6();
 	bus_write(0x420c, 2);
 	while (sn.v != 0)
-		cycle(6);
+		clock6();
 	for (int v = 0; v < 224; v++) {
 		if (v == 50) {				/* a DMA of the same channel is lost, and the chip knows that it is not that */
 			sn.dma[1].count = 0x4000;
 			bus_write(0x420b, 2);
 		}
 		while (sn.h < 1300 || sn.v != v)
-			cycle(6);
+			clock6();
 		bytes = ((uint32_t *)(void *)sn.chip)[2];
+		wrong += v == 50 && !sn.dma[1].count;	/* lost: it did not go on to its end */
 		wrong += sn.reg[0x26] != (uint8_t)(bytes * 7 + 51) || sn.reg[0x27] != (uint8_t)(bytes * 7 + 58);
 	}
 	is("HDMA gets the bytes of the chip", wrong, 0);

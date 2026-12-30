@@ -66,8 +66,8 @@ if [ "${PART:-program}" = program ]; then
 	# shellcheck disable=SC2086
 	(cd "$SRC" && gcc -O2 -w '-DPR_CORE="snes-new"' $I $W -o "$R/simple" $RUN ppu.c apu.c dsp.c -lm) &
 	# shellcheck disable=SC2046,SC2086
-	(cd "$SRC" && "${X}gcc" $(core_flags O2) -w '-DPR_CORE="snes-new"' -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -static -no-pie \
-		$I $W -o "$R/fast" $RUN round.c painter.c sound.c painter_mips.S "$R/cpu_mips.S" -lm)
+	(cd "$SRC" && "${X}gcc" $(core_flags O2) -w '-DPR_CORE="snes-new"' -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -DSOUND_ASM -static -no-pie \
+		$I $W -o "$R/fast" $RUN round.c painter.c sound.c painter_mips.S sound_mips.S spc_mips.S "$R/cpu_mips.S" -lm)
 	wait
 	"$R/simple" "$R/cx4.sfc" --frames=200 --save=199 > "$R/of.simple" 2>&1 || true
 	timeout 100 setarch -R "$QEMU" -cpu 24Kc "$R/fast" "$R/cx4.sfc" --frames=200 --save=199 > "$R/of.fast" 2>&1 || true

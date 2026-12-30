@@ -62,12 +62,12 @@ P
 		# as build.sh compiles it, with the pieces of the code at their places, against the same source on this computer
 		python3 "$SRC/cpu_mips.py" "$G/cpu_mips_regs.h" "$SRC/layout/places.txt" > "$G/cpu_mips.S"
 		rm -rf "$G/o"; mkdir -p "$G/o"
-		F="$(core_flags O2) $QUIET $I -I$G -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND"
+		F="$(core_flags O2) $QUIET $I -I$G -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -DSOUND_ASM"
 		for f in libretro machine cart ppu_ports round painter sound; do X=$X sh "$SRC/layout/cc.sh" "$G/o/$f.o" "$SRC/$f.c" $F & done
 		for f in $CHIPS; do X=$X sh "$SRC/layout/cc.sh" "$G/o/$(basename "$f" .c).o" "$f" $F & done
 		for f in "$SRC"/chips/*.S; do [ ! -f "$f" ] || "${X}gcc" $F -c "$f" -o "$G/o/$(basename "$f" .S)_S.o" & done
 		"${X}gcc" $F -c "$G/cpu_mips.S" -o "$G/o/cpu_mips.o" &
-		"${X}gcc" $F -c "$SRC/painter_mips.S" -o "$G/o/painter_mips.o" &
+		for f in painter_mips sound_mips spc_mips; do "${X}gcc" $F -c "$SRC/$f.S" -o "$G/o/$f.o" & done
 		wait
 		python3 "$SRC/layout/order.py" "$SRC/layout/places.txt" "${X}readelf" "$G"/o/*.o > "$G/order"
 		"${X}gcc" $(core_flags O2) $QUIET $I $W -static -no-pie -o "$G/new-simple" $HARNESS $CORE -lm &

@@ -27,10 +27,10 @@ rm -rf "$T/o" "$T/t"; mkdir -p "$T/o" "$T/t"
 [ -f "$PLACES" ] && BEGIN=$PLACES || BEGIN=
 python3 "$SRC/cpu_mips.py" "$T/cpu_mips_regs.h" $BEGIN > "$T/cpu_mips.S"
 # the same code as build.sh, and the core for this computer, which gets to picture AT faster
-F="$(core_flags O2) -w -DPR_CORE=\"snes-new\" -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND $I"
+F="$(core_flags O2) -w -DPR_CORE=\"snes-new\" -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -DSOUND_ASM $I"
 for f in $C "$SRC/round.c"; do X=$X sh "$HERE/cc.sh" "$T/o/$(basename "$f" .c).o" "$f" $F & done
 for f in "$SRC"/chips/*.S; do [ ! -f "$f" ] || "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" .S)_S.o" & done
-for f in "$SRC/painter_mips.S" "$T/cpu_mips.S" $RUN; do "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" | sed 's/\.[cS]$//').o" & done
+for f in "$SRC/painter_mips.S" "$SRC/sound_mips.S" "$SRC/spc_mips.S" "$T/cpu_mips.S" $RUN; do "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" | sed 's/\.[cS]$//').o" & done
 gcc -O2 -w '-DPR_CORE="snes-new"' -DPAINTER -DFAST_SOUND $I $W -o "$T/fast-forward" $RUN $C -lm &
 gcc -O2 -o "$T/place" "$HERE/place.c" -lm &
 # shellcheck disable=SC2046
@@ -45,7 +45,7 @@ import re, sys
 text = open(sys.argv[1]).read()
 rows = []
 for m in re.finditer(r"^ (\.text\S*)\s+0x(\w+)\s+0x(\w+)\s+\S*/(\w+)\.o$", text[text.index("Linker script and memory map"):], re.M):
-    if m[4] in "libretro machine cart ppu_ports round painter sound painter_mips".split() + sys.argv[3:] and int(m[3], 16):
+    if m[4] in "libretro machine cart ppu_ports round painter sound painter_mips sound_mips spc_mips".split() + sys.argv[3:] and int(m[3], 16):
         rows.append((int(m[2], 16), int(m[3], 16), m[4] + ":" + m[1]))
 for l in open(sys.argv[2]):                             # the pieces of the 65816 have a size
     p = l.split()

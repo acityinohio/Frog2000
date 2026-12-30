@@ -190,6 +190,7 @@ bool retro_serialize(void *to, size_t n)
 
 	if (!rom || n < h.size)
 		return false;
+	apu_state();
 	memcpy(to, &h, sizeof(h));
 	memcpy((uint8_t *)to + sizeof(h), &sn, h.size - chip_size() - sizeof(h));
 	memcpy((uint8_t *)to + h.size - chip_size(), sn.chip, chip_size());

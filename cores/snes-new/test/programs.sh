@@ -4,7 +4,7 @@
 # test/programs.sh [PROGRAMS [SEED]]: random small programs (programs.py says what they do), 100 pictures each, by the fast
 # core on the console's processor and by the simple one: every picture, the sound, the memories and a state must be the same.
 # 60 PROGRAMS if not given.  From SEED 5001 on they wait for the picture's end, which HDMA moves just before it;
-# from 7001 on they ask 4212 in long loops.
+# from 7001 on they ask 4212 in long loops, from 9001 on they do more things that few games do.
 # Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.
 # JOBS=N: so many processes.  NEWCORE=DIR: another folder than cores/snes-new for the fast one (mutants.sh);
 # SIMPLE=FILE: this simple one, built before.  FIRST=1: stop after the first difference.
@@ -26,8 +26,8 @@ fi
 python3 "$SRC/cpu_mips.py" "$P/cpu_mips_regs.h" > "$P/cpu_mips.S"
 rm -f "$P/fast"
 # shellcheck disable=SC2046
-(cd "$SRC" && "${X}gcc" $(core_flags O2) -w '-DPR_CORE="snes-new"' -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -static -no-pie -I. -I"$P" $I $W -o "$P/fast" \
-	$RUN $C libretro.c machine.c cart.c ppu_ports.c round.c painter.c sound.c painter_mips.S "$P/cpu_mips.S" -lm)
+(cd "$SRC" && "${X}gcc" $(core_flags O2) -w '-DPR_CORE="snes-new"' -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -DSOUND_ASM -static -no-pie -I. -I"$P" $I $W -o "$P/fast" \
+	$RUN $C libretro.c machine.c cart.c ppu_ports.c round.c painter.c sound.c painter_mips.S sound_mips.S spc_mips.S "$P/cpu_mips.S" -lm)
 wait
 [ -x "$SIMPLE" ] && [ -x "$P/fast" ] || { echo "does not build"; exit 1; }
 cat > "$P/one.sh" << 'S'

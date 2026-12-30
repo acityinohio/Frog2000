@@ -5,7 +5,7 @@
  *   00-3F,80-BF:6000-7FFF   its own: 6000 busy (7) and interrupt (6), 6001 a number that changes every 12 clocks, 6007 is 27, 6002 the same
  *                           as 6000 and takes the interrupt back, 6800-6FFF memory of its own, 7000-73FF a table for HDMA,
  *                           7400-7BFF nobody
- *                writes:    6001 a task for so many times 97 clocks, 6002 takes the interrupt back, 6003 what it does
+ *                writes:    6001 a task for so many times 97 clocks, or until the end of a line, 6002 takes the interrupt back, 6003 what it does
  *                           (0 interrupt at the end of a task, 1 a vector of its own, 2 other bytes for DMA, 3 it takes the
  *                           memory of the cartridge, 4 it takes the program at 08, 5 6001 in banks 40-41, 6 how it says so when 3 or 4 change, 7 it does
  *                           not ask for time, so a task is only over when somebody looks), 6004 which 32 KiB
@@ -136,6 +136,8 @@ static void write(uint32_t a, uint8_t v)
 	case 1:
 		T->busy = 1;
 		T->ends = sn.clock + v * 97u;
+		if (v && !(v & 7))			/* at the very clock at which a line ends */
+			T->ends = sn.clock + (uint32_t)(1364 - sn.h) + v / 8u * 1364;
 		moment(sn.clock);
 		break;
 	case 2: sn.chip_irq = 0; break;

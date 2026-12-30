@@ -136,7 +136,15 @@ static int the_console_has(uint32_t v)
 		return f == SLL || f == SRL || f == SRA ? !(v >> 21 & 31) : memchr(plain, (int)f, sizeof(plain)) && !(v >> 6 & 31);
 	if (op == 1)
 		return (v >> 16 & 31) < 4;
-	return op == 31 ? f == 0 || f == 4 : memchr(with_number, (int)op, sizeof(with_number)) != NULL;
+	return op == 31 ? f == 0 : memchr(with_number, (int)op, sizeof(with_number)) != NULL;
+}
+/* can the instruction behind this ext get its result in place of another register?  docs/hardware.md, "Processor" */
+static int can_go_wrong(uint32_t v, uint32_t next)
+{
+	unsigned x = (v >> 11 & 30) | (v >> 16 & 1), op = next >> 26;
+	int second = op == 0 || op == BEQ || op == BNE || op == BEQL || op == BNEL || op >= SB;	/* its second register is one that it reads */
+
+	return v >> 26 == 31 && x && x != (v >> 16 & 31) && ((next >> 21 & 31) == x || (second && (next >> 16 & 31) == x));
 }
 #undef __builtin___clear_cache
 static void made_code(const uint32_t *from, const uint32_t *to)
@@ -148,6 +156,9 @@ static void made_code(const uint32_t *from, const uint32_t *to)
 	for (const uint32_t *p = from; p < to; p++)
 		if (!the_console_has(*p)) {
 			printf("WRONG: an instruction that the console does not have: %08x\n", *p);
+			spoiled++;
+		} else if (p + 1 < to && can_go_wrong(p[0], p[1])) {
+			printf("WRONG: an ext before an instruction that the console could do wrong: %08x %08x\n", p[0], p[1]);
 			spoiled++;
 		}
 }

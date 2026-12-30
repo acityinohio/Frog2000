@@ -23,6 +23,8 @@ snes_t simple;
 #else
 #include <stdio.h>
 #include <stdlib.h>
+static unsigned unmarked;			/* the chip has read something that is not marked: a write there would be noticed too late */
+#define CHIP_READS(A, WHAT) (unmarked |= !(place[(A) >> 4 & 4095] & (WHAT)))
 #include "../sound.c"
 
 snes_t sn;
@@ -126,7 +128,7 @@ static void piece(unsigned begin)	/* some instructions */
 {
 	unsigned at = pc, op, n, r, q;
 
-	switch (sweep ? 13 : any(22)) {
+	switch (sweep ? 13 : any(23)) {
 	case 0:					/* waits for a timer */
 		n = 0xfd + any(3);
 		if (one_in(2)) {
@@ -134,7 +136,7 @@ static void piece(unsigned begin)	/* some instructions */
 		} else {
 			put(0xe4); put(n);
 			for (r = any(3); r; r--)
-				put(0);
+				put(r == 2 ? 0xed : 0);		/* the carry is another one each time */
 			put(0xf0); put(at - pc - 1);
 		}
 		break;
@@ -164,6 +166,8 @@ static void piece(unsigned begin)	/* some instructions */
 		if (one_in(3)) {
 			put(0x8f); put(ENDX); put(0xf2);
 		}
+		if (one_in(3))				/* and writes there: the chip takes it back in the next sample */
+			set_dsp(ENVX, any(2) * 255);
 		put(0xe4); put(0xf3); put(0xc4); put(0x20 + any(8));
 		break;
 	case 6:					/* a loop that counts */
@@ -227,6 +231,38 @@ static void piece(unsigned begin)	/* some instructions */
 		put(0x7d);
 		put(0xd5); put(any(256)); put(n);
 		put(0x1d); put(0xd0); put(0xf9);
+		break;
+	case 22:				/* a voice gets a sample only for a moment, then it plays faster, and something writes there */
+		n = any(6);
+		q = any(8);
+		put(0x8f); put(q * 16 + PITCHH); put(0xf2);
+		set_dsp(PITCHH, one_in(2) ? 0 : any(8));
+		if (!one_in(4)) {			/* all marks are made anew after this */
+			put(0x8f); put(EDL); put(0xf2);
+			set_dsp(EDL, any(16));
+		}
+		put(0x8f); put(q * 16 + SRCN); put(0xf2);
+		set_dsp(SRCN, n);
+		if (!one_in(4)) {
+			put(0x8f); put(KON); put(0xf2);
+			set_dsp(KON, 1u << q);
+		}
+		put(0xcd); put(1 + any(80));
+		put(0x1d); put(0xd0); put(0xfd);
+		put(0x8f); put(q * 16 + SRCN); put(0xf2);
+		set_dsp(SRCN, any(6));
+		r = one_in(4) ? PMON : q * 16 + PITCHH;
+		put(0x8f); put(r); put(0xf2);
+		set_dsp(r, r == PMON ? 255 : any(64));
+		for (r = any(3); r; r--) {
+			put(0xcd); put(1 + any(255));
+			put(0x1d); put(0xd0); put(0xfd);
+		}
+		r = (area[0] & 0xff00) + n * 4 + (one_in(4) ? 2 : 0);
+		r = ram[r & 0xffff] + ram[(r + 1) & 0xffff] * 256u + any(256);
+		put(0xcd); put(0);
+		put(0xd5); put(r); put(r >> 8);
+		put(0x3d); put(0xd0); put(0xfa);
 		break;
 	case 20:				/* the ports are a pointer and count, as in the loader of a game */
 		n = one_in(3) ? 0xf3 + any(6) : 0xf4 + 2 * any(3);
@@ -333,9 +369,18 @@ static void make(void)
 	for (unsigned i = 0; i < 6; i++) {
 		unsigned entry = (area[0] & 0xff00) + i * 4, at = one_in(8) ? area[any(8)] : any(65536), n = 1 + any(one_in(8) ? 400 : one_in(3) ? 40 : 6);
 		unsigned loop = one_in(8) ? any(65536) : at + any(n) * 9;
+		unsigned extreme = one_in(8), byte = 0x77;
 
-		for (unsigned k = 0; k < n; k++)
+		for (unsigned k = 0; k < n; k++) {
 			ram[(at + k * 9) & 0xffff] = (uint8_t)((any(256) & 0xfc) % 0xd0 | (k == n - 1 ? one_in(6) ? 1 : 3 : 0));
+			if (extreme) {			/* as loud as it can be, for a while */
+				ram[(at + k * 9) & 0xffff] = (uint8_t)((ram[(at + k * 9) & 0xffff] & 15) | 0xc0);
+				if (one_in(4))
+					byte = byte == 0x77 ? 0x88 : 0x77;
+				for (unsigned j = 1; j < 9; j++)
+					ram[(at + k * 9 + j) & 0xffff] = (uint8_t)byte;
+			}
+		}
 		ram[entry & 0xffff] = (uint8_t)at;
 		ram[(entry + 1) & 0xffff] = (uint8_t)(at >> 8);
 		ram[(entry + 2) & 0xffff] = (uint8_t)loop;
@@ -485,6 +530,18 @@ static int one_case(void)
 		}
 		apu_finish();
 		simple_finish();
+		if (unmarked) {
+			printf("WRONG: the sound chip has read what was not marked\n");
+			unmarked = 0;
+			return 1;
+		}
+		if (one_in(3) && picture < 2) {		/* only what is heard; the rest may not be there yet */
+			if ((snes_sounds != simple_sounds) | differ("the sound", snes_sound, simple_sound, snes_sounds * 4))
+				return 1;
+			snes_sounds = simple_sounds = 0;
+			continue;
+		}
+		apu_state();
 		if (compare())
 			return 1;
 		snes_sounds = simple_sounds = 0;
@@ -495,12 +552,63 @@ static int one_case(void)
 	}
 	return 0;
 }
+/* The echo stops writing for some samples and writes again, which the program says on the edge of a sample: once from each of
+ * the 32 cycles.  Nobody hears the echo, but it goes back into itself through a filter of eight numbers */
+static int echo_rests(unsigned phase)
+{
+	unsigned begin = 0x400;
+
+	memset(&sn, 0, sizeof(sn));
+	apu_power();
+	ram = sn.apu.ram;
+	cart.pal = 0;
+	seed = 12345 + phase;
+	for (int i = 0; i < 65536; i++)
+		ram[i] = (uint8_t)any(256);
+	pc = begin;
+	put(0x8f); put(FLG); put(0xf2);
+	begin = pc;
+	for (int i = 0; i < 2; i++) {
+		set_dsp(FLG, i ? 0 : 0x20);
+		put(0xcd); put(20); put(0x1d); put(0xd0); put(0xfd);
+		if (!i) {
+			put(0xe4); put(0x10);
+		}
+	}
+	put(0x5f); put(begin); put(begin >> 8);
+	memset(sn.dsp.reg, 0, 128);
+	for (int i = 0; i < 8; i++)
+		sn.dsp.reg[i * 16 + FIR] = (uint8_t)(20 + i);
+	sn.dsp.reg[EDL] = 1;
+	sn.dsp.reg[ESA] = sn.dsp.esa = 0x80;
+	sn.dsp.reg[EFB] = 0x40;
+	sn.dsp.reg[MVOLL] = sn.dsp.reg[MVOLL + 16] = 0x7f;
+	sn.dsp.echo_size = 512;
+	sn.apu.control = 0;
+	sn.apu.cpu = (__typeof__(sn.apu.cpu)){ .pc = 0x400, .s = 0xef };
+	sn.apu.clock = 32000 + phase;
+	simple = sn;
+	snes_sounds = simple_sounds = 0;
+	apu_new();
+	simple.clock = sn.clock += 357366;
+	apu_run();
+	simple_run();
+	apu_finish();
+	simple_finish();
+	apu_state();
+	return compare();
+}
 int main(int argc, char **argv)
 {
 	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 1000, first = argc > 2 ? (unsigned)atoi(argv[2]) : 1, bad = 0;
 
 	apu_power();
 	simple_power();
+	for (unsigned i = 0; i < 32 && !bad; i++)
+		if (echo_rests(i)) {
+			printf("in the echo that rests, from cycle %u\n", i);
+			bad++;
+		}
 	for (unsigned i = 0; i < cases && bad < 3; i++) {
 		seed = (first + i) * 2654435761u | 1;
 		for (int k = 0; k < 8; k++)
