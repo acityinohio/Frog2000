@@ -26,7 +26,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `libretro.c` | how the player starts a game, runs a picture, saves and loads |
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
-| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `rare.sh` the chips OBC1, S-RTC, S-DD1 and SPC7110, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
+| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `rare.sh` the chips OBC1, S-RTC, S-DD1 and SPC7110, `gate.sh` runs games in the core beside the present one, `dsp1.sh` tests the chip DSP-1 by itself and beside the present core, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
 | `layout/` | the order of the code in memory: `cc.sh` compiles a file and has `cut.py` cut its functions into pieces, `places.txt` says where the pieces lie, `order.py` tells the linker, `train.sh` looks for better places with `place.c` |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
@@ -37,6 +37,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
     bash test/both.sh                   # this, too
     bash test/programs.sh               # needs qemu
     bash test/cx4.sh                    # half of it needs qemu; cx4_mutants.sh shows that it finds mistakes
+    sh test/dsp1.sh                     # compares only with what is there: qemu, build/out/cores
     bash test/rare.sh                   # half of it needs qemu
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
@@ -51,6 +52,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 - the instruction tables of the W65C816S data sheet
 - for the times of the Cx4: "Some tidbits about the Cx4" in the NESdev forum
 - [SingleStepTests/65816](https://github.com/SingleStepTests/65816), [SingleStepTests/spc700](https://github.com/SingleStepTests/spc700) and the programs of [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only to test with. One thing was taken from the lists of the SPC700 tests: in which order an instruction uses the bus
+- for the chip DSP-1 only, and only for facts: Nintendo's "SNES Development Manual", book II, section 3 (the owner's decision, [chips/dsp1.md](chips/dsp1.md)), and [SnesLab](https://sneslab.net/wiki/DSP1)
 - [docs/snes-lessons.md](../../docs/snes-lessons.md): what the present core taught us, mostly about the special chips, in plain words and without code (rule 5 of issue 37)
 
 Each file names what it was written from. Facts were taken, no text and no code.
@@ -252,6 +254,10 @@ So two of the eight are above the mark of 14 ms, and not because of the chip: th
 
 Neither game has battery memory. The present core reports 4 KiB for them all the same, the new one none.
 
+### DSP-1
+
+The DSP-1 (`dsp1.c`, issue 129) multiplies, turns points and works out the road of mode 7 for Super Mario Kart, Pilotwings and about 15 more games. The player needs only the game: the commands are rebuilt from descriptions and from the answers of the present core. Of these games only Super Mario Kart was tried, on a computer. Sources, tests and differences: [chips/dsp1.md](chips/dsp1.md).
+
 ### OBC1, S-RTC, S-DD1, SPC7110
 
 Seven games have one of these. **Nobody here has one of the seven, so none was ever tried**, neither on a computer nor on a console. All that is said here was tested with programs, pictures and dates of our own.
@@ -304,4 +310,4 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 - The two dots 153 at which the console misses an interrupt are not done.
 - Picture memory is closed while a line is drawn, as described. The memory of the sprites and of the colours is not closed: the descriptions are vague there.
 - A program that goes on where no memory is reads what was last on the bus. The fast core does not know that byte when it comes there from plain memory. A random program found it by running wild; no game is known that does it.
-- Of the extra chips there are the Cx4, and OBC1, S-RTC, S-DD1 and SPC7110, none of those four tried with a game (see above). A game with another one is refused, so the player says so instead of showing a black screen.
+- Of the extra chips there are the DSP-1, the Cx4, and OBC1, S-RTC, S-DD1 and SPC7110, none of those four tried with a game (see above). A game with another one is refused, so the player says so instead of showing a black screen.

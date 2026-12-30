@@ -38,7 +38,7 @@ The new core is written only from descriptions of the hardware, so that it can h
 4. **Keep the code small.** The console holds only 16 KiB of code close to the processor (the instruction cache), and fetching the rest is slow. A small interpreter of a chip was better than a large one that needs fewer instructions.
 5. **With an SA-1 both processors wait a lot, the main processor most of the time.** In the one game that we measured, a fifth to a half of what the SA-1 does is waiting, and more at its true speed. For the main processor it is 85 to 88 %. Skipping exactly that is the cheapest gain there is.
 6. **The Cx4 needs no secrets.** Its programs lie in the cartridge. Rebuilding its commands by hand was wrong in many places for years; running the programs is right at once.
-7. **The DSP chips do need one.** Their programs are inside the chip, and the public descriptions do not say enough to rebuild the commands exactly. This needs a decision of the owner before anybody starts.
+7. **The DSP chips do need one.** Their programs are inside the chip, and the public descriptions do not say enough to rebuild the commands exactly. For the DSP-1 this is decided and done, see "The decision that comes first" below; for the others it is open.
 8. **The present core is a good measure for pictures and memories, and a bad one for time.** With a chip it is worse still. Two chapters near the end say what not to compare, and which of our test programs are only for the present core.
 9. **Free games do not test the chips.** For the Super FX and the SA-1 there are free test programs, for the DSP-1 only some of our own, for the others nothing.
 
@@ -58,7 +58,7 @@ The Super FX draws polygons and turned pictures. The SA-1 is a second main proce
 | S-RTC | 1 | yes | easy to write; no game here |
 | DSP-2, 3, 4, ST010, ST011, ST018 | 1 each | **no**, worse than the DSP-1 | nothing |
 
-Issue 37 puts the DSP-1 among the first three. It has to wait for the decision below, so a possible order is: Super FX and SA-1; Cx4; OBC1 and S-RTC (small); the DSP-1 as soon as it is decided where its program comes from; then S-DD1 and SPC7110; the rest perhaps never.
+Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/snes-new/chips/dsp1.md](../cores/snes-new/chips/dsp1.md)). A possible order for the rest is: Super FX and SA-1; Cx4; OBC1 and S-RTC (small); then S-DD1 and SPC7110; the rest perhaps never.
 
 ## Where the time goes
 
@@ -268,12 +268,12 @@ The DSP-1 to 4, ST010 and ST011 are processors of NEC with a program **inside th
 | | Run the chip's own program | Rebuild the commands |
 |---|---|---|
 | What it needs | a file with the program of the chip, from the player | how each command takes, scales and rounds its numbers |
-| Is that public? | the processor is described completely in Fullsnes | partly. SnesLab says for the DSP-1 which numbers go in, which come out, and how many cycles a command takes, but not how they are scaled and rounded. Nintendo's manual for developers (book II, chapter 3) is said to have the rest. It was made for its licensees and is not among the sources of issue 37, so the owner decides whether anybody opens it |
+| Is that public? | the processor is described completely in Fullsnes | partly. SnesLab says for the DSP-1 which numbers go in, which come out, and how many cycles a command takes, but not how they are scaled and rounded. Nintendo's manual for developers (book II, section 3) has the formulas and the time after each number, but not the rounding either. It was made for its licensees |
 | Result | exact, one interpreter for six chips | as good as the description; the tables in the chip are not ours to copy, so the last digits may differ |
 | Price | the README promises "No BIOS file is needed" | much work for each chip |
 | Time | in a race of Super Mario Kart about 11,000 instructions a picture (worked out from the counts below and the cycles on SnesLab), so 0.3 to 0.4 ms if one costs as much as with our Super FX interpreter (guess), and if its waiting is skipped. Never more than 126,000 with the DSP-1 to 4, 183,000 with the ST010 and 250,000 with the ST011 | less |
 
-This is for the owner to decide. How the present core does it is known to us and is left out here on purpose.
+The owner decided on 2026-12-29 for the DSP-1: the commands are rebuilt, and the manual may be read for facts, with its name among the sources. The scaling and rounding were measured by running the present core. For the other chips it is open. How the present core does it is known to us and is left out here on purpose.
 
 ### What Super Mario Kart asks (count, in a race)
 
@@ -437,7 +437,7 @@ They compare two ways of the same core. Another core may show something else the
 - `spcfuzz-*` and `spc` show a sum of what stood in the sound ports at the moment of each read, so there every cycle of both processors counts. In `spcfuzz-*v2` the sound processor stops for good after a while, and from then on the present core shows random numbers.
 - `cputorture-*` and `spcsync-*` show nothing, neither a picture nor a sound. They are for comparing two traces.
 - `gsustale` relies on what the chip happens to keep between two jobs, `gsu-span` changes its own code while it runs.
-- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. If the new core is to have that command, this program can only say whether it does the same as the present core.
+- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. So this program can only say whether a core does the same as the present one. The new core does ([dsp1.md](../cores/snes-new/chips/dsp1.md)).
 - `speedhack` uses two opcodes that do something else on a console: DB stops the processor until a reset, 42 does nothing.
 
 ## What not to compare with the present core
