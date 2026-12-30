@@ -74,8 +74,9 @@ typedef struct {
 	 * bytes, and will it make no difference whether it asks?  0: not at all, or not known.  Those reads are then left out.
 	 * Before that is over the loop may still ask for these bytes, but for nothing else.  Only the fast processor asks.
 	 * What this chip has asked for with snes_chip_at() is not looked at for "clocks".  If it stays before the end of the
-	 * answer, the 65816 stops there all the same; the chip may put it off.  But that moment is in a state, too, and the
-	 * simple processor never asks: so run() at the end of a picture sets it to what it would be without all this */
+	 * answer, the 65816 stops there all the same; the chip may put it off, but not name an earlier one.  But that moment
+	 * is in a state, too, and the simple processor never asks: so run() at the end of a picture sets it to what it would be
+	 * without all this */
 	uint32_t (*silent)(const chip_byte_t *these, unsigned n, uint32_t clocks);
 	/* May these bytes be copied to sn.chip?  Only what would lead outside of a table or into a loop without an end. */
 	int (*fits)(const void *state);
@@ -97,4 +98,7 @@ void snes_map_view(unsigned n);
  * that has passed comes at once.  A reset forgets it, and sn.clock begins at 0 again, before power() is called */
 void snes_chip_at(uint32_t clock);
 void snes_chip_never(void);
+/* For silent(): does HDMA in the next so many lines (of this picture, after the start of line 0) only take from the ROM and
+ * from the work RAM, and only give to the picture chip, but not to 2133?  Then it makes no difference who is ahead */
+int snes_hdma_apart(int lines);
 #endif

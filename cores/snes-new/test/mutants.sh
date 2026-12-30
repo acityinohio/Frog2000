@@ -44,7 +44,7 @@ one() {		# NAME FILE SED-COMMAND
 	esac
 	case $1 in prg-*|chp-*)
 		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
-		case $1 in *-ends-the-picture) from=5001 ;; *) from=1 ;; esac
+		case $1 in *-ends-the-picture) from=5001 ;; *-4212) from=7001 ;; *) from=1 ;; esac
 		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 600 sh "$HERE/test/programs.sh" 200 $from > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
@@ -542,10 +542,10 @@ try prg-hdma-ends-the-picture $H 's/sn.v + 2 >= 225/sn.v + 2 >= (int)vblank_line
 try prg-hdma-between-and-an-interrupt $H 's/^	    (sn.nmitimen \& 0x30 \&\& .* || !(on = hdma_active())/	    !(on = hdma_active())/'
 # loops that wait while HDMA comes in every line: hdma_waits()
 L='/^static int hdma_waits/,/^}/'
-try chp-lines-over-the-moment $H "$L"'s/^\(	if (sn.chip_waits\))/\1 \&\& 0)/; '"$L"'s/ || (sn.chip_waits \&\& (int32_t)(sn.chip_at - sn.clock) < 3 \* 1364)//'
-try chp-lines-and-the-chip-has-an-answer $H "$L"'s/lines = least(lines, (int32_t)chip->silent(\(.*\)) \/ 1364 - 2);/chip->silent(\1);/'
+try chp-lines-over-the-moment $H "$L"'s/^\(	if (sn.chip_waits\))/\1 \&\& 0)/'
+try chp-lines-and-the-chip-has-an-answer $H "$L"'s/most = least(most, (int32_t)\(chip->silent(.*)\));/\1;/'
 try chp-lines-and-nobody-asks-the-chip $H "$L"'s/^	if (chip_said.n)/	if (0)/'
-try prg-lines-and-the-sound-has-an-answer $H "$L"'s/^	if (r->sound).*/	if (0)/'
+try prg-lines-and-the-sound-has-an-answer $H "$L"'s/^	if (r->sound \&\& .*/	if (0)/'
 try prg-lines-over-the-end-of-the-picture $H "$L"'s/vblank_line() - 3 - sn.v/vblank_line() + 2 - sn.v/'
 try prg-lines-over-an-interrupt $H "$L"'s/sn.vtime - 3 - sn.v/sn.vtime + 2 - sn.v/'
 try prg-lines-with-an-interrupt-in-each $H "$L"'s/^		if (!(sn.nmitimen \& 0x20) || /		if (/'
@@ -555,11 +555,27 @@ try prg-lines-a-cycle-less-in-each $H "$L"'s/for (; i < r->n; i++)/while (++i < 
 try prg-lines-more-than-whole-rounds $H "$L"'s/catch_up(n - n % round);/catch_up(n);/'
 try prg-lines-the-bus-is-as-ever $H "$L"'s/^		if (r->open) {/		if (0) {/'
 try prg-lines-a-byte-of-hdma-before-an-idle-cycle $H "$L"'s/ \&\& i + 1 + r->idles >= r->open)/ \&\& i + 1 == r->open)/'
-try prg-lines-and-the-assembly-does-the-idle-cycle $H "$L"'s/^				return 0;	.*/				break;/'
 try prg-lines-late-interrupt-of-the-last-one $H "$L"'s/ || (!sn.v \&\& sn.irq_h > 1350)//'
 try prg-lines-with-long-rounds $H "$L"'s/ || round > 700//'
 try prg-lines-until-the-bus-or-the-sound $H "$L"'s/ || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1//'
-try sa1-lines-hdma-finds-what-is-done-in-advance $H "$L"'s/ || (chip_said.n \&\& !hdma_apart(hdma_active()))//'
+try sa1-lines-hdma-finds-what-is-done-in-advance $H "$L"'s/ || (chip_said.n \&\& !snes_hdma_apart(lines))//'
+try prg-lines-the-round-with-hdma-is-short $H "$L"'s/ < n + round + 640 + (blank ? round : 0))/ < n + 8)/'
+try prg-lines-and-the-next-instruction-is-too-long $H "$L"'s/^	if (!may_go_on())/	if (0)/'
+try prg-lines-the-sound-counts-from-the-old-question $H "$L"'s/^		apu_read(0);.*/		;/'
+try prg-lines-the-next-answer-of-4212 $H "$L"'s/after\[cpu_reg_read(0x4212) >> 6 \& 1\]/after[0]/'
+try chp-lines-and-no-round-more-with-4212 $H "$L"'s/ + 640 + (blank ? round : 0))/ + 640)/'
+try chp-lines-the-chip-beside-4212 round.c 's/ || said->n || / || /'
+try prg-lines-the-sound-beside-4212 round.c 's/ || cpu_rounds.sound || (i / || (i /'
+try prg-two-questions-in-a-round-with-4212 round.c '/o == 0x4212 \&\& blank/,/^\t}/s/other |= .*/;/'
+try prg-what-the-bus-says-in-4212 round.c 's/return !heeds \&\& /return /'
+try prg-the-bits-that-AND-leaves-in-4212 round.c 's/ == 0x29 \&\& !(code(bank, (uint16_t)(o + 4)) \& 0x3e)/ == 0x29/'
+try prg-the-bits-that-BIT-finds-in-4212 round.c 's/case 0x2c: return !(a \& 0x3e);/case 0x2c: return 1;/'
+try prg-the-blank-that-begins-late-4212 $H 's/^\tif (sn.v == end \&\& sn.h <= H_NMI)\t/\tif (sn.vblank \&\& sn.v == end \&\& sn.h <= H_NMI)\t/'
+try prg-a-loop-that-asks-4210-taken-for-4212 round.c 's/ \&\& !sn.nmi_flag \&\& blank < 0)/ \&\& !sn.nmi_flag)/'
+try prg-ways-from-in-to-out-of-4212 round.c 's/(i \&\& (n != round || memcmp(.*)))/(i \&\& n < 0)/'
+try prg-registers-that-count-4212 round.c 's/(i != 0 \&\& i != 2 \&\& !as_before(\&now, \&after\[to\[i\]\]))/0/'
+try chp-move-without-the-look-at-interrupts $H '/^static int block_move/,/^}/s/^		bus_idle();/		pass(6);/'
+try chp-move-at-the-clock-of-before $H '/^static int block_move/,/^}/s/^		catch_up((int32_t)(3 .*/		;/'
 try sa1-rounds-ended-by-a-byte-of-hdma $H 's/ || (cpu_rounds.open \&\& hdma_active())//'
 try prg-speed-of-the-pages-stays machine.c 's/^			cpu_clocks();/			;/'
 try prg-hdma-does-not-wait-for-its-clock machine.c '/the usual one: a line with HDMA/,/hdma_line(on);/s/pass((int32_t)(8 - (sn.clock \& 7)));/;/'

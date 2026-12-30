@@ -10,9 +10,10 @@
  *
  * Many games wait most of the time, in loops of a few instructions.  When it is certain that the next rounds of a loop
  * will be the same as this one until something happens, they are over at once: spin() for a place in memory, waits()
- * for a port of the sound processor or the flag of the picture's end, idle_wai() for WAI.  In the same way math_ahead()
- * ends a multiplication or division whose result nobody asks for too early, and hdma_between() does HDMA in the middle
- * of a simple instruction without going through that one cycle by cycle.  test/programs.sh compares all of this.
+ * for a port of the sound processor, the flag of the picture's end or a chip, idle_wai() for WAI, and hdma_waits() for all
+ * of these while HDMA comes in every line.  In the same way math_ahead() ends a multiplication or division whose result
+ * nobody asks for too early, and hdma_between() does HDMA in the middle of a simple instruction without going through that
+ * one cycle by cycle.  test/programs.sh compares all of this, and test/sa1.sh with a chip that runs ahead.
  *
  * Two known differences: a program that runs on over the end of one memory into another one without a jump, at 1FFF,
  * 7FFF or FFFF: the assembly reads on in the first one.  And a JSR (a,X) whose stack lies over its own last byte: the
@@ -141,6 +142,8 @@ static int32_t quiet_but(int irq, int the_chip)
 
 	if (sn.frame_done)			/* an instruction with a long DMA can end well after the start of line 225 */
 		return 0;
+	if (sn.v == end && sn.h <= H_NMI)	/* also when 2133 has made this line the first one of the blank after it began */
+		return 0;
 	if (!sn.vblank) {
 		if (!sn.v && sn.h <= H_HDMA_INIT)
 			return 0;
@@ -148,8 +151,6 @@ static int32_t quiet_but(int irq, int the_chip)
 		if (sn.hdmaen && hdma_active())
 			n = least(n, until(sn.v + (sn.h >= H_HDMA), H_HDMA));
 	} else {
-		if (sn.v == end && sn.h <= H_NMI)
-			return 0;
 		n = until(0, 0);
 		if (sn.v < end)			/* 2133.2 was set since: it begins once more */
 			n = least(n, until(end, 0));
@@ -206,6 +207,8 @@ static int may_run(void)
 	left = quiet(!(c->p & FI)) - LONGEST;
 	return left + NEAR >= longest_of[rd_page[at >> 13][at & 8191]];
 }
+/* the same for the next instruction when the registers are in st, and left has the time */
+static int may_go_on(void) { return left + NEAR >= longest_of[*(const uint8_t *)(uintptr_t)st.pc]; }
 static void from_raw(ref_t *c) { raw_get(&st, c); }
 static void speed(uint32_t clocks) { raw_speed(&st, clocks); }
 static void to_raw(void)
@@ -218,10 +221,11 @@ static void to_raw(void)
 
 /* ---------------------------------------------------------------- loops that only wait */
 
-static uint8_t waited;			/* a loop that only waits was the last thing that spin() or waits() saw */
+static uint8_t waited;			/* a loop that only waits was the last thing that spin() or waits() saw; BLANK: it asks 4212 */
 static struct {
 	uint32_t pc;			/* the last instruction that asked a port */
-	unsigned again, not_now;	/* how often this was at the same place or before the last one; rounds without a try */
+	int again, not_now;		/* how often this was at the same place or before the last one; rounds without a try */
+	uint32_t bad, known;		/* fewer of them if it is not near this one; an instruction in a loop that waited the last time */
 } asked;
 static uint32_t wai_at;			/* the last WAI that the assembly has left to C */
 
@@ -285,6 +289,12 @@ static int32_t round_now(const ref_t *c)
 	apu_read(0);
 	return cpu_round(c, &pages, &chip_said);
 }
+static int32_t round_blank(const ref_t *c, ref_t after[2])
+{
+	const struct pages pages = { rd_page, wr_page, page_mask, page_clocks };
+
+	return sn.joy_busy ? 0 : cpu_round_blank(c, &pages, &chip_said, cpu_reg_read(0x4212), after);
+}
 /* in the direct page 16 bits stay in bank 0; the assembly goes on into bank 1, where the same WRAM is */
 static uint32_t second(uint32_t a) { return (a + 1) & 0xffffff; }
 /* The instruction at st.pc has asked the port at a, or the chip, and got this.  If the program does nothing but ask again
@@ -304,21 +314,28 @@ static void waits(uint32_t a, unsigned n, const uint8_t *got)
 		over = rounds(round, the_chip ? THE_CHIP : blank ? BLANK : sound);
 	} else if (st.pc > asked.pc)
 		;
-	else if (asked.not_now)
-		asked.not_now--;
-	else if (++asked.again >= 4) {
+	else if (blank) {
+		if (++asked.again >= 4)
+			waited = BLANK;			/* perhaps: hdma_waits() finds out */
+	} else if (asked.not_now > 0)
+		asked.not_now -= st.pc - asked.bad < 64 ? 1 : 30;
+	else if (++asked.again >= 4 || st.pc == asked.known) {
 		ref_t c = { 0 };
 
 		from_raw(&c);
 		round = round_now(&c);
 		if (round)
 			over = rounds(round, SOUND | THE_CHIP);
-		else
+		else {
 			asked.not_now = 60;
+			asked.bad = st.pc - 32;
+		}
+		asked.known = over ? st.pc : 0;
 		asked.again = 0;
 	}
 	st.cy -= (uint32_t)over;
-	waited |= over != 0;
+	if (over)
+		waited = blank ? BLANK : 1;
 	asked.pc = st.pc;
 }
 /* instructions in C, at least one, until the assembly can go on or the picture is over */
@@ -336,30 +353,48 @@ static void c_steps(void)
 			sn.hdma_due = 0;
 	} while (!sn.frame_done && !may_run());
 }
-/* MVN and MVP between plain memory: many bytes at once.  Gives 0 if there is nothing to do for it */
+/* an address where only a chip in the cartridge can answer */
+static int the_chips(uint32_t a)
+{
+	return chip && !rd_page[a >> 13] && (a & 0x400000 || !((a & 0xff00) == 0x2100 || (a & 0xfc00) == 0x4000));
+}
+/* MVN and MVP between plain memory: many bytes at once; or one of them from there to a chip.  Gives 0 if there is nothing to do for it */
 static int block_move(void)
 {
 	ref_t *c = &sn.cpu;
 	uint32_t at = (uint32_t)c->pb << 16 | c->pc, code = map[at >> 13] & ~8191u, src, dst, n;
 	const uint8_t *op = (const uint8_t *)(uintptr_t)(code + (at & 8191)), *from;
 	uint8_t *to;
-	int up = op[0] == 0x54, clocks;
+	int up = op[0] == 0x54, each;
 
 	if ((!up && op[0] != 0x44) || c->p & FX || (at & 8191) > 8189)
 		return 0;
 	src = map[(uint32_t)op[2] << 3 | c->x >> 13];
 	dst = map[2048 + ((uint32_t)op[1] << 3 | c->y >> 13)];
+	if (src && !dst && the_chips((uint32_t)op[1] << 16 | c->y)) {	/* a byte for the chip, which may ask for an interrupt at once */
+		catch_up((int32_t)(3 * (map[at >> 13] & 15) + (src & 15)));
+		bus_write((uint32_t)op[1] << 16 | c->y, ((const uint8_t *)(uintptr_t)(src & ~8191u))[c->x & 8191]);
+		bus_idle();
+		bus_idle();
+		chip_asked = 0;
+		c->db = op[1];
+		c->x = (uint16_t)(up ? c->x + 1 : c->x - 1);
+		c->y = (uint16_t)(up ? c->y + 1 : c->y - 1);
+		if (!c->a--)
+			c->pc = (uint16_t)(c->pc + 3);
+		return 1;
+	}
 	if (!src || !dst || (dst & ~8191u) == code)
 		return 0;
-	clocks = (int)(3 * (map[at >> 13] & 15) + (src & 15) + (dst & 15) + 12);
-	n = (uint32_t)least(c->a + 1, left / clocks);
+	each = (int)(3 * (map[at >> 13] & 15) + (src & 15) + (dst & 15) + 12);
+	n = (uint32_t)least(c->a + 1, left / each);
 	n = (uint32_t)least((int32_t)n, up ? 8192 - (c->x & 8191) : (c->x & 8191) + 1);
 	n = (uint32_t)least((int32_t)n, up ? 8192 - (c->y & 8191) : (c->y & 8191) + 1);
 	if (!n)
 		return 0;
 	from = (const uint8_t *)(uintptr_t)(src & ~8191u) + (c->x & 8191);
 	to = (uint8_t *)(uintptr_t)(dst & ~8191u) + (c->y & 8191);
-	catch_up((int32_t)n * clocks);
+	catch_up((int32_t)n * each);
 	c->db = op[1];
 	c->x = (uint16_t)(up ? c->x + n : c->x - n);
 	c->y = (uint16_t)(up ? c->y + n : c->y - n);
@@ -393,7 +428,8 @@ static void spin(void)
 	uint32_t was = st.cy;
 
 	raw_spin(&st, map);
-	waited |= st.cy != was;
+	if (st.cy != was)
+		waited = 1;
 }
 
 /* The length of each cycle of the instruction at op, if it is a simple one that writes nothing and only reads plain
@@ -491,35 +527,13 @@ static int cycles(const uint8_t *op, unsigned modes, uint8_t *n, int *acts)
 	return (int)k;
 }
 /* Does HDMA only bring bytes from plain memory to ports, in this line and the next?  What else there is wants to know the
- * last byte.  waiting: and nothing in it changes while the program waits, for a chip or the sound processor, so it is the
- * ROM or the work RAM, and the ports are those of the picture without 2133 */
-static int hdma_from(uint32_t a, unsigned more, int waiting)
-{
-	const uint8_t *p = rd_page[a >> 13];
-
-	return p && !(waiting && ((uintptr_t)(p - sn.sram) < sizeof(sn.sram) || (uintptr_t)(p - sn.chip) < sizeof(sn.chip))) &&
-	       ((a & 0x1fff) + more < 0x2000 || hdma_from((a & 0xff0000) | ((a + more) & 0xffff), 0, waiting));
-}
+ * last byte.  waiting: and nothing in it changes while the program waits, as in snes_hdma_apart() */
 static int hdma_plain(unsigned on, int waiting)
 {
 	for (const dma_t *d = sn.dma; on; on >>= 1, d++)
 		if (on & 1 && (d->param & 0x80 || (waiting ? d->port + offset[d->param & 7][3] > 0x32 : (uint8_t)(d->port + 3) - 0x80u < 7) ||
 			       !hdma_from((uint32_t)d->bank << 16 | d->table, 8, waiting) || (d->param & 0x40 && !hdma_from((uint32_t)d->ibank << 16 | d->count, 4, waiting))))
 			return 0;
-	return 1;
-}
-/* And it stays like that until the end of the picture, wherever the tables lead: a chip may have gone on in advance, and HDMA
- * must not find what it has done there */
-static int hdma_apart(unsigned on)
-{
-	for (const dma_t *d = sn.dma; on; on >>= 1, d++)
-		if (on & 1) {
-			if (!hdma_from((uint32_t)d->bank << 16 | d->table, 5 * 225, 1))
-				return 0;
-			for (unsigned a = 0; d->param & 0x40 && a < 0x10000; a += 0x2000)
-				if (!hdma_from((uint32_t)d->ibank << 16 | a, 0, 1))
-					return 0;
-		}
 	return 1;
 }
 /* HDMA comes within the next instruction, and nothing else happens in this line and the next: line 225 can end the picture
@@ -555,20 +569,26 @@ static int hdma_between(void)
 
 /* The program only waits, and HDMA comes in the next cycles, as it does in every line.  All lines until something else can
  * happen are done here: of each of them HDMA, what the machine does by itself, and cycle by cycle only the round that HDMA
- * comes into.  The registers are the same after each round, and nobody writes what the loop reads.  Gives 0 if nothing was
- * done: then it is not that simple */
+ * comes into.  The registers are the same after each round, or those that the last answer of 4212 leaves, and nobody writes
+ * what the loop reads.  Gives 0 if nothing was done, or if the next instruction is not for the assembly */
 static int hdma_waits(void)
 {
-	static uint8_t not_now;			/* so often it is not tried: the last time it brought little */
+	static uint8_t not_now, in_vain;	/* so often it is not tried near this place: the last times it brought nothing */
+	static uint32_t bad;
 	const struct round *r = &cpu_rounds;
-	int lines = (int)vblank_line() - 3 - sn.v, done = 0, last;
-	int32_t round;
+	int lines = (int)vblank_line() - 3 - sn.v, done = 0;
+	int32_t round, most;
+	uint32_t end;
 	unsigned on, i;
-	ref_t c = { 0 };
+	ref_t c = { 0 }, after[2];
+	int blank = waited == BLANK;
 
 	if (!waited)
 		return 0;
 	waited = 0;
+	if (st.pc - bad >= 64)
+		not_now = in_vain = 0;
+	bad = st.pc - 32;
 	if (not_now) {
 		not_now--;
 		return 0;
@@ -579,35 +599,38 @@ static int hdma_waits(void)
 		if (sn.vtime + 1 >= sn.v)
 			lines = least(lines, sn.vtime - 3 - sn.v);
 	}
-	if (sn.vblank || (!sn.v && sn.h <= H_HDMA_INIT) || lines < 2 || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 3 * 1364) || !st.pcb || st.ifl & FD || !nothing_waits() || !hdma_plain(hdma_active(), 1))
+	if (sn.vblank || (!sn.v && sn.h <= H_HDMA_INIT) || lines < 1 || !st.pcb || st.ifl & FD || !nothing_waits() || !hdma_plain(hdma_active(), 1))
 		return 0;
-	not_now = 30;
+	not_now = ++in_vain > 2 && !chip_said.n ? 30 : 0;
 	from_raw(&c);
-	round = round_now(&c);
+	round = blank ? round_blank(&c, after) : round_now(&c);
 	/* not too long: HDMA would come once more in the same round.  And what 4210 says of HDMA can end it at any time, or the
 	 * sound processor, but then nobody else may have gone on in advance: so it asks only one of the three */
-	if (!round || round > 700 || !r->n || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1 || (chip_said.n && !hdma_apart(hdma_active())))
+	if (!round || round > 700 || !r->n || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1 || (chip_said.n && !snes_hdma_apart(lines)))
 		return 0;
+	most = lines * 1364;
 	if (chip_said.n)
-		lines = least(lines, (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)lines * 1364) / 1364 - 2);
+		most = least(most, (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)most));
 	if (sn.chip_waits)
-		lines = least(lines, (int32_t)(sn.chip_at - sn.clock) / 1364 - 2);
-	if (lines <= 0)
-		return 0;
-	if (r->sound)				/* this last, as in rounds() */
-		lines = least(lines, (int32_t)apu_silent((uint32_t)lines * 1364) / 1364 - 2);
-	if (lines > 3)
-		not_now = 0;
-	for (last = sn.v + lines; sn.v + (sn.h >= H_HDMA) <= last && (on = hdma_active()) != 0 && hdma_plain(on, 1); done = 1) {
+		most = least(most, (int32_t)(sn.chip_at - sn.clock));
+	if (r->sound && most > 0)		/* this last, as in rounds() */
+		most = least(most, (int32_t)apu_silent((uint32_t)most));
+	/* The round that HDMA comes into must be over by then: a pause for the memory, eight channels and some more; and with
+	 * 4212 one more round, see below */
+	for (end = sn.clock + (uint32_t)most; (on = hdma_active()) != 0 && hdma_plain(on, 1); done = 1) {
 		int32_t n = until(sn.v + (sn.h >= H_HDMA), H_HDMA);
 
-		if (n >= round)
+		if ((int32_t)(end - sn.clock) < n + round + 640 + (blank ? round : 0))
+			break;
+		if (n >= round) {
 			catch_up(n - n % round);
+			done = 1;
+		}
 		if (r->open) {			/* HDMA between it and the byte before puts another one on the bus */
 			for (i = 0, n = sn.h + (sn.h < sn.refresh ? 40 : 0); n < H_HDMA; i = i + 1 < r->n ? i + 1 : 0)
 				n += r->cycle[i];
 			if (i + 1 <= r->open && i + 1 + r->idles >= r->open)
-				return 0;	/* cycle by cycle: the assembly does not look for it at an idle cycle */
+				break;
 		}
 		for (i = 0; !sn.hdma_due; i = i + 1 < r->n ? i + 1 : 0)
 			pass(r->cycle[i]);
@@ -615,12 +638,32 @@ static int hdma_waits(void)
 		for (; i < r->n; i++)
 			pass(r->cycle[i]);
 	}
-	if (done) {
-		left = quiet(!(st.ifl & FI)) - LONGEST;
-		st.cy = (uint32_t)left;
-		spin();
+	if (!done)
+		return 0;
+	in_vain = 0;
+	left = quiet(!(st.ifl & FI)) - LONGEST;
+	if (blank) {				/* as the next answer will leave them: until then nobody looks */
+		sn.cpu = after[cpu_reg_read(0x4212) >> 6 & 1];
+		to_raw();
+	} else if (r->sound)
+		apu_read(0);			/* rounds() counts from the last question */
+	st.cy = (uint32_t)left;
+	st.cy -= (uint32_t)rounds(round, blank ? BLANK : SOUND | THE_CHIP);
+	if (!may_go_on())
+		return 0;
+	waited = blank ? BLANK : 1;
+	return 1;
+}
+
+/* something has come into a loop that only waits for the chip, and is over.  Does the loop still wait? */
+static void goes_on_waiting(void)
+{
+	int32_t round = left < 0 ? 0 : round_now(&sn.cpu);
+
+	if (round && (round = rounds(round, SOUND | THE_CHIP)) != 0) {
+		st.cy -= (uint32_t)round;
+		waited = 1;
 	}
-	return done;
 }
 
 /* ---------------------------------------------------------------- what the assembly calls */
@@ -635,7 +678,7 @@ static void before(void)
 /* something happens soon, or the next instruction is rare */
 static void cpu_c(void)
 {
-	int moved = 0;
+	int moved = 0, was = waited;
 
 	before();
 	asked.pc = 0;
@@ -652,6 +695,8 @@ static void cpu_c(void)
 	if (!st.stop) {
 		to_raw();
 		spin();
+		if (was && !waited && !moved && chip_said.n)
+			goes_on_waiting();
 	}
 }
 static int touches(uint32_t o, unsigned n, unsigned from, unsigned to) { return o <= to && o + n > from; }
@@ -710,7 +755,7 @@ static uint32_t in(uint32_t a, unsigned n)
 	if (n == 2)
 		none[to + 1] = bus_read(second(a));
 	after(a, n, touches(a & 0xffff, n, 0x4210, 0x4211));
-	if (chip && chip->silent && !rd_page[a >> 13] && (a & 0x400000 || !((a & 0xff00) == 0x2100 || (a & 0xfc00) == 0x4000))) {
+	if (the_chips(a) && chip->silent) {
 		for (unsigned i = 0; i < n; i++) {
 			unsigned k = 0;
 

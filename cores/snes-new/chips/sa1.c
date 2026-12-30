@@ -730,14 +730,19 @@ static int value(uint32_t a)
 		return s1.to_snes | (REG(0x2209) & 0x5f);
 	return -1;
 }
-static int read(uint32_t a)
+/* a byte that the console finds */
+static int seen(uint32_t a)
 {
-	run(sn.clock);
 	if (ahead.on)
 		for (unsigned i = 0; i < ahead.n; i++)
 			if (ahead.these[i].a == a)
 				return ahead.these[i].is;
 	return value(a);
+}
+static int read(uint32_t a)
+{
+	run(sn.clock);
+	return seen(a);
 }
 /* do all these places hold these bytes? */
 static int same(const chip_byte_t *these, unsigned n)
@@ -745,6 +750,19 @@ static int same(const chip_byte_t *these, unsigned n)
 	while (n--)
 		if (value(these[n].a) != these[n].is)
 			return 0;
+	return 1;
+}
+/* and are they some of those that it has gone ahead with? */
+static int known(const chip_byte_t *these, unsigned n)
+{
+	while (n--) {
+		unsigned i = 0;
+
+		while (i < ahead.n && (ahead.these[i].a != these[n].a || ahead.these[i].is != these[n].is))
+			i++;
+		if (i == ahead.n)
+			return 0;
+	}
 	return 1;
 }
 /* DMA and HDMA find the BW-RAM as it is when they begin with a piece, at most a line long */
@@ -766,25 +784,6 @@ static const uint8_t *copied(unsigned channel, uint32_t a, unsigned n)
 		return NULL;
 	return bwram(a);
 }
-/* may HDMA find something of the chip that changes, or change what else a waiting program looks at (its own memory, the ports
- * of the sound side)? */
-static int hdma_matters(void)
-{
-	for (unsigned i = 0; i < 8; i++) {
-		const dma_t *d = &sn.dma[i];
-		uint32_t bank = d->bank;
-
-		if (!(sn.hdmaen >> i & 1))
-			continue;
-		if (d->param & 0x80 || d->port > 0x3c)		/* not only to the picture chip */
-			return 1;
-		if (d->param & 0x40 && d->ibank != 0x7e && d->ibank != 0x7f && d->ibank < 0xc0)
-			return 1;
-		if (bank != 0x7e && bank != 0x7f && bank < 0xc0 && (bank & 0x40 || ((d->table - 0x1800) & 0xffff) < 0x6800))
-			return 1;
-	}
-	return 0;
-}
 static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
 	uint32_t steps, most;
@@ -793,7 +792,7 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	if (n > 4)
 		return 0;
 	if (ahead.on) {				/* that is known already */
-		if (n != ahead.n || memcmp(ahead.these, these, n * sizeof(*these)))
+		if (!known(these, n))
 			return 0;
 		most = (s1.step << STEP) - sn.clock;
 		if (most <= clocks)
@@ -803,7 +802,7 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	if (s1.converts || !same(these, n))
 		return 0;
 	most = (uint32_t)((224 - (int)sn.v) * 1364 - (int)sn.h);
-	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || hdma_matters())
+	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || !snes_hdma_apart(224 - (int)sn.v))
 		most = clocks;
 	steps = (((sn.clock + most) >> STEP) - s1.step) & STEPS;
 	for (; steps && steps <= STEPS / 2 && !waits_on(); steps--) {

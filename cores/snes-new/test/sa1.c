@@ -1864,6 +1864,76 @@ static void test_not_further(void)
 		is(t[k].what, memcmp(once, sn.chip, CHIP_MOST) != 0, k >= 6);
 		sn.hdmaen = 0;
 	}
+	/* where the tables lead: channel 2 is in line 20 and has 5 lines of its entry before it; from 0200 on, or 1FD0 */
+	for (unsigned k = 0; k < 12; k++) {
+		static const struct { const char *what; int further; uint8_t param, lines, more[26]; uint16_t from; } t[] = {
+			{ "not further: a later entry from 3700", 0, 0x40, 5, { 100, 0, 2, 50, 0, 0x37 }, 0x200 },
+			{ "further: one from 3700 below the picture", 1, 0x40, 5, { 127, 0, 2, 100, 0, 2, 5, 0, 0x37 }, 0x200 },
+			{ "further: one behind the end of the table", 1, 0x40, 5, { 100, 0, 2, 0, 0, 0x37, 5, 0, 0x37 }, 0x200 },
+			{ "not further: this entry goes on in 2000", 0, 0x40, 0xe4, { 0 }, 0x1fd0 },
+			{ "further: this one takes nothing more", 1, 0x40, 100, { 0 }, 0x1fd0 },
+			{ "not further: a later one goes on in 2000", 0, 0x40, 5, { 0xe4, 0xd0, 0x1f }, 0x200 },
+			{ "further: a later one takes one byte", 1, 0x40, 5, { 100, 0xd0, 0x1f }, 0x200 },
+			{ "not further: a table that goes on in 2000", 0, 0, 5, { 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0 }, 0 },
+			{ "further: one that is over before", 1, 0, 5, { 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 0 }, 0 },
+			{ "further: one that has the whole picture in it", 1, 0, 5, { 100, 1, 100, 1, 100, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1 }, 0 },
+			{ "not further: a counter of 0 is 128 lines", 0, 0, 0, { 0 }, 0 },
+			{ "not further: four bytes in each entry", 0, 4, 5, { 5, 1, 1, 1, 1, 5, 1, 1, 1, 1, 5, 1, 1, 1, 0, 5 }, 0 },
+		};
+		chip_byte_t at = { 0x3730, 0 };
+		uint32_t until;
+		dma_t *d = &sn.dma[2];
+
+		begin_program(slowly, sizeof(slowly));
+		bus_write(0x3723, 200);
+		bus_write(0x2200, 0);
+		while (sn.v != 20)
+			cycle(6);
+		d->param = t[k].param;
+		d->port = 0x26;
+		d->bank = t[k].from ? 0x7e : 0;
+		d->table = t[k].from ? 0x1000 : 0x1ff0;
+		d->ibank = 0;
+		d->count = t[k].from;
+		d->lines = t[k].lines;
+		d->transfer = t[k].lines >> 7;
+		d->ended = 0;
+		memset(sn.wram + 0x1000, 0, 0x1000);
+		memcpy(sn.wram + d->table, t[k].more, t[k].from ? 26 : 16);
+		sn.hdmaen = 4;
+		sn.frame_done = 0;
+		until = sn.clock + 3000;
+		memcpy(before, &sn, sizeof(sn));
+		chip->run(until);
+		memcpy(once, sn.chip, CHIP_MOST);
+		memcpy(&sn, before, sizeof(sn));
+		chip->loaded();
+		is("nothing changes for 3000 clocks", chip->silent(&at, 1, 3000), 3000);
+		is(t[k].what, memcmp(once, sn.chip, CHIP_MOST) != 0, t[k].further);
+		sn.hdmaen = 0;
+	}
+	/* it has gone ahead for two bytes, and then the program asks for one of them, or for both the other way round */
+	for (unsigned k = 0; k < 6; k++) {
+		static const struct { const char *what; unsigned n; int may; chip_byte_t these[2]; } t[] = {
+			{ "ahead for the same", 2, 1, { { 0x3730, 0 }, { 0x3731, 0x55 } } },
+			{ "ahead for the same the other way round", 2, 1, { { 0x3731, 0x55 }, { 0x3730, 0 } } },
+			{ "ahead for the second of them", 1, 1, { { 0x3731, 0x55 } } },
+			{ "ahead, but not for another byte", 1, 0, { { 0x3732, 0 } } },
+			{ "ahead, but not for another byte beside it", 2, 0, { { 0x3730, 0 }, { 0x3732, 0 } } },
+			{ "ahead, but it has found something else", 1, 0, { { 0x3731, 0x54 } } },
+		};
+
+		begin_program(slowly, sizeof(slowly));
+		bus_write(0x3731, 0x55);
+		bus_write(0x3732, 0);
+		bus_write(0x3723, 200);
+		bus_write(0x2200, 0);
+		while (sn.v != 20)
+			cycle(6);
+		sn.frame_done = 0;
+		is("two bytes that stay", chip->silent(t[0].these, 2, 3000), 3000);
+		is(t[k].what, chip->silent(t[k].these, t[k].n, 2000) == 2000, t[k].may);
+	}
 	begin();
 	cw8(0x2230, 0xb0);
 	bus_write(0x2231, 0);

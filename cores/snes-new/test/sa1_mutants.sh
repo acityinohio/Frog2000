@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd); TOP=$(cd "$HERE/../.." && pwd); T=$(mkte
 ONLY=$*; P=$(nproc); n=0; all=0
 one() {		# NAME SED-COMMAND, or NAME OLD NEW: a text that stands there once, \n and \t in it as in C
 	d=$T/$1 file=sa1.c part=host; mkdir -p "$d/test"
-	case $1 in fast-chip-*) part=programs ;; fast-*) file=sa1_mips.h part=programs ;; esac
+	case $1 in wait-hdma-*) file=../machine.c ;; fast-chip-*) part=programs ;; fast-*) file=sa1_mips.h part=programs ;; esac
 	cp "$HERE"/*.[ch] "$d"; cp -r "$HERE/chips" "$d"; cp "$HERE/test/sa1.c" "$d/test"
 	if [ $# = 2 ]; then sed -i "$2" "$d/chips/$file"
 	else
@@ -110,13 +110,29 @@ try pieces-backwards 's/ || (sn.dma_on >> channel & 1 && sn.dma\[channel\].param
 try pieces-of-tiles 's/if (s1.converts || n > size/if (n > size/'
 # what a wait is worth
 try wait-ends-too-late 's/^\t\t\tmost = (s1.step << STEP) - sn.clock;$/\t\t\tmost = ((s1.step + 1) << STEP) - sn.clock;/'
-try wait-looks-not-far-enough 's/ || most < clocks || hdma_matters()/ || hdma_matters()/'
-try wait-forgets-hdma 's/ || most < clocks || hdma_matters())/ || most < clocks)/'
-try wait-forgets-the-table 's/^\t\tif (bank != 0x7e && bank != 0x7f && bank < 0xc0/\t\tif (0/'
-try wait-forgets-indirect 's/^\t\tif (d->param & 0x40 && d->ibank/\t\tif (0 \&\& d->ibank/'
+try wait-looks-not-far-enough 's/ || most < clocks || / || /'
+try wait-forgets-hdma 's/ || most < clocks || !snes_hdma_apart(.*))$/ || most < clocks)/'
+try wait-looks-at-hdma-of-this-line 's/!snes_hdma_apart(224 - (int)sn.v)/!snes_hdma_apart(1)/'
+try wait-hdma-to-any-port 's/if (d->param \& 0x80 || d->port + offset.* > 0x32)$/if (d->param \& 0x80)/'
+try wait-hdma-to-memory 's/if (d->param \& 0x80 || d->port + offset/if (d->port + offset/'
+try wait-hdma-its-table 's/if (size == 1 ? !hdma_from(.*, 1) : !hdma_from(bank | table, 3, 1) || /if (size != 1 \&\& /'
+try wait-hdma-the-end-of-its-table 's/!hdma_from(bank | table, bytes + 1, 1)/!hdma_from(bank | table, 0, 1)/'
+try wait-hdma-indirect 's/ || !hdma_from(ibank | from, bytes, 1))/)/'
+try wait-hdma-indirect-one-byte 's/!hdma_from(ibank | from, bytes, 1)/!hdma_from(ibank | from, 0, 1)/'
+try wait-hdma-every-entry-in-each-line 's/(transfer + ((entry - 1) \& 0x80 ? n - 1 : 0))/(transfer + n - 1)/'
+try wait-hdma-a-counter-of-0 's/(entry - 1) \& 0x80 ? n - 1/entry > 0x80 ? n - 1/'
+try wait-hdma-four-bytes-in-each-line 's/ : 0)) \* unit\[d->param \& 7\];$/ : 0));/'
+try wait-hdma-one-line-of-each-entry '/^int snes_hdma_apart/,/^}/s/transfer = 1;/transfer = 0;/'
+try wait-hdma-later-entries 's/if ((left -= (int)n) < 0 || /if (1 || /'
+try wait-hdma-over-the-end-of-the-table 's/if ((left -= (int)n) < 0 || !(entry = table_at(bank, table)))/entry = table_at(bank, table); if ((left -= (int)n) < 0)/'
+try wait-hdma-below-the-picture 's/if ((left -= (int)n) < 0 || /if ((left -= (int)n) < -99 || /'
+try wait-hdma-an-address-in-each-table 's/^\t\t\tif (size == 3)$/\t\t\tif (1)/'
 try wait-gives-new-bytes 's/^\t\t\tif (ahead.these\[i\].a == a)$/\t\t\tif (0)/'
 try wait-forgets-the-interrupt 's/ahead.irq = s1.step % LOOK == 0 && may_ask() && asks();/ahead.irq = 0;/'
 try wait-interrupt-between 's/ahead.irq = s1.step % LOOK == 0 && may_ask()/ahead.irq = may_ask()/'
+try wait-ahead-for-anything 's/^\t\tif (!known(these, n))$/\t\tif (0)/'
+try wait-ahead-with-another-value 's/ || ahead.these\[i\].is != these\[n\].is))/))/'
+try wait-ahead-only-the-first-byte 's/^\twhile (n--) {$/\twhile (n-- > 1) {/'
 try wait-for-another-byte 's/if (s1.converts || !same(these, n))$/if (s1.converts)/'
 # the last look at the interrupts, reserved values, foreign states
 try interrupt-before-the-next-instruction 's/^\t\t\tif (s1.seen || s1.cpu.waiting) {$/\t\t\tif (1) {/'
@@ -125,7 +141,6 @@ try interrupt-sei 's/ || op == 0x78 || / || /'
 try interrupt-sep 's/ || op == 0xe2 || / || /'
 try interrupt-plp 's/ || op == 0x28);/);/'
 try reserved-tiles 's/(REG(0x2231) \& 3) == 3 ? 2 : 8u/(REG(0x2231) \& 3) == 4 ? 2 : 8u/'
-try wait-goes-on-under-hdma 's/if (d->param \& 0x80 || d->port > 0x3c)/if (0)/'
 try foreign-timer 's/s.reg\[0x10\] \& 0x80 ? 512u/1 ? 512u/'
 # the same again, by exact text
 # who sees and may write what
@@ -199,9 +214,6 @@ try no-bwram-dma 'else if (bwram(dst))' 'else'
 try no-bwram-open ' p ? *p : open' ' *p'
 try dma-goes-on-from-old-row 's1.row = 0;\n\t\tif (control' 'if (control'
 try vector-without-catching-up 'vector(uint32_t a)\n{\n\trun(sn.clock);\n' 'vector(uint32_t a)\n{\n'
-try wait-forgets-table-in-window 'ffff) < 0x6800' 'ffff) < 0x2000'
-try wait-forgets-table-in-bank-40 '(bank & 0x40 || ((d->table - 0x1800) & 0xffff) < 0x6800)' '!(bank & 0x40) && ((d->table - 0x1800) & 0xffff) < 0x6800'
-try wait-forgets-indirect-in-bank-40 '->ibank < 0xc0' '->ibank < 0x40'
 try timer-flag-only-if-allowed ' |= SA1_TIMER;' ' |= SA1_TIMER & REG(0x220a);'
 try tiles-flag-only-if-allowed '|= SNES_TILES;' '|= SNES_TILES & REG(0x2201);'
 try nmi-with-each-220a 'if (!was && s1' 'if (s1'
@@ -263,6 +275,7 @@ try fast-move-with-8-bit-index '| c->p & FX ||' '|'
 try fast-chip-2227-not-in-80 'fast_map(0x800000, 0xbfffff); again' 'again'
 try fast-chip-dma-irq-in-a-wait 'SA1_DMA;\n\t\tidle.round = 0;' 'SA1_DMA;'
 try fast-chip-state-without-iram '\tmemcpy(IRAM, s1.iram, sizeof(s1.iram));\n' ''
+try fast-open-bus-direct-page ' case 0x14: case 0x15: case 0x16: return pc[1]' ' return pc[1]'
 try fast-open-bus-dp-long 't8_t)(a >> 16)' 't8_t)(a >> 8)'
 try fast-open-bus-dp-indirect '(a - st.db) >> 8' 'a >> 16'
 try fast-open-bus-long 'f: return pc[3' 'f: return pc[2'
