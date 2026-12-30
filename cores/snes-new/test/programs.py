@@ -73,7 +73,7 @@ def sound():
     c(0xfc, 0xcb, 0xf7); c.rel(0x2f, 'loop')
     return c.done()
 
-NOTES, SEEN_NMI, SEEN_IRQ, WHERE, SHOWN, TURNED = 0x4000, 0x10, 0x12, 0x14, 0x18, 0x1e
+NOTES, SEEN_NMI, SEEN_IRQ, WHERE, LATER, SHOWN, TURNED = 0x4000, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1e
 has_nmi = rnd.random() < .7
 has_irq = rnd.random() < .6
 if not has_nmi and rnd.random() < .5: has_irq = True
@@ -168,6 +168,7 @@ def talk():                             # many questions and answers in a row, a
 def ask_picture():
     l = c.new(); c.width(1, c.x)
     k = rnd.randint(0, 6)
+    if not has_nmi and rnd.random() < .3: return ask_flag(l)
     if k > 3:                           # until the controllers are read, or until that begins
         c.width(rnd.randint(0, 1), c.x); c.label(l); c.a16(0xad, 0x4212); c.ia(rnd.choice([0x29, 0x29, 0x89]), 1); c.rel(0xf0 if mode & 1 and rnd.random() < (.5 if has_nmi else .9) else 0xd0, l)
     elif k == 0 and not has_nmi:
@@ -176,6 +177,11 @@ def ask_picture():
         c.label(l); c.a16(0x2c, 0x4210); c.rel(0x10, l)
     elif k == 2: c.label(l); c.a16(0x2c, 0x4212); c.rel(rnd.choice([0x50, 0x70]), l)
     else: c.label(l); read(c, 0xad, 0x4212); c.rel(rnd.choice([0x10, 0x30]), l)
+def ask_flag(l):                        # the picture is over already, and the last questions were for the sound processor, further on
+    c.abs(0x4c, 'f%d' % l); c.label(l); c.a16(0xad, 0x4210); c(0xea); c.rel(0x10, l); c.abs(0x4c, 'o%d' % l)
+    c.label('f%d' % l); c.a16(0x2c, 0x4212); c.rel(0x30, 'f%d' % l); c.label('g%d' % l); c.a16(0x2c, 0x4212); c.rel(0x10, 'g%d' % l)
+    c.width(1, 1); c(0xa0, rnd.randint(1, 8)); c.label('p%d' % l); c.a16(0xad, 0x2140); c(0x88); c.rel(0xd0, 'p%d' % l)
+    c(0xa9, 0x42); c.abs(0x4c, l); c.label('o%d' % l)           # what it reads as long as there is nothing
 def ask_memory():                       # until an interrupt has written there
     if not has_nmi and not has_irq: return ask_picture()
     a, l = SEEN_NMI if has_nmi else SEEN_IRQ, c.new()
@@ -198,6 +204,26 @@ def ask_memory():                       # until an interrupt has written there
     else:
         c.width(1, c.x); c(0xa9, rnd.choice([1, 0x40, 0x80, 0xff])); c.a24(0x8f, SHOWN); read(c, 0xad, a); c.a24(0x8f, SHOWN)
         c.label(l); read(c, 0xad, a); read(c, 0xcd, SHOWN); c.rel(0xf0, l)
+def shut():                             # no interrupts for some lines; then they may come, one waits, and so does a loop
+    if not has_irq: return ask_memory()
+    l = c.new(); c.width(1, 1); c(0xa9, 35); c.a24(0x8f, LATER); c.label('u%d' % l)     # eleven times, each a little earlier in the line
+    c.a24(0xaf, 0x2137); c.a24(0xaf, 0x213f); c.a24(0xaf, 0x213d); c(0x1a); c.a16(0x8d, 0x4209)
+    read(c, 0xad, SEEN_IRQ); c.a24(0x8f, SHOWN); back = rnd.choice([0x28, 0x28, 0x58, 0xc2])
+    if back == 0x28: c(0x08)
+    c(0x78, 0xa0, 4); c.label('s%d' % l); begin_line('s%d' % l); c(0x88); c.rel(0xd0, 's%d' % l)
+    c.a16(0xae, LATER); c.label('n%d' % l); c(0xca); c.rel(0xd0, 'n%d' % l)
+    c(back, 4) if back == 0xc2 else c(back)
+    if rnd.random() < .3: c(0xea)
+    c.label(l); read(c, 0xad, SEEN_IRQ); read(c, 0xcd, SHOWN); c.rel(0xf0, l)
+    c.a16(0xce, LATER); c.a16(0xad, LATER); c(0xc9, 24); c.rel(0xf0, 'z%d' % l); c.abs(0x4c, 'u%d' % l); c.label('z%d' % l)
+def moment():                           # they may come only for a moment in each round
+    if not has_irq: return ask_memory()
+    l = c.new(); c.width(1, c.x); read(c, 0xad, SEEN_IRQ); c.a24(0x8f, SHOWN); c(0x78); c.label(l)
+    k, port = rnd.randint(1, 5), rnd.choice([0x2140, 0x2142, 0x2142] + [0x6007] * 9 * chip)
+    if k != 2: read(c, 0xad, port)
+    c(0x58, *[0xea] * rnd.randint(0, 2), 0x78)
+    if k != 1: read(c, 0xad, port)
+    read(c, 0xad, SEEN_IRQ); read(c, 0xcd, SHOWN); c.rel(0xf0, l); c(0x58)
 def wai():
     if not has_nmi and not has_irq: return ask_once()
     a = rnd.choice([SEEN_NMI, 0x2140, 0x2140]) if has_nmi else 0x2140
@@ -273,10 +299,11 @@ def switch():                           # when something happens changes
     elif k == 5: c.a16(0x9c, 0x420c); [simple() for _ in range(rnd.randint(0, 20))]; c.width(1, c.x); c(0xa9, hdma); c.a16(0x8d, 0x420c)
     else: c(0xa9, mode); c.a16(0x8d, 0x4200)
 
+def begin_line(l):
+    c.label('v' + l); c.a16(0x2c, 0x4212); c.rel(0x50, 'v' + l); c.label('w' + l); c.a16(0x2c, 0x4212); c.rel(0x70, 'w' + l)
 def aim():                              # HDMA goes on near its place in the line
     c.width(1, 1); l = c.new()
-    c.a16(0x9c, 0x420c); c(0xa9, rnd.randint(1, 127) if rnd.random() < .5 else hdma)
-    c.label('v%d' % l); c.a16(0x2c, 0x4212); c.rel(0x50, 'v%d' % l); c.label('w%d' % l); c.a16(0x2c, 0x4212); c.rel(0x70, 'w%d' % l)
+    c.a16(0x9c, 0x420c); c(0xa9, rnd.randint(1, 127) if rnd.random() < .5 else hdma); begin_line(str(l))
     c(0xa2, rnd.randint(25, 28) if rnd.random() < .5 else rnd.randint(29, 34)); c.label(l); c(0xca); c.rel(0xd0, l)
     c(*[0xea] * rnd.randint(0, 3)); c.a16(0x8d, 0x420c)
 def across():                           # HDMA falls into stores and pointers, too, with registers of both widths
@@ -394,7 +421,7 @@ c.width(0, 0); c(0xa9, page, page >> 8, 0x5b); c.width(1, 1); c(0x58)
 if fast: c(0x5c, len(c.b) + 4, (0x8000 + len(c.b) + 4) >> 8, 0x80)
 c.label('again')
 if fast: c(0x4b, 0xab)
-pieces = [talk] * 5 + [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 4 + [ask_memory] * 5 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2 + [across] * 4
+pieces = [talk] * 5 + [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 4 + [ask_memory] * 5 + [shut] * 2 + [moment] * 2 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2 + [across] * 4
 if chip: pieces += [chip_does] * 7 + [chip_task] * 15 + [chip_look] * 5 + [chip_code] * 4 + [chip_own_code] * 2 + [chip_memory] * 9 + [chip_copy] * 4
 for _ in range(rnd.randint(30, 90)):
     if rnd.random() < .5: c.width(rnd.randint(0, 1), rnd.randint(0, 1))

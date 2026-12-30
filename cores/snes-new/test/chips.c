@@ -185,6 +185,15 @@ static void test_time(void)
 	is("run() too late", late, 0);
 	is("in the very cycle", seen > 380, 1);
 	is("run() before the moment, or although it waits no more", chip_test_wrong, 0);
+	late = 0;
+	for (unsigned i = 0; i < 3000; i++) {		/* the very clock, wherever in a line that is, and where it ends */
+		unsigned runs = chip_test_runs;
+
+		snes_chip_at(sn.clock + 7);
+		pass(7);
+		late += chip_test_runs != runs + 1;
+	}
+	is("not at the very clock", late, 0);
 	bus_write(0x6001, 1);
 	seen = chip_test_runs;
 	for (unsigned i = 0; i < 100; i++)

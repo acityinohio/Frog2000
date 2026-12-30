@@ -83,9 +83,12 @@ static uint32_t place(const uint8_t *p, unsigned i)
 	return p && page_mask[i] == 0x1fff && !(a & 0x1fff) && a >> 31 ? a | page_clocks[i] : 0;
 }
 static uint8_t new_map;			/* the program may lie somewhere else now: st.pc must be made anew */
+static void nothing_said(void);
 static void cpu_map(uint32_t first, uint32_t last)
 {
 	new_map = 1;
+	if (last - first == 2047)
+		nothing_said();			/* perhaps another cartridge, without a chip */
 	first &= ~3u;
 	last |= 3;
 	for (unsigned i = first; i <= last; i++) {
@@ -222,6 +225,12 @@ static struct {
 static uint32_t wai_at;			/* the last WAI that the assembly has left to C */
 
 static struct dry_chip chip_said;	/* a place is 0 if there is none: 00:0000 is never the chip's */
+static void nothing_said(void)
+{
+	memset(&asked, 0, sizeof(asked));
+	memset(&chip_said, 0, sizeof(chip_said));
+	wai_at = 0;
+}
 enum { SOUND = 1, THE_CHIP = 2, BLANK = 4 };
 /* so long 4212 stays as it is */
 static int32_t blank_stays(void)
@@ -282,8 +291,8 @@ static void waits(uint32_t a, unsigned n, const uint8_t *got)
 	int sound = (a & 0xffc0) == 0x2140, blank = !(a & 0x400000) && (a & 0xffff) == 0x4212, the_chip = !sound && !blank && (a & 0xffff) != 0x4210;
 	int32_t round, over = 0;
 
-	if (sound ? got[0] != sn.apu.out[a & 3] : blank && (got[0] ^ cpu_reg_read(0x4212)) & 0xc1)
-		asked.again = 0;			/* it will be another value the next time */
+	if (sound ? got[0] != sn.apu.out[a & 3] : blank ? (got[0] ^ cpu_reg_read(0x4212)) & 0xc1 : !the_chip && got[0] & 0x80)
+		asked.again = 0;			/* it will be another value the next time: 4210 has lost its flag now */
 	else if ((n == 1 || clocks(a) == clocks(second(a))) && (round = (int32_t)raw_round(&st, (const uint8_t *)(uintptr_t)st.pc, got[0] | (n == 2 ? (uint32_t)got[1] << 8 : 0), clocks(a))) != 0) {
 		for (chip_said.n = chip_said.sound = 0; the_chip && chip_said.n < n; chip_said.n++)
 			chip_said.used[chip_said.n] = (chip_byte_t){ a + chip_said.n, got[chip_said.n] };
@@ -507,12 +516,19 @@ static int hdma_between(void)
 
 /* ---------------------------------------------------------------- what the assembly calls */
 
+/* sn has the time, and nothing_waits() knows whether interrupts are allowed: PLP, REP and SEP change that in assembly */
+static void before(void)
+{
+	catch_up(left - (int32_t)st.cy);
+	sn.cpu.p = (uint8_t)((sn.cpu.p & ~FI) | (st.ifl & FI));
+}
+
 /* something happens soon, or the next instruction is rare */
 static void cpu_c(void)
 {
 	int moved = 0;
 
-	catch_up(left - (int32_t)st.cy);
+	before();
 	asked.pc = 0;
 	if (!new_map && hdma_between())
 		return;
@@ -528,12 +544,6 @@ static void cpu_c(void)
 		to_raw();
 		spin();
 	}
-}
-/* an access to something that is no plain memory, or 16 bits in two pages */
-static void before(void)
-{
-	catch_up(left - (int32_t)st.cy);
-	sn.cpu.p = (uint8_t)((sn.cpu.p & ~FI) | (st.ifl & FI));
 }
 static int touches(uint32_t o, unsigned n, unsigned from, unsigned to) { return o <= to && o + n > from; }
 static void after(uint32_t a, unsigned n, int changed)
@@ -574,6 +584,7 @@ static int sound_port(uint32_t a, unsigned n)
 	st.cy = (uint32_t)left;
 	return 1;
 }
+/* an access to something that is no plain memory, or 16 bits in two pages */
 static uint32_t in(uint32_t a, unsigned n)
 {
 	uint32_t to = a & 0x1fff;
