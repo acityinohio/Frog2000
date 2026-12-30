@@ -36,7 +36,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
     bash test/painter.sh                # half of it needs qemu
     bash test/both.sh                   # this, too
     bash test/programs.sh               # needs qemu
-    bash test/sa1.sh                    # half of it needs qemu; sa1_mutants.sh shows that it finds mistakes
+    bash test/sa1.sh                    # run.sh calls it, too; half of it needs qemu; sa1_mutants.sh shows that it finds mistakes
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
     python3 test/cost.py GAME...        # needs qemu with plugins (tools/pr-qemu.sh)
@@ -232,6 +232,7 @@ The chip itself is up to 7 ms of it, mostly less than 4. The slow pictures are o
 - `test/sa1.c`: 3,571 checks of what the descriptions say, among them the speeds in the photos.
 - `test/sa1.sh`: random programs for both processors at once, which wait for each other, send interrupts, copy, calculate, and move ROM and memory around: 760 of them, 100 pictures each, are the same in the fast core and the simple one. They found three mistakes. Reading the chip against the descriptions once more found seven others, among them an interrupt that came one instruction too early, with which a game could have waited for ever; the tests reach all of them now.
 - `test/sa1_mutants.sh`: 107 planted mistakes are all found.
+- Our own programs for the SA-1 (issue 126), 1,000 pictures, compared with the present core as [docs/snes-lessons.md](../../docs/snes-lessons.md) says: `c-sa1-1` and the four `sa1lock` show the same row of pictures. In `sa1idle` the colours go on changing, as they should. In `c-sa1b-1` some dots of sprites differ where a line has about 34 tiles of sprites or more; the same scene without the chip, `c-battle1`, differs there, too, so that is not the chip.
 - Super Mario RPG, which is not in the repository: 1,000 pictures from power on and 1,500 with buttons pressed are the same with the fast core and the simple one, with the sound, the memories and a state.
 
 **Beside the present core**, without buttons: the first 850 pictures are the same, up to 5 later here. Then a scene of the story, in which butterflies fly up, is over after 65 pictures less, and from there on the same pictures come at another moment. In this scene the work of the chip fits just into one picture: with 4% less speed the scene is as long as in the present core. Nobody knows on which side a console is.
