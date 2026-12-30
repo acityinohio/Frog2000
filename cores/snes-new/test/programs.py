@@ -158,7 +158,7 @@ def ask_round():                        # the same with more in the loop
 def ask_picture():
     l = c.new(); c.width(1, c.x)
     k = rnd.randint(0, 4)
-    if not has_nmi and rnd.random() < .3: return ask_flag(l)
+    if not has_nmi and rnd.random() < .5: return ask_flag(l) if rnd.random() < .6 else ask_both()
     if has_irq and rnd.random() < .3:   # the flag of the timer, with 16 bits, while no interrupt may come; and what was there before is forgotten
         c.width(0, c.x); c(0x78); c.a16(0xad, 0x4210); c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l); c(0x58); return
     if k == 0 and not has_nmi:
@@ -169,6 +169,9 @@ def ask_picture():
         c.label(l); c.a16(0x2c, 0x4210); c.rel(0x30, 'o%d' % l); c.rel(0x70, l); c.label('o%d' % l)
     elif k == 2: c.label(l); c.a16(0x2c, 0x4212); c.rel(rnd.choice([0x50, 0x70]), l)
     else: c.label(l); read(c, 0xad, 0x4212); c.rel(rnd.choice([0x10, 0x30]), l)
+def ask_both():                         # a byte of HDMA ends it, or the sound processor; and that gets something to do right after it
+    l = c.new(); c.width(1, c.x); read(c, 0xad, 0x2143); c.a24(0x8f, SHOWN); c.label(l); read(c, 0xad, 0x2143); read(c, 0xcd, SHOWN); c.rel(0xd0, 'o%d' % l)
+    c.a16(0x2c, 0x4210); c.rel(0x70, l); c.label('o%d' % l); read(c, 0xad, 0x2142); c(0x1a); c.a16(0x8d, 0x2141); c.label('w%d' % l); c.a16(0xcd, 0x2142); c.rel(0xd0, 'w%d' % l)
 def ask_flag(l):                        # the picture is over already, and the last questions were for the sound processor, further on
     c.abs(0x4c, 'f%d' % l); c.label(l); c.a16(0xad, 0x4210); c(0xea); c.rel(0x10, l); c.abs(0x4c, 'o%d' % l)
     c.label('f%d' % l); c.a16(0x2c, 0x4212); c.rel(0x30, 'f%d' % l); c.label('g%d' % l); c.a16(0x2c, 0x4212); c.rel(0x10, 'g%d' % l)
@@ -179,7 +182,11 @@ def ask_memory():                       # until an interrupt has written there
     a, l = SEEN_NMI if has_nmi else SEEN_IRQ, c.new()
     k = rnd.randint(0, 6)
     if rnd.random() < .4: c(0xcb)       # then the first question comes right after an interrupt
-    if k == 6: ask_number(l, rnd.choice([a, a, TURNED]), rnd.choice([1, 1, 2]))
+    if rnd.random() < .15:              # long rounds, up to a whole line
+        c.width(0, 0); c.a16(0x9c, 0x30); c.a16(0x9c, 0x32); c(0xa9, 0, 0, 0xa2, 0, 0); c.a24(0x8f, a); c.label(l)
+        for _ in range(rnd.choice([5, 14, 14, 14])): c.a16(rnd.choice([0x0c, 0x1e]), 0x30)
+        c.a16(0xad, a); c.rel(0xf0, l)
+    elif k == 6: ask_number(l, rnd.choice([a, a, TURNED]), rnd.choice([1, 1, 2]))
     elif k == 0: c.width(c.m, c.x); read(c, 0xad, a); c.label(l); read(c, 0xcd, a); c.rel(0xf0, l)
     elif k == 1:
         op, other = rnd.choice([(0xae, 0xec), (0xac, 0xcc)])
