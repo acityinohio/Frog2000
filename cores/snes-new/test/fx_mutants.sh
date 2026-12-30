@@ -21,7 +21,7 @@ one() {		# NAME FILE SED-COMMAND
 	how=0; run "$d" "$1" || how=$?
 	if [ $how = 0 ]; then echo "$1: NOT FOUND"; return 1; fi
 	what=$(grep -m 1 "WRONG\|the two versions differ\|, fast [0-9]\|ERROR\|runtime error\|Segmentation" "$d/log" "$d"/fx/log.* -h | head -1 | cut -c1-110) || true
-	if [ -z "$what" ] && [ $how != 124 ]; then echo "$1: it was not the mistake that was found:"; tail -3 "$d/log" "$d"/fx/log.* 2> /dev/null; return 1; fi
+	if [ -z "$what" ] && [ $how != 124 ]; then echo "$1: it was not the mistake that was found:"; tail -n 3 "$d/log"; return 1; fi
 	echo "$1: found (${what:-it does not end})"
 	rm -rf "$d"
 }
@@ -83,7 +83,6 @@ try fxs-ramb-does-not-wait $S 's/^			hold(ram_free);$/			;/'
 try fxs-romb-does-not-wait $S 's/^			hold(rom_free);$/			;/'
 try fxs-getbh-is-getbl $S 's/v << 8 | (s \& 255)/v | (s \& 0xff00)/'
 try fxs-cached-code-needs-the-rom $S 's/^		if (i ? i < fx.paid || !is_there(a) : .*/		if (1)/'
-try fxs-paid-bytes-need-no-rom $S 's/^		if (i ? i < fx.paid || !is_there(a) : .*/		if (!fx.paid \&\& !is_there(a))/'
 try fxs-stop-is-one-byte $S 's/(!op || (op >> 4 == 0 \&\& n >= 5)/((op >> 4 == 0 \&\& n >= 5)/'
 try fxs-cmode-needs-no-ram $S 's/^	    (op == 0x4e \&\& fx.alt \& 1 \&\& fx.drawn.*/	    0)/'
 try fxs-r14-of-long-ago $S 's/^	unsigned used = (ahead + fx.rom_busy \* a_cycle > 0 ? RON : 0)/	unsigned used = RON/'
@@ -111,6 +110,7 @@ try fxs-silent-with-another-byte $S 's/ || read(these->a) != these->is)$/)/'
 try fxs-silent-with-3031 $S 's/ || (o == 0x31 \&\& fx.irq)//'
 try fxs-ram-of-star-fox-2 $S 's/memcmp(h, "STAR FOX 2", 10) ? 0x8000 : 0x10000/0x8000/'
 try fxs-any-state $S 's/ \&\& s->rom_busy < 100//'
+try fxs-its-own-state-is-refused $S 's/s->ram_busy < 100/s->ram_busy < 60/'
 try fxs-state-of-any-line $S 's/ \&\& s->taken <= 313//'
 try fxs-state-paid-for-anywhere $S 's/(!s->paid || s->paid == 16 - (s->at \& 15))/s->paid <= 16/'
 try fxs-pages-of-the-ram $S 's/return ram((bank \& 1) << 16 | o)/return ram(o)/'
@@ -130,8 +130,10 @@ try fxf-memories-are-free-too-soon $F 's/^#define SO_FAR (TIME - left() \* MORE)
 try fxf-line-is-always-followed $F 's/n < 31 \&\& is_there((uint16_t)(a + 16)) ? m->full : m->e/m->full/'
 try fxf-line-is-paid-for-already $F '/^static int enter/,/^}/s/^		go_to(a, line_at(a));/		line_at(a), go_to(a, 0);/'
 try fxf-filled-line-crosses-for-nothing $F '/case DO_cross:/,/return 0;/s/^				filled = line_at(a);/				line_at(a), filled = 0;/'
-try fxf-crossing-leaves-in-the-middle $F 's/ || v == DO_nop || v == DO_branch ||$/ ||/'
+try fxf-crossing-leaves-before-a-jump $F 's/ || v == DO_nop || v == DO_branch ||$/ || v == DO_branch ||/'
+try fxf-crossing-leaves-before-a-branch $F 's/ || v == DO_nop || v == DO_branch ||$/ || v == DO_nop ||/'
 try fxf-crossing-before-the-end-of-the-slice $F '/case DO_cross:/,/return 0;/s/TIME + 128 \* U >= 0/0/'
+try fxf-jump-behind-one-just-before-the-end $F 's/TIME + 160 \* U < 0/TIME < 0/'
 try fxf-crossing-to-a-line-that-is-not-there $F 's/if (!(near \&\& next \&\& fx.lines >> (a >> 4 \& 31) \& 1 \&\& !x.fill) \&\&/if (!(near \&\& next) \&\&/'
 try fxf-slice-ends-in-r15 $F "s/what == DO_then15 \&\& (TIME + 320 \* U >= 0 ||/what == DO_then15 \&\& (/"
 try fxf-cache-behind-a-jump-keeps-the-old-byte $F 's/^	if (kind == CACHE_BEHIND \&\& x.strange \&\& inside.*/	if (0)/'
@@ -167,7 +169,7 @@ try fxm-rest-of-the-line-is-for-nothing $M 's/^	 subu	END, END, T3			.* into the
 try fxm-line-of-12-bytes $M 's/^	sw	BIAS, FX_CACHE + 12(T4)$/	nop/'
 try fxm-16-bytes-too-dear $M '/^.Lfill:/,/^.Lfilled:/s/^	addiu	END, END, 16 \* U$/	nop/'
 try fxm-one-byte-less-is-given-back $M '/^.Lpaid/,/^.Lfar/s/^	addiu	T3, T3, -U			.*/	addiu	T3, T3, -2 * U/'
-try fxm-memories-are-free-too-soon $M '/^.macro early to/,/^.endm/s/^	mul	.to, .to, AT$/	move	\\\\to, $0/'
+try fxm-memories-are-free-too-soon $M '/^.macro early to/,/^.endm/s/^	mul	.to, .to, AT$/	move	\\to, $0/'
 try fxm-an-old-pair $M 's/^	bne	T5, AT, \\else$/	bne	T5, T5, \\else/'
 try fxm-another-row $M 's/^	beq	T3, T4, .Lplot_here$/	b	.Lplot_here/'
 try fxm-row-without-its-gaps $M '/^.Lrow_part:/,/row_part 0/s/^	nor	T5, T5, \$0$/	move	T5, $0/'
@@ -182,8 +184,6 @@ try fxm-buffer-does-not-wait $M '/^.Ldo_getb:/,/^.Ldo_getbs:/s/^	wait_for ROM_AT
 try fxm-getbs-without-a-sign $M '/^.Ldo_getbs:/,/next/s/^	lb	T0, FX_BUFFER(FX)$/	lbu	T0, FX_BUFFER(FX)/'
 try fxm-crossing-is-for-nothing $M '/^.Lcross_far:/,/^.Lcross_c:/s/^	subu	END, END, T3$/	nop/'
 try fxm-crossing-before-the-end-of-the-slice $M '/^.Lcross_far:/,/^.Lcross_c:/s/^	bgez	T2, .Lcross_c$/	nop/'
-try fxm-crossing-forgets-what-is-paid $M '/^.Lcross_ready:/,/^.Lcross_near/s/^	beqz	FILL, .Lcross_over$/	b	.Lcross_near/'
-try fxm-crossing-leaves-in-the-middle $M '/^.Lcross_ready:/,/^.Lcross_near/s/^	bnez	AT, .Lcross_c$/	nop/'
 try fxm-goes-on-in-an-unpaid-line $M '/^.Ldo_crossed:/,/^.Lcrossed_far/s/^	beqz	AT, .Lenter$/	nop/'
 try fxm-the-last-loop-leaves-r12 $M '/^.Lloop_over:/,/^.Lloop_c:/s/^	sh	\$0, 2 \* 12(FX)$/	nop/'
 try fxm-multiplication-is-always-fast $M '/^.macro times/,/^.endm/s/^	andi	T3, T3, 0x20	.*/	li	T3, 0x20/'

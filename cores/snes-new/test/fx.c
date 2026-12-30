@@ -653,7 +653,11 @@ static void known(int i)
 			memset(all, 1, sizeof(all));
 			all[0] = 2;
 			all[0x1ff] = 0xa1;
-			is(i, "IBT at the end of the cache", cycles(i, all, sizeof(all), fast, 0, 0x18), (0x201 + 2) * a);	/* and STOP, and the first byte once more */
+			at = cycles(i, all, sizeof(all), fast, 0, 0x18);
+			is(i, "IBT at the end of the cache", at, (0x201 + 2) * a);	/* and STOP, and the first byte once more */
+			chip->write(0x3030, 0);		/* once more, when the code is known already */
+			set(0x301e, 0x8000);
+			is(i, "IBT at the end of the cache again", (sn.chip_at - sn.clock) >> !fast, at);
 		}
 		is(i, "STW, NOP, STW in a line that is coming", cycles(i, (const uint8_t *)"\x02\x31\x01\x31", 4, fast, 0, 0x18), 6 * a);
 		is(i, "STW, STW in a line that is coming", cycles(i, (const uint8_t *)"\x02\x31\x31", 3, fast, 0, 0x18), 6 * a);
@@ -741,6 +745,10 @@ static void known(int i)
 	sn.clock = sn.chip_at;
 	chip->write(0x303a, 0);
 	is(i, "303A at the clock of STOP", (uint32_t)chip->read(0x3030), 0);
+	cycles(i, some, 6, 0, 0, 0x18);
+	sn.clock = sn.chip_at;
+	set(0x3000, 0x5432);
+	is(i, "R0 written at the clock of STOP", (uint32_t)(chip->read(0x3000) | chip->read(0x3001) << 8), 0x5432);
 	cycles(i, some, 0, 0, 0x80, 0x18);
 	chip->run(sn.clock = sn.chip_at);
 	is(i, "an interrupt that is masked", sn.chip_irq << 8 | (uint32_t)chip->read(0x3031), 0x80);
@@ -787,6 +795,8 @@ static void known(int i)
 		sn.clock += 700;
 		chip->write(0x303a, 8);
 		is(i, "it stands still", sn.chip_waits << 8 | (uint32_t)(chip->place(0x008000, 0) == file), 1);
+		chip->write(0x303a, 9);
+		is(i, "and still does, when only something else in 303A changes", sn.chip_waits, 0);
 		sn.clock += 5000;
 		chip->write(0x303a, 0x18);
 		is(i, "it is as much later", sn.chip_at, 1000 + 5000 + at);
@@ -867,6 +877,30 @@ static void known(int i)
 	set(0x301e, 0);
 	at = sn.chip_at - sn.clock;
 	is(i, "how far it is ahead with CACHE everywhere", at + 100 > 64 * 1364 && at < 64 * 1364 + 200, 1);
+	/* or full of A0, and it begins at an odd address: no jump, and each 16 bytes end in the middle of an instruction */
+	fresh(i, nops, 1);
+	memset(sn.sram, 0xa0, 0x10000);
+	chip->write(0x3034, 0x70);
+	set(0x301e, 1);
+	at = sn.chip_at - sn.clock;
+	is(i, "how far it is ahead with IBT everywhere", at >= 64 * 1364 + 2 * 8192 && at < 64 * 1364 + 2 * 8192 + 20, 1);
+	/* the cache has lines from bank 1, but now bank 0 is there.  IWT R15, #8010; CACHE: the byte at 8010 still comes from
+	 * bank 1, INC R3, and the next one from bank 0.  Without that it would be INC R4 */
+	fresh(i, nops, 1);
+	memset(file + 0x8000, 1, 0x20);
+	file[0x8000] = 2;
+	memcpy(file + 0x8010, "\xd3", 2);
+	memcpy(file + 0x10, "\xd4", 2);
+	memcpy(file + 0x400, "\xff\x10\x80\x02", 4);
+	chip->write(0x3034, 1);
+	set(0x3006, 0);
+	set(0x3008, 0);
+	set(0x301e, 0x8000);
+	chip->run(sn.clock = sn.chip_at);
+	chip->write(0x3034, 0);
+	set(0x301e, 0x8400);
+	chip->run(sn.clock = sn.chip_at);
+	is(i, "CACHE behind a jump into an old line: R3 and R4", (uint32_t)(chip->read(0x3006) << 8 | chip->read(0x3008)), 0x200);
 	/* a loop without an end: 64 lines in advance, but not past the line in which a memory was taken away */
 	for (unsigned v = 0; v < 2; v++) {
 		cycles(i, (const uint8_t *)"\x05\xfe\x01", 3, 0, 0, 0x18);
@@ -919,6 +953,92 @@ static void known(int i)
 	}
 	is(i, "bytes of a state that must not be 255", at, 28);
 }
+/* ---------------------------------------------------------------- slices of every length */
+
+/* What is done at once in the fast version may not go over the end of a slice, or both must do it.  So each of these runs
+ * in slices of every length there is between two and three lines.  They begin at 8000, and go on for ever */
+static const struct { const char *what, *code; uint8_t n; } endless[] = {
+#define P(what, code) { what, code, sizeof(code) - 1 }
+	P("a jump over the end of 16 bytes", "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x05\xef\xd3"),
+	P("IWT R15 over the end of 16 bytes", "\xde\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xff\x00\x80\xd3"),
+	P("a branch with a prefix over it", "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x23\x05\xef\xd3"),
+	P("a branch with two prefixes over it", "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x10\xb5\x05\xec\x01"),
+	P("JMP with two prefixes over it", "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x10\x23\x98\xd3"),
+	P("JMP with a prefix over it", "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x23\x98\xd3"),
+	P("IBT behind a jump", "\x41\x31\x01\x05\xfb\xa1"), P("IBT behind a jump and over it", "\x41\x31\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xff\x00\x80\xa1"),
+	P("IBT behind a jump in the cache", "\x02\x31\x01\x05\xfb\xa1"),
+	P("IBT over it, in the cache", "\x02\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\xa1\x05\x05\xed\x01"),
+	P("RPIX for R15", "\xa0\x01\x3d\x4e\x4c\x1f\x3d\x4c\x01"), P("RPIX for R15 in the cache", "\x02\xa0\x01\x3d\x4e\x4c\x1f\x3d\x4c\x01"),
+	P("LM for R15", "\x31\x3d\xff\x00\x10\x01"), P("LM for R15 in the cache", "\x02\x31\x3d\xff\x00\x10\x01"),
+	P("LJMP to the byte behind the next", "\xf0\x08\x80\xa8\x01\x3d\x98\x01\x05\xf6\x01"),
+	P("the picture is cleared", "\x02\xfc\x40\x00\xf3\x00\x10\x2f\x1d\x33\xd3\x3c\xd3\x05\xf1\x01"),
+	P("dots", "\xa0\x35\x4e\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x05\xf2\xd2"), P("dots in the cache", "\x02\xa0\x35\x4e\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x4c\x05\xf1\xd2"),
+	P("bytes from the ROM", "\xde\xef\x3d\xef\xde\x05\xf9\xde"), P("bytes from the ROM in the cache", "\x02\xde\xef\x3d\xef\xde\x05\xf8\xde"),
+	P("out of the cache and back", "\x02\x31\xff\x00\x92\x41"), 
+	P("CACHE behind a jump", "\x02\x31\x05\x04\x02\x01\x01\x01\x31\xff\x00\x92\x01"),
+	/* line 2 of the cache is there already when the end of line 1 comes; and 9200 empties the cache each time */
+#define LINE_2_FIRST "\x02\xff\x2c\x80\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01"
+	P("OR for R15 into a line that is there", LINE_2_FIRST "\x1f\xb9\xc4\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
+	P("a branch with a prefix into it", LINE_2_FIRST "\x23\x05\x03\x01\x01\x01\xff\x00\x92\x01\x01\x01\x01\x01\x05\xe2\x01"),
+	P("a prefix for nothing into it", LINE_2_FIRST "\x01\x10\xd3\xff\x00\x92\xde\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
+	P("IBT everywhere", ""),
+};
+static int every_length(void)
+{
+	unsigned bad = 0;
+
+	header[16 - 3] = 3;				/* 8 KiB */
+	/* the last one has no jump, and all 16 bytes end in the middle of an instruction */
+	for (unsigned k = 0; k < sizeof(endless) / sizeof(endless[0]); k++) {
+		for (unsigned bank = 0; bank < ROM_SIZE; bank += 0x8000) {
+			memset(file + bank, endless[k].n ? 1 : 0xa0, 0x8000);
+			memcpy(file + bank, endless[k].code, endless[k].n);
+			file[bank + 0x1120] = 0;
+			if (endless[k].n)
+				memcpy(file + bank + 0x1200, "\x02\xff\x00\x80\x33", 5);
+		}
+		for (unsigned h = 0; h < 2 * 1364; h += endless[k].n ? 1 : 17) {
+			static uint8_t was[2][STATE + SRAM_MOST];
+			uint32_t at[2] = { 0 };
+
+			for (int i = 0; i < 2; i++) {
+				chip = version[i];
+				if (!h)
+					chip->begin();		/* another ROM */
+				memset(sn.chip, 0, STATE);
+				memset(sn.sram, 0, cart.sram_size);
+				chip->power(0);
+				sn.clock = sn.h = 0;
+				sn.v = 100;
+				chip->write(0x3039, h & 1);
+				chip->write(0x303a, 0x1b);	/* 256 colours */
+				set(0x301e, 0x9100);		/* 32 NOP; a memory is taken in this line */
+				chip->write(0x303a, 0);
+				chip->write(0x3030, 0);
+				chip->write(0x303a, 0x1b);
+				sn.v = 97;
+				sn.h = (int32_t)h / 2;
+				set(0x3006, 0x1000);
+				set(0x3010, 0x8000);
+				set(0x3012, 0x9200);
+				set(0x301e, endless[k].n ? 0x8000 : 0x8001);
+				for (unsigned slices = 0; slices < 2; slices++) {
+					at[i] = at[i] * 0x10001 + sn.chip_at;
+					chip->run(sn.clock = sn.chip_at);
+				}
+				memcpy(was[i], sn.chip, STATE);
+				memcpy(was[i] + STATE, sn.sram, cart.sram_size);
+			}
+			if (at[0] != at[1] || memcmp(was[0], was[1], STATE + cart.sram_size)) {
+				printf("  WRONG %s, slices of %u clocks: the two versions differ\n", endless[k].what, 3 * 1364 - h / 2);
+				bad++;
+				break;
+			}
+		}
+	}
+	header[16 - 3] = 6;
+	return bad != 0;
+}
 int main(int n, char **v)
 {
 	uint32_t programs_ = n > 1 ? (uint32_t)atoi(v[1]) : 2000, first = n > 2 ? (uint32_t)atoi(v[2]) : 0;
@@ -938,6 +1058,8 @@ int main(int n, char **v)
 		printf("how many programs?\n");
 		return 1;
 	}
+	if (every_length())
+		return 1;
 	for (uint32_t i = first; i < first + programs_ && bad < 3; i++) {
 		if (i == first || !(i % 64)) {		/* the same ROM for 64 programs */
 			sow(~(i / 64));
@@ -964,10 +1086,11 @@ int main(int n, char **v)
 		taken = 0;
 		if (dense && !one_in(3)) {		/* a memory is taken from it in this line: it stops there, and does less ahead */
 			sn.v = (uint16_t)(taken = 100 + any(100));
-			out(0x303a, 0);
-			out(0x3030, 0x20);
 			out(0x303a, 0x18);
+			out(0x3030, 0x20);
+			out(0x303a, 0);
 			out(0x3030, 0);
+			out(0x303a, 0x18);
 		}
 		for (unsigned jobs = 1 + any(4); jobs--;)
 			if (job(i)) {

@@ -14,7 +14,8 @@ the same number, but what a program shows one after another (docs/snes-lessons.m
   moving    the colours only have to go on changing (sa1idle)
 
 The kind goes by the name of the program.  Neither core may stand still at the end while the other one goes on.  A new core
-that shows less than a tenth of what the present one shows is wrong, too: that is too little to say anything.
+that shows less than a tenth of what the present one shows is wrong, too: that is too little to say anything.  gsu-alu may
+show less, because its jobs are long and take no time in the present core.
 
 Without a PROGRAM: EVERY, what every core must show by the table in docs/snes-lessons.md, "Our own test programs".  If some
 of the files are missing, that is said, and is a mistake.  A program with a chip of NOT_YET may be refused by the new core.
@@ -42,13 +43,15 @@ EVERY = """c-battle1 c-battle2 c-cave1 c-cave2 c-field1 c-field2 c-run1 c-run2 o
     c-race1 c-race2 dsp1state c-poly1 c-poly2 c-spin1 c-spin2 gsustate gsuslice gsuprefix gsu-alu
     c-sa1-1 c-sa1b-1 sa1lock-v0 sa1lock-v1 sa1lock-v2 sa1lock-v3 sa1idle""".split()
 SAME_FILES = ["opt0", "opt1", "opt2"]	# as opttest-v0 to v2
-NOT_YET = "c-poly* c-spin* gsu* c-sa1* sa1*".split()	# whoever adds the chip takes them out
+NOT_YET = "c-sa1* sa1*".split()	# whoever adds the chip takes them out
 COLOURS = "gsustate gsustale gsuslice gsuprefix gsu-alu gsu-span dsp1state dsp1raster spckeyon sramexec".split()
 MOVING = ["sa1idle"]
 FIRST = 5	# the rows must be the same from one of so many pictures on: before it the screen is switched on
-# so far on in the list the next colour may stand that is seen; a right core needed 1, 3, 9 and 6.  It depends on how many
-# colours the present core writes while it shows a line.  64 for those that nobody could measure yet
-MANY = {"sramexec": 2, "spckeyon": 4, "dsp1state": 12, "dsp1raster": 12}
+# so far on in the list the next colour may stand that is seen; a right core needed 1, 3, 9, 6 and 12, 13, 12, 35.  It depends
+# on how many colours the present core writes while it shows a line.  64 for those that nobody could measure yet
+MANY = {"sramexec": 2, "spckeyon": 4, "dsp1state": 12, "dsp1raster": 12, "gsustate": 16, "gsuslice": 16, "gsuprefix": 16, "gsu-alu": 45}
+# not less than a tenth; a right core shows 1/28 here: 15,500 instructions of the chip for a job, and that is a third of a picture
+PART = {"gsu-alu": 40}
 PAUSE = 20	# after so many pictures without a change a program stands still; the longest pause is 16, in spckeyon
 
 
@@ -85,13 +88,13 @@ def still(pictures):
     return row(pictures)[-1][0] < len(pictures) - PAUSE
 
 
-def ends(new, old, found, there):
+def ends(new, old, found, there, part=10):
     """what is wrong with the end and with how much there was to compare"""
     if still(new) and not still(old):
         return "nothing changes after picture %d; the present core goes on" % row(new)[-1][0]
     if still(old) and not still(new):
         return "in the present core nothing changes after picture %d; the new one goes on" % row(old)[-1][0]
-    if 10 * found < there:
+    if part * found < there:
         return "that is too little to say that they are the same"
     return None
 
@@ -141,13 +144,13 @@ def look(some, list_, many):
     return len(some), far, False
 
 
-def by_colours(new, old, log, many):
+def by_colours(new, old, log, many, part):
     list_, some, own = written(log), seen(old), seen(new)
     k, far, missing = look(some, list_, many)
     said = "%d colours written, %d seen in the present core, %d of them found, at most %d further on" % (len(list_), len(some), k, far)
     if missing:
         return said, "colour %d of the present core is not among the next %d" % (k, many)
-    wrong = ends(new, old, k, len(some))
+    wrong = ends(new, old, k, len(some), part)
     k = look(own, list_, many)[0]
     if not wrong and k < len(own):
         wrong = "colour %d on the screen of the new core is not what the program wrote" % k
@@ -178,7 +181,7 @@ def program(args, rom):
     if name in MOVING:
         return name, "%d different pictures" % len(row(new)), ends(new, old, 1, 1)
     if name in COLOURS:
-        return name, *by_colours(new, old, log, MANY.get(name, 64))
+        return name, *by_colours(new, old, log, MANY.get(name, 64), PART.get(name, 10))
     return name, *by_pictures(new, old)
 
 
