@@ -218,6 +218,10 @@ checksum; else the file is read in the background and its checksum computed, wit
 64 KiB of attention a frame, never in a frame with a button, and starts with the game under the cursor. Until then a
 name that is close to exactly one known title gives a guess, which the checksum confirms or corrects.
 
+A Game Boy Advance game whose name says nothing is looked up by the four letters in its header, before the list is drawn (32 files, the
+others right behind it): these ROMs are up to 32 MiB, and the card gives about 2 MiB a second. This too is a guess. A changed game has the
+letters of the original, so when no database knows its checksum it goes back to its file name, without a picture.
+
 The identity cache is written by a child, like the battery saves of a game (§6.6): on a slow, nearly full card the first write takes
 seconds, and the menu must see every button meanwhile. While it runs no file is identified, pictures in `rom/<system>/art` wait (FAT
 looks up no name while it makes a folder), and a game that is started waits for it. Another list opens meanwhile; only when the write has to make the

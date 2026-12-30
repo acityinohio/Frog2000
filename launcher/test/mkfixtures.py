@@ -530,7 +530,46 @@ def loose_tree(files=None, table=True):
     return build
 
 
+# Game Boy Advance games whose file names say nothing.  file: (code in the
+# header, game of that ROM or None: no database knows it)
+CODE_DB = {"AAAE": "Alpha Racer (USA)", "ABBP": "Beta Quest (Europe)", "ACCE": "Gamma Golf (USA)"}
+CODE_DB.update({"C%02dE" % i: "Delta %02d (USA)" % i for i in range(40)})
+CODE_FILES = {"one.gba": ("AAAE", "Alpha Racer (USA)"), "two.gba": ("ABBP", None),
+              "three.gba": ("0000", "Gamma Golf (USA)"), "four.gba": ("ACCE", "Beta Quest (Europe)"),
+              "Gamma Golf.gba": ("AAAE", None)}
+
+
+def code_rom(f, code, game, n=8192):
+    d = bytearray(body("code " + (game or f), n))
+    d[0xac:0xb0] = code.encode()
+    return bytes(d)
+
+
+def code_tree(more):
+    """more: 40 other games instead"""
+    def build(root, standin):
+        base(root, standin)
+        files = dict(CODE_FILES)
+        if more:
+            files = {"zz%02d.gba" % i: ("C%02dE" % i, "Delta %02d (USA)" % i) for i in range(40)}
+        crcs = {g: 0x40000000 + i for i, g in enumerate(CODE_DB.values())}
+        for f, (code, game) in files.items():
+            rom = code_rom(f, code, game)
+            put(root, "rom/gba/" + f, rom)
+            if game:
+                crcs[game] = zlib.crc32(rom)
+        ents = [(g, g + ".gba", 8192, c) for g, c in crcs.items()]
+        loose = {**artpack.code_table({c: [g] for c, g in CODE_DB.items()}), **artpack.loose_table("gba", ents)[0]}
+        put(root, "system/titles/gba.db", artpack.build_tdb(SYSNO["gba"], ents, 6, loose)[0])
+        pics = {g: i for i, g in enumerate(crcs)}
+        put(root, "system/art/gba.pak", b"".join(artpack.build_pak(
+            SYSNO["gba"], 6, [artpack.encode_image(art(150, 150, "C%d" % i, seed=i + 1)) for i in pics.values()],
+            {artpack.name_hash(g): i for g, i in pics.items()}, {e[3]: pics[e[0]] for e in ents})))
+    return build
+
+
 TREES = {
+    "code": code_tree(False), "codemany": code_tree(True),
     "loose": loose_tree(), "looseold": loose_tree(table=False),
     "looseone": loose_tree(["MORTAL_KOMBAT_2 [!].nes"]),
     "mixed": t_mixed, "one": t_one, "all6": t_all6, "allsys": t_allsys, "sega8": t_sega8, "pce": t_pce, "empty": t_empty, "nav": t_nav,

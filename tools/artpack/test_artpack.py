@@ -232,6 +232,23 @@ def t_names(ap):
        "footer and sorted table")
 
 
+def t_codes(ap):
+    """the code of a Game Boy Advance header: which game it names"""
+    def game(name, *serials):
+        return 'game (\n\tname "%s"\n%s\trom ( name "%s.gba" size 4 crc 00000001%s )\n)\n' % (
+            name, "".join('\tserial "%s"\n' % s for s in serials), name, "".join(' serial "%s"' % s for s in serials))
+    codes = ap.parse_codes("clrmamepro (\n)\n\n" + "\n".join([
+        game("One (USA) (Rev 1)", "AONE"), game("One (USA)", "AONE"), game("One (USA) (Virtual Console)", "AONE"),
+        game("Two (Europe)", "ATWP"), game("Two (Europe) (Proto)", "ATWP"), game("Other (USA) (Proto)", "ATWP"),
+        game("Mine (World) (Aftermarket) (Unl)", "AMIE"), game("Left (USA)", "ASAE"), game("Right (USA)", "ASAE"),
+        game("Long (USA)", "AGB-ALNE"), game("Bare (USA)")]))
+    ok(codes.get("AONE") == ["One (USA) (Rev 1)", "One (USA)", "One (USA) (Virtual Console)"] and "ASAE" in codes and
+       len(codes) == 5, "serials of the DAT, each game once: %r" % codes)
+    tab = ap.code_table(codes)
+    ok(tab == {ap.loose_hash("AONE", "#"): "One (USA)", ap.loose_hash("ATWP", "#"): "Two (Europe)"},
+       "the plain release; no homebrew, prototypes, codes of two games, or serials that are no code: %r" % tab)
+
+
 def t_parity(ap, dats):
     """the loose key: frog_title_loose() (C, built here) against loose_title() on every DAT name and on noise."""
     lib = os.path.join(HERE, "..", "..", "lib")
@@ -405,6 +422,11 @@ MUTANTS = [
     ("version_no_db_homebrew_guard", " or not all(HOMEBREW.search(s) for s in st):", ":"),
     ("version_no_thumb_homebrew_guard", 'if "/" in f or not f.endswith(".png") or not HOMEBREW.search(f):',
      'if "/" in f or not f.endswith(".png"):'),
+    ("codes_of_two_games", 'or len({loose_title(n) for n in g}) != 1:', 'or not g:'),
+    ("codes_of_homebrew", "        g = [n for n in codes[c] if not LOOSE_UNL.search(n) and not LOOSE_PRE.search(n)]\n",
+     "        g = codes[c]\n"),
+    ("codes_any_release", "        out[h] = min(g, key=lambda n: (len(n), n))\n", "        out[h] = g[0]\n"),
+    ("codes_any_serial", 'if not re.fullmatch(r"[A-Z0-9]{4}", c) or', "if"),
     ("loose_no_region", '            put(k, letter, b)\n', '            pass\n'),
     ("loose_no_wait", '        best = None if wait else min(g, key=rank)', '        best = min(g, key=rank)'),
     ("loose_no_picture", 'bool(has_art) and has_art(n) is None,', 'False,'),
@@ -450,7 +472,7 @@ def main():
     if "--mutants" in args:
         sys.exit(0 if run_mutants() else 1)
     ap = load(AP)
-    for fn in (t_lookup, t_loose, t_names, t_multicart, t_version):
+    for fn in (t_lookup, t_loose, t_codes, t_names, t_multicart, t_version):
         print("test", fn.__name__, "-", fn.__doc__.strip())
         fn(ap)
     if "--parity" in args:

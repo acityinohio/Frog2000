@@ -2286,6 +2286,50 @@ def t_loose(args):
          "an older database: every title from the hash as before (%s)" % items_when(r, "nes", "identified"))
 
 
+def t_code(args):
+    """The code in a Game Boy Advance header: title and picture before the list is drawn where the file name
+    says nothing; the ROM's hash corrects it, and drops it for a changed game."""
+    s = Script()
+    s.tap(2, "A")
+    s.quit(120)
+    r = Run(args, "code", "code", s)
+    r.sane("code")
+    at_open = dict((f, d) for d, f in items_when(r, "gba", "open"))
+    R.ok(at_open == {"one.gba": "Alpha Racer", "two.gba": "Beta Quest", "three.gba": "three",
+                     "four.gba": "Gamma Golf (four.gba)", "Gamma Golf.gba": "Gamma Golf (Gamma Golf.gba)"},
+         "at open: the titles of the codes; a file name that names a game goes first: %s" % at_open)
+    e, _m = r.first(games_marker("gba", 0, "one"))
+    R.ok(e is not None and e.frame <= 3 and " art=loaded" in e.text,
+         "the picture in the list's first frame (%s)" % (e.text if e else None))
+    g = {m.group(1): m.group(2) for _e, m in r.find(r'^ident guess sys=gba key="([^"]*)" (\w+)$')}
+    R.ok(g == {"one": "right", "two": "dropped", "four": "corrected", "Gamma Golf": "kept"},
+         "the hash confirms, corrects, and drops the code's game when no database has the ROM: %s" % g)
+    end = dict((f, d) for d, f in items_when(r, "gba", "identified"))
+    R.ok(end.get("two.gba") == "two" and end.get("three.gba", "").startswith("Gamma Golf") and end.get("four.gba") == "Beta Quest",
+         "a changed game has its file's name in the end (%s)" % end)
+    # its picture goes too
+    s = Script()
+    s.tap(2, "A")
+    s.tap(60, "UP")
+    s.quit(120)
+    r = Run(args, "code-changed", "code", s)
+    r.sane("code-changed")
+    e, m = r.last(r'^screen=games sys=gba sel=\d+ key="two" art=(\w+)')
+    R.ok(m is not None and m.group(1) == "missing", "and no picture (%s)" % (e.text if e else None))
+    # more games than are looked up while the list opens
+    s = Script()
+    s.tap(2, "A")
+    s.shot(20, "many")
+    s.quit(200)
+    r = Run(args, "code-many", "codemany", s)
+    r.sane("code-many")
+    at_open = [d for d, _f in items_when(r, "gba", "open")]
+    n = sum(d.startswith("Delta") for d in at_open)
+    R.ok(len(at_open) == 40 and n == 32, "32 of 40 before the list is drawn (%d)" % n)
+    end = [d for d, _f in items_when(r, "gba", "identified")]
+    R.ok(end == ["Delta %02d" % i for i in range(40)], "the others behind it")
+
+
 def read_idcache(path):
     """{key: (size, mtime, crc, full, flags)} from the newest valid half of an A/B cache file"""
     try:
@@ -2777,7 +2821,7 @@ TESTS = [("systems", t_systems), ("scroll", t_scroll), ("nav", t_nav), ("aliases
          ("idle", t_idle),
          ("idlepress", t_idlepress), ("holdover", t_holdover), ("holdreturn", t_holdreturn),
          ("marqueeref", t_marqueeref), ("marqueenext", t_marqueenext), ("timing", t_timing),
-         ("repeat", t_repeat), ("ident", t_ident), ("loose", t_loose),
+         ("repeat", t_repeat), ("ident", t_ident), ("loose", t_loose), ("code", t_code),
          ("idcache", t_idcache), ("idwrite", t_idwrite), ("openkeys", t_openkeys), ("wrap", t_wrap),
          ("tick", t_tick)]
 

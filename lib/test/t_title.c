@@ -519,7 +519,10 @@ void t_title_loose_db(void)
 			    { loose_h("kongtroubleahead", 0), 5 }, { loose_h("kong", 0), 5 },
 			    { loose_h("turbo", 0), 6 }, { loose_h("turbo", 'e'), 7 },
 			    /* other games start with "Legend of Zelda" */
-			    { loose_h("legendofzelda", '-'), 1 } };
+			    { loose_h("legendofzelda", '-'), 1 },
+			    /* codes of a Game Boy Advance header; the last
+			     * one lies there without being one */
+			    { loose_h("AB1E", '#'), 4 }, { loose_h("AB E", '#'), 5 } };
 	const int n_e = (int)(sizeof(e) / sizeof(e[0]));
 	static const struct {
 		const char *name;
@@ -564,11 +567,18 @@ void t_title_loose_db(void)
 			fprintf(stderr, "t_title_loose_db: \"%s\" -> %d\n", t[i].name, idx);
 		CHECK_EQ(idx, t[i].idx);
 	}
+	CHECK_EQ(frog_tdb_by_code(&db, (const uint8_t *)"AB1E96"), 4);
+	CHECK_EQ(frog_tdb_by_code(&db, (const uint8_t *)"AB2E"), -1);
+	CHECK_EQ(frog_tdb_by_code(&db, (const uint8_t *)"ab1e"), -1);
+	CHECK_EQ(frog_tdb_by_code(&db, (const uint8_t *)"AB E"), -1);
+	CHECK_EQ(frog_tdb_by_code(&db, (const uint8_t *)"\0\0\0"), -1);
+	CHECK_EQ(frog_tdb_by_loose(&db, "AB1E"), -1); /* no title */
 	CHECK_EQ(frog_tdb_by_crc(&db, 3), 2);
 	CHECK_EQ(frog_tdb_name(&db, 4, name, sizeof(name)), 0);
 	CHECK_STR(name, "10-Yard Fight (USA)");
 	frog_tdb_close(&db);
 	CHECK_EQ(frog_tdb_by_loose(&db, "Super Mario World"), -1); /* closed */
+	CHECK_EQ(frog_tdb_by_code(&db, (const uint8_t *)"AB1E"), -1);
 	/* no room for the table: the database works without it */
 	CHECK_EQ(frog_tdb_open(&db, path, arena, need + 8 * (size_t)n_e - 1, 1), 0);
 	CHECK_EQ(db.n_loose, 0);

@@ -125,7 +125,11 @@ int frog_tdb_by_name(const frog_tdb_t *db, const char *name);
  * guess: the caller checks it with the CRC.  No I/O but for "X - Z": the
  * read of one name. */
 int frog_tdb_by_loose(const frog_tdb_t *db, const char *stem);
-/* Its key ("" when nothing is left), and the letters of the regions named in
+/* The game of the four letters at 0xAC of a Game Boy Advance ROM (code: at
+ * least 4 bytes), or -1.  Changed games keep the letters of the original, so
+ * this too is a guess that the CRC has to confirm.  No I/O. */
+int frog_tdb_by_code(const frog_tdb_t *db, const uint8_t *code);
+/* The key of the loose match ("" when nothing is left), and the letters of the regions named in
  * the tags (NULL: not wanted); for the tests. */
 void frog_title_loose(const char *stem, char *key, size_t n, char *regions, size_t rn);
 /* The canonical No-Intro name of index idx.  0 or a negative errno. */

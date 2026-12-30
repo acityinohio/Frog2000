@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# lib/test/mutations.sh: twenty-two deliberate policy breaks, each in a
+# lib/test/mutations.sh: twenty-three deliberate policy breaks, each in a
 # private copy of lib under $OUT/lib/mut/<name>/lib, each built and
 # tested by that copy's run.sh with OUT=$OUT/lib/mut/<name>/out.  A mutation
 # is caught when run.sh fails AND the unit test that owns the policy is
@@ -54,7 +54,9 @@
 #                    t_title_between)
 #   title_crc_blind  frog_title.c file_crc(): nor while a file is checked
 #                    (owner: t_title_between)
-# Verdict: $OUT/lib/mut/summary.txt ("mutations: N/22 caught").
+#   title_code_any   frog_title.c frog_tdb_by_code(): any four bytes of a Game
+#                    Boy Advance header are looked up (owner: t_title_loose_db)
+# Verdict: $OUT/lib/mut/summary.txt ("mutations: N/23 caught").
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 
@@ -254,14 +256,19 @@ NEW='		c = frog_crc32(c, buf, n);' \
 	mutate title_crc_blind src/frog_title.c t_title_between &
 p22=$!
 
-wait $p22
+OLD="		if (!(code[i] >= 'A' && code[i] <= 'Z') && !(code[i] >= '0' && code[i] <= '9'))" \
+NEW='		if (!code[i])' \
+	mutate title_code_any src/frog_title.c t_title_loose_db &
+p23=$!
+
+wait $p22 $p23
 
 caught=0
 : > "$M/summary.txt.tmp"
 for name in ab_header_first pad_swap_xy batt_unacked_5 image_no_budget ab_no_new_read ab_no_recover \
 	ab_create_held ab_child_rename ab_busy_drops ab_one_memo ab_full_left ab_peek_first \
 	ab_seq_again ab_eio_damaged ab_read_newest ab_small_memo ab_memo_piles sys_renumbered \
-	sega_header pce_header title_one_read title_crc_blind; do
+	sega_header pce_header title_one_read title_crc_blind title_code_any; do
 	d=$M/$name
 	rc=$(cat "$d/rc" 2>/dev/null || echo "?")
 	owner=$(cat "$d/owner" 2>/dev/null || echo "?")
@@ -278,7 +285,7 @@ for name in ab_header_first pad_swap_xy batt_unacked_5 image_no_budget ab_no_new
 		grep -hE "^FAIL $owner .*:[0-9]+: " "$d/run.log" 2>/dev/null | head -3 | sed 's/^/    | /'
 	} >> "$M/summary.txt.tmp"
 done
-echo "mutations: $caught/22 caught" >> "$M/summary.txt.tmp"
+echo "mutations: $caught/23 caught" >> "$M/summary.txt.tmp"
 mv -f "$M/summary.txt.tmp" "$M/summary.txt"
 cat "$M/summary.txt"
-[ "$caught" = 22 ]
+[ "$caught" = 23 ]

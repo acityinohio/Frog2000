@@ -206,7 +206,7 @@ static int cmp_game(const void *pa, const void *pb)
 
 int games_load(glist_t *l, int sys)
 {
-	int i, sel = 0;
+	int i, sel = 0, codes = 0;
 
 	l->sys = sys;
 	l->n = 0;
@@ -223,6 +223,8 @@ int games_load(glist_t *l, int sys)
 		for (i = 0; i < l->n; i++) {
 			menu_look();
 			ident_quick(l, i);
+			if (codes < L_IDENT_CODES_OPEN)
+				codes += ident_code(l, i);
 			if (l->g[i].id == ID_KNOWN)
 				games_set_title(l, i);
 		}

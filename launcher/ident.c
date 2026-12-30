@@ -11,6 +11,9 @@
  *   3. otherwise the file name says which game it most likely is, however
  *      it is written (frog_tdb_by_loose, no I/O): title and picture at once,
  *      as a guess (game_t.guess);
+ *      A Game Boy Advance game whose name says nothing: the four letters in
+ *      its header (frog_tdb_by_code), read when the list opens, or in the
+ *      background after the first L_IDENT_CODES_OPEN;
  *   4. with or without a guess, in the background (ident_step, a bounded
  *      amount per frame while no button is in use, the cursor's game first,
  *      games without a guess before the others):
@@ -25,7 +28,8 @@
  *               per frame;
  *      the result goes into the cache.  A CRC in the database corrects a
  *      wrong guess; a ROM no database knows (a translation, a patched or
- *      bad dump) keeps the guess its name gave.
+ *      bad dump) keeps the guess its name gave, but not the one of its code:
+ *      a changed game has the code of the original.
  * Game Boy and Game Boy Color look in both databases and art packs (each
  * folder holds the other's ROMs too).  User art in rom/<sys>/art/ wins over
  * the pack (main.c).
@@ -66,6 +70,7 @@
 #include "frog_zip.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,6 +136,7 @@ static struct {
 	int hash_held;     /* rf is open, its game's index is not known: the
 			      list was read again (ident_loaded) */
 	int no_pending;    /* every game without a guess is identified */
+	int no_code;       /* no game waits for a look at its code */
 	uint32_t hash_size, hash_mtime;
 	int scan;
 	uint8_t verified[FROG_SYS_COUNT];
@@ -172,7 +178,7 @@ static void close_all(void)
 		I.pak[i].fd = -1;
 	}
 	hash_drop();
-	I.no_pending = 0;
+	I.no_pending = I.no_code = 0;
 	I.ndb = I.npak = I.have = 0;
 	I.ncache = 0;
 	I.dirty = 0;
@@ -403,7 +409,7 @@ void ident_open(int sys)
 		if (I.hash_idx >= 0)
 			I.hash_held = 1;
 		I.hash_idx = -1;
-		I.no_pending = 0;
+		I.no_pending = I.no_code = 0;
 		return;
 	}
 	close_all();
@@ -475,13 +481,56 @@ static int guess(const glist_t *l, int i, const char *key)
 		idx = I.db[k].fd >= 0 ? frog_tdb_by_loose(&I.db[k], key) : -1;
 		if (idx >= 0) {
 			g->id = ID_KNOWN;
-			g->guess = 1;
+			g->guess = GUESS_NAME;
 			g->name = idx;
 			g->db = (uint8_t)k;
 			return 1;
 		}
 	}
 	return 0;
+}
+
+/* Nothing is known of game i but its file: what is still to do. */
+static void pending(const glist_t *l, int i)
+{
+	game_t *g = &l->g[i];
+
+	g->id = ID_PENDING;
+	I.no_pending = 0;
+	if (l->sys == FROG_SYS_GBA && !frog_is_zip(game_file(l, i))) {
+		g->need |= NEED_CODE;
+		I.no_code = 0;
+	}
+}
+
+#define GBA_CODE_AT 0xAC
+
+int ident_code(glist_t *l, int i)
+{
+	game_t *g = &l->g[i];
+	char path[FROG_PATH_MAX];
+	uint8_t code[4];
+	int fd, idx = -1;
+
+	if (!(g->need & NEED_CODE))
+		return 0;
+	g->need &= (uint8_t)~NEED_CODE;
+	if (game_path(l, i, path, sizeof(path)))
+		return 0;
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return 1;
+	(void)posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM); /* one page, not what follows */
+	if (pread(fd, code, sizeof(code), GBA_CODE_AT) == (ssize_t)sizeof(code))
+		idx = frog_tdb_by_code(&I.db[0], code);
+	close(fd);
+	if (idx >= 0) {
+		g->id = ID_KNOWN;
+		g->guess = GUESS_CODE;
+		g->name = idx;
+		g->db = 0;
+	}
+	return 1;
 }
 
 /* KNOWN when a CRC of game g is in a database (then 1), else UNKNOWN, or
@@ -504,8 +553,11 @@ static int resolve_crc(game_t *g)
 			return 1;
 		}
 	}
-	if (!g->guess)
+	if (g->guess != GUESS_NAME) {
 		g->id = ID_UNKNOWN;
+		g->guess = 0;
+		g->name = -1;
+	}
 	return 0;
 }
 
@@ -554,9 +606,9 @@ void ident_quick(glist_t *l, int i)
 		g->need = NEED_VERIFY;
 		return;
 	}
-	if (!guess(l, i, key))
-		g->id = ID_PENDING;
 	g->need = NEED_HASH;
+	if (!guess(l, i, key))
+		pending(l, i);
 }
 
 void ident_loaded(const glist_t *l)
@@ -566,8 +618,8 @@ void ident_loaded(const glist_t *l)
 	if (l->sys != I.sys)
 		return;
 	for (i = 0; i < l->n; i++) {
-		n += l->g[i].guess;
-		if (I.hash_held && l->g[i].need == NEED_HASH && path_key(l, i) == I.hash_key) {
+		n += l->g[i].guess != 0;
+		if (I.hash_held && (l->g[i].need & NEED_HASH) && path_key(l, i) == I.hash_key) {
 			I.hash_idx = i;
 			I.hash_held = 0;
 		}
@@ -643,6 +695,26 @@ int ident_pack_image(const glist_t *l, int i, const frog_pak_t **pak)
 
 /* ---- background work ---- */
 
+/* the next game to look up by its code, the cursor's and those on the screen
+ * first; -1: none */
+static int pick_code(const glist_t *l, int sel, int top)
+{
+	int i, n = l->n;
+
+	if (I.no_code)
+		return -1;
+	if (sel >= 0 && sel < n && (l->g[sel].need & NEED_CODE))
+		return sel;
+	for (i = top < 0 ? 0 : top; i < top + L_LIST_ROWS && i < n; i++)
+		if (l->g[i].need & NEED_CODE)
+			return i;
+	for (i = 0; i < n; i++)
+		if (l->g[i].need & NEED_CODE)
+			return i;
+	I.no_code = 1;
+	return -1;
+}
+
 static int pick(const glist_t *l, int sel, int top)
 {
 	int i, n = l->n, pass;
@@ -693,6 +765,7 @@ static void hashed(glist_t *l, int i, uint32_t size, uint32_t mtime)
 		if (was >= 0)
 			frog_mark("ident guess sys=%s key=\"%s\" %s", frog_systems[l->sys].id, key,
 				  g->guess ? "kept" :
+				  g->name < 0 ? "dropped" :
 				  g->name == was && g->db == was_db ? "right" : "corrected");
 	}
 }
@@ -802,6 +875,7 @@ static int zip_step(glist_t *l, int i, const char *path, const struct stat *st)
 /* what a stat or a zip central-directory read is charged, in ROM bytes */
 #define COST_STAT 2048u
 #define COST_ZIP (16u * 1024u)
+#define COST_CODE (4u * 1024u)
 
 static void charge(uint32_t *budget, uint32_t n)
 {
@@ -824,6 +898,15 @@ int ident_step(glist_t *l, int sel, int top, uint32_t *budget)
 	if (I.hash_idx >= 0 && I.hash_idx != sel && sel >= 0 && sel < l->n &&
 	    l->g[sel].need && l->g[sel].id == ID_PENDING)
 		hash_drop();
+	/* the codes before any hash: a few bytes give the title and the picture */
+	while ((i = pick_code(l, sel, top)) >= 0) {
+		if (!*budget || frog_now_us() - t0 > L_IDENT_GUARD_US)
+			return -1;
+		charge(budget, COST_CODE);
+		(void)ident_code(l, i);
+		if (l->g[i].id == ID_KNOWN)
+			return i;
+	}
 	for (;;) {
 		game_t *g;
 
@@ -857,10 +940,8 @@ int ident_step(glist_t *l, int sel, int top, uint32_t *budget)
 				char key[FROG_PATH_MAX];
 
 				game_key(l, i, key, sizeof(key));
-				if (!guess(l, i, key)) {
-					g->id = ID_PENDING;
-					I.no_pending = 0;
-				}
+				if (!guess(l, i, key))
+					pending(l, i);
 			}
 			return i;
 		}

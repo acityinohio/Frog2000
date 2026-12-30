@@ -156,6 +156,16 @@ def parse_dat(text):
     return out
 
 
+def parse_codes(text):
+    """{serial: [game names]} of a clrmamepro DAT."""
+    out = {}
+    for g in re.finditer(r'^game \((.*?)^\)', text, re.M | re.S):
+        m = re.search(r'^\s*name "((?:[^"\\]|\\.)*)"', g.group(1), re.M)
+        for s in set(re.findall(r'\bserial "([^"]*)"', g.group(1))) if m else ():
+            out.setdefault(s, []).append(m.group(1))
+    return out
+
+
 def strip_ext(n):
     i = n.rfind(".")
     return n[:i] if i > 0 else n
@@ -396,6 +406,26 @@ def loose_table(sid, entries, has_art=None):
     for h in clash:  # two keys, one 32-bit hash: neither
         del table[h]
     return table, count
+
+
+def code_table(codes):
+    """{hash: game name} of the four letters in a Game Boy Advance header, from
+    parse_codes().  They lie in the loose match's table under the "region" "#".
+    Licensed, finished games only: other people's programs took any code.  A
+    code of several titles is left out.  Of the releases of one title, the
+    shortest name (the plain release)."""
+    out, clash = {}, set()
+    for c in sorted(codes):
+        g = [n for n in codes[c] if not LOOSE_UNL.search(n) and not LOOSE_PRE.search(n)]
+        if not re.fullmatch(r"[A-Z0-9]{4}", c) or len({loose_title(n) for n in g}) != 1:
+            continue
+        h = loose_hash(c, "#")
+        if h in out:
+            clash.add(h)
+        out[h] = min(g, key=lambda n: (len(n), n))
+    for h in clash:
+        del out[h]
+    return out
 
 
 # ---- thumbnails listing -----------------------------------------------------------
@@ -796,6 +826,7 @@ def do_system(args, sysdef, pool, ppool):
                             os.path.join(src, "dat", args.db_ref[:12], datname + ".dat"))
     entries = parse_dat(datbytes.decode("utf-8"))
     build_id = crc32(datbytes)
+    codes = code_table(parse_codes(datbytes.decode("utf-8"))) if sid == "gba" else {}
     names = sorted({e[0] for e in entries}, key=lambda s: (s.lower(), s))
     st = {"sys": sid, "dat_roms": len(entries), "names": len(names)}
     pak = os.path.join(args.out, "art", sid + ".pak")
@@ -816,9 +847,11 @@ def do_system(args, sysdef, pool, ppool):
                 loose = choices_apply(loose, ch)
         elif args.write_choices:
             args.choices[sid] = choices_text(sid, build_id, choices_of(loose, loose_table(sid, entries)[0]))
+        n_loose = len(loose)
+        loose = {**codes, **loose}  # a title goes before a code of the same hash
         db, _names = build_tdb(sysno, entries, build_id, loose)
         write_atomic(os.path.join(args.out, "titles", sid + ".db"), db)
-        st.update({"db_bytes": len(db), "loose": len(loose), "loose_keys": n["keys"],
+        st.update({"db_bytes": len(db), "loose": n_loose, "codes": len(codes), "loose_keys": n["keys"],
                    "loose_region": n["region"], "loose_head": n["head"], "loose_wait": n["wait"],
                    "loose_starts": n["starts"], "loose_version": n["version"]})
     if args.no_art:
