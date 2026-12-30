@@ -10,6 +10,8 @@
  * which the chip has come to it.  Only a program that takes the chip a memory away in the middle of its work finds that it
  * has done too much.  It does not gain time by that, because it begins as much later again.  And Star Fox, which does it
  * in each picture, does it always in the same line: before that line the chip does not run ahead by more than a line.
+ * A job that is given up with 3030 = 0 has also done up to FX_SLICE of its work too much; nobody knows when it was given up
+ * in the middle of what it writes.
  *
  * Sources: Fullsnes, "SNES Cart GSU-n" (all chapters); SnesLab, "Super FX" and its page for each instruction;
  * docs/snes-lessons.md; US patent 5,724,497, which describes the first chip (when the caches are filled and emptied).

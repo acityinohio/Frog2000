@@ -498,7 +498,7 @@ static int hdma_waits(void)
 		return 0;
 	waited = 0;
 	if (sn.nmitimen & 0x30) {
-		if (!(sn.nmitimen & 0x20))
+		if (!(sn.nmitimen & 0x20) || (!sn.v && sn.irq_h > 1350))	/* in each line, or that of the last one: see quiet_but() */
 			return 0;
 		if (sn.vtime + 1 >= sn.v)
 			lines = least(lines, sn.vtime - 3 - sn.v);
@@ -507,7 +507,9 @@ static int hdma_waits(void)
 		return 0;
 	from_raw(&c);
 	round = round_now(&c);
-	if (!round || !r->n)
+	/* not too long: HDMA would come once more in the same round.  And what 4210 says of HDMA can end it at any time, but
+	 * the sound processor must not run ahead then */
+	if (!round || round > 700 || !r->n || (r->open && r->sound))
 		return 0;
 	if (chip_said.n)
 		lines = least(lines, (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)lines * 1364) / 1364 - 2);

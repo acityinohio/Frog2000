@@ -71,8 +71,10 @@ typedef struct {
 	/* The 65816 does nothing but read these 1 to 4 places again and again, where read() gave these bytes the last time
 	 * (a round ago or a little more: is it still so?), and nothing else happens in so many clocks but HDMA, which takes
 	 * nothing from the chip or the RAM of the cartridge.  For how many of them, from sn.clock on, will it surely get the same
-	 * bytes, and will it make no difference whether it asks?  0: not at all, or not known.  May run ahead for that if
-	 * nobody can notice.  Those reads are then left out.  Only the fast processor asks.
+	 * bytes, and will it make no difference whether it asks?  0: not at all, or not known.  Those reads are then left out.
+	 * It can be over sooner than that: the sound processor says something and the loop ends, or HDMA comes to a table in the
+	 * RAM of the cartridge.  So a chip may only run ahead here if what comes sooner still finds everything as it would have
+	 * been.  Only the fast processor asks.
 	 * What this chip has asked for with snes_chip_at() is not looked at for "clocks".  If it stays before the end of the
 	 * answer, the 65816 stops there all the same; the chip may put it off.  But that moment is in a state, too, and the
 	 * simple processor never asks: so run() at the end of a picture sets it to what it would be without all this */

@@ -13,6 +13,8 @@ T=${OUT:-$HERE/../../build/snes-new}/fx; mkdir -p "$T"		# common.sh has its own 
 . "$HERE/../common.sh"
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 N=${1:-300} FIRST=${2:-0} n=${JOBS:-$(nproc)} bad=0
+[ "$N" -ge 1 ] && [ "$n" -ge 1 ] || { echo "how many programs, and in how many processes?"; exit 1; }
+case ${PART:-host} in host | mips) ;; *) echo "PART is host or mips"; exit 1 ;; esac
 F="-Wall -Wextra ${WERROR--Werror} -Wno-unused-function -I$SRC"
 rm -f "$T"/log.*
 build() {	# NAME HOW-THE-FAST-ONE-IS-MADE ASSEMBLY COMPILER...: both versions, and the test
@@ -21,7 +23,7 @@ build() {	# NAME HOW-THE-FAST-ONE-IS-MADE ASSEMBLY COMPILER...: both versions, a
 	"$@" $F -Dchip_fx=fx_simple -c "$SRC/chips/fx.c" -o "$T/$name-simple.o" & a=$!
 	"$@" $F "$how" -Dchip_fx=fx_fast -c "$SRC/chips/fx.c" -o "$T/$name-fast.o" & b=$!
 	wait $a && wait $b || { echo "$name: does not build"; exit 1; }
-	"$@" $F -o "$T/$name" "$SRC/test/fx.c" "$T/$name-simple.o" "$T/$name-fast.o" $asm
+	"$@" $F -o "$T/$name" "$SRC/test/fx.c" "$T/$name-simple.o" "$T/$name-fast.o" $asm || { echo "$name: does not build"; exit 1; }
 }
 each() {	# WHERE NAME COMMAND...
 	where=$1 name=$2 pids=""; shift 2

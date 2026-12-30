@@ -371,8 +371,12 @@ static int differ(uint32_t number)
 	const side_t *a = &sides[0], *b = &sides[1];
 	int bad = memcmp(a, b, sizeof(*a)) != 0;
 
-	if (!bad)
-		return 0;
+	if (!bad) {
+		if (chip->fits(a->chip))
+			return 0;
+		printf("WRONG program %u: its state would be refused\n", number);
+		return 1;
+	}
 	printf("program %u: the two versions differ after\n", number);
 	for (unsigned i = n_did > 12 ? n_did - 12 : 0; i < n_did; i++)
 		printf("   %s\n", did[i % 64]);
@@ -493,13 +497,8 @@ static int job(uint32_t number)
 			if (one_in(2))
 				for (unsigned k = 1 + any(3); k--;)
 					sides[0].chip[any(chip->state)] = (uint8_t)any(one_in(2) ? 256 : 4);
-			if (!chip->fits(sides[0].chip)) {
+			if (!chip->fits(sides[0].chip))
 				memcpy(sides[0].chip, good, STATE);
-				if (!chip->fits(good)) {
-					printf("program %u: its state would be refused\n", number);
-					return 1;
-				}
-			}
 			DID("the state is loaded%s", memcmp(good, sides[0].chip, STATE) ? ", with nonsense" : "");
 			memcpy(sides[1].chip, sides[0].chip, STATE);
 			for (int i = 0; i < 2; i++) {
@@ -647,6 +646,15 @@ static void known(int i)
 			is(i, "a jump out of a line", cycles(i, nops, 32, fast, 0, 0x18), 34 * a);
 			nops[0] = nops[14 + k] = nops[15 + k] = 1;
 		}
+		/* CACHE, NOP and so on, IBT in the last byte of the cache: what comes behind it is not in there */
+		{
+			static uint8_t all[0x201];
+
+			memset(all, 1, sizeof(all));
+			all[0] = 2;
+			all[0x1ff] = 0xa1;
+			is(i, "IBT at the end of the cache", cycles(i, all, sizeof(all), fast, 0, 0x18), (0x201 + 2) * a);	/* and STOP, and the first byte once more */
+		}
 		is(i, "STW, NOP, STW in a line that is coming", cycles(i, (const uint8_t *)"\x02\x31\x01\x31", 4, fast, 0, 0x18), 6 * a);
 		is(i, "STW, STW in a line that is coming", cycles(i, (const uint8_t *)"\x02\x31\x31", 3, fast, 0, 0x18), 6 * a);
 		is(i, "INC R14 in a line that is coming", cycles(i, (const uint8_t *)"\x02\xde", 2, fast, 0, 0x18), 5 * a);
@@ -708,6 +716,7 @@ static void known(int i)
 	is(i, "the flags after STOP", (uint32_t)chip->read(0x3030), 0);
 	is(i, "the map after STOP", view, 0);
 	is(i, "the interrupt at STOP", sn.chip_irq, 1);
+	is(i, "3031 does not stay with the interrupt in it", chip->silent(&(chip_byte_t){ 0x3031, 0x80 }, 1, 1000) << 8 | sn.chip_irq, 1);
 	is(i, "3031", (uint32_t)chip->read(0x3031), 0x80);
 	is(i, "the interrupt after 3031 was read", sn.chip_irq, 0);
 	is(i, "3031 again", (uint32_t)chip->read(0x3031), 0);
@@ -742,6 +751,9 @@ static void known(int i)
 		cycles(i, b, 9, 0, 0, 0x1b);
 		is(i, "a colour", (uint32_t)chip->read(0x300a), k ? 0x01 : 0x22);
 	}
+	/* IBT R0, #-1; DIV2: only that becomes 0 */
+	cycles(i, (const uint8_t *)"\xa0\xff\x3d\x96", 4, 0, 0, 0x18);
+	is(i, "DIV2 of -1", (uint32_t)(chip->read(0x3000) | chip->read(0x3001) << 8), 0);
 	/* CACHE, and the program in the cache */
 	cycles(i, (const uint8_t *)"\x01\x02", 2, 0, 0, 0x18);
 	is(i, "303E after CACHE", (uint32_t)(chip->read(0x303e) | chip->read(0x303f) << 8), 0x8000);
@@ -905,7 +917,7 @@ static void known(int i)
 		at += !chip->fits(sn.chip);
 		sn.chip[k] = was;
 	}
-	is(i, "bytes of a state that must not be 255", at, 26);
+	is(i, "bytes of a state that must not be 255", at, 28);
 }
 int main(int n, char **v)
 {
@@ -922,6 +934,10 @@ int main(int n, char **v)
 	printf("the Super FX beside what is known of it: %u checks, %u wrong\n", checks, wrong);
 	if (wrong)
 		return 1;
+	if (!programs_) {
+		printf("how many programs?\n");
+		return 1;
+	}
 	for (uint32_t i = first; i < first + programs_ && bad < 3; i++) {
 		if (i == first || !(i % 64)) {		/* the same ROM for 64 programs */
 			sow(~(i / 64));
