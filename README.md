@@ -170,8 +170,8 @@ You need a micro SD card formatted as FAT32 and a card reader.
    `pce`, as you need them. Put your own games there.
 4. Put the card into the console and switch it on.
 
-The card file is on the [releases page](../../releases) once there is a release;
-until then [build it](#building).
+The card file is on the [releases page](../../releases). You can also
+[build it](#building) yourself.
 
 The full guide, with updating (on a Mac do not drag folders in Finder: it deletes
 what was in them), box art, coming from frog2k-linux and going back:
