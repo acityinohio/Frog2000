@@ -232,7 +232,18 @@ static void nothing_said(void)
 	memset(&chip_said, 0, sizeof(chip_said));
 	wai_at = 0;
 }
-enum { SOUND = 1, THE_CHIP = 2 };
+enum { SOUND = 1, THE_CHIP = 2, BLANK = 4 };
+/* so long 4212 stays as it is */
+static int32_t blank_stays(void)
+{
+	int32_t n = sn.h < H_OVER ? until(sn.v, H_OVER) : sn.h < H_BLANK ? until(sn.v, H_BLANK) : until(sn.v + 1, H_OVER);
+
+	if (sn.joy_busy)
+		n = least(n, sn.joy_end - 40);		/* perhaps the pause for the memory comes in this time */
+	else if (sn.nmitimen & 1 && sn.v == vblank_line() && sn.h < H_JOY)
+		n = least(n, until(sn.v, H_JOY));
+	return n;
+}
 /* A round takes so many clocks: how many rounds, in clocks, until something can be different?  whose: whom it asks.
  * sn is up to date, and st.cy may be another one afterwards: a chip can put off its moment */
 static int32_t rounds(int32_t round, int whose)
@@ -255,9 +266,11 @@ static int32_t rounds(int32_t round, int whose)
 	if (most < round || n < round)
 		return 0;
 	/* this last: it runs ahead for so long, and nobody may say anything to it in that time */
-	if (whose & SOUND)
+	if (whose & SOUND && (cpu_rounds.sound || !(whose & THE_CHIP)))	/* with both, it is what cpu_round() has seen */
 		n = least(n, (int32_t)apu_silent((uint32_t)least(most, n)));
-	if (whose) {					/* that is time with the pauses for the memory; they are at clock 532 or later */
+	if (whose & BLANK)
+		most = least(most, blank_stays());
+	if (whose & (SOUND | THE_CHIP)) {		/* that is time with the pauses for the memory; they are at clock 532 or later */
 		int32_t end = sn.h + n;
 
 		most = least(most, n - 40 * ((end >= 532 ? (end - 532) / 1360 + 1 : 0) - (sn.h >= sn.refresh)));
@@ -278,17 +291,17 @@ static uint32_t second(uint32_t a) { return (a + 1) & 0xffffff; }
  * and again, many rounds are over at once. */
 static void waits(uint32_t a, unsigned n, const uint8_t *got)
 {
-	int sound = (a & 0x40ffc0) == 0x2140, the_chip = !sound && (a & 0x40ffff) != 0x4210;
+	int sound = (a & 0x40ffc0) == 0x2140, blank = (a & 0x40ffff) == 0x4212, the_chip = !sound && !blank && (a & 0x40ffff) != 0x4210;
 	int32_t round, over = 0;
 
-	if (n == 2 && ((!sound && !the_chip) || (sound && (a & 0xffff) == 0x217f)))
+	if (n == 2 && ((!sound && !blank && !the_chip) || (sound && (a & 0xffff) == 0x217f)))
 		asked.again = 0;			/* 4211 comes with 4210, the flag of the timer; and 2180 with 217F, which goes on by itself */
-	else if ((sound && got[0] != sn.apu.out[a & 3]) || (!sound && !the_chip && got[0] & 0x80))
+	else if (sound ? got[0] != sn.apu.out[a & 3] : blank ? (got[0] ^ cpu_reg_read(0x4212)) & 0xc1 : !the_chip && got[0] & 0x80)
 		asked.again = 0;			/* it will be another value the next time: 4210 has lost its flag now */
 	else if ((n == 1 || clocks(a) == clocks(second(a))) && (round = (int32_t)raw_round(&st, (const uint8_t *)(uintptr_t)st.pc, got[0] | (n == 2 ? (uint32_t)got[1] << 8 : 0), clocks(a))) != 0) {
-		for (chip_said.n = 0; the_chip && chip_said.n < n; chip_said.n++)
+		for (chip_said.n = 0, cpu_rounds.sound = 0; the_chip && chip_said.n < n; chip_said.n++)
 			chip_said.used[chip_said.n] = (chip_byte_t){ a + chip_said.n, got[chip_said.n] };
-		over = rounds(round, the_chip ? THE_CHIP : sound);
+		over = rounds(round, the_chip ? THE_CHIP : blank ? BLANK : sound);
 	} else if (st.pc > asked.pc)
 		;
 	else if (asked.not_now)
@@ -384,10 +397,12 @@ static void spin(void)
 }
 
 /* The length of each cycle of the instruction at op, if it is a simple one that writes nothing and only reads plain
- * memory; else 0.  modes: the number of its table.  Gives how many cycles. */
-static int cycles(const uint8_t *op, unsigned modes, uint8_t *n)
+ * memory; else 0.  modes: the number of its table.  Gives how many cycles.  With acts there are more instructions: they
+ * may write to plain memory, ask the ports of the sound processor and write to them; *acts is how many cycles come
+ * before that. */
+static int cycles(const uint8_t *op, unsigned modes, uint8_t *n, int *acts)
 {
-	unsigned s = st.spd, wide, o = op[0], k = 0, clocks;
+	unsigned s = st.spd, wide, o = op[0], k = 0, clocks, writes = 0;
 
 	n[k++] = (uint8_t)s;
 	if ((o & 0x1f) == 0x10 || o == 0x80) {			/* branches */
@@ -415,6 +430,33 @@ static int cycles(const uint8_t *op, unsigned modes, uint8_t *n)
 	case 0x0d: case 0x2d: case 0x4d: case 0x6d: case 0xad: case 0xcd: case 0xed: case 0x2c:
 		wide = !(modes & 2);
 		break;
+	case 0x84: case 0x86: case 0x8c: case 0x8e: case 0x64: case 0x85: case 0x8d: case 0x9c:	/* STY STX STZ STA */
+		if (!acts)
+			return 0;
+		wide = !(modes & (o == 0x64 || o == 0x9c || o & 1 ? 2 : 1));
+		writes = 2048;
+		break;
+	case 0xa7: case 0xb7: {					/* LDA [dp] and [dp],Y */
+		const uint8_t *at = (const uint8_t *)(uintptr_t)(st.dp + op[1]);
+		uint32_t a, e;
+
+		if (!acts || modes & 4)
+			return 0;
+		a = (at[0] | (uint32_t)at[1] << 8 | (uint32_t)at[2] << 16) + (o & 16 ? st.y : 0);
+		e = map[a >> 13 & 2047];
+		if (!e || (a & 0x1fff) == 0x1fff)
+			return 0;
+		n[k++] = (uint8_t)s;
+		if (st.pen)
+			n[k++] = 6;
+		n[k++] = 8;
+		n[k++] = 8;
+		n[k++] = 8;
+		n[k++] = e & 15;
+		if (!(modes & 2))
+			n[k++] = e & 15;
+		return (int)k;
+	}
 	default:
 		return 0;
 	}
@@ -425,12 +467,15 @@ static int cycles(const uint8_t *op, unsigned modes, uint8_t *n)
 		return (int)k;
 	}
 	if (o & 8) {						/* 16 bits of address */
-		uint32_t a = st.db + op[1] + ((uint32_t)op[2] << 8), e = map[a >> 13 & 2047];
+		uint32_t a = st.db + op[1] + ((uint32_t)op[2] << 8), e = map[(a >> 13 & 2047) + writes];
 
-		if (!e || (a & 0x1fff) == 0x1fff)
-			return 0;
 		n[k++] = (uint8_t)s;
 		clocks = e & 15;
+		if (!e && acts && (a & 0x40ffc0) == 0x2140) {
+			writes = 1;
+			clocks = 6;
+		} else if (!e || (a & 0x1fff) == 0x1fff)
+			return 0;
 	} else {						/* the direct page */
 		if (modes & 4)
 			return 0;
@@ -438,6 +483,8 @@ static int cycles(const uint8_t *op, unsigned modes, uint8_t *n)
 			n[k++] = 6;
 		clocks = 8;
 	}
+	if (writes)
+		*acts = (int)k;
 	n[k++] = (uint8_t)clocks;
 	if (wide)
 		n[k++] = (uint8_t)clocks;
@@ -476,17 +523,17 @@ static int hdma_apart(unsigned on)
 	return 1;
 }
 /* HDMA comes within the next instruction, and nothing else happens in this line and the next: line 225 can end the picture
- * also when 239 are shown, because HDMA may write to 2133.  If the instruction is a simple one, only the clock at which one
- * of its cycles ends is wanted: HDMA is done here, and the assembly does the instruction afterwards as if nothing had been,
- * with what is over already added to its time. */
+ * also when 239 are shown, because HDMA may write to 2133.  If the instruction is a simple one, and what others can see of
+ * it comes after HDMA, only the clock at which one of its cycles ends is wanted: HDMA is done here, and the assembly does
+ * the instruction afterwards as if nothing had been, with what is over already added to its time. */
 static int hdma_between(void)
 {
 	uint8_t n[8];
-	int count, i = 0, over = 0, to = H_HDMA - sn.h;
+	int count, i = 0, over = 0, to = H_HDMA - sn.h, acts = 8;
 	unsigned on;
 
 	if (to <= 0 || to > LONGEST || sn.vblank || sn.v + 2 >= 225 || !st.pcb || st.ifl & FD || !nothing_waits() ||
-	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 2 * 1364) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n)))
+	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 2 * 1364) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n, &acts)))
 		return 0;
 	if (!hdma_plain(on, 0))
 		return 0;
@@ -494,6 +541,8 @@ static int hdma_between(void)
 		over += n[i++];
 	if (over < to)
 		over = 0;			/* it ends before */
+	else if (i > acts)
+		return 0;			/* what others can see comes before HDMA */
 	else {
 		pass(over);
 		bus_free(i < count ? n[i] : st.spd);
@@ -510,6 +559,7 @@ static int hdma_between(void)
  * done: then it is not that simple */
 static int hdma_waits(void)
 {
+	static uint8_t not_now;			/* so often it is not tried: the last time it brought little */
 	const struct round *r = &cpu_rounds;
 	int lines = (int)vblank_line() - 3 - sn.v, done = 0, last;
 	int32_t round;
@@ -519,6 +569,10 @@ static int hdma_waits(void)
 	if (!waited)
 		return 0;
 	waited = 0;
+	if (not_now) {
+		not_now--;
+		return 0;
+	}
 	if (sn.nmitimen & 0x30) {
 		if (!(sn.nmitimen & 0x20) || (!sn.v && sn.irq_h > 1350))	/* in each line, or that of the last one: see quiet_but() */
 			return 0;
@@ -527,6 +581,7 @@ static int hdma_waits(void)
 	}
 	if (sn.vblank || (!sn.v && sn.h <= H_HDMA_INIT) || lines < 2 || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 3 * 1364) || !st.pcb || st.ifl & FD || !nothing_waits() || !hdma_plain(hdma_active(), 1))
 		return 0;
+	not_now = 30;
 	from_raw(&c);
 	round = round_now(&c);
 	/* not too long: HDMA would come once more in the same round.  And what 4210 says of HDMA can end it at any time, or the
@@ -541,6 +596,8 @@ static int hdma_waits(void)
 		return 0;
 	if (r->sound)				/* this last, as in rounds() */
 		lines = least(lines, (int32_t)apu_silent((uint32_t)lines * 1364) / 1364 - 2);
+	if (lines > 3)
+		not_now = 0;
 	for (last = sn.v + lines; sn.v + (sn.h >= H_HDMA) <= last && (on = hdma_active()) != 0 && hdma_plain(on, 1); done = 1) {
 		int32_t n = until(sn.v + (sn.h >= H_HDMA), H_HDMA);
 
@@ -617,12 +674,24 @@ static uint8_t last_byte(uint32_t a)
 	switch (pc[0] & 31) {
 	case 0x0c: case 0x0d: case 0x0e: case 0x19: case 0x1c: case 0x1d: case 0x1e: return pc[2];
 	case 0x0f: case 0x1f: return pc[3];
-	case 0x04: case 0x05: case 0x06: case 0x14: return pc[1];
+	case 0x04: case 0x05: case 0x06: case 0x14: case 0x15: case 0x16: return pc[1];
 	case 0x07: return (uint8_t)(a >> 16);
 	case 0x17: return (uint8_t)((a - st.y) >> 16);
 	case 0x11: case 0x13: return (uint8_t)((a - st.db - st.y) >> 8);
 	default: return (uint8_t)((a - st.db) >> 8);	/* 01 12 */
 	}
+}
+/* A cycle that asks a port of the sound processor or writes to it: what bus_read(), bus_write() and after() do, in less
+ * code.  While a game loads its sounds that is all it does, and the cache is too small for it.  Nothing else waits here,
+ * not even a product: the assembly runs only as long as that is certain. */
+static int sound_port(uint32_t a, unsigned n)
+{
+	if ((a & 0x40ffc0) != 0x2140 || n != 1)
+		return 0;
+	pass(6);
+	left = (int32_t)st.cy - 6;
+	st.cy = (uint32_t)left;
+	return 1;
 }
 /* an access to something that is no plain memory, or 16 bits in two pages */
 static uint32_t in(uint32_t a, unsigned n)
@@ -630,6 +699,11 @@ static uint32_t in(uint32_t a, unsigned n)
 	uint32_t to = a & 0x1fff;
 
 	before();
+	if (sound_port(a, n)) {
+		sn.mdr = none[to] = apu_read(a & 3);
+		waits(a, 1, none + to);
+		return (uint32_t)(uintptr_t)none;
+	}
 	sn.mdr = last_byte(a);
 	a &= 0xffffff;
 	none[to] = bus_read(a);
@@ -646,7 +720,7 @@ static uint32_t in(uint32_t a, unsigned n)
 		}
 		if (!new_map)
 			waits(a, n, none + to);
-	} else if (!(a & 0x400000) && ((a & 0xffc0) == 0x2140 || (a & 0xffff) == 0x4210))
+	} else if (!(a & 0x400000) && ((a & 0xffc0) == 0x2140 || (a & 0xffff) == 0x4210 || (a & 0xffff) == 0x4212))
 		waits(a, n, none + to);
 	return (uint32_t)(uintptr_t)none;	/* and no clocks: they are counted already */
 }
@@ -676,7 +750,7 @@ static void math_ahead(void)
 			op += 2;
 		} else if ((o & 0x1f) == 0x10 || o == 0x80)
 			return;
-		else if ((k = cycles(op, modes, n))) {
+		else if ((k = cycles(op, modes, n, 0))) {
 			count += k;
 			while (k)
 				time += n[--k];
@@ -697,6 +771,11 @@ static uint32_t out(uint32_t a, uint32_t v, unsigned n, int down)
 	a &= 0xffffff;
 	asked.pc = 0;
 	before();
+	if (sound_port(a, n)) {
+		sn.mdr = (uint8_t)v;
+		apu_write(a & 3, (uint8_t)v);
+		return (uint32_t)(uintptr_t)none;
+	}
 	if (down)
 		bus_write(second(a), (uint8_t)(v >> 8));
 	bus_write(a, (uint8_t)v);

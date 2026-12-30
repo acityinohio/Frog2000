@@ -126,7 +126,7 @@ static void piece(unsigned begin)	/* some instructions */
 {
 	unsigned at = pc, op, n, r, q;
 
-	switch (sweep ? 13 : any(20)) {
+	switch (sweep ? 13 : any(22)) {
 	case 0:					/* waits for a timer */
 		n = 0xfd + any(3);
 		if (one_in(2)) {
@@ -227,6 +227,32 @@ static void piece(unsigned begin)	/* some instructions */
 		put(0x7d);
 		put(0xd5); put(any(256)); put(n);
 		put(0x1d); put(0xd0); put(0xf9);
+		break;
+	case 20:				/* the ports are a pointer and count, as in the loader of a game */
+		n = one_in(3) ? 0xf3 + any(6) : 0xf4 + 2 * any(3);
+		q = any(2);
+		put(0xcd); put(any(3));
+		r = one_in(2) ? 6 : any(8);			/* mostly the store */
+		put(r << 5 | (q ? 0x17 : 0x07)); put(n);
+		if (one_in(2)) {
+			put(0x6e); put(0xf4 + any(6)); put(0);
+		}
+		put(0xfc);
+		put(0x2f); put(at - pc - 1);
+		break;
+	case 21:				/* half a pointer is in the echo, and leads to the ports */
+		put(0x8f); put(EDL); put(0xf2);
+		set_dsp(EDL, 0);
+		put(0x8f); put(ESA); put(0xf2);
+		set_dsp(ESA, 0);
+		put(0x8f); put(FLG); put(0xf2);
+		set_dsp(FLG, 0);
+		put(0x8f); put(0); put(4);
+		n = pc;
+		put(0xcd); put(0);
+		put(one_in(2) ? 0xe7 : 0xc7); put(3);
+		put(0xc4); put(0x20 + any(8));
+		put(0x2f); put(n - pc - 1);
 		break;
 	case 19:				/* says many things in a short time */
 		put(0xcd); put(20 + any(100));

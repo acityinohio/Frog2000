@@ -6,12 +6,14 @@
 # count for each number in AT ("1300 2400"): so many others come before, with the buttons of SCRIPT (see tools/pr-run.c).
 #
 # SECONDS_=N: how long it looks (120), in as many processes as this computer has processors, each with other random
-# numbers; the best one counts.  PART=N: it looks at every Nth piece of what the games did (128), up to eight times as
-# often for a slow game.  CHECK="GAME..." (one a line): games that only are counted at the end, to see what the
-# places are worth for games they were not made for.  Needs the toolchain and qemu with plugins (tools/pr-qemu.sh).
+# numbers; the best one counts.  MORE=FILE: more scenes, a line "AT SCRIPT GAME" for each (SCRIPT: a file, or -), for
+# what the pictures of AT do not show: a game that loads its sounds, for example.  PART=N: it looks at every Nth piece
+# of what the games did (128), up to eight times as often for a slow game.  CHECK="GAME..." (one a line): games that
+# only are counted at the end, to see what the places are worth for games they were not made for.  Needs the toolchain
+# and qemu with plugins (tools/pr-qemu.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(dirname "$HERE"); TOP=$(cd "$SRC/../.." && pwd)
-[ $# -ge 2 ] || { sed -n '4,12s/^# *//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '4,15s/^# *//p' "$0"; exit 2; }
 PLACES=$1; shift
 T=${OUT:-$TOP/build/snes-new}/layout; mkdir -p "$T"		# common.sh has its own OUT
 . "$TOP/cores/common.sh"
@@ -20,12 +22,14 @@ AT=${AT:-1300 2400}
 I="-I$SRC -I$T -I$LRINC -I$TOP/lib/include"; W="-Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime"
 RUN="$TOP/tools/pr-run.c $TOP/lib/src/frog_coreopts.c"
 C="$SRC/libretro.c $SRC/machine.c $SRC/cart.c $SRC/ppu_ports.c $SRC/painter.c $SRC/sound.c"
+for f in "$SRC"/chips/*.c; do [ ! -f "$f" ] || C="$C $f"; done
 rm -rf "$T/o" "$T/t"; mkdir -p "$T/o" "$T/t"
 [ -f "$PLACES" ] && BEGIN=$PLACES || BEGIN=
 python3 "$SRC/cpu_mips.py" "$T/cpu_mips_regs.h" $BEGIN > "$T/cpu_mips.S"
 # the same code as build.sh, and the core for this computer, which gets to picture AT faster
 F="$(core_flags O2) -w -DPR_CORE=\"snes-new\" -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND $I"
 for f in $C "$SRC/round.c"; do X=$X sh "$HERE/cc.sh" "$T/o/$(basename "$f" .c).o" "$f" $F & done
+for f in "$SRC"/chips/*.S; do [ ! -f "$f" ] || "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" .S)_S.o" & done
 for f in "$SRC/painter_mips.S" "$T/cpu_mips.S" $RUN; do "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" | sed 's/\.[cS]$//').o" & done
 gcc -O2 -w '-DPR_CORE="snes-new"' -DPAINTER -DFAST_SOUND $I $W -o "$T/fast-forward" $RUN $C -lm &
 gcc -O2 -o "$T/place" "$HERE/place.c" -lm &
@@ -35,12 +39,13 @@ wait
 python3 "$HERE/order.py" "${BEGIN:-/dev/null}" "${X}readelf" "$T"/o/*.o > "$T/order"
 "${X}gcc" -static -no-pie $W -Wl,--section-ordering-file="$T/order" -Wl,-Map="$T/map" -o "$T/core" "$T"/o/*.o -lm
 "${X}nm" -n -S "$T/core" > "$T/nm"
-python3 - "$T/map" "$T/nm" > "$T/sections" << 'P'		# ADDRESS SIZE NAME of the functions of the core, and of the others
+# shellcheck disable=SC2046
+python3 - "$T/map" "$T/nm" $(for f in "$SRC"/chips/*.c; do [ ! -f "$f" ] || basename "$f" .c; done) > "$T/sections" << 'P'		# ADDRESS SIZE NAME of the functions of the core, and of the others
 import re, sys
 text = open(sys.argv[1]).read()
 rows = []
 for m in re.finditer(r"^ (\.text\S*)\s+0x(\w+)\s+0x(\w+)\s+\S*/(\w+)\.o$", text[text.index("Linker script and memory map"):], re.M):
-    if m[4] in "libretro machine cart ppu_ports round painter sound painter_mips".split() and int(m[3], 16):
+    if m[4] in "libretro machine cart ppu_ports round painter sound painter_mips".split() + sys.argv[3:] and int(m[3], 16):
         rows.append((int(m[2], 16), int(m[3], 16), m[4] + ":" + m[1]))
 for l in open(sys.argv[2]):                             # the pieces of the 65816 have a size
     p = l.split()
@@ -56,7 +61,7 @@ for l in open(sys.argv[2]):
 for r in sorted(rows): print("%x %x %s" % r)
 P
 cat > "$T/one.sh" << 'S'
-n=$(printf '%s' "$2" | md5sum | cut -c1-12)
+n=$(printf '%s' "$2 $SCRIPT" | md5sum | cut -c1-12)
 for AT in $AT; do
 "$T/fast-forward" "$2" --frames=$((AT + 1)) --save="$AT" ${SCRIPT:+--script="$SCRIPT"} 2> /dev/null | python3 -c "
 import struct, sys
@@ -64,15 +69,23 @@ p, i = sys.stdin.buffer.read(), 0
 while i + 16 <= len(p):
     _, k, _, n = struct.unpack_from('<4I', p, i)
     if k == ord('S'): open(sys.argv[1], 'wb').write(p[i + 16:i + 16 + n])
-    i += 16 + n" "$T/t/$n.state"
-[ -f "$T/t/$n.state" ] || { echo "$(basename "$2"): does not run"; exit 0; }
-setarch -R "$Q/bin/qemu-mipsel" -cpu 24Kc -plugin "$T/lines.so,frame=$FRAME,$TABLES,out=$T/t/$1-$n-$AT.lines" "$T/core" "$2" --quiet --frames=13 --load="$T/t/$n.state" > /dev/null
-rm "$T/t/$n.state"
+    i += 16 + n" "$T/t/$n-$AT.state"
+[ -f "$T/t/$n-$AT.state" ] || { echo "$(basename "$2"): does not run"; exit 0; }
+setarch -R "$Q/bin/qemu-mipsel" -cpu 24Kc -plugin "$T/lines.so,frame=$FRAME,$TABLES,out=$T/t/$1-$n-$AT.lines" "$T/core" "$2" --quiet --frames=13 --load="$T/t/$n-$AT.state" > /dev/null
+rm "$T/t/$n-$AT.state"
 done
+S
+cat > "$T/more.sh" << 'S'
+read -r AT SCRIPT GAME << L
+$1
+L
+[ "$SCRIPT" != - ] || SCRIPT=
+export AT SCRIPT; exec sh "$T/one.sh" train "$GAME"
 S
 FRAME=$(awk '$NF == "pr_frame" { print $1 }' "$T/nm"); TABLES=$(awk '$NF == "cpu_mips_tables" { a = $1 } $NF == "_end" { print "tables=" a ",end=" $1 }' "$T/nm"); export T Q AT FRAME TABLES SCRIPT="${SCRIPT:-}"
 P=$(nproc)
 printf '%s\n' "$@" | tr '\n' '\0' | xargs -0 -P "$P" -I{} sh "$T/one.sh" train {}
+[ -z "${MORE:-}" ] || tr '\n' '\0' < "$MORE" | xargs -0 -P "$P" -I{} sh "$T/more.sh" {}
 [ -z "${CHECK:-}" ] || printf '%s\n' "$CHECK" | tr '\n' '\0' | xargs -0 -P "$P" -I{} sh "$T/one.sh" check {}
 rm -f "$T/begin"; [ ! -f "$PLACES" ] || grep -v '^#' "$PLACES" > "$T/begin"
 for i in $(seq "$P"); do

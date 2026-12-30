@@ -3,7 +3,8 @@
 #
 # test/programs.sh [PROGRAMS [SEED]]: random small programs (programs.py says what they do), 100 pictures each, by the fast
 # core on the console's processor and by the simple one: every picture, the sound, the memories and a state must be the same.
-# 60 PROGRAMS if not given.  Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.
+# 60 PROGRAMS if not given.  From SEED 5001 on they wait for the picture's end, which HDMA moves just before it.
+# Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.
 # JOBS=N: so many processes.  NEWCORE=DIR: another folder than cores/snes-new for the fast one (mutants.sh);
 # SIMPLE=FILE: this simple one, built before.  FIRST=1: stop after the first difference.
 # CHIP=1: the cartridges have the chip of test/chip.c, and the programs use it (chip.h).

@@ -14,6 +14,7 @@
  *   08,88:8000-FFFF         32 KiB of the program
  */
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "../chip.h"
 
@@ -25,6 +26,9 @@ typedef struct {
 	uint8_t ram[2048];
 } test_t;
 #define T ((test_t *)(void *)sn.chip)
+static uint32_t ahead;			/* silent() has said that nobody asks for something else before this clock */
+static chip_byte_t said[4];		/* than for these */
+static unsigned many;
 unsigned chip_test_runs, chip_test_loaded, chip_test_wrong;	/* the last: run() came before the moment, or that still waits */
 int chip_test_cannot;
 
@@ -57,6 +61,10 @@ static void moment(uint32_t from)	/* the end of the task, or with 64 every 4096 
 static void run(uint32_t until)
 {
 	chip_test_runs++;
+	/* a real chip has gone there already.  A round and two pauses for the memory may be missing */
+	if (ahead && (int32_t)(ahead - 1000 - until) > 0)
+		fputs("  WRONG somebody asks the chip before the time silent() was asked for\n", stderr);
+	ahead = 0;
 	if (T->busy && !(T->does & 128))
 		chip_test_wrong += sn.chip_waits == ((int32_t)(until - sn.chip_at) >= 0);
 	if (T->busy && (int32_t)(until - T->ends) >= 0) {
@@ -82,9 +90,15 @@ static uint8_t *place(uint32_t a, int write)
 }
 static int read(uint32_t a)
 {
-	uint32_t bank = a >> 16 & 0x7f, o = a & 0xffff;
+	uint32_t bank = a >> 16 & 0x7f, o = a & 0xffff, kept = 0;
 
+	for (unsigned i = 0; i < many && ahead; i++)	/* the loop still turns: that is allowed */
+		if (said[i].a == a) {
+			kept = ahead;
+			ahead = 0;
+		}
 	run(sn.clock);
+	ahead = kept;
 	/* it counts what silent() does not promise */
 	if (!(T->busy && (a & 0x40f807) == 0x006000) && (a & 0x40f807) != 0x006007 && (a & 0x40f800) != 0x006800)
 		T->asked++;
@@ -166,6 +180,9 @@ static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
 /* 6000 while it is busy; its own memory does not change by itself */
 static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
+	unsigned asked = n;
+
+	memcpy(said, these, n * sizeof(*these));
 	for (; n--; these++) {
 		uint32_t left = 0;
 
@@ -177,8 +194,12 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 			left = clocks;
 		clocks = left < clocks ? left : clocks;
 	}
-	if (clocks)
+	many = 0;
+	if (clocks) {
+		many = asked;
 		moment(sn.clock + clocks);
+		ahead = sn.clock + clocks;
+	}
 	return clocks;
 }
 static int fits(const void *state) { return ((const test_t *)state)->bank < 8; }

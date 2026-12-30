@@ -186,7 +186,7 @@ static void plain(void)
 
 	poke(0x05, mode[upto(12)] | (rnd() >> 8 & (one_in(3) ? 0xf8 : 8)));
 	poke(0x00, one_in(4) ? rnd() >> 8 & 15 : 15);
-	poke(0x06, 0);
+	poke(0x06, one_in(8) ? rnd() >> 8 & (one_in(2) ? 15 : 255) : 0);	/* blocks of one dot, too */
 	for (unsigned r = 0x23; r <= 0x2b; r++)
 		poke(r, one_in(3) ? rnd() >> 8 : 0);
 	poke(0x2c, one_in(4) ? rnd() >> 8 : 0x1f);

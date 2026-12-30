@@ -795,6 +795,8 @@ static int32_t get_warned(uint32_t a, uint32_t end)
 {
 	uint32_t port = a - 0xf0;
 
+	if (port - 8 < 2)			/* games use these two as memory, also for pointers */
+		return sn.apu.aux[port - 8];
 	if (!end || (a >= 0xffc0 && sn.apu.control & 0x80))
 		return EXACT;
 	if (port >= 16) {
@@ -862,10 +864,11 @@ static int whole(uint32_t limit)
 	int32_t left = (int32_t)(limit - sn.apu.clock);
 	int why;
 
-#define PLACE(A, WHAT) if (place[(A) >> 4] & (WHAT)) goto rare
+/* F8 and F9 are as good as memory everywhere */
+#define PLACE(A, WHAT) if (place[(A) >> 4] & (WHAT) && (A) - 0xf8 > 1) goto rare
 #define NO_TIMER(A) if ((A) - 0xfd < 3) goto rare
-/* it is read and written: put_warned() must not say no any more.  F2 and F3; F4 to F7, if there is room */
-#define PLACE_PORT(A) if (place[(A) >> 4] & PORTS && ((A) - 0xf2 > 5 || ((A) > 0xf3 && said_end - said_first > 30))) goto rare
+/* it is read and written: put_warned() must not say no any more.  F2, F3, F8 and F9; F4 to F7, if there is room */
+#define PLACE_PORT(A) if (place[(A) >> 4] & PORTS && ((A) - 0xf2 > 7 || ((A) > 0xf3 && said_end - said_first > 30))) goto rare
 #define NOW (limit - (uint32_t)left)		/* behind the last cycle of the instruction */
 /* AFTER: so many cycles of the instruction come after this one */
 #define GET_AT(V, A, END) do { \
@@ -894,11 +897,30 @@ static int whole(uint32_t limit)
 	} \
 } while (0)
 #define PUT(A, V) PUT_AT(A, V, NOW)
-#define PAIR(V, O) do { uint32_t o_ = (O) & 0xff, l_, h_; GET_SOMETIME(l_, page | o_); GET_SOMETIME(h_, page | ((o_ + 1) & 0xff)); (V) = l_ | h_ << 8; } while (0)
+/* An address in the page; AFTER is for its first byte.  The next byte may still say no, so none of the two may be one that
+ * the sound chip or a timer has to be asked for: only memory without the echo, and F4 to F9.  And what comes later must
+ * not have to wait for the 65816 when a port was read already. */
+#define PAIR(V, O, AFTER) do { \
+	uint32_t o_ = (O) & 0xff, l_, h_; \
+	if (!page && o_ >= 0xef) { \
+		if (o_ - 0xf4 > 5) \
+			goto rare; \
+		if (o_ != 0xf8 && (int32_t)(NOW - target) > 0) { \
+			if ((int32_t)(NOW - (AFTER) - target) > 0) \
+				goto waits; \
+			goto rare; \
+		} \
+	} \
+	PLACE(page | o_, ECHO); \
+	PLACE(page | ((o_ + 1) & 0xff), ECHO); \
+	GET(l_, page | o_, AFTER); \
+	GET(h_, page | ((o_ + 1) & 0xff), (AFTER) - 1); \
+	(V) = l_ | h_ << 8; \
+} while (0)
 /* the same for YA; so many cycles after the first byte.  Both at once are read only if both can be */
 #define PAIR_AT(V, O, AFTER) do { \
 	uint32_t o_ = (O), l_, h_; \
-	if (!page && o_ >= 0xef && (int32_t)(NOW - target) > 0) { \
+	if (!page && o_ >= 0xef && o_ != 0xf8 && (int32_t)(NOW - target) > 0) { \
 		if ((int32_t)(NOW - (AFTER) - target) > 0) \
 			goto waits; \
 		goto rare; \
@@ -976,11 +998,11 @@ static int whole(uint32_t limit)
 		WITH_A(0x04, 2, at = page | o[1])
 		WITH_A(0x05, 3, at = ABS)
 		WITH_A(0x06, 1, at = page | x)
-		WITH_A(0x07, 2, PAIR(at, o[1] + x))
+		WITH_A(0x07, 2, PAIR(at, o[1] + x, op == 0xc7 ? 3 : 2))
 		WITH_A(0x14, 2, at = page | ((o[1] + x) & 0xff))
 		WITH_A(0x15, 3, at = (ABS + x) & 0xffff)
 		WITH_A(0x16, 3, at = (ABS + y) & 0xffff)
-		WITH_A(0x17, 2, PAIR(at, o[1]); at = (at + y) & 0xffff)
+		WITH_A(0x17, 2, PAIR(at, o[1], op == 0xd7 ? 4 : 2); at = (at + y) & 0xffff)
 		case 0x08: nz = a |= o[1]; NEXT(2);
 		case 0x28: nz = a &= o[1]; NEXT(2);
 		case 0x48: nz = a ^= o[1]; NEXT(2);
@@ -1100,7 +1122,9 @@ static int whole(uint32_t limit)
 			w = page | ((o[1] + 1) & 0xff);
 			PLACE(at, PORTS | ECHO);
 			PLACE(w, PORTS | ECHO);
-			v = (ram[at] | (uint32_t)ram[w] << 8) + (op == 0x3a ? 1 : 0xffff);
+			GET_SOMETIME(v, at);
+			GET_SOMETIME(r, w);
+			v = (v | r << 8) + (op == 0x3a ? 1 : 0xffff);
 			v &= 0xffff;
 			PUT_AT(at, v & 0xff, NOW - 2);
 			PUT(w, v >> 8);
@@ -1147,8 +1171,8 @@ static int whole(uint32_t limit)
 		case 0xde: GET(v, page | ((o[1] + x) & 0xff), 4); pc += 3; if (v != a) { at = o[2]; goto jump; } left += 2; continue;
 		case 0x6e:
 			at = page | o[1];
-			PLACE(at, PORTS | ECHO);
-			v = ram[at];
+			PLACE_PORT(at);
+			GET(v, at, 4);
 			v = (v - 1) & 0xff;
 			PUT_AT(at, v, NOW - 3);
 			pc += 3;

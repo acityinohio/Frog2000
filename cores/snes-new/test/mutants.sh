@@ -7,7 +7,7 @@
 # sprites and play music in the first two seconds) test/gate.sh has to find those
 # named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...,
 # test/painter.sh those in the fast painter, named pnt-..., test/both.sh those in the fast sound, named snd-..., and
-# test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (120 programs).
+# test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (200 programs).
 # test/chips.c must find those in the connection of a special chip, named chip-..., and test/programs.sh with a chip those
 # in the fast processor beside a chip, named chp-..., and test/sa1.sh those beside the SA-1, which runs ahead, named
 # sa1-... (60 programs).  Those in the DSP-1, named dsp1-..., stand in test/dsp1.sh.
@@ -37,14 +37,15 @@ one() {		# NAME FILE SED-COMMAND
 		return 0 ;;
 	esac
 	case $1 in snd-*)
-		if NEWCORE=$d OUT=$d JOBS=1 PART=host WERROR= timeout 90 sh "$HERE/test/both.sh" 2000 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if NEWCORE=$d OUT=$d JOBS=1 PART=host WERROR= timeout 250 sh "$HERE/test/both.sh" 8000 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG\|Segmentation" "$d/log"; then grep -q "error:" "$d/log" && { echo "$1: does not build"; return 1; }; fi
 		why=$(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80) || true; echo "$1: found (${why:-it does not end})"
 		return 0 ;;
 	esac
 	case $1 in prg-*|chp-*)
 		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
-		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 600 sh "$HERE/test/programs.sh" 120 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		case $1 in *-ends-the-picture) from=5001 ;; *) from=1 ;; esac
+		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 600 sh "$HERE/test/programs.sh" 200 $from > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
 		return 0 ;;
@@ -291,7 +292,8 @@ try pnt-block-over-a-zone $Q 's/n > 8 - (y \& 7))$/n > 8)/'
 try pnt-mosaic-stays-the-same $Q 's/same\[layer\].y == y \&\& //'
 try pnt-mosaic-does-not-scroll $Q 's/same\[layer\].vofs == vofs \&\& //'
 try pnt-offsets-stay-the-same $Q 's/same\[layer\].bg3x == R\[SCROLL + 4\]/1/'
-try pnt-mosaic-of-one-line-too-late $Q 's/ \&\& mosaic_line\[line\] == line)/)/'
+try pnt-mosaic-of-one-line-too-late $Q 's/ \&\& mosaic_line\[line\] == line \&\& mode/ \&\& mode/'
+try pnt-no-mosaic-of-one-dot $Q 's/ == line \&\& mode != 5)/ == line)/'
 try pnt-mode-7-over-sprites $Q 's/whole7 = spr\[zone\[z\]\[i\]\].pri != 0;/;/'
 try pnt-mode-7-has-no-end $Q 's/^	if (R\[0x1a\] \& 0x80 \&\& !mode7_inside(t)) {/	if (0) {/'
 try pnt-mode-7-begins-one-dot-late $Q 's/first = (step - 1 - at) \/ step;/first = (step - at) \/ step;/'
@@ -317,6 +319,28 @@ try pnt-interlace-over-the-older-half $Q 's/^		if (where\[row + !f\] == is) {/		
 try pnt-wide-lines-by-halves $Q 's/b = w \& 1 ? from\[x \* 2 + 1\] : a;/b = a;/'
 try pnt-shows-without-looking $Q 's/^		if (y == rows)$/		if (y)/'
 try pnt-first-sprite-stays $Q 's/^	if (sn.reg\[0x03\] \& 0x80 || now\[FIRST\])/	if (0)/'
+try pnt-columns-for-the-other-layer painter.c '/^static void bent_items/,/^}/s/0x2000u << layer/0x2000u/'
+try pnt-columns-keep-the-old-ones painter.c '/^static void columns_now/,/^}/s/w->gen == layer_gen \&\& w->bg3x/w->bg3x/'
+try pnt-columns-of-mode-4-only-down painter.c '/^static void columns_now/,/^}/s/ey = ex \& 0x8000 ? ex : 0;/ey = ex;/'
+try pnt-columns-of-mode-4-only-sideways painter.c '/^static void columns_now/,/^}/s/ex = ex \& 0x8000 ? 0 : ex;/;/'
+try pnt-columns-of-mode-2-one-value painter.c '/^static void columns_now/,/^}/s/by + 8, small/by, small/'
+try pnt-columns-with-8-dots-of-bg3 painter.c '/^static void columns_now/,/^}/s/R\[5\] \& 0x40 ? 16 : 8/8/'
+try pnt-columns-beside-another-line painter.c '/^static void bent_items/,/^}/s/ - bgy) \& 1023)/ - bgy) \& 1016)/'
+try pnt-columns-no-second-row-of-tiles painter.c '/^static void bent_items/,/^}/s/bgy = (bgy + n) \& 1023, p++/p++/'
+try pnt-columns-window-only-at-the-edges painter.c '/^static void bent_items/,/^}/s/(!v->all || !(x \& 31))/(!(x \& 31))/'
+try pnt-columns-stick-out-at-the-edges painter.c '/^static void bent_items/,/^}/s/(!v->all || !(x \& 31))/(!v->all)/'
+try pnt-columns-lines-that-differ painter.c 's/while (same < n \&\& same < 8 \&\& own_of\[same\] == own_of\[0\])/while (same < n \&\& same < 8)/'
+try pnt-columns-stay-for-another-block painter.c 's/^	blocks++;$/	blocks |= 1;/'
+try pnt-half-the-screens-change-places painter.c '/^static void half_items/,/^}/s/ ^ !sub ? 4 : 0/ ^ sub ? 4 : 0/'
+try pnt-half-turned-tile-the-same-dots painter.c '/^static void half_items/,/^}/s/odd = (e >> 14 \& 1) ^ !sub/odd = !sub/'
+try pnt-half-only-one-tile painter.c '/^static void half_items/,/^}/s/((t + 1) \& 1023)/(t \& 1023)/'
+try pnt-half-empty-if-the-first-is painter.c '/^static void half_items/,/^}/s/s == 3 \&\& s1 == 3/s == 3/'
+try pnt-half-interlace-each-line painter.c '/^static void half_items/,/^}/s/z += step << laced/z += step/'
+try pnt-half-interlace-the-other-half painter.c '/^static void draw_bent/,/^}/s/line \* 2 + field/line * 2/'
+try pnt-half-upside-down painter.c '/^static void half_items/,/^}/s/step = ~0u;/;/'
+try pnt-half-low-tiles painter.c '/^static void half_items/,/^}/s/R\[5\] >> (4 + layer) \& 1 ? 16 : 8, laced/8, laced/'
+try pnt-half-math-is-left-out painter.c 's/if (with | dark)$/if (dark)/'
+try pnt-half-dark-is-left-out painter.c 's/if (with | dark)$/if (with)/'
 if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
 try pnt-asm-tile-with-holes-is-full $Q 's/state = !all ? 3 : hole ? 1 : 2;/state = !all ? 3 : 2;/'
 try pnt-asm-one-colour-of-the-pairs $Q 's/^			o\[(i \& 15) \* 16 + j\] = .*/			;/'
@@ -330,6 +354,7 @@ try pnt-asm-mode-7-holes $M 's/^	beqz	$9, 2f$/	b	3f\n3:/'
 try pnt-asm-more-than-31 $M 's/^	or	U, U, Q$/	nop/'
 try pnt-asm-half-of-only-one $M 's/^	subu	$18, $18, U		.*/	li	$18, -1/'
 try pnt-asm-dim-second-dot $M 's/^	srl	U, M, 16$/	move	U, M/'
+try pnt-asm-half-full-if-the-first-is painter.c '/^static void half_items/,/^}/s/s = s == 2 \&\& s1 == 2;/s = s == 2;/'
 fi
 # the fast sound
 S=sound.c
@@ -410,6 +435,12 @@ try snd-byte-in-the-echo-counts-too-early $S 's/what \& ECHO || (what \& RING \&
 try snd-carry-of-not-the-bit $S 's/CARRY(0x2a, 1, c |= v ^ 1)/CARRY(0x2a, 1, c |= v)/'
 try snd-carry-one-cycle-off $S 's/GET(v, at, AFTER)/GET(v, at, 1 - AFTER)/'
 try snd-division-of-eight-bits $S '/^		case 0x9e:/,/NEXT/s/i < 9/i < 8/'
+try snd-pointer-of-a-store-too-early $S 's/op == 0xc7 ? 3 : 2/2/'
+try snd-pointer-of-the-other-store-too-early $S 's/op == 0xd7 ? 4 : 2/2/'
+try snd-pointer-asks-a-port-twice $S 's/if (o_ != 0xf8 \&\& (int32_t)(NOW - target) > 0)/if (0)/'
+try snd-pointer-in-the-echo $S 's/^	PLACE(page | .*, ECHO);/	;/'
+try snd-memory-cells-are-below-them $S 's/return sn.apu.aux\[port - 8\];/return sn.apu.ram[a];/'
+try snd-counts-at-a-port-too-early $S 's/GET(v, at, 4);/GET(v, at, 5);/'
 try snd-long-time-without-a-look apu.c 's/if (d < 41000) {/if (d < 82000) {/'
 if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
 G=cpu_mips.py H=cpu_mips.h R=cpu_raw.h
@@ -459,18 +490,24 @@ try chp-map-stays-ready machine.c '/^void snes_map_part/,/^}/s/^	memset.*//'
 try chp-map-with-the-old-speed machine.c 's/^			memset(view_made.*//'
 try chp-silent-one-round-too-long $H 's/^\(		n = n < round ? 0 : (int32_t)chip->silent.*\) - 1;/\1 + 60;/'
 try chp-silent-only-the-first-byte $H 's/the_chip \&\& chip_said.n < n;/the_chip \&\& chip_said.n < 1;/'
-try chp-silent-and-the-sound-is-not $H 's/rounds(round, SOUND | THE_CHIP)/rounds(round, chip_said.n ? THE_CHIP : SOUND)/'
 try chp-silent-only-one-of-the-places round.c 's/while (k < dry->n \&\& dry->used\[k\].a != a)/while (k < dry->n)/; s/dry->used\[dry->n++\] = dry->said\[i\];/dry->used[0] = dry->said[i], dry->n = 1;/'
 try chp-silent-for-ever $H 's/^		n = n < round ? 0 : (int32_t)chip->silent.*/		;/'
 try chp-silent-and-the-sound-runs-ahead $H 's/apu_silent((uint32_t)least(most, n))/apu_silent(100000)/'
 try chp-silent-over-the-moment $H 's/^		left = (nothing_waits() ? quiet(allowed) : 0) - LONGEST;/		left = (nothing_waits() ? quiet_but(allowed, 0) : 0) - LONGEST;/'
+try chp-silent-and-the-sound-ends-it-before $H 's/(cpu_rounds.sound || (cpu_rounds.open \&\& hdma_active()))/(cpu_rounds.open \&\& hdma_active())/'
 try chp-round-with-a-moment-for-interrupts round.c 's/^		if ((now.p ^ c->p) \& FI).*/		if (0)/'
 try chp-round-chip-takes-no-time round.c 's/^			cycle(a \& 0x400000 .*/			;/'
 try prg-one-round-too-many $H 's/return most < round ? 0 : most - most % round;/return most < round ? 0 : most - most % round + round;/'
 try prg-rounds-without-the-refresh $H 's/most = least(most, n - 40 \* (.*/most = least(most, n);/'
-try prg-the-port-has-changed-already $H 's/(sound \&\& got\[0\] != sn.apu.out\[a \& 3\]) || //'
-try prg-the-flag-of-the-picture-is-gone-already $H 's/ || (!sound \&\& !the_chip \&\& got\[0\] \& 0x80)//'
-try prg-the-flag-of-the-timer-beside-it $H 's/n == 2 \&\& ((!sound \&\& !the_chip) || /n == 2 \&\& (/'
+try prg-the-port-has-changed-already $H 's/if (sound ? got\[0\] != sn.apu.out\[a \& 3\] :/if (sound ? 0 :/'
+try prg-the-blank-has-changed-already $H 's/blank ? (got\[0\] ^ .*0xc1 :/blank ? 0 :/'
+try prg-the-blank-stays-too-long $H '/^static int32_t blank_stays/,/^}/s/until(sn.v, H_BLANK)/until(sn.v + 1, H_OVER)/'
+try prg-the-blank-and-the-controllers $H '/^static int32_t blank_stays/,/^}/s/sn.joy_end - 40/4264/'
+try prg-the-blank-and-the-controllers-begin $H '/^static int32_t blank_stays/,/^}/s/else if (sn.nmitimen .*/else if (0)/'
+try prg-the-blank-begins-a-line-later $H '/^static int32_t blank_stays/,/^}/s/until(sn.v, H_OVER) :/until(sn.v + 1, H_OVER) :/'
+try asm-direct-page-and-x-another-last-byte $H 's/case 0x14: case 0x15: case 0x16: return pc\[1\]/case 0x14: return pc[1]/'
+try prg-the-flag-of-the-picture-is-gone-already $H 's/!the_chip \&\& got\[0\] \& 0x80)/0)/'
+try prg-the-flag-of-the-timer-beside-it $H 's/n == 2 \&\& ((!sound \&\& !blank \&\& !the_chip) || /n == 2 \&\& (/'
 try prg-late-interrupt-of-the-last-line $H 's/v = late \&\& !sn.v .* ? 0 : /v = /'
 try prg-wai-with-the-time-of-before $H '/^static int idle_wai/,/^}/s/^	left = .*/	;/'
 try prg-interrupt-waits-behind-plp $H '/^static void cpu_c/,/^}/s/^	before();/	catch_up(left - (int32_t)st.cy);/'
@@ -496,6 +533,12 @@ try prg-product-width-takes-longer $H 's/^			count += 3;$/			count += 5;/'
 try prg-hdma-one-cycle-early $H 's/^		over += n\[i++\];/		over += n[i]; i += over < to;/'
 try prg-hdma-lines-up-otherwise $H 's/bus_free(i < count ? n\[i\] : st.spd);/bus_free(6);/'
 try prg-hdma-any-instruction $H 's/ || !(count = cycles(\(.*\))))$/ || !(count = cycles(\1), count = count ? count : (n[0] = n[1] = 8, 2)))/'
+try prg-hdma-after-a-store-is-before-it $H 's/else if (i > acts)/else if (0)/'
+try prg-hdma-before-a-port-is-after-it $H 's/^			writes = 1;/			;/'
+try prg-hdma-and-a-load-of-another-width $H 's/wide = !(modes \& 2);/wide = 1;/'
+try prg-hdma-and-a-shorter-pointer $H '/^	case 0xa7: case 0xb7:/,/^	}/s/^		n\[k++\] = 8;/		;/'
+try prg-port-takes-longer $H '/^static int sound_port/,/^}/s/6/8/'
+try prg-hdma-ends-the-picture $H 's/sn.v + 2 >= 225/sn.v + 2 >= (int)vblank_line()/'
 try prg-hdma-between-and-an-interrupt $H 's/^	    (sn.nmitimen \& 0x30 \&\& .* || !(on = hdma_active())/	    !(on = hdma_active())/'
 # loops that wait while HDMA comes in every line: hdma_waits()
 L='/^static int hdma_waits/,/^}/'

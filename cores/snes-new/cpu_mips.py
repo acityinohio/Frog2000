@@ -109,7 +109,7 @@ def ea(m, mode, write):
     if mode == 'dp':
         return ['lbu a1,1(PC)', 'addu a1,a1,DP'], 'h', 2, None
     if mode in ('dpx', 'dpy'):
-        return ['lbu a1,1(PC)', 'addu a1,a1,DP', 'addu a1,a1,' + ix] + low(m, 'a1') + ['addiu CY,CY,-6'], 'h', 2, None
+        return ['lbu a0,1(PC)', 'lw at,@D(ST)', 'addu a0,a0,' + ix, 'addu a0,a0,at', 'andi a0,a0,0xffff', 'addiu CY,CY,2'], 'b', 2, 'CD'
     if mode in ('dpi', 'dpiy'):
         o = ['lbu a1,1(PC)', 'addu a1,a1,DP'] + ptr16('a0', 'a1', 0)
         if mode == 'dpiy':

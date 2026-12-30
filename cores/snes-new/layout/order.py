@@ -7,6 +7,10 @@ PLACES has lines "OBJECT:SECTION PLACE", PLACE in units of 16 bytes.  What is no
 has another name now: it fills the gaps.  That can cost time, but nothing is wrong.  The pieces of one object stay
 together, because a branch reaches 128 KiB; what would lie further away fills a gap too.
 
+The small variables of the core get a place too, SMALL behind a multiple of 8 KiB and all together: the data cache has the
+same size, and the core puts its tables, its map and the state of the console at round addresses.  Where the linker puts
+these variables by chance they get in each other's way, and each change of the program moves them.
+
 A piece must end with a jump that is always taken: nobody knows what comes after it.  One that does not is an error.
 """
 import re
@@ -14,6 +18,7 @@ import subprocess
 import sys
 
 FAR = 120 * 64                          # 120 KiB in units of 16 bytes
+SMALL, MOST = 6144, 300                 # place in one way of the data cache; bytes of the largest variable that counts as small
 JUMPS = {"b", "j", "jr", "bal", "jal", "jalr"}     # the last ones: calls that do not come back
 
 
@@ -35,10 +40,12 @@ for l in open(sys.argv[1]):
         want[name] = int(at) % 512
 print(".text : {\n  . = ALIGN(8192);\n  frog_order = .;")
 end = placed = total = 0                # in units of 16 bytes
+own = {o: [] for o in ("machine", "cart", "ppu_ports", "round", "painter", "sound")}      # the chips come behind these
 for o in sys.argv[3:]:
     obj = o.split("/")[-1].removesuffix(".o")
     out = subprocess.run([sys.argv[2], "-SW", o], capture_output=True, text=True, check=True).stdout
     size = {m[1]: (int(m[2], 16) + 15) // 16 for m in re.finditer(r"\] (\.text\S*)\s+PROGBITS\s+\w+ \w+ (\w+)", out) if int(m[2], 16)}
+    own[obj] = [(obj not in own, int(z, 16) > MOST, f"  *{obj}.o({n})") for n, z in re.findall(r"\] (\.bss\.\S+)\s+NOBITS\s+\w+ \w+ (\w+)", out) if 0 < int(z, 16) < 20000]
     if ".text.cpu_mips" in size:        # it is one block, and cpu_mips.py puts its pieces in order
         continue
     if bad := list(runs_on(o)):
@@ -63,6 +70,7 @@ for o in sys.argv[3:]:
         print(f"  . = frog_order + {at[n] * 16};\n  *{obj}.o({n})")      # also if the linker left out the one before
         end = at[n] + size[n]
     placed, total = placed + sum(f"{obj}:{n}" in want and (at[n] - want[f"{obj}:{n}"]) % 512 == 0 for n in at), total + sum(size.values())
-print("}")
+own = [v for vs in own.values() for v in vs]
+print("}\n.bss : {\n  . = ALIGN(8192);\n  . = . + %d;" % SMALL, *(v[2] for v in sorted(own, key=lambda v: v[:2])), "}", sep="\n")
 print(f"order of the functions: {placed} pieces have a place, {len(want) - placed} are not there or belong to the 65816; "
       f"{total * 16} bytes, {(end - total) * 16} between them", file=sys.stderr)
