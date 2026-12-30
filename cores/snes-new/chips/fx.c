@@ -20,7 +20,8 @@
  * - The byte behind STOP is not done: R15 is behind it already when the chip is set going again through 3030.
  * - A byte from ROM or RAM takes 3 cycles at 10.7 MHz and 5 at 21.4 MHz, whoever asks for it.  An instruction takes one
  *   for each of its bytes from the cache, and what the tables say beyond that.  SnesLab's tables for code outside of the
- *   cache have a cycle more in MULT, FMULT, LMULT, LDB, LDW, LMS and LM; Fullsnes calls those times badly documented.
+ *   cache have a cycle more in MULT, FMULT, LMULT, LDB, LDW, LMS and LM (for code in the RAM two in LM, and three in LDB
+ *   and LDW); Fullsnes calls those times badly documented.
  * - Code is done while its line of the cache is filled, as fast as the bytes come.  All 16 come: those in front of the place
  *   to which a jump goes before it goes on there, and the rest of the line before a jump away from it.  Only STOP and a
  *   CACHE that begins elsewhere end it.
@@ -70,7 +71,7 @@ typedef struct {
 	uint8_t ended;			/* STOP was there, and nobody has seen it yet */
 	uint8_t waiting;		/* for a memory that the main processor has */
 	uint8_t late;			/* the byte in the pipe is one behind LJMP: from where nothing is asked for any more */
-	uint32_t ahead;			/* clocks that it had worked in advance when that was taken away, */
+	uint32_t ahead;			/* clocks that it had worked in advance with a memory that was taken away then; or 0, */
 	uint16_t taken;			/* and the line in which it was, + 1 */
 } fx_t;
 _Static_assert(sizeof(fx_t) <= CHIP_MOST && offsetof(snes_t, chip) % 4 == 0, "the state of the chip does not fit");
@@ -700,38 +701,39 @@ static void start(void)
 	fx.r[15]++;
 	slice();
 }
-/* Does it need a memory that it does not have?  In what it has done in advance, or in the next instruction */
-static int cannot(void)
+/* The memories that it has used in what it has done in advance */
+static unsigned used(void)
 {
-	int32_t ahead = fx.waiting ? (int32_t)fx.ahead : (int32_t)(fx.clock - sn.clock), a_cycle = fx.clsr & 1 ? 1 : 2;
-	unsigned used = (ahead + fx.rom_busy * a_cycle > 0 ? RON : 0) | (ahead + fx.ram_busy * a_cycle > 0 ? RAN : 0);
+	int32_t ahead = fx.ahead ? (int32_t)fx.ahead : (int32_t)(fx.clock - sn.clock), a_cycle = fx.clsr & 1 ? 1 : 2;
 
-	return (ahead > 0 && used & ~fx.scmr) || (!fx.ended && blocked());
+	return ahead <= 0 ? 0 : (ahead + fx.rom_busy * a_cycle > 0 ? RON : 0) | (ahead + fx.ram_busy * a_cycle > 0 ? RAN : 0);
 }
 /* 303A has changed: the memories come and go */
 static void give(uint8_t scmr)
 {
-	unsigned was = fx.scmr;
-
 	go(fx.go, scmr);
 	depth_new();
 	if (!fx.go)
 		return;
-	if (!fx.waiting && was & ~scmr & (RON | RAN) && cannot()) {
-		fx.waiting = 1;
-		fx.ahead = fx.clock - sn.clock;
-		fx.taken = sn.v + 1;
-		fx.clock = sn.clock;
-		snes_chip_never();
-	} else if (fx.waiting && !cannot()) {
-		fx.waiting = 0;
-		if ((int32_t)(sn.clock - fx.clock) > 0)
+	/* What it has done in advance with a memory that is gone now has to wait until that comes back.  If only the next
+	 * instruction needs it, the chip waits from its own clock on */
+	if (used() & ~scmr) {
+		if (!fx.ahead) {
+			fx.ahead = fx.clock - sn.clock;
+			fx.taken = sn.v + 1;
 			fx.clock = sn.clock;
+		}
+	} else {
 		fx.clock += fx.ahead;
-		if (!fx.late)
-			fx.pipe = there(fx.at);		/* it may have been read before the program was there */
-		snes_chip_at(fx.clock);
+		fx.ahead = 0;
 	}
+	if (fx.waiting && !fx.late)
+		fx.pipe = there(fx.at);			/* it may have been read before the program was there */
+	fx.waiting = fx.ahead || (!fx.ended && blocked());
+	if (fx.waiting)
+		snes_chip_never();
+	else
+		snes_chip_at(fx.clock);
 }
 /* the main processor has come to where the chip is */
 static void run(uint32_t until)
@@ -877,6 +879,7 @@ static void write(uint32_t a, uint8_t v)
 			break;
 		}
 		fx.ended = fx.waiting = 0;		/* a job that was not over never will be */
+		fx.ahead = 0;
 		fx.from = fx.to = fx.alt = fx.with = 0;
 		cache_at(0);
 		go(0, fx.scmr);

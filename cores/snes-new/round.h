@@ -23,6 +23,7 @@ struct round {			/* the last round that cpu_round() has found to be one that onl
 	uint8_t cycle[16 * 8];	/* the clocks of each of its cycles, without the pause for the memory */
 	unsigned n;		/* so many; 0: it has WAI in it */
 	unsigned open;		/* the one that asks 4210, counted from 1: the bus fills three bits of the answer.  0: none */
+	unsigned idles;		/* so many right before that have no byte */
 	int sound;		/* it asks the sound processor */
 };
 extern struct round cpu_rounds;

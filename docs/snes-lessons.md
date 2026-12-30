@@ -1,6 +1,6 @@
 # Lessons from the present Super NES core
 
-What the work on the present Super NES core taught us, for whoever writes the new one (`cores/snes-new/`, [issue 37](https://github.com/acityinohio/Frog2000/issues/37)). Most of it is about the special chips, because the new core has none yet. Down to the end of "Where the time goes" it is for everybody. The rest is for whoever writes the core, in the words of the hardware descriptions.
+What the work on the present Super NES core taught us, for whoever writes the new one (`cores/snes-new/`, [issue 37](https://github.com/acityinohio/Frog2000/issues/37)). Most of it is about the special chips, because the new core had none when it was written. Down to the end of "Where the time goes" it is for everybody. The rest is for whoever writes the core, in the words of the hardware descriptions.
 
 ## How this page was made
 
@@ -34,7 +34,7 @@ The new core is written only from descriptions of the hardware, so that it can h
 
 1. **In the mean the chip is the smaller part.** In every game with a chip, the picture, the main processor and the sound together cost more, and large gains came from there. The SA-1 is the dearest chip, then the Super FX. The Super FX takes half of the time in the worst pictures of Star Fox. DSP-1 and Cx4 hardly count in the present core.
 2. **The mean says little, the worst picture says much.** Star Fox runs at 171 % on average and still has 82 late pictures in 1,800 (console).
-3. **Give the Super FX its real time.** The present core finishes its jobs at once, but for a few games. That puts the work of several pictures into one. A core that lets the chip work beside the main processor, as a Super NES does, should spread it by itself. Nobody has tried it yet.
+3. **Give the Super FX its real time.** The present core finishes its jobs at once, but for a few games. That puts the work of several pictures into one. A core that lets the chip work beside the main processor, as a Super NES does, should spread it by itself. The new core does it this way ([cores/snes-new](../cores/snes-new/README.md), "Super FX").
 4. **Keep the code small.** The console holds only 16 KiB of code close to the processor (the instruction cache), and fetching the rest is slow. A small interpreter of a chip was better than a large one that needs fewer instructions.
 5. **With an SA-1 both processors wait a lot, the main processor most of the time.** In the one game that we measured, a fifth to a half of what the SA-1 does is waiting, and more at its true speed. For the main processor it is 85 to 88 %. Skipping exactly that is the cheapest gain there is.
 6. **The Cx4 needs no secrets.** Its programs lie in the cartridge. Rebuilding its commands by hand was wrong in many places for years; running the programs is right at once.
@@ -52,13 +52,13 @@ The Super FX draws polygons and turned pictures. The SA-1 is a second main proce
 | SA-1 | 33 to 35 | yes, with some open points | two free programs with results of a real cartridge; two scenes, a waiting loop and a test of both processors of ours; Super Mario RPG |
 | DSP-1 | 16 to 19 | **not exactly**: which numbers go in and out is public, but not how they are scaled and rounded | two race scenes and a state test of ours; Super Mario Kart |
 | Cx4 | 2 | yes | Mega Man X2 and X3 |
-| S-DD1 | 2 | yes, but not where the save memory lies | nothing yet, a packer has to be written; no game here |
+| S-DD1 | 2 | yes, but not where the save memory lies | packed pictures of our own (`cores/snes-new/test/sdd1_pack.py`); no game here |
 | SPC7110 | 3 | yes, with several open points | a packed text printed in Fullsnes; no game here |
 | OBC1 | 1 | nearly | easy to write; no game here |
 | S-RTC | 1 | yes | easy to write; no game here |
 | DSP-2, 3, 4, ST010, ST011, ST018 | 1 each | **no**, worse than the DSP-1 | nothing |
 
-Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/snes-new/chips/dsp1.md](../cores/snes-new/chips/dsp1.md)). A possible order for the rest is: Super FX and SA-1; Cx4; OBC1 and S-RTC (small); then S-DD1 and SPC7110; the rest perhaps never.
+Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/snes-new/chips/dsp1.md](../cores/snes-new/chips/dsp1.md)). The Super FX, the Cx4, OBC1, S-RTC, S-DD1 and SPC7110 are written, too. What is left is the SA-1; the rest perhaps never.
 
 ## Where the time goes
 

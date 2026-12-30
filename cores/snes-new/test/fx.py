@@ -34,7 +34,7 @@ def check(run, rom):
         frames = "700" if "GSUTest" in rom else "120"
         subprocess.run([run, d + "/rom", "-n", frames, "-p", d + "/ppm"], check=True, stdout=subprocess.DEVNULL)
         got = np.asarray(Image.open(d + "/ppm")).astype(int)
-    if rom.endswith("256x192PlotPixel.sfc"):	# its PNG is older than the program, which darkens two lines more at the top
+    if rom.endswith("256x192PlotPixel.sfc"):	# their PNGs are older than the programs, which darken two lines more at the top
         got[34:38] = want[34:38]
     # the PNGs make 8 bits of 5 in more than one way: the same 5 bits are the same, and so is what is as near as 2
     return os.path.basename(rom), int(((got[:448] >> 3 != want >> 3) & (abs(got[:448] - want) > 2)).any(2).sum())

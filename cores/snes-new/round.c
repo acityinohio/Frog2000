@@ -15,6 +15,7 @@ static int32_t took;		/* clocks, without the pause for the memory */
 static int other;		/* something that may not be done dry */
 struct round cpu_rounds;
 static uint8_t mdr;
+static unsigned idle;		/* cycles without a byte, since the last one */
 static int trial = -1;		/* cpu_longest(): this instruction; the bus says 255 to all else */
 static unsigned accesses;
 
@@ -26,13 +27,15 @@ static void cycle(unsigned clocks)
 }
 static uint8_t dry_read(uint32_t a)
 {
-	const uint8_t *p = at->rd[a >> 13];
-	unsigned o = a & 0xffff;
+	const uint8_t *p;
+	unsigned o = a & 0xffff, idles = idle;
 
-	if (trial >= 0) {
+	idle = 0;
+	if (trial >= 0) {			/* there is no map yet */
 		took += 8;
 		return accesses++ ? 255 : (uint8_t)trial;
 	}
+	p = at->rd[a >> 13];
 	if (p) {
 		cycle(at->clocks[a >> 13]);
 		return mdr = p[a & at->mask[a >> 13]];
@@ -56,6 +59,7 @@ static uint8_t dry_read(uint32_t a)
 	if (!(a & 0x400000) && o == 0x4210 && !sn.nmi_flag) {
 		other |= cpu_rounds.open != 0;
 		cpu_rounds.open = cpu_rounds.n;
+		cpu_rounds.idles = idles;
 		return mdr = (uint8_t)((mdr & 0x70) | 2);
 	}
 	other = 1;
@@ -65,6 +69,7 @@ static void dry_write(uint32_t a, uint8_t v)
 {
 	uint8_t *p;
 
+	idle = 0;
 	if (trial >= 0) {
 		took += 8;
 		accesses++;
@@ -80,7 +85,7 @@ static void dry_write(uint32_t a, uint8_t v)
 }
 #define BUS_R(a) dry_read(a)
 #define BUS_W(a, v) dry_write(a, v)
-#define BUS_IDLE() cycle(6)
+#define BUS_IDLE() (idle++, cycle(6))
 #include "cpu.h"
 
 int32_t cpu_round(const ref_t *c, const struct pages *pages, struct dry_chip *said)

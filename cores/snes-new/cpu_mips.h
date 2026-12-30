@@ -527,10 +527,10 @@ static int hdma_waits(void)
 
 		if (n >= round)
 			catch_up(n - n % round);
-		if (r->open) {			/* HDMA just before it puts another byte on the bus */
+		if (r->open) {			/* HDMA between it and the byte before puts another one on the bus */
 			for (i = 0, n = sn.h + (sn.h < sn.refresh ? 40 : 0); n < H_HDMA; i = i + 1 < r->n ? i + 1 : 0)
 				n += r->cycle[i];
-			if (i + 1 == r->open)
+			if (i + 1 <= r->open && i + 1 + r->idles >= r->open)
 				break;
 		}
 		for (i = 0; !sn.hdma_due; i = i + 1 < r->n ? i + 1 : 0)

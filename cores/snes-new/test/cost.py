@@ -147,13 +147,13 @@ def main():
         os.remove(state)
         return out
 
-    print("%-32s %9s %9s %9s %9s %9s %9s %9s %9s" % ("ms a picture, from the model", "processor", "fast", "assembly", "picture", "fast", "sound", "fast", "chip"))
-    total = [0] * 8
+    print("%-32s %9s %9s %9s %9s %9s %9s %9s %9s %9s" % ("ms a picture, from the model", "processor", "fast", "assembly", "picture", "fast", "sound", "fast", "chip", "other"))
+    total = [0] * 9
     for game, r in zip(a.game, pool.map(one, a.game)):
         if not r:
             print("%-32s does not run" % os.path.basename(game)[:32])
             continue
-        v = r[0]["processor"], r[1]["processor"], r[1]["assembly"], r[0]["picture"], r[1]["picture"], r[0]["sound"], r[1]["sound"], r[1]["chip"]
+        v = r[0]["processor"], r[1]["processor"], r[1]["assembly"], r[0]["picture"], r[1]["picture"], r[0]["sound"], r[1]["sound"], r[1]["chip"], r[1]["other"]
         total = [x + y for x, y in zip(total, v)]
         print("%-32s" % os.path.basename(game)[:32], *("%9.2f" % x for x in v))
     print("%-32s" % "sum", *("%9.2f" % x for x in total))

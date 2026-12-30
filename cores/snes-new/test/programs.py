@@ -158,19 +158,22 @@ def ask_round():                        # the same with more in the loop
 def ask_picture():
     l = c.new(); c.width(1, c.x)
     k = rnd.randint(0, 4)
-    if not has_nmi and rnd.random() < .5: return ask_flag(l) if rnd.random() < .6 else ask_both()
+    if not has_nmi and rnd.random() < .6: return rnd.choice([ask_flag, ask_flag, ask_both, ask_bus, ask_bus])(l)
     if has_irq and rnd.random() < .3:   # the flag of the timer, with 16 bits, while no interrupt may come; and what was there before is forgotten
         c.width(0, c.x); c(0x78); c.a16(0xad, 0x4210); c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l); c(0x58); return
     if k == 0 and not has_nmi:
         c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l)
     elif k == 1 and not has_nmi:
         c.label(l); c.a16(0x2c, 0x4210); c.rel(0x10, l)
-    elif k == 4 and not has_nmi:        # or until the bits that the bus fills are others: after a byte of HDMA
-        c.label(l); c.a16(0x2c, 0x4210); c.rel(0x30, 'o%d' % l); c.rel(0x70, l); c.label('o%d' % l)
+    elif k == 4 and not has_nmi: ask_bus(l)
     elif k == 2: c.label(l); c.a16(0x2c, 0x4212); c.rel(rnd.choice([0x50, 0x70]), l)
     else: c.label(l); read(c, 0xad, 0x4212); c.rel(rnd.choice([0x10, 0x30]), l)
-def ask_both():                         # a byte of HDMA ends it, or the sound processor; and that gets something to do right after it
-    l = c.new(); c.width(1, c.x); read(c, 0xad, 0x2143); c.a24(0x8f, SHOWN); c.label(l); read(c, 0xad, 0x2143); read(c, 0xcd, SHOWN); c.rel(0xd0, 'o%d' % l)
+def ask_bus(l):                         # or until the bits that the bus fills are others: after a byte of HDMA, also in a cycle without one
+    if rnd.random() < .7: c.width(1, 1); c(0xa2, 0x20); c.label(l); c.a16(0x3c, 0x41f0)
+    else: c.label(l); c.a16(0x2c, 0x4210)
+    c.rel(0x30, 'o%d' % l); c.rel(0x70, l); c.label('o%d' % l)
+def ask_both(l):                        # a byte of HDMA ends it, or the sound processor; and that gets something to do right after it
+    read(c, 0xad, 0x2143); c.a24(0x8f, SHOWN); c.label(l); read(c, 0xad, 0x2143); read(c, 0xcd, SHOWN); c.rel(0xd0, 'o%d' % l)
     c.a16(0x2c, 0x4210); c.rel(0x70, l); c.label('o%d' % l); read(c, 0xad, 0x2142); c(0x1a); c.a16(0x8d, 0x2141); c.label('w%d' % l); c.a16(0xcd, 0x2142); c.rel(0xd0, 'w%d' % l)
 def ask_flag(l):                        # the picture is over already, and the last questions were for the sound processor, further on
     c.abs(0x4c, 'f%d' % l); c.label(l); c.a16(0xad, 0x4210); c(0xea); c.rel(0x10, l); c.abs(0x4c, 'o%d' % l)

@@ -12,7 +12,7 @@ mkdir -p "$T/src/chips" "$T/src/test"		# so that the files may change in the mea
 cp "$HERE"/*.h "$T/src"; cp "$HERE"/chips/fx* "$T/src/chips"; cp "$HERE"/test/fx.c "$T/src/test"
 run() {		# DIR NAME: test/fx.sh with the copy in DIR
 	case $2 in fxm-*) part=mips many=${MIPS_MANY:-1500} ;; *) part=host many=${MANY:-3000} ;; esac
-	NEWCORE=$1 OUT=$1 JOBS=${3:-1} PART=$part WERROR= timeout ${4:-200} sh "$HERE/test/fx.sh" "$many" > "$1/log" 2>&1
+	NEWCORE=$1 OUT=$1 JOBS=${3:-1} PART=$part WERROR= timeout ${4:-400} sh "$HERE/test/fx.sh" "$many" > "$1/log" 2>&1
 }
 one() {		# NAME FILE SED-COMMAND
 	d=$T/$1; cp -r "$T/src" "$d"
@@ -21,8 +21,9 @@ one() {		# NAME FILE SED-COMMAND
 	how=0; run "$d" "$1" || how=$?
 	if [ $how = 0 ]; then echo "$1: NOT FOUND"; return 1; fi
 	what=$(grep -m 1 "WRONG\|the two versions differ\|, fast [0-9]\|ERROR\|runtime error\|Segmentation" "$d/log" "$d"/fx/log.* -h | head -1 | cut -c1-110) || true
-	if [ -z "$what" ] && [ $how != 124 ]; then echo "$1: it was not the mistake that was found:"; tail -n 3 "$d/log"; return 1; fi
-	echo "$1: found (${what:-it does not end})"
+	if [ $how = 124 ]; then echo "$1: took too long, so nothing was found"; return 1; fi
+	if [ -z "$what" ]; then echo "$1: it was not the mistake that was found:"; tail -n 3 "$d/log"; return 1; fi
+	echo "$1: found ($what)"
 	rm -rf "$d"
 }
 try() {		# the same; as many at a time as there are processors
@@ -85,11 +86,13 @@ try fxs-getbh-is-getbl $S 's/v << 8 | (s \& 255)/v | (s \& 0xff00)/'
 try fxs-cached-code-needs-the-rom $S 's/^		if (i ? i < fx.paid || !is_there(a) : .*/		if (1)/'
 try fxs-stop-is-one-byte $S 's/(!op || (op >> 4 == 0 \&\& n >= 5)/((op >> 4 == 0 \&\& n >= 5)/'
 try fxs-cmode-needs-no-ram $S 's/^	    (op == 0x4e \&\& fx.alt \& 1 \&\& fx.drawn.*/	    0)/'
-try fxs-r14-of-long-ago $S 's/^	unsigned used = (ahead + fx.rom_busy \* a_cycle > 0 ? RON : 0)/	unsigned used = RON/'
-try fxs-store-of-long-ago $S 's/ | (ahead + fx.ram_busy \* a_cycle > 0 ? RAN : 0);/ | RAN;/'
+try fxs-r14-of-long-ago $S 's/(ahead + fx.rom_busy \* a_cycle > 0 ? RON : 0)/RON/'
+try fxs-store-of-long-ago $S 's/(ahead + fx.ram_busy \* a_cycle > 0 ? RAN : 0)/RAN/'
 try fxs-waiting-chip-has-no-clock $S 's/^		fx.clock = until;		.*/		;/'
-try fxs-work-of-the-waiting-is-in-the-future $S 's/^	int32_t ahead = fx.waiting ? (int32_t)fx.ahead : /	int32_t ahead = /'
-try fxs-byte-of-before-the-program $S 's/^			fx.pipe = there(fx.at);		.*/			;/'
+try fxs-work-of-the-waiting-is-in-the-future $S 's/^	int32_t ahead = fx.ahead ? (int32_t)fx.ahead : /	int32_t ahead = /'
+try fxs-waits-for-one-memory-and-keeps-the-other $S 's/^	if (used() \& ~scmr) {/	if (used() \& ~scmr \&\& (fx.ahead || !fx.waiting)) {/'
+try fxs-waits-from-now-on $S 's/^	if (used() \& ~scmr) {/	if (fx.waiting ? fx.ahead || blocked() : used() \& ~scmr) {/'
+try fxs-byte-of-before-the-program $S 's/^		fx.pipe = there(fx.at);			.*/		;/'
 try fxs-stops-in-a-line-that-is-not-there $S 's/(inside(fx.at) ? !fx.lines : !(fx.at \& 15))/(!inside(fx.at) \&\& !(fx.at \& 15))/'
 try fxs-no-end-without-a-jump $S 's/ || now >= cycles + ANYWHERE))$/))/'
 try fxs-interrupt-is-not-masked $S 's/fx.irq \&\& !(fx.cfgr \& 0x80)/fx.irq/'
@@ -200,5 +203,6 @@ try fxm-merge-carry $M 's/^	andi	CY, T3, 0xe0$/	andi	CY, T3, 0xc0/'
 try fxm-ror-loses-the-carry $M 's/^	ins	RES, CY, 15, 1$/	nop/'
 else echo "mistakes in the assembly: skipped, no qemu"; fi
 wait
+[ $all != 0 ] || { echo "mutants of the Super FX: no mistake was tried"; exit 1; }
 if [ -e "$T/bad" ]; then echo "mutants of the Super FX: not all of $all were found"; exit 1; fi
 echo "mutants of the Super FX: all $all found"

@@ -427,7 +427,7 @@ static void in(unsigned port)
 	}
 	if (got[0] != got[1]) {
 		printf("%04x is %d, fast %d\n", port, got[0], got[1]);
-		sides[0].chip[STATE - 1] ^= 1;
+		sides[0].chip[STATE - 1] = 1;
 	}
 }
 static void word(unsigned port, unsigned v)
@@ -822,6 +822,31 @@ static void known(int i)
 		chip->write(0x303a, part == 4 ? 0x08 : 0x10);
 		is(i, "a memory is taken from a job that needs it at its end", sn.chip_waits, 0);
 	}
+	/* IWT R1, #0; IWT R12, #1000; IWT R13, #9; STW (R1); INC R1; LOOP; INC R1; GETB; STOP, all in the cache, and it has only
+	 * the RAM: at clock 12014 it needs the ROM for GETB.  Until it gets that, the RAM may go and come, too.  Then all that it
+	 * has written in advance waits.  GETB and STOP take 2 cycles, 4 clocks */
+	for (unsigned part = 0; part < 6; part++) {
+		static const struct { uint32_t at; uint8_t scmr; } gives[6][3] = {
+			{ { 1000, 0x18 } }, { { 20000, 0x18 } }, { { 1000, 0 }, { 200000, 0x18 } }, { { 1000, 0 }, { 5000, 0x08 }, { 10000, 0x18 } },
+			{ { 1000, 0 }, { 5000, 0x08 }, { 20000, 0x18 } }, { { 1000, 0x10 }, { 5000, 0x18 } } };
+		static const uint32_t over[6] = { 12018, 20004, 200000 + 11014 + 4, 5000 + 11014 + 4, 20004, 5000 + 11014 + 4 };
+		static const uint8_t two[] = { 0xf1, 0, 0, 0xfc, 0xe8, 3, 0xfd, 9, 0, 0x31, 0xd1, 0x3c, 0xd1, 0xef, 0, 1 };
+
+		fresh(i, nops, 1);
+		chip->write(0x3030, 0);
+		for (unsigned k = 0; k < 16; k++)
+			chip->write(0x3100 + k, two[k]);
+		chip->write(0x303a, 8);
+		set(0x301e, 0);
+		is(i, "it waits for the ROM, and has the RAM", sn.chip_waits, 0);
+		for (unsigned k = 0; k < 3 && gives[part][k].at; k++) {
+			chip->run(sn.clock = gives[part][k].at);
+			chip->write(0x303a, gives[part][k].scmr);
+		}
+		for (unsigned k = 0; k < 9 && sn.chip_waits; k++)
+			chip->run(sn.clock = sn.chip_at);
+		is(i, "it waits for one memory while the other one goes and comes: it is over", sn.clock, over[part]);
+	}
 	/* a job in the cache, STOP in its last byte: the chip asks for the next one, too.  With 303A = 0 it waits */
 	for (unsigned part = 0; part < 2; part++) {
 		fresh(i, nops, 1);
@@ -956,7 +981,7 @@ static void known(int i)
 /* ---------------------------------------------------------------- slices of every length */
 
 /* What is done at once in the fast version may not go over the end of a slice, or both must do it.  So each of these runs
- * in slices of every length there is between two and three lines.  They begin at 8000, and go on for ever */
+ * in slices of every length there is between two and three lines, but for the last one: that has no jump.  They begin at 8000, and go on for ever */
 static const struct { const char *what, *code; uint8_t n; } endless[] = {
 #define P(what, code) { what, code, sizeof(code) - 1 }
 	P("a jump over the end of 16 bytes", "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x05\xef\xd3"),
@@ -988,7 +1013,7 @@ static int every_length(void)
 	unsigned bad = 0;
 
 	header[16 - 3] = 3;				/* 8 KiB */
-	/* the last one has no jump, and all 16 bytes end in the middle of an instruction */
+	/* the last one has no jump, and all 16 bytes end in the middle of an instruction: that takes long, so not every length */
 	for (unsigned k = 0; k < sizeof(endless) / sizeof(endless[0]); k++) {
 		for (unsigned bank = 0; bank < ROM_SIZE; bank += 0x8000) {
 			memset(file + bank, endless[k].n ? 1 : 0xa0, 0x8000);
