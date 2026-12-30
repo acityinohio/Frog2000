@@ -14,6 +14,7 @@
  *   08,88:8000-FFFF         32 KiB of the program
  */
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "../chip.h"
 
@@ -25,6 +26,7 @@ typedef struct {
 	uint8_t ram[2048];
 } test_t;
 #define T ((test_t *)(void *)sn.chip)
+static uint32_t ahead;			/* silent() has said that nobody comes before this clock */
 unsigned chip_test_runs, chip_test_loaded, chip_test_wrong;	/* the last: run() came before the moment, or that still waits */
 int chip_test_cannot;
 
@@ -57,6 +59,10 @@ static void moment(uint32_t from)	/* the end of the task, or with 64 every 4096 
 static void run(uint32_t until)
 {
 	chip_test_runs++;
+	/* a real chip has gone there already.  A round and two pauses for the memory may be missing */
+	if (ahead && (int32_t)(ahead - 1000 - until) > 0)
+		fputs("  WRONG somebody asks the chip before the time silent() was asked for\n", stderr);
+	ahead = 0;
 	if (T->busy && !(T->does & 128))
 		chip_test_wrong += sn.chip_waits == ((int32_t)(until - sn.chip_at) >= 0);
 	if (T->busy && (int32_t)(until - T->ends) >= 0) {
@@ -177,8 +183,10 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 			left = clocks;
 		clocks = left < clocks ? left : clocks;
 	}
-	if (clocks)
+	if (clocks) {
 		moment(sn.clock + clocks);
+		ahead = sn.clock + clocks;
+	}
 	return clocks;
 }
 static int fits(const void *state) { return ((const test_t *)state)->bank < 8; }

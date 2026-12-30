@@ -106,6 +106,7 @@ These are comparisons on a computer. None of them was checked on a console.
 | Time that instructions take | as in the tables of the data sheet, and 40 clocks of each line for the refresh of the memory; `test/speed.py` measures 25 of them | no refresh (3% faster); no extra cycle for `(dp),Y` and `abs,Y` with 16-bit registers; `JSL` and `RTL` together one cycle less | many games start 1 to 10% later in the new core, and things that move by different clocks are at other places to each other: `Zelda`, `Gradius III`, `Mortal Kombat 1-3`, `Secret of Mana`, `Super Punch-Out!!`, `Donkey Kong Country 3`, `Breath of Fire II`, `The Empire Strikes Back` |
 | `ActRaiser` 1 and 2, `Earthworm Jim 2` | like every other game | knows them by their name and treats them in another way. With the name changed, `ActRaiser` no longer starts 20 pictures earlier, and all three have less sound or none | |
 | The mode changes at dot 1 of a line | counts for this line, whose first dot is dot 22 | counts from the next line on | the title of `F-Zero` |
+| An offset for each column (modes 2 and 4) | the lower three bits of BG3HOFS do not count; column T takes entry T-1 | they count, so a column can take the next entry | our own test program `opttest-v0`; more in issue 144 |
 | Main volume after a reset of the sound chip | stays | the same now; before, it became 127 (issue 67) | `Donkey Kong Country` 2 and 3, 6.5 dB louder there before |
 | GAIN, exponential decrease | as in the table of rates | about twice as fast | `Final Fantasy II`, `Mega Man X` |
 | High sounds | rounded by the curve of the description | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
@@ -130,47 +131,46 @@ One known difference: a program that runs on over the end of one memory into ano
 
 ## Loops that wait, and the order in memory
 
-**Loops that wait.** Most of the 40 games spend more than a third of the time in a loop of two or three instructions: they wait for the end of the picture, or for an answer of the sound processor. When it is certain that the next rounds will be like this one until something happens, `cpu_mips.h` takes their time off at once and goes on behind them. It knows a loop that asks one place in memory, one that asks a port of the sound processor (which runs ahead and says when it will speak next), and WAI. Any other short loop runs one round on a copy of the registers with `cpu.h` itself, and counts as waiting only if every register is as before and nothing new was written. In the same way a multiplication or division is over at once when nobody can look at it before its time, and HDMA in the middle of a simple instruction no longer needs the whole instruction cycle by cycle.
+**Loops that wait.** Most of the 40 games spend more than a third of the time in a loop of two or three instructions: they wait for the end of the picture, or for an answer of the sound processor. When it is certain that the next rounds will be like this one until something happens, `cpu_mips.h` takes their time off at once and goes on behind them. It knows a loop that asks one place in memory, one that asks a port of the sound processor (which runs ahead and says when it will speak next), one that waits for the blank or the controllers (4212), and WAI. Any other short loop runs one round on a copy of the registers with `cpu.h` itself, and counts as waiting only if every register is as before and nothing new was written. In the same way a multiplication or division is over at once when nobody can look at it before its time, and HDMA in the middle of a simple instruction no longer needs the whole instruction cycle by cycle, also if that instruction asks a port of the sound processor or writes to it. That is all a game does while it sends its sounds.
 
 **The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often pieces of code push each other out depends only on where they lie, modulo 8 KiB. A function is not all needed or all not, so `layout/cc.sh` has the compiler write assembly, and `layout/cut.py` cuts it into pieces of 64 bytes or more, each of which ends with a jump that is always taken, so that it can lie anywhere. `build.sh` writes `snes-new.order`, which puts the pieces where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code some pictures of each game need, counts the misses for each set of the cache, and tries other places. A game that misses more counts more. A piece that was changed or is new only costs time. After larger changes it is worth to run it again.
 
-`places.txt` was made from two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository. It holds only names and numbers. How well it does, in misses of the instruction cache a picture, from the model:
+`places.txt` was made from two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository, and from 58 more scenes of these 40, most of them where a game loads its sounds. It holds only names and numbers. How well it does, in misses of the instruction cache a picture, from the model; counted for issue 120, before these scenes were added:
 
 | | without places | in order |
 |---|--:|--:|
 | the 67 games it was made from | 24,900 | 8,000 |
 | 20 games that a trial with the other 47 had not seen | 27,000 | 10,500 |
 
-**The whole core beside the present one**, with this order. Both cores in the same 40 commercial games without an extra chip, 8 pictures from picture 1300 on and 8 from picture 2400 on, with buttons pressed; the scene is not always the same in both. The model of `docs/hardware.md`, not measured on a console; ms a picture:
+**The whole core beside the present one.** Both cores in the same 40 commercial games without an extra chip, from power-on, 3,000 pictures each with buttons pressed, 120,000 in all; the scene is not always the same in both. The model of `docs/hardware.md`, not measured on a console:
 
-| | before issue 100 | before issue 120 | new core | present core |
-|---|--:|--:|--:|--:|
-| mean, from picture 1300 | 13.1 | 8.8 | 7.8 | 7.0 |
-| slowest game | 30.8 | 19.2 | 15.2 | 12.1 |
-| games above 14 ms | | | 1 | 0 |
-| mean, from picture 2400 | | 9.7 | 8.1 | 7.2 |
-| slowest game | | 22.8 | 14.7 | 12.9 |
-| games above 14 ms | | | 2 | 0 |
+| | after issue 120 | new core | present core |
+|---|--:|--:|--:|
+| ms a picture, mean | 8.0 | 7.9 | 7.5 |
+| 99 of 100 pictures are done in, ms | 29.8 | 20.0 | 16.0 |
+| the slowest picture, ms | 64 | 48 | 25 |
+| pictures above 16.7 ms, of 1,000 | 35 | 29 | 7 |
+| half seconds that need more than half a second, of 3,960 | 130 | 94 | 14 |
 
-A picture has 16.7 ms, and the player needs some of them. The mark of issue 37 is 14 ms; three scenes of the 80 are above it. Why they stay there:
+A picture has 16.7 ms, and the player needs some of them. The mark of issue 37 is 14 ms. So most scenes are fast enough, and the heaviest are not. Two thirds of the pictures above 16.7 ms are in five games: `Mortal Kombat 3`, `Return of the Jedi`, `Contra III`, `F-Zero` and `Breath of Fire II`. Why:
 
-- `F-Zero` from picture 1300, 15.2 ms: mode 7 on all the picture with another rotation in each line, and HDMA on several channels. Of it, 5.1 ms are misses of the instruction cache.
-- `Mortal Kombat 3` from picture 2400, 14.7 ms: 5.4 ms are misses. These two run nearly all parts of the core in one picture. A cache of the same size that could keep any line anywhere would still miss 76 to 89 % as often (counted for a scene each of `F-Zero`, `Mortal Kombat 3` and `Return of the Jedi`), so other places cannot help much. Only less code would.
-- `Final Fantasy III` from picture 2400, 14.5 ms: full screens on top of each other, with colour math. That is work with dots, not misses.
+- They have HDMA in every line, and beside it the program works or sends its sounds. Then nearly all parts of the core run in every line, and a third to a half of the time are misses of the instruction cache. A cache of the same size that could keep any line anywhere would still miss 76 to 89 % as often (counted for a scene each of `F-Zero`, `Mortal Kombat 3` and `Return of the Jedi`), so other places cannot help much. Only less code would.
+- `Earthworm Jim 2` and `Donkey Kong Country` need about 30 ms for a second or two while they load their sounds. That is the same, with 512 dots a line on top in the second one.
+- `Final Fantasy III` has full screens on top of each other, with colour math. That is work with dots, not misses.
 
-A first try to do more of the 65816's instructions beside HDMA in assembly gave 0.1 ms in `F-Zero` and was left out again.
+What did not help: to do more of the 65816's instructions beside HDMA in assembly (0.1 ms in `F-Zero`), and to let `hdma_between()` know nearly all instructions (nothing in eight of the scenes above). Both were left out again.
 
 **How it was checked**, on the console's processor in qemu, not on a console:
 
-- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. More than 400 programs, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. 39 planted mistakes are all found.
+- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. More than 400 programs, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. The planted mistakes are all found.
 - `test/gate.sh`, `test/cpu_mips.sh` and `test/both.sh`, as above and below.
-- 40 commercial games, which are not in the repository, and 28 free ones ran for 1,500 pictures with buttons pressed on a computer, where the simple version before this work, the simple one now and the fast painter and sound gave the same. The fast core with the assembly, in the order of `places.txt`, ran the 40 for 100 pictures in qemu: the same. After issue 120 all of this was done again.
+- 40 commercial games, which are not in the repository, and 28 free ones ran for 1,500 pictures with buttons pressed on a computer, where the simple version before this work, the simple one now and the fast painter and sound gave the same. The fast core with the assembly, in the order of `places.txt`, ran the 40 for 100 pictures in qemu: the same. After issue 120 and after issue 140 all of this was done again.
 
 They found a mistake that both versions had from the start: when a program changed between 224 and 239 lines at the wrong moment in each picture, the picture never ended, and the player would have stopped. Now it ends with the last line at the latest.
 
 ## The fast painter
 
-`ppu.c` works out each dot for itself. `painter.c` only notes that a line is due and what changes between the lines, and draws the picture in one go when it is over, or before a program changes the picture memory or the sprites. It draws tile by tile in blocks of up to 8 lines, with colours that are finished already. Many games change the scrolling, the rotation of mode 7 or the colour behind everything in each line. These have a value for each line, so the lines still are one block. What else is seldom (512 dots, an offset for each tile, too many sprites) goes line by line; so does a mosaic, but lines that are the same are drawn once. The head of the file says more.
+`ppu.c` works out each dot for itself. `painter.c` only notes that a line is due and what changes between the lines, and draws the picture in one go when it is over, or before a program changes the picture memory or the sprites. It draws tile by tile in blocks of up to 8 lines, with colours that are finished already. Many games change the scrolling, the rotation of mode 7 or the colour behind everything in each line. These have a value for each line, so the lines still are one block. With an offset for each column (modes 2 and 4) the columns are drawn by tiles, too, and with 512 dots (mode 5) each screen gets its half of the dots as tiles of their own. What else is seldom (mode 6, too many sprites) goes line by line; so does a mosaic, but lines that are the same are drawn once. The head of the file says more.
 
 **How it was checked**
 
@@ -186,7 +186,7 @@ They found a mistake that both versions had from the start: when a program chang
 | processor, time, DMA, HDMA and registers | 8.9 | 1.1 | 14.5 | 2.1 |
 | sound (see below) | 7.0 | 1.0 | 12.7 | 2.1 |
 
-A plain picture needs 1 to 3 ms, one that mixes two screens 5 to 7. The slowest free ones are `smalltext` (25 ms: 512 dots and interlace in every line), `astrohawk` and `tchouv2` (10 and 9 ms).
+A plain picture needs 1 to 3 ms, one that mixes two screens 5 to 7. The slowest free one is `smalltext` (512 dots and interlace in every line): 15.5 ms a picture for the whole core, 25 before 512 dots were drawn by tiles.
 
 ## The fast sound
 

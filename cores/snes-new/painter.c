@@ -46,6 +46,15 @@ typedef struct {
 	item_t *edge[2];		/* the tiles at the left and the right edge, if they have items */
 	item_t it[2][34];
 } rowlist_t;
+/* the same for layers with bent columns or 512 dots: see draw_bent() */
+typedef struct { uint8_t from, rows, at; uint8_t n[2]; } part_t;
+typedef struct {
+	uint32_t block;			/* made for this one */
+	int parts;
+	part_t part[33 * 2];
+	item_t it[2][33 * 4];
+	uint32_t half[33][MIXED];	/* mode 5: 8 dots for each column and line */
+} bent_t;
 typedef struct { uint32_t w[34]; int all, none; } vis_t;	/* w[1..32]: where to draw; everywhere, nowhere */
 typedef struct { int16_t x, y; uint8_t w, h, pri, pal, flip; uint16_t tile; } sprite_t;
 
@@ -66,6 +75,7 @@ static struct painter {
 	uint8_t dirty[1024], m7old[1024];	/* each 64 bytes of the picture memory */
 	uint16_t picture[2][239][256], wide[2][239][512];
 	rowlist_t lists[2][4][2];	/* [screen][layer][2 rows in turn] */
+	bent_t bent[2][2];
 	uint32_t log[LOG];
 } *painter;
 #define W (*painter)
@@ -421,6 +431,20 @@ static const uint16_t *palettes(int layer, unsigned depth, int k)
 	}
 	return W.pal[k];
 }
+/* map: the map of layer n, with (x, y) in it */
+static uint32_t map_entry(int n, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
+{
+	uint32_t sc = R[7 + n], a = (sc & 0xfc) << 8;
+
+	x /= w;
+	y /= h;
+	a += (y & 31) << 5 | (x & 31);
+	if (sc & 1 && x & 32)
+		a += 0x400;
+	if (sc & 2 && y & 32)
+		a += sc & 1 ? 0x800 : 0x400;
+	return vword(a);
+}
 /* the items of the row of tiles that has line bgy of the layer; hofs: its first dot */
 static void bg_items(rowlist_t *li, int layer, unsigned depth, uint32_t hofs, uint32_t bgy, int k, const uint16_t *pal, const vis_t *v)
 {
@@ -534,6 +558,183 @@ static void draw_bg(uint16_t *dst, int line, int rows, int layer, unsigned depth
 	}
 }
 
+/* Modes 2 and 4: BG3 holds other scroll values for each column of 8 dots but the first.  Lines with the same scroll
+ * registers have the same columns, so these are drawn as items, too: columns side by side that have the same line of the
+ * layer in one go, 8 lines at most. */
+typedef struct { uint32_t bg3x, bg3y, gen; uint16_t x[33], y[33]; } columns_t;	/* the first column has 0 */
+static void columns_now(columns_t *w, const uint16_t *scroll)
+{
+	uint32_t small = R[5] & 0x40 ? 16 : 8, one = (R[5] & 7) == 4, by = scroll[5];
+
+	if (w->gen == layer_gen && w->bg3x == scroll[4] && w->bg3y == by)
+		return;
+	w->gen = layer_gen;
+	w->bg3x = scroll[4];
+	w->bg3y = by;
+	for (uint32_t c = 1; c <= 32; c++) {
+		uint32_t bx = (c - 1) * 8 + (scroll[4] & ~7u), ex = map_entry(2, bx, by, small, small), ey;
+
+		if (!one)
+			ey = map_entry(2, bx, by + 8, small, small);
+		else {				/* one value; its highest bit says for which direction */
+			ey = ex & 0x8000 ? ex : 0;
+			ex = ex & 0x8000 ? 0 : ex;
+		}
+		w->x[c] = (uint16_t)ex;
+		w->y[c] = (uint16_t)ey;
+	}
+}
+static void bent_items(bent_t *li, int layer, unsigned depth, uint32_t line, uint32_t rows, const uint16_t *scroll, int k, const uint16_t *pal,
+		       const vis_t *v)
+{
+	static columns_t columns;
+	uint32_t big = R[5] >> (4 + layer) & 1, size = 8u << big, hofs = scroll[2 * layer], valid = 0x2000u << layer;
+	const uint32_t *tiles = depth == 2 ? W.t2 : depth == 4 ? W.t4 : W.t8;
+	const uint8_t *state = depth == 2 ? W.s2 : depth == 4 ? W.s4 : W.s8;
+	uint32_t first = (R[0x0b] >> layer * 4 & 7) * (1024 / depth), many = 8192 / depth - 1;
+	uint32_t palstep = depth != 8 ? 32 : R[0x30] & 1 ? 512 : 0, words = depth == 8 ? 2 : 1;
+	item_t *i[2] = { li->it[0], li->it[1] };
+	part_t *p = li->part;
+
+	columns_now(&columns, scroll);
+	for (uint32_t c = 0, end; c <= 32; c = end) {
+		uint32_t bgy = columns.y[c] & valid ? columns.y[c] : scroll[2 * layer + 1];
+
+		bgy = (bgy + line) & 1023;
+		for (end = c + 1; end <= 32; end++)
+			if (((columns.y[end] & valid ? columns.y[end] : scroll[2 * layer + 1]) + line - bgy) & 1023)
+				break;
+		for (uint32_t at = 0, n; at < rows; at += n, bgy = (bgy + n) & 1023, p++) {
+			item_t *was[2] = { i[0], i[1] };
+
+			n = 8 - (bgy & 7);
+			n = n > rows - at ? rows - at : n;
+			for (uint32_t x = c; x < end; x++) {
+				uint32_t bgx = x * 8 + (columns.x[x] & valid ? columns.x[x] : hofs & ~7u);
+				uint32_t e = map_entry(layer, bgx, bgy, size, size), t = e & 1023, s, m;
+				item_t *o;
+
+				if (big)
+					t = (t + ((bgx >> 3 ^ e >> 14) & 1) + (((bgy >> 3 ^ e >> 15) & 1) << 4)) & 1023;
+				t = (first + t) & many;
+				s = state[t];
+				if (!s)
+					s = unpack(t, depth);
+				if (s == 3)
+					continue;
+				o = i[e >> 13 & 1]++;
+				o->mask = ~0u;
+				if ((!v->all || !(x & 31)) && ~(m = mask_at(v, (int)(x * 8) - (int)(hofs & 7)))) {
+					s = 1;
+					o->mask = e & 0x4000 ? turned(m) : m;
+				}
+				o->src = adr(tiles + t * 8 * words + (e & 0x8000 ? 7 * words : 0));
+				o->dst = (int32_t)(x * 16);
+				if (s == 2 && depth == 4) {
+					uint32_t q = e >> 10 & 7;
+
+					if (!(pair_ok[k] >> q & 1))
+						make_pairs(k, q);
+					o->pal = adr(W.pair[k] + q * 256) | I_FULL | (e >> 13 & 6);
+				} else
+					o->pal = (adr(pal) + (e >> 10 & 7) * palstep) | (depth == 8 ? s - 1 : 0) | (e >> 13 & 6);
+			}
+			*p = (part_t){ (uint8_t)(bgy & 7), (uint8_t)n, (uint8_t)at, { (uint8_t)(i[0] - was[0]), (uint8_t)(i[1] - was[1]) } };
+		}
+	}
+	li->parts = (int)(p - li->part);
+}
+/* Mode 5: each column has 16 dots of half the width, and the main screen shows every second one of them, the other
+ * screen those between.  Here the 8 dots of a column that a screen shows are put side by side, so they are like a tile. */
+static uint32_t every_second(uint32_t a, uint32_t b, uint32_t odd)
+{
+	a = a >> odd & 0x0f0f0f0f;
+	b = b >> odd & 0x0f0f0f0f;
+	a = (a | a >> 4) & 0x00ff00ff;
+	b = (b | b >> 4) & 0x00ff00ff;
+	return ((a | a >> 8) & 0xffff) | (b | b >> 8) << 16;
+}
+static void half_items(bent_t *li, int layer, unsigned depth, uint32_t line, uint32_t rows, const uint16_t *scroll, int sub, int k,
+		       const uint16_t *pal, const vis_t *v)
+{
+	uint32_t h = R[5] >> (4 + layer) & 1 ? 16 : 8, laced = R[0x33] & 1, hofs = scroll[2 * layer], vofs = scroll[2 * layer + 1];
+	const uint32_t *tiles = depth == 2 ? W.t2 : W.t4;
+	const uint8_t *state = depth == 2 ? W.s2 : W.s4;
+	uint32_t first = (R[0x0b] >> layer * 4 & 7) * (1024 / depth), many = 8192 / depth - 1;
+	item_t *i[2] = { li->it[0], li->it[1] };
+	part_t *p = li->part;
+
+	for (uint32_t at = 0, n; at < rows; at += n, p++) {
+		uint32_t y = line + (at << laced) + vofs;	/* with interlace line counts the rows of both pictures */
+		item_t *was[2] = { i[0], i[1] };
+
+		for (n = 1; at + n < rows && (y + (n << laced)) >> 3 == y >> 3; )
+			n++;
+		for (uint32_t c = 0; c <= 32; c++) {
+			uint32_t e = map_entry(layer, (c * 8 + (hofs & ~7u)) * 2, y, 16, h), row = y & (h - 1), t, t1, s, s1, m, odd, step = 1;
+			item_t *o;
+
+			if (e & 0x8000) {
+				row ^= h - 1;
+				step = ~0u;
+			}
+			t = e + (row >> 3) * 16;
+			t1 = (first + ((t + 1) & 1023)) & many;
+			t = (first + (t & 1023)) & many;
+			s = state[t] ? state[t] : unpack(t, depth);
+			s1 = state[t1] ? state[t1] : unpack(t1, depth);
+			if (s == 3 && s1 == 3)
+				continue;
+			odd = (e >> 14 & 1) ^ !sub ? 4 : 0;
+			for (uint32_t q = 0, z = row & 7; q < n; q++, z += step << laced)
+				li->half[c][at + q] = every_second(tiles[t * 8 + z], tiles[t1 * 8 + z], odd);
+			o = i[e >> 13 & 1]++;
+			o->mask = ~0u;
+			s = s == 2 && s1 == 2;
+			if ((!v->all || !(c & 31)) && ~(m = mask_at(v, (int)(c * 8) - (int)(hofs & 7)))) {
+				s = 0;
+				o->mask = e & 0x4000 ? turned(m) : m;
+			}
+			o->src = adr(&li->half[c][at]);
+			o->dst = (int32_t)(c * 16);
+			if (s && depth == 4) {
+				uint32_t q = e >> 10 & 7;
+
+				if (!(pair_ok[k] >> q & 1))
+					make_pairs(k, q);
+				o->pal = adr(W.pair[k] + q * 256) | I_FULL | (e >> 13 & 2);
+			} else
+				o->pal = (adr(pal) + (e >> 10 & 7) * 32) | (e >> 13 & 2);
+		}
+		*p = (part_t){ 0, (uint8_t)n, (uint8_t)at, { (uint8_t)(i[0] - was[0]), (uint8_t)(i[1] - was[1]) } };
+	}
+	li->parts = (int)(p - li->part);
+}
+static uint32_t blocks;
+static void draw_bent(uint16_t *dst, int line, int rows, int layer, unsigned depth, int pri, int sub, int k)
+{
+	const uint16_t *pal = palettes(layer, depth, k), *scroll = own[own_of[0]].scroll;
+	bent_t *li = &W.bent[sub][layer];
+	const item_t *it;
+
+	if ((R[5] & 7) == 5 && R[0x33] & 1)
+		line = line * 2 + field;
+	if (li->block != blocks) {			/* else it was for the other priority */
+		li->block = blocks;
+		if ((R[5] & 7) == 5)
+			half_items(li, layer, depth, (uint32_t)line, (uint32_t)rows, scroll, sub, k, pal, &vis[sub][layer]);
+		else
+			bent_items(li, layer, depth, (uint32_t)line, (uint32_t)rows, scroll, k, pal, &vis[sub][layer]);
+	}
+	it = li->it[pri];
+	for (int i = 0; i < li->parts; i++) {
+		const part_t *p = &li->part[i];
+
+		if (p->n[pri])
+			(depth == 8 ? draw_items8 : draw_items)(it, p->n[pri], p->rows, dst + p->at * PITCH - (scroll[2 * layer] & 7), p->from);
+		it += p->n[pri];
+	}
+}
 /* ---------------------------------------------------------------- sprites */
 
 static sprite_t spr[2 * 128];		/* one that goes over the lower edge of the 256 lines comes twice */
@@ -738,19 +939,6 @@ static void number_sprites(int line)	/* as ppu.c does it */
 					o[p] = (uint16_t)(k | (w & 15));
 		}
 	}
-}
-static uint32_t map_entry(int n, uint32_t x, uint32_t y, uint32_t w, uint32_t h)
-{
-	uint32_t sc = R[7 + n], a = (sc & 0xfc) << 8;
-
-	x /= w;
-	y /= h;
-	a += (y & 31) << 5 | (x & 31);
-	if (sc & 1 && x & 32)
-		a += 0x400;
-	if (sc & 2 && y & 32)
-		a += sc & 1 ? 0x800 : 0x400;
-	return vword(a);
 }
 static void number_bg(int layer, unsigned depth, int line)
 {
@@ -1049,7 +1237,9 @@ static void screen(uint16_t *dst, int line, int rows, uint32_t on, int sub, int 
 			const uint16_t *pal = l || depths[mode][0] != 8 || !(R[0x30] & 1) ? W.pal[k] : palettes(0, 8, k);
 
 			put_numbers(dst, seen[l][!sub], o->pri, &vis[sub][l], pal, pal);
-		} else if (mode != 7)
+		} else if (mode == 2 || mode == 4 || mode == 5)
+			draw_bent(dst, line, rows, l, depths[mode][l], o->pri, sub, k);
+		else if (mode != 7)
 			draw_bg(dst, line, rows, l, depths[mode][l], o->pri, sub, k);
 		else if (!o->pri) {
 			uint16_t *pal = (uint16_t *)(uintptr_t)palettes(0, 8, k), was = pal[0];
@@ -1173,6 +1363,16 @@ static void mix_wide(uint16_t *to, const uint16_t *main, const uint16_t *second,
 	}
 }
 
+static void side_by_side(uint32_t *to, const uint32_t *main, const uint32_t *second)	/* the same without math */
+{
+	for (int i = 0; i < 128; i++, to += 2) {
+		uint32_t a = second[i] & BOTH(0xffdfu), b = main[i] & BOTH(0xffdfu);
+
+		to[0] = (a & 0xffff) | b << 16;
+		to[1] = a >> 16 | (b & 0xffff0000);
+	}
+}
+
 /* ---------------------------------------------------------------- one block */
 
 /* where the lines go.  With interlace each line has a row from this picture and one from the picture before */
@@ -1211,6 +1411,7 @@ static int block(int line, int most)	/* gives back how many lines are done */
 	uint16_t *dst;
 
 	numbered = 0;
+	blocks++;
 	if (hires && n > MIXED)
 		n = MIXED;
 	if ((on | on2) & 16) {
@@ -1235,11 +1436,18 @@ static int block(int line, int most)	/* gives back how many lines are done */
 		}
 	}
 	/* what has to be drawn line by line? */
-	if (mode == 2 || mode >= 4)
+	if (mode >= 6)
 		numbered |= here & (mode == 7 ? 2 : 15);
 	if (R[6] & 15 && !(R[6] < 16 && mosaic_line[line] == line))
 		numbered |= R[6] & 15;
 	numbered &= on | on2;
+	if (mode == 2 || mode == 4 || mode == 5) {	/* see draw_bent() */
+		int same = 1;
+
+		while (same < n && same < 8 && own_of[same] == own_of[0])
+			same++;
+		n = same;
+	}
 	whole7 = 0;
 	if (mode == 7) {
 		mode7_memory();
@@ -1328,10 +1536,14 @@ static int block(int line, int most)	/* gives back how many lines are done */
 	if (hires) {
 		dst = rows_of(line, n, 1);
 		for (int r = 0; r < n; r++) {
-			uint16_t room[512];
+			uint32_t room[256];
+			uint16_t *mix = (uint16_t *)(void *)room, *m = W.mainb + r * 256, *s = W.subb + r * 256;
 
-			mix_wide(room, W.mainb + r * 256, W.subb + r * 256, win, dark, does);
-			mix_screens(room, room, dst + r * 512, 512, 4);
+			if (with | dark)
+				mix_wide(mix, m, s, win, dark, does);
+			else
+				side_by_side(room, (const uint32_t *)(const void *)m, (const uint32_t *)(const void *)s);
+			mix_screens(mix, mix, dst + r * 512, 512, 4);
 		}
 		return n;
 	}

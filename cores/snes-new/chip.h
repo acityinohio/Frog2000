@@ -68,8 +68,8 @@ typedef struct {
 	 * A picture never ends within a DMA, so no state is saved there.  Also asked where place() gave NULL: NULL means there
 	 * that read() gives them one by one. */
 	const uint8_t *(*dma)(unsigned channel, uint32_t a, unsigned n);
-	/* The 65816 does nothing but read these 1 to 4 places again and again, where read() gave these bytes the last time,
-	 * and nothing else happens in so many clocks.  For how many of them, from sn.clock on, will it surely get the same
+	/* The 65816 does nothing but read these 1 to 4 places again and again, where read() gave these bytes the last time
+	 * (and perhaps plain memory, but no port of the sound processor), and nothing else happens in so many clocks.  For how many of them, from sn.clock on, will it surely get the same
 	 * bytes, and will it make no difference whether it asks?  0: not at all, or not known.  May run ahead for that if
 	 * nobody can notice.  Those reads are then left out.  Only the fast processor asks.
 	 * What this chip has asked for with snes_chip_at() is not looked at for "clocks".  If it stays before the end of the

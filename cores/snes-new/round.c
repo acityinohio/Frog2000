@@ -42,8 +42,10 @@ static uint8_t dry_read(uint32_t a)
 			return mdr = dry->said[i].is;
 		}
 	took += 6;
-	if (!(a & 0x400000) && o >= 0x2140 && o < 0x2180)
+	if (!(a & 0x400000) && o >= 0x2140 && o < 0x2180) {
+		dry->sound = 1;
 		return mdr = sn.apu.out[o & 3];
+	}
 	if (!(a & 0x400000) && o == 0x4210 && !sn.nmi_flag)
 		return mdr = (uint8_t)((mdr & 0x70) | 2);
 	other = 1;
@@ -77,7 +79,7 @@ int32_t cpu_round(const ref_t *c, const struct pages *pages, struct dry_chip *sa
 
 	at = pages;
 	dry = said;
-	dry->n = 0;
+	dry->n = dry->sound = 0;
 	took = other = 0;
 	mdr = sn.mdr;
 	for (int i = 0; i < ROUND_MOST && !other; i++) {

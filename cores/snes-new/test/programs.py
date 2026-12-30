@@ -155,10 +155,22 @@ def ask_round():                        # the same with more in the loop
         c(0xea)
         return
     c.rel(0xf0, l)
+def talk():                             # many questions and answers in a row, as while a game loads its sounds
+    c.width(1, 1); l = c.new(); c(0xa0, rnd.randint(20, 120)); c.label(l)
+    for _ in range(rnd.randint(1, 4)):
+        port = 0x2140 + rnd.randint(0, 3)
+        k = rnd.randint(0, 5)
+        if k < 3: read(c, rnd.choice([0xad, 0xcd, 0x2c, 0x4d]), port)
+        elif k < 5: c.a16(0x8d, 0x2141)
+        else: c(0xeb)
+        if rnd.random() < .3: simple(); c.width(1, 1)
+    c(0x88); c.rel(0xd0, l)
 def ask_picture():
     l = c.new(); c.width(1, c.x)
-    k = rnd.randint(0, 3)
-    if k == 0 and not has_nmi:
+    k = rnd.randint(0, 6)
+    if k > 3:                           # until the controllers are read, or until that begins
+        c.width(rnd.randint(0, 1), c.x); c.label(l); c.a16(0xad, 0x4212); c.ia(rnd.choice([0x29, 0x29, 0x89]), 1); c.rel(0xf0 if mode & 1 and rnd.random() < (.5 if has_nmi else .9) else 0xd0, l)
+    elif k == 0 and not has_nmi:
         c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l)
     elif k == 1 and not has_nmi:
         c.label(l); c.a16(0x2c, 0x4210); c.rel(0x10, l)
@@ -209,6 +221,8 @@ def math():
         c.a24(0x8f, 0x4206) if rnd.random() < .3 else c.a16(0x8d, 0x4206)
         need, ports = 16, (0x4214, 0x4215, 0x4216, 0x4217)
     n = need - 4 + rnd.randint(-4, 3)
+    if n > 4 and rnd.random() < .3:     # a port of the sound processor in between
+        c.a16(rnd.choice([0xad, 0x8d, 0x2c]), 0x2141 if c.m else 0x2142); n -= 5 - c.m
     while n > 0: n -= simple(True)
     p = rnd.choice(ports)
     c.a24(0xaf, p) if rnd.random() < .2 else c.a16(rnd.choice([0xad, 0xad, 0xad, 0x6d, 0xcd]), p)
@@ -265,6 +279,15 @@ def aim():                              # HDMA goes on near its place in the lin
     c.label('v%d' % l); c.a16(0x2c, 0x4212); c.rel(0x50, 'v%d' % l); c.label('w%d' % l); c.a16(0x2c, 0x4212); c.rel(0x70, 'w%d' % l)
     c(0xa2, rnd.randint(25, 28) if rnd.random() < .5 else rnd.randint(29, 34)); c.label(l); c(0xca); c.rel(0xd0, l)
     c(*[0xea] * rnd.randint(0, 3)); c.a16(0x8d, 0x420c)
+def across():                           # HDMA falls into stores and pointers, too, with registers of both widths
+    c.width(1, 1); c(0xa9, 0x60); c(0x85, 0x70); c(0x64, 0x71); c(0xa9, 0x7e); c(0x85, 0x72); c(0xa9, hdma); c.a16(0x8d, 0x420c)
+    for _ in range(rnd.randint(60, 200)):
+        k, at = rnd.randint(0, 9), rnd.randint(0x60, 0x6e)
+        if k < 2: c(rnd.choice([0xa7, 0xb7]), 0x70)
+        elif k < 4: c(rnd.choice([0x84, 0x85, 0x86, 0x64, 0x64]), at)
+        elif k < 6: c.a16(rnd.choice([0x8c, 0x8d, 0x8e, 0x9c, 0x9c]), at)
+        elif k == 6: c.width(rnd.randint(0, 1), rnd.randint(0, 1))
+        else: simple()
 def dot():                              # HDMA comes at 278; but not in every line there: the loops of aim() would not see the end of a line
     return rnd.randint(0, 255) if rnd.random() < .6 or mode & 0x30 == 0x10 else rnd.randint(262, 300)
 
@@ -371,7 +394,7 @@ c.width(0, 0); c(0xa9, page, page >> 8, 0x5b); c.width(1, 1); c(0x58)
 if fast: c(0x5c, len(c.b) + 4, (0x8000 + len(c.b) + 4) >> 8, 0x80)
 c.label('again')
 if fast: c(0x4b, 0xab)
-pieces = [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 2 + [ask_memory] * 5 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2
+pieces = [talk] * 5 + [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 4 + [ask_memory] * 5 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2 + [across] * 4
 if chip: pieces += [chip_does] * 7 + [chip_task] * 15 + [chip_look] * 5 + [chip_code] * 4 + [chip_own_code] * 2 + [chip_memory] * 9 + [chip_copy] * 4
 for _ in range(rnd.randint(30, 90)):
     if rnd.random() < .5: c.width(rnd.randint(0, 1), rnd.randint(0, 1))
