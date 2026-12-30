@@ -215,6 +215,7 @@ static void to_raw(void)
 
 /* ---------------------------------------------------------------- loops that only wait */
 
+static uint8_t waited;			/* a loop that only waits was the last thing that spin() or waits() saw */
 static struct {
 	uint32_t pc;			/* the last instruction that asked a port */
 	unsigned again, not_now;	/* how often this was at the same place or before the last one; rounds without a try */
@@ -289,6 +290,7 @@ static void waits(uint32_t a, unsigned n, const uint8_t *got)
 		asked.again = 0;
 	}
 	st.cy -= (uint32_t)over;
+	waited |= over != 0;
 	asked.pc = st.pc;
 }
 /* instructions in C, at least one, until the assembly can go on or the picture is over */
@@ -357,7 +359,13 @@ static int idle_wai(void)
 	catch_up(rounds(round, SOUND | THE_CHIP));
 	return 1;
 }
-static void spin(void) { raw_spin(&st, map); }
+static void spin(void)
+{
+	uint32_t was = st.cy;
+
+	raw_spin(&st, map);
+	waited |= st.cy != was;
+}
 
 /* The length of each cycle of the instruction at op, if it is a simple one that writes nothing and only reads plain
  * memory; else 0.  modes: the number of its table.  Gives how many cycles. */
@@ -419,6 +427,24 @@ static int cycles(const uint8_t *op, unsigned modes, uint8_t *n)
 		n[k++] = (uint8_t)clocks;
 	return (int)k;
 }
+/* Does HDMA only bring bytes from plain memory to ports, in this line and the next?  What else there is wants to know the
+ * last byte.  waiting: and nothing in it changes while the program waits, for a chip or the sound processor, so it is the
+ * ROM or the work RAM, and the ports are those of the picture without 2133 */
+static int hdma_from(uint32_t a, unsigned more, int waiting)
+{
+	const uint8_t *p = rd_page[a >> 13];
+
+	return p && !(waiting && ((uintptr_t)(p - sn.sram) < sizeof(sn.sram) || (uintptr_t)(p - sn.chip) < sizeof(sn.chip))) &&
+	       ((a & 0x1fff) + more < 0x2000 || hdma_from((a & 0xff0000) | ((a + more) & 0xffff), 0, waiting));
+}
+static int hdma_plain(unsigned on, int waiting)
+{
+	for (const dma_t *d = sn.dma; on; on >>= 1, d++)
+		if (on & 1 && (d->param & 0x80 || (waiting ? d->port + offset[d->param & 7][3] > 0x32 : (uint8_t)(d->port + 3) - 0x80u < 7) ||
+			       !hdma_from((uint32_t)d->bank << 16 | d->table, 8, waiting) || (d->param & 0x40 && !hdma_from((uint32_t)d->ibank << 16 | d->count, 4, waiting))))
+			return 0;
+	return 1;
+}
 /* HDMA comes within the next instruction, and nothing else happens in this line and the next.  If the instruction is a
  * simple one, only the clock at which one of its cycles ends is wanted: HDMA is done here, and the assembly does the
  * instruction afterwards as if nothing had been, with what is over already added to its time. */
@@ -431,14 +457,8 @@ static int hdma_between(void)
 	if (to <= 0 || to > LONGEST || sn.vblank || sn.v + 2 >= (int)vblank_line() || !st.pcb || st.ifl & FD || !nothing_waits() ||
 	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 2 * 1364) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n)))
 		return 0;
-	for (unsigned k = 0; on; on >>= 1, k++)
-		if (on & 1) {			/* from plain memory to a port; what else there is wants to know the last byte */
-			const dma_t *d = &sn.dma[k];
-
-			if (d->param & 0x80 || (uint8_t)(d->port + 3) - 0x80u < 7 || !rd_page[((uint32_t)d->bank << 16 | d->table) >> 13] || !rd_page[((uint32_t)d->bank << 16 | (uint16_t)(d->table + 8)) >> 13] ||
-			    (d->param & 0x40 && (!rd_page[((uint32_t)d->ibank << 16 | d->count) >> 13] || !rd_page[((uint32_t)d->ibank << 16 | (uint16_t)(d->count + 4)) >> 13])))
-				return 0;
-		}
+	if (!hdma_plain(on, 0))
+		return 0;
 	while (i < count && over < to)
 		over += n[i++];
 	if (over < to)
@@ -453,6 +473,66 @@ static int hdma_between(void)
 	return 1;
 }
 
+/* The program only waits, and HDMA comes in the next cycles, as it does in every line.  All lines until something else can
+ * happen are done here: of each of them HDMA, what the machine does by itself, and cycle by cycle only the round that HDMA
+ * comes into.  The registers are the same after each round, and nobody writes what the loop reads.  Gives 0 if nothing was
+ * done: then it is not that simple */
+static int hdma_waits(void)
+{
+	const struct round *r = &cpu_rounds;
+	int lines = (int)vblank_line() - 3 - sn.v, done = 0, last;
+	int32_t round;
+	unsigned on, i;
+	ref_t c = { 0 };
+
+	if (!waited)
+		return 0;
+	waited = 0;
+	if (sn.nmitimen & 0x30) {
+		if (!(sn.nmitimen & 0x20))
+			return 0;
+		if (sn.vtime + 1 >= sn.v)
+			lines = least(lines, sn.vtime - 3 - sn.v);
+	}
+	if (sn.vblank || (!sn.v && sn.h <= H_HDMA_INIT) || lines < 2 || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 3 * 1364) || !st.pcb || st.ifl & FD || !nothing_waits() || !hdma_plain(hdma_active(), 1))
+		return 0;
+	from_raw(&c);
+	round = round_now(&c);
+	if (!round || !r->n)
+		return 0;
+	if (chip_said.n)
+		lines = least(lines, (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)lines * 1364) / 1364 - 2);
+	if (sn.chip_waits)
+		lines = least(lines, (int32_t)(sn.chip_at - sn.clock) / 1364 - 2);
+	if (lines <= 0)
+		return 0;
+	if (r->sound)				/* this last, as in rounds() */
+		lines = least(lines, (int32_t)apu_silent((uint32_t)lines * 1364) / 1364 - 2);
+	for (last = sn.v + lines; sn.v + (sn.h >= H_HDMA) <= last && (on = hdma_active()) != 0 && hdma_plain(on, 1); done = 1) {
+		int32_t n = until(sn.v + (sn.h >= H_HDMA), H_HDMA);
+
+		if (n >= round)
+			catch_up(n - n % round);
+		if (r->open) {			/* HDMA just before it puts another byte on the bus */
+			for (i = 0, n = sn.h + (sn.h < sn.refresh ? 40 : 0); n < H_HDMA; i = i + 1 < r->n ? i + 1 : 0)
+				n += r->cycle[i];
+			if (i + 1 == r->open)
+				break;
+		}
+		for (i = 0; !sn.hdma_due; i = i + 1 < r->n ? i + 1 : 0)
+			pass(r->cycle[i]);
+		bus_free(r->cycle[i]);
+		for (; i < r->n; i++)
+			pass(r->cycle[i]);
+	}
+	if (done) {
+		left = quiet(!(st.ifl & FI)) - LONGEST;
+		st.cy = (uint32_t)left;
+		spin();
+	}
+	return done;
+}
+
 /* ---------------------------------------------------------------- what the assembly calls */
 
 /* something happens soon, or the next instruction is rare */
@@ -462,7 +542,7 @@ static void cpu_c(void)
 
 	catch_up(left - (int32_t)st.cy);
 	asked.pc = 0;
-	if (!new_map && hdma_between())
+	if (!new_map && (hdma_waits() || hdma_between()))
 		return;
 	from_raw(&sn.cpu);
 	while (may_run() && block_move())

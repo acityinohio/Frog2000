@@ -157,11 +157,13 @@ def ask_round():                        # the same with more in the loop
     c.rel(0xf0, l)
 def ask_picture():
     l = c.new(); c.width(1, c.x)
-    k = rnd.randint(0, 3)
+    k = rnd.randint(0, 4)
     if k == 0 and not has_nmi:
         c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l)
     elif k == 1 and not has_nmi:
         c.label(l); c.a16(0x2c, 0x4210); c.rel(0x10, l)
+    elif k == 4 and not has_nmi:        # or until the bits that the bus fills are others: after a byte of HDMA
+        c.label(l); c.a16(0x2c, 0x4210); c.rel(0x30, 'o%d' % l); c.rel(0x70, l); c.label('o%d' % l)
     elif k == 2: c.label(l); c.a16(0x2c, 0x4212); c.rel(rnd.choice([0x50, 0x70]), l)
     else: c.label(l); read(c, 0xad, 0x4212); c.rel(rnd.choice([0x10, 0x30]), l)
 def ask_memory():                       # until an interrupt has written there

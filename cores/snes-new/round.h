@@ -19,6 +19,13 @@ struct dry_chip {		/* the last bytes that the chip in the cartridge gave: the ne
 	chip_byte_t used[4];	/* those of them that a round has asked for */
 	unsigned n;
 };
+struct round {			/* the last round that cpu_round() has found to be one that only waits */
+	uint8_t cycle[16 * 8];	/* the clocks of each of its cycles, without the pause for the memory */
+	unsigned n;		/* so many; 0: it has WAI in it */
+	unsigned open;		/* the one that asks 4210, counted from 1: the bus fills three bits of the answer.  0: none */
+	int sound;		/* it asks the sound processor */
+};
+extern struct round cpu_rounds;
 /* the clocks of one round of the loop that begins at these registers, or 0 if it does more than wait */
 int32_t cpu_round(const ref_t *c, const struct pages *pages, struct dry_chip *said);
 /* for each instruction the most clocks it can take, or some more */
