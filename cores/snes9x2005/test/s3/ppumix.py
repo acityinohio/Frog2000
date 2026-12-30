@@ -27,6 +27,9 @@ The CPU otherwise waits in WAI.  Nothing is read back: the point is the
 rendered output, compared between builds by video hash
 (cores/snes9x2005/test/s3/mixhash.sh).  The ROM is generated into
 a scratch directory (no ROM goes into the repository).
+Only for the core in this directory: its DMAs are longer than the vertical
+blank and reach into the picture, where a Super NES refuses every write to
+picture memory (test/strict/strict.txt).
 """
 import random
 import struct

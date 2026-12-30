@@ -223,7 +223,7 @@ PY
 			if grep -q FAIL "$D/mut-$m.rows" || grep -v ' builds=0 ' "$D/mut-$m.rows" | grep -q .; then echo "$m WRONG: not off, or a row fails"; bad=1
 			else echo "$m OK: translator off, all rows pass"; fi
 		else
-			ROWS=$ROWK; case $m in span_*|fill*) ROWK="span fill" ;; esac
+			ROWS=$ROWK; case $m in span_*|fill*) ROWK="span fill" ;; pipe|incflag) ROWK="budget-2 wrap" ;; esac	# those two never end in edge
 			FIRST=1 TIMEOUT=${TIMEOUT:-900} rows mut-$m 30 > "$D/mut-$m.rows"; ROWK=$ROWS
 			# a row that ran out of time shows nothing about the mutant
 			if grep -q "FAIL:exit=124" "$D/mut-$m.rows"; then echo "$m TIMEOUT, not judged"; bad=1

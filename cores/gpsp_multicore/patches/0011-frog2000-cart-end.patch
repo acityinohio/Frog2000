@@ -1,0 +1,108 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000: -DFROGOS_CART_END, what a read behind the end of the cartridge gives.
+
+Nothing answers there, and the bus still holds the address: every halfword is
+its own address halved (GBATEK, "GBA Unpredictable Things").  gpSP does that
+for single reads that go through its slow path, but it also put the ROM into
+the read map again and again, so that nearly every read found the start of the
+game instead.  Super Mario Advance 4 looks there after its title picture, took
+what it found for data and never came back: a still picture with a short piece
+of sound that repeats.
+
+With the define a ROM is in the map once, and four pages with the pattern of
+the bus (it repeats every 128 KiB) follow it.  A 1 MiB ROM is repeated as
+before: the NES Classics look for that.  Region 0Dh stays out of the map
+behind the ROM as before, because an EEPROM may answer there.
+
+libretro/gpsp repaired the same fault on 2026-12-25 (commit 6bf7f48a); this is
+that idea, written for the older code of this core.
+
+Only a program that reads behind the end of its ROM can see the difference.
+States do not hold the map: an old state loads as before.
+
+--- a/gba_memory.c
++++ b/gba_memory.c
+@@ -2490,6 +2490,38 @@
+   }                                                                           \
+ }
+ 
++#ifdef FROGOS_CART_END
++/* Behind the end of the ROM nothing answers and the bus still holds the
++   address: every halfword is its own address halved (GBATEK "GBA Unpredictable
++   Things").  That repeats every 128 KiB, so four pages serve the whole range.
++   A 1 MiB ROM stays repeated (the NES Classics look for that), and region 0Dh
++   stays unmapped, an EEPROM may answer there. */
++#define gamepak_mirror_blocks()                                               \
++  ((gamepak_size >> 15) == 32 ? 32 : 1024)
++
++static u8 gamepak_open_bus[4][32 * 1024];
++
++static void map_gamepak_open_bus(u32 rom_blocks)
++{
++  u32 i, j;
++  if (rom_blocks == 32)
++    return;
++  for (i = 0; i < 4; i++)
++    for (j = 0; j < 32 * 1024; j += 2)
++      address16(gamepak_open_bus[i], j) = eswap16((u16)((i << 14) + (j >> 1)));
++  for (i = rom_blocks; i < 1024; i++)
++  {
++    memory_map_read[(0x8000000 / (32 * 1024)) + i] = gamepak_open_bus[i & 3];
++    memory_map_read[(0xA000000 / (32 * 1024)) + i] = gamepak_open_bus[i & 3];
++    if (i < 512)
++      memory_map_read[(0xC000000 / (32 * 1024)) + i] = gamepak_open_bus[i & 3];
++  }
++}
++#else
++#define gamepak_mirror_blocks() (gamepak_size >> 15)
++#define map_gamepak_open_bus(rom_blocks)
++#endif
++
+ #define map_region(type, start, end, mirror_blocks, region)                   \
+   for(map_offset = (start) / 0x8000; map_offset <                             \
+    ((end) / 0x8000); map_offset++)                                            \
+@@ -2538,7 +2570,7 @@
+   // We unmap the ROM page if it was mapped, ensure we do not access it
+   // without triggering a "page fault"
+   if (phyrom >= 0) {
+-    map_rom_entry(read, phyrom, NULL, gamepak_size >> 15);
++    map_rom_entry(read, phyrom, NULL, gamepak_mirror_blocks());
+   }
+ 
+   return ret;
+@@ -2547,7 +2579,12 @@
+ u8 *load_gamepak_page(u32 physical_index)
+ {
+   if(physical_index >= (gamepak_size >> 15))
++#ifdef FROGOS_CART_END
++    return gamepak_mirror_blocks() == 32 ? &gamepak_buffers[0][0] :
++     gamepak_open_bus[physical_index & 3];
++#else
+     return &gamepak_buffers[0][0];
++#endif
+ 
+   u32 entry = evict_gamepak_page();
+   u32 block_idx = entry / 32;
+@@ -2561,7 +2598,7 @@
+   filestream_read(gamepak_file_large, swap_location, (32 * 1024));
+ 
+   // Map it to the read handlers now
+-  map_rom_entry(read, physical_index, swap_location, gamepak_size >> 15);
++  map_rom_entry(read, physical_index, swap_location, gamepak_mirror_blocks());
+ 
+   // If RTC is active page the RTC register bytes so they can be read
+   if ((rtc_state != RTC_DISABLED) && (physical_index == 0)) {
+@@ -2896,9 +2933,10 @@
+         u32 entry = evict_gamepak_page();
+         gamepak_blk_queue[entry].phy_rom = phyn;
+         // Map it to the read handlers now
+-        map_rom_entry(read, phyn, blkptr, rom_blocks);
++        map_rom_entry(read, phyn, blkptr, gamepak_mirror_blocks());
+       }
+     } 
++    map_gamepak_open_bus(rom_blocks);
+ 
+     return 0;
+   }

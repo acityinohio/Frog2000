@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: MIT
+#
+# strict.txt: which of our Super NES programs do something that a console does
+# not allow, and what.  strict.sh fails when a program breaks a rule that is not
+# named here for it, and when one is named that it does not break any more.
+#
+# Every program without a line here keeps to the public descriptions (Fullsnes,
+# the SNESdev and SnesLab wikis) as far as strict.c looks: every core that
+# follows them must run it.  The programs below are only for the core in this
+# directory.  They compare two ways of the same core, and that works also with
+# things that a console refuses.  Another core may give other pictures there and
+# still be right.
+#
+# RULES.  Capital letter: a description forbids it.  Small letter: the
+# descriptions leave open what happens.  x: allowed, but this core gets it wrong.
+#
+# Super FX
+rule G1  the main CPU, its DMA or HDMA uses the cartridge's ROM while the chip has it (GO and RON): it reads fixed bytes, and fixed vectors
+rule G2  the same with the cartridge's RAM (GO and RAN)
+rule G3  the main CPU writes a register that is read-only for it (the bank registers ROMBR and RAMBR, ...) or reads a write-only one
+rule G4  the main CPU uses another register than SFR, SCMR and VCR while the chip works
+rule G5  the chip uses ROM or RAM before one of its programs has set the bank (ROMB, RAMB)
+rule G6  a bank that does not exist
+rule G7  STOP without a NOP behind it
+rule G8  STOP with dots still in the pixel cache (no RPIX)
+rule G9  STOP less than two cycles after a RAM write
+rule G10 CACHE too soon after R14 was changed
+rule G11 old program in the code cache: bank or RAM changed, cache not emptied
+rule G12 FMULT with R4 as its destination
+rule G13 a byte from ROM without R14 set after ROMB
+rule G15 fast multiplication and 21 MHz together
+rule G16 another screen mode while the chip works
+rule g2  the cartridge's RAM with RAN still set, the chip at rest
+rule g3  a mirror of the registers
+rule g8  a RAM read where a dot may still wait in the pixel cache
+rule g12 LMULT with R4 as its destination
+rule g14 SBK without a load since the last dot
+rule g17 PLOT, COLOR or GETC without CMODE in the same job
+rule g18 PLOT without COLOR or GETC in the same job
+rule g20 a register that was never written
+rule g21 the main CPU stops the chip
+rule g22 started by the GO bit instead of R15
+rule g23 started without ROM or RAM (RON, RAN): it waits, here for a whole frame
+rule g24 the lower half of a bank below 40: a mirror of the ROM in one description, nothing in another
+rule g25 a RAM read while the last write may still be under way: nobody says whether the chip waits
+# strict.c works out every instruction a second time by itself, from the opcode
+# tables of Fullsnes.  This core is other than they say, and stays so (it is
+# bit-exact to its original), in five places: RPIX puts the dot into R0 also
+# after TO, and leaves S and Z alone; ALT1 to ALT3 between WITH and TO or FROM
+# undo the MOVE; "colour 0 is not plotted" looks at four bits also with 4
+# colours, and with 256 colours at eight bits only in OBJ mode; ROMB drops bit 7.
+# (It also moves a screen that would reach beyond the RAM.)
+rule x1  this core computes something else here than the description: its picture is no measure
+# SA-1
+rule S1  a write to I-RAM that $2229 (main CPU) or $222A (SA-1) keeps shut; both are shut after a reset
+rule S2  a write to BW-RAM that $2226 or $2227 keeps shut; the same
+rule S3  a register of the other processor, or read instead of write
+rule S4  the result of the arithmetic before it is ready (five cycles)
+rule S5  the SA-1 uses an address where it has nothing: work RAM, the picture's registers, ...
+rule s2  a write in the area that $2228 protects
+# DSP-1
+rule D1  a bank where the chip is not on such a cartridge
+rule D2  a byte or word without waiting for bit 7 of the status
+rule D3  a write to the status
+rule d4  the raster command (0A): nobody says how its lines follow each other, or what ends them
+# The console
+rule C1  the opcode STP ($DB): the processor stops until a reset
+rule c2  the opcode WDM ($42), which is reserved and does nothing
+rule c3  a read where nothing answers, or of a register that can only be written: it gives what was on the bus last
+rule P1  VRAM while the picture is on
+rule P2  OAM while the picture is on
+rule P3  CGRAM while the picture is on
+rule P4  a DMA to one of them that lasts longer than the vertical blank
+rule p3  CGRAM by HDMA: it depends on the cycle whether that works
+rule J1  the pads while the console reads them ($4212 bit 0)
+# The program itself
+rule E1  its chip never worked, or stopped working
+rule E2  no picture, or none at the end: it shows nothing that could be compared
+rule E3  on a slower machine it shows other pictures, and not only the same ones later
+rule E4  and it does not write the same bytes to the colour registers, $2122 and $2132, either
+# RAM that nobody has written since power-on
+rule n3  the cartridge's RAM
+rule n4  the SA-1's I-RAM
+# Every core must run these, too, but a comparison of pictures says nothing about
+# them.  E2: no picture on purpose; somebody listens (softreset), counts the
+# instructions or compares the traces.  E3: a colour says how far a loop is and
+# what it has worked out so far, so a faster core shows another one in the same
+# picture; the bytes that go to $2122 and $2132 are the same everywhere.  E4: not
+# even those; the program shows how often something fell between two others.
+but spcsync-*    E2
+but softreset-*  E2
+but gsu_alu      E2
+but gsu_plot     E2
+but gsustate     E3
+but gsuslice     E3
+but gsuprefix    E3
+but dsp1state    E3
+but spckeyon     E3
+but sramexec     E3
+but sramtop      E3
+but jit-high     E3
+but jit-wrap     E3
+but jit-ramcode  E3
+but jit-top      E3
+but jit-alu      E3
+but jit-cheat    E3
+but sa1idle-*    E3 E4
+but hdmaport-v4  E3 E4
+
+# (strict.c also names n1, n2 and n5: picture registers and work RAM that nobody
+# has written.  strict.sh -v shows them; they are no fault here.)
+
+# PROGRAM(S)      BREAK           (the first line that names a program counts)
+
+# The two opcodes by which this core skips the waiting loops of some games
+speedhack         C1 c2
+
+# Written for patches of this core: they change the picture in the middle of it, on purpose
+flushdefer-v3     P2 P3
+flushdefer-v[45]  P1 P3
+flushdefer-v*     P1 P2 P3
+fixedcolour-v*    P1 P2 P3
+winseg-v*         P1 P2 P3
+vramdma-v*        P1
+dmaedge-v*        P1 P3 P4
+rtotest           P2 P3
+ioloop-vram       P1
+waitloop-v13      P3 J1
+waitloop-v*       P3
+waitfuzz-1        P1 P2 P3 p3 c3
+waitfuzz-*        P3
+ppufuzz-1         P1 P2 P3 p3 c3
+ppufuzz-*         P1 P2 P3 p3
+ppumix-*          P1 P2 P3 P4
+journal-2-over    P1 P2 P3 p3 c3 E2
+journal-*-over    P1 P2 P3 c3
+journal-*         P1 P2 P3 p3 c3
+hdmafx-*-irq      P1 P2 P3 p3 c2 c3   # c2: a title two letters too long moves its code by two bytes; the two in front of it do no harm
+hdmafx-*          p3 c2 c3
+
+# Random code for the main CPU: it also reads where nothing is, and work RAM that nobody has written, and shows what it got
+cputorture-*      c3 E2
+fuzz-3            c3 E2           # it switches the picture off itself, in the first frame
+fuzz-4            P1 c3
+fuzz-7            P2 P3 c3
+fuzz-*            c3
+
+# The sound ports at any moment: a sum of what the two processors found there, so every cycle counts.  In the variant 2 the SPC700 stops
+# for good after a while, and what this core answers then is random
+spcfuzz-*         E3 E4
+
+# Save states: what this core keps between two jobs of a chip, although the descriptions do not promise it
+gsustale          G1 G3 G5 G6 G7 G8 G9 P3 g2 g14 g17 g18 g20 g25 n3
+dsp1raster        d4
+
+# The Super FX translator: random programs, and programs that write over themselves or read what they have just written
+jit-edge          g25
+jit-span          G7 G8 G11 x1
+jit-fill          G7 G11 g17 x1
+jit-memo          g17 x1
+jit-thrash        g8 g14 g17 g18 g25 x1
+jit-fuzz-1        G10 G13 g14 g17 g18 g24 g25 x1
+jit-fuzz-2        g14 g17 g18 g24 g25 x1
+jit-fuzz-4        G13 g14 g17 g18 g24 g25 x1
+jit-fuzz-5        G6 G13 g17 g18 g24 g25 x1
+jit-fuzz-*        G6 G13 g14 g17 g18 g24 g25 x1
+jit-budget-2      G6 G10 G12 G13 g14 g17 g18 g21 g24 g25 x1
+jit-budget-3      G7 G13 g14 g17 g18 g21 g24 g25 x1
+jit-budget-4      G6 G7 G8 G12 G13 g14 g17 g18 g21 g24 g25 x1
+jit-budget-5      G7 g8 g14 g17 g18 g21 g24 g25 x1
+jit-budget-6      G7 G8 G13 g14 g17 g18 g21 g24 g25 x1
+jit-budget-7      G8 G13 g14 g17 g18 g21 g24 g25 x1
+jit-rand-33       G10 g14 g17 g18 g21 g24 g25 x1
+jit-rand-34       G6 G10 g14 g17 g18 g21 g24 g25 x1

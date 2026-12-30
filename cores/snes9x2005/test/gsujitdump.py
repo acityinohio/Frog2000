@@ -28,7 +28,8 @@ for path in sys.argv[1:]:
     while p < len(d):
         a, n = struct.unpack_from('<II', d, p); p += 8
         w = struct.unpack_from('<%dI' % (n // 4), d, p); p += n
-        if a & 0xfff == 0: st['other_ranges'] += 1; continue      # frogbench's own start-up flush of whole mappings
+        if a & 0xfff == 0 and not base < a < end:                 # frogbench's own start-up flush of whole mappings
+            st['other_ranges'] += 1; continue                     # (inside the code area it is a build that begins on a page)
         if w[0] == 0x03e00008:          # self-test: the whole code area, jr ra ; li v0,I at the start and li v0,I + 2 at the end
             i = w[1] & 0xffff
             ok = n >= 4096 and i in (1, 2) and w[1] == 0x24020000 + i and w[-2] == 0x03e00008 and w[-1] == 0x24020002 + i
