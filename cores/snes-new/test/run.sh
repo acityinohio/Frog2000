@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 #
 # test/run.sh [PETERLEMON [SINGLESTEP [SINGLESTEP-SPC]]]: builds the simple version for this computer and tests it,
-# and the fast painter and the fast sound beside the simple ones.
+# and the fast painter and the fast sound beside the simple ones; and the SA-1 (sa1.sh).
 #
 #   PETERLEMON   a clone of github.com/PeterLemon/SNES: its 23 programs for the 65816 must write "PASS" 977 times,
 #                its 7 programs for the SPC700 70 times, and its picture programs must look like the author's PNGs
@@ -45,6 +45,7 @@ bad=0
 OUT=$OUT sh "$HERE/test/dsp1.sh" 8000 || bad=1
 if [ -f "$LRINC/libretro.h" ]; then { "$OUT/interface-test" && "$OUT/interface-fast" && "$OUT/chips-names" && "$OUT/chips-test"; } || bad=1
 else echo "interface: skipped, no libretro.h in $LRINC (sh cores/snes-new/build.sh gets it)"; fi
+PART=$([ -f "$LRINC/libretro.h" ] || echo host) sh "$HERE/test/sa1.sh" || bad=1	# the SA-1, half of it on the console's processor
 if [ -n "${1:-}" ]; then
 	export OUT
 	# with the compiler's checks only a little: they make each stop of the sound side slow

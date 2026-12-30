@@ -7,9 +7,10 @@ Nothing answers there, and the bus still holds the address: every halfword is
 its own address halved (GBATEK, "GBA Unpredictable Things").  gpSP does that
 for single reads that go through its slow path, but it also put the ROM into
 the read map again and again, so that nearly every read found the start of the
-game instead.  Super Mario Advance 4 looks there after its title picture, took
-what it found for data and never came back: a still picture with a short piece
-of sound that repeats.
+game instead.  A program that looks there took what it found for data.
+
+It was found with an incomplete copy of a game, which looked for its missing
+half and never came back.  No whole game is known that needs this.
 
 With the define a ROM is in the map once, and four pages with the pattern of
 the bus (it repeats every 128 KiB) follow it.  A 1 MiB ROM is repeated as

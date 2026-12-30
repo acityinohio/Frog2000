@@ -67,7 +67,7 @@ identical to the build without the patch).
 | `0008-frog2000-merge-runs` | P5.1 | `FROGOS_MERGE_RUNS` (**on**, round 4 perf pass 4) | `merge_blend` / `merge_brightness` store the previous pixel's output for a source word equal to the previous one (the output is a pure function of the word and of the call's constants). No sentinel: the kept word starts as the complement of the first. `FROGOS_MERGE_RUNS_SELFTEST` computes every pixel anyway and aborts on a difference. See "Round 4, performance pass 4". |
 | `0009-frog2000-bios-read` | | `FROGOS_BIOS_READ` (**on**) | A program outside the BIOS that reads it gets the last word the BIOS fetched: one after the start, one in an interrupt handler, one after an interrupt, one after a SWI. The base sets the last two too early, so a SWI in an interrupt handler left the wrong one, and Super Mario Advance crashed when "Mario Bros." was chosen. Not bit-exact for a program that reads the BIOS; see "Gates". |
 | `0010-frog2000-fade-line` | | `FROGOS_FADE_LINE` (**on**) | A fade (the picture gets brighter or darker) wrote the palette numbers of each line into the picture and read them back from there. The console brings no line into the data cache when it is written, so they came back from memory. Now they are in a line of their own that stays in the cache. Same pixels. |
-| `0011-frog2000-cart-end` | | `FROGOS_CART_END` (**on**) | A read behind the end of the cartridge gives the address that is still on the bus, as on a GBA, not the start of the ROM again.  Super Mario Advance 4 stopped after its title without it.  A 1 MiB ROM is still repeated (the NES Classics look for that).  Not bit-exact for a program that reads there; see "Behind the end of the cartridge". |
+| `0011-frog2000-cart-end` | | `FROGOS_CART_END` (**on**) | A read behind the end of the cartridge gives the address that is still on the bus, as on a GBA, not the start of the ROM again.  A 1 MiB ROM is still repeated (the NES Classics look for that).  Not bit-exact for a program that reads there; see "Behind the end of the cartridge". |
 | `0012-frog2000-direct-sound` | | `FROGOS_DIRECT_SOUND` (**on**) | Sampled sound at its full level (a missing pair of brackets in the handheld fork shifted the sample itself away), and square and noise channels that start with volume 0 run.  Only sound changes; see "The level of the sound". |
 
 Not done: **G4** (translator at `-O2 -fno-jump-tables`): bit-exact but not
@@ -324,7 +324,6 @@ console, and the model's I-miss term is its least certain one):
 | Final Fantasy 5 Advance | 17.3 | 13.5 |
 | Tactics Ogre | 16.8 | 13.8 |
 | Tony Hawk's Pro Skater 2 | 16.6 | 15.6 |
-| Super Mario Advance 4 | 16.2 | 14.5 |
 
 Scenes over 16.6 ms: 14 of 90 before, 4 now (Puzzle Fighter and Final Fantasy 6);
 of the new ones 6 of 46 before, 2 now.
@@ -348,9 +347,9 @@ before in all 48 (Super Mario Advance only up to its crash in frame 448, issue
 `-DFROGOS_CART_END` (patch 0011) is in the default `FROG2000_DEFS`.  On a GBA
 nothing answers behind the end of the ROM and the bus still holds the address:
 every halfword is its own address halved (GBATEK, "GBA Unpredictable Things").
-The base repeated the ROM there.  Super Mario Advance 4 reads there after its
-title; with the base it stops for good at frame 650 or so, with a short piece
-of sound that repeats, on a console and on the model.  libretro/gpsp had the
+The base repeated the ROM there.  It was found with an incomplete copy of a
+game, which looked for its missing half and stopped for good.  No whole game
+is known that needs the patch.  libretro/gpsp had the
 same fault until 2026-12-25 (6bf7f48a).  Region 0Dh is as before: gpSP answers
 there as an EEPROM would.
 
@@ -381,8 +380,6 @@ and 1 right with the old code; mutants `ds-brackets`, `ds-step`, `ds-right`,
 
 - 46 commercial games, 3000 frames from power-on with random buttons: the same
   pictures with 0012 as without it in all 46, and no still picture that stays.
-  Super Mario Advance 4 runs on into its demonstration, and with a script of
-  buttons through its menus, the map and into the first level (5400 frames).
 - Cost, from the model: 600 frames of the same 46 games, mean 5.37 to 5.39 ms a
   frame (+0.4 %, the most +3.0 % in a game of 4.4 ms): the channels with volume
   0 are drawn now.
