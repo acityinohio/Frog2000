@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """sramtop.py OUT.sfc: a 32 KiB LoROM with 128 KiB of battery RAM that writes and reads back 8 KiB of it once a frame; the
-sum becomes the backdrop colour.  For test/guard.sh: the core reports all 128 KiB to the frontend, and test/snesshot.c fills
+sum becomes the fixed colour (a grey backdrop).  For test/guard.sh: the core reports all 128 KiB to the frontend, and test/snesshot.c fills
 them at the end (SNES_SAVERAM), so a block too small for them shows.  (A game cannot reach the upper half: upstream's SRAMMask
 is 16 bits wide.)"""
 import sys
@@ -9,6 +9,10 @@ import sys
 c = bytes((
     0x78, 0x18, 0xfb,              # sei; clc; xce
     0xc2, 0x10, 0xe2, 0x20,        # rep #$10; sep #$20
+    0xa9, 0x80, 0x8d, 0x00, 0x21,  # lda #$80; sta $2100
+    0x9c, 0x2c, 0x21, 0x9c, 0x2d, 0x21, 0x9c, 0x30, 0x21,   # stz $212c, $212d, $2130: no layer
+    0x9c, 0x21, 0x21, 0x9c, 0x22, 0x21, 0x9c, 0x22, 0x21,   # stz $2121, $2122 twice: colour 0 black
+    0xa9, 0x20, 0x8d, 0x31, 0x21,  # lda #$20; sta $2131: plus the fixed colour
     0xa9, 0x0f, 0x8d, 0x00, 0x21,  # lda #$0f; sta $2100
     0x64, 0x10, 0x64, 0x11,        # stz $10; stz $11
     # frame:
@@ -20,15 +24,13 @@ c = bytes((
     0x65, 0x11, 0x85, 0x11,        # adc $11; sta $11
     0xe8, 0xe0, 0x00, 0x80,        # inx; cpx #$8000
     0xd0, 0xeb,                    # bne byte
-    0x9c, 0x21, 0x21,              # stz $2121
-    0xa5, 0x11, 0x8d, 0x22, 0x21,  # lda $11; sta $2122
-    0x8d, 0x22, 0x21,              # sta $2122
+    0xa5, 0x11, 0x09, 0xe0, 0x8d, 0x32, 0x21,   # lda $11; ora #$e0; sta $2132
     0xe6, 0x10,                    # inc $10
     0xad, 0x12, 0x42, 0x30, 0xfb,  # wait for the end of vblank
     0xad, 0x12, 0x42, 0x10, 0xfb,  # and for the next one
-    0x80, 0xcf,                    # bra frame
+    0x80, 0xd3,                    # bra frame
 ))
-assert c[-1] == (16 - len(c)) & 0xff and c[39] == (19 - 40) & 0xff   # the two loops
+assert c[-1] == (44 - len(c)) & 0xff and c[67] == (47 - 68) & 0xff   # the two loops
 rom = bytearray(0x8000)
 rom[:len(c)] = c
 rom[0x7fc0:0x7fd5] = b'FROG2000 SRAMTOP'.ljust(21)

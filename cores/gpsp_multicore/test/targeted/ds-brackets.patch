@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/dsound.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0012: without its brackets, as in the handheld fork.
+
+--- a/sound.c
++++ b/sound.c
+@@ -59,7 +59,7 @@
+    itself was shifted away. */
+ static inline s32 frogos_ds_mix(s32 from, s32 to, fixed8_24 at)
+ {
+-  return from + (((to - from) * (s32)(at >> 8)) >> 16);
++  return from + ((to - from) * (s32)(at >> 16)) >> 8;
+ }
+ #endif
+ 
