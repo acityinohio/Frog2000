@@ -316,6 +316,9 @@ c = Code(0x8000)
 NOTES, WHERE, SEEN, SHOWN = 0x4000, 0x40, 0x42, 0x44
 fast = rnd.random() < .5                # it runs in bank 80, which 2222 moves
 stripes = rnd.random() < .3             # HDMA writes a byte of WRAM in each line, from 0050 on
+more = random.Random(~int(sys.argv[1])) # apart from the others, which stay as they were
+colours = more.random() < .5            # HDMA takes a colour in each line, some lines from WRAM, some from what the chip changes
+alone = colours and more.random() < .6  # and mostly no interrupt of the chip can end a wait
 def note(c):
     c(0x08); m, x = c.m, c.x
     c.width(0, 0); c(0xda, 0x48); c.a24(0xaf, WHERE); c(0xaa, 0x68); c.a24(0x9f, 0x7e0000 + NOTES)
@@ -325,6 +328,7 @@ def note(c):
 def ask(c):
     l, k = 'a%d' % c.new(), pick((0, 1, 2, 3, 4, 5, 6, 6, 7) + (8, 8, 8, 8) * stripes); a = 0x3000 + pick((PROGRESS, PROGRESS, HASH, FRAMES))
     c.width(1, c.x)
+    if alone and more.random() < .8: c.put(0x2201, 0)
     if k <= 1: c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
     elif k == 2: c.width(0, c.x); c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
     elif k <= 4:                        # two places
@@ -386,7 +390,9 @@ for r, v in ((0x2100, 15), (0x2115, 0x80), (0x212c, 1), (0x2226, 0x80), (0x2228,
              (0x2201, 0xa0), (0x2202, 0xa0), (0x2200, 0), (0x4200, 0x81 if rnd.random() < .5 else 0x80), (0x420d, some(0, 1))): c.put(r, v)
 if stripes:
     for i, v in enumerate((0, 0x80, 0, 0xfa, 0)): c.put(0x4330 + i, v)
-    c.put(0x420c, 8)
+if colours:
+    for i, v in ((0, 0x40), (1, 0x22), (2, 0), (3, 0xfc), (4, 0), (7, 0)): c.put(0x4340 + i, v)
+if stripes or colours: c.put(0x420c, 8 * stripes + 16 * colours)
 c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)
 c.label('again')
@@ -426,6 +432,12 @@ rom[0x8000:0x8000 + len(chip_code)] = chip_code
 at(0xfd00, lambda k: k(0x5c, 0, 0x80, 0xc0 if high else 1))
 at(0xfd80, own_nmi); at(0xfdc0, own_irq); at(0xfe00, nmi); at(0xfe80, irq)
 rom[0x7a00:0x7be1] = bytes(sum(([1, some(1, 255)] for _ in range(240)), [])) + b'\0'
+table, lines = b'', 0
+while lines < 240:
+    n = more.randint(4, 40)
+    where = more.choice((0x40, 0x40, 0x40, 0x3000 + PROGRESS, 0x3000 + HASH, 0x6010)) if lines else 0x40
+    table += bytes((0x80 | n, where & 255, where >> 8)); lines += n
+rom[0x7c00:0x7c01 + len(table)] = table + b'\0'
 rom[0x7fb0:0x8000] = bytes(0x50)
 rom[0x7fc0:0x7fd5] = b'RANDOM SA-1 PROGRAM  '
 rom[0x7fd5:0x7fe0] = bytes([0x23, 0x35, 11, ram, 1, 0, 0, 255, 255, 0, 0])

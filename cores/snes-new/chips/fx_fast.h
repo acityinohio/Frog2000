@@ -10,6 +10,7 @@
  *   memory, and paid for: where nothing of that is left, which is nearly always, x.fill is NULL.
  * - fx_mips.S does what is there often; it uses the same tables, and calls one() for the rest.
  */
+#include <stdlib.h>
 #include "fx_codes.h"
 
 typedef struct {
@@ -36,12 +37,12 @@ void fx_mips(struct slice *x, fx_t *state, int (*one)(unsigned what));
 
 enum { BOTH = 64, MADE = 4096 };			/* Yoshi's Island makes 113 anew in a picture with 1024, and 2 with 4096 */
 _Static_assert(MADE >= 0x10000 / 16, "code of one bank would push out other code of it, and x.line would still point there");
-static struct made {
+static struct made {			/* 1.5 MiB, only with such a cartridge */
 	uint32_t from;			/* the 16 bytes that begin so far into the ROM, + 1 */
 	uint8_t real[28];		/* for DO_then: what it is apart from R14 and R15 */
 	ready_t e[17];			/* what needs the next 16 bytes is DO_cross; the last one is DO_line_end */
 	ready_t full[16 + LONGEST_ONE + 1];	/* as if they were there; the last ones are DO_crossed */
-} made[MADE] __attribute__((aligned(32)));
+} *made;
 _Static_assert(sizeof(struct made) == 384 && offsetof(struct made, e) == 32 && offsetof(struct made, full) == 32 + 136, "fx_mips.S counts on it");
 static uint32_t high_mask;		/* for addresses in a bank from 40h on; 0: the ROM is of a size that is not known here */
 
@@ -384,15 +385,15 @@ static int between(void)
 	return fx.from | fx.to | fx.alt | fx.with | fx.late || fx.r[15] != (uint16_t)(fx.at + 1) || fx.pipe != there(fx.at);
 }
 static int not_here(void) { return between() || !usual() || (x.strange && inside(fx.at)); }
-/* step() until the fast version can go on; 1: the slice is over.  When ANYWHERE is near, it does not go on: 16 bytes last
- * no longer than half of that, and from the end of the slice on each DO_cross comes here */
+/* step() until the fast version can go on; 1: the slice is over.  A quarter of the way to ANYWHERE it does not go on any
+ * more: from the end of the slice on each DO_cross comes here but for those in the cache, and that takes less than the rest */
 static int slowly(int32_t cycles)
 {
 	do {
 		step();
 		if (fx.ended || (now >= cycles && (stop_here() || now >= cycles + ANYWHERE)))
 			return 1;
-	} while (not_here() || now >= cycles + ANYWHERE / 2);
+	} while (not_here() || now >= cycles + ANYWHERE / 4);
 	return 0;
 }
 
@@ -1201,8 +1202,11 @@ static void fast_begin(void)
 	for (unsigned c = 0; c < 16; c++)
 		for (unsigned p = 0; p < 4; p++)
 			spread_low[0][c][p] = c >> p & 1, spread_low[1][c][p] = p < 2 ? c >> p & 1 : 0;
-	memset(made, 0, sizeof(made));
-	high_mask = (uintptr_t)cart.rom & 3 ? 0 : cart.size == 0x8000 ? 0x7fff : cart.size & 0xffff ? 0 : 0xffff;
+	if (!made && (made = calloc(1, sizeof(*made) * MADE + 31)))
+		made = (struct made *)(void *)(((uintptr_t)made + 31) & ~(uintptr_t)31);
+	if (made)
+		memset(made, 0, sizeof(*made) * MADE);
+	high_mask = !made || (uintptr_t)cart.rom & 3 ? 0 : cart.size == 0x8000 ? 0x7fff : cart.size & 0xffff ? 0 : 0xffff;
 	for (unsigned i = 1; i <= LONGEST_ONE; i++)
 		x.landing[i].go = GO(i == 1 ? DO_landed : DO_landed_more), x.asked[i].go = GO(DO_asked);
 	for (unsigned i = 0; i < 128; i++) {

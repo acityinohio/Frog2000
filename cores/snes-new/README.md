@@ -168,7 +168,7 @@ A first try to do more of the 65816's instructions beside HDMA in assembly gave 
 
 **How it was checked**, on the console's processor in qemu, not on a console:
 
-- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, also in loops that allow interrupts only for a moment, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. More than 1,000 programs, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. 57 planted mistakes are all found.
+- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, also in loops that allow interrupts only for a moment, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. More than 1,000 programs, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. 58 planted mistakes are all found.
 - `test/gate.sh`, `test/cpu_mips.sh` and `test/both.sh`, as above and below.
 - 40 commercial games, which are not in the repository, and 28 free ones ran for 1,500 pictures with buttons pressed on a computer, where the simple version before this work, the simple one now and the fast painter and sound gave the same. The fast core with the assembly, in the order of `places.txt`, ran the 40 for 100 pictures in qemu: the same. After issue 120 all of this was done again.
 
@@ -309,7 +309,7 @@ The Super FX is a processor of its own that also draws dots. Its programs are in
 
 **Time.** A job of the chip takes as long as in the descriptions, while the 65816 goes on beside it. To the core this is work in one piece: the chip runs ahead of the 65816, for up to 64 lines, and then waits until the machine has come to the same clock. In between nobody can see what it did: the 65816 has neither memory while the chip runs, and only asks whether it is done. If the 65816 takes a memory away in the middle of the work, which Star Fox does in every picture, the chip begins as much later again as it was ahead.
 
-**The fast version.** `chips/fx_fast.h` makes 16 bytes of the program ready at a time and keeps that, up to 64 KiB of programs; it is not in a state. `chips/fx_mips.S` is the loop over it, in assembly. No code is made at run time. What is rare is left to the simple version, which stays the judge.
+**The fast version.** `chips/fx_fast.h` makes 16 bytes of the program ready at a time and keeps that, up to 64 KiB of programs. For that it takes 1.5 MiB of memory, only when the cartridge has the chip; if there is no room, the simple version does everything. It is not in a state. `chips/fx_mips.S` is the loop over it, in assembly. No code is made at run time. What is rare is left to the simple version, which stays the judge.
 
 What it costs, from the model, not measured on a console; ms a picture, mean of 30 pictures, with buttons pressed (`test/cost.py --frames 60`):
 
@@ -328,10 +328,10 @@ What it costs, from the model, not measured on a console; ms a picture, mean of 
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
-- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written and memories taken away in between: all registers, flags, memories and clocks are the same. NUMBERS The same test asks both versions nearly 300 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. And 26 small programs without an end, 25 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle.
+- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written and memories taken away in between: all registers, flags, memories and clocks are the same. NUMBERS The same test asks both versions nearly 300 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. And 27 small programs without an end, 25 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle.
 - The 58 programs for this chip in [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only on a computer, in both C versions. 54 draw the picture that comes with them, as they are; for the other four `test/fx.py` says what it changes, and why.
 - `test/rows.sh`: the eight of our own programs for the chip that every core must show. The chip draws the same as in the present core in all of them, also in 1,000 pictures; in `c-poly1`, `c-poly2` and `c-spin2` nine pictures differ, only in dots of sprites (issue 144).
-- `test/fx_mutants.sh`: 160 planted mistakes are all found.
+- `test/fx_mutants.sh`: 164 planted mistakes are all found.
 - Both games, which are not in the repository, with buttons pressed: 4,600 pictures with the fast core on the console's processor and with the simple one on a computer. Every picture, the sound, the memories and a state are the same.
 
 **Beside the present core**, from power on, 300 pictures: in Star Fox 105 pictures differ, in Yoshi's Island 14, because scenes begin at other moments: in the present core a job of the chip takes no time. The music of Star Fox begins later for the same reason, and is as loud as there (within 1 dB). The battery memory is as big as there.

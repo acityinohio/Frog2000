@@ -609,8 +609,9 @@ static int blocked(void)
 /* May the work be interrupted here?  Behind a jump, where the cache was emptied, or where 16 bytes begin that are not in it */
 static int stop_here(void) { return jumped || (inside(fx.at) ? !fx.lines : !(fx.at & 15)); }
 /* But a program in which this never comes, because it never jumps and always goes over the end of 16 bytes in the middle
- * of an instruction, stops anywhere after so many cycles more */
-enum { ANYWHERE = 8192 };
+ * of an instruction, stops anywhere after so many cycles more.  In the cache alone nothing lasts as long: 512 bytes without
+ * a jump are over in 23,000 cycles, also when each two of them send a row of 256 colours to the RAM and the lines are new */
+enum { ANYWHERE = 32768 };
 
 #ifdef CPU_ASM
 #define FX_MIPS

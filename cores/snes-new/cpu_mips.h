@@ -457,6 +457,20 @@ static int hdma_plain(unsigned on, int waiting)
 			return 0;
 	return 1;
 }
+/* And it stays like that until the end of the picture, wherever the tables lead: a chip may have gone on in advance, and HDMA
+ * must not find what it has done there */
+static int hdma_apart(unsigned on)
+{
+	for (const dma_t *d = sn.dma; on; on >>= 1, d++)
+		if (on & 1) {
+			if (!hdma_from((uint32_t)d->bank << 16 | d->table, 5 * 225, 1))
+				return 0;
+			for (unsigned a = 0; d->param & 0x40 && a < 0x10000; a += 0x2000)
+				if (!hdma_from((uint32_t)d->ibank << 16 | a, 0, 1))
+					return 0;
+		}
+	return 1;
+}
 /* HDMA comes within the next instruction, and nothing else happens in this line and the next.  If the instruction is a
  * simple one, only the clock at which one of its cycles ends is wanted: HDMA is done here, and the assembly does the
  * instruction afterwards as if nothing had been, with what is over already added to its time. */
@@ -511,8 +525,8 @@ static int hdma_waits(void)
 	from_raw(&c);
 	round = round_now(&c);
 	/* not too long: HDMA would come once more in the same round.  And what 4210 says of HDMA can end it at any time, but
-	 * the sound processor must not run ahead then */
-	if (!round || round > 700 || !r->n || (r->open && r->sound))
+	 * the sound processor must not run ahead then.  Nor can the chip, if that one may end it */
+	if (!round || round > 700 || !r->n || (r->sound && (r->open || chip_said.n)) || (chip_said.n && !hdma_apart(hdma_active())))
 		return 0;
 	if (chip_said.n)
 		lines = least(lines, (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)lines * 1364) / 1364 - 2);
@@ -531,7 +545,7 @@ static int hdma_waits(void)
 			for (i = 0, n = sn.h + (sn.h < sn.refresh ? 40 : 0); n < H_HDMA; i = i + 1 < r->n ? i + 1 : 0)
 				n += r->cycle[i];
 			if (i + 1 <= r->open && i + 1 + r->idles >= r->open)
-				break;
+				return 0;	/* cycle by cycle: the assembly does not look for it at an idle cycle */
 		}
 		for (i = 0; !sn.hdma_due; i = i + 1 < r->n ? i + 1 : 0)
 			pass(r->cycle[i]);

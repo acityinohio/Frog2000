@@ -9,7 +9,8 @@
 # test/painter.sh those in the fast painter, named pnt-..., test/both.sh those in the fast sound, named snd-..., and
 # test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (50 programs).
 # test/chips.c must find those in the connection of a special chip, named chip-..., and test/programs.sh with a chip those
-# in the fast processor beside a chip, named chp-...  Those in the DSP-1, named dsp1-..., stand in test/dsp1.sh.
+# in the fast processor beside a chip, named chp-..., and test/sa1.sh those beside the SA-1, which runs ahead, named
+# sa1-... (60 programs).  Those in the DSP-1, named dsp1-..., stand in test/dsp1.sh.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -44,6 +45,13 @@ one() {		# NAME FILE SED-COMMAND
 	case $1 in prg-*|chp-*)
 		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
 		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 300 sh "$HERE/test/programs.sh" 50 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
+		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
+	case $1 in sa1-*)
+		cp -r "$HERE/chips" "$d"
+		if NEWCORE=$d OUT=$d JOBS=1 FIRST=1 PART=programs timeout 400 sh "$HERE/test/sa1.sh" 60 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
 		return 0 ;;
@@ -504,9 +512,11 @@ try prg-lines-a-cycle-less-in-each $H "$L"'s/for (; i < r->n; i++)/while (++i < 
 try prg-lines-more-than-whole-rounds $H "$L"'s/catch_up(n - n % round);/catch_up(n);/'
 try prg-lines-the-bus-is-as-ever $H "$L"'s/^		if (r->open) {/		if (0) {/'
 try prg-lines-a-byte-of-hdma-before-an-idle-cycle $H "$L"'s/ \&\& i + 1 + r->idles >= r->open)/ \&\& i + 1 == r->open)/'
+try prg-lines-and-the-assembly-does-the-idle-cycle $H "$L"'s/^				return 0;	.*/				break;/'
 try prg-lines-late-interrupt-of-the-last-one $H "$L"'s/ || (!sn.v \&\& sn.irq_h > 1350)//'
 try prg-lines-with-long-rounds $H "$L"'s/ || round > 700//'
-try prg-lines-until-the-bus-or-the-sound $H "$L"'s/ || (r->open \&\& r->sound)//'
+try prg-lines-until-the-bus-or-the-sound $H "$L"'s/ || (r->sound \&\& (r->open || chip_said.n))//'
+try sa1-lines-hdma-finds-what-is-done-in-advance $H "$L"'s/ || (chip_said.n \&\& !hdma_apart(hdma_active()))//'
 try prg-speed-of-the-pages-stays machine.c 's/^			cpu_clocks();/			;/'
 try prg-hdma-does-not-wait-for-its-clock machine.c '/the usual one: a line with HDMA/,/hdma_line(on);/s/pass((int32_t)(8 - (sn.clock \& 7)));/;/'
 try prg-hdma-at-once-to-one-port machine.c 's/ppu_write((unsigned)d->port + o\[k\], from\[i\]\[k\]);/ppu_write(d->port, from[i][k]);/'

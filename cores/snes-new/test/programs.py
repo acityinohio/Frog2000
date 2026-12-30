@@ -186,9 +186,15 @@ def ask_memory():                       # until an interrupt has written there
     k = rnd.randint(0, 6)
     if rnd.random() < .4: c(0xcb)       # then the first question comes right after an interrupt
     if rnd.random() < .15:              # long rounds, up to a whole line
-        c.width(0, 0); c.a16(0x9c, 0x30); c.a16(0x9c, 0x32); c(0xa9, 0, 0, 0xa2, 0, 0); c.a24(0x8f, a); c.label(l)
-        for _ in range(rnd.choice([5, 14, 14, 14])): c.a16(rnd.choice([0x0c, 0x1e]), 0x30)
-        c.a16(0xad, a); c.rel(0xf0, l)
+        c.width(0, 0); c.a16(0x9c, 0x30); c.a16(0x9c, 0x32); c(0xa9, 0, 0, 0xa2, 0, 0)
+        if rnd.random() < .5:           # it asks the sound processor at both ends: so all rounds of some lines are over at once
+            port = rnd.choice([0x2142, 0x2143]); c.label(l); c.a16(0xad, port)
+            for _ in range(13): c.a16(0x1e, 0x30)
+            c.a16(0xad, port); c.rel(rnd.choice([0x10, 0x30]), l)
+        else:
+            c.a24(0x8f, a); c.label(l)
+            for _ in range(rnd.choice([5, 14, 14, 14])): c.a16(rnd.choice([0x0c, 0x1e]), 0x30)
+            c.a16(0xad, a); c.rel(0xf0, l)
     elif k == 6: ask_number(l, rnd.choice([a, a, TURNED]), rnd.choice([1, 1, 2]))
     elif k == 0: c.width(c.m, c.x); read(c, 0xad, a); c.label(l); read(c, 0xcd, a); c.rel(0xf0, l)
     elif k == 1:

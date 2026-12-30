@@ -908,7 +908,7 @@ static void known(int i)
 	chip->write(0x3034, 0x70);
 	set(0x301e, 1);
 	at = sn.chip_at - sn.clock;
-	is(i, "how far it is ahead with IBT everywhere", at >= 64 * 1364 + 2 * 8192 && at < 64 * 1364 + 2 * 8192 + 20, 1);
+	is(i, "how far it is ahead with IBT everywhere", at >= 64 * 1364 + 2 * 32768 && at < 64 * 1364 + 2 * 32768 + 20, 1);
 	/* the cache has lines from bank 1, but now bank 0 is there.  IWT R15, #8010; CACHE: the byte at 8010 still comes from
 	 * bank 1, INC R3, and the next one from bank 0.  Without that it would be INC R4 */
 	fresh(i, nops, 1);
@@ -926,6 +926,24 @@ static void known(int i)
 	set(0x301e, 0x8400);
 	chip->run(sn.clock = sn.chip_at);
 	is(i, "CACHE behind a jump into an old line: R3 and R4", (uint32_t)(chip->read(0x3006) << 8 | chip->read(0x3008)), 0x200);
+	/* the same place in both banks: INC R4 in bank 0, INC R3 in bank 1.  Bank 0 runs, then bank 1, then a jump of bank 0 goes
+	 * into the line that is still from bank 1 */
+	fresh(i, nops, 1);
+	memcpy(file + 0x8000, "\x02\xd3\x00\x01", 4);
+	memcpy(file, "\x02\xd4\x00\x01", 4);
+	memcpy(file + 0x400, "\x01\xff\x01\x80\x01", 5);
+	set(0x301e, 0x8000);
+	chip->run(sn.clock = sn.chip_at);
+	chip->write(0x3030, 0);
+	chip->write(0x3034, 1);
+	set(0x3006, 0);
+	set(0x3008, 0);
+	set(0x301e, 0x8000);
+	chip->run(sn.clock = sn.chip_at);
+	chip->write(0x3034, 0);
+	set(0x301e, 0x8400);
+	chip->run(sn.clock = sn.chip_at);
+	is(i, "a jump into a line of another bank: R3 and R4", (uint32_t)(chip->read(0x3006) << 8 | chip->read(0x3008)), 0x200);
 	/* a loop without an end: 64 lines in advance, but not past the line in which a memory was taken away */
 	for (unsigned v = 0; v < 2; v++) {
 		cycles(i, (const uint8_t *)"\x05\xfe\x01", 3, 0, 0, 0x18);
@@ -981,7 +999,8 @@ static void known(int i)
 /* ---------------------------------------------------------------- slices of every length */
 
 /* What is done at once in the fast version may not go over the end of a slice, or both must do it.  So each of these runs
- * in slices of every length there is between two and three lines, but for the last one: that has no jump.  They begin at 8000, and go on for ever */
+ * in slices of every length there is between two and three lines, but for the last two, which are seldom or never at a place
+ * where a slice may end.  They begin at 8000, and go on for ever */
 static const struct { const char *what, *code; uint8_t n; } endless[] = {
 #define P(what, code) { what, code, sizeof(code) - 1 }
 	P("a jump over the end of 16 bytes", "\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x05\xef\xd3"),
@@ -1006,23 +1025,28 @@ static const struct { const char *what, *code; uint8_t n; } endless[] = {
 	P("OR for R15 into a line that is there", LINE_2_FIRST "\x1f\xb9\xc4\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
 	P("a branch with a prefix into it", LINE_2_FIRST "\x23\x05\x03\x01\x01\x01\xff\x00\x92\x01\x01\x01\x01\x01\x05\xe2\x01"),
 	P("a prefix for nothing into it", LINE_2_FIRST "\x01\x10\xd3\xff\x00\x92\xde\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
-	P("IBT everywhere", ""),
+	P("a column of dots, 500 bytes in the cache", "\x02\xa0\x35\x4e"), P("IBT everywhere", ""),
 };
 static int every_length(void)
 {
 	unsigned bad = 0;
 
 	header[16 - 3] = 3;				/* 8 KiB */
-	/* the last one has no jump, and all 16 bytes end in the middle of an instruction: that takes long, so not every length */
+	/* the last one has no jump, and all 16 bytes end in the middle of an instruction.  The one before is PLOT, INC R2 250 times
+	 * and then a jump.  Both take long, so not every length */
 	for (unsigned k = 0; k < sizeof(endless) / sizeof(endless[0]); k++) {
 		for (unsigned bank = 0; bank < ROM_SIZE; bank += 0x8000) {
 			memset(file + bank, endless[k].n ? 1 : 0xa0, 0x8000);
 			memcpy(file + bank, endless[k].code, endless[k].n);
+			for (unsigned i = 4; endless[k].n == 4 && i < 504; i++)
+				file[bank + i] = i & 1 ? 0xd2 : 0x4c;
+			if (endless[k].n == 4)
+				memcpy(file + bank + 504, "\xff\x01\x80", 3);
 			file[bank + 0x1120] = 0;
 			if (endless[k].n)
 				memcpy(file + bank + 0x1200, "\x02\xff\x00\x80\x33", 5);
 		}
-		for (unsigned h = 0; h < 2 * 1364; h += endless[k].n ? 1 : 17) {
+		for (unsigned h = 0; h < 2 * 1364; h += endless[k].n > 4 ? 1 : 17) {
 			static uint8_t was[2][STATE + SRAM_MOST];
 			uint32_t at[2] = { 0 };
 
@@ -1064,10 +1088,85 @@ static int every_length(void)
 	header[16 - 3] = 6;
 	return bad != 0;
 }
+/* ---------------------------------------------------------------- lines in any order */
+
+/* Programs in which the next line is often in the cache already when this one ends, with anything over the end: 9000 has
+ * CACHE and jumps to the first of 2 to 7 lines, each of them to another one, and the last one to 9200, which begins again */
+static void in_lines(void)
+{
+	unsigned lines = 2 + any(6), at = 0x1001 + any(3);
+	uint8_t order[7];
+
+	put = file + 0x1000;
+	put_end = put + 16 * 9;
+	while (put < put_end) {
+		unsigned r = one_in(5) ? 14 : any(14);
+
+		for (unsigned k = one_in(2) ? any(3) : 0; k--;)
+			byte(one_in(3) ? 0x3d + any(3) : (one_in(3) ? 0x10 : one_in(2) ? 0x20 : 0xb0) | (one_in(12) ? 15 : one_in(5) ? 14 : any(14)));
+		switch (any(16)) {
+		case 0: byte(0x30 | any(12)); break;
+		case 1: byte(0x40 | any(12)); break;
+		case 2: byte(0x90); break;
+		case 3: byte(0x4c); break;
+		case 4: byte(0xef); break;
+		case 5: byte(0xdf); break;
+		case 6: byte((one_in(2) ? 0xd0 : 0xe0) | r); break;
+		case 7: byte(0xa0 | r); byte(any(256)); break;
+		case 8: byte(0x3d + any(3)); byte(0xa0 | r); byte(any(256)); break;
+		case 9: byte(one_in(2) ? 0x3d + any(3) : 1); byte(0xf0 | r); byte(any(256)); byte(any(256)); break;
+		case 10: byte(0x50 + any(4) * 16 + any(16)); break;
+		case 11: byte(0x80 + any(2) * 64 + any(16)); break;
+		case 12: byte(one_in(2) ? 0x9f : 0x90 | any(8)); break;
+		case 13: byte(5 + any(11)); byte(any(3)); break;
+		case 14: byte(0x4e); byte(0x4c); break;
+		default: byte(one_in(3) ? 0x4d : 1);
+		}
+	}
+	file[0x1000] = 2;
+	for (unsigned k = 0; k < lines; k++)
+		order[k] = (uint8_t)(k + 1);
+	for (unsigned k = lines; k; k--) {
+		unsigned j = any(k), to = 0x1000 + 16 * order[j] + (one_in(3) ? any(4) : 0);
+
+		order[j] = order[k - 1];
+		if (one_in(2)) {
+			file[at] = 0xff;		/* IWT R15 */
+			file[at + 1] = (uint8_t)to;
+			file[at + 2] = (uint8_t)(to >> 8 | 0x80);
+			file[at + 3] = (uint8_t)(one_in(2) ? 1 : any(256));
+		} else {
+			file[at] = 5;			/* BRA */
+			file[at + 1] = (uint8_t)(to - (at + 2));
+			file[at + 2] = (uint8_t)(one_in(2) ? 1 : any(256));
+		}
+		at = (to & ~15u) + 4 + any(14) + 2 * one_in(3);
+	}
+	memcpy(file + at, "\xff\x00\x92\x01", 4);
+	memcpy(file + 0x1200, "\x02\xff\x00\x90\x01", 5);
+}
+static int job_in_lines(uint32_t number)
+{
+	sn.v = (uint16_t)(taken - any(4));
+	sn.h = (int32_t)any(1364);
+	out(0x3037, one_in(2) ? any(256) : 0xa0);
+	out(0x3038, any(64));
+	out(0x3039, any(2));
+	out(0x303a, 0x18 | (any(256) & 0x27));
+	for (unsigned r = 0; r < 15; r++)
+		word(0x3000 + r * 2, one_in(2) ? any(65536) : any(256));
+	word(0x301e, 0x9000);
+	for (unsigned slices = 3; !differ(number); slices--) {
+		if (!slices || !sides[0].waits)
+			return 0;
+		go_on(sides[0].at);
+	}
+	return 1;
+}
 int main(int n, char **v)
 {
 	uint32_t programs_ = n > 1 ? (uint32_t)atoi(v[1]) : 2000, first = n > 2 ? (uint32_t)atoi(v[2]) : 0;
-	unsigned bad = 0;
+	unsigned bad = 0, kind = 0;
 
 	cart.rom = file;
 	cart.size = ROM_SIZE;
@@ -1088,12 +1187,15 @@ int main(int n, char **v)
 	for (uint32_t i = first; i < first + programs_ && bad < 3; i++) {
 		if (i == first || !(i % 64)) {		/* the same ROM for 64 programs */
 			sow(~(i / 64));
-			dense = i / 64 & 1;
+			kind = i / 64 % 3;
+			dense = kind == 1;
 			programs();
 		}
 		sow(i);
 		n_did = 0;
 		header[16 - 3] = (uint8_t)(5 + any(3));
+		if (kind == 2)
+			in_lines();
 		memset(sides, 0, sizeof(sides));
 		for (int k = 0; k < 2; k++) {
 			uint32_t was = seed;
@@ -1109,7 +1211,7 @@ int main(int n, char **v)
 			off(k);
 		}
 		taken = 0;
-		if (dense && !one_in(3)) {		/* a memory is taken from it in this line: it stops there, and does less ahead */
+		if (kind == 2 || (dense && !one_in(3))) {	/* a memory is taken from it in this line: it stops there, and does less ahead */
 			sn.v = (uint16_t)(taken = 100 + any(100));
 			out(0x303a, 0x18);
 			out(0x3030, 0x20);
@@ -1117,8 +1219,8 @@ int main(int n, char **v)
 			out(0x3030, 0);
 			out(0x303a, 0x18);
 		}
-		for (unsigned jobs = 1 + any(4); jobs--;)
-			if (job(i)) {
+		for (unsigned jobs = kind == 2 ? 1 : 1 + any(4); jobs--;)
+			if (kind == 2 ? job_in_lines(i) : job(i)) {
 				bad++;
 				break;
 			}
