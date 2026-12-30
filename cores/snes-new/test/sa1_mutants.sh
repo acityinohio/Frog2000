@@ -11,6 +11,7 @@ ONLY=$*; P=$(nproc); n=0; all=0
 one() {		# NAME SED-COMMAND, or NAME OLD NEW: a text that stands there once, \n and \t in it as in C
 	d=$T/$1 file=sa1.c part=host; mkdir -p "$d/test"
 	case $1 in fast-chip-*) part=programs ;; fast-*) file=sa1_mips.h part=programs ;; esac
+	case $1 in *-nothing-there-*) from=120 ;; *) from=1 ;; esac	# a case that is rare in the programs, too
 	cp "$HERE"/*.[ch] "$d"; cp -r "$HERE/chips" "$d"; cp "$HERE/test/sa1.c" "$d/test"
 	if [ $# = 2 ]; then sed -i "$2" "$d/chips/$file"
 	else
@@ -24,7 +25,7 @@ if text.count(old) == 1: open(name, "w").write(text.replace(old, new))
 	if cmp -s "$d/chips/$file" "$HERE/chips/$file"; then echo "$1: the mistake was not made"; return 1; fi
 	ok=0
 	NEWCORE=$d OUT=$d PART=$part JOBS=1 FIRST=1 SIMPLE=$T/none/sa1/simple OBJ=$T/none/sa1/o CFLAGS="-O1 -w" \
-		timeout 400 sh "$HERE/test/sa1.sh" 60 > "$d/log" 2>&1 || ok=$?
+		timeout 400 sh "$HERE/test/sa1.sh" 60 $from > "$d/log" 2>&1 || ok=$?
 	if grep -q "error:\|does not build" "$d/log"; then echo "$1: does not build"; return 1; fi
 	if [ $ok = 0 ]; then echo "$1: NOT FOUND"; return 1; fi
 	if [ $ok = 124 ]; then echo "$1: no answer in 400 seconds"; return 1; fi
