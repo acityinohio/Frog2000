@@ -525,6 +525,50 @@ static void hdma_line(unsigned on)	/* on: as hdma_active() says */
 			pass(8);
 	}
 }
+/* Is there plain memory at a and the next bytes?  apart: only the ROM or the work RAM, which nobody changes while the program
+ * waits for a chip or the sound processor */
+static int hdma_from(uint32_t a, unsigned more, int apart)
+{
+	const uint8_t *p = rd_page[a >> 13];
+
+	return p && !(apart && ((uintptr_t)(p - sn.sram) < sizeof(sn.sram) || (uintptr_t)(p - sn.chip) < sizeof(sn.chip))) &&
+	       ((a & 0x1fff) + more < 0x2000 || hdma_from((a & 0xff0000) | ((a + more) & 0xffff), 0, apart));
+}
+static uint8_t table_at(uint32_t bank, unsigned o)
+{
+	uint32_t a = bank | (o & 0xffff);
+
+	return rd_page[a >> 13][a & page_mask[a >> 13]];
+}
+int snes_hdma_apart(int lines)
+{
+	unsigned on = hdma_active();
+
+	for (const dma_t *d = sn.dma; on; on >>= 1, d++) {
+		uint32_t bank = (uint32_t)d->bank << 16, ibank = (uint32_t)d->ibank << 16;
+		unsigned table = d->table, from = d->count, entry = d->lines, transfer = d->transfer, size = d->param & 0x40 ? 3 : 1;
+		int left = lines;
+
+		if (!(on & 1))
+			continue;
+		if (d->param & 0x80 || d->port + offset[d->param & 7][3] > 0x32)
+			return 0;
+		for (;;) {
+			unsigned n = ((entry - 1) & 0x7f) + 1, bytes = (transfer + ((entry - 1) & 0x80 ? n - 1 : 0)) * unit[d->param & 7];
+
+			if (size == 1 ? !hdma_from(bank | table, bytes + 1, 1) : !hdma_from(bank | table, 3, 1) || !hdma_from(ibank | from, bytes, 1))
+				return 0;
+			table = (table + (size == 1 ? bytes : 0)) & 0xffff;
+			if ((left -= (int)n) < 0 || !(entry = table_at(bank, table)))
+				break;
+			if (size == 3)
+				from = table_at(bank, table + 1) | (unsigned)table_at(bank, table + 2) << 8;
+			table = (table + size) & 0xffff;
+			transfer = 1;
+		}
+	}
+	return 1;
+}
 static void hdma_if_due(void)
 {
 	if (sn.hdma_init_due)

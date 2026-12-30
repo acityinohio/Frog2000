@@ -1333,6 +1333,46 @@ static void test_line(void)
 		is("2201 allows it: at once", sn.chip_irq, 1);
 	}
 }
+/* A command and a look at the answer 18 cycles later, as Super Mario RPG does it: the old answer must be gone by then.  And how
+ * often the console sees what the chip does: every 64 clocks behind a write, later every 512 */
+static void test_answer(void)
+{
+	static const uint8_t answers[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0xad, 0x40, 0x37, 0xf0, 0xfb, 0x9c, 0x41, 0x37, 0x80, 0xfe };
+	/* 222a = ff, l: lda 3740, beq l, stz 3741, forever */
+	static const uint8_t counts[] = { 0xa9, 0xff, 0x8d, 0x2a, 0x22, 0xee, 0x41, 0x37, 0x80, 0xfb };	/* inc 3741 again and again */
+	unsigned old = 0;
+
+	for (unsigned k = 0; k < 256; k++) {
+		begin_program(answers, sizeof(answers));
+		bus_write(0x3740, 0);
+		bus_write(0x3741, 1);
+		bus_write(0x2200, 0);
+		wait_for(1500 + 2 * k);
+		old += bus_read(0x3741) != 1;
+		wait_for(k % 7 * 100);
+		bus_write(0x3740, 0x12);
+		wait_for(130);
+		old += bus_read(0x3741);
+	}
+	is("the old answer 18 cycles after a command", old, 0);
+	begin_program(counts, sizeof(counts));
+	bus_write(0x2200, 0);
+	wait_for(5000);
+	for (unsigned k = 0; k < 40; k++) {
+		unsigned soon = 0, late = 0;
+		uint8_t was = 0, is_now;
+
+		wait_for(24);
+		bus_write(0x3700, 0);
+		for (unsigned i = 0; i < 64; i++, was = is_now)
+			soon += (is_now = bus_read(0x3741)) != was;
+		wait_for(600);
+		for (unsigned i = 0; i < 512; i++, was = is_now)
+			late += (is_now = bus_read(0x3741)) != was;
+		is("behind a write it is seen every 64 clocks", soon >= 6 && soon <= 10, 1);
+		is("later every 512", late >= 6 && late <= 10, 1);
+	}
+}
 /* ---------------------------------------------------------------- more of the same, at the edges */
 
 /* addresses where nothing is, and those next to them */
@@ -1864,6 +1904,98 @@ static void test_not_further(void)
 		is(t[k].what, memcmp(once, sn.chip, CHIP_MOST) != 0, k >= 6);
 		sn.hdmaen = 0;
 	}
+	/* asked for more than the rest of the picture, from line 215 on: the byte becomes another one sooner or later */
+	for (unsigned k = 0; k < 40; k++) {
+		chip_byte_t at = { 0x3730, 0 };
+		uint32_t from, got;
+
+		begin_program(slowly, sizeof(slowly));
+		bus_write(0x3722, (uint8_t)(1 + 6 * k));
+		bus_write(0x3723, 1);
+		bus_write(0x3724, 1);
+		while (sn.v != 215)
+			cycle(6);
+		bus_write(0x2200, 0);
+		sn.frame_done = 0;
+		memcpy(before, &sn, sizeof(sn));
+		got = chip->silent(&at, 1, 20000);
+		memcpy(&sn, before, sizeof(sn));
+		chip->loaded();
+		for (from = sn.clock; !chip->read(at.a) && sn.clock - from < 20000; )
+			cycle(2);
+		is("not silent any more when it has changed", sn.clock - from >= got && sn.clock - from < got + 48, 1);
+	}
+	/* where the tables lead: channel 2 is in line 20 and has 5 lines of its entry before it; from 0200 on, or 1FD0 */
+	for (unsigned k = 0; k < 13; k++) {
+		static const struct { const char *what; int further; uint8_t param, lines, more[26]; uint16_t from; } t[] = {
+			{ "not further: a later entry from 3700", 0, 0x40, 5, { 100, 0, 2, 50, 0, 0x37 }, 0x200 },
+			{ "further: one from 3700 below the picture", 1, 0x40, 5, { 127, 0, 2, 100, 0, 2, 5, 0, 0x37 }, 0x200 },
+			{ "further: one behind the end of the table", 1, 0x40, 5, { 100, 0, 2, 0, 0, 0x37, 5, 0, 0x37 }, 0x200 },
+			{ "not further: this entry goes on in 2000", 0, 0x40, 0xe4, { 0 }, 0x1fd0 },
+			{ "further: this one takes nothing more", 1, 0x40, 100, { 0 }, 0x1fd0 },
+			{ "not further: a later one goes on in 2000", 0, 0x40, 5, { 0xe4, 0xd0, 0x1f }, 0x200 },
+			{ "further: a later one takes one byte", 1, 0x40, 5, { 100, 0xd0, 0x1f }, 0x200 },
+			{ "not further: a table that goes on in 2000", 0, 0, 5, { 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0, 2, 0 }, 0 },
+			{ "further: one that is over before", 1, 0, 5, { 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 0 }, 0 },
+			{ "further: one that has the whole picture in it", 1, 0, 5, { 100, 1, 100, 1, 100, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1 }, 0 },
+			{ "not further: a counter of 0 is 128 lines", 0, 0, 0, { 0 }, 0 },
+			{ "not further: an indirect table that goes on in 2000", 0, 0x40, 5, { 5, 0, 2, 5, 0, 2, 5, 0, 2, 5, 0, 2, 5, 0, 2, 5 }, 0 },
+			{ "not further: four bytes in each entry", 0, 4, 5, { 5, 1, 1, 1, 1, 5, 1, 1, 1, 1, 5, 1, 1, 1, 0, 5 }, 0 },
+		};
+		chip_byte_t at = { 0x3730, 0 };
+		uint32_t until;
+		dma_t *d = &sn.dma[2];
+
+		begin_program(slowly, sizeof(slowly));
+		bus_write(0x3723, 200);
+		bus_write(0x2200, 0);
+		while (sn.v != 20)
+			cycle(6);
+		d->param = t[k].param;
+		d->port = 0x26;
+		d->bank = t[k].from ? 0x7e : 0;
+		d->table = t[k].from ? 0x1000 : 0x1ff0;
+		d->ibank = 0;
+		d->count = t[k].from;
+		d->lines = t[k].lines;
+		d->transfer = t[k].lines >> 7;
+		d->ended = 0;
+		memset(sn.wram + 0x1000, 0, 0x1000);
+		memcpy(sn.wram + d->table, t[k].more, t[k].from ? 26 : 16);
+		sn.hdmaen = 4;
+		sn.frame_done = 0;
+		until = sn.clock + 3000;
+		memcpy(before, &sn, sizeof(sn));
+		chip->run(until);
+		memcpy(once, sn.chip, CHIP_MOST);
+		memcpy(&sn, before, sizeof(sn));
+		chip->loaded();
+		is("nothing changes for 3000 clocks", chip->silent(&at, 1, 3000), 3000);
+		is(t[k].what, memcmp(once, sn.chip, CHIP_MOST) != 0, t[k].further);
+		sn.hdmaen = 0;
+	}
+	/* it has gone ahead for two bytes, and then the program asks for one of them, or for both the other way round */
+	for (unsigned k = 0; k < 6; k++) {
+		static const struct { const char *what; unsigned n; int may; chip_byte_t these[2]; } t[] = {
+			{ "ahead for the same", 2, 1, { { 0x3730, 0 }, { 0x3731, 0x55 } } },
+			{ "ahead for the same the other way round", 2, 1, { { 0x3731, 0x55 }, { 0x3730, 0 } } },
+			{ "ahead for the second of them", 1, 1, { { 0x3731, 0x55 } } },
+			{ "ahead, but not for another byte", 1, 0, { { 0x3732, 0 } } },
+			{ "ahead, but not for another byte beside it", 2, 0, { { 0x3730, 0 }, { 0x3732, 0 } } },
+			{ "ahead, but it has found something else", 1, 0, { { 0x3731, 0x54 } } },
+		};
+
+		begin_program(slowly, sizeof(slowly));
+		bus_write(0x3731, 0x55);
+		bus_write(0x3732, 0);
+		bus_write(0x3723, 200);
+		bus_write(0x2200, 0);
+		while (sn.v != 20)
+			cycle(6);
+		sn.frame_done = 0;
+		is("two bytes that stay", chip->silent(t[0].these, 2, 3000), 3000);
+		is(t[k].what, chip->silent(t[k].these, t[k].n, 2000) == 2000, t[k].may);
+	}
 	begin();
 	cw8(0x2230, 0xb0);
 	bus_write(0x2231, 0);
@@ -2012,7 +2144,7 @@ static void test_reset_forgets(void)
 		bus_write(0x3716, (uint8_t)(1 + k % 50));
 		bus_write(0x2200, 0x80);
 		bus_write(0x3719, 1);
-		wait_for(560 + k / 50 * 64);
+		wait_for(150 + k / 50 * 38);
 		if (k & 1)
 			bus_write(0x2200, 0x10);
 		bus_write(0x2200, 0x20);
@@ -2112,6 +2244,7 @@ int main(void)
 	test_pieces();
 	test_silent();
 	test_line();
+	test_answer();
 	test_empty();
 	test_sides();
 	test_flags_stay();

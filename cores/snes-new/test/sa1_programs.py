@@ -321,6 +321,7 @@ fast = rnd.random() < .5                # it runs in bank 80, which 2222 moves
 stripes = rnd.random() < .3             # HDMA writes a byte of WRAM in each line, from 0050 on
 colours = more.random() < .5            # HDMA takes a colour in each line, some lines from WRAM, some from what the chip changes
 alone = colours and more.random() < .6  # and mostly no interrupt of the chip can end a wait
+talks = more.random() < .6              # the sound processor has a program, else its ports stay as they are
 bank = more.choice((0, 0, 0x7e))         # only WRAM, or all that is in bank 00
 def note(c):
     c(0x08); m, x = c.m, c.x
@@ -350,6 +351,25 @@ def ask(c):
     elif k == 6: c(0xa5, SEEN); c.label(l); c(0xc5, SEEN); c.rel(0xf0, l)          # its interrupt, or NMI
     else:                               # until the flag is there: no interrupt may take it away
         c(0x78); c.label(l); c.a16(pick((0xad, 0x2c)), 0x2300); c.rel(0x10, l); c.put(0x2202, 0x80); c(0x58)
+def ask_both(c):                        # the chip and the sound processor in turn
+    l, a, b = 's%d' % c.new(), 0x3000 + more.choice((PROGRESS, HASH, FRAMES)), more.choice((0x2140, 0x2140, 0x2144)); two = [(a, SHOWN), (b, SHOWN + 1)]
+    c.width(1, c.x)
+    if more.random() < .5: two.reverse()
+    if more.random() < .5: c.put(0x2201, 0)
+    for at, to in two: c.a16(0xad, at); c(0x85, to)
+    c.label(l); c.a16(0xad, two[0][0]); c(0xc5, two[0][1]); c.rel(0xd0, l + 'x'); c.a16(0xad, two[1][0]); c(0xc5, two[1][1]); c.rel(0xf0, l); c.label(l + 'x')
+def ask_blank(c):                       # until the blank of a line or of the picture begins or ends
+    l, k = 'z%d' % c.new(), more.randint(0, 3); c.width(1, c.x); c.label(l) if k else None
+    if k == 0: c(0xa9, more.choice((0x80, 0xc0, 0x40))); c.label(l); c.a16(0x2c, 0x4212); c.rel(more.choice((0xd0, 0xf0)), l)
+    elif k == 1: c.a16(0xad, 0x4212); c.rel(more.choice((0x10, 0x30)), l)
+    elif k == 2: c.a16(0x2c, 0x4212); c.rel(more.choice((0x10, 0x30, 0x50, 0x70)), l)
+    else: c.a16(0xad, 0x4212); c(0x29, 0x80); c.rel(more.choice((0xd0, 0xf0)), l)
+def move(c):                            # MVN and MVP to the chip, and from it
+    c.width(0, 0); c(0x8b, 0xa9, more.randint(0, 50), 0); to, y = more.choice(((0, 0x3060), (0x80, 0x3420), (0, 0x6100), (0x40, 0x0140), (0, 0x3000 + ANSWER)))
+    src, x = more.choice(((0x7e, 0x4000), (0, 0x9000), (0xc1, 0x1234), (0, 0x3300), (0x40, 0x2000)))
+    n = 0 if y == 0x3000 + ANSWER else more.randint(0, 50); c.b[-2] = n
+    x += more.randint(60, 200); y += 0 if n == 0 else more.randint(50, 100)
+    c(0xa2, x, x >> 8, 0xa0, y, y >> 8, more.choice((0x54, 0x44)), to, src, 0xab)
 def hand(c):                            # a question that its interrupt answers
     n = some(1, 255); l = 'h%d' % c.new(); c.put(0x3000 + ASKED, n); c.put(0x2200, 0x80 | some(0, 15)); c(0xa9, n)
     if rnd.random() < .5: c.label(l); c.a16(0xcd, 0x3000 + ANSWER); c.rel(0xd0, l)
@@ -393,6 +413,14 @@ def many(c):
 
 c(0x78, 0x18, 0xfb); c.width(0, 0); c(0xa2, 0xff, 0x1f, 0x9a); c(0xa9, 0, 0, 0x5b)
 for a in range(0x40, 0x48, 2): c.a16(0x8d, a)
+c.width(1, 1)
+if talks:                               # its program counts in port 0, once in 1 to 25 lines
+    c.label('ready'); c.a16(0xad, 0x2140); c(0xc9, 0xaa); c.rel(0xd0, 'ready')
+    for a, v in ((0x2141, 1), (0x2142, 0), (0x2143, 2), (0x2140, 0xcc)): c.put(a, v)
+    c.label('heard'); c.a16(0xcd, 0x2140); c.rel(0xd0, 'heard')
+    for i, v in enumerate((0xcd, 0, 0x8d, more.randint(8, 250), 0xfe, 0xfe, 0x3d, 0xd8, 0xf4, 0x2f, 0xf7)):
+        c.put(0x2141, v); c.put(0x2140, i); c.label('got%d' % i); c.a16(0xcd, 0x2140); c.rel(0xd0, 'got%d' % i)
+    for a, v in ((0x2141, 0), (0x2142, 0), (0x2143, 2), (0x2140, 13)): c.put(a, v)
 c.put(0x2229, 0xff); c.width(0, 0); c(0xa2, 0xfe, 7); c.label('clear'); c(0x9e, 0, 0x30, 0xca, 0xca); c.rel(0x10, 'clear')
 c.width(1, 1)
 for r, v in ((0x2100, 15), (0x2115, 0x80), (0x212c, 1), (0x2226, 0x80), (0x2228, pick((0, 0, 5))), (0x2203, 0), (0x2204, 0xfd), (0x2205, 0x80), (0x2206, 0xfd), (0x2207, 0xc0), (0x2208, 0xfd),
@@ -406,6 +434,7 @@ c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)
 c.label('again')
 pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles] * 3 + [shift] * 8 * twin
+pieces += [ask_both] * 5 + [ask_blank] * 3 + [move] * 3
 pieces += [k for k in rnd.sample([ask, hand, poke, many, tick, copy, tiles], 2) for _ in range(12)] + [tiles] * 25 * converts
 for _ in range(some(25, 70)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
