@@ -326,7 +326,7 @@ static struct made *made_at(const uint8_t *p)
 			m->real[i] = (uint8_t)made_what;
 			if (made_what != DO_slow && !beyond) {
 				m->e[i].go = GO(DO_cross);
-				m->e[i].d = m->full[i].go == GO(DO_then15) || made_what >= DO_branch;	/* not in fx_mips.S */
+				m->e[i].d = m->full[i].go == GO(DO_then15) || made_what >= DO_branch || made_what == DO_nop;	/* not in fx_mips.S */
 			}
 		}
 	}
@@ -384,14 +384,15 @@ static int between(void)
 	return fx.from | fx.to | fx.alt | fx.with | fx.late || fx.r[15] != (uint16_t)(fx.at + 1) || fx.pipe != there(fx.at);
 }
 static int not_here(void) { return between() || !usual() || (x.strange && inside(fx.at)); }
-/* step() until the fast version can go on; 1: the slice is over */
+/* step() until the fast version can go on; 1: the slice is over.  When ANYWHERE is near, it does not go on: 16 bytes last
+ * no longer than half of that, and from the end of the slice on each DO_cross comes here */
 static int slowly(int32_t cycles)
 {
 	do {
 		step();
-		if (fx.ended || (now >= cycles && stop_here()))
+		if (fx.ended || (now >= cycles && (stop_here() || now >= cycles + ANYWHERE)))
 			return 1;
-	} while (not_here());
+	} while (not_here() || now >= cycles + ANYWHERE / 2);
 	return 0;
 }
 
@@ -647,6 +648,8 @@ static int jump(unsigned n)
 		if (inside((uint16_t)a))
 			kind = made_with(x.base)->full[16 - n].kind;
 	}
+	if (kind == CACHE_BEHIND && x.strange && inside((uint16_t)x.to))
+		return slow();					/* the byte there still comes from the old line */
 	if (kind == OTHER_BEHIND || kind == BEYOND || kind == SIMPLE_AWAY) {
 		uint8_t b[LONGEST_ONE] = { program(a) };
 
@@ -810,13 +813,16 @@ static int one(unsigned what)
 		{
 			struct made *m = made_with(x.base);
 			int near = inside((uint16_t)x.bias), next = inside((uint16_t)(x.bias + 16)), filled = 1;
+			unsigned kind;
 
 			i = (uint32_t)(x.pc - x.base);
 			a = (uint16_t)(x.bias + 16);
 			v = m->real[i];
-			if (!(near && next) &&
-			    ((!near && next) || TIME + (int32_t)(16 - i) * U >= 0 || m->full[i].go == GO(DO_then15) ||
-			     v == DO_branch || (v >= DO_bra && (m->full[i].kind == OTHER_BEHIND || TIME + 128 * U >= 0))))
+			kind = m->full[i].kind;
+			/* if the next 16 bytes are paid for here, nothing may leave the instruction to slow() any more */
+			if (!(near && next && fx.lines >> (a >> 4 & 31) & 1 && !x.fill) &&
+			    ((!near && next) || TIME + (int32_t)(16 - i) * U >= 0 || m->full[i].go == GO(DO_then15) || v == DO_nop || v == DO_branch ||
+			     (v >= DO_bra && (kind == OTHER_BEHIND || (kind == CACHE_BEHIND && x.strange) || TIME + 128 * U >= 0))))
 				return slow();
 			x.pc += 16 - i;
 			if (next)
@@ -861,7 +867,7 @@ static int one(unsigned what)
 	case DO_then15:
 		v = real();
 		a = (uint16_t)(here() + (v == DO_imm || v == DO_lms ? is->kind : is->step) / U);
-		if (what == DO_then15 && (TIME + 160 * U >= 0 || !one_byte(a, &x.landing[0]) || (!inside((uint16_t)here()) && inside((uint16_t)a))))
+		if (what == DO_then15 && (TIME + 320 * U >= 0 || !one_byte(a, &x.landing[0]) || (!inside((uint16_t)here()) && inside((uint16_t)a))))
 			return slow();
 		fx.r[15] = (uint16_t)a;
 		one(v);

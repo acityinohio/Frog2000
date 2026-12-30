@@ -237,13 +237,95 @@ static void instruction(unsigned at)
 		byte(any(256));
 	}
 }
+/* The other kind: everything jumps to and fro in one small place, any prefix stands before anything, also one before the
+ * other, and R14 and R15 are written much more often than any game does it */
+static int dense;
+static unsigned base;				/* there */
+static unsigned there_(void) { return (base + any(one_in(3) ? 0x400 : 0x240) - (one_in(10) ? 0x20 : 0)) & 0xffff; }
+static unsigned any_reg(void) { return one_in(6) ? 14 : one_in(12) ? 15 : any(14); }
+static void number(unsigned op, unsigned v)
+{
+	byte(op);
+	byte(v);
+	if (op >= 0xf0)
+		byte(v >> 8);
+}
+static void token(void)
+{
+	static const uint8_t plain[] = { 0x03, 0x04, 0x4d, 0x4f, 0x95, 0x96, 0x97, 0x9e, 0xc0, 0x70, 0x9f, 0x8f, 0x4e, 0xdf, 0xef, 0x4c, 0x90, 0x91, 0x94 };
+	unsigned r;
+
+	for (unsigned n = one_in(4) ? 1 + any(3) : 0; n--; )
+		byte(one_in(3) ? 0x3d + any(3) : (one_in(3) ? 0x10 : one_in(2) ? 0x20 : 0xb0) | any_reg());
+	switch (any(24)) {
+	case 0: case 1: byte(one_in(2) ? 1 : 0x4c); break;
+	case 2: byte((0x50 + any(4) * 16) | any(16)); break;
+	case 3: byte(plain[any(sizeof(plain))]); break;
+	case 4: byte((one_in(2) ? 0xd0 : 0xe0) | (one_in(3) ? 14 : any(16))); break;
+	case 5: number(0xa0 | (one_in(3) ? 14 : any(15)), any(256)); break;
+	case 6: number(0xf0 | (one_in(3) ? 14 : 8 + any(6)), there_()); break;
+	case 7: byte((one_in(2) ? 0x30 : 0x40) | any(12)); break;
+	case 8: byte(one_in(2) ? 0x90 : 0xef); break;
+	case 9: number(one_in(2) ? 0xa0 | any_reg() : 0xf0 | any_reg(), any(65536)); break;
+	case 10: byte(0x4c); byte(0x4c); break;
+	case 11: case 12: case 13: case 14: case 15:
+		byte(5 + (one_in(3) ? 0 : any(11)));
+		byte(one_in(2) ? any(40) : one_in(2) ? any(256) : 256 - any(40));
+		break;
+	case 16: number(0xff, there_()); break;
+	case 17: byte(0x98 + any(6)); break;
+	case 18: byte(0x3c); break;
+	case 19: byte(2); break;
+	case 20: byte(one_in(3) ? 0 : 1); break;
+	case 21:
+		if (one_in(2)) {			/* LJMP */
+			number(0xf8, there_());
+			number(0xa9, one_in(2) ? any(4) : one_in(2) ? 0x40 + any(3) : 0x70 + any(2));
+			byte(0xb8);
+			byte(0x3d);
+			byte(0x99);
+		} else {				/* the picture is cleared */
+			r = 1 + any(11);
+			byte(0x30 | r);
+			byte(0xd0 | r);
+			byte(0x3c);
+			byte(0xd0 | r);
+		}
+		break;
+	case 22:
+		number(0xfc, any(20));
+		byte(0x2f);
+		byte(0x1d);
+		break;
+	default: byte(one_in(3) ? any(256) : 1);
+	}
+}
 static void programs(void)
 {
+	base = 0x8000;
 	for (unsigned bank = 0; bank < ROM_SIZE; bank += 0x8000) {
 		put = file + bank;
 		put_end = put + 0x8000;
 		while (put < put_end)
-			instruction(0x8000 + (unsigned)(put - file - bank));
+			if (dense)
+				token();
+			else
+				instruction(0x8000 + (unsigned)(put - file - bank));
+	}
+}
+/* a new place, in each bank another program; and the same place in the RAM */
+static void place(void)
+{
+	static uint8_t some[0x600];
+
+	base = one_in(2) ? 0x8000 : one_in(3) ? 0xfe00 : one_in(2) ? 0x7e00 : any(0x10000);
+	for (unsigned to = 0; to <= ROM_SIZE; to += 0x8000) {
+		put = some;
+		put_end = some + sizeof(some);
+		while (put < put_end)
+			token();
+		for (unsigned i = 0; i < sizeof(some); i++)
+			*(to < ROM_SIZE ? &file[to + ((base - 0x100 + i) & 0x7fff)] : &sn.sram[(base - 0x100 + i) & (cart.sram_size - 1)]) = some[i];
 	}
 }
 
@@ -349,11 +431,13 @@ static void word(unsigned port, unsigned v)
 	out(port, v & 255);
 	out(port + 1, v >> 8);
 }
+static unsigned taken;				/* the line in which a memory was taken from the chip */
 static int job(uint32_t number)
 {
 	unsigned slices = 1 + any(6), start;
 
-	sn.v = (uint16_t)any(262);		/* how long the chip may run ahead also depends on where the picture is */
+	/* how long the chip may run ahead also depends on where the picture is */
+	sn.v = (uint16_t)(taken && !one_in(8) ? taken - any(10) : any(262));
 	sn.h = (int32_t)any(1364);
 
 	if (one_in(2))
@@ -369,6 +453,13 @@ static int job(uint32_t number)
 	word(0x3018, 1 + any(40));
 	start = one_in(4) ? any(65536) : 0x8000 | any(0x7fff);
 	word(0x301a, one_in(8) ? any(65536) : start + any(64));
+	if (dense) {
+		out(0x3034, one_in(8) ? 0x70 + any(2) : one_in(2) ? any(4) : 0x40 + any(2));
+		for (unsigned r = 0; r < 14; r++)
+			if (one_in(2) || r == 13)
+				word(0x3000 + r * 2, there_());
+		start = there_();
+	}
 	if (one_in(30))
 		for (unsigned i = any(64); i--;)
 			out(0x3100 + any(512), any(256));
@@ -834,6 +925,7 @@ int main(int n, char **v)
 	for (uint32_t i = first; i < first + programs_ && bad < 3; i++) {
 		if (i == first || !(i % 64)) {		/* the same ROM for 64 programs */
 			sow(~(i / 64));
+			dense = i / 64 & 1;
 			programs();
 		}
 		sow(i);
@@ -847,9 +939,19 @@ int main(int n, char **v)
 			chip->begin();
 			for (unsigned a = 0; a < cart.sram_size; a++)
 				sn.sram[a] = (uint8_t)any(256);
+			if (dense)
+				place();
 			seed = k ? seed : was;
 			chip->power(0);
 			off(k);
+		}
+		taken = 0;
+		if (dense && !one_in(3)) {		/* a memory is taken from it in this line: it stops there, and does less ahead */
+			sn.v = (uint16_t)(taken = 100 + any(100));
+			out(0x303a, 0);
+			out(0x3030, 0x20);
+			out(0x303a, 0x18);
+			out(0x3030, 0);
 		}
 		for (unsigned jobs = 1 + any(4); jobs--;)
 			if (job(i)) {

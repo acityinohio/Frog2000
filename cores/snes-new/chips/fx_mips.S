@@ -539,7 +539,9 @@ fx_mips:
 	sll	T1, T1, 2
 	addu	T1, T1, SL
 	lw	T5, X_LINE(T1)
-	bnez	T5, .Lcross_near
+	bnez	T5, .Lcross_ready
+	 lbu	AT, D(PC)
+	bnez	AT, .Lcross_c
 	 move	T0, $0
 	sw	PC, X_ASKER(SL)
 	bal	.Lfill
@@ -552,6 +554,11 @@ fx_mips:
 	 nop
 	b	.Lcross_over
 	 addiu	FILL, BASE, (17 + 32) * U
+.Lcross_ready:
+	beqz	FILL, .Lcross_over
+	 nop
+	bnez	AT, .Lcross_c
+	 nop
 .Lcross_near:
 	move	FILL, $0
 .Lcross_over:

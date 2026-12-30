@@ -605,6 +605,9 @@ static int blocked(void)
 
 /* May the work be interrupted here?  Behind a jump, where the cache was emptied, or where 16 bytes begin that are not in it */
 static int stop_here(void) { return jumped || (inside(fx.at) ? !fx.lines : !(fx.at & 15)); }
+/* But a program in which this never comes, because it never jumps and always goes over the end of 16 bytes in the middle
+ * of an instruction, stops anywhere after so many cycles more */
+enum { ANYWHERE = 8192 };
 
 #ifdef CPU_ASM
 #define FX_MIPS
@@ -637,7 +640,7 @@ static int32_t work(int32_t cycles)
 			}
 			AHEAD(cycles);
 			step();
-			if (now >= cycles && stop_here())
+			if (now >= cycles && (stop_here() || now >= cycles + ANYWHERE))
 				break;
 		}
 	now -= early();
@@ -947,8 +950,8 @@ static int fits(const void *state)
 
 	return s->from < 16 && s->to < 16 && s->alt < 4 && s->with < 2 && s->zero < 2 && s->carry < 2 && s->sign < 2 && s->over < 2 &&
 	       s->go < 2 && s->irq < 2 && s->ended < 2 && s->waiting < 2 && s->late < 2 && s->rambr < 2 && s->por < 32 &&
-	       !(s->cbr & 15) && (!s->paid || s->paid == 16 - (s->at & 15)) && s->rom_busy >= -LONG_AGO && s->rom_busy < 1000 &&
-	       s->ram_busy >= -LONG_AGO && s->ram_busy < 1000 && s->ahead < 1u << 20 && s->taken <= 313;
+	       !(s->cbr & 15) && (!s->paid || s->paid == 16 - (s->at & 15)) && s->rom_busy >= -LONG_AGO && s->rom_busy < 100 &&
+	       s->ram_busy >= -LONG_AGO && s->ram_busy < 100 && s->ahead < 1u << 20 && s->taken <= 313;
 }
 
 const chip_t chip_fx = {
