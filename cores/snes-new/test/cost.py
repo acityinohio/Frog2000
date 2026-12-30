@@ -80,7 +80,10 @@ def build(cpu):
     syms = run(CROSS + "nm", "-n", d + "/run")
     with open(d + "/syms", "w") as f:  # the assembly is copied to behind the program
         # not the labels within functions: several files have one of the same name
+        syms = re.sub(r"^(\w+) [bB] (\w+_made_code)$", r"\1 t \2", syms, flags=re.M)  # and what a chip translates lies there
         f.write(re.sub(r"^( .*|\w+ \w [$.]L.*)\n", "", syms, flags=re.M) + re.search(r"^(\w+) \w _end$", syms, re.M)[1] + " t in_assembly\n")
+    for m in re.finditer(r"^\w+ t (\w+_made_code)$", syms, re.M):
+        part[m[1]] = "chip"
     return cpu, part, re.search(r"^(\w+) \w pr_frame$", syms, re.M)[1]
 
 
