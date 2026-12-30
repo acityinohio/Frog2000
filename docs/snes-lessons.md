@@ -415,6 +415,8 @@ Whoever writes the new core takes only the finished files:
 
 ### How to compare them
 
+`sh cores/snes-new/test/rows.sh` compares the new core with the present one in this way. Of the bytes that go to 2132 it sees in the present core only the colours that reach the screen; each of them must come in the row of the new core, in the same order.
+
 **Never picture 100 with picture 100.** Two right cores are not equally fast, above all with a chip: in the present core a Super FX job takes no time. So one shows a picture sooner, or twice. The checker runs every program of the left column a second time on a slower machine (every instruction of the main processor takes two cycles more, the Super FX does three quarters and the SA-1 two thirds of the work in the same time). What is in this table was the same both times (count, the first 1,000 pictures, no button pressed):
 
 | Programs | What two right cores have in common |

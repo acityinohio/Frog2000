@@ -51,6 +51,6 @@ In that race three things differ, none of them the chip:
 
 In the first picture of `c-race1` and `c-race2` everything outside a window from 0 to 255 is cut off. That is nothing, because both edges belong to it. The present core cuts off dot 0 in 12 lines.
 
-[docs/snes-lessons.md](../../../docs/snes-lessons.md) says how to get our own programs and how to compare them. They were compared once, by hand; `sh test/dsp1.sh` does not run them. No console has run them.
+[docs/snes-lessons.md](../../../docs/snes-lessons.md) says how to get our own programs and how to compare them. `sh test/rows.sh` compares them once they are there, `dsp1raster` only if it is named. Together they use the commands 01, 02, 04, 06, 0A (only `dsp1raster`), 0C, 0D and 28, and 11, 1D, 21 and 2D, but not 0E. No console has run them.
 
 No other game with the chip was tried.
