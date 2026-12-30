@@ -854,7 +854,8 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	for (; n; n--, these++) {
 		int o = port(these->a);
 
-		if (o < 0x30 || o >= 0x200 || (o == 0x31 && these->is & 0x80))
+		/* what was read may be another byte by now, and 3031 forgets the interrupt */
+		if (o < 0x30 || o >= 0x200 || (o == 0x31 && fx.irq) || read(these->a) != these->is)
 			return 0;
 	}
 	return !fx.go || fx.waiting || until > (int32_t)clocks ? clocks : until < 0 ? 0 : (uint32_t)until;
