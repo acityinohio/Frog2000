@@ -289,7 +289,7 @@ static int32_t round_now(const ref_t *c)
 	apu_read(0);
 	return cpu_round(c, &pages, &chip_said);
 }
-static int32_t round_blank(const ref_t *c, ref_t after[2])
+static int32_t round_blank(const ref_t *c, ref_t *after)
 {
 	const struct pages pages = { rd_page, wr_page, page_mask, page_clocks };
 
@@ -580,7 +580,7 @@ static int hdma_waits(void)
 	int32_t round, most;
 	uint32_t end;
 	unsigned on, i;
-	ref_t c = { 0 }, after[2];
+	ref_t c = { 0 }, behind;
 	int blank = waited == BLANK;
 
 	if (!waited)
@@ -603,7 +603,7 @@ static int hdma_waits(void)
 		return 0;
 	not_now = ++in_vain > 2 && !chip_said.n ? 30 : 0;
 	from_raw(&c);
-	round = blank ? round_blank(&c, after) : round_now(&c);
+	round = blank ? round_blank(&c, &behind) : round_now(&c);
 	/* not too long: HDMA would come once more in the same round.  And what 4210 says of HDMA can end it at any time, or the
 	 * sound processor, but then nobody else may have gone on in advance: so it asks only one of the three */
 	if (!round || round > 700 || !r->n || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1 || (chip_said.n && !snes_hdma_apart(lines)))
@@ -615,12 +615,11 @@ static int hdma_waits(void)
 		most = least(most, (int32_t)(sn.chip_at - sn.clock));
 	if (r->sound && most > 0)		/* this last, as in rounds() */
 		most = least(most, (int32_t)apu_silent((uint32_t)most));
-	/* The round that HDMA comes into must be over by then: a pause for the memory, eight channels and some more; and with
-	 * 4212 one more round, see below */
+	/* the round that HDMA comes into and one more must be over by then: a pause for the memory, eight channels and some more */
 	for (end = sn.clock + (uint32_t)most; (on = hdma_active()) != 0 && hdma_plain(on, 1); done = 1) {
 		int32_t n = until(sn.v + (sn.h >= H_HDMA), H_HDMA);
 
-		if ((int32_t)(end - sn.clock) < n + round + 640 + (blank ? round : 0))
+		if ((int32_t)(end - sn.clock) < n + 2 * round + 640)
 			break;
 		if (n >= round) {
 			catch_up(n - n % round);
@@ -642,8 +641,8 @@ static int hdma_waits(void)
 		return 0;
 	in_vain = 0;
 	left = quiet(!(st.ifl & FI)) - LONGEST;
-	if (blank) {				/* as the next answer will leave them: until then nobody looks */
-		sn.cpu = after[cpu_reg_read(0x4212) >> 6 & 1];
+	if (blank) {				/* the next round makes them right if the last answer was another one; until then nobody looks */
+		sn.cpu = behind;
 		to_raw();
 	} else if (r->sound)
 		apu_read(0);			/* rounds() counts from the last question */

@@ -60,15 +60,18 @@ try window-of-the-console 's/ ? bw_read((uint32_t)(REG(0x2224) & 31)/ ? bw_read(
 # time
 try bwram-as-fast-as-rom 's/SLOW = 15,/SLOW = 8,/'
 try idle-cycle 's/IDLE = 6,/IDLE = 8,/'
-try step-units 's/STEP_UNITS = 1920/STEP_UNITS = 1900/'
-try visible-too-early 's/((until >> STEP) - s1.step) & STEPS;/(((until + 256) >> STEP) - s1.step) \& STEPS;/'
+try step-units 's/STEP_UNITS = 240/STEP_UNITS = 237/'
+try visible-too-early 's/(visible(until) - s1.step) & STEPS;/(visible(until + 256) - s1.step) \& STEPS;/'
+try visible-late-after-a-write 's/< 2 \* SEEN ? step : step & /< 0 ? step : step \& /'
+try visible-late-after-an-answer 's/ + 2 \* SEEN) & STEPS;/ + 1) \& STEPS;/'
+try visible-always-in-small-steps 's/< 2 \* SEEN ? step : step & ~(SEEN - 1u);/< 2 * SEEN ? step : step;/'
 try timer-one-line-less 's/cart.pal ? 312u : 262u/cart.pal ? 312u : 261u/'
 try timer-linear 's/REG(0x2210) & 0x80 ? 512u : 341u/341u/'
 try timer-h-alone 's/^\tif (REG(0x2210) & 2) {$/\tif (1) {/'
 try timer-v-alone 's/^\tif (!(REG(0x2210) & 1))$/\tif (0)/'
 try timer-restart 's/case 0x2211: s1.timer = 0;/case 0x2211:/'
 try counters-not-kept 's/case 0x2304: return (uint8_t)s1.v;/case 0x2304: return (uint8_t)(s1.timer \/ timer_line());/'
-try dma-is-over-at-once 's/STEP_UNITS \/ 256) + 1;/STEP_UNITS \/ 256) * 0 + 1;/'
+try dma-is-over-at-once 's/STEP_UNITS \/ 32) + 1;/STEP_UNITS \/ 32) * 0 + 1;/'
 try dma-rom-to-bwram-fast 's/from == 0 && !to_bwram ? 1 : 2/from == 0 ? 1 : 2/'
 try dma-rom-to-iram-slow 's/from == 0 && !to_bwram ? 1 : 2/2/'
 # interrupts
@@ -83,7 +86,7 @@ try own-irq-vector-in-rom 's/vector_from = nmi ? 5 : 7;/vector_from = nmi ? 5 : 
 try cop-vector-from-registers 's/^\tvector_from = 0;$/\t;/'
 try reset-while-it-waits 's/STOP_RESET | STOP_WAIT) || s1.cpu.stopped/STOP_RESET) || s1.cpu.stopped/'
 try message 's/(REG(0x2200) & 15));$/0);/'
-try line-asks-at-once 's/LOOK = 4,/LOOK = 1,/'
+try line-asks-at-once 's/LOOK = 32,/LOOK = 8,/'
 try line-stays-when-taken-back 's/^\task();$/\tif (!sn.chip_irq) ask();/'
 # arithmetic and bits
 try product-without-a-sign 's/a = (int16_t)reg16(0x2251)/a = (int32_t)reg16(0x2251)/'
@@ -160,7 +163,7 @@ try window-of-pixels-reads-bytes-writes-bytes '0x80)\n\t\t\tpixel_write' '0x80 &
 try bwram-writes-are-fast '0xfffff, v, REG(0x2227));\n\t\tspent += SLOW' '0xfffff, v, REG(0x2227));\n\t\tspent += BYTE'
 try window-writes-are-fast '0x3ffff, v, REG(0x2227));\n\t\tspent += SLOW' '0x3ffff, v, REG(0x2227));\n\t\tspent += BYTE'
 try bank-40-reads-are-fast 'SLOW;\n\t\treturn bus = bank' 'BYTE;\n\t\treturn bus = bank'
-try clock-comes-round '(until >> STEP) - s1.step) & STEPS' 'until >> STEP) - s1.step'
+try clock-comes-round '(visible(until) - s1.step) & STEPS' 'visible(until) - s1.step'
 try timer-line-that-is-none '\t\tif (at >= all)\n\t\t\treturn INT32_MAX;' ''
 try timer-dot-that-is-none '\tif (h >= line)\n\t\treturn INT32_MAX;' ''
 try counters-dot-is-half 'line() / DOT);' 'line() / DOT / 2);'
@@ -288,7 +291,7 @@ try fast-chip-2200-registers-stay '0x2200:\n\t\thome();\n' '0x2200:\n'
 try fast-chip-timer-irq-in-a-wait 'SA1_TIMER;\n\t\tidle.round = 0;' 'SA1_TIMER;'
 try fast-move-over-its-own-code 'dst || !((dst ^ code) >> 13)' 'dst'
 try fast-chip-state-with-the-old-map ';\n\tfast_map(0, 0xffffff);\n' ';\n'
-try fast-chip-state-while-it-waits 'STEP;\n\tlive = 0;\n\tidle.round = ahead.on = 0;' 'STEP;\n\tlive = ahead.on = 0;'
+try fast-chip-state-while-it-waits '(SEEN - 1u);\n\tlive = 0;\n\tidle.round = ahead.on = 0;' '(SEEN - 1u);\n\tlive = ahead.on = 0;'
 wait
 [ -e "$T/bad" ] && { echo "not all of the $all mistakes were found"; exit 1; }
 echo "all $all mistakes were found$([ $left = 0 ] || echo "; $left in the fast core left out, no qemu or no toolchain")"

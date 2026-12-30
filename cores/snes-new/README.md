@@ -232,23 +232,23 @@ A game without a chip pays for this only where the core is slow already. A secon
 
 The SA-1 is a second 65816 in the cartridge, up to four times as fast as the one of the console, with 2 KiB of memory of its own, arithmetic, a timer, a reader of bits and two ways to turn pictures into tiles while they are copied. About 35 games have it. `chips/sa1.c` runs it with the same C version of the processor as the console's, `chips/sa1_mips.h` with the same assembly. The head of `sa1.c` says what the descriptions leave open.
 
-- **Time.** What the chip does can be seen by the console only every 512 clocks, about three times in a line. Its interrupt for the console comes only every 2048 clocks, a line and a half, or when the console writes to the chip. So it does not matter who asks how often, and both can run in long stretches.
+- **Time.** What the chip does can be seen by the console only every 512 clocks, about three times in a line, and for a while after the console has written to it every 64 clocks. Super Mario RPG needs that: it gives the chip a command and looks 18 cycles later whether it is done. With 512 clocks it mostly still found the answer to the command before, and the room behind a battle came back as a heap of wrong tiles. The chip's interrupt for the console comes only every 2048 clocks, a line and a half, or when the console writes to the chip. So it does not matter who asks how often, and both can run in long stretches.
 - **Waiting.** In most games one of the two waits for the other. When the console waits, the chip runs ahead until something changes that the console looks at. When the chip waits, its rounds are counted, not done.
 
 **What it costs**, the first 3,000 pictures of Super Mario RPG from power on, without buttons; from the model, not measured on a console; ms a picture:
 
 | | mean | median | above 16.7 |
 |---|--:|--:|--:|
-| this core, with the order of the code as it is in `places.txt` | 16.7 | 10.9 | 23% of the pictures |
-| this core, with an order that was looked for with this game, and two changes of the main processor that are not in yet; measured before the last repairs, which cost 0.1 | 11.8 | 9.3 | 20% |
+| this core | 11.1 | 10.2 | 17% of the pictures |
+| this core before the waits with HDMA in every line were made shorter (issue 151) | 12.7 | 9.6 | 22% |
 | present core | 11.2 | 11.7 | 9% |
 
-The chip itself is up to 7 ms of it, mostly less than 4. The slow pictures are one long scene of the story, 27 ms with the better order and 17 in the present core: the console does HDMA in every line there and asks the chip in between, and two thirds of the time goes into misses of the instruction cache. So this game is not fast enough yet.
+The slow pictures are one long scene of the story, 15 to 23 ms here and 10 to 18 in the present core: the console does HDMA in every line there and asks the chip in between. So this game is not fast enough yet. And the model is too kind to this core: on a console the first 1,800 pictures took 10.0 ms here, before issue 151, and 8.2 in the present core (issue 128).
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
-- `test/sa1.c`: 2,414 checks. 1,764 of them ask whether running ahead gives the same as not running ahead; the others are what the descriptions say, among them the speeds that they name, 10.74 MHz in the ROM and 5.37 in the battery memory, with 7% to spare.
-- `test/sa1.sh`: random programs for both processors at once, which wait for each other, send interrupts, copy, calculate, move ROM and memory around, and ask the chip and the sound processor in turn: 600 of them, 100 pictures each, with a state that is loaded in the middle, and 20 more from another one, are the same in the fast core and the simple one. They found three mistakes. Reading the chip against the descriptions two more times found nine others, among them an interrupt that came one instruction too early, with which a game could have waited for ever; the tests reach all of them now.
+- `test/sa1.c`: 2,535 checks. 1,804 of them ask whether running ahead gives the same as not running ahead; the others are what the descriptions say, among them the speeds that they name, 10.74 MHz in the ROM and 5.37 in the battery memory, with 7% to spare.
+- `test/sa1.sh`: random programs for both processors at once, which wait for each other, send interrupts, copy, calculate, move ROM and memory around, and ask the chip and the sound processor in turn: 600 of them, 100 pictures each, with a state that is loaded in the middle, and 20 more from another one, are the same in the fast core and the simple one. They found three mistakes. Reading the chip against the descriptions two more times found nine others, among them an interrupt that came one instruction too early, with which a game could have waited for ever; the tests reach all of them now. None of this found the steps that were too long, as both versions had them: a fight in Super Mario RPG did.
 - `test/sa1_mutants.sh`: 215 planted mistakes are all found.
 - Our own programs for the SA-1 (issue 126) beside the present core, 300 pictures with `test/rows.sh` and 1,000 before that: `c-sa1-1` and the four `sa1lock` show the same row of pictures. In `sa1idle` the colours go on changing, as they should. In `c-sa1b-1` some dots of sprites differ where a line has about 34 tiles of sprites or more; the same scene without the chip, `c-battle1`, differs there, too, so that is not the chip.
 - Super Mario RPG, which is not in the repository: 1,000 pictures from power on, 1,500 with buttons pressed and 1,200 with a state loaded in the middle are the same with the fast core and the simple one, with the sound, the memories and a state.

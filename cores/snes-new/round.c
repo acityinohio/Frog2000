@@ -164,30 +164,31 @@ int32_t cpu_round(const ref_t *c, const struct pages *pages, struct dry_chip *sa
 
 	return as_before(&now, c) ? round : 0;
 }
-int32_t cpu_round_blank(const ref_t *c, const struct pages *pages, struct dry_chip *said, int is, ref_t after[2])
+int32_t cpu_round_blank(const ref_t *c, const struct pages *pages, struct dry_chip *said, int is, ref_t *after)
 {
 	static const uint8_t from[] = { 0, 0, 0, 1, 1 }, to[] = { 0, 0, 1, 1, 0 };	/* 1: in the blank */
 	struct round first = { .n = 0 };
 	int32_t round = 0;
+	ref_t behind[2] = { *c };
 
-	after[0] = *c;
 	heeds = 0;
 	for (int i = 0; i < 5; i++) {
-		ref_t now = after[from[i]];
+		ref_t now = behind[from[i]];
 		int32_t n;
 
 		blank = (is & 0x81) | to[i] << 6;
 		n = dry_round(&now, pages, said);
 		blank = -1;
 		if (!n || !cpu_rounds.open || said->n || cpu_rounds.sound || (i && (n != round || memcmp(&first, &cpu_rounds, sizeof(first)))) ||
-		    (i != 0 && i != 2 && !as_before(&now, &after[to[i]])))
+		    (i != 0 && i != 2 && !as_before(&now, &behind[to[i]])))
 			return 0;
 		round = n;
 		first = cpu_rounds;
-		after[to[i]] = now;
+		behind[to[i]] = now;
 	}
+	*after = behind[0];
 	cpu_rounds.open = 0;
-	return !heeds && (as_before(c, &after[0]) || as_before(c, &after[1])) ? round : 0;
+	return !heeds && (as_before(c, &behind[0]) || as_before(c, &behind[1])) ? round : 0;
 }
 
 void cpu_longest(uint8_t to[256])

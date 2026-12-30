@@ -30,9 +30,9 @@ extern struct round cpu_rounds;
 /* the clocks of one round of the loop that begins at these registers, or 0 if it does more than wait */
 int32_t cpu_round(const ref_t *c, const struct pages *pages, struct dry_chip *said);
 /* The same for a loop that asks 4212 once in a round, which says "is" now, and goes on also when the blank of a line begins or
- * ends: after[1] and [0] are the registers behind a round that has asked in it or outside of it.  0 also if the program may
- * look at the bits that the bus fills */
-int32_t cpu_round_blank(const ref_t *c, const struct pages *pages, struct dry_chip *said, int is, ref_t after[2]);
+ * ends: after gets the registers behind a round that has asked outside of it.  0 also if the program may look at the bits that
+ * the bus fills */
+int32_t cpu_round_blank(const ref_t *c, const struct pages *pages, struct dry_chip *said, int is, ref_t *after);
 /* for each instruction the most clocks it can take, or some more */
 void cpu_longest(uint8_t to[256]);
 #endif

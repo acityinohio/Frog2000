@@ -8,10 +8,12 @@
  * for it.
  *
  * Time.  The chip is behind the console and catches up when somebody asks.  What it does becomes visible only in steps
- * of 512 clocks: at each of them it has done all instructions that began before.  Its interrupt for the console comes only
+ * of 512 clocks: at each of them it has done all instructions that began before.  After the console has written to it, the
+ * steps have 64 clocks for a while, 512 to 1024 clocks long: Super Mario RPG gives the chip a command and asks 18 cycles
+ * later whether it is done, without a look whether the chip has begun.  The chip's interrupt for the console comes only
  * every 2048 clocks, a line and a half, or when the console writes to the chip.  So it does not matter when and how often
  * it is told to run, and a loop of the console that waits for it can be skipped from step to step.  The other way
- * round, it finds what the console wrote as it is at the end of a step: of two values for one place within 512 clocks, a
+ * round, it finds what the console wrote as it is at the end of a step: of two values for one place within 64 clocks, a
  * message in 2200 for example, it sees only the last.
  * A cycle of the chip is 2 clocks of the console.  It is counted as 7.5 units: the fast processor counts 8 for a byte
  * of the internal memory and 6 for an internal cycle, and in a usual program that is 7.5 in the middle.
@@ -44,17 +46,19 @@
 #include "../chip.h"
 
 enum {
-	STEP = 9,			/* log2 of the clocks of the console between two steps */
-	STEP_UNITS = 1920,		/* of the chip in that time: 256 cycles */
+	STEP = 6,			/* log2 of the clocks of the console between two steps */
+	STEP_UNITS = 240,		/* of the chip in that time: 32 cycles */
+	SEEN = 8,			/* steps: only so often the console sees what the chip has done, but for a while after a write */
 	DOT = 15,			/* units of a dot of the timer, 4 clocks */
 	BYTE = 8, IDLE = 6, SLOW = 15,	/* units of an access: ROM, internal memory and registers; none; BW-RAM */
-	LOOK = 4,			/* steps: how often the chip looks whether it asks for an interrupt */
-	STRETCH = 2 * STEP_UNITS	/* so long the fast processor goes on without a look whether it only waits */
+	LOOK = 32,			/* steps: how often the chip looks whether it asks for an interrupt */
+	STRETCH = 16 * STEP_UNITS	/* so long the fast processor goes on without a look whether it only waits */
 };
 typedef struct {
 	uint8_t iram[2048];
 	ref_t cpu;
 	uint32_t step;			/* clock of the console >> STEP: so far it has run */
+	uint32_t fresh;			/* until this one the console sees each step */
 	int32_t left;			/* units until that step is over; below 0: the last instruction took longer */
 	uint32_t timer;			/* units since the counters of the timer began at 0 */
 	int32_t dma_left;		/* units until the DMA is over */
@@ -300,7 +304,7 @@ static void dma(void)
 			*bwram(dst) = v;
 	}
 	/* a cycle for each byte from ROM to the internal memory, else two */
-	s1.dma_left = (int32_t)(n * (from == 0 && !to_bwram ? 1 : 2) * STEP_UNITS / 256) + 1;
+	s1.dma_left = (int32_t)(n * (from == 0 && !to_bwram ? 1 : 2) * STEP_UNITS / 32) + 1;
 	again = 1;
 }
 /* 2236 or 2237 was written */
@@ -605,6 +609,13 @@ static void work(int32_t units)
 static int waits_on(void) { return idle.round && !s1.dma_left && !(REG(0x2210) & 3); }
 
 enum { STEPS = 0xffffffffu >> STEP };
+/* the last step that the console sees at this clock */
+static uint32_t visible(uint32_t clock)
+{
+	uint32_t step = clock >> STEP;
+
+	return ((s1.fresh - step - 1) & STEPS) < 2 * SEEN ? step : step & ~(SEEN - 1u);
+}
 /* so many steps more */
 static void go_on(uint32_t steps)
 {
@@ -653,7 +664,7 @@ static struct { uint8_t on, irq; unsigned n; chip_byte_t these[4]; } ahead;
 
 static void run(uint32_t until)
 {
-	uint32_t steps = ((until >> STEP) - s1.step) & STEPS;
+	uint32_t steps = (visible(until) - s1.step) & STEPS;
 
 	if (steps <= STEPS / 2) {			/* else the chip is ahead */
 		if (ahead.on && ahead.irq)
@@ -804,9 +815,12 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	most = (uint32_t)((224 - (int)sn.v) * 1364 - (int)sn.h);
 	if (!sn.v || sn.v >= 224 || sn.nmitimen & 0x30 || most < clocks || !snes_hdma_apart(224 - (int)sn.v))
 		most = clocks;
-	steps = (((sn.clock + most) >> STEP) - s1.step) & STEPS;
-	for (; steps && steps <= STEPS / 2 && !waits_on(); steps--) {
-		go_on(1);
+	steps = (visible(sn.clock + most) - s1.step) & STEPS;
+	while (steps && steps <= STEPS / 2 && !waits_on()) {
+		uint32_t next = visible((s1.step + 1) << STEP) == s1.step + 1 ? 1 : SEEN;	/* the next one that it sees */
+
+		go_on(next);
+		steps -= next;
 		ahead.irq = s1.step % LOOK == 0 && may_ask() && asks();
 		if (ahead.irq || s1.converts || !same(these, n)) {
 			ahead.on = 1;
@@ -819,7 +833,7 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 			return most < clocks ? most : clocks;
 		}
 	}
-	if (most > clocks && s1.step != sn.clock >> STEP) {
+	if (most > clocks && s1.step != visible(sn.clock)) {
 		ahead.on = 1;
 		ahead.irq = 0;
 		ahead.n = n;
@@ -841,6 +855,7 @@ static void write(uint32_t a, uint8_t v)
 	uint32_t o = a & 0xffff;
 	uint8_t old;
 
+	s1.fresh = (((sn.clock >> STEP) & ~(SEEN - 1u)) + 2 * SEEN) & STEPS;
 	run(sn.clock);
 	if (idle.round) {
 		idle.round = 0;
@@ -898,7 +913,7 @@ static void power(int reset)
 	REG(0x2228) = 0xff;
 	for (unsigned i = 0; i < 4; i++)
 		REG(0x2220 + i) = (uint8_t)i;
-	s1.step = sn.clock >> STEP;
+	s1.step = s1.fresh = (sn.clock >> STEP) & ~(SEEN - 1u);
 	s1.cpu.stopped = 1;
 	live = 0;
 	idle.round = ahead.on = 0;
@@ -911,8 +926,8 @@ static void loaded(void)
 {
 	uint32_t behind = ((sn.clock >> STEP) - s1.step) & STEPS;
 
-	if (behind > 1000 && behind < STEPS - 1000)	/* no state of ours: more than a picture away */
-		s1.step = sn.clock >> STEP;
+	if (behind > 8000 && behind < STEPS - 8000)	/* no state of ours: more than a picture away */
+		s1.step = s1.fresh = (sn.clock >> STEP) & ~(SEEN - 1u);
 	live = 0;
 	idle.round = ahead.on = 0;
 #ifdef CPU_ASM

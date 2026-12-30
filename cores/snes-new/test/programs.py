@@ -213,7 +213,8 @@ def ask_blank():                        # until the picture begins or ends, in l
 def ask_more():                         # the same loops with something else in them
     k, l = rnd.choice([0, 1, 2, 3, 4, 4, 4]), c.new(); c.width(0, 1); c.a16(0x9c, 0x30); c.a16(0x9c, 0x32); c.width(1, 1)
     def slow(n): c(0xc2, 0x20, *[0x1c, 0x30, 0] * n, 0xe2, 0x20)
-    if k < 2: c.label(l); c.a16(0xad, 0x4212); slow(rnd.randint(0, 6)); c.a16(0x4d, 0x4212); c(0x29, 0x40); c.rel(0xf0, l); return     # until its answer changes in the middle
+    if k < 2:                           # until its answer changes in the middle
+        c.label(l); c.a16(0xad, 0x4212); c(0x29, 0x40, 0xeb, *[0x1c, 0x30, 0] * rnd.randint(0, 7)); c.a16(0xad, 0x4212); c(0x29, 0x40, 0xc2, 0x20, 0xc9, *rnd.choice([(0x40, 0), (0, 0x40)]), 0xe2, 0x20); c.rel(0xd0, l); return
     port = rnd.choice([0x2140, 0x2143])
     if k < 4:                           # or something else, which is asked in the same round
         if rnd.random() < .8: put(0x420c, 0xff)
