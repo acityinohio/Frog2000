@@ -154,6 +154,13 @@ the same build that is already there, and without one takes the choices
 from `pictures.tsv`, which `artpack.py --write-choices` made from the packs.
 So everybody builds the same databases.  **The packs do not change with it.**
 
+### Codes of the Game Boy Advance
+
+`gba.db` has the four letters at 0xAC of a cartridge's header in the same table, under the key `AXVE`, byte 1, `#`
+(`frog_tdb_by_code`, `code_table`).  They are the serials of the DAT: about
+2,700 of licensed, finished games.  A code that belongs to several titles is left out; of several releases the one
+with the shortest name counts.  A title whose 32-bit hash is the same as that of a code goes first.
+
 ## FROGPAK1 (`art/<sys>.pak`), little-endian
 
 Header, 64 bytes: magic `FROGPAK1`, u32 version 1, u32 system, u16 slot_w

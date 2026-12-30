@@ -811,6 +811,22 @@ int frog_tdb_by_loose(const frog_tdb_t *db, const char *stem)
 	return -1;
 }
 
+int frog_tdb_by_code(const frog_tdb_t *db, const uint8_t *code)
+{
+	char k[5];
+	int i;
+
+	if (db->fd < 0)
+		return -1;
+	for (i = 0; i < 4; i++) {
+		if (!(code[i] >= 'A' && code[i] <= 'Z') && !(code[i] >= '0' && code[i] <= '9'))
+			return -1;
+		k[i] = (char)code[i];
+	}
+	k[4] = 0;
+	return loose_find(db, k, '#');
+}
+
 int frog_tdb_name(const frog_tdb_t *db, int idx, char *out, size_t n)
 {
 	uint8_t b[4];

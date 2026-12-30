@@ -74,6 +74,10 @@
 #define L_IDENT_BYTES_PER_FRAME (256u * 1024u)
 #define L_IDENT_GUARD_US 12000u
 #define L_IDENT_CHUNK (32u * 1024u)
+/* so many Game Boy Advance games whose names say nothing are looked up by the
+ * code in their header before the list is drawn (4 KiB of the card each); more
+ * of them in the background */
+#define L_IDENT_CODES_OPEN 32
 /* write the identity cache at least this often while it changes */
 #define L_IDCACHE_FLUSH_US 10000000u
 #define L_MARQUEE_DELAY_US 500000u
@@ -142,7 +146,9 @@ enum { ART_UNKNOWN = 0, ART_NONE, ART_FILE, ART_BAD, ART_PACK };
  * entry (or no database) */
 enum { ID_PENDING = 0, ID_KNOWN, ID_UNKNOWN };
 /* game_t.need: background work still to do */
-enum { NEED_HASH = 1, NEED_VERIFY = 2 };
+enum { NEED_HASH = 1, NEED_VERIFY = 2, NEED_CODE = 4 /* with NEED_HASH: before it */ };
+/* game_t.guess */
+enum { GUESS_NAME = 1, GUESS_CODE = 2 };
 
 typedef struct {
 	uint32_t file; /* pool offset: file name */
@@ -157,8 +163,8 @@ typedef struct {
 	uint8_t db;    /* which database name refers to (ident.c: 0 own system,
 			  1 the sibling: gb <-> gbc) */
 	uint8_t need;  /* NEED_* */
-	uint8_t guess; /* KNOWN from the file name's loose match only, not (yet)
-			  from the ROM's CRC */
+	uint8_t guess; /* GUESS_*: KNOWN from the file name's loose match or the
+			  code in the ROM's header only, not (yet) from its CRC */
 	uint8_t pdb;   /* which art pack pimg is of (ident_pack_no) */
 	uint8_t has_crc, has_full;
 	uint8_t artchk; /* rom/<sys>/art/ was looked at (main.c art_resolve) */
@@ -215,6 +221,9 @@ void ident_open(int sys);                 /* databases, packs, cache of sys */
 void ident_quick(glist_t *l, int i);      /* name match / cached CRC / guess
 					     from the name (no I/O but the
 					     database's name reads) */
+int ident_code(glist_t *l, int i);        /* where the name said nothing: the code
+					     in the header (4 KiB of the card);
+					     1 when it looked */
 void ident_loaded(const glist_t *l);      /* the list is complete and sorted: go
 					     on with a hash begun before */
 /* Background work, nearest the cursor first, charged to *budget (bytes
