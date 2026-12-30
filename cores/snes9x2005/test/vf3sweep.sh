@@ -22,7 +22,7 @@ B=$OUT/snes/tools/statedet-$A
 D=$OUT/snes/vf3sweep/$A; rm -rf "$D"; mkdir -p "$D"
 {
 	grep -E '^gsu/(gsu_plot|sfmix) ' "$OUT/snes/roms.list"
-	for r in gsuslice gsuprefix gsustate dsp1state spckeyon sramexec; do echo "gen/$r $OUT/snes/roms/$r.sfc"; done
+	for r in gsuslice gsuprefix gsustate gsustale dsp1state dsp1raster spckeyon sramexec; do echo "gen/$r $OUT/snes/roms/$r.sfc"; done
 } | grep -E "^[^ ]*($RX)" > "$D/roms.list"
 while read -r key rom; do
 	for r in $RANGES; do

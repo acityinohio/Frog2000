@@ -17,6 +17,10 @@ the generated main-CPU loop (patch 0004) has SA-1-only paths:
     with the SA-1 running, BW-RAM through the fast ($40:xxxx) and slow
     ($6000 window) paths, the SA-1 arithmetic unit, MVN out of I-RAM,
     decimal arithmetic on both CPUs.
+Each processor writes only its own registers of the chip: after a reset
+nobody may write I-RAM or BW-RAM, so each opens them for itself, the SA-1
+before its first push (its stack is in I-RAM), and the arithmetic unit and
+$2209 belong to the SA-1.  The first 256 bytes of BW-RAM stay unused ($2228).
 The main CPU and the SA-1 hand a counter back and forth through I-RAM; the
 backdrop colour follows the counters, so the video hash tracks progress.
 --variant changes loop lengths and which iterations take the IRQ / WAI /
@@ -95,6 +99,37 @@ class Asm:
         assert len(self.b) <= 0x8000
 
 
+def main_start(m, clear):
+    """The main CPU's side of the chip, the picture, and the SA-1's start.  Then it waits until the SA-1 has set $2209, which
+    says where the main CPU's own vectors come from: from the ROM."""
+    for reg in (0x2100, 0x2105, 0x2123, 0x2124, 0x2125, 0x212c, 0x212d, 0x212e, 0x212f, 0x2130, 0x2131, 0x2133, 0x2224, 0x2228):
+        m.e(0x9c).w(reg)                  # STZ: no layer; BW-RAM block 0 at $6000, only its first 256 bytes protected
+    m.e(0xa9, 0xe0, 0x8d).w(0x2132)       # LDA #$E0; STA $2132: no fixed colour
+    m.e(0xa9, 0x80, 0x8d).w(0x2226)       # LDA #$80; STA $2226: the main CPU may write BW-RAM
+    m.e(0xa9, 0xff, 0x8d).w(0x2229)       # LDA #$FF; STA $2229: and I-RAM
+    for reg, lab in ((0x2203, 'sa1_reset'), (0x2205, 'sa1_nmi'), (0x2207, 'sa1_irq')):
+        m.lo(0xa9, lab); m.e(0x8d).w(reg)
+        m.hi(0xa9, lab); m.e(0x8d).w(reg + 1)
+    for a in (0x300a, *clear):
+        m.e(0x9c).w(a)                    # STZ
+    m.e(0xa9, 0x00, 0x8d).w(0x2200)       # release the SA-1
+    m.lab('sa1_up')
+    m.e(0xad).w(0x300a)                   # LDA $300A
+    m.rel(0xf0, 'sa1_up')                 # BEQ
+
+
+def sa1_start(s):
+    """The SA-1's side, native mode, before anything is pushed; leaves A 16-bit."""
+    s.e(0x18, 0xfb)                       # CLC; XCE
+    s.e(0xc2, 0x38, 0xe2, 0x20)           # REP #$38; SEP #$20
+    s.e(0xa9, 0xff, 0x8d).w(0x222a)       # LDA #$FF; STA $222A: the SA-1 may write I-RAM
+    s.e(0xa9, 0x80, 0x8d).w(0x2227)       # LDA #$80; STA $2227: and BW-RAM
+    s.e(0x9c).w(0x2225)                   # STZ $2225: BW-RAM block 0 at $6000
+    s.e(0x9c).w(0x2209)                   # STZ $2209: the main CPU keeps the vectors of the ROM
+    s.e(0xa9, 0x01, 0x8d).w(0x300a)       # LDA #1; STA $300A
+    s.e(0xc2, 0x20)                       # REP #$20
+
+
 def build(variant):
     v = variant
     # ------------------------------------------------------------ main CPU
@@ -106,15 +141,13 @@ def build(variant):
     m.e(0xa9).w(0x0000).e(0x5b)           # LDA #0; TCD
     m.e(0xf4).w(0x0000).e(0xab, 0xab)     # PEA 0; PLB; PLB
     m.e(0xe2, 0x20)                       # SEP #$20 (A 8-bit, X/Y 16-bit)
-    m.e(0x9c).w(0x2100)                   # STZ $2100
-    for reg, lab in ((0x2203, 'sa1_reset'), (0x2205, 'sa1_nmi'), (0x2207, 'sa1_irq')):
-        m.lo(0xa9, lab); m.e(0x8d).w(reg)
-        m.hi(0xa9, lab); m.e(0x8d).w(reg + 1)
+    m.e(0x64, 0x10, 0x64, 0x11, 0x64, 0x12, 0x64, 0x14, 0x64, 0x16)   # STZ dp counters
+    m.e(0xa2).w(0x001f)                   # LDX #$1F
+    m.lab('clear')
+    m.e(0x9e).w(0x0300).e(0xca)           # STZ $0300,X; DEX
+    m.rel(0x10, 'clear')                  # BPL
+    main_start(m, (0x3000, 0x3002, 0x3004, 0x3006, 0x6120, 0x6121, 0x6122, 0x6123, 0x6124, 0x6125, 0x6126, 0x6127))
     m.e(0xa9, 0x80, 0x8d).w(0x2201)       # SIE: SA-1 -> SNES IRQ enabled
-    for a in (0x3000, 0x3002, 0x3004, 0x3006):
-        m.e(0x9c).w(a)                    # STZ I-RAM
-    m.e(0x64, 0x10, 0x64, 0x12, 0x64, 0x14, 0x64, 0x16)   # STZ dp counters
-    m.e(0xa9, 0x00, 0x8d).w(0x2200)       # release the SA-1 (S9xSA1Reset)
     m.e(0xa9, 0x81, 0x8d).w(0x4200)       # NMI + auto joypad
     m.e(0xa9, 0x0f, 0x8d).w(0x2100)       # display on
     m.e(0x58)                             # CLI
@@ -127,19 +160,14 @@ def build(variant):
     m.rel(0xd0, 'poll_ack')               # BNE
     # results: BW-RAM through bank $40 (Map pointer) and the $6000 window (MAP_BWRAM)
     m.e(0xc2, 0x20)                       # REP #$20
-    m.e(0xaf).l(0x400020)                 # LDA $400020
-    m.e(0x18, 0x6d).w(0x6022)             # CLC; ADC $6022
+    m.e(0xaf).l(0x400120)                 # LDA $400120
+    m.e(0x18, 0x6d).w(0x6122)             # CLC; ADC $6122
     m.e(0x8f).l(0x7e0200)                 # STA $7E0200
-    m.e(0x8d).w(0x6024)                   # STA $6024 (slow write)
-    m.e(0x8f).l(0x400026)                 # STA $400026 (fast write, word)
+    m.e(0x8d).w(0x6124)                   # STA $6124 (slow write)
+    m.e(0x8f).l(0x400126)                 # STA $400126 (fast write, word)
     m.e(0xe2, 0x20)                       # SEP #$20
-    # SA-1 arithmetic: multiply $10 * (0x37 + v)
-    m.e(0x9c).w(0x2250)                   # STZ $2250 (multiply)
-    m.e(0xa5, 0x10, 0x8d).w(0x2251)
-    m.e(0x9c).w(0x2252)
-    m.e(0xa9, 0x37 + v, 0x8d).w(0x2253)
-    m.e(0x9c).w(0x2254)
-    m.e(0xc2, 0x20, 0xad).w(0x2306)       # REP #$20; LDA $2306
+    # what the SA-1 multiplied
+    m.e(0xc2, 0x20, 0xad).w(0x3008)       # REP #$20; LDA $3008
     m.e(0x8f).l(0x7e0202)
     m.e(0xe2, 0x20)
     # SNES -> SA-1 IRQ on some iterations
@@ -184,20 +212,22 @@ def build(variant):
     m.org(0x9000)
     m.lab('nmi')
     m.e(0x08, 0xc2, 0x30, 0x48, 0xda, 0xe2, 0x20)   # PHP; REP #$30; PHA; PHX; SEP #$20
+    m.e(0x8b, 0xf4).w(0x0000).e(0xab, 0xab)         # PHB; PEA 0; PLB; PLB   (an MVN leaves another data bank)
     m.e(0xad).w(0x4210)                   # LDA $4210 (ack)
     m.e(0xe6, 0x12)                       # INC $12
     m.e(0x9c).w(0x2121)                   # STZ $2121
     m.e(0xa5, 0x10, 0x8d).w(0x2122)       # LDA $10; STA $2122
     m.e(0xad).w(0x3004).e(0x29, 0x7f, 0x8d).w(0x2122)
-    m.e(0xc2, 0x30, 0xfa, 0x68, 0x28, 0x40)         # REP #$30; PLX; PLA; PLP; RTI
+    m.e(0xab, 0xc2, 0x30, 0xfa, 0x68, 0x28, 0x40)   # PLB; REP #$30; PLX; PLA; PLP; RTI
     m.org(0x9100)
     m.lab('irq')
     m.e(0x08, 0xe2, 0x20, 0x48)           # PHP; SEP #$20; PHA
+    m.e(0x8b, 0xf4).w(0x0000).e(0xab, 0xab)         # PHB; PEA 0; PLB; PLB
     m.e(0xad).w(0x2300)                   # LDA $2300 (SFR)
     m.e(0x85, 0x14)                       # STA $14
     m.e(0xa9, 0x80, 0x8d).w(0x2202)       # clear the SA-1 -> SNES IRQ
     m.e(0xe6, 0x16)                       # INC $16
-    m.e(0x68, 0x28, 0x40)                 # PLA; PLP; RTI
+    m.e(0xab, 0x68, 0x28, 0x40)           # PLB; PLA; PLP; RTI
     m.org(0x9200)
     m.lab('brk')
     m.e(0x40)
@@ -240,15 +270,16 @@ def build(variant):
 
     # ------------------------------------------------------------ SA-1 (bank 01 = ROM $8000)
     s = Asm()
-    s.e(0x18, 0xfb)                       # CLC; XCE
-    s.e(0xc2, 0x38)
+    sa1_start(s)
     s.e(0xa2).w(0x07ff).e(0x9a)           # S = $07FF (I-RAM $37FF)
     s.e(0xa9).w(0x0000).e(0x5b)           # D = 0 (I-RAM $3000)
     s.e(0xf4).w(0x0000).e(0xab, 0xab)
     s.e(0xe2, 0x20)
     s.e(0xa9, 0x80, 0x8d).w(0x220a)       # CIE: SNES -> SA-1 IRQ enabled
-    s.e(0x58)                             # CLI
     s.e(0x64, 0x20)                       # STZ $20 (last counter seen)
+    s.e(0x64, 0x21)                       # STZ $21 (its high byte: 0)
+    s.e(0x64, 0x22)                       # STZ $22 (IRQs)
+    s.e(0x58)                             # CLI
     s.absl(0x4c, 'wait')                  # JMP wait
     s.org(0x816f)                         # Super Mario RPG's SA-1 WaitAddress (C0:816F = ROM $816F)
     s.lab('wait')
@@ -256,15 +287,15 @@ def build(variant):
     s.e(0xc5, 0x20)                       # CMP $20
     s.rel(0xf0, 'wait')                   # BEQ wait  (taken -> SA-1 CPUShutdown)
     s.e(0x85, 0x20)                       # STA $20
-    s.e(0xc2, 0x20)                       # REP #$20
-    s.e(0xaf).l(0x400020)                 # LDA $400020
+    s.absl(0x20, 'mul')                   # JSR mul (then A is 16-bit)
+    s.e(0xaf).l(0x400120)                 # LDA $400120
     s.e(0x18, 0x69).w(0x1234 + v)         # CLC; ADC #$1234
-    s.e(0x8f).l(0x400020)                 # STA $400020
-    s.e(0xad).w(0x6022)                   # LDA $6022 (BW-RAM window)
-    s.e(0x65, 0x20, 0x8d).w(0x6022)       # ADC $20; STA $6022
+    s.e(0x8f).l(0x400120)                 # STA $400120
+    s.e(0xad).w(0x6122)                   # LDA $6122 (BW-RAM window)
+    s.e(0x65, 0x20, 0x8d).w(0x6122)       # ADC $20; STA $6122
     s.e(0xe2, 0x20)
     s.e(0xf8, 0xad).w(0x3004)             # SED; LDA $3004
-    s.e(0x18, 0x65, 0x20)                 # CLC; ADC $20
+    s.e(0x18, 0x69, 0x27)                 # CLC; ADC #$27 (nobody says what decimal mode does with digits above 9)
     s.e(0x8d).w(0x3004)                   # STA $3004
     s.e(0xd8)
     # Snes9x clears CPU.WaitAddress on INC/DEC/INX/INY/DEX/DEY; inside sa1cpu.c that
@@ -296,6 +327,16 @@ def build(variant):
     s.e(0xa9, 0x80, 0x8d).w(0x2209)       # SA-1 -> SNES IRQ
     s.lab('no_cirq')
     s.rel(0x80, 'wait')                   # BRA wait (taken -> CPUShutdown)
+    s.lab('mul')
+    # SA-1 arithmetic: multiply $20 * (0x37 + v)
+    s.e(0x9c).w(0x2250)                   # STZ $2250 (multiply)
+    s.e(0x8d).w(0x2251)                   # STA $2251
+    s.e(0x9c).w(0x2252)
+    s.e(0xa9, 0x37 + v, 0x8d).w(0x2253)
+    s.e(0x9c).w(0x2254)                   # starts it; the result is there after five cycles
+    s.e(0xea, 0xc2, 0x20, 0xad).w(0x2306) # NOP; REP #$20; LDA $2306
+    s.e(0x85, 0x08)                       # STA $08 ($3008)
+    s.e(0x60)                             # RTS
     s.resolve()
 
     rom = bytearray(0x40000)

@@ -39,7 +39,7 @@ The new core is written only from descriptions of the hardware, so that it can h
 5. **With an SA-1 both processors wait a lot, the main processor most of the time.** In the one game that we measured, a fifth to a half of what the SA-1 does is waiting, and more at its true speed. For the main processor it is 85 to 88 %. Skipping exactly that is the cheapest gain there is.
 6. **The Cx4 needs no secrets.** Its programs lie in the cartridge. Rebuilding its commands by hand was wrong in many places for years; running the programs is right at once.
 7. **The DSP chips do need one.** Their programs are inside the chip, and the public descriptions do not say enough to rebuild the commands exactly. This needs a decision of the owner before anybody starts.
-8. **The present core is a good measure for pictures and memories, and a bad one for time.** With a chip it is worse still. Two chapters near the end say what not to compare, and which of our test programs would fail on a core that is right.
+8. **The present core is a good measure for pictures and memories, and a bad one for time.** With a chip it is worse still. Two chapters near the end say what not to compare, and which of our test programs are only for the present core.
 9. **Free games do not test the chips.** For the Super FX and the SA-1 there are free test programs, for the DSP-1 only some of our own, for the others nothing.
 
 ## Which chip needs what
@@ -48,8 +48,8 @@ The Super FX draws polygons and turned pictures. The SA-1 is a second main proce
 
 | Chip | Games | Can it be written from public descriptions? | To test with |
 |---|--:|---|---|
-| Super FX | 8, and 2 that were not sold then | yes, only the times outside of its cache are vague | 58 small programs of PeterLemon/SNES; `c-poly` and `c-spin` of ours; Star Fox, Yoshi's Island |
-| SA-1 | 33 to 35 | yes, with some open points | two free programs with results of a real cartridge; two scenes of ours; Super Mario RPG |
+| Super FX | 8, and 2 that were not sold then | yes, only the times outside of its cache are vague | 58 small programs of PeterLemon/SNES; `c-poly`, `c-spin` and three state tests of ours; Star Fox, Yoshi's Island |
+| SA-1 | 33 to 35 | yes, with some open points | two free programs with results of a real cartridge; two scenes, a waiting loop and a test of both processors of ours; Super Mario RPG |
 | DSP-1 | 16 to 19 | **not exactly**: which numbers go in and out is public, but not how they are scaled and rounded | two race scenes and a state test of ours; Super Mario Kart |
 | Cx4 | 2 | yes, all but its times | Mega Man X2 and X3 |
 | S-DD1 | 2 | yes, but not where the save memory lies | nothing yet, a packer has to be written; no game here |
@@ -110,7 +110,7 @@ Two more the new core has already: the sound processor runs in few long stretche
 - SnesLab, **NMI**, **IRQ** and **WAI** of the main processor: the text is fine, but it links to Snes9x itself.
 - SnesLab, the commands of the DSP-1, STOP of the Super FX, OBC1, and the Memory Controller Chip: the text is fine, but it links to the source of other emulators.
 
-In this repository, everything in `cores/snes9x2005/` stays closed. Two scripts there may be run, see "Test programs that need a repair".
+In this repository, everything in `cores/snes9x2005/` stays closed. Two scripts there may be run, see "Our own test programs".
 
 **How to know the chip** (Fullsnes, "SNES Cartridge ROM Header"). The bytes at FFD6 and FFBF name it. If the upper half of FFD6 is 0, there is a chip only when the lower half is 3 or more. With any other upper half there is always one: one SA-1 game has 32. The byte does not say *which* DSP it is, so three games need a list: Dungeon Master has a DSP-2, SD Gundam GX a DSP-3, Top Gear 3000 a DSP-4. All others have a DSP-1. ST010 and ST011 look the same, too. For everything else go by these bytes and not by the title: then test programs and translated games get their chip.
 
@@ -253,7 +253,7 @@ From the photos of SNES Speed Test 5.1 on a real cartridge, in MHz of the SA-1:
 
 - **SNES Speed Test 5.1** first. Four pages, changed with left and right, about 70 combinations, and photos of all pages from a real cartridge (`img/hardware/v51-1L8B-10` in its repository). Compare with the photo, not with 10.74: two rows show 15.6 and 16.1 there because the program counts wrong.
 - **`sa1-multest`** of the same author, in the branch `multest` of the same place, for multiplication and division. SnesLab, "SA-1 Hardware Behavior", has a table of results to compare with. Neither program has a licence text, so neither goes into the repository.
-- Two scenes of ours, a role-playing field and a battle, open the protection and use the registers as described. They have no DMA, conversion, timer or interrupts between the two.
+- Two scenes of ours, a role-playing field and a battle, have no DMA, conversion, timer or interrupts between the two. `sa1lock` lets both processors work at once: messages, interrupts in both directions, both memories, the multiplier. `sa1idle` waits in many ways.
 - Programs for the skipping of waits need these cases: the byte in the internal memory and in the cartridge RAM; a load of 8 and of 16 bits; an interrupt while the loop runs; a value that is written and cleared again at once; and a stretch of work that begins or ends at any instruction of the loop. We ran both ways at each skip and compared all registers, 2 million times for each variant (count).
 - None of our own programs finds a mistake in these three things, so write new ones: the exact amount of work of the SA-1 in a stretch, an event that is due at the moment of the change, and an interrupt of the main processor while the SA-1 is held.
 
@@ -394,16 +394,50 @@ Places to listen to, each for one thing:
 - **Data, too:** large blocks of memory all begin at the same place of the data cache, tables 8 or 16 KiB apart push each other out, and the place of the stack once depended on the length of the file's name. The memory of a chip needs a place that was chosen.
 - **Memory for games:** one piece of nearly 8 MB (8,323,072 bytes) is found. Do not count on a second one: even with 60 MB free there may be no piece that large.
 
-## Test programs that need a repair
+## Our own test programs
 
-Some of our own test programs work only because the present core allows what the descriptions forbid. **A core that is right would fail them.** [Issue 126](https://github.com/acityinohio/Frog2000/issues/126) says what is wrong in each. It names all of ours for the Super FX and the DSP-1 (also the scenes `c-poly`, `c-spin` and `c-race`), three for the SA-1 (the waiting loop, the two processors side by side, and the file in the player's test for games without a battery), and two that write to picture memory while the picture is on. There may be more.
+Many of our own test programs once worked only because the present core allows what the descriptions forbid. Those for the chips are repaired now ([issue 126](https://github.com/acityinohio/Frog2000/issues/126)): somebody who does not write the new core changed them by the descriptions, and a checker looks at every access they make. It says that they keep to the descriptions, not that any console has run them: **none of them was tried on a Super NES.**
 
-**Somebody else has to repair them**, because they were written beside the present core. Whoever writes the new one takes only the finished files:
+Whoever writes the new core takes only the finished files:
 
-- `bash cores/snes9x2005/layout/free/fetch.sh` puts most of them, and the SNES Speed Test, into `build/ext/snes-free`.
-- `sh cores/snes9x2005/test/genroms.sh` puts others into `build/out/snes/genroms`.
+- `bash cores/snes9x2005/layout/free/fetch.sh` puts 35 of them into `build/ext/snes-free/gen`, among them all `c-*`, `gsu-alu` and `sa1idle`, and the SNES Speed Test (`speed_test_v51.sfc`) into `build/ext/snes-free`.
+- `sh cores/snes9x2005/test/genroms.sh` puts 120 into `build/out/snes/genroms`, among them `sa1lock-*`, `gsuslice` and `gsuprefix`. A few are in both places.
 
 **Only run these two scripts. Do not open them, nor any other file in `cores/snes9x2005/`.** Their comments and the files beside them tell how the present core works, and some name its functions.
+
+| | Good for every core | Only for the present core |
+|---|---|---|
+| Super FX | `c-poly*`, `c-spin*`, `gsustate`, `gsuslice`, `gsuprefix`, `gsu-alu` | `gsustale`, `gsu-span`, `gsu-fuzz` |
+| SA-1 | `c-sa1*`, `sa1lock-*`, `sa1idle` | |
+| DSP-1 | `c-race*`, `dsp1state` | `dsp1raster` |
+| no chip | `c-field*`, `c-cave*`, `c-battle*`, `c-run*`, `opttest-*`, `opt*`, `spckeyon`, `sramexec` | all others |
+
+### How to compare them
+
+**Never picture 100 with picture 100.** Two right cores are not equally fast, above all with a chip: in the present core a Super FX job takes no time. So one shows a picture sooner, or twice. The checker runs every program of the left column a second time on a slower machine (every instruction of the main processor takes two cycles more, the Super FX does three quarters and the SA-1 two thirds of the work in the same time). What is in this table was the same both times (count, the first 1,000 pictures, no button pressed):
+
+| Programs | What two right cores have in common |
+|---|---|
+| `c-*`, `sa1lock-*`, `opttest-*`, `opt*` | The row of different pictures: leave out every picture that is like the one before, then compare the rows. The first three may show only how the screen is switched on. Press nothing: a button counts from the moment at which it comes. |
+| `gsustate`, `gsuslice`, `gsuprefix`, `gsu-alu`, `dsp1state`, `spckeyon`, `sramexec` | The row of bytes that the program writes to 2132, without those that change nothing there. These programs show a running sum as a colour and go on as fast as they can, some of them many times in a picture. So the pictures differ, and that is right. |
+| `sa1idle` | Nothing but that the colours go on changing for ever. They count how often an access of one processor fell between two of the other. |
+
+- **Super FX:** the checker also works out every instruction a second time, from the opcode tables of Fullsnes. Every result in the programs of the left column is the same both ways (count), so there the present core is a good measure.
+- **DSP-1:** the checker looks only at how a program speaks to the chip, not at the numbers that come back. `c-race*` and `dsp1state` add up what the chip gives, so one other last digit changes everything after it. The place where the first DSP-1 gets command 28 wrong does not matter in `c-race*`: it calls the command, but does not use the result.
+- **Memory that nobody has set:** `opttest-*`, `opt*` and `sramexec` read work RAM or picture registers that nobody has set after power-on. Two right cores that fill their memory in another way may differ there. No other program on the left does that.
+- **Two things that the descriptions leave open:** whether the Super FX waits when a program reads its RAM right after a write (Fullsnes does not know), and whether the ROM is there again in the lower half of the banks 00 to 3F (Fullsnes: yes, SnesLab: no). No program on the left asks for either.
+
+### Why the others are no measure
+
+They compare two ways of the same core. Another core may show something else there and be right:
+
+- Most of them write to picture memory while the picture is on: `flushdefer-*`, `fixedcolour-*`, `fixcol`, `winseg*`, `vramdma*`, `dmaedge-*`, `waitloop-*`, `rtotest`, `ppumix*`, `journal*`.
+- `cputorture-*`, `fuzz-*` and `gsu-fuzz` are random code. The first two also read work RAM that nobody has written, and addresses where nothing answers. `fuzz-*` shows at which instruction an interrupt came, so there every cycle counts. `cputorture-*` calculates in decimal mode with the digits A to F, which the descriptions leave open.
+- `spcfuzz-*` and `spc` show a sum of what stood in the sound ports at the moment of each read, so there every cycle of both processors counts. In `spcfuzz-*v2` the sound processor stops for good after a while, and from then on the present core shows random numbers.
+- `cputorture-*` and `spcsync-*` show nothing, neither a picture nor a sound. They are for comparing two traces.
+- `gsustale` relies on what the chip happens to keep between two jobs, `gsu-span` changes its own code while it runs.
+- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. If the new core is to have that command, this program can only say whether it does the same as the present core.
+- `speedhack` uses two opcodes that do something else on a console: DB stops the processor until a reset, 42 does nothing.
 
 ## What not to compare with the present core
 
@@ -411,7 +445,7 @@ Some of our own test programs work only because the present core allows what the
 - **The time of the main processor.** It is too fast there: many games start 1 to 10 % earlier than in the new core. `cores/snes-new/README.md` has the reasons.
 - **The speed of the SA-1.** In the same test loop it did 36,000 rounds a picture while the main processor worked, 3,200 while it asked a register, and 800 while it was in WAI (count). The real chip does about 15,000 while the main processor is in WAI, and about half of that while both run from ROM (worked out from the tables of cycles and speeds).
 - **SA-1 details** (seen with test programs): no timer; no NMI to the SA-1; the hold bits in 2200 do not stop it; the bit reader counts bit 0 of its address, finds no ROM in banks 40 to 7F, and keeps 2258 when the address is written; 230E gives 1; write protection and sides of registers are ignored; −7 / 2 leaves the remainder FFFF instead of 1, and a division by zero gives 0 and 0; the overflow flag comes each time the running sum changes its sign (by the description only when the sum leaves its 40 bits); its DMA reaches only the lower half of the internal memory; the 4-bit view through 6000 has all blocks but the first at a wrong place; the NMI vector for the main processor listens to bit 5 instead of 4.
-- **Super FX details** (seen with a test program): the version register gives 0; STOP does not set the flag in 3031 while the interrupt is masked; dots are in the RAM at once, so a program that forgets RPIX before STOP looks right; code that the main processor writes to 3100 to 32FF is not run; code that was changed in the cartridge RAM counts at once, so a program that forgets to empty the cache looks right; GO = 0 does not set the cache base to 0; a job starts only if RON and RAN are both set, even if it needs only one of them; with 256 colours the colours 10 and 30 are left out, as if they were colour 0; with 4 colours, colour 4 is drawn as colour 0 and not left out.
+- **Super FX details** (seen with a test program): the version register gives 0; STOP does not set the flag in 3031 while the interrupt is masked; dots are in the RAM at once, so a program that forgets RPIX before STOP looks right; code that the main processor writes to 3100 to 32FF is not run; code that was changed in the cartridge RAM counts at once, so a program that forgets to empty the cache looks right; GO = 0 does not set the cache base to 0; a job starts only if RON and RAN are both set, even if it needs only one of them; with 256 colours the colours 10 and 30 are left out, as if they were colour 0; with 4 colours, colour 4 is drawn as colour 0 and not left out; RPIX puts its dot into R0 even if TO names another register, and does not set S and Z; ALT1, ALT2 or ALT3 between WITH and TO or FROM makes a prefix again out of what should be a MOVE.
 - **The clock S-RTC** never answers, and **Metal Combat's battery memory** does not reach the save file. Both seen with a test program; both are faults of the present core (issue 125).
 - **Games with a DSP-3, ST011 or ST018.** We have none of them and never ran one. Do not take the present core as a measure there.
 - **Games that it knows by name.** It changes the time of some games by their title, or by the game code in the header (FFB2 to FFB5). If a game differs without a reason, change both and run it in the present core again. Some games then lose sound (`cores/snes-new/README.md`), and Mega Man X2 and X3 their Cx4.

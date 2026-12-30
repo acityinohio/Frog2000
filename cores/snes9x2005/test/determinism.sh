@@ -22,13 +22,14 @@
 #   if any row fails.
 # The determinism set: the GSU ROMs gsu_alu, gsu_plot, sfmix, yomix, the
 # homebrew ROMs, and the generated ROMs of test/mkstaterom.py
-# ($OUT/snes/roms/{dsp1state,gsustate,gsuslice}.sfc: a DSP-1 ROM, a GSU ROM
-# whose output depends on state kept across GSU sessions, and the same
-# with Snes9x's sliced GSU timing, so frames end inside GSU sessions;
-# gsuprefix: sliced sessions of FROM/TO/WITH-prefixed arithmetic, so frames
-# end between a prefix and its operation, with the 65816 waiting in GSU RAM
-# through the $00:$6000 window) and test/mksramexec.py's sramexec (HiROM,
-# main loop in SRAM at $30:6000).  In both, CPU.PCBase = SRAM - 0x6000.
+# ($OUT/snes/roms/{dsp1state,gsustate,gsuslice}.sfc: a DSP-1 ROM (dsp1raster:
+# with the raster command, too), a GSU ROM
+# whose output depends on state kept across GSU jobs, and the same
+# with Snes9x's sliced GSU timing, so frames end inside GSU jobs;
+# gsuprefix: sliced jobs of FROM/TO/WITH-prefixed arithmetic, so frames
+# end between a prefix and its operation; gsustale: what this core alone
+# keeps between two GSU jobs) and test/mksramexec.py's sramexec (HiROM,
+# main loop in SRAM at $30:6000), where CPU.PCBase = SRAM - 0x6000.
 # spckeyon: SPC700 key-ons deferred across frames (S9xSetAPUDSP's KeyOn and
 # KeyOnPrev masks).
 # Extended runs: EXTRA_RX adds every ROM of roms.list whose key matches it
@@ -44,7 +45,7 @@ POINTS=${POINTS:-61 100 300}; K=${K:-120}; SHIFT=${SHIFT:-0x123450}; STRICT=${ST
 [ -f "$OUT/cores/$A.a" ] || { echo "no $OUT/cores/$A.a" >&2; exit 1; }
 [ -f "$OUT/snes/roms.list" ] || "$HERE/test/roms.sh" >/dev/null
 mkdir -p "$OUT/snes/roms"
-for r in dsp1state gsustate gsuslice gsuprefix spckeyon; do
+for r in dsp1state dsp1raster gsustate gsuslice gsuprefix gsustale spckeyon; do
 	[ -f "$OUT/snes/roms/$r.sfc" ] && [ "$OUT/snes/roms/$r.sfc" -nt "$HERE/test/mkstaterom.py" ] ||
 		python3 -I "$HERE/test/mkstaterom.py" "$r" "$OUT/snes/roms/$r.sfc" >/dev/null
 done
@@ -67,9 +68,11 @@ L=$D/roms.list
 		[ -z "${EXTRA_RX:-}" ] || grep -E "^[^ ]*(${EXTRA_RX})" "$OUT/snes/roms.list"
 	} | awk '!seen[$1]++'
 	echo "gen/dsp1state $OUT/snes/roms/dsp1state.sfc"
+	echo "gen/dsp1raster $OUT/snes/roms/dsp1raster.sfc"
 	echo "gen/gsustate $OUT/snes/roms/gsustate.sfc"
 	echo "gen/gsuslice $OUT/snes/roms/gsuslice.sfc"
 	echo "gen/gsuprefix $OUT/snes/roms/gsuprefix.sfc"
+	echo "gen/gsustale $OUT/snes/roms/gsustale.sfc"
 	echo "gen/sramexec $OUT/snes/roms/sramexec.sfc"
 	echo "gen/spckeyon $OUT/snes/roms/spckeyon.sfc"
 } | grep -E "^[^ ]*($RX)" > "$L" || true

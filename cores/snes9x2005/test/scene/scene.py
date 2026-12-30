@@ -15,6 +15,8 @@ fading colours and music with 8 voices and echo.  They play by themselves (a pre
   race    a mode 7 road in perspective: the DSP-1 computes the matrix of every line and where the other drivers stand
   poly    Super FX: turning solids of polygons over a mode 2 horizon that leans, with sprites
   spin    Super FX: turned and scaled pictures as big sprites, in a level like "run"
+A picture depends on the number of steps (tick), never on the number of pictures (frame), and no table is written while the HDMA reads it:
+on a slower machine the pictures are the same, each for longer (../strict/strict.sh compares them).
 SYMS=1 in the environment lists the addresses.  With an even seed battle, run and race do without colour math (as sa1b).  Everything is made here from the seed.  Not tried on a real console.  Used by ../../layout/free/scenes.tsv."""
 import argparse, math, os, random, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,7 +25,7 @@ from engine import dma                           # noqa: E402
 
 RAM = dict(frame=0, ready=2, camx=4, camy=6, pad=8, lastcol=0xa, lastrow=0xc, bg2x=0xe, t0=0x10, t1=0x12, t2=0x14, t3=0x16, t4=0x18, t5=0x1a, t6=0x1c, t7=0x1e,
            coladdr=0x20, colsize=0x22, rowaddr=0x24, rowsize=0x26, sc=0x28, sc_wait=0x2c, sc_back=0x2e, textat=0x30, lzsrc=0x32, lzto=0x36, lzbits=0x38, lzflag=0x39,
-           score=0x3a, bcd=0x3c, fadeat=0x3e, fademask=0x40, winx=0x42, winy=0x44, sfx=0x46, tick=0x48, bg2y=0x4a, angle=0x4c, irqs=0x68, irqline=0x6a, u0=0x50, u1=0x52, u2=0x54, u3=0x56, u4=0x58,
+           score=0x3a, bcd=0x3c, fadeat=0x3e, fademask=0x40, winx=0x42, winy=0x44, sfx=0x46, tick=0x48, bg2y=0x4a, angle=0x4c, irqs=0x68, irqline=0x6a, seenx=0x6c, seeny=0x6e, u0=0x50, u1=0x52, u2=0x54, u3=0x56, u4=0x58,
            u5=0x5a, u6=0x5c, u7=0x5e, hud=0x430, colbuf=0x4b0, rowbuf=0x4f0, vars=0x570, cgram=0x600, wintab=0x800, wavetab=0xa00)
 OBJ = 'cur a b c m seed hits at n hi acc x y attr ptr left pad camx camy'.split()     # o_...: the variables of the objects' part, from $80
 
@@ -41,6 +43,17 @@ irq: rep #$20                ; the lower part of the picture has a scroll of its
  pla
  rti
 '''
+
+LATE = ''.join(' lda seen%s\n sta $210%s\n lda seen%s+1\n sta $210%s\n' % (a, r, a, r) for a, r in ('xd', 'ye'))      # what the IRQ changed, in a late picture, too
+
+
+CLEAR = '''lda #0                    ; the unpacked pictures: they go out before the first of them is ready
+ ldx #$ffe
+@more_z: sta $7e4000,x
+ dex
+ dex
+ bpl @more_z
+ '''
 
 
 def rom_header(rom, name, mode, kind, ram):
@@ -117,9 +130,10 @@ def build(look, seed):
     add(' jsr upload\n jsr pictures\n jsr setup\n rep #$30\n jsr begin\n sep #$20\n lda #$81\n sta $4200\n lda #$0f\n sta $2100\n cli\n rep #$30\n.a16\n.i16')
     # what happens in every picture
     main = [' inc tick\n jsr input']
-    if sa1: main += [' sep #$20\n lda #1\n sta $3002\n rep #$20']
-    else: main += [' jsr m_run']
-    if base not in ('race', 'poly'): main += [' jsr camera\n jsr stream']
+    if not sa1: main += [' jsr m_run']
+    if base not in ('race', 'poly'): main += [' jsr camera']
+    if sa1: main += [' sep #$20\n lda #1\n sta $3002\n rep #$20']     # the SA-1 begins, and reads where the camera is
+    if base not in ('race', 'poly'): main += [' jsr stream']
     if chip in ('dsp', 'gsu'): main += [' jsr chip']
     if not sa1: main += [' jsr m_sprites']
     main += [' jsr script\n jsr numbers\n jsr fade\n jsr unpack']
@@ -294,7 +308,7 @@ timetab: .dw %s''' % (OB, OB + 0x40, OB + 4 * 0x40, OB + 8 * 0x40, OB + 7 * 0x40
                       ','.join(str(r.randrange(40, 200)) for _ in kinds), ','.join(str(r.randrange(128)) for _ in kinds)))
     # registers of each look, and its HDMA: channel, mode, register, table
     regs = {0x2101: 0x63, 0x2105: 9, 0x2107: 1, 0x2108: 9, 0x2109: 0x10, 0x210b: 0x22, 0x210c: 4, 0x212c: 0x17, 0x2130: 0, 0x2131: 0, 0x2132: 0xe0}
-    hdma, tab = [], ''
+    hdma, tab, flip = [], '', None
     grad = lambda n, f: '.db ' + ','.join('%d,%s' % (224 // n, ','.join(str(x) for x in f(i))) for i in range(n)) + ',0\n'
     if base in ('field', 'battle'):
         tab += 'boxtab: .db 24,1,0,%d,16,239,%d,1,0,127,1,0,1,1,0,0\n' % (40, 20)
@@ -305,22 +319,26 @@ timetab: .dw %s''' % (OB, OB + 0x40, OB + 4 * 0x40, OB + 8 * 0x40, OB + 7 * 0x40
     if base == 'cave':
         regs.update({0x2130: 0x20, 0x2131: 0xb7, 0x2125: 0x20, 0x2132: 0xec})
         tab += 'circtab: .db $f0\n .dw wintab\n .db $f0\n .dw wintab+224\n .db 0\ndarktab: ' + grad(56, lambda i: (0xe0 | 8 + int(5 * math.sin(i / 6)),))
-        hdma += [(1, 0x41, 0x26, 'circtab'), (2, 0, 0x32, 'darktab')]
+        tab += 'circtab2: .db $f0\n .dw wintab+$400\n .db $f0\n .dw wintab+$4e0\n .db 0\n'
+        hdma += [(1, 0x41, 0x26, 'circtab'), (2, 0, 0x32, 'darktab')]; flip = 1, 'circtab2', 'circtab', ' inc a\n lsr a\n'
     if base == 'battle':
         regs.update({0x212c: 0x17, 0x2131: 0x22, 0x2123: 3, 0x212e: 1, 0x2130: 0})
         tab += 'wavehdma: .db $f0\n .dw wavetab\n .db $f0\n .dw wavetab+224\n .db 0\ngradtab: ' + grad(56, lambda i: (0x20 | i // 3, 0xc0 | (56 - i) // 4))
-        hdma += [(3, 0x42, 0x0f, 'wavehdma'), (2, 2, 0x32, 'gradtab')]
+        tab += 'wavehdma2: .db $f0\n .dw wavetab+$400\n .db $f0\n .dw wavetab+$4e0\n .db 0\n'
+        hdma += [(3, 0x42, 0x0f, 'wavehdma'), (2, 2, 0x32, 'gradtab')]; flip = 3, 'wavehdma', 'wavehdma2', ''
     if base == 'run':
         tab += 'maintab: .db 100,$17,0,56,$17,0,1,$15,2,0\nmathtab: .db 100,0,56,0,1,$41,0\ngradtab: ' + grad(32, lambda i: (0x20 | i // 3, 0xc0 | (31 - i) // 3))
-        regs.update({0x2130: 2}); hdma += [(3, 2, 0x0f, 'wavetab'), (4, 1, 0x2c, 'maintab'), (5, 0, 0x31, 'mathtab'), (2, 2, 0x32, 'gradtab')]
+        regs.update({0x2130: 2}); hdma += [(3, 2, 0x0f, 'wavetab'), (4, 1, 0x2c, 'maintab'), (5, 0, 0x31, 'mathtab'), (2, 2, 0x32, 'gradtab')]; flip = 3, 'wavetab', 'wavetab+$400', ''
     if plain and base in ('battle', 'run'): regs.update({0x2131: 0}); hdma = [h for h in hdma if h[3] not in ('gradtab', 'mathtab')]    # no colour math: another renderer
     extra = ''
+    if base == 'cave': extra = 'lda #1                    ; both windows shut\n ldx #$5be\n@shut: sta wintab,x\n dex\n dex\n bpl @shut\n rts'
     if look == 'spin': extra = 'jmp chipon'
     if base in ('race', 'poly'): extra = chips.setup(look, regs, hdma, plain); tab += chips.tables(look)
     add('setup: sep #$20\n.a8\n rep #$10\n.i16\n' + ''.join(put(a, v) for a, v in regs.items()))
     for ch, m, reg, t in hdma:
+        if chip == 'gsu' and t + ':' in tab: t = '%s-tabs+$%x' % (t, chips.TABS)      # the chip has the ROM: a copy in work RAM
         add(' lda #$%02x\n sta $43%x0\n lda #$%02x\n sta $43%x1\n ldx #%s\n stx $43%x2\n lda #0\n sta $43%x4\n lda #0\n sta $43%x7\n' % (m, ch, reg, ch, t, ch, ch, ch))
-    add(' rep #$20\n rts\n' + tab + '\nmore: ' + (extra or 'rts'))
+    add(' rep #$20\n rts\n' + ('tabs: .any\n' + tab + '\ntabs2: .any\n' if chip == 'gsu' else tab) + '\nmore: ' + CLEAR + (extra or 'rts'))
     v = {'poly': chips.POLY_VRAM, 'race': chips.RACE_VRAM}.get(base) or [('LAYER', 0x800), ('TILES', 0x2000), ('FONT', 0x4000), ('SPRITES', 0x6000)]
     add('pictures: rep #$20\n sep #$10\n.a16\n.i8\n' + ''.join(dma('#%s&$ffff' % n, '^' + n, 0x18, 1, n + '_n', '#$%x' % a) for n, a in v) + ' rep #$10\n.i16\n rts')
     add('''
@@ -363,13 +381,14 @@ upload: sep #$20             ; the sound program, by the protocol of the SPC700'
     if base not in ('race', 'poly'):
         n += ' lda colsize\n beq @nocol\n' + dma('#colbuf', '0', 0x18, 1, '64', 'coladdr', 0x81) + '@nocol: lda rowsize\n beq @norow\n' + dma('#rowbuf', '0', 0x18, 1, '64', 'rowaddr')
         n += ' lda rowaddr\n ora #$400\n sta rowaddr\n' + dma('#rowbuf+64', '0', 0x18, 1, '64', 'rowaddr') + '@norow:\n'
-        n += dma('#hud', '0', 0x18, 1, '128', '#$1020') + ' lda frame\n and #3\n xba\n asl a\n asl a\n clc\n adc #$4000\n sta u7\n'
+        n += dma('#hud', '0', 0x18, 1, '128', '#$1020') + ' lda tick\n and #3\n xba\n asl a\n asl a\n clc\n adc #$4000\n sta u7\n'
         n += dma('u7', '$7e', 0x18, 1, '$400', '#$2600')
         if look == 'spin': n += dma('#$4000', '$70', 0x18, 1, '$800', '#$6800')
         n += ' sep #$20\n.a8\n' + ''.join(' lda %s\n sta $%x\n lda %s+1\n sta $%x\n' % (v, a, v, a) for v, a in (('camx', 0x210d), ('camy', 0x210e), ('bg2x', 0x210f), ('bg2y', 0x2110)))
     else: n += chips.nmi(look)
+    if flip: n = n.replace(engine.NMI + '.a16\n.i8\n', engine.NMI + '.a16\n.i8\n lda tick\n%s lsr a\n lda #%s\n bcc @flip\n lda #%s\n@flip: sta $43%x2\n' % (flip[3], flip[1], flip[2], flip[0]), 1)     # the table that is ready
     irq = base == 'battle'
-    if irq: n += ' lda #160\n sta $4209\n stz $420a\n lda $4211\n lda #$a1\n sta $4200\n'
+    if irq: n += ' ldx camx\n stx seenx\n ldx camx+1\n stx seenx+1\n ldx camy\n stx seeny\n ldx camy+1\n stx seeny+1\n lda #160\n sta $4209\n stz $420a\n lda $4211\n lda #$a1\n sta $4200\n'
     n += '''
  lda #$%02x
  sta $420c
@@ -378,7 +397,7 @@ upload: sep #$20             ; the sound program, by the protocol of the SPC700'
 @late: .any
  sep #$20
 .a8
-@joy: lda $4212
+%s@joy: lda $4212
  lsr a
  bcs @joy
  rep #$20
@@ -392,16 +411,19 @@ upload: sep #$20             ; the sound program, by the protocol of the SPC700'
  ply
  plx
  pla
- rti
+%s
 %s
 nmi0: jml.l nmi24
-irq0: jml.l irq24''' % (sum(1 << h[0] for h in hdma), chips.RACE_IRQ if base == 'race' else IRQ)
+irq0: jml.l irq24''' % (sum(1 << h[0] for h in hdma), LATE if irq else '', chips.NMI_END if chip == 'gsu' else ' rti', chips.RACE_IRQ if base == 'race' else IRQ)
     add(n)
     s.update(start24=s['start'] | hi, nmi24=s['nmi'] | hi, irq24=s['irq'] | hi)
     code = c.bytes()
     if len(code) > 0x7f00: raise SystemExit('scene.py: %s: %d bytes of code' % (look, len(code)))
     rom[:len(code)] = code
     for a, l in ((0x7fea, 'nmi0'), (0x7fee, 'irq0'), (0x7ffc, 'reset'), (0x7ffa, 'nmi0'), (0x7ffe, 'irq0')): rom[a:a + 2] = s[l].to_bytes(2, 'little')
+    if chip == 'gsu':
+        for a, v in chips.VECTORS.items(): rom[a:a + 2] = v.to_bytes(2, 'little')
+        rom[0x7fbd] = 6             # 64 KB of RAM for the chip
     mode, kind, ram = {'': (0x30, 0, 0), 'sa1': (0x23, 0x35, 5), 'dsp': (0x20, 3, 0), 'gsu': (0x20, 0x15, 0)}[chip]
     rom_header(rom, 'FROG2000 ' + look.upper(), mode, kind, ram)
     return rom, c
