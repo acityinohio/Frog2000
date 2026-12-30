@@ -17,6 +17,14 @@
 #               (mutations bios-*).  Reference: a GBA; the ROM draws a green
 #               block for each right answer (test/romresult.py).  The
 #               baseline core fails it.
+#     cartend   0011: what a read behind the end of the cartridge gives
+#               (mutations cart-*).  Green blocks, as biosread; the baseline
+#               core fails it.
+#     cart1mib  0011: a 1 MiB cartridge is still repeated (cart-1mib).
+#     dsound    0012: the level of sampled sound, and tones that start with
+#               volume 0 (mutations ds-*).  Green blocks, and
+#               test/soundlevel.py on what it plays; the baseline core
+#               fails both.
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -43,13 +51,22 @@ equal() { # ROM NAME: as the baseline core; the log is $D/ROM.NAME.log
 }
 green() { # ROM NAME: every block of the last frame is green
 	drv=$("$HERE/build-driver.sh" "$2")
-	R=$D/run-$2; rm -rf "$R" "$D/$1.$2.ppm"; mkdir -p "$R"
-	"$QG" -cpu hc15xx "$drv" "$D/$1.gba" --warmup=0 --frames="$N" --system="$R" --save="$R" \
-		--ppm="$D/$1.$2.ppm" > "$D/$1.$2.run" 2>&1 || true
+	R=$D/run-$1-$2; rm -rf "$R" "$D/$1.$2.ppm"; mkdir -p "$R"
+	"$QG" -cpu hc15xx "$drv" "$D/$1.gba" --warmup=0 --frames="${3:-$N}" --system="$R" --save="$R" \
+		--ppm="$D/$1.$2.ppm" --audio-raw="$R/sound.raw" > "$D/$1.$2.run" 2>&1 || true
 	if [ -f "$D/$1.$2.ppm" ]; then python3 -I "$HERE/romresult.py" "$D/$1.$2.ppm"; else echo "no picture"; fi > "$D/$1.$2.log"
 	grep -q '^[0-9/]* pass$' "$D/$1.$2.log"
 }
-for t in rtcfold:equal:g6-foldrtc biosread:green:bios-irq,bios-swi,bios-handler,bios-div,bios-start; do
+heard() { # ROM NAME: as green, and test/soundlevel.py finds nothing wrong in its sound
+	h=0; green "$1" "$2" 540 || h=1
+	b=$(cat "$D/$1.$2.log")
+	s=$(python3 -I "$HERE/soundlevel.py" "$D/run-$1-$2/sound.raw" 2>&1 | tail -n 1)
+	echo "$b; sound $s" > "$D/$1.$2.log"
+	case $s in *pass) return $h ;; *) return 1 ;; esac
+}
+for t in rtcfold:equal:g6-foldrtc biosread:green:bios-irq,bios-swi,bios-handler,bios-div,bios-start \
+	cartend:green:cart-mirror,cart-page,cart-view cart1mib:green:cart-1mib \
+	dsound:heard:ds-brackets,ds-step,ds-right,ds-square1,ds-square2,ds-noise; do
 	rom=${t%%:*}; how=${t#*:}; muts=${how#*:}; how=${how%%:*}
 	case ${ONLY:-$rom} in "$rom") ;; *) continue ;; esac
 	rom "$rom"

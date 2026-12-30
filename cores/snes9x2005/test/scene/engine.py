@@ -1064,7 +1064,7 @@ numbers: lda score           ; five digits by dividing
  dex
  bpl @d
  sep #$28                    ; and one counter in decimal
- lda frame
+ lda tick
  and #$0f
  bne @k
  lda bcd
@@ -1174,7 +1174,7 @@ fade: ldy #FADES             ; colours go one step towards the wanted ones, in t
  dey
  bne @c
  stx fadeat
- lda frame
+ lda tick
  and #$ff
  bne @out
  lda fademask
@@ -1184,8 +1184,10 @@ fade: ldy #FADES             ; colours go one step towards the wanted ones, in t
 '''
 
 
+# The HDMA reads these tables while the picture is on, so there are two of each, $400 apart: one is shown and the other one is written.  The
+# vertical blank changes them (flip in scene.py).  Without that the picture would depend on how fast a processor is.
 CIRCLE = '''
-circle: lda frame            ; a round window: left and right edge of every line, one half of the picture at a time
+circle: lda tick             ; a round window: left and right edge of every line, one half of the picture at a time
  lsr a
  and #15
  cmp #8
@@ -1194,7 +1196,7 @@ circle: lda frame            ; a round window: left and right edge of every line
 @s: clc
  adc #56
  sta t6                      ; radius
- lda frame
+ lda tick
  lsr a
  ldy #0
  ldx #0
@@ -1202,7 +1204,13 @@ circle: lda frame            ; a round window: left and right edge of every line
  ldy #112
  ldx #224
 @half: sty t0
- tya
+ lsr a                       ; two pictures for a whole table
+ bcc @first
+ txa
+ clc
+ adc #$400
+ tax
+@first: tya
  clc
  adc #112
  sta t5
@@ -1257,10 +1265,17 @@ circle: lda frame            ; a round window: left and right edge of every line
 
 
 WAVE = '''
-wave: lda frame              ; the scroll of the far layer, line by line
+wave: lda tick               ; the scroll of the far layer, line by line
  and #$ff
  sta t0
+ lsr a
  ldx #0
+ bcc @first
+ ldx #$400
+@first: txa
+ clc
+ adc #WAVES*2
+ sta t1
 @l: lda t0
  clc
  adc #3
@@ -1286,7 +1301,7 @@ wave: lda frame              ; the scroll of the far layer, line by line
  inx
  inx
  inx
- cpx #WAVES*2
+ cpx t1
  bcc @l
  rts
 '''
@@ -1300,9 +1315,13 @@ bands: lda camx              ; hills that go by at different speeds
  lsr a
  lsr a
  sta t1
+ lda tick
+ lsr a
  ldx #0
- ldy #8
-@b: lda bandlines,x
+ bcc @first
+ ldx #$400
+@first: ldy #0
+@b: lda bandlines,y
  and #$ff
  sta wavetab,x
  lda t1
@@ -1314,7 +1333,10 @@ bands: lda camx              ; hills that go by at different speeds
  inx
  inx
  inx
- dey
+ iny
+ iny
+ iny
+ cpy #24
  bne @b
  stz wavetab,x
  rts

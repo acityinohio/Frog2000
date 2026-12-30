@@ -49,7 +49,12 @@
 #   base's audio stream with only silence inserted, samples at the output
 #   rate; (3b) NAME against G9REF: AUDIO=strict test/compare-splash.sh
 #   G9REF NAME for a G1 build (identical audio streams, not just a prefix) (BASE, when given, replaces G9REF here), else
-#   test/g9check.sh gpsp_multicore-base NAME; (3c) no run that completed
+#   test/g9check.sh gpsp_multicore-base NAME.  A build whose sound is not
+#   the base's on purpose (-DFROGOS_DIRECT_SOUND, patches/0012) has
+#   gpsp_multicore-dsref (g9ref + 0012, DSREF=1 build.sh) in the place of
+#   G9REF in (3b), and (3b') says that dsref is still g9ref in every
+#   picture and in the length of the sound; what 0012 does to the sound is
+#   test/targeted.sh's (dsound); (3c) no run that completed
 #   has an empty audio stream (audio_hash 14650fb0739d0383, every CPU).
 #   Finally prints the G2 counters (frogcore_stats) of every hc15xx row
 #   ($OUT/gba/hashes/NAME/stats.tsv).
@@ -87,6 +92,12 @@ if [ $G9 = 1 ]; then
 	tail -n 1 "$tmp"; grep 'FAIL$' "$tmp" || true
 	if [ $NOSPLASH = 1 ]; then
 		OLD=${BASE:-$G9REF}
+		if [ -z "$BASE" ] && grep -q -e '-DFROGOS_DIRECT_SOUND\b' "$OUT/cores/$NAME.flags"; then
+			OLD=gpsp_multicore-dsref
+			echo "== 0012 (3b'): $OLD vs $G9REF: the pictures and the length of the sound"
+			SHIFT=0 AUDIO=length "$HERE/compare-splash.sh" "$G9REF" "$OLD" > "$tmp" 2>&1 || rc=1
+			cat "$tmp"
+		fi
 		echo "== G9 (3b): $NAME (no splash) vs $OLD: test/compare-splash.sh, every ROM"
 		AUDIO=strict "$HERE/compare-splash.sh" "$OLD" "$NAME" > "$tmp" 2>&1 || rc=1
 		cat "$tmp"

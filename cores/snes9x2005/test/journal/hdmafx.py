@@ -9,7 +9,9 @@ sprites on), and up to six HDMA channels change them the way games do: a colour 
 twice, window edges, screen and math switches, brightness, fixed colour, mosaic, mode, map and tile bases, scroll.  The
 tables hold values that come back, runs of 1 to 40 lines, repeated and single transfers, and end anywhere.
 --irq: a raster interrupt in the picture also writes VRAM, OAM or colours, reads $213E, or switches HDMA off.
-Compare hashes of two builds, or run an FR_DIFF build."""
+Compare hashes of two builds, or run an FR_DIFF build.
+Only for the core in this directory, at least with --irq: a Super NES refuses writes to picture memory while the picture is
+on (test/strict/strict.txt)."""
 import random
 import struct
 import sys

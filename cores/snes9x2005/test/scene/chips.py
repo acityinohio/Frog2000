@@ -14,16 +14,16 @@ SA1_BOOT = '''
  sta $2203
  lda #>sa_start
  sta $2204
-  stz $2209                   ; the processors' own vectors (an emulator may start with something else)
- stz $2224                   ; BW-RAM at $6000 and writing allowed
+ stz $2224                   ; BW-RAM at $6000.  After a reset nobody may write BW-RAM or I-RAM: each processor opens them for itself
+ stz $2228
  lda #$80
  sta $2226
  lda #$ff
  sta $2229
  rep #$30
  lda #0
- ldx #$1ffe
-@z: sta $6000,x
+ ldx #$1efe                  ; without the 256 bytes that $2228 may still keep closed: nothing here uses them
+@z: sta $6100,x
  dex
  dex
  bpl @z
@@ -49,15 +49,16 @@ sa_start: sei                ; the SA-1: waits for a picture to compute
  txs
  lda #$3000
  tcd
- pea $0000
- plb
- plb
  sep #$20
+ stz $2209                   ; the 65816 keeps its own vectors: only the SA-1 can say so
  stz $2225
  lda #$80
  sta $2227
  lda #$ff
- sta $222a
+ sta $222a                   ; the stack is in I-RAM: before the first push
+ pea $0000
+ plb
+ plb
 @wait: lda $02
  beq @wait
  stz $02
@@ -142,13 +143,23 @@ def road(r):                    # 128 x 128 tiles of 8 bits and their map: grass
     c = b''.join(kinds); return bytes(b for i in range(16384) for b in (m[i], c[i]))
 
 
+# The chip answers in the banks $30-$3F only (a LoROM cartridge of 1 MB without RAM).  Bit 7 of its status says that it has taken the last
+# byte or that the next one is there, so every byte or word waits for it.  The matrix of a line comes from command $04 (sine and cosine
+# times a radius) and not from $0A: nothing that is public says how the lines of $0A follow each other, or what ends them.
+EYE, SCREEN, LEAN = 160, 256, 0x3300 * math.pi / 0x8000   # the driver to the eye, the eye to the picture, how far it leans back
+HIGH = EYE * math.cos(LEAN)
+BEHIND = EYE * math.sin(LEAN) - HIGH * (1 - math.cos(LEAN)) / math.sin(LEAN)
+HORIZON = 112 + SCREEN * (1 - math.cos(LEAN)) / math.sin(LEAN)
+
+
 def dsp(s, data):
     r = random.Random(5); data('ROAD', road(r)); data('SKY', art.metas(random.Random(9))[128 * 32:192 * 32])
     way = [(int(512 + 8 * 50 * .85 * math.cos(i * math.pi / 6)), int(512 + 8 * 40 * .85 * math.sin(i * math.pi / 6))) for i in range(12)]
-    s.update(wx=0x1400, wy=0x1440, wa=0x1480, wn=0x14c0, wt=0x1500, DR=0x208000, SR=0x20c000, vof=0x1540, vva=0x1542, m7cx=0x1544, m7cy=0x1546, which=0x1548, wd=0x1580)
+    s.update(wx=0x1400, wy=0x1440, wa=0x1480, wn=0x14c0, wt=0x1500, DR=0x308000, SR=0x30c000, m7cx=0x1544, m7cy=0x1546, which=0x1548, wd=0x1580)
     cmd = lambda n: ' lda #$%02x\n jsr dspcmd\n' % n
-    snd = lambda *v: ''.join(' lda %s\n sta.l DR\n' % x for x in v)
-    get = lambda *v: ''.join(' lda.l DR\n' + (' sta %s\n' % x if x else '') for x in v)
+    n = iter(range(1000)); ready = lambda: '@ready{0}: lda.l SR\n bpl @ready{0}\n'.format(next(n))
+    snd = lambda *v: ''.join(ready() + ' lda %s\n sta.l DR\n' % x for x in v)
+    get = lambda *v: ''.join(ready() + ' lda.l DR\n' + (' sta %s\n' % x if x else '') for x in v)
     return """
 dspcmd: sep #$20             ; a command for the DSP-1, when it is ready
  pha
@@ -168,8 +179,17 @@ chip: ldx #0                 ; every driver goes for the next mark on the road
  sec
  sbc wy,x
  sta u1
-""" + cmd(0x28) + snd('u0', 'u1', '#0') + get('u2') + """ lda u2                      ; how far
- cmp #56
+""" + cmd(0x28) + snd('u0', 'u1', '#0') + get('u2') + """ lda u0                      ; near enough for the next mark?  Not by $28: the first DSP-1 gets that wrong now and then
+ bpl @px
+ eor #$ffff
+ inc a
+@px: cmp #56
+ bcs @far
+ lda u1
+ bpl @py
+ eor #$ffff
+ inc a
+@py: cmp #56
  bcs @far
  tya
  inc a
@@ -200,36 +220,46 @@ chip: ldx #0                 ; every driver goes for the next mark on the road
  inx
  cpx #RACERS*2
  jne @car
-""".replace('RACERS', str(RACERS)) + ' lda wa\n sec\n sbc #$4000\n sta u3\n' + cmd(0x02) + snd('wx', 'wy', '#0', '#$00a0', '#$0100', 'u3', '#$%04x' % 0x3300) + get('vof', 'vva', 'm7cx', 'm7cy') + """ lda which
+""".replace('RACERS', str(RACERS)) + ' lda wa\n sec\n sbc #$4000\n sta u3\n' + cmd(0x02) + snd('wx', 'wy', '#0', '#%d' % EYE, '#%d' % SCREEN, 'u3', '#$3300') + get('', '', '', '') + cmd(0x04) + snd('wa', '#%d' % round(BEHIND)) + get('u0', 'u1') + """ lda wx                  ; the place that the road turns around: the picture looks back at the others
+ clc
+ adc u1
+ sta m7cx
+ lda wy
+ clc
+ adc u0
+ sta m7cy
+ lda which
  eor #2
  sta which
  beq @one
  ldx #$800
  bra @go
 @one: ldx #0
-@go: lda #%d-112
- sta u0
-""" % TOP + cmd(0x0a) + snd('u0') + """ ldy #%d
-@line: lda.l DR
- sta $7e6000,x
- lda.l DR
- sta $7e6002,x
- lda.l DR
- sta $7e6400,x
- lda.l DR
+@go: ldy #0
+@line: sep #$20
+@w: lda.l SR
+ bpl @w
+ lda #4
+ sta.l DR
+ rep #$20
+""" + snd('wa', 'roadt,y') + get('') + """ sta $7e6000,x               ; one command for two lines
+ sta $7e6004,x
  sta $7e6402,x
- inx
- inx
- inx
- inx
- dey
+ sta $7e6406,x
+""" + get('') + """ sta $7e6002,x
+ sta $7e6006,x
+ eor #$ffff
+ inc a
+ sta $7e6400,x
+ sta $7e6404,x
+ txa
+ clc
+ adc #8
+ tax
+ iny
+ iny
+ cpy #%d
  bne @line
- lda #$8080                  ; that is enough
- sta.l DR
- sta.l DR
- sta.l DR
- sta.l DR
- sta.l DR
  ldx #2
 @seen: """ % LINES + cmd(0x06) + snd('wx,x', 'wy,x', '#4') + get('u0', 'u1', 'u2') + """ lda u2                  ; where the others are to be seen, and how big
  beq @hide
@@ -321,7 +351,8 @@ step: phy                    ; Y 0: east, 2: south
  plx
  ply
  rts
-wayx: .dw """.replace('RACERS', str(RACERS)).replace('TOP', str(TOP)) + ','.join(str(x) for x, _ in way) + '\nwayy: .dw ' + ','.join(str(y) for _, y in way) + '\n'
+wayx: .dw """.replace('RACERS', str(RACERS)).replace('TOP', str(TOP)) + ','.join(str(x) for x, _ in way) + '\nwayy: .dw ' + ','.join(str(y) for _, y in way) + \
+        '\nroadt: .dw ' + ','.join(str(round(256 * HIGH / (SCREEN * math.cos(LEAN) + (TOP + i + .5 - 112) * math.sin(LEAN)))) for i in range(0, LINES, 2)) + '\n'
 
 
 def setup(look, regs, hdma, plain):
@@ -390,7 +421,7 @@ irq: rep #$30
  ldx irqs
  lda edges,x
  clc
- adc frame
+ adc tick
  and #$1f
  sta $2126
  eor #$ff
@@ -418,14 +449,25 @@ edges: .db 30,22,16,11,7,4,2,1,0,3,9,17
 def nmi(look):
     two = lambda v, a: ' lda %s\n sta $%x\n lda %s+1\n sta $%x\n' % (v, a, v, a)
     if look == 'race':
-        return ' stz irqs\n ldx #%d\n stx irqline\n stx $4209\n ldx #0\n stx $420a\n ldx #$a1\n stx $4200\n' % TOP + ' lda m7cx\n sec\n sbc #128\n sta u6\n lda m7cy\n sec\n sbc #112\n sta u7\n ldx which\n lda abtabs,x\n sta $4362\n lda cdtabs,x\n sta $4372\n' + \
+        return ' stz irqs\n ldx #%d\n stx irqline\n stx $4209\n ldx #0\n stx $420a\n ldx #$a1\n stx $4200\n' % TOP + ' lda m7cx\n sec\n sbc #128\n sta u6\n lda m7cy\n sec\n sbc #%d\n sta u7\n ldx which\n lda abtabs,x\n sta $4362\n lda cdtabs,x\n sta $4372\n' % round(HORIZON) + \
             ' sep #$20\n.a8\n lda #$7e\n sta $4367\n sta $4377\n' + two('m7cx', 0x211f) + two('m7cy', 0x2120) + two('u6', 0x210d) + two('u7', 0x210e) + two('bg2x', 0x210f) + two('bg2y', 0x2110) 
     return POLY_NMI
 
 
 # ---------------------------------------------------------------- Super FX
 POLY_VRAM = [('LAYER', 0x800), ('TILES', 0x1000), ('SPRITES', 0x6000)]
-POLY_MORE = """ldx #62                     ; the map of the drawn picture: 32 columns of 16 tiles from line 32 down
+POLY_MORE = """sep #$20
+ lda #GSU_OFF                ; the chip's memory belongs to the 65816 now
+ sta $303a
+ rep #$20
+ lda #0                      ; and nobody knows what is in it
+ ldx #$bffe
+@z: sta $700000,x
+ dex
+ dex
+ cpx #$fffe
+ bne @z
+ ldx #62                     ; the map of the drawn picture: 32 columns of 16 tiles from line 32 down
 @m: stz colbuf,x
  dex
  dex
@@ -534,36 +576,87 @@ POLY_NMI = """ lda upload4                 ; a quarter of the finished picture
  stz $210e
  stz $210e
 """
+# While the chip works it has the cartridge's ROM and RAM, and the 65816 sees neither: it reads fixed bytes there, and the vectors of its
+# interrupts are $0108 (NMI) and $010C (IRQ) in work RAM.  So whatever runs or is read beside the chip is in work RAM: the loop that
+# waits, the way into an interrupt and out of it, the tables of the HDMA.  An interrupt takes ROM and RAM from the chip (it waits then)
+# and gives them back at its end.  The bank registers $3036 and $303C are the chip's own: its programs set them (ROMB, RAMB).
+STUB, TABS = 0x1d00, 0x1e00     # in work RAM; scmr: what $303A has to be, for the interrupt
+VECTORS = {0x7fe4: 0x104, 0x7fe6: 0x100, 0x7fe8: 0x100, 0x7fea: 0x108, 0x7fee: 0x10c, 0x7ff4: 0x104, 0x7ff8: 0x100, 0x7ffa: 0x108, 0x7ffe: 0x10c}
+NMI_END = ' jml.l nmi_out-stub+$%x' % STUB
 GSU_ON = """
-chipon: ldx #stub2-stub-2    ; while the chip has the ROM the 65816 waits in its own memory
+chipon: ldx #stub2-stub-1
+ sep #$20
 @s: lda stub,x
- sta $1d00,x
- dex
+ sta $STUB,x
  dex
  bpl @s
- sep #$20
+ ldx #tabs2-tabs-1
+@t: lda tabs,x
+ sta $TABS,x
+ dex
+ bpl @t
+ ldx #vectors2-vectors-1
+@v: lda vectors,x
+ sta $0100,x
+ dex
+ bpl @v
  lda #^GCODE
  sta $3034
- sta $3036
  stz $3033
- stz $303c
- lda #$80
+ lda #$80                    ; no IRQ at its end
  sta $3037
  lda #1
  sta $3039
- lda #%s
+ lda #GSU_OFF
+ sta scmr
  sta $303a
  lda #$10
  sta $3038
  rep #$20
  rts
-stub: sta $301e              ; A: address
+vectors: rti                 ; $0100 and $0104: BRK and COP, which nobody uses
+ .db 0,0,0
+ rti
+ .db 0,0,0
+ jml.l nmi_in-stub+$STUB       ; $0108
+ rti                         ; $010C: no IRQ in these programs
+vectors2:
+.a16
+.i16
+stub: pha                    ; A: address.  The chip gets ROM and RAM, starts, and gives them back when it is done
+ sep #$20
+ lda #GSU_OFF+$18
+ sta scmr
+ sta $303a
+ rep #$20
+ pla
+ sta $301e
 stub1: lda $3030
  and #$20
  bne stub1
+ sep #$20
+ lda #GSU_OFF
+ sta scmr
+ sta $303a
+ rep #$20
  rts
+nmi_in: rep #$20
+ pha
+ sep #$20
+ lda #GSU_OFF
+ sta.l $00303a
+ rep #$20
+ pla
+ jml.l nmi24
+nmi_out: pha
+ sep #$20
+ lda.l scmr
+ sta.l $00303a
+ rep #$20
+ pla
+ rti
 stub2:
-"""
+""".replace('STUB', '%04x' % STUB).replace('TABS', '%04x' % TABS)
 POLY_65816 = """
 chip: inc angle
  ldx #COUNT*2-2              ; whoever flies away comes back on the other side
@@ -739,6 +832,7 @@ GSU_SOLID = """
 g_clear: iwt r12,#$2000      ; R1: address
  iwt r13,#@l
  ibt r0,#0
+ ramb
  cache
 @l: stw (r1)
  inc r1
@@ -746,7 +840,13 @@ g_clear: iwt r12,#$2000      ; R1: address
  inc r1
  stop
  nop
-g_solid: lm r14,($1e)
+g_solid: ibt r0,#^SOLID0     ; its banks and how it plots: nobody else can set them
+ romb
+ ibt r0,#0
+ ramb
+ cmode
+ cache
+ lm r14,($1e)
  iwt r10,#$0200
  ibt r0,#$7f
  sm ($20),r0                 ; the highest line, the lowest
@@ -756,7 +856,6 @@ g_solid: lm r14,($1e)
  getb
  inc r14
  iwt r13,#@v
- cache
 @v: to r1                    ; a corner: turned twice
  getbs
  inc r14
@@ -934,11 +1033,11 @@ g_solid: lm r14,($1e)
  nop
  iwt r15,#@skip
  nop
-@seen: iwt r0,#$7f
+@seen: lm r14,($26)
+ iwt r0,#$7f
  sm ($20),r0
  ibt r0,#0
  sm ($22),r0
- lm r14,($26)
  to r11                      ; the edges: from the last corner to the first and so on
  getb
  inc r14
@@ -998,6 +1097,12 @@ g_solid: lm r14,($1e)
  bge @t1
  nop
  sm ($20),r2
+ nop                         ; a write takes 10 cycles; nobody says what a read before its end gives
+ nop
+ nop
+ nop
+ nop
+ nop
 @t1: lm r0,($22)
  from r5
  cmp r0
@@ -1041,6 +1146,7 @@ g_solid: lm r14,($1e)
  add r3
  loop
  nop
+ nop                         ; as above: the last write ends first
  lm r12,($2c)
 @flat: lm r11,($2a)
  with r12
@@ -1113,6 +1219,7 @@ g_clear: iwt r1,#$4000
  iwt r12,#$0400
  iwt r13,#@l
  ibt r0,#0
+ ramb
  cache
 @l: stw (r1)
  inc r1
@@ -1120,7 +1227,12 @@ g_clear: iwt r1,#$4000
  inc r1
  stop
  nop
-g_spin: lm r3,($10)          ; a picture of 32 x 32 dots out of one of 128 x 128, turned and scaled
+g_spin: ibt r0,#^TEXTURE     ; its banks and how it plots: nobody else can set them
+ romb
+ ibt r0,#0
+ ramb
+ cmode
+ lm r3,($10)          ; a picture of 32 x 32 dots out of one of 128 x 128, turned and scaled
  lm r4,($12)
  lm r5,($14)
  lm r9,($16)
@@ -1274,18 +1386,22 @@ def solids():                   # corners and faces, the corners of a face one w
 
 
 def gsu(look, s, data, rom, r):
-    s.update(upload4=0x4e, rbase=0x60, vbase=0x62, nba=0x64, which=0x66); poly = look == 'poly'
-    data('GCODE', bytes(0x300)); p = asm.Program('gsu', s['GCODE'] & 0xffff, s); p.add(GSU_SOLID if poly else GSU_SPIN); b = p.bytes()
-    if len(b) > 0x300: raise SystemExit('chips.py: %d bytes for the Super FX' % len(b))
-    a = (s['GCODE'] >> 16) * 0x8000 + (s['GCODE'] & 0x7fff); rom[a:a + len(b)] = b
+    s.update(upload4=0x4e, rbase=0x60, vbase=0x62, nba=0x64, which=0x66, scmr=0x6c, GSU_OFF=0x01 if look == 'poly' else 0x25); poly = look == 'poly'
+    data('GCODE', bytes(0x300))
+
+    def program():              # when the data is in its place
+        p = asm.Program('gsu', s['GCODE'] & 0xffff, s); p.add(GSU_SOLID if poly else GSU_SPIN); b = p.bytes()
+        if len(b) > 0x300: raise SystemExit('chips.py: %d bytes for the Super FX' % len(b))
+        a = (s['GCODE'] >> 16) * 0x8000 + (s['GCODE'] & 0x7fff); rom[a:a + len(b)] = b
     word = lambda v: ','.join(str(x & 0xffff) for x in v)
     if poly:
         adr = []
         for i, m in enumerate(solids()): data('SOLID%d' % i, m); adr.append(s['SOLID%d' % i] & 0xffff)
         if s['SOLID3'] >> 16 != s['GCODE'] >> 16: raise SystemExit('chips.py: the solids are in another bank')
+        program()
         data('ONEBY', b''.join((32767 // max(1, i)).to_bytes(2, 'little') for i in range(256)))
         data('DEPTH', b''.join(min(32767, 128 * 1024 // max(1, i)).to_bytes(2, 'little') for i in range(0, 512, 2)))
-        return GSU_ON % '$19' + POLY_65816.replace('COUNT', str(COUNT)) + '\n'.join('%s: .dw %s' % (n, word(v)) for n, v in (
+        return GSU_ON + POLY_65816.replace('COUNT', str(COUNT)) + '\n'.join('%s: .dw %s' % (n, word(v)) for n, v in (
             ('turns', [r.randrange(256) for _ in range(10)]), ('placex', [60, 190, 128, 80, 170, 120, 100, 150]), ('placez', [250, 230, 320, 280, 260, 300, 240, 340]),
             ('shapes', [adr[i % 4] for i in range(8)]))) + '\n'
     t = bytearray(0x8000)
@@ -1294,5 +1410,5 @@ def gsu(look, s, data, rom, r):
             for x in range(64):
                 d = math.hypot(x - 31.5, y - 31.5); w = 26 + 5 * math.sin(math.atan2(y - 31.5, x - 31.5) * (5 + 3 * k))
                 if d < w: t[(y + 32) * 256 + k * 128 + x + 32] = 1 if d > w - 3 else 3 + int(d / 4 + (x + y) / 16) % 11
-    data('TEXTURE', bytes(t))
-    return GSU_ON.replace('lda #^GCODE\n sta $3034\n sta $3036', 'lda #^GCODE\n sta $3034\n lda #^TEXTURE\n sta $3036') % '$3d' + SPIN_65816 + 'turns: .dw %s\n' % word(r.randrange(256) for _ in range(4))
+    data('TEXTURE', bytes(t)); program()
+    return GSU_ON + SPIN_65816 + 'turns: .dw %s\n' % word(r.randrange(256) for _ in range(4))

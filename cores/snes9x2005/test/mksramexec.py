@@ -5,9 +5,9 @@ Verifier's save-state test ROM (128 KiB HiROM, 8 KiB SRAM, no copyrighted
 content): the 65816 copies a small loop into HiROM SRAM ($30:6000) and runs
 it from there for ever.  While the CPU executes from the $30-$3F:$6000-$7FFF
 SRAM window, Snes9x keeps CPU.PCBase = Memory.SRAM - 0x6000, a pointer
-*below* the SRAM buffer.  The loop counts in WRAM $0010-$0013 and writes the
-count to CGRAM colour 0 (backdrop), so a wrong PC after a load shows up in
-the video and RAM hashes.
+*below* the SRAM buffer.  The loop counts in WRAM $0010-$0013 and shows the
+count as the fixed colour (a grey backdrop), so a wrong PC after a load shows
+up in the video and RAM hashes.
 """
 import sys
 
@@ -22,9 +22,8 @@ def build():
         0x6D, 0x12, 0x00,        #    ADC $0012
         0x8D, 0x11, 0x00,        #    STA $0011
         0xEE, 0x12, 0x00,        #    INC $0012
-        0x9C, 0x21, 0x21,        #    STZ $2121
-        0x8D, 0x22, 0x21,        #    STA $2122
-        0x8D, 0x22, 0x21,        #    STA $2122
+        0x09, 0xE0,              #    ORA #$E0
+        0x8D, 0x32, 0x21,        #    STA $2132
     ]) + bytes([0xEA] * 6000) + bytes([  # NOP sled: most frame boundaries
         0x4C, 0x00, 0x60,        #    JMP $6000 (L)       and NMIs land in it
     ])
@@ -37,6 +36,10 @@ def build():
         0xE2, 0x20,                    # SEP #$20 (8-bit A, 16-bit X/Y)
         0xA9, 0x8F, 0x8D, 0x00, 0x21,  # LDA #$8F ; STA $2100
         0x9C, 0x00, 0x42,              # STZ $4200
+        0x9C, 0x05, 0x21, 0x9C, 0x2C, 0x21, 0x9C, 0x2D, 0x21, 0x9C, 0x30, 0x21,   # STZ $2105, $212C, $212D, $2130: no layer
+        0x9C, 0x33, 0x21, 0x9C, 0x21, 0x21, 0x9C, 0x22, 0x21, 0x9C, 0x22, 0x21,   # STZ $2133, $2121, $2122 twice: colour 0 black
+        0xA9, 0x20, 0x8D, 0x31, 0x21,  # LDA #$20 ; STA $2131: plus the fixed colour
+        0xA2, 0x03, 0x00, 0x74, 0x10, 0xCA, 0x10, 0xFB,   # LDX #3 ; STZ $10,X ; DEX ; BPL
         0xA2, 0x00, 0x00,              # LDX #0
         # copy: LDA $C0:LOOP,X ; STA $30:6000,X ; INX ; CPX #len ; BNE copy
         0xBF, 0x00, 0x20, 0xC0,
