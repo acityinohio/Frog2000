@@ -107,6 +107,7 @@ These are comparisons on a computer. None of them was checked on a console.
 | `ActRaiser` 1 and 2, `Earthworm Jim 2` | like every other game | knows them by their name and treats them in another way. With the name changed, `ActRaiser` no longer starts 20 pictures earlier, and all three have less sound or none | |
 | The mode changes at dot 1 of a line | counts for this line, whose first dot is dot 22 | counts from the next line on | the title of `F-Zero` |
 | An offset for each column (modes 2 and 4) | the lower three bits of BG3HOFS do not count; column T takes entry T-1 | they count, so a column can take the next entry | our own test program `opttest-v0`; more in issue 144 |
+| The 34 tiles of sprites in a line | only tiles that begin between dot -7 and 255 count | one that begins at exactly dot 256 counts, too | our own test programs `c-run2`, `c-field1` |
 | Main volume after a reset of the sound chip | stays | the same now; before, it became 127 (issue 67) | `Donkey Kong Country` 2 and 3, 6.5 dB louder there before |
 | GAIN, exponential decrease | as in the table of rates | about twice as fast | `Final Fantasy II`, `Mega Man X` |
 | High sounds | rounded by the curve of the description | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
