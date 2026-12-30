@@ -15,6 +15,7 @@
 #include "spc.h"
 
 #define SRAM_MOST (128 * 1024)
+#define CHIP_MOST 8192			/* chip.h */
 
 typedef struct {
 	uint8_t param, port;		/* 43x0, 43x1 */
@@ -55,6 +56,7 @@ typedef struct {
 	uint8_t kon, half;		/* KON as it was written; every other sample */
 	uint16_t tick;			/* what all rates are counted from */
 	int16_t noise;
+	int16_t half_out;		/* the left half of the sample that is given out a cycle later */
 	uint8_t esa;			/* ESA, one sample later */
 	uint16_t echo_at, echo_size;	/* in samples */
 	int16_t fir[2][8];
@@ -72,7 +74,9 @@ typedef struct {
 	uint8_t field, length;		/* second picture of two; 0: 1364 clocks, 1: 1360, 2: 1368 */
 	uint8_t mdr;			/* the last byte on the data bus */
 	uint8_t nmi_flag, nmi_edge, nmi_seen;
-	uint8_t irq_flag, irq_seen;
+	uint8_t irq_flag, irq_seen, chip_irq;	/* of the timer; the last look at both; of the cartridge */
+	uint8_t chip_waits;		/* the chip in the cartridge wants to run at the clock chip_at */
+	uint32_t chip_at;
 	uint8_t vblank, frame_done;
 	uint8_t dma_wait, dma_on, hdma_due, hdma_init_due;	/* cycles until DMA begins; what waits for the bus */
 	int16_t irq_h;			/* clock of the interrupt in a line; below 0: none */
@@ -110,6 +114,7 @@ typedef struct {
 	uint8_t vram[65536];
 	uint8_t wram[131072];
 	uint8_t sram[SRAM_MOST];
+	uint8_t chip[CHIP_MOST];	/* a state holds only as much of these two as the cartridge has */
 } snes_t;
 #ifdef CPU_ASM				/* the fast processor wants WRAM at a round address: cpu_mips.h */
 extern snes_t *snes_block;
@@ -124,7 +129,9 @@ typedef struct {
 	const uint8_t *rom;
 	uint32_t size, sram_size;
 	enum { LOROM, HIROM, EXHIROM } map;
-	uint8_t pal, battery, fast, chip;	/* chip: the upper digit of the chipset + 1, or 0 */
+	uint8_t pal, battery, fast, no_clock;
+	uint8_t chip;			/* it has one: the upper digit of the chipset + 1, or 0 */
+	const uint8_t *header;		/* its 64 bytes; those before them are there, too */
 	char title[22];
 } cart_t;
 extern cart_t cart;
@@ -136,7 +143,7 @@ void snes_power(void);
 void snes_reset(void);
 void snes_frame(void);			/* until the last line of the picture is drawn */
 void snes_map(void);			/* after a state was loaded */
-int snes_fits(const void *state);	/* may these bytes be copied to sn? */
+int snes_fits(const void *state, const void *chip_state);	/* may these bytes be copied to sn and to sn.chip? */
 extern void (*snes_trace)(void);	/* called before each instruction, if set */
 
 /* the picture chip */

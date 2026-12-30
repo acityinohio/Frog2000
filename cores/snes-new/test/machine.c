@@ -74,6 +74,13 @@ static void test_map(void)
 	is("HiROM bank 43", bus_read(0x430100), 6);
 	bus_write(0x206123, 0x78);
 	is("HiROM battery memory", bus_read(0xa06123), 0x78);
+	cart.map = EXHIROM;			/* SHVC-LJ3M-01: all of 80-BF, and nothing below */
+	snes_map();
+	bus_write(0x806124, 0x79);
+	is("ExHiROM battery memory", sn.sram[0x124], 0x79);
+	is("every 8 KiB again", bus_read(0x916124), 0x79);
+	bus_read(0x7e1234);
+	is("and nobody in 00-3F", bus_read(0x306124), sn.wram[0x1234]);
 	for (battery = 1; battery < 3; battery++) {	/* some games look for this repetition, as a copy has more memory */
 		begin(1, 0x100000);
 		bus_write(0x306001 + (1024u << battery), 0x5b);
@@ -517,6 +524,15 @@ static void test_ports(void)
 	is("the controllers are being read", bus_read(0x4212) & 1, 1);
 	to(229, 0);
 	is("and done after 4224 clocks", bus_read(0x4212) & 1, 0);
+	{
+		uint32_t from;
+
+		to(225, 200);
+		from = sn.clock + 298 - (uint32_t)sn.h;
+		pass(900);			/* in one go over dot 74.5, and over the pause for the memory */
+		is("the reading counts from dot 74.5, however long the step is", sn.joy_end, 4224 - (long)(sn.clock - from));
+		to(229, 0);
+	}
 	is("4218", bus_read(0x4218) | bus_read(0x4219) << 8, 0x9040);
 	bus_write(0x4016, 1);
 	bus_write(0x4016, 0);

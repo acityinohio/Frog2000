@@ -428,6 +428,7 @@ static void mix_block(int many)
 			next = 0;
 		ring = sn.dsp.reg[ESA] * 256u;
 	}
+	sn.dsp.half_out = (int16_t)(sn.dsp.reg[FLG] & 0x40 ? 0 : clamp16((int16_t)(sum[-4] * left >> 7) + (int16_t)(heard_left * wet_left >> 7)));
 	if (out > many)
 		out = many;
 	if (sn.dsp.reg[FLG] & 0x40)
