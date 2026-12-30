@@ -169,7 +169,7 @@ static int32_t quiet_but(int irq, int the_chip)
 		if (late)			/* a clock that the line does not have: in the next one */
 			h -= 1368;
 		if (sn.nmitimen & 0x20)
-			v = sn.vtime + late;
+			v = late && !sn.v && sn.vtime == last_line() ? 0 : sn.vtime + late;
 		else if (sn.h >= h + 8)
 			v++;
 		if (v == sn.v && sn.h < h + 8 && sn.h >= h - 8)
@@ -274,10 +274,12 @@ static uint32_t second(uint32_t a) { return (a + 1) & 0xffffff; }
  * and again, many rounds are over at once. */
 static void waits(uint32_t a, unsigned n, const uint8_t *got)
 {
-	int sound = (a & 0xffc0) == 0x2140, the_chip = !sound && (a & 0xffff) != 0x4210;
+	int sound = (a & 0x40ffc0) == 0x2140, the_chip = !sound && (a & 0x40ffff) != 0x4210;
 	int32_t round, over = 0;
 
-	if ((sound && got[0] != sn.apu.out[a & 3]) || (!sound && !the_chip && got[0] & 0x80))
+	if (n == 2 && ((!sound && !the_chip) || (sound && (a & 0xffff) == 0x217f)))
+		asked.again = 0;			/* 4211 comes with 4210, the flag of the timer; and 2180 with 217F, which goes on by itself */
+	else if ((sound && got[0] != sn.apu.out[a & 3]) || (!sound && !the_chip && got[0] & 0x80))
 		asked.again = 0;			/* it will be another value the next time: 4210 has lost its flag now */
 	else if ((n == 1 || clocks(a) == clocks(second(a))) && (round = (int32_t)raw_round(&st, (const uint8_t *)(uintptr_t)st.pc, got[0] | (n == 2 ? (uint32_t)got[1] << 8 : 0), clocks(a))) != 0) {
 		for (chip_said.n = 0; the_chip && chip_said.n < n; chip_said.n++)
@@ -364,6 +366,7 @@ static int idle_wai(void)
 	wai_at = at;
 	if (at != was || !irq_waits() || !rd_page[at >> 13] || rd_page[at >> 13][at & 8191] != 0xcb || !(round = round_now(&sn.cpu)))
 		return 0;
+	left = (nothing_waits() ? quiet(!(sn.cpu.p & FI)) : 0) - LONGEST;	/* may_run() does not say it for every program */
 	st.cy = (uint32_t)left;
 	catch_up(rounds(round, SOUND | THE_CHIP));
 	return 1;
