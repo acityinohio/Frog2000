@@ -136,7 +136,7 @@ One known difference: a program that runs on over the end of one memory into ano
 
 **The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often pieces of code push each other out depends only on where they lie, modulo 8 KiB. A function is not all needed or all not, so `layout/cc.sh` has the compiler write assembly, and `layout/cut.py` cuts it into pieces of 64 bytes or more, each of which ends with a jump that is always taken, so that it can lie anywhere. `build.sh` writes `snes-new.order`, which puts the pieces where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code some pictures of each game need, counts the misses for each set of the cache, and tries other places. A game that misses more counts more. A piece that was changed or is new only costs time. After larger changes it is worth to run it again.
 
-`places.txt` was made from two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository, and from 58 more scenes of these 40, most of them where a game loads its sounds. It holds only names and numbers. How well it does, in misses of the instruction cache a picture, from the model; counted for issue 120, before these scenes were added:
+`places.txt` was made from two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository, from 66 more scenes of these 40, most of them where a game loads its sounds, and from a few scenes with the chips Cx4, DSP-1, OBC1, S-DD1 and SPC7110. It holds only names and numbers. How well it does, in misses of the instruction cache a picture, from the model; counted for issue 120, before these scenes were added:
 
 | | without places | in order |
 |---|--:|--:|
@@ -147,11 +147,11 @@ One known difference: a program that runs on over the end of one memory into ano
 
 | | after issue 120 | new core | present core |
 |---|--:|--:|--:|
-| ms a picture, mean | 8.0 | 7.9 | 7.5 |
+| ms a picture, mean | 8.0 | 8.0 | 7.5 |
 | 99 of 100 pictures are done in, ms | 29.8 | 20.0 | 16.0 |
-| the slowest picture, ms | 64 | 48 | 25 |
-| pictures above 16.7 ms, of 1,000 | 35 | 29 | 7 |
-| half seconds that need more than half a second, of 3,960 | 130 | 94 | 14 |
+| the slowest picture, ms | 64 | 50 | 25 |
+| pictures above 16.7 ms, of 1,000 | 35 | 32 | 7 |
+| half seconds that need more than half a second, of 3,960 | 130 | 104 | 14 |
 
 A picture has 16.7 ms, and the player needs some of them. The mark of issue 37 is 14 ms. So most scenes are fast enough, and the heaviest are not. Two thirds of the pictures above 16.7 ms are in five games: `Mortal Kombat 3`, `Return of the Jedi`, `Contra III`, `F-Zero` and `Breath of Fire II`. Why:
 
@@ -163,7 +163,7 @@ What did not help: to do more of the 65816's instructions beside HDMA in assembl
 
 **How it was checked**, on the console's processor in qemu, not on a console:
 
-- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, also in loops that allow interrupts only for a moment, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. More than 400 programs, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. The planted mistakes are all found.
+- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, also in loops that allow interrupts only for a moment, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. 700 programs, and 250 with the chip of `test/chip.c`, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. The planted mistakes are all found.
 - `test/gate.sh`, `test/cpu_mips.sh` and `test/both.sh`, as above and below.
 - 40 commercial games, which are not in the repository, and 28 free ones ran for 1,500 pictures with buttons pressed on a computer, where the simple version before this work, the simple one now and the fast painter and sound gave the same. The fast core with the assembly, in the order of `places.txt`, ran the 40 for 100 pictures in qemu: the same. After issue 120 and after issue 140 all of this was done again.
 
@@ -235,7 +235,7 @@ What it costs, from the model, not measured on a console; ms a picture, mean of 
 | X2, first level (from 1500, with buttons) | 0.4 | 12.2 |
 | three more places | 0.04 to 0.3 | 5.8 to 11.1 |
 
-So two of the eight are above the mark of 14 ms, and not because of the chip: there the time goes into HDMA in every line, which the assembly leaves to C. `places.txt` was made before the chip was there.
+So two of the eight are above the mark of 14 ms, and not because of the chip: there the time goes into HDMA in every line, which the assembly leaves to C. These numbers are from before `places.txt` knew the chip; with it the wire frames of X2 cost about the same.
 
 **How it was checked**, with `test/cx4.sh`, on a computer and on the console's processor in qemu, not on a console:
 
