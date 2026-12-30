@@ -74,7 +74,8 @@ def sound():
     return c.done()
 
 NOTES, SEEN_NMI, SEEN_IRQ, WHERE, LATER, SHOWN, TURNED = 0x4000, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1e
-has_nmi = rnd.random() < .7
+ends = int(sys.argv[1]) > 5000          # these programs wait for the picture's end, which HDMA moves from line 240 to 225, just before it
+has_nmi = ends or rnd.random() < .7
 has_irq = rnd.random() < .6
 if not has_nmi and rnd.random() < .5: has_irq = True
 mode = (0x80 if has_nmi else 0) | (rnd.choice([0x10, 0x20, 0x30]) if has_irq else 0) | rnd.randint(0, 1)
@@ -404,6 +405,7 @@ c.a16(0x9c, 0x2141); c.a16(0x9c, 0x2142); c(0xa9, 2); c.a16(0x8d, 0x2143); c(0x8
 first = dot()
 hdma = rnd.choice([0, 1, 3, 0x0f, 0x7f, rnd.randint(0, 127)])
 eight = rnd.random() < .15              # so much HDMA that it goes on over the end of the line
+if ends: eight = True
 if eight: hdma = 0xff
 tables = []
 for i in range(7 + eight):
@@ -416,7 +418,11 @@ for i in range(7 + eight):
         n = rnd.randint(1, 100); every = rnd.random() < .5
         t.append(n | (128 if every else 0)); left -= n
         t += bytes([rnd.randint(0, 255), 0x80 | rnd.randint(0, 0x7e)]) if indirect else bytes(rnd.randint(0, 255) for _ in range(unit * (n if every else 1)))
-    t.append(0); tables.append(t)
+    t.append(0)
+    if ends and i:                      # each line asks for new addresses, so that HDMA is not over before line 225
+        k, indirect, t = 4, 1, b''.join(bytes([1, rnd.randint(0, 255), 0x80 | rnd.randint(0, 0x7e)]) for _ in range(226)) + b'\0'
+    elif ends: port, k, indirect, t = 0x33, 0, 0, [100, 4, 100, 4, 24, 4, 1, 0, 0]
+    tables.append(t)
     c(0xa9, k | (0x40 if indirect else 0)); c.a16(0x8d, 0x4300 + i * 16)
     c(0xa9, port); c.a16(0x8d, 0x4301 + i * 16)
     c.abs(0xa2, 't%d' % i); c.a16(0x8e, 0x4302 + i * 16); c(0xa9, 0x80); c.a16(0x8d, 0x4304 + i * 16); c.a16(0x8d, 0x4307 + i * 16)
@@ -431,6 +437,7 @@ if fast: c(0x5c, len(c.b) + 4, (0x8000 + len(c.b) + 4) >> 8, 0x80)
 c.label('again')
 if fast: c(0x4b, 0xab)
 pieces = [talk] * 5 + [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 4 + [ask_memory] * 5 + [shut] * 2 + [moment] * 2 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2 + [across] * 4
+if ends: pieces += [ask_memory] * 60
 if chip: pieces += [chip_does] * 7 + [chip_task] * 15 + [chip_look] * 5 + [chip_code] * 4 + [chip_own_code] * 2 + [chip_memory] * 9 + [chip_copy] * 4
 for _ in range(rnd.randint(30, 90)):
     if rnd.random() < .5: c.width(rnd.randint(0, 1), rnd.randint(0, 1))

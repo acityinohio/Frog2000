@@ -43,7 +43,8 @@ one() {		# NAME FILE SED-COMMAND
 	esac
 	case $1 in prg-*|chp-*)
 		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
-		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 300 sh "$HERE/test/programs.sh" 200 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		case $1 in *-ends-the-picture) from=5001 ;; *) from=1 ;; esac
+		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 300 sh "$HERE/test/programs.sh" 200 $from > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
 		return 0 ;;
@@ -527,7 +528,7 @@ try prg-hdma-lines-up-otherwise $H 's/bus_free(i < count ? n\[i\] : st.spd);/bus
 try prg-hdma-any-instruction $H 's/ || !(count = cycles(\(.*\))))$/ || !(count = cycles(\1), count = count ? count : (n[0] = n[1] = 8, 2)))/'
 try prg-hdma-after-a-store-is-before-it $H 's/else if (i > acts)/else if (0)/'
 try prg-hdma-before-a-port-is-after-it $H 's/^			writes = 1;/			;/'
-try prg-hdma-and-a-store-of-another-width $H 's/o == 0x64 || o == 0x9c || o \& 1 ? 2 : 1/o \& 1 ? 2 : 1/'
+try prg-hdma-and-a-load-of-another-width $H 's/wide = !(modes \& 2);/wide = 1;/'
 try prg-hdma-and-a-shorter-pointer $H '/^	case 0xa7: case 0xb7:/,/^	}/s/^		n\[k++\] = 8;/		;/'
 try prg-port-takes-longer $H '/^static int sound_port/,/^}/s/6/8/'
 try prg-hdma-ends-the-picture $H 's/sn.v + 2 >= 225/sn.v + 2 >= (int)vblank_line()/'
