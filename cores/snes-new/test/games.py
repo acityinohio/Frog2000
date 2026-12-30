@@ -45,6 +45,8 @@ DIFFERENT = {
     "horizontal-shooter.sfc": (289, 550, 1.0, "the file has no full number of banks; the present core reads zeros where it still has data"),
     "jetpilotrising.sfc": (30, 0, 1.0, "windows joined with XNOR: the last dot is X2 as described, one further in the present core"),
     "smalltext.sfc": (282, 0, 1.0, "interlace: the present core shows everything a row lower"),
+    "speed_test_v51.sfc": (300, 93, 1.0, "it shows how fast the SA-1 is: 10.07 MHz here and on photos of a real cartridge, 10.38 in the present core",
+                           "the chip counts there"),
     "bucket.smc": (12, 0, 1.0, TIME + "some pictures come earlier"),
     "furryrpg.sfc": (0, 1, 1.0, TIME + "a number that counts pictures is one less"),
     "kannagi.smc": (297, 0, 1.0, TIME + "it shows how long its work takes"),

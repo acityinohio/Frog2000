@@ -42,7 +42,7 @@ EVERY = """c-battle1 c-battle2 c-cave1 c-cave2 c-field1 c-field2 c-run1 c-run2 o
     c-race1 c-race2 dsp1state c-poly1 c-poly2 c-spin1 c-spin2 gsustate gsuslice gsuprefix gsu-alu
     c-sa1-1 c-sa1b-1 sa1lock-v0 sa1lock-v1 sa1lock-v2 sa1lock-v3 sa1idle""".split()
 SAME_FILES = ["opt0", "opt1", "opt2"]	# as opttest-v0 to v2
-NOT_YET = "c-poly* c-spin* gsu* c-sa1* sa1*".split()	# whoever adds the chip takes them out
+NOT_YET = "c-poly* c-spin* gsu*".split()	# whoever adds the chip takes them out
 COLOURS = "gsustate gsustale gsuslice gsuprefix gsu-alu gsu-span dsp1state dsp1raster spckeyon sramexec".split()
 MOVING = ["sa1idle"]
 FIRST = 5	# the rows must be the same from one of so many pictures on: before it the screen is switched on
