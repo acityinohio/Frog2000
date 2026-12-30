@@ -136,7 +136,7 @@ One known difference: a program that runs on over the end of one memory into ano
 
 **Loops that wait.** Most of the 40 games spend more than a third of the time in a loop of two or three instructions: they wait for the end of the picture, or for an answer of the sound processor. When it is certain that the next rounds will be like this one until something happens, `cpu_mips.h` takes their time off at once and goes on behind them. It knows a loop that asks one place in memory, one that asks a port of the sound processor (which runs ahead and says when it will speak next), and WAI. Any other short loop runs one round on a copy of the registers with `cpu.h` itself, and counts as waiting only if every register is as before and nothing new was written. In the same way a multiplication or division is over at once when nobody can look at it before its time, and HDMA in the middle of a simple instruction no longer needs the whole instruction cycle by cycle.
 
-Many games have HDMA in every line, and wait while it goes on, most of all for a chip in the cartridge. HDMA takes the bus between two cycles, and how long it holds it depends on that cycle. So `hdma_waits()` notes the cycles of one round of the loop, and then does all lines up to the next event in one place: HDMA, what the machine does by itself, and cycle by cycle only the round that HDMA comes into. It takes 1 to 4 ms a picture off the 65816's part in Star Fox and Yoshi's Island (13.3 to 9.9 ms in a flight, 11.7 to 10.4 in a level; from the model).
+Many games have HDMA in every line, and wait while it goes on, most of all for a chip in the cartridge. HDMA takes the bus between two cycles, and how long it holds it depends on that cycle. So `hdma_waits()` notes the cycles of one round of the loop, and then does all lines up to the next event in one place: HDMA, what the machine does by itself, and cycle by cycle only the round that HDMA comes into. It takes 1 to 4 ms a picture off the 65816's part in Star Fox and Yoshi's Island (13.3 to 10.1 ms in a flight, 11.7 to 10.8 in a level; from the model).
 
 **The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often pieces of code push each other out depends only on where they lie, modulo 8 KiB. A function is not all needed or all not, so `layout/cc.sh` has the compiler write assembly, and `layout/cut.py` cuts it into pieces of 64 bytes or more, each of which ends with a jump that is always taken, so that it can lie anywhere. `build.sh` writes `snes-new.order`, which puts the pieces where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code some pictures of each game need, counts the misses for each set of the cache, and tries other places. A game that misses more counts more. A piece that was changed or is new only costs time. After larger changes it is worth to run it again.
 
@@ -305,7 +305,7 @@ Neither game has battery memory. The present core reports 4 KiB for them all the
 
 ### Super FX (Star Fox, Yoshi's Island)
 
-The Super FX is a processor of its own that also draws dots. Its programs are in the cartridge, so `chips/fx.c` runs them; no command is rebuilt by hand, and nothing of a game is in the file. The head of the file names what it was written from, and says what the descriptions leave open. Nearly all that they describe is there: both speeds, the cache of 512 bytes, the bytes that the chip asks the ROM and the RAM for ahead of time, and the memories that come and go between the two processors.
+The Super FX is a processor of its own that also draws dots. Its programs are in the cartridge, so `chips/fx.c` runs them; no command is rebuilt by hand, and nothing of a game is in the file. The head of the file names what it was written from, and says what the descriptions leave open. Nearly all that they describe is there: both speeds, the cache of 512 bytes, the byte that the chip asks the ROM for in advance, the bytes that are still on their way to the RAM while it goes on, and the memories that come and go between the two processors.
 
 **Time.** A job of the chip takes as long as in the descriptions, while the 65816 goes on beside it. To the core this is work in one piece: the chip runs ahead of the 65816, for about 64 lines (at most 112, in a program that hardly ever jumps), and then waits until the machine has come to the same clock. In between nobody can see what it did: the 65816 has neither memory while the chip runs, and only asks whether it is done. If the 65816 takes a memory away in the middle of the work, which Star Fox does in every picture, the chip begins as much later again as it was ahead.
 
@@ -315,16 +315,16 @@ What it costs, from the model, not measured on a console; ms a picture, mean of 
 
 | | the chip | all fast parts together |
 |---|--:|--:|
-| Star Fox, first flight (from picture 4500) | 4.4, 19.6 with the simple version | 33.3 |
-| Star Fox, the tunnel at the start (from 2500) | 5.8 | 21.2 |
-| Star Fox, black screen while a level loads (from 3500) | 2.8 | 35.4 |
-| Star Fox, the map (from 1500) | 3.8 | 12.9 |
-| Star Fox, choice of the buttons (from 800) | 2.1 | 15.8 |
-| Yoshi's Island, first level (from 4500) | 5.0, 11.4 with the simple version | 24.0 |
-| Yoshi's Island, a sign in the first level (from 3500) | 2.2 | 19.2 |
-| Yoshi's Island, story, 3 places (from 800, 1500, 2500) | 4.5 to 6.2 | 23.1 to 26.9 |
+| Star Fox, first flight (from picture 4500) | 4.4, 19.6 with the simple version | 33.7 |
+| Star Fox, the tunnel at the start (from 2500) | 5.8 | 21.4 |
+| Star Fox, black screen while a level loads (from 3500) | 2.8 | 37.6 |
+| Star Fox, the map (from 1500) | 3.8 | 12.6 |
+| Star Fox, choice of the buttons (from 800) | 2.1 | 16.1 |
+| Yoshi's Island, first level (from 4500) | 4.9, 11.4 with the simple version | 24.2 |
+| Yoshi's Island, a sign in the first level (from 3500) | 2.2 | 19.5 |
+| Yoshi's Island, story, 3 places (from 800, 1500, 2500) | 4.4 to 6.1 | 23.0 to 26.6 |
 
-**So both games are far too slow still**: nine of the ten are above the mark of 14 ms, and a picture has 16.7. The present core needs about 10 ms in the flight and 8 to 9 in the level ([docs/snes-lessons.md](../../docs/snes-lessons.md)). The chip is the smaller part of it. In the flight the painter takes 15 ms: it still does mode 2, in which each column has an offset of its own, line by line. In Yoshi's Island the 65816 takes 8 to 14 ms, with HDMA in every line. The black screen is what issue 140 is about. And `places.txt` was made before the chip was there: more than half of the chip's own time are misses of the caches.
+**So both games are far too slow still**: nine of the ten are above the mark of 14 ms, and a picture has 16.7. The present core needs about 10 ms in the flight and 8 to 9 in the level ([docs/snes-lessons.md](../../docs/snes-lessons.md)). The chip is the smaller part of it. In the flight the painter takes 15 ms: it still does mode 2, in which each column has an offset of its own, line by line. In Yoshi's Island the 65816 takes 9 to 14 ms, with HDMA in every line. The black screen is what issue 140 is about. And `places.txt` was made before the chip was there: more than half of the chip's own time is misses of the caches.
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
@@ -334,7 +334,7 @@ What it costs, from the model, not measured on a console; ms a picture, mean of 
 - `test/fx_mutants.sh`: 164 planted mistakes are all found.
 - Both games, which are not in the repository, with buttons pressed: 4,600 pictures with the fast core on the console's processor and with the simple one on a computer. Every picture, the sound, the memories and a state are the same.
 
-**Beside the present core**, from power on, 300 pictures: in Star Fox 105 pictures differ, in Yoshi's Island 14, because scenes begin at other moments: in the present core a job of the chip takes no time. The music of Star Fox begins later for the same reason, and is as loud as there (within 1 dB). The battery memory is as big as there.
+**Beside the present core**, from power on, 300 pictures: in Star Fox 105 pictures differ, in Yoshi's Island 14, because scenes begin at other moments: in the present core a job of the chip takes no time. The music of Star Fox begins later for the same reason, and is as loud as there (within 1 dB); over all 300 pictures `test/gate.sh` calls it 5.3 dB quieter. At the end 2,127 bytes of the picture memory differ in Star Fox, and in both games some of the memory that the chip works in. The battery memory is as big as there.
 
 **Not done:** while the chip works, 3030 gives its flags as 0, but for the one that says that it works; the console shows them as they are at that moment, and the one that says that the ROM is being read. The later chip (GSU2) can have more memory for the 65816 alone; no game is known that uses it. How fast the chip is beside a console is not measured; the descriptions are vague about code outside of its cache.
 

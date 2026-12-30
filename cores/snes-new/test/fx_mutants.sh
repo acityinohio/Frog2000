@@ -200,7 +200,7 @@ try fxm-r14-at-another-time $M '/^.Ldo_asked:/,/b	.Lask/s/^	addu	END, END, T0$/	
 try fxm-romb-of-256-banks $M '/^.Ldo_romb:/,/next/s/^	andi	T0, T0, 0x7f$/	andi	T0, T0, 0x3f/'
 try fxm-getc-as-it-is $M '/^.Ldo_getc:/,/^.Ldo_color:/s/^	andi	T0, T0, 4 | 8$/	andi	T0, T0, 8/'
 try fxm-line-31-goes-on $M 's/^	sltiu	AT, T3, 31 \* 16$/	li	AT, 1/'
-try fxm-slice-ends-behind-a-jump $M '/^.macro jump_to/,/^.endm/s/^	bgez	AT, \\else$/	bltz	$0, \\else/'
+try fxm-slice-ends-behind-a-jump $M '/^.macro jump_to/,/^.endm/s/^	bgez	AT, \\else$/	bgtz	AT, \\else/'
 try fxm-bytes-behind-the-cache $M '/^.Lenter:/,/^.Lgo_to:/s/^	andi	T0, T0, 0xfe00$/	andi	T0, T0, 0xfc00/'
 try fxm-div2-of-minus-one $M 's/^	movz	RES, \$0, T0			.*/	nop/'
 try fxm-merge-carry $M 's/^	andi	CY, T3, 0xe0$/	andi	CY, T3, 0xc0/'

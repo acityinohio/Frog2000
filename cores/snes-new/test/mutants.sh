@@ -517,7 +517,7 @@ try prg-lines-late-interrupt-of-the-last-one $H "$L"'s/ || (!sn.v \&\& sn.irq_h 
 try prg-lines-with-long-rounds $H "$L"'s/ || round > 700//'
 try prg-lines-until-the-bus-or-the-sound $H "$L"'s/ || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1//'
 try sa1-lines-hdma-finds-what-is-done-in-advance $H "$L"'s/ || (chip_said.n \&\& !hdma_apart(hdma_active()))//'
-try sa1-rounds-ended-by-a-byte-of-hdma $H 's/^	if (whose == (SOUND | THE_CHIP) \&\& chip_said.n \&\& cpu_rounds.open/	if (0/'
+try sa1-rounds-ended-by-a-byte-of-hdma $H 's/ || (cpu_rounds.open \&\& hdma_active())//'
 try prg-speed-of-the-pages-stays machine.c 's/^			cpu_clocks();/			;/'
 try prg-hdma-does-not-wait-for-its-clock machine.c '/the usual one: a line with HDMA/,/hdma_line(on);/s/pass((int32_t)(8 - (sn.clock \& 7)));/;/'
 try prg-hdma-at-once-to-one-port machine.c 's/ppu_write((unsigned)d->port + o\[k\], from\[i\]\[k\]);/ppu_write(d->port, from[i][k]);/'

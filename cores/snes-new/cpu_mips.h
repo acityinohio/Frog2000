@@ -239,12 +239,13 @@ static int32_t rounds(int32_t round, int whose)
 {
 	int32_t most, n = 1 << 30;
 
-	/* HDMA before a read of 4210 can end the loop, and then the chip must not be ahead */
-	if (whose == (SOUND | THE_CHIP) && chip_said.n && cpu_rounds.open && hdma_active())
-		return 0;
 	if (whose & THE_CHIP && chip_said.n) {
 		int allowed = !(sn.cpu.p & FI);
 
+		/* the chip must not be ahead when somebody else ends the loop: the sound processor, a byte of HDMA that 4210
+		 * shows, or an interrupt that comes now */
+		if (!nothing_waits() || (whose & SOUND && (cpu_rounds.sound || (cpu_rounds.open && hdma_active()))))
+			return 0;
 		n = least(quiet_but(allowed, 0), n);
 		n = n < round ? 0 : (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)n) - 1;
 		left = (nothing_waits() ? quiet(allowed) : 0) - LONGEST;

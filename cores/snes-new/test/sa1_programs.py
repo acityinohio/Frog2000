@@ -14,6 +14,7 @@ and SnesLab ("SA-1").  No source of an emulator was read for it.
 import random, sys
 
 rnd = random.Random(int(sys.argv[1]))
+more = random.Random("more " + sys.argv[1]) # apart from it: what came later leaves the rest of a program as it was
 pick, some = rnd.choice, rnd.randint
 
 class Code:
@@ -206,7 +207,7 @@ def own_mask(c):                        # an interrupt that waited while it was 
     else: c(*pick(((0x58,), (0xc2, 4))))
     c(*pick(((0xea,), (0xcb,), (0xcb,), (0x78, 0xea, 0x58), (0xe2, 4, 0xea, 0x58))))
 def own_answer(c):                      # it waits while the console copies tiles, and then says so
-    c.put(0x2230, 0xb0); l = 'n%d' % c.new(); c.width(1, c.x); own(c, 0xad, FRAMES); c.label(l); own(c, 0xcd, FRAMES); c.rel(0xf0, l); c.put(0x2209, 0x80 | way)
+    c.put(0x2230, 0xb0); l, a = 'n%d' % c.new(), more.choice((FRAMES, TILE)); c.width(1, c.x); own(c, 0xad, a); c.label(l); own(c, 0xcd, a); c.rel(0xf0, l); c.put(0x2209, 0x80 | way)
 def own_shut(c): c.put(0x2227, pick((0, 0, 0x80)))      # what the console protects is shut for the chip
 def own_decimal(c):
     c(0xf8)
@@ -301,6 +302,8 @@ kinds = [own_wait, own_loop, own_memory, own_math, own_rom, own_switch, own_mess
          own_decimal, own_nowhere, own_shut, own_window, own_mask, own_answer, own_mirror, own_bank, own_move8, own_protected, own_page, own_empty,
          own_emulation, own_elsewhere, own_over]
 pieces = often + kinds + [k for k in rnd.sample(kinds, 3) for _ in range(20)] + [own_twin] * 25 * twin       # three kinds come often in this one
+converts = more.random() < .25          # the chip waits for tiles, and the console copies them, most of the time
+pieces += [own_answer] * 30 * converts
 for _ in range(some(25, 60)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); own_note(c)
@@ -316,10 +319,9 @@ c = Code(0x8000)
 NOTES, WHERE, SEEN, SHOWN = 0x4000, 0x40, 0x42, 0x44
 fast = rnd.random() < .5                # it runs in bank 80, which 2222 moves
 stripes = rnd.random() < .3             # HDMA writes a byte of WRAM in each line, from 0050 on
-more = random.Random(~int(sys.argv[1])) # apart from the others, which stay as they were
 colours = more.random() < .5            # HDMA takes a colour in each line, some lines from WRAM, some from what the chip changes
-bank = more.choice((0, 0, 0x7e))         # only WRAM, or all that is in bank 00
 alone = colours and more.random() < .6  # and mostly no interrupt of the chip can end a wait
+bank = more.choice((0, 0, 0x7e))         # only WRAM, or all that is in bank 00
 def note(c):
     c(0x08); m, x = c.m, c.x
     c.width(0, 0); c(0xda, 0x48); c.a24(0xaf, WHERE); c(0xaa, 0x68); c.a24(0x9f, 0x7e0000 + NOTES)
@@ -332,9 +334,9 @@ def ask_bus(c):                         # the chip, or a byte of HDMA: three bit
     c.a16(0xad, a); c(0x85, SHOWN); c.label(l); c.a16(0xad, a); c(0xc5, SHOWN); c.rel(0xd0, l + 'x')
     c.a16(0xad, 0x4210); c(0x29, 0x70, 0xc9, 0x40); c.rel(0xf0, l); c.label(l + 'x')
 def ask(c):
-    if colours and more.random() < .2: return ask_bus(c)
     l, k = 'a%d' % c.new(), pick((0, 1, 2, 3, 4, 5, 6, 6, 7) + (8, 8, 8, 8) * stripes); a = 0x3000 + pick((PROGRESS, PROGRESS, HASH, FRAMES))
     c.width(1, c.x)
+    if colours and more.random() < .2: return ask_bus(c)
     if alone and more.random() < .8: c.put(0x2201, 0)
     if k <= 1: c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
     elif k == 2: c.width(0, c.x); c.a16(0xad, a); c.label(l); c.a16(0xcd, a); c.rel(0xf0, l)
@@ -375,7 +377,7 @@ def copy(c):
     for i, v in enumerate((how, port, a, a >> 8, a >> 16, n, n >> 8)): c.put(0x4310 + i, v)
     c.put(0x420b, 2)
 def tiles(c):                           # conversion 1, if the chip has allowed it
-    c.put(0x2231, pick((0, 1, 2, 2, 3)) | pick((0, 1, 2)) << 2)
+    bits = pick((0, 1, 2, 2, 3)); c.put(0x2231, ({0x648: 0, 0x628: 1, 0x618: 2}[TILE] if converts else bits) | pick((0, 1, 2)) << 2)
     for r, v in ((0x2232, 0), (0x2233, 0), (0x2234, 0), (0x2235, 0), (0x2236, 6)): c.put(r, v)
     n = pick((24, 40, 72, 256, 768))
     for i, v in enumerate((0, 0x80, 0, 0, 0x40, n, n >> 8)): c.put(0x4310 + i, v)
@@ -404,7 +406,7 @@ c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)
 c.label('again')
 pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles] * 3 + [shift] * 8 * twin
-pieces += [k for k in rnd.sample([ask, hand, poke, many, tick, copy, tiles], 2) for _ in range(12)]
+pieces += [k for k in rnd.sample([ask, hand, poke, many, tick, copy, tiles], 2) for _ in range(12)] + [tiles] * 25 * converts
 for _ in range(some(25, 70)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); note(c)

@@ -15,7 +15,7 @@ of the same wiki.  No source of an emulator was read for it.
 import random, sys
 
 rnd = random.Random(int(sys.argv[1]))
-more = random.Random(~int(sys.argv[1])) # so that the rest of a program stays as it was
+more = random.Random("more " + sys.argv[1]) # so that the rest of a program stays as it was
 chip = "chip" in sys.argv[3:]
 
 class Code:
@@ -189,7 +189,7 @@ def ask_memory():                       # until an interrupt has written there
     if rnd.random() < .15:              # long rounds, up to a whole line
         c.width(0, 0); c.a16(0x9c, 0x30); c.a16(0x9c, 0x32); c(0xa9, 0, 0, 0xa2, 0, 0)
         if rnd.random() < .5:           # it asks the sound processor at both ends: so all rounds of some lines are over at once
-            port = rnd.choice([0x2142, 0x2143]); c.label(l); c.a16(0xad, port)
+            port = 0x2143; c.label(l); c.a16(0xad, port)     # the sign is in 2140, which changes often
             for _ in range(13): c.a16(0x1e, 0x30)
             c.a16(0xad, port); c.rel(rnd.choice([0x10, 0x30]), l)
         else:
