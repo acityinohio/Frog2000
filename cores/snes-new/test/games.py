@@ -35,6 +35,7 @@ NEAR = 14
 HALF = "a picture that is switched on halfway: dark above, drawn below; the present core draws all of it"
 LATE = "a picture that is switched on halfway, at a later line than in the present core"
 TIME = "something moves at another moment: "
+CX4 = "the header names no battery memory, and the cartridge has none; the present core reports 4 KiB"
 DIFFERENT = {
     "SNES_11.sfc": (1, 0, 1.0, LATE),
     "SNES_12.sfc": (1, 0, 1.0, LATE),
@@ -51,7 +52,11 @@ DIFFERENT = {
     "kannagi.smc": (297, 0, 1.0, TIME + "it shows how long its work takes"),
     "saf.smc": (106, 0, 1.0, TIME + "it jumps with the music"),
     "nwarpdaisakusen.smc": (0, 0, 11.0, "the present core stops each piece of music after about 1/8 second"),
+    # after more than 1,900 pictures also its race: chips/dsp1.md
+    "Super Mario Kart.smc": (120, 0, 1.3, TIME + "the chip DSP-1 takes its time, so all begins 19 pictures later"),
     "tchouv2.smc": (0, 0, 1.5, "an echo that is fed back in full, where the order of its filter counts"),
+    "Mega Man X2.smc": (0, 0, 1.0, "", CX4),
+    "Mega Man X3.smc": (0, 0, 1.0, "", CX4),
 }
 
 

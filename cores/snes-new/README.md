@@ -26,7 +26,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `libretro.c` | how the player starts a game, runs a picture, saves and loads |
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
-| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `gate.sh` runs games in the core beside the present one, `mutants.sh` shows that they find mistakes, `cost.py` says what a picture costs |
+| `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `rare.sh` the chips OBC1, S-RTC, S-DD1 and SPC7110, `gate.sh` runs games in the core beside the present one, `rows.sh` compares our own test programs in both cores, however fast each one is, `dsp1.sh` tests the chip DSP-1 by itself and beside the present core, `mutants.sh` shows that they find mistakes (`rows.sh` does that by itself), `cost.py` says what a picture costs |
 | `layout/` | the order of the code in memory: `cc.sh` compiles a file and has `cut.py` cut its functions into pieces, `places.txt` says where the pieces lie, `order.py` tells the linker, `train.sh` looks for better places with `place.c` |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
@@ -37,7 +37,11 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
     bash test/both.sh                   # this, too
     bash test/programs.sh               # needs qemu
     bash test/sa1.sh                    # run.sh calls it, too; half of it needs qemu; sa1_mutants.sh shows that it finds mistakes
+    bash test/cx4.sh                    # half of it needs qemu; cx4_mutants.sh shows that it finds mistakes
+    sh test/dsp1.sh                     # compares only with what is there: qemu, build/out/cores
+    bash test/rare.sh                   # half of it needs qemu
     bash test/gate.sh GAME...           # needs build/out/cores/snes9x2005.a and qemu, see the top of the file
+    sh test/rows.sh                     # needs the same two, and our own programs, see the top of the file
     bash test/mutants.sh "" GAME GAME GAME
     python3 test/cost.py GAME...        # needs qemu with plugins (tools/pr-qemu.sh)
 
@@ -45,10 +49,13 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 
 - libretro.h of [libretro-common](https://github.com/libretro/libretro-common) (MIT): the interface
 - [Fullsnes](https://problemkaputt.de/fullsnes.htm)
-- [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen
+- [Super Famicom Development Wiki](https://wiki.superfamicom.org): Timing, DMA and HDMA, Registers, Memory Mapping, Backgrounds, Sprites, Windows, Rendering the Screen, S-DD1, SPC7110
+- Seiko Epson, [Application Manual of the RTC-4513](https://download.epson.eu/pub/electronics-de/quartz/manual/rtc4513.pdf), a clock
 - the instruction tables of the W65C816S data sheet
 - for the SA-1 also [SnesLab](https://sneslab.net/wiki/SA-1) ("SA-1", "SA-1 Hardware Behavior"), and for its speeds the photos of the [SNES Speed Test](https://github.com/VitorVilela7/SnesSpeedTest) on a real cartridge
+- for the times of the Cx4: "Some tidbits about the Cx4" in the NESdev forum
 - [SingleStepTests/65816](https://github.com/SingleStepTests/65816), [SingleStepTests/spc700](https://github.com/SingleStepTests/spc700) and the programs of [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only to test with. One thing was taken from the lists of the SPC700 tests: in which order an instruction uses the bus
+- for the chip DSP-1 only, and only for facts: Nintendo's "SNES Development Manual", book II, section 3 (the owner's decision, [chips/dsp1.md](chips/dsp1.md)), and [SnesLab](https://sneslab.net/wiki/DSP1)
 - [docs/snes-lessons.md](../../docs/snes-lessons.md): what the present core taught us, mostly about the special chips, in plain words and without code (rule 5 of issue 37)
 
 Each file names what it was written from. Facts were taken, no text and no code.
@@ -74,7 +81,7 @@ Each file names what it was written from. Facts were taken, no text and no code.
 | A picture that is switched on halfway | dark above, drawn below | all of it drawn, or from an earlier line on | one picture each in several programs |
 | Something moves at another moment | | | `bucket`, `kannagi` (shows how long it takes), `saf` (jumps with the music; with the sound chip 0.1% faster it does so in the new core, too) |
 
-`speed_test_v51` needs a chip that is not there yet, `horizontal-shooter` and `astrohawk` see above.
+`speed_test_v51` shows how fast the SA-1 is, see there; `horizontal-shooter` and `astrohawk` see above.
 
 The author of PeterLemon/SNES put a picture beside most programs. **35 of the 41 are the new core's, dot by dot**, among them the four `...HiRes`, three with interlace and `RedSpace9BitHDMA`, where the present core gives something else. The other 6 show a moment after some buttons, or other colours (`test/pictures.py` says which). One contradicts the description: `MosaicMode5` with blocks 8 dots wide and 16 lines high. The new core makes them as high as wide. We do not know which emulator or console the author's pictures come from.
 
@@ -90,7 +97,9 @@ The author of PeterLemon/SNES put a picture beside most programs. **35 of the 41
 
 These are comparisons on a computer. None of them was checked on a console.
 
-**All of it as a test.** `test/gate.sh` builds the new core with the brightness and the mode 7 of the present one (`-DGATE`), because those two would hide everything else. Then 27 free games run for 300 pictures from power on, without buttons. In 13 of them every picture, the picture memory, the battery memory and the loudness are the same. The other 14 stand in `test/games.py`, each with its reason and with how much may differ. The counts are from this comparison; they are not a promise for other games.
+**All of it as a test.** `test/gate.sh` builds the new core with the brightness and the mode 7 of the present one (`-DGATE`), because those two would hide everything else. Then 28 free games run for 300 pictures from power on, without buttons. In 13 of them every picture, the picture memory, the battery memory and the loudness are the same. The other 15 stand in `test/games.py`, each with its reason and with how much may differ. The counts are from this comparison; they are not a promise for other games.
+
+**Our own test programs.** Two right cores are not equally fast, above all with a special chip, so a picture must not be compared with the one that has the same number. `test/rows.sh` compares what a program shows one after another, as [docs/snes-lessons.md](../../docs/snes-lessons.md) asks for. Of the 32 programs that every core must show, the new core takes 17 so far. The other 15 need the Super FX or the SA-1, which it does not have yet. In the first 300 pictures, without buttons, 11 are the same as in the present core (count); `c-battle1`, `c-battle2` and the four `opttest-*` are not (issue 144). Later `c-run2` and `c-field1` differ, too, in a few dots, from pictures 428 and 1040 on. `MUTANTS=1 sh test/rows.sh` finds 13 mistakes that were planted in the new core, and does not mind when a chip or the processor is only slower.
 
 **Larger games.** 40 commercial games without an extra chip, which are not in the repository, ran for 600 pictures from power on in both cores, and for 3,200 pictures with buttons pressed. All 40 start and can be played, and states and skipped pictures are right. 15 are the same in everything that is compared. The reasons for the others:
 
@@ -214,7 +223,7 @@ A game without a chip pays for this only where the core is slow already. A secon
 
 The SA-1 is a second 65816 in the cartridge, up to four times as fast as the one of the console, with 2 KiB of memory of its own, arithmetic, a timer, a reader of bits and two ways to turn pictures into tiles while they are copied. About 35 games have it. `chips/sa1.c` runs it with the same C version of the processor as the console's, `chips/sa1_mips.h` with the same assembly. The head of `sa1.c` says what the descriptions leave open.
 
-- **Time.** What the chip does can be seen by the console only every 512 clocks, about three times in a line. So it does not matter who asks how often, and both can run in long stretches.
+- **Time.** What the chip does can be seen by the console only every 512 clocks, about three times in a line. Its interrupt for the console comes only every 2048 clocks, a line and a half, or when the console writes to the chip. So it does not matter who asks how often, and both can run in long stretches.
 - **Waiting.** In most games one of the two waits for the other. When the console waits, the chip runs ahead until something changes that the console looks at. When the chip waits, its rounds are counted, not done.
 
 **What it costs**, the first 3,000 pictures of Super Mario RPG from power on, without buttons; from the model, not measured on a console; ms a picture:
@@ -229,17 +238,93 @@ The chip itself is up to 7 ms of it, mostly less than 4. The slow pictures are o
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
-- `test/sa1.c`: 3,571 checks of what the descriptions say, among them the speeds in the photos.
-- `test/sa1.sh`: random programs for both processors at once, which wait for each other, send interrupts, copy, calculate, and move ROM and memory around: 760 of them, 100 pictures each, are the same in the fast core and the simple one. They found three mistakes. Reading the chip against the descriptions once more found seven others, among them an interrupt that came one instruction too early, with which a game could have waited for ever; the tests reach all of them now.
-- `test/sa1_mutants.sh`: 107 planted mistakes are all found.
+- `test/sa1.c`: 2,378 checks. 1,728 of them ask whether running ahead gives the same as not running ahead; the others are what the descriptions say, among them the speeds that they name, 10.74 MHz in the ROM and 5.37 in the battery memory, with 7% to spare.
+- `test/sa1.sh`: random programs for both processors at once, which wait for each other, send interrupts, copy, calculate, and move ROM and memory around: @@P@@ of them, 100 pictures each, and 30 more from a state, are the same in the fast core and the simple one. They found three mistakes. Reading the chip against the descriptions two more times found nine others, among them an interrupt that came one instruction too early, with which a game could have waited for ever; the tests reach all of them now.
+- `test/sa1_mutants.sh`: @@M@@ planted mistakes are all found.
 - Our own programs for the SA-1 (issue 126), 1,000 pictures, compared with the present core as [docs/snes-lessons.md](../../docs/snes-lessons.md) says: `c-sa1-1` and the four `sa1lock` show the same row of pictures. In `sa1idle` the colours go on changing, as they should. In `c-sa1b-1` some dots of sprites differ where a line has about 34 tiles of sprites or more; the same scene without the chip, `c-battle1`, differs there, too, so that is not the chip.
 - Super Mario RPG, which is not in the repository: 1,000 pictures from power on and 1,500 with buttons pressed are the same with the fast core and the simple one, with the sound, the memories and a state.
 
-**Beside the present core**, without buttons: the first 850 pictures are the same, up to 5 later here. Then a scene of the story, in which butterflies fly up, is over after 65 pictures less, and from there on the same pictures come at another moment. In this scene the work of the chip fits just into one picture: with 4% less speed the scene is as long as in the present core. Nobody knows on which side a console is.
+**Beside the present core**, without buttons: the first 850 pictures are the same, up to 5 later here. Then a scene of the story, in which butterflies fly up, is over after 65 pictures less, and from there on the same pictures come at another moment. In this scene the work of the chip fits just into one picture: with 4% less speed the scene is as long as in the present core. Nobody knows on which side a console is, but its ROM is rather slower than here, see below.
 
-The Speed Test, a free program that measures the chip, shows here what the photos of a real cartridge show, but for the cases in which both processors use the same memory: 10.07 MHz with the program of the chip in the ROM, 5.37 in the battery memory. The present core gives it 10.38 for both.
+The Speed Test is a free program that measures the chip, and there are photos of it with a real cartridge. MHz, while the console works in its own memory (photos: measured on a console; the rest on a computer):
 
-**What is not done.** When both processors use the same memory, a real chip has to wait. The photos show how much: from 10.07 to 5.04 MHz when both read the ROM all the time. A trial version that counts this for each access came to the speeds in the photos within 3%. With it, 4,000 pictures of Super Mario RPG with buttons pressed were the same as without it, and 5,000 pictures without buttons came at most 7 pictures later, because the console mostly waits in its own memory while the chip works hard. The fast version cannot count it, so it is left out. A game that keeps both busy in the ROM could run a little too fast here. A cartridge that names 256 KiB of battery memory gets 128, which repeat; whether one was ever sold was not looked up.
+| The chip's program | here | photo |
+|---|--:|--:|
+| in the ROM | 10.07 | 10.07 |
+| in the battery memory | 5.37 | 5.37 |
+| in the internal memory | 10.07 | 10.74 |
+| in the ROM, nothing but `JMP` | 10.07 | 7.67 |
+
+The present core gives 10.38 for the first two.
+
+**What is not done.** The ROM costs the chip as much as its internal memory. A real one needs a cycle more for a jump, an odd address or a single byte in the ROM, so a program that jumps a lot can run too fast here. When both processors use the same memory, a real chip has to wait. The photos show how much: from 10.07 to 5.04 MHz when both read the ROM all the time. A trial version that counts this for each access came to the speeds in the photos within 3%. With it, 4,000 pictures of Super Mario RPG with buttons pressed were the same as without it, and 5,000 pictures without buttons came at most 7 pictures later, because the console mostly waits in its own memory while the chip works hard. The fast version cannot count it, so it is left out. A game that keeps both busy in the ROM could run a little too fast here. A cartridge that names 256 KiB of battery memory gets 128, which repeat; whether one was ever sold was not looked up. The fast version has memory at 0800-1FFF of the chip, where a real one and the simple version have nothing; no game is known that uses it.
+
+### Cx4 (Mega Man X2 and X3)
+
+The Cx4 is a small processor that turns sprites and draws wire frames. Its programs are in the cartridge, so `chips/cx4.c` runs them; no command is rebuilt by hand, and nothing of a game is in the file. The table inside the chip is worked out from the formulas in Fullsnes. The times come from the notes of somebody who measured a real chip; the head of the file names them, and says what is not described and what is not done.
+
+In the wire frames of X2 the chip does about 143,000 cycles a picture, up to 190,000. Looking at each instruction would take 26 ms of the 16.7 that there are. So `chips/cx4_mips.h` translates the programs to code of the console's processor when the chip first comes to them: up to 64 KiB, in memory of its own, not in a state. `chips/cx4.c` stays the judge, and does what is rare. The fast core uses the translation, the simple one never does. What a program has drawn is copied to the picture chip in one go (`dma()`), which saves about 2 ms a picture in the wire frames.
+
+What it costs, from the model, not measured on a console; ms a picture, mean of 8 pictures:
+
+| | the chip | all fast parts together |
+|---|--:|--:|
+| X2, wire frames of the story (from picture 3270) | 2.1, 26.1 before the translation | 15.1 |
+| X3, first level (from 3600, with buttons) | 0.8 | 16.2 |
+| X3, beams of light in the story (from 1600) | 0.5 | 13.2 |
+| X2, title (from 800, with buttons) | 0.9, 26.0 before | 9.8 |
+| X2, first level (from 1500, with buttons) | 0.4 | 12.2 |
+| three more places | 0.04 to 0.3 | 5.8 to 11.1 |
+
+So two of the eight are above the mark of 14 ms, and not because of the chip: there the time goes into HDMA in every line, which the assembly leaves to C. `places.txt` was made before the chip was there.
+
+**How it was checked**, with `test/cx4.sh`, on a computer and on the console's processor in qemu, not on a console:
+
+- `test/cx4.c`: what the descriptions say, one instruction and one port at a time, with its cycles; the expected numbers were worked out by hand from the text.
+- 50,000 random programs beside a small interpreter for this chip that was in this repository already: all registers, flags and memory are the same. It knows no times, so those are compared only with the numbers from the description.
+- 20,000 random programs in the translated and in the plain version, in pieces of any length, also with little room for the code: all registers, flags, memory and cycles are the same.
+- Both once more on the model of the console's own processor (`tools/qemu-hc15xx`), which stops at instructions that the console lacks and notices code that runs before the cache knows it.
+- `test/cx4.py`: a small program of our own that draws with the chip in every picture, 200 pictures in the fast core and the simple one.
+- `test/cx4_mutants.sh`: 176 planted mistakes are all found.
+- Both games, which are not in the repository: 4,000 pictures from power on, and 3,000 with buttons pressed: every picture, the sound, the memories and a state are the same with the fast core and the simple one.
+
+**Beside the present core**, from power on, without buttons, 5,000 pictures. Apart from the row about the wire frames, the pictures come up to 24 later in the new core, for the reason in the first row of the table under "Larger games".
+
+| Game | What | New | Present core |
+|---|---|---|---|
+| X3 | 3,649 pictures | the same | |
+| X3 | 1,351 pictures, nearly all with the beams of light | the right edge of a window is its last dot, as described | one dot further, in each line of a beam |
+| X2 | 3,336 of the first 3,338 pictures | the same; the other two are the first picture of a scene | |
+| X2 | the wire frames, from picture 3338 on | turn as slowly as the chip draws | turn faster: a command of the chip takes no time there. Everything after them comes at another moment |
+
+Neither game has battery memory. The present core reports 4 KiB for them all the same, the new one none.
+
+### DSP-1
+
+The DSP-1 (`dsp1.c`, issue 129) multiplies, turns points and works out the road of mode 7 for Super Mario Kart, Pilotwings and about 15 more games. The player needs only the game: the commands are rebuilt from descriptions and from the answers of the present core. Of these games only Super Mario Kart was tried, on a computer. Sources, tests and differences: [chips/dsp1.md](chips/dsp1.md).
+
+### OBC1, S-RTC, S-DD1, SPC7110
+
+Seven games have one of these. **Nobody here has one of the seven, so none was ever tried**, neither on a computer nor on a console. All that is said here was tested with programs, pictures and dates of our own.
+
+| Chip | Games | What it does | File |
+| --- | --- | --- | --- |
+| OBC1 | Metal Combat | puts sprites into a table in the battery memory | `obc1.c` |
+| S-RTC | Dai Kaiju Monogatari 2 | a clock with a battery | `srtc.c`, `clocks.c` |
+| S-DD1 | Star Ocean, Street Fighter Alpha 2 | unpacks pictures while a DMA runs | `sdd1.c` |
+| SPC7110 | Far East of Eden Zero, Momotaro Dentetsu Happy, Super Power League 4 | unpacks pictures, reads its own ROM, multiplies and divides; the first game also has a clock, RTC-4513 | `spc7110.c`, `clocks.c` |
+
+The top of each file lists what the descriptions leave open or say in two ways, and what was chosen. If one of the games does not run, look there first. The largest guesses: where the battery memory of Star Ocean lies; the bytes that the SPC7110 leaves out at the beginning; what switches its direct reading on; and a part of its table of 53 lines that the only published example never reaches (counted from 0, lines 15 to 18 and 34 to 38, and where six more lead to: 5, 14, 20 and 33 after a usual bit, 5 and 41 after an unusual one), where a slip of the pen in the description would not be noticed.
+
+**The clocks.** The console has no clock that runs while it is off. So the time in these games goes on only while they are played. The save file gets a time that is one to ten minutes ahead, and a new one every nine minutes: the time never runs backwards, and the card is not written every second.
+
+**The tests:** `test/rare.sh`.
+
+- Each chip over the bus, as a program would use it: about 18,900 checks. The packed pictures come from `sdd1_pack.py` and `spc7110_pack.py`. Those two were written from the descriptions alone, without a look at the C code, so a mistake in reading a description would have to be made twice. The packer for the SPC7110 also gives, byte for byte, the example that Fullsnes prints in all three modes; the example itself is not in this repository. The dates come from Python's calendar.
+- Four small programs that use the chips in every picture: 200 pictures, the sound, the memories and a state are the same on a computer and with the fast core on the console's processor in qemu.
+- `test/rare_mutants.sh`: 144 small mistakes in the four chips; the checks find each of them.
+
+**What it costs**, from the model in `docs/hardware.md`, not measured on a console, with made-up tiles: for each KiB 0.35 to 0.45 ms with the S-DD1 and 0.5 to 0.75 ms with the SPC7110; data that hardly packs take up to twice as long. A DMA moves 6.0 KiB at most in a normal pause between two pictures at 60 Hz, so that is 2 to 4.5 ms a picture, 7 at worst. At 50 Hz, or while a game loads with a dark screen, more can be moved. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: 30 to 70 ms for 64 KiB. No game is known to do that.
 
 ## States and battery saves
 
@@ -270,4 +355,4 @@ The Speed Test, a free program that measures the chip, shows here what the photo
 - The two dots 153 at which the console misses an interrupt are not done.
 - Picture memory is closed while a line is drawn, as described. The memory of the sprites and of the colours is not closed: the descriptions are vague there.
 - A program that goes on where no memory is reads what was last on the bus. The fast core does not know that byte when it comes there from plain memory. A random program found it by running wild; no game is known that does it.
-- Of the extra chips, only the SA-1 is there. A game with another one is refused, so the player says so instead of showing a black screen. The exception is the clock S-RTC: such a game starts, but finds no clock.
+- Of the extra chips there are the SA-1, the DSP-1, the Cx4, and OBC1, S-RTC, S-DD1 and SPC7110, none of those four tried with a game (see above). A game with another one is refused, so the player says so instead of showing a black screen.

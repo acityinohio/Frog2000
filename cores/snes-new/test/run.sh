@@ -9,7 +9,8 @@
 #   SINGLESTEP   the folder v1 of github.com/SingleStepTests/65816, or what step1/sst.py made of it
 #   SINGLESTEP-SPC   the folder v1 of github.com/SingleStepTests/spc700
 #
-# What is not given is skipped, and said so.  Beside the present core: test/gate.sh.
+# What is not given is skipped, and said so.  Beside the present core: test/gate.sh, and for the chip DSP-1 test/dsp1.sh, which
+# runs here, too.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$HERE/../../build/snes-new}; mkdir -p "$OUT/cpu" "$OUT/spc"
@@ -41,6 +42,7 @@ bad=0
 "$OUT/picture-test" || bad=1
 "$OUT/painter-test" 300 || bad=1
 "$OUT/both-test" 1000 || bad=1
+OUT=$OUT sh "$HERE/test/dsp1.sh" 8000 || bad=1
 if [ -f "$LRINC/libretro.h" ]; then { "$OUT/interface-test" && "$OUT/interface-fast" && "$OUT/chips-names" && "$OUT/chips-test"; } || bad=1
 else echo "interface: skipped, no libretro.h in $LRINC (sh cores/snes-new/build.sh gets it)"; fi
 PART=$([ -f "$LRINC/libretro.h" ] || echo host) sh "$HERE/test/sa1.sh" || bad=1	# the SA-1, half of it on the console's processor

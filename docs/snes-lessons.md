@@ -38,7 +38,7 @@ The new core is written only from descriptions of the hardware, so that it can h
 4. **Keep the code small.** The console holds only 16 KiB of code close to the processor (the instruction cache), and fetching the rest is slow. A small interpreter of a chip was better than a large one that needs fewer instructions.
 5. **With an SA-1 both processors wait a lot, the main processor most of the time.** In the one game that we measured, a fifth to a half of what the SA-1 does is waiting, and more at its true speed. For the main processor it is 85 to 88 %. Skipping exactly that is the cheapest gain there is.
 6. **The Cx4 needs no secrets.** Its programs lie in the cartridge. Rebuilding its commands by hand was wrong in many places for years; running the programs is right at once.
-7. **The DSP chips do need one.** Their programs are inside the chip, and the public descriptions do not say enough to rebuild the commands exactly. This needs a decision of the owner before anybody starts.
+7. **The DSP chips do need one.** Their programs are inside the chip, and the public descriptions do not say enough to rebuild the commands exactly. For the DSP-1 this is decided and done, see "The decision that comes first" below; for the others it is open.
 8. **The present core is a good measure for pictures and memories, and a bad one for time.** With a chip it is worse still. Two chapters near the end say what not to compare, and which of our test programs are only for the present core.
 9. **Free games do not test the chips.** For the Super FX and the SA-1 there are free test programs, for the DSP-1 only some of our own, for the others nothing.
 
@@ -51,14 +51,14 @@ The Super FX draws polygons and turned pictures. The SA-1 is a second main proce
 | Super FX | 8, and 2 that were not sold then | yes, only the times outside of its cache are vague | 58 small programs of PeterLemon/SNES; `c-poly`, `c-spin` and three state tests of ours; Star Fox, Yoshi's Island |
 | SA-1 | 33 to 35 | yes, with some open points | two free programs with results of a real cartridge; two scenes, a waiting loop and a test of both processors of ours; Super Mario RPG |
 | DSP-1 | 16 to 19 | **not exactly**: which numbers go in and out is public, but not how they are scaled and rounded | two race scenes and a state test of ours; Super Mario Kart |
-| Cx4 | 2 | yes, all but its times | Mega Man X2 and X3 |
+| Cx4 | 2 | yes | Mega Man X2 and X3 |
 | S-DD1 | 2 | yes, but not where the save memory lies | nothing yet, a packer has to be written; no game here |
 | SPC7110 | 3 | yes, with several open points | a packed text printed in Fullsnes; no game here |
 | OBC1 | 1 | nearly | easy to write; no game here |
 | S-RTC | 1 | yes | easy to write; no game here |
 | DSP-2, 3, 4, ST010, ST011, ST018 | 1 each | **no**, worse than the DSP-1 | nothing |
 
-Issue 37 puts the DSP-1 among the first three. It has to wait for the decision below, so a possible order is: Super FX and SA-1; Cx4; OBC1 and S-RTC (small); the DSP-1 as soon as it is decided where its program comes from; then S-DD1 and SPC7110; the rest perhaps never.
+Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/snes-new/chips/dsp1.md](../cores/snes-new/chips/dsp1.md)). A possible order for the rest is: Super FX and SA-1; Cx4; OBC1 and S-RTC (small); then S-DD1 and SPC7110; the rest perhaps never.
 
 ## Where the time goes
 
@@ -268,12 +268,12 @@ The DSP-1 to 4, ST010 and ST011 are processors of NEC with a program **inside th
 | | Run the chip's own program | Rebuild the commands |
 |---|---|---|
 | What it needs | a file with the program of the chip, from the player | how each command takes, scales and rounds its numbers |
-| Is that public? | the processor is described completely in Fullsnes | partly. SnesLab says for the DSP-1 which numbers go in, which come out, and how many cycles a command takes, but not how they are scaled and rounded. Nintendo's manual for developers (book II, chapter 3) is said to have the rest. It was made for its licensees and is not among the sources of issue 37, so the owner decides whether anybody opens it |
+| Is that public? | the processor is described completely in Fullsnes | partly. SnesLab says for the DSP-1 which numbers go in, which come out, and how many cycles a command takes, but not how they are scaled and rounded. Nintendo's manual for developers (book II, section 3) has the formulas and the time after each number, but not the rounding either. It was made for its licensees |
 | Result | exact, one interpreter for six chips | as good as the description; the tables in the chip are not ours to copy, so the last digits may differ |
 | Price | the README promises "No BIOS file is needed" | much work for each chip |
 | Time | in a race of Super Mario Kart about 11,000 instructions a picture (worked out from the counts below and the cycles on SnesLab), so 0.3 to 0.4 ms if one costs as much as with our Super FX interpreter (guess), and if its waiting is skipped. Never more than 126,000 with the DSP-1 to 4, 183,000 with the ST010 and 250,000 with the ST011 | less |
 
-This is for the owner to decide. How the present core does it is known to us and is left out here on purpose.
+The owner decided on 2026-12-29 for the DSP-1: the commands are rebuilt, and the manual may be read for facts, with its name among the sources. The scaling and rounding were measured by running the present core. For the other chips it is open. How the present core does it is known to us and is left out here on purpose.
 
 ### What Super Mario Kart asks (count, in a race)
 
@@ -296,15 +296,16 @@ This is for the owner to decide. How the present core does it is known to us and
 
 ## Cx4
 
-Source: Fullsnes, "SNES Cart Capcom CX4". Mega Man X2 and X3.
+Sources: Fullsnes, "SNES Cart Capcom CX4", and for the times "Some tidbits about the Cx4" in the NESdev forum (2016 to 2018), notes of somebody who measured a real chip. Mega Man X2 and X3.
 
 - **Everything it runs is in the cartridge**, at 02:8000 to 02:9FFF. Only a table of 1,024 numbers is in the chip, and Fullsnes gives the formulas (reciprocal, root, sine, arc sine, tangent, cosine). So write an interpreter for its processor and work out the table at the start. Cut the numbers off, do not round them: the last number of each part, which Fullsnes prints, shows it. The tangent of 45 degrees must be exactly 010000, which floating point just misses.
 - **Do not rebuild the commands by hand.** In the original emulator that looked right for years, but many results were wrong. It shows only when the numbers are compared, not in the picture.
-- **How much it has to do** (count): in the first level of Mega Man X2 one command in each picture, the list of sprites; in its story and title 0.8 to 0.9, with wire frames; in the story of X3 0.6, light beams. The chip runs at 20 MHz; its times are not known. If it never stopped, it would cost about 10 ms a picture (guess, with the cycles of our Super FX interpreter); most pictures should need far less.
+- **How much it has to do** (count): in the first level of Mega Man X2 one command in each picture, the list of sprites; in its story and title 0.8 to 0.9, with wire frames; in the story of X3 0.6, light beams. The chip runs at 20 MHz. If it never stopped, that would be 333,000 cycles a picture: about 60 ms with a plain interpreter in C, and about 2 ms with its programs translated (worked out from the model with the new core, not measured on a console). In the wire frames of X2 it is 143,000 (count).
+- **Its times are known** (measured by the author of those notes). Most instructions take 1 cycle, a jump or call that is taken and a return 3, a skip 1 more for the instruction that it leaves out. A byte of the cartridge takes 1 cycle and the wait states of 7F50. The chip holds two pages of the program, 512 bytes each, and reads a page when it needs another one: with the settings of the games that takes 2,560 cycles, more than most small commands.
 - **The two games have the same programs** but for two bytes, the bank with the points of the model. Fullsnes compared only the American versions.
 - The functions at page 000E are self-tests: a good first goal, without playing the game. Both games run two of them at the start. One of these (000E:89) adds up the table inside the chip, so it can show whether the table is right.
-- Not every instruction and flag is described. Fullsnes has the call stack once with 8 places and once with 16: take 16. After a subtraction the carry is **off** if something was borrowed. A program reads a byte from ROM with three instructions, and Fullsnes does not know which of them does what. The two games are all that must work, so stop with a clear message at an unknown instruction.
-- While the chip works, the main processor may not see the ROM, and the vectors come from 7F6A and 7F6E. Fullsnes does not know whether this happens by itself.
+- Not every instruction and flag is described. Fullsnes has the call stack once with 8 places and once with 16: the chip has 8 (measured in the same notes). After a subtraction the carry is **off** if something was borrowed. A program reads a byte from ROM with three instructions: 612E starts it, 4000 counts the address up, 1C00 waits until the byte is there (the notes; Fullsnes does not know which of them does what). The two games are all that must work, so stop with a clear message at an unknown instruction.
+- While the chip works, the main processor may not see the ROM, and the vectors come from 7F6A and 7F6E. Fullsnes does not know whether this happens by itself. From its own memory the main processor gets FF until the program is over (the notes).
 - For a program that is made here: chip bytes F3 at FFD6 and 10 at FFBF. The present core wants the title of Mega Man X2 or X3 besides, or it gives the program no Cx4 (tried).
 - Test a fast interpreter against a second, simple one, with random numbers for each command.
 
@@ -414,6 +415,8 @@ Whoever writes the new core takes only the finished files:
 
 ### How to compare them
 
+`sh cores/snes-new/test/rows.sh` compares the new core with the present one in this way. Of the bytes that go to 2132 it sees in the present core only the colours that reach the screen; each of them must come in the row of the new core, in the same order.
+
 **Never picture 100 with picture 100.** Two right cores are not equally fast, above all with a chip: in the present core a Super FX job takes no time. So one shows a picture sooner, or twice. The checker runs every program of the left column a second time on a slower machine (every instruction of the main processor takes two cycles more, the Super FX does three quarters and the SA-1 two thirds of the work in the same time). What is in this table was the same both times (count, the first 1,000 pictures, no button pressed):
 
 | Programs | What two right cores have in common |
@@ -436,7 +439,7 @@ They compare two ways of the same core. Another core may show something else the
 - `spcfuzz-*` and `spc` show a sum of what stood in the sound ports at the moment of each read, so there every cycle of both processors counts. In `spcfuzz-*v2` the sound processor stops for good after a while, and from then on the present core shows random numbers.
 - `cputorture-*` and `spcsync-*` show nothing, neither a picture nor a sound. They are for comparing two traces.
 - `gsustale` relies on what the chip happens to keep between two jobs, `gsu-span` changes its own code while it runs.
-- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. If the new core is to have that command, this program can only say whether it does the same as the present core.
+- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. So this program can only say whether a core does the same as the present one. The new core does ([dsp1.md](../cores/snes-new/chips/dsp1.md)).
 - `speedhack` uses two opcodes that do something else on a console: DB stops the processor until a reset, 42 does nothing.
 
 ## What not to compare with the present core
