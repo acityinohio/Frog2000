@@ -43,7 +43,7 @@ one() {		# NAME FILE SED-COMMAND
 	esac
 	case $1 in prg-*|chp-*)
 		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
-		case $1 in *-ends-the-picture) from=5001 ;; *) from=1 ;; esac
+		case $1 in *-ends-the-picture) from=5001 ;; *-and-something-waits) from=401 ;; *) from=1 ;; esac
 		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 300 sh "$HERE/test/programs.sh" 200 $from > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
