@@ -11,7 +11,7 @@
  * Many games wait most of the time, in loops of a few instructions.  When it is certain that the next rounds of a loop
  * will be the same as this one until something happens, they are over at once: spin() for a place in memory, waits()
  * for a port of the sound processor, the flag of the picture's end or a chip, idle_wai() for WAI, and hdma_waits() for all
- * of these while HDMA comes in every line.  In the same way math_ahead() ends a multiplication or division whose result
+ * of these but WAI while HDMA comes in every line.  In the same way math_ahead() ends a multiplication or division whose result
  * nobody asks for too early, and hdma_between() does HDMA in the middle of a simple instruction without going through that
  * one cycle by cycle.  test/programs.sh compares all of this, and test/sa1.sh with a chip that runs ahead.
  *

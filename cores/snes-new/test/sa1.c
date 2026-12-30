@@ -1926,7 +1926,7 @@ static void test_not_further(void)
 		is("not silent any more when it has changed", sn.clock - from >= got && sn.clock - from < got + 48, 1);
 	}
 	/* where the tables lead: channel 2 is in line 20 and has 5 lines of its entry before it; from 0200 on, or 1FD0 */
-	for (unsigned k = 0; k < 12; k++) {
+	for (unsigned k = 0; k < 13; k++) {
 		static const struct { const char *what; int further; uint8_t param, lines, more[26]; uint16_t from; } t[] = {
 			{ "not further: a later entry from 3700", 0, 0x40, 5, { 100, 0, 2, 50, 0, 0x37 }, 0x200 },
 			{ "further: one from 3700 below the picture", 1, 0x40, 5, { 127, 0, 2, 100, 0, 2, 5, 0, 0x37 }, 0x200 },
@@ -1939,6 +1939,7 @@ static void test_not_further(void)
 			{ "further: one that is over before", 1, 0, 5, { 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 0 }, 0 },
 			{ "further: one that has the whole picture in it", 1, 0, 5, { 100, 1, 100, 1, 100, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1 }, 0 },
 			{ "not further: a counter of 0 is 128 lines", 0, 0, 0, { 0 }, 0 },
+			{ "not further: an indirect table that goes on in 2000", 0, 0x40, 5, { 5, 0, 2, 5, 0, 2, 5, 0, 2, 5, 0, 2, 5, 0, 2, 5 }, 0 },
 			{ "not further: four bytes in each entry", 0, 4, 5, { 5, 1, 1, 1, 1, 5, 1, 1, 1, 1, 5, 1, 1, 1, 0, 5 }, 0 },
 		};
 		chip_byte_t at = { 0x3730, 0 };

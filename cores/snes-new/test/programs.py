@@ -81,7 +81,7 @@ has_nmi = ends or rnd.random() < .7
 has_irq = rnd.random() < .6
 if not has_nmi and rnd.random() < .5: has_irq = True
 mode = (0x80 if has_nmi else 0) | (rnd.choice([0x10, 0x20, 0x30]) if has_irq else 0) | rnd.randint(0, 1)
-if blanks: mode &= ~0x10                # not in each line
+if blanks and has_irq: mode = mode & ~0x10 | 0x20   # once in a picture, not in each line
 fast = rnd.random() < .5
 page = rnd.choice([0, 0, 0x100, 0x203, 0x1e40])     # where the direct page is
 c = Code(0x8000)
@@ -187,21 +187,23 @@ def ask_picture():
 def ask_blank():                        # until the picture begins or ends, in long rounds; the last answer stays in A and in the flags
     if rnd.random() < .7: put(0x420c, rnd.choice([1, 3, 7, 15]))        # those that no other piece changes
     if chip and rnd.random() < .8: put(0x6003, rnd.randint(0, 3)); put(0x6001, rnd.randint(100, 255))
-    if rnd.random() < .2: return ask_more()
+    if rnd.random() < .25: return ask_more()
     k, l, back = rnd.choice([0, 1, 2, 3, 4, 5, 6, 6, 6, 6]), c.new(), rnd.choice([0x10, 0x30]); c.width(1, c.x if k else 1)
     mask = rnd.choice([0x80, 0x90, 0xa0, 0xbc, 0x84]); part = rnd.choice([0x12, 0x0a, 0x06, 0x22])
     if k == 1 and rnd.random() < .6: c(0xa9, rnd.choice([0, 0x40, 0x81, 0xc1]))
     if k == 4: c(0xa9, part)
+    odd = not k and rnd.random() < .7
     c.label(l)
     n = rnd.choice([0, 3, 12, 13]) if k > 1 else rnd.randint(0, 5); first = rnd.randint(0, n)
     def slow(n):                        # JML to the next instruction
         for _ in range(n): c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80 * fast)
     slow(first)
-    c.a16(0xae if not k else 0x2c if k in (1, 4) else 0xad if k < 6 else rnd.choice([0xad, 0xad, 0x2c]), 0x4212)
+    c.a16(0xad if odd else 0xae if not k else 0x2c if k in (1, 4) else 0xad if k < 6 else rnd.choice([0xad, 0xad, 0x2c]), 0x4212)
     if k == 3: c(0x29, mask); back = 0xf0
     if k == 5: c(0x89, mask); c.rel(0xd0, 'k%d' % l); c(0xaa); back = 0x80      # X is the answer before the last one
     slow(n - first)
-    if k == 0: c(0x8a, 0x0a, 0x0a, 0x98, 0x69, 0, 0x29, rnd.choice([1, 255]), 0xa8, 0x8a)       # Y counts the rounds in the blank of a line
+    if odd: c(0x29, 0xc0, 0x0a); c.rel(0xb0, 'k%d' % l); c(0x0a, 0x98, 0x69, 0, 0x29, rnd.choice([1, 1, 255]), 0xa8); back = 0x80      # Y counts the rounds in the blank of a line
+    elif k == 0: c(0x8a, 0x0a, 0x0a, 0x98, 0x69, 0, 0x29, rnd.choice([1, 255]), 0xa8, 0x8a)
     if k == 1: c(0x50, 1, 0xea)         # that are longer
     if k == 2: c(0x89, mask); back = 0xf0       # or until the bus says something else there
     if k == 4: back = 0xd0
@@ -211,7 +213,7 @@ def ask_blank():                        # until the picture begins or ends, in l
         for back in 0x50, 0x70: l = c.new(); c.label(l); c.a16(0x2c, 0x4212); c.rel(back, l)
         slow(rnd.randint(24, 34) * (3 + fast) // 3); ask_bus(c.new())
 def ask_more():                         # the same loops with something else in them
-    k, l = rnd.choice([0, 1, 2, 3, 4, 4, 4]), c.new(); c.width(0, 1); c.a16(0x9c, 0x30); c.a16(0x9c, 0x32); c.width(1, 1)
+    k, l = rnd.choice([0, 1, 2, 3, 3, 4, 4, 4]), c.new(); c.width(0, 1); c.a16(0x9c, 0x30); c.a16(0x9c, 0x32); c.width(1, 1)
     def slow(n): c(0xc2, 0x20, *[0x1c, 0x30, 0] * n, 0xe2, 0x20)
     if k < 2:                           # until its answer changes in the middle
         c.label(l); c.a16(0xad, 0x4212); c(0x29, 0x40, 0xeb, *[0x1c, 0x30, 0] * rnd.randint(0, 7)); c.a16(0xad, 0x4212); c(0x29, 0x40, 0xc2, 0x20, 0xc9, *rnd.choice([(0x40, 0), (0, 0x40)]), 0xe2, 0x20); c.rel(0xd0, l); return
@@ -221,8 +223,10 @@ def ask_more():                         # the same loops with something else in 
         if chip and k == 2: port = 0x6001; put(0x6003, 0); put(0x6001, rnd.randint(1, 255))
         elif chip: port = 0x6000; put(0x6003, rnd.choice([0, 128])); put(0x6001, rnd.randint(1, 255))
         c.a16(0xad, port); c.a24(0x8f, SHOWN); c.label(l)
-        if rnd.random() < .7: c.a16(0x2c, 0x4212); c.rel(0x30, 'k%d' % l); slow(rnd.randint(0, 5)); c.a16(0xad, port); c.a16(0xcd, SHOWN); c.rel(0xf0, l)
-        else: c.a16(0xad, port); c.a16(0xcd, SHOWN); c.rel(0xd0, 'k%d' % l); slow(rnd.randint(0, 5)); c.a16(0x2c, 0x4212); c.rel(0x10, l)
+        top = rnd.random() < .7     # only its top bit: then nothing remembers what the bus filled in
+        def over(no, yes, to): c.a16(0xad if top else 0x2c, 0x4212); c(*[0x29, 0x80] * top); c.rel(yes if top else no, to)
+        if rnd.random() < .7: over(0x30, 0xd0, 'k%d' % l); slow(rnd.randint(0, 5)); c.a16(0xad, port); c.a16(0xcd, SHOWN); c.rel(0xf0, l)
+        else: c.a16(0xad, port); c.a16(0xcd, SHOWN); c.rel(0xd0, 'k%d' % l); slow(rnd.randint(0, 5)); over(0x10, 0xf0, l)
         c.label('k%d' % l); return
     if chip: put(0x6003, 1); put(0x6001, rnd.randint(20, 255))          # nearly half a line, and an interrupt just before the question
     c.label(l); n = rnd.randint(7, 8 + fast)

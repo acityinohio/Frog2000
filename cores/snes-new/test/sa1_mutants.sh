@@ -119,6 +119,7 @@ try wait-looks-at-hdma-of-this-line 's/!snes_hdma_apart(224 - (int)sn.v)/!snes_h
 try wait-hdma-to-any-port 's/if (d->param \& 0x80 || d->port + offset.* > 0x32)$/if (d->param \& 0x80)/'
 try wait-hdma-to-memory 's/if (d->param \& 0x80 || d->port + offset/if (d->port + offset/'
 try wait-hdma-its-table 's/if (size == 1 ? !hdma_from(.*, 1) : !hdma_from(bank | table, 3, 1) || /if (size != 1 \&\& /'
+try wait-hdma-its-table-if-indirect 's/ : !hdma_from(bank | table, 3, 1) || / : /'
 try wait-hdma-the-end-of-its-table 's/!hdma_from(bank | table, bytes + 1, 1)/!hdma_from(bank | table, 0, 1)/'
 try wait-hdma-indirect 's/ || !hdma_from(ibank | from, bytes, 1))/)/'
 try wait-hdma-indirect-one-byte 's/!hdma_from(ibank | from, bytes, 1)/!hdma_from(ibank | from, 0, 1)/'
