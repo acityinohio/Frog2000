@@ -58,7 +58,7 @@ The Super FX draws polygons and turned pictures. The SA-1 is a second main proce
 | S-RTC | 1 | yes | easy to write; no game here |
 | DSP-2, 3, 4, ST010, ST011, ST018 | 1 each | **no**, worse than the DSP-1 | nothing |
 
-Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/snes-new/chips/dsp1.md](../cores/snes-new/chips/dsp1.md)). The Super FX, the Cx4, OBC1, S-RTC, S-DD1 and SPC7110 are written, too. What is left is the SA-1; the rest perhaps never.
+Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/snes-new/chips/dsp1.md](../cores/snes-new/chips/dsp1.md)). The Super FX, the SA-1, the Cx4, OBC1, S-RTC, S-DD1 and SPC7110 are written, too; the rest perhaps never.
 
 ## Where the time goes
 

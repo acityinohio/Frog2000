@@ -68,8 +68,7 @@
 #                                     it back
 #     0011-frog2000-cart-end       -DFROGOS_CART_END (on): a read behind the
 #                                     end of the cartridge gives the address,
-#                                     not the start of the ROM again (Super
-#                                     Mario Advance 4 stopped)
+#                                     not the start of the ROM again
 #     0012-frog2000-direct-sound   -DFROGOS_DIRECT_SOUND (on): sampled sound
 #                                     at its full level, and tones that start
 #                                     with volume 0 run (the fork lost both)

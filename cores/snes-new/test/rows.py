@@ -18,7 +18,7 @@ that shows less than a tenth of what the present one shows is wrong, too: that i
 show less, because its jobs are long and take no time in the present core.
 
 Without a PROGRAM: EVERY, what every core must show by the table in docs/snes-lessons.md, "Our own test programs".  If some
-of the files are missing, that is said, and is a mistake.  A program with a chip of NOT_YET may be refused by the new core.
+of the files are missing, that is said, and is a mistake.
 
 NEW and OLD are the commands that run tools/pr-run.c with one core each; test/rows.sh builds them.  The present core is run,
 never read.  Exit 1: something is not the same.
@@ -30,7 +30,6 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from fnmatch import fnmatch
 
 import numpy as np
 
@@ -43,7 +42,6 @@ EVERY = """c-battle1 c-battle2 c-cave1 c-cave2 c-field1 c-field2 c-run1 c-run2 o
     c-race1 c-race2 dsp1state c-poly1 c-poly2 c-spin1 c-spin2 gsustate gsuslice gsuprefix gsu-alu
     c-sa1-1 c-sa1b-1 sa1lock-v0 sa1lock-v1 sa1lock-v2 sa1lock-v3 sa1idle""".split()
 SAME_FILES = ["opt0", "opt1", "opt2"]	# as opttest-v0 to v2
-NOT_YET = "c-sa1* sa1*".split()	# whoever adds the chip takes them out
 COLOURS = "gsustate gsustale gsuslice gsuprefix gsu-alu gsu-span dsp1state dsp1raster spckeyon sramexec".split()
 MOVING = ["sa1idle"]
 FIRST = 5	# the rows must be the same from one of so many pictures on: before it the screen is switched on
@@ -157,12 +155,12 @@ def by_colours(new, old, log, many, part):
     return said, wrong
 
 
-def refused(cmd, rom, name):
-    """no picture came out of the new core: None if it may refuse this program, else what is wrong"""
+def refused(cmd, rom):
+    """no picture came out of the new core: why"""
     code = subprocess.run([*cmd, rom, "--frames=0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
     if code != 3:	# tools/pr-run.c: the core does not load it
         return "the new core does not run to the end"
-    return None if any(fnmatch(name, e) for e in NOT_YET) else "the new core does not take it"
+    return "the new core does not take it"
 
 
 def program(args, rom):
@@ -174,7 +172,7 @@ def program(args, rom):
         cmd = ["env", "ROWS_LOG=" + f.name, *shlex.split(args.new)]
         records, old, log = games.run(cmd, rom, n), other.result(), f.read()
         if records is None:
-            return name, "", refused(cmd, rom, name)
+            return name, "", refused(cmd, rom)
     if old is None:
         raise SystemExit(name + ": the present core does not run it")
     new, old = games.pictures(records), games.pictures(old)
@@ -194,7 +192,7 @@ def main():
     args = p.parse_args()
     if args.frames < 100:
         p.error("at least 100 pictures: spckeyon changes only every 16")
-    missing, bad, not_yet = [], 0, []
+    missing, bad = [], 0
     if not args.programs:
         for name in EVERY:
             there = [f for f in (os.path.join(d, name + ".sfc") for d in FOLDERS) if os.path.exists(f)]
@@ -205,18 +203,13 @@ def main():
             return 0
     with ThreadPoolExecutor(max(1, os.cpu_count() // 2)) as pool:
         for name, said, wrong in pool.map(lambda g: program(args, g), args.programs):
-            if not said and not wrong:
-                not_yet.append(name)
-                continue
             print("%-12s %s%s" % (name, said, "" if name in EVERY + SAME_FILES else " (only for the present core)"))
             if wrong:
                 print("  WRONG " + wrong)
                 bad += 1
-    if not_yet:
-        print("not in the new core yet: " + " ".join(not_yet))
     if missing:
         print("  WRONG not there, so not compared: " + " ".join(missing))
-    print("our own programs: %d of %d wrong" % (bad, len(args.programs) - len(not_yet)))
+    print("our own programs: %d of %d wrong" % (bad, len(args.programs)))
     return bool(bad or missing)
 
 
