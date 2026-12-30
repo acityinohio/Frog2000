@@ -407,7 +407,7 @@ eight = rnd.random() < .15              # so much HDMA that it goes on over the 
 if eight: hdma = 0xff
 tables = []
 for i in range(7 + eight):
-    port = rnd.choice([0x0d, 0x0f, 0x11, 0x21, 0x22, 0x26, 0x32, 0x05, 0x40, 0x31])
+    port = rnd.choice([0x0d, 0x0f, 0x11, 0x21, 0x22, 0x26, 0x32, 0x05, 0x40, 0x31, 0x33])
     k = 0 if port == 0x40 else rnd.randint(3 * eight, 4); indirect = rnd.random() < .3
     unit = [1, 2, 2, 4, 4][k]
     t = bytearray(); left = 230

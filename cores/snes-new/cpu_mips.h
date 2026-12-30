@@ -480,17 +480,17 @@ static int cycles(const uint8_t *op, unsigned modes, uint8_t *n, int *acts)
 		n[k++] = (uint8_t)clocks;
 	return (int)k;
 }
-/* HDMA comes within the next instruction, and nothing else happens in this line and the next.  If the instruction is a
- * simple one, and what others can see of it comes after HDMA, only the clock at which one of its cycles ends is wanted:
- * HDMA is done here, and the assembly does the instruction afterwards as if nothing had been, with what is over already
- * added to its time. */
+/* HDMA comes within the next instruction, and nothing else happens in this line and the next: line 225 can end the picture
+ * also when 239 are shown, because HDMA may write to 2133.  If the instruction is a simple one, and what others can see of
+ * it comes after HDMA, only the clock at which one of its cycles ends is wanted: HDMA is done here, and the assembly does
+ * the instruction afterwards as if nothing had been, with what is over already added to its time. */
 static int hdma_between(void)
 {
 	uint8_t n[8];
 	int count, i = 0, over = 0, to = H_HDMA - sn.h, acts = 8;
 	unsigned on;
 
-	if (to <= 0 || to > LONGEST || sn.vblank || sn.v + 2 >= (int)vblank_line() || !st.pcb || st.ifl & FD || !nothing_waits() ||
+	if (to <= 0 || to > LONGEST || sn.vblank || sn.v + 2 >= 225 || !st.pcb || st.ifl & FD || !nothing_waits() ||
 	    (sn.nmitimen & 0x30 && !(sn.nmitimen & 0x20 && (sn.vtime + 1 < sn.v || sn.vtime > sn.v + 2))) || (sn.chip_waits && (int32_t)(sn.chip_at - sn.clock) < 2 * 1364) || !(on = hdma_active()) || !(count = cycles((const uint8_t *)(uintptr_t)st.pc, st.t >> CPU_STRIDE, n, &acts)))
 		return 0;
 	for (unsigned k = 0; on; on >>= 1, k++)
