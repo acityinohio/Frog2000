@@ -81,6 +81,11 @@ if [ -n "${MUTANTS:-}" ]; then
 	try found rows-colours-exchanged "$MADE/dsp1state.sfc" ppu_ports.c 's/if (v \& 0x20 << i)/if (v \& 0x80 >> i)/'
 	try found rows-one-colour-left-out "$MADE/sramexec.sfc" machine.c 's/^		ppu_write(port, v);$/		static int k; if (port != 0x32 || ++k != 99) ppu_write(port, v);/'
 	try found rows-another-colour-late "$MADE/sramexec.sfc" machine.c 's/^		ppu_write(port, v);$/		static int k; if (port == 0x32 \&\& ++k > 400) v ^= 4; ppu_write(port, v);/'
+	try found rows-one-digit-of-a-fraction "$FREE/gsu-alu.sfc" chips/fx.c 's/^			v = (uint16_t)(p >> 16);/			v = (uint16_t)((p + 0x8000) >> 16);/'
+	try found rows-dots-one-further "$FREE/c-spin1.sfc" chips/fx.c 's/bit = 0x80 >> (x \& 7);/bit = 0x80 >> (x + 1 \& 7);/'
+	try found rows-polygons-without-rows-that-go-on "$FREE/c-poly2.sfc" chips/fx.c 's/(\*plane(at, p) \& ~fx.drawn) | //'
+	try same rows-a-slow-super-fx "$MADE/gsustate.sfc" chips/fx.c 's/? 5 : 3/? 8 : 6/'
+	try same rows-a-slow-super-fx-with-polygons "$FREE/c-poly2.sfc" chips/fx.c 's/? 5 : 3/? 15 : 9/'
 	try same rows-a-slow-chip "$MADE/dsp1state.sfc" chips/dsp1.c 's/cycles \* 723u/cycles * 4000u/'
 	try same rows-a-slow-chip-in-a-race "$FREE/c-race1.sfc" chips/dsp1.c 's/cycles \* 723u/cycles * 2000u/'
 	try same rows-a-slow-processor "$FREE/c-cave1.sfc" machine.c "$SLOW"
