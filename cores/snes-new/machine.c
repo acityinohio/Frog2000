@@ -272,6 +272,9 @@ static void happens(int32_t t)
 		if (v >= 0 && (!(sn.nmitimen & 0x20) || v == sn.vtime))
 			sn.irq_flag = 1;
 	}
+}
+static void chip_happens(void)		/* also at the very clock at which a line ends */
+{
 	if (sn.chip_waits && (int32_t)(sn.clock - (uint32_t)behind - sn.chip_at) >= 0) {
 		sn.chip_waits = 0;
 		if (chip && chip->run)
@@ -313,6 +316,7 @@ static void pass_far(int32_t n)
 			new_line();
 		else
 			happens(sn.h);
+		chip_happens();
 		plan();
 	}
 	behind = 0;

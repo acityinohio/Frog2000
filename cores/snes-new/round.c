@@ -88,6 +88,8 @@ int32_t cpu_round(const ref_t *c, const struct pages *pages, struct dry_chip *sa
 			took += 12;
 		}
 		ref_step(&now);
+		if ((now.p ^ c->p) & FI)	/* an interrupt can come in one part of the round and not in the other */
+			return 0;
 		if (now.pc == c->pc && !now.waiting)
 			return !other && now.pb == c->pb && now.a == c->a && now.x == c->x && now.y == c->y && now.s == c->s && now.d == c->d &&
 			       now.db == c->db && now.p == c->p && now.e == c->e && !now.stopped ? took : 0;
