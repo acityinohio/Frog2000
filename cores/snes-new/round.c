@@ -103,6 +103,8 @@ int32_t cpu_round(const ref_t *c, const struct pages *pages, struct dry_chip *sa
 			wai = 1;
 		}
 		ref_step(&now);
+		if ((now.p ^ c->p) & FI)	/* an interrupt can come in one part of the round and not in the other */
+			return 0;
 		if (now.pc == c->pc && !now.waiting) {
 			if (wai)
 				cpu_rounds.n = 0;
