@@ -385,7 +385,7 @@ static int between(void)
 	return fx.from | fx.to | fx.alt | fx.with | fx.late || fx.r[15] != (uint16_t)(fx.at + 1) || fx.pipe != there(fx.at);
 }
 static int not_here(void) { return between() || !usual() || (x.strange && inside(fx.at)); }
-/* step() until the fast version can go on; 1: the slice is over.  A quarter of the way to ANYWHERE it does not go on any
+/* step() until the fast version can go on; 1: the slice is over.  An eighth of the way to ANYWHERE it does not go on any
  * more: from the end of the slice on each DO_cross comes here but for those in the cache, and that takes less than the rest */
 static int slowly(int32_t cycles)
 {
@@ -393,7 +393,7 @@ static int slowly(int32_t cycles)
 		step();
 		if (fx.ended || (now >= cycles && (stop_here() || now >= cycles + ANYWHERE)))
 			return 1;
-	} while (not_here() || now >= cycles + ANYWHERE / 4);
+	} while (not_here() || now >= cycles + ANYWHERE / 8);
 	return 0;
 }
 

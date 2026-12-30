@@ -318,6 +318,7 @@ fast = rnd.random() < .5                # it runs in bank 80, which 2222 moves
 stripes = rnd.random() < .3             # HDMA writes a byte of WRAM in each line, from 0050 on
 more = random.Random(~int(sys.argv[1])) # apart from the others, which stay as they were
 colours = more.random() < .5            # HDMA takes a colour in each line, some lines from WRAM, some from what the chip changes
+bank = more.choice((0, 0, 0x7e))         # only WRAM, or all that is in bank 00
 alone = colours and more.random() < .6  # and mostly no interrupt of the chip can end a wait
 def note(c):
     c(0x08); m, x = c.m, c.x
@@ -325,7 +326,13 @@ def note(c):
     c(0x68, 0x48); c.a24(0x9f, 0x7e0002 + NOTES); c.width(1, 0); c.a24(0xaf, 0x2137); c.a24(0xaf, 0x213f)
     for i, p in enumerate((0x213c, 0x213c, 0x213d, 0x213d)): c.a24(0xaf, p); c.a24(0x9f, 0x7e0004 + i + NOTES)
     c.width(0, 0); c(0x8a, 0x18, 0x69, 8, 0, 0x29, 0xff, 0x3f); c.a24(0x8f, WHERE); c(0xfa, 0x28); c.m, c.x = m, x
+def ask_bus(c):                         # the chip, or a byte of HDMA: three bits of 4210 are the last byte, and all of 6000 if nothing is there
+    l = 'u%d' % c.new(); a = 0x3000 + more.choice((PROGRESS, FRAMES)); c.width(1, c.x)
+    if ram == 0 and more.random() < .5: c.label(l); c.a16(0xad, 0x6000); c(0xc9, 0x60); c.rel(0xf0, l); return
+    c.a16(0xad, a); c(0x85, SHOWN); c.label(l); c.a16(0xad, a); c(0xc5, SHOWN); c.rel(0xd0, l + 'x')
+    c.a16(0xad, 0x4210); c(0x29, 0x70, 0xc9, 0x40); c.rel(0xf0, l); c.label(l + 'x')
 def ask(c):
+    if colours and more.random() < .2: return ask_bus(c)
     l, k = 'a%d' % c.new(), pick((0, 1, 2, 3, 4, 5, 6, 6, 7) + (8, 8, 8, 8) * stripes); a = 0x3000 + pick((PROGRESS, PROGRESS, HASH, FRAMES))
     c.width(1, c.x)
     if alone and more.random() < .8: c.put(0x2201, 0)
@@ -391,7 +398,7 @@ for r, v in ((0x2100, 15), (0x2115, 0x80), (0x212c, 1), (0x2226, 0x80), (0x2228,
 if stripes:
     for i, v in enumerate((0, 0x80, 0, 0xfa, 0)): c.put(0x4330 + i, v)
 if colours:
-    for i, v in ((0, 0x40), (1, 0x22), (2, 0), (3, 0xfc), (4, 0), (7, 0)): c.put(0x4340 + i, v)
+    for i, v in ((0, 0x40), (1, 0x22), (2, 0), (3, 0xfc), (4, 0), (7, bank)): c.put(0x4340 + i, v)
 if stripes or colours: c.put(0x420c, 8 * stripes + 16 * colours)
 c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)

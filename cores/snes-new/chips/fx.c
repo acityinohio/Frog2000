@@ -4,14 +4,15 @@
  *
  * The simple version: one instruction after the other, easy to read, and the measure for a fast one.
  *
- * Time.  The chip runs beside the main processor.  Here it runs ahead of it, for up to FX_SLICE clocks, and then waits
- * until the machine has come to the same clock.  What it did in between nobody can see before: while it runs, the main
- * processor has neither the ROM nor the RAM, and what it can ask are the flags in 3030.  STOP counts at the very clock at
- * which the chip has come to it.  Only a program that takes the chip a memory away in the middle of its work finds that it
- * has done too much.  It does not gain time by that, because it begins as much later again.  And Star Fox, which does it
- * in each picture, does it always in the same line: before that line the chip does not run ahead by more than a line.
- * A job that is given up with 3030 = 0 has also done up to FX_SLICE of its work too much; nobody knows when it was given up
- * in the middle of what it writes.
+ * Time.  The chip runs beside the main processor.  Here it runs ahead of it, for FX_SLICE clocks and on to the next
+ * place where it may stop (stop_here(); at most ANYWHERE cycles more), and then waits until the machine has come to the
+ * same clock.  What it did in between nobody can see before: while it runs, the main processor has neither the ROM nor
+ * the RAM, and what it can ask are the flags in 3030.  STOP counts at the very clock at which the chip has come to it.
+ * Only a program that takes the chip a memory away in the middle of its work finds that it has done too much.  It does
+ * not gain time by that, because it begins as much later again.  And Star Fox, which does it in each picture, does it
+ * always in the same line: before that line the chip runs ahead for a line only, and on to such a place.  A job that is
+ * given up with 3030 = 0 has also done up to so much of its work too much; nobody knows when it was given up in the
+ * middle of what it writes.
  *
  * Sources: Fullsnes, "SNES Cart GSU-n" (all chapters); SnesLab, "Super FX" and its page for each instruction;
  * docs/snes-lessons.md; US patent 5,724,497, which describes the first chip (when the caches are filled and emptied).
@@ -609,8 +610,9 @@ static int blocked(void)
 /* May the work be interrupted here?  Behind a jump, where the cache was emptied, or where 16 bytes begin that are not in it */
 static int stop_here(void) { return jumped || (inside(fx.at) ? !fx.lines : !(fx.at & 15)); }
 /* But a program in which this never comes, because it never jumps and always goes over the end of 16 bytes in the middle
- * of an instruction, stops anywhere after so many cycles more.  In the cache alone nothing lasts as long: 512 bytes without
- * a jump are over in 23,000 cycles, also when each two of them send a row of 256 colours to the RAM and the lines are new */
+ * of an instruction, stops anywhere after so many cycles more.  In the cache alone nothing lasts as long: 511 bytes without
+ * a jump take 23,784 cycles at most (PLOT, RPIX and so on, with 256 colours and in new lines), and 24,437 with the 15 bytes
+ * before the cache and a RAM that is still busy */
 enum { ANYWHERE = 32768 };
 
 #ifdef CPU_ASM

@@ -244,7 +244,7 @@ The chip itself is up to 7 ms of it, mostly less than 4. The slow pictures are o
 
 - `test/sa1.c`: 2,378 checks. 1,728 of them ask whether running ahead gives the same as not running ahead; the others are what the descriptions say, among them the speeds that they name, 10.74 MHz in the ROM and 5.37 in the battery memory, with 7% to spare.
 - `test/sa1.sh`: random programs for both processors at once, which wait for each other, send interrupts, copy, calculate, and move ROM and memory around: 400 of them, 100 pictures each, with a state that is loaded in the middle, and 20 more from another one, are the same in the fast core and the simple one. They found three mistakes. Reading the chip against the descriptions two more times found nine others, among them an interrupt that came one instruction too early, with which a game could have waited for ever; the tests reach all of them now.
-- `test/sa1_mutants.sh`: 214 planted mistakes are all found.
+- `test/sa1_mutants.sh`: 215 planted mistakes are all found.
 - Our own programs for the SA-1 (issue 126) beside the present core, 300 pictures with `test/rows.sh` and 1,000 before that: `c-sa1-1` and the four `sa1lock` show the same row of pictures. In `sa1idle` the colours go on changing, as they should. In `c-sa1b-1` some dots of sprites differ where a line has about 34 tiles of sprites or more; the same scene without the chip, `c-battle1`, differs there, too, so that is not the chip.
 - Super Mario RPG, which is not in the repository: 1,000 pictures from power on, 1,500 with buttons pressed and 1,200 with a state loaded in the middle are the same with the fast core and the simple one, with the sound, the memories and a state.
 
@@ -307,7 +307,7 @@ Neither game has battery memory. The present core reports 4 KiB for them all the
 
 The Super FX is a processor of its own that also draws dots. Its programs are in the cartridge, so `chips/fx.c` runs them; no command is rebuilt by hand, and nothing of a game is in the file. The head of the file names what it was written from, and says what the descriptions leave open. Nearly all that they describe is there: both speeds, the cache of 512 bytes, the bytes that the chip asks the ROM and the RAM for ahead of time, and the memories that come and go between the two processors.
 
-**Time.** A job of the chip takes as long as in the descriptions, while the 65816 goes on beside it. To the core this is work in one piece: the chip runs ahead of the 65816, for up to 64 lines, and then waits until the machine has come to the same clock. In between nobody can see what it did: the 65816 has neither memory while the chip runs, and only asks whether it is done. If the 65816 takes a memory away in the middle of the work, which Star Fox does in every picture, the chip begins as much later again as it was ahead.
+**Time.** A job of the chip takes as long as in the descriptions, while the 65816 goes on beside it. To the core this is work in one piece: the chip runs ahead of the 65816, for about 64 lines (at most 112, in a program that hardly ever jumps), and then waits until the machine has come to the same clock. In between nobody can see what it did: the 65816 has neither memory while the chip runs, and only asks whether it is done. If the 65816 takes a memory away in the middle of the work, which Star Fox does in every picture, the chip begins as much later again as it was ahead.
 
 **The fast version.** `chips/fx_fast.h` makes 16 bytes of the program ready at a time and keeps that, up to 64 KiB of programs. For that it takes 1.5 MiB of memory, only when the cartridge has the chip; if there is no room, the simple version does everything. It is not in a state. `chips/fx_mips.S` is the loop over it, in assembly. No code is made at run time. What is rare is left to the simple version, which stays the judge.
 
@@ -315,20 +315,20 @@ What it costs, from the model, not measured on a console; ms a picture, mean of 
 
 | | the chip | all fast parts together |
 |---|--:|--:|
-| Star Fox, first flight (from picture 4500) | 4.5, 19.6 with the simple version | 33.6 |
-| Star Fox, the tunnel at the start (from 2500) | 6.0 | 21.1 |
-| Star Fox, black screen while a level loads (from 3500) | 2.8 | 35.5 |
-| Star Fox, the map (from 1500) | 3.8 | 12.2 |
-| Star Fox, choice of the buttons (from 800) | 2.2 | 15.9 |
+| Star Fox, first flight (from picture 4500) | 4.4, 19.6 with the simple version | 33.3 |
+| Star Fox, the tunnel at the start (from 2500) | 5.8 | 21.2 |
+| Star Fox, black screen while a level loads (from 3500) | 2.8 | 35.4 |
+| Star Fox, the map (from 1500) | 3.8 | 12.9 |
+| Star Fox, choice of the buttons (from 800) | 2.1 | 15.8 |
 | Yoshi's Island, first level (from 4500) | 5.0, 11.4 with the simple version | 24.0 |
-| Yoshi's Island, a sign in the first level (from 3500) | 2.3 | 19.2 |
-| Yoshi's Island, story, 3 places (from 800, 1500, 2500) | 4.5 to 6.2 | 22.7 to 26.4 |
+| Yoshi's Island, a sign in the first level (from 3500) | 2.2 | 19.2 |
+| Yoshi's Island, story, 3 places (from 800, 1500, 2500) | 4.5 to 6.2 | 23.1 to 26.9 |
 
-**So both games are far too slow still**: nine of the ten are above the mark of 14 ms, and a picture has 16.7. The present core needs about 10 ms in the flight and 8 to 9 in the level ([docs/snes-lessons.md](../../docs/snes-lessons.md)). The chip is the smaller part of it. In the flight the painter takes 14.8 ms: it still does mode 2, in which each column has an offset of its own, line by line. In Yoshi's Island the 65816 takes 8 to 13 ms, with HDMA in every line. The black screen is what issue 140 is about. And `places.txt` was made before the chip was there: more than half of the chip's own time are misses of the caches.
+**So both games are far too slow still**: nine of the ten are above the mark of 14 ms, and a picture has 16.7. The present core needs about 10 ms in the flight and 8 to 9 in the level ([docs/snes-lessons.md](../../docs/snes-lessons.md)). The chip is the smaller part of it. In the flight the painter takes 15 ms: it still does mode 2, in which each column has an offset of its own, line by line. In Yoshi's Island the 65816 takes 8 to 14 ms, with HDMA in every line. The black screen is what issue 140 is about. And `places.txt` was made before the chip was there: more than half of the chip's own time are misses of the caches.
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
-- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written and memories taken away in between: all registers, flags, memories and clocks are the same. NUMBERS The same test asks both versions nearly 300 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. And 27 small programs without an end, 25 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle.
+- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written and memories taken away in between: all registers, flags, memories and clocks are the same. The last run had 16,000 programs on a computer and 16,000 on the console's processor. The same test asks both versions nearly 300 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. And 27 small programs without an end, 25 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle.
 - The 58 programs for this chip in [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only on a computer, in both C versions. 54 draw the picture that comes with them, as they are; for the other four `test/fx.py` says what it changes, and why.
 - `test/rows.sh`: the eight of our own programs for the chip that every core must show. The chip draws the same as in the present core in all of them, also in 1,000 pictures; in `c-poly1`, `c-poly2` and `c-spin2` nine pictures differ, only in dots of sprites (issue 144).
 - `test/fx_mutants.sh`: 164 planted mistakes are all found.

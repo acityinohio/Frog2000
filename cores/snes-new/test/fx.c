@@ -237,7 +237,7 @@ static void instruction(unsigned at)
 		byte(any(256));
 	}
 }
-/* The other kind: everything jumps to and fro in one small place, any prefix stands before anything, also one before the
+/* The second kind: everything jumps to and fro in one small place, any prefix stands before anything, also one before the
  * other, and R14 and R15 are written much more often than any game does it */
 static int dense;
 static unsigned base;				/* there */
@@ -1025,23 +1025,23 @@ static const struct { const char *what, *code; uint8_t n; } endless[] = {
 	P("OR for R15 into a line that is there", LINE_2_FIRST "\x1f\xb9\xc4\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
 	P("a branch with a prefix into it", LINE_2_FIRST "\x23\x05\x03\x01\x01\x01\xff\x00\x92\x01\x01\x01\x01\x01\x05\xe2\x01"),
 	P("a prefix for nothing into it", LINE_2_FIRST "\x01\x10\xd3\xff\x00\x92\xde\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
-	P("a column of dots, 500 bytes in the cache", "\x02\xa0\x35\x4e"), P("IBT everywhere", ""),
+	P("dots, each one read, 500 bytes in the cache", "\x02\xa0\x35\x4e"), P("IBT everywhere", ""),
 };
 static int every_length(void)
 {
 	unsigned bad = 0;
 
 	header[16 - 3] = 3;				/* 8 KiB */
-	/* the last one has no jump, and all 16 bytes end in the middle of an instruction.  The one before is PLOT, INC R2 250 times
+	/* the last one has no jump, and all 16 bytes end in the middle of an instruction.  The one before is PLOT, RPIX 166 times
 	 * and then a jump.  Both take long, so not every length */
 	for (unsigned k = 0; k < sizeof(endless) / sizeof(endless[0]); k++) {
 		for (unsigned bank = 0; bank < ROM_SIZE; bank += 0x8000) {
 			memset(file + bank, endless[k].n ? 1 : 0xa0, 0x8000);
 			memcpy(file + bank, endless[k].code, endless[k].n);
-			for (unsigned i = 4; endless[k].n == 4 && i < 504; i++)
-				file[bank + i] = i & 1 ? 0xd2 : 0x4c;
+			for (unsigned i = 4; endless[k].n == 4 && i < 502; i++)
+				file[bank + i] = i % 3 == 2 ? 0x3d : 0x4c;
 			if (endless[k].n == 4)
-				memcpy(file + bank + 504, "\xff\x01\x80", 3);
+				memcpy(file + bank + 502, "\xff\x01\x80", 3);
 			file[bank + 0x1120] = 0;
 			if (endless[k].n)
 				memcpy(file + bank + 0x1200, "\x02\xff\x00\x80\x33", 5);
@@ -1090,8 +1090,8 @@ static int every_length(void)
 }
 /* ---------------------------------------------------------------- lines in any order */
 
-/* Programs in which the next line is often in the cache already when this one ends, with anything over the end: 9000 has
- * CACHE and jumps to the first of 2 to 7 lines, each of them to another one, and the last one to 9200, which begins again */
+/* The third kind: programs in which the next line is often in the cache already when this one ends, with anything over the
+ * end: 9000 has CACHE and jumps to the first of 2 to 7 lines, each of them to another one, and the last one to 9200, which begins again */
 static void in_lines(void)
 {
 	unsigned lines = 2 + any(6), at = 0x1001 + any(3);

@@ -719,11 +719,11 @@ static int value(uint32_t a)
 	if (a & 0x800000 && a & 0x400000)
 		return -1;
 	if (a & 0x400000)
-		return a >= 0x500000 ? -1 : s1.converts ? tile_read(a) : bw_read(a & 0x3ffff, sn.mdr);
+		return a >= 0x500000 ? -1 : s1.converts ? tile_read(a) : cart.sram_size ? bw_read(a & 0x3ffff, 0) : -1;
 	if (o >= 0x8000)
 		return -1;
 	if (o >= 0x6000)
-		return bw_read((uint32_t)(REG(0x2224) & 31) << 13 | (o & 0x1fff), sn.mdr);
+		return cart.sram_size ? bw_read((uint32_t)(REG(0x2224) & 31) << 13 | (o & 0x1fff), 0) : -1;
 	if (o >= 0x3000 && o < 0x3800)
 		return IRAM[o & 0x7ff];
 	if (o == 0x2300)

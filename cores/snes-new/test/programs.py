@@ -15,6 +15,7 @@ of the same wiki.  No source of an emulator was read for it.
 import random, sys
 
 rnd = random.Random(int(sys.argv[1]))
+more = random.Random(~int(sys.argv[1])) # so that the rest of a program stays as it was
 chip = "chip" in sys.argv[3:]
 
 class Code:
@@ -287,6 +288,9 @@ def dma():
     c.width(1, 0)
     c.a16(0x9c, 0x2181); c.a16(0x9c, 0x2182); c(0xa9, 1); c.a16(0x8d, 0x2183)
     how, port = rnd.choice([(0, 0x22), (1, 0x22), (8, 0x22), (0, 0x80), (1, 0x80), (8, 0x80), (0, 0x18), (1, 0x18), (1, 0x18), (1, 0x18), (8, 0x18)])
+    steps = (how, port) == (1, 0x18) and more.random() < .4     # words with another step, in a dark picture
+    if steps:
+        c(0xa9, more.choice([0, 1, 0x81, 0x82, 0x84])); c.a16(0x8d, 0x2115); c(0xa9, 0x80); c.a16(0x8d, 0x2100)
     c(0xa9, how); c.a16(0x8d, 0x4370); c(0xa9, port); c.a16(0x8d, 0x4371)
     c(0xa2, rnd.randint(0, 255), 0x80); c.a16(0x8e, 0x4372); c(0xa9, 0); c.a16(0x8d, 0x4374)
     n = rnd.choice([1, 30, 700, 6000]); c(0xa2, n, n >> 8); c.a16(0x8e, 0x4375); c(0xa9, 0x80)
@@ -295,6 +299,7 @@ def dma():
         c(0xa9, rnd.choice([0, 1, 8, 16, 17])); c.a16(0x8d, 0x4360); c(0xa9, rnd.choice([0x22, 0x18])); c.a16(0x8d, 0x4361)
         c(0xa2, rnd.randint(0, 255), 0x81); c.a16(0x8e, 0x4362); c.a16(0x9c, 0x4364); c(0xa2, rnd.randint(1, 200), 0); c.a16(0x8e, 0x4365); c(0xa9, 0xc0)
     c.a16(0x8d, 0x420b)
+    if steps: c(0xa9, 0x80); c.a16(0x8d, 0x2115); c(0xa9, 15); c.a16(0x8d, 0x2100)
 def last_line():                        # an interrupt at a clock that the last line does not have: it comes in line 0
     c.width(1, c.x); x = rnd.randint(340, 511); l = c.new()
     c(0xa9, x); c.a16(0x8d, 0x4207); c(0xa9, 1); c.a16(0x8d, 0x4208); c.a16(0x8d, 0x420a); c(0xa9, 5); c.a16(0x8d, 0x4209)

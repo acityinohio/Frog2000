@@ -142,7 +142,7 @@ try fxf-crossing-to-a-line-that-is-not-there $F 's/if (!(near \&\& next \&\& fx.
 try fxf-slice-ends-in-r15 $F "s/what == DO_then15 \&\& (TIME + 320 \* U >= 0 ||/what == DO_then15 \&\& (/"
 try fxf-cache-behind-a-jump-keeps-the-old-byte $F 's/^	if (kind == CACHE_BEHIND \&\& x.strange \&\& inside.*/	if (0)/'
 try fxf-no-end-without-a-jump $F 's/ || now >= cycles + ANYWHERE)))$/)))/'
-try fxf-goes-on-just-before-the-end $F 's/^	} while (not_here() || now >= cycles + ANYWHERE \/ 4);/	} while (not_here());/'
+try fxf-goes-on-just-before-the-end $F 's/^	} while (not_here() || now >= cycles + ANYWHERE \/ 8);/	} while (not_here());/'
 try fxf-line-does-not-wait $F '/^static int line_at/,/^}/s/^		WAIT(x.rom_at);/		;/'
 try fxf-clear-one-too-many $F 's/most > fx.r\[12\] - 2u ? fx.r\[12\] - 2u : most/most > fx.r[12] ? fx.r[12] : most/'
 try fxf-clear-past-the-slice $F 's/i = clear(is->b \/ 2, first, -8 \* U, 2 \* x.m);/i = clear(is->b \/ 2, first, 800 * U, 2 * x.m);/'

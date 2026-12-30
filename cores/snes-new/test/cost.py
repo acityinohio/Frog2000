@@ -9,6 +9,7 @@ written back), not measured on one.  N/2 pictures after picture F count.  The pa
   picture     ppu.c or painter.c
   sound       the SPC700 and the sound chip (apu.c and dsp.c, or sound.c)
   chip        chips/*, if there are any
+  other       memset and memcpy of the C library, and the program around the core
 
 With --functions the list of the fast core, too: file:function, in several lines where layout/ has cut a function.
 

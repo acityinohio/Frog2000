@@ -239,6 +239,9 @@ static int32_t rounds(int32_t round, int whose)
 {
 	int32_t most, n = 1 << 30;
 
+	/* HDMA before a read of 4210 can end the loop, and then the chip must not be ahead */
+	if (whose == (SOUND | THE_CHIP) && chip_said.n && cpu_rounds.open && hdma_active())
+		return 0;
 	if (whose & THE_CHIP && chip_said.n) {
 		int allowed = !(sn.cpu.p & FI);
 
@@ -524,9 +527,9 @@ static int hdma_waits(void)
 		return 0;
 	from_raw(&c);
 	round = round_now(&c);
-	/* not too long: HDMA would come once more in the same round.  And what 4210 says of HDMA can end it at any time, but
-	 * the sound processor must not run ahead then.  Nor can the chip, if that one may end it */
-	if (!round || round > 700 || !r->n || (r->sound && (r->open || chip_said.n)) || (chip_said.n && !hdma_apart(hdma_active())))
+	/* not too long: HDMA would come once more in the same round.  And what 4210 says of HDMA can end it at any time, or the
+	 * sound processor, but then nobody else may have gone on in advance: so it asks only one of the three */
+	if (!round || round > 700 || !r->n || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1 || (chip_said.n && !hdma_apart(hdma_active())))
 		return 0;
 	if (chip_said.n)
 		lines = least(lines, (int32_t)chip->silent(chip_said.used, chip_said.n, (uint32_t)lines * 1364) / 1364 - 2);

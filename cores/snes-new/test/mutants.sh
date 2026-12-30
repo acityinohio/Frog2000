@@ -7,7 +7,7 @@
 # sprites and play music in the first two seconds) test/gate.sh has to find those
 # named gate-..., too; "" as WORD means all.  test/cpu_mips.sh must find those in the 65816 in assembly, named asm-...,
 # test/painter.sh those in the fast painter, named pnt-..., test/both.sh those in the fast sound, named snd-..., and
-# test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (50 programs).
+# test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (120 programs).
 # test/chips.c must find those in the connection of a special chip, named chip-..., and test/programs.sh with a chip those
 # in the fast processor beside a chip, named chp-..., and test/sa1.sh those beside the SA-1, which runs ahead, named
 # sa1-... (60 programs).  Those in the DSP-1, named dsp1-..., stand in test/dsp1.sh.
@@ -44,7 +44,7 @@ one() {		# NAME FILE SED-COMMAND
 	esac
 	case $1 in prg-*|chp-*)
 		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
-		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 300 sh "$HERE/test/programs.sh" 50 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 600 sh "$HERE/test/programs.sh" 120 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
 		return 0 ;;
@@ -515,8 +515,9 @@ try prg-lines-a-byte-of-hdma-before-an-idle-cycle $H "$L"'s/ \&\& i + 1 + r->idl
 try prg-lines-and-the-assembly-does-the-idle-cycle $H "$L"'s/^				return 0;	.*/				break;/'
 try prg-lines-late-interrupt-of-the-last-one $H "$L"'s/ || (!sn.v \&\& sn.irq_h > 1350)//'
 try prg-lines-with-long-rounds $H "$L"'s/ || round > 700//'
-try prg-lines-until-the-bus-or-the-sound $H "$L"'s/ || (r->sound \&\& (r->open || chip_said.n))//'
+try prg-lines-until-the-bus-or-the-sound $H "$L"'s/ || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1//'
 try sa1-lines-hdma-finds-what-is-done-in-advance $H "$L"'s/ || (chip_said.n \&\& !hdma_apart(hdma_active()))//'
+try sa1-rounds-ended-by-a-byte-of-hdma $H 's/^	if (whose == (SOUND | THE_CHIP) \&\& chip_said.n \&\& cpu_rounds.open/	if (0/'
 try prg-speed-of-the-pages-stays machine.c 's/^			cpu_clocks();/			;/'
 try prg-hdma-does-not-wait-for-its-clock machine.c '/the usual one: a line with HDMA/,/hdma_line(on);/s/pass((int32_t)(8 - (sn.clock \& 7)));/;/'
 try prg-hdma-at-once-to-one-port machine.c 's/ppu_write((unsigned)d->port + o\[k\], from\[i\]\[k\]);/ppu_write(d->port, from[i][k]);/'
