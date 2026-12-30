@@ -443,7 +443,7 @@ The hardest one: a Super NES frame touches more code and data than the caches ho
 ### 7.2 gpSP multicore
 
 A recompiler. Our changes: `ext` and `ins` in the made code; a small table for jump targets; memory accesses made in line; code that a game writes over is checked block by block in place of throwing everything away; no
-splash; the sound clock runs on in silence. A processor model without the forbidden instructions checks what the recompiler makes.
+splash; the sound clock runs on in silence; sampled sound at its full level; the open bus behind the end of the cartridge. A processor model without the forbidden instructions checks what the recompiler makes.
 
 ### 7.3 Gambatte, QuickNES, PicoDrive
 

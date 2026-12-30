@@ -66,6 +66,13 @@
 #     0010-frog2000-fade-line      -DFROGOS_FADE_LINE (on): a fade does not
 #                                     write a line into the picture to read
 #                                     it back
+#     0011-frog2000-cart-end       -DFROGOS_CART_END (on): a read behind the
+#                                     end of the cartridge gives the address,
+#                                     not the start of the ROM again (Super
+#                                     Mario Advance 4 stopped)
+#     0012-frog2000-direct-sound   -DFROGOS_DIRECT_SOUND (on): sampled sound
+#                                     at its full level, and tones that start
+#                                     with volume 0 run (the fork lost both)
 #   BASELINE=1   $OUT/cores/gpsp_multicore-base.a: frog2k's shipped core
 #                (frog2k patches only, no FROG2000_DEFS); frogbench
 #                frogbench-gpsp_multicore-base.  CHECK=1 (default for
@@ -91,6 +98,11 @@
 #                DEFS=-DFROGOS_SOUND_RING): $OUT/cores/gpsp_multicore-g9ref.a,
 #                frogbench-gpsp_multicore-g9ref.  test/gate.sh compares every
 #                G9 build with it (test/g9check.sh checks it against the base).
+#   DSREF=1      the reference for the sound since 0012: g9ref + 0012
+#                (DEFS="-DFROGOS_SOUND_RING -DFROGOS_DIRECT_SOUND"):
+#                $OUT/cores/gpsp_multicore-dsref.a.  test/gate.sh compares a
+#                build with -DFROGOS_DIRECT_SOUND with it, and the picture
+#                of it with g9ref.
 #   G8=0         the G8 opt-out (the default of an early version): remove
 #                -DFROGOS_SMC_BLOCKS from the defines (FROG2000_DEFS or DEFS);
 #                builds VARIANT (default nog8): $OUT/cores/gpsp_multicore-nog8.a,
@@ -140,7 +152,7 @@ SYSINC=$TC/mipsel-unknown-linux-uclibc/sysroot/usr/include
 # builds, so this archive is byte-identical to the gpsp_multicore-g8.a that
 # the SF2000 benchmarked (535eb0a5...); without -DFROGOS_MERGE_RUNS (round 4,
 # perf pass 4, appended after it) the archive is still that one.
-FROG2000_DEFS=${FROG2000_DEFS-"-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE"}
+FROG2000_DEFS=${FROG2000_DEFS-"-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND"}
 # nog8 DEFS: the defines without -DFROGOS_SMC_BLOCKS (G8=0)
 nog8() { r=; for d in $1; do [ "$d" = -DFROGOS_SMC_BLOCKS ] || r="$r${r:+ }$d"; done; printf '%s' "$r"; }
 if [ "${G9REF:-0}" = 1 ]; then
@@ -148,6 +160,12 @@ if [ "${G9REF:-0}" = 1 ]; then
 		{ echo "G9REF=1 is not allowed with BASELINE, G8, VARIANT or XPATCHES" >&2; exit 2; }
 	VARIANT=g9ref; BASE_PATCHES=1; DEFS=-DFROGOS_SOUND_RING
 	XPATCHES=$HERE/patches/0007-frog2000-sound-ring.patch
+fi
+if [ "${DSREF:-0}" = 1 ]; then
+	[ "${BASELINE:-0}" != 1 ] && [ "${G9REF:-0}" != 1 ] && [ -z "${G8-}" ] && [ -z "${VARIANT:-}" ] && [ -z "${XPATCHES:-}" ] ||
+		{ echo "DSREF=1 is not allowed with BASELINE, G9REF, G8, VARIANT or XPATCHES" >&2; exit 2; }
+	VARIANT=dsref; BASE_PATCHES=1; DEFS="-DFROGOS_SOUND_RING -DFROGOS_DIRECT_SOUND"
+	XPATCHES="$HERE/patches/0007-frog2000-sound-ring.patch $HERE/patches/0012-frog2000-direct-sound.patch"
 fi
 SERIES=frog2000; CHECK=${CHECK:-0}
 case ${G8-} in

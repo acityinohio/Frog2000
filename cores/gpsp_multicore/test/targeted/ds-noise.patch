@@ -1,0 +1,28 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/dsound.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0012: the noise channel is left alone while its volume is 0, as in the
+handheld fork.
+
+--- a/sound.c
++++ b/sound.c
+@@ -562,7 +562,7 @@
+     {
+         sound_status |= 0x08;
+         envelope_volume = gs->envelope_volume;
+-#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
++#ifdef SF2000
+       // SF2000: Only skip rendering if envelope volume is actually 0
+       if (gs->envelope_volume > 0) {
+ #endif
+@@ -574,7 +574,7 @@
+         {
+           gbc_sound_render_channel(noise, full, envelope, nosweep);
+         }
+-#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
++#ifdef SF2000
+       }
+ #endif
+     }

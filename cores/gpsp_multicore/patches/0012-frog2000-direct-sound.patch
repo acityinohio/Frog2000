@@ -1,0 +1,125 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000: -DFROGOS_DIRECT_SOUND, the two sampled channels at their full level.
+
+Nearly all music and speech of the Game Boy Advance is sampled sound.  gpSP
+goes from one sample to the next in a straight line:
+  from + (((to - from) * fraction) >> 16)
+The handheld fork wrote it as
+  from + ((to - from) * (fraction >> 8)) >> 8
+and C takes a sum before a shift, so the sample itself was shifted away and
+only a trace of the difference to the next one was left.  Every game played
+its music as a thin, quiet version of itself: basses gone, and in the games
+measured 1.5 to 9 times weaker than in libretro/gpsp.
+
+The fork also left a square or noise channel alone while its volume is 0.
+But the drawing of a channel also runs its clocks: a tone that fades in from 0
+never began to fade in, and a tone with a length never ended.
+
+With the define both are as in libretro/gpsp.  Only the sound changes, and what
+a game reads of the channels in SOUNDCNT_X.  States: nothing new in them.
+
+--- a/sound.c
++++ b/sound.c
+@@ -53,6 +53,16 @@
+ }
+ 
+ 
++#ifdef FROGOS_DIRECT_SOUND
++/* From one sample to the next in a straight line (patch 0012).  The brackets
++   matter: a sum is taken before a shift, and without them the first sample
++   itself was shifted away. */
++static inline s32 frogos_ds_mix(s32 from, s32 to, fixed8_24 at)
++{
++  return from + (((to - from) * (s32)(at >> 8)) >> 16);
++}
++#endif
++
+ unsigned sound_timer(fixed8_24 frequency_step, u32 channel)
+ {
+   int ret = 0;
+@@ -101,7 +111,10 @@
+         /* render samples RIGHT */
+         while(fifo_fractional <= 0xFFFFFF)
+         {
+-#ifdef SF2000
++#if defined(SF2000) && defined(FROGOS_DIRECT_SOUND)
++           s16 dest_sample = frogos_ds_mix(current_sample, next_sample,
++              fifo_fractional);
++#elif defined(SF2000)
+            s16 dest_sample = current_sample + 
+               ((next_sample - current_sample) * (fifo_fractional >> 16)) >> 8;
+ #else
+@@ -119,7 +132,10 @@
+         /* render samples LEFT */
+         while(fifo_fractional <= 0xFFFFFF)
+         {
+-#ifdef SF2000
++#if defined(SF2000) && defined(FROGOS_DIRECT_SOUND)
++           s16 dest_sample = frogos_ds_mix(current_sample, next_sample,
++              fifo_fractional);
++#elif defined(SF2000)
+            s16 dest_sample = current_sample + 
+               ((next_sample - current_sample) * (fifo_fractional >> 16)) >> 8;
+ #else
+@@ -137,7 +153,10 @@
+         /* render samples LEFT and RIGHT. */
+         while(fifo_fractional <= 0xFFFFFF)
+         {
+-#ifdef SF2000
++#if defined(SF2000) && defined(FROGOS_DIRECT_SOUND)
++           s16 dest_sample = frogos_ds_mix(current_sample, next_sample,
++              fifo_fractional);
++#elif defined(SF2000)
+            s16 dest_sample = current_sample + 
+               ((next_sample - current_sample) * (fifo_fractional >> 16)) >> 8;
+ #else
+@@ -478,12 +497,12 @@
+         sound_status |= 0x01;
+         sample_data = &square_pattern_duty[gs->sample_table_idx][0];
+         envelope_volume = gs->envelope_volume;
+-#ifdef SF2000
++#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
+       // SF2000: Only skip rendering if envelope volume is actually 0 
+       if (gs->envelope_volume > 0) {
+ #endif
+         gbc_sound_render_channel(samples, 8, envelope, sweep);
+-#ifdef SF2000
++#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
+       }
+ #endif
+     }
+@@ -494,12 +513,12 @@
+         sound_status |= 0x02;
+         sample_data = &square_pattern_duty[gs->sample_table_idx][0];
+         envelope_volume = gs->envelope_volume;
+-#ifdef SF2000
++#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
+       // SF2000: Only skip rendering if envelope volume is actually 0
+       if (gs->envelope_volume > 0) {
+ #endif
+         gbc_sound_render_channel(samples, 8, envelope, nosweep);
+-#ifdef SF2000
++#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
+       }
+ #endif
+     }
+@@ -543,7 +562,7 @@
+     {
+         sound_status |= 0x08;
+         envelope_volume = gs->envelope_volume;
+-#ifdef SF2000
++#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
+       // SF2000: Only skip rendering if envelope volume is actually 0
+       if (gs->envelope_volume > 0) {
+ #endif
+@@ -555,7 +574,7 @@
+         {
+           gbc_sound_render_channel(noise, full, envelope, nosweep);
+         }
+-#ifdef SF2000
++#if defined(SF2000) && !defined(FROGOS_DIRECT_SOUND)
+       }
+ #endif
+     }
