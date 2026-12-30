@@ -40,7 +40,7 @@
 #define X_DATA_MASK 52
 #define X_MEM 56
 #define X_MEM_MASK 60
-#define X_NEAR 64
+#define X_FILL 64
 #define X_TO 68
 #define X_DITHER 72
 #define X_SOLID 76
@@ -60,11 +60,10 @@
 #define X_PROGRAM 424
 #define X_PLACES 428
 #define X_ASKER 432
-#define X_PAID 436
-#define X_BANKS 440
-#define X_STRANGE 444
-#define X_EPOCH 448
-#define X_BOTH 452
+#define X_BANKS 436
+#define X_STRANGE 440
+#define X_EPOCH 444
+#define X_BOTH 448
 /* and in fx_t */
 #define FX_ROMBR 47
 #define FX_COLR 51

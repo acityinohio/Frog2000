@@ -10,7 +10,7 @@
 	.set	nomacro
 	.set	mips32r2		/* only for ext and ins, which the console has */
 
-/* what is in struct slice, but near, to and what PLOT needs */
+/* what is in struct slice, but "to" and what PLOT needs */
 #define PC $16
 #define END $17
 #define FX $18				/* fx_t, which begins with the registers R0 to R15 */
@@ -38,7 +38,7 @@
 #define T6 $14
 #define TO $4
 #define T7 $31
-#define T8 $28				/* call saves both */
+#define FILL $28			/* call saves both */
 #define AT $1
 
 #define U 8				/* bytes of a ready_t; a cycle */
@@ -56,10 +56,38 @@
 
 /* ---------------------------------------------------------------- pieces */
 
-.macro until when			/* WAIT; PC is behind the instruction */
+.macro until when			/* WAIT with FILL = 0; PC is behind the instruction */
 	subu	T3, PC, \when
 	slt	AT, T3, END
 	movn	END, T3, AT
+.endm
+.macro early to				/* left() * MORE: how far the time is ahead, if FILL is not 0 */
+	subu	\to, FILL, PC
+	slt	AT, \to, $0
+	movn	\to, $0, AT
+	srl	AT, M2, 4
+	addiu	AT, AT, -1
+	mul	\to, \to, AT
+.endm
+.macro real_time			/* PC - END is SO_FAR, up to not_real */
+	early	TO
+	addu	END, END, TO
+.endm
+.macro not_real
+	subu	END, END, TO
+.endm
+.macro wait_for when			/* WAIT */
+	bnez	FILL, .Learly\@
+	 subu	T3, PC, \when
+.Lwait\@:
+	slt	AT, T3, END
+	movn	END, T3, AT
+	.subsection 1
+.Learly\@:
+	early	TO
+	b	.Lwait\@
+	 subu	T3, T3, TO
+	.previous
 .endm
 .macro behind				/* PC is behind the instruction */
 	lbu	T3, STEP(PC)
@@ -181,7 +209,7 @@ fx_mips:
 	sw	VR, X_VR(SL)
 	sw	RAM_AT, X_RAM_AT(SL)
 	lw	$25, 20($29)
-	nop
+	sw	FILL, X_FILL(SL)
 	jalr	$25
 	 sw	ROM_AT, X_ROM_AT(SL)
 	bnez	$2, .Lover
@@ -202,6 +230,7 @@ fx_mips:
 	lw	ROM_AT, X_ROM_AT(SL)
 	lw	RAM_AT, X_RAM_AT(SL)
 	lw	MEM, X_MEM(SL)
+	lw	FILL, X_FILL(SL)
 	sll	M2, M2, 1
 	jr	AT
 	 lw	MEM_MASK, X_MEM_MASK(SL)
@@ -225,9 +254,8 @@ fx_mips:
 .macro jump_to else
 	subu	AT, T1, END			/* is the slice over before that byte? */
 	bgez	AT, \else
-	 lw	T3, X_NEAR(SL)
-	lbu	T2, KIND(PC)
-	beqz	T3, .Lfar\@
+	 lbu	T2, KIND(PC)
+	bnez	FILL, .Lpaid\@
 	 sltiu	AT, T2, 2
 	beqz	AT, .Lboth\@
 .Lon\@:	 nop
@@ -264,18 +292,28 @@ fx_mips:
 	 lw	AT, X_BOTH + 8(T4)
 	b	.Lland\@
 	 lw	T3, X_BOTH + 12(T4)
-.Lfar\@:					/* outside of the cache */
+.Lpaid\@:					/* last_here(), if that byte is in the same 16 */
 	subu	T3, T1, BASE
 	beqz	AT, \else
 	 srl	T3, T3, 3
 	addu	T4, T3, BIAS
-	addiu	T4, T4, 1
-	andi	T4, T4, 0xffff
-	beq	T4, TO, \else			/* it goes on as if there were no jump */
-	 andi	T3, T3, 15
-	xori	T3, T3, 15			/* so many bytes are paid for, and not used */
-	srl	T4, M2, 1
-	addiu	T4, T4, -U
+	addiu	T3, T4, 1
+	andi	T3, T3, 0xffff
+	beq	T3, TO, \else			/* it goes on as if there were no jump */
+	 lhu	T5, FX_CBR(FX)
+	subu	T3, FILL, T1
+	addiu	T3, T3, -U			/* so many come after it */
+	slt	AT, T3, $0
+	movn	T3, $0, AT
+	subu	T4, T4, T5
+	andi	T4, T4, 0xfe00
+	bnez	T4, .Lfar\@
+	 move	FILL, $0
+	b	.Lon\@
+	 subu	END, END, T3			/* into the cache all the same */
+.Lfar\@:
+	srl	T4, M2, 4
+	addiu	T4, T4, -1
 	mul	T3, T3, T4
 	b	.Lon\@
 	 addu	END, END, T3
@@ -346,12 +384,8 @@ fx_mips:
 	 addu	T1, T1, SL
 	lw	T5, X_LINE(T1)
 	andi	T0, TO, 15
-	bnez	T5, .Lgo_to
-	 sw	SL, X_NEAR(SL)
-	bal	.Lfill
-	 nop
-	beqz	T5, .Lenter_c
-	 nop
+	beqz	T5, .Lenter_new
+	 move	FILL, $0
 .Lgo_to:					/* T5: the ready_ts for the 16 bytes, T0: which of them */
 	sll	T2, T0, 3
 	addu	T2, T2, T5
@@ -362,22 +396,45 @@ fx_mips:
 	move	BASE, T5
 	jr	AT
 	 move	PC, T2
+.Lenter_new:
+	bal	.Lfill
+	 nop
+	beqz	T5, .Lenter_c
+	 nop
+	beqz	FILL, .Lgo_to
+	 nop
+	b	.Lgo_to
+	 addu	FILL, FILL, T5
 .Ldo_line_end:
 	addiu	TO, BIAS, 16
 	b	.Lenter
 	 andi	TO, TO, 0xffff
 .Ldo_crossed:
-	lw	T0, X_NEAR(SL)
 	subu	T1, PC, BASE
 	srl	T1, T1, 3
+	sltu	AT, PC, FILL
 	addu	TO, BIAS, T1
-	bnez	T0, .Lenter
+	beqz	AT, .Lenter
 	 andi	TO, TO, 0xffff
-	andi	T0, TO, 15			/* they are paid for */
+	lhu	T3, FX_CBR(FX)			/* go_on() */
+	andi	T0, TO, 15
 	subu	T2, TO, T0
-	made_at	T2, T5, .Lcrossed_c
-	b	.Lgo_to
+	subu	T3, TO, T3
+	andi	T3, T3, 0xfe00
+	bnez	T3, .Lcrossed_far
+	 ext	T1, TO, 4, 5
+	sll	T1, T1, 2
+	addu	T1, T1, SL
+	lw	T5, X_LINE(T1)
+	bnez	T5, .Lcrossed_on
 	 nop
+	b	.Lcrossed_c
+	 nop
+.Lcrossed_far:
+	made_at	T2, T5, .Lcrossed_c
+.Lcrossed_on:
+	b	.Lgo_to
+	 addiu	FILL, T5, 16 * U
 .Lcrossed_c:
 	b	.Lcall
 	 li	$4, DO_crossed
@@ -390,35 +447,43 @@ fx_mips:
 	 subu	T2, TO, T0
 	made_at	T2, T5, .Lenter_c
 	until	ROM_AT
+	subu	ROM_AT, PC, END
 	li	AT, 16
 	subu	AT, AT, T0
 	srl	T3, M2, 1
 	addiu	T3, T3, -U
 	mul	T3, T3, AT
-	sw	$0, X_NEAR(SL)
+	addiu	FILL, T5, 16 * U
 	b	.Lgo_to
 	 subu	END, END, T3
-.Lfill:						/* line_at(TO).  T0: TO & 15, T1: SL + 4 * line; T5: the ready_ts, 0: C has to do it */
-	lw	AT, X_STRANGE(SL)
+.Lfill:						/* line_at(TO).  T0: TO & 15, T1: SL + 4 * line; T5: the ready_ts, 0: C has to do it, */
+	lw	AT, X_STRANGE(SL)		/* and nothing has changed; FILL: 16 * U if they had to be loaded, else 0 */
+	lw	T6, FX_LINES(FX)
 	bnez	AT, .Lfill_c
 	 subu	T2, TO, T0
+	beqz	T6, .Lfill_c			/* the slice may be over here */
+	 nop
 	made_at	T2, T5, .Lfill_c
-	ext	T8, TO, 4, 5
+	ext	T3, TO, 4, 5
 	li	BIAS, 1				/* it is free here */
-	lw	T6, FX_LINES(FX)
-	sllv	BIAS, BIAS, T8
+	sllv	BIAS, BIAS, T3
 	and	AT, T6, BIAS
+	move	FILL, $0
 	bnez	AT, .Lfilled
 	 or	T6, T6, BIAS
 	until	ROM_AT
-	sll	T3, M2, 3			/* 16 bytes, but their 16 cycles are not in it */
+	subu	ROM_AT, PC, END
+	sll	T3, M2, 3			/* 16 bytes, but the cycles of those from TO on are not in it */
 	subu	END, END, T3
 	addiu	END, END, 16 * U
+	sll	AT, T0, 3
+	subu	END, END, AT
 	lw	T3, X_PROGRAM_MASK(SL)
 	lw	AT, X_PROGRAM(SL)
 	and	T3, T2, T3
 	addu	T3, T3, AT
-	sll	T4, T8, 4
+	ext	T4, TO, 4, 5
+	sll	T4, T4, 4
 	addu	T4, T4, FX
 	lw	AT, 0(T3)
 	lw	BIAS, 4(T3)
@@ -427,32 +492,34 @@ fx_mips:
 	sw	BIAS, FX_CACHE + 4(T4)
 	lw	AT, 8(T3)
 	lw	BIAS, 12(T3)
+	li	FILL, 16 * U
 	sw	AT, FX_CACHE + 8(T4)
 	sw	BIAS, FX_CACHE + 12(T4)
 .Lfilled:
 	lhu	AT, FX_CBR(FX)
-	addiu	T4, T8, 1
+	ext	T4, TO, 4, 5
+	addiu	T4, T4, 1
 	srlv	T4, T6, T4			/* is the next line there? */
 	subu	T3, T2, AT
 	andi	T3, T3, 0xffff			/* so far from the beginning */
 	sltiu	AT, T3, 31 * 16
 	and	T4, T4, AT			/* bit 0 */
 	beqz	T4, .Lfilled_e
-	 addiu	T8, T8, -1
+	 addiu	T2, T2, -16
 	addiu	T5, T5, 17 * U			/* full */
 .Lfilled_e:
-	sw	T5, X_LINE(T1)
+	ext	T2, T2, 4, 5
 	beqz	T3, .Lfill_over
-	 andi	T8, T8, 31
-	sll	T8, T8, 2
-	addu	T8, T8, SL
-	lw	T4, X_LINE(T8)
+	 sw	T5, X_LINE(T1)
+	sll	T2, T2, 2
+	addu	T2, T2, SL
+	lw	T4, X_LINE(T2)
 	beqz	T4, .Lfill_over			/* the one before is not known */
 	 andi	AT, T4, 8
 	bnez	AT, .Lfill_over			/* it is full */
 	 addiu	T4, T4, 17 * U
 	jr	$31
-	 sw	T4, X_LINE(T8)
+	 sw	T4, X_LINE(T2)
 .Lfill_c:
 	move	T5, $0
 .Lfill_over:
@@ -461,12 +528,13 @@ fx_mips:
 .Ldo_cross:					/* the instruction ends in the next 16 bytes */
 	lhu	T3, FX_CBR(FX)
 	addiu	TO, BIAS, 16
-	lw	T0, X_NEAR(SL)
+	subu	T4, BIAS, T3
 	subu	T2, TO, T3
 	andi	T2, T2, 0xfe00
 	bnez	T2, .Lcross_far
 	 andi	TO, TO, 0xffff
-	beqz	T0, .Lcross_c			/* it runs into the cache */
+	andi	T4, T4, 0xfe00
+	bnez	T4, .Lcross_c			/* it runs into the cache */
 	 ext	T1, TO, 4, 5
 	sll	T1, T1, 2
 	addu	T1, T1, SL
@@ -480,7 +548,13 @@ fx_mips:
 	addiu	BIAS, TO, -16
 	beqz	T5, .Lcross_c
 	 andi	BIAS, BIAS, 0xffff
+	beqz	FILL, .Lcross_near
+	 nop
+	b	.Lcross_over
+	 addiu	FILL, BASE, (17 + 32) * U
 .Lcross_near:
+	move	FILL, $0
+.Lcross_over:
 	lw	AT, 17 * U(PC)
 	addiu	END, END, 17 * U
 	addiu	BASE, BASE, 17 * U
@@ -495,10 +569,11 @@ fx_mips:
 	bgez	T2, .Lcross_c
 	 slt	AT, T3, END
 	movn	END, T3, AT
+	subu	ROM_AT, T1, END
 	sll	T3, M2, 3
 	subu	END, END, T3
-	sw	$0, X_NEAR(SL)
-	b	.Lcross_near
+	addiu	FILL, BASE, (17 + 32) * U
+	b	.Lcross_over
 	 addiu	END, END, 16 * U
 .Lcross_c:
 	b	.Lcall
@@ -520,8 +595,7 @@ fx_mips:
 	next
 	 nop
 .Ldo_landed_more:
-	lw	T1, X_PAID(SL)
-	bnez	T1, .Lcall
+	bnez	FILL, .Lcall
 	 li	$4, DO_landed_more
 	lw	TO, X_TO(SL)
 	addiu	T0, SL, X_LANDING + U
@@ -753,14 +827,11 @@ fx_mips:
 
 .Ldo_clear:
 	lhu	T0, 2 * 12(FX)
-	lw	T1, X_NEAR(SL)
 	subu	T2, PC, BASE
 	sltiu	T0, T0, 3
-	sltiu	T1, T1, 1
-	or	T0, T0, T1
 	sltiu	T2, T2, 16 * U
 	beqz	T2, .Ldo_stw			/* behind a jump */
-	 nop
+	 or	T0, T0, FILL
 	beqz	T0, .Lcall
 	 li	$4, DO_clear
 .Ldo_stw:	lbu	T0, B(PC)
@@ -771,9 +842,11 @@ fx_mips:
 	addu	PC, PC, T2
 /* the register at FX + T1 goes to address T0 */
 .Lstore:	addu	T1, T1, FX
-	lhu	T1, 0(T1)
+	bnez	FILL, .Lstore_early
+	 lhu	T1, 0(T1)
 	until	RAM_AT
 	subu	RAM_AT, PC, END
+.Lstore_it:
 	addu	RAM_AT, RAM_AT, M2
 	sh	T0, FX_LAST(FX)
 	and	T2, T0, MEM_MASK
@@ -782,6 +855,12 @@ fx_mips:
 	 addu	T2, T2, MEM
 	next
 	 sh	T1, 0(T2)
+.Lstore_early:
+	real_time
+	until	RAM_AT
+	subu	RAM_AT, PC, END
+	b	.Lstore_it
+	 not_real
 .Lstore_odd:
 	srl	T0, T1, 8
 	sb	T1, 0(T2)
@@ -804,9 +883,11 @@ fx_mips:
 	lhu	T0, 0(T0)
 	addu	PC, PC, T2
 	addu	T1, T1, FX
-	lbu	T1, 0(T1)
+	bnez	FILL, .Lstb_early
+	 lbu	T1, 0(T1)
 	until	RAM_AT
 	subu	RAM_AT, PC, END
+.Lstb_it:
 	srl	AT, M2, 1
 	addu	RAM_AT, RAM_AT, AT
 	sh	T0, FX_LAST(FX)
@@ -814,28 +895,51 @@ fx_mips:
 	addu	T2, T2, MEM
 	next
 	 sb	T1, 0(T2)
+.Lstb_early:
+	real_time
+	until	RAM_AT
+	subu	RAM_AT, PC, END
+	b	.Lstb_it
+	 not_real
+.macro load_time time			/* RAM_AT: when the RAM was asked last */
+	until	RAM_AT
+	subu	END, END, \time
+	subu	RAM_AT, PC, END
+.endm
 .Ldo_lms:	lbu	T4, D(PC)
 	lbu	T2, KIND(PC)
 	lhu	T0, V(PC)
-	addu	PC, PC, T2
-	until	RAM_AT
+	bnez	FILL, .Llms_early
+	 addu	PC, PC, T2
+	load_time M2
 	b	.Lload_word
 	 addiu	END, END, -U
+.Llms_early:
+	real_time
+	load_time M2
+	not_real
+	b	.Lload_word
+	 addiu	END, END, -U
+.Lldw_early:
+	real_time
+	load_time M2
+	b	.Lload_word
+	 not_real
 .Ldo_ldw:	lbu	T0, B(PC)
 	lbu	T4, D(PC)
 	lbu	T2, STEP(PC)
 	addu	T0, T0, FX
 	lhu	T0, 0(T0)
-	addu	PC, PC, T2
-	until	RAM_AT
+	bnez	FILL, .Lldw_early
+	 addu	PC, PC, T2
+	load_time M2
 .Lload_word:
 	and	T2, T0, MEM_MASK
 	addu	T2, T2, MEM
 	sh	T0, FX_LAST(FX)
 	andi	AT, T0, 1
-	addu	T4, T4, FX
 	bnez	AT, .Lload_odd
-	 subu	END, END, M2
+	 addu	T4, T4, FX
 	lhu	T1, 0(T2)
 	next
 	 sh	T1, 0(T4)
@@ -850,18 +954,24 @@ fx_mips:
 	lbu	T2, STEP(PC)
 	addu	T0, T0, FX
 	lhu	T0, 0(T0)
-	addu	PC, PC, T2
-	until	RAM_AT
+	srl	T1, M2, 1
+	bnez	FILL, .Lldb_early
+	 addu	PC, PC, T2
+	load_time T1
+.Lldb_it:
 	and	T2, T0, MEM_MASK
 	addu	T2, T2, MEM
 	sh	T0, FX_LAST(FX)
-	srl	AT, M2, 1
-	subu	END, END, AT
 	lbu	T1, 0(T2)
 	addu	T4, T4, FX
 	addiu	END, END, -U
 	next
 	 sh	T1, 0(T4)
+.Lldb_early:
+	real_time
+	load_time T1
+	b	.Lldb_it
+	 not_real
 
 /* ---------------------------------------------------------------- ROM */
 
@@ -888,6 +998,8 @@ fx_mips:
 	jr	AT
 	 sh	T0, 2 * 15(FX)
 .Ldo_into14:					/* something else that writes R14 */
+	bnez	FILL, .Lcall
+	 li	$4, DO_into14
 	real
 	lw	T2, 4(PC)
 	addiu	T3, SL, X_ASKED
@@ -937,15 +1049,21 @@ fx_mips:
 	lbu	T0, 0(T0)
 	srl	T1, M2, 1
 	subu	ROM_AT, PC, END
-	lw	T2, X_NEAR(SL)
-	addu	ROM_AT, ROM_AT, T1
-	movn	T1, $0, T2			/* outside of the cache the next byte has to wait for it */
-	subu	END, END, T1
+	bnez	FILL, .Lask_early
+	 addu	ROM_AT, ROM_AT, T1
+	next
+	 sb	T0, FX_BUFFER(FX)
+.Lask_early:
+	early	TO
+	subu	ROM_AT, ROM_AT, TO
+	sltu	AT, PC, FILL
+	movz	T1, $0, AT
+	subu	END, END, T1			/* the next byte of the program has to wait for it */
 	next
 	 sb	T0, FX_BUFFER(FX)
 .Ldo_romb:
 	one_value T0, lbu
-	until	ROM_AT
+	wait_for ROM_AT
 	lw	T1, X_BANKS(SL)
 	sb	T0, FX_ROMBR(FX)
 	andi	T0, T0, 0x7f
@@ -960,7 +1078,7 @@ fx_mips:
 	lbu	T2, D(PC)
 	behind
 	addu	T2, T2, FX
-	until	ROM_AT
+	wait_for ROM_AT
 	lbu	T0, FX_BUFFER(FX)
 	next
 	 sh	T0, 0(T2)
@@ -968,20 +1086,20 @@ fx_mips:
 	lbu	T2, D(PC)
 	behind
 	addu	T2, T2, FX
-	until	ROM_AT
+	wait_for ROM_AT
 	lb	T0, FX_BUFFER(FX)
 	next
 	 sh	T0, 0(T2)
 .Ldo_getbh:
 	one_value T0, lbu
-	until	ROM_AT
+	wait_for ROM_AT
 	lbu	T1, FX_BUFFER(FX)
 	ins	T0, T1, 8, 8
 	next
 	 sh	T0, 0(T2)
 .Ldo_getbl:
 	one_value T0
-	until	ROM_AT
+	wait_for ROM_AT
 	lbu	T1, FX_BUFFER(FX)
 	ins	T0, T1, 0, 8
 	next
@@ -995,7 +1113,7 @@ fx_mips:
 	bnez	T0, .Lcall
 	 li	$4, DO_getc
 	behind
-	until	ROM_AT
+	wait_for ROM_AT
 	lbu	T0, FX_BUFFER(FX)
 	next
 	 sb	T0, FX_COLR(FX)
@@ -1106,13 +1224,15 @@ fx_mips:
 	lw	T3, X_RAM_MASK(SL)
 	addu	T2, T2, T1
 	lw	T1, X_RAM(SL)
-	and	T2, T2, T3
+	bnez	FILL, .Lrow_early
+	 and	T2, T2, T3
 	until	RAM_AT
+	subu	RAM_AT, PC, END
+.Lrow_it:
 	lbu	T5, FX_DRAWN(FX)
 	lw	T0, FX_DOTS(FX)
 	addu	T2, T2, T1
 	mul	T3, T4, M2
-	subu	RAM_AT, PC, END
 	sb	$0, FX_DRAWN(FX)
 	sw	$0, FX_DOTS(FX)
 	li	AT, 255
@@ -1135,6 +1255,12 @@ fx_mips:
 .Lrow_done:
 	jr	$31
 	 nop
+.Lrow_early:
+	real_time
+	until	RAM_AT
+	subu	RAM_AT, PC, END
+	b	.Lrow_it
+	 not_real
 .macro row_part at				/* the dots that were not drawn stay */
 	lhu	AT, \at(T2)
 	and	AT, AT, T5
