@@ -316,15 +316,15 @@ What it costs, from the model, not measured on a console; ms a picture, mean of 
 | | the chip | all fast parts together |
 |---|--:|--:|
 | Star Fox, first flight (from picture 4500) | 4.4, 19.6 with the simple version | 33.7 |
-| Star Fox, the tunnel at the start (from 2500) | 5.8 | 21.4 |
-| Star Fox, black screen while a level loads (from 3500) | 2.8 | 37.6 |
-| Star Fox, the map (from 1500) | 3.8 | 12.6 |
+| Star Fox, the tunnel at the start (from 2500) | 5.8 | 21.3 |
+| Star Fox, black screen while a level loads (from 3500) | 2.8 | 36.1 |
+| Star Fox, the map (from 1500) | 3.8 | 12.7 |
 | Star Fox, choice of the buttons (from 800) | 2.1 | 16.1 |
-| Yoshi's Island, first level (from 4500) | 4.9, 11.4 with the simple version | 24.2 |
-| Yoshi's Island, a sign in the first level (from 3500) | 2.2 | 19.5 |
-| Yoshi's Island, story, 3 places (from 800, 1500, 2500) | 4.4 to 6.1 | 23.0 to 26.6 |
+| Yoshi's Island, first level (from 4500) | 4.9, 11.4 with the simple version | 24.1 |
+| Yoshi's Island, a sign in the first level (from 3500) | 2.2 | 19.4 |
+| Yoshi's Island, story, 3 places (from 800, 1500, 2500) | 4.4 to 6.1 | 23.1 to 26.8 |
 
-**So both games are far too slow still**: nine of the ten are above the mark of 14 ms, and a picture has 16.7. The present core needs about 10 ms in the flight and 8 to 9 in the level ([docs/snes-lessons.md](../../docs/snes-lessons.md)). The chip is the smaller part of it. In the flight the painter takes 15 ms: it still does mode 2, in which each column has an offset of its own, line by line. In Yoshi's Island the 65816 takes 9 to 14 ms, with HDMA in every line. The black screen is what issue 140 is about. And `places.txt` was made before the chip was there: more than half of the chip's own time is misses of the caches.
+**So both games are far too slow still**: nine of the ten are above the mark of 14 ms, and a picture has 16.7. The present core needs about 10 ms in the flight and 8 to 9 in the level ([docs/snes-lessons.md](../../docs/snes-lessons.md)). The chip is the smaller part of it. In the flight the painter takes 15 ms: it still does mode 2, in which each column has an offset of its own, line by line. In Yoshi's Island the 65816 takes 8 to 14 ms, with HDMA in every line. The black screen is what issue 140 is about. And `places.txt` was made before the chip was there: more than half of the chip's own time is misses of the caches.
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
