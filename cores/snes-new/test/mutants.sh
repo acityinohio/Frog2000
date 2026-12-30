@@ -9,7 +9,8 @@
 # test/painter.sh those in the fast painter, named pnt-..., test/both.sh those in the fast sound, named snd-..., and
 # test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (200 programs).
 # test/chips.c must find those in the connection of a special chip, named chip-..., and test/programs.sh with a chip those
-# in the fast processor beside a chip, named chp-...  Those in the DSP-1, named dsp1-..., stand in test/dsp1.sh.
+# in the fast processor beside a chip, named chp-..., and test/sa1.sh those beside the SA-1, which runs ahead, named
+# sa1-... (60 programs).  Those in the DSP-1, named dsp1-..., stand in test/dsp1.sh.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -43,8 +44,15 @@ one() {		# NAME FILE SED-COMMAND
 	esac
 	case $1 in prg-*|chp-*)
 		case $1 in chp-*) c=1 s=$T/simple-chip ;; *) c="" s=$T/simple ;; esac
-		case $1 in *-ends-the-picture) from=5001 ;; *-and-something-waits) from=401 ;; *) from=1 ;; esac
-		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 300 sh "$HERE/test/programs.sh" 200 $from > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		case $1 in *-ends-the-picture) from=5001 ;; *) from=1 ;; esac
+		if CHIP=$c NEWCORE=$d OUT=$d JOBS=1 FIRST=1 SIMPLE=$s timeout 600 sh "$HERE/test/programs.sh" 200 $from > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
+		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
+		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
+		return 0 ;;
+	esac
+	case $1 in sa1-*)
+		cp -r "$HERE/chips" "$d"
+		if NEWCORE=$d OUT=$d JOBS=1 FIRST=1 PART=programs timeout 400 sh "$HERE/test/sa1.sh" 60 > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
 		if ! grep -q "WRONG" "$d/log"; then echo "$1: does not run"; return 1; fi
 		echo "$1: found ($(grep -m 1 "WRONG" "$d/log" | cut -c1-80))"
 		return 0 ;;
@@ -457,7 +465,7 @@ try asm-battery-does-not-repeat $H 's/page_mask\[i\] == 0x1fff \&\& //'
 try asm-stops-too-late $H 's/^#define LONGEST 85/#define LONGEST 30/; s/quiet(\(.*\)) - LONGEST/quiet(\1) - 30/'
 try asm-does-not-see-hdma $H 's/if (sn.hdmaen \&\& hdma_active())$/if (0)/'
 try asm-does-not-see-irq $H 's/if (irq \&\& sn.irq_h >= 0/if (irq \&\& sn.irq_h >= 3000/'
-try asm-irq-one-line-late $H 's/v = sn.vtime + late;/v = sn.vtime + 1;/'
+try asm-irq-one-line-late $H 's/ ? 0 : sn.vtime + late;/ ? 0 : sn.vtime + 1;/'
 try asm-forgets-the-refresh $H 's/ - 40 \* (lines + (h >= 532) - (sn.h >= sn.refresh))//'
 try asm-multiplies-later $H 's/return !sn.math_left \&\& nothing_waits_but_math();/return nothing_waits_but_math();/'
 try asm-ports-take-no-time $H 's/^			left -= (int32_t)(rd_page/			left -= 0 * (int32_t)(rd_page/'
@@ -486,10 +494,9 @@ try chp-silent-only-one-of-the-places round.c 's/while (k < dry->n \&\& dry->use
 try chp-silent-for-ever $H 's/^		n = n < round ? 0 : (int32_t)chip->silent.*/		;/'
 try chp-silent-and-the-sound-runs-ahead $H 's/apu_silent((uint32_t)least(most, n))/apu_silent(100000)/'
 try chp-silent-over-the-moment $H 's/^		left = (nothing_waits() ? quiet(allowed) : 0) - LONGEST;/		left = (nothing_waits() ? quiet_but(allowed, 0) : 0) - LONGEST;/'
-try chp-silent-and-the-sound-ends-it-before $H 's/if (chip_said.sound || /if (/'
-try chp-silent-and-something-waits $H 's/if (chip_said.sound || !nothing_waits())/if (chip_said.sound)/'
+try chp-silent-and-the-sound-ends-it-before $H 's/(cpu_rounds.sound || (cpu_rounds.open \&\& hdma_active()))/(cpu_rounds.open \&\& hdma_active())/'
 try chp-round-with-a-moment-for-interrupts round.c 's/^		if ((now.p ^ c->p) \& FI).*/		if (0)/'
-try chp-round-chip-takes-no-time round.c 's/^			took += a \& 0x400000 .*/			;/'
+try chp-round-chip-takes-no-time round.c 's/^			cycle(a \& 0x400000 .*/			;/'
 try prg-one-round-too-many $H 's/return most < round ? 0 : most - most % round;/return most < round ? 0 : most - most % round + round;/'
 try prg-rounds-without-the-refresh $H 's/most = least(most, n - 40 \* (.*/most = least(most, n);/'
 try prg-the-port-has-changed-already $H 's/if (sound ? got\[0\] != sn.apu.out\[a \& 3\] :/if (sound ? 0 :/'
@@ -510,7 +517,7 @@ try prg-round-does-not-look-at-the-flags round.c 's/now.db == c->db \&\& now.p =
 try prg-round-does-not-look-at-x round.c 's/ \&\& now.x == c->x / /'
 try prg-round-may-write round.c 's/if (p \&\& p\[a \& at->mask\[a >> 13\]\] == v)/if (p)/'
 try prg-round-may-ask-where-the-beam-is round.c "s/o == 0x4210 \&\& !sn.nmi_flag/(o \& ~3u) == 0x4210/"
-try prg-round-idle-cycles-are-free round.c 's/((void)(took += 6))/((void)0)/'
+try prg-round-idle-cycles-are-free round.c 's/^#define BUS_IDLE() .*/#define BUS_IDLE() ((void)0)/'
 try prg-round-with-the-ports-of-before $H 's/^	apu_read(0);$/	;/'
 try prg-wai-costs-nothing-more round.c 's/took += 12;/;/'
 try prg-wai-until-the-sound-changes-late $H 's/catch_up(rounds(round, SOUND | THE_CHIP));/catch_up(rounds(round, THE_CHIP));/'
@@ -533,6 +540,27 @@ try prg-hdma-and-a-shorter-pointer $H '/^	case 0xa7: case 0xb7:/,/^	}/s/^		n\[k+
 try prg-port-takes-longer $H '/^static int sound_port/,/^}/s/6/8/'
 try prg-hdma-ends-the-picture $H 's/sn.v + 2 >= 225/sn.v + 2 >= (int)vblank_line()/'
 try prg-hdma-between-and-an-interrupt $H 's/^	    (sn.nmitimen \& 0x30 \&\& .* || !(on = hdma_active())/	    !(on = hdma_active())/'
+# loops that wait while HDMA comes in every line: hdma_waits()
+L='/^static int hdma_waits/,/^}/'
+try chp-lines-over-the-moment $H "$L"'s/^\(	if (sn.chip_waits\))/\1 \&\& 0)/; '"$L"'s/ || (sn.chip_waits \&\& (int32_t)(sn.chip_at - sn.clock) < 3 \* 1364)//'
+try chp-lines-and-the-chip-has-an-answer $H "$L"'s/lines = least(lines, (int32_t)chip->silent(\(.*\)) \/ 1364 - 2);/chip->silent(\1);/'
+try chp-lines-and-nobody-asks-the-chip $H "$L"'s/^	if (chip_said.n)/	if (0)/'
+try prg-lines-and-the-sound-has-an-answer $H "$L"'s/^	if (r->sound).*/	if (0)/'
+try prg-lines-over-the-end-of-the-picture $H "$L"'s/vblank_line() - 3 - sn.v/vblank_line() + 2 - sn.v/'
+try prg-lines-over-an-interrupt $H "$L"'s/sn.vtime - 3 - sn.v/sn.vtime + 2 - sn.v/'
+try prg-lines-with-an-interrupt-in-each $H "$L"'s/^		if (!(sn.nmitimen \& 0x20) || /		if (/'
+try prg-lines-hdma-to-any-port $H 's/\[3\] > 0x32 :/[3] > 0x3f :/'
+try prg-lines-hdma-has-another-cycle $H "$L"'s/bus_free(r->cycle\[i\]);/bus_free(r->cycle[0]);/'
+try prg-lines-a-cycle-less-in-each $H "$L"'s/for (; i < r->n; i++)/while (++i < r->n)/'
+try prg-lines-more-than-whole-rounds $H "$L"'s/catch_up(n - n % round);/catch_up(n);/'
+try prg-lines-the-bus-is-as-ever $H "$L"'s/^		if (r->open) {/		if (0) {/'
+try prg-lines-a-byte-of-hdma-before-an-idle-cycle $H "$L"'s/ \&\& i + 1 + r->idles >= r->open)/ \&\& i + 1 == r->open)/'
+try prg-lines-and-the-assembly-does-the-idle-cycle $H "$L"'s/^				return 0;	.*/				break;/'
+try prg-lines-late-interrupt-of-the-last-one $H "$L"'s/ || (!sn.v \&\& sn.irq_h > 1350)//'
+try prg-lines-with-long-rounds $H "$L"'s/ || round > 700//'
+try prg-lines-until-the-bus-or-the-sound $H "$L"'s/ || (r->sound != 0) + (r->open != 0) + (chip_said.n != 0) > 1//'
+try sa1-lines-hdma-finds-what-is-done-in-advance $H "$L"'s/ || (chip_said.n \&\& !hdma_apart(hdma_active()))//'
+try sa1-rounds-ended-by-a-byte-of-hdma $H 's/ || (cpu_rounds.open \&\& hdma_active())//'
 try prg-speed-of-the-pages-stays machine.c 's/^			cpu_clocks();/			;/'
 try prg-hdma-does-not-wait-for-its-clock machine.c '/the usual one: a line with HDMA/,/hdma_line(on);/s/pass((int32_t)(8 - (sn.clock \& 7)));/;/'
 try prg-hdma-at-once-to-one-port machine.c 's/ppu_write((unsigned)d->port + o\[k\], from\[i\]\[k\]);/ppu_write(d->port, from[i][k]);/'

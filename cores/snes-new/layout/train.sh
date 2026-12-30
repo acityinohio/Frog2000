@@ -29,6 +29,7 @@ python3 "$SRC/cpu_mips.py" "$T/cpu_mips_regs.h" $BEGIN > "$T/cpu_mips.S"
 # the same code as build.sh, and the core for this computer, which gets to picture AT faster
 F="$(core_flags O2) -w -DPR_CORE=\"snes-new\" -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND $I"
 for f in $C "$SRC/round.c"; do X=$X sh "$HERE/cc.sh" "$T/o/$(basename "$f" .c).o" "$f" $F & done
+for f in "$SRC"/chips/*.S; do [ ! -f "$f" ] || "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" .S)_S.o" & done
 for f in "$SRC/painter_mips.S" "$T/cpu_mips.S" $RUN; do "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" | sed 's/\.[cS]$//').o" & done
 gcc -O2 -w '-DPR_CORE="snes-new"' -DPAINTER -DFAST_SOUND $I $W -o "$T/fast-forward" $RUN $C -lm &
 gcc -O2 -o "$T/place" "$HERE/place.c" -lm &

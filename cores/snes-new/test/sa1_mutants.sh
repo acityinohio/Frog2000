@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: MIT
 #
 # test/sa1_mutants.sh [WORD...]: small mistakes in a copy of chips/; test/sa1.sh must find each of them.  Those named fast-...
-# are in what only the fast core does; random programs on the console's processor must find them (60 of them), and that
-# needs the toolchain and qemu; without them they are left out.  WORD: only mistakes with one of these in their name.
-# HOST=1: without those.
+# are in what only the fast core does; random programs on the console's processor must find them (60 of them, or 240 more),
+# and that needs the toolchain and qemu; without them they are left out.  WORD: only mistakes with one of these in their
+# name.  HOST=1: without those.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); TOP=$(cd "$HERE/../.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 ONLY=$*; P=$(nproc); n=0; all=0
@@ -22,12 +22,16 @@ if text.count(old) == 1: open(name, "w").write(text.replace(old, new))
 ' "$d/chips/$file" "$2" "$3"
 	fi
 	if cmp -s "$d/chips/$file" "$HERE/chips/$file"; then echo "$1: the mistake was not made"; return 1; fi
-	ok=0
-	NEWCORE=$d OUT=$d PART=$part JOBS=1 FIRST=1 SIMPLE=$T/none/sa1/simple OBJ=$T/none/sa1/o CFLAGS="-O1 -w" \
-		timeout 400 sh "$HERE/test/sa1.sh" 60 > "$d/log" 2>&1 || ok=$?
+	for from in 1 61; do			# some cases are rare in the programs: 240 more then
+		ok=0 many=60 most=400
+		[ $from = 1 ] || many=240 most=1200
+		NEWCORE=$d OUT=$d PART=$part JOBS=1 FIRST=1 SIMPLE=$T/none/sa1/simple OBJ=$T/none/sa1/o CFLAGS="-O1 -w" \
+			timeout $most sh "$HERE/test/sa1.sh" $many $from > "$d/log" 2>&1 || ok=$?
+		[ $ok = 0 ] && [ $part = programs ] || break
+	done
 	if grep -q "error:\|does not build" "$d/log"; then echo "$1: does not build"; return 1; fi
 	if [ $ok = 0 ]; then echo "$1: NOT FOUND"; return 1; fi
-	if [ $ok = 124 ]; then echo "$1: no answer in 400 seconds"; return 1; fi
+	if [ $ok = 124 ]; then echo "$1: it took too long"; return 1; fi
 	echo "$1: found ($( (grep -m 1 WRONG "$d/log" || echo "  it stops with $ok") | sed 's/^ *WRONG //; s/^ *//' | cut -c1-90))"
 	rm -rf "$d"
 }
@@ -52,7 +56,7 @@ try internal-memory-unprotected 's/if (may >> (o >> 8) & 1)/if (may)/'
 try pixels-highest-first 's/>> 4 \* (at & 1) & 15;/>> 4 * (~at \& 1) \& 15;/'
 try pixel-write-both 's/& ~mask) | ((unsigned)v/\& 0) | ((unsigned)v/'
 try window-without-its-number 's/(REG(0x2225) & 0x7f) << 13/(REG(0x2225) \& 0x07) << 13/'
-try window-of-the-console 's/return bw_read((uint32_t)(REG(0x2224) & 31)/return bw_read((uint32_t)(REG(0x2225) \& 31)/'
+try window-of-the-console 's/ ? bw_read((uint32_t)(REG(0x2224) & 31)/ ? bw_read((uint32_t)(REG(0x2225) \& 31)/'
 # time
 try bwram-as-fast-as-rom 's/SLOW = 15,/SLOW = 8,/'
 try idle-cycle 's/IDLE = 6,/IDLE = 8,/'
@@ -230,6 +234,7 @@ try fast-chip-window-protection 's/case 0x2228: fast_map(0x006000, 0xbf7fff); fa
 try fast-chip-banks 's/^\tfast_map(0xc00000 + (k << 20), 0xcfffff + (k << 20));$/\t;/'
 try fast-chip-banks-below 's/^\tfast_map(k, k + 0x1fffff);$/\t;/'
 try fast-chip-state 's/^\t\tmemcpy(s1.iram, IRAM, sizeof(s1.iram));$/\t\t;/'
+try fast-chip-nothing-there-is-an-answer 's/ : cart.sram_size ? bw_read(a \& 0x3ffff, 0) : -1;/ : bw_read(a \& 0x3ffff, sn.mdr);/; s/return cart.sram_size ? bw_read(\(.*\), 0) : -1;/return bw_read(\1, sn.mdr);/'
 try fast-registers-not-home 's/^\t\traw_get(\&st, \&s1.cpu);$/\t\t;/'
 try fast-irq-flag 's/(live ? (int)st.ifl : s1.cpu.p) \& FI/s1.cpu.p \& FI/'
 try fast-decimal 's/!st.pcb || st.ifl \& FD || /!st.pcb || /'
