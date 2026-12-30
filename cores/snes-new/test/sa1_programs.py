@@ -304,7 +304,9 @@ pieces = often + kinds + [k for k in rnd.sample(kinds, 3) for _ in range(20)] + 
 for _ in range(some(25, 60)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); own_note(c)
-c.width(1, 1); c.put(0x2209, 0x80 | way); c.put(0x222a, 0xff); c.put(0x2227, 0x80); c.abs(0x4c, 'again')
+c.width(1, 1); c.put(0x2209, 0x80 | way); c.put(0x222a, 0xff); c.put(0x2227, 0x80)
+c.put(0x2225, 1); c.width(0, 0); c(0x8b, 0xa9, 0x1f, 0, 0xa2, 0, 0x40, 0xa0, 0xf0, 0x7f, 0x54, 0, 0xc1, 0xab); c.width(1, 1); c.put(0x2225, 0)      # over the end of the window
+c.abs(0x4c, 'again')
 for s in subs:
     c.label(s); c.width(1, 1); quick(c); c.width(1, 1); own(c, 0xad, 0x30); c(0x60)
 chip_code = c.done()
