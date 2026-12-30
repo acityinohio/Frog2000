@@ -26,7 +26,7 @@ frames are too coarse a sieve, two versions run in lockstep and are compared aft
 instruction.
 
 Wanted differences are few, and the gates know each of them: sound in mono (Game Boy, Genesis, Master System, Game Gear), 32 kHz (NES), the
-missing splash of gpSP and its sound clock, and in the Super NES core the Cx4 chip and one test program's
+missing splash of gpSP, its sound clock and the faults that we repaired in it, and in the Super NES core the Cx4 chip and one test program's
 picture. The core's README has them.
 
 Every core also has to pass the check for forbidden instructions, and code that is made at run time (gpSP, the

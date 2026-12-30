@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/cart1mib.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0011: a 1 MiB ROM is not repeated either.
+
+--- a/gba_memory.c
++++ b/gba_memory.c
+@@ -2504,8 +2504,6 @@
+ static void map_gamepak_open_bus(u32 rom_blocks)
+ {
+   u32 i, j;
+-  if (rom_blocks == 32)
+-    return;
+   for (i = 0; i < 4; i++)
+     for (j = 0; j < 32 * 1024; j += 2)
+       address16(gamepak_open_bus[i], j) = eswap16((u16)((i << 14) + (j >> 1)));

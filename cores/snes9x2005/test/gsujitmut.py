@@ -62,7 +62,7 @@ M['fillbytes'] = ('the translator takes any loop of four with INC R1 in the dela
 GEN = {
     'span_dith': 'dither parity ignored', 'span_trans': 'transparency test dropped', 'span_r1': 'R1 one short at the end',
     'span_r12': 'R12 not written', 'span_flags': 'Z not written', 'span_budget': 'the budget may end inside a span',
-    'span_xwrap': 'X past 255 not refused', 'span_row': 'a row off the screen not refused', 'span_mode': 'other colour modes not refused',
+    'span_xwrap': 'X past 255 not refused', 'span_row': 'a row off the screen not refused (survives: PLOT draws such a row, too, at the same place)', 'span_mode': 'other colour modes not refused',
     'span_r13': 'R13 not compared with the loop (bit 16)', 'span_last': 'the last cell is written whole',
     'span_ram': 'code in GSU RAM not refused', 'span_shape': 'the code bytes behind the first not compared',
     'fill_wrap': 'no 64 KiB wrap', 'fill_last': 'last-address register not written', 'fill_odd': 'odd addresses not refused',
@@ -84,12 +84,12 @@ def diff(name, a, b):
 
 def gen_mutant(n, out, cache={}):
     here = os.path.dirname(os.path.abspath(__file__))
-    g = os.environ.get('GSUDIR') or os.path.join(here, '../../../../cores/snes9x2005/gen/gsu')
+    g = os.environ.get('GSUDIR') or os.path.join(here, '../gen/gsu')
 
     def run(m):
         d = os.path.join(out, 'gen-' + (m or 'base')); os.makedirs(d, exist_ok=True)
         subprocess.run([sys.executable, '-B', g + '/gen_gsu.py', '--src', os.environ['DEPS'] + '/snes9x2005/source/fxinst.c', '--out', d, '--compact', '--jit',
-                        *(['--mut', m] if m else []), '--prof', g + '/prof_starfox.txt', g + '/prof_yoshi.txt'], check=True, stdout=subprocess.DEVNULL)
+                        *(['--mut', m] if m else []), '--prof', g + '/prof_sfx1.txt', g + '/prof_sfx2.txt'], check=True, stdout=subprocess.DEVNULL)
         return open(d + '/gsu_core.S').read()
     if not cache:
         cache['base'] = run(None)

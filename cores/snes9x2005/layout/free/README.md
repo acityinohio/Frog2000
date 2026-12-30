@@ -87,6 +87,12 @@ HDMA, packed pictures, a script, music with 8 voices and echo. Sixteen scenes, `
 windows, two caves, two battles, two action games, two with the SA-1 at work, two DSP-1 roads in mode 7, two with polygons and two with
 turned pictures by the Super FX. The two weak scenes `tchou-play` (paused) and `hshoot` (game over) got other buttons.
 
+All numbers of this page are from before issue 126. Since then the programs of these scenes keep to the hardware descriptions: the 65816
+waits in work RAM while the Super FX has the cartridge, the SA-1's memories are opened first, the DSP-1 is asked before every command and
+every word. And all sixteen show the same row of pictures on a slower machine, only each picture for longer. They cost as many instructions
+as before (within 2.1 %; counted in qemu), so the next training should go the same way. Nobody has trained with them yet, and the shipped
+order stays.
+
 Compared on 113 other scenes of 45 commercial games (the 97 are not kept anywhere; these were made with a fixed script of buttons), 300
 frames each, only the instruction cache (`measure.sh`), so **model, not measured on a console**. Milliseconds a frame lost against the
 shipped order by a new order from nothing (`MOVE=scratch`), mean of all runs, and the lowest and highest mean of a run:

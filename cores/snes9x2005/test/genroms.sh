@@ -13,8 +13,9 @@
 #   gen/dmaedge-vN     dmaedge.py 0-2: $420B DMA that ends a frame
 #   gen/spcsync-vN     spcsync.py 0-7,16-23: SPC700 catch-up sync probes
 #   gen/spcfuzz-sNvV   spcfuzz.py seeds 1-6 x variants 0-3, seeds 1-3 x 4-5
-#   gen/<kind>         mkstaterom.py dsp1state gsustate gsuslice gsuprefix
-#                      spckeyon, mksramexec.py sramexec (save-state ROMs)
+#   gen/<kind>         mkstaterom.py dsp1state dsp1raster gsustate gsuslice
+#                      gsuprefix gsustale spckeyon, mksramexec.py sramexec
+#                      (save-state ROMs)
 #   gen/speedhack      speedhack.py: the $42/$DB speed-hack opcodes Snes9x
 #                      patches into SMW, Yoshi's Island and SMAS+W (memmap.c)
 #   gen/flushdefer-vN  flushdefer.py 0-5: window writes deferred by patch 0009,
@@ -26,7 +27,7 @@
 #   gen/vramdma-vN     vramdma.py 0-3: general DMA to VRAM (patches 0013, 0020)
 #   gen/waitloop-vN    waitloop.py 0-22: waiting loops and what ends them (patch
 #                      0033)
-# 118 ROMs (GEN_ROMS in gengate.sh).  Deterministic: the same generators give
+# 120 ROMs (GEN_ROMS in gengate.sh).  Deterministic: the same generators give
 # the same bytes.  Not in the repo.
 #
 # Safe to run concurrently (gengate.sh runs it every time): generation is
@@ -70,7 +71,7 @@ done; done
 for s in 1 2 3; do for v in 4 5; do
 	py "$T/spcfuzz.py" "$W/spcfuzz-s${s}v$v.sfc" $s --variant $v; add spcfuzz-s${s}v$v
 done; done
-for k in dsp1state gsustate gsuslice gsuprefix spckeyon; do py "$T/mkstaterom.py" $k "$W/$k.sfc"; add $k; done
+for k in dsp1state dsp1raster gsustate gsuslice gsuprefix gsustale spckeyon; do py "$T/mkstaterom.py" $k "$W/$k.sfc"; add $k; done
 py "$T/mksramexec.py" "$W/sramexec.sfc"; add sramexec
 py "$T/speedhack.py" "$W/speedhack.sfc"; add speedhack
 for v in 0 1 2 3 4 5; do py "$T/flushdefer.py" "$W/flushdefer-v$v.sfc" --variant $v; add flushdefer-v$v; done

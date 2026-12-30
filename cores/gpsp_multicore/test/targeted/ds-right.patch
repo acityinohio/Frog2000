@@ -1,0 +1,19 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/dsound.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0012: the line is missing where only the right side plays.
+
+--- a/sound.c
++++ b/sound.c
+@@ -112,8 +112,7 @@
+         while(fifo_fractional <= 0xFFFFFF)
+         {
+ #if defined(SF2000) && defined(FROGOS_DIRECT_SOUND)
+-           s16 dest_sample = frogos_ds_mix(current_sample, next_sample,
+-              fifo_fractional);
++           s16 dest_sample = next_sample;
+ #elif defined(SF2000)
+            s16 dest_sample = current_sample + 
+               ((next_sample - current_sample) * (fifo_fractional >> 16)) >> 8;

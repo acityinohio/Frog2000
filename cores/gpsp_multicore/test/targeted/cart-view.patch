@@ -1,0 +1,18 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/cartend.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0011: region 0Ch is forgotten.
+
+--- a/gba_memory.c
++++ b/gba_memory.c
+@@ -2513,8 +2513,6 @@
+   {
+     memory_map_read[(0x8000000 / (32 * 1024)) + i] = gamepak_open_bus[i & 3];
+     memory_map_read[(0xA000000 / (32 * 1024)) + i] = gamepak_open_bus[i & 3];
+-    if (i < 512)
+-      memory_map_read[(0xC000000 / (32 * 1024)) + i] = gamepak_open_bus[i & 3];
+   }
+ }
+ #else
