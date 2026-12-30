@@ -516,7 +516,7 @@ try prg-number-any-comparison $R 's/r != v || ((d >> top \& 1) << 1 | !d | (v >=
 try prg-round-does-not-look-at-the-flags round.c 's/ \&\& now->p == c->p / /'
 try prg-round-does-not-look-at-x round.c 's/ \&\& now->x == c->x / /'
 try prg-round-may-write round.c 's/if (p \&\& p\[a \& at->mask\[a >> 13\]\] == v)/if (p)/'
-try prg-round-may-ask-where-the-beam-is round.c "s/o == 0x4210 \&\& !sn.nmi_flag/(o \& ~3u) == 0x4210/"
+try prg-round-may-ask-where-the-beam-is-4212 round.c "s/o == 0x4210 \&\& !sn.nmi_flag/(o \& ~3u) == 0x4210/"
 try prg-round-idle-cycles-are-free round.c 's/^#define BUS_IDLE() .*/#define BUS_IDLE() ((void)0)/'
 try prg-round-with-the-ports-of-before $H 's/^	apu_read(0);$/	;/'
 try prg-wai-costs-nothing-more round.c 's/took += 12;/;/'

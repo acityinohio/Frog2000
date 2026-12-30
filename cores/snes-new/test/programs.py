@@ -223,8 +223,8 @@ def ask_more():                         # the same loops with something else in 
         if chip and k == 2: port = 0x6001; put(0x6003, 0); put(0x6001, rnd.randint(1, 255))
         elif chip: port = 0x6000; put(0x6003, rnd.choice([0, 128])); put(0x6001, rnd.randint(1, 255))
         c.a16(0xad, port); c.a24(0x8f, SHOWN); c.label(l)
-        top = rnd.random() < .7     # only its top bit: then nothing remembers what the bus filled in
-        def over(no, yes, to): c.a16(0xad if top else 0x2c, 0x4212); c(*[0x29, 0x80] * top); c.rel(yes if top else no, to)
+        t = rnd.random(); top = t < .7; line = t < .3   # one bit of it alone: then nothing remembers what the bus filled in
+        def over(no, yes, to): c.a24(0xaf, 0x4212) if line else c.a16(0xad if top else 0x2c, 0x4212); c(*[0x29, 0x40 if line else 0x80] * top); c.rel(yes if top else no, to)
         if rnd.random() < .7: over(0x30, 0xd0, 'k%d' % l); slow(rnd.randint(0, 5)); c.a16(0xad, port); c.a16(0xcd, SHOWN); c.rel(0xf0, l)
         else: c.a16(0xad, port); c.a16(0xcd, SHOWN); c.rel(0xd0, 'k%d' % l); slow(rnd.randint(0, 5)); over(0x10, 0xf0, l)
         c.label('k%d' % l); return
