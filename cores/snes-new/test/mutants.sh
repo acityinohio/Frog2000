@@ -9,7 +9,7 @@
 # test/painter.sh those in the fast painter, named pnt-..., test/both.sh those in the fast sound, named snd-..., and
 # test/programs.sh those in the shortcuts past loops that wait and the like, named prg-... (50 programs).
 # test/chips.c must find those in the connection of a special chip, named chip-..., and test/programs.sh with a chip those
-# in the fast processor beside a chip, named chp-...
+# in the fast processor beside a chip, named chp-...  Those in the DSP-1, named dsp1-..., stand in test/dsp1.sh.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -557,5 +557,6 @@ if [ $# -gt 0 ]; then
 	past
 	gate gate-battery-only-8-kib cart.c 's/(bank & 15) << 15 | o)/(bank \& 15) << 15 | (o \& 0x1fff))/'
 fi
+MUTANTS=1 sh "$HERE/test/dsp1.sh" "$ONLY" || touch "$T/bad"
 if [ -e "$T/bad" ]; then echo "mutants: not all of $all were found"; exit 1; fi
 echo "mutants: all $all found"

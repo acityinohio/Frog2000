@@ -44,7 +44,7 @@ def run(*cmd):
 def names(d):
     """Of the program in d: address -> file:function.  The same name can be in several files, and layout/ cuts functions
     in pieces, so the list of the linker says which file it is."""
-    at = {int(m[1], 16): m[2] for m in re.finditer(r"^(\w+) [tTwW] ([^$.]\S*)$", run(CROSS + "nm", d + "/run"), re.M)}
+    at = {int(m[1], 16): m[2] for m in re.finditer(r"^(\w+) (?:[tTwW](?= [^$.])|[bB](?= \w+_made_code$)) (\S+)$", run(CROSS + "nm", d + "/run"), re.M)}
     text = re.sub(r"^ (\.text\S*)\n +", r" \1 ", open(d + "/map").read(), flags=re.M)
     for m in re.finditer(r"^ \.text(\S*) +0x(\w+) +0x(\w+) (\S+)\.o$", text, re.M):
         first, size = int(m[2], 16), int(m[3], 16)
@@ -89,6 +89,8 @@ def build(cpu):
     syms = run(CROSS + "nm", "-n", d + "/run")
     with open(d + "/syms", "w") as f:  # the assembly is copied to behind the program
         f.write("".join("%08x t %s\n" % i for i in sorted(names(d).items())) + re.search(r"^(\w+) \w _end$", syms, re.M)[1] + " t in_assembly\n")
+    for m in re.finditer(r"^\w+ [bB] (\w+_made_code)$", syms, re.M):      # what a chip translates lies there
+        part[m[1]] = "chip"
     return cpu, part, re.search(r"^(\w+) \w pr_frame$", syms, re.M)[1]
 
 
