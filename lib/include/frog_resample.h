@@ -13,6 +13,11 @@
  * Frequency response of linear interpolation from 32 kHz: -1 dB at 6 kHz,
  * -2.9 dB at 10 kHz; images 21-34 dB down at 16-22 kHz (beyond the
  * SF2000's speaker).
+ *
+ * A stream of 32 kHz can take a table of weights instead (frog_rs_set_tone):
+ * each output is the sum of eight inputs around it, with the weights of the
+ * nearest of 128 places between two inputs.  frog_tone32 keeps all tones up
+ * to 10 kHz as they are.  tools/tone.py makes the tables.
  */
 #ifndef FROG_RESAMPLE_H
 #define FROG_RESAMPLE_H
@@ -30,6 +35,10 @@ struct frog_rs {
 	int dc;          /* on */
 	int32_t dc_x1;   /* the last folded input before the blocker */
 	int32_t dc_acc;  /* output, Q8 */
+	/* the tone table, and the last eight folded inputs, each twice */
+	const int16_t (*tone)[8];
+	int16_t last[16];
+	unsigned at;
 };
 
 /* 0, or -1 for a zero rate. */
@@ -52,6 +61,11 @@ size_t frog_rs_max_out(const struct frog_rs *r, size_t frames);
  * across pause and resume.  frog_rs_dc_step is the per-sample model.
  */
 void frog_rs_set_dc(struct frog_rs *r, int on);
+/* Eight weights (sum 16384) for each of 128 places; NULL: straight lines.
+ * Set before the first frame, or the last inputs count as silence.  The
+ * output comes three inputs later than with straight lines. */
+void frog_rs_set_tone(struct frog_rs *r, const int16_t (*tone)[8]);
+extern const int16_t frog_tone32[128][8];
 static inline int32_t frog_rs_dc_step(struct frog_rs *r, int32_t x)
 {
 	int32_t acc = r->dc_acc, y;

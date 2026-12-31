@@ -2856,6 +2856,13 @@ static void snd_stats_reset(void)
 	frog_lim_init(&snd_lim);
 }
 
+/* 32 kHz to the driver's rate without losing the high tones (frog_resample.h) */
+static void audio_tone(void)
+{
+	if (host.audio_rate == 32000u && !snd_safe)
+		frog_rs_set_tone(&host.resampler, frog_tone32);
+}
+
 static void audio_stream_setup(unsigned rate)
 {
 	host.audio_sink_rate = rate;
@@ -2865,6 +2872,7 @@ static void audio_stream_setup(unsigned rate)
 	(void)frog_rs_init(&host.resampler, host.audio_rate, rate);
 	/* round 5: the DC blocker (not with L+R); the bench times the same */
 	frog_rs_set_dc(&host.resampler, !snd_safe);
+	audio_tone();
 	frog_ratectl_init(&ratectl, rate, AUDIO_FEEDBACK_INTERVAL, host.fps);
 	host.audio_delay = 0;
 	snd_skip = 0;
@@ -3742,6 +3750,7 @@ static void pause_audio(unsigned resume)
 		host.resampler.dc = keep.dc;
 		host.resampler.dc_x1 = keep.dc_x1;
 		host.resampler.dc_acc = keep.dc_acc;
+		audio_tone();
 	}
 	host.audio_delay = 0;
 	snd_skip = 0;

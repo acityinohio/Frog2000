@@ -62,7 +62,7 @@ SRCS="$HERE/src/frog_hw.c $HERE/src/frog_pad.c $HERE/src/frog_batt.c $HERE/src/f
 $HERE/src/frog_ab.c $HERE/src/frog_sys.c $HERE/src/frog_zip.c $HERE/src/frog_fb.c \
 $HERE/src/frog_image.c $HERE/src/frog_coreopts.c $HERE/src/frog_stb.c $HERE/src/frog_title.c \
 $HERE/src/frog_panel.c $HERE/src/frog_screen.c $HERE/src/frog_gscan.c $HERE/src/frog_follow.c \
-$HERE/src/frog_resample.c $HERE/src/frog_snd.c $HERE/src/frog_tick.c $HERE/src/frog_log.c $HERE/src/frog_soundpick.c $HERE/src/frog_soundpick_clip.c \
+$HERE/src/frog_resample.c $HERE/src/frog_tone.c $HERE/src/frog_snd.c $HERE/src/frog_tick.c $HERE/src/frog_log.c $HERE/src/frog_soundpick.c $HERE/src/frog_soundpick_clip.c \
 $GEN/frog_fonts.c"
 
 # compile_all CC FLAGS OBJDIR LOG SRC...: parallel compile, warnings -> LOG.
