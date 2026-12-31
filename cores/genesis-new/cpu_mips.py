@@ -52,7 +52,8 @@ USE = """
 """
 # the variables, a word each.  Those that are used most lie in the first lines
 VARS = ('lines net last due  stop seen known cy  pcb base size m2  plain rom ram pend  wrote todo hole pc  op ea ra d  regs '
-        'f_in f_out f_where f_undo').split()
+        'f_in f_out f_where f_undo  line_at total in_ram stale  touched alone poll dull  round late near bank_known  bank bus_end reg0 reg1  '
+        'reg10 reg12 next age  bank0 bank1').split()
 OFF = {v.upper(): 4 * i for i, v in enumerate(VARS)}
 OFF['MAP'] = 4 * len(VARS)
 OFF['BAD'] = OFF['MAP'] + 4 * 32
@@ -250,7 +251,7 @@ for sz in 'wbl':
 CONST = ['lui MB,0xe0', 'ori M1,MB,1', 'ori M3,zero,0xfffe', 'lw M2,@M2(TAB)', 'lw RAM,@RAM(TAB)', 'lw BASE,@BASE(TAB)', 'lw SIZE,@SIZE(TAB)']
 # through C, which gives S
 piece('readc', 'lw M2,@F_IN(TAB)',
-      'ccall:', 'sw CY,@CY(TAB)', 'sw PC,@PC(TAB)', 'sw OP,@OP(TAB)', 'sw RA,@RA(TAB)', 'sw D,@D(TAB)', 'jalr M2', '+sw EA,@EA(TAB)',
+      'ccall:', 'sw CY,@CY(TAB)', 'sw PC,@PC(TAB)', 'sw OP,@OP(TAB)', 'sw RA,@RA(TAB)', 'sw D,@D(TAB)', 'sw EA,@EA(TAB)', 'jalr M2', '+move SIZE,TAB',
       'lw t0,@TODO(TAB)', 'lw CY,@CY(TAB)', 'lw PC,@PC(TAB)', 'bnez t0,leave', 'lw OP,@OP(TAB)', 'lw RA,@RA(TAB)', 'lw D,@D(TAB)', 'lw EA,@EA(TAB)',
       'move HA,zero', CONST, 'jr RA')
 # S to EA

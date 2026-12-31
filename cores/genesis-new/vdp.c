@@ -651,6 +651,22 @@ uint32_t vdp_stop(void)
 	return stop;
 }
 
+/* For a fast version, behind vdp_read() of the status at md.clock: until when does it give the same, at least in these bits?  This knows only HB, VB
+ * and the frame interrupt, and does not look further than to the end of the line */
+uint32_t vdp_same(unsigned bits)
+{
+	const uint32_t at = md.clock - v->line_at, set = clock_of[wide()][HB_SET], clear = clock_of[wide()][shape[wide()].hb_clear];
+	uint32_t same = MCLK_LINE;
+
+	if (bits & ~0x8cu)
+		return md.clock;
+	if (bits & 4)
+		same = at < set ? set : at < clear ? clear : MCLK_LINE;
+	if (bits & 0x80 && v->event == FRAME && !md_past(v->next, v->line_at + same))
+		same = v->next - v->line_at;
+	return v->line_at + same;
+}
+
 /* ---------------------------------------------------------------- power, states */
 
 /* registers are 0 (16.1).  The memories hold anything on the console (16.3) */
