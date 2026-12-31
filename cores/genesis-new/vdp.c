@@ -1235,6 +1235,28 @@ uint32_t vdp_stop(void)
 	return now.stop;
 }
 
+/* For a fast version, behind vdp_read() of the status at md.clock: a clock before which it gives the same, at least in
+ * these bits, if nobody writes and no interrupt is taken.  It knows HB, VB and F, and says "now" for all others.
+ * Without HB one answer is enough for a whole picture: a program that waits for VB can wait at once */
+SMALL uint32_t vdp_same(unsigned bits)
+{
+	const unsigned w = wide(), y = v->line;
+	uint32_t line = v->line_at, same;
+	unsigned at = md.clock - line;
+
+	if (bits & ~0x8cu)
+		return md.clock;
+	if (at >= MCLK_LINE) {			/* vdp_read() has seen the next line, but has not gone there */
+		line += MCLK_LINE;
+		at -= MCLK_LINE;
+	}
+	if (bits & 4)				/* 5.6 */
+		same = line + (at < hb_set(w) ? hb_set(w) : at < hb_clear(w) ? hb_clear(w) : MCLK_LINE);
+	else					/* VB is set below the picture, and cleared at the last line (5.5) */
+		same = v->line_at + (y < now.lines ? now.lines - y : y < now.last ? now.last - y : 1u) * MCLK_LINE;
+	return v->event == FRAME && !md_past(v->next, same) ? v->next : same;	/* F */
+}
+
 /* ---------------------------------------------------------------- power, states */
 
 static void plan(unsigned event, unsigned at)

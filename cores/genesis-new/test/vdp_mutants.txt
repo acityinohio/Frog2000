@@ -232,3 +232,13 @@ try no-news-of-an-interrupt-that-is-taken vdp.c '/^void vdp_taken/,/^}/s/^\tvdp_
 try no-news-of-the-new-line-counter vdp.c 's/{ 0, 0xff }, { 0x04 }/{ 0, 0x0f }, { 0x04 }/'
 try no-news-of-a-switch vdp.c 's/{ 0x24, 0x10 }/{ 0x24, 0 }/'
 try no-news-of-a-second-switch vdp.c '/^static SMALL void important_register/,/^}/s/^\t\tif (!md_past(md.clock, v->switched_at))/\t\tif (0)/'
+
+# how long the status stays the same
+try same-status-behind-the-frame-interrupt vdp.c 's/return v->event == FRAME \&\& !md_past(v->next, same) ? v->next : same;/return same;/'
+try same-status-over-an-edge-of-hb vdp.c 's/hb_set(w) : at < hb_clear(w) ? hb_clear(w) : MCLK_LINE)/hb_set(w) : MCLK_LINE)/'
+try same-status-a-clock-too-long vdp.c 's/at < hb_clear(w) ? hb_clear(w) : MCLK_LINE)/at < hb_clear(w) ? hb_clear(w) + 1 : MCLK_LINE)/'
+try same-status-into-the-blank-lines vdp.c 's/(y < now.lines ? now.lines - y : y < now.last/(y < now.lines ? now.lines - y + 1 : y < now.last/'
+try same-status-into-the-last-line vdp.c 's/y < now.last ? now.last - y : 1u)/y < now.last ? now.last - y + 1 : 1u)/'
+try same-status-for-one-line-only vdp.c 's/y < now.lines ? now.lines - y : y < now.last/y < now.lines ? 1u : y < now.last/'
+try same-status-from-the-line-before vdp.c '/^SMALL uint32_t vdp_same/,/^}/s/if (at >= MCLK_LINE) {/if (0) {/'
+try same-status-of-other-bits vdp.c 's/if (bits \& ~0x8cu)/if (0)/'

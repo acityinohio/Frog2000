@@ -239,6 +239,7 @@ void vdp_loaded(void);				/* after a state was loaded */
  * come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough to look there */
 uint32_t vdp_stop(void);
 extern uint8_t vdp_news;
+uint32_t vdp_same(unsigned bits);		/* behind vdp_read() of the status: until when these bits stay */
 /* What vdp.c tells the one who draws (below), in the order in which it happens:
  * - picture_line() for each line once, but for many lines at once if nothing has changed between them: md.vdp.line,
  *   line_at, next, event and lines_left can be those of another line meanwhile, and md_lines is right with the last line;

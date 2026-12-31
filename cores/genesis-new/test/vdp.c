@@ -2210,6 +2210,56 @@ static void stops(void)
 	group("when the 68000 has to look again");
 }
 
+/* the bits of the status that vdp_same() names stay until then */
+static void same_status(void)
+{
+	static const uint8_t some[] = { HB, VB, F, HB | VB, HB | F, VB | F, HB | VB | F };
+	vdp_t before;
+
+	for (unsigned i = 0; i < 6000; i++) {
+		unsigned pal = rnd() & 1, bits = some[rnd() % sizeof(some)], w = rnd() & 1, y, at;
+		uint32_t now_is, same;
+		uint16_t is;
+
+		begin(pal, w ? H40 : H32, rnd() % 8 ? ON : OFF);
+		if (pal && rnd() & 1)
+			reg(1, md.vdp.reg[1] | 8);
+		go(rnd() % 3 ? rnd() % (pal ? 313 : 262) : rnd() & 1 ? md.vdp.lines : pal ? 312 : 261, rnd() % 3420);
+		if (rnd() & 1)
+			md.vdp.vint = 0;
+		if (rnd() & 1)
+			status_word();
+		md.clock += rnd() % 3420;		/* the next line can be due, and need not be seen */
+		is = status_word();
+		now_is = md.clock;
+		same = vdp_same(bits);
+		check("not now", same - now_is - 1 < 313 * 3420, 1);
+		before = md.vdp;
+		for (unsigned k = 0; k < 10; k++) {
+			md.vdp = before;
+			follow();
+			md.clock = k ? now_is + rnd() % (same - now_is) : same - 1;
+			check("the same until then", (status_word() ^ is) & bits, 0);
+		}
+		/* and it does not stop too early: at an edge of HB, and where the picture ends */
+		md.vdp = before;
+		follow();
+		md.clock = same;
+		vdp_to(md.clock);
+		y = md.vdp.line;
+		at = md.clock - md.vdp.line_at;
+		if (bits & HB)
+			check("until HB, F or the line", at == 0 || at == (w ? 788 : 770) ||
+			      ((status_word() ^ is) & HB) != 0, 1);
+		else
+			check("until a line with another VB, or F", y == 0 || y == md.vdp.lines ||
+			      y == (pal ? 312 : 261), 1);
+	}
+	check("nothing of other bits", vdp_same(HB | EMPT) - md.clock, 0);
+	check("nothing of other bits", vdp_same(C) - md.clock, 0);
+	group("how long the status stays the same");
+}
+
 int main(int n, char **v)
 {
 	counters_of_a_line();
@@ -2229,6 +2279,7 @@ int main(int n, char **v)
 	dma_on_the_way();
 	fill_and_copy();
 	small_things();
+	same_status();
 	if (!failed) {			/* the long ones only if the short ones have found nothing */
 		beside(n > 1 ? (unsigned)atoi(v[1]) / 8 : 50);
 		programs(n > 1 ? (unsigned)atoi(v[1]) : 400);
