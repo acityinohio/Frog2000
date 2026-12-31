@@ -216,7 +216,7 @@ static void z80_run(uint32_t clock)
 /* is the Z80 behind the last DMA?  Then it needs to know nothing of them */
 static __attribute__((noinline)) void dma_over(void)
 {
-	if (md_past(md.z80_clock, dma[dmas - 1].to))
+	if (dmas && md_past(md.z80_clock, dma[dmas - 1].to))
 		dmas = 0;
 	z80_tell();
 }

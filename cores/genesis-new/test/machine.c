@@ -638,6 +638,16 @@ static void z80_side(void)
 		bus_taken(md.clock + i * 100, md.clock + i * 100 + 50);
 	check("many of them: the Z80 is brought up", md_past(md.z80_clock, md.clock + 3200), 1);
 	check("not further", md_past(md.clock + 3600, md.z80_clock), 1);
+	/* full, and the Z80 is behind all of them already */
+	start();
+	Z(0x18, 0xfe);
+	for (unsigned i = 0; i < 32; i++)
+		bus_taken(md.clock + i * 100, md.clock + i * 100 + 50);
+	z80_to(md.clock + 4000);
+	t = md.z80_clock;
+	bus_taken(t, t + 700);
+	(void)z80_read(0x8000, 3);
+	check("the next one is the only one", md.z80_clock - t, 700 + 95);
 	group("the Z80's own view");
 }
 
