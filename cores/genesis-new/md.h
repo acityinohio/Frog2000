@@ -1,0 +1,227 @@
+/* SPDX-License-Identifier: MIT
+ *
+ * md.h: the state of the machine and what its parts ask of each other.
+ *
+ * One core for three machines: Genesis (Mega Drive), Master System and Game Gear.  The Genesis has the processor, the
+ * sound chip and most of the picture chip of the other two inside.
+ *
+ * Everything that changes while a game runs is in one block (md) without pointers: a save state is a copy of it.  What
+ * can be computed from the block or from the cartridge lies outside.
+ *
+ * Memory.  The 68000 keeps the upper byte of a word first, our processor the lower one, and it has no instruction that
+ * turns bytes round.  So program, work memory and picture memory of the Genesis are kept as words in OUR order: a word is
+ * read as it is, the byte with the address a lies at a ^ 1, a long word is two words.  DMA is a plain copy this way.
+ * What belongs to the Z80 (its memory, all memory of the two small machines) is kept as plain bytes.
+ *
+ * Time.  There is one clock, the master clock: 53,693,175 Hz with 60 pictures a second, 53,203,424 with 50.  md.clock counts
+ * it since power on and runs over; only differences count (md_past()).  The 68000 has 7 of it for a clock, the Z80 15.
+ *
+ * Sources: facts/machine.md, facts/vdp.md, facts/sms.md, facts/fm.md, which name theirs.
+ * No source of an emulator was read for it.
+ */
+#ifndef MD_H
+#define MD_H
+#include <stdint.h>
+#include "m68k.h"
+#include "z80.h"
+
+enum { MCLK_NTSC = 53693175, MCLK_PAL = 53203424 };
+enum { MCLK_68K = 7, MCLK_Z80 = 15, MCLK_LINE = 3420, MCLK_PSG = 15 * 16, MCLK_FM = 7 * 6 * 24 };
+
+#define SRAM_MOST 0x10000
+#define LINES_MOST 240
+
+/* ---------------------------------------------------------------- the state */
+
+typedef struct {
+	uint16_t data, addr;
+	uint8_t code;
+	uint8_t pad[3];
+} fifo_t;
+
+/* the picture chip */
+typedef struct {
+	uint32_t line_at;		/* md.clock when the present line began */
+	uint32_t next;			/* when something happens next */
+	uint32_t busy;			/* the clock at which the fill or copy under way ends */
+	uint16_t line;			/* since the top of the picture: 0 is the first one shown */
+	uint8_t event;			/* what happens at next */
+	uint8_t frame_done;		/* the last line of the picture is drawn */
+	uint8_t reg[24];
+	uint16_t addr;			/* where the ports read and write */
+	uint8_t code;			/* CD5-0 */
+	uint8_t half;			/* the first word of a command is there */
+	uint8_t hint, vint;		/* interrupts that wait */
+	uint8_t lines_left;		/* the counter of the line interrupt */
+	uint8_t field;			/* interlace: 1 in the second picture of two */
+	uint8_t over, hit;		/* sprites: too many, two on one dot; until the status is read */
+	uint8_t fifo_at, fifo_n;	/* the oldest entry, how many */
+	uint16_t ahead;			/* the word that was read in advance */
+	uint32_t fifo_next;		/* md.clock when the oldest entry gets its place */
+	uint8_t fill;			/* a fill waits for its value */
+	uint8_t masked;			/* sprites: the line before had too many dots */
+	uint16_t hv;			/* the counters, as long as register 0 holds them */
+	fifo_t fifo[4];
+	uint16_t cram[64];		/* 0000bbb0ggg0rrr0; Master System: 00bbggrr, Game Gear: 0000bbbbggggrrrr */
+	uint16_t vsram[64];		/* 40 count */
+	uint16_t sat[80][2];		/* the chip's own copy of the first two words of each sprite */
+	uint8_t scroll_y;		/* Master System: register 9 as it was at the top of the picture */
+	uint8_t latch;			/* Master System: the lower half of a colour of the Game Gear */
+	uint8_t pad[2];
+} vdp_t;
+
+/* the small sound chip */
+typedef struct {
+	uint16_t tone[4];		/* 10 bits; [3]: the lower three bits are the noise */
+	uint16_t count[4];
+	uint16_t shift;			/* of the noise */
+	uint8_t volume[4];		/* 0 loud ... 15 off */
+	uint8_t high;			/* a bit for each output that is up */
+	uint8_t chosen;			/* the register that the next data byte goes to */
+	uint8_t stereo;			/* Game Gear port 06 */
+	uint8_t pad;
+} psg_t;
+
+/* the FM chip: fm.c alone knows what is in it, and defines it in fm.h */
+#include "fm.h"
+
+/* a controller port */
+typedef struct {
+	uint8_t data, control;		/* as they were written */
+	uint8_t steps;			/* six buttons: how often TH went up and down */
+	uint8_t pad;
+	uint32_t since;			/* md.clock at the last step */
+} pad_t;
+
+/* what the cartridge can change */
+typedef struct {
+	uint8_t bank[8];		/* A130F1-FF; Master System: FFFC-FFFF and what other boards have */
+	uint8_t kind_state[56];		/* EEPROM and odd boards: cart.c */
+} board_t;
+
+typedef struct {
+	/* memory first: when the block lies at a round address, these do, too */
+	uint16_t ram[0x8000];		/* Genesis: FF0000 */
+	uint16_t vram[0x8000];		/* Genesis: words.  Master System: ((uint8_t *)md.vram)[address], 16 KiB */
+	uint8_t zram[0x2000];		/* Genesis: the memory of the Z80.  Master System, Game Gear: C000-DFFF */
+
+	m68k_t cpu;
+	z80_t z80;
+	uint32_t clock;			/* how far the first processor is (Genesis: 68000, else: Z80) */
+	uint32_t z80_clock;		/* Genesis: how far the Z80 is */
+	uint32_t sound_clock;		/* how far the sound is: always a multiple of MCLK_FM since power on */
+	uint32_t psg_clock;		/* and the PSG, a multiple of MCLK_PSG */
+	uint32_t noise;			/* free for tests */
+
+	uint8_t z80_bus;		/* A11100: the 68000 has the bus of the Z80 */
+	uint8_t z80_reset;		/* A11200: the Z80 is held in reset */
+	uint8_t z80_int;		/* its interrupt line, and until when */
+	uint8_t tmss;			/* A14000 */
+	uint16_t z80_bank;		/* the upper 9 bits of the window */
+	uint16_t open_bus;		/* the last word on the bus of the 68000 */
+	uint32_t z80_int_end;
+	pad_t pad[3];
+	uint16_t pressed[2];		/* PAD_... of the picture under way */
+	uint8_t ports[8];		/* Master System 3E, 3F; Game Gear 00-06 */
+	uint8_t pause;			/* Master System: the button was down */
+	uint8_t spare[3];
+
+	board_t board;
+	vdp_t vdp;
+	psg_t psg;
+	fm_t fm;
+
+	uint8_t sram[SRAM_MOST];	/* a state holds only as much as the cartridge has; plain bytes */
+} md_t;
+extern md_t md;
+
+/* is it clock t already, or later? */
+static inline int md_past(uint32_t now, uint32_t t) { return (int32_t)(now - t) >= 0; }
+
+/* ---------------------------------------------------------------- the cartridge (cart.c) */
+
+enum { GENESIS, MASTER_SYSTEM, GAME_GEAR };
+typedef struct {
+	uint16_t *rom;			/* Genesis: words in our order; else plain bytes behind the same pointer */
+	uint32_t size, mask;		/* bytes; mask: the next power of two less one */
+	uint32_t sram_from, sram_to;	/* Genesis: addresses of the battery memory, both inclusive */
+	uint32_t sram_size;		/* bytes in md.sram that are used, 0: none */
+	uint8_t machine;
+	uint8_t pal, overseas;		/* 50 pictures a second; not Japan */
+	uint8_t battery;
+	uint8_t sram_lanes;		/* 1: odd bytes only, 2: even bytes only, 3: both */
+	uint8_t board;			/* EEPROM and odd boards: cart.c */
+	uint8_t six_buttons;		/* a pad with six buttons */
+	uint8_t old_modes;		/* Master System: needs the smaller picture memory or the like */
+} cart_t;
+extern cart_t cart;
+
+/* file: the plain file, size bytes; room: at least size + 512 KiB, taken by the caller at a round address, where the program
+ * goes; machine: what the name of the file says.  NULL, or why it cannot be played */
+const char *cart_load(const uint8_t *file, uint32_t size, uint16_t *room, unsigned machine);
+void cart_power(void);
+uint16_t cart_read(uint32_t a);			/* Genesis, 000000-9FFFFF, a word */
+void cart_write(uint32_t a, uint16_t v, unsigned lanes);	/* lanes: 1 lower byte (odd address), 2 upper, 3 both */
+void cart_port(uint32_t a, uint8_t v);		/* A13000-A130FF */
+uint8_t cart_sms_read(uint16_t a);		/* Master System and Game Gear, 0000-BFFF */
+void cart_sms_write(uint16_t a, uint8_t v);	/* 0000-FFFF: the registers lie in the work memory, too */
+
+/* ---------------------------------------------------------------- the machines */
+
+/* machine.c: the Genesis.  sms.c: the two small ones.  Both run until md.vdp.frame_done */
+void md_power(void);				/* chooses by cart.machine */
+void md_reset(void);				/* the button, or for the Game Gear power on */
+void md_frame(void);
+int md_fits(const void *state);			/* may these bytes be copied to md? */
+extern void (*md_trace)(void);			/* called before each instruction of the first processor, if set */
+extern void (*md_trace_z80)(void);
+
+void genesis_power(void), genesis_reset(void), genesis_frame(void);
+void sms_power(void), sms_reset(void), sms_frame(void);
+
+uint16_t md_word(uint32_t a);			/* Genesis: what a DMA finds at an address, without time */
+
+/* ---------------------------------------------------------------- the picture chip (vdp.c) */
+
+void vdp_power(void);
+void vdp_to(uint32_t clock);			/* does all that happens up to this clock */
+uint16_t vdp_read(unsigned port);		/* Genesis: 0-1E, words */
+void vdp_write(unsigned port, uint16_t v);	/* moves md.clock on when the 68000 has to wait */
+unsigned vdp_level(void);			/* the interrupt for the 68000: 0, 4, 6 */
+void vdp_taken(unsigned level);
+uint8_t vdp_sms_read(unsigned port);		/* Master System: 0 data, 1 control, 2 V counter, 3 H counter */
+void vdp_sms_write(unsigned port, uint8_t v);
+int vdp_sms_interrupt(void);
+void vdp_sms_latch(void);			/* the H counter is held (light gun, port 3F) */
+void vdp_loaded(void);				/* after a state was loaded */
+
+/* a line of the picture (picture.c for the Genesis, picture4.c for the small ones): draws line y as it is now, and sets
+ * md.vdp.over, hit, masked, also when nobody looks (md_blind) */
+void picture_line(unsigned y);
+void picture4_line(unsigned y);
+extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, for the Genesis in 15 steps: shadow, normal, highlight */
+extern uint16_t md_width, md_lines;		/* of the picture that is done */
+extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
+
+/* ---------------------------------------------------------------- the sound */
+
+void psg_power(void);
+void psg_write(uint8_t v);
+void psg_steps(unsigned n, int32_t sum[2]);	/* n steps of MCLK_PSG; adds what they give, left and right */
+void fm_power(void);
+void fm_write(unsigned port, uint8_t v);	/* 0 address, 1 data, 2 address of the upper half, 3 data */
+uint8_t fm_read(unsigned port);
+void fm_sample(int32_t out[2]);			/* one sample: MCLK_FM */
+void sound_to(uint32_t clock);			/* sound.c: both, up to a clock */
+#define SOUND_MOST 1200
+extern int16_t md_sound[SOUND_MOST][2];		/* left and right; one for each MCLK_FM */
+extern unsigned md_sounds;			/* whoever takes them sets it to 0 */
+
+/* ---------------------------------------------------------------- the controllers (pads.c) */
+
+enum { PAD_UP = 1, PAD_DOWN = 2, PAD_LEFT = 4, PAD_RIGHT = 8, PAD_B = 16, PAD_C = 32, PAD_A = 64, PAD_START = 128,
+	PAD_Z = 256, PAD_Y = 512, PAD_X = 1024, PAD_MODE = 2048 };
+uint8_t pads_read(unsigned a);			/* A10000-A1001F, the odd bytes: 0-15 */
+void pads_write(unsigned a, uint8_t v);
+void pads_power(void);
+#endif
