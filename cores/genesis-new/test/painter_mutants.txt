@@ -94,7 +94,7 @@ try patterns-of-the-game-before painter.c '/^void painter_loaded/,/^}/s/^\tp.all
 try pairs-of-a-differ-not-looked-at painter.c '/^static unsigned columns/,/^}/s/scroll_y(0, n) != scroll_y(0, 0) || //'
 try pair-at-the-left-as-the-first painter.c '/^static unsigned columns/,/^}/s/return LEFT_PAIR;/return 0;/'
 try left-pair-only-8-dots painter.c '/^static void left_pair/,/^}/s/BIT(0) | BIT(1)/BIT(0)/'
-try left-pair-changes-in-between painter.c '/^static void wait_for_left_pair/,/^}/s/^\t\twait(p.wait\[n\], y, y + 1);//'
+try left-pair-changes-in-between painter.c '/^static void left_pair/,/^}/s/wait_for_left_pair(0, y), wait_for_left_pair(1, y);/wait_for_left_pair(0, y);/'
 try pairs-one-dot-late painter.c '/^static unsigned paint_columns/,/^}/s/at = 16 \* n + (int)(x & 15);/at = 16 * n + (int)((x - 1) \& 15) + 1;/'
 try pairs-half-a-pair-off painter.c '/^static void line_of/,/^}/s/l->half = x >> 3 & 1;/l->half = 0;/'
 try pairs-high-a-under-high-b painter.c '/^static void paint_all_pairs/,/^}/s/if (p.some_high\[0\])/if (0)/'

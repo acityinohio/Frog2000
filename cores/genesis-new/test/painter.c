@@ -103,6 +103,7 @@ static struct {
 	unsigned changes;			/* so many lines of a picture, about, come after one */
 	unsigned colour;			/* not 0: this one is another in each line */
 	unsigned moving;			/* in each line sprites are moved to the next ones */
+	unsigned still;				/* next to nothing happens between two pictures: 2: only to sprites */
 } is;
 
 static unsigned pattern_word(unsigned way)
@@ -180,7 +181,10 @@ static void random_story(void)
 	is.changes = below(3) ? 0 : below(3) ? below(6) : below(6) ? below(100) : 1000;
 	is.colour = below(12) ? 0 : 1 + below(63);
 	is.moving = !below(16);
-	is.near = below(3) ? 260 : 20 + below(100);
+	is.still = below(3) ? 0 : 1 + below(2);
+	if (is.still)
+		is.scroll_way = below(3), is.changes = 0;
+	is.near = is.still == 2 ? 20 + below(40) : below(3) ? 260 : 20 + below(100);
 	is.line = is.near > 200 ? 0 : below(200);
 	is.lines = below(8) ? 224 : 240;
 	md.vdp.lines = yard.vdp.lines = below(16) ? (uint8_t)is.lines : 0;	/* helps the painter, must not count */
@@ -239,7 +243,7 @@ static void change(unsigned y)
 	uint16_t some[256];
 	unsigned n, at;
 
-	switch (below(16)) {
+	switch (is.still == 2 ? 14 : below(16)) {
 	case 0:
 		n = below(24);
 		if (n == 1)
@@ -279,10 +283,11 @@ static void change(unsigned y)
 		n = below(80);
 		random_sprite(n, below(4) ? md.vdp.sat[n][1] : word());
 		break;
-	case 14:						/* a sprite moves */
+	case 14:						/* a sprite moves, or becomes another size */
 		at = sprites_at() + 4 * below(80);
+		n = ONE_OF(0, 1, 3);
 		if (at < 0x7ffc)
-			set_word(at + (below(2) ? 3 : 0), md.vram[at + 3] + 1u);
+			set_word(at + n, n == 1 ? md.vram[at + 1] ^ 0x100u << below(4) : md.vram[at + n] + 1u);
 		break;
 	default:
 		if (y < is.lines)
@@ -373,7 +378,7 @@ static int story(uint32_t number)
 	memset(&yard, 0, sizeof(yard));
 	painter_loaded();
 	random_story();
-	pictures = 1 + below(6);
+	pictures = 1 + below(is.still ? 20 : 6);
 	for (unsigned n = 0; n < pictures; n++) {
 		unsigned from = 0, end = is.lines, x = 0, y = 0, changes = below(3) ? is.changes : 0;
 		int bad;
@@ -385,6 +390,8 @@ static int story(uint32_t number)
 				line(y);
 			memcpy(&state, &yard, sizeof(md));
 			random_story();
+			line(0);
+			painter_finish();		/* now the painter knows another game */
 			memcpy(&md, &state, sizeof(md));
 			memcpy(&yard, &state, sizeof(md));
 			painter_loaded();
@@ -448,11 +455,13 @@ static int story(uint32_t number)
 		/* until the next one */
 		if (!below(6))
 			random_sprite(below(80), below(80));
-		for (unsigned k = !below(3) ? 0 : below(4) ? below(6) : below(60); k--; )
+		if (!below(3))
+			set_colour(below(4) ? below(64) : md.vdp.reg[7] & 0x3f, word());
+		for (unsigned k = !below(3) ? 0 : is.still ? 1 : below(4) ? below(6) : below(60); k--; )
 			change(is.lines);
 		if (md.vdp.reg[12] & 2)
 			md.vdp.field = yard.vdp.field = (uint8_t)!md.vdp.field;
-		if (below(4))				/* most things go on */
+		if (!is.still && below(4))		/* most things go on */
 			is.scroll_x[0] += below(3), is.scroll_x[1] += below(3);
 		if (!below(16))
 			painter_flags();

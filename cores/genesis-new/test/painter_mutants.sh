@@ -1,11 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/painter_mutants.sh [WORD [STORIES]]: the mistakes of painter_mutants.txt, each in a copy of the core; painter.c in
-# this folder must find it: those in painter_mips.S in qemu, all others on this computer.  WORD: only mistakes with this in
-# their name.  STORIES: how long to look, 20000 if not given (a tenth of that in qemu): up to two minutes for one that is
-# not found, a few seconds for the others.  JOBS=N: so many at a time.
-# Needs the toolchain and qemu for the assembly ($QEMU, else the one of tools/pr-qemu.sh); without them those are skipped.
+# test/painter_mutants.sh [WORD [STORIES]]: the mistakes of painter_mutants.txt, each in a copy of the core;
+# painter.c in this folder must find it: those in painter_mips.S in qemu, all others on this computer.  WORD: only
+# mistakes with this in their name.  STORIES: how long to look, 20000 if not given (a tenth of that in qemu): up to two
+# minutes for one that is not found, a few seconds for the others.  JOBS=N: so many at a time.
+# Needs the toolchain and qemu for the assembly ($QEMU, else the one of tools/pr-qemu.sh); without them those are
+# skipped.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); ONLY=${1:-}; STORIES=${2:-20000}
 . "$HERE/../common.sh"
