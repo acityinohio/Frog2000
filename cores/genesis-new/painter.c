@@ -63,6 +63,7 @@ enum { STATE_COLUMNS = 10, STATE_FIELD };
 static struct {
 	uint16_t first;			/* the first line of this picture that was noted */
 	uint16_t sprites_to;		/* the lines before it have their sprites */
+	uint16_t ahead;			/* so many lines to come are looked at with them: few, if the list changes while lines wait */
 	uint16_t changes;
 	uint16_t items, last_items;	/* and those that the last look at the list found */
 	uint16_t width;			/* of the picture at the first line noted */
@@ -488,8 +489,12 @@ void painter_flags_to(void)
 {
 	const unsigned to = TO;
 
-	if (p.sprites_to < to)			/* at once for the lines to come: most often the list stays as it is */
-		scan(p.sprites_to, md.vdp.lines >= to ? md.vdp.lines : LINES_MOST);
+	if (p.sprites_to < to) {		/* at once for the lines to come: most often the list stays as it is */
+		const unsigned last = md.vdp.lines >= to ? md.vdp.lines : LINES_MOST;
+
+		scan(p.sprites_to, to + p.ahead < last && p.items <= ITEMS - 160 ? to + p.ahead : last);
+		p.ahead *= 2;
+	}
 	if (p.any_line & (OVER | MAY_HIT))
 		for (unsigned y = painter_due.flags_to; y < to; y++) {
 			const uint32_t l = p.line[y];
@@ -1962,6 +1967,7 @@ void painter_begin(unsigned y)
 	p.field = md.vdp.field;
 	p.blind = md_blind;
 	p.width = md_width;
+	p.ahead = LINES_MOST;
 }
 
 static void note(unsigned what, unsigned value)
@@ -1974,10 +1980,11 @@ static void note(unsigned what, unsigned value)
 /* before something changes that decides about the sprites of the lines to come: we have looked too far ahead */
 static void before_sprites(void)
 {
-	if (p.items > ITEMS - 80) {
+	p.ahead = 4;
+	if (p.items > ITEMS - 80)		/* no room for another look at the list */
 		paint();
+	if (p.sprites_to <= TO)
 		return;
-	}
 	for (unsigned k = p.last_items; k < p.items; k++) {
 		item_t *t = &p.item[k];
 
