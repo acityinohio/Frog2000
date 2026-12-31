@@ -214,6 +214,7 @@ static struct {
 	unsigned ways;				/* 8: any algorithm, else this one */
 	unsigned back;				/* one in so many comes with an earlier clock */
 	unsigned channels;			/* so many are used */
+	unsigned crumbs;			/* the sound is asked for all the time */
 } style;
 
 static uint8_t a_rate(void)
@@ -424,6 +425,7 @@ static void choose(void)
 	style.ways = one_in(3) ? 8 : upto(8);
 	style.back = one_in(2) ? 10 : 100000;
 	style.channels = one_in(3) ? 6 : 1 + upto(6);
+	style.crumbs = one_in(12);
 }
 
 /* a state as md_fits() lets it pass */
@@ -491,7 +493,7 @@ static void any_state(void)
 	s->chosen &= 7;
 	if (cart.machine != GAME_GEAR)
 		s->stereo = 0xff;
-	s->now &= 0x7fff;
+	s->now &= strict ? 0x7fff : 0xffff;
 	s->steady = (int32_t)any() >> 3;
 	simple_md.psg_clock = simple_md.sound_clock + (strict ? upto(5) * 48 : upto(240));
 	md.sound_clock = simple_md.sound_clock;
@@ -519,7 +521,7 @@ static void a_case(void)
 	if (cart.machine != GENESIS)
 		style.psg = 100 + upto(150);
 	doing = "from power on";
-	now = any();
+	now = one_in(4) ? 0u - upto(4000000) : any();	/* the clock runs over */
 	md.clock = simple_md.clock = now;
 	md.psg.stereo = simple_md.psg.stereo = 0;
 	sound_power();
@@ -566,6 +568,11 @@ static void a_case(void)
 				now = then;
 			}
 			now += now == was || !one_in(4) ? 1 + upto(style.pace * 2) : 0;
+			if (style.crumbs && one_in(40)) {
+				sound_to(now);
+				simple_to(now);
+				compare();
+			}
 			if (now - was > picture)
 				break;
 		}
