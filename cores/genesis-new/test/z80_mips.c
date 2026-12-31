@@ -306,8 +306,9 @@ static void events(void)
 			t = to + below(3000);
 		}
 	}
+	md.open_bus = (uint16_t)rnd();
 	if (one_in(3))
-		md.z80_bank = (uint16_t)(one_in(3) ? below(0x200) : below(0x21));
+		md.z80_bank = (uint16_t)(one_in(3) ? below(0x200) : one_in(3) ? 0x1f : below(0x21));
 	if (one_in(3))
 		chip.timer[below(2)] = now + below(one_in(2) ? 400 : 200000);
 	if (one_in(4))
@@ -446,6 +447,17 @@ static void waiting(void)
 {
 	unsigned loop = at, n = below(one_in(3) ? 30 : 5), quiet = !one_in(5);
 
+	if (one_in(6)) {		/* it asks for the status twice, but looks at the first one only */
+		put(0x3a), put2(0x4000 + below(4));
+		put(0xe6), put(1 << below(2) | below(2) << 7);
+		put(0x20 + 8 * below(2)), put(12);
+		put(0x06), put(1 + below(20)), put(0x10), put(0xfe);
+		put(0x3a), put2(0x4000 + below(4));
+		put(0x3e), put(rnd());
+		put(0xb7);
+		put(0x18), put(loop - (at + 1));
+		return;
+	}
 	if (one_in(3)) {		/* the usual ones */
 		unsigned a = one_in(2) ? 0x4000 + below(4) : 0x1000 + below(24);
 
@@ -488,8 +500,16 @@ static void program(void)
 		} else if (k < 40) {
 			harmless(0);
 		} else if (k < 46) {
-			put(0x01 + 16 * below(3));
-			put2(address());
+			unsigned pair = 16 * below(3);
+
+			put(0x01 + pair);
+			if (one_in(4)) {		/* it goes over the end, and a sum shows it */
+				put2(0u - below(2));
+				put(0x03 + pair + 8 * below(2));
+				put(0x09 + 16 * below(3));
+			} else {
+				put2(address());
+			}
 		} else if (k < 49) {
 			put(0x31);
 			put2(0x1f00 + below(0x100));
@@ -522,16 +542,59 @@ static void program(void)
 				for (unsigned j = below(3); j--;)
 					put(0x46), put(0x3a), put2(0x4000 + below(4));
 			}
-		} else if (k < 67) {		/* LDIR and its like */
+		} else if (k < 66) {		/* how long is it busy?  90 clocks */
+			unsigned rest = 86 + below(8) - 15, delay = below(5);
+
+			put(0x3e), put(0x28 + below(4)), put(0x32), put2(0x4000);
+			put(0x3a), put2(0x4000 + below(4));
+			put(0x32), put2(0x4001 + 2 * below(2));
+			if (delay)
+				put(0x06), put(delay), put(0x10), put(0xfe), rest -= 13 * delay;
+			else
+				rest += 2;
+			while (rest >= 4) {
+				unsigned clocks = rest == 6 || rest == 7 || rest == 10 || rest == 11 ? 6 + (rest & 1) : 4;
+
+				rest -= clocks;
+				put(clocks == 4 ? 0x3c : clocks == 6 ? 0x03 : 0x3e);
+				if (clocks == 7)
+					put(rnd());
+			}
+			put(0x3a), put2(0x4000 + below(4));
+			put(0x47);
+		} else if (k < 67) {		/* a word for the FM chip */
+			put(0x3e), put(0x28 + below(4)), put(0x32), put2(0x4000);
+			put(0x21), put(one_in(2) ? 0x24 + below(4) : 0x20 + below(12)), put(rnd());
+			if (one_in(2))
+				put(0x3a), put2(0x4000 + below(4));
+			put(0x22), put2(0x4000 + 2 * below(2));
+			if (one_in(2))
+				put(0x3a), put2(0x4000 + below(4));
+			if (one_in(2))
+				put(0x3e), put(rnd()), put(0x32), put2(0x4001);
+			put(0x3a), put2(0x4000 + below(4));
+			put(0x47);
+		} else if (k < 68) {		/* LDIR and its like */
 			put(0x01);
 			put2(1 + below(40));
 			put(0xed);
 			put(0xa0 | below(4) << 3);
 		} else if (k < 69) {		/* the bank register, nine times */
+			unsigned looks = below(4), known = one_in(2);
+
+			for (unsigned i = looks; i--;)
+				put(0x3a), put2(0x8000 | rnd());
 			put(0x21);
 			put2(0x6000);
-			for (unsigned i = 0; i < 9; i++)
-				put(0x70 + (one_in(2) ? 5 : below(8) == 6 ? 0 : below(6)));
+			if (known)
+				put(0x3e), put(one_in(3) ? 0x1f : below(0x21));
+			for (unsigned i = 0; i < 9; i++) {
+				put(known && i < 8 ? 0x77 : 0x70 + (one_in(2) || known ? 5 : below(6)));
+				if (known)
+					put(0x0f);
+			}
+			for (unsigned i = looks; i--;)
+				put(0x3a), put2(0x8000 | (one_in(3) ? 0x7fff - below(0x40) : rnd()));
 		} else if (k < 71) {
 			put(one_in(2) ? 0xdd : 0xfd);
 			put(rnd());
@@ -556,6 +619,13 @@ static void program(void)
 	}
 	put(0xc3);
 	put2(0x40);
+	if (one_in(3)) {		/* one that runs over the end of the memory */
+		static const uint8_t easy[] = { 0x00, 0x3c, 0x04, 0x47, 0x1c, 0x2f, 0x37, 0x3f, 0xaf, 0x80 };
+
+		start[starts++] = 0x1e00 + below(0x1f0);
+		for (unsigned i = start[starts - 1]; i < 0x2000; i++)
+			md.zram[i] = easy[below(sizeof easy)];
+	}
 }
 static void programs(unsigned rounds)
 {

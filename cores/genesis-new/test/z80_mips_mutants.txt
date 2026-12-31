@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: MIT
+#
+# z80_mips_mutants.txt: small mistakes in a copy of ../z80_mips.py and ../z80_mips.h.  z80_mips.c has to find each of them.
+# One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  How to run them: test/z80_mips_mutants.sh [WORD].
+# Not here: mistakes that only cost time, such as a loop that is not found.
+
+# the instructions
+try ld-pair-keeps-the-upper-half z80_mips.py "s/addiu PC,PC,2; andi %s,%s,0xffff' % (r, r), 10, 1)/addiu PC,PC,2; nop', 10, 1)/"
+try inc-pair-does-not-wrap z80_mips.py "s/end('addiu %s,%s,1; andi %s,%s,0xffff' % (r, r, r, r), 6, 1)/end('addiu %s,%s,1; nop' % (r, r), 6, 1)/"
+try inc-half-carry z80_mips.py 's/(0 if v & 15 else 0x10) | (4 if v == 0x80 else 0)/(0 if v \& 7 else 0x10) | (4 if v == 0x80 else 0)/'
+try inc-overflow z80_mips.py 's/(4 if v == 0x80 else 0)/(4 if v == 0x7f else 0)/'
+try dec-overflow z80_mips.py 's/(4 if v == 0x7f else 0)/(4 if v == 0x80 else 0)/'
+try dec-without-n z80_mips.py 's/(4 if v == 0x7f else 0) | 2 for/(4 if v == 0x7f else 0) for/'
+try sum-overflow z80_mips.py 's/((i >> 3 ^ i >> 4) & 1) << 2/(i >> 3 \& 1) << 2/'
+try difference-without-n z80_mips.py 's/hvc + \[v | 2 for v in hvc\]/hvc + hvc/'
+try sum-keeps-parity z80_mips.py 's/andi F,F,0xe8  /andi F,F,0xec  /'
+try cp-takes-x-y-of-the-result z80_mips.py '/^        alu_cp: /,/next_f/s/andi v1,v1,0x28/andi v1,v0,0x28/'
+try adc-forgets-the-carry z80_mips.py '/^        alu_adc:/,/alu_add:/s/andi at,F,1/move at,zero/'
+try and-without-h z80_mips.py "s/'; ori F,F,0x10' if k == 'and' else ''/'; ori F,F,0' if k == 'and' else ''/"
+try bit-takes-x-y-of-the-address z80_mips.py '/^        bitz:/,/bit:/s/srl v1,WZ,8/move v1,WZ/'
+try srl-carry z80_mips.py '/^        sh_srl:/,/shf:/s/andi at,v1,1/srl at,v1,7/'
+try add-hl-without-wz z80_mips.py '/^        add16: /,/jr ra/s/addiu WZ,v0,1/nop/'
+try adc-hl-zero z80_mips.py '/^        adc16:/,/ldai:/s/sltiu at,HL,1/sltiu at,v1,1/'
+try ld-a-nn-without-wz z80_mips.py '/^        ldaw: /,/lda:/s/addiu WZ,a0,1/nop/'
+try ld-nn-a-wz-with-carry z80_mips.py '/^        sta: /,/wr8:/s/andi WZ,WZ,255/nop/'
+try exx-leaves-hl z80_mips.py '/^        exx:/,/ddgo:/s/move HL,v1/nop/'
+try rld-does-not-wrap z80_mips.py '/^        rld:/,/LDI LDD/s/andi a1,a1,255/nop/'
+try ldi-flag-x-from-bit-1 z80_mips.py '/^        ldx:/,/INC (a0)/s/sll v0,v0,4/sll v0,v0,2/'
+try ldir-without-wz z80_mips.py '/^        ldx:/,/INC (a0)/s/addiu WZ,v1,1/nop/'
+try ldd-goes-up z80_mips.py '/^        ldx:/,/INC (a0)/s/andi at,T,0x80$/andi at,T,0x40/'
+try ldir-five-clocks-less z80_mips.py '/^        ldx:/,/INC (a0)/s/clk 5,0/clk 0,0/'
+try scf-forgets-q z80_mips.py '/^        ccf:/,/ADC HL/s/movz v1,A,at/nop/'
+try ld-a-r-one-too-many z80_mips.py '/^        ldar:/,/ldra:/s/andi v0,v0,127/addiu v0,v0,1; andi v0,v0,127/'
+try ld-r-a-counts-on z80_mips.py '/^        ldra:/,/RRD and RLD/s/subu at,A,at/move at,A/'
+try ex-sp-seventeen-clocks z80_mips.py '/^        exsp: /,/SCF and CCF/s/clk 19,1/clk 17,1/'
+try unknown-goes-back-without-its-fetch z80_mips.py '/^        cs_ed: /,/cs1:/s/clk -8,-2/clk -8,-1/'
+
+# the time
+try piece-one-clock-long z80_mips.py '/^        plan4: /,/go: /s/addiu v0,a1,14/addiu v0,a1,29/'
+try base-without-the-rest z80_mips.py '/^        plan4: /,/go: /s/addu v1,a0,v1/addu v1,a0,a1/'
+try fetches-are-lost z80_mips.py '/^        harvest: /,/plan: /s/addu v0,v0,a1/nop/'
+try jump-far-not-looked-at z80_mips.py '/^        jump: /,/next/s/@LIMIT/8192/; s/^LIMIT = 0x1b00 /LIMIT = 0x1fff /'
+try high-pieces-too-long z80_mips.py '/^        plan_high: /,/plan_int:/s/li v0,45/li v0,450/'
+try detour-three-clocks z80_mips.py '/^        detour: /,/rd_slow:/s/clk 1,0/clk 0,0/'
+try detour-not-counted z80_mips.py '/^        detour: /,/rd_slow:/s/addiu at,at,1$/addiu at,at,0/'
+
+# interrupts
+try interrupt-behind-ei z80_mips.py '/^        plan_int: /,/interrupt: /s/bne T,t0,interrupt/b interrupt/'
+try interrupt-a-line-early z80_mips.py '/^        plan_int: /,/interrupt: /s/bgtz at,2f/b 9f; nop; 2:; b plan2; nop; 9:/; s/^        2:                                      # it comes/        8:/'
+try interrupt-twelve-clocks z80_mips.py '/^        interrupt: /,/an instruction for/s/a0,a0,195/a0,a0,180/'
+try interrupt-does-not-count z80_mips.py '/^        interrupt: /,/an instruction for/s/addiu v1,v1,1$/nop/'
+try interrupt-leaves-them-on z80_mips.py '/^        interrupt: /,/an instruction for/s/sh zero,@iff1(ZR)/nop/'
+try leaves-without-ei z80_mips.py '/^        left_ei:/,/left_ir:/s/li at,1/li at,0/'
+try leaves-without-ldair z80_mips.py '/^        left_ir:/,/special:/s/li at,1/li at,0/'
+try comes-without-ei z80_mips.py '/^        special: /,/refuse/s/movz T,t0,v0/move T,t0/'
+try ei-does-not-look z80_mips.py "s/lbu at,@INT(ZR); bnez at,out_n; %s; b next_n; nop' % clk(4, 1)/lbu at,@INT(ZR); nop; %s; b next_n; nop' % clk(4, 1)/"
+
+# the FM chip
+try status-stays-for-ever z80_mips.py '/^        rdfar:/,/rd_other: /s/bgez at,rd_fm/nop/'
+try never-busy z80_mips.py '/^        rdfar:/,/rd_other: /s/andi v1,v1,128/andi v1,v1,0/'
+try busy-a-clock-longer z80_mips.py 's/^BUSY = 32 \* 6 \* 7 /BUSY = 32 * 6 * 7 + 15 /'
+try busy-stays-after-a-write z80_mips.py '/^        wrfar: /,/chip: /s/sw v1,@FMB(sp)/nop/'
+try timers-do-not-matter z80_mips.py '/^        wrfar: /,/chip: /s/sw a2,@FMU(sp)/nop/'
+try timers-from-28-on z80_mips.py '/^        wr_address: /,/wr_other:/s/xori at,at,0x24/xori at,at,0x28/'
+try a-word-leaves-the-address z80_mips.py '/^        farcall:/,/cc: /s/sw zero,@FMA(sp) /nop/'
+try a-word-leaves-the-status z80_mips.py '/^        farcall:/,/cc: /s/sw at,@FMU(sp)/nop/'
+try look-behind-the-turn z80_mips.h 's/md_past(until, k->most) ? k->most : until/until/'
+try busy-with-the-flags z80_mips.h 's/k->flags = v & 0x7f/k->flags = v/'
+
+# the other bus
+try window-of-the-bank-before z80_mips.py '/^        wr_bank: /,/wr_window:/s/sw zero,@WIN(sp)/nop/'
+try window-beyond-the-program z80_mips.py '/^        rd_plain: /,/rd_again:/s/movz v0,zero,a2/nop/'
+try window-forgets-dma z80_mips.py '/^        rd_plain: /,/rd_again:/s/movn v0,zero,t2/nop/'
+try window-leaves-the-open-bus z80_mips.py '/^        rd_plain: /,/rd_again:/s/sh at,@OPEN(ZR)/nop/'
+try bank-from-bit-1 z80_mips.py '/^        wr_bank: /,/wr_window:/s/andi v1,a1,1/andi v1,a1,2/'
+try psg-during-dma z80_mips.py '/^        wr_window:/,/wr_far:/s/bnez at,wr_far/nop/'
+try dma-only-the-first z80_mips.h '/^static .*z80_tell/,/^}/s/i < dmas/i < 1/'
+try far-word-the-wrong-way-round z80_mips.h '/^void z80_far_push/,/^}/{s/a + 1), (uint8_t)(v >> 8)/a), (uint8_t)v/;t;s/)a, (uint8_t)v/)(a + 1), (uint8_t)(v >> 8)/}'
+
+# loops that wait
+try same-without-hl z80_mips.py "s/^    regs = \[r for r in snap\[1:-1\]\]/    regs = [r for r in snap[1:-1] if r[0] != 'HL']/"
+try same-without-the-second-set z80_mips.py '/^    for i, (r, o) in enumerate(words)/s/words)/words[:1] + words[3:])/'
+try same-without-the-memory z80_mips.py '/^        beq a2,t2,found/s/beq a2,t2,found/b found/'
+try log-has-the-new-byte z80_mips.py '/^        wr_memory: /,/log: /s/lbu v1,0(a2)/move v1,a1/'
+try log-runs-over z80_mips.py '/^        log: /,/words/s/beqz at,cancel/nop/'
+try loop-with-a-bank-write z80_mips.py '/^        wr_bank: /,/wr_window:/s/^        look$/        nop/'
+try loop-goes-behind-the-status z80_mips.py '/^        found: /,/cancel: /s/lw v0,@FMU(sp)/lw v0,@TARGET(sp)/'
+try loop-goes-behind-the-interrupt z80_mips.py '/^        found: /,/cancel: /s/beqz at,1f/b 1f/'
+try loop-with-a-round-more z80_mips.py '/^        found: /,/cancel: /s/mflo a2 /mflo a2; addiu a2,a2,1 /'
+try loop-does-not-count-fetches z80_mips.py '/^        found: /,/cancel: /s/addu v1,v1,a3/nop/'
+try loop-with-a-flag-that-came z80_mips.py '/^        rd_fm: /,/writes: a1/s/sw zero,@STEPS(t1) /nop/'
+try cancel-loses-time z80_mips.py '/^        cancel: /,/all together/s/addu v1,v1,at$/nop/'
+try delay-a-round-short z80_mips.py '/^        djnz: /,/def rare/s/addiu v1,v1,-1/addiu v1,v1,-2/'
+try halt-sleeps-over-the-interrupt z80_mips.h '/^static void z80_sleep/,/^}/s/until = md.z80_int_end - MCLK_LINE;/until = md.z80_int_end;/'
+try halt-does-not-fetch z80_mips.h '/^static void z80_sleep/,/^}/s/(md.z80.r + n)/md.z80.r/'

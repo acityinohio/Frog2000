@@ -633,10 +633,11 @@ def shared():
         b next_f
         clk 4,1
         bitm:                                   # BIT (HL); a3: the bit
-        move a0,HL
-        bal rd8
-        clk 3,0
-        clk 1,0
+        sltiu at,HL,0x2000
+        beqz at,bitm_far
+        addu a2,HL,ZR
+        lbu v0,0(a2)
+        clk 4,0
         bitz:
         and v0,v0,a3
         srl v1,WZ,8
@@ -1064,6 +1065,12 @@ def rare():
         or F,F,v1
         b next_f
         clk 5,0
+        bitm_far:
+        move a0,HL
+        bal rdfar
+        clk 3,0
+        b bitz
+        clk 1,0
         # ---- INC (a0) and DEC (a0) in the far memory, or while a loop is looked for
         incm_far:
         b 1f
@@ -1245,8 +1252,6 @@ def genesis():
         lw at,@FMA(sp)                          # it is busy now, and the flags stay as they are, if it is no register of a timer
         andi a0,a0,3
         addiu v1,a2,@BUSY_TIME
-        andi at,at,0xfc
-        xori at,at,0x24
         bnez at,chip
         sw v1,@FMB(sp)
         sw a2,@FMU(sp)
@@ -1260,10 +1265,12 @@ def genesis():
         move T,TAB
         jr ra
         li LW,0x1fff
-        wr_address:
+        wr_address:                             # FMA: 0 for the registers of the timers, 24 to 27, or if nobody knows
+        andi at,a1,0xfc
+        xori at,at,0x24
         andi a0,a0,3
         b chip
-        sw a1,@FMA(sp)
+        sw at,@FMA(sp)
         wr_other:
         bltz at,wr_memory
         sltiu at,a0,0x6100
@@ -1394,10 +1401,9 @@ def genesis():
         sw at,@BASE(sp)
         sw at,@END(sp)
         sw at,@FMU(sp)
-        li at,0x24                              # it can have been a word for the FM chip
-        sw zero,@WIN(sp)
+        sw zero,@FMA(sp)                        # it can have been a word for the FM chip
         jr ra
-        sw at,@FMA(sp)
+        sw zero,@WIN(sp)
         cc:                                     # calls t9, and keeps what C may change
         sw ra,@S_RA(sp)
         sw WZ,@S_WZ(sp)
@@ -1434,7 +1440,7 @@ def planner():
         addu v0,v0,a1
         sw v0,@RC(sp)
         now a0,v0
-        # ---- what comes next?  a0: the clock; CLK: the same in the units of the piece before, without fetches; QV; T
+        # ---- what comes next?  a0: the clock; QV; T
         plan:
         lw v0,@TARGET(sp)
         lbu v1,@INT(ZR)
@@ -1539,7 +1545,6 @@ def planner():
         li WZ,0x38
         addiu PC,ZR,0x38
         addiu a0,a0,195
-        clk 13,0
         move QV,zero
         b plan
         move T,TAB
@@ -1560,11 +1565,9 @@ def planner():
         cs1:
         addiu PC,PC,-1
         cs:
-        andi at,ra,0x20                         # Q
-        move QV,F
-        movn QV,zero,at
+        move QV,zero                            # it matters for SCF and CCF only, and they are not among them
         bnez LW,1f
-        addiu T,TAB,@OP_EI                          # it is the turn of this instruction, not of an interrupt: as behind EI
+        addiu T,TAB,@OP_EI                      # it is the turn of this instruction, not of an interrupt: as behind EI
         bal cancel
         nop
         1:
@@ -1584,18 +1587,15 @@ def planner():
         andi at,at,128
         or at,at,v1
         sb at,@r(ZR)
-        addiu at,TAB,@OP_EI
-        xor at,at,T
-        sltiu at,at,1
-        sb at,@ei(ZR)
-        addiu at,TAB,@OP_57
-        xor at,at,T
-        addiu v1,TAB,@OP_5F
-        xor v1,v1,T
-        movz at,v1,v1
-        sltiu at,at,1
-        sb at,@ldair(ZR)
+        subu at,T,TAB                           # EI, LD A,I, LD A,R?  The last two are 0x80 apart
+        li v1,@OP_EI
+        beq at,v1,left_ei
+        sh zero,@ei(ZR)
+        addiu at,at,-@OP_57
+        andi at,at,0xff7f
+        beqz at,left_ir
         sb QV,@q(ZR)
+        leave2:
         sb A,@a(ZR)
         sb F,@f(ZR)
         sh BC,@c(ZR)
@@ -1611,6 +1611,37 @@ def planner():
     code('''
         jr ra
         addiu sp,sp,%d''' % FRAME)
+
+def corners():
+    code('''
+        # ---- the ends of a run with something special
+        left_ei:
+        li at,1
+        sb at,@ei(ZR)
+        b leave2
+        sb QV,@q(ZR)
+        left_ir:
+        li at,1
+        b leave2
+        sb at,@ldair(ZR)
+        special:                                # at: ei + 256 * ldair, or something else
+        lbu at,@halted(ZR)
+        lhu v1,@nmi(ZR)
+        xor v0,QV,F
+        movz v0,zero,QV
+        or at,at,v0
+        or at,at,v1
+        lbu v0,@ei(ZR)
+        lbu v1,@ldair(ZR)
+        and t0,v0,v1                            # both: no program leaves that either
+        or at,at,t0
+        addiu T,TAB,@OP_EI
+        addiu t0,TAB,@OP_57
+        movz T,t0,v0
+        beqz at,begins
+        nop
+        b refuse
+        li v0,1''')
 
 def entry():
     raw('\t.globl z80_mips\n\t.ent z80_mips\n\t.type z80_mips,@function')
@@ -1643,28 +1674,21 @@ def entry():
         lhu WZ,@wz(ZR)
         addu PC,PC,ZR
         lbu QV,@q(ZR)
-        lbu v0,@ei(ZR)
-        lbu v1,@ldair(ZR)
         move T,TAB
-        addiu at,TAB,@OP_EI
-        movn T,at,v0
-        addiu at,TAB,@OP_57
-        movn T,at,v1
-        and at,v0,v1                            # what only z80.h can go on with: halted, an NMI, behind a prefix, states that no program
-        lbu v0,@halted(ZR)                      # comes to
-        lhu v1,@nmi(ZR)
+        lbu at,@halted(ZR)                      # Is there anything special?  Halted, an NMI, behind a prefix, a Q that no program leaves
+        lhu v0,@nmi(ZR)
+        xor v1,QV,F
+        movz v1,zero,QV
         or at,at,v0
         or at,at,v1
-        xor v0,QV,F
-        movz v0,zero,QV
+        lhu v0,@ei(ZR)                          # with ldair: behind EI, LD A,I or LD A,R
         or at,at,v0
-        bnez at,refuse
-        li v0,1
+        bnez at,special
         li LW,0x1fff
+        begins:
         move CLK,zero
         lw a0,@CLOCK(ZR)
-        li at,0x24
-        sw at,@FMA(sp)                          # nobody knows
+        sw zero,@FMA(sp)
         sw zero,@WIN(sp)
         b plan
         sw a0,@FMU(sp)''')
@@ -1892,6 +1916,7 @@ def main(header):
     probe()
     entry()
     rare()
+    corners()
     if counting:
         raw('\t.comm z80_counts,%d,4\n\t.section .rodata\n\t.globl z80_count_names\nz80_count_names:' % (4 * len(places)))
         raw('\n'.join('\t.asciz "%s"' % n for n in places) + '\n\t.byte 0')

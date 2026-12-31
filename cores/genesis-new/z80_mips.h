@@ -106,6 +106,7 @@ static void z80_sleep(uint32_t clock)
 		return;
 	n = (until - md.z80_clock + 4 * MCLK_Z80 - 1) / (4 * MCLK_Z80);
 	md.z80_clock += n * 4 * MCLK_Z80;
+	md.z80.q = 0;
 	md.z80.r = (uint8_t)((md.z80.r & 0x80) | ((md.z80.r + n) & 0x7f));
 }
 
