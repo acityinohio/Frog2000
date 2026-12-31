@@ -107,44 +107,51 @@ static RARE void tables(void)
 
 /* ---------------------------------------------------------------- what waits */
 
-/* A write that a channel has to know: 12 bits the sample, 6 bits what it is, 14 bits the value.  What: for a byte
- * that the channel keeps, 16 x the operator and the place in its reg[]; $B0 and $B4 lie behind those of S4 (BYTE()).
- * Else one of these */
-enum { W_CONNECT = 3 << 4 | 12, W_SIDES = 3 << 4 | 13,
-       W_PITCH = 8, W_KEY = 9, W_MODE = 10, W_DAC = 11, W_PITCH3 = 1 << 4 | 8 };
-#define BYTE(c, what) ((uint8_t *)(c) + ((what) >> 4) * sizeof(fm_op_t) + offsetof(fm_op_t, reg) + ((what) & 15))
-_Static_assert(offsetof(fm_channel_t, connect) == 3 * sizeof(fm_op_t) + offsetof(fm_op_t, reg) + 12 &&
-	       offsetof(fm_channel_t, sides) == offsetof(fm_channel_t, connect) + 1, "BYTE() needs it so");
-#define END 0xffffffffu		/* behind the last one */
+/* A write that a channel has to know: 17 bits the clock / 16 (the sample is that / 63), and then either 1 and the 14
+ * bits of a pitch, or 0, 6 bits what it is and 8 bits the value.  What: from $30 on the register / 4, for its lowest
+ * two bits choose the channel; below that one of these */
+enum { W_KEY = 1, W_MODE, W_DAC, W_HIGH3, W_PITCH3, W_BYTES = 0x30 >> 2, W_CONNECT = 0xb0 >> 2, W_SIDES };
+#define PITCH (1u << 14)
+#define WHAT(e) ((e) >> 8 & 63)
+#define END (0u - (1 << 15))		/* behind the last one */
+#define STOP 0xffffffffu		/* the same for the sample channel and the PSG */
+_Static_assert(MCLK_FM == 16 * 63, "a sample is not 63 x 16 clocks");
 
-/* The lists lie so that the address says when one is full; END has room then */
+/* The lists lie so that the address says when one is full: the first word of each is not its own, but room for END
+ * (or STOP) behind the one before.  Those of the channels stand as the registers name them: LIST_OF().  6 and 7 are
+ * for registers that belong to no channel; nobody reads them */
 enum { LIST = 128, VALUES = 1024 };
-#define FULL(p, list) (((uintptr_t)(p) & (sizeof(list) - 1)) == sizeof(list) - sizeof(uint32_t))
-static uint32_t list[6][LIST] __attribute__((aligned(sizeof(uint32_t[LIST]))));
-static uint32_t dac_list[VALUES] __attribute__((aligned(sizeof(uint32_t[VALUES]))));	/* the clock << 8 | the byte */
-static uint32_t psg_list[VALUES] __attribute__((aligned(sizeof(uint32_t[VALUES]))));
+#define LISTS(name, n, size) static uint32_t name[(n) * (size) + 1] __attribute__((aligned(sizeof(uint32_t[size]))))
+LISTS(list, 8, LIST);
+LISTS(values, 2, VALUES);		/* the clock << 8 | the byte */
+#define DAC_LIST (values + 1)
+#define PSG_LIST (values + VALUES + 1)
+#define LIST_AT(number) (list + (number) * LIST + 1)
+#define FULL(p, size) (!((uintptr_t)(p) & (sizeof(uint32_t[size]) - 1)))
+#define LIST_OF(channel) ((channel) % 3 * 2 + (channel) / 3)
 
 /* Clocks are counted from base, samples as well.  Between render() and begin() room is 0, and nothing here holds */
 static struct {
 	uint32_t base;			/* md.sound_clock: so far is rendered */
 	uint32_t latest;		/* the latest clock that somebody came with */
-	uint32_t room;			/* somebody who comes less than this later needs no special care */
+	uint32_t room;			/* 0, or 1 << 31: one who comes less than this later is simple */
 	uint32_t calm;			/* before this clock no flag of the timers comes */
-	uint32_t *dac_end, *psg_end, *end[6];
+	uint32_t *dac_end;
+	uint16_t address;		/* this one, busy, mode and flags belong to md, and are here to be at hand: */
+	uint8_t mode, flags;		/* render().  The address is here twice the register + 1 in the upper half */
+	uint32_t busy;
+	uint32_t *psg_end, *end[8];
 	uint32_t a_at, b_at;		/* when a timer runs over next: the first sample that sees it */
 	uint32_t a_turn, b_turn;	/* from one to the next */
 	uint32_t a_was;			/* and of the last one that saw timer A run over, for the key of CSM */
 	uint8_t mode_then, dac_on_then;	/* as they were at base */
-	uint8_t mode, flags;		/* these belong to md, and are here to be at hand: render() */
-	uint16_t address;
-	uint32_t busy;
 } now_;
 #define N now_
 
 static void render(unsigned n);
 
-/* The functions that others call while the picture runs lie side by side, are small and begin with a line of the cache:
- * often they are no longer in there when they are called again */
+/* The functions that others call while the picture runs lie side by side, are small and begin with a line of the
+ * cache: often they are no longer in there when they are called again */
 #define FRONT __attribute__((section(".text.sound_front"), aligned(16)))
 #define BEHIND __attribute__((section(".text.sound_front"), aligned(16), noinline))
 
@@ -197,14 +204,14 @@ static BEHIND void begin(void)
 
 	N.base = md.sound_clock;
 	N.latest = 0;
-	N.room = 1 << 20;
-	N.dac_end = dac_list;
-	N.psg_end = psg_list;
-	for (unsigned n = 0; n < 6; n++)
-		N.end[n] = list[n];
+	N.room = 1u << 31;
+	N.dac_end = DAC_LIST;
+	N.psg_end = PSG_LIST;
+	for (unsigned n = 0; n < 8; n++)
+		N.end[n] = LIST_AT(n);
 	N.mode_then = N.mode = FM.mode;
 	N.flags = FM.flags;
-	N.address = FM.address;
+	N.address = (uint16_t)((FM.address & 0xff) << 1 | FM.address >> 8);
 	N.busy = FM.busy;
 	N.dac_on_then = FM.dac_on;
 	N.a_was = 0;
@@ -224,29 +231,35 @@ static BEHIND void begin(void)
 
 /* ---------------------------------------------------------------- writes and reads */
 
-static BEHIND void full(uint32_t at)
+/* A list is full with this one, or the clock needs more bits than it has there: what waits is rendered, and this one
+ * stands alone at time 0 */
+static BEHIND __attribute__((cold)) void full(uint32_t **end, uint32_t e, uint32_t at)
 {
+	--*end;
 	render(at / MCLK_FM);
+	begin();
+	*(*end)++ = e;
+	render(0);
 }
-/* one more for the sample channel or the PSG.  The clock has 24 bits there */
-static inline void store(uint32_t **end, uint32_t at, unsigned v)
+/* one more for the sample channel or the PSG.  The clock has 24 bits there, but must not look like STOP */
+static inline void store(uint32_t **end, unsigned v, uint32_t at)
 {
-	uint32_t *p = *end, e = at << 8 | v;
+	uint32_t *p = *end;
 
-	*p++ = e;
+	*p++ = at << 8 | v;
 	*end = p;
-	if (unlikely(FULL(p, psg_list) || (int32_t)e < 0))
-		full(at);
+	if (unlikely(FULL(p, VALUES) || at >> 23))
+		full(end, v, at);
 }
-/* one more for a channel.  If the list is full or the sample soon needs more than 12 bits, what waits is rendered */
-static inline void push(unsigned channel, unsigned what, unsigned v, unsigned at)
+/* one more for a channel, or none */
+static inline void push(unsigned number, unsigned e, uint32_t at)
 {
-	uint32_t *p = N.end[channel], e = at << 20 | what << 14 | v;
+	uint32_t **end = &N.end[number], *p = *end;
 
-	*p++ = e;
-	N.end[channel] = p;
-	if (unlikely(FULL(p, list[0]) || (int32_t)e < 0))
-		render(at);
+	*p++ = at >> 4 << 15 | e;
+	*end = p;
+	if (unlikely(FULL(p, LIST) || at >> 21))
+		full(end, e, at);
 }
 
 /* $27: the flags are taken back, and may come or not */
@@ -265,7 +278,7 @@ static BEHIND void change_mode(unsigned v, uint32_t now)
 	if (unlikely(v >> 6 == 2 || N.mode >> 6 == 2))
 		render(at);
 	else if (unlikely((v ^ N.mode) >> 6))
-		push(2, W_MODE, v >> 6, at);
+		push(LIST_OF(2), W_MODE << 8 | v >> 6, now);
 	if (unlikely(!N.room)) {
 		begin();
 		N.mode_then = (uint8_t)v;
@@ -277,7 +290,8 @@ static BEHIND void change_mode(unsigned v, uint32_t now)
 			FM.a_count = FM.a;
 			N.a_at = (at + 0x400 - FM.a) * MCLK_FM;
 		} else {
-			FM.a_count = (uint16_t)(0x400 - (N.a_at / MCLK_FM - at));
+			if (at)			/* else it is still what a state has brought */
+				FM.a_count = (uint16_t)(0x400 - (N.a_at / MCLK_FM - at));
 			N.a_at = NEVER_AT;
 		}
 	}
@@ -321,9 +335,9 @@ static BEHIND void write_timer(unsigned r, unsigned v, uint32_t now)
 }
 
 /* what is not simply a byte for a channel */
-static BEHIND void write_special(unsigned r, unsigned v, uint32_t now)
+static BEHIND void write_special(unsigned address, unsigned v, uint32_t now)
 {
-	unsigned n = r & 3, half = r >> 8, low = r & 0xff, at = now / MCLK_FM;
+	unsigned low = address >> 1, half = address & 1, r = half << 8 | low, n = low & 3;
 
 	if (low >= 0xa0) {
 		if (n == 3 || low >= 0xb0)
@@ -332,58 +346,57 @@ static BEHIND void write_special(unsigned r, unsigned v, uint32_t now)
 			if (low & 4)
 				FM.held = (uint8_t)v;
 			else
-				push(half * 3 + n, W_PITCH, (FM.held & 0x3fu) << 8 | v, at);
+				push(address & 7, PITCH | (FM.held & 0x3fu) << 8 | v, now);
 		} else if (!half) {
-			if (low & 4)
+			if (low & 4) {
 				FM.held3 = (uint8_t)v;
-			else
-				push(2, W_PITCH3 + n, (FM.held3 & 0x3fu) << 8 | v, at);
+			} else {
+				push(LIST_OF(2), W_HIGH3 << 8 | (FM.held3 & 0x3f), now);
+				if (!N.room) {
+					begin();
+					now = 0;
+				}
+				push(LIST_OF(2), (W_PITCH3 + n) << 8 | v, now);
+			}
 		}
 	} else if (r == 0x28) {
 		if ((v & 3) != 3)
-			push((v & 4 ? 3 : 0) + (v & 3), W_KEY, v >> 4, at);
+			push((v & 3) << 1 | (v >> 2 & 1), W_KEY << 8 | v >> 4, now);
 	} else if (r >= 0x24 && r < 0x27) {
 		write_timer(r, v, now);
 	} else if (r == 0x2b) {
 		if ((v ^ FM.dac_on) & 0x80)
-			push(5, W_DAC, v >> 7, at);
+			push(LIST_OF(5), W_DAC << 8 | v >> 7, now);
 		FM.dac_on = (uint8_t)v;
 	} else if (r == 0x22 && v != FM.lfo) {	/* reaches all channels, and hardly ever changes */
-		render(at);
+		render(now / MCLK_FM);
 		FM.lfo = (uint8_t)v;
 	}
 }
 
 static inline __attribute__((always_inline)) void takes(unsigned port, unsigned v, uint32_t now, uint32_t at)
 {
-	unsigned r, low;
+	unsigned address, low;
 
 	N.latest = at;
 	if (!(port & 1)) {
-		N.address = (uint16_t)((port & 2) << 7 | v);
+		N.address = (uint16_t)(v << 1 | (port >> 1 & 1));
 		return;
 	}
-	r = N.address;
-	low = r & 0xff;
+	address = N.address;
+	low = address >> 1;
 	N.busy = now + BUSY;
-	if (likely(r == 0x2a)) {
-		store(&N.dac_end, at, v);
-	} else if (r == 0x27) {
+	if (likely(address == 0x2a << 1))
+		store(&N.dac_end, v, at);
+	else if (likely(low >= 0x30 && low >> 4 != 0xa))	/* bytes of the channels; from $B8 on nobody reads it */
+		push(address & 7, low >> 2 << 8 | v, at);
+	else if (address == 0x27 << 1)
 		write_mode(v, at);
-	} else if (likely((low - 0x30 < 0x70 || low >> 3 == 0xb0 >> 3) && (r & 3) != 3)) {
-		/* S1, S3, S2, S4 of $30, $40 to $90; and $B0, $B4 */
-		unsigned what = W_CONNECT + (low >> 2 & 1);
-
-		if (low < 0xa0)
-			what = ((low & 8) << 1 | (low & 4) << 3) + (low >> 4) - 3;
-		push((r >> 8) * 3 + (r & 3), what, v, at / MCLK_FM);
-	} else {
-		write_special(r, v, at);
-	}
+	else
+		write_special(address, v, at);
 }
 
-/* One who comes first after render(), who is behind the one before, or who comes after a long time: the clock that
- * counts */
+/* One who comes first after render(), or whose clock is earlier than that of the one before: the clock that counts */
 static BEHIND uint32_t come(uint32_t now)
 {
 	uint32_t at;
@@ -393,18 +406,13 @@ static BEHIND uint32_t come(uint32_t now)
 	at = now - N.base;
 	if (at - N.latest < N.room)
 		return at;
-	if ((int32_t)(at - N.latest) < 0) {
-		/* the sample of the one before.  "busy" follows the samples, and one who is more than a sample behind
-		 * could notice: then let nothing wait */
-		if ((int32_t)(at + MCLK_FM - N.latest / MCLK_FM * MCLK_FM) >= 0)
-			return N.latest;
-		render(N.latest / MCLK_FM);
-		begin();
-		return 0;
-	}
-	render(at / MCLK_FM);
+	/* the sample of the one before.  "busy" follows the samples, and one who is more than a sample behind could
+	 * notice: then let nothing wait */
+	if ((int32_t)(at + MCLK_FM - N.latest / MCLK_FM * MCLK_FM) >= 0)
+		return N.latest;
+	render(N.latest / MCLK_FM);
 	begin();
-	return now - N.base;
+	return 0;
 }
 static RARE void sound_fm_come(unsigned port, uint8_t v, uint32_t now)
 {
@@ -457,7 +465,7 @@ FRONT uint32_t sound_fm_same(uint32_t now)
 		sound_fm_look(N.room ? N.base + N.latest : md.sound_clock);
 	if (unlikely((int32_t)(now - N.base - N.latest) < 0))		/* "busy", as in come() */
 		sound_fm_look(now);
-	until = N.base + (N.calm < 0x8000u * MCLK_FM ? N.calm : 0x8000u * MCLK_FM);
+	until = N.base + (N.calm < NEVER_AT ? N.calm : N.latest + 0x8000 * MCLK_FM);	/* as long as fm.c says */
 	return !md_past(now, N.busy) && md_past(until, N.busy) ? N.busy : until;
 }
 
@@ -468,7 +476,7 @@ FRONT void sound_psg(uint8_t v, uint32_t now)
 	if (unlikely(at - N.latest >= N.room))
 		at = come(now);
 	N.latest = at;
-	store(&N.psg_end, at, v);
+	store(&N.psg_end, v, at);
 }
 
 void sound_to(uint32_t clock)
@@ -547,8 +555,9 @@ extern const uint8_t sound_code[];
 void sound_run(struct work *w);
 #define AT_W(part, place) (offsetof(struct work, part) == (place))
 _Static_assert(AT_W(step, 16) && AT_W(power, 32) && AT_W(out, 48) && AT_W(before, 64) && AT_W(to, 68) &&
-	       AT_W(stop, 72) && AT_W(turn, 76) && AT_W(mask, 80) && AT_W(twice, 84) && AT_W(sine, 88) && AT_W(code, 92) &&
-	       AT_W(when, 96) && AT_W(env, 112) && sizeof(struct env) == 24, "sound_mips.S knows other places");
+	       AT_W(stop, 72) && AT_W(turn, 76) && AT_W(mask, 80) && AT_W(twice, 84) && AT_W(sine, 88) &&
+	       AT_W(code, 92) && AT_W(when, 96) && AT_W(env, 112) && sizeof(struct env) == 24,
+	       "sound_mips.S knows other places");
 #define CODE(loop) (sound_code + sound_loops[loop])
 #else
 #define CODE(loop) ((const void *)(uintptr_t)(loop))
@@ -927,27 +936,38 @@ static RARE int csm(int s)
 
 /* ------------------------------------------------ a channel */
 
+/* the byte that a write from W_BYTES on is for.  $30, $34, $38 and $3C are S1, S3, S2 and S4 */
+static inline uint8_t *byte_of(unsigned what)
+{
+	if (what >= W_CONNECT)
+		return what == W_CONNECT ? &w.c->connect : &w.c->sides;
+	return &w.c->op[(what & 1) << 1 | (what >> 1 & 1)].reg[(what - W_BYTES) >> 2];
+}
 /* does a write change nothing? */
 static int same(uint32_t e)
 {
-	unsigned what = e >> 14 & 63, v = e & 0x3fff;
+	unsigned what = WHAT(e);
 
-	if (what & 8 && what < W_CONNECT)
-		return what == W_PITCH && w.c->pitch == v;
-	return *BYTE(w.c, what) == v;
+	if (e & PITCH)
+		return w.c->pitch == (e & (PITCH - 1));
+	if (what < W_BYTES)
+		return what == W_HIGH3;
+	return what > W_SIDES || *byte_of(what) == (uint8_t)e;
 }
 static unsigned apply(uint32_t e)
 {
-	static const uint16_t bytes[14] = {
+	static const uint16_t bytes[8] = {
 		[FM_MUL] = STEPS, [FM_TL] = PLACE, [FM_AR] = LOOK, [FM_DR] = LOOK | PLACE | LFO, [FM_SR] = LOOK,
-		[FM_RR] = LOOK, [FM_SSG] = LOOK | PLACE, [12] = WAYS, [13] = LFO | WAYS
+		[FM_RR] = LOOK, [FM_SSG] = LOOK | PLACE
 	};
-	unsigned what = e >> 14 & 63, v = e & 0x3fff, need;
+	static uint8_t high3;
+	unsigned what = WHAT(e), v = (uint8_t)e, need;
 
-	switch (what) {
-	case W_PITCH:
-		w.c->pitch = (uint16_t)v;
+	if (e & PITCH) {
+		w.c->pitch = (uint16_t)(e & (PITCH - 1));
 		return PITCHES;
+	}
+	switch (what) {
 	case W_KEY:
 		for (unsigned i = 0; i < 4; i++)
 			w.c->op[i].key = v >> i & 1;
@@ -958,13 +978,20 @@ static unsigned apply(uint32_t e)
 	case W_DAC:
 		w.dac = (uint8_t)v;
 		return WAYS;
+	case W_HIGH3:			/* the rest comes in the next one */
+		high3 = (uint8_t)v;
+		return 0;
 	case W_PITCH3: case W_PITCH3 + 1: case W_PITCH3 + 2:
-		FM.pitch3[what - W_PITCH3] = (uint16_t)v;
+		FM.pitch3[what - W_PITCH3] = (uint16_t)(high3 << 8 | v);
 		return PITCHES;
 	}
-	*BYTE(w.c, what) = (uint8_t)v;
-	need = bytes[what & 15];
-	return (need & 0xfff) << (what >> 4) | (need & ~0xfffu);
+	if (what > W_SIDES)
+		return 0;
+	*byte_of(what) = (uint8_t)v;
+	if (what >= W_CONNECT)
+		return what == W_CONNECT ? WAYS : LFO | WAYS;
+	need = bytes[(what - W_BYTES) >> 2];
+	return (need & 0xfff) << ((what & 1) << 1 | (what >> 1 & 1)) | (need & ~0xfffu);
 }
 
 /* works out again what has changed at sample s */
@@ -1100,10 +1127,10 @@ static int go(int s, int stop)
 	return s;
 }
 
-/* where something from dac_list or psg_list counts */
+/* where something from DAC_LIST or PSG_LIST counts */
 static inline int sample_of(uint32_t e)
 {
-	return e == END ? STANDS : (int)((e >> 8) / MCLK_FM);
+	return e == STOP ? STANDS : (int)((e >> 8) / MCLK_FM);
 }
 
 /* channel 6 comes first: samples s to to - 1 of the sum begin with the sample channel, or with 0 */
@@ -1166,7 +1193,7 @@ static void channel(unsigned n, int from, int to)
 
 		for (;;) {			/* what is written for this sample, or changes nothing */
 			uint32_t e = *w.next;
-			int at = (int)(e >> 20);
+			int at = (int)((e >> 15) / (MCLK_FM / 16));
 
 			if (e == END)
 				break;
@@ -1547,13 +1574,13 @@ static void render(unsigned n)
 	int from = 0;
 
 	for (unsigned i = 0; i < 6; i++) {
-		*N.end[i] = END;
-		next[i] = list[i];
+		*N.end[LIST_OF(i)] = END;
+		next[i] = LIST_AT(LIST_OF(i));
 	}
-	*N.dac_end = *N.psg_end = END;
-	dac_next = dac_list;
+	*N.dac_end = *N.psg_end = STOP;
+	dac_next = DAC_LIST;
 	dac_value = FM.dac;
-	psg_next = psg_list;
+	psg_next = PSG_LIST;
 	w.sine = t.sine;
 	w.mode = N.mode_then >> 6;
 	dac_on = N.dac_on_then >> 7;
@@ -1589,7 +1616,7 @@ static void render(unsigned n)
 		from = to;
 	} while (from < (int)n);
 	PSG.steady = mix.steady;
-	if (N.dac_end != dac_list)
+	if (N.dac_end != DAC_LIST)
 		FM.dac = (uint8_t)N.dac_end[-1];
 	if (n && cart.machine == GENESIS) {
 		timers(n * MCLK_FM);
@@ -1599,7 +1626,7 @@ static void render(unsigned n)
 	}
 	FM.mode = N.mode;
 	FM.flags = N.flags;
-	FM.address = N.address;
+	FM.address = (uint16_t)((N.address & 1) << 8 | N.address >> 1);
 	FM.busy = N.busy;
 	md.sound_clock = N.base + n * MCLK_FM;
 	N.room = 0;

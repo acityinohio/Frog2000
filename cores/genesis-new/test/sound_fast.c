@@ -113,8 +113,8 @@ static void read_status(void)
 	if (one_in(2) && simple_md.fm.a_count < 0x400 && simple_md.fm.b_count < 0x100 && simple_md.fm.sixteenth < 16) {
 		uint32_t c = sound_fm_same(now), d = simple_fm_same(now);
 
-		/* if no timer runs, both say "long": the fast one may count from the start of the picture */
-		if (c != d && !(d - simple_md.sound_clock == 0x8000u * MCLK_FM && d - c < 0x1000u * MCLK_FM))
+		/* if no timer runs, both say "long": the fast one may count from the clock and not from the sample */
+		if (c != d && !(d - simple_md.sound_clock == 0x8000u * MCLK_FM && c - d < MCLK_FM))
 			bad("so long the status stays the same", (long)(c - now), (long)(d - now));
 	}
 }
@@ -195,7 +195,7 @@ static uint8_t register_value(unsigned kind)
 	switch (kind) {
 	case 3: return one_in(8) ? (uint8_t)any() : (uint8_t)(upto(8) << 4 | (one_in(3) ? upto(16) : upto(5)));
 	case 4:
-		return one_in(12) ? (uint8_t)(any() | 0x60) : style.loud > upto(256) ? (uint8_t)upto(24) : (uint8_t)upto(128);
+		return one_in(12) ? (uint8_t)(any() | 0x60) : (uint8_t)upto(style.loud > upto(256) ? 24 : 128);
 	case 5: return (uint8_t)(upto(4) << 6 | (one_in(3) ? 31 : a_rate()));
 	case 6: return (uint8_t)(upto(2) << 7 | a_rate());
 	case 7: return a_rate();
@@ -351,7 +351,7 @@ static void something(void)
 		break;
 	case 9:
 		if (one_in(20))
-			now += upto(3) ? upto(300000) : one_in(20) ? upto(80000000) : upto(3000000);
+			now += upto(3) ? upto(300000) : one_in(8) ? upto(80000000) : upto(6000000);
 		break;
 	case 10:
 		for (unsigned i = upto(20); i--; now += upto(64))	/* many in one sample */
@@ -471,6 +471,16 @@ static void a_case(void)
 	unsigned many = 1 + upto(4), picture = one_in(4) ? 313 * MCLK_LINE : 262 * MCLK_LINE;
 
 	choose();
+	if (one_in(12)) {			/* nobody asks for the sound for a long time */
+		picture *= 2 + upto(6);
+		if (one_in(3)) {		/* and for longer still, but nothing reaches a channel */
+			picture *= 3;
+			style.pace = 20000;
+			style.dac = 40;
+			style.reads = 0;
+			style.psg = 256;
+		}
+	}
 	cart.machine = simple_cart.machine = one_in(6) ? (one_in(2) ? MASTER_SYSTEM : GAME_GEAR) : GENESIS;
 	if (cart.machine != GENESIS)
 		style.psg = 100 + upto(150);
@@ -484,6 +494,13 @@ static void a_case(void)
 	if (one_in(3)) {
 		doing = "from a state";
 		any_state();
+		if (one_in(3)) {		/* before the first sample */
+			set_mode();
+		} else if (one_in(3)) {
+			sound_to(now);
+			simple_to(now);
+			take();
+		}
 	} else if (!one_in(4)) {
 		for (unsigned n = 0; n < style.channels; n++)
 			instrument(n);
@@ -551,8 +568,8 @@ int main(int count, char **arg)
 			alone += taken[i];
 		}
 	}
-	printf("%lu cases, %lu pictures, %lu writes, %lu reads, %lu samples: %lu wrong\n", cases, pictures, writes, reads,
-	       samples, wrong);
+	printf("%lu cases, %lu pictures, %lu writes, %lu reads, %lu samples: %lu wrong\n", cases, pictures, writes,
+	       reads, samples, wrong);
 	printf("loops: %u taken, %lu never, the rarest %lu times (algorithm %u, silent %x), %lu that do not exist; "
 	       "nothing %lu, S1 %lu\n",
 	       ways, nothing, taken[least], least >> 4, least & 15, alone, taken[SKIP], taken[FIRST]);
