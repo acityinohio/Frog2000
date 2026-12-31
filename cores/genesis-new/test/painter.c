@@ -209,6 +209,9 @@ static void random_story(void)
 		set_colour(i, word());
 		set_vscroll(i, below(2) ? word() : 8 * word());
 	}
+	if (!below(3))					/* all pairs of cells alike, or the planes, too */
+		for (unsigned i = 1, k = below(4) ? 1 : 0; i < 64; i++)
+			set_vscroll(i, md.vdp.vsram[i & k]);
 	for (unsigned i = 0; i < 0x8000; i += 16)
 		random_pattern(&some[i]);
 	if (!below(16))
