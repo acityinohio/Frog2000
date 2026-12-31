@@ -15,7 +15,9 @@
  *     32-bit multiply-xor lanes over 32-bit words; time spent hashing is
  *     measured and excluded from the frame times)
  *     (bit-exactness oracle: an optimisation must not change it),
- *   - "core_stats ..." when the core defines frogcore_stats() (docs/design.md §7).
+ *   - "core_stats ..." when the core defines frogcore_stats() (docs/design.md §7),
+ *   - "# core allocations failed at load, tolerated" (stderr) when the core
+ *     went on without memory it had asked for.
  *
  * Frog2000 additions:
  *   --save=DIR   RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY (default
@@ -685,7 +687,8 @@ static void sha256_hex(const void *data, size_t len, char out[65])
 
 /* --state=FILE: read the player's A/B state container exactly as the
  * player's state_load does and unserialize it.  The expected identity is
- * kind STATE, this frogbench's core id and the loaded ROM's identity
+ * kind STATE, the name that the saves of this core carry (frog_sys.h
+ * save_core; a core that no system has: its own) and the loaded ROM's identity
  * (frog_rom_identity over the bytes given to the core, as the player);
  * system and core_abi are left to the core's own check (0 = not compared). */
 static int load_state_file(const char *path, const void *rom, size_t rom_size,
@@ -701,6 +704,9 @@ static int load_state_file(const char *path, const void *rom, size_t rom_size,
 	memset(&id, 0, sizeof id);
 	id.kind = FROG_AB_KIND_STATE;
 	snprintf(id.core, sizeof id.core, "%s", FROGBENCH_CORE_ID);
+	for (int s = 0; s < FROG_SYS_COUNT; s++)
+		if (!strcmp(frog_systems[s].core, FROGBENCH_CORE_ID))
+			snprintf(id.core, sizeof id.core, "%s", frog_systems[s].save_core);
 	if (rom)
 		frog_rom_identity(rom, rom_size, &id.rom_size, &id.rom_crc);
 	else if (frog_rom_identity_file(rom_path, &id.rom_size, &id.rom_crc) < 0)
@@ -836,10 +842,14 @@ int main(int argc, char **argv)
 		gi.size = size;
 	}
 	stage("# stage=load\n");
+	errno = 0;
 	if (!retro_load_game(&gi)) {
 		fprintf(stderr, "retro_load_game failed\n");
 		return 1;
 	}
+	/* a core that goes on without a table it wanted is slower, and its hash is the same: say so */
+	if (errno == ENOMEM)
+		fprintf(stderr, "# core allocations failed at load, tolerated\n");
 	struct retro_system_av_info av;
 	retro_get_system_av_info(&av);
 	if (g_state) {

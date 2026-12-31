@@ -55,7 +55,7 @@ def fresh(name, base=None):
         shutil.copytree(os.path.join(TREES, base), root, symlinks=True)
     else:
         os.makedirs(root)
-        for c in ["gambatte", "quicknes", "snes9x2005", "gpsp_multicore", "picodrive", "pce_fast"]:
+        for c in ["gambatte", "quicknes", "snes", "gpsp_multicore", "picodrive", "pce_fast"]:
             put(root, "system/cores/frog2000-" + c, open(RUN.STANDIN, "rb").read(), 0o755)
     return root
 
@@ -477,7 +477,7 @@ def t_cycles(a):
     put(root, "rom/gb/exit2.gb", b"r")
     put(root, "rom/gb/segv.gb", b"r")
     put(root, "rom/gb/kill9.gb", b"r")
-    os.unlink(os.path.join(root, "system/cores/frog2000-snes9x2005"))   # snes launches -> 127
+    os.unlink(os.path.join(root, "system/cores/frog2000-snes"))   # snes launches -> 127
     s = Script().stat(1, "start")
     s.tap(2, "DOWN").tap(4, "A")          # snes list (rows: gb snes)
     f = 10

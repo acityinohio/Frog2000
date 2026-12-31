@@ -3,7 +3,11 @@
 """player/test/superfx_test.py [--src DIR] [--mutants]: the crash
 latch of the Super FX translator (player/superfx.c) in the qemu player.
 
-Builds the snes9x2005 qemu player with superfxfault.c (it breaks the
+The latch belongs to the Super NES core before ours, cores/snes9x2005, and is only in a player that is
+linked with it (player/build.sh snes ARCHIVE), so on no card.  Without that archive nothing is tested here
+(exit 77; sh cores/snes9x2005/build.sh makes it).
+
+Builds that qemu player with superfxfault.c (it breaks the
 translator's code as it is written) and runs generated Super FX ROMs
 (cores/snes9x2005/test/gsujitrom.py) and a plain SNES game:
   plain     no fault: the translator is granted its memory and active, no
@@ -35,7 +39,9 @@ import run as R
 
 HERE = R.HERE
 PLAYER = os.path.dirname(HERE)
-CORE = "snes9x2005"
+CORE = "snes"
+OLD = "snes9x2005"
+ARCHIVE = R.OUT + "/cores/" + OLD + ".a"
 TC = os.environ.get("TC", FROG2000 + "/build/in/toolchain/mipsel-unknown-linux-uclibc")
 W = R.PD + "/test/superfx"
 LATCH = "system/frog2000-superfx-off"
@@ -68,7 +74,7 @@ MUTANTS = {
 
 def area():
     """GSU_JIT_CACHE, the size of the translator's code area: build.sh's, else that of the last patch that sets it."""
-    core = os.path.join(PLAYER, "..", "cores", CORE)
+    core = os.path.join(PLAYER, "..", "cores", OLD)
     v = re.findall(r"-DGSU_JIT_CACHE=(\d+)", open(core + "/build.sh").read())
     for p in sorted(os.listdir(core + "/patches")) if not v else ():
         v += re.findall(r"^\+#define GSU_JIT_CACHE (\d+)", open(core + "/patches/" + p, errors="replace").read(), re.M)
@@ -83,7 +89,7 @@ def build(src, dest):
                     HERE + "/superfxfault.c", "-o", o], check=True)
     env = dict(os.environ, OUT=R.OUT, PLAYER_OUT=dest, PLAYER_QEMU_ONLY="1", PLAYER_SRC=src,
                EXTRA_LDFLAGS="-Wl,--wrap=cacheflush,--wrap=frog_ab_wait " + o)
-    p = subprocess.run(["sh", PLAYER + "/build.sh", CORE], env=env, stdout=subprocess.PIPE,
+    p = subprocess.run(["sh", PLAYER + "/build.sh", CORE, ARCHIVE], env=env, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
     if p.returncode:
         sys.exit("superfx_test: build failed\n" + p.stdout.decode()[-2000:])
@@ -93,7 +99,7 @@ def build(src, dest):
 def rom(kind):
     p = "%s/%s.sfc" % (W, kind)
     if not os.path.exists(p):
-        subprocess.run([sys.executable, "-B", os.path.join(PLAYER, "..", "cores", CORE, "test",
+        subprocess.run([sys.executable, "-B", os.path.join(PLAYER, "..", "cores", OLD, "test",
                         "gsujitrom.py"), kind, p], check=True, stdout=subprocess.DEVNULL)
     return p
 
@@ -217,6 +223,9 @@ def one(src, dest):
 
 
 def main(argv):
+    if not os.path.exists(ARCHIVE):
+        print("superfx_test: SKIP, no %s (get it with: sh cores/%s/build.sh)" % (ARCHIVE, OLD))
+        return 77
     os.makedirs(W, exist_ok=True)
     src = argv[argv.index("--src") + 1] if "--src" in argv else PLAYER
     ck = one(src, W + "/real")

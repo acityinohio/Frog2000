@@ -20,11 +20,12 @@ parse.  Checks:
            rate=44100); S, H, H2 at each pause and quit (S with the
            fields dry low gap_ms gap_max gaps50 gap_why refill lim limdb
            peak safe=0; H with cfg=speaker safe=0 soft=1; H2 with pins=);
-           P3.. (the pins while playing) once per boot; R (render_log.h) once
-           after each pause's and quit's S/H lines; a second G without
-           B or P1 lines for the second game.  Every sound line is at most
-           480 bytes and starts with its tag and "v=1"; the display
-           stream's own "display..." lines are the only others allowed;
+           P3.. (the pins while playing) once per boot; a second G without
+           B or P1 lines for the second game; no R line (render_log.h: our
+           own Super NES core does not count what it draws).  Every sound
+           line is at most 480 bytes and starts with its tag and "v=1"; the
+           display stream's own "display..." lines are the only others
+           allowed;
   start    every START comes after the game's screen
            set-up ("audio start ... flip=1", not 0), and no game start or
            resume runs dry: every S line has sust=0 dry=0, every H line
@@ -37,7 +38,7 @@ parse.  Checks:
   gate     H lines: gate=1 hold=3000 (s18 gm5 times it in the model).
 
 Run on the main and on the fallback image (FROG2000_ASD): both carry 0011.
-Needs the real launcher and a player for snes9x2005 (FROG2000_PLAYER_DIR).
+Needs the real launcher and a player for snes (FROG2000_PLAYER_DIR).
 Artefacts: $OUT/test/s20-sndlog/{frog2000-log.txt,...}
 """
 import os
@@ -61,9 +62,9 @@ def body(sc):
             fails.append(msg)
 
     C.need_real_launcher()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     o = C.overlay("s20-sndlog")
-    C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+    C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
     old = ("X v=1 an old line from an earlier card " + "." * 60 + "\n")
     old = (old * (BIG // len(old) + 1))[:BIG]
     C.put(o, "system/frog2000-log.txt", data=old)
@@ -106,22 +107,22 @@ def body(sc):
     check(len(raw) < 16384 and not any(l.startswith("X ") for l in lines),
           "the new log holds only this boot's lines (%d bytes)" % len(raw))
     lines = [l for l in lines if not l.startswith("display")]   # the display stream's
-    bad = [l[:60] for l in lines if not (len(l) + 1 <= 480 and re.match(r"(B\d|P\d|G|S|H\d?|R|V) v=1 ", l))]
+    bad = [l[:60] for l in lines if not (len(l) + 1 <= 480 and re.match(r"(B\d|P\d|G|S|H\d?|V) v=1 ", l))]
     check(not bad, "every sound line: a known tag, v=1, at most 480 bytes (%s)" % bad[:3])
     tags = [l.split()[0] for l in lines]
     sc.log("tags: %s" % " ".join(tags))
-    # B/P1/P2 -> b, G -> G, S -> S, H/H2/H3 -> H, P3.. -> p, R -> R
+    # B/P1/P2 -> b, G -> G, S -> S, H/H2/H3 -> H, P3.. -> p
     seq = "".join("b" if re.match(r"B\d|P[12]$", t) else "p" if t.startswith("P") else t[0]
                   for t in tags)
     seq = re.sub(r"H+", "H", seq)
-    check(re.fullmatch(r"b+G(SHp?R)+G(SHp?R)+", seq) is not None and seq.count("p") == 1,
-          "order: B and P1-P2 once before G, S/H then R per pause and quit, P3 once, "
+    check(re.fullmatch(r"b+G(SHp?)+G(SHp?)+", seq) is not None and seq.count("p") == 1,
+          "order: B and P1-P2 once before G, S/H per pause and quit, P3 once, "
           "then G for the second game (%s)" % seq)
     p1 = [l for l in lines if l.startswith("P1 ")]
     check(len(p1) == 1 and re.search(r" t15in=[01]{1,8} t15rest=1 ", p1[0]) is not None,
           "P1: the pins at probe with the T15 read (t15in, t15rest=1)")
     gs = [l for l in lines if l.startswith("G ")]
-    check(len(gs) == 2 and all("core=snes9x2005" in g and "cfg=fixed" in g and "snd=speakerb" in g
+    check(len(gs) == 2 and all(" core=snes " in g and "cfg=fixed" in g and "snd=speakerb" in g
                                and "lvl=3" in g and "rate=44100" in g for g in gs),
           "G lines: core, cfg=fixed, Speaker B, level 3, 44.1 kHz (%s)" % gs)
     ss = [l for l in lines if l.startswith("S ")]

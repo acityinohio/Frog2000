@@ -15,7 +15,7 @@
 #     launcher  the menu
 #     players   one player for each core
 #     bench     benchmark programs (only with --dev)
-#     layout    puts the Super NES core where it was measured in the caches, checks it
+#     layout    checks what decides the speed of the caches: the stack of the players, the order of the Super NES core
 #     images    the boot image and the fallback image
 #     card      card tree, checks, zip
 # Environment: JOBS (default: number of processors, at most 4), FROG2000_OUT
@@ -56,8 +56,8 @@ run() { # LOG COMMAND...
 	printf '%s  %s\n' "$(date +%T)" "$*"
 	"$@" >"$log" 2>&1 || { tail -25 "$log" >&2; echo "build-card.sh: failed, see $log" >&2; exit 1; }
 }
-CORES="gambatte quicknes picodrive gpsp_multicore pce_fast snes9x2005"
-SNES_MD5=9861aac5a0e64b5b6a6cc269be19853d
+CORES="gambatte quicknes picodrive gpsp_multicore pce_fast snes"
+in_dir() { [[ -d cores/frog2000-$1 ]] && echo "cores/frog2000-$1" || echo "cores/$1"; }   # a core of our own has our name in front
 for s in "${steps[@]}"; do
 	case $s in
 	titles) run titles env OUT="$O" tools/artpack/build.sh --no-art ;;
@@ -65,19 +65,12 @@ for s in "${steps[@]}"; do
 	cores)
 		nobench=1
 		((${#dev[@]} == 0)) || nobench=0
-		for c in $CORES; do run "core-$c" env -u OUT NOBENCH=$nobench sh "cores/$c/build.sh"; done
-		run lrc env -u OUT FROG2000="$FROG2000" HERE="$FROG2000/cores" sh -c '. "$HERE/common.sh"; build_lrc'
-		# The layout was trained for exactly this archive.  After a change to
-		# the core: cores/snes9x2005/README.md "Known limits and rules".
-		[[ $(md5sum <"$O/cores/snes9x2005.a" | cut -c1-32) == "$SNES_MD5" ]] ||
-			echo "build-card.sh: note: snes9x2005.a is not the archive its cache layout was made for" ;;
+		for c in $CORES; do run "core-$c" env -u OUT NOBENCH=$nobench sh "$(in_dir "$c")/build.sh"; done
+		run lrc env -u OUT FROG2000="$FROG2000" HERE="$FROG2000/cores" sh -c '. "$HERE/common.sh"; build_lrc' ;;
 	launcher) run launcher env OUT="$O" launcher/build.sh ;;
 	players) for c in $CORES; do run "player-$c" env OUT="$O" player/build.sh "$c"; done ;;
 	bench) run bench env OUT="$O" BENCH_BASELINES="${BENCH_BASELINES-}" bench/build.sh ;;
 	layout)
-		rm -rf "$O/pad"
-		run pad env OUT="$O" MEMSET=6208 sh test/pad-player.sh test/layout/snes9x2005.ref player/build.sh snes9x2005 "$O/pad"
-		tail -1 "$L/pad.log"
 		run layout-gate sh test/layout-gate.sh
 		tail -1 "$L/layout-gate.log" ;;
 	images)

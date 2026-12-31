@@ -42,15 +42,15 @@ static const char *const gg_ext[] = { ".gg", ".sms", NULL };
 static const char *const pce_ext[] = { ".pce", NULL };
 
 const frog_system_info_t frog_systems[FROG_SYS_COUNT] = {
-	[FROG_SYS_GB] = { "gb", "Game Boy", gb_alias, gb_ext, gb_zip, "gambatte" },
-	[FROG_SYS_GBC] = { "gbc", "Game Boy Color", gbc_alias, gbc_ext, gbc_zip, "gambatte" },
-	[FROG_SYS_GBA] = { "gba", "Game Boy Advance", gba_alias, gba_ext, gba_ext, "gpsp_multicore" },
-	[FROG_SYS_NES] = { "nes", "NES", nes_alias, nes_ext, nes_ext, "quicknes" },
-	[FROG_SYS_SNES] = { "snes", "Super NES", snes_alias, snes_ext, snes_ext, "snes9x2005" },
-	[FROG_SYS_GENESIS] = { "genesis", "Genesis", md_alias, md_ext, md_ext, "picodrive" },
-	[FROG_SYS_SMS] = { "sms", "Master System", sms_alias, sms_ext, sms_ext, "picodrive" },
-	[FROG_SYS_GG] = { "gg", "Game Gear", gg_alias, gg_ext, gg_ext, "picodrive" },
-	[FROG_SYS_PCE] = { "pce", "PC Engine", pce_alias, pce_ext, pce_ext, "pce_fast" },
+	[FROG_SYS_GB] = { "gb", "Game Boy", gb_alias, gb_ext, gb_zip, "gambatte", "gambatte" },
+	[FROG_SYS_GBC] = { "gbc", "Game Boy Color", gbc_alias, gbc_ext, gbc_zip, "gambatte", "gambatte" },
+	[FROG_SYS_GBA] = { "gba", "Game Boy Advance", gba_alias, gba_ext, gba_ext, "gpsp_multicore", "gpsp_multicore" },
+	[FROG_SYS_NES] = { "nes", "NES", nes_alias, nes_ext, nes_ext, "quicknes", "quicknes" },
+	[FROG_SYS_SNES] = { "snes", "Super NES", snes_alias, snes_ext, snes_ext, "snes", "snes9x2005" },
+	[FROG_SYS_GENESIS] = { "genesis", "Genesis", md_alias, md_ext, md_ext, "picodrive", "picodrive" },
+	[FROG_SYS_SMS] = { "sms", "Master System", sms_alias, sms_ext, sms_ext, "picodrive", "picodrive" },
+	[FROG_SYS_GG] = { "gg", "Game Gear", gg_alias, gg_ext, gg_ext, "picodrive", "picodrive" },
+	[FROG_SYS_PCE] = { "pce", "PC Engine", pce_alias, pce_ext, pce_ext, "pce_fast", "pce_fast" },
 };
 
 /* Lower case, with ' ', '-' and '_' dropped. */

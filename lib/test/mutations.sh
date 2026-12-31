@@ -45,6 +45,8 @@
 #                    over stays (owner: t_ab_memo)
 #   sys_renumbered   frog_sys.h: Game Gear before Master System; the numbers
 #                    are in the saves (owner: t_sys_table)
+#   sys_save_name    frog_sys.c: the saves of the Super NES carry the name of the
+#                    core that plays it now, not of the first (owner: t_sys_table)
 #   sega_header      frog_title.c: the 512-byte header of a Master System file
 #                    counts for its checksum (owner: t_title_romcrc)
 #   pce_header       frog_title.c: the same for a PC Engine file, whose banks
@@ -56,7 +58,7 @@
 #                    (owner: t_title_between)
 #   title_code_any   frog_title.c frog_tdb_by_code(): any four bytes of a Game
 #                    Boy Advance header are looked up (owner: t_title_loose_db)
-# Verdict: $OUT/lib/mut/summary.txt ("mutations: N/23 caught").
+# Verdict: $OUT/lib/mut/summary.txt ("mutations: N/24 caught").
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 
@@ -261,13 +263,17 @@ NEW='		if (!code[i])' \
 	mutate title_code_any src/frog_title.c t_title_loose_db &
 p23=$!
 
-wait $p22 $p23
+OLD='"snes9x2005"' NEW='"snes"' \
+	mutate sys_save_name src/frog_sys.c t_sys_table &
+p24=$!
+
+wait $p22 $p23 $p24
 
 caught=0
 : > "$M/summary.txt.tmp"
 for name in ab_header_first pad_swap_xy batt_unacked_5 image_no_budget ab_no_new_read ab_no_recover \
 	ab_create_held ab_child_rename ab_busy_drops ab_one_memo ab_full_left ab_peek_first \
-	ab_seq_again ab_eio_damaged ab_read_newest ab_small_memo ab_memo_piles sys_renumbered \
+	ab_seq_again ab_eio_damaged ab_read_newest ab_small_memo ab_memo_piles sys_renumbered sys_save_name \
 	sega_header pce_header title_one_read title_crc_blind title_code_any; do
 	d=$M/$name
 	rc=$(cat "$d/rc" 2>/dev/null || echo "?")
@@ -285,7 +291,7 @@ for name in ab_header_first pad_swap_xy batt_unacked_5 image_no_budget ab_no_new
 		grep -hE "^FAIL $owner .*:[0-9]+: " "$d/run.log" 2>/dev/null | head -3 | sed 's/^/    | /'
 	} >> "$M/summary.txt.tmp"
 done
-echo "mutations: $caught/23 caught" >> "$M/summary.txt.tmp"
+echo "mutations: $caught/24 caught" >> "$M/summary.txt.tmp"
 mv -f "$M/summary.txt.tmp" "$M/summary.txt"
 cat "$M/summary.txt"
-[ "$caught" = 23 ]
+[ "$caught" = 24 ]

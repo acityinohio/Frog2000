@@ -2,7 +2,7 @@
 #
 # picture_mutants.txt: small mistakes in a copy of ../picture.c.  picture.c here has to find each of them: it must return 1
 # with it.  20000 random lines are enough (./picture 20000).
-# One a line, try NAME FILE SED-COMMAND, as in cores/snes-new/test/mutants.sh: a shell script that has a function try()
+# One a line, try NAME FILE SED-COMMAND, as in cores/frog2000-snes/test/mutants.sh: a shell script that has a function try()
 # can read this file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a fault of the list.
 
 # cells, planes, scrolling

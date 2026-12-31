@@ -15,8 +15,8 @@ labels: performance
 
 **The log line**
 
-Play the scene for half a minute, open the pause menu, switch off, and copy the last lines
-that start with `display` and `R` from `/system/frog2000-log.txt`. (Only Super NES games write
-an `R` line. The log names games only by a checksum.)
+Play the scene for half a minute, open the pause menu, switch off, and copy the last line
+that starts with `display` from `/system/frog2000-log.txt`. (The log names games only by a
+checksum.)
 
 **Your card:** Frog2000 release or commit:

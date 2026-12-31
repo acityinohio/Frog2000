@@ -11,7 +11,7 @@
  *              System without the FM unit, which only some Japanese
  *              consoles had and with which some other games do not start;
  *              Game Gear without the imitated smear of its screen;
- *   snes9x2005: none (core defaults);
+ *   snes:      none, the core asks for none;
  *   pce_fast:  the 240 lines from 3 on, as the core offers them (it would
  *              give 243, which does not fit the lines of the screen); X and Y do not
  *              switch rapid fire on and off;

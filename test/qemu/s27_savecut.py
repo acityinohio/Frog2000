@@ -127,9 +127,10 @@ def case(sc, name, rom, old):
     d = os.path.join(sc.dir, name)
     os.makedirs(d, exist_ok=True)
     o = C.overlay("s27-" + name)
-    C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+    C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
     C.put(o, "rom/snes/%s.smc" % GAME, data=rom)
     rs, rc = abcheck.rom_identity(rom)
+    # the name in the saves of the Super NES on every card: that of its first core (frog_sys.h save_core)
     ident = dict(kind=abcheck.KINDS["sram"], system=abcheck.SYSTEMS["snes"],
                  core="snes9x2005", rom_size=rs, rom_crc=rc)
     if old:
@@ -218,7 +219,7 @@ def case(sc, name, rom, old):
 
 def body(sc):
     C.need_real_launcher()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     rom = sramrom.rom(32768)
     old = bytes(range(256)) * 16
     n = case(sc, "new", rom, None)

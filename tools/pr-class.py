@@ -90,6 +90,7 @@ OWNER = [
     (r"(os|init)/.*", "the boot image, the kernel, the first program"),
     (r"cores/[^/]+/(patches|gen|layout)/.*", "an emulator"),
     (r"cores/[^/]+/test/.*", "the gates of an emulator"),
+    (r"cores/frog2000-[^/]+/.*\.(c|h|s|py)", "an emulator of our own: it has no patches, so no change of it is only faster"),
     (r"(.*/)?[^/]+\.(sh|mk|cmake)|(.*/)?makefile", "a script that builds or tests"),
     (r"(.*/)?\.[^/]*", "a hidden file"),
     (r"test/(layout|image|guest|placeholder)/.*", "what the checks measure with"),

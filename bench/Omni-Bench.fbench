@@ -10,15 +10,15 @@
 #    speed and with the smooth screen.  The first also opens and closes the
 #    pause menu once.
 #    Button scripts: BUTTON:PERIOD:ON:PHASE, in frames.
-live:snes9x2005 rom:snes/gothicvania.sfc --pad=START:300:10:120,RIGHT:240:120:60,B:90:10 --seconds=40 --pause=20
-live:snes9x2005 rom:snes/kannagi_mode7.smc --seconds=30
+live:snes rom:snes/gothicvania.sfc --pad=START:300:10:120,RIGHT:240:120:60,B:90:10 --seconds=40 --pause=20
+live:snes rom:snes/kannagi_mode7.smc --seconds=30
 live:gpsp_multicore rom:gba/voxelburg_jam.gba --pad=A:120:6 --seconds=30
 live:picodrive rom:genesis/miniplanets_remix_rev04.bin --pad=START:240:10:60,RIGHT:120:60 --seconds=30
 live:quicknes rom:nes/super_tilt_bro.nes --pad=START:240:10:60 --seconds=30
 
 # 2. As fast as they can go, without sound.
-player:snes9x2005 rom:snes/gothicvania.sfc --warmup=300 --frames=1200
-player:snes9x2005 rom:snes/kannagi_mode7.smc --warmup=300 --frames=1200
+player:snes rom:snes/gothicvania.sfc --warmup=300 --frames=1200
+player:snes rom:snes/kannagi_mode7.smc --warmup=300 --frames=1200
 player:gpsp_multicore rom:gba/voxelburg_jam.gba --warmup=300 --frames=1200
 player:picodrive rom:genesis/miniplanets_remix_rev04.bin --warmup=300 --frames=1200
 player:gambatte rom:gbc/ucity.gbc --warmup=300 --frames=1200

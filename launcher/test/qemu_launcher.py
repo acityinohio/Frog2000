@@ -113,7 +113,7 @@ def sd_tree(root):
               "system/licenses"):
         os.makedirs(os.path.join(root, d))
     put(root, "system/frog2000-debug", "frog2000: markers on\n")
-    for core in ("gambatte", "quicknes", "snes9x2005", "gpsp_multicore"):   # no picodrive: 127
+    for core in ("gambatte", "quicknes", "snes", "gpsp_multicore"):   # no picodrive: 127
         put(root, "system/cores/frog2000-" + core, src=STANDIN, mode=0o755)
     for k in GB_KEYS:
         put(root, "rom/Gameboy/%s.gb" % k, ("Frog2000 test ROM %s\n" % k) * 64)

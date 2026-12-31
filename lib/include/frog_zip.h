@@ -100,10 +100,10 @@ int frog_mem_order_for(size_t size);
 long frog_mem_units(const frog_meminfo_t *m, int order);
 /* Room to load a ROM of rom_size bytes in one go: a free 16 MiB block
  * (Gambatte's copy of an 8 MiB GBC ROM is 8 MiB + up to 64 KiB; PicoDrive
- * rounds a Genesis ROM over 4 MiB up to 8 MiB + 4 bytes; Snes9x 2005's ROM
- * buffer at init, 8359936 bytes measured, needs only an 8 MiB block, so
- * for SNES and for small ROMs this is conservative: a page-cache drop more
- * than needed, never a refusal) and FROG_MEM_ROM_COPIES blocks of the
+ * rounds a Genesis ROM over 4 MiB up to 8 MiB + 4 bytes; the Super NES core
+ * takes the size of the file and 24 KiB, 8 MiB for a game of 4, so for that
+ * and for small ROMs this is conservative: a page-cache drop more than
+ * needed, never a refusal) and FROG_MEM_ROM_COPIES blocks of the
  * ROM's order (with FROG_MEM_ROM_SLACK), for the loader's copy and the
  * core's own.  Two, not one: an unmovable allocation the kernel cannot
  * serve from its own free list steals the largest free block of another

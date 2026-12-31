@@ -14,7 +14,8 @@ Then every file of the card is compared:
   - what they saved is whole, is newer than before, and still has the save before it as its second half;
   - nothing new is there except the files on a short list;
   - a game of the long lists, which is only random bytes, may have saved by itself: then its file holds just that;
-  - every old state and battery save still loads.
+  - every old state and battery save still loads;
+  - a state of the Super NES core before this one is not loaded, and its file stays as it is.
 Which games, buttons, times and names it takes comes from --seed; without it from the clock.  Exit status 0: all saved.
 """
 import concurrent.futures
@@ -41,9 +42,13 @@ MENU = 'START+SELECT'
 # id, folder on the card, ending, core, layout of its states (a change makes old states useless: that is the owner's)
 SYSTEMS = (('gb', 'Gameboy', 'gb', 'gambatte', 1), ('gbc', 'Gameboy Color', 'gbc', 'gambatte', 1),
            ('gba', 'Gameboy Advance', 'gba', 'gpsp_multicore', 0x10004), ('nes', 'NES', 'nes', 'quicknes', 1),
-           ('snes', 'SNES', 'sfc', 'snes9x2005', 3), ('genesis', 'Sega Genesis', 'bin', 'picodrive', 1),
+           ('snes', 'SNES', 'sfc', 'snes', 1002), ('genesis', 'Sega Genesis', 'bin', 'picodrive', 1),
            ('sms', 'Master System', 'sms', 'picodrive', 1), ('gg', 'Game Gear', 'gg', 'picodrive', 1),
            ('pce', 'PC Engine', 'pce', 'pce_fast', 1))
+# The name in the head of every save is that of the core that a system had first.  Battery saves go from core to core;
+# states do not: OLD_STATE is the layout of those that release 1.0 wrote for the Super NES.
+FIRST = {'snes': 'snes9x2005'}
+OLD_STATE = 3
 # The free programs (tools/pr-roms.tsv) that are really played: two for each system.  CART: one of the cartridges of
 # tools/pr-carts.py, another kind with each seed; the program on it knows its save and says when something is wrong with it.
 CART = 'a cartridge of our own'
@@ -95,6 +100,10 @@ def container(like, payloads, seq):
         at = (seq - k) % 2 * size if len(payloads) > 1 else 0
         out[at:at + 512], out[at + 512:at + 512 + len(p)] = h, p
     return bytes(out)
+
+
+def first_name(core):
+    return FIRST.get(core, core).encode().ljust(16, b'\0')
 
 
 # ---- playing -----------------------------------------------------------------------------------------------------------
@@ -324,7 +333,7 @@ def make_card(r):
             put(f'rom/{folder}/{name}.{ext}', r.randbytes(r.randint(300, 1500)))
             count += 1
             if i % 3 == 0:
-                put(f'save/{sid}/{name}.sav', container({'kind': 1, 'system': n, 'abi': 1, 'core': core.encode().ljust(16, b'\0'), 'cap': 8192,
+                put(f'save/{sid}/{name}.sav', container({'kind': 1, 'system': n, 'abi': 1, 'core': first_name(core), 'cap': 8192,
                     'size': 1, 'crc': r.getrandbits(32), 'name': name.encode()[:63].ljust(64, b'\0')}, [r.randbytes(2048)], r.randint(1, 99)))
             if i % 11 == 0:
                 put(f'save/{sid}/{name}.st{r.randint(2, 4)}', r.randbytes(6000))
@@ -344,13 +353,14 @@ def make_card(r):
                 body = bytearray(pic[0]['payload'])
                 body[8:16], body[16:20], body[20:24] = seq.to_bytes(8, 'little'), zlib.crc32(p[0]).to_bytes(4, 'little'), \
                     len(p[0]).to_bytes(4, 'little')
-                put(f'save/{key}.' + ('sta' if s == 1 else f'st{s}'), container({**state[0], 'abi': abi}, p, seq))
+                put(f'save/{key}.' + ('sta' if s == 1 else f'st{s}'), container({**state[0], 'abi': abi, 'core': first_name(core)}, p, seq))
                 put(f'save/{key}.' + ('pic' if s == 1 else f'pi{s}'), container(pic[0], [bytes(body)], r.randint(1, 9)))
             put(f'save/{key}.slt', container({**pic[0], 'kind': 6, 'cap': 8}, [b'FSLT' + g['slot'].to_bytes(4, 'little')], 7))
             if os.path.exists(d + '.sav'):
                 sav = halves(open(d + '.sav', 'rb').read())
                 g['battery'] = min(len(sav[0]['payload']), 512)
-                put(f'save/{key}.sav', container(sav[0], [sav[0]['payload'], bytes(len(sav[0]['payload']))], r.randint(3, 900)))
+                put(f'save/{key}.sav', container({**sav[0], 'abi': 0, 'core': first_name(core)},
+                                                 [sav[0]['payload'], bytes(len(sav[0]['payload']))], r.randint(3, 900)))
             wrong = tool('pr-carts').sound(sav[0]['payload'] if g['battery'] else b'') if g['own'] else None
             if wrong:
                 raise SystemExit(f'pr-saves.py: {key}: {wrong}, before anything happened')
@@ -466,6 +476,8 @@ def test(seed, quiet=False):
         if ok != len(d['saved']) or len(marks(d['log'], 'state load ok')) != len(d['loaded']):
             bad(f'{d["key"]}: saved {ok} of {len(d["saved"])} states, loaded {len(marks(d["log"], "state load ok"))} of '
                 f'{len(d["loaded"])} ({d["log"]})')
+        if played[d['key']]['battery'] and not marks(d['log'], 'sram load ok'):
+            bad(f'{d["key"]}: the battery save of the card was not loaded ({d["log"]})')
         polite += ok
         for s in d['saved']:
             for e in ('sta' if s == 1 else f'st{s}', 'pic' if s == 1 else f'pi{s}'):
@@ -542,6 +554,26 @@ def test(seed, quiet=False):
                 bad(f'slot {want} of {key} does not load any more ({log})')
             if g['battery'] and not marks(log, 'sram load ok'):
                 bad(f'the battery save of {key} does not load any more ({log})')
+    # a state of the core before this one: the slot is empty for the player, and the file stays
+    key = next(k for k in played if k.startswith('snes/'))
+    g, name = played[key], key.split('/')[1]
+    slt = halves(open(f'{CARD}/save/{key}.slt', 'rb').read()) if os.path.isfile(f'{CARD}/save/{key}.slt') else []
+    slot = slt[0]['payload'][4] % 4 + 1 if slt else 1
+    rel = f'save/{key}.' + ('sta' if slot == 1 else f'st{slot}')
+    now = open(f'{CARD}/{rel}', 'rb').read() if os.path.isfile(f'{CARD}/{rel}') else b''
+    h = halves(now)
+    if slt and h:                       # else it has been said above
+        then = container({**h[0], 'abi': OLD_STATE}, [x['payload'] for x in h], h[0]['seq'])
+        put(rel, then)
+        m, at = menu(100, 'RIGHT', 'DOWN', 'A', 'B')
+        log = f'{WORK}/load/snes-{name}-old'
+        rc = play(g['core'], ['--system=snes', f'--rom={PSD}/rom/{g["folder"]}/{g["rom"]}', f'--key={name}', f'--name={name}'],
+                  log, m, {'FROG_HOST_STOP_FRAME': str(at + 60)})
+        if rc or marks(log, 'state load') != [f'state load nothing slot={slot}']:
+            bad(f'{key}: a state of the core before this one is not left alone (status {rc}, {marks(log, "state load")}, {log})')
+        if not os.path.isfile(f'{CARD}/{rel}') or open(f'{CARD}/{rel}', 'rb').read() != then:
+            bad(f'the state of the core before this one is another file now: {rel}')
+        put(rel, now)
     end = look()
     for k in sorted(set(after) ^ set(end)):
         bad(f'loading makes or takes away a file: {k}')
@@ -569,6 +601,10 @@ MUTANTS = {
     'the battery save': ('player', 'player/saves.c', '\t\tapply(S.buf, len);\n', '\t\tS.buf[len - 1] ^= 1;\n'),
     'the game does not get it': ('player', 'player/saves.c', ('\t\tapply(S.buf, len);\n', ''), None),
     'the wrong half': ('lib', 'lib/src/frog_ab.c', ('? ab_half_size(cap) : 0;\n\t\treturn', '? 0 : ab_half_size(cap);\n\t\treturn'), None),
+    'the name of the core in the saves': ('player', 'player/player.c', ('"%s", sysinfo->save_core)', '"%s", FROG_CORE_ID)'), None),
+    'battery saves of this core only': ('player', 'player/saves.c', '\tS.id.core_abi = 0;\n',
+                                        '\tif (!strcmp(S.id.core, "snes9x2005")) strcpy(S.id.core, "snes");\n'),
+    'states of any core': ('lib', 'lib/src/frog_ab.c', ('\tif (e->core_abi && e->core_abi != h->core_abi)\n\t\treturn 0;\n', ''), None),
     'another container': ('lib', 'lib/src/frog_ab.c', ('"FROGAB01"', '"FROGAB02"'), None),
     'nothing, and a game of the lists saves': ('none', 'launcher/ui.c', '\tif (l->n == 0) {\n', '\t(void)i;\n', 'menu11'),
     'a game of the lists: another byte': ('player', 'player/saves.c', (SAVE, '\tS.buf[9] ^= strstr(S.path, " 0434") != NULL;\n' + SAVE +

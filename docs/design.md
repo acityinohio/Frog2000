@@ -3,7 +3,7 @@
 How the system works now, and why it is built that way. The section numbers are fixed: comments in the code
 point to them ("docs/design.md 6.11"). If this text and a header in `lib/include` differ, the header is right.
 
-Names: C identifiers `frog_`/`FROG_` and, inside the core patches, `FROGOS_` macros and section and file names are from the time when the project was called FrogOS. They stay: players never see them, and the names of sections and symbols are part of the measured layout of the Super NES core.
+Names: C identifiers `frog_`/`FROG_` and, inside the core patches, `FROGOS_` macros and section and file names are from the time when the project was called FrogOS. They stay: players never see them, and patches, order files and tests name them.
 
 Marks: **[DEV]** measured on a console, **[MODEL]** from the simulator, **[INF]** inferred, not proven. Words such as
 "round 5" in comments of the code number the steps in which the system was built; they have no other meaning.
@@ -56,14 +56,14 @@ game.
 /system/frog2000-log.txt       notes on sound, picture and speed of each game (6.5 "Health log")
 /system/frog2000-boot.log      boot log, 8 KB, rewritten in place only with frog2000-debug
 /system/frog2000-debug         a file you make: boot log and more messages on the serial port
-/system/frog2000-superfx-off   written after a crash of a Super FX game (7.1)
 /bench/                        development card only
 ```
 
 **What the package holds.** The zip is unpacked over cards in use. So it holds Frog2000's own files and nothing else: no
 `/rom`, no `/save`, nothing that the launcher, a player or the art pack writes, and no entries for folders. A file
 manager that replaces folders would otherwise delete what is in them. `tools/bundlecheck.py` has the list of
-allowed files. Programs make the folders they need.
+allowed files. Programs make the folders they need. An update deletes nothing: a card that had release 1.0 keeps
+`/system/cores/frog2000-snes9x2005` and, if a Super FX game ever crashed on it, `/system/frog2000-superfx-off`. Nothing reads them any more.
 
 **Systems.** Folder names are compared without case, spaces, `-` and `_`.
 
@@ -73,11 +73,13 @@ allowed files. Programs make the folders they need.
 | gbc | gbc, gameboycolor, gameboycolour | .gbc .gb .cgb | gambatte |
 | gba | gba, gameboyadvance | .gba | gpsp_multicore |
 | nes | nes, famicom, fc, nintendo | .nes | quicknes |
-| snes | snes, supernintendo, sfc, superfamicom | .sfc .smc | snes9x2005 |
+| snes | snes, supernintendo, sfc, superfamicom | .sfc .smc | snes |
 | genesis | genesis, segagenesis, md, megadrive | .gen .md .bin .smd | picodrive |
 | sms | sms, mastersystem, segamastersystem, markiii, segamarkiii | .sms | picodrive |
 | gg | gg, gamegear, segagamegear | .gg .sms | picodrive |
 | pce | pce, pcengine, tg16, turbografx16, turbografx | .pce | pce_fast |
+
+The core `snes` is our own, frog2000-snes: a core that we wrote is called frog2000-ID, and here stands its ID ([AGENTS.md](../AGENTS.md), "Cores of our own").
 
 A `.zip` works in every folder; one for Game Boy may hold any of the three Game Boy types. PicoDrive chooses between Master System and
 Game Gear by the ending: the few Game Gear cartridges that hold a Master System game are called `.sms`, so the folder `gg` takes them too.
@@ -170,6 +172,11 @@ older half: data, flush, header, flush. A cut leaves the newer half as it was. A
 flushed and renamed; a reader that finds the file missing or empty looks for a complete `.new`. The header also
 names what is inside: kind (1 battery save, 2 state, 3 cursor memory, 4 identity cache, 5 picture, 6 slot), system, core, version of the core's
 state format, and size and checksum of the game. A state of another game or core is refused.
+
+The core's name in these headers is `save_core` of the table in `lib/src/frog_sys.c`, not the core that runs. It never changes: for the
+Super NES it is `snes9x2005`, which was on the first cards. So a battery save, whose bytes do not depend on the core, loads on older and
+newer cards alike. The states of the two cores have the same name and other versions, 3 and 1000 + the version of frog2000-snes.
+So each core refuses the states of the other: the slot shows as empty, and the file stays until somebody saves there.
 
 ## 5. Launcher
 
@@ -295,7 +302,7 @@ for 400 ms; arrows pressed in quick succession right after it carry that on, bec
 - *One set-up.* The settings of the sound hardware were found by listening on a console. They are in the driver, nothing can change them from
   outside; only `safe=1` (L and R held at power-on) chooses an older, simpler behaviour.
 - *Signal.* The core's sound is folded to mono, `(L + R) / 2`, freed of its constant part, resampled to 44.1 kHz, held at -6 dBFS by a
-  limiter with look-ahead, and queued. A core that gives 32 kHz (NES, Genesis, Master System, Game Gear) is resampled with a table of weights, eight
+  limiter with look-ahead, and queued. A core that gives 32 kHz (NES, Super NES, Genesis, Master System, Game Gear) is resampled with a table of weights, eight
   inputs for each output (`frog_tone.c`, made by `lib/tools/tone.py`): all tones up to 10 kHz stay as loud as they are. The other rates are joined by straight
   lines, which take 3 dB from a tone of 10 kHz at 32 kHz. The core's own samples are never changed, so tests can compare them.
 - *The player queue.* The stream is written once a frame. Its target is 176 ms. A slow controller keeps it there: within 15 ms of the target the pitch is
@@ -315,11 +322,10 @@ checksum only (`rom=`). Over 256 KiB the file becomes `frog2000-log.old.txt` at 
 | `G` | game start | core, checksum, sound set-up |
 | `S`, `H`, `H2` | pause, quit | sound: `repairs`, `gaps50` (gaps over 50 ms), `gap_ms`, `sv=` (automatic saves), driver counters |
 | `display` | pause, quit | screen mode, period, `commits`, `late`, `skips`, `over`, `work_p50/95/99_us`, `ge=` (engine faults), `follow=` and its counters |
-| `R` | pause, quit, Super NES | how many frames were slow and why |
 | `V` | when state pictures were written | written and failed, time |
-| `superfx` | end of a Super FX game | whether the translator ran |
 
-Lines of one game count upwards: take the last one, never the sum.
+Lines of one game count upwards: take the last one, never the sum. Logs of release 1.0 and before have two more for Super NES games:
+`R`, how many frames were slow and why, and `superfx`. Only the core of that time (7.1) wrote them.
 
 ### 6.6 Battery saves
 
@@ -415,36 +421,45 @@ the computed position was right.
 **Drawing engine.** No wait for it is longer than 40 ms, or 50 ms when it stops just as it gets a list. After a timeout it is reset; if that does not help, the CPU draws, in Stock. Lists have at most about 56 copies and are never sent while it
 works.
 
-**Render line** (`player/render_log.h`): the `R` line of the log, Super NES only. How many pieces the picture was drawn in, which lines the older renderer drew and why.
+**Render line** (`player/render_log.h`): the `R` line of the log. How many pieces the picture was drawn in, which lines were slow to draw and why. A core has to count that,
+and no core on the card does: only a player with `cores/snes9x2005` writes the line.
 
 **Cost.** Page flips cost about 9 us a frame, mostly instruction misses [MODEL].
 
-**Cache layout.** The caches repeat every 8 KiB. The same Super NES core can lose up to 0.4 ms a frame when only its place changes [MODEL]. So its player is linked last, with
-pads that put every function and object of the core where it stood when it was measured (`test/pad-player.sh`), and the size of `main()`'s stack frame is fixed at 1072 bytes in all players, because the
-core's stack follows it. `test/layout-gate.sh` checks both.
+**Cache layout.** The caches repeat every 8 KiB, and a Super NES picture needs several times that. So its speed depends on where the pieces of the core lie.
+`cores/frog2000-snes/layout/places.txt` has a place for each piece of code; the core's `build.sh` writes the linker's order from it, and every link takes it. The state of the machine and
+the tables lie at round addresses. The size of `main()`'s stack frame is fixed at 1072 bytes in all players, because the core's stack follows it. `test/layout-gate.sh` checks
+the stack of all players and the order of this core.
 
 ## 7. Cores
 
-`cores/<core>/README.md` has the pinned commit, every patch and every gate.
+`cores/<core>/README.md` has the pinned commit, every patch and every gate. For a core of our own it is `cores/frog2000-<core>/README.md`.
 
 - `cores/<core>/build.sh` copies the pinned source, applies frog2k's patch and ours, and makes `cores/<core>.a` and `.info`. The player and the benchmark link the same archive.
 - A patch is behind a define. Without it the build is the old one.
 - A patch ships when its gate shows the same picture in every frame and the same sound, on every program the gate has.
+- A core of our own is source, not patches; its `build.sh` makes the same files. Its judge is a simple version in C that is part of it.
 - An order file next to the archive, if there is one, arranges functions for the instruction cache. It changes no output.
 - A core may export `frogcore_stats()`, one line of counters.
 
-### 7.1 Snes9x 2005
+### 7.1 Super NES: frog2000-snes
 
-The hardest one: a Super NES frame touches more code and data than the caches hold.
+Our own core, MIT, written only from descriptions of the hardware and from tests. The hardest one: a Super NES frame touches more code and data than the caches hold.
+[Its README](../cores/frog2000-snes/README.md) has the sources, the tests and the numbers.
 
-- The 65816, the SPC700 sound CPU and the Super FX interpreter are MIPS assembly written by generators (`cores/snes9x2005/gen`). Lockstep tests compare every
-  instruction with the original.
-- A line renderer draws finished pixels from decoded tiles; register writes between lines are recorded, and the picture is drawn in as few pieces as possible.
-- The sound CPU runs behind and catches up when somebody looks.
-- Loops that only wait are skipped in closed form.
-- A translator turns often used Super FX code into MIPS code while the game runs. It tests itself at the start. When a Super FX game crashes, the player writes `/system/frog2000-superfx-off`, and from then on the interpreter does
-  the work.
-- The place of all code and data in the cache is trained over many scenes.
+- A simple version in plain C is meant to be right, not fast. The fast version must give the same pictures, sound, memories and states; random programs and games compare the two.
+- The state of the machine is one block without pointers: a save state is a copy of it.
+- The 65816 is MIPS assembly written by `cpu_mips.py`. It runs in long stretches; events between the lines, HDMA above all, are worked out in advance.
+- The painter notes what changes between the lines and draws the whole picture afterwards, in blocks of up to 8 lines, tile by tile in finished colours. What is as it was in the picture before is not drawn again.
+- The sound processor runs ahead of the 65816 in long stretches, and the sound chip comes behind, up to 128 samples at once.
+- Loops that only wait are passed over in one step.
+- The special chips are one file each in `chips/`: Super FX, SA-1, DSP-1, Cx4, OBC1, S-RTC, S-DD1 and SPC7110. The last four were never tried with a game. A cartridge with another
+  chip is refused (exit code 2). The programs of the Super FX and the Cx4 become MIPS code while they run.
+- Wanted differences from a console: the chip of Star Fox works eight times as fast, and the sound draws a straight line between two samples.
+
+The core up to release 1.0 was Snes9x 2005 with our patches. `cores/snes9x2005` is still there to compare with; it is on no card and is built only by name. A player with it
+(`player/build.sh snes ARCHIVE`) also has `player/superfx.c`: after a crash of a Super FX game it writes `/system/frog2000-superfx-off`, which switches the
+translator of that core off.
 
 ### 7.2 gpSP multicore
 

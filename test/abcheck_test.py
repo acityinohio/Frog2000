@@ -207,7 +207,7 @@ class Containers(unittest.TestCase):
         d = self.mk(a=(5, pa), b=(6, pb))
         self.assertEqual(A.check_bytes(d, {})["status"], "OK")
         self.assertEqual(A.check_bytes(d, None)["status"], "OK")
-        for k, v in (("kind", 2), ("system", 3), ("core", "snes9x"), ("core", "snes9x2005x"),
+        for k, v in (("kind", 2), ("system", 3), ("core", "snes"), ("core", "snes9x"), ("core", "snes9x2005x"),
                      ("core_abi", 7), ("rom_size", 99), ("rom_crc", 1)):
             e = dict(EXPECT)
             e[k] = v

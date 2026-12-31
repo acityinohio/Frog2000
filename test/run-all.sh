@@ -37,8 +37,8 @@
 #   unzip   tools/unziptest.py: the README's update lines on a full FAT32
 #           card, by a real kernel (needs FROG2000_CARD_ZIP and FROG2000_X86_VM,
 #           see the script; else SKIP)
-#   gate-layout  layout-gate.sh (where the players put their cores in the
-#           caches)
+#   gate-layout  layout-gate.sh (what decides how the caches are shared: the
+#           stack frame of every player, the order of the Super NES core)
 #   s18, s19  qemu/s18_sndmodel.py, s19_sndsurvive.py (the sound driver,
 #           os/patches/0007, against the board model's SND0, docs/design.md
 #           §6.5; need the exerciser $OUT/bench/device/audiotest, and for the

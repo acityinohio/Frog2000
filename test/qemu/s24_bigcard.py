@@ -165,7 +165,7 @@ def big_card(sc):
 
 def body(sc):
     C.need_real_launcher()
-    C.need_players(["gambatte", "snes9x2005"])
+    C.need_players(["gambatte", "snes"])
     new_card(sc)
     big_card(sc)
     return "a new card and 1500 games"
