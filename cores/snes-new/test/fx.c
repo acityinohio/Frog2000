@@ -1117,6 +1117,64 @@ static void known(int i)
 		is(i, part ? "bytes of a state that must not be 3" : "bytes of a state that must not be 255", at, part ? 21 : 28);
 	}
 }
+/* Star Fox has a chip that is eight times as fast as the real one, no other game has it; and that by the name in the cartridge.
+ * Clocks of the machine, so the parts of one count as a whole one */
+static void quick(int i)
+{
+	static const struct { char title[22]; uint8_t is; } games[] = {
+		{ "STAR FOX             ", 1 }, { "STAR FOX 2           ", 0 }, { "STARWING             ", 1 }, { "YOSHI'S ISLAND       ", 0 },
+		{ "STAR WING            ", 1 }, { "STAR WINGS           ", 0 }, { "STAR FOX             ", 1 }, { "", 0 } };
+	/* CACHE; IWT R12, #100; IWT R13, #8007; LOOP; NOP; INC R14; the same loop once more, in the next line, STOP: the ROM is needed
+	 * at the beginning and in the middle.  Each loop takes 200 cycles, 50 clocks */
+	static const uint8_t loops[] = { 2, 0xfc, 100, 0, 0xfd, 7, 0x80, 0x3c, 1, 0xde, 0xfc, 100, 0, 0xfd, 0x11, 0x80, 1, 0x3c, 1 };
+	static uint8_t nops[400];
+	uint32_t at;
+
+	memset(nops, 1, sizeof(nops));
+	for (unsigned k = 0; k < sizeof(games) / sizeof(games[0]); k++) {
+		memcpy(header + 16, games[k].title, 21);
+		for (unsigned fast = 0; fast < 2; fast++) {		/* 401 bytes from the ROM, of 6 or 5 clocks */
+			cycles(i, nops, sizeof(nops), fast, 0, 0x18);
+			at = sn.chip_at;
+			is(i, games[k].title, at - 1000, games[k].is ? fast ? 251 : 301 : fast ? 2005 : 2406);
+			chip->run(sn.clock = at - 1);
+			is(i, "a clock before STOP", (uint32_t)chip->read(0x3030) << 8 | sn.chip_irq, 0x2000);
+			chip->run(sn.clock = at);
+			is(i, "at STOP", (uint32_t)chip->read(0x3030) << 8 | sn.chip_irq, 1);
+		}
+		if (!games[k].is)
+			continue;
+		/* the ROM is taken away in the middle, and comes back 5000 clocks later */
+		cycles(i, nops, sizeof(nops), 0, 0, 0x18);
+		sn.v = 100;
+		sn.clock += 100;
+		chip->write(0x303a, 8);
+		is(i, "a quick chip stands still, too", sn.chip_waits, 0);
+		sn.clock += 5000;
+		chip->write(0x303a, 0x18);
+		is(i, "a quick chip is as much later, too", sn.chip_at, 1000 + 5000 + 301);
+		for (unsigned part = 0; part < 2; part++) {
+			cycles(i, loops, sizeof(loops), 0, 0, 0x18);
+			sn.clock += part ? 100 : 40;
+			chip->write(0x303a, 0x08);
+			is(i, "the ROM is taken from a quick chip that needs it, and that does not any more", sn.chip_waits, part);
+		}
+		/* 64 lines of the machine in advance, as any chip, and not past the line in which a memory was taken away */
+		for (unsigned v = 0; v < 2; v++) {
+			cycles(i, (const uint8_t *)"\x05\xfe\x01", 3, 0, 0, 0x18);
+			if (v) {
+				sn.v = 100;
+				chip->write(0x303a, 8);
+				chip->write(0x3030, 0);
+				chip->write(0x303a, 0x18);
+				sn.v = 97;
+				set(0x301e, 0x8000);
+			}
+			at = sn.chip_at - sn.clock;
+			is(i, "how far a quick chip is ahead", at + 100 > (v ? 3 : 64) * 1364 && at < (v ? 3 : 64) * 1364 + 100, 1);
+		}
+	}
+}
 /* States that cannot be: nothing runs, and one byte is another one, as if there were a prefix, a memory that is not ready, or a STOP
  * that nobody has seen.  Then three jobs, which begin with ADD, TO and PLOT: each does something else behind a prefix.  They
  * must do the same in both versions */
@@ -1391,8 +1449,10 @@ int main(int n, char **v)
 	cart.header = header + 16;
 	header[16 + 0x1a] = 0x33;
 	header[16 - 3] = 6;
-	for (int i = 0; i < 2 && SHORT == 1; i++)	/* that is with slices as they are */
+	for (int i = 0; i < 2 && SHORT == 1; i++) {	/* that is with slices as they are */
 		known(i);
+		quick(i);
+	}
 	if (checks)
 		printf("the Super FX beside what is known of it: %u checks, %u wrong\n", checks, wrong);
 	if (wrong || strange_states())
@@ -1401,9 +1461,11 @@ int main(int n, char **v)
 		printf("how many programs?\n");
 		return 1;
 	}
-	for (uint32_t i = first; i < first + programs_ && bad < 3; i++) {
-		int same = i != first && i % 64;
+	for (uint32_t i = first, quick_ = first + programs_; i < quick_ + programs_ / 8 && bad < 3; i++) {
+		int same = i != first && i != quick_ && i % 64;
 
+		if (i == quick_)			/* the rest with the quick chip of Star Fox */
+			memcpy(header + 16, "STAR FOX             ", 21);
 		if (!same) {				/* the same ROM for 64 programs */
 			sow(~(i / 64));
 			kind = i / 64 % 3;
@@ -1451,8 +1513,9 @@ int main(int n, char **v)
 		if (!all_told())
 			return 1;
 	}
+	memset(header + 16, 0, 21);
 	if (!bad && n > 3 && (every_length() || !all_told()))
 		return 1;
-	printf("random programs for the Super FX: %u, %u with a difference\n", programs_, bad);
+	printf("random programs for the Super FX: %u, %u with a difference\n", programs_ + programs_ / 8, bad);
 	return bad != 0;
 }
