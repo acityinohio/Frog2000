@@ -5,7 +5,8 @@
  * Both run from the same state up to the same clock, in ../machine.c.  Then all of these must be the same: registers, clocks and
  * everything else of md, the memory of the Z80, the work memory of the 68000, and each call to the sound chips, the picture chip
  * and the cartridge with its value and its clock.  The status of the FM chip is the exception: how often it is asked for may
- * differ, and only what the program makes of it counts.
+ * differ, and only what the program makes of it counts.  But reads behind the clock at which the Z80 has to be are compared,
+ * because they move the sound on, and a write of the 68000 can come next that is earlier.
  *
  * - instructions: each operation byte behind each prefix, with random registers that often point to where something ends or
  *   begins, for one to some instructions
@@ -41,7 +42,7 @@ static int one_in(unsigned n) { return rnd() % n == 0; }
 /* ---------------------------------------------------------------- the stand-ins: they write down who called them */
 
 typedef struct { uint32_t what, a, v, clock; } call_t;
-enum { FM_W = 1, PSG_W, VDP_R, VDP_W, VDP_TO, CART_R, CART_W };
+enum { FM_W = 1, FM_R, PSG_W, VDP_R, VDP_W, VDP_TO, CART_R, CART_W };
 #define CALLS 8192
 static call_t call[2][CALLS];
 static unsigned calls[2], who;
@@ -54,11 +55,17 @@ static void note(uint32_t what, uint32_t a, uint32_t v, uint32_t clock)
 
 /* the FM chip: a flag for each of two timers, and "busy" behind a write */
 static struct { uint32_t timer[2], busy; uint8_t was; } chip;
+static uint32_t turn;				/* the clock up to which the Z80 has to go */
 static uint8_t status(uint32_t now)
 {
 	return (uint8_t)(chip.was | md_past(now, chip.timer[0]) | md_past(now, chip.timer[1]) << 1 | !md_past(now, chip.busy) << 7);
 }
-uint8_t sound_fm_read(unsigned port, uint32_t now) { (void)port; return status(now); }
+uint8_t sound_fm_read(unsigned port, uint32_t now)
+{
+	if (!md_past(turn, now))
+		note(FM_R, port, 0, now);
+	return status(now);
+}
 uint32_t sound_fm_same(uint32_t now)
 {
 	uint32_t until = now + 0x1000000;
@@ -182,6 +189,7 @@ static int slice(uint32_t clock)
 	int ram, bad = 0;
 	unsigned at = 0;
 
+	turn = clock;
 	keep(&before);
 	calls[0] = calls[1] = 0;
 	who = 0;

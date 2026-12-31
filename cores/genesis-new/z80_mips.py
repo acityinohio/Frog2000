@@ -26,7 +26,9 @@ z80_mips(clock) runs the Z80 up to a clock.  How it works:
 - Addresses below 2000 are memory, looked at in the handler.  All others go to rdfar and wrfar: the FM chip, the bank register,
   the plain program and the PSG are done there, the rest by functions of z80_mips.h (z80_far_...), which may change everything:
   the piece ends with them.
-- The status of the FM chip is asked for once; sound_fm_same() says how long it stays so (FMC is that in the units of CLK).
+- The status of the FM chip is asked for once; sound_fm_same() says how long it stays so (FMR is that in the units of CLK).  But a read
+  behind the end of the piece always goes to the chip: such a read moves the sound on, and what the 68000 writes next, a bit
+  earlier, would notice.  So FMC, which is compared, is FMR, but not above 0.
 - Waiting loops: from time to time (NEXT) the registers are written down, and the Z80 goes on instruction by instruction (CLK is
   so large then that next_... leaves each time, and LW is 0, so that each write goes to wrfar, which logs what was there before).
   If PC, all registers and all memory are the same again, and in between was nothing but memory and a status that stays the same,
@@ -66,7 +68,7 @@ FAST = ['DMA', 'FROM', 'TO', 'UNTIL', 'NEXT', 'WAIT', 'STEPS', 'LEVEL', 'LOGGED'
         'P_IX', 'P_BC2', 'P_HL2', 'P_I', 'P_IFF', 'LOG']
 FO = {n: 4 * i for i, n in enumerate(FAST)}
 # the stack: 16 bytes for whom we call, these words, the registers of the caller
-STACK = ['RC', 'BASE', 'END', 'TARGET', 'FMC', 'FMV', 'PFM', 'FASTP', 'S_GP', 'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_RA', 'S_RA2', 'S_V', 'S_W']
+STACK = ['RC', 'BASE', 'END', 'TARGET', 'FMC', 'FMR', 'FMV', 'PFM', 'FASTP', 'S_GP', 'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_RA', 'S_RA2', 'S_V', 'S_W']
 SO = {n: 16 + 4 * i for i, n in enumerate(STACK)}
 SAVED = ['$16', '$17', '$18', '$19', '$20', '$21', '$22', '$23', '$30', '$31']
 SAVES = 16 + 4 * len(STACK)
@@ -1142,9 +1144,12 @@ def genesis():
         1:
         sw v1,@BASE(sp)
         lw at,@FMC(sp)                          # it does not fit into the same grid: one clock less is sure
+        lw v1,@FMR(sp)
         addiu at,at,-1024
-        jr ra
+        addiu v1,v1,-1024
         sw at,@FMC(sp)
+        jr ra
+        sw v1,@FMR(sp)
         rd_again:
         andi v0,a0,0x1fff
         addu v0,v0,ZR
@@ -1178,8 +1183,8 @@ def genesis():
         lw ra,@S_RA2(sp)
         sw v0,@FMV(sp)
         subu v1,at,v1
-        blez v1,2f
-        sw CLK,@PFM(sp)
+        slt at,zero,v1
+        movz v1,zero,at
         li at,@PIECE
         sltu t2,at,v1
         movn v1,at,t2
@@ -1187,19 +1192,23 @@ def genesis():
         ori at,zero,0x8889                      # a 15th
         mul v1,v1,at
         srl v1,v1,19
-        addiu at,v1,0
         sll v1,v1,10
         addu v1,v1,CLK
         andi at,CLK,1023
         subu v1,v1,at
+        sw v1,@FMR(sp)
+        lui at,@FAR16
+        movn at,zero,LW
+        slt t2,at,v1
+        movn v1,at,t2
         sw v1,@FMC(sp)
-        2:
-        bnez LW,3f
+        sw CLK,@PFM(sp)
+        bnez LW,1f
         lw at,@LEVEL(t1)
         sw zero,@STEPS(t1)                      # a round begins behind it, not before it
         addiu at,at,-1
         sw at,@LEVEL(t1)
-        3:
+        1:
         jr ra
         nop
 
@@ -1216,6 +1225,7 @@ def genesis():
         nop
         look
         sw CLK,@FMC(sp)                         # the status is another one now
+        sw CLK,@FMR(sp)
         now a2,v1
         lw t9,%call16(sound_fm)(gp)
         b cc
@@ -1349,8 +1359,9 @@ def genesis():
         andi CLK,CLK,1023
         sw at,@BASE(sp)
         sw at,@END(sp)
-        jr ra
         sw zero,@FMC(sp)
+        jr ra
+        sw zero,@FMR(sp)
         cc:                                     # calls t9, and keeps what C may change
         sw ra,@S_RA(sp)
         sw WZ,@S_WZ(sp)
@@ -1415,7 +1426,7 @@ def planner():
         addiu v0,a1,14
         ori v1,zero,0x8889                      # a 15th
         mul v0,v0,v1
-        lw a2,@FMC(sp)
+        lw a2,@FMR(sp)
         srl v0,v0,19
         sll v1,v0,4
         subu v1,v1,v0
@@ -1427,6 +1438,9 @@ def planner():
         sll v0,v0,10
         subu CLK,zero,v0
         subu a2,a2,v0
+        sw a2,@FMR(sp)
+        slt at,zero,a2
+        movn a2,zero,at
         beqz LW,probe_arm
         sw a2,@FMC(sp)
         go:                                     # as next_..., but from QV
@@ -1609,7 +1623,7 @@ def entry():
         movn T,at,v1
         li LW,0x1fff
         move CLK,zero
-        sw zero,@FMC(sp)
+        sw zero,@FMR(sp)
         b plan
         lw a0,@CLOCK(ZR)''')
     raw('\t.end z80_mips')
@@ -1630,7 +1644,10 @@ def probe():
         addu CLK,CLK,at
         addu a2,a2,at
         sw a2,@FMC(sp)
+        lw v1,@FMR(sp)
         lw v0,@BASE(sp)
+        addu v1,v1,at
+        sw v1,@FMR(sp)
         lui at,@FARB16
         subu v0,v0,at
         sw v0,@BASE(sp)
@@ -1762,7 +1779,10 @@ def probe():
         subu CLK,CLK,at
         subu v0,v0,at
         sw v0,@FMC(sp)
+        lw v0,@FMR(sp)
         lw v1,@BASE(sp)
+        subu v0,v0,at
+        sw v0,@FMR(sp)
         lui at,@FARB16
         addu v1,v1,at
         sw v1,@BASE(sp)
