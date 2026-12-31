@@ -115,7 +115,7 @@ _Static_assert(offsetof(fm_channel_t, connect) == 3 * sizeof(fm_op_t) + offsetof
 enum { LIST = 128, VALUES = 1024 };
 #define FULL(p, list) (((uintptr_t)(p) & (sizeof(list) - 1)) == sizeof(list) - sizeof(uint32_t))
 static uint32_t list[6][LIST] __attribute__((aligned(sizeof(uint32_t[LIST]))));
-static uint32_t dac_list[VALUES] __attribute__((aligned(sizeof(uint32_t[VALUES]))));	/* the sample << 8 | the byte */
+static uint32_t dac_list[VALUES] __attribute__((aligned(sizeof(uint32_t[VALUES]))));	/* the clock << 8 | the byte */
 static uint32_t psg_list[VALUES] __attribute__((aligned(sizeof(uint32_t[VALUES]))));
 
 /* Clocks are counted from base, samples as well.  Between render() and begin() room is 0, and nothing here holds */
@@ -126,6 +126,7 @@ static struct {
 	uint32_t calm;			/* before this clock no flag of the timers comes */
 	uint32_t *dac_end, *psg_end, *end[6];
 	uint32_t a_at, b_at;		/* the clock of the first sample that sees that a timer has run over (again) */
+	uint32_t a_turn, b_turn;	/* from one to the next */
 	uint32_t a_was;			/* and of the last one that saw timer A run over, for the key of CSM */
 	uint8_t mode_then, dac_on_then;	/* as they were at base */
 	uint8_t mode, flags;		/* these are in md, too, but here they are at hand; render() takes them back there */
@@ -141,42 +142,36 @@ static void render(unsigned n);
 #define FRONT __attribute__((section(".text.sound_front")))
 #define BEHIND __attribute__((section(".text.sound_front"), noinline))
 
-/* a timer that has run over at *at: the next time that it does so is behind clock now */
-static inline void again(uint32_t *at, unsigned samples, uint32_t now)
+/* a timer that has run over at clock at: the next time that it does so is behind clock now */
+static inline uint32_t again(uint32_t at, uint32_t turn, uint32_t now)
 {
-	uint32_t turn = samples * MCLK_FM, next = *at + turn;
-
-	if (unlikely(next <= now))
-		next += (now - next) / turn * turn + turn;
-	*at = next;
-}
-static inline unsigned a_turn(void)
-{
-	return FM.a < 0x400 ? 0x400u - FM.a : 1;
+	at += turn;
+	return likely(at > now) ? at : at + (now - at) / turn * turn + turn;
 }
 /* the timers run on to a clock */
 static BEHIND void timers(uint32_t now)
 {
 	if (N.a_at <= now) {
-		again(&N.a_at, a_turn(), now);
-		N.a_was = N.a_at - a_turn() * MCLK_FM;
+		N.a_at = again(N.a_at, N.a_turn, now);
+		N.a_was = N.a_at - N.a_turn;
 		N.flags |= N.mode >> 2 & 1;
 	}
 	if (N.b_at <= now) {
-		again(&N.b_at, (0x100u - FM.b) * 16, now);
+		N.b_at = again(N.b_at, N.b_turn, now);
 		N.flags |= N.mode >> 2 & 2;
 	}
+}
+static void turns(void)
+{
+	N.a_turn = (FM.a < 0x400 ? 0x400u - FM.a : 1) * MCLK_FM;
+	N.b_turn = (0x100u - FM.b) * 16 * MCLK_FM;
 }
 static inline void calm(void)
 {
 	unsigned coming = N.mode >> 2 & ~N.flags;
-	uint32_t at = NEVER * MCLK_FM;
+	uint32_t at = coming & 1 ? N.a_at : NEVER * MCLK_FM;
 
-	if (coming & 1)
-		at = N.a_at;
-	if (coming & 2 && N.b_at < at)
-		at = N.b_at;
-	N.calm = at;
+	N.calm = coming & 2 && N.b_at < at ? N.b_at : at;
 }
 /* the clock at which timer B runs over: it counts in the samples in which the sixteenth is 0 */
 static uint32_t b_from(unsigned at, unsigned count)
@@ -217,11 +212,26 @@ static BEHIND void begin(void)
 		N.b_at = (16u - (FM.sixteenth & 15)) * MCLK_FM;
 		N.b_at = k > (int)N.b_at ? (uint32_t)k : N.b_at;
 	}
+	turns();
 	calm();
 }
 
 /* ---------------------------------------------------------------- writes and reads */
 
+static BEHIND void full(uint32_t at)
+{
+	render(at / MCLK_FM);
+}
+/* one more for the sample channel or the PSG.  The clock has 24 bits there */
+static inline void store(uint32_t **end, uint32_t at, unsigned v)
+{
+	uint32_t *p = *end, e = at << 8 | v;
+
+	*p++ = e;
+	*end = p;
+	if (unlikely(FULL(p, psg_list) || (int32_t)e < 0))
+		full(at);
+}
 /* one more for a channel.  If the list is full or the sample soon needs more than 12 bits, what waits is rendered */
 static inline void push(unsigned channel, unsigned what, unsigned v, unsigned at)
 {
@@ -289,13 +299,14 @@ static BEHIND void write_timer(unsigned r, unsigned v, uint32_t now)
 		now = 0;
 	}
 	timers(now);
-	calm();
+	calm();				/* what has run over without a flag is behind now */
 	if (r == 0x24)
 		FM.a = (uint16_t)((FM.a & 3) | v << 2);
 	else if (r == 0x25)
 		FM.a = (uint16_t)((FM.a & 0x3fc) | (v & 3));
 	else
 		FM.b = (uint8_t)v;
+	turns();
 }
 
 /* what is not simply a byte for a channel */
@@ -345,13 +356,7 @@ static inline __attribute__((always_inline)) void takes(unsigned port, unsigned 
 	low = r & 0xff;
 	N.busy = now + BUSY;
 	if (likely(r == 0x2a)) {
-		uint32_t *p = N.dac_end;
-
-		at /= MCLK_FM;
-		*p++ = at << 8 | v;
-		N.dac_end = p;
-		if (unlikely(FULL(p, dac_list)))
-			render(at);
+		store(&N.dac_end, at, v);
 	} else if (r == 0x27) {
 		write_mode(v, at);
 	} else if (likely((low - 0x30 < 0x70 || low >> 3 == 0xb0 >> 3) && (r & 3) != 3)) {
@@ -443,17 +448,12 @@ FRONT uint32_t sound_fm_same(uint32_t now)
 
 FRONT void sound_psg(uint8_t v, uint32_t now)
 {
-	uint32_t at = now - N.base, *p;
+	uint32_t at = now - N.base;
 
 	if (unlikely(at - N.latest >= N.room))
 		at = come(now);
 	N.latest = at;
-	at /= MCLK_FM;
-	p = N.psg_end;
-	*p++ = at << 8 | v;
-	N.psg_end = p;
-	if (unlikely(FULL(p, psg_list)))
-		render(at);
+	store(&N.psg_end, at, v);
 }
 
 void sound_to(uint32_t clock)
@@ -1090,7 +1090,7 @@ static void dac(int16_t *sum, int s, int to)
 	int v = dac_value, loud = w.dac ? ((w.c->sides >> 7) + (w.c->sides >> 6 & 1)) * 2 : 0;
 
 	while (s < to) {
-		int until = (int)(*d >> 8), x;
+		int until = (int)((*d >> 8) / MCLK_FM), x;
 		uint32_t two;
 
 		if (until <= s) {
@@ -1436,7 +1436,7 @@ static void psg(int from, int n)
 	p.part = PSG.now * begun;
 	p.filled = begun;
 	for (;;) {
-		int at = (int)(*psg_next >> 8) - from, due = end, until;
+		int at = (int)((*psg_next >> 8) / MCLK_FM) - from, due = end, until;
 
 		if (at < n) {
 			due = at * SAMPLE - begun;
