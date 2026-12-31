@@ -1422,20 +1422,19 @@ static void anything(unsigned n)
 /* ---------------------------------------------------------------- the interface: libretro.c */
 
 #ifdef INTERFACE
-uint16_t md_picture[LINES_MOST][320] __attribute__((aligned(4))), md_width, md_lines;
+uint16_t md_picture[LINES_MOST][320], md_width, md_lines;
 uint8_t md_blind;
 int16_t md_sound[SOUND_MOST][2];
 unsigned md_sounds;
 static int damaged;			/* what md_fits() says */
-static unsigned loaded_md, loaded_small, resets, dark;
+static unsigned loaded_md, loaded_small, resets;
 
 void md_power(void) { memset(&md, 0, offsetof(md_t, sram)); cart_power(); }
 void md_reset(void) { resets++; }
 int md_fits(const void *state) { (void)state; return !damaged; }
 void vdp_loaded(void) { loaded_md++; }
 void vdp4_loaded(void) { loaded_small++; }
-/* counts, and shows all codes: red in line 0, green in line 1, blue in line 2.  Below them anything, with many dots like
- * the one before.  dark: line 0 is black */
+/* counts, and shows all codes: red in line 0, green in line 1, blue in line 2.  Below them anything */
 void md_frame(void)
 {
 	md.clock++;
@@ -1444,14 +1443,9 @@ void md_frame(void)
 	for (unsigned x = 0; x < 16; x++)
 		for (unsigned y = 0; y < 3; y++)
 			md_picture[y][x] = (uint16_t)(x << 4 * y);
-	if (dark)
-		memset(md_picture[0], 0, sizeof(md_picture[0]));
-	for (unsigned y = 3, c = 0; y < md_lines; y++)
-		for (unsigned x = 0; x < md_width; x++) {
-			unsigned r = (y * 256 + x) * 0x9e3779b1u >> 16;
-
-			md_picture[y][x] = (uint16_t)(c = r & 0x7000 ? c : r & 0xfff);
-		}
+	for (unsigned y = 3; y < md_lines; y++)
+		for (unsigned x = 0; x < md_width; x++)
+			md_picture[y][x] = (uint16_t)((y * 256 + x) * 0x9e3779b1u >> 20);
 	md_sounds = 888;
 	for (int i = 0; i < 888; i++)
 		md_sound[i][0] = md_sound[i][1] = (int16_t)i;
@@ -1568,10 +1562,6 @@ static void interface(void)
 		is("height", av.geometry.base_height, m[i].h);
 		is("the most", av.geometry.max_width * 1000 + av.geometry.max_height, 320240);
 		is("region", retro_get_region(), m[i].region);
-		dark = 1;
-		retro_run();
-		dark = 0;
-		is("dots that are dark from the first one on", dots_wrong, 0);
 		most_at_once = 100;			/* somebody who takes little at a time gets all of it */
 		heard = shown = polled = 0;
 		retro_run();

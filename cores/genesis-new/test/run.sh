@@ -29,8 +29,10 @@ for t in m68k z80 fm psg vdp picture machine cart sms; do
 	# shellcheck disable=SC2086
 	$CC $F $CHECK -o "$OUT/test/$t" "$HERE/test/$t.c" -lm || bad=1
 done
+# shellcheck disable=SC2086
+$CC $F $CHECK -DSIMPLE_PICTURE -o "$OUT/test/sms-simple" "$HERE/test/sms.c" -lm || bad=1
 [ "$bad" = 0 ] || { echo "it does not build"; exit 1; }
-for t in m68k z80 fm psg vdp machine cart sms "picture 20000"; do
+for t in m68k z80 fm psg vdp machine cart sms sms-simple "picture 20000"; do
 	n=${t%% *} a=${t#"$n"}
 	# shellcheck disable=SC2086
 	if "$OUT/test/$n" $a > "$OUT/test/$n.log" 2>&1; then echo "$n: $(tail -n 1 "$OUT/test/$n.log")"

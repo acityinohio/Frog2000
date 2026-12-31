@@ -115,3 +115,10 @@ try pause-again-and-again sms.c 's/if (pause && !md.pause)/if (pause)/'
 try pause-on-the-game-gear sms.c 's/cart.machine == MASTER_SYSTEM && md.pressed/md.pressed/'
 try c000-empty sms.c 's/= md.zram\[0\] = CART_RUNS/= CART_RUNS/'
 try reset-loses-the-battery sms.c 's/offsetof(md_t, sram)/sizeof(md)/'
+
+# the colours of the screen, kept from line to line (FAST_PICTURE)
+try kept-colours-of-another-machine picture4.c 's/ \&\& of.machine == cart.machine / /'
+try kept-colours-of-another-mode picture4.c 's/if (of.mode == mode4 \&\& /if (of.mode != 0xff \&\& /'
+try kept-colours-half-looked-at picture4.c 's/!memcmp(of.cram, md.vdp.cram, sizeof(of.cram))/!memcmp(of.cram, md.vdp.cram, 32)/'
+try kept-colours-for-ever picture4.c 's/ \&\& !memcmp(of.cram, md.vdp.cram, sizeof(of.cram))//'
+try kept-colours-red-is-blue picture4.c 's/md_rgb\[0\]\[c \& 15\] + md_rgb\[1\]\[c >> 4 \& 15\] + md_rgb\[2\]\[c >> 8 \& 15\]/md_rgb[0][c >> 8 \& 15] + md_rgb[1][c >> 4 \& 15] + md_rgb[2][c \& 15]/'

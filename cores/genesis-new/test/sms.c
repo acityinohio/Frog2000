@@ -8,12 +8,18 @@
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -o sms sms.c && ./sms
  *
+ * It takes them as they are with FAST_PICTURE, or with -DSIMPLE_PICTURE as they are without.
+ *
  * Written from: ../facts/sms.md; the number of the fact stands with each check.  "own" is what the heads of the three
  * files decided by themselves: such a check only keeps it as it is.
  * No source of an emulator was read for it.
  */
 #include <stdio.h>
 #include <stdlib.h>
+#ifndef SIMPLE_PICTURE
+#undef FAST_PICTURE
+#define FAST_PICTURE
+#endif
 #include "../sms.c"
 #include "../vdp4.c"
 #include "../picture4.c"
@@ -21,7 +27,13 @@
 /* ---- stand-ins ---- */
 md_t md;
 cart_t cart;
-uint16_t md_picture[LINES_MOST][320], md_width, md_lines;
+#ifdef md_picture			/* with FAST_PICTURE it lies in something else (md.h) */
+struct md_shown md_shown;
+#else
+uint16_t md_picture[LINES_MOST][320];
+#endif
+uint16_t md_width, md_lines;
+uint16_t md_rgb[3][16];			/* plain steps: then md_picture is the same with FAST_PICTURE */
 uint8_t md_blind;
 void (*md_trace)(void);
 
@@ -1305,6 +1317,17 @@ static void picture(void)
 		printf("  %-24s %5u lines, %u sprites, %u too many, %u touch\n", t[i].name, lines_compared,
 		       sprites_seen, with_over, with_hit);
 	}
+	/* the same colours mean something else on the other machine, and in the old modes */
+	power(MASTER_SYSTEM, 0, 1);
+	for (unsigned k = 0; k < 200; k++) {
+		noise(50);
+		md.vdp.lines = 192;
+		for (unsigned way = 0; way < 6; way++) {
+			cart.machine = way % 3 == 1 ? GAME_GEAR : MASTER_SYSTEM;
+			md.vdp.reg[0] = (uint8_t)((md.vdp.reg[0] & ~4) | (way % 3 == 2 ? 0 : 4));
+			check("other machine, other mode, same colours", compare(50), 0);
+		}
+	}
 	group("picture, dot by dot");
 }
 
@@ -1389,6 +1412,8 @@ static void by_hand(void)
 
 int main(void)
 {
+	for (unsigned i = 0; i < 48; i++)
+		md_rgb[i / 16][i % 16] = (uint16_t)(i % 16 << i / 16 * 4);
 	start();
 	memory();
 	ports();
