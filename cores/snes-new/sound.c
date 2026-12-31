@@ -443,7 +443,6 @@ static struct {
 	} mixer;
 	int16_t outs[MANY], noises[MANY];	/* of the voice before, if it shakes the next one */
 	uint32_t places[MANY + 1];
-	struct { int16_t by[4]; } weights[256] __attribute__((aligned(2048)));	/* the four numbers for one place together */
 } desk __attribute__((aligned(8192)));
 #ifdef SOUND_ASM
 /* Here, and not above: so it lies in the hole before the desk, and there not where machine.c has what it needs all the time:
@@ -453,8 +452,13 @@ struct spc spc __attribute__((aligned(1024)));
 static int peak;			/* no sum is further from silence so far, or it is above 32767 */
 static int in_block;			/* so many samples in one go */
 static int apart;			/* 0: so far all voices that are heard have an echo, so that the sums are the same */
-static uint8_t loud;			/* voices with a sample beyond LIMIT among the last eight */
-#define LIMIT 16368			/* sums of four samples up to this one never turn over: see between() */
+/* between() of a place in many samples: the straight line from the second of these four to the third */
+static inline __attribute__((always_inline)) int line(const int16_t *s, uint32_t at)
+{
+	int part = at >> 4 & 255;
+
+	return ((s[1] * (256 - part) >> 7) + (s[2] * part >> 7)) >> 1;
+}
 
 #define NEVER 30000
 static inline __attribute__((always_inline))
@@ -497,7 +501,7 @@ static int when(int group)			/* the sample that makes the voice need this group 
 }
 /* The next samples of a voice, in groups of four, behind the eight that are at to[-8].  Gives back in which group it ended,
  * without another round; or -1 */
-#define TOO_LOUD(S) ((unsigned)((S) + LIMIT) > 2 * LIMIT)
+#define TOO_LOUD(S) ((unsigned)((S) + 16384) > 32767)	/* for 15 bits */
 static __attribute__((noinline)) int decode_many(int n, int groups, int16_t *to)
 {
 	dsp_t *const d = chip();
@@ -508,7 +512,7 @@ static __attribute__((noinline)) int decode_many(int n, int groups, int16_t *to)
 	const uint8_t *ram = sn.apu.ram;
 	uint32_t block = v->block, part = v->part;
 	unsigned entry = d->reg[DIR] * 256u + d->reg[n * 16 + SRCN] * 4u;
-	int old = to[-1], older = to[-2], ended = -1, group = 0, high = 0;
+	int old = to[-1], older = to[-2], ended = -1, group = 0;
 
 	do {
 		const uint8_t *p = ram + block;
@@ -535,10 +539,8 @@ static __attribute__((noinline)) int decode_many(int n, int groups, int16_t *to)
 				decode(v, n);
 				if (v->phase == RELEASE && ended < 0)
 					ended = group;
-				for (int i = 4; i < 8; i++) {
+				for (int i = 4; i < 8; i++)
 					*to++ = v->s[i];
-					high |= TOO_LOUD(v->s[i]);
-				}
 				group++;
 			} while (--much);
 			v->phase = (uint8_t)phase;
@@ -574,10 +576,8 @@ static __attribute__((noinline)) int decode_many(int n, int groups, int16_t *to)
 /* two samples in each byte.  Most of them are far from where they would be cut off */
 #define ONE(NIBBLE, OLD, OLDER) \
 		s = ((NIBBLE) >> shift) + (OLD * by_old >> 6) + (OLDER * by_older >> 4); \
-		if (__builtin_expect(TOO_LOUD(s), 0)) { \
-			s = (int16_t)((uint32_t)clamp16(s) << 1) >> 1; \
-			high = 1; \
-		}
+		if (__builtin_expect(TOO_LOUD(s), 0)) \
+			s = (int16_t)((uint32_t)clamp16(s) << 1) >> 1;
 		do {
 			two = (int32_t)((uint32_t)*p++ << 24);
 			ONE(two & (int32_t)0xf0000000, old, older)
@@ -593,31 +593,26 @@ static __attribute__((noinline)) int decode_many(int n, int groups, int16_t *to)
 	} while (group < groups);
 	v->block = (uint16_t)block;
 	v->part = (uint8_t)part;
-	if (high)
-		loud |= (uint8_t)(1 << n);
 	return ended;
 }
 
-/* The usual voice, many samples from the place at in wave[]: into the sum, or into both.  No sum of four samples can turn
- * over here (loud), nor can one of the voices (peak).  Both sides are added at once.  Gives back the last sample. */
+/* The usual voice, many samples from the place at in wave[]: into the sum, or into both.  No sum of the voices can
+ * turn over here (peak).  Both sides are added at once.  Gives back the last sample. */
 #ifdef SOUND_ASM				/* sound_mips.S */
-int sound_voice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from,
-		const void *by);
-int sound_voice_twice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from,
-		      const void *by);
-/* here a sum of four samples may turn over, and one of the voices, and the level goes down by less from sample to sample */
+int sound_voice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from);
+int sound_voice_twice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from);
+/* here a sum of the voices may turn over, and the level goes down by less from sample to sample */
 int sound_voice_loud(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from,
-		     const void *by, int less);
+		     int less);
 #else
 static inline int sound_voices(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from, int twice)
 {
 	int left = (int8_t)volumes[VOLL], right = (int8_t)volumes[VOLR], out;
 
 	do {
-		const int16_t *s = from + (at >> 12), *w = desk.weights[at >> 4 & 255].by;
 		uint32_t both;
 
-		out = ((w[0] * s[0] >> 10) + (w[1] * s[1] >> 10) + (w[2] * s[2] >> 10) + (w[3] * s[3] >> 10)) >> 1;
+		out = line(from + (at >> 12), at);
 		at += step;
 		out = out * level >> 11;
 		both = (uint32_t)(out * left >> 6) + ((uint32_t)(out * right >> 6) << 16);
@@ -627,21 +622,17 @@ static inline int sound_voices(uint32_t at, uint32_t step, int level, const uint
 	} while (sum++, --many);
 	return out;
 }
-static int sound_voice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from,
-		       const void *by)
+static int sound_voice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from)
 {
-	(void)by;
 	return sound_voices(at, step, level, volumes, sum, many, from, 0);
 }
-static int sound_voice_twice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from,
-			     const void *by)
+static int sound_voice_twice(uint32_t at, uint32_t step, int level, const uint8_t *volumes, uint32_t *sum, int many, const int16_t *from)
 {
-	(void)by;
 	return sound_voices(at, step, level, volumes, sum, many, from, 1);
 }
 #endif
 /* A voice that shakes the next one, or is shaken itself, as long as no sum can turn over: the same, but its samples stay in
- * outs[], too.  Here a sum of four samples may turn over, and the level goes down by less from sample to sample */
+ * outs[], too, and the level goes down by less from sample to sample */
 static inline __attribute__((always_inline))
 int voice_shakes(uint32_t at, uint32_t step, int level, int less, const uint8_t *volumes, int i, int many, int twice, int shaken)
 {
@@ -651,18 +642,13 @@ int voice_shakes(uint32_t at, uint32_t step, int level, int less, const uint8_t 
 	int16_t *to = desk.outs + i;
 
 	do {
-		const int16_t *s, *w;
 		uint32_t both;
 
 		if (shaken)
 			at = *place++;
-		s = desk.wave + (at >> 12);
-		w = desk.weights[at >> 4 & 255].by;
-		out = (int16_t)((w[0] * s[0] >> 10) + (w[1] * s[1] >> 10) + (w[2] * s[2] >> 10)) + (w[3] * s[3] >> 10);
-		if (__builtin_expect((uint32_t)(out + 32768) >> 16, 0))
-			out = clamp16(out);
+		out = line(desk.wave + (at >> 12), at);
 		at += step;
-		*to++ = (int16_t)(out = (out >> 1) * level >> 11);
+		*to++ = (int16_t)(out = out * level >> 11);
 		level -= less;
 		both = (uint32_t)(out * left >> 6) + ((uint32_t)(out * right >> 6) << 16);
 		sum[0] += both;
@@ -690,12 +676,8 @@ static __attribute__((noinline)) int voice_out(uint32_t at, uint32_t step, int l
 			at = desk.places[i];
 		if (noise)
 			out = desk.noises[i];
-		else {
-			const int16_t *s = desk.wave + (at >> 12), *w = desk.weights[at >> 4 & 255].by;
-
-			out = (int16_t)((w[0] * s[0] >> 10) + (w[1] * s[1] >> 10) + (w[2] * s[2] >> 10));
-			out = clamp16(out + (w[3] * s[3] >> 10)) >> 1;
-		}
+		else
+			out = line(desk.wave + (at >> 12), at);
 		at += step;
 		desk.outs[i] = (int16_t)(out = out * level >> 11);
 		level -= less;
@@ -743,7 +725,7 @@ static __attribute__((noinline)) int voice_run(int n, int i, int end, int keep)
 	dsp_t *const d = chip();
 	voice_t *v = &d->v[n];
 	const uint8_t *r = &d->reg[n * 16];
-	int bit = 1 << n, groups, ended = -1, stop = end, out = 0, was = loud & bit, noise, echo, volume, most = 0, looked = 0;
+	int bit = 1 << n, groups, ended = -1, stop = end, out = 0, noise, echo, volume, most = 0, looked = 0;
 	int before = peak;				/* peak without this voice; most: of its samples; both only as good as needed */
 	uint32_t at = v->at, step = (r[PITCHH] & 0x3fu) << 8 | r[PITCHL], far;
 
@@ -765,11 +747,7 @@ static __attribute__((noinline)) int voice_run(int n, int i, int end, int keep)
 		way.at = at;
 		way.step = step;
 		way.i = i;
-		loud &= (uint8_t)~bit;
 		ended = decode_many(n, groups, desk.wave + 8);
-		was |= loud & bit;
-		if (groups < 2)
-			loud |= (uint8_t)was;
 		memcpy(v->s, desk.wave + groups * 4, sizeof(v->s));
 		if (ended >= 0)
 			stop = when(ended) + 1;
@@ -800,9 +778,9 @@ static __attribute__((noinline)) int voice_run(int n, int i, int end, int keep)
 				apart = 1;		/* the first one without echo: from here on two sums */
 				memcpy(desk.mixer.sums[1], desk.mixer.sums[0], sizeof(desk.mixer.sums[0]));
 			}
-			if (before + high > 32767 && !(was || noise)) {	/* too loud?  Then look how loud it really is */
+			if (before + high > 32767 && !noise) {	/* too loud?  Then look how loud it really is */
 				if (!most)
-					most = loudest(desk.wave, 8 + groups * 4, 0) + 32;
+					most = loudest(desk.wave, 8 + groups * 4, 0) + 1;
 				high = ((most * level >> 11) + 1) * volume / 64 + 2;
 				if (before + high > 32767 && !looked) {
 					looked = 1;
@@ -817,17 +795,17 @@ static __attribute__((noinline)) int voice_run(int n, int i, int end, int keep)
 			}
 			if (peak < before + high)
 				peak = before + high;
-			if (before + high <= 32767 && !(noise || way.shaken || keep || was || less))
-				out = (echo && apart ? sound_voice_twice : sound_voice)(at, step, level, r, &desk.mixer.sums[0][i], many, desk.wave, desk.weights);
+			if (before + high <= 32767 && !(noise || way.shaken || keep || less))
+				out = (echo && apart ? sound_voice_twice : sound_voice)(at, step, level, r, &desk.mixer.sums[0][i], many, desk.wave);
 			else if (before + high <= 32767 && way.shaken && !noise)
 				out = voice_shaken(level, less, r, i, many, echo && apart);
 			else if (before + high <= 32767 && keep && !noise)
 				out = voice_shaking(at, step, level, less, r, i, many, echo && apart);
 #ifdef SOUND_ASM
 			else if (!(noise || way.shaken || keep)) {
-				out = sound_voice_loud(at, step, level, r, &desk.mixer.sums[0][i], many, desk.wave, desk.weights, less);
+				out = sound_voice_loud(at, step, level, r, &desk.mixer.sums[0][i], many, desk.wave, less);
 				if (echo && apart)
-					sound_voice_loud(at, step, level, r, &desk.mixer.sums[1][i], many, desk.wave, desk.weights, less);
+					sound_voice_loud(at, step, level, r, &desk.mixer.sums[1][i], many, desk.wave, less);
 			}
 #endif
 			else {
@@ -894,7 +872,6 @@ static void voice_block(int n, int many, int keep)
 				v->at = 0;
 			} else if (v->start < 2)
 				decode(v, n);
-			loud |= (uint8_t)(1 << n);
 			if (keep)
 				desk.outs[i] = 0;
 			out = 0;
@@ -1425,7 +1402,6 @@ static void dsp_to(uint32_t clock)
 		}
 		old_to(0);
 		memset(waits, 0, sizeof(waits));
-		loud = 255;
 		do {					/* one cycle after the other, up to the end of the sample */
 			do_later(heard);
 			now = heard;
@@ -2882,14 +2858,7 @@ void apu_new(void)
 	memset(later_first, 0, sizeof(later_first));
 	memset(noted_at, 0, sizeof(noted_at));
 	memset(waits, 0, sizeof(waits));
-	loud = 255;
 	memcpy(wrote, sn.dsp.reg, sizeof(sn.dsp.reg));
 	memcpy(spc.newest, sn.apu.out, 4);
-	for (int i = 0; i < 256; i++) {
-		desk.weights[i].by[0] = weight[255 - i];
-		desk.weights[i].by[1] = weight[511 - i];
-		desk.weights[i].by[2] = weight[256 + i];
-		desk.weights[i].by[3] = weight[i];
-	}
 	mark_all();
 }

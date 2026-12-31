@@ -54,7 +54,7 @@ DIFFERENT = {
     "nwarpdaisakusen.smc": (0, 0, 11.0, "the present core stops each piece of music after about 1/8 second"),
     # after more than 1,900 pictures also its race: chips/dsp1.md
     "Super Mario Kart.smc": (120, 0, 1.3, TIME + "the chip DSP-1 takes its time, so all begins 19 pictures later"),
-    "tchouv2.smc": (0, 0, 1.5, "an echo that is fed back in full, where the order of its filter counts"),
+    "tchouv2.smc": (0, 0, 2.0, "an echo that is fed back in full, where the order of its filter counts: 1.8 dB, and 1.2 with the curve between samples"),
     "Mega Man X2.smc": (0, 0, 1.0, "", CX4),
     "Mega Man X3.smc": (0, 0, 1.0, "", CX4),
 }

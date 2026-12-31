@@ -2,6 +2,7 @@
  *
  * test/sound.c: does the sound side do what the descriptions say?  Each check names what it is about; the
  * numbers are worked out from Fullsnes ("SNES APU ..."), not what the program happened to give.
+ * Only what comes out between two samples is not as there: README.md, "Heard on a console".
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -282,29 +283,48 @@ static void test_pieces(void)
 
 /* ---------------------------------------------------------------- the DSP */
 
-static void test_weights(void)
+/* between two samples: a straight line, from the second of the four to the third.  Every place, and all that can go wrong */
+static void test_lines(void)
 {
-	long all = 0;
-	int least = 0x800, most = 0x800;
+	static const int16_t ends[] = { 0, 1, -1, 0x3800, -0x3800, 0x3fff, -0x4000, 0x1234, -0x2345 };
+	voice_t *v = &sn.dsp.v[0];
+	int wrong = 0, bent = 0;
 
 	quiet();
-	for (int i = 0; i < 512; i++)
-		all += weight[i];
-	for (int i = 0; i < 256; i++) {
-		int t = weight[i] + weight[255 - i] + weight[256 + i] + weight[511 - i];
+	for (int i = 0; i < 8; i++)
+		v->s[i] = (int16_t)(0x1000 * i - 0x3000);
+	v->at = 0;
+	is("at a whole place: the second of the four", between(v), -0x2000);
+	v->at = 0x3000;
+	is("and three further", between(v), 0x1000);
+	v->at = 0x0800;
+	is("half way", between(v), -0x1800);
+	v->at = 0x080f;
+	is("only the upper 8 of the 12 bits count", between(v), -0x1800);
+	v->at = 0x0810;
+	is("one step further", between(v), -0x17f0);
+	v->s[1] = 1;
+	v->s[2] = 0;
+	v->at = 0x0010;
+	is("what is behind the point falls away", between(v), 0);
+	v->s[1] = v->s[2] = -1;
+	is("both parts are cut down, so it can be one lower", between(v), -2);
+	for (unsigned a = 0; a < sizeof(ends) / sizeof(ends[0]); a++)
+		for (unsigned b = 0; b < sizeof(ends) / sizeof(ends[0]); b++) {
+			int from = ends[a], to = ends[b], least = from < to ? from : to, most = from < to ? to : from;
 
-		least = t < least ? t : least;
-		most = t > most ? t : most;
-	}
-	is("weights: together", all, 262146);
-	is("weights: four of them, least", least, 0x7ff);
-	is("weights: four of them, most", most, 0x801);
-	is("weight 00F", weight[0x00f], 0);
-	is("weight 010", weight[0x010], 1);
-	is("weight 0FF", weight[0x0ff], 0x172);
-	is("weight 100", weight[0x100], 0x176);
-	is("weight 180", weight[0x180], 0x3c9);
-	is("weight 1FF", weight[0x1ff], 0x519);
+			v->s[0] = v->s[3] = (int16_t)(a & 1 ? 0x3fff : -0x4000);	/* these two do not count */
+			v->s[1] = (int16_t)from;
+			v->s[2] = (int16_t)to;
+			for (v->at = 0; v->at < 0x1000; v->at += 16) {
+				int t = between(v), line = (from * (int)(4096 - v->at) + to * (int)v->at) >> 12;
+
+				wrong += t > most || t < least - 1 || t < -0x4000;
+				bent += t > line || t < line - 1;
+			}
+		}
+	is("the line never leaves the two samples", wrong, 0);
+	is("and is a line", bent, 0);
 }
 
 static void test_samples(void)
@@ -359,8 +379,7 @@ static void test_samples(void)
 	is("6C80 becomes negative", v->s[4], 0x6c80 - 0x8000);
 }
 
-/* what comes out between four samples of 3800: at a whole place the weights are 172 519 176 0, together 801 */
-#define LOUD (((0x172 * 14) + (0x519 * 14) + (0x176 * 14)) / 2)
+#define LOUD 0x3800			/* what comes out between samples of 3800 */
 
 static void on(int bits) { dsp_write(KON, (uint8_t)bits); }
 /* until the last cycle that looks at KON is over */
@@ -374,7 +393,7 @@ static void poll(void)
 static void test_voice(void)
 {
 	voice_t *v = &sn.dsp.v[0];
-	int n, seen = 0;
+	int n;
 
 	/* two blocks, the second ends and goes back to itself */
 	quiet();
@@ -392,7 +411,7 @@ static void test_voice(void)
 	samples(1);
 	is("then the level is there", dsp_read(ENVX), 0x7f);
 	samples(1);
-	/* four times 3800: LOUD; level 7F0 */
+	/* level 7F0 */
 	is("and the sound", v->out, LOUD * 0x7f0 >> 11);
 	is("OUTX: the upper 8 bits", dsp_read(OUTX), (LOUD * 0x7f0 >> 11) >> 7);
 	n = (LOUD * 0x7f0 >> 11) * 0x7f >> 6;
@@ -428,22 +447,6 @@ static void test_voice(void)
 	samples(1);
 	is("the end: silent at once", dsp_read(ENVX), 0);
 	is("and released", v->phase, RELEASE);
-
-	/* the description's overflow: the lowest value again and again */
-	quiet();
-	voice0(0x300);
-	PUT(0x300, 0xc3, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88);
-	for (n = 0; n < 8; n++)
-		v->s[n] = -0x4000;
-	for (v->at = 0; v->at < 0x1000; v->at++) {
-		int t = between(v);
-
-		if (t == 0x3ff8)
-			seen = 1;
-		else if (t > 0)
-			is("-4000 can only become 3FF8", t, 0x3ff8);
-	}
-	is("three of -4000 can become 3FF8", seen, 1);
 
 	/* pitch: 0800 takes 2 samples for one, 3FFF nearly 4 at once */
 	quiet();
@@ -801,7 +804,7 @@ int main(void)
 	test_ports();
 	test_time();
 	test_pieces();
-	test_weights();
+	test_lines();
 	test_samples();
 	test_voice();
 	test_keys();

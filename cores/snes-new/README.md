@@ -116,7 +116,7 @@ These are comparisons on a computer. None of them was checked on a console.
 | The 34 tiles of sprites in a line | only tiles that begin between dot -7 and 255 count | one that begins at exactly dot 256 counts, too | our own test programs `c-run2`, `c-field1` |
 | Main volume after a reset of the sound chip | stays | the same now; before, it became 127 (issue 67) | `Donkey Kong Country` 2 and 3, 6.5 dB louder there before |
 | GAIN, exponential decrease | as in the table of rates | about twice as fast | `Final Fantasy II`, `Mega Man X` |
-| High sounds | rounded by the curve of the description | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
+| High sounds | were rounded by the curve of the description; now straight lines as well, on purpose (see "Heard on a console") | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
 
 Not explained: in `Killer Instinct` the first dot of some lines in 10 pictures, and 1 dB in `X-Men`.
 
@@ -292,13 +292,13 @@ These numbers are older than the things above. In 26 scenes from the middle of g
 - **The sound chip** comes behind, mostly when the picture is over, and does up to 128 samples at once, one voice after the other. What the SPC700 writes to its registers waits until the chip is there, with the cycle from which on it counts: there is a list for each voice, one for the notes that begin and end, and one for the rest, so that a new note of one voice does not stop the others. When the SPC700 writes over a sample that was not played yet, the old byte is noted with its cycle. Only when it changes where the echo lies, or reads or writes a place that the echo gets to in this time, the chip has to come at once; a program that clears the whole buffer is mostly somewhere else. What a voice may still read is marked, block by block up to the end of its sample and not further. So a game that keeps the memory of the echo right behind its samples does not lose the 128 samples at once; and where the echo does write into a sample, the chip stops only right before the voice needs that block.
 - **Asking the chip.** Most programs ask whether a voice has ended, or how loud it is, some of them in a loop. The chip need not come for that: where the voices will be by then, and their envelopes, is soon worked out without a sample, from the place where the chip still is and from what waits in the lists. The answer also says how long it stays the same, so that a loop gets it at once. The chip comes only when a note begins or ends in between, or when one voice shakes another. What a voice gave last (OUTX) does need its samples: then the chip does the whole ones, and in the one that has begun the voice goes on only to see it.
 - **Timers** are counted when one of them is due.
-- **In assembly** are the SPC700 and its ports (`spc_mips.S`: small, because each line of code has to come into the cache again in each picture; what is rare in it goes through `spc.h`), the loop that adds a voice to the sum, both sides at once, and echo and volume. An echo that nothing goes into and that is empty costs next to nothing: many games leave it on and never use it. In a voice no sum of four samples and in the sum no voice can turn over most of the time; where they could, another loop looks at each sample. The echo filter keeps the sums for the next samples in registers, so it needs none of the old ones.
-- What these loops work with is one block of 8 KiB, one way of the data cache.
+- **In assembly** are the SPC700 and its ports (`spc_mips.S`: small, because each line of code has to come into the cache again in each picture; what is rare in it goes through `spc.h`), the loop that adds a voice to the sum, both sides at once, and echo and volume. An echo that nothing goes into and that is empty costs next to nothing: many games leave it on and never use it. Most of the time no voice can make the sum turn over; where one could, another loop looks at each sample. The echo filter keeps the sums for the next samples in registers, so it needs none of the old ones.
+- What these loops work with is one block of 5 KiB at a round address, so that nothing in it takes the place of something else there in the data cache.
 
 **How it was checked**
 
 - `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the version of issue 97, more than 150,000 with the one of issue 120, and more than 300,000 with the present one. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often. It also looks whether everything the sound chip reads was marked before, so that a write there would have been noticed: that found a third mistake, which no sound had shown.
-- `test/mutants.sh snd-`: 222 planted mistakes, 44 of them in the assembly, are all found.
+- `test/mutants.sh snd-`: 224 planted mistakes, 46 of them in the assembly, are all found.
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, as above: 1,500 pictures on a computer, 100 in qemu with all fast parts: the same.
 
@@ -306,7 +306,9 @@ These numbers are older than the things above. In 26 scenes from the middle of g
 
 Two games were far slower than that for a moment, because their programs fill the memory of the echo while it is on, and each byte woke the sound chip. Ten pictures of `Killer Instinct` needed 38 ms each for that reason, and now 5.5; eight of `Final Fantasy Mystic Quest` 12, and now 5 (all from the model). Of 46 games, 2,400 pictures each from power on, no other one did this.
 
-**Heard on a console** in ten games: no clicks, voices and music right, but duller than the present core. Between two samples the description rounds with a curve, as the real chip does; the present core draws straight lines. In six scenes most tones from 2 to 11 kHz come out 0.5 to 8 dB weaker because of that (worked out on a computer). In games that are too slow the sound has holes.
+**Heard on a console** in ten games: no clicks, voices and music right, but duller than the present core. In games that are too slow the sound has holes.
+
+**Between two samples this core draws a straight line, on purpose unlike the original chip.** A voice rarely plays its samples as fast as they were recorded, so most of what is heard lies between two of them. The chip of the console mixes four samples there by a curve that takes away high tones, and up to December 2026 this core did the same, number by number as in the description. The present core draws straight lines. In six scenes most tones from 2 to 11 kHz were 0.5 to 8 dB weaker with the curve (worked out on a computer). On 31 December 2026 the owner compared four versions of the sound on a console, switching between them for 90 seconds in each of `Super Metroid`, `Donkey Kong Country 2` and `Chrono Trigger`, and in all three chose the one with the straight lines (and with a player that keeps the high tones when it changes 32 kHz to the rate of the console). So it is a choice by ear, not a mistake: whoever wants the sound of the original finds the curve in `dsp.c` before this change. A line also needs two products and not four, cannot go beyond the samples and needs no table of 2 KiB: the sound takes about 0.1 ms less a picture (from the model). The rest of the chip is as described.
 
 ## Special chips
 
@@ -507,7 +509,8 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 - Second screen and 512 dots: the maths of a half dot follow the main dot on its left, as described; checked on no console.
 
 - The DSP does a voice in one go, when the chip reads its volume, not spread over several cycles. A program that changes a register in the few cycles between can hear a difference of one sample.
-- Which four samples a voice mixes first after it starts is not in the description. Here they are the first four.
+- Between two samples a voice draws a straight line, not the curve of the chip. That is on purpose: see "Heard on a console".
+- With which of its samples a voice begins is not in the description. Here it is the second one.
 - All rates of the envelopes are counted from one counter, and all begin at the same moment. The description leaves that open.
 - The test register of the SPC700 (F0) does nothing.
 - What happens when both processors use the same port in the same cycle is not done.
