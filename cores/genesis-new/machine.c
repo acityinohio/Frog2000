@@ -11,9 +11,10 @@
  * their end.  If a chip lets the 68000 wait, or does DMA, it moves md.clock on itself.
  *
  * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to it.
- * The Z80 is brought up before the 68000 touches something that the Z80 can change, and when the picture is over (md.h).
- * It ends the instruction that it has begun, so it can be a few clocks ahead of the 68000 afterwards.  Only while its
- * window shows anything else than plain program, it comes up at the start of each line, too: near_window().
+ * The Z80 is brought up before the 68000 touches something that the Z80 can change, and when the picture is over (md.h);
+ * the picture chip before it, for its interrupt.  It ends the instruction that it has begun, so it can be a few clocks
+ * ahead of the 68000 afterwards.  Only while its window shows anything else than program, it comes up at the start of
+ * each line, too: near_window().
  *
  * What the descriptions leave open, and how it is done here:
  * - The bus of the Z80 is granted at once (4.15: 0 or 1 instructions later), and between two instructions (4.21).  It
@@ -412,11 +413,13 @@ static void genesis_turn(uint32_t *line_at)
 	if (md_trace)
 		md_trace();
 #ifdef CPU_ASM
-	if (!md_trace && !md_fine)
-		cpu_go(line_at);
-	else
+	if (!md_trace && !md_fine) {
+		if (!cpu_go(line_at))
+			genesis_lines(line_at);
+		return;
+	}
 #endif
-		m68k_step(&md.cpu);
+	m68k_step(&md.cpu);
 	genesis_lines(line_at);
 	if (md_fine)
 		z80_to(md.clock);

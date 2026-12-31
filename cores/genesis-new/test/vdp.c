@@ -1653,6 +1653,47 @@ static void stops(void)
 	group("when the 68000 has to look again");
 }
 
+/* vdp_same(): the bits of the status stay until then, and something changes then or the line is over */
+static void stays(void)
+{
+	static const uint16_t ask[] = { 0x04, 0x80, 0x84, 0x08, 0x8c, 0x01, 0x0f, 0x200, 0xffff };
+	unsigned all = 0, change = 0;
+
+	for (unsigned i = 0; i < 20000; i++) {
+		const unsigned pal = rnd() & 1, bits = ask[rnd() % 9];
+		uint32_t same;
+		unsigned v;
+
+		begin(pal, rnd() & 1 ? H40 : H32, rnd() & 3 ? ON : OFF);
+		if (rnd() & 1)
+			reg(1, 0x14 | (rnd() & 0x68));
+		go(rnd() & 1 ? 223 + rnd() % 18 : rnd() % (pal ? 313 : 262), rnd() & 3 ? 1 + rnd() % 3419 : 1 + rnd() % 1000);
+		if (!(rnd() & 7))
+			vdp_taken(6);
+		v = status_word() & bits;
+		same = vdp_same(bits);
+		check("not longer than the line", md_past(md.vdp.line_at + MCLK_LINE, same), 1);
+		if (bits & ~0x8cu) {
+			check("it says nothing of other bits", md_past(md.clock, same), 1);
+			continue;
+		}
+		all++;
+		check("it is still to come", md_past(md.clock, same), 0);
+		for (unsigned k = 0; k < 4 && same - md.clock > 1; k++) {
+			pass(k < 3 ? rnd() % (same - md.clock) : same - md.clock - 1);
+			check("they stay", status_word() & bits, v);
+		}
+		if (same == md.vdp.line_at + MCLK_LINE)
+			continue;
+		change++;
+		md.clock = same;
+		vdp_to(md.clock);
+		check("and something then", (status_word() & bits) != v, 1);
+	}
+	check("both were there", change > 1000 && all - change > 1000, 1);
+	group("how long the status stays");
+}
+
 int main(int n, char **v)
 {
 	counters_of_a_line();
@@ -1673,6 +1714,7 @@ int main(int n, char **v)
 	fill_and_copy();
 	small_things();
 	stops();
+	stays();
 	programs(n > 1 ? (unsigned)atoi(v[1]) : 400);
 	printf("%u checks, %u wrong\n", checks, failed);
 	return failed != 0;

@@ -9,6 +9,7 @@
  *   words [GROUPS [SEED]]          each operation word by itself (1024 groups: once each of the 65536), with random
  *                                  registers, memories and flags, the program in the cartridge or in the work memory,
  *                                  addresses that are odd or lead to a chip or to the next words of the program
+ *   loops [N [SEED]]               loops by themselves, those that wait and others, from random moments on
  *   programs [N [SEED [FIRST]]]    random programs with loops, waiting for a flag or a chip, interrupts, DMA, both
  *                                  processors, programs in the work memory that change themselves; whole pictures
  *   lists FILE...                  lists of SingleStepTests, as test/m68k.py makes them, as far as this machine has
@@ -84,10 +85,18 @@ void side_new(void)
 {
 	dmas = 0;
 }
+/* what genesis_frame() does when the picture is over */
+void side_over(void)
+{
+	md.vdp.frame_done = 0;
+	z80_to(md.clock);
+	sound_to(md.clock);
+	md_sounds = 0;
+}
 #ifndef SIMPLE
 md_t *s_side_md(void);
 cart_t *s_side_cart(void);
-void s_side_turn(uint32_t *line_at), s_side_settle(void), s_side_new(void);
+void s_side_turn(uint32_t *line_at), s_side_settle(void), s_side_new(void), s_side_over(void);
 void s_genesis_frame(void), s_genesis_power(void), s_vdp_loaded(void);
 const char *s_cart_load(const uint8_t *file, uint32_t size, uint16_t *room, unsigned machine);
 extern uint16_t s_md_picture[LINES_MOST][320];
@@ -110,6 +119,7 @@ static uint32_t any(void)
 }
 static uint32_t below(uint32_t n) { return any() % n; }
 static int once_in(uint32_t n) { return !below(n); }
+static uint32_t many(uint32_t from, uint32_t to) { return from + below(to - from + 1); }
 
 /* ---------------------------------------------------------------- the cartridge */
 
@@ -212,6 +222,7 @@ static int differ(int small)
 
 static uint32_t program_at;
 static uint16_t words[5];
+static int at_ports;				/* many accesses to the picture chip */
 static uint32_t number(void)
 {
 	static const uint32_t some[] = { 0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 0x7f, 0x80, 0xff, 0x100, 0x7fff,
@@ -242,6 +253,8 @@ static uint32_t address(int pc_near)
 	case 7: a = pc_near ? program_at + below(16) - 6 : 0xff8000 + below(256); break;
 	default: a = 0xe00000 + below(0x200000); break;
 	}
+	if (at_ports && once_in(3))
+		a = 0xc00000 + below(8);
 	if (!once_in(6))
 		a &= ~1u;
 	return high | (a & 0xffffff);
@@ -256,7 +269,13 @@ static uint16_t extension(void)
 	default: return (uint16_t)any();
 	}
 }
-/* one instruction for both sides, and all that it needs */
+/* a word in the work memory of both sides */
+static void both(uint32_t a, uint32_t v)
+{
+	md.ram[(a & 0xffff) >> 1] = sm.ram[(a & 0xffff) >> 1] = (uint16_t)v;
+}
+/* One instruction for both sides, and all that it needs.  The memories are compared later: what is different there
+ * must stay so */
 static void case_new(unsigned op)
 {
 	m68k_t *c = &md.cpu;
@@ -273,17 +292,53 @@ static void case_new(unsigned op)
 		c->d[i] = number();
 		c->a[i] = address(in_ram);
 	}
+	for (int i = 0; i < 8; i++)			/* the sum or the difference of two is something special */
+		if (once_in(6))
+			c->d[i] = c->d[below(8)] ^ (once_in(2) ? 0xffffffff : 0);
 	if (!once_in(12))
 		c->a[7] = 0xff0000 + (below(0x10000) & ~1u);
 	c->other = 0xff0000 + (below(0x10000) & ~1u);
 	words[0] = (uint16_t)op;
 	for (int i = 1; i < 5; i++)
 		words[i] = extension();
+	if ((op & 0xf0f8) == 0x50c8 && once_in(2)) {			/* DBcc to itself */
+		words[1] = 0xfffe;
+		if (once_in(2))
+			c->d[op & 7] = (c->d[op & 7] & 0xffff0000) | below(8);
+	}
+	if ((op & 0xffb8) == 0x48a0 && once_in(2))	/* MOVEM to -(An) at the lower end of the work memory */
+		c->a[op & 7] = 0xff000000 | (0xe00000 + 0x10000 * below(32) + 2 * below(40));
+	if ((op & 0xf0c0) == 0x80c0 && once_in(2)) {	/* a division by a register or #: a quotient that just fits, or not */
+		static const int32_t quotients[] = { 0, 1, -1, 0x7fff, 0x8000, -0x7fff, -0x8000, -0x8001, 0xffff, 0x10000 };
+		const uint32_t by = op & 0x100 ? any() | 1 : any() & 0xffff;
+		const int32_t v = op & 0x100 ? (int16_t)by : (int32_t)(by | 1);
+
+		if (op & 0x38)
+			words[1] = (uint16_t)v;
+		else
+			c->d[op & 7] = (uint32_t)v;
+		c->d[op >> 9 & 7] = (uint32_t)v * (uint32_t)quotients[below(10)] + (once_in(2) ? below(16) : 0) -
+				    (once_in(2) ? below(16) : 0);
+	}
+	if (in_ram && once_in(2)) {			/* a call whose return address goes over the routine */
+		uint32_t to = 0;
+
+		if (op >> 8 == 0x61)
+			to = a + 2 + (op & 255 ? (uint32_t)(int8_t)op : (uint32_t)(int16_t)words[1]);
+		if (op == 0x4eb9 || (op & 0xfff8) == 0x4e90) {
+			to = a + 2 * below(100);
+			words[1] = (uint16_t)(to >> 16);
+			words[2] = (uint16_t)to;
+			c->a[op & 7] = to;
+		}
+		if (to)
+			c->a[7] = 0xff000000 | (to + 2 * below(8));
+	}
 	for (unsigned i = 0; i < 5; i++) {
 		uint32_t at = a + 2 * i;
 
 		if (at >= 0xe00000)
-			md.ram[(at & 0xffff) >> 1] = words[i];
+			both(at, words[i]);
 		else if (at < cart.size)
 			put(at, words[i]);
 	}
@@ -295,24 +350,26 @@ static void case_new(unsigned op)
 	c->stopped = c->halted = c->trace = c->level = c->busy = 0;
 	md.open_bus = 0;
 	md.vdp.frame_done = 0;
+	md.vdp.reg[19] |= 1;				/* no DMA of 65536 words: it would take too long */
+	md.vdp.reg[20] &= 1;
 	if (once_in(16))
 		md.vdp.reg[1] ^= 0x20;
 	if (once_in(16))
 		md.vdp.reg[0] ^= 0x10;
 	if (once_in(8))
-		md.z80_bus ^= 1;
+		md.z80_bus = !md.z80_bus && !at_ports;
 	if ((op & 0xfffc) == 0x4e74 && !once_in(4)) {		/* RTE, RTS, RTR: a place on the stack to go to */
 		uint32_t sp = c->a[7] & 0xfffe;
 
 		if (op != 0x4e75)
-			md.ram[sp >> 1] = (uint16_t)((once_in(6) ? any() & 0xa000 : 0x2000) | (any() & 0x71f));
+			both(sp, (once_in(6) ? any() & 0xa000 : 0x2000) | (any() & (once_in(3) ? 0x5fff : 0x71f)));
 		sp += op == 0x4e75 ? 0 : 2;
 		a = once_in(3) ? address(0) : in_ram ? a + 2 * below(100) : 2 * below(cart.plain / 2);
-		md.ram[(sp & 0xffff) >> 1] = (uint16_t)(a >> 16);
-		md.ram[((sp + 2) & 0xffff) >> 1] = (uint16_t)a;
+		a |= once_in(8);
+		both(sp, a >> 16);
+		both(sp + 2, a);
 	}
 	memcpy(&sm.cpu, &md.cpu, offsetof(md_t, sram) - offsetof(md_t, cpu));
-	memcpy(sm.ram, md.ram, in_ram || (op & 0xfffc) == 0x4e74 ? sizeof(md.ram) : 0);
 }
 static unsigned long done, by_asm;
 static int case_run(int small)
@@ -326,8 +383,13 @@ static int case_run(int small)
 	(void)before;
 	cpu_mips.known = 1;
 	cpu_mips.cy = 0;
+	most = 1;
+	if ((words[0] & 0xf0f8) == 0x50c8 && words[1] == 0xfffe)	/* DBcc to itself: some rounds of 70 */
+		most = below(10) * 70 + (once_in(2) ? 70 : 1 + below(70));
 	side_turn(&line_at);
-	s_side_turn(&s_line_at);
+	do
+		s_side_turn(&s_line_at);
+	while (!md_past(sm.clock, md_past(md.clock, limit) ? limit : md.clock));
 	by_asm += cpu_mips.cy != 0;
 	done++;
 	side_settle();
@@ -351,13 +413,14 @@ static int test_words(unsigned groups, uint64_t seed)
 	static md_t start;
 	int wrong = 0;
 
-	most = 1;
+	md_blind = s_md_blind = 1;			/* nobody looks at a picture here */
 	for (unsigned g = 0; g < groups; g++) {
 		uint64_t from;
 
 		if (g % 1024 == 0) {
 			chance = seed * 0x9e3779b97f4a7c15u + g + 1;
-			cartridge((int)(g / 1024 % BOARDS));
+			cartridge((int)((g / 1024 + seed) % BOARDS));
+			cart.pal = s_side_cart()->pal = (uint8_t)once_in(4);
 			power();
 			for (unsigned i = 0; i < sizeof(md.ram) / 2; i++)
 				md.ram[i] = (uint16_t)any();
@@ -366,6 +429,23 @@ static int test_words(unsigned groups, uint64_t seed)
 			md.z80_reset = 0;
 			equal();
 		}
+		at_ports = g % 8 == 7;
+		if (at_ports || !(g % 8)) {		/* one group: the Z80 starts a DMA of 147 words whenever it runs */
+			static const char dma[] = "\x3e\x93\x32\x04\x7f\x3e\x41\x32\x04\x7f\x3e\x80\x32\x04\x7f\x18\xef";
+
+			memcpy(md.zram, dma, sizeof(dma));
+			md.z80.pc = md.z80_bus = md.z80_reset = md.vdp.reg[20] = md.vdp.reg[23] = 0;
+			md.z80_bank = 0x1c0;		/* the window shows the work memory */
+			md.vdp.reg[1] |= 0x10;
+			if (!at_ports) {		/* and then something else again */
+				md.z80_bank = (uint16_t)below(512);
+				for (unsigned i = 0; i < sizeof(dma); i++)
+					md.zram[i] = (uint8_t)any();
+			}
+			equal();
+			vdp_loaded();
+			s_vdp_loaded();
+		}
 		cpu_begin();
 		start = md;
 		from = chance;
@@ -373,7 +453,7 @@ static int test_words(unsigned groups, uint64_t seed)
 			for (unsigned i = 0; i < GROUP; i++) {
 				/* those that are only one word come more often */
 				static const uint16_t seldom[] = { 0x4e75, 0x4e75, 0x4e73, 0x4e73, 0x4e77, 0x4e76, 0x4e72,
-					0x003c, 0x007c, 0x023c, 0x027c, 0x0a3c, 0x0a7c, 0x46fc, 0x44fc, 0x4eb9 };
+					0x003c, 0x007c, 0x023c, 0x027c, 0x0a3c, 0x0a7c, 0x46fc, 0x44fc, 0x4eb9, 0x4e90 };
 				unsigned op = (g * GROUP + i) * 0x9e35u & 0xffff;
 
 				if (once_in(64))
@@ -409,8 +489,8 @@ static int test_words(unsigned groups, uint64_t seed)
 
 static uint32_t passed[16];			/* the last instructions of the simple one */
 static unsigned passes;
-/* one turn, and the simple one as far.  Returns if they are the same */
-static int turn(uint32_t *line_at, uint32_t *s_line_at)
+/* one turn, and the simple one as far.  Returns if they are the same.  small: without the memories */
+static int turn(uint32_t *line_at, uint32_t *s_line_at, int small)
 {
 	side_turn(line_at);
 	do {
@@ -419,7 +499,7 @@ static int turn(uint32_t *line_at, uint32_t *s_line_at)
 	} while (!md_past(sm.clock, md.clock) && !sm.vdp.frame_done);
 	side_settle();
 	s_side_settle();
-	return !memcmp(&md, &sm, sizeof(md));
+	return small ? !memcmp(&md.cpu, &sm.cpu, offsetof(md_t, sram) - offsetof(md_t, cpu)) : !memcmp(&md, &sm, sizeof(md));
 }
 static void again(const md_t *from)
 {
@@ -457,21 +537,21 @@ static int walk(const md_t *start, int each)
 		memcpy(vars, &cpu_mips, sizeof(vars));
 		from = s_line_at = line_at;
 		n++;
-		if (turn(&line_at, &s_line_at))
+		if (turn(&line_at, &s_line_at, 0))
 			continue;
 		for (uint32_t step = 1u << 20; step && !each; step >>= 1) {	/* few: so long all is right */
 			most = few + step;
 			line_at = s_line_at = from;
 			again(&was);
 			memcpy(&cpu_mips, vars, sizeof(vars));
-			if (turn(&line_at, &s_line_at))
+			if (turn(&line_at, &s_line_at, 0))
 				few += step;
 		}
 		most = few + 1;
 		line_at = s_line_at = from;
 		again(&was);
 		memcpy(&cpu_mips, vars, sizeof(vars));
-		turn(&line_at, &s_line_at);
+		turn(&line_at, &s_line_at, 0);
 		printf("  %u clocks behind the start of the turn; the last ones:", few);
 		for (unsigned i = 0; i < 16; i++)
 			printf(" %x", passed[(passes + i) & 15]);
@@ -491,13 +571,46 @@ static int walk(const md_t *start, int each)
 	printf("  only without looks in between\n");
 	return 0;
 }
-static int picture(void)
+/* the turns of a picture, none of them longer than some lines, and a look at everything behind each.  0: the same */
+static int pieces(void)
+{
+	uint32_t line_at, s_line_at, wide = 1u << many(8, 16);
+	unsigned n = 0;
+
+	cpu_begin();
+	pads_frame();
+	again(&md);
+	line_at = s_line_at = md.vdp.line_at;
+	do {
+		most = many(1, wide);
+		if (!turn(&line_at, &s_line_at, ++n & 31)) {
+			differ(0);
+			return 1;
+		}
+	} while (!md.vdp.frame_done);
+	return 0;
+}
+static int picture(int in_pieces)
 {
 	static md_t start;
 	static uint8_t vars[offsetof(cpu_mips_t, table)];
 
 	start = md;
+	if (!cpu_mips.regs)
+		cpu_begin();
 	memcpy(vars, &cpu_mips, sizeof(vars));
+	if (in_pieces) {
+		in_pieces = pieces();
+		most = 0;
+		if (in_pieces) {
+			memcpy(&cpu_mips, vars, sizeof(vars));
+			if (!walk(&start, 0))
+				walk(&start, 1);
+			return 1;
+		}
+		again(&start);
+		memcpy(&cpu_mips, vars, sizeof(vars));
+	}
 	md_sounds = s_md_sounds = 0;
 	genesis_frame();
 	s_genesis_frame();
@@ -559,7 +672,7 @@ static int test_game(const char *name, const char *state, unsigned pictures)
 		s_vdp_loaded();
 	}
 	for (unsigned k = 0; k < pictures; k++)
-		if (picture()) {
+		if (picture(0)) {
 			printf("in picture %u\n", k);
 			return 1;
 		}
@@ -695,7 +808,7 @@ static int test_lists(char **names, int n)
 
 enum {						/* in the work memory: the last 4 KiB, reached with short addresses */
 	FRAMES = 0xf000, LINES = 0xf002, STUCK = 0xf004, LAST = 0xf006, PROGRESS = 0xf008, NEXT_BLOCK = 0xf00c,
-	FLAG = 0xf010, LINE_FLAG = 0xf012, COUNT = 0xf014,
+	FLAG = 0xf010, LINE_FLAG = 0xf012, COUNT = 0xf014, REG10 = 0xf016,
 	STACK = 0xf000, RAM_CODE = 0xffc000
 };
 enum { DATA = 0xc00000, CONTROL = 0xc00004 };
@@ -704,7 +817,6 @@ static uint8_t exists[65536];			/* operation words */
 static uint32_t code;				/* where the next word of the program goes */
 static int inside;				/* a program for the work memory is being made */
 
-static uint32_t many(uint32_t from, uint32_t to) { return from + below(to - from + 1); }
 static void word(uint32_t v)
 {
 	put(code, v & 0xffff);
@@ -915,7 +1027,7 @@ static void block_wait(void)			/* for a flag in the work memory, or a counter */
 		some();
 	words2(0x51ce, again - code - 2);		/* DBF D6 */
 }
-static void block_poll(void)			/* the same for a chip */
+static void poll(void)
 {
 	static const uint32_t chips[] = {
 		0xc00004, 0xc00004, 0xc00004, 0xc00005, 0xc00005, 0xc00006, 0xc00008, 0xc00008, 0xc00009, 0xc0000a,
@@ -923,8 +1035,9 @@ static void block_poll(void)			/* the same for a chip */
 	};
 	static const uint8_t bits[] = { 0, 1, 1, 2, 2, 2, 3, 3, 3, 5, 6, 7, 7, 7, 8, 9 },
 	compare[] = { 2, 3, 4, 5, 6, 6, 7, 7, 12, 13, 14, 15 };
-	const uint32_t a = chips[below(sizeof(chips) / sizeof(*chips))];
-	const unsigned n = below(6), m = (n + many(1, 5)) % 6, r = below(6), way = below(3), kind = below(7),
+	const unsigned kinds = below(9), kind = kinds > 6 ? 2 : kinds;		/* CMP has many conditions */
+	const uint32_t a = kind == 2 && once_in(2) ? 0xc00008 : chips[below(sizeof(chips) / sizeof(*chips))];
+	const unsigned n = below(6), m = (n + many(1, 5)) % 6, r = below(6), way = below(3),
 	size = a & 1 || once_in(3) ? 1 : 2;
 	const unsigned ea = way == 0 ? 0x10 | r : way == 1 ? 0x28 | r : 0x39, d = (once_in(2) ? 0 : 8) + 2 * below(4);
 	unsigned bit = bits[below(sizeof(bits))], condition = once_in(2) ? NE : EQ;
@@ -935,7 +1048,7 @@ static void block_poll(void)			/* the same for a chip */
 		word(0x1100);
 	}
 	lea(r, (once_in(3) ? 0xff000000 : 0) | (way == 1 ? a - d : a));
-	word_long(0x203c | n << 9, once_in(2) ? below(256) : any());
+	word_long(0x203c | n << 9, once_in(2) ? below(256) : kind == 2 ? below(0x10000) : any());
 	moveq(m, (int)bit + (once_in(4) ? 32 : 0));
 	if (once_in(3))
 		over = jump_on(once_in(2) ? T : many(2, 15));
@@ -975,6 +1088,11 @@ static void block_poll(void)			/* the same for a chip */
 	if (once_in(12))
 		condition = below(16);
 	jump_to(condition == 1 ? T : condition, top);
+}
+static void block_poll(void)			/* the same for a chip */
+{
+	for (unsigned k = many(1, 4); k--; )
+		poll();
 	for (unsigned k = below(4); k--; )
 		some();
 }
@@ -983,6 +1101,9 @@ static void set(unsigned r, unsigned v)		/* a register of the picture chip */
 	if (once_in(3)) {
 		words3(0x33fc, 0x8000 | r << 8 | (v & 0xff), 0x00c0);
 		word(0x0004);
+	} else if (once_in(6)) {				/* MOVE.L #,$C00002: the second word goes there */
+		words3(0x23fc, any(), 0x8000 | r << 8 | (v & 0xff));
+		words2(0x00c0, 0x0002);
 	} else {
 		words2(0x38bc, 0x8000 | r << 8 | (v & 0xff));		/* MOVE.W #,(A4) */
 	}
@@ -1082,17 +1203,25 @@ static void block_dma(void)
 static void block_z80(void)
 {
 	/* it reads and writes its window; waits for its interrupt; plays the FM chip; the PSG; counts; asks the
-	 * picture chip */
+	 * picture chip; writes to the work memory; starts DMAs of 147 words */
 	static const char *const programs[] = {
 		"\x21\x00\x80\x7e\x32\x00\x1f\x23\xcb\xfc\x18\xf7", "\xed\x56\xfb\x76\x21\x00\x1f\x34\x18\xf9",
 		"\x3a\x00\x40\x07\x38\xfa\x3e\x28\x32\x00\x40\x3e\xf0\x32\x01\x40\x18\xee",
 		"\x3e\x91\x32\x11\x7f\xc6\x13\x18\xf9",
 		"\x21\x00\x1f\x34\x18\xfd", "\x3a\x04\x7f\x32\x00\x1f\x18\xf8", "\x21\x00\x90\x34\x2c\x18\xfc",
+		"\x3e\x93\x32\x04\x7f\x3e\x41\x32\x04\x7f\x3e\x80\x32\x04\x7f\x10\xfe\x18\xed",
 	};
-	static const uint8_t length[] = { 12, 10, 18, 9, 6, 8, 7 };
-	const unsigned which = below(7),
+	static const uint8_t length[] = { 12, 10, 18, 9, 6, 8, 7, 19 };
+	const unsigned which = once_in(3) ? 7 : below(7),
 	bank = once_in(3) ? below(512) : once_in(2) ? 0x1c0 + below(64) : below(cart.plain >> 15);
 
+	if (which == 7) {
+		ports();
+		set(1, 0x74);
+		set(20, 0);
+		set(21, any());
+		set(23, once_in(2) ? 0x7f : 0);
+	}
 	word_long(0x33fc, 0x01000000 | 0xa1);			/* the bus, and it runs */
 	word(0x1100);
 	word_long(0x33fc, 0x01000000 | 0xa1);
@@ -1257,8 +1386,11 @@ static void block_banks(void)
 		words2(0x103c, below(12));			/* MOVE.B #,D0  MOVE.B D0,$A130Fx */
 		word_long(0x13c0, 0xa130f1 + 2 * piece);
 	}
-	if ((piece + 1) << 19 <= cart.size)
+	if ((piece + 1) << 19 <= cart.size) {
+		lea(1, once_in(2) && !inside ? 0xa130f1 + 2 * piece : 0xff8000);
+		words2(0x103c, many(1, 9));			/* another one that has the routines */
 		word_long(0x4eb9, piece << 19 | 0x60000);
+	}
 }
 static void block_in_ram(void);
 static void block(void)
@@ -1329,6 +1461,10 @@ static void handlers(void)
 	words3(0x2f78, NEXT_BLOCK, 4);				/* MOVE.L ,4(A7) */
 	land(same);
 	land(out);
+	if (once_in(3)) {					/* register 10 gets another value in each picture */
+		words2(0x5038 | below(8) << 9, REG10 + 1);	/* ADDQ.B #,REG10+1  MOVE.W REG10,CONTROL */
+		word_long(0x33f8, (uint32_t)REG10 << 16 | 0xc0), word(4);
+	}
 	if (once_in(2)) {
 		words2(0x48e7, 0xfffe);
 		if (once_in(2))
@@ -1361,6 +1497,7 @@ static void program(void)
 
 	for (uint32_t k = 1; (k + 1) << 19 <= cart.size; k++) {	/* routines for block_banks() */
 		code = k << 19 | 0x60000;
+		word(0x1280);				/* MOVE.B D0,(A1): it can exchange itself.  All begin like this */
 		for (unsigned n = below(4); n--; )
 			word(0x4e71);
 		moveq(below(7), (int)k);
@@ -1380,6 +1517,7 @@ static void program(void)
 	next = code - 4;
 	word(0xffff);
 	word(NEXT_BLOCK);
+	words3(0x31fc, 0x8a00 | below(64), REG10);		/* MOVE.W #,REG10 */
 	ports();
 	set(0, 4 | (once_in(2) ? 0x10 : 0));
 	set(1, 0x74);
@@ -1429,6 +1567,103 @@ static void find_words(void)
 		exists[op] = c->pc != 0x300;
 	}
 }
+/* a loop, or some, from a random moment on.  Everything but the clock and the picture chip is new for each case */
+static int test_loops(unsigned n, uint64_t seed)
+{
+	static void (*const loops[])(void) = { block_wait, block_wait, block_poll, block_poll, block_poll, block_delay,
+					       block_loop };
+	unsigned long turns = 0;
+	uint32_t top = 0;
+
+	md_blind = s_md_blind = 1;
+	for (unsigned k = 0; k < n; k++) {
+		m68k_t *c = &md.cpu;
+		uint32_t line_at, s_line_at, end, wide = 1u << many(6, 17), t;
+
+		if (k % 512 == 0) {
+			chance = (seed * 0x9e3779b97f4a7c15u + k) | 1;
+			cartridge((int)((k / 512 + seed) % BOARDS));
+			if (!k)
+				find_words();
+			cart.pal = s_side_cart()->pal = (uint8_t)once_in(4);
+			inside = 0;
+			code = 0x400;
+			handlers();
+			top = code;
+			power();
+			for (unsigned i = 0; i < 0x6000; i++)
+				md.ram[i] = (uint16_t)any();
+			for (unsigned i = 0; i < 80; i++) {		/* sprites are a part of the status */
+				md.vdp.sat[i][0] = (uint16_t)(0x80 + below(240));
+				md.vdp.sat[i][1] = (uint16_t)((any() & 0xf00) | (i + 1) % 80);
+				md.vram[i * 4 + 3] = (uint16_t)(0x80 + below(320));
+			}
+			md.vdp.reg[1] = 0x64;
+			md.vdp.reg[12] = once_in(2) ? 0x81 : 0;
+			md.z80_reset = md.z80_bus = 0;
+			again(&md);
+		}
+		code = top;
+		do
+			loops[below(sizeof(loops) / sizeof(*loops))]();
+		while (once_in(3));
+		end = code;
+		word(0x60fe);
+		if (code > 0x7000 || cart.plain < 0x8000) {
+			printf("no room\n");
+			return 2;
+		}
+		for (unsigned i = 0; i < 8; i++) {
+			c->d[i] = number();
+			c->a[i] = 0xff0000 + 2 * below(0x5000);
+		}
+		c->a[7] = STACK;
+		c->sr = (uint16_t)(0x2000 | (once_in(3) ? 0x700 : below(8) << 8) | below(32));
+		c->pc = top;
+		c->next[0] = md_word(top);
+		c->next[1] = md_word(top + 2);
+		c->stopped = c->halted = c->trace = 0;
+		md.ram[NEXT_BLOCK >> 1] = sm.ram[NEXT_BLOCK >> 1] = 0;
+		md.ram[(NEXT_BLOCK >> 1) + 1] = sm.ram[(NEXT_BLOCK >> 1) + 1] = (uint16_t)end;
+		if (once_in(4))
+			md.vdp.reg[0] ^= 0x10;
+		if (once_in(4))
+			md.vdp.reg[1] ^= 0x20;
+		md.vdp.reg[1] &= (uint8_t)~0x10;		/* no DMA, it can take long */
+		if (once_in(4))
+			md.vdp.reg[10] = (uint8_t)(once_in(2) ? below(8) : any());
+		memcpy(&sm.cpu, &md.cpu, offsetof(md_t, sram) - offsetof(md_t, cpu));
+		cpu_begin();
+		line_at = s_line_at = md.vdp.line_at;
+		for (t = 0; t < 100 && c->pc != end; t++) {
+			const m68k_t was = *c;
+			const uint32_t clock = md.clock;
+
+			most = many(1, wide);
+			if (!turn(&line_at, &s_line_at, 1) || (!(t & 63) && differ(0))) {
+				differ(0);
+				printf("loop %u of seed %llu, turn %u, %u clocks\n", k, (unsigned long long)seed, t, most);
+				show("before", &was, clock);
+				show("is", &md.cpu, md.clock);
+				show("simple", &sm.cpu, sm.clock);
+				show_program(was.pc);
+				return 1;
+			}
+			if (md.vdp.frame_done) {
+				side_over();
+				s_side_over();
+				cpu_begin();
+			}
+		}
+		turns += t;
+		if (differ(0)) {
+			printf("loop %u of seed %llu, at its end\n", k, (unsigned long long)seed);
+			return 1;
+		}
+	}
+	printf("%u loops in %lu turns: all the same\n", n, turns);
+	return 0;
+}
 static int test_programs(unsigned programs, uint64_t seed, unsigned first)
 {
 	enum { PICTURES = 12 };
@@ -1448,15 +1683,28 @@ static int test_programs(unsigned programs, uint64_t seed, unsigned first)
 		for (unsigned i = 0; i < 8; i++)
 			any();
 		program();
+		cart.pal = s_side_cart()->pal = (uint8_t)once_in(4);
 		power();
 		for (unsigned i = 0; i < 0x6000; i++)
 			md.ram[i] = (uint16_t)any();
+		if (once_in(2)) {				/* many sprites, one over the other */
+			for (unsigned i = 0; i < sizeof(md.vram) / 2; i++)
+				md.vram[i] = (uint16_t)any();
+			for (unsigned i = 0; i < 80; i++) {
+				md.vdp.sat[i][0] = (uint16_t)(0x80 + below(240));
+				md.vdp.sat[i][1] = (uint16_t)(any() & 0xf00) | (uint16_t)((i + 1) % 80);
+			}
+		}
 		equal();
 		vdp_loaded();
 		s_vdp_loaded();
 		for (unsigned i = 0; i < PICTURES; i++) {
 			md_blind = s_md_blind = once_in(3);
 			md.pressed[0] = sm.pressed[0] = (uint16_t)(any() & 0xfff);
+			if (once_in(6))				/* the Z80 has started a DMA that is not over */
+				md.bus_end = sm.bus_end = md.clock + below(20 * MCLK_LINE);
+			if (once_in(30))			/* and it was so long that this picture is over, too */
+				md.vdp.frame_done = sm.vdp.frame_done = 1;
 			if (once_in(12)) {
 				old = md;
 				kept = 1;
@@ -1466,7 +1714,7 @@ static int test_programs(unsigned programs, uint64_t seed, unsigned first)
 				vdp_loaded();
 				s_vdp_loaded();
 			}
-			if (picture()) {
+			if (picture(once_in(6))) {
 				printf("program %u of seed %llu, picture %u\n", k, (unsigned long long)seed, i);
 				return 1;
 			}
@@ -1487,6 +1735,8 @@ int main(int n, char **arg)
 	if (!strcmp(what, "programs"))
 		return test_programs(n > 2 ? (unsigned)atoi(arg[2]) : 200, n > 3 ? strtoull(arg[3], NULL, 0) : 1,
 				     n > 4 ? (unsigned)atoi(arg[4]) : 0);
+	if (!strcmp(what, "loops"))
+		return test_loops(n > 2 ? (unsigned)atoi(arg[2]) : 4096, n > 3 ? strtoull(arg[3], NULL, 0) : 1);
 	if (!strcmp(what, "lists"))
 		return test_lists(arg + 2, n - 2);
 	if (!strcmp(what, "game") && n > 2)

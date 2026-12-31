@@ -22,10 +22,11 @@
  * that clock when it is touched, or when something can happen: vdp_to(), sound_to(), and for the Z80 of the Genesis
  * z80_to().
  * The machine brings the Z80 up before each access of the 68000 to A00000-A1FFFF and to the sound chip in the picture
- * chip, and when the picture is over.  So the Z80 runs in slices of up to a picture, and a fast version can reach the
- * same result exactly.  Only while its window shows something else than the plain program of the cartridge, it comes up
- * at the start of each line, too.  md_fine brings it up behind each instruction of the 68000.  That is an aid for
- * tests: if something comes out differently with it, a place is missing in the list above.
+ * chip, and when the picture is over.  The picture chip comes up first then: it knows when the Z80 is interrupted.  So
+ * the Z80 runs in slices of up to a picture, and a fast version can reach the same result exactly.  Only while its
+ * window shows something else than the program of the cartridge, it comes up at the start of each line, too.  md_fine
+ * brings it up behind each instruction of the 68000.  That is an aid for tests: if something comes out differently
+ * with it, a place is missing in the list above.
  *
  * Sources: facts/machine.md, facts/vdp.md, facts/sms.md, facts/fm.md, which name theirs.
  * No source of an emulator was read for it.
@@ -202,8 +203,8 @@ void cart_power(void);
 uint16_t cart_read(uint32_t a);			/* Genesis, 000000-9FFFFF, a word */
 void cart_write(uint32_t a, uint16_t v, unsigned lanes);	/* lanes: 1 lower byte (odd address), 2 upper, 3 both */
 void cart_port(uint32_t a, uint8_t v);		/* A13000-A130FF */
-/* Genesis: the 512 KiB around an address, if there is only the program now (cart_port() can change it), else NULL.  One word can be
- * something else all the same: *hole is its address, or FFFFFFFF */
+/* Genesis: the 512 KiB around an address, if there is only the program now (cart_port() can change it), else NULL.
+ * One word can be something else all the same: *hole is its address, or FFFFFFFF */
 const uint16_t *cart_piece(uint32_t a, uint32_t *hole);
 uint8_t cart_sms_read(uint16_t a);		/* Master System and Game Gear, 0000-BFFF */
 void cart_sms_write(uint16_t a, uint8_t v);	/* 0000-FFFF: the registers lie in the work memory, too */

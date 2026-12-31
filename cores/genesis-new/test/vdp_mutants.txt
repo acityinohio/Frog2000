@@ -159,3 +159,10 @@ try stop-for-an-interrupt-that-waits vdp.c '/^uint32_t vdp_stop/,/^}/s/ && !v->h
 try stop-one-line-late vdp.c '/^uint32_t vdp_stop/,/^}/s/v->lines_left + 1u;/v->lines_left + 2u;/'
 try stop-below-with-the-counter-above vdp.c '/^uint32_t vdp_stop/,/^}/s/if (y + 1 < all && y + k > v->lines)/if (0)/'
 try stop-above-with-a-new-counter vdp.c '/^uint32_t vdp_stop/,/^}/s/if (y + 1 < all && /if (/'
+
+# how long the status stays
+try same-without-hb vdp.c '/^uint32_t vdp_same/,/^}/s/^\tif (bits & 4)/\tif (0)/'
+try same-hb-of-the-other-width vdp.c '/^uint32_t vdp_same/,/^}/s/clear = clock_of\[wide()\]/clear = clock_of[!wide()]/'
+try same-without-the-frame-interrupt vdp.c '/^uint32_t vdp_same/,/^}/s/^\t\tsame = v->next - v->line_at;/\t\t;/'
+try same-with-an-interrupt-behind-it vdp.c '/^uint32_t vdp_same/,/^}/s/ && !md_past(v->next, v->line_at + same))/)/'
+try same-for-any-bits vdp.c '/^uint32_t vdp_same/,/^}/s/bits & ~0x8cu/0/'

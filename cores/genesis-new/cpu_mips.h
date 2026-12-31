@@ -162,7 +162,6 @@ static uint32_t cpu_stop(cpu_mips_t *p, const md_t *m)
 	}
 	/* lines that genesis_lines() has to see */
 	p->bank = m->z80_bank;
-	p->bus_end = m->bus_end;
 	p->near = (uint32_t)near_window();
 	if ((p->near || !md_past(next, m->bus_end) || p->net < MCLK_LINE / 2) && !md_past(next, stop))
 		stop = next;
@@ -191,7 +190,8 @@ FAR int cpu_plan(cpu_mips_t *p, unsigned level)
 	const vdp_t *v = &m->vdp;
 	uint32_t stop;
 
-	if (p->line_at != v->line_at)
+	/* the picture can be over before it has begun: the Z80 has started a very long DMA at the end of the last one */
+	if (p->line_at != v->line_at || v->frame_done)
 		return 0;
 	stop = cpu_stop(p, m);
 	if (md_past(m->clock, stop))
@@ -228,6 +228,7 @@ FAR void cpu_again(cpu_mips_t *p)
 		level = vdp_level();
 		if (!m->vdp.frame_done && level <= (m->cpu.sr >> 8 & 7) && cpu_plan(p, level))
 			return;
+		p->looked = 1;
 		p->due = m->clock;
 		p->cy = 0;
 	}
@@ -238,8 +239,7 @@ QUICK
 static void cpu_check(cpu_mips_t *p, const md_t *m)
 {
 	p->touched = 1;
-	if ((int32_t)p->cy < -1000 || cpu_changed(p, m) || m->bus_end != p->bus_end ||
-	    (m->z80_bank != p->bank && (uint32_t)near_window() != p->near))
+	if ((int32_t)p->cy < -1000 || cpu_changed(p, m) || (m->z80_bank != p->bank && (uint32_t)near_window() != p->near))
 		cpu_end(p);
 }
 
@@ -436,7 +436,7 @@ static int cpu_asks_on(const ask_t *q, uint16_t v)
 }
 /* The same instruction as last time has read v at a chip.  If it is such a loop, all rounds are done here but the last
  * one, and those that would go over the end of the line.  Returns what the last one reads, a byte in both halves.  The
- * clocks are right for it. The ports of the picture chip but its data, or the FM chip */
+ * clocks are right for it.  The ports of the picture chip but its data, or the FM chip */
 FAR uint16_t cpu_poll(cpu_mips_t *p, uint32_t a, unsigned size, uint16_t v)
 {
 	md_t *m = cpu_md(p);
@@ -539,9 +539,9 @@ static uint32_t cpu_in(uint32_t ea, unsigned size, uint32_t unused, cpu_mips_t *
 	(void)unused;
 	/* The ports and the counters of the picture chip, but not MOVE.W to memory, which can begin again, and MOVE to
 	 * SR.  In the work memory only if the Z80 cannot come up to an interrupt here */
-	if ((a & 0xfffff0) != 0xc00000 || size == 4 || (size == 2 && a &
-							1) || ((op & 0xf000) == 0x3000 && (op & 0x1c0) >= 0x80) ||
-	    (op & 0xffc0) == 0x46c0 || (p->in_ram && (a < 0xc00004 || (int32_t)p->cy <= 0)))
+	if ((a & 0xfffff0) != 0xc00000 || size == 4 || (size == 2 && a & 1) || (op & 0xffc0) == 0x46c0 ||
+	    ((op & 0xf000) == 0x3000 && (op & 0x1c0) >= 0x80) ||
+	    (p->in_ram && (a < 0xc00004 || (int32_t)p->cy <= 0)))
 		return cpu_in_far(a, size, p);
 	CPU_SEEN("port read");
 	m->clock = at;
@@ -636,7 +636,7 @@ NEAR int cpu_port(cpu_mips_t *p, md_t *m, uint32_t a, unsigned size, uint32_t v,
 	cpu_again(p);
 	return 0;
 }
-/* The next instruction is the same word again, MOVE to (An), which is a port. All of them, if the operand is easy to
+/* The next instruction is the same word again, MOVE to (An), which is a port.  All of them, if the operand is easy to
  * have */
 FAR uint32_t cpu_ports(cpu_mips_t *p, md_t *m, uint32_t a, unsigned size, uint32_t v)
 {
@@ -679,8 +679,8 @@ static uint32_t cpu_out(uint32_t ea, unsigned size, uint32_t v, cpu_mips_t *p)
 		return cpu_out_far(a, size, v, p, late);
 	m = cpu_md(p);
 	p->touched = 1;
-	if (cpu_port(p, m, a, size, v,
-		     late * LAST_FETCH) && *PROGRAM(p->pc) == op && size > 1 && late && (op & 0x1c0) == 0x80)
+	if (cpu_port(p, m, a, size, v, late * LAST_FETCH) &&
+	    *PROGRAM(p->pc) == op && size > 1 && late && (op & 0x1c0) == 0x80)
 		return cpu_ports(p, m, a, size, v);
 	return v;
 }
@@ -704,6 +704,7 @@ static unsigned cpu_run(cpu_mips_t *p, md_t *m)
 {
 	p->stale = 0;
 	p->todo = 0;
+	p->looked = 0;
 	cpu_mips_run(p);
 	m->clock = cpu_now(p);
 	p->line_at += (p->total - p->lines) * MCLK_LINE;
@@ -814,7 +815,7 @@ FAR int cpu_wait(cpu_mips_t *p, md_t *m, uint32_t stop)
 			return 1;
 		}
 	}
-	/* a loop that works does not wait: do not ask about it again soon. But the program can just have left one
+	/* a loop that works does not wait: do not ask about it again soon.  But the program can just have left one
 	 * that waits */
 	if (here - p->known + 16 > 32 && c->pc - pc + 32 < 65)
 		p->bad[here >> 4 & 31] = here >> 4;
@@ -898,8 +899,10 @@ FAR void cpu_seldom(cpu_mips_t *p, md_t *m, unsigned level)
 	m68k_step(c);
 	cpu_banks(p);
 }
-/* The next instruction, or as many as nobody has to look at.  *line_at: the start of the last line that is done */
-static void cpu_go(uint32_t *line_at)
+/* The next instruction, or as many as nobody has to look at.  *line_at: the start of the last line that is done.  1:
+ * genesis_lines() was called behind the last one.  A second time can be too much: if the Z80 has started a DMA there,
+ * another line has begun, and that counts only behind the next instruction */
+static int cpu_go(uint32_t *line_at)
 {
 	cpu_mips_t *p = cpu_vars();
 	md_t *m = cpu_md(p);
@@ -910,6 +913,7 @@ static void cpu_go(uint32_t *line_at)
 	unsigned todo;
 
 	p->line_at = *line_at;
+	p->looked = 0;
 	if (level > (c->sr >> 8 & 7u) || c->halted | c->stopped | c->trace | (c->sr & M_T)) {
 		cpu_seldom(p, m, level);
 		goto out;
@@ -937,5 +941,6 @@ step:
 	cpu_banks(p);
 out:
 	*line_at = p->line_at;
+	return (int)p->looked;
 }
 QUICK

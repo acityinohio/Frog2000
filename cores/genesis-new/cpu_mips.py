@@ -67,7 +67,7 @@ USE = """
 # the variables, a word each.  Those that are used most lie in the first lines
 VARS = ('lines net last due  stop seen known cy  pcb base size m2  plain rom ram pend  wrote todo hole pc  op ea ra d  '
         'regs f_in f_out f_where  f_undo line_at total in_ram  stale touched alone poll  dull round late near  '
-        'spare bank bus_end reg0  reg1 reg10 reg12 next  age bank0 bank1').split()
+        'looked bank spare reg0  reg1 reg10 reg12 next  age bank0 bank1').split()
 OFF = {v.upper(): 4 * i for i, v in enumerate(VARS)}
 OFF['MAP'] = 4 * len(VARS)
 OFF['BAD'] = OFF['MAP'] + 4 * 32

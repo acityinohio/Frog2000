@@ -48,6 +48,12 @@ uint16_t cart_read(uint32_t a)
 }
 void cart_write(uint32_t a, uint16_t v, unsigned lanes) { note(CART_W, a | (uint32_t)lanes << 24, v); }
 void cart_port(uint32_t a, uint8_t v) { note(CART_PORT, a, v); }
+static uint32_t in_banks = 0xffffffff, wire;	/* 512 KiB of program behind cart.plain, and one word there that is none */
+const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
+{
+	*hole = wire;
+	return a >> 19 == in_banks >> 19 ? rom : NULL;
+}
 
 /* the picture chip: 262 lines, 224 shown.  The frame interrupt comes 40 clocks after line 224 begins */
 static uint16_t vdp_word;		/* what it reads */
@@ -774,7 +780,7 @@ static void time(void)
 
 	/* not md_fine: only when the picture is over.  The loop writes the clock down in the stand-in of the FM chip.  In
 	 * each line if the window shows more than the program (cart.plain) */
-	for (unsigned fine = 0; fine < 4; fine++) {
+	for (unsigned fine = 0; fine < 6; fine++) {
 		uint32_t most = 0;
 
 		start();
@@ -782,14 +788,16 @@ static void time(void)
 		Z(0x32, 0x00, 0x40, 0x18, 0xfb);				/* ld (4000),a; jr: 25 clocks */
 		md_fine = fine == 1;
 		cart.plain = 0x108000;
-		md.z80_bank = fine == 2 ? 0x20 : fine == 3 ? 0x21 : 0;
+		md.z80_bank = fine == 2 ? 0x20 : fine > 2 ? 0x21 : 0;
+		in_banks = fine > 3 ? 0x100000 : 0xffffffff;		/* 4 and 5: there is only the program all the same */
+		wire = fine == 5 ? 0x10fffe : 0x110000;			/* 5: but for a word of an EEPROM */
 		calls = 0;
 		md_frame();
 		for (unsigned i = 0; i < calls && i < CALLS; i++)
 			if (call[i].clock - call[i].z80 < 0x80000000 && call[i].clock - call[i].z80 > most)
 				most = call[i].clock - call[i].z80;
-		check("how far it may be behind", fine == 1 ? most < 500 : fine == 3 ? most > 3000 && most < MCLK_LINE + 200 :
-			most > 220 * MCLK_LINE, 1);
+		check("how far it may be behind", fine == 1 ? most < 500 :
+		      fine == 3 || fine == 5 ? most > 3000 && most < MCLK_LINE + 200 : most > 220 * MCLK_LINE, 1);
 	}
 	md_fine = 0;
 
@@ -916,6 +924,19 @@ static void order(void)
 			/* the PSG is only written */
 			check("the Z80 first", md_past(md.z80_clock, md.clock), i < 4 || w);
 		}
+	/* the frame interrupt comes to the Z80 in the time that it has to catch up: the picture chip before it */
+	for (unsigned i = 0; i < 5; i++) {
+		start();
+		Z(0xed, 0x56, 0xfb, 0x18, 0xfe);					/* im 1; ei; jr to itself */
+		md.zram[0x38] = 0x18;							/* again */
+		md.zram[0x39] = 0xfe;
+		md.clock += 224 * MCLK_LINE + 40 + 300;
+		if (i == 4)
+			cpu_write8(place[i], 0, 5);
+		else
+			(void)cpu_read8(place[i], 5);
+		check("the picture chip before the Z80", md.z80.pc, 0x38);
+	}
 	/* the PSG hears both in the right order */
 	start();
 	Z(0x3e, 0x9f, 0x32, 0x11, 0x7f, 0x18, 0xfe);					/* ld a,9f; ld (7f11),a */

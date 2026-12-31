@@ -485,7 +485,7 @@ static int memory_on(void) { return !cart.switched || (md.board.bank[0] & 1); }
 static unsigned other_pads(void) { return 0x7f7f; }
 
 /* Which piece of the room shows at the piece with this number, 0 to 7?  Or NOTHING */
-static unsigned shown(unsigned piece)
+static unsigned lies_at(unsigned piece)
 {
 	if (cart.board == BANKS && piece)
 		piece = md.board.bank[piece] & 31;
@@ -493,7 +493,8 @@ static unsigned shown(unsigned piece)
 		piece += 8;
 	return place[piece];
 }
-/* the 512 KiB around a, if there is nothing but the program at the moment.  One word can be the wire of an EEPROM: *hole */
+/* the 512 KiB around a, if there is nothing but the program at the moment.  One word can be the wire of an EEPROM:
+ * *hole */
 const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
 {
 	unsigned piece = a / PIECE, at;
@@ -506,7 +507,7 @@ const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
 		return NULL;
 	if (cart.eeprom && wires[cart.wires].read / PIECE == piece && memory_on())
 		*hole = wires[cart.wires].read;
-	at = shown(piece);
+	at = lies_at(piece);
 	return at == NOTHING ? NULL : &cart.rom[at * (uint32_t)PIECE / 2];
 }
 
@@ -530,7 +531,7 @@ static uint16_t beyond_plain(uint32_t a)
 	}
 	if (cart.eeprom && a == wires[cart.wires].read && memory_on())
 		return (uint16_t)((md.open_bus & ~wires[cart.wires].out) | (eeprom_sda() ? wires[cart.wires].out : 0));
-	piece = shown(piece);
+	piece = lies_at(piece);
 	if (piece == NOTHING)
 		return md.open_bus;
 	return cart.rom[(piece * (uint32_t)PIECE + (a & (PIECE - 1) & cart.mask)) >> 1];

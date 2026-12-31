@@ -112,6 +112,15 @@ try msx-windows-in-order cart.c 's/show(a < 2 ? a + 4 : a, v);/show(a + 2, v);/'
 try janggun-8-kib-reverses cart.c 's/^\t\t\tshow(a >> 13, v \& 0x3f);/&\n\t\tif (a == 0xa000) b->mirrored = 0;/'
 try janggun-three-addresses-do cart.c 's/if (at4000 \&\& at6000 \&\& at8000 \&\& ata000)/if (at8000 \&\& at6000)/'
 
+# cart_piece()
+try piece-with-the-battery-memory cart.c '/^const uint16_t \*cart_piece/,/^}/s/ && memory_on())$/ \&\& 0)/'
+try piece-beside-the-battery-memory cart.c '/^const uint16_t \*cart_piece/,/^}/s/cart.sram_from < a + PIECE && //'
+try piece-without-its-hole cart.c '/^const uint16_t \*cart_piece/,/^}/s/\*hole = wires\[cart.wires\].read;/;/'
+try piece-with-a-hole-that-is-off cart.c '/^const uint16_t \*cart_piece/,/^}/s/ == piece && memory_on())/ == piece)/'
+try piece-with-the-pads cart.c '/^const uint16_t \*cart_piece/,/^}/s/ || (cart.jcart && piece == 7)//'
+try piece-smaller-than-512-kib cart.c '/^const uint16_t \*cart_piece/,/^}/s/ || (cart.mask & (PIECE - 1)) != PIECE - 1//'
+try piece-where-nobody-is cart.c '/^const uint16_t \*cart_piece/,/^}/s/at == NOTHING ? NULL : //'
+
 # the interface
 try colours-even libretro.c 's/cart.machine != GENESIS ? step \* 17/1 ? step * 17/'
 try colours-of-the-genesis-for-all libretro.c 's/cart.machine != GENESIS ? step \* 17/0 ? step * 17/'

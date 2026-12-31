@@ -330,6 +330,8 @@ static void dma_from_68000(void)
 			const uint8_t *until = places[wide()][blank(v->line) ? BLANK : SHOWN].until;
 			unsigned now;
 
+			if (!md_past(at, v->line_at))	/* the Z80 has started another one behind the last event */
+				at = v->line_at;
 			count += until[dot_of(wide(), stop - v->line_at)] - until[dot_of(wide(), at - v->line_at)];
 			at = stop;
 			now = count / each < n ? count / each : n;
@@ -343,7 +345,9 @@ static void dma_from_68000(void)
 	dma_done(n);
 	v->fifo_n = (uint8_t)last;
 	v->fifo_next = next;
-	md.clock = start - DMA_START + (end - start + DMA_START + MCLK_68K - 1) / MCLK_68K * MCLK_68K;
+	start += (end - start + DMA_START + MCLK_68K - 1) / MCLK_68K * MCLK_68K - DMA_START;
+	if (md_past(start, md.clock))		/* no, if that of the Z80 took longer */
+		md.clock = start;
 	vdp_to(md.clock);
 }
 
