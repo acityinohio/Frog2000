@@ -215,19 +215,41 @@ void z80_to(uint32_t clock)
 	inside = 0;
 }
 /* does the window show something that the 68000 can change, or that can change something for it? */
-static int near_window(void) { return (uint32_t)md.z80_bank << 15 >= cart.plain; }
+static int near_window(void)
+{
+	uint32_t a = (uint32_t)md.z80_bank << 15, hole;
+
+	return a >= cart.plain && (!cart_piece(a, &hole) || hole >> 15 == a >> 15);
+}
+/* The Z80 up to the 68000.  The picture chip first: its interrupt has to be there when the Z80 comes to that clock */
+static void z80_up(void)
+{
+	vdp_to(md.clock);
+	z80_to(md.clock);
+}
 
 /* ---------------------------------------------------------------- the 68000 */
 
+#ifdef CPU_ASM
+/* cpu_mips.h: what a chip gave to an instruction that has to be done again, how long it took, and n: so many of the words that it had
+ * have to be told once more */
+static struct { uint32_t at, wait[2]; uint16_t v[2]; unsigned had, n; } told;
+#endif
 /* the registers between the memories.  a is odd for a byte at an odd address; the word around it is returned */
 static uint16_t chips_read(uint32_t a)
 {
 	uint16_t open = md.open_bus;
 
+#ifdef CPU_ASM
+	if (told.n) {
+		md.clock += told.wait[told.had - told.n];
+		return told.v[told.had - told.n--];
+	}
+#endif
 	if (a >= 0xc00000)
 		return picture_read(a & 0x1f);
 	if (a < 0xa20000)
-		z80_to(md.clock);
+		z80_up();
 	if (a < 0xa10000)			/* a word is the byte of the even address twice (3.14) */
 		return md.z80_bus ? (uint16_t)(side_read(a & 0x7fff, md.clock) * 0x101) : open;
 	switch (a >> 8) {
@@ -242,12 +264,12 @@ static void chips_write(uint32_t a, uint16_t v, unsigned lanes)
 {
 	if (a >= 0xc00000) {
 		if ((a & 0x18) == 0x10)		/* first what the Z80 has to say to the PSG */
-			z80_to(md.clock);
+			z80_up();
 		picture_write(a & 0x1f, v, lanes, md.clock);
 		return;
 	}
 	if (a < 0xa20000)
-		z80_to(md.clock);
+		z80_up();
 	if (a < 0xa10000) {			/* of a word only the upper byte arrives (3.13) */
 		if (md.z80_bus)
 			side_write(a & 0x7fff, (uint8_t)(v >> 8), md.clock);
@@ -332,6 +354,9 @@ static int cpu_takes(int level)
 #define BUS_LEVEL() ((int)vdp_level())
 #define BUS_ACK(level) cpu_takes(level)
 #include "m68k.h"
+#ifdef CPU_ASM
+#include "cpu_mips.h"
+#endif
 
 /* ---------------------------------------------------------------- the machine */
 
@@ -365,6 +390,31 @@ void genesis_reset(void)
 	sound_fm_reset(md.clock);
 	m68k_reset(&md.cpu);
 }
+/* An instruction of the 68000, or as many as nobody has to look at, and what comes behind.  *line_at: the start of the last line
+ * for that this was done */
+static void genesis_turn(uint32_t *line_at)
+{
+	if (md_trace)
+		md_trace();
+#ifdef CPU_ASM
+	if (!md_trace && !md_fine)
+		cpu_go(line_at);
+	else
+#endif
+		m68k_step(&md.cpu);
+	vdp_to(md.clock);
+	if (md.vdp.line_at != *line_at) {
+		*line_at = md.vdp.line_at;
+		if (md_past(*line_at, md.bus_end)) {	/* no DMA had the bus then */
+			md.clock += LOST + md.stolen;
+			vdp_to(md.clock);
+		}
+		if (near_window())
+			z80_to(md.clock);
+	}
+	if (md_fine)
+		z80_to(md.clock);
+}
 void genesis_frame(void)
 {
 	uint32_t line_at = md.vdp.line_at;
@@ -372,23 +422,12 @@ void genesis_frame(void)
 	if (md_past(md.z80_clock, md.bus_end))	/* md.h: a clock that has passed must not get too old */
 		md.bus_end = md.z80_clock;
 	pads_frame();
-	do {
-		if (md_trace)
-			md_trace();
-		m68k_step(&md.cpu);
-		vdp_to(md.clock);
-		if (md.vdp.line_at != line_at) {
-			line_at = md.vdp.line_at;
-			if (md_past(line_at, md.bus_end)) {	/* no DMA had the bus then */
-				md.clock += LOST + md.stolen;
-				vdp_to(md.clock);
-			}
-			if (near_window())
-				z80_to(md.clock);
-		}
-		if (md_fine)
-			z80_to(md.clock);
-	} while (!md.vdp.frame_done);
+#ifdef CPU_ASM
+	cpu_begin();
+#endif
+	do
+		genesis_turn(&line_at);
+	while (!md.vdp.frame_done);
 	md.vdp.frame_done = 0;
 	z80_to(md.clock);
 	sound_to(md.clock);
