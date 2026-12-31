@@ -93,7 +93,7 @@ void ppu_power(void)
 static __attribute__((noinline)) void new_oam(uint8_t *o, uint32_t low, uint8_t v)	/* low: above 255 if there is only one byte */
 {
 #ifdef PAINTER
-	if (painter_waits)
+	if (painter_sees)
 		ppu_finish();
 	painter_sprites = 1;
 #endif
@@ -104,7 +104,7 @@ static __attribute__((noinline)) void new_oam(uint8_t *o, uint32_t low, uint8_t 
 static __attribute__((noinline)) void new_vram(unsigned a, uint8_t v)
 {
 #ifdef PAINTER
-	if (painter_waits)
+	if (painter_sees)
 		ppu_finish();
 	painter_dirty[a >> 11] |= 1u << (a >> 6 & 31);
 #endif
@@ -213,9 +213,12 @@ void ppu_write(unsigned r, uint8_t v)
 		sn.m7_old = v;
 		break;
 	case 0x32:
+		a = sn.fixed;
 		for (int i = 0; i < 3; i++)
 			if (v & 0x20 << i)
 				sn.fixed = (uint16_t)((sn.fixed & ~(31 << 5 * i)) | (v & 31) << 5 * i);
+		if (a == sn.fixed)
+			return;
 		break;
 	case 0x00:
 		if (was & 0x80 && !(v & 0x80) && sn.v == (sn.reg[0x33] & 4 ? 240 : 225))
@@ -228,6 +231,51 @@ void ppu_write(unsigned r, uint8_t v)
 	touched(r);
 }
 
+unsigned ppu_bytes(unsigned r, const uint8_t *from, unsigned n)
+{
+	if (r == 0x04) {
+		unsigned a = sn.oam_addr;
+
+		if (a + n < 0x201)		/* the first byte of a word waits for the other one */
+			n &= ~1u;
+		if (a & 1 || a + n > 0x220 || !n)
+			return 0;
+		if (sn.reg[0x03] & 0x80)
+			touched(0x04);
+		if (memcmp(sn.oam + a, from, n)) {
+#ifdef PAINTER
+			if (painter_sees)
+				ppu_finish();
+			painter_sprites = 1;
+#endif
+			memcpy(sn.oam + a, from, n);
+		}
+		sn.oam_addr = (uint16_t)(a + n);
+		sn.oam_low = from[(n - 1) & ~1u];
+	} else if (r == 0x22) {
+		if (sn.cg_addr & 1)
+			return 0;
+		n &= ~1u;
+		for (unsigned i = 0; i < n; i += 2) {
+			uint8_t *c = sn.cgram + sn.cg_addr, high = from[i + 1] & 0x7f;
+
+			sn.cg_addr = (sn.cg_addr + 2) & 0x1ff;
+			if (c[0] == from[i] && c[1] == high)
+				continue;
+			c[0] = from[i];
+			c[1] = high;
+#ifdef PAINTER
+			painter_colour((unsigned)(c - sn.cgram) >> 1, (uint16_t)(high << 8 | from[i]));
+#endif
+		}
+		if (n)
+			sn.cg_low = from[n - 2];
+	} else
+		return 0;
+	if (n)
+		sn.reg[r] = from[n - 1];
+	return n;
+}
 unsigned ppu_words(const uint8_t *from, unsigned n)
 {
 	unsigned a = (sn.vram_addr & 0x7fffu) * 2;
@@ -247,7 +295,7 @@ unsigned ppu_words(const uint8_t *from, unsigned n)
 		size = 64 - (to & 63) < n - i ? 64 - (to & 63) : n - i;
 		if (!memcmp(sn.vram + to, from + i, size))
 			continue;
-		if (painter_waits)
+		if (painter_sees)
 			ppu_finish();
 		painter_dirty[to >> 11] |= 1u << (to >> 6 & 31);
 		memcpy(sn.vram + to, from + i, size);

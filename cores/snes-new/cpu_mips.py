@@ -14,12 +14,14 @@ The design, made for a cache of 16 KiB in 2 ways where a miss costs as much as 8
 - One register counts the clocks down to the next thing that the processor could notice, NEAR clocks early; every
   instruction ends with that check.  From there on each instruction is only done here if the longest time it can take
   (TIME) ends before that thing.  So such things always happen in the C version.
-- What does not fit into 32 bytes goes on in a piece behind the table.  PLACES (layout/places.txt) says where in the cache
-  each piece lies, in lines "cpu_mips:NAME PLACE"; without it they come one after the other.
+- What does not fit into 32 bytes goes on in a piece behind the table.  Instructions that go on in the same way, once they
+  have their address, share that piece, and so do the tables of all widths.  PLACES (layout/places.txt) says where in the
+  cache each piece lies, in lines "cpu_mips:NAME PLACE"; without it they come one after the other.
 - What is rare goes to C (cstep): decimal and emulation mode, BRK, RTI, block moves, a stack or a direct page that
   leaves the first 8 KiB of WRAM.  Such an instruction has changed nothing yet when it finds out.
 - A page that is not plain memory, and 16 bits that lie in two pages, go to C, too, but only for the access (io_...).
 """
+import collections
 import os
 import sys
 
@@ -29,7 +31,8 @@ R = dict(PC='$16', A='$17', B='$18', X='$19', Y='$20', NZ='$21', CF='$22', VF='$
 RAW = ['PC', 'A', 'B', 'X', 'Y', 'NZ', 'CF', 'VF', 'CY', 'SP', 'T', 'MR', 'DB', 'DP', 'C2', 'C3', 'CD', 'CW', 'CI']
 OFF = {r: 4 * i for i, r in enumerate(RAW)}
 n = len(RAW) * 4
-for f in ('PCB', 'JB', 'PB', 'D', 'PEN', 'SPD', 'IFL', 'F_RD8', 'F_RD16', 'F_WR8', 'F_WR16', 'F_WD16', 'F_OUT', 'STOP', 'NEAR', 'TIME'):
+for f in ('PCB', 'JB', 'PB', 'D', 'PEN', 'SPD', 'IFL', 'F_RD8', 'F_RD16', 'F_WR8', 'F_WR16', 'F_WD16', 'F_LATE', 'F_FREE', 'F_OUT', 'STOP', 'NEAR', 'TIME',
+          'COUNTS', 'TAKES', 'BASE', 'WAS', 'LATER', 'SEEN', 'SLOTS', 'THEN', 'HARD'):
     OFF[f] = n
     n += 4
 STRIDE = 15                 # log2 of the distance between two tables
@@ -58,14 +61,15 @@ def zonly(at, keep_n):      # Z from register at, N from NZ (keep_n) or already 
 LOOK = ['ext at,a0,13,11', 'sll at,at,2', 'addu at,at,MR']  # at -> the word of the map for a0; behind FFFFFF is 0 again
 HOST = ['andi at,v0,15', 'xor a1,v0,a0', 'andi a1,a1,0x1fff', 'xor v0,v0,a1']      # that word v0 -> clocks at, address v0
 SPLIT = ['addiu at,a0,1', 'sll at,at,19', 'movz v0,zero,at']    # 16 bits in two pages: as if it were no memory
+JOIN = ()                    # from here on many instructions go the same way: a piece that they share begins here
 def rd(m, b8, r, fetch):     # a0: address; -> r; fetch: the clocks of the instruction itself
-    o = LOOK + ['lw v0,0(at)'] + ([] if b8 else SPLIT) + \
+    o = [JOIN] + LOOK + ['lw v0,0(at)'] + ([] if b8 else SPLIT) + \
         [('bgezal v0,io_rd%d_%d' % (8 if b8 else 16, m.g), 'subu CY,CY,' + fetch)] + HOST + ['lbu %s,0(v0)' % r]
     if b8:
         return o + ['subu CY,CY,at']
     return o + ['lbu a1,1(v0)', 'sll at,at,1', 'subu CY,CY,at', 'sll a1,a1,8', 'or %s,%s,a1' % (r, r)]
 def wr(m, b8, r, fetch, down=False):     # down: the high byte first, after a change in memory
-    o = LOOK + (['subu CY,CY,' + fetch] if fetch else []) + ['lw v0,8192(at)'] + ([] if b8 else SPLIT)
+    o = ([JOIN] if fetch else []) + LOOK + (['subu CY,CY,' + fetch] if fetch else []) + ['lw v0,8192(at)'] + ([] if b8 else SPLIT)
     o += [('bgezal v0,io_%s_%d' % ('wr8' if b8 else 'wd16' if down else 'wr16', m.g), 'move a2,' + r)] + HOST + ['sb %s,0(v0)' % r]
     if b8:
         return o + ['subu CY,CY,at']
@@ -78,10 +82,13 @@ def hrd(b8, r, p='a1', o=0):   # from host memory
 def hwr(b8, r, p='a1'):
     return ['sb %s,0(%s)' % (r, p)] + ([] if b8 else ['srl v0,%s,8' % r, 'sb v0,1(%s)' % p])
 
-def ptr16(r, p, o):
-    return ['lbu %s,%d(%s)' % (r, o, p), 'lbu at,%d(%s)' % (o + 1, p), 'sll at,at,8', 'or %s,%s,at' % (r, r)]
+# Two or three bytes anywhere: all four of them at once, and those that were not meant go again.  Above 24 bits of an address
+# that is only looked up they may stay: io_... takes them away
 def ptr24(r, p, o):
-    return ptr16(r, p, o) + ['lbu at,%d(%s)' % (o + 2, p), 'sll at,at,16', 'or %s,%s,at' % (r, r)]
+    return ['lwr %s,%d(%s)' % (r, o, p), 'lwl %s,%d(%s)' % (r, o + 3, p)]
+def ptr16(r, p, o):
+    return ptr24(r, p, o) + ['andi %s,%s,0xffff' % (r, r)]
+CLEAN = ['sll a0,a0,8', 'srl a0,a0,8']
 
 def rare(m, cond, slot='nop'):  # slot: must do no harm when the instruction begins again in C
     return (cond + ',cstep_%d' % m.g, slot)
@@ -100,7 +107,7 @@ def cross(m, idx, base='a0'):  # +6 clocks for an index: always, or only over a 
 def ea(m, mode, write):
     """-> (list, kind, length, fetch): kind 'h' = host address in a1 (in WRAM, 8 clocks a byte), 'b' = bus address in a0"""
     ix = 'Y' if mode in ('dpy', 'aby') else 'X'
-    if m.slow and mode in ('dp', 'dpx', 'dpy', 'dpi', 'dpix', 'dpiy', 'dpl', 'dply'):
+    if m.slow and mode in ('dp', 'dpi', 'dpix', 'dpiy', 'dpl', 'dply'):
         if mode == 'dp':
             return ['lbu a0,1(PC)', 'lw at,@D(ST)', 'addu a0,a0,at', 'andi a0,a0,0xffff', 'lw at,@PEN(ST)', 'subu CY,CY,at'], 'b', 2, 'C2'
         return None
@@ -110,9 +117,10 @@ def ea(m, mode, write):
         return ['lbu a0,1(PC)', 'lw at,@D(ST)', 'addu a0,a0,' + ix, 'addu a0,a0,at', 'andi a0,a0,0xffff', 'addiu CY,CY,2'], 'b', 2, 'CD'
     if mode in ('dpi', 'dpiy'):
         o = ['lbu a1,1(PC)', 'addu a1,a1,DP'] + ptr16('a0', 'a1', 0)
-        if mode == 'dpiy':
-            o += ['addiu CY,CY,-6'] if write else cross(m, 'Y')
-        o += ['addiu CY,CY,-8', 'addu a0,a0,DB']
+        if mode == 'dpiy' and m.x8 and not write:
+            o += cross(m, 'Y') + ['addiu CY,CY,-8', 'addu a0,a0,DB']
+        else:
+            o += ['addiu CY,CY,%d' % (-14 if mode == 'dpiy' else -8), 'addu a0,a0,DB']
         return o + (['addu a0,a0,Y'] if mode == 'dpiy' else []), 'b', 2, 'CD'
     if mode == 'dpix':
         return ['lbu a1,1(PC)', 'addu a1,a1,DP', 'addu a1,a1,X'] + low(m, 'a1') + ptr16('a0', 'a1', 0) + \
@@ -211,7 +219,7 @@ def gen(m, op):
     """-> (units, length) or None for the reference; length None: the units end the instruction themselves"""
     lo = op & 31
     nt = 'nt_%d' % m.g
-    JF = ['lw a1,@JB(ST)', 'sll v0,a0,16', 'and v0,v0,a1', ('bgez v0,far_%d' % m.g, 'addu PC,a1,a0')]
+    JF = [JOIN, 'lw a1,@JB(ST)', 'sll v0,a0,16', 'and v0,v0,a1', ('bgez v0,far_%d' % m.g, 'addu PC,a1,a0')]
     if lo in COL or lo == 9:
         k = ALU[op >> 5]
         if op == 0x89:
@@ -295,19 +303,19 @@ def gen(m, op):
     if op == 0x4c:
         return ptr16('a0', 'PC', 1) + ['subu CY,CY,C3'] + JF, 0
     if op == 0x20:
-        return room(m, 'lbu a0,1(PC)') + ptr16('a0', 'PC', 1)[1:] + ['lw at,@PCB(ST)', 'addiu v0,PC,2', 'subu at,v0,at', 'sb at,-1(SP)', 'srl v0,at,8', 'sb v0,0(SP)',
+        return room(m, 'lwr a0,1(PC)') + ptr16('a0', 'PC', 1)[1:] + ['lw at,@PCB(ST)', 'addiu v0,PC,2', 'subu at,v0,at', 'sb at,-1(SP)', 'srl v0,at,8', 'sb v0,0(SP)',
                                       'addiu SP,SP,-2', 'subu CY,CY,C3', 'addiu CY,CY,-22'] + JF, 0
     if op == 0x60:
-        return pull(m, 2, 'lbu a0,1(SP)') + ptr16('a0', 'SP', 1)[1:] + ['addiu SP,SP,2', 'addiu a0,a0,1', 'andi a0,a0,0xffff', 'subu CY,CY,CI', 'addiu CY,CY,-28'] + JF, 0
+        return pull(m, 2, 'lwr a0,1(SP)') + ptr24('a0', 'SP', 1)[1:] + ['addiu SP,SP,2', 'addiu a0,a0,1', 'andi a0,a0,0xffff', 'subu CY,CY,CI', 'addiu CY,CY,-28'] + JF, 0
     if op == 0x5c:
-        return ptr24('a0', 'PC', 1) + ['subu CY,CY,C2', 'subu CY,CY,C2', ('b setpc_%d' % m.g, 'nop')], None
+        return ptr24('a0', 'PC', 1) + CLEAN + ['subu CY,CY,C2', ('b setpc_%d' % m.g, 'subu CY,CY,C2')], None
     if op == 0x22:
-        return room(m) + ptr16('a0', 'PC', 1) + ['lw v0,@PB(ST)', 'sb v0,0(SP)', 'lbu at,3(PC)', 'sll at,at,16', 'or a0,a0,at',
+        return room(m, 'lwr a0,1(PC)') + ptr24('a0', 'PC', 1)[1:] + CLEAN + ['lw v0,@PB(ST)', 'sb v0,0(SP)',
                                       'lw at,@PCB(ST)', 'addiu v0,PC,3', 'subu at,v0,at', 'sb at,-2(SP)',
                                       'srl v0,at,8', 'sb v0,-1(SP)', 'addiu SP,SP,-3', 'subu CY,CY,C2', 'subu CY,CY,C2',
                                       ('b setpc_%d' % m.g, 'addiu CY,CY,-30')], None
     if op == 0x6b:
-        return pull(m, 3) + ptr16('a0', 'SP', 1) + ['addiu a0,a0,1', 'andi a0,a0,0xffff', 'lbu at,3(SP)', 'sll at,at,16', 'or a0,a0,at', 'addiu SP,SP,3', 'subu CY,CY,CI',
+        return pull(m, 3) + ptr24('a0', 'SP', 1) + ['addiu a0,a0,1', 'andi a0,a0,0xffff', 'lbu at,3(SP)', 'sll at,at,16', 'or a0,a0,at', 'addiu SP,SP,3', 'subu CY,CY,CI',
                                       ('b setpc_%d' % m.g, 'addiu CY,CY,-30')], None
     if op in (0x7c, 0xfc):
         push = ['lw at,@PCB(ST)', 'addiu a1,PC,2', 'subu at,a1,at', 'sb at,-1(SP)', 'srl a1,at,8', 'sb a1,0(SP)', 'addiu SP,SP,-2',
@@ -335,7 +343,7 @@ def gen(m, op):
     if op == 0x4b:
         return room(m, 'lw v0,@PB(ST)') + ['sb v0,0(SP)', 'addiu SP,SP,-1', 'subu CY,CY,CI', 'addiu CY,CY,-8'], 1
     if op == 0xab:
-        return pull(m, 1) + ['lbu at,1(SP)', 'addiu SP,SP,1', 'sll DB,at,16'] + nz(1, 'at') + ['subu CY,CY,CI', 'addiu CY,CY,-14'], 1
+        return pull(m, 1) + ['lbu at,1(SP)', 'addiu SP,SP,1', 'sll DB,at,16'] + nz(1, 'at') + ['subu CY,CY,CI', 'addiu CY,CY,-14', 'sw DB,@DB(ST)'], 1
     if op == 0x0b:
         return room(m, 'lw a0,@D(ST)') + ['srl v0,a0,8'] + PUSH2 + ['subu CY,CY,CI', 'addiu CY,CY,-16'], 1
     if op == 0xf4:
@@ -418,7 +426,7 @@ class Out:
         self.o.append(s)
 
 def size(u):
-    return 2 if isinstance(u, tuple) else 1
+    return len(u) if isinstance(u, tuple) else 1
 def flat(us):
     r = []
     for u in us:
@@ -432,8 +440,12 @@ HOT = [0xa5, 0xad, 0xbd, 0xb9, 0xa9, 0x85, 0x8d, 0x9d, 0x99, 0xd0, 0xf0, 0x10, 0
        0x20, 0x60, 0x22, 0x6b, 0xc2, 0xe2, 0x48, 0x68, 0xda, 0xfa, 0x5a, 0x7a, 0x0a, 0x4a, 0x64, 0x9c, 0x9e, 0xe6, 0xc6, 0xee, 0xce, 0x7c, 0x4c, 0xc5, 0xcd,
        0x05, 0x25, 0x09, 0x0b, 0x2b, 0x8b, 0xab, 0x5b, 0xb5, 0x95, 0xa3, 0x83, 0xe0, 0xc0, 0x7d, 0x79, 0xf4, 0x08, 0x28]
 
-def emit_mode(out, m, stats):
-    rest, dup = {}, {}
+def joined(m, g):           # what comes behind JOIN, as text: many instructions have the same
+    us, ln = g if g else ([], None)
+    return JOIN in us and '\n'.join(flat(us[us.index(JOIN):]) + ([] if ln is None else nxt(m, ln)))
+def emit_mode(out, m, stats, dup, often):
+    """dup: the pieces that there are already, also of the modes before it with the same rare code; often: the texts that more than one instruction joins"""
+    rest = {}
     out.raw('\t.p2align %d' % STRIDE)
     out.raw('table_%d:' % m.k)
     for op in range(256):
@@ -452,6 +464,19 @@ def emit_mode(out, m, stats):
             for s in body + end:
                 out.line(s)
             continue
+        def shared(ls):             # a piece of its own, which can be there already; gives its name
+            text = '\n'.join(ls)
+            if text not in dup:
+                dup[text] = 'r%02x_%d%s' % (op, m.k, 'j' if op in rest else '')
+                rest.setdefault(op, []).append((dup[text], ls))
+            return dup[text]
+        join = us.index(JOIN) if JOIN in us else 0
+        if join and sum(size(u) for u in us[:join]) <= 7 and isinstance(us[join - 1], str):
+            for s in flat(us[:join - 1]):
+                out.line(s)
+            out.raw('\tb ' + shared(flat(us[join:]) + end))
+            out.line(us[join - 1])
+            continue
         # labels 1: 2: reach only inside one piece, so a unit list with labels is cut before the first branch to them
         best = None
         for k in range(len(us)):
@@ -463,25 +488,29 @@ def emit_mode(out, m, stats):
                 continue
             best = k
         if best is None:
-            head, slot, tail = [], 'nop', body
+            head, slot, tail = [], 'nop', us
         else:
-            head, slot, tail = flat(us[:best]), us[best], flat(us[best + 1:])
-        text = '\n'.join(tail + end)
-        if text not in dup:
-            dup[text] = 'r%02x_%d' % (op, m.k)
-            rest[op] = (dup[text], tail + end)
+            head, slot, tail = flat(us[:best]), us[best], us[best + 1:]
         for s in head:
             out.line(s)
-        out.raw('\tb ' + dup[text])
+        join = tail.index(JOIN) if JOIN in tail else 0
+        if join > 1 and joined(m, g) in often and isinstance(tail[join - 1], str):
+            tail = flat(tail[:join - 1]) + ['b ' + shared(flat(tail[join:]) + end), tail[join - 1]]
+        else:
+            tail = flat(tail) + end
+        out.raw('\tb ' + shared(tail))
         out.line(slot)
     for op in [o for o in HOT if o in rest] + [o for o in rest if o not in HOT]:
-        lab, ls = rest[op]
-        out.piece(lab)
-        for s in ls:
-            out.line(s)
+        for lab, ls in rest[op]:
+            out.piece(lab)
+            for s in ls:
+                out.line(s)
 
-# what C may change: $8-$15, $24, $25, and $3; the others are the callee's to keep.  C also asks for PC and Y
-SAVED = ['SP', 'T', 'MR', 'DB', 'DP', 'C2', 'C3', 'CD', 'CW', 'CI', 'CY']
+# What C may change: $8-$15, $24, $25, and $3; the others are the callee's to keep.  Most of them hardly ever change, and what
+# changes them writes them down at once.  So a call only has to save two, and those that C wants to look at
+LOST = ['SP', 'T', 'MR', 'DB', 'DP', 'C2', 'C3', 'CD', 'CW', 'CI', 'CY']
+SEEN = ['SP', 'PC', 'A', 'X', 'Y', 'CY']
+MOVING = [r for r in RAW if r not in ('MR', 'DB', 'DP', 'C2', 'C3', 'CD', 'CW', 'CI')]
 def emit_shared(out, g):
     L = out.line
     def lab(s):
@@ -499,9 +528,10 @@ def emit_shared(out, g):
         L('b near_%d' % g)
         L('addiu PC,PC,%d' % k)
     lab('near')                         # something happens soon: is there time for this instruction?
+    L('lw a0,@NEAR(ST)')
+    L('bltz a0,soft_%d' % g)
     L('lbu at,0(PC)')
     L('lw v0,@TIME(ST)')
-    L('lw a0,@NEAR(ST)')
     L('addu v0,v0,at')
     L('lbu v0,0(v0)')
     L('addu a0,a0,CY')
@@ -511,8 +541,78 @@ def emit_shared(out, g):
     L('addu at,at,T')
     L('jr at')
     L('nop')
+    lab('soft')                         # HDMA comes in this line.  Does it only count, and is the program not where it was then?
+    L('lw a1,@COUNTS(ST)')
+    L('beqz a1,late_%d' % g)
+    L('lw a3,@TAKES(ST)')               # a byte for each line, with LOOK: C has to look at something before
+    L('lb a3,0(a3)')
+    L('lw a2,@WAS(ST)')
+    L('bltz a3,late_%d' % g)
+    L('subu a2,PC,a2')
+    L('addiu a2,a2,9')
+    L('sltiu a2,a2,18')
+    L('beqz a2,1f')
+    L('sw PC,@WAS(ST)')
+    L('lw a2,@LATER(ST)')               # it is there again: perhaps it waits, C looks, but not in each line
+    L('beqz a2,late_%d' % g)
+    L('addiu a2,a2,-1')
+    L('sw a2,@LATER(ST)')
+    L('1:lw a3,@SEEN(ST)')              # bytes in the first 8 KiB: they come later, but as they are now
+    L('beqz a3,2f')
+    L('lw a2,@SLOTS(ST)')
+    L('addiu at,a3,16')
+    L('sw at,@SEEN(ST)')
+    L('1:lw at,0(a3)')
+    L('beqz at,3f')
+    L('addiu a2,a2,-1')
+    L('lwr v0,0(at)')
+    L('lwl v0,3(at)')
+    L('sw v0,0(a3)')
+    L('3:bnez a2,1b')
+    L('addiu a3,a3,4')
+    L('2:lw a0,@BASE(ST)')
+    L('lw a3,@TAKES(ST)')               # a byte for each line: 8 clocks, from the next multiple of 8 on to one of the next cycle
+    L('lw v0,@SPD(ST)')
+    L('lbu a2,0(a3)')
+    L('addiu a3,a3,1')
+    L('sw a3,@TAKES(ST)')
+    L('sll a2,a2,3')
+    L('addiu a1,a1,-1')
+    L('subu a3,a0,CY')
+    L('andi a3,a3,7')
+    L('subu a2,a2,a3')
+    L('divu zero,a2,v0')
+    L('sw a1,@COUNTS(ST)')
+    L('addiu a0,a0,1324')               # a line without the pause for the memory
+    L('sw a0,@BASE(ST)')
+    L('addiu CY,CY,1324')
+    L('subu CY,CY,a2')
+    L('subu CY,CY,v0')
+    L('lbu at,0(PC)')
+    L('lw a2,@THEN(ST)')
+    L('mfhi a3')
+    L('bnez a1,1f')
+    L('addu CY,CY,a3')
+    L('beqz a2,1f')                     # that was the last one, and from here on it must ask for each instruction
+    L('addu CY,CY,a2')
+    L('lw v0,@HARD(ST)')
+    L('addu a0,a0,a2')
+    L('sw a0,@BASE(ST)')
+    L('sw v0,@NEAR(ST)')
+    L('sw zero,@THEN(ST)')
+    L('1:')
+    for s in nxt(fake, 0)[1:]:
+        L(s)
+    lab('late')
+    for r in ('NZ', 'CF', 'VF'):        # an interrupt puts them on the stack
+        L('sw %s,@%s(ST)' % (r, r))
+    L('bgezal zero,call_%d' % g)
+    L('lw at,@F_LATE(ST)')
+    L('lw PC,@PC(ST)')                  # an interrupt may have come
+    for s in nxt(fake, 0):
+        L(s)
     lab('cstep')                        # C does at least one instruction, and more until this loop may go on
-    for r in RAW:
+    for r in MOVING:
         L('sw %s,@%s(ST)' % (r, r))
     L('lw $25,@F_OUT(ST)')
     L('jalr $25')
@@ -525,30 +625,33 @@ def emit_shared(out, g):
         out.raw('enter:')
     for r in RAW:
         L('lw %s,@%s(ST)' % (r, r))
-    L('lbu at,0(PC)')                   # C has seen to it that there is time for this one
-    L('sll at,at,5')
-    L('addu at,at,T')
-    L('jr at')
-    L('nop')
+    for s in nxt(fake, 0):
+        L(s)
     for name in ('rd8', 'rd16', 'wr8', 'wr16', 'wd16'):
         lab('io_' + name)
-        for r in SAVED + ['PC', 'Y'] + (['A', 'B', 'X', 'NZ', 'CF', 'VF'] if name[0] == 'r' else []):     # waits() wants them all
-            L('sw %s,@%s(ST)' % (r, r))
-        L('sw a0,16(sp)')
-        L('sw a2,20(sp)')
-        L('sw ra,24(sp)')
-        L('sw ST,28(sp)')
-        L('lw $25,@F_%s(ST)' % name.upper())
-        L('jalr $25')
-        L('move $5,a2')
-        L('lw ST,28(sp)')
-        L('lw a0,16(sp)')
-        L('lw a2,20(sp)')
-        L('lw ra,24(sp)')
-        for r in SAVED:
-            L('lw %s,@%s(ST)' % (r, r))
-        L('jr ra')
-        L('nop')
+        for s in CLEAN:
+            L(s)
+        L('lw at,@F_%s(ST)' % name.upper())
+        L('b call_%d' % g)
+        L('move a1,a2')
+    lab('call')                         # the function at
+    L('sw T,@T(ST)')
+    L('move $25,at')
+    for r in SEEN:
+        L('sw %s,@%s(ST)' % (r, r))
+    L('sw a0,16(sp)')
+    L('sw a2,20(sp)')
+    L('sw ra,24(sp)')
+    L('jalr $25')
+    L('sw ST,28(sp)')
+    L('lw ST,28(sp)')
+    L('lw a0,16(sp)')
+    L('lw a2,20(sp)')
+    L('lw ra,24(sp)')
+    for r in LOST[1:]:
+        L('lw %s,@%s(ST)' % (r, r))
+    L('jr ra')
+    L('lw SP,@SP(ST)')
     lab('far')                          # a jump inside the bank that is not ROM to ROM: a0 = 16 bits
     L('lw at,@PB(ST)')
     L('sll at,at,16')
@@ -582,6 +685,8 @@ def emit_shared(out, g):
     L('addu CD,C2,at')
     L('addiu CD,CD,8')
     L('addiu CW,CD,8')
+    for r in ('C2', 'C3', 'CI', 'CD', 'CW'):
+        L('sw %s,@%s(ST)' % (r, r))
     L('1:lbu at,0(PC)')
     for s in nxt(fake, 0)[1:]:
         L(s)
@@ -611,6 +716,8 @@ def emit_shared(out, g):
     L('addu CD,C2,at')
     L('addiu CD,CD,8')
     L('addiu CW,CD,8')
+    for r in ('DP', 'CD', 'CW'):
+        L('sw %s,@%s(ST)' % (r, r))
     for s in nxt(fake, 0):
         L(s)
     def pack():                         # -> a2
@@ -673,9 +780,19 @@ def emit_shared(out, g):
     L('xori at,at,4')
     L('ori v0,v0,8')
     L('and v0,v0,at')
-    L('bnez v0,cstep_%d' % g)           # interrupts are allowed again, one may wait; or decimal mode
+    L('bnez v0,free_%d' % g)            # interrupts are allowed again, one may wait; or decimal mode
     L('lbu at,0(PC)')
     for s in nxt(fake, 0)[1:]:
+        L(s)
+    lab('free')
+    L('andi v0,v0,8')
+    L('bnez v0,cstep_%d' % g)
+    L('lw at,@F_FREE(ST)')
+    L('beqz at,cstep_%d' % g)           # its owner has nothing better
+    L('nop')
+    L('bgezal zero,call_%d' % g)
+    L('nop')
+    for s in nxt(fake, 0):
         L(s)
     lab('leave')
     for i in range(9):
@@ -686,7 +803,8 @@ def emit_shared(out, g):
     L('addiu sp,sp,80')
 
 def main():
-    out, stats = Out(), {}
+    out, stats, dups = Out(), {}, ({}, {})
+    joins = collections.Counter(t for g in (0, 1) for op in range(256) for t in {joined(Mode(k), gen(Mode(k), op)) for k in range(4 * g, 4 * g + 4)} if t)
     want = {}
     if len(sys.argv) > 2:
         with open(sys.argv[2]) as f:
@@ -694,7 +812,7 @@ def main():
     out.raw('/* made by cpu_mips.py */\n\t.set noreorder\n\t.set noat\n\t.set nomacro\n\t.set mips32r2\n\t.section .text.cpu_mips,"ax",@progbits')
     out.raw('\t.p2align %d\n\t.globl cpu_mips_tables\ncpu_mips_tables:' % STRIDE)
     for k in range(8):
-        emit_mode(out, Mode(k), stats)
+        emit_mode(out, Mode(k), stats, dups[k >> 2], {t for t, n in joins.items() if n > 1})
         if k % 4 == 1:
             emit_shared(out, k >> 2)
         if k == 1:
@@ -711,7 +829,7 @@ def main():
     out.raw('\t.globl cpu_mips_end\ncpu_mips_end:')
     print('\n'.join(out.o))
     with open(sys.argv[1], 'w') as f:
-        f.write('/* made by cpu_mips.py: the block that both sides use */\nstruct cpu_mips {\n')
+        f.write('/* made by cpu_mips.py: the block that both sides use */\n#pragma once\nstruct cpu_mips {\n')
         for k, v in OFF.items():
             f.write('\tuint32_t %s;\n' % k.lower())
         f.write('};\nenum { CPU_STRIDE = %d, CPU_SLOW_D = %d };\n' % (STRIDE, SLOW_D))

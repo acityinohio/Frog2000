@@ -496,4 +496,4 @@ static int fits(const void *state)
 
 const chip_t chip_spc7110 = { .name = "SPC7110", .state = sizeof(spc7110_t),
 	.clock_at = offsetof(spc7110_t, rtc) + offsetof(rtc_t, kept), .clock_size = sizeof(((rtc_t *)0)->kept),
-	.begin = begin, .power = power, .read = read, .write = write, .place = place, .dma = dma, .run = run, .fits = fits };
+	.begin = begin, .power = power, .read = read, .write = write, .place = place, .dma = dma, .as_placed = 1, .run = run, .fits = fits };

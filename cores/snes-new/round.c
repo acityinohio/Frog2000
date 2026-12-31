@@ -88,7 +88,6 @@ static int32_t dry_round(ref_t *now, const struct pages *pages, struct dry_chip 
 {
 	const uint16_t pc = now->pc;
 	const uint8_t pb = now->pb, p = now->p;
-	int wai = 0;
 
 	at = pages;
 	dry = said;
@@ -104,18 +103,14 @@ static int32_t dry_round(ref_t *now, const struct pages *pages, struct dry_chip 
 				return 0;
 			now->waiting = 0;
 			took += 12;
-			wai = 1;
 		}
 		cpu_rounds.begins[cpu_rounds.n] = at->clocks[((uint32_t)now->pb << 16 | now->pc) >> 13];
 		ref_step(now);
 		cpu_rounds.step[cpu_rounds.n++] = (uint8_t)(took - before);
 		if ((now->p ^ p) & FI)	/* an interrupt can come in one part of the round and not in the other */
 			return 0;
-		if (now->pc == pc && !now->waiting) {
-			if (wai)
-				cpu_rounds.n = 0;
+		if (now->pc == pc && !now->waiting)
 			return !other && now->pb == pb && !now->stopped ? took : 0;
-		}
 	}
 	return 0;
 }
