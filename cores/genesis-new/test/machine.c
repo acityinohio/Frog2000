@@ -926,8 +926,8 @@ static void stolen(void)
 	group("what the Z80 costs the 68000");
 }
 
-/* The list of what waits (md.h) must not be seen.  Both sides do something by chance; for w = 0 the Z80 is brought up at once
- * behind each access of the 68000 */
+/* The list of what waits (md.h) must not be seen.  Both sides do something by chance; for w = 0 the Z80 is brought up
+ * at once behind each access of the 68000 */
 static uint32_t chance;
 static unsigned below(unsigned n)
 {
@@ -950,7 +950,8 @@ static void waiting(void)
 			chance = round;
 			md.z80_bank = round & 0xff;
 			/* ld hl,0100; inc (hl); ld a,(hl); ld (7f11),a; ld (4001),a; ld a,(8000); add a,(hl); inc l; inc hl; dec l; jr 3 */
-			Z(0x21, 0x00, 0x01, 0x34, 0x7e, 0x32, 0x11, 0x7f, 0x32, 0x01, 0x40, 0x3a, 0x00, 0x80, 0x86, 0x2c, 0x7e, 0x77, 0x18, 0xef);
+			Z(0x21, 0x00, 0x01, 0x34, 0x7e, 0x32, 0x11, 0x7f, 0x32, 0x01, 0x40, 0x3a, 0x00, 0x80, 0x86, 0x2c,
+			  0x7e, 0x77, 0x18, 0xef);
 			for (unsigned i = 0; i < 200; i++) {
 				unsigned k = below(20), v = below(256);
 
@@ -996,12 +997,13 @@ static void waiting(void)
 	check("the list was full", most, LATER - 1);			/* when it is, it is emptied at once */
 	check("and the 68000 looked at it", reads > 500, 1);
 
-	/* once the Z80 has reached something else than program and PSG over the other bus, nothing waits: only then the 68000 could
-	 * see that the Z80 is late */
+	/* once the Z80 has reached something else than program and PSG over the other bus, nothing waits: only then the
+	 * 68000 could see that the Z80 is late */
 	for (unsigned i = 0; i < 9; i++) {
 		static const struct { uint16_t to, bank; uint8_t op, near; } place[] = {
-			{ 0x8000, 0x000, 0x3a, 0 }, { 0x8000, 0x007, 0x3a, 0 }, { 0x7f11, 0x000, 0x32, 0 }, { 0x8000, 0x008, 0x3a, 1 }, { 0x8000, 0x000, 0x32, 1 },
-			{ 0x8000, 0x1fc, 0x32, 1 }, { 0x7f08, 0x000, 0x3a, 1 }, { 0x7f00, 0x000, 0x32, 1 }, { 0x7f1c, 0x000, 0x32, 1 },
+			{ 0x8000, 0x000, 0x3a, 0 }, { 0x8000, 0x007, 0x3a, 0 }, { 0x7f11, 0x000, 0x32, 0 },
+			{ 0x8000, 0x008, 0x3a, 1 }, { 0x8000, 0x000, 0x32, 1 }, { 0x8000, 0x1fc, 0x32, 1 },
+			{ 0x7f08, 0x000, 0x3a, 1 }, { 0x7f00, 0x000, 0x32, 1 }, { 0x7f1c, 0x000, 0x32, 1 },
 		};
 
 		start();

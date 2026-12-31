@@ -1,43 +1,56 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""z80_mips.py HEADER > z80_mips.S: writes the fast Z80 of the Genesis in MIPS assembly, and the numbers it shares with z80_mips.h.
+"""z80_mips.py HEADER > z80_mips.S: writes the fast Z80 of the Genesis in MIPS assembly, and the numbers that it shares
+with z80_mips.h.
 
-Written from z80.h of this folder (which names its sources) and the bus functions in machine.c.  test/z80_mips.c compares both,
-instruction by instruction and program by program.  No source of an emulator was read for it.
+Written from z80.h of this folder (which names its sources) and the bus functions in machine.c.  test/z80_mips.c
+compares both, instruction by instruction and program by program.  No source of an emulator was read for it.
 
 z80_mips(clock) runs the Z80 up to a clock.  How it works:
 
-- The cache is filled anew each time the Z80 has its turn, and a line of it costs as much as 100 instructions.  So the code is
-  small before it is quick: the handler of an operation byte is at table + byte * 32 (CB, DD and FD, ED: * 16), does what is its
-  own, and branches into pieces that many share.  The end is there twice, next_n and next_f, and fetches the next instruction.
-- Clocks and R in one register.  CLK is (clocks until the end of this piece, below 0) * 1024 + fetches, so one addition counts
-  both, and its sign says that the piece is over.  A piece is 4092 clocks at most, or the fetches would run over.
-- BASE is the master clock that belongs to CLK = 0.  A piece ends at the clock END, and BASE is END or up to 14 behind it: the
-  first clock from END on at which an instruction can end.
-- plan: what comes next?  A piece goes up to the first of these: the clock that the caller wants, the start of the line in which
-  the interrupt is asked for, the next look for a waiting loop, 4092 clocks.  So nothing of this is asked for in between.
-- PC is an address of the console.  Behind the end of the Z80's memory it would read something else.  So a jump must stay below
-  LIMIT; from there a piece is too short to reach the end, because an instruction takes 10 clocks for 3 bytes at least.  Above
-  LIMIT pieces are shorter (plan_high); behind the first 8 KiB the simple version does the instructions.
-- Q (did the instruction before write F?  only SCF and CCF ask, and a saved state has it) is not kept: next_f ends those that
-  write F, next_n the others, and jalr leaves in ra which of them an instruction came from.  T is the address of the handler, and
-  says at the end whether the last one was EI, LD A,I or LD A,R.
+- The cache is filled anew each time the Z80 has its turn, and a line of it costs as much as 100 instructions.  So the
+  code is small before it is quick: the handler of an operation byte is at table + byte * 32 (CB, DD, ED: * 16),
+  does what is its own, and branches into pieces that many share.  The end is there twice, next_n and next_f, and
+  fetches the next instruction.
+- Clocks and R in one register.  CLK is (clocks until the end of this piece, below 0) * 1024 + fetches, so one
+  addition counts both, and its sign says that the piece is over.  A piece is 4092 clocks at most, or the fetches
+  would run over.
+- BASE is the master clock that belongs to CLK = 0.  A piece ends at the clock END, and BASE is END or up to 14 behind
+  it: the first clock from END on at which an instruction can end.
+- plan: what comes next?  A piece goes up to the first of these: the clock that the caller wants, the start of the
+  line in which the interrupt is asked for, the next look for a waiting loop, 4092 clocks.  So nothing of this is
+  asked for in between.
+- PC is an address of the console.  Behind the end of the Z80's memory it would read something else.  So a jump must
+  stay below LIMIT; from there a piece is too short to reach the end, because an instruction takes 10 clocks for 3
+  bytes at least.  Above LIMIT pieces are shorter (plan_high); behind the first 8 KiB the simple version does the
+  instructions.
+- Q (did the instruction before write F?  only SCF and CCF ask, and a saved state has it) is not kept: next_f ends
+  those that write F, next_n the others, and jalr leaves in ra which of them an instruction came from.  T is the
+  address of the handler, and says at the end whether the last one was EI, LD A,I or LD A,R.
 - WZ is in a register; bit 16 may be wrong in it.
-- Addresses below 2000 are memory, looked at in the handler.  All others go to rdfar and wrfar: the FM chip, the bank register,
-  the plain program and the PSG are done there, the rest by functions of z80_mips.h (z80_far_...), which may change everything:
-  the piece ends with them.
-- The status of the FM chip is asked for once; sound_fm_same() says how long it stays so (FMR is that in the units of CLK).  But a read
-  behind the end of the piece always goes to the chip: such a read moves the sound on, and what the 68000 writes next, a bit
-  earlier, would notice.  So FMC, which is compared, is FMR, but not above 0.
-- Waiting loops: from time to time (NEXT) the registers are written down, and the Z80 goes on instruction by instruction (CLK is
-  so large then that next_... leaves each time, and LW is 0, so that each write goes to wrfar, which logs what was there before).
-  If PC, all registers and all memory are the same again, and in between was nothing but memory and a status that stays the same,
-  then this round will be done again and again until something happens: so many rounds are added up at once.  Anything else ends
-  the look, and the next one comes later (WAIT).
-- What is rare goes back to z80.h: the assembly returns 1 in front of such an instruction, and z80_run() does it with z80_step().
+- Addresses below 2000 are memory, looked at in the handler.  All others go to rdfar and wrfar: the FM chip, the bank
+  register, the plain program and the PSG are done there, the rest by functions of z80_mips.h (z80_far_...), which may
+  change everything: the piece ends with them.
+- WIN is where the plain program begins that the window shows, or 0 if this has to be looked at first: after a write
+  to the bank register, and after everything that could have moved it.
+- The status of the FM chip is asked for once (sound_fm_ask, md.h).  Then these are known: until when the flags of the
+  timers stay (FMU), the flags (FMV), and until when the chip is busy (FMB); the last one also from each write of
+  data.  All are master clocks.  FMU is never behind TARGET, the clock that the caller wants: a read behind it always
+  goes to the chip, because such a read moves the sound on, and what the 68000 writes next, a bit earlier, would
+  notice.  FMA says whether the address that was written last is one of the timers (24 to 27): what is written there
+  can change the flags.
+- Waiting loops: from time to time (NEXT) the registers are written down, and the Z80 goes on instruction by
+  instruction (CLK is so large then that next_... leaves each time, and LW is 0, so that each write goes to wrfar,
+  which logs what was there before).  If PC, all registers and all memory are the same again, and in between was
+  nothing but memory and a status that stays the same, then this round will be done again and again until something
+  happens: so many rounds are added up at once.  Anything else ends the look, and the next one comes later (WAIT).
+- What is rare goes back to z80.h: the assembly returns 1 in front of such an instruction, and z80_run() does it with
+  z80_step().
 
-A second set of memory rules (Master System: program in pages, ports, other clocks) would replace genesis(), the comparisons with
-0x2000, LIMIT and LW, and the 15 master clocks of a clock where BASE is used.
+COUNT=1 in the environment is for the test: then the code counts how often the Z80 came to each of its labels.
+
+A second set of memory rules (Master System: program in pages, ports, other clocks) would replace genesis(), the
+comparisons with 0x2000, LIMIT and LW, and the 15 master clocks of a clock where BASE is used.
 """
 import os
 import re
@@ -51,7 +64,7 @@ LIMIT = 0x1b00                  # jumps to here and above are looked at
 PIECE = 4092 * MCLK             # 1023 fetches
 BUSY = 32 * 6 * 7               # the FM chip is busy so long after a write
 LOGS = 48                       # bytes and words that a round may write
-PROBE, LEVELS = 16, 4           # the first look takes 16 instructions, then 32, 64, 128, each from where the one before ended
+PROBE, LEVELS = 16, 4           # a look takes 16 instructions, then 32, 64, 128, each from where the one before ended
 LEAST = 20000                   # no look if there is less than this to win
 WAIT_LEAST = 1500               # until the next look
 WAIT_MOST = 0x18000             # and here it does not double any more
@@ -60,16 +73,19 @@ FAR = 0x40000000                # is added to CLK while a loop is looked for
 # offsets from md.zram; z80_mips.h checks them
 Z = 8280                        # md.z80
 MD = dict(CLOCK=8324, DETOURS=8336, INT=8342, BANK=8344, OPEN=8346, INT_END=8348)
-MD.update({n: Z + o for n, o in dict(c=0, e=2, l=4, f=6, a=7, ix=8, iy=10, bc2=12, de2=14, hl2=16, f2=18, a2=19, sp=20, pc=22, wz=24, i=26, r=27,
-                                    iff1=28, iff2=29, im=30, halted=31, ei=32, ldair=33, q=34, nmi=36).items()})
+MD.update({n: Z + o for n, o in dict(
+    c=0, e=2, l=4, f=6, a=7, ix=8, iy=10, bc2=12, de2=14, hl2=16, f2=18, a2=19, sp=20, pc=22, wz=24, i=26, r=27,
+    iff1=28, iff2=29, im=30, halted=31, ei=32, ldair=33, q=34, nmi=36).items()})
 ZRAM = 0x20000                  # md.zram in md
 CART = dict(ROM=0, PLAIN=12)
 # the block z80_fast of z80_mips.h: words
-FAST = ['DMA', 'FROM', 'TO', 'NEXT', 'WAIT', 'STEPS', 'LEVEL', 'LOGGED', 'P_PC', 'P_A', 'P_F', 'P_Q', 'P_BC', 'P_DE', 'P_HL', 'P_SP', 'P_WZ', 'P_CLK',
+FAST = ['DMA', 'FROM', 'TO', 'NEXT', 'WAIT', 'STEPS', 'LEVEL', 'LOGGED',
+        'P_PC', 'P_A', 'P_F', 'P_Q', 'P_BC', 'P_DE', 'P_HL', 'P_SP', 'P_WZ', 'P_CLK',
         'P_IX', 'P_BC2', 'P_HL2', 'P_I', 'P_IFF', 'LOG']
 FO = {n: 4 * i for i, n in enumerate(FAST)}
-# the stack: 16 bytes for whom we call, these words, the registers of the caller
-STACK = ['RC', 'BASE', 'END', 'TARGET', 'FMU', 'FMB', 'FMV', 'FMA', 'WIN', 'PFM', 'FASTP', 'S_GP', 'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_RA', 'S_RA2', 'S_V', 'S_W']
+# the stack: 16 bytes for whom we call, these words, the registers of the caller.  TARGET to FMV are fm_ask_t (md.h)
+STACK = ['RC', 'BASE', 'END', 'TARGET', 'FMU', 'FMB', 'FMV', 'FMA', 'WIN', 'PFM', 'FASTP',
+         'S_GP', 'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_RA', 'S_RA2', 'S_V', 'S_W']
 SO = {n: 16 + 4 * i for i, n in enumerate(STACK)}
 SAVED = ['$16', '$17', '$18', '$19', '$20', '$21', '$22', '$23', '$30', '$31']
 SAVES = 16 + 4 * len(STACK)
@@ -81,23 +97,40 @@ OP_EI, OP_57, OP_5F = 0xfb * 32, ED + 0x17 * 16, ED + 0x1f * 16
 OFF = {}
 def K(clocks, fetches=0):
     return clocks * 1024 + fetches
-MORE = dict(SZP=SZP, HVC=HVC, HVCN=HVC + 32, INCS=INCS, DECS=DECS, BUSY_TIME=BUSY, DD=DD, ED=ED, OP_EI=OP_EI, OP_57=OP_57, OP_5F=OP_5F, LIMIT=LIMIT, PIECE=PIECE, LOGS=LOGS, LINE=LINE, LEAST=LEAST, PROBE=PROBE,
-            PROBE2=2 * PROBE, LEVELS1=LEVELS - 1, WAIT_LEAST=WAIT_LEAST, MOST16=WAIT_MOST >> 16, FAR16=FAR >> 16, FARB16=(FAR >> 10) * MCLK >> 16,
-            ZRAM16=ZRAM >> 16, DJ12=K(12, 1), DJ13=K(13, 1))
+MORE = dict(SZP=SZP, HVC=HVC, HVCN=HVC + 32, INCS=INCS, DECS=DECS, DD=DD, ED=ED, OP_EI=OP_EI, OP_57=OP_57, OP_5F=OP_5F,
+            LIMIT=LIMIT, PIECE=PIECE, LINE=LINE, BUSY_TIME=BUSY, LOGS=LOGS, LEAST=LEAST, WAIT_LEAST=WAIT_LEAST,
+            MOST16=WAIT_MOST >> 16, PROBE=PROBE, PROBE2=2 * PROBE, LEVELS1=LEVELS - 1,
+            FAR16=FAR >> 16, FARB16=(FAR >> 10) * MCLK >> 16, ZRAM16=ZRAM >> 16, DJ12=K(12, 1), DJ13=K(13, 1))
 for group in (MD, CART, FO, SO, MORE):
     assert not OFF.keys() & group.keys()
     OFF.update(group)
 
-REGS = [('PC', 16, 'the next byte, as an address in our memory'), ('A', 17, '8 bits'), ('F', 18, '8 bits, always right'), ('BC', 19, '16 bits, as the next three'),
-        ('DE', 20, ''), ('HL', 21, ''), ('SP', 22, 'as a number'), ('CLK', 23, 'clocks and fetches: see z80_mips.py'), ('ZR', 30, 'md.zram'), ('TAB', 24, 'z80_table'),
-        ('T', 15, 'the handler that was called last'), ('WZ', 14, '16 bits; bit 16 can be wrong'), ('LW', 13, '1fff: words below it can be written; 0 while a loop is looked for'),
-        ('QV', 12, 'only between two pieces: Q'), ('XP', 11, 'behind DD and FD: md.z80.ix or iy'),
-        ('at', 1, 'this and the following are free in each handler'), ('v0', 2, ''), ('v1', 3, ''), ('a0', 4, ''), ('a1', 5, ''), ('a2', 6, ''), ('a3', 7, ''),
-        ('t0', 8, ''), ('t1', 9, ''), ('t2', 10, ''), ('t9', 25, 'whom we call'), ('gp', 28, ''), ('sp', 29, ''), ('ra', 31, 'the return address; in a handler: bit 5 says that the one before did not write F'), ('zero', 0, '')]
+REGS = [
+    ('PC', 16, 'the next byte, as an address in our memory'),
+    ('A', 17, '8 bits'),
+    ('F', 18, '8 bits, always right'),
+    ('BC', 19, '16 bits, as the next three'),
+    ('DE', 20, ''), ('HL', 21, ''),
+    ('SP', 22, 'as a number'),
+    ('CLK', 23, 'clocks and fetches: see z80_mips.py'),
+    ('ZR', 30, 'md.zram'),
+    ('TAB', 24, 'z80_table'),
+    ('T', 15, 'the handler that was called last'),
+    ('WZ', 14, '16 bits; bit 16 can be wrong'),
+    ('LW', 13, '1fff: words below it can be written; 0 while a loop is looked for'),
+    ('QV', 12, 'only between two pieces: Q'),
+    ('XP', 11, 'behind DD and FD: md.z80.ix or iy'),
+    ('at', 1, 'this and the following are free in each handler'),
+    ('v0', 2, ''), ('v1', 3, ''), ('a0', 4, ''), ('a1', 5, ''), ('a2', 6, ''), ('a3', 7, ''),
+    ('t0', 8, ''), ('t1', 9, ''), ('t2', 10, ''),
+    ('t9', 25, 'whom we call'),
+    ('gp', 28, ''), ('sp', 29, ''),
+    ('ra', 31, 'the return address; in a handler: bit 5 says that the one before did not write F'),
+    ('zero', 0, '')]
 
 out = []
 slot = False                    # is the next instruction in a delay slot?
-places = []                     # COUNT=1, for the test: how often did the Z80 come to each label?  With k0 and k1, which are free in qemu only
+places = []                     # COUNT=1: the labels.  The counting takes k0 and k1, which are free in qemu only
 counting = False
 name = ''
 def raw(s):
@@ -110,7 +143,7 @@ def nn(r):
     return 'lwr %s,0(PC); lwl %s,3(PC)' % (r, r)
 MACROS = {
     'clk': lambda c, f: clk(int(c), int(f)),            # clocks and fetches go by
-    'now': now,                                         # the master clock -> first register; the second and at are changed
+    'now': now,                                         # the master clock -> first register; changes the second and at
     'nn': nn,                                           # the number of 16 bits at PC; the upper half has to be cut off
     # what follows is nothing that a waiting loop does
     'look': lambda: 'bnez LW,1f; sw ra,@S_RA2(sp); bal cancel; nop; lw ra,@S_RA2(sp); 1:',
@@ -129,7 +162,7 @@ def split(text):
 def offsets(line):
     return re.sub(r'@(\w+)', lambda m: str(OFF[m.group(1)]), line)
 def code(text):
-    """Instructions, one a line or with ; between them.  "name:" is a label, # begins a comment, @name is a number of OFF"""
+    """Instructions, one a line or with ; between them.  "name:" is a label, # a comment, @name a number of OFF"""
     global slot, name
     for line, note in split(text):
         note = '\t/* %s */' % note if note else ''
@@ -143,7 +176,8 @@ def code(text):
             if counting and name != 'z80_mips':     # .cpload has to be the first there
                 at = 'z80_counts+%d' % (4 * len(places))
                 places.append(name + ' ' + line if line[0].isdigit() else name)
-                out.extend(['\tlui $26,%%hi(%s)' % at, '\tlw $27,%%lo(%s)($26)' % at, '\taddiu $27,$27,1', '\tsw $27,%%lo(%s)($26)' % at])
+                out.extend(['\tlui $26,%%hi(%s)' % at, '\tlw $27,%%lo(%s)($26)' % at,
+                            '\taddiu $27,$27,1', '\tsw $27,%%lo(%s)($26)' % at])
         else:
             jumps = re.match(r'(b\w*|j\w*)\s', line)
             assert not (slot and jumps), 'a jump in a delay slot: ' + line
@@ -236,7 +270,8 @@ def make_main():
             else:
                 o = 'addiu v0,%s,%d; andi v0,v0,255; andi %s,%s,0xff00; b %s; or %s,%s,v0' % (p, step, p, p, name, p, p)
             m[8 * y + 4 + q] = o
-        m[8 * y + 6] = end('lbu A,0(PC); addiu PC,PC,1' if r == 'a' else 'lbu v0,0(PC); addiu PC,PC,1; ' + put(r, 'v0'), 7, 1)
+        o = 'lbu A,0(PC); addiu PC,PC,1' if r == 'a' else 'lbu v0,0(PC); addiu PC,PC,1; ' + put(r, 'v0')
+        m[8 * y + 6] = end(o, 7, 1)
     for p in range(4):                                  # 16 bits
         r = P16[p]
         m[16 * p + 1] = end(nn(r) + '; addiu PC,PC,2; andi %s,%s,0xffff' % (r, r), 10, 1)
@@ -249,7 +284,8 @@ def make_main():
     m[0xf5] = 'sll v1,A,8; or v1,v1,F; b push; ' + clk(11, 1)
     m[0xf1] = 'bal pop; %s; andi F,v0,255; b next_n; srl A,v0,8' % clk(10, 1)
     m[0x08] = end('lbu at,@f2(ZR); lbu v0,@a2(ZR); sb F,@f2(ZR); sb A,@a2(ZR); move F,at; move A,v0', 4, 1)
-    m[0xd9] = 'lhu at,@bc2(ZR); lhu v0,@de2(ZR); lhu v1,@hl2(ZR); sh BC,@bc2(ZR); sh DE,@de2(ZR); sh HL,@hl2(ZR); b exx; move BC,at'
+    m[0xd9] = ('lhu at,@bc2(ZR); lhu v0,@de2(ZR); lhu v1,@hl2(ZR); sh BC,@bc2(ZR); sh DE,@de2(ZR); sh HL,@hl2(ZR); '
+               'b exx; move BC,at')
     m[0xeb] = end('move at,DE; move DE,HL; move HL,at', 4, 1)
     m[0xe3] = 'b exsp; sltu at,SP,LW'
     m[0xf9] = end('move SP,HL', 6, 1)
@@ -270,7 +306,8 @@ def make_main():
     m[0x37] = 'b scf; move v1,F'
     m[0x3f] = 'b ccf; move v1,F'
     # jumps
-    m[0x10] = 'addiu BC,BC,-256; andi BC,BC,0xffff; sltiu at,BC,256; bnez at,skip; %s; lb v0,0(PC); b djnz; li at,-2' % clk(1)
+    m[0x10] = ('addiu BC,BC,-256; andi BC,BC,0xffff; sltiu at,BC,256; bnez at,skip; %s; '
+               'lb v0,0(PC); b djnz; li at,-2') % clk(1)
     m[0x18] = 'b jr_taken; lb v0,0(PC)'
     for y in range(4):
         m[0x20 + 8 * y] = swap_last(flag(y, 'at'), 'b jrcc')
@@ -310,7 +347,8 @@ def make_cb():
             elif r == 'a':
                 o = 'bal %s; move v1,A; b next_f; move A,v0' % s
             else:
-                o = 'bal %s; %s; b put_%s; andi %s,%s,%s' % (s, get(r, 'v1'), r, p, p, '255' if r in 'bdh' else '0xff00')
+                rest = '255' if r in 'bdh' else '0xff00'
+                o = 'bal %s; %s; b put_%s; andi %s,%s,%s' % (s, get(r, 'v1'), r, p, p, rest)
         elif op < 0x80:
             if r is None:
                 o = 'b bitm; li a3,%d' % bit
@@ -324,7 +362,8 @@ def make_cb():
                 o = 'b %s; li a3,%d' % ('setm' if on else 'resm', bit if on else 255 - bit)
             else:
                 v = bit << 8 if r in 'bdh' else bit
-                o = 'b next_n; ' + ('ori %s,%s,%d' % (p, p, v) if on else 'andi %s,%s,%d' % (p, p, (255 if r == 'a' else 65535) - v))
+                rest = (255 if r == 'a' else 65535) - v
+                o = 'b next_n; %s %s,%s,%d' % ('ori' if on else 'andi', p, p, v if on else rest)
         m[op] = o
     return m
 
@@ -356,7 +395,7 @@ def make_dd():
     m[0xcb] = 'b ddcb; lbu v1,1(PC)'
     return m
 
-# ---------------------------------------------------------------- ED 40 to BF: up to 4 instructions; 8 clocks are counted
+# ---------------------------------------------------------------- ED 40 to BF: up to 4 instructions; 8 clocks counted
 
 def make_ed():
     m = {op: 'b cs_ed; nop' for op in range(0x40, 0xc0)}
@@ -526,8 +565,8 @@ def shared():
         addiu T,T,@ED
         jr T
         addiu PC,PC,1
-        # ---- sums.  v0: the result with its carry; a0: the two numbers, xor.  Then H is bit 4 of a0 ^ v0, C is bit 8, and V is
-        # bit 7 against bit 8: a table of 32 bytes, and once more with N
+        # ---- sums.  v0: the result with its carry; a0: the two numbers, xor.  Then H is bit 4 of a0 ^ v0, C is bit 8,
+        # and V is bit 7 against bit 8: a table of 32 bytes, and once more with N
         alu_adc:
         andi at,F,1
         xor a0,A,v1
@@ -1007,7 +1046,8 @@ def rare():
         lbu at,@SZP(at)
         b next_f
         or F,F,at
-        # ---- LDI LDD LDIR LDDR, one round; a0: HL.  Bits 7 and 8 of T are bits 3 (down) and 4 (again) of the operation byte
+        # ---- LDI LDD LDIR LDDR, one round; a0: HL.  Bits 7 and 8 of T are bits 3 (down) and 4 (again) of the operation
+        # byte
         ldx_rd:
         bal rdfar
         clk 3,0
@@ -1138,7 +1178,7 @@ def genesis():
         andi v1,v1,128
         jr ra
         or v0,v0,v1
-        rd_other:                               # at: -1 the memory again, 1 what does not answer, and from 7F00 on the window
+        rd_other:                               # at: -1 the memory again; 1 nothing, but from 7F00 on as the window
         bltz at,rd_again
         addiu at,at,-2
         bgez at,rd_window
@@ -1249,7 +1289,7 @@ def genesis():
         now a2,v1
         beqz t0,wr_address
         lw t9,%call16(sound_fm)(gp)
-        lw at,@FMA(sp)                          # it is busy now, and the flags stay as they are, if it is no register of a timer
+        lw at,@FMA(sp)                          # it is busy now; the flags stay if it is no register of a timer
         andi a0,a0,3
         addiu v1,a2,@BUSY_TIME
         bnez at,chip
@@ -1386,8 +1426,8 @@ def genesis():
         jr ra
         sb at,1(a2)
 
-        # ---- C.  farcall: a function of z80_mips.h (t9; a0, a1) that does an access with its time; t0: how long that is without the other
-        # bus.  It can change the bank, the interrupt and what DMA does, so the piece ends here
+        # ---- C.  farcall: a function of z80_mips.h (t9; a0, a1) that does an access with its time; t0: that time
+        # without the other bus.  It can change the bank, the interrupt and what DMA does, so the piece ends here
         farcall:
         look
         now v0,v1
@@ -1463,7 +1503,7 @@ def planner():
         ori v0,zero,@PIECE
         slt at,v0,a1
         movn a1,v0,at
-        plan4:                                  # the piece: a1 master clocks, or what is missing to a whole number of clocks more
+        plan4:                                  # the piece: a1 master clocks, rounded up to whole clocks
         addu v0,a0,a1
         sw v0,@END(sp)
         addiu v0,a1,14
@@ -1675,7 +1715,7 @@ def entry():
         addu PC,PC,ZR
         lbu QV,@q(ZR)
         move T,TAB
-        lbu at,@halted(ZR)                      # Is there anything special?  Halted, an NMI, behind a prefix, a Q that no program leaves
+        lbu at,@halted(ZR)                      # anything special?  Halted, NMI, a prefix, a Q that no program leaves
         lhu v0,@nmi(ZR)
         xor v1,QV,F
         movz v1,zero,QV
@@ -1695,8 +1735,10 @@ def entry():
     raw('\t.end z80_mips')
 
 def probe():
-    snap = [('PC', 'P_PC'), ('A', 'P_A'), ('F', 'P_F'), ('QV', 'P_Q'), ('BC', 'P_BC'), ('DE', 'P_DE'), ('HL', 'P_HL'), ('SP', 'P_SP'), ('CLK', 'P_CLK')]
-    words = [('ix', 'P_IX'), ('bc2', 'P_BC2'), ('hl2', 'P_HL2'), ('wz', 'P_I'), ('iff1', 'P_IFF')]  # each with its neighbours; md.z80.wz stands still, i is meant
+    snap = [('PC', 'P_PC'), ('A', 'P_A'), ('F', 'P_F'), ('QV', 'P_Q'), ('BC', 'P_BC'), ('DE', 'P_DE'), ('HL', 'P_HL'),
+            ('SP', 'P_SP'), ('CLK', 'P_CLK')]
+    # each with its neighbours; md.z80.wz stands still, i is meant
+    words = [('ix', 'P_IX'), ('bc2', 'P_BC2'), ('hl2', 'P_HL2'), ('wz', 'P_I'), ('iff1', 'P_IFF')]
     code('''
         # ---- waiting loops
         probe_begin:                            # from plan: a look is due
@@ -1706,7 +1748,7 @@ def probe():
         b plan3
         move LW,zero
         probe_arm:                              # behind plan: CLK gets so large that each instruction comes to "probe"
-        lw v0,@FMB(sp)                          # if the FM chip is busy, it has to be asked: until when is it all the same?
+        lw v0,@FMB(sp)                          # if the FM chip is busy: until when is all the same?
         lw v1,@FMU(sp)
         subu v0,a0,v0
         slt v0,v0,zero
@@ -1767,10 +1809,11 @@ def probe():
         code('bne v0,%s,differs; lw v0,@%s(t1)' % (r, o))
     code('andi at,WZ,0xffff; bne v0,at,differs; lw v0,@%s(t1)' % words[0][1])
     for i, (r, o) in enumerate(words):
-        code('lw at,@%s(ZR); nop; bne v0,at,differs; %s' % (r, 'lw v0,@%s(t1)' % words[i + 1][1] if i + 1 < len(words) else 'lw t2,@LOGGED(t1)'))
+        then = 'lw v0,@%s(t1)' % words[i + 1][1] if i + 1 < len(words) else 'lw t2,@LOGGED(t1)'
+        code('lw at,@%s(ZR); nop; bne v0,at,differs; %s' % (r, then))
     code('''
-        # the memory: for each write either the old value is there again, or there was one before it at the same place.  Then the first
-        # write to each place had the value of the start, and it is there again
+        # the memory: for each write either the old value is there again, or there was one before it at the same place.
+        # Then the first write to each place had the value of the start, and it is there again
         sll t2,t2,2
         addu t2,t2,t1
         move a2,t1
@@ -1877,7 +1920,7 @@ def table(name, ops, size, at, first=0):
         code('; '.join(['nop'] * (size - n)))
 
 def numbers():
-    raw('\t/* S, Z, X, Y, P of a byte; H, V, C of a sum: see "sums"; the same with N; the flags of INC and of DEC by what comes out */')
+    raw('\t/* S, Z, X, Y, P of a byte; H, V, C of a sum: see "sums"; the same with N; INC; DEC */')
     szp = [(v & 0xa8) | (0 if v else 0x40) | (0 if bin(v).count('1') & 1 else 4) for v in range(256)]
     hvc = [(i & 1) << 4 | ((i >> 3 ^ i >> 4) & 1) << 2 | i >> 4 for i in range(32)]
     incs = [(szp[v] & 0xe8) | (0 if v & 15 else 0x10) | (4 if v == 0x80 else 0) for v in range(256)]
@@ -1891,7 +1934,8 @@ def main(header):
         f.write('/* made by z80_mips.py: numbers of z80_mips.S that z80_mips.h checks and uses */\n')
         f.write('enum { FAST_LOGS = %d, FAST_WAIT_MOST = %d, FAST_WAIT_LEAST = %d };\n' % (LOGS, WAIT_MOST, WAIT_LEAST))
         f.write('#define FAST_FIELDS(X) %s\n' % ' '.join('X(%s)' % n.lower() for n in FAST[:-1]))
-        names = {'CLOCK': 'z80_clock', 'DETOURS': 'detours', 'INT': 'z80_int', 'BANK': 'z80_bank', 'OPEN': 'open_bus', 'INT_END': 'z80_int_end', 'f2': 'z80.af2', 'a2': None}
+        names = {'CLOCK': 'z80_clock', 'DETOURS': 'detours', 'INT': 'z80_int', 'BANK': 'z80_bank', 'OPEN': 'open_bus',
+                 'INT_END': 'z80_int_end', 'f2': 'z80.af2', 'a2': None}
         for n, o in MD.items():
             n = names[n] if n in names else 'z80.' + n
             if n:
@@ -1918,7 +1962,8 @@ def main(header):
     rare()
     corners()
     if counting:
-        raw('\t.comm z80_counts,%d,4\n\t.section .rodata\n\t.globl z80_count_names\nz80_count_names:' % (4 * len(places)))
+        raw('\t.comm z80_counts,%d,4\n\t.section .rodata' % (4 * len(places)))
+        raw('\t.globl z80_count_names\nz80_count_names:')
         raw('\n'.join('\t.asciz "%s"' % n for n in places) + '\n\t.byte 0')
     print('\n'.join(out))
 

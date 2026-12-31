@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MIT
  *
- * z80_mips.h: what stands between the Z80 in assembly (z80_mips.py) and machine.c, which includes it behind z80.h, once.
+ * z80_mips.h: what stands between the Z80 in assembly (z80_mips.py) and machine.c, which includes it once,
+ * behind z80.h.
  *
- * z80_run() is what z80_to() asks for: the Z80 up to a clock.  The assembly does nearly all of it.  In front of an instruction
- * that it does not know it returns 1, and z80_step() of z80.h does that one.  The z80_far_ functions are the accesses that need
- * the machine.
+ * z80_run() is what z80_to() asks for: the Z80 up to a clock.  The assembly does nearly all of it.  In front of an
+ * instruction that it does not know it returns 1, and z80_step() of z80.h does that one.  The z80_far_ functions are
+ * the accesses that need the machine.
  *
  * What is in z80_fast is there for speed only: it is in no state, and the Z80 does the same whatever is in it.
  * No source of an emulator was read for it.
@@ -20,8 +21,8 @@ struct {
 
 int z80_mips(uint32_t clock);		/* 0: it is there; 1: the next step is for z80_step() */
 
-/* The times at which DMA has the bus: the assembly asks only whether it is before all of them or behind.  z80_to() calls it if there
- * are any */
+/* The times at which DMA has the bus: the assembly asks only whether it is before all of them or behind.  z80_to()
+ * calls it if there are any */
 static __attribute__((noinline)) void z80_tell(void)
 {
 	z80_fast.dma = dmas;
@@ -37,7 +38,8 @@ static __attribute__((noinline)) void z80_tell(void)
 
 /* md.z80_clock is set before, and is where the access ended afterwards */
 unsigned z80_far_read(unsigned a), z80_far_read16(unsigned a);
-void z80_far_write(unsigned a, unsigned v), z80_far_write16(unsigned a, unsigned v), z80_far_push(unsigned a, unsigned v);
+void z80_far_write(unsigned a, unsigned v), z80_far_write16(unsigned a, unsigned v);
+void z80_far_push(unsigned a, unsigned v);
 
 unsigned z80_far_read(unsigned a)
 {
@@ -70,8 +72,8 @@ void z80_far_push(unsigned a, unsigned v)	/* the upper byte first */
 	z80_write((uint16_t)a, (uint8_t)v);
 	z80_tell();
 }
-/* md.h.  In assembly this is asked 260 times a picture by some games, and a sound side that knows all of it can say it at once.
- * z80_mips.py: STACK has fm_ask_t */
+/* What md.h says of it.  Some games ask 260 times a picture in assembly, and a sound side that knows all of it can say
+ * it at once.  z80_mips.py: STACK has fm_ask_t */
 __attribute__((weak)) uint8_t sound_fm_ask(unsigned port, uint32_t now, fm_ask_t *k)
 {
 	uint8_t v = sound_fm_read(port & 3, now);
@@ -88,7 +90,8 @@ __attribute__((weak)) uint8_t sound_fm_ask(unsigned port, uint32_t now, fm_ask_t
 	return v;
 }
 
-/* HALT: only the clock and R go on until the next interrupt.  But it still fetches, and that does something behind the memory */
+/* HALT: only the clock and R go on until the next interrupt.  But it still fetches, and that does something behind
+ * the memory */
 static void z80_sleep(uint32_t clock)
 {
 	uint32_t until = clock, n;

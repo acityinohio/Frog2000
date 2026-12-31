@@ -1,11 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/z80_mips.sh [ROUNDS [SEED [LISTS]]]: the Z80 in assembly beside the one in C (z80_mips.c says how), in as many processes as
-# this computer has processors, each with its own seed.  ROUNDS: so often each instruction, and a hundred times as many programs;
-# 20 if not given.  LISTS: a folder of SingleStepTests/z80 as z80.py converts it.
-# Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.
-# JOBS=N: so many processes.  NEWCORE=DIR: another folder than cores/genesis-new (z80_mips_mutants.sh).  OUT=DIR: where it is built.
+# test/z80_mips.sh [ROUNDS [SEED [LISTS]]]: the Z80 in assembly beside the one in C (z80_mips.c says how), in as many
+# processes as this computer has processors, each with its own seed.  ROUNDS: so often each instruction, and a hundred
+# times as many programs; 20 if not given.  LISTS: a folder of SingleStepTests/z80 as z80.py converts it.  Needs the
+# toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.  JOBS=N: so many
+# processes.  NEWCORE=DIR: another folder than cores/genesis-new (z80_mips_mutants.sh).  OUT=DIR: where it is built.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
 T=${OUT:-$HERE/../../build/genesis-new}/z80-mips; mkdir -p "$T"		# common.sh has its own OUT
@@ -24,7 +24,9 @@ if [ -n "${3:-}" ]; then
 fi
 for i in $(seq "$n"); do
 	# shellcheck disable=SC2046
-	nice setarch -R "$QEMU" -cpu 24Kc "$T/test" "${1:-20}" $((${2:-1} + i - 1)) $([ -z "${3:-}" ] || cat "$T/lists.$i") > "$T/log.$i" 2>&1 & pids="$pids $!"
+	nice setarch -R "$QEMU" -cpu 24Kc "$T/test" "${1:-20}" $((${2:-1} + i - 1)) \
+		$([ -z "${3:-}" ] || cat "$T/lists.$i") > "$T/log.$i" 2>&1 &
+	pids="$pids $!"
 done
 for p in $pids; do wait "$p" || bad=1; done
 grep -h 'WRONG\|NOT REACHED' -A 8 "$T"/log.* | head -${LINES_SHOWN:-40} || true

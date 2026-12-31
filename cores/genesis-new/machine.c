@@ -10,11 +10,12 @@
  * Time.  An access takes 4 clocks of the 68000, or 3 or 4 of the Z80; they are counted first, and the access happens at
  * their end.  If a chip lets the 68000 wait, or does DMA, it moves md.clock on itself.
  *
- * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to it.
- * The Z80 is brought up before the 68000 reads something that the Z80 can change, and when the picture is over (md.h).  What
- * the 68000 writes to its side waits in a list until then: z80_later().  It ends the instruction that it has begun, so it can
- * be a few clocks ahead of the 68000 afterwards.  While its window shows anything else than plain program, it comes up at the
- * start of each line, too: near_window(); and once it has reached anything else there, nothing waits any more: md.z80_near.
+ * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to
+ * it.  The Z80 is brought up before the 68000 reads something that the Z80 can change, and when the picture is over
+ * (md.h).  What the 68000 writes to its side waits in a list until then: z80_later().  It ends the instruction that
+ * it has begun, so it can be a few clocks ahead of the 68000 afterwards.  While its window shows anything else than
+ * plain program, it comes up at the start of each line, too: near_window(); and once it has reached anything else
+ * there, nothing waits any more: md.z80_near.
  *
  * What the descriptions leave open, and how it is done here:
  * - The bus of the Z80 is granted at once (4.15: 0 or 1 instructions later), and between two instructions (4.21).  It
@@ -220,8 +221,8 @@ static __attribute__((noinline)) void dma_over(void)
 	z80_tell();
 }
 
-/* What the 68000 writes to the side of the Z80 waits here with its clock, so that the Z80 does not have to be brought up for
- * each write.  z80_to() does it at its time.  When a state is taken the list is empty */
+/* What the 68000 writes to the side of the Z80 waits here with its clock, so that the Z80 does not have to be brought
+ * up for each write.  z80_to() does it at its time.  When a state is taken the list is empty */
 enum { LATER = 64, LATER_BUS = 0x8000, LATER_RESET, LATER_PSG };	/* below LATER_BUS: an address of the Z80 */
 typedef struct {
 	uint32_t clock;

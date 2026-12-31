@@ -2,23 +2,24 @@
  *
  * z80_mips.c [ROUNDS [SEED [LIST.bin...]]]: the Z80 in assembly (../z80_mips.py) beside the one in C (../z80.h).
  *
- * Both run from the same state up to the same clock, in ../machine.c.  Then all of these must be the same: registers, clocks and
- * everything else of md, the memory of the Z80, the work memory of the 68000, and each call to the sound chips, the picture chip
- * and the cartridge with its value and its clock.  The status of the FM chip is the exception: how often it is asked for may
- * differ, and only what the program makes of it counts.  But reads behind the clock at which the Z80 has to be are compared,
- * because they move the sound on, and a write of the 68000 can come next that is earlier.
+ * Both run from the same state up to the same clock, in ../machine.c.  Then all of these must be the same: registers,
+ * clocks and everything else of md, the memory of the Z80, the work memory of the 68000, and each call to the sound
+ * chips, the picture chip and the cartridge with its value and its clock.  The status of the FM chip is the
+ * exception: how often it is asked for may differ, and only what the program makes of it counts.  But reads behind
+ * the clock at which the Z80 has to be are compared, because they move the sound on, and a write of the 68000 can
+ * come next that is earlier.
  *
- * - instructions: each operation byte behind each prefix, with random registers that often point to where something ends or
- *   begins, for one to some instructions
- * - programs: random ones, with waiting loops of all kinds, for up to a picture at a time.  In between the test does what the
- *   68000 could do: another value in the memory, an interrupt, DMA, another bank
- * - lists: those of SingleStepTests/z80 as z80.py converts them (z80.c compares z80.h with them).  Their addresses go over 64 KiB
- *   of memory, which this machine does not have.  Cases that stay in the first 8 KiB are compared with the list itself, the others
- *   are only starting points for both.
+ * - instructions: each operation byte behind each prefix, with random registers that often point to where something
+ *   ends or begins, for one to some instructions
+ * - programs: random ones, with waiting loops of all kinds, for up to a picture at a time.  In between the test does
+ *   what the 68000 could do: another value in the memory, an interrupt, DMA, another bank
+ * - lists: those of SingleStepTests/z80 as z80.py converts them (z80.c compares z80.h with them).  Their addresses go
+ *   over 64 KiB of memory, which this machine does not have.  Cases that stay in the first 8 KiB are compared with
+ *   the list itself, the others are only starting points for both.
  *
- * The assembly is built with COUNT=1 for this: it counts at each of its labels.  A label that nobody came to is a mistake of
- * the test, and is reported as one.  z80_mips.sh builds and runs it, z80_mips_mutants.txt has mistakes that it must find.
- * No source of an emulator was read for it.
+ * The assembly is built with COUNT=1 for this: it counts at each of its labels.  A label that nobody came to is a
+ * mistake of the test, and is reported as one.  z80_mips.sh builds and runs it, z80_mips_mutants.txt has mistakes
+ * that it must find.  No source of an emulator was read for it.
  */
 #include <signal.h>
 #include <stdio.h>
@@ -53,14 +54,15 @@ static void note(uint32_t what, uint32_t a, uint32_t v, uint32_t clock)
 	calls[who]++;
 }
 
-/* the FM chip: a flag for each of two timers, and "busy" behind a write.  Of the registers only 24 to 27 in the lower half have to
- * do with the flags; test/fm.c looks whether that is so in the real one */
+/* the FM chip: a flag for each of two timers, and "busy" behind a write.  Of the registers only 24 to 27 in the lower
+ * half have to do with the flags; test/fm.c looks whether that is so in the real one */
 static struct { uint32_t timer[2], busy; uint16_t address; uint8_t was; } chip;
 static uint32_t asked;				/* the clock of the last read */
 static uint32_t turn;				/* the clock up to which the Z80 has to go */
 static uint8_t status(uint32_t now)
 {
-	return (uint8_t)(chip.was | md_past(now, chip.timer[0]) | md_past(now, chip.timer[1]) << 1 | !md_past(now, chip.busy) << 7);
+	return (uint8_t)(chip.was | md_past(now, chip.timer[0]) | md_past(now, chip.timer[1]) << 1 |
+			 !md_past(now, chip.busy) << 7);
 }
 uint8_t sound_fm_read(unsigned port, uint32_t now)
 {
@@ -185,10 +187,12 @@ static void late(int signal)
 
 static void show(const char *name, const z80_t *c, uint32_t clock)
 {
-	printf("  %-8s PC %04x SP %04x AF %04x BC %04x DE %04x HL %04x IX %04x IY %04x WZ %04x AF' %04x BC' %04x DE' %04x HL' %04x\n"
-	       "           I %02x R %02x IFF %x%x IM %x halted %x ei %x ldair %x q %02x lastq %02x nmi %x prefix %02x clock %u\n", name, c->pc, c->sp, c->af,
-	       c->bc, c->de, c->hl, c->ix, c->iy, c->wz, c->af2, c->bc2, c->de2, c->hl2, c->i, c->r, c->iff1, c->iff2, c->im, c->halted, c->ei,
-	       c->ldair, c->q, c->lastq, c->nmi, c->prefix, (unsigned)clock);
+	printf("  %-8s PC %04x SP %04x AF %04x BC %04x DE %04x HL %04x IX %04x IY %04x WZ %04x", name, c->pc, c->sp, c->af,
+	       c->bc, c->de, c->hl, c->ix, c->iy, c->wz);
+	printf(" AF' %04x BC' %04x DE' %04x HL' %04x\n", c->af2, c->bc2, c->de2, c->hl2);
+	printf("           I %02x R %02x IFF %x%x IM %x halted %x ei %x ldair %x", c->i, c->r, c->iff1, c->iff2, c->im,
+	       c->halted, c->ei, c->ldair);
+	printf(" q %02x lastq %02x nmi %x prefix %02x clock %u\n", c->q, c->lastq, c->nmi, c->prefix, (unsigned)clock);
 }
 /* the Z80 up to a clock, by both; returns 1 if they agree.  Afterwards md is as the one in C has it */
 static int slice(uint32_t clock)
@@ -220,7 +224,8 @@ static int slice(uint32_t clock)
 		while (fast.part[at] == ((uint8_t *)&md + PART)[at])
 			at++;
 		bad = 1;
-	} else if (fast.dmas != dmas || memcmp(&fast.chip, &chip, sizeof chip) || (ram && memcmp(ram_fast, md.ram, sizeof md.ram))) {
+	} else if (fast.dmas != dmas || memcmp(&fast.chip, &chip, sizeof chip) ||
+		   (ram && memcmp(ram_fast, md.ram, sizeof md.ram))) {
 		bad = 2;
 	} else if (calls[0] != calls[1] || memcmp(call[0], call[1], (calls[0] < CALLS ? calls[0] : CALLS) * sizeof(call_t))) {
 		bad = 3;
@@ -230,14 +235,16 @@ static int slice(uint32_t clock)
 	if (!bad)
 		return 1;
 	if (wrong++ < 8) {
+		static const char *const what[] = { "", "md differs", "DMA, FM or work memory differ", "the calls differ" };
 		static md_t b, f;
 
 		memcpy((uint8_t *)&b + PART, before.part, SIZE);
 		memcpy((uint8_t *)&f + PART, fast.part, SIZE);
-		printf("WRONG: %s: %s", doing, bad == 1 ? "md differs" : bad == 2 ? "DMA, FM or work memory differ" : "the calls differ");
+		printf("WRONG: %s: %s", doing, what[bad]);
 		if (bad == 1)
 			printf(" at zram + %x: %02x, not %02x", at, fast.part[at], ((uint8_t *)&md + PART)[at]);
-		printf(".  To clock %u; bank %03x, interrupt %u until %u, %u DMA\n", (unsigned)clock, b.z80_bank, b.z80_int, (unsigned)b.z80_int_end, before.dmas);
+		printf(".  To clock %u; bank %03x, interrupt %u until %u, %u DMA\n", (unsigned)clock, b.z80_bank, b.z80_int,
+		       (unsigned)b.z80_int_end, before.dmas);
 		show("from", &b.z80, b.z80_clock);
 		show("assembly", &f.z80, f.z80_clock);
 		show("C", &md.z80, md.z80_clock);
@@ -247,8 +254,10 @@ static int slice(uint32_t clock)
 		printf("\n");
 		for (unsigned i = 0; bad == 3 && i < CALLS; i++)
 			if (memcmp(&call[0][i], &call[1][i], sizeof(call_t))) {
-				printf("  call %u of %u and %u: %u %x %x at %u, not %u %x %x at %u\n", i, calls[0], calls[1], call[0][i].what, call[0][i].a,
-				       call[0][i].v, (unsigned)call[0][i].clock, call[1][i].what, call[1][i].a, call[1][i].v, (unsigned)call[1][i].clock);
+				const call_t *x = &call[0][i], *y = &call[1][i];
+
+				printf("  call %u of %u and %u: %u %x %x at %u, not %u %x %x at %u\n", i, calls[0], calls[1], x->what,
+				       x->a, x->v, (unsigned)x->clock, y->what, y->a, y->v, (unsigned)y->clock);
 				break;
 			}
 	}
@@ -358,12 +367,15 @@ static void registers(void)
 static void instructions(unsigned rounds)
 {
 	static const uint8_t prefix[5] = { 0, 0xcb, 0xed, 0xdd, 0xfd };
+	static const char *const name[7] = { "", "CB", "ED", "DD", "FD", "DD CB d", "FD CB d" };
 	for (unsigned i = 0; i < 0x2000; i++)
 		md.zram[i] = (uint8_t)rnd();
 	for (unsigned k = 0; k < 7; k++)		/* the last two: DD CB and FD CB */
 		for (unsigned op = 0; op < 256; op++)
-			for (unsigned r = 0; r < rounds; r++) {
-				unsigned pc = one_in(16) ? 0x1ae0 + below(0x30) : one_in(16) ? 0x1fe0 + below(0x20) : one_in(32) ? address() : below(0x1ff0), at = pc;
+			/* RRD and RLD more often: they matter with the status of a busy FM chip, too */
+			for (unsigned r = 0; r < rounds * (k == 2 && (op & 0xf7) == 0x67 ? 50 : 1); r++) {
+				unsigned pc = one_in(16) ? 0x1ae0 + below(0x30) : one_in(16) ? 0x1fe0 + below(0x20) :
+					      one_in(32) ? address() : below(0x1ff0), at = pc;
 
 				for (unsigned i = 0; i < 8; i++)
 					md.zram[below(0x2000)] = (uint8_t)rnd();
@@ -391,8 +403,7 @@ static void instructions(unsigned rounds)
 				if (one_in(3))
 					PUT(one_in(2) ? 0x37 : 0x3f);
 #undef PUT
-				snprintf(doing, sizeof doing, "instruction %s %02x", k == 0 ? "" : k == 1 ? "CB" : k == 2 ? "ED" : k == 3 ? "DD" : k == 4 ? "FD" :
-					 k == 5 ? "DD CB d" : "FD CB d", op);
+				snprintf(doing, sizeof doing, "instruction %s %02x", name[k], op);
 				for (unsigned n = 1 + below(2); n--;)
 					slice(md.z80_clock + 1 + (one_in(2) ? 0 : below(700)));
 			}
@@ -405,14 +416,18 @@ static unsigned start[512], starts;		/* where instructions begin */
 static void put(unsigned v) { md.zram[at++ & 0x1fff] = (uint8_t)v; }
 static void put2(unsigned v) { put(v); put(v >> 8); }
 static unsigned somewhere(void) { return starts ? start[below(starts)] : 0x40; }
-static unsigned cell(void) { return one_in(12) ? address() : 0x1000 + below(24); }	/* few, so that they are read again */
+static unsigned cell(void) { return one_in(12) ? address() : 0x1000 + below(24); }	/* few: they are read again */
 static const uint8_t cond[4] = { 0x00, 0x08, 0x10, 0x18 };
 
 /* one instruction or two that a waiting loop could have; quiet: nothing that ends the look for one */
 static void harmless(int quiet)
 {
-	static const uint8_t one[] = { 0x00, 0xb7, 0xa7, 0x07, 0x0f, 0x17, 0x1f, 0x2f, 0x37, 0x3f, 0x08, 0xeb, 0x7f, 0xfb, 0xf3, 0xaf };
-	static const uint8_t bits[] = { 0x42, 0x43, 0x44, 0x4a, 0x52, 0x57, 0x5a, 0x62, 0x6a, 0x72, 0x7a, 0x46, 0x56, 0x5e, 0x47 };
+	static const uint8_t one[] = {
+		0x00, 0xb7, 0xa7, 0x07, 0x0f, 0x17, 0x1f, 0x2f, 0x37, 0x3f, 0x08, 0xeb, 0x7f, 0xfb, 0xf3, 0xaf
+	};
+	static const uint8_t bits[] = {
+		0x42, 0x43, 0x44, 0x4a, 0x52, 0x57, 0x5a, 0x62, 0x6a, 0x72, 0x7a, 0x46, 0x56, 0x5e, 0x47
+	};
 
 	switch (below(quiet ? 20 : 26)) {
 	case 0: put(one[below(sizeof one)]); break;
@@ -486,7 +501,9 @@ static void program(void)
 		md.zram[i] = one_in(3) ? 0 : (uint8_t)rnd();
 	starts = 0;
 	for (unsigned i = 0; i < 0x40; i += 8) {	/* restarts and the interrupt */
-		static const uint8_t handler[3][8] = { { 0xf5, 0x3a, 0x05, 0x10, 0x3c, 0xf1, 0xfb, 0xc9 }, { 0x08, 0xfb, 0x08, 0xed, 0x4d }, { 0xfb, 0xc9 } };
+		static const uint8_t handler[3][8] = {
+			{ 0xf5, 0x3a, 0x05, 0x10, 0x3c, 0xf1, 0xfb, 0xc9 }, { 0x08, 0xfb, 0x08, 0xed, 0x4d }, { 0xfb, 0xc9 }
+		};
 
 		memcpy(md.zram + i, handler[below(3)], 8);
 	}
@@ -612,7 +629,8 @@ static void program(void)
 		} else {
 			unsigned op = rnd() & 0xff;	/* anything of one byte */
 
-			while (op == 0x76 || op == 0xdd || op == 0xfd || op == 0xed || op == 0xcb || (op & 0xc7) == 0xc4 || (op & 0xc7) == 0xc0 || op == 0xc9 || op == 0xe9)
+			while (op == 0x76 || op == 0xdd || op == 0xfd || op == 0xed || op == 0xcb ||	/* HALT, prefixes, */
+			       (op & 0xc7) == 0xc4 || (op & 0xc7) == 0xc0 || op == 0xc9 || op == 0xe9)	/* CALL, RET, JP (HL) */
 				op = rnd() & 0xff;
 			put(op);
 		}
@@ -659,9 +677,9 @@ static void programs(unsigned rounds)
 /* registers in the order of REG in z80.py */
 static const struct { const char *name; uint8_t at, size; } reg[] = {
 #define R(name, field) { name, offsetof(z80_t, field), sizeof(((z80_t *)0)->field) }
-	R("pc", pc), R("sp", sp), R("a", a), R("f", f), R("b", b), R("c", c), R("d", d), R("e", e), R("h", h), R("l", l), R("af'", af2), R("bc'", bc2),
-	R("de'", de2), R("hl'", hl2), R("ix", ix), R("iy", iy), R("wz", wz), R("i", i), R("r", r), R("iff1", iff1), R("iff2", iff2), R("im", im),
-	R("ei", ei), R("p", ldair), R("q", q)
+	R("pc", pc), R("sp", sp), R("a", a), R("f", f), R("b", b), R("c", c), R("d", d), R("e", e), R("h", h), R("l", l),
+	R("af'", af2), R("bc'", bc2), R("de'", de2), R("hl'", hl2), R("ix", ix), R("iy", iy), R("wz", wz), R("i", i),
+	R("r", r), R("iff1", iff1), R("iff2", iff2), R("im", im), R("ei", ei), R("p", ldair), R("q", q)
 #undef R
 };
 #define NREG (sizeof reg / sizeof *reg)
