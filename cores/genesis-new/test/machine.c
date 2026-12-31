@@ -973,12 +973,12 @@ static void waiting(void)
 					sum[w] = sum[w] * 5 + cpu_read8(0xa00100 + below(8), 5), reads++;
 				if (!w)
 					arrive();
-				most = laters > most ? laters : most;
+				most = later.n > most ? later.n : most;
 			}
 			vdp_to(md.clock);
 			arrive();
 			md.open_bus = 0;		/* as at the end of a picture: each access sets its own */
-			check("nothing waits then", laters, 0);
+			check("nothing waits then", later.n, 0);
 			check("this was all plain", md.z80_near, 0);
 			n[w] = calls;
 			for (unsigned i = 0; i < calls && i < CALLS; i++)	/* what it is about, not when it was done */
@@ -1014,7 +1014,7 @@ static void waiting(void)
 		md.clock += 2000;
 		cpu_write8(0xa11100, 1, 5);
 		check("then a write waits, or does not", md_past(md.z80_clock, md.clock), place[i].near);
-		check("and the list has it", laters, !place[i].near);
+		check("and the list has it", later.n, !place[i].near);
 	}
 	group("what waits for the Z80");
 }

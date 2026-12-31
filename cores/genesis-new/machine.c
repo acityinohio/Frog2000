@@ -106,11 +106,14 @@ static void picture_write(unsigned a, uint16_t v, unsigned lanes, uint32_t now)
  * so this is not in it */
 static struct { uint32_t from, to; } dma[DMAS];
 static unsigned dmas;
+static void dma_over(void);
 
 void bus_taken(uint32_t from, uint32_t to)
 {
-	if (dmas == DMAS)
+	if (dmas == DMAS) {
 		z80_to(from);
+		dma_over();
+	}
 	dmas -= dmas == DMAS;			/* the Z80 itself asked for it, and cannot be brought up */
 	dma[dmas].from = from;
 	dma[dmas++].to = to;
@@ -198,6 +201,7 @@ static int z80_asked(void)
 #ifdef Z80_ASM
 #include "z80_mips.h"			/* z80_run() in assembly */
 #else
+static void z80_tell(void) {}
 static void z80_run(uint32_t clock)
 {
 	while (!md_past(md.z80_clock, clock)) {
@@ -208,18 +212,30 @@ static void z80_run(uint32_t clock)
 }
 #endif
 
+/* is the Z80 behind the last DMA?  Then it needs to know nothing of them */
+static __attribute__((noinline)) void dma_over(void)
+{
+	if (md_past(md.z80_clock, dma[dmas - 1].to))
+		dmas = 0;
+	z80_tell();
+}
+
 /* What the 68000 writes to the side of the Z80 waits here with its clock, so that the Z80 does not have to be brought up for
  * each write.  z80_to() does it at its time.  When a state is taken the list is empty */
 enum { LATER = 64, LATER_BUS = 0x8000, LATER_RESET, LATER_PSG };	/* below LATER_BUS: an address of the Z80 */
-static struct later {
+typedef struct {
 	uint32_t clock;
 	uint16_t to;
 	uint8_t v;
 	uint8_t held;			/* before it: 1: the 68000 has the bus, 2: the Z80 is held in reset */
-} later[LATER + 1];
-static unsigned laters;
+} later_t;
+static struct {
+	unsigned n;
+	unsigned inside;		/* z80_to() runs.  A write of the Z80 to the picture chip may come back there */
+	later_t at[LATER + 1];
+} later;
 
-static __attribute__((noinline)) void z80_now(const struct later *w)
+static __attribute__((noinline)) void z80_now(const later_t *w)
 {
 	if (w->to < LATER_BUS) {
 		side_write(w->to, w->v, w->clock);
@@ -230,7 +246,7 @@ static __attribute__((noinline)) void z80_now(const struct later *w)
 		sound_fm_reset(w->clock);
 	}
 }
-static void z80_wait(struct later *w, unsigned to, uint8_t v, uint32_t clock)
+static void z80_wait(later_t *w, unsigned to, uint8_t v, uint32_t clock)
 {
 	w->clock = clock;
 	w->to = (uint16_t)to;
@@ -240,14 +256,15 @@ static void z80_wait(struct later *w, unsigned to, uint8_t v, uint32_t clock)
 /* the Z80 up to a clock */
 void z80_to(uint32_t clock)
 {
-	static uint8_t inside;			/* a write of the Z80 to the picture chip may come back here */
-	struct later *end = &later[laters];
+	later_t *w = later.at, *end = w + later.n;
 
-	if (inside)
+	if (later.inside)
 		return;
-	inside = 1;
+	if (__builtin_expect(dmas != 0, 0))
+		dma_over();
+	later.inside = 1;
 	z80_wait(end, LATER_BUS, 0, clock);	/* where the list ends nothing is to do */
-	for (struct later *w = later;; w++) {
+	for (;; w++) {
 		if (!md_past(md.z80_clock, w->clock)) {
 			if (w->held)		/* only the clock goes on */
 				md.z80_clock = w->clock;
@@ -259,13 +276,10 @@ void z80_to(uint32_t clock)
 		if (w->to != LATER_BUS)
 			z80_now(w);
 	}
-	laters = 0;
-	inside = 0;
+	later.n = later.inside = 0;
 	md.z80.lastq = 0;			/* each step begins with a new one, or with 0 behind a prefix */
 	if (md.z80_int && md_past(md.z80_clock, md.z80_int_end))
 		md.z80_int = 0;
-	if (dmas && md_past(md.z80_clock, dma[dmas - 1].to))
-		dmas = 0;
 }
 /* The Z80 up to the 68000.  The picture chip first: its interrupt has to be there when the Z80 comes to that clock */
 static void z80_up(void)
@@ -276,8 +290,8 @@ static void z80_up(void)
 /* before md.z80_bus and md.z80_reset change */
 static void z80_later(unsigned to, uint8_t v)
 {
-	z80_wait(&later[laters++], to, v, md.clock);
-	if (laters == LATER || md.z80_near)
+	z80_wait(&later.at[later.n++], to, v, md.clock);
+	if (later.n == LATER || md.z80_near)
 		z80_up();
 }
 /* does the window show something that the 68000 can change, or that can change something for it? */
@@ -413,7 +427,7 @@ void genesis_power(void)
 {
 	memset(&md, 0, offsetof(md_t, sram));	/* the battery memory is the cartridge's own */
 	md.z80_reset = 1;			/* 4.6 */
-	dmas = laters = 0;
+	dmas = later.n = 0;
 	z80_reset(&md.z80);
 	cart_power();
 	vdp_power();

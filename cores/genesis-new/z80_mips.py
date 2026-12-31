@@ -1210,7 +1210,7 @@ def genesis():
         b farcall
         li t0,45
         rd_fm:                                  # ask the chip; v1: the clock
-        lw t9,%call16(z80_fm_look)(gp)
+        lw t9,%call16(sound_fm_ask)(gp)
         sltiu at,LW,1
         sll at,at,2
         andi a0,a0,3

@@ -20,7 +20,8 @@ struct {
 
 int z80_mips(uint32_t clock);		/* 0: it is there; 1: the next step is for z80_step() */
 
-/* the times at which DMA has the bus: the assembly asks only whether it is before all of them or behind */
+/* The times at which DMA has the bus: the assembly asks only whether it is before all of them or behind.  z80_to() calls it if there
+ * are any */
 static __attribute__((noinline)) void z80_tell(void)
 {
 	z80_fast.dma = dmas;
@@ -34,10 +35,8 @@ static __attribute__((noinline)) void z80_tell(void)
 	}
 }
 
-struct z80_look { uint32_t target, until, busy, value; };	/* z80_mips.py: STACK */
-
 /* md.z80_clock is set before, and is where the access ended afterwards */
-unsigned z80_far_read(unsigned a), z80_far_read16(unsigned a), z80_fm_look(unsigned port, uint32_t now, struct z80_look *k);
+unsigned z80_far_read(unsigned a), z80_far_read16(unsigned a);
 void z80_far_write(unsigned a, unsigned v), z80_far_write16(unsigned a, unsigned v), z80_far_push(unsigned a, unsigned v);
 
 unsigned z80_far_read(unsigned a)
@@ -71,12 +70,11 @@ void z80_far_push(unsigned a, unsigned v)	/* the upper byte first */
 	z80_write((uint16_t)a, (uint8_t)v);
 	z80_tell();
 }
-/* The status of the FM chip.  The assembly keeps it without "busy", with the clock until which it stays so, and the one until which
- * the chip is busy.  With 4 added to port: only until it is not busy any more.  z80_mips.py knows that a write makes the chip busy and leaves the
- * flags alone, if it is not to a register of the timers */
-unsigned z80_fm_look(unsigned port, uint32_t now, struct z80_look *k)
+/* md.h.  In assembly this is asked 260 times a picture by some games, and a sound side that knows all of it can say it at once.
+ * z80_mips.py: STACK has fm_ask_t */
+__attribute__((weak)) uint8_t sound_fm_ask(unsigned port, uint32_t now, fm_ask_t *k)
 {
-	unsigned v = sound_fm_read(port & 3, now);
+	uint8_t v = sound_fm_read(port & 3, now);
 	uint32_t until = sound_fm_same(now);
 
 	k->busy = now;
@@ -85,8 +83,8 @@ unsigned z80_fm_look(unsigned port, uint32_t now, struct z80_look *k)
 		if (!(port & 4))
 			until = sound_fm_same(until);
 	}
-	k->until = md_past(until, k->target) ? k->target : until;
-	k->value = v & 0x7f;
+	k->until = md_past(until, k->most) ? k->most : until;
+	k->flags = v & 0x7f;
 	return v;
 }
 
@@ -111,24 +109,19 @@ static void z80_sleep(uint32_t clock)
 	md.z80.r = (uint8_t)((md.z80.r & 0x80) | ((md.z80.r + n) & 0x7f));
 }
 
-static __attribute__((noinline)) void z80_odd(uint32_t clock)
+/* what the assembly leaves to z80.h.  Is there more to do? */
+static __attribute__((noinline)) int z80_odd(uint32_t clock)
 {
-	if (md.z80.halted)
+	if (md_trace_z80)
+		md_trace_z80();
+	if (md.z80.halted && !md_trace_z80)
 		z80_sleep(clock);
 	else
 		z80_step(&md.z80);
+	return !md_past(md.z80_clock, clock);
 }
 static void z80_run(uint32_t clock)
 {
-	z80_fast.dma = 0;
-	if (__builtin_expect(dmas != 0, 0))
-		z80_tell();
-	do {
-		if (__builtin_expect(md_trace_z80 != 0, 0)) {
-			md_trace_z80();
-			z80_step(&md.z80);
-		} else if (__builtin_expect(z80_mips(clock), 0)) {
-			z80_odd(clock);
-		}
-	} while (!md_past(md.z80_clock, clock));
+	while ((md_trace_z80 || z80_mips(clock)) && z80_odd(clock))
+		;
 }
