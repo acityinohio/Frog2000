@@ -19,9 +19,11 @@ trace (render cost = skip cost, so a slow frame cannot be skipped away):
             to exactly nominal and the delay near the target within 15 s,
             and it stays there (the dead-band integrator, with a
             +5% allowance, swung +-5% in a 6-10 s limit cycle forever).
-  slow96    a core at 96% speed for 40 s then full speed for 40 s: a
-            steady stretch of about +4.2% (pitch constant within 0.3%), no
-            sustain, then back to nominal without overfilling the ring.
+  slow96    a core at 96% speed for 40 s then full speed for 40 s: from
+            20 s on a steady stretch (pitch constant within 0.3%) that ends
+            at the +4.17% that such a core needs, no sustain, then back to
+            nominal without overfilling the ring.  (Its limit of +5% is only
+            0.8% more than the need, so filling the queue again takes long.)
   slow83then 20 s at 83% (the stretch held at its limit) then full speed:
             the trim must not have wound up (ring under 7000 frames).
   jitter    full speed, frame times 8..16 ms and a 30 ms spike every 5 s:
@@ -195,13 +197,16 @@ def main():
     if want("slow96"):
         costs = [slow96] * 2400 + [12.0] * 2400
         rows, under, sus = run(a.player, a.rom, costs, a.keep, "slow96")
-        s = summary(rows, 900, 2400)
+        s = summary(rows, 1200, 2400)
+        e = summary(rows, 2280, 2400)
         t = summary(rows, 2400, 3300)
         f = summary(rows, 3300, 4800)
         g = summary(rows, 3900, 4800)
         print("slow96: slow", fmt(s), "| transition", fmt(t), "| fast", fmt(f), "underruns", under, "sustain", sus)
         ck.ok(3.0 <= s["pmin"] and s["pmax"] <= 5.0 and s["pmax"] - s["pmin"] <= 0.3,
-              "96% speed: steady stretch of about 4.2% (within 0.3%)", fmt(s))
+              "96% speed: steady stretch of about 4.2% from 20 s on (within 0.3%)", fmt(s))
+        ck.ok(abs(e["pmin"] - 100 / 24) <= 0.05 and abs(e["pmax"] - 100 / 24) <= 0.05,
+              "96% speed: it ends at what this speed needs (4.17%)", fmt(e))
         ck.ok(sus == 0 and under == 0, "96% speed: no sustain, no underrun", (under, sus))
         ck.ok(t["msmax"] < 247, "back to full speed: the ring does not overfill", fmt(t))
         ck.ok(f["near"], "back to full speed: within 0.1% of nominal from 15 s later", fmt(f))
