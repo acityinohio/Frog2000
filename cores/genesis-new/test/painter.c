@@ -180,6 +180,7 @@ static void random_story(void)
 	is.near = below(3) ? 260 : 20 + below(100);
 	is.line = is.near > 200 ? 0 : below(200);
 	is.lines = below(8) ? 224 : 240;
+	md.vdp.lines = yard.vdp.lines = below(16) ? (uint8_t)is.lines : 0;	/* 0: it helps the painter, but it has to do without */
 	for (unsigned i = 0; i < 2; i++)
 		is.scroll_x[i] = below(2) ? 8 * word() : word();
 	for (unsigned i = 0; i < 24; i++)

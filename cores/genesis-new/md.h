@@ -245,7 +245,9 @@ void vdp4_loaded(void);
 
 /* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws
  * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
+#ifndef FAST_PICTURE
 void picture_line(unsigned y);
+#endif
 void picture4_line(unsigned y);
 /* md_picture: 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight).  The painter's lines are 16 dots longer:
  * there and in front of the first line is room for cells that stick out.  They are never shown */
@@ -259,17 +261,38 @@ extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
 extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on the screen: whoever shows it */
 /* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen: the
- * sum of its md_rgb[0][red], [1][green] and [2][blue], as they were when the game was loaded.  Then picture_line() only notes that a line is due, and vdp.c says
- * what changes, before it does: the picture is drawn when it is over, or when something changes that the lines before need */
+ * sum of its md_rgb[0][red], [1][green] and [2][blue], as they were when the game was loaded.  Then picture_line() only
+ * notes that a line is due, and vdp.c says what changes, before it does: the picture is drawn when it is over.  md_blind
+ * counts as it is when the first line of a picture comes */
 #ifdef FAST_PICTURE
 #define PICTURE(call) call
 void painter_register(unsigned r, uint8_t value);
 void painter_colour(unsigned i, uint16_t value);	/* a word of CRAM */
 void painter_vscroll(unsigned i, uint16_t value);	/* a word of VSRAM */
 void painter_vram(unsigned at, unsigned n);	/* n words from this one on, over the end of the memory if they reach it */
-void painter_flags(void);			/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
 void painter_finish(void);			/* md_picture is there, for all lines so far, and md.vdp.over, hit, masked */
 void painter_loaded(void);			/* all may be another: power on, or a state was loaded */
+/* what is only for painter.c, but quicker from here */
+extern struct painter_due {
+	uint32_t scroll[LINES_MOST];		/* md.vdp.scroll of each line */
+	uint16_t to;				/* the line that comes next */
+	uint16_t flags_to;			/* the lines before this one are in md.vdp.over and hit */
+} painter_due;
+void painter_begin(unsigned y);
+void painter_flags_to(void);
+static inline void picture_line(unsigned y)
+{
+	if (y != painter_due.to)
+		painter_begin(y);
+	painter_due.scroll[y] = md.vdp.scroll[0] | (uint32_t)md.vdp.scroll[1] << 16;
+	painter_due.to = (uint16_t)(y + 1);
+}
+/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
+static inline void painter_flags(void)
+{
+	if (painter_due.flags_to != painter_due.to)
+		painter_flags_to();
+}
 #else
 #define PICTURE(call) ((void)0)
 #endif
