@@ -45,7 +45,12 @@ the console works. No code, text, table or picture of the original system was co
     value that a store writes, another `ins` or `ext`. The address of a load or store
     was never wrong, and the second instruction behind never. No wrong one was seen when
     the next instruction reads T, too.
-  - Where the field of an `ext` begins makes no difference.
+  - An `ext` whose field does not begin at bit 0 goes wrong the same way: 231 to 238 of
+    240 runs behind a sum, 119 of 240 behind a load, 0 when the next instruction reads T.
+  - Never wrong: an `ins` right behind an instruction that writes T, if X was written two
+    instructions before the `ins`, and not by a load (0 of 504 runs, 21 combinations; and a
+    test of the Game Boy Advance core, #158). If X was loaded, that does not help. The model
+    and the searches do not know this exception: they are stricter.
   - No interrupt or trap tells of it, and QEMU does not do it. It needs the instructions
     right behind each other, so a program can seem right for a long time.
 
