@@ -3743,7 +3743,8 @@ static void pause_audio(unsigned resume)
 		return;
 	(void)frog_pcm_drop(&host.pcm);
 	{
-		/* the DC blocker's state is kept across the pause */
+		/* the DC blocker stays on; with a table of weights its wave also goes on where it was
+		 * (straight lines begin at zero again) */
 		struct frog_rs keep = host.resampler;
 
 		(void)frog_rs_init(&host.resampler, host.audio_rate, host.audio_resample_rate);
@@ -5035,8 +5036,10 @@ static int pause_load(void)
 		pause_status(NULL);
 		return 0;
 	}
-	if (state_load(menu.slot) == 0)
+	if (state_load(menu.slot) == 0) {
+		host.resampler.dc_acc = 0; /* the wave from before the load does not go on */
 		return 1;
+	}
 	(void)state_look(menu.slot);
 	pause_status("Could not load");
 	pause_watch();

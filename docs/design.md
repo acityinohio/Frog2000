@@ -294,9 +294,9 @@ for 400 ms; arrows pressed in quick succession right after it carry that on, bec
 
 - *One set-up.* The settings of the sound hardware were found by listening on a console. They are in the driver, nothing can change them from
   outside; only `safe=1` (L and R held at power-on) chooses an older, simpler behaviour.
-- *Signal.* The core's sound is folded to mono, `(L + R) / 2`, freed of its constant part, held at -6 dBFS by a limiter with look-ahead, resampled
-  to 44.1 kHz and queued. A core that gives 32 kHz (NES, Genesis, Master System, Game Gear) goes through a table of weights there, eight inputs for
-  each output (`frog_tone.c`, made by `lib/tools/tone.py`): all tones up to 10 kHz stay as loud as they are. The other rates are joined by straight
+- *Signal.* The core's sound is folded to mono, `(L + R) / 2`, freed of its constant part, resampled to 44.1 kHz, held at -6 dBFS by a
+  limiter with look-ahead, and queued. A core that gives 32 kHz (NES, Genesis, Master System, Game Gear) is resampled with a table of weights, eight
+  inputs for each output (`frog_tone.c`, made by `lib/tools/tone.py`): all tones up to 10 kHz stay as loud as they are. The other rates are joined by straight
   lines, which take 3 dB from a tone of 10 kHz at 32 kHz. The core's own samples are never changed, so tests can compare them.
 - *The player queue.* The stream is written once a frame. Its target is 176 ms. A slow controller keeps it there: within 15 ms of the target the pitch is
   exact; beyond, it moves by at most half a percent; only a core that cannot keep up makes it use up to 5 %. When sound runs out in spite of that, the last

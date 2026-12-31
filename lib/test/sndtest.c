@@ -271,6 +271,26 @@ static void t_tone(void)
 	for (i = 0; i < na && !a[i]; i++)
 		;
 	CHECK(i == na, "a constant input: output %zu is %d", i, a[i]);
+	/* as the player does at a pause: the blocker's wave goes on, and after Load State it does not */
+	for (int load = 0; load < 2; load++) {
+		struct frog_rs keep;
+
+		frog_rs_init(&r, 32000, 44100);
+		frog_rs_set_dc(&r, 1);
+		frog_rs_set_tone(&r, frog_tone32);
+		for (i = 0; i < 100; i++)
+			b[2 * i] = b[2 * i + 1] = i < 50 ? 0 : 12000;
+		(void)frog_rs_stereo(&r, b, 100, a, 60000, NULL);
+		keep = r;
+		frog_rs_init(&r, 32000, 44100);
+		r.dc = keep.dc;
+		r.dc_acc = load ? 0 : keep.dc_acc;
+		frog_rs_set_tone(&r, frog_tone32);
+		na = frog_rs_stereo(&r, st, 4000, a, 60000, NULL);
+		for (i = 8, mx = 0; i < na; i++)
+			mx = abs(a[i]) > mx ? abs(a[i]) : mx;
+		CHECK(load ? !mx : mx > 10000 && mx < 12000, "after a pause%s: up to %d", load ? " and a load" : "", mx);
+	}
 	na = tone_all(st, 4000, a, 60000, 4000, 60000, 0);
 	for (i = 12; i < na && a[i] == 32767; i++)
 		;
