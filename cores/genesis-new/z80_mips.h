@@ -97,7 +97,7 @@ static void z80_sleep(uint32_t clock)
 	uint32_t until = clock, n;
 
 	z80_step(&md.z80);			/* takes the interrupt if there is one */
-	if (!md.z80.halted || md.z80.nmi || md.z80.pc >= 0x4000)
+	if (!md.z80.halted || md.z80.nmi || md.z80.prefix || md.z80.pc >= 0x4000)
 		return;
 	if (md.z80_int && md.z80.iff1 && !md_past(md.z80_clock, md.z80_int_end)) {
 		if (md_past(md.z80_clock, md.z80_int_end - MCLK_LINE))

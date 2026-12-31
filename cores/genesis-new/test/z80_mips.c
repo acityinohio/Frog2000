@@ -58,6 +58,7 @@ static void note(uint32_t what, uint32_t a, uint32_t v, uint32_t clock)
  * half have to do with the flags; test/fm.c looks whether that is so in the real one */
 static struct { uint32_t timer[2], busy; uint16_t address; uint8_t was; } chip;
 static uint32_t asked;				/* the clock of the last read */
+static uint32_t apart;				/* and how long the one before it was ago */
 static uint32_t turn;				/* the clock up to which the Z80 has to go */
 static uint8_t status(uint32_t now)
 {
@@ -68,6 +69,7 @@ uint8_t sound_fm_read(unsigned port, uint32_t now)
 {
 	if (!md_past(turn, now))
 		note(FM_R, port, 0, now);
+	apart = now - asked;
 	asked = now;
 	return status(now);
 }
@@ -320,6 +322,8 @@ static void events(void)
 		md.z80_bank = (uint16_t)(one_in(3) ? below(0x200) : one_in(3) ? 0x1f : below(0x21));
 	if (one_in(3))
 		chip.timer[below(2)] = now + below(one_in(2) ? 400 : 200000);
+	if (one_in(2) && apart && apart < 20000)	/* a loop asks again and again: just when it asks, or a clock off */
+		chip.timer[below(2)] = asked + apart * (1 + below(one_in(2) ? 30 : 400)) + (one_in(3) ? 15 * (below(3) - 1) : 0);
 	if (one_in(4))
 		chip.busy = now + below(1400);
 	if (one_in(4))
@@ -654,8 +658,8 @@ static void programs(unsigned rounds)
 		registers();
 		md.z80.pc = (uint16_t)somewhere();
 		for (unsigned n = 0; n < 24; n++) {
-			unsigned long s = steps;
 			unsigned far = below(20);
+			uint32_t to;
 
 			snprintf(doing, sizeof doing, "program %u (seed %u), turn %u", r, (unsigned)from, n);
 			events();
@@ -665,9 +669,11 @@ static void programs(unsigned rounds)
 				md.z80.pc = (uint16_t)somewhere();
 			if (md.z80.sp < 0x1000 && !one_in(4))
 				md.z80.sp = (uint16_t)(0x1f00 + below(0x100));
-			if (!slice(md.z80_clock + (far == 0 ? 1 + below(900000) : far < 6 ? 1 + below(150000) : 1 + below(1u << below(16)))))
+			to = md.z80_clock + 1 + below(far == 0 ? 900000 : far < 6 ? 150000 : 1u << below(16));
+			if (one_in(5) && chip.timer[0] - md.z80_clock - 1 < 900000)
+				to = chip.timer[0];		/* up to just where a flag comes */
+			if (!slice(to))
 				break;
-			(void)s;
 		}
 	}
 }

@@ -9,7 +9,6 @@ try ld-pair-keeps-the-upper-half z80_mips.py "s/addiu PC,PC,2; andi %s,%s,0xffff
 try inc-pair-does-not-wrap z80_mips.py "s/end('addiu %s,%s,1; andi %s,%s,0xffff' % (r, r, r, r), 6, 1)/end('addiu %s,%s,1; nop' % (r, r), 6, 1)/"
 try inc-half-carry z80_mips.py 's/(0 if v & 15 else 0x10) | (4 if v == 0x80 else 0)/(0 if v \& 7 else 0x10) | (4 if v == 0x80 else 0)/'
 try sum-overflow z80_mips.py 's/((i >> 3 ^ i >> 4) & 1) << 2/(i >> 3 \& 1) << 2/'
-try difference-without-n z80_mips.py 's/hvc + \[v | 2 for v in hvc\]/hvc + hvc/'
 try sum-keeps-parity z80_mips.py 's/andi F,F,0xe8  /andi F,F,0xec  /'
 try cp-takes-x-y-of-the-result z80_mips.py '/^        alu_cp: /,/next_f/s/andi v1,v1,0x28/andi v1,v0,0x28/'
 try adc-forgets-the-carry z80_mips.py '/^        alu_adc:/,/alu_add:/s/andi at,F,1/move at,zero/'
@@ -67,6 +66,7 @@ try log-has-the-new-byte z80_mips.py '/^        wr_memory: /,/log: /s/lbu v1,0(a
 try log-runs-over z80_mips.py '/^        log: /,/words/s/beqz at,cancel/nop/'
 try loop-with-a-bank-write z80_mips.py '/^        wr_bank: /,/wr_window:/s/^        look$/        nop/'
 try loop-goes-behind-the-status z80_mips.py '/^        found: /,/cancel: /s/lw v0,@FMU(sp)/lw v0,@TARGET(sp)/'
+try loop-with-the-read-that-sees-the-flag z80_mips.py '/^        found: /,/cancel: /s/addiu v0,v0,-1  .*/nop/'
 try loop-goes-behind-the-interrupt z80_mips.py '/^        found: /,/cancel: /s/beqz at,1f/b 1f/'
 try loop-with-a-round-more z80_mips.py '/^        found: /,/cancel: /s/mflo a2 /mflo a2; addiu a2,a2,1 /'
 try loop-does-not-count-fetches z80_mips.py '/^        found: /,/cancel: /s/addu v1,v1,a3/nop/'

@@ -1860,6 +1860,7 @@ def probe():
         bnez t0,2f
         lw v0,@FMU(sp)
         subu v0,v0,a0
+        addiu v0,v0,-1                          # a read at that clock itself has the new status
         slt at,v0,a1
         movn a1,v0,at
         2:
