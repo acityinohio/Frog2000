@@ -1057,19 +1057,27 @@ static void order(void)
 	};
 
 	for (unsigned i = 0; i < 6; i++) {
+		uint32_t from;
+
 		start();
 		Z(0x18, 0xfe);
-		md.z80_bus = place[i].bus;
+		from = md.z80_clock;
 		md.clock += 2000;
+		cpu_write8(0xa11100, place[i].bus, 5);
 		(void)cpu_read8(place[i].a, 5);
 		check("the Z80 first, if it matters", md_past(md.z80_clock, md.clock), place[i].first);
+		check("else it is where it was", md.z80_clock == from, !place[i].first);
 	}
 	/* the picture chip before it: it has the interrupt */
 	start();
-	md.z80_bus = 1;
+	cpu_write8(0xa11100, 1, 5);
 	vdp_last = 0;
 	(void)cpu_read8(0xa00080, 5);
 	check("the picture chip before the Z80", vdp_last, md.clock);
+	/* while it stands and nothing waits it does not have to come up again */
+	vdp_last = 0;
+	(void)cpu_read8(0xa00081, 5);
+	check("nor the picture chip for a second look", vdp_last, 0);
 	/* another piece of the cartridge: until then the Z80 reads what was there */
 	start();
 	Z(0x18, 0xfe);

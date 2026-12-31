@@ -29,6 +29,8 @@ try jump-far-not-looked-at z80_mips.py '/^        jump: /,/next/s/@LIMIT/8192/; 
 try high-pieces-too-long z80_mips.py '/^        plan_high: /,/plan_int:/s/li v0,45/li v0,450/'
 try detour-three-clocks z80_mips.py '/^        detour: /,/rd_slow:/s/clk 1,0/clk 0,0/'
 
+try piece-that-its-fetches-fill z80_mips.py 's/^PIECE = 4088 /PIECE = 4092 /'
+
 # interrupts
 try interrupt-behind-ei z80_mips.py '/^        plan_int: /,/interrupt: /s/bne T,t0,interrupt/b interrupt/'
 try interrupt-a-line-early z80_mips.py '/^        plan_int: /,/interrupt: /s/bgtz at,2f/b 9f; nop; 2:; b plan2; nop; 9:/; s/^        2:                                      # it comes/        8:/'
@@ -69,8 +71,17 @@ try loop-goes-behind-the-status z80_mips.py '/^        found: /,/cancel: /s/lw v
 try loop-with-the-read-that-sees-the-flag z80_mips.py '/^        found: /,/cancel: /s/addiu v0,v0,-1  .*/nop/'
 try loop-goes-behind-the-interrupt z80_mips.py '/^        found: /,/cancel: /s/beqz at,1f/b 1f/'
 try loop-with-a-round-more z80_mips.py '/^        found: /,/cancel: /s/mflo a2 /mflo a2; addiu a2,a2,1 /'
-try loop-does-not-count-fetches z80_mips.py '/^        found: /,/cancel: /s/addu v1,v1,a3/nop/'
-try loop-with-a-flag-that-came z80_mips.py '/^        rd_fm: /,/writes: a1/s/sw zero,@STEPS(t1) /nop/'
+try loop-does-not-count-fetches z80_mips.py '/^        found: /,/cancel: /s/addu v0,v0,a3/nop/'
+try loop-with-a-flag-that-came z80_mips.py '/^        rd_fm: /,/writes: a1/{s/sw zero,@STEPS(t1) /nop/;s/sw zero,@P_PC(t1)/nop/}'
+try loop-ends-with-the-flag-that-came z80_mips.py '/^        rd_fm: /,/writes: a1/s/sw zero,@P_PC(t1)/nop/'
+try loop-of-a-second-loses-time z80_mips.py '/^        found: /,/cancel: /s/addu a0,a0,v1  .*/sll v1,v1,7; srl v1,v1,7; addu a0,a0,v1/'
+try poll-a-round-too-far z80_mips.py '/^        poll:/,/INC (a0)/s/addiu v1,v1,-1  .*/addiu v1,v1,329/'
+try poll-reads-at-the-flag z80_mips.py '/^        poll:/,/INC (a0)/s/addiu v1,v1,-1  .*/nop/'
+try poll-goes-behind-the-piece z80_mips.py '/^        poll:/,/INC (a0)/s/movn t1,v1,at/move t1,v1/'
+try poll-without-wz z80_mips.py '/^        poll:/,/INC (a0)/s/movn WZ,t0,at .*/nop/'
+try poll-of-other-memory z80_mips.py '/^        poll:/,/INC (a0)/{/addiu at,at,-2/{n;s/bnez at,bitf/nop/}}'
+try poll-that-jumps-elsewhere z80_mips.py '/^        poll:/,/INC (a0)/s/bne v1,t0,bitf/nop/'
+try poll-does-not-count-fetches z80_mips.py 's/POLL=K(22, 3)/POLL=K(22, 2)/'
 try cancel-loses-time z80_mips.py '/^        cancel: /,/all together/s/addu v1,v1,at$/nop/'
 try delay-a-round-short z80_mips.py '/^        djnz: /,/def rare/s/addiu v1,v1,-1/addiu v1,v1,-2/'
 try halt-sleeps-over-the-interrupt z80_mips.h '/^static void z80_sleep/,/^}/s/until = md.z80_int_end - MCLK_LINE;/until = md.z80_int_end;/'

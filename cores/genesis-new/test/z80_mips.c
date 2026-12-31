@@ -13,6 +13,8 @@
  *   ends or begins, for one to some instructions
  * - rows: a thousand instructions of one byte and 4 clocks, and then one of two bytes and 8 clocks: so many fetches as
  *   the assembly can count at most
+ * - looks: a waiting loop, somewhere in it a look for loops begins, and a flag or an interrupt comes in the round that is
+ *   looked at or soon behind it
  * - programs: random ones, with waiting loops of all kinds, for up to a picture at a time.  In between the test does
  *   what the 68000 could do: another value in the memory, an interrupt, DMA, another bank
  * - long: some of them for up to a second at once, as a state could ask for
@@ -477,7 +479,21 @@ static void waiting(void)
 {
 	unsigned loop = at, n = below(one_in(3) ? 30 : 5), quiet = !one_in(5);
 
-	if (one_in(12)) {		/* two timers: it goes on with the one, and counts the other */
+	if (one_in(8)) {		/* the shortest one, as many drivers have it; HL can point to another place, too */
+		static const uint8_t before[] = { 0x00, 0x2c, 0x23, 0x04, 0x37 };
+
+		if (!one_in(6))
+			put(0x21), put2(one_in(5) ? address() : 0x4000 + below(4));
+		if (one_in(4))
+			put(0x3e), put(0x24 + below(5)), put(0x32), put2(0x4000), put(0x3e), put(rnd()), put(0x32), put2(0x4001);
+		if (one_in(6))
+			put(before[below(sizeof before)]), loop = at;
+		loop = one_in(8) ? loop : at;
+		put(0xcb), put(0x46 | 8 * below(one_in(3) ? 8 : 2));
+		put(one_in(6) ? 0xc2 + 8 * below(8) : 0xca), put2(loop);
+		return;
+	}
+	if (one_in(8)) {		/* two timers: it goes on with the one, and counts the other */
 		unsigned bit = 8 * below(2);
 
 		put(0x21), put2(0x4000 + below(4));
@@ -709,6 +725,41 @@ static void rows(unsigned rounds)
 		slice(md.z80_clock + (one_in(4) ? 1 + below(70000) : 61280 + below(200)));
 	}
 }
+static void looks(unsigned rounds)
+{
+	for (unsigned r = 0; r < rounds; r++) {
+		unsigned pc = below(0x1000), from = seed;
+
+		snprintf(doing, sizeof doing, "look %u (seed %u)", r, from);
+		memset(md.zram, 0, sizeof md.zram);
+		at = pc;
+		waiting();
+		put(0x0c), put(0x18), put(pc - (at + 1));	/* INC C, and again */
+		registers();
+		md.z80.pc = (uint16_t)pc;
+		md.z80_int = 0;
+		dmas = 0;
+		for (unsigned n = 0; n < 4; n++) {
+			unsigned first = below(2);
+			uint32_t now;
+
+			if (!slice(md.z80_clock + 1 + below(2000)))
+				break;
+			now = md.z80_clock;
+			chip.was = 0;
+			chip.busy = now + (one_in(4) ? below(1400) : 0);
+			chip.timer[first] = now + below(one_in(3) ? 8000 : 2000);
+			chip.timer[!first] = now + below(200000);
+			if (one_in(4)) {
+				md.z80_int = 1;
+				md.z80_int_end = now + MCLK_LINE + below(8000);
+			}
+			z80_fast.next = now;
+			if (!slice(now + 21000 + below(200000)))
+				break;
+		}
+	}
+}
 static void programs(unsigned rounds, uint32_t most)
 {
 	for (unsigned r = 0; r < rounds; r++) {
@@ -875,6 +926,10 @@ int main(int n, char **arg)
 	if (wrong < 8)
 		rows(rounds * 100);
 	printf("rows: %lu slices, %lu wrong so far\n", slices - s, wrong);
+	s = slices;
+	if (wrong < 8)
+		looks(rounds * 100);
+	printf("looks: %lu slices, %lu wrong so far\n", slices - s, wrong);
 	s = slices;
 	if (wrong < 8)
 		programs(rounds * 100, 0);

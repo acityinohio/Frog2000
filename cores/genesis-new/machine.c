@@ -310,7 +310,8 @@ static uint16_t chips_read(uint32_t a)
 	if (a < 0xa10000) {			/* a word is the byte of the even address twice (3.14) */
 		if (!md.z80_bus)
 			return open;
-		z80_up();
+		if (later.n)			/* else it stands since it was brought up last */
+			z80_up();
 		return (uint16_t)(side_read(a & 0x7fff, md.clock) * 0x101);
 	}
 	switch (a >> 8) {

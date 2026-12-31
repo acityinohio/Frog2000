@@ -44,6 +44,8 @@ z80_mips(clock) runs the Z80 up to a clock.  How it works:
   which logs what was there before).  If PC, all registers and all memory are the same again, and in between was
   nothing but memory and a status that stays the same, then this round will be done again and again until something
   happens: so many rounds are added up at once.  Anything else ends the look, and the next one comes later (WAIT).
+  The shortest one, BIT n,(HL) and JP Z back to it for the status of the FM chip, needs no such look (poll): when a
+  driver waits for a timer in it, it comes back to it all the time.
 - What is rare goes back to z80.h: the assembly returns 1 in front of such an instruction, and z80_run() does it with
   z80_step().
 
@@ -100,7 +102,8 @@ def K(clocks, fetches=0):
 MORE = dict(SZP=SZP, HVC=HVC, HVCN=HVC + 32, INCS=INCS, DECS=DECS, DD=DD, ED=ED, OP_EI=OP_EI, OP_57=OP_57, OP_5F=OP_5F,
             LIMIT=LIMIT, PIECE=PIECE, LINE=LINE, BUSY_TIME=BUSY, LOGS=LOGS, LEAST=LEAST, WAIT_LEAST=WAIT_LEAST,
             MOST16=WAIT_MOST >> 16, PROBE=PROBE, LEVELS=LEVELS,
-            FAR16=FAR >> 16, FARB16=(FAR >> 10) * MCLK >> 16, ZRAM16=ZRAM >> 16, DJ12=K(12, 1), DJ13=K(13, 1))
+            FAR16=FAR >> 16, FARB16=(FAR >> 10) * MCLK >> 16, ZRAM16=ZRAM >> 16, DJ12=K(12, 1), DJ13=K(13, 1),
+            POLL=K(22, 3), POLL_TIME=22 * MCLK)
 for group in (MD, CART, FO, SO, MORE):
     assert not OFF.keys() & group.keys()
     OFF.update(group)
@@ -1109,8 +1112,45 @@ def rare():
         move a0,HL
         bal rdfar
         clk 3,0
+        and at,v0,a3
+        bnez at,bitf
+        lbu v1,0(PC)
+        xori v1,v1,0xca
+        beqz v1,poll
+        nop
+        bitf:
         b bitz
         clk 1,0
+        # The bit is 0.  Is JP Z back to here behind it, and is it the FM chip?  The bit stays 0 until FMU, so all rounds
+        # that read before it are added at once, as far as they fit into the piece (while a loop is looked for none
+        # does: CLK is too large)
+        poll:
+        lbu v1,2(PC)
+        lbu t0,1(PC)
+        sll v1,v1,8
+        or t0,t0,v1                             # where it jumps to
+        subu v1,PC,ZR
+        addiu v1,v1,-2
+        bne v1,t0,bitf
+        srl at,HL,13
+        addiu at,at,-2
+        bnez at,bitf
+        lw v1,@FMU(sp)
+        now t2,t1
+        subu v1,v1,t2
+        addiu v1,v1,-1                          # so long until the last read that is the same
+        subu t1,zero,t1                         # and so long until the end of the piece
+        slt at,v1,t1
+        movn t1,v1,at
+        blez t1,bitf
+        li at,@POLL_TIME
+        divu zero,t1,at
+        li v1,@POLL
+        mflo at
+        movn WZ,t0,at                           # as behind the jump
+        mul v1,v1,at
+        b bitf
+        addu CLK,CLK,v1
         # ---- INC (a0) and DEC (a0) in the far memory, or while a loop is looked for
         incm_far:
         b 1f
