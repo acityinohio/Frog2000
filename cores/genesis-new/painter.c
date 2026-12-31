@@ -13,7 +13,7 @@ typedef uint64_t cells_t;		/* a bit for each cell or 8 dots of a line, the left 
 
 enum { WIDE = sizeof(*md_picture) / 2 };
 enum { CHANGES = 1024, RANGES = 128, ITEMS = 512, STRIPS = LINES_MOST + 32, STATES = 40 };
-enum { NORMAL, SHADOW, HIGHLIGHT };
+enum { NORMAL, SHADOW, SPRITE_SHADOW, HIGHLIGHT };	/* SPRITE_SHADOW: colour 14 of a palette does not become dark */
 enum { USED_UP = 1, DARK = 2 };		/* md.vdp.masked */
 
 /* ---------------------------------------------------------------- what is noted */
@@ -40,7 +40,7 @@ typedef struct {
 	uint8_t y, rows, row, f;	/* so many lines from y on show the cells from this row on, f dots to the right */
 	uint16_t names, column, wrap;	/* their names: a line of the table, the column of cell 0, columns - 1 */
 	uint16_t odd;			/* interlace mode 2: 0x400 for the odd rows */
-	cells_t cells;			/* those that belong to it */
+	cells_t groups, cells;		/* those that belong to it: by 8 dots of the screen, cells */
 	cells_t some, full, flat, high;	/* not empty; without a hole; all dots alike, or empty; with priority */
 } strip_t;
 
@@ -72,6 +72,7 @@ static struct {
 	uint8_t any_cut, shown_any_cut;	/* cut[] says something */
 	uint8_t breaks;			/* all of break_at[] */
 	/* for the lines that are painted */
+	uint8_t shading;
 	uint8_t whole;			/* all of them are painted from side to side */
 	uint8_t h40;
 	uint8_t some_high[3];		/* a strip has cells with priority */
@@ -96,6 +97,8 @@ static struct {
 	cells_t slow[LINES_MOST];	/* what has to be painted dot by dot */
 	cells_t moved[LINES_MOST];	/* where sprites are another than they were */
 	cells_t touched[LINES_MOST];
+	cells_t bright[LINES_MOST];	/* shading: groups of 8 dots that are not in the shadow */
+	cells_t dark[LINES_MOST];	/* and those that are */
 	strip_t strip[3][STRIPS];
 	item_t item[ITEMS], shown_item[ITEMS];
 	uint8_t under[ITEMS];		/* a sprite without priority under cells with it */
@@ -109,7 +112,7 @@ static struct {
 struct painter_due painter_due;
 struct md_shown md_shown __attribute__((aligned(16)));
 static uint32_t pairs[3][4][256] __attribute__((aligned(1024)));	/* two dots for each byte of a pattern */
-static uint16_t colours[3][64];
+static uint16_t colours[4][64];
 static uint8_t kind[0x2000];		/* of a pattern: see make() */
 static uint32_t made[0x2000][8] __attribute__((aligned(16)));	/* patterns that are turned */
 static look_t looks[0x400] __attribute__((aligned(32)));
@@ -445,12 +448,12 @@ static void set_colours(unsigned light)
 		unsigned other = 0;
 
 		for (unsigned i = 0; i < 16; i++) {
-			uint16_t c = i ? colour(md.vdp.cram[16 * k + i], light) : back;
+			uint16_t c = !i ? back : colour(md.vdp.cram[16 * k + i], light != SPRITE_SHADOW ? light : i == 14 ? NORMAL : SHADOW);
 
 			other |= have[i] ^ c;
 			have[i] = c;
 		}
-		if (!other)
+		if (!other || light == HIGHLIGHT)
 			continue;
 		for (unsigned i = 0; i < 256; i++)
 			pairs[light][k][i] = have[i >> 4] | (uint32_t)have[i & 15] << 16;
@@ -542,6 +545,13 @@ static void look(strip_t *s)
 	s->full = view(a->full, b->full, c->full, left) & s->cells;
 	s->flat = view(a->flat, b->flat, c->flat, left);
 	s->high = view(a->high, b->high, c->high, left) & s->cells;
+	if (p.shading) {
+		const cells_t g = s->high << 1, bright = (s->f ? g & s->high : g) & s->groups;
+		const cells_t dark = ~((s->f ? g | s->high : g) & s->groups);
+
+		for (unsigned y = s->y; y < s->y + s->rows; y++)
+			p.bright[y] |= bright, p.dark[y] &= dark;
+	}
 	if (!p.whole) {					/* what is new in them */
 		uint32_t fa = a->picture == p.picture ? a->fresh : 0, fb = b->picture == p.picture ? b->fresh : 0,
 			fc = left > 23 && c->picture == p.picture ? c->fresh : 0;
@@ -576,6 +586,7 @@ static void strips(unsigned which, unsigned y, unsigned end, unsigned scroll, ce
 		s->names = (uint16_t)(base + ((v >> (3 + p.tall)) * w & 0xfff));
 		s->wrap = (uint16_t)(w - 1);
 		s->column = (uint16_t)((0u - 1 - (x >> 3)) & (w - 1));
+		s->groups = groups;
 		s->cells = of_groups(groups, s->f);
 		look(s);
 		p.some_high[which] |= (s->high & s->some) != 0;
@@ -596,7 +607,7 @@ static void window_strips(unsigned y, unsigned end, cells_t groups)
 			n = end - y;
 		*s = (strip_t){ .y = (uint8_t)y, .rows = (uint8_t)n, .row = y & 7, .f = 0, .odd = p.tall && p.field ? 0x400 : 0,
 				.names = (uint16_t)(table + (y >> 3) * (p.h40 ? 64 : 32)), .wrap = p.h40 ? 63 : 31,
-				.column = p.h40 ? 63 : 31, .cells = groups >> 1 };
+				.column = p.h40 ? 63 : 31, .groups = groups, .cells = groups >> 1 };
 		look(s);
 		p.some_high[2] |= (s->high & s->some) != 0;
 		y += n;
@@ -632,53 +643,79 @@ static inline void painted(cells_t c, unsigned f, unsigned y, unsigned rows)
 		add(p.need, y, rows, to_groups(c, f));
 }
 
-/* ---------------------------------------------------------------- cells: the inner loops */
+/* ---------------------------------------------------------------- cells: the inner loops
+ *
+ * They are in painter_mips.S for the console, and here for other computers
+ */
 
+/* some cells of a strip.  painter_mips.S knows the places of these */
+typedef struct {
+	uint16_t *to;			/* where cell 0 goes: a round address */
+	const uint16_t *names;
+	uint32_t column, wrap;		/* of cell 0; columns - 1 */
+	uint32_t mask, odd;		/* what of a name chooses the pattern, and what is set in it */
+	const uint32_t *plain, *turned;	/* the patterns, from their first row that is drawn */
+	const uint32_t *two;		/* the tables of the four palettes */
+	uint32_t rows;
+} job_t;
 /* a cell of a row that is drawn line by line */
 typedef struct {
 	const uint32_t *from;		/* its first row, or two dots of its colour */
 	const uint32_t *two;		/* its table, or 0 */
 } place_t;
 
-/* cells without holes that begin at a round address: one after the other */
-static void cells(uint16_t *to, const uint32_t *from, const uint32_t *two, unsigned rows)
+#ifdef PAINTER_ASM
+void painter_cells(const job_t *j, uint32_t left, uint32_t right);
+void painter_filled(const job_t *j, uint32_t left, uint32_t right);
+void painter_row(uint16_t *to, const place_t *place, unsigned n, unsigned rows);
+void painter_holes(uint16_t *to, const uint32_t *from, const uint32_t *two, unsigned rows);
+#else
+static void eight(uint16_t *to, const uint32_t *from, const uint32_t *two)
 {
-	for (; rows--; from++, to += WIDE) {
-		uint32_t w = *from >> 8 & 0x00ff00ff, v = *from & 0x00ff00ff, d[4];
+	uint32_t w = *from >> 8 & 0x00ff00ff, v = *from & 0x00ff00ff, d[4];
 
-		d[0] = two[w & 255], d[1] = two[v & 255], d[2] = two[w >> 16], d[3] = two[v >> 16];
-		memcpy(to, d, 16);
-	}
+	d[0] = two[w & 255], d[1] = two[v & 255], d[2] = two[w >> 16], d[3] = two[v >> 16];
+	memcpy(to, d, 16);
 }
-static void filled(uint16_t *to, uint32_t c, unsigned rows)
+/* cells without holes that begin at a round address; left, right: a bit for each one */
+static void painter_cells(const job_t *j, uint32_t left, uint32_t right)
 {
-	for (; rows--; to += WIDE) {
-		uint32_t d[4] = { c, c, c, c };
+	cells_t c = (cells_t)left << 32 | right;
 
-		memcpy(to, d, 16);
-	}
+	for (unsigned n = 0; c; n++, c <<= 1)
+		if (c >> 63) {
+			unsigned e = j->names[(j->column + n) & j->wrap], id = (e & j->mask) | j->odd;
+			const uint32_t *from = (e & 0x1800 ? j->turned : j->plain) + 8 * id;
+
+			for (unsigned r = 0; r < j->rows; r++)
+				eight(j->to + 8 * n + r * WIDE, from + r, j->two + 256 * (e >> 13 & 3));
+		}
 }
-/* n of them beside each other, line by line */
-static void row_of_cells(uint16_t *to, const place_t *place, unsigned n, unsigned rows)
+/* the same if all their dots are alike */
+static void painter_filled(const job_t *j, uint32_t left, uint32_t right) { painter_cells(j, left, right); }
+/* n cells without holes beside each other, line by line, anywhere */
+static void painter_row(uint16_t *to, const place_t *place, unsigned n, unsigned rows)
 {
 	for (unsigned r = 0; r < rows; r++, to += WIDE)
 		for (unsigned i = 0; i < n; i++)
 			if (place[i].two)
-				cells(to + 8 * i, place[i].from + r, place[i].two, 1);
+				eight(to + 8 * i, place[i].from + r, place[i].two);
 			else
-				filled(to + 8 * i, (uint32_t)(uintptr_t)place[i].from, 1);
+				for (unsigned k = 0; k < 8; k++)
+					to[8 * i + k] = (uint16_t)(uintptr_t)place[i].from;
 }
-/* a cell with holes.  colour: 16 of them */
-static void holes(uint16_t *to, const uint32_t *from, const uint16_t *colour, unsigned rows)
+/* a cell that may have holes, anywhere */
+static void painter_holes(uint16_t *to, const uint32_t *from, const uint32_t *two, unsigned rows)
 {
 	for (; rows--; from++, to += WIDE) {
 		uint32_t w = *from >> 16 | *from << 16;
 
 		for (unsigned i = 0; i < 8; i++, w <<= 4)
 			if (w >> 28)
-				to[i] = colour[w >> 28];
+				to[i] = (uint16_t)(two[w >> 28] >> 16);
 	}
 }
+#endif
 
 static inline unsigned name_of(const strip_t *s, unsigned n) { return md.vram[s->names + ((s->column + n) & s->wrap)]; }
 #define EACH(n, c) for (unsigned n; (c) && ((n) = (unsigned)__builtin_clzll(c), 1); (c) &= ~BIT(n))
@@ -687,22 +724,19 @@ static inline unsigned name_of(const strip_t *s, unsigned n) { return md.vram[s-
 static void draw_full(const strip_t *s, cells_t c, unsigned y, unsigned rows, unsigned light)
 {
 	const unsigned row = s->row + y - s->y;
+	const uint32_t *plain = (p.tall ? made[0] : (const uint32_t *)(const void *)md.vram) + row, *turned = made[0] + row;
 	uint16_t *to = dot(y, (int)s->f - 8);
 
 	if (!s->f) {
-		cells_t flat = c & s->flat;
+		const cells_t flat = c & s->flat;
+		const job_t j = { to, &md.vram[s->names], s->column, s->wrap, p.names_mask, s->odd, plain, turned,
+				  pairs[light][0], rows };
 
 		c &= ~flat;
-		EACH(n, c) {
-			unsigned e = name_of(s, n);
-
-			cells(to + 8 * n, rows_of((e & p.names_mask) | s->odd) + row, pairs[light][e >> 13 & 3], rows);
-		}
-		EACH(n, flat) {
-			unsigned e = name_of(s, n);
-
-			filled(to + 8 * n, pairs[light][e >> 13 & 3][(kind[(e & p.names_mask) | s->odd] & 15) * 0x11], rows);
-		}
+		if (c)
+			painter_cells(&j, (uint32_t)(c >> 32), (uint32_t)c);
+		if (flat)
+			painter_filled(&j, (uint32_t)(flat >> 32), (uint32_t)flat);
 		return;
 	}
 	while (c) {
@@ -712,16 +746,16 @@ static void draw_full(const strip_t *s, cells_t c, unsigned y, unsigned rows, un
 
 		do {
 			unsigned e = name_of(s, n), id = (e & p.names_mask) | s->odd;
-			const uint32_t *two = pairs[light][e >> 13 & 3];
+			const uint32_t *two = pairs[light][e >> 13 & 3], *rows_here = (e & 0x1800 ? turned : plain) + 8 * id;
 
 			if (s->flat & BIT(n))
-				place[k++] = (place_t){ (const uint32_t *)(uintptr_t)two[(kind[id] & 15) * 0x11], 0 };
+				place[k++] = (place_t){ (const uint32_t *)(uintptr_t)two[*rows_here & 255], 0 };
 			else
-				place[k++] = (place_t){ rows_of(id) + row, two };
+				place[k++] = (place_t){ rows_here, two };
 			c &= ~BIT(n);
 			n++;
 		} while (c & BIT(n));
-		row_of_cells(to + 8 * from, place, k, rows);
+		painter_row(to + 8 * from, place, k, rows);
 	}
 }
 /* cells with holes */
@@ -733,7 +767,7 @@ static void draw_part(const strip_t *s, cells_t c, unsigned y, unsigned rows, un
 	EACH(n, c) {
 		unsigned e = name_of(s, n);
 
-		holes(to + 8 * n, rows_of((e & p.names_mask) | s->odd) + row, &colours[light][e >> 9 & 0x30], rows);
+		painter_holes(to + 8 * n, rows_of((e & p.names_mask) | s->odd) + row, pairs[light][e >> 13 & 3], rows);
 	}
 }
 
@@ -743,13 +777,47 @@ static void draw_part(const strip_t *s, cells_t c, unsigned y, unsigned rows, un
 #define WITH(o, k, at, line, count) for (strip_t *o = at; o < &p.strip[k][p.strips[k]] && o->y < (line) + (count); o++) \
 		if (o->y + o->rows > (line))
 
-static void draw(const strip_t *s, cells_t c, unsigned y, unsigned rows)
+/* the cells of these lines, all with the same light */
+static void draw(const strip_t *s, cells_t c, unsigned y, unsigned rows, unsigned light)
 {
 	if (c & s->full)
-		draw_full(s, c & s->full, y, rows, NORMAL);
+		draw_full(s, c & s->full, y, rows, light);
 	if (c & ~s->full)
-		draw_part(s, c & ~s->full, y, rows, NORMAL);
-	painted(c, s->f, y, rows);
+		draw_part(s, c & ~s->full, y, rows, light);
+}
+/* Cells without priority: normal where another layer has priority, else in the shadow (11.6).  Where 8 dots of the screen are
+ * partly one and partly the other, slow() does them.  how: draw or draw_full */
+static void draw_shaded(const strip_t *s, cells_t c, void (*how)(const strip_t *, cells_t, unsigned, unsigned, unsigned))
+{
+	const unsigned end = s->y + s->rows;
+
+	for (unsigned y = s->y, n; y < end; y = n) {
+		const cells_t b = p.bright[y] | ~p.groups, d = p.dark[y] | ~p.groups;
+		cells_t in_b = c & (b >> 1 | BIT(0)), in_d = c & (d >> 1 | BIT(0)), rest;
+
+		if (s->f)
+			in_b &= b, in_d &= d;
+		for (n = y + 1; n < end && p.bright[n] == p.bright[y] && p.dark[n] == p.dark[y]; n++)
+			;
+		if (in_b)
+			how(s, in_b, y, n - y, NORMAL);
+		if (in_d)
+			how(s, in_d, y, n - y, SHADOW);
+		rest = c & ~(in_b | in_d);
+		if (rest)
+			add(p.slow, y, n - y, to_groups(rest, s->f));
+	}
+}
+static void draw_strip(const strip_t *s, cells_t c)
+{
+	if (p.shading) {
+		if (c & s->high)
+			draw(s, c & s->high, s->y, s->rows, NORMAL);
+		if (c & ~s->high)
+			draw_shaded(s, c & ~s->high, draw);
+	} else
+		draw(s, c, s->y, s->rows, NORMAL);
+	painted(c, s->f, s->y, s->rows);
 }
 
 /* at the bottom B, all of it but what is hidden by the others */
@@ -777,7 +845,13 @@ static void paint_b(void)
 		c &= ~(high | (all & ~b->high));
 		if (!c)
 			continue;
-		draw_full(b, c, b->y, b->rows, NORMAL);
+		if (p.shading) {
+			if (c & b->high)
+				draw_full(b, c & b->high, b->y, b->rows, NORMAL);
+			if (c & ~b->high)
+				draw_shaded(b, c & ~b->high, draw_full);
+		} else
+			draw_full(b, c, b->y, b->rows, NORMAL);
 		painted(c, b->f, b->y, b->rows);
 	}
 }
@@ -795,7 +869,7 @@ static void draw_edge(const strip_t *s, unsigned n, unsigned left)
 	keep = keep >> 16 | keep << 16;
 	for (unsigned i = 0; i < 8; i++)
 		dots[i] = from[i] & keep;
-	holes(dot(s->y, (int)(8 * n + s->f) - 8), dots + s->row, &colours[NORMAL][e >> 9 & 0x30], s->rows);
+	painter_holes(dot(s->y, (int)(8 * n + s->f) - 8), dots + s->row, pairs[NORMAL][e >> 13 & 3], s->rows);
 }
 
 /* A or the window over it.  edge: a cell that is not all there, 0 if there is none */
@@ -819,31 +893,62 @@ static void paint_a(unsigned which, unsigned edge, unsigned left)
 			c &= ~BIT(edge);
 			draw_edge(a, edge, left);
 			painted(BIT(edge), a->f, a->y, a->rows);
-			if (over & BIT(edge))		/* B in front: this is rare */
+			/* B in front, or perhaps in the shadow: this is rare */
+			if ((over | (p.shading ? ~a->high : 0)) & BIT(edge))
 				add(p.slow, a->y, a->rows, to_groups(BIT(edge), a->f));
 		}
 		low = c & ~a->high;
 		if (!(over & low)) {
-			draw(a, c, a->y, a->rows);
+			draw_strip(a, c);
 			continue;
 		}
-		draw(a, low, a->y, a->rows);
+		draw_strip(a, low);
 		WITH(b, 1, first, a->y, a->rows) {
 			cells_t again = b->high & b->some & touching(low, a->f, b->f);
 			unsigned y = a->y > b->y ? a->y : b->y;
 			unsigned end = a->y + a->rows < b->y + b->rows ? a->y + a->rows : b->y + b->rows;
 
-			draw(b, again, y, end - y);
+			draw(b, again, y, end - y, NORMAL);
+			painted(again, b->f, y, end - y);
 			if (~a->cells & p.cells)	/* it may reach over the edge of the window */
 				add(p.slow, y, end - y, to_groups(again, b->f));
 		}
 		c = needed(a) & a->some & a->high & ~(edge && a->f ? BIT(edge) : 0);
-		draw(a, c, a->y, a->rows);
+		draw(a, c, a->y, a->rows, NORMAL);
+		painted(c, a->f, a->y, a->rows);
 	}
 }
 
 /* ---------------------------------------------------------------- sprites */
 
+/* A cell of a sprite at dot x, with shading: colours 14 and 15 of palette 3 are no colours but make what is below them bright
+ * or dark (11.6): slow() does those lines */
+static void draw_shaded_cell(const uint32_t *from, unsigned k, unsigned pal, unsigned high, int x, unsigned y, unsigned rows)
+{
+	const cells_t g = (x < 0 ? 0 : BIT(x >> 3)) | (x & 7 ? BIT((x >> 3) + 1) : 0);
+
+	for (unsigned n, light; rows; rows -= n, from += n, y += n) {
+		n = 1;
+		if (pal == 3 && !(k & FILLED ? (k & 15) < 14 : !(k & HAS_14))) {
+			if (from[0] & from[0] << 1 & from[0] << 2 & 0x88888888) {
+				p.slow[y] |= g;
+				continue;
+			}
+		}
+		if (high || !(g & p.groups & ~p.bright[y]))
+			light = NORMAL;
+		else if (!(g & p.groups & ~p.dark[y]))
+			light = SPRITE_SHADOW;
+		else {
+			p.slow[y] |= g;
+			continue;
+		}
+		if (pal != 3 || !(k & (FILLED | HAS_14)))
+			while (n < rows && p.bright[y + n] == p.bright[y] && p.dark[y + n] == p.dark[y])
+				n++;
+		painter_holes(dot(y, x), from, pairs[light][pal], n);
+	}
+}
 /* some lines of a sprite, w cells of it */
 static void draw_item(const item_t *t, unsigned y, unsigned end, unsigned w)
 {
@@ -865,12 +970,10 @@ static void draw_item(const item_t *t, unsigned y, unsigned end, unsigned w)
 			k = kind_of(id) & ~(unsigned)IN_USE;
 			if (k == FILLED)
 				continue;
-			if (k & FULL) {
-				place_t one = { rows_of(id) + row, pairs[NORMAL][pal] };
-
-				row_of_cells(dot(y, x), &one, 1, rows);
-			} else
-				holes(dot(y, x), rows_of(id) + row, &colours[NORMAL][16 * pal], rows);
+			if (p.shading)
+				draw_shaded_cell(rows_of(id) + row, k, pal, t->entry & 0x8000, x, y, rows);
+			else
+				painter_holes(dot(y, x), rows_of(id) + row, pairs[NORMAL][pal], rows);
 		}
 		y += rows;
 	}
@@ -974,7 +1077,8 @@ static void paint_sprites(unsigned y, unsigned end)
 				c = of_groups(g, s->f) & s->some & s->high;
 				if (!c)
 					continue;
-				draw(s, c, s->y, s->rows);
+				draw(s, c, s->y, s->rows, NORMAL);
+				painted(c, s->f, s->y, s->rows);
 				g = to_groups(c, s->f);
 				add(p.touched, s->y, s->rows, g);
 				if (~s->cells & p.cells)
@@ -1192,8 +1296,14 @@ static void prepare(unsigned y, unsigned end)
 	p.edge = 0;
 	p.waits = (md.vdp.reg[11] & 4) && (p.breaks & 1);
 	begin_need(y, end);
+	p.shading = 0;
 	if (!(r[1] & 0x40))
 		return;
+	if (r[12] & 8) {
+		p.shading = 1;
+		for (unsigned i = y; i < end; i++)
+			p.bright[i] = 0, p.dark[i] = ALL;
+	}
 	p.h40 = r[12] & 1;
 	p.groups = p.h40 ? ~FROM(40) : ~FROM(32);
 	p.cells = p.h40 ? ~FROM(41) : ~FROM(33);
@@ -1237,19 +1347,18 @@ static void segment(unsigned y, unsigned end)
 		some = p.need[i];
 	if (!some)
 		return;
+	if (p.shading)
+		for (unsigned light = SHADOW; light <= HIGHLIGHT; light++)
+			set_colours(light);
 	set_colours(NORMAL);
 	if (!(r[1] & 0x40)) {
 		fill(y, end, 0, p.width, colours[NORMAL][0]);
 		return;
 	}
 	memset(&p.slow[y], 0, (end - y) * sizeof(*p.slow));
-	if ((r[12] & 8) || (r[11] & 4)) {
-		if (r[12] & 8) {
-			set_colours(SHADOW);
-			set_colours(HIGHLIGHT);
-		}
+	if (r[11] & 4)
 		add(p.slow, y, end - y, ALL);
-	} else {
+	else {
 		paint_b();
 		paint_a(0, p.edge, p.edge_left);
 		paint_a(2, 0, 0);
