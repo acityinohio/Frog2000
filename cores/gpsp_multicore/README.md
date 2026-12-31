@@ -400,13 +400,18 @@ instruction.  Patch 0003 brought them in, and in two places a flag of a program
 could go wrong.  A GBA has no such fault, so both are repaired:
 
 - **MSR CPSR** (`execute_store_cpsr`): a carry that was set came out clear.
-  Measured on a console with these instructions alone: wrong in 187 of 240 runs.
+  Measured on a console: these instructions alone were wrong in 187 of 240 runs, and
+  the old core got the same 13 blocks of `flags.S` wrong as in the model.
   Two instructions change places, 16 bytes at four places.
 - **ADDS and CMN with a second operand shifted by RRX** (code made while a game
   runs): with r14 as the first operand, written just before, V could be set by
-  mistake when the two operands have different signs.  From the rule and the model,
-  not measured on a console.  RRX is now made with `sll`, `srl`, `or` in place of
-  `srl`, `ins`: one instruction more.
+  mistake when the two operands have different signs.  In the model it was; on a
+  console the old core got both blocks of `flags.S` right in all 1,800 frames.  There
+  r14 is a sum, and the `srl` between it and the `ins` writes the register that the
+  `ins` changes: then the console is right (`docs/hardware.md`).  By the rule it can
+  still go wrong where r14 was loaded just before, as behind a call of a C function
+  that gives the registers back; nobody measured that.  RRX is now made with `sll`,
+  `srl`, `or` in place of `srl`, `ins`: one instruction more.
 
 No game is known in which either shows: 45 commercial games, 3,000 frames each
 with buttons, give the same pictures and sound in the model with the fault and
@@ -437,8 +442,14 @@ still right: `flags-order` (the old order, 16), `flags-odd` (16), `flags-swap`
 sees the old order (drcfuzz-arm), and the mutation `g3-palette`, an `ext` too
 early in the code that turns a colour.
 `TIMEOUT=3600 JOBS=4 test/gate.sh gpsp_multicore`: **GATE PASS**, 0 forbidden in the
-made code of all its ROMs.  The repaired core itself has not run on a console yet; at the distances of the new order the console was right in every one
-of the measurements of issue 128.
+made code of all its ROMs.
+
+On a console (2026-12-31), `flags.S` in frogbench, `--warmup=0 --frames=1800`, one
+run each: the repaired core gives `video_hash=66efd2b0183e1583`, all 29 blocks right.
+The one from before gives `8baeb6b0e4e25d83`, which is what the mutant `flags-order`
+gives in the model.  4.14 ms a frame before, 4.26 with the repair, in a ROM that does
+nothing but write flags; the model sees no difference, and the reason was not looked
+for.
 
 ## A fade does not read the picture back (0010)
 
