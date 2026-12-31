@@ -40,7 +40,7 @@ enum { UNIT = 48, STEP = MCLK_PSG / UNIT, SAMPLE = MCLK_FM / UNIT };	/* of the P
 enum { OFF = 832,			/* from this attenuation on the wave is 0 */
        MOST = SILENT + 127 * 8 + 126,	/* and none is larger than this one: level, volume, LFO */
        LOSS_MOST = 2137,		/* the largest value in the table of the sine */
-       STEP_OF_POWER = 16,		/* bytes in power[] for a step of the attenuation */
+       STEP_OF_POWER = 8,		/* bytes in power[] for a step of the attenuation */
        BLOCK = 1120,			/* samples in one go: more than a picture has (1062) */
        NEVER = 0x10000,			/* a sample that does not come */
        STANDS = 1 << 30 };		/* an output of the PSG without edges */
@@ -50,13 +50,13 @@ unsigned md_sounds;
 
 /* ---------------------------------------------------------------- tables */
 
-/* A whole turn of the sine: 4 x how far it is under the top (256 are a half), and 2 if it is below 0.  That and 16 x the
- * attenuation is the place in power[], in bytes, where the value of the wave is.  A line of the cache holds the values of
- * one step of the attenuation. */
+/* The upper half of the sine: 2 x how far it is under the top (256 are a half).  That and 8 x the attenuation is the place in
+ * power[], in bytes, where the value of the wave is.  The lower half is the same below 0: to have that in the tables, too, would
+ * save three instructions, but these are touched all over, and as large as that they do not fit in the cache. */
 static struct {
-	uint16_t sine[1024];
+	uint16_t sine[512];
 	int16_t sum[BLOCK];			/* of the FM channels, left and right together */
-	int16_t power[LOSS_MOST + 1 + MOST * 4][2];
+	int16_t power[LOSS_MOST + 1 + MOST * 4];
 	uint8_t pieces[10][8];			/* sound_noise() */
 } t __attribute__((aligned(16)));
 static uint8_t detune[4][32];
@@ -71,18 +71,13 @@ static RARE void tables(void)
 	uint64_t v = (uint64_t)4096 << 32;
 
 	for (unsigned i = 0; i < 256; i++) {
-		unsigned l = (unsigned)lround(-log2(sin((i + 0.5) * turn / 1024)) * 256) * 4;
+		unsigned l = (unsigned)lround(-log2(sin((i + 0.5) * turn / 1024)) * 256);
 
-		t.sine[i] = t.sine[511 - i] = (uint16_t)l;
-		t.sine[512 + i] = t.sine[1023 - i] = (uint16_t)(l + 2);
+		t.sine[i] = t.sine[511 - i] = (uint16_t)(l * 2);
 		power[i] = (uint16_t)lround((exp2(i / 256.0) - 1) * 1024);
 	}
-	for (unsigned loss = 0; loss < OFF * 4; loss++) {	/* the rest is 0 */
-		int a = (int)((1024u + power[~loss & 0xff]) * 4 >> (loss >> 8));
-
-		t.power[loss][0] = (int16_t)a;
-		t.power[loss][1] = (int16_t)-a;
-	}
+	for (unsigned loss = 0; loss < OFF * 4; loss++)		/* the rest is 0 */
+		t.power[loss] = (int16_t)((1024u + power[~loss & 0xff]) * 4 >> (loss >> 8));
 	for (int i = 0; i < 32; i++) {
 		int k = i < 28 ? i : 28;
 
@@ -509,10 +504,11 @@ _Static_assert(offsetof(struct work, step) == 16 && offsetof(struct work, power)
 
 static int wave(unsigned i, int by)
 {
-	unsigned at = w.sine[((w.phase[i] >> 10) + (unsigned)(by >> 1)) & 0x3ff];
+	unsigned at = (w.phase[i] >> 10) + (unsigned)(by >> 1);
+	int v = *(const int16_t *)(w.power[i] + w.sine[at & 0x1ff]);
 
 	w.phase[i] += w.step[i];
-	return *(const int16_t *)(w.power[i] + at);
+	return at & 0x200 ? -v : v;
 }
 static void one_sample(unsigned loop)
 {

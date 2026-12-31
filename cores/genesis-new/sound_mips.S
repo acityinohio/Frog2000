@@ -103,12 +103,14 @@
 	srl	X, P1, 9
 	.endif
 	.ifeq	\off & 4
-	andi	O3, O3, 0x7fe
+	andi	U, O3, 0x400
+	andi	O3, O3, 0x3fe
 	addu	O3, O3, SINE
 	.endif
 	.ifeq	\off & 1
 	addu	T, T, X
-	andi	T, T, 0x7fe
+	andi	X, T, 0x400
+	andi	T, T, 0x3fe
 	.endif
 	.ifeq	\off & 4
 	lhu	O3, 0(O3)
@@ -130,6 +132,14 @@
 	.ifeq	\off & 1
 	addu	O1, O1, A1
 	lh	O1, 0(O1)
+	.endif
+	.ifeq	\off & 4
+	subu	T, $0, O3
+	movn	O3, T, U
+	.endif
+	.ifeq	\off & 1
+	subu	T, $0, O1
+	movn	O1, T, X
 	.endif
 	/* S4 and S2 */
 	.ifeq	\off & 8
@@ -175,10 +185,12 @@
 	.if	\by4
 	addu	O4, O4, U
 	.endif
-	andi	O4, O4, 0x7fe
+	andi	U, O4, 0x400
+	andi	O4, O4, 0x3fe
 	.endif
 	.ifeq	\off & 2
-	andi	O2, O2, 0x7fe
+	andi	X, O2, 0x400
+	andi	O2, O2, 0x3fe
 	.endif
 	.ifeq	\off & 8
 	addu	O4, O4, SINE
@@ -201,6 +213,14 @@
 	.ifeq	\off & 2
 	addu	O2, O2, A2
 	lh	O2, 0(O2)
+	.endif
+	.ifeq	\off & 8
+	subu	T, $0, O4
+	movn	O4, T, U
+	.endif
+	.ifeq	\off & 2
+	subu	T, $0, O2
+	movn	O2, T, X
 	.endif
 	/* what is heard: 9 bits of each, the sum again cut to 9 bits */
 	lh	U, 0(TO)
@@ -405,14 +425,17 @@ sound_end:
 	srl	U, P1, 9
 	and	T, T, EVEN
 	addu	T, T, U
-	andi	T, T, 0x7fe
+	andi	U, T, 0x400
+	andi	T, T, 0x3fe
 	addu	T, T, SINE
 	lhu	O1, 0(T)
 	addiu	TO, TO, 2
 	addu	O1, O1, A1
 	lh	O1, 0(O1)
-	bne	TO, END, .Lfirst
 	addu	P1, P1, S1
+	subu	T, $0, O1
+	bne	TO, END, .Lfirst
+	movn	O1, T, U
 	b	sound_event
 	lw	END, STOPS(W)
 
