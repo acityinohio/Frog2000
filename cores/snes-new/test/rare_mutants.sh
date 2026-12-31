@@ -116,6 +116,7 @@ try sdd1-other-bit-is-enough sdd1.c 's/if (!(REG\[1\] & sn.dma_on & 1 << channel
 try sdd1-hdma-too sdd1.c 's/if (!(REG\[1\] & sn.dma_on & 1 << channel))/if (!(REG[1] \& 1 << channel))/'
 try sdd1-wram-too sdd1.c 's/ || (a < 0xc00000 && (a & 0x408000) != 0x8000))/)/'
 try sdd1-4801-stays sdd1.c 's/^\t\tREG\[1\] &= .*/\t\t;/'
+try sdd1-4801-stays-after-dma-from-the-work-ram ../machine.c 's/^	asks = !back /	asks = !wram \&\& !back /'
 try sdd1-no-new-start sdd1.c 's/^\tif (!u.on || u.channel != channel.*/\tif (!u.on) {/; s/^\tu.on = u.count != 0;/\t;/; s/^\t\tu.on = 0;$/\t\t;/'
 try sdd1-counting-down sdd1.c 's/d->param & 0x10 ? a - n : a + n/a + n/'
 try sdd1-fixed-address sdd1.c 's/d->param & 8 ? a : d->param/d->param/'

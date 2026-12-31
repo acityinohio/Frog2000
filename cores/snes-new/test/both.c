@@ -65,6 +65,10 @@ static unsigned area[8];		/* addresses that are used often */
 static uint8_t *ram;
 static int quiet_echo;			/* nobody hears it */
 static int over_table, sweep, tables;
+static int close_by;				/* the echo writes where the samples are, and these change while they play */
+static int pointing;				/* what comes through the ports is a pointer */
+static int asking;				/* programs ask again and again whether a voice is silent, or over */
+static unsigned block_of[6], blocks[6];		/* where each sample begins, and how many blocks it has */
 
 static void put(unsigned v) { ram[pc++ & 0xffff] = (uint8_t)v; }
 static void put_place(void)		/* two bytes: an address */
@@ -101,6 +105,7 @@ static void set_dsp(unsigned reg, unsigned v)
 static unsigned dsp_value(unsigned reg)
 {
 	switch (reg & 15) {
+	case 0x2: return one_in(4) ? 0 : any(256);		/* round pitches: so a voice comes to a block exactly */
 	case 0x4: return any(6);
 	case 0x3: return any(one_in(4) ? 256 : 24);
 	case 0xc:
@@ -120,6 +125,8 @@ static unsigned dsp_value(unsigned reg)
 			return one_in(3) ? 0 : any(256);
 		if (reg == DIR)
 			return area[0] >> 8;
+		if (reg == EON && one_in(4))
+			return 0;
 		if (reg == PMON || reg == NON)
 			return one_in(2) ? 0 : any(256) & any(256);
 		break;
@@ -130,7 +137,7 @@ static void piece(unsigned begin)	/* some instructions */
 {
 	unsigned at = pc, op, n, r, q;
 
-	switch (sweep ? 13 : tables && one_in(2) ? 23 : any(24)) {
+	switch (sweep ? 13 : close_by && !one_in(4) ? 24 : asking && !one_in(3) ? 25 : tables && one_in(2) ? 23 : pointing && one_in(2) ? 20 : any(24)) {
 	case 0:					/* waits for a timer */
 		n = 0xfd + any(3);
 		if (one_in(2)) {
@@ -143,6 +150,12 @@ static void piece(unsigned begin)	/* some instructions */
 		}
 		break;
 	case 1:					/* waits for a port to change */
+		if (one_in(3)) {			/* or takes two ports at once, again and again */
+			put(0xba); put(0xf4 + any(3));
+			put(0xda); put(0x20 + 2 * any(4));
+			put(0xfe); put(0xfa);
+			break;
+		}
 		put(0xe4); put(0xf4 + any(4));
 		put(0x64); put(one_in(2) ? 0xf4 + any(4) : 0x20 + any(8));
 		put(0xf0); put(at - pc - 1);
@@ -267,8 +280,31 @@ static void piece(unsigned begin)	/* some instructions */
 		put(0x3d); put(0xd0); put(0xfa);
 		break;
 	case 23:				/* a note begins, then its sample begins somewhere else, and something writes over the old one */
-		n = (area[0] & 0xff00) + any(6) * 4 + 1;
 		q = any(8);
+		if (one_in(3)) {			/* or it is slow; then its first block becomes the last one, and it is played faster */
+			op = any(2);			/* and perhaps that comes too late: it is in the next one already */
+			for (r = n = any(6 - 5 * op); r < 6; r++)
+				if (blocks[r] > blocks[n])
+					n = r;
+			put(0x8f); put(q * 16 + SRCN); put(0xf2);
+			set_dsp(SRCN, n);
+			put(0x8f); put(q * 16 + PITCHH); put(0xf2);
+			set_dsp(PITCHH, op ? 12 + any(12) : any(2));
+			put(0x8f); put(KON); put(0xf2);
+			set_dsp(KON, 1u << q);
+			put(0x8d); put(op ? 110 + any(80) : 40 + any(60));
+			put(0xfe); put(0xfe);
+			put(0xe8); put(ram[block_of[n] & 0xffff] | 1);
+			put(0xc5); put(block_of[n]); put(block_of[n] >> 8);
+			put(0x8f); put(q * 16 + PITCHH); put(0xf2);
+			set_dsp(PITCHH, (op ? 40 : 16) + any(24));
+			if (op) {
+				put(0xcd); put(any(256));
+				put(0x1d); put(0xd0); put(0xfd);
+			}
+			break;
+		}
+		n = (area[0] & 0xff00) + any(6) * 4 + 1;
 		r = ram[n & 0xffff];
 		put(0x8f); put(q * 16 + SRCN); put(0xf2);
 		set_dsp(SRCN, n >> 2 & 63);
@@ -285,7 +321,107 @@ static void piece(unsigned begin)	/* some instructions */
 		put(0xe8); put(r);			/* and back */
 		put(0xc5); put(n); put(n >> 8);
 		break;
+	case 24:				/* a sample changes: a block of it, its number, its loop, or how fast it is played */
+		n = any(6);
+		q = any(8);
+		r = (area[0] & 0xff00) + n * 4 + 2;
+		switch (any(8)) {
+		case 0: case 1: case 2:			/* is this block the last one?  Also in one that the echo has written */
+			r = block_of[n] + 9 * any(blocks[n] + 1);
+			put(0xe8); put((any(16) & 12) | any(4) | any(13) << 4);
+			put(0xc5); put(r); put(r >> 8);
+			break;
+		case 3:
+			put(0x8f); put(q * 16 + SRCN); put(0xf2);
+			set_dsp(SRCN, n);
+			break;
+		case 4:
+			q = any(6);
+			q = block_of[q] + 9 * any(blocks[q]);
+			put(0x8f); put(q); put(0x20);
+			put(0x8f); put(q >> 8); put(0x21);
+			put(0xba); put(0x20);
+			put(0xc5); put(r); put(r >> 8);
+			put(0xcc); put(r + 1); put((r + 1) >> 8);
+			break;
+		case 5:
+			put(0x8f); put(q * 16 + PITCHH); put(0xf2);
+			set_dsp(PITCHH, any(one_in(3) ? 64 : 8));
+			break;
+		case 6:
+			put(0x8f); put(KON); put(0xf2);
+			set_dsp(KON, 1u << q | (any(256) & any(256)));
+			break;
+		default:				/* some bytes of it */
+			r = block_of[n] + any(blocks[n] * 9) - any(8);
+			put(0xcd); put(1 + any(20));
+			put(0x7d);
+			put(0xd5); put(r); put(r >> 8);
+			put(0x1d); put(0xd0); put(0xf9);
+		}
+		if (!one_in(3)) {			/* some samples later */
+			put(0x8d); put(1 + any(one_in(4) ? 255 : 20));
+			put(0xfe); put(0xfe);
+		}
+		break;
+	case 25:				/* asks the sound chip a hundred times for the same, and adds it all up */
+		n = any(6);
+		q = any(8);
+		for (r = any(4); r; r--) {		/* the note ends, begins, or gets louder or softer in some way */
+			unsigned some = 1u << q | (any(256) & any(256) & any(256));
+
+			op = one_in(10) ? FLG : one_in(8) ? PMON : one_in(4) ? KOFF : one_in(3) ? KON :
+			     q * 16 + (one_in(8) ? SRCN : one_in(4) ? PITCHL + any(2) : ADSR1 + any(3));
+			put(0x8f); put(op); put(0xf2);
+			set_dsp(op, op == FLG ? (sn.dsp.reg[FLG] & 0x20) | any(32) | (one_in(2) ? 0x80 : 0) :
+				    op == PMON && one_in(3) ? 0 : op == PMON || op == KOFF || op == KON ? some :
+				    (op & 15) == SRCN ? n : (op & 15) == PITCHH ? any(24) : any(256));
+		}
+		if (one_in(4)) {
+			put(0x8f); put(KOFF); put(0xf2);
+			set_dsp(KOFF, 0);
+		}
+		put(0x8f); put(one_in(3) ? ENDX : q * 16 + (one_in(8) ? OUTX : ENVX)); put(0xf2);
+		if (one_in(8))
+			set_dsp(ENVX, any(256));
+		put(0xcd); put(20 + any(236));
+		at = pc;
+		put(0xe4); put(0xf3);
+		put(0x84); put(0x20);
+		put(0xc4); put(0x20);
+		for (r = any(3) * any(4); r; r--)
+			put(0);
+		if (one_in(3)) {			/* and changes a sample now and then */
+			r = block_of[n] + 9 * any(blocks[n] + 1);
+			put(0xd5); put(r); put(r >> 8);
+		}
+		put(0x1d); put(0xd0); put(at - pc - 1);
+		break;
 	case 20:				/* the ports are a pointer and count, as in the loader of a game */
+		if (one_in(3)) {			/* they lead to a timer, unless one of them changes before both are read */
+			put(0xe4); put(0xf4);
+			put(0x48); put(0xff);
+			put(0x60);
+			put(0x88); put(0xfe + any(3));
+			put(0xfd);
+			put(any(8) << 5 | 0x17); put(0xf4);
+			put(0x2f); put(at - pc - 1);
+			break;
+		}
+		if (one_in(6)) {			/* one of two ports lets it out, and may change while it looks at the other one */
+			put(0x78); put(any(4)); put(0xf4 + any(4));
+			put(0xf0); put(4);
+			put(0x64); put(0xf4 + any(4));
+			put(0x2f); put(at - pc - 1);
+			break;
+		}
+		if (one_in(12)) {			/* says two things in turn, for ever */
+			n = 0xf4 + any(4);
+			put(0x8f); put(any(256)); put(n);
+			put(0x8f); put(any(256)); put(n);
+			put(0x2f); put(at - pc - 1);
+			break;
+		}
 		n = one_in(3) ? 0xf3 + any(6) : 0xf4 + 2 * any(3);
 		q = any(2);
 		put(0xcd); put(any(3));
@@ -386,12 +522,20 @@ static void make(void)
 	for (int i = 0; i < 65536; i++)
 		ram[i] = (uint8_t)any(256);
 	quiet_echo = one_in(3);
+	close_by = one_in(5);
+	asking = one_in(5);
 	/* samples: 6 of them; blocks that end are rare enough */
 	for (unsigned i = 0; i < 6; i++) {
 		unsigned entry = (area[0] & 0xff00) + i * 4, at = one_in(8) ? area[any(8)] : any(65536), n = 1 + any(one_in(8) ? 400 : one_in(3) ? 40 : 6);
-		unsigned loop = one_in(8) ? any(65536) : at + any(n) * 9;
-		unsigned extreme = one_in(8), byte = 0x77;
+		unsigned loop, extreme = one_in(8), byte = 0x77;
 
+		if (close_by) {				/* short ones, near each other or at the end of the memory: often one block that goes round */
+			n = 1 + any(one_in(4) ? 60 : 4);
+			at = one_in(6) ? 0xfff7 + 9 - n * 9 + any(3) * (n > 1) : (area[1] & 0xff00) + any(one_in(3) ? 4200 : 600) - 20;
+		}
+		loop = one_in(8) ? any(65536) : at + any(n) * 9;
+		block_of[i] = at;
+		blocks[i] = n;
 		for (unsigned k = 0; k < n; k++) {
 			ram[(at + k * 9) & 0xffff] = (uint8_t)((any(256) & 0xfc) % 0xd0 | (k == n - 1 ? one_in(6) ? 1 : 3 : 0));
 			if (extreme) {			/* as loud as it can be, for a while */
@@ -409,9 +553,17 @@ static void make(void)
 	}
 	for (unsigned i = 0; i < 128; i++)
 		sn.dsp.reg[i] = (uint8_t)dsp_value(i);
+	for (unsigned i = one_in(3) ? 0 : 8; i < 8; i++)	/* voices that stand still */
+		if (one_in(3))
+			sn.dsp.reg[i * 16 + PITCHL] = sn.dsp.reg[i * 16 + PITCHH] = 0;
 	for (unsigned i = one_in(2) ? 8 : any(4); i < 8; i++)	/* a filter with few numbers */
 		sn.dsp.reg[i * 16 + FIR] = 0;
-	over_table = one_in(12);
+	if (close_by) {					/* the echo is there, too */
+		sn.dsp.reg[ESA] = (uint8_t)(area[1] >> 8);
+		sn.dsp.reg[EDL] = (uint8_t)any(3);
+		sn.dsp.reg[FLG] &= 0x1f;
+	}
+	over_table = !close_by && one_in(12);
 	if (over_table) {				/* the echo writes over the table of the samples */
 		for (int i = 0; i < 8; i++)
 			sn.dsp.reg[i * 16 + SRCN] = (uint8_t)any(2);
@@ -424,7 +576,7 @@ static void make(void)
 	sn.dsp.tick = (uint16_t)any(30720);
 	sn.dsp.noise = (int16_t)(any(32768) - 16384);
 	sn.dsp.esa = sn.dsp.reg[ESA];
-	sn.dsp.echo_size = (uint16_t)(any(3) * 512);
+	sn.dsp.echo_size = (uint16_t)((close_by ? sn.dsp.reg[EDL] : any(3)) * 512);
 	sn.dsp.echo_at = (uint16_t)any(sn.dsp.echo_size + 1u);
 	sn.dsp.fir_at = (uint8_t)any(8);
 	for (int i = 0; i < 16; i++)
@@ -459,6 +611,7 @@ static void make(void)
 	pc = begin = one_in(10) ? 0xff00 + any(256) : one_in(10) ? any(256) : area[6];
 	sweep = one_in(over_table ? 2 : 20);
 	tables = one_in(8);
+	pointing = one_in(12);
 	for (unsigned i = 1 + any(one_in(3) ? 30 : 6); i; i--)
 		piece(begin);
 	put(0x5f);
@@ -660,7 +813,7 @@ static int one_case(void)
 		for (;;) {
 			unsigned port = any(4), v = one_in(3) ? any(256) : any(4), a, b;
 
-			sn.clock += 6 + any(busy);
+			sn.clock += 6 + any(one_in(8) ? 12 : busy);
 			simple.clock = sn.clock;
 			if ((int32_t)(sn.clock - over) >= 0) {
 				apu_run();
@@ -670,11 +823,18 @@ static int one_case(void)
 			switch (any(busy == 60 ? 12 : 3)) {
 			case 0: apu_run(); simple_run(); break;
 			case 1:
-				if (one_in(3)) {
-					if (one_in(3))
-						v = simple.apu.out[port];
-					apu_write(port, (uint8_t)v);
-					simple_write(port, (uint8_t)v);
+				if (one_in(3)) {	/* sometimes many of them, and nobody reads in between */
+					for (unsigned k = one_in(16) ? any(24) : 0; ; k--) {
+						if (one_in(3))
+							v = simple.apu.out[port];
+						apu_write(port, (uint8_t)v);
+						simple_write(port, (uint8_t)v);
+						if (!k || (int32_t)(sn.clock + 100 - over) >= 0)
+							break;
+						port = any(4);
+						v = any(256);
+						simple.clock = sn.clock += 6 + any(90);
+					}
 					break;
 				}
 				/* fall through */
@@ -691,6 +851,10 @@ static int one_case(void)
 		}
 		apu_finish();
 		simple_finish();
+		if (known.reg && (int32_t)(heard - known.until) > 1) {
+			printf("WRONG: an answer that is over will be given again 2^31 cycles later\n");
+			return 1;
+		}
 		if (unmarked) {
 			printf("WRONG: the sound chip has read what was not marked\n");
 			unmarked = 0;
@@ -767,6 +931,29 @@ static void too_long(int s)
 	_exit(write(1, text, sizeof(text) - 1) > 0 ? 1 : 2);
 }
 
+/* spc_mips.S multiplies with 2^n / x, rounded up, and does not divide.  Both sides only ever go up: so it is enough to look
+ * right before each number where the result changes, and there */
+static int divides(uint32_t by, unsigned n, uint32_t x, uint32_t upto)
+{
+	for (uint64_t at = 0; at <= upto; at += x)
+		if (at * by >> n != at / x || (at && (at - 1) * by >> n != (at - 1) / x)) {
+			printf("WRONG: %llu / %u with 2^%u\n", (unsigned long long)at, (unsigned)x, n);
+			return 1;
+		}
+	return (uint64_t)upto * by >> n != upto / x;
+}
+static int divisions(void)
+{
+	int bad = divides(0x0a3d70a4, 32, 25, 0xfffff) | divides(0xc30c30c4, 36, 21, 0x7fffffff);
+
+	for (cart.pal = 0; cart.pal < 2; cart.pal++) {
+		apu_power();
+		apu_new();
+		bad |= divides(spc.by_clocks, 53, spc.clocks, 0xffffffff);
+	}
+	cart.pal = 0;
+	return bad;
+}
 int main(int argc, char **argv)
 {
 	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 1000, first = argc > 2 ? (unsigned)atoi(argv[2]) : 1, bad = 0;
@@ -774,6 +961,8 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0);		/* what was found is there, too, if somebody stops this */
 	signal(SIGALRM, too_long);
 	alarm(100);
+	if (divisions())
+		return 1;
 	for (unsigned i = 0; i < 64; i++)
 		if (table_is_noted(i) || (i < 48 && hidden_change(i / 16, i & 15))) {
 			printf("in the ones that are not random, number %u: WRONG\n", i);

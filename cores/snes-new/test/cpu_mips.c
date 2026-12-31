@@ -9,7 +9,8 @@
  * ends or registers begin.  Four cartridges: both maps, with battery memory of 0, 2, 8 and 32 KiB.
  *
  * Every 16th time something long instead, with interrupts, HDMA and the reading of the controllers switched on by chance:
- * a loop that the assembly runs until something happens (every other one changes the speed of its memory), a move of a block, or WAI; then some instructions more.
+ * a loop that the assembly runs until some things have happened (every other one changes the speed of its memory; an
+ * interrupt goes to another loop or comes back at once), a move of a block, or WAI; then some instructions more.
  */
 static int longest;		/* very much: the assembly stops after each instruction.  85: it goes on as in the core */
 #define LONGEST longest
@@ -29,33 +30,62 @@ static struct side {
 static uint32_t rnd_ = 1;
 static uint32_t rnd(void) { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_ << 5; return rnd_; }
 static unsigned long in_c, in_asm, rows, ops[256], registers;
-static unsigned now, steps_c;
+static unsigned now, steps_c, events;	/* events: after so many the assembly has to stop */
 static int32_t began;
-static unsigned long loops, blocks, wais;
+static unsigned long looped, blocks, wais;
 
-static void keep(struct side *s)
+/* what the fast version has ready for later belongs to one machine */
+static void keep_side(struct side *s)
 {
+	last = 0;
+	hdma_forget();
+	guard_none();
+	loops_forget();
+	math_forget();
 	s->block = snes_block; s->map = map; s->tables = tables; s->none = none; s->calm = calm;
 	memcpy(s->rd, rd_page, sizeof(rd_page)); memcpy(s->wr, wr_page, sizeof(wr_page));
 	memcpy(s->clocks, page_clocks, sizeof(page_clocks)); memcpy(s->mask, page_mask, sizeof(page_mask));
 }
 static void take(const struct side *s)
 {
+	hdma.n = hdma.known = 0;
 	snes_block = s->block; map = s->map; tables = s->tables; none = s->none; calm = s->calm;
 	memcpy(rd_page, s->rd, sizeof(rd_page)); memcpy(wr_page, s->wr, sizeof(wr_page));
 	memcpy(page_clocks, s->clocks, sizeof(page_clocks)); memcpy(page_mask, s->mask, sizeof(page_mask));
+	paid = owe();
+}
+/* can the assembly begin with sn.cpu?  Then all is ready for that */
+static int begin(void)
+{
+	if (!fits(&sn.cpu) || !nothing_waits(!(sn.cpu.p & FI)))
+		return 0;
+	to_raw();
+	look_ahead(allowed());
+	st.stop = 0;
+	st.hard = (uint32_t)near_;
+	return 1;
 }
 /* instead of cpu_c(): the instruction is over, or has not begun because it is rare */
 static void enough_(void)
 {
 	int32_t used = left - (int32_t)st.cy;
 
-	catch_up(used);
+	if (last && !st.pcb)
+		once_over();
+	last = 0;
+	catch_up();
 	from_raw(&sn.cpu);
 	steps_c = !used && left == began;
 	if (steps_c)
 		step();
 	st.stop = 1;
+}
+/* instead of cpu_late() */
+static void late_(void)
+{
+	cpu_late();
+	if (!last && !events--)
+		leave();
 }
 /* does a program get from one memory into another without a jump? */
 static int over_the_end(uint16_t from, uint16_t to)
@@ -84,6 +114,7 @@ static uint8_t *cartridge(int k)
 	rom[kind[k].at + 0x19] = 1;
 	rom[kind[k].at + 0x1a] = 0;
 	memcpy(rom + kind[k].at + 0x1c, "\x00\xff\xff\x00", 4);
+	memcpy(rom + kind[k].at + 0x2a, "\x00\x1e\x00\x00\x00\x1e", 6);		/* NMI and IRQ: long_one() */
 	memcpy(rom + kind[k].at + 0x3c, "\x00\x80", 2);
 	rom[kind[k].at & 0x8000] = 0x78;
 	return rom;
@@ -120,16 +151,31 @@ static void switches(const uint32_t *r)
 }
 static void run_assembly(void)
 {
-	to_raw();
-	st.stop = 0;
 	((void (*)(struct cpu_mips *))(uintptr_t)(tables + (uint32_t)(cpu_mips_run - cpu_mips_tables)))(&st);
+}
+/* the C version, on side 0: is it not yet where the assembly has stopped?  That can also be behind DMA or HDMA, before the next
+ * instruction */
+static int follows(void)
+{
+	const snes_t *o = side[1].block;
+
+	return (int32_t)(o->clock - sn.clock) > 0 || (o->clock == sn.clock && bus_wanted() && !(o->dma_on | o->hdma_due | o->hdma_init_due));
+}
+static void one(void)
+{
+	if (bus_wanted())
+		others(next_clocks());
+	else
+		step();
 }
 /* gives 0 if the assembly cannot begin here */
 static int long_one(ref_t *c)
 {
 	uint32_t r[6], more = rnd();
 	uint8_t code[8] = { 0x1a, 0xe8, 0xea, 0x48, 0x68, 0x4c, 0x00, 0x40 };	/* INC, INX, NOP, PHA, PLA, JMP */
+	uint8_t other[8] = { 0x1a, 0xe8, 0xea, 0x48, 0x68, 0x4c, 0x00, 0x1e };	/* where an interrupt goes */
 	int kind = more % 3, did;
+	uint16_t at = 0x4000;			/* of the block */
 
 	for (unsigned i = 0; i < 6; i++) r[i] = rnd();
 	c->pb = 0x7e; c->pc = 0x4000; c->e = 0; c->p &= (uint8_t)~FD;
@@ -141,38 +187,56 @@ static int long_one(ref_t *c)
 		c->p |= FM;
 		memcpy(byte(0x809000), faster, sizeof(faster));
 	}
-	if (c->s < 0x100 || c->s > 0x1ff0) c->s = 0x1f0;
-	if (kind == 1) { code[0] = more & 0x100 ? 0x54 : 0x44; code[1] = 0x7f; code[2] = more & 0x200 ? 0x80 : 0x7e; code[3] = 0xea; c->p &= (uint8_t)~FX; c->a &= more >> 10 & 0x7ff; }
+	if (c->s < 0x200 || c->s > 0x1df0) c->s = 0x2f0;
+	if (more & 0x800000) other[5] = 0x40;
+	if (kind == 1) {
+		code[0] = more & 0x100 ? 0x54 : 0x44; code[1] = 0x7f; code[2] = more & 0x200 ? 0x80 : 0x7e; code[3] = 0xea;
+		c->p &= (uint8_t)~FX; c->a &= more >> 10 & 0x7ff;
+		if (!(more >> 12 & 3)) {	/* across the end of 8 KiB, and its last byte is written over; or across that of the bank */
+			at = more & 0x4000 ? 0x5ffe : 0xfffe;
+			if (more & 0x8000) { code[1] = 0x7e; c->y = (uint16_t)(at + 2 + (more >> 16 & 3) - 1); }
+		}
+	}
 	if (kind == 2) code[0] = 0xcb;
 	rfix(c);
 	for (now = 0; now < 2; now++) {
 		take(&side[now]);
 		memcpy(sn.wram + 0x4000, code, 8);
+		for (unsigned i = 0; i < 8; i++)
+			sn.wram[(at + i) & 0xffff] = code[i];
+		memcpy(sn.wram + 0x1e00, other, 8);
 		sn.cpu = *c;
+		if (kind == 1) sn.cpu.pc = at;
 		sn.frame_done = 0;
 		switches(r);
 		if (kind == 2) step();		/* WAI itself */
-		keep(&side[now]);
+		keep_side(&side[now]);
 	}
 	longest = near_ = 85;
+	events = more >> 28;
 	if (kind == 2) {
-		do c_steps(); while (sn.cpu.waiting && !sn.frame_done);
+		if (by_hand())
+			from_raw(&sn.cpu);
 		wais++;
 	} else {
-		if (!may_run()) return 0;
-		if (kind == 1) { if (!block_move()) return 0; blocks++; }
-		else { began = left; run_assembly(); loops++; }
+		if (!begin()) return 0;
+		if (kind == 1) {
+			if (!block_move((const uint8_t *)(uintptr_t)st.pc)) return 0;
+			catch_up();
+			from_raw(&sn.cpu);
+			blocks++;
+		} else { began = left; run_assembly(); looped++; }
 	}
-	keep(&side[1]);
+	keep_side(&side[1]);
 	take(&side[0]);
-	while ((int32_t)(side[1].block->clock - sn.clock) > 0) step();
+	while (follows()) one();
 	did = (int)(more >> 24 & 15);
 	for (int i = 0; i < did; i++) step();
-	keep(&side[0]);
+	keep_side(&side[0]);
 	take(&side[1]);
 	for (int i = 0; i < did; i++) step();
 	if (!did) sn.mdr = side[0].block->mdr;
-	keep(&side[1]);
+	keep_side(&side[1]);
 	return 1;
 }
 int main(int n, char **v)
@@ -194,9 +258,10 @@ int main(int n, char **v)
 			if (!map[(0xc08000) >> 13]) { printf("skipped: the memory lies too low here\n"); return 3; }
 			for (unsigned j = 0; j < 8; j++)	/* behind this map: an address above FFFFFF is one of bank 00 */
 				map[4096 + j] = 0xffff0000;
-			keep(&side[i]);
+			keep_side(&side[i]);
 		}
 		st.f_out = (uint32_t)(uintptr_t)enough_;
+		st.f_late = (uint32_t)(uintptr_t)late_;
 		for (unsigned i = 0; i < sizeof(sn.wram); i += 4)
 			*(uint32_t *)(void *)(side[0].block->wram + i) = *(uint32_t *)(void *)(side[1].block->wram + i) = rnd();
 		for (unsigned long i = 0; i < count / 4; i++) {
@@ -254,21 +319,23 @@ int main(int n, char **v)
 			ops[code[0]]++;
 			take(&side[1]);
 			longest = near_ = 85;
-			fast = c.e == 0 && !(c.p & FD) && c.s >= 0x20 && c.s < 0x2000 && map[at >> 13] & CODE && nothing_waits() && quiet(!(c.p & FI)) >= 85;
+			events = 0;
+			if (more & 0x70 && quiet(!(c.p & FI)) >= 85)
+				longest = 0x1000000, near_ = 0;
+			fast = begin();
 			if (fast) {
-				if (more & 0x70)
-					longest = 0x1000000, near_ = 0;
-				look_ahead(!(c.p & FI));
-				if (more & 0x70)
-					left = 0;
+				if (!near_)
+					st.cy = (uint32_t)(left = 0);
 				began = left;
 				run_assembly();
+				if (st.pb > 255 && bad++ < 8)		/* nobody below sees it: sn.cpu.pb is a byte */
+					printf("WRONG cartridge %d, instruction %lu: %02x leaves a bank of the program above FF: %x\n", k, i, code[0], st.pb);
 				if (left < -1) registers++;
 				if (steps_c) in_c++; else in_asm++;
 			} else
 				step();
 			sn.frame_done = 0;
-			keep(&side[1]);		/* the speed of the pages can be another now */
+			keep_side(&side[1]);		/* the speed of the pages can be another now */
 			/* the same by the C version */
 			take(&side[0]);
 			over = fast && code[0] == 0xfc && (uint16_t)(c.s - c.pc - 2) < 2;
@@ -276,18 +343,21 @@ int main(int n, char **v)
 				uint16_t from = sn.cpu.pc;
 
 				over |= over_the_end(from, (uint16_t)(from + 3));
-				step();
+				if (fast)
+					one();
+				else
+					step();
 				rows++;
 				if ((uint16_t)(sn.cpu.pc - from + 130) < 260)
 					over |= over_the_end(from, sn.cpu.pc);
-			} while (fast && longest == 85 && (int32_t)(side[1].block->clock - sn.clock) > 0);
+			} while (fast && (near_ || bus_wanted()) && follows());
 			sn.frame_done = 0;
-			keep(&side[0]);
+			keep_side(&side[0]);
 			if (over && longest == 85) {	/* the known differences: see cpu_mips.h */
 				memcpy(side[1].block, side[0].block, sizeof(snes_t));
 				take(&side[1]);
 				snes_map();
-				keep(&side[1]);
+				keep_side(&side[1]);
 				take(&side[0]);
 			}
 			if (fast)
@@ -315,7 +385,7 @@ look:
 	}
 	for (int i = 0; i < 256; i++)
 		if (!ops[i]) { printf("WRONG: instruction %02x was never tried\n", i); bad++; }
-	printf("%lu loops, %lu blocks, %lu waits; %lu instructions; the assembly began %lu times, %lu times with a register or two pages, and left the first one to C %lu times; %s\n", loops, blocks, wais, rows, in_asm, registers, in_c,
+	printf("%lu loops, %lu blocks, %lu waits; %lu instructions; the assembly began %lu times, %lu times with a register or two pages, and left the first one to C %lu times; %s\n", looped, blocks, wais, rows, in_asm, registers, in_c,
 	       bad ? "NOT the same" : "all the same");
 	return bad != 0;
 }

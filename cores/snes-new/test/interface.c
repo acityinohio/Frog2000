@@ -376,6 +376,7 @@ static void test_states(void)
 	HURT(irq_h, 3000);
 	HURT(joy_end, 1000000);
 	HURT(math_left, 17);
+	HURT(chip_waits, 1);			/* and the cartridge has no chip */
 	HURT(wmadd, 0x20000);
 	HURT(cg_addr, 0x200);
 	HURT(oam_addr, 0x400);

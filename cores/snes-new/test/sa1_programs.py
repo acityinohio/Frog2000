@@ -14,7 +14,9 @@ and SnesLab ("SA-1").  No source of an emulator was read for it.
 import random, sys
 
 rnd = random.Random(int(sys.argv[1]))
+last = random.Random("last " + sys.argv[1])
 more = random.Random("more " + sys.argv[1]) # apart from it: what came later leaves the rest of a program as it was
+joy = random.Random("joy " + sys.argv[1])
 pick, some = rnd.choice, rnd.randint
 
 class Code:
@@ -370,6 +372,10 @@ def move(c):                            # MVN and MVP to the chip, and from it
     n = 0 if y == 0x3000 + ANSWER else more.randint(0, 50); c.b[-2] = n
     x += more.randint(60, 200); y += 0 if n == 0 else more.randint(50, 100)
     c(0xa2, x, x >> 8, 0xa0, y, y >> 8, more.choice((0x54, 0x44)), to, src, 0xab)
+def fetch(c):                           # and to the work RAM: a long one, while the chip waits or writes there
+    src, first, end = last.choice(((0x40, 0, 0x1fff), (0x40, 0x1f00, 0x21ff), (0, 0x6000, 0x7fff), (0x80, 0x7f00, 0x80ff), (0, 0x3000, 0x37ff), (0x4f, 0xff00, 0xffff)))
+    n = last.randint(0, min(end - first, last.choice((20, 400)))); x = last.randint(first, end - n); y = last.randint(0x5000, 0x7e00 - n); up = last.random() < .7
+    x, y = (x, y) if up else (x + n, y + n); c.width(0, 0); c(0x8b, 0xa9, n, n >> 8, 0xa2, x, x >> 8, 0xa0, y, y >> 8, 0x54 if up else 0x44, 0x7e, src, 0xab)
 def hand(c):                            # a question that its interrupt answers
     n = some(1, 255); l = 'h%d' % c.new(); c.put(0x3000 + ASKED, n); c.put(0x2200, 0x80 | some(0, 15)); c(0xa9, n)
     if rnd.random() < .5: c.label(l); c.a16(0xcd, 0x3000 + ANSWER); c.rel(0xd0, l)
@@ -396,6 +402,15 @@ def copy(c):
     c.put(0x2181, 0); c.put(0x2182, 0); c.put(0x2183, 1)
     for i, v in enumerate((how, port, a, a >> 8, a >> 16, n, n >> 8)): c.put(0x4310 + i, v)
     c.put(0x420b, 2)
+def while_read(c):                      # a copy while the controllers are read, and then until that is over
+    l = 'j%d' % c.new(); how, port = joy.choice(((0, 0x80), (0, 0x22), (1, 0x18), (1, 0x18)))
+    a, n = joy.choice((0x400000, 0x402000, 0x006000, 0x003300, 0x003000, 0x003300, 0xc10000)) + joy.randint(0, 100), joy.choice((16, 128, 300, 500, 700))
+    for i, v in ((0x2181, 0), (0x2182, 0), (0x2183, 1), (0x4200, 0x81)): c.put(i, v)
+    for i, v in enumerate((how, port, a, a >> 8, a >> 16, n, n >> 8)): c.put(0x4310 + i, v)
+    for back, start in ((0x90, 1), (0xb0, 0)):
+        c.label(l + str(start)); c.a16(0xad, 0x4212); c(0x4a); c.rel(back, l + str(start))
+        if start: c.put(0x420b, 2)
+    c.put(0x4200, reads)
 def tiles(c):                           # conversion 1, if the chip has allowed it
     bits = pick((0, 1, 2, 2, 3)); c.put(0x2231, ({0x648: 0, 0x628: 1, 0x618: 2}[TILE] if converts else bits) | pick((0, 1, 2)) << 2)
     for r, v in ((0x2232, 0), (0x2233, 0), (0x2234, 0), (0x2235, 0), (0x2236, 6)): c.put(r, v)
@@ -424,7 +439,7 @@ if talks:                               # its program counts in port 0, once in 
 c.put(0x2229, 0xff); c.width(0, 0); c(0xa2, 0xfe, 7); c.label('clear'); c(0x9e, 0, 0x30, 0xca, 0xca); c.rel(0x10, 'clear')
 c.width(1, 1)
 for r, v in ((0x2100, 15), (0x2115, 0x80), (0x212c, 1), (0x2226, 0x80), (0x2228, pick((0, 0, 5))), (0x2203, 0), (0x2204, 0xfd), (0x2205, 0x80), (0x2206, 0xfd), (0x2207, 0xc0), (0x2208, 0xfd),
-             (0x2201, 0xa0), (0x2202, 0xa0), (0x2200, 0), (0x4200, 0x81 if rnd.random() < .5 else 0x80), (0x420d, some(0, 1))): c.put(r, v)
+             (0x2201, 0xa0), (0x2202, 0xa0), (0x2200, 0), (0x4200, reads := 0x81 if rnd.random() < .5 else 0x80), (0x420d, some(0, 1))): c.put(r, v)
 if stripes:
     for i, v in enumerate((0, 0x80, 0, 0xfa, 0)): c.put(0x4330 + i, v)
 if colours:
@@ -439,6 +454,8 @@ pieces += [k for k in rnd.sample([ask, hand, poke, many, tick, copy, tiles], 2) 
 for _ in range(some(25, 70)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); note(c)
+    if joy.random() < .08: while_read(c); note(c)
+    if last.random() < .15: fetch(c)
 c.put(0x2201, 0xa0); c.width(1, 1); c.abs(0x4c, 'again')
 code = c.done()
 
