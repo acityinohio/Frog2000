@@ -981,6 +981,31 @@ static void forget_lists(void)
 	for (unsigned i = 0; i < LISTS; i++)
 		lists[i].key = 0;
 }
+/* the columns from <= a < b, those behind the last one are the first ones again */
+static void make_places(place_t *to, const strip_t *s, unsigned a, unsigned b, unsigned light, int bottom)
+{
+	const uint16_t *names = &md.vram[s->names];
+	const uint32_t *tables = pairs[light][0], *turned = made[0], *plain = p.tall ? turned : (const uint32_t *)(const void *)md.vram;
+	const unsigned wrap = s->wrap, mask = p.names_mask, odd = s->odd;
+
+	while (a < b) {
+		const unsigned n = a - s->column, end = b - a > 32 ? a + 32 : b;
+		uint32_t flat = (uint32_t)(s->flat << n >> 32), holes = bottom ? 0 : ~(uint32_t)(s->full << n >> 32);
+
+		for (; a < end; a++, to++, flat <<= 1, holes <<= 1) {
+			const unsigned e = names[a & wrap];
+			const uint32_t *two = tables + 256 * (e >> 13 & 3), *rows = (e & 0x1800 ? turned : plain) + 8 * ((e & mask) | odd);
+
+			if ((int32_t)flat < 0) {
+				to->from = ONE_COLOUR;
+				to->two = two[*rows & 255];
+			} else {
+				to->from = (uintptr_t)rows | ((int32_t)holes < 0 ? SPECIAL : 0);
+				to->two = (uintptr_t)two;
+			}
+		}
+	}
+}
 /* the cells from <= n < to of a strip */
 static const place_t *places_of(const strip_t *s, unsigned from, unsigned to, unsigned light, int bottom)
 {
@@ -988,8 +1013,6 @@ static const place_t *places_of(const strip_t *s, unsigned from, unsigned to, un
 	const uint32_t key = 0x80000000 | (uint32_t)s->odd << 16 | s->names;
 	const unsigned first = s->column + from, last = s->column + to;
 	unsigned a = l->to, b = last;		/* what is still to be made */
-	uint32_t flat = 0, full = 0;
-	place_t *q;
 
 	if (l->key != key || first > l->to || last < l->from) {
 		l->key = key;
@@ -1004,20 +1027,8 @@ static const place_t *places_of(const strip_t *s, unsigned from, unsigned to, un
 		l->from = first;
 	} else if (last > l->to)
 		l->to = last;
-	q = &l->place[a];
-	for (unsigned n = 0; a < b; n++, a++, q++, flat <<= 1, full <<= 1) {
-		const unsigned e = md.vram[s->names + (a & s->wrap)];
-		const uint32_t *two = pairs[light][e >> 13 & 3], *rows = rows_of((e & p.names_mask) | s->odd);
-
-		if (!(n & 31)) {
-			flat = (uint32_t)(s->flat << (a - s->column) >> 32);
-			full = bottom ? ~0u : (uint32_t)(s->full << (a - s->column) >> 32);
-		}
-		if (flat >> 31)
-			*q = (place_t){ ONE_COLOUR, two[*rows & 255] };
-		else
-			*q = (place_t){ (uintptr_t)rows | (full >> 31 ? 0 : SPECIAL), (uintptr_t)two };
-	}
+	if (a < b)
+		make_places(&l->place[a], s, a, b, light, bottom);
 	return &l->place[first];
 }
 /* cells of a strip in some lines, all with the same light */
