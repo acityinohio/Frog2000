@@ -260,22 +260,23 @@ extern uint16_t md_picture[LINES_MOST][320];
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
 extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on the screen: whoever shows it */
-/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen: the
- * sum of its md_rgb[0][red], [1][green] and [2][blue], as they were when the game was loaded.  Then picture_line() only
- * notes that a line is due, and vdp.c says what changes, before it does: the picture is drawn when it is over.  md_blind
- * counts as it is when the first line of a picture comes */
+/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen:
+ * the sum of its md_rgb[0][red], [1][green] and [2][blue].  Set these before the first picture, and call
+ * painter_loaded() if they change later.  Then picture_line() only notes that a line is due, and vdp.c says what
+ * changes, before it does: the picture is drawn when it is over.  md_blind counts as it is when the first line of a
+ * picture comes */
 #ifdef FAST_PICTURE
 #define PICTURE(call) call
 void painter_register(unsigned r, uint8_t value);
 void painter_colour(unsigned i, uint16_t value);	/* a word of CRAM */
 void painter_vscroll(unsigned i, uint16_t value);	/* a word of VSRAM */
-void painter_finish(void);			/* md_picture is there, for all lines so far, and md.vdp.over, hit, masked */
+void painter_finish(void);			/* md_picture has all lines so far, and md.vdp.over, hit, masked are right */
 void painter_loaded(void);			/* all may be another: power on, or a state was loaded */
 /* what is only for painter.c, but quicker from here */
 extern struct painter_due {
 	uint32_t scroll[LINES_MOST];		/* md.vdp.scroll of each line */
-	uint32_t moved[LINES_MOST / 32 + 1];	/* a bit for each line in which it is another since a picture was painted */
-	uint32_t written[64];			/* a bit for each 32 bytes of VRAM that were written since the painter looked */
+	uint32_t moved[LINES_MOST / 32 + 1];	/* a bit for each line that has another one than in the last picture */
+	uint32_t written[64];			/* a bit for each 32 bytes of VRAM: written since the painter looked */
 	uint16_t from, to;			/* the lines from <= y < to wait */
 	uint16_t flags_to;			/* the lines before this one are in md.vdp.over and hit */
 } painter_due;

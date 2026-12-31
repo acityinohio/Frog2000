@@ -25,9 +25,9 @@
  *
  * With shadow and highlight (11.6) p.bright and p.dark say for each line and 8 dots if they lie in the shadow.  Cells
  * are drawn with one of two tables, or in two parts.  So are sprites where all is alike; else put_column() finds out
- * what is below them.  Pairs of cells with a vertical scroll of their own (8.7) are strips of these pairs; what they
- * have together is known line by line.  What is too rare or too mixed for all this slow() paints at the end, 8 dots at
- * a time, from what lies over each other there.
+ * what is below them.  Pairs of cells with a vertical scroll of their own (8.7) go another way, paint_all_pairs():
+ * plane over plane, without a look at what is hidden.  What is too rare or too mixed for all this slow() paints at the
+ * end, 8 dots at a time, from what lies over each other there.
  *
  * What was shown last is not painted again.  p.need has a bit for each 8 dots of each line.  They are painted if the
  * line has another scroll or other registers than it had in the last picture, if a cell in them has another name,
@@ -123,7 +123,7 @@ static struct {
 	uint8_t whole;			/* all of them are painted from side to side */
 	uint8_t h40;
 	uint8_t columns;		/* do pairs of cells have their own vertical scroll?  LEFT_PAIR or ALL_PAIRS */
-	uint8_t a_from, a_to;		/* with ALL_PAIRS: the lines from <= y < to have plane A in the dots left <= x < right */
+	uint8_t a_from, a_to;		/* ALL_PAIRS: plane A is in the lines from <= y < to, dots left <= x < right */
 	uint16_t a_left, a_right;
 	uint8_t some_high[3];		/* a strip has cells with priority */
 	uint8_t edge, edge_left;	/* the cell of A that the window covers in part, or 0; A is at the left of it */
@@ -1320,7 +1320,7 @@ static void paint_a(unsigned which, unsigned edge, unsigned left)
 				add_slow(y, end - y, to_groups(BIT(p.edge), b->f));
 		}
 		c = needed(a) & a->some & a->high;
-		if (edge && a->f && (c & over & BIT(edge)))	/* perhaps it was not among those that have to be painted before */
+		if (edge && a->f && (c & over & BIT(edge)))	/* perhaps it did not have to be painted until now */
 			add_slow(a->y, a->rows, to_groups(BIT(edge), a->f));
 		if (edge && a->f)
 			c &= ~BIT(edge);
@@ -1338,8 +1338,9 @@ typedef struct {
 	const uint16_t *names;		/* a line of the table, and the rest as in strip_t */
 	unsigned column, wrap, odd, row, f;
 	/* and of a plane whose pairs of cells have their own scroll */
+	unsigned pairs;			/* do they have? */
 	int pair, half;			/* the pair that names, odd and row are of now; 1: x is half a pair more */
-	unsigned pairs, which, base, down, mask;	/* do they?  The table; the line without the scroll; the height - 1 */
+	unsigned which, base, down, mask;	/* the table; the line without the scroll; the height - 1 */
 } line_t;
 typedef struct { uint32_t dots, look; } layer_t;	/* look: 1 and 2 are the palette, 4: without priority */
 
@@ -1487,7 +1488,7 @@ static void slow(unsigned y, cells_t groups)
 {
 	const unsigned with_sprites = (p.line[y] & 0x3fc00) != (NO_SPRITES(0, p.h40 ? 20 : 16) & 0x3fc00);
 	const unsigned across = md.vdp.reg[17], down = md.vdp.reg[18], edge = (across & 31) * 2;
-	const unsigned window = down & 0x80 ? y >= (down & 31) * 8 : y < (down & 31) * 8;	/* all of the line shows it */
+	const unsigned window = down & 0x80 ? y >= (down & 31) * 8 : y < (down & 31) * 8;	/* from side to side */
 	line_t a, b, w;
 	static layer_t sprites[42];
 
@@ -1568,7 +1569,7 @@ static __attribute__((noinline)) void put_column(unsigned g, unsigned y, unsigne
 
 	a.end = b.end = 0;
 	for (; lines; lines >>= 1, y++, to += WIDE) {
-		uint32_t s, set, ad, bd, high, wins, dots, in, m, from_14, works, even, odd;
+		uint32_t s, set, ad, bd, wins, dots, in, m, from_14, works, even, odd;
 
 		if (!(lines & 1))
 			continue;
@@ -1581,16 +1582,12 @@ static __attribute__((noinline)) void put_column(unsigned g, unsigned y, unsigne
 			cells_at(&b, 1, y, g);
 		ad = dots_at(a.left, a.right, a.f, 4 * y);
 		bd = dots_at(b.left, b.right, b.f, 4 * y);
-		high = set_dots(bd) & ~(b.look >> 2);			/* where B has priority */
-		wins = set_dots(ad) & (~(a.look >> 2) | ~high);		/* where A is seen */
-		high |= wins & ~(a.look >> 2);
-		m = wide(wins);
+		m = wide(set_dots(ad) & (~(a.look >> 2) | ~(set_dots(bd) & ~(b.look >> 2))));	/* where A is seen */
 		dots = bd ^ ((bd ^ ad) & m);
 		in = ((b.look ^ ((b.look ^ a.look) & m)) & 3 * EACH_DOT) | (a.look & b.look & 4 * EACH_DOT);
-		/* the sprite, as in put_sprites() */
-		set = set_dots(s);
-		wins = set & ~(look >> 2 & high);
-		from_14 = s >> 3 & s >> 2 & s >> 1 & wins;
+		/* the sprite, as in put_sprites().  Cells that hide it will be painted once more: see find_under() */
+		set = wins = set_dots(s);
+		from_14 = s >> 3 & s >> 2 & s >> 1 & set;
 		works = from_14 & may_work;
 		if (works) {
 			m = works & ~s;
@@ -1849,7 +1846,7 @@ static void paint_sprites(unsigned y, unsigned end)
 	paint_items(y, end, 0);
 }
 
-/* ---------------------------------------------------------------- pairs of cells with their own vertical scroll (8.7) */
+/* ---------------------------------------------------------------- pairs of cells with their own vertical scroll */
 
 /* do they differ in what is seen? */
 static unsigned columns(void)
@@ -1898,8 +1895,9 @@ static void left_pair(unsigned y, unsigned end)
 		add_slow(y, 1, g);
 	}
 }
-/* Those of plane A (0) or B (1) in some lines, as far as they lie in the dots left <= x < right: all cells, those without
- * priority or those with it.  Pair n lies at 16 * n + (x & 15).  Gives back if there are cells with priority */
+/* Those of plane A (0) or B (1) in some lines, as far as they lie in the dots left <= x < right: all cells, those
+ * without priority or those with it.  Pair n lies at 16 * n + (x & 15) (8.7).  Gives back if there are cells with
+ * priority */
 enum { ALL_CELLS, LOW_CELLS, HIGH_CELLS };
 static unsigned paint_columns(unsigned which, unsigned y, unsigned end, int left, int right, unsigned these)
 {
@@ -1911,7 +1909,8 @@ static unsigned paint_columns(unsigned which, unsigned y, unsigned end, int left
 
 	same[end - 1] = 1;
 	for (unsigned i = end - 1; i-- > y; )
-		same[i] = (scroll_of[i] ^ scroll_of[i + 1]) >> shift & 0xffff ? 1 : same[i + 1] < 8 ? same[i + 1] + 1 : 8;
+		same[i] = (scroll_of[i] ^ scroll_of[i + 1]) >> shift & 0xffff ? 1 :
+			  same[i + 1] < 8 ? same[i + 1] + 1 : 8;
 	for (int n = -1; n < most; n++) {
 		const unsigned scroll = scroll_y(which, n);
 
@@ -1947,11 +1946,13 @@ static unsigned paint_columns(unsigned which, unsigned y, unsigned end, int left
 					place[c].from = ONE_COLOUR;
 					place[c].two = two[(k & 15) * 0x11];
 				} else {
-					place[c].from = (uintptr_t)rows_of(id) | (k & FULL || these == ALL_CELLS ? 0 : SPECIAL);
+					place[c].from = (uintptr_t)rows_of(id) |
+							(k & FULL || these == ALL_CELLS ? 0 : SPECIAL);
 					place[c].two = (uintptr_t)two;
 				}
+				/* it reaches over the edge of the window */
 				if ((from < left && left) || (from > right - 8 && right < 16 * most))
-					add_slow(i, rows, BIT(from >> 3) | BIT((from >> 3) + 1));	/* the window's edge */
+					add_slow(i, rows, BIT(from >> 3) | BIT((from >> 3) + 1));
 			}
 			put_places(dot(i, at), place, 2, ROWS(row, rows));
 		}
@@ -2380,7 +2381,7 @@ static void paint(void)
 		begin_need(y, end);
 		p.h40 = md.vdp.reg[12] & 1;
 		p.columns = (uint8_t)columns();
-		if (p.columns == ALL_PAIRS) {		/* always painted from side to side, up to the next change of all */
+		if (p.columns == ALL_PAIRS) {		/* all is painted, up to the next change of whatever it is */
 			if (i < p.changes && p.change[i].line < end)
 				end = p.change[i].line;
 			for (; !(p.whole | p.news | p.any_other_colour) && y < end && !p.need[y]; y++)

@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: MIT
  *
- * painter_mips.S: the inner loops of painter.c for the console's processor.  painter.c has the same in C, for other computers,
- * and says what they do.
+ * painter_mips.S: the inner loops of painter.c for the console's processor.  painter.c has the same in C, for other
+ * computers, and says what they do.
  *
- * A pattern has 4 bytes for each row; in memory the dots 0 1 are in byte 1, 2 3 in byte 0, 4 5 in byte 3, 6 7 in byte 2.  A
- * table has two dots of the screen for each byte.  So 8 dots are four times: get a byte, times 4, plus the table, get, store.
- * Lines of the picture are PITCH bytes apart.  No instruction here is one that the console does wrong (docs/hardware.md).
- * No source of an emulator was read for it.
+ * A pattern has 4 bytes for each row; in memory the dots 0 1 are in byte 1, 2 3 in byte 0, 4 5 in byte 3, 6 7 in byte
+ * 2.  A table has two dots of the screen for each byte.  So 8 dots are four times: get a byte, times 4, plus the table,
+ * get, store.  Lines of the picture are PITCH bytes apart.  No instruction here is one that the console does wrong
+ * (docs/hardware.md).  No source of an emulator was read for it.
  */
 	.set	noreorder
 	.set	noat
@@ -90,9 +90,10 @@
 /* ---------------------------------------------------------------- the cells of a strip that begin at a round address
  *
  * a0 a job_t of painter.c, a1 a2 the cells, the left one on top.  In the loop:
- *	a0 where cell 0 goes, a1 the names, a2 the column of the first cell of the mask v0, a3 the next mask, v1 columns - 1
- *	t4 what of a name chooses the pattern, t5 what is set in it, t6 the patterns as they are in VRAM, t7 those that are
- *	turned, t8 the tables, t9 where the cell goes, s0 its pattern, s1 its table, s2 where the loop for its rows begins
+ *	a0 where cell 0 goes, a1 the names, a2 the column of the first cell of the mask v0, a3 the next mask,
+ *	v1 columns - 1, t4 what of a name chooses the pattern, t5 what is set in it, t6 the patterns in VRAM, t7 those
+ *	that are turned, t8 the tables, t9 where the cell goes, s0 its pattern, s1 its table, s2 where the loop for its
+ *	rows begins
  */
 .macro open_job
 	addiu	sp, sp, -16
@@ -215,9 +216,10 @@ finish painter_filled
 
 /* ---------------------------------------------------------------- cells beside each other, line by line
  *
- * a0 where the first one goes, a1 a place_t of painter.c for each, a2 how many, a3 rows, and above them the first one.  In the loop:
- *	t4 the end of the list, t5 4 for each row of a pattern above this one, t7 the place, t9 where it goes, v0 its pattern, v1 its
- *	table, a2 a row with holes, t0 t1 a dot of it, t8 0x11111111, t6 0x88888888
+ * a0 where the first one goes, a1 a place_t of painter.c for each, a2 how many, a3 rows, and above them the first one.
+ * In the loop:
+ *	t4 the end of the list, t5 4 for each row of a pattern above this one, t7 the place, t9 where it goes, v0 its
+ *	pattern, v1 its table, a2 a row with holes, t0 t1 a dot of it, t8 0x11111111, t6 0x88888888
  */
 
 /* a dot of a row with holes.  Half a row is in the lower 16 bits of a2, the left dot on top */
