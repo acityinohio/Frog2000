@@ -205,7 +205,7 @@ bool retro_unserialize(const void *from, size_t n)
 	    n < h.size || !md_fits((const uint8_t *)from + sizeof(h)))
 		return false;
 	memcpy(&md, (const uint8_t *)from + sizeof(h), h.size - sizeof(h));
-	vdp_loaded();
+	cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
 	md_sounds = 0;
 	return true;
 }

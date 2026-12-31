@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: MIT
+#
+# fm_mutants.txt: small mistakes in a copy of ../fm.c.  fm.c has to find each of them: it must return 1 with it.
+# One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt: a shell script that has a function try() can read this
+# file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a fault of the list.
+
+# tables and the operator
+try power-table-cut-not-rounded fm.c 's/power\[i\] = (uint16_t)lround(\(.*\));$/power[i] = (uint16_t)(\1);/'
+try power-of-the-loss-not-turned-over fm.c 's/power\[~loss & 0xff\]/power[loss \& 0xff]/'
+try second-quarter-not-mirrored fm.c 's/phase & 0x100 ? ~phase/phase \& 0x100 ? phase/'
+try attenuation-of-half-the-size fm.c 's/log_sine\[at\] + attenuation \* 4/log_sine[at] + attenuation * 2/'
+try tl-with-bit-7 fm.c 's/(o->reg\[FM_TL\] & 127)/o->reg[FM_TL]/'
+try attenuation-not-limited fm.c 's/return a < SILENT ? a : SILENT;/return a \& SILENT;/'
+
+# pitch
+try key-code-by-one-bit-only fm.c 's/(f > 8 || f == 7)/(f \& 4) >> 2/'
+try detune-grows-behind-28 fm.c 's/i < 28 ? i : 28/i/'
+try detune-behind-mul fm.c 's/^\tstep = (dt & 4 ? step - by : step + by) & 0x1ffff;/\tmul = mul ? mul : 1;\n\treturn (step * mul + (dt \& 4 ? -by : by)) \& 0xfffff;/'
+try step-of-17-bits-not-cut fm.c 's/(dt & 4 ? step - by : step + by) & 0x1ffff/(dt \& 4 ? step - by : step + by) \& 0xfffff/'
+try mul-0-is-1 fm.c 's/step \* mul : step >> 1)/step * mul : step)/'
+
+# connections
+try s3-sees-s1-of-this-sample fm.c 's/order\[4\] = { 2, 0, 3, 1 }/order[4] = { 0, 2, 3, 1 }/'
+try s4-sees-s2-of-this-sample fm.c 's/order\[4\] = { 2, 0, 3, 1 }/order[4] = { 2, 0, 1, 3 }/'
+try s4-sees-s3-of-the-sample-before fm.c 's/order\[4\] = { 2, 0, 3, 1 }/order[4] = { 0, 3, 1, 2 }/'
+try algorithm-3-without-s2 fm.c 's/{ 1, 0, 6, 8 }/{ 1, 0, 4, 8 }/'
+try algorithm-4-s3-is-heard fm.c 's/{ 1, 0, 4, 10 }/{ 1, 0, 4, 14 }/'
+try algorithm-6-s1-is-heard fm.c 's/{ 1, 0, 0, 14 }/{ 1, 0, 0, 15 }/'
+try modulators-halved-one-by-one fm.c 's/sum(c, wire\[i - 1\], 0) >> 1/sum(c, wire[i - 1], 1)/'
+try feedback-twice-as-far fm.c 's/>> (10 - feedback)/>> (9 - feedback)/'
+try feedback-of-the-last-one-only fm.c 's/(o->out + c->before) >>/(o->out * 2) >>/'
+
+# envelope
+try envelope-in-every-second-sample fm.c 's/if (++FM.third == 3)/if (++FM.third >= 2)/'
+try rate-0-moves fm.c 's/if (rate < 2 || FM.ticks/if (FM.ticks/'
+try rate-6-as-4 fm.c 's/more = rate < 6 ? 0 : 2;/more = 0;/'
+try pattern-of-the-slow-ones-in-another-order fm.c 's/turn == 4 ? more & 1 : turn && more & 2/turn == 4 ? more \& 2 : turn \&\& more \& 1/'
+try pattern-of-the-fast-ones-in-another-order fm.c 's/from\[4\] = { 4, 2, 3, 1 }/from[4] = { 4, 3, 2, 1 }/'
+try rates-from-60-on-as-61 fm.c 's/if (rate >= 60)/if (rate >= 64)/'
+try ks-0-does-nothing fm.c 's/(kc >> (3 - (o->reg\[FM_AR\] >> 6)))/(o->reg[FM_AR] >> 6 ? kc >> (3 - (o->reg[FM_AR] >> 6)) : 0)/'
+try rate-0-with-key-scaling fm.c 's/r = r ? r \* 2 + \(.*\) : 0;/r = r * 2 + \1;/'
+try release-without-the-lowest-bit fm.c 's/(o->reg\[FM_RR\] & 15) \* 2 + 1/(o->reg[FM_RR] \& 15) * 2/'
+try attack-without-the-one fm.c 's/(~(int)level \* (int)n >> 4)/(-(int)level * (int)n >> 4)/'
+try attack-always-from-silence fm.c 's/^\t\to->turned = 0;$/\t\to->turned = 0;\n\t\to->level = SILENT;/'
+try rate-62-not-at-once fm.c 's/if (rate(o, kc) >= 62)/if (rate(o, kc) > 63)/'
+try rate-62-goes-on-in-the-attack fm.c 's/if (r < 62)/if (r < 64)/'
+try sl-15-is-0x1e0 fm.c 's/(sl < 15 ? sl : 31) \* 32/sl * 32/'
+try sl-passed-by-one fm.c 's/o->level >= (sl < 15/o->level > (sl < 15/'
+try sl-clamped fm.c 's/^\t\to->state = FM_SUSTAIN;/\t\to->state = FM_SUSTAIN, o->level = (uint16_t)((sl < 15 ? sl : 31) * 32);/'
+try key-off-waits-for-the-decay fm.c 's/^\t\to->state = FM_RELEASE;/\t\to->state = o->state == FM_ATTACK ? FM_ATTACK : FM_RELEASE;/'
+try key-on-again-starts-again fm.c 's/if (o->on == on)/if (o->on == on \&\& !on)/'
+
+# SSG-EG
+try ssg-not-faster fm.c 's/level += n \* 4;/level += n;/'
+try ssg-turned-over-at-0x1ff fm.c 's/(SSG_END - o->level) & SILENT : o->level;/(o->level ^ 0x1ff) : o->level;/'
+try ssg-alternate-stays-turned fm.c 's/!(r & SSG_HOLD && o->turned)/!o->turned/'
+try ssg-hold-turns-in-every-sample fm.c 's/!(r & SSG_HOLD && o->turned)/1/'
+try ssg-phase-goes-on fm.c 's/if (!(r & (SSG_ALTERNATE | SSG_HOLD)))/if (0)/'
+try ssg-phase-stands-with-alternate fm.c 's/if (!(r & (SSG_ALTERNATE | SSG_HOLD)))/if (!(r \& SSG_HOLD))/'
+try ssg-quiet-end-is-not-silent fm.c 's/^\t\to->level = SILENT;$/\t\t;/'
+try ssg-held-loud-goes-on fm.c 's/^\telse if (level < SSG_END)$/\telse/'
+try ssg-release-upside-down fm.c 's/ && o->state != FM_RELEASE && o->turned/ \&\& o->turned/'
+try ssg-key-off-jumps fm.c 's/^\t\tif (is_turned(o))\t/\t\tif (0)\t/'
+try ssg-without-its-switch fm.c 's/if (!(r & SSG_ON) || o->level < SSG_END)/if (o->level < SSG_END)/'
+
+# LFO
+try lfo-speed-0-one-sample-shorter fm.c 's/{ 109, 78/{ 108, 78/'
+try lfo-runs-while-off fm.c 's/if (!(FM.lfo & 8))/if (FM.lfo == 0x55)/'
+try lfo-volume-from-the-loud-end fm.c 's/(lfo < 64 ? 63 - lfo : lfo - 64)/(lfo < 64 ? lfo : 127 - lfo)/'
+try lfo-ams-1-a-quarter fm.c 's/{ 7, 3, 1, 0 }/{ 7, 2, 1, 0 }/'
+try lfo-volume-for-all-operators fm.c 's/if (o->reg\[FM_DR\] & 0x80)/if (1)/'
+try lfo-pitch-lower-first fm.c 's/at & 16 ? -(int)sum : (int)sum/at \& 16 ? (int)sum : -(int)sum/'
+try lfo-pitch-not-mirrored fm.c 's/(at & 8 ? 7 - at : at) & 7/at \& 7/'
+try lfo-pitch-as-one-product fm.c 's/^\tfor (unsigned bit = 4; bit <= 10; bit++)/\tsum = most * (f >> 4) * 4 >> 6;\n\tfor (unsigned bit = 0; 0; bit++)/'
+try lfo-pitch-limited-at-the-top fm.c 's/(unsigned)bend(f, pms)) & 0xfff)/(unsigned)bend(f, pms)) > 0xfff ? 0xfff : f * 2 + (unsigned)bend(f, pms))/'
+
+# channel 3, timers
+try ch3-frequencies-in-sega-s-order fm.c 's/FM.pitch3\[(i + 1) % 3\]/FM.pitch3[i]/'
+try ch3-only-in-mode-1 fm.c 's/n == 2 && FM.mode >> 6 && i < 3/n == 2 \&\& FM.mode >> 6 == 1 \&\& i < 3/'
+try ch6-has-them-too fm.c 's/n == 2 && FM.mode >> 6 && i < 3/n % 3 == 2 \&\& FM.mode >> 6 \&\& i < 3/'
+try csm-in-mode-1 fm.c 's/FM.csm && FM.mode >> 6 == 2/FM.csm \&\& FM.mode >> 6 == 1/'
+try csm-stays-on fm.c 's/^\tFM.csm = 0;$/\t;/'
+try csm-only-with-the-flag fm.c 's/^\t\tFM.csm = 1;$/\t\tFM.csm = FM.mode >> 2 \& 1;/'
+try timer-a-one-too-long fm.c 's/++FM.a_count > 0x3ff/FM.a_count++ > 0x3ff/'
+try timer-b-in-every-eighth-sample fm.c 's/(FM.sixteenth + 1) & 15/(FM.sixteenth + 1) \& 7/'
+try timer-goes-on-where-it-was fm.c 's/if (v & 1 && !(FM.mode & 1))/if (0)/'
+try timer-flag-without-enable fm.c 's/if (FM.mode & 4)/if (1)/'
+
+# registers, ports, the way out
+try columns-in-plain-order fm.c 's/column\[4\] = { 0, 2, 1, 3 }/column[4] = { 0, 1, 2, 3 }/'
+try a4-works-at-once fm.c 's/^\t\tFM.held = v;$/&\n\t\tc->pitch = (uint16_t)((v \& 0x3f) << 8 | (c->pitch \& 0xff));/'
+try data-port-gives-the-half fm.c 's/write_register(FM.address, v);/write_register((FM.address \& 0xff) | (port \& 2) << 7, v);/'
+try key-for-channel-3-is-channel-4 fm.c 's/if ((v & 3) != 3)/if (v != 0x5555)/;s/(v & 4 ? 3 : 0) + (v & 3)/((v \& 4 ? 3 : 0) + (v \& 3)) % 6/'
+try busy-after-a-number-too fm.c 's/^\t\tFM.address = \(.*\);$/\t\tFM.address = \1;\n\t\tFM.busy = now + BUSY;/'
+try busy-24-clocks fm.c 's/BUSY = 32 \* 6/BUSY = 24 * 6/'
+try busy-gets-old fm.c 's/^\t\tFM.busy = md.sound_clock;.*/\t\t;/'
+try sum-not-limited fm.c 's/return v < -256 ? -256 : v > 255 ? 255 : v;/return v;/'
+try sum-cut-behind-the-adding fm.c 's/v = sum(c, wire\[3\], 5);/v = sum(c, wire[3], 0) >> 5;/'
+try dac-without-the-middle fm.c 's/(FM.dac - 0x80) \* 2/FM.dac/'
+try left-and-right-exchanged fm.c 's/sides & 0x80)/sides \& 0x04)/;s/sides & 0x40)/sides \& 0x80)/;s/sides & 0x04)/sides \& 0x40)/'
+try off-after-a-reset fm.c 's/\.sides = 0xc0;/.sides = 0;/'

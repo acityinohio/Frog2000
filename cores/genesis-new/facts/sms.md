@@ -12,6 +12,17 @@ not described here, the inside of the sound chip in part 10 of `machine.md`; her
 | TMS | Texas Instruments, TMS9918A/9928A/9929A data manual, 1982 |
 | GO | Sega, Genesis Technical Overview 1.00 |
 | GS | Sega, Genesis Software Manual (two scans). "Add. 3, 4": addenda behind it, only in the first scan |
+| CV | Charles MacDonald, "Sega Master System VDP documentation", 2002-11-12, at SMS Power (report `web-sms.txt`, 2) |
+| CT | Charles MacDonald, "SMS/GG hardware notes", 2002-11-12 (`web-sms.txt`, 3, and `web-sms2.txt`) |
+| JS | Jason Starr, technical notes at SMS Power, 2001; he calls them unverified himself (`web-sms2.txt`, 7) |
+| SP | SMS Power, wiki pages "Port3E", "BIOSes", "InterruptVectors", "SN76489" (`web-sms.txt`, `web-sms2.txt`, `web-psg.txt`) |
+| KA | Kabuto, "Mega Drive hardware notes" 1.5: measured on a Genesis, in its mode 4 too |
+| EK | Eke, SpritesMind p=11687, 2010: his test program on a Genesis (`web-vdp-status.txt`) |
+| NE | Nemesis, SpritesMind p=35660, 2019: counters of the Genesis, "confirmed through hardware testing" (`web-video-timing.txt`) |
+| PR | Sik, Plutiedev, "VDP color ramp": voltages measured on consoles |
+
+The files whose names begin with `web-` are reports: somebody read the page and wrote down what it says. Boards of
+cartridges, files and save files are in `cartridges.md` now.
 
 "GG 24" is page 24, "TMS 2.3.1" a section. No source of an emulator was read. A file `sn76489.txt` lay beside these
 documents; it is the user manual of a software synthesizer that imitates the sound chip. Its first pages were opened
@@ -19,9 +30,12 @@ before that was clear. Nothing here is taken from it.
 
 Marks: **[b]** behaviour, what the machine does. **[r]** rule for programmers: the manual says "always" or "never" and
 does not say what happens otherwise. **[c]** calculated by us from facts beside it. **[?]** not sure, see 16 and 17.
-No mark in a table: behaviour. "Fact 6.14" is number 14 of section 6 (the facts count on through its parts), "part
-10.2" is a heading. Bits: 7 is the highest, also where TMS counts the other way round. Numbers with `$` are
-hexadecimal. "Dot" is one pixel, "row" is 8 lines of characters, lines of the picture count from 0.
+For facts that do not come from a maker's manual: **[m]** measured or seen on a console, and the source says so.
+**[w]** somebody who works with the hardware writes it, how he knows is not said: a belief, mostly a good one. Nothing
+in this sheet was read from a photograph of a chip. No mark in a table: behaviour. "Fact 6.14" is number 14 of section
+6 (the facts count on through its parts), "part 10.2" is a heading. Bits: 7 is the highest, also where TMS counts the
+other way round. Numbers with `$` are hexadecimal. "Dot" is one pixel, "row" is 8 lines of characters, lines of the
+picture count from 0.
 
 ## 1. The machines side by side
 
@@ -108,10 +122,31 @@ hexadecimal. "Dot" is one pixel, "row" is 8 lines of characters, lines of the pi
     cartridge, then the back slot. The first one with a good header is switched on and started at $0000. None: a
     message on the screen (MK 20, 22). The game cannot see the start ROM afterwards (MK 20).
 15. [b] The start ROM leaves the number of the slot at $C000 (GO 72 says it by naming what the Genesis does not do).
-    In which form is open; see Open 5.
+    In which form: fact 21.
 16. [b] The start ROM turns the four sound channels off with $9F $BF $DF $FF (MK 29), writes $A5 to port $3F (MK 26),
     chooses interrupt mode 1 (MK 5), and sets the registers of the picture chip: R0-R10 = $36 $A0 $FF $FF $FF $FF $FB
     $00 $00 $00 $FF (MK 18).
+
+17. [w] `$3E` on the later machines: bits 7 and 5 do nothing on a Master System 2, bits 7, 6 and 5 nothing on a Game
+    Gear. With start ROM and cartridge both on, a Master System 2 gives the AND of the two (CT, SP).
+18. [w] `$3E` bit 3 on a Game Gear: CT says that a start ROM of 1 KB lies at $0000-$03FF while the bit is 0, SP says
+    the opposite. The value $A8 that such a machine leaves (fact 22) has the bit 1, so CT is right [c]. Not all have
+    this ROM.
+19. [w] `$3E` bit 2 on a Master System 2: 1 makes $C0-$FF read $FF. On the first one the reads give the last byte of the
+    instruction (CT). On a Game Gear: $FF (CT), no effect (SP) [?]; nothing is taken as the safer one for a game that
+    writes there without thinking.
+
+### 2.4 State after the start ROM, for a machine that has none
+
+20. [w] Some games rely on what the start ROM leaves in memory and in the registers of the Z80 (CT). The converter that
+    plays Master System games on a Genesis sets SP and $C000 for some games; with which values is not said (SP).
+21. [w] The start ROM keeps the last value of port $3E at $C000, and games read it there before they write to the port
+    (CT, SP). This settles the form left open in fact 15.
+22. [w] This value is $AB on a Master System with the snail maze and on a Master System 2 with Alex Kidd, $A8 on a Game
+    Gear made by Majesco (CT). [c] $AB: only cartridge, work memory and pads are on. It is not the $A8 of fact 13; the
+    difference is in the bits 1-0, which mean nothing.
+23. The stack pointer that the start ROM leaves was in none of the documents. In C: $DFF0, where GG lets the stack begin
+    (fact 5).
 
 ## 3. Ports
 
@@ -127,10 +162,27 @@ hexadecimal. "Dot" is one pixel, "row" is 8 lines of characters, lines of the pi
 | $BF | status of the picture chip | commands | both | MK 12, GG 16 |
 | $DC, $DD | pads | - | both | MK 23, GG 7 |
 
-1. The manuals name only these addresses. GG 10 forbids "image" addresses [r], so there are copies. How the ports are
-   decoded, and what an unused port reads, is Open 7.
+1. The manuals name only these addresses. GG 10 forbids "image" addresses [r], so there are copies: facts 3 to 5.
 2. Only the lower 8 address lines count: all examples use `OUT (n),A` and `OTIR`, which put different values on the
    upper ones [c] (for instance MK 29, 33).
+
+3. [w] Only the address bits 7, 6 and 0 are decoded (CV, CT):
+
+| Port | Read, even | Read, odd | Write, even | Write, odd |
+|---|---|---|---|---|
+| $00-$3F | nothing | nothing | $3E | $3F |
+| $40-$7F | line counter | dot counter | sound chip | sound chip |
+| $80-$BF | data | status | data | commands |
+| $C0-$FF | $DC | $DD | nothing | nothing |
+
+   Games are known to use the copies $BD, $C0 and $C1 (CT).
+4. [w] "Nothing" reads $FF on a Master System 2 and a Game Gear; on the first Master System it is the last byte of the
+   instruction that reads (CT).
+5. [w] A Game Gear differs: $00-$06 are its own (part 12.2), reads of $07-$3F give $FF, and of $C0-$FF only $C0, $C1,
+   $DC and $DD answer, the others give $FF (CT).
+6. [w] The FM unit (YM2413) of Japanese machines: $F0 register, $F1 value, $F2 bit 0 shows that it is there; to read it,
+   bit 2 of $3E is set to 1 first (CT, SP). [c] A machine without it gives $FF there (facts 3, 4 and 2.19), whatever was
+   written; that is how a game finds out.
 
 ## 4. Picture chip: getting at it
 
@@ -147,8 +199,8 @@ hexadecimal. "Dot" is one pixel, "row" is 8 lines of characters, lines of the pi
    after any read or write of $BE (GG 17). An interrupt routine that reads the status between two bytes therefore
    breaks the command (MK 12, GG 17).
 3. [b] After each read or write of $BE the address goes up by 1 (MK 13, GG 18, TMS 2.1.3, 2.1.5). It has 14 bits (TMS
-   2.1.3), so [c] $3FFF is followed by 0; in the colour memory 31 (63) is followed by 0. On the TMS9918A writing a
-   register spoils the address (TMS 2.1.2, note); what it is afterwards is Open 6.
+   2.1.3), so [c] $3FFF is followed by 0; in the colour memory 31 (63) is followed by 0 (CV agrees). On the TMS9918A
+   writing a register spoils the address (TMS 2.1.2, note); fact 14.
 4. [b] Reading is one step ahead: setting a read address makes the chip fetch a byte at once; reading $BE gives the
    byte fetched before and starts the next fetch (TMS 2.1.5). TMS says this of its own chip; the waits that GG 18 asks
    for before the first read fit it. In C: command 00 does `next = vram[a++]`; a read gives `next`, then the same again.
@@ -166,20 +218,32 @@ hexadecimal. "Dot" is one pixel, "row" is 8 lines of characters, lines of the pi
 8. [b] Colours can be written at any time, but a write outside the vertical blanking shows as a flicker on the screen,
    also in the border and also with the display off (GG 20-21).
 
+12. [w] The first byte of a command changes the address at once: its lower 8 bits. The second one sets bits 13-8 and the
+    kind of access (CV). (The facts 9 to 11 are in part 4.1.)
+13. [w] The byte that waits to be read (fact 4): each write to $BE puts the written byte there too, whatever the kind of
+    access; each read refills it from the **video** memory, also after command 11. Only command 00 fetches one by itself
+    (CV).
+14. [w] Command 10 sets the address like the others do ([c] its lower 8 bits are the value), and a write to $BE after it
+    goes to the video memory (CV). [c] After command 00 a write goes to the address behind the given one, because the
+    fetch has moved it.
+15. [m] First Master System: a write to the colour memory while a line is shown can get lost. Not seen on a Game Gear or
+    Genesis (CV). For the video memory see Open 13.
+
 ### 4.1 Colour memory
 
 9. [b] Master System: one byte an entry, `00BBGGRR` (MK 10, 13). Address 0-15 the first palette, 16-31 the second (MK
    14).
 10. [b] Game Gear: two bytes an entry, 64 addresses. Even address: green in bits 7-4, red in bits 3-0. Odd address:
     blue in bits 3-0 (GG 20, 30). The even byte is only kept; both are stored together when the odd byte is written,
-    and an odd byte alone stores the even byte that was kept last (GG 20).
-11. The colour memory cannot be read (MK 10, GG 20). What a read of $BE gives after command 11 is Open 6.
+    and an odd byte alone stores the even byte that was kept last (GG 20). CV says the same, with an example: $FF to an
+    even address, then $0F to $21, gives $0FFF in entry 16.
+11. The colour memory cannot be read (MK 10, GG 20). What comes instead: fact 13.
 
 ## 5. Picture chip: registers
 
 Mode 4 needs R0 bit 2 = 1, R0 bit 1 = 1, R1 bits 4, 3, 2 = 0. The names M1 (R1 bit 4), M2 (R1 bit 3) and M3 (R0 bit 1)
 are on MK 30 and the same as in TMS 2.2.1-2.2.2. R0 bit 2 is the bit that the TMS9918A has not; that it alone chooses
-mode 4 is [c], see Open 9.
+mode 4 is said by CV too (fact 7).
 
 | Register | Bit | What | Source |
 |---|---|---|---|
@@ -196,7 +260,7 @@ mode 4 is [c], see Open 9.
 | | 5 | IE: interrupt at the end of the picture | MK 15, GG 21 |
 | | 4, 3, 2 | always 0 [r] (M1, M2, -) | MK 15, 30 |
 | | 1 | sprites 0: 8 x 8, 1: 8 x 16 | MK 15, GG 21 |
-| | 0 | "Mag" on MK 30, "always 0" on MK 15 and GG 21 [r] | Open 14 |
+| | 0 | sprites twice as large: fact 8.16. "Mag" on MK 30, "always 0" on MK 15 and GG 21 [r] | CV |
 | R2 | 3-1 | address bits 13-11 of the name table. Bits 7-4 and 0 are 1 [r] | MK 16, 30, GG 22 |
 | R3, R4 | | $FF [r] | MK 16, GG 22 |
 | R5 | 6-1 | address bits 13-8 of the sprite table. Bits 7 and 0 are 1 [r] | MK 16, GG 22 |
@@ -216,6 +280,20 @@ mode 4 is [c], see Open 9.
    until the line counter reads $B0 (GG 3). So the line counter must really reach $B0.
 5. [b] The display can be switched on and off at any time (GG 21). [c] Counters and interrupts go on while it is off.
    Hints: GG 21 names only the picture and the waits, and the start ROM has IE on with the display off (fact 2.16).
+
+6. [w] 224 and 240 lines (CV): the table of names is 32 x 32, bits 3-2 of R2 choose it: $0700, $1700, $2700, $3700. In
+   C: (R2 & $0C) << 10 | $700.
+7. [w] Later chips only (Master System 2, Game Gear). With R0 bit 2 and bit 1 both 1: R1 bit 4 alone gives 224 lines, R1
+   bit 3 alone 240, both or none 192 (CV). With R0 bit 1 = 0 the height is always 192; R1 bit 4 then gives an "invalid
+   text mode" (CV). [c] Beware of names: CV calls R0 bit 1 M2 and R1 bit 3 M3, TMS and MK the other way round. 240 lines
+   work only with 50 pictures a second; with 60 the picture has no border and rolls (CV). Games by Codemasters use 224
+   (JS).
+8. [w] The first chip takes some bits as masks of an address where later ones take no notice (CV): R2 bit 0 (fact
+   7.14); R5 bit 0 = 0: x and character of the sprites come from the lower 128 bytes of the table; R6 bits 1-0 = 0
+   clear bits of the number of a sprite's character ("8 and 6" in our report; [c] by the wiring of the TMS9918A they
+   would be 7 and 6); R3 and R4 bits 2-0 shall be 1 as well.
+9. [w] In a Game Gear R0 bits 5 and 0 do nothing, and bit 6 nothing as long as it is not playing a Master System game
+   (CV). [c] Its screen shows neither dots 0-7 nor lines 0-15, so it cannot be seen.
 
 ## 6. Time, counters, interrupts, status
 
@@ -243,8 +321,7 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
 
 3. [c] 60 Hz: 262 x 228 = 59736 processor cycles a picture, 59.92 pictures a second. After the picture 70 lines, 4.46
    ms; the manuals say 4.3 ms (GG 18, TMS 2.1.5).
-4. PAL processor clock: not in the documents for this machine. [c] The Genesis has 7.60 instead of 7.67 MHz (GO 73);
-   in the same ratio 3.579545 becomes 3.547 MHz. With 313 lines: 71364 cycles, 49.7 pictures a second. Needs a source.
+4. PAL processor clock: 3.546893 MHz (SP) [w]. [c] With 313 lines: 71364 cycles, 49.70 pictures a second.
 
 ### 6.2 Counters
 
@@ -254,28 +331,32 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
    33). [c] 148 + 23 = 171 steps, as it should be.
 7. [b] On the drawing of GG 33 the screen of the Game Gear is from $20 to $6F. [c] That is 80 steps = 160 dots, right.
    The screen starts at dot 48 of the picture, so dot 0 of the picture would be at $08 [?]. GO 36 has $00-$7F for the
-   picture of a Genesis with 32 columns, thus dot 0 at $00. Open 2.
+   picture of a Genesis with 32 columns, and CV for the Master System: fact 23. Taken: $00.
 8. [b] The line counter steps when the dot counter becomes $F4 (GG 33). So a "line" of the counter begins in the
    blanking before its picture part: 40 dots before dot 0 [c] if dot 0 is at $08 (24 dots if it is at $00).
 9. [b] The line before the first picture line is number 511, which reads as $FF (GG 24, 34). So the line counter jumps
    somewhere after the picture. The jump is on the drawing of GG 34, which the scan lost. [c] If there is one jump, it
    leaves out 512 - 262 = 250 numbers (199 with 313 lines): with J the last value read before it, the next line reads
-   (J - 5) and $FF, with 313 lines (J - 56) and $FF. So only J is missing: Open 1.
+   (J - 5) and $FF, with 313 lines (J - 56) and $FF. So only J is missing: fact 21.
 10. [b] The dot counter can be read usefully only after a special pulse (GG 33, an unclear sentence) [?]: the program
     does not see a running value but one that was caught. MK 25: the light gun catches the position. The line counter
     runs freely: GG 3 waits for a value in it. MK 25 says that the gun catches both. On the Genesis R0 bit 1 decides
-    whether a signal from outside stops both counters (GO 36); it is the bit that MK 15 and GG 21 always want as 1. See
-    part 10.4 and Open 12.
+    whether a signal from outside stops both counters (GO 36); it is the bit that MK 15 and GG 21 always want as 1.
+    Fact 22, part 10.4 and Open 12.
 
 ### 6.3 Interrupts
 
 11. [b] Two causes, one line to the Z80 (MK 5, GG 16): line = (F and IE) or (line request and IE1). It stays on until
     the status is read; a routine that does not read the status is called again at once (GG 16).
 12. [b] F, bit 7 of the status, is set at the end of the picture, whether or not IE is on (GG 16, TMS 2.3.1). The
-    moment: line counter $C0 = 192, dot counter $F4 (GG 34). [?] Both step at $F4, so this is where line 191 ends or
-    where line 192 ends. TMS 2.3.1 says: at the end of the last line of the picture, GG 16: when it is complete. That is
-    line 191. The Genesis has it like that too: the last line interrupt, then 14.7 microseconds later the one for the
-    end of the picture (GS Add. 3). Open 2.
+    moment: "generated by C0H (and F4H in the case of the H counter)" (GG 34). As the line counter steps at $F4, too,
+    this is where line 191 ends (the counter becomes $C0) or where line 192 ends (it becomes $C1). For line 191: TMS
+    2.3.1, "at the end of the last line"; GG 16, when the picture is complete; the prose of CV, "the line after"; and
+    a Genesis in mode 4, where EK saw F at $C0 and dot counter $02 ("not sure"). For line 192: the table of CV, which
+    names what the counter reads when F comes: $C1, $E1 and $F1 for 192, 224 and 240 lines [w]. Taken: $C1. It is the
+    only one that names a counter value for this chip, and it is a reading of GG 34, too. Then F never comes together
+    with the last line request, which comes at $C0 (fact 14); on the Genesis they are apart as well (GS Add. 3: 14.7
+    microseconds). Not quite settled: Open 2.
 13. [b] A line interrupt does not set F, that is how a routine tells the two apart (GG 16, MK 5).
 14. [b] Line interrupt, R10 (GG 24). There is a down counter. At dot counter $F4 of each line:
     - at the end of line 511 and of the lines 0-191: if it is 0, a request comes and it is loaded from R10; otherwise
@@ -283,15 +364,15 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
     - at the end of all other lines: it is loaded from R10, no request.
 
     In other words: it works at each $F4 after which the line counter stands at 0-192 [c]. So R10 = 0 gives a request on
-    each line, 1 on every second line. A new R10 counts only after the next request (MK 18, GG 24-25). Not said: whether
-    the request is also noted while IE1 is 0, as F is without IE. Open 2.
+    each line, 1 on every second line. A new R10 counts only after the next request (MK 18, GG 24-25). CV has the
+    same rule in other words: down on lines 0-192, loaded on 193-261, a request when it goes below 0 [w].
 15. [c] This rule, run as a program, gives the whole example of GG 24-25: with R10 = 11, 0, 92, 0 requests at the end
     of the lines 10, 22, 23, 24, 25, 118, 119. It also gives the note on MK 30 that $C1-$FF switch it off: $C0 = 192
     still comes once, at the end of line 191.
 16. MK 18 counts otherwise: R10 = 94 comes at the end of the 95th line (line 94), and $C0-$FF give none. That is one
     line later than the rule above, and against MK 30. Its table does not fit its own text either: none of its four
-    rows has the end of the 192nd line, where all four would have a request. We take GG, which has the worked example.
-    Open 2.
+    rows has the end of the 192nd line, where all four would have a request. We take GG, which has the worked example,
+    and CV agrees with it.
 17. [b] The Z80 jumps to $0038 (mode 1, the only one meant for these machines: MK 5, GG 3). Reading the status first,
     EI at the end.
 
@@ -302,14 +383,47 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
 | 7 F | end of the picture reached | GG 16, MK 5 |
 | 6 | a ninth sprite on a line of the picture. Set only while F is 0 | GG 16 |
 | 5 | two sprites touched | GG 16, MK 5 |
-| 4-0 | without meaning; what they read is not said (old modes: fact 9.9) | MK 5, GG 16 |
+| 4-0 | without meaning. The chip does not drive them, they read as garbage (CV). In C: 1, as everything that nobody drives in a later machine (fact 3.4). Old modes: fact 9.9 | MK 5, GG 16 |
 
 18. [b] Reading clears the three bits, takes back the interrupt of both kinds and resets the flip-flop of fact 4.2 (GG
     16-17, MK 5, 14). Without a read they stay set over many pictures (GG 16).
-19. [b] In the TMS9918A a read at the very moment when F is set can lose it (TMS 2.3). Whether it is so here is Open
-    2.
+19. [b] In the TMS9918A a read at the very moment when F is set can lose it (TMS 2.3). Whether it is so here is Open 2.
 20. [b] All three flags are taken over in the blanking at the end of a line (MK 31, first scan). So what the sprites do
     on line n can be read after line n [c]. In C: flags of line n at the $F4 that ends it, for line 191 before F is set.
+
+21. [w] What the line counter reads, line by line (CV). [c] All but the third give 262 and 313 values and fit fact 9:
+
+| Lines | 60 Hz | 50 Hz |
+|---|---|---|
+| 192 | $00-$DA, $D5-$FF | $00-$F2, $BA-$FF |
+| 224 | $00-$EA, $E5-$FF | $00-$FF, $00-$02, $CA-$FF |
+| 240 | $00-$FF, $00-$06: 263 values, one too many | $00-$FF, $00-$0A, $D2-$FF |
+
+    The Genesis has the same for 224 and 240 lines (KA, NE: measured). With 240 lines at 60 Hz it counts all 512 numbers
+    (KA), in our chip it is not clear. In C: 262 lines, thus to $05.
+22. [w] Port $7F gives a dot counter that was caught: at the moment when the TH pin of a socket changes, by a gun or by
+    port $3F. It stands still until the next change (CV). The line counter runs and can be read at any time (CV).
+23. [w] Dot counter and picture (CV): picture $00-$7F, right border 15 dots from $80, blanking 8 dots to $8B, sync 26
+    dots to $ED, blanking 2, colour burst 14, blanking 8 dots to $F9, left border 13 dots to $FF. The parts are those
+    of fact 2. So the line counter steps 12 steps = 24 dots = 16 processor cycles before dot 0. (On a Genesis with 32
+    columns the picture is $0C-$8B, NE: another chip.)
+24. [w] Lines at 50 Hz: 313, and at 60 Hz 262 (CV). Below and above the picture:
+
+| Lines | 60 Hz: lower border, blanking, sync, blanking, upper border | 50 Hz |
+|---|---|---|
+| 192 | 24, 3, 3, 13, 27 | 48, 3, 3, 13, 54 |
+| 224 | 8, 3, 3, 13, 11 | 32, 3, 3, 13, 38 |
+| 240 | none | 24, 3, 3, 13, 30 |
+
+25. [w] The request of the line counter is noted whether IE1 is on or not, and stays until the status is read. The
+    line to the Z80 is on as long as a request and its switch are both 1 (CV), so switching IE or IE1 on late gives
+    the interrupt at once [c].
+26. [w] A Genesis in mode 4 (EK, "not sure how accurate this description is"): the line counter runs, the dot counter
+    gives a fixed value, a line request comes at line counter $C0 and dot counter $F6 whatever R10 is, F at $C0 and
+    $02, reading the status takes F back. Not used here: our machine is not a Genesis.
+
+27. [w] What the Z80 reads from the bus when it takes an interrupt: $FF on a Master System 2, a Game Gear and a Genesis,
+    thus RST $38 in mode 0 too, and the table entry I, $FF in mode 2; anything on the first Master System (CT, SP).
 
 ## 7. Background in mode 4
 
@@ -336,7 +450,7 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
    Changes during the picture count for the next one. In C: at the $F4 that ends line 511.
 6. [b] R8, sideways: 1 moves the background one dot **to the right**, 255 one dot to the left, 256 dots around (GG
    24). MK 17 says "to the left" [?]. We take GG: it is later, and says both directions. So table column dot = (x -
-   R8) and 255. Open 3.
+   R8) and 255. CV agrees: the first column is 32 - R8 / 8.
 7. [b] R8 is taken over for each line at dot counter $F4, just before the line (GG 24-25). The line interrupt comes at
    the same moment, too late to change the line that follows at once: a value written in the routine after line n
    shows from line n+2 (GG 25: routine after line 23 writes 5, line 25 has it).
@@ -347,6 +461,17 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
 10. [b] R0 bit 5: dots 0-7 in the border colour, over background and sprites (MK 9, 15).
 11. [b] The 256 bytes after the table are free, the sprite table usually lies there. [c] With the table at $3800 these
     are $3F00-$3FFF, characters $1F8-$1FF; MK 7 says $1F0-$1F7, which is wrong.
+
+12. [w] If R8 is no multiple of 8, the left R8 mod 8 dots show no part of a character but the border colour, "and
+    sometimes" dots of sprite 0, by a rule that CV did not find. The 32 columns begin to the right of them. With R8
+    mod 8 = 7, one dot of the last column is left at the right edge (CV). In C: border colour, and sprites over it.
+13. [w] Fact 9 speaks of the columns 24 to 31 as they are drawn, not as they stand in the table (CV: "columns 24-31").
+    [c] With fact 12 they begin at dot 192 + R8 mod 8.
+14. [w] First chip only: R2 bit 0 = 0 clears bit 4 of the row, so the lower 8 rows show rows of the upper 16 once more.
+    Only the Japanese Y's needs it (CV). In C: with `cart.old_modes`, address and not $0400.
+15. [w] With 224 and 240 lines the table has 32 rows, and R9 goes round at 256 instead of 224 (CV).
+16. [w] A new R9 is kept, and taken over when the picture has ended; switching the display off (R1 bit 6) is no end
+    (CV). [c] The same as fact 5 for everything that is seen.
 
 ## 8. Sprites in mode 4
 
@@ -379,11 +504,25 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
     background.
 14. Sprites do not scroll (MK 8, GG 24).
 
+15. [w] The end mark y = $D0 counts only with 192 lines. With 224 and 240 it is an ordinary position (CV). CV writes
+    once that a Game Gear does not know the end mark; [c] GG 31 has it, so this can only mean its 224 lines.
+16. [w] R1 bit 0: sprites twice as wide and high, 16 x 16 or 16 x 32. On the first chip only the first four of a line
+    get wider, the others only higher. Later chips do it for all eight; the Genesis takes no notice of the bit (CV).
+17. [w] The sprites of a line are looked up while the line before is on its way, into a list of eight. The search ends
+    after 64 sprites, at the end mark, or when the list is full; one more is "too many", with whatever x and dots
+    (CV). KA found on a Genesis in mode 4 that the 64 y are read during the line and x and character around its end
+    [m].
+18. Display off (R1 bit 6 = 0): on a Genesis no sprite is looked at then (KA [m], mode 5). [c] So no flags; taken here.
+19. [w] "Two sprites touched": any two of the eight with a dot of colour other than 0 at one place (CV). [c] So those
+    that are not drawn because there are too many do not count, and the background does not matter. Whether places
+    left and right of the picture count is not said; TMS says yes for its own chip (fact 9.10). In C: no in mode 4. A
+    game would see a wrong touch between sprites that it has put away there, but can hardly need a right one.
+
 ## 9. The old modes of the TMS9918A
 
 1. The Mark III manual calls its chip an enlarged TMS9918A (MK 6), names M1, M2, M3 (MK 30), and allows only mode 4.
-   That the old modes work on the Master System and the Game Gear is not written anywhere here: Open 9. This is how
-   they are on the TMS9918A; the marks [b] in this section speak of that chip.
+   That the old modes work on the Master System and the Game Gear: facts 11 and 12. This is how they are on the
+   TMS9918A; the marks [b] in this section speak of that chip.
 
 | M1 (R1 bit 4) | M2 (R1 bit 3) | M3 (R0 bit 1) | Mode | Source |
 |---|---|---|---|---|
@@ -430,7 +569,13 @@ matters for colour 9 only). 0.30, 0.59, 0.11 are the usual shares of brightness 
 | 6 dark red 212,81,77 | 7 cyan 66,236,245 | 8 red 252,85,84 | 9 light red 255,121,120 | 10 dark yellow 212,192,84 |
 | 11 light yellow 230,205,128 | 12 dark green 33,175,59 | 13 magenta 201,92,186 | 14 gray 204,204,204 | 15 white 255,255,255 |
 
-What the Master System makes of them, with 2 bits a colour, is Open 9.
+11. [w] The old modes work on a Master System; it takes a fixed palette for them, not the colour memory (CV of the
+    Master System 2). Which colours is not said: Open 9. In C: those above, in steps of 1/15. Only one game is known
+    to use such a mode, F16 Fighter (JS).
+12. [w] A Game Gear takes entries 16-31 of its colour memory in the old modes (CV).
+13. [w] R0 bit 3 moves the sprites 8 dots to the left in the old modes, too (CV).
+14. [w] R0 bit 2 = 1 is mode 4, whatever the TMS bits are (CV); JS found by a test that it is no bit of the TMS modes
+    [m].
 
 ## 10. Pads, light gun, pause, reset, country
 
@@ -468,13 +613,13 @@ What the Master System makes of them, with 2 bits a colour, is Open 9.
 5. The table is [c] from three places that agree: gun (MK 24: bit 1 and bit 3), track ball (MK 26: bits 1, 3 direction
    and 5, 7 level) and its program (MK 37-38). The drawing on MK 31 has "TRIG" and "TH" the other way round; that
    would break Sega's own program. Which button pin it is (1 or 2) is not said. MK 31 writes "TRG" at button 1 in $DC
-   and $DD, which would make it button 1 [?]. Open 4.
+   and $DD, which would make it button 1 [?]. Fact 13.
 6. Usual value $FF; the start ROM writes $A5 (MK 24, 26).
 
 ### 10.3 Country
 
 7. [b] Game Gear: port $00 bit 6, 0 = Japan, 1 = other countries. Bit 5, 0 = NTSC, 1 = PAL (GG 4).
-8. Master System: no register is documented. The only tool is port $3F with bits 6 and 7 of $DD. Open 4.
+8. Master System: no register is documented. The only tool is port $3F with bits 6 and 7 of $DD: fact 14.
 
 ### 10.4 Light gun (MK 25, program MK 32-36)
 
@@ -493,6 +638,22 @@ What the Master System makes of them, with 2 bits a colour, is Open 9.
     microseconds before the first, 40 before the others. X grows to the right, Y grows upwards, 8 bits, going round.
     The buttons are where they are on a pad. The program negates the values, so what they count from is not clear. How
     the ball knows which step is the first is Open 20.
+
+### 10.6 From Charles MacDonald
+
+13. [w] The other pin of $3F is TR, and TR is **button 2** (bit 5 of $DC, bit 3 of $DD); button 1 is TL (CT). So bits 0
+    and 4 of $3F belong to button 2 of pad 1, bits 2 and 6 to that of pad 2.
+14. How a game finds out the country: both TH pins as outputs, levels by bits 7 and 5, and a look at bits 7 and 6 of
+    $DD. If they show what was written, the machine is one for export, otherwise Japanese [w]. [m] On a Genesis with a
+    switch for the country, TH and TR as outputs always read 0 when it stands on Japan (CT). In C: so on every
+    Japanese machine. (A Mark III cannot make TH an output at all: Sik, Plutiedev "Hardware issues" [w].)
+15. [w] Bit 5 of $DD reads 1, on the Genesis 0. Bit 4 (RESET) reads 1 on the Game Gear and the Genesis, which have no
+    such button (CT).
+16. [w] 3-D glasses, only for the card slot of the first Master System: one register at $FFF8, seen again to $FFFB;
+    bit 0 says which eye is dark. It can be read (CT). [c] As with fact 2.2 the work memory has the value anyway;
+    nothing to do in C.
+17. [w] Light gun: games make the screen white, wait for the bit of $DD, read $7E and $7F two or three times and drop
+    places outside of 256 x 192 (JS). JS has the bit in $DC; MK and CT have it in $DD.
 
 ## 11. Sound chip: ports only
 
@@ -513,7 +674,8 @@ What the Master System makes of them, with 2 bits a colour, is Open 9.
 4. [b] Each write to the noise register clears the shift register (GG 37: each time the register "changes"; whether a
    write of the same value counts is not said, `machine.md` 10.9 takes every write). Periodic noise is one step in 16,
    that is frequency / 16 (GG 38).
-5. [b] After power-on the Game Gear is silent (GG 35). The rest of the chip is in part 10 of `machine.md`.
+5. [b] After power-on the Game Gear is silent (GG 35); Sega's chips in all three machines start with volume off (SP)
+   [w]. The rest of the chip is in part 10 of `machine.md`.
 
 ## 12. What the Game Gear has more
 
@@ -556,6 +718,16 @@ What the Master System makes of them, with 2 bits a colour, is Open 9.
 7. [b] $06 works only for headphones. The loudspeaker is mono and plays all channels, also those that $06 has switched
    off (GG 11).
 
+8. [w] Ports $00 to $06 read $C0 $7F $FF $00 $FF $00 $FF after power on (CT). [c] That is START not pressed, not
+   Japan, 60 Hz; all pins inputs and 1; nothing to send; $FF received; no serial port at work.
+9. What the ports of the cable give with nothing plugged in is not said. In C, so that a game goes on as if it were
+   alone: an input pin is 1 (as in fact 8), an output pin has what was written, a byte is sent at once, none comes.
+10. [w] $06: a bit that is 1 lets the channel through, $FF all, $00 none (SP, GG 6; CT says once "1 = disabled", and
+    in the next sentence the same as SP).
+11. [w] With a Master System game the Game Gear shows the middle 240 dots of a line pressed into 160 (CV). With its own
+    games it is 160 x 144 with the lines 24-167. [c] With 224 lines, by the borders of fact 6.24, the same lines of the
+    screen are 40-183 of the picture. It is a machine with 262 lines; 240 lines do not work (CV).
+
 ## 13. The Genesis in this mode
 
 1. [b] Its picture chip knows mode IV and mode V (GO 12, GS "VDP 315-5313"); the four old modes are not named. R1 bit 2
@@ -575,7 +747,12 @@ What the Master System makes of them, with 2 bits a colour, is Open 9.
 7. [b] After power on the registers of the picture chip are 0 (GS Add. 4; the scan is broken here, but no other digit
    fits). [c] So the display is off, IE and IE1 are 0, R10 is 0, and mode 4 is not yet chosen (part 5): unlike after a
    start ROM (fact 2.16).
-8. The manuals do not have more about it than one page and this paragraph. Open 17.
+8. The manuals do not have more about it than one page and this paragraph.
+9. [m] KA in mode 4 on a Genesis: one background, no DMA as far as tried, registers above 10 keep their values. The
+   colours have two bits: `bb gg rr` lie where mode 5 has the upper two of its three.
+10. [m] Brightness of the four steps, 0 to 255 (PR): first Master System 0, 90, 173, 255, later ones 0, 89, 174, 255,
+    Genesis 0, 99, 162, 255. In C 0, 85, 170, 255.
+11. [w] The Genesis takes no notice of R1 bit 0 and of the old modes (CV). Its bit 5 of $DD is 0. The rest: Open 17.
 
 ## 14. What kind of file is it
 
@@ -592,7 +769,7 @@ What the Master System makes of them, with 2 bits a colour, is Open 9.
 
 2. The manual of the Game Gear has no page about a header.
 3. A Genesis file has `SEGA` at $100 (GO 84, GS "ROM Cartridge Data").
-4. What games really have there, how to tell Game Gear from Master System, and older files without a header: Open 10.
+4. What games really have there, sizes, sums, files without a header: `cartridges.md`, part 7.
 
 ## 15. One line in the simple version
 
@@ -601,11 +778,11 @@ Our summary of the facts above, the order in which the C version can do things. 
 1. Dot counter becomes $F4: line counter steps. The line n that begins now is 511, 0, 1, ...
 2. The line that just ended was 511 or 0-191: work the down counter (fact 6.14). Any other line: load it.
 3. The line that just ended was 0-191: put the flags of its sprites into the status, bit 6 only if F is 0 (fact 6.20).
-   Then, if n is 192: set F. n is 0: take over R9.
+   Then, if n is 193: set F (fact 6.12; with 224 and 240 lines 225 and 241). n is 0: take over R9 and the height.
 4. Take over R8 for line n.
 5. Interrupt line of the Z80 = (F and IE) or (request and IE1), also after each write of R0, R1 and each read of the
    status.
-6. 20 steps of the counter later (12 if dot 0 is at $00) line n is drawn, if it is 0-191, with the registers, colours
+6. 12 steps of the counter later (240 master clocks) line n is drawn, if it is 0-191, with the registers, colours
    and memory of this moment: border colour if the display is off; otherwise background, sprites, the left column.
 7. 228 processor cycles after step 1 it starts again.
 
@@ -613,16 +790,20 @@ Our summary of the facts above, the order in which the C version can do things. 
 
 | What | One says | The other says | Taken |
 |---|---|---|---|
-| R8 = 1 | MK 17: left | GG 24: right | right (Open 3) |
+| R8 = 1 | MK 17: left | GG 24, CV: right | right |
 | sprite on top | MK 9: higher number | GG 32-33, TMS 2.4: lower | lower |
-| line interrupt with R10 = n | MK 18: end of the (n+1)th line; $C0-$FF none | GG 24-25, MK 30: one line earlier; $C1-$FF none | GG (Open 2) |
-| `$FFFC` bit 4 | MK 39: write protection "?" | GG 8: work memory off | open (Open 11) |
+| line interrupt with R10 = n | MK 18: end of the (n+1)th line; $C0-$FF none | GG 24-25, MK 30: and CV: one line earlier; $C1-$FF none | GG |
+| `$FFFC` bit 4 | MK 39: write protection "?" | GG 8: work memory off; SMS Power: cartridge memory at $C000 | nothing: no game uses it (`cartridges.md` 8.15) |
 | 64 bytes in the sprite table | MK 9: use them | GG 31: do not | memory |
 | waits when writing registers | MK 12: as for memory | GG 16: none | none; early accesses are Open 13 |
 | address counts up by itself with reads and writes mixed | MK 13: no | GG 19: yes, with example | yes |
-| what the light gun catches | MK 25: both counters | GG 3: the line counter runs | dot counter only (Open 12) |
-| lines at 50 Hz | TMS: 313 | GO 15: 312 (Genesis) | 313 (Open 15) |
-| dot 0 of the picture | GG 33: $08 [c] | GO 36: $00 (Genesis) | open (Open 2) |
+| what the light gun catches | MK 25: both counters | GG 3, CV: the line counter runs | dot counter only |
+| lines at 50 Hz | TMS, CV, KA: 313 | GO 15: 312 (Genesis) | 313 |
+| dot 0 of the picture | GG 33: $08 [c] | CV: $00; GO 36: $00 (Genesis) | $00 |
+| end of the picture (F) | CV, table: line counter becomes $C1 | TMS 2.3.1, CV, prose: one line earlier | $C1 (fact 6.12, Open 2) |
+| bit of "two sprites touched" | MK, GG, TMS, CV: bit 5 | CV, part on sprites: bit 6 | 5 |
+| `$3E` bit 3 of a Game Gear | CT: 0 shows the start ROM | SP: 1 shows it | CT (fact 2.18) |
+| `$3E` bit 2 of a Game Gear | CT: pads off | SP: no effect | no effect (fact 2.19) |
 
 Mistakes in one document that the same document or a calculation puts right:
 
@@ -646,7 +827,9 @@ Mistakes in one document that the same document or a calculation puts right:
 ## 17. Digits that could not be made sure
 
 - GG 23-24, R10 after power on: "1", see fact 5.3.
-- GG 34, drawing of the line counter: lost in the scan. Only $C0, $F4 and "$FF is line 511" are in the text.
+- GG 34, drawing of the line counter: lost in the scan. Only $C0, $F4 and "$FF is line 511" are in the text. The numbers
+  are in fact 6.21 now.
+- CV, example for R8 in our report: "$1D gives column 2". 32 - $1D is 3; one digit is wrong, the rule is clear.
 - MK 41-43: drawings, only single words left. Nothing in them seems to go beyond the text.
 - TMS table 2-3: ".4" for the red difference of colour 4 read as .40, ",30" for colour 6 as .30, brightness of colour
   12 (.46 for one chip, .47 for the other) as .47.
@@ -659,91 +842,44 @@ Mistakes in one document that the same document or a calculation puts right:
 
 ## 18. Open
 
-Sorted by how much games depend on it; that order is our judgement. "Expected" is general knowledge, not from these
-documents: **each one needs a source** before it is relied on. Kind of source: P = Plutiedev, R = Sonic Retro, S =
-SpritesMind, M = SMS Power (measurements and test programs), all not read yet.
+The numbers are the old ones. Those that are missing were answered: 1 by fact 6.21, 3 by 7.6, 4 by 10.13 and 10.14, 6
+by 4.12 to 4.14, 7 by 3.3 to 3.5, 10 and 11 by `cartridges.md`, 15 by 6.4 and 6.24, 23 by 6.27, 24 by 13.10. "In C" says
+what the simple version does until somebody knows better. "Expected" is general knowledge, not from these documents.
 
 **Most games**
 
-1. **Where the line counter jumps** (the J of fact 6.9), for 192, 224 and 240 lines, 60 and 50 Hz. Expected for 192
-   lines: 60 Hz $00-$DA, then $D5-$FF; 50 Hz $00-$F2, then $BA-$FF. 224 lines: $00-$EA, $E5-$FF; and $00-$FF, $00-$02,
-   $CA-$FF. 240 lines at 50 Hz: $00-$FF, $00-$0A, $D2-$FF. [c] These give 262 and 313 lines and fit the rule of fact
-   6.9. 240 lines at 60 Hz: said to give no steady picture. M.
-2. **Exact moments inside a line**: when F is set (end of line 191 or 192: fact 6.12), the line request (fact 6.14
-   against MK 18) and whether it is noted while IE1 is 0, the two sprite flags (MK 31: at the end of the line), dot 0 of
-   the picture on the dot counter, what a read of the status in the same cycle does. Expected: GG's rule for R10, noted
-   also while IE1 is 0; dot 0 at $00, as GO 36 has it; the counter steps and both interrupts within a few dots of each
-   other. On the Genesis the two interrupts are 14.7 microseconds apart (GS Add. 3), [c] 53 cycles. M (test programs for
-   the picture chip), S.
-3. **Direction of R8.** Expected: right, as GG says. One look at any game settles it. M.
-4. **How a Master System game finds out the country.** Expected: it makes both TH pins outputs with port $3F, sets
-   them to 1 and to 0 ($F5, $55), and looks whether bits 7-6 of $DD follow. On a machine for export they do, on a
-   Japanese one they do not. What exactly a Japanese one, a Mark III, a Game Gear and a Genesis answer, and which
-   button the other pin of $3F is (part 10.2; expected: 2): M, R.
-5. **State at the start without a start ROM.** Contents of $C000 (expected: the last value written to port $3E), stack
-   pointer (expected near $DFF0), other registers, work and video memory, display on or off. Some games rely on it. M.
-6. **Details of $BE and $BF**: does a write to $BE also change the byte waiting to be read (expected: yes); do
-   commands 10 and 11 also set the address (TMS 2.1.2: 10 spoils it; expected: both put their 14 bits there), and does
-   11 fetch a byte; does a write to $BE after command 10 go to video memory (expected: yes); after command 00 does a
-   write go to the address given or to the one behind it (expected: behind it); does the first byte alone already
-   change the lower half of the address (expected: yes); what does a read after command 11 give (expected: video
-   memory). M.
-7. **Decoding of the ports** and what empty ones read. Expected: only address bits 7, 6 and 0 count. $00-$3F: even
-   $3E, odd $3F; $40-$7F: read even line, odd dot counter, write sound; $80-$BF: even data, odd commands; $C0-$FF:
-   even $DC, odd $DD. The Game Gear answers at $C0-$FF only at $DC, $DD (and $C0, $C1). Empty: $FF, or the last byte
-   on the bus on a Master System 1. Games are said to use such copies ($BD, $C0, $C1). M.
-8. **Sprites**: with 224 and 240 lines, where y counts as "from above" and whether the end mark still works
-   (expected: no); are sprites over 8 left out of the collision (expected: yes); do collisions count under the
-   background (expected: yes), in the hidden left column, at x beyond the edge; are flags set with the display off
-   (expected: no); when is the table of the next line read. M.
-9. **224 and 240 lines, and the old modes.** No manual here has a picture higher than 192 lines. Expected: with R0
-   bits 2 and 1 set, R1 bit 4 gives 224 lines and R1 bit 3 gives 240, only on later chips (Master System 2, Game Gear,
-   Genesis); the name table then has 32 rows, the scroll goes round at 256, and its address is (R2 & $0C) << 10 +
-   $700. The four old modes: expected on all Master Systems and the Game Gear, not on the Genesis, with fixed colours
-   of the chip. Which colours, what mixed mode bits do, and which entry of the colour memory a Game Gear uses: M. A
-   few games start in Graphics II.
-10. **Files.** Expected: upper 4 bits of the last header byte: 3 Master System Japan, 4 Master System other countries,
-    5, 6, 7 Game Gear (Japan, other countries, all); so $4x here is one case of several. Lower 4 bits: as in 14, and 1
-    = 512 KB, 2 = 1 MB. Sizes and sums are often wrong; many Japanese games have no header. Some files have 512 bytes
-    of a copier in front (size mod 1024 = 512). Over which bytes the sum goes (is the header in it?). M (lists of
-    games).
-11. **Cartridge memory and other bank schemes.** Sizes 8, 16, 32 KB and their copies in $8000-$BFFF; bit 4 of `$FFFC`
-    (expected: cartridge memory at $C000-$FFFF); which games have a battery, for the save file. Bank numbers beyond
-    the ROM (expected: the upper bits are ignored). Other makers: Codemasters (expected: registers at $0000, $4000,
-    $8000, start banks 0, 1, 0, a header of its own at $7FE0), Korean boards ($A000 and others), Game Gear games with
-    a serial memory. How to recognise them. M (list of boards by game).
+2. **Moment of F**: at the end of line 191 or 192 (fact 6.12), and what a read of the status in the same cycle does.
+   In C: 192, and the read sees it. A test program on a console could tell: wait for F with the interrupts off, then
+   read $7E.
+5. **Stack pointer after the start ROM** (fact 2.23), and what it leaves in work memory and the other registers. In C:
+   $DFF0, zeros. $C000 is answered (fact 2.21).
+8. **Sprites**: places beside the picture and the touch flag (fact 8.19); flags with the display off on this chip
+   (8.18).
+9. **Colours of the old modes** on a Master System (fact 9.11). Expected: colours with 2 bits each, near those of the
+   TMS9918A. Seen in one game.
 
 **Some games**
 
-12. **When the dot counter is caught.** Expected: only when TH changes, by a gun or by the program through port $3F;
-    between that, $7F keeps the old value; $7E is never caught. What R0 bit 1 = 0 changes (GO 36, for the Genesis). And
-    how far the gun's position is off. M.
-13. **Accesses that come too early** (fact 4.7): are they lost, late, or put at another address? The simple version
-    can let all of them pass. M.
-14. **Small things of the picture**: the first R8 mod 8 dots at the left (expected: border colour, not the wrapped
-    character); does R0 bit 7 lock columns of the screen or of the table (expected: of the screen), and what it does
-    with the half column; R1 bit 0, sprites twice as big (expected: works in mode 4, on the first chip only 4 of 8 in
-    width; not on the Genesis); bit 0 of R2 and R5 and bits 1-0 of R6 as 0 (expected: they mask address bits on the
-    first chip and do nothing on later ones; one Japanese game needs it). M.
-15. **50 Hz**: 312 or 313 lines, clock (expected 3.546893 MHz), borders. M.
-16. **Changes in the middle of a line**: from which dot do R0, R1, R2, R7 and the colours count? M, S.
-17. **Genesis in this mode**: clock of the Z80 (expected 3.58 MHz as in the Master System); what the pause button is
-    (expected: a button on the adapter); borders and line counter in mode 4; what R1 bit 7, always 1 for these games,
-    does there; sprite flags; is the YM2612 in reach; can port $3E switch anything; noise and volume of its sound chip;
-    how 2 bits of colour become 3. P, S, R.
-18. **FM sound of the Japanese machines**: ports (expected $F0, $F1, and $F2 to detect and choose it), can it sound
-    together with the other chip, is the pad port off meanwhile. Only if we want it. M; the chip itself is in the
-    Yamaha manual of the YM2413.
-19. **Game Gear with Master System games**: how the machine chooses (expected: a pin of the cartridge), how 256 x 192
-    gets onto 160 x 144, 6-bit colours, ports $00-$06 in that state, which Game Gear games need it. M.
+12. **Light gun**: how far the caught place is off (fact 10.11). What R0 bit 1 = 0 changes (GO 36, for the Genesis). The
+    gun is not there in C.
+13. **Accesses that come too early** (fact 4.7): lost, late, or put at another address? Only for colours on the first
+    chip something is known (fact 4.15). In C all of them work.
+14. **Dots of sprite 0 in the strip at the left** (fact 7.12): when? R5 bit 0 and R6 bits 1-0 on the first chip (fact
+    5.8): which bits, and does a game need it? In C they do nothing.
+16. **Changes in the middle of a line**: from which dot do R0, R1, R2, R7 and the colours count? In C: from the next
+    line. What happens when the height changes in the middle of the picture? In C: at the next top.
+17. **Genesis in this mode**: clock of the Z80 (expected 3.58 MHz as in the Master System); borders; what R1 bit 7,
+    always 1 for these games, does there; is the YM2612 in reach; volume of its sound chip. Not needed for the core,
+    which is a Master System 2 for these games.
+18. **FM unit of the Japanese machines**: can it sound together with the other chip, values of $F2 (fact 3.6)? The
+    chip itself is in the Yamaha manual of the YM2413. Not there in C.
+19. **Game Gear with Master System games**: how the machine chooses (expected: a pin of the cartridge), ports $00-$06 in
+    that state, which files need it. In C the name of the file decides.
 
 **Few games**
 
-20. Track ball: time after which it starts with the first nibble again; the paddle of the Japanese machines; the 3-D
-    glasses (expected: a write to $FFF8-$FFFB chooses the eye, so these are more than memory). M.
-21. Port $3E used by games: what the pads read when bit 2 is 1 (expected: $FF), what $C000 reads with bit 4 = 1. M.
-22. Game Gear ports with nothing connected: what $01, $03, $04, $05 give back, and whether a sent byte ever is
-    "ready". A single player needs only $00 and "nothing there". M.
-23. What the Z80 reads from the bus in interrupt modes 0 and 2 (expected $FF). M.
-24. Real brightness of the colours (MK 10 gives 0, 1/3, 2/3, 1), the picture of the Game Gear screen, stereo with both
-    sides off. M. A matter of taste more than of being right.
+20. Track ball: time after which it starts with the first nibble again; the paddle of the Japanese machines (only BMX
+    Trial cannot do without, JS). Not there in C.
+21. Port $3E: what $C000 reads with bit 4 = 1; the Game Gear and bit 2 (fact 2.19). In C neither does anything.
+22. Game Gear ports with nothing connected (fact 12.9). A single player needs only $00 and "nothing there".
+25. The line counter with 240 lines at 60 Hz (fact 6.21), one value more than lines.

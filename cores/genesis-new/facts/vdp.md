@@ -19,7 +19,19 @@ was read for it. Mode 4 (Master System, Game Gear) is not in here.
 | T | Texas Instruments, TMS9918A data manual |
 | U | Motorola, M68000 User's Manual |
 
-**Marks.** No mark: the document says it of the chip. **[rule]**: Sega tells programmers to do or avoid it; what the
+From people who tried it on consoles, read as text on 2026-12-31. They are cited by name; "SpritesMind" is the forum
+gendev.spritesmind.net, p the number of a post.
+
+| Name | Document |
+|---|---|
+| Kabuto | Kabuto of TiTAN, SEGA Mega Drive / Genesis hardware notes 1.5 (mirror on Plutiedev), with the chapter: what he measured in four years |
+| Plutiedev | Sik, pages of plutiedev.com, with the title of the page |
+| Eke, Nemesis, Mask of Destiny, TmEE (= Tiido), TascoDLX, Charles MacDonald, Orion_ | posts on SpritesMind |
+| Jorge Nuno, Miquel, Matt Grum, byuu | posts on SpritesMind: an oscilloscope on the video signal; bytes of a fill; decoding of addresses |
+| the timing tables of p=17697 | a post on SpritesMind, captures of a logic analyser of November 2012; the page does not show who wrote it |
+
+**Marks.** No mark: the document says it of the chip. **measured**: the writer saw it on a console. **belief**: somebody
+says it and not how he knows. **[rule]**: Sega tells programmers to do or avoid it; what the
 chip does otherwise is not said. **[calc]**: calculated or concluded here from other facts. **[?]**: the scans are not
 readable enough to be sure, or it is read out of a drawing. **[sister]**: said of the older chip of the Mark III or
 Game Gear (or of the TMS9918A), not of this one. A hint, no proof.
@@ -56,6 +68,16 @@ over. (O p.28-30, tables)
 of the present chip. (U table 3-1) So a byte write that the VDP takes as a word would be the byte twice [calc]. It
 fits 14.12. If it is so: open (18.13).
 
+1.7. What answers at the addresses that Sega forbids. The PSG is there when A4 of the address is 1; A8 to A15 do not
+count. (byuu, SpritesMind p=36194) **belief** `$C00018` and `$C0001C` are the chip's test registers: bits 11-8 written
+to the first choose one, the second is its value. (Plutiedev, VDP debug port) Kabuto **measured** what bits 5-14 of
+number 0 do. Reading them gives the word that the 68000 has fetched last, sometimes `$FFFF`. (Kabuto, the VDP ports)
+**measured** Nothing says what `$C0000A` - `$C0000F` give; expected: the counter, because A3 = 1 and A4 = 0 as at
+`$C00008`.
+
+1.8. Reading the PSG and writing to the counter stop the console for good. (byuu, SpritesMind p=36194) **belief**, not
+tried.
+
 ## 2. Control port, address and code
 
 2.1. A word whose top bits are `10` writes a register: (O p.20; column positions checked)
@@ -71,8 +93,8 @@ fits 14.12. If it is so: open (18.13).
 
 As one long: `cmd = (code & 3) << 30 | (addr & $3FFF) << 16 | (code >> 2) << 4 | addr >> 14`. [calc]
 
-2.3. So there is a state "first half seen" between the two words. Which events end it other than the second half: open
-(18.4). [sister] On the Game Gear the next byte is a first one after power on, after the second byte, after a read of
+2.3. So there is a state "first half seen" between the two words. Which events end it other than the second half,
+see 2.11. [sister] On the Game Gear the next byte is a first one after power on, after the second byte, after a read of
 the status, and after a read or write of the data port. (G p.17; the status also M p.12)
 
 2.4. The codes. (O p.20, 27; read from the column positions of the table, and the same in both places)
@@ -95,8 +117,30 @@ the status, and after a read or write of the data port. (G p.17; the status also
 does not matter: a word adds it once, a long twice. (O p.25, 28, 31, 32)
 
 2.8. All 16 bits of the address are used for VRAM. For CRAM the manual shows bits 6-0, for VSRAM bits 6-0. (O p.28,
-32, 33) Whether higher bits are ignored there, and that the address goes on at 0 after `$FFFF`, is not said: open
-(18.13).
+32, 33) Whether higher bits are ignored there, and that the address goes on at 0 after `$FFFF`, is not said:
+2.13.
+
+2.9. The control port is the address register itself, without a latch in front: a first word changes its lower half at
+once, the second one its upper half. A first word with `10` at the top is a register write and changes the lower half
+too; the chip then takes number and value from there, 2 dots later. The next word is a first one again. (Kabuto, the
+VDP ports) **measured** [calc] So it leaves address bits 13-0 as the lower 14 bits of the word, and `10` in code bits
+1, 0.
+
+2.10. "Setting a VDP register will unset the current address, so if you need to keep writing or reading video memory
+then you'll need to set the address again." (Plutiedev, VDP command reference) It follows from 2.9: no code of 2.4
+ends in `10`. [calc]
+
+2.11. After a first half the next word is the second half, whatever it is, unless the data port is used before.
+(Kabuto, the VDP ports) **measured** Reading the status does the same: "reading back from the control port cancels
+whatever was going on"; programs do it first of all. (Plutiedev, setting up the VDP) Nothing says that an interrupt or
+the counter does.
+
+2.12. What the bits of the code mean by themselves. Bit 0: write; bits 3-1: which memory; bit 4: "done", set by the
+chip; bit 5: DMA waits or runs; the control port changes it only while M1 is 1. (Nemesis, SpritesMind "VDP internals";
+he calls parts of it theory) **belief** What codes other than those of 2.4 do is in no document.
+
+2.13. The address goes on at once, also if the word still waits in the queue. (Kabuto, the VDP ports) **measured**
+With 64 KB of VRAM bit 16 has no effect on where a word goes, so after `$FFFF` comes 0. (Kabuto, 128 KB mode) [calc]
 
 ## 3. The three memories
 
@@ -134,8 +178,8 @@ read format)
 p.12). Both are right in a way: outside interlace mode 2 only 10 bits have an effect (8.7).
 
 3.8. Bit 0 of the address is not decoded for CRAM and VSRAM, but it counts in the addition. The manual says that
-writes to odd addresses have "side effects" and does not say which. (O p.32, 33) Whether the bytes are swapped there:
-open (18.13).
+writes to odd addresses have "side effects" and does not say which. (O p.32, 33) The bytes are not swapped
+there: 3.13.
 
 3.9. The unused bits of a word read from CRAM or VSRAM have no given value. (O p.32, 33)
 
@@ -146,6 +190,20 @@ next word.
 
 3.11. All tables but the patterns can lie anywhere their base registers allow, and can overlap. Patterns of planes and
 sprites always start at VRAM 0. (O p.79)
+
+3.12. VSRAM has 40 words in most consoles, and 64 from model 2 VA4 on. (Plutiedev, hardware issues) **belief** Where
+there are 40, a read from `$50` on gives what the picture side has just fetched there, not word 0. (Nemesis,
+SpritesMind "VDP internals") **belief**; he says that he could confirm all but this.
+
+3.13. CRAM and VSRAM do not look at bit 0 of the address, so nothing is swapped there. (Nemesis, "VDP internals")
+**belief**
+
+3.14. The unused bits of a word read from CRAM or VSRAM are those of the word that was written to the queue four words
+ago: the place in the queue that comes next. (Nemesis, "VDP internals", from his test program) **belief**
+
+3.15. A read of VRAM takes the lower byte first, then the upper one, in two accesses. (Nemesis, "VDP internals")
+**belief** With an odd address the word is said to be there after the first of them, so that the upper byte is still
+that of the read before; he calls it a fault of the chip. **belief** 3.4 says nothing of it.
 
 ## 4. Registers
 
@@ -233,12 +291,30 @@ even the change between mode 4 and mode 5 (O p.22). When a new value counts: 7.6
 | 1 | DMA | a DMA is running |
 | 0 | PAL | PAL machine (0: NTSC) |
 
-5.2. What clears F, SOVR and C is not said for this chip: open (18.2, 18.7). [sister] On the TMS9918A and the Mark
+5.2. What clears F, SOVR and C is not in Sega's papers: 5.4, 10.23. [sister] On the TMS9918A and the Mark
 III, reading the status clears the frame flag, the sprite flags and the interrupt. (T 2.3; G p.16; M p.5, 14) F also
 comes when its interrupt is switched off; the interrupt is there as long as F and the switch are both 1. (T 2.3.1; G
 p.16) The flag for too many sprites is only set while F is 0. (T 2.3.3; G p.16)
 
 5.3. A program may wait for blanking with the VB bit instead of the interrupt. (A3 part 4)
+
+5.4. F is set by the frame interrupt, whether it is switched on or not, and goes only when the 68000 takes that
+interrupt. Reading the status, switching the interrupt off, or a new picture do not clear it. (Eke, SpritesMind
+p=11687) **measured**, his test program for a cartridge that he ran on a console. In the interrupt program it reads 0
+already. (Nemesis, p=8202) **measured** The first post of p=11081 says that a read clears it; its writer only
+describes how he understands it.
+
+5.5. VB is set when V goes from `$DF` to `$E0` (V30: `$EF` to `$F0`) and cleared when it goes from `$1FE` to `$1FF`,
+so in the last line it is 0. HB: 6.12. (Kabuto, H/V counter values, from SpritesMind t=768; the tables of p=17697)
+**measured** HB goes on in vertical blanking. (Eke, p=37032, with a flash cartridge) **measured**
+
+5.6. With DISP = 0 VB is always 1. (Eke, p=37032) **belief** The counters go on. (the same) **belief**
+
+5.7. Bits 15-10 are not driven: they keep what was on the bus, mostly the upper bits of the next instruction,
+sometimes 1. (Kabuto, the VDP ports) **measured**
+
+5.8. EMPT is not changed by setting up a read or by the data of a read. (Nemesis, "VDP internals") **belief** FULL: 4
+words wait. (p=11081) **belief**
 
 ## 6. Lines, clocks and counters
 
@@ -254,7 +330,7 @@ p.14; S p.8)
 | PAL, V30 | 312 | 240 | 82 | 72 |
 
 With one wrong number in these rows the 312 is not safe either. [sister] The PAL chip of TI has 313 lines. (T 3.6.2)
-Open: 18.3.
+It is 313 (6.14).
 
 6.3. 68000 clock: NTSC 7.67 MHz, PAL 7.60 MHz. (O p.72)
 
@@ -266,7 +342,7 @@ from one crystal, the 68000 has 228 * 15 / 7 = 488.57 clocks in a line. [calc, t
 With the same number a PAL line at 7.60 MHz takes 64.3 us, a frame of 312 lines has 49.9 Hz. [calc]
 
 6.6. Dot clock [calc]: H32 5.369 MHz (from 6.5). H40 6.71 MHz, 5/4 of it, from the waiting times of 13.4 if both stand
-for 32 dots. How many dots an H40 line has, blanking included, is not in the documents: open (18.3).
+for 32 dots. How many dots an H40 line has: 420 (6.11).
 
 6.7. The counter word at `$C00008`. High byte: V counter. Low byte: H counter without its lowest bit, so one step is
 two dots. (O p.21, 35)
@@ -277,19 +353,75 @@ two dots. (O p.21, 35)
 | interlace | V7-V1, then V8 in bit 0 | H8-H1 |
 
 In the picture V goes `$00`-`$DF` (V28) or `$00`-`$EF` (V30), H `$00`-`$7F` (H32) or `$00`-`$9F` (H40). (O p.35) The
-row "interlace" is printed without saying if it is mode 1, mode 2 or both: open (18.15).
+row "interlace" is printed without saying if it is mode 1, mode 2 or both: 6.15.
 
 6.8. M3 = 1 makes the counter keep its value when the input HL (light gun, modem) goes high; the same signal can raise
 the level 2 interrupt. (O p.17, 35) With M3 = 0 HL does not stop it. (O p.35) The register list says shorter that M3 =
-1 stops the counter. (O p.22) Whether it already stands before HL comes: open (18.16). HL comes from the pin TH of a
+1 stops the counter. (O p.22) It already stands before HL comes: 6.16. HL comes from the pin TH of a
 control port and is let through by bit 7 of the port's control register. (O p.75; O p.73 drawing [?]; more in
 `machine.md`)
 
-6.9. [rule] The V counter is not to be trusted in vertical blanking. (O p.35) Its values there: open (18.3).
+6.9. [rule] The V counter is not to be trusted in vertical blanking. (O p.35) Its values there: 6.14.
 
 6.10. [sister] Game Gear: H counts `$00`-`$93`, then `$E9`-`$FF` (171 steps); both counters have 9 bits inside; V
 steps and the line interrupt comes when H is `$F4`. (G p.33) The number of steps may be used as a hint for H32. The
 place `$F4` must not: see 7.5.
+
+6.11. The H counter has 9 bits inside and goes up by 1 with each dot; the port shows bits 8-1. (Nemesis, SpritesMind
+p=35660) **measured** In H40 the last step of the port before the jump and the first one after it have one dot each.
+
+| | Counts | Dots | On the port |
+|---|---|---|---|
+| H32 | `$000`-`$127`, `$1D2`-`$1FF` | 342 | `$00`-`$93`, `$E9`-`$FF` |
+| H40 | `$000`-`$16C`, `$1C9`-`$1FF` | 420 | `$00`-`$B6`, `$E4`-`$FF` |
+
+6.12. The events of a line. The counts are those at which each begins. (Nemesis, p=35660, "confirmed through hardware
+testing"; the tables of p=17697; Kabuto, H/V counter values) **measured** The clocks are counted from the step of V.
+[calc]
+
+| | H32 | Dot | Clock | H40 | Dot | Clock |
+|---|---|---|---|---|---|---|
+| V steps, line interrupt | `$10A` | 0 | 0 | `$14A` | 0 | 0 |
+| right edge of the picture | `$118` | 14 | 140 | `$15A` | 16 | 128 |
+| HB set | `$126` | 28 | 280 | `$166` | 28 | 224 |
+| sync begins | `$1D9` | 37 | 370 | `$1CD` | 39 | 312 |
+| sync ends | `$1F3` | 63 | 630 | `$1ED` | 71 | 626 |
+| frame interrupt, in line 224 (240) | `$001` | 77 | 770 | `$001` | 91 | 788 |
+| HB cleared | `$00A` | 86 | 860 | `$00B` | 101 | 868 |
+| left edge of the picture | `$018` | 100 | 1000 | `$01A` | 116 | 988 |
+
+So it is 788 clocks, 14.68 us, from the last line interrupt to the frame interrupt in H40: the 14.7 us of Sega (7.5).
+[calc] Not all agree by a dot or two: Eke (p=11687) has the line interrupt one step of the port after V and the frame
+interrupt at `$02`; Kabuto F at `$002` and the end of HB in H40 at `$00C`; the tables have half dots for HB in H40.
+
+6.13. A line has 3420 clocks of the crystal in both widths, a dot 10 of them in H32 and 8 in H40. In the sync of H40
+the clock is slower: a half dot takes 5 instead of 4, but not all: from count `$1CD` on it is four times 15 slow
+halves and 2 fast ones. That makes 332 clocks for 34 dots; all others are fast. (Nemesis, p=35660, his table of the
+sync, there with 314 clocks for the 32 dots of the sync and 10 for the first dot after it) **measured** Kabuto: about
+32 dots slower, from 10 dots after the last one of the picture's border. Jorge Nuno (p=7843) with an oscilloscope:
+about 313 clocks.
+
+6.14. Lines and the V counter, 9 bits inside. (Nemesis, p=35660; Kabuto, H/V counter values) **measured**
+
+| | Lines | Counts | V on the port jumps |
+|---|---|---|---|
+| NTSC, V28 | 262 | `$000`-`$0EA`, `$1E5`-`$1FF` | `$EA` to `$E5` |
+| PAL, V28 | 313 | `$000`-`$102`, `$1CA`-`$1FF` | `$02` to `$CA` |
+| PAL, V30 | 313 | `$000`-`$10A`, `$1D2`-`$1FF` | `$0A` to `$D2` |
+| NTSC, V30 | 512 | `$000`-`$1FF`, no sync: the picture rolls | - |
+
+So Sega's 312 is wrong. The last line is `$1FF`: the chip works through it like one of the picture, but does not show it
+(10.22). The lines from the end of the picture to the one before it are 37, 88 or 72. [calc; Eke has the same]
+
+6.15. With interlace the port shows V differently: mode 1 has V8 in bit 0 and V7-V1 above it, mode 2 has V7 in bit 0
+and V6-V0 in bits 7-1. (Nemesis, p=35660) **measured** So the row "interlace" of 6.7 is mode 1.
+
+6.16. M3 = 1: the port gives one value, that of the moment at which M3 was set. If HL falls meanwhile, it takes the
+value of that moment. (Eke, p=11687, his test 1; the beginning of Sunset Riders needs it) **measured** So 6.8 is
+answered: it stands at once.
+
+6.17. A read of the counter can catch it while it changes: about one in 100 mixes old and new bits. (Nemesis, p=35660,
+the number from memory) **measured**
 
 ## 7. Interrupts
 
@@ -321,7 +453,7 @@ used only after the next event, unless it is written in blanking. (also M p.18) 
 first event is one line earlier: with N = 11 after line 10 (G p.24). The Mark III manual has it after line N (M p.18).
 The Genesis cannot do it like the Game Gear: with N = 0 the event No. 224 would then be at the end of line 222, and the
 frame interrupt could not follow 14.7 us later (7.5). [calc, if Sega counts from the first event of a picture] Whether
-the Genesis counts in the line after the picture instead: open (18.10).
+the Genesis counts in the line after the picture instead: it does (7.12).
 
 7.5. With N = 0 the line interrupts are 63.7 us apart, and No. 224 of a V28 picture comes 14.7 us before the frame
 interrupt. (A3 part 2) So No. 224 is the end of line 223, No. 1 the end of line 0. [calc] 14.7 us are about 113 clocks
@@ -350,6 +482,23 @@ sets it again, and then the 224th counts. (A3 part 2, solution A [?], one word u
 
 7.10. A frame interrupt that comes while a DMA holds the 68000 waits; more than one of them are not counted. (X section
 4.1: a DMA longer than a frame loses one)
+
+7.11. When the 68000 takes an interrupt, the chip clears the flag of the level that it asks for at this moment, and
+then asks for the other one if that still waits. (Eke, p=11687; also with both waiting) **measured** It asks only for
+sources that are switched on, so this is 7.7 without those that are off. [calc]
+
+7.12. The line counter goes down at the end of each of the lines 0 to 224 (V30: 240), both included, and is loaded
+from register 10 when it runs out and in the other lines. (Eke, p=11687, "from line 0 through $E0") **measured** So
+with N = 0 there are 225 events, the last one after the frame interrupt; No. 224 comes at the step from 223 to 224, as
+7.5 has it. [calc] [sister] The same with 193 lines: Charles MacDonald on the Master System (`sms.md`). His words
+leave room for a second reading, in which the first event is one line earlier; that one does not fit No. 224 of 7.5.
+
+7.13. The interrupt line of the Z80 goes down together with F, and up again a line later, whatever the Z80 does. (Eke,
+p=11687, "needs to be confirmed") **belief** It fits 15.1.
+
+7.14. Both flags are set whether their interrupt is switched on or not, and stay until they are taken. A flag that
+waits gives the interrupt as soon as it is switched on. (Eke, p=11687, tests 4 to 8) **measured** DISP changes nothing
+about it. (the same) **measured**
 
 ## 8. Planes and scrolling
 
@@ -398,8 +547,33 @@ for this chip it follows from the 10 bits and the smaller sizes. [calc]
     row   = y & 7, or 7 - (y & 7) with bit 12;   column = x & 7, or 7 - (x & 7) with bit 11
     dot   = half byte "column" of the 4 bytes at 32 * (entry & $7FF) + 4 * row
 
-In the 2-cell mode vscroll belongs to the pair `X >> 4`. That is safe while hscroll is a multiple of 16; else open
-(18.8).
+In the 2-cell mode vscroll belongs to the pair `X >> 4` while hscroll is a multiple of 16; for other values see 8.13.
+
+8.11. HSCR LSCR = 0 1: the first eight pairs of the table again and again, so the pair lies at `4 * (L & 7)`.
+(Plutiedev, VDP registers: "scroll eight lines, then repeat") **belief**
+
+8.12. Only the lowest 8 bits of the line number count for the table of 8.5. (Kabuto, V28/V30 tricks) **measured**
+
+8.13. How a line is fetched. First one access for the horizontal scroll of both planes. Then, 21 times in H40 and 17
+times in H32, one access for two entries of A, two for their dots, and the same for B. The first of these pairs of
+cells is column -1: it lies left of the picture. (Kabuto, memory access pattern and border; the 34 reads of entries in
+a line of H32 also Mask of Destiny, SpritesMind p=17583, with a logic analyser) **measured** With `f = hscroll & 15`
+pair n is shown at the dots `16n + f` to `16n + f + 15`, n from -1 on; of pair -1 the last f dots are seen. [calc] So
+in the 2-cell mode the words `2n` and `2n + 1` of VSRAM belong to these dots, and not to `X >> 4`. [calc]
+
+8.14. The value for column -1 in the 2-cell mode: in H40 word 38 AND word 39 of VSRAM (`$4C`, `$4E`), the same for A
+and B; in H32 0, so there it cannot be scrolled. The horizontal mode does not matter. (Eke, SpritesMind p=11741)
+**measured** on a Mega Drive 2 with the chip 315-5660 only. Plutiedev (hardware issues) says that it is "garbage in
+earlier hardware and a copy of column 0" from model 2 VA4 on, whose VSRAM has 64 words. **belief** So consoles differ
+here.
+
+8.15. The horizontal scroll is read once in each line, before the picture. With DISP = 0 at that moment the value of the
+line before stays. (Kabuto, disable display) **measured** VSRAM is read for each pair of cells as it is fetched, for
+40 cells also in H32, and in every line, also with DISP = 0. (Nemesis, SpritesMind "VDP internals"; he does not say
+how he knows) **belief**
+
+8.16. Plane sizes that are not in 8.1 "will not work as expected". (Plutiedev, VDP registers) What they give: open
+(18.12).
 
 ## 9. Window
 
@@ -414,7 +588,7 @@ from v to the bottom. WVP is 0-28 or 0-30. (O p.56)
 
 9.4. With both registers set, the window is everything that at least one of the two covers. (O p.57, 58 [?]) That is how
 the four drawings seem to be meant. They are not readable, and their captions alone do not say if "one of the two" or
-"both": open (18.12).
+"both"; but 9.7 says the same.
 
 9.5. Table: entries as in 8.3, patterns and priority as for plane A. (O p.59) Rows are 32 words in H32 and 64 words in
 H40, where columns 40-63 are not shown. Entry for screen cell (column, row): `base + 2 * (row * 32 or 64 + column)`.
@@ -423,6 +597,17 @@ H40, where columns 40-63 are not shown. Entry for screen cell (column, row): `ba
 9.6. A fault of the chip: with the window at the left and plane A scrolled sideways, the 2 cells of plane A right of
 the border are wrong. Not with vertical scrolling only, and not with the window at the right. (O p.59) What is shown
 there: open (18.12).
+
+9.7. The two dividing lines cut the screen into four parts; plane A is shown in one of them and the window in the other
+three. (Plutiedev, FAQ) **belief** This is the "at least one of the two" of 9.4.
+
+9.8. In its area the window stands for plane A also where its dots are transparent: B or the backdrop is seen there,
+never A. (Plutiedev, FAQ; O p.59) **belief** For shadow its priority bit counts as that of A. (Kabuto calls both one
+plane.)
+
+9.9. Why 9.6 happens. The window has no access of its own in a line; it uses those of plane A (8.13). The pair of A that
+reaches f dots over the border would have been fetched in the last place of the window. So the wrong part should be f =
+`hscroll & 15` dots wide, at most 15. [calc]
 
 ## 10. Sprites
 
@@ -445,7 +630,7 @@ The other bits are free for the program. (S2 p.56)
 digits checked [calc])
 
 10.3. Cells of a sprite are numbered down first, then to the right: cell (column, row) has pattern `number + column *
-height + row`. (O p.64) How it is with a swapped sprite is a drawing that is not readable (S p.55): open (18.6).
+height + row`. (O p.64) A swapped sprite: 10.12.
 
 10.4. Order: sprite 0 is first and lies in front; its link names the second, and so on. Link 0 ends the list. Sprites
 that no link leads to are not shown. (S p.58; O p.63) [rule] A link of 64 (H32) or 80 (H40) and more, or a list
@@ -467,8 +652,8 @@ whole and the 11th has 16 dots. (S p.57; the manual writes H40 there, but only t
 With sprites of 4 cells 8 are shown in H32 and 10 in H40. (S p.57)
 
 10.8. X = 0 is special: a sprite with X = 0 hides all sprites after it in the list, in the lines that it covers. (S
-p.53, 54) In the drawing a sprite with other X comes before it in the list and stays visible. (S p.54) If it needs
-such a sprite before it: open (18.5).
+p.53, 54) In the drawing a sprite with other X comes before it in the list and stays visible. (S p.54) It needs such a
+sprite before it: 10.19.
 
 10.9. SOVR and C of the status: 5.1.
 
@@ -484,8 +669,69 @@ line; no interlace mode 2.
     pattern = number + (dx >> 3) * h + (dy >> 3)
     dot     = half byte "dx & 7" of the 4 bytes at 32 * pattern + 4 * (dy & 7)
 
-Swapped sprites: open (18.6). Whether a sprite near 511 comes back in at 0, and what the pattern number does after 2047:
-not said, open (18.7).
+Swapped sprites: 10.12. The ends of X, Y and the pattern number: 10.13.
+
+10.12. Bit 11 and bit 12 turn the whole sprite and not each cell; X and Y stay the upper left corner. (Plutiedev,
+sprite table) **belief** The rows of cells of a sprite that is upside down: 1 0 with two of them, 2 1 0 with three, 3
+2 1 0 with four. (Tiido, in Kabuto, phase 2; Kabuto did not try it) **belief** So in 10.11 take `8 * w - 1 - dx` and
+`8 * h - 1 - dy`. [calc] Plutiedev has the size bits as in 10.1: bits 3-2 of the upper byte are the width, bits 1-0
+the height.
+
+10.13. X and Y have 9 bits and wrap after 511 (Plutiedev, sprite table); X = 512 is as 0, 513 is not (Orion_,
+SpritesMind p=30887, saw it; which console he does not say). A sprite of 32 dots at X = 511 ends at 542, which is 30
+and still left of the picture: so no sprite comes in at the other side. [calc] The chip keeps the place of a row of
+dots as 14 bits (Kabuto, phase 2), a row has 4 bytes, so the pattern number goes on at 0 after 2047. [calc]
+
+10.14. The chip has an own copy of the first two words of each sprite (Y, size, link). It changes only when something is
+written to VRAM where the table lies by the present register 5; register 5 alone changes nothing. X and the pattern
+always come from VRAM, from the table where it is now. (Kabuto, precise details of sprite rendering) **measured**
+Castlevania Bloodlines and Dragon's Castle need this. (Plutiedev, sprites; Nemesis, SpritesMind "VDP internals") In
+H40 A9 of the table is ignored, in H32 it counts. (Kabuto, sprites beyond 80) **measured**
+
+10.15. First step, about two lines before: the chip follows the links through its own copy, from sprite 0, at most 80
+steps (H32: 64), one a dot, and notes the first 20 (H32: 16) whose lines fit. Link 0 ends it. A list that goes in a
+circle is simply walked on. (Kabuto, phase 1) **measured** in H40. The end after 64 and 80 also: Nemesis, his test 9
+(SpritesMind, Mickey Mania thread).
+
+10.16. Second step, during the line before: X and pattern of these sprites are read. (Kabuto, phase 2) **measured** In
+H32 there are 16 such reads in a line (Mask of Destiny, p=17583) **measured**, in H40 20 (Kabuto, memory access
+pattern) **measured**.
+
+10.17. Third step, in the blanking right before the line: the dots of 40 cells (H32: 32) are fetched and put into a
+buffer of one line. That is the limit of 320 (256) dots: it counts cells, so a sprite is cut between two cells. It
+does not matter where X lies: cells beside the picture and those of a sprite with X = 0 count too. (Kabuto, phase 3
+and memory access pattern **measured**; Nemesis, tests 2 and 3; TascoDLX, p=12328, saw sprites with X = 0 use up 160
+dots) Which cells of a swapped sprite are left when it is cut is not said; S p.57 says "from its left end" (10.7).
+
+10.18. In the buffer only a dot with code 0 is written over, so the first sprite of the list wins (10.10). A dot has 7
+bits: code, palette, priority. The buffer is emptied as it is shown. (Kabuto, phases 3 and 4) **measured**
+
+10.19. X = 0. The chip looks at the sprites in the order of the third step. If one has X = 0 and the one looked at
+before it had another X, no dot of a sprite is written any more in this line; the cells are fetched and counted all
+the same. "Before it" goes on from line to line. If the cells of a line are not all used up, the chip looks at empty
+places that act as X = 0. So: (Kabuto, phase 3) **measured** in H40, he did not try H32
+- a sprite with X = 0 behind one with another X hides itself and all that follow;
+- one with X = 0 at the start of the list of a line hides nothing, but if in the line before all 40 cells were used and
+  the last one belonged to a sprite with another X, it does. Two with X = 0 in a row do not hide on their own.
+
+The same in other words: TmEE (SpritesMind p=30887), and tests 5 and 6 of Nemesis' program, which speak of too many
+dots in the line before. By Kabuto exactly 320 dots are enough. Test 3: sprites with X = 0 count in the dots.
+
+10.20. Links that lead out of the table (from 80, H32: from 64). Nemesis' test 9: the list ends there. Kabuto: from 80
+on the chip takes what is left of the sprite before, with bits falling off, and jumps back to others "more or less
+randomly" **measured**. Tiido, in Kabuto: in H32 the old copies 64-79 from H40 are still walked, with X and pattern of
+0-15. They do not agree, and only the first can be used as a rule.
+
+10.21. With DISP = 0 no sprites are looked for (first step) and no cells fetched (third step); the buffer is neither
+shown nor emptied. (Kabuto, disable display) **measured** So after DISP goes on, the first line has no sprites:
+Charles MacDonald (SpritesMind p=37032) says it of Power Instinct and Sonic 2. **belief**
+
+10.22. The line before the first one is worked through like a line of the picture, but not shown, so that line 0 has its
+sprites. In the blanking before it the cells of line 224 are fetched, only 36 of them. (Kabuto, topmost raster line)
+**measured**
+
+10.23. SOVR and C stay until the status is read. (SpritesMind p=11081, first post) **belief**, and so on the sister
+chips (5.2). When SOVR and C are set, and whether too many dots set SOVR: open (18.7).
 
 ## 11. Which dot wins, and colours
 
@@ -506,10 +752,39 @@ as fast as in vertical blanking. (O p.45)
 - These two work on what has a lower place than the sprite dot (11.1).
 - Every other sprite dot is an ordinary dot and shows its colour. (O p.67: palettes 0-2 with all codes, palette 3 with
   codes 0-13; the heading there says palettes 0-3, that must be a slip [calc]) Whether that colour is itself dark in an
-  area of shadow is only in the drawings, which are not readable: open (18.6).
+  area of shadow is only in the drawings, which are not readable; answered in 11.6.
 
 11.5. The brightness is a curve for each of the three: normal from least to most, shadow the darker part, highlight
-the brighter part. The curves are not readable in the scans. (S p.68 [?]) Values: open (18.6).
+the brighter part. The curves are not readable in the scans. (S p.68 [?]) Values: 11.7.
+
+11.6. Shadow and highlight, all cases. (Kabuto, S/H) **measured** The first two rules also Plutiedev (shadow/highlight).
+"On top" is a sprite dot that is not code 0 and wins by 11.1.
+
+| Sprite dot on top | A and B both with priority 0 | A or B with priority 1 |
+|---|---|---|
+| none | shadow | normal |
+| palette 3, code 15: not shown, for what is under it | shadow (not darker still) | shadow |
+| palette 3, code 14: not shown, for what is under it | normal | highlight |
+| code 14 of palettes 0-2 | normal | normal |
+| any other, priority 1 | normal | normal |
+| any other, priority 0 | shadow | normal |
+
+"Under it" is A, B or the backdrop. The priority bits of A (or the window) and B count also where their dots are
+transparent, that of a transparent sprite dot does not. A sprite dot that hides behind a plane does nothing.
+
+11.7. Fifteen steps of brightness on a scale of 255, about: 0, 29, 52, 70, 87, 101, 116, 130, 144, 158, 172, 187, 206,
+228, 255. For a part c of 0-7, normal is step 2c, shadow step c, highlight step c + 7. (Plutiedev, VDP color ramp)
+**measured** as voltages, "approximate". So shadow is half of the way and highlight half of the way to the top, not of
+the brightness. The steps are not even: they lie closer together in the middle. The cause seems to be in the converter
+on the chip, whose taps are evenly spaced on the photograph of the chip. The parts can differ from each other and
+between versions of the chip.
+
+11.8. With DISP = 0, and in the border, planes and sprites are switched off together with shadow and highlight, so the
+backdrop there has its normal brightness. (Kabuto, "assumed technical background" of the debug register; he
+concludes it from what he saw) [calc]
+
+11.9. Register 0, bit 5: "1 to blank the leftmost column (8px wide)". (Plutiedev, VDP registers) **belief** With what
+is not said. [sister] The Mark III shows the border colour there. (M p.15)
 
 ## 12. Interlace
 
@@ -521,6 +796,23 @@ many lines high for the same size. (S2 p.57)
 
 12.3. In mode 2 the vertical scroll has 11 bits (8.7) and Y of sprites 10 bits, screen from 256 (10.2). Counter: 6.7.
 Status bit ODD: 5.1.
+
+12.4. In mode 2 a field shows every second line: with ODD = 0 the even ones, with ODD = 1 the odd ones. (Plutiedev,
+screen resolution) **belief** So in line L of a field the line of the picture is `2 * L + ODD`. [calc]
+
+12.5. A cell of 8 x 16 dots is two patterns of 8 x 8 after each other. (Plutiedev, screen resolution) **belief** So it
+lies at `64 * number`; of the number 10 bits count, because the place of a row has 14 bits (10.13). [calc]
+
+12.6. What goes by lines stays with the lines of a field: line interrupts and raster effects. (Plutiedev, screen
+resolution) **belief** So also the horizontal scroll and the lines of register 18. [calc]
+
+12.7. The interlace bits, and V28 or V30, are taken over once a picture, when VB is set. (Nemesis, SpritesMind "VDP
+internals"; he tried it by switching, on what he does not say) **belief** Kabuto (V28/V30 tricks) says that V28 / V30 is
+looked at all the time: what counts are the lines in which it changes the border. **measured**
+
+12.8. ODD changes in the first line of blanking, at the frame interrupt or one dot later. (the tables of p=17697)
+**measured** It is 1 only with interlace. (p=11081) **belief** How many lines each field has is in none of these
+documents.
 
 ## 13. Speed of access and the FIFO
 
@@ -544,6 +836,42 @@ of the 68000. [calc]
 13.5. Sega's comparison: in blanking a DMA is about twice as fast as the tightest loop of the 68000, in the picture both
 are equally fast. (O p.36) That fits 14.9: 4.8 clocks a word against 10, for `move.l (a0)+,(a1)` has 20 clocks for two
 words (U table 8-3). [calc]
+
+13.6. The accesses of a line, 210 in H40 and 171 in H32, one every 2 dots, 4 bytes each for the picture and 1 byte (or
+a word of CRAM or VSRAM) for the 68000. `~` is for the 68000, `r` refreshes the memory, H is the horizontal scroll, A
+B a b planes, S s sprites. (Kabuto, memory access pattern) **measured**; Mask of Destiny counted the same kinds in H32
+with a logic analyser (p=17583) **measured**
+
+    H40: Hssss AsaaBsbb ((A~aaBSbb)*3 AraaBSbb)*5 ~~ s*23 ~ s*11
+    H32: Hssss AsaaBsbb ((A~aaBSbb)*3 AraaBSbb)*4 ~~ s*13 ~ s*13 ~
+
+That gives 18 and 16 for the 68000, as Sega has it. With DISP = 0 all but `r` are free: 205 and 167. (Kabuto, the same)
+**measured** TmEE's 198 and 161 do not fit and come without a reason.
+
+13.7. Where this lies in the line: in H40 the second `~` in the columns is at dot -3 of the picture, two others next
+to each other on its right side are seen, that in the sprites and the first in the columns are not. (Kabuto, access
+timing) **measured** So access i is at dot `-47 + 2 * i`: `~~` at 299 and 301, the step of V (304) right behind them.
+[calc] H32: the same distance from the left edge is assumed, since the dots go the same way through the chip; `~~` are
+then at 235 and 237, the step at 242. [calc] In vertical blanking the free places begin about 17 accesses before the
+sync, 13 or so after the step of V to 224, and end at the same place of line `$1FF`. (Mask of Destiny, p=17583)
+**measured** Those are the 4 cells of 10.22.
+
+13.8. The way of a word. The 68000 waits only while 4 words are in the queue. Each entry has its own address and code.
+A word of VRAM takes two places, one of CRAM or VSRAM one. (Mask of Destiny and Nemesis, "VDP internals",
+"Understanding VDP") **belief** From the bus to the memory it takes 2 to 3 accesses, also with DISP = 0. (Mask of
+Destiny, p=26253, "my own measurement", from memory) **measured** The control port does not wait for the queue.
+(Nemesis) **belief**
+
+13.9. Reads. As soon as a read command is complete, the chip fetches the first word in the next free places, but only
+when the queue is empty; after each read of the data port it fetches the next one. The address goes on after each
+fetch. The 68000 waits until the word is there. (Kabuto, the VDP ports **measured**; Mask of Destiny, p=26253;
+Nemesis) If the 68000 writes a command before that, both are mixed. (Kabuto) **measured** It is the reason for 3.10.
+
+13.10. Reading the data port after a write command stops the 68000 until a reset. (Mask of Destiny, p=26253; Nemesis)
+**belief** `clr` on the data port reads first; Plutiedev warns of it (setting up the VDP).
+
+13.11. The longest wait of 13.4 is 32 dots, over a refresh in the columns. [calc from 13.6] Between `~~` and the next
+places it can be 52 dots in H40. [calc]
 
 ## 14. DMA
 
@@ -607,6 +935,42 @@ p.42)
 14.14. While fill or copy run, the 68000 can only use the status, the counter and the PSG. (O p.38, 42) [rule] The end
 is seen in status bit 1. (O p.38, 42)
 
+14.15. The registers. With each step the length goes down and the source up by one; at length 0 code bit 5 is cleared.
+The source only counts in registers 21 and 22, so it goes round in its 128 KB. Without M1 a command does not change
+bit 5, so nothing starts. (Nemesis, "VDP internals") **belief** The 128 KB and that length 0 means 65536 also
+Plutiedev (hardware issues). Kabuto: a DMA to CRAM goes on over such an end, and does not stop there. **measured**
+
+14.16. How long the 68000 stands still for n words, in its clocks, in blanking: to CRAM and VSRAM `2.4 n + 5.6`, to
+VRAM the larger of that and `4.7 n - 6`. (Kabuto, DMA speed) **measured** His reasons: the chip fetches a word every
+access, but leaves out two for each refresh, 10 in a line; the last words are still in the queue when it ends. [calc]
+200 words in a line of H40 are 2.44 clocks for one, 205 places for two bytes 4.77. And with a start of about 6 clocks,
+2 accesses on the way and two places, the 4 words at the end give the -6: it all fits 13.6 and 13.8.
+
+14.17. The bit DMA is set with the command, not only when the data for the fill come. (Eke, "VDP internals", with a
+question mark) **belief** A fill waits until the queue is empty. (Nemesis) **belief** Fill 1 and copy 2 places for
+each byte. [calc from 14.8]
+
+14.18. **What a fill writes.** The word that starts it is written like any other (3.2), and the address goes on. Then
+for each byte of the length: the upper byte of the word goes to the address with bit 0 turned over, and the address
+goes on. (Mask of Destiny, p=31853 and 31857; his own program does it, and with it passes Nemesis' tests of the chip)
+It fits all that was seen on consoles: address `$E800`, length `$800`, step 1 writes up to `$F001` (Miquel, p=31850)
+**measured**; step 2 from an even address gives FF FF 00 FF 00 FF (Matt Grum, p=38244); step 8 gives two bytes and
+then one in eight (Graz, 2007). The word does not count in the length. [calc from Miquel's numbers] So Sega's text
+(14.11) is wrong about the first word. Which half: Nemesis, Eke and Mask of Destiny say the upper one, as Sega's text;
+Charles MacDonald "always the LSB".
+
+14.19. Fill to CRAM or VSRAM: works, a word each step, but not with the word that starts it: with the one that lies in
+the queue four words back (3.14). Who writes the value four times before is safe. (Nemesis, "VDP internals")
+**belief**
+
+14.20. Copy: the bytes go "in opposite order": the chip has bit 0 turned over inside. (Kabuto, address mapping)
+**measured** So source and destination both have it turned over. (Eke, "VDP internals") **belief** It makes a
+difference only if one of the two is odd, or for the last byte. [calc] Only VRAM. Without code bit 4 the chip hangs.
+(Nemesis) **belief**
+
+14.21. A word that the 68000 writes during a fill is written like any other, and the fill goes on with its upper byte.
+(Mask of Destiny, p=31853) **belief**
+
 ## 15. The Z80 and this chip
 
 15.1. The Z80 gets one interrupt: the frame interrupt, every 16 ms. The manual gives it a length of "64 ms", longer
@@ -617,6 +981,10 @@ than its period; it must be 64 microseconds, one line. (O p.90; [calc]) The line
 15.3. Its window `$8000`-`$FFFF` can show any 32 KB of the 68000's memory. (O p.89) With bank `$180` that is
 `$C00000`-`$C07FFF`, so the ports would be at `$8000`-`$8008`, a byte at a time. [calc] If it works: open (18.14).
 
+15.4. If the Z80 wants the bus of the 68000 during a DMA from its memory, or while the 68000 waits for the picture
+chip, it waits until that is over. (Kabuto, the bus system) **measured** If both begin together, the DMA can bring
+garbage. (Plutiedev, hardware issues) A simple version leaves that out.
+
 ## 16. Power on and reset
 
 16.1. The registers are 0 after power on. (A4 part II [?], damaged line) So the chip starts in mode 4, and registers
@@ -624,6 +992,8 @@ than its period; it must be 64 microseconds, one line. (O p.90; [calc]) The line
 
 16.2. A reset of the 68000 does not reset the VDP. A DMA that runs goes on, and what the program writes to the VDP
 meanwhile has no effect. (B12)
+
+16.3. After power on the memories hold garbage. (Plutiedev, setting up the VDP)
 
 ## 17. Where the manuals are wrong or do not agree
 
@@ -648,7 +1018,9 @@ meanwhile has no effect. (B12)
 | G p.24 / M p.17 | a larger horizontal scroll moves right / left | right (8.6) |
 | O p.28, 32, 33 | byte access to the data port is fine | not to be used (B13) |
 | O p.12 / p.33 | VSRAM has 10 / 11 bits | 11, of which 10 count without interlace mode 2 |
-| O p.40, 41 | bytes of a fill | open (18.1) |
+| O p.40, 41 | the bytes of a fill begin with the low half | the word as always, then the upper byte (14.18) |
+| O p.14, S p.8 | 312 lines for PAL | 313 (6.14) |
+| O p.45 | fill has one place less in a line than words | the same (14.17) |
 
 ## 18. Open
 
@@ -657,107 +1029,72 @@ one **needs a source** before it counts. What would answer them are measurements
 wrote down. Take only descriptions and measurements from the places named: pages and forum threads there also show code
 of emulators, and that must not be read for this core.
 
-**18.1. What exactly does a fill write?** Many games clear the memory with it, some with a word whose halves differ.
-Expected: the word that starts it is written like any other (3.2) and the address goes on; then, for each byte of the
-length, the high byte goes to the address with bit 0 turned over, and register 15 is added. Also open: fill of CRAM
-and VSRAM (O p.36 allows it, O p.38 does not), whether the two bytes of the first word count in the length, and what the
-FIFO has to do with it.
-Source: Plutiedev (DMA), SpritesMind (DMA fill tests).
+**18.1. What exactly does a fill write?** Answered: 14.18, 14.19. Still open: upper or lower byte (three against one,
+14.18); how CRAM and VSRAM are filled, which only Nemesis describes. Source: a program on a console that reads VRAM
+back.
 
-**18.2. When are F and VB set and cleared?** Every game waits for one of the two.
-Expected: F is set with the frame interrupt, also with IE0 = 0, and is cleared when the 68000 takes the interrupt, not
-by reading. VB is 1 from the line after the picture to the line before the last one, and always 1 with DISP = 0.
-Setting IE0 while F is 1 gives the interrupt at once ([sister] so in 5.2). The same question for the line interrupt:
-7.9. If the rule of 7.7 also looks at sources that are switched off is open too. Source: SpritesMind (VDP timing),
-Plutiedev.
+**18.2. When are F and VB set and cleared?** Answered: 5.4 to 5.6, 7.11, 7.14. VB with DISP = 0 rests on one sentence
+of Eke.
 
-**18.3. The place of all events in the line and in the frame.** Needed for raster effects and for all H-int games.
-Expected: the line interrupt comes and V steps when H is `$85` (H32) or `$A5` (H40); the frame interrupt comes in line
-224 at H about `$01`. For H32 this gives 14.5 to 14.7 us between them, and 7.5 has 14.7 [calc]. H counts `$00`-`$93`,
-`$E9`-`$FF` in H32; `$00`-`$B6`, `$E4`-`$FF` in H40, whose line has 420 dots and a slower clock in the sync. But these
-steps, two dots each, make 422 dots; 420 only comes out if the last step before the jump and the first one after it
-have one dot each [calc]. So one of the numbers may be wrong. V in NTSC V28: `$00`-`$EA`, `$E5`-`$FF`; PAL has 313
-lines (Sega prints 312, see 6.2), V28 `$00`-`$FF`, `$00`-`$02`, `$CA`-`$FF`; V30 `$00`-`$FF`, `$00`-`$0A`, `$D2`-`$FF`.
-Edges of HB unknown.
-Source: SpritesMind (H and V counter, by several people), Plutiedev; SMS Power for the older chip.
+**18.3. The place of all events in the line and in the frame.** Answered: 6.11 to 6.14. Still open: a dot or two, on
+which the writers do not agree (6.12), and all of H32 by a second hand.
 
-**18.4. The control port between the two words.** A frame interrupt between them is common.
-Expected: the first half changes the low address bits and code bits 1, 0 at once; reading the status or using the data
-port ends the waiting for the second half ([sister] so in 2.3); while it waits any word is taken as the second half,
-also one that starts with `10`. Unknown codes, writing with a read code and reading with a write code; registers above
-23: nothing known.
-Source: SpritesMind, Plutiedev.
+**18.4. The control port between the two words.** Answered: 2.9 to 2.12. Still open: unknown codes; registers above
+23; whether the address after a register write (2.9) is really the one that is calculated there. (The core lets words
+written after that go nowhere.)
 
-**18.5. The rules of the sprite with X = 0.** Used for masks at the edges of the picture.
-Expected: it hides only if a sprite with other X came before it in this line, or if the line before ran out of dots.
-Does it count in the two limits? Expected: yes. Source: SpritesMind (sprite masking test), Sonic Retro.
+**18.5. The rules of the sprite with X = 0.** Answered: 10.19. Still open: whether H32 is the same (Kabuto only tried
+H40; expected: yes, with 32 cells).
 
-**18.6. Swapped sprites, size bits, shadow.** Three things which the drawings show and the scans do not.
-Expected: a swapped sprite is mirrored as a whole, so the order of its cells turns too. Word 1: bits 11, 10 width,
-bits 9, 8 height. A sprite with priority 0 in a shadow area is in shadow, one with priority 1 is not; code 14 of
-palettes 0-2 is always normal; highlight on a shadow area gives normal. Brightness of a colour part c of 0-7: normal
-c, shadow c / 2, highlight c / 2 + half of the most. Source: a better scan of S p.55, 62-65, 68; Plutiedev; Sonic
-Retro.
+**18.6. Swapped sprites, size bits, shadow.** Answered: 10.12, 11.6, 11.7. Still open: which cells of a swapped sprite
+are left when the limit of dots cuts it (expected: the left ones on the screen, 10.7).
 
-**18.7. How sprites are found and counted.** Games with many sprites flicker in a way of their own.
-Expected: sprites left or right outside the screen count in both limits; the walk stops after 64 or 80 sprites even
-without link 0; a link of 80 and more ends it. Does running out of dots set SOVR? When does C come, and also outside
-the screen? ([sister] They differ: T 2.3.2 yes, G p.16 only in the picture.) What do X, Y and the pattern number do at
-their ends (10.11)? Expected: SOVR and C are cleared by reading the status. The chip works with an own copy of Y, size
-and link, taken when VRAM is written, so that moving register 5 does not change those at once. Source: SpritesMind.
+**18.7. How sprites are found and counted.** Mostly answered: 10.13 to 10.20, 10.23. Still open: does running out of
+dots set SOVR (the manual only names the 17th and 21st sprite, 5.1)? When in the line are SOVR and C set? Does C come
+for dots that meet outside the screen? ([sister] They differ: T 2.3.2 yes, G p.16 only in the picture. By 10.17 and
+10.18 the buffer in which they meet only has the dots of the picture [calc].) And for sprites that 10.19 hides?
 
-**18.8. When is each value read in a line?** Horizontal scroll, VSRAM, base addresses, DISP, H32 / H40, backdrop,
-CRAM. The manual has only 7.6. [sister] The Game Gear takes the horizontal scroll once in each line, at the moment of
-the line interrupt, and the vertical one once, just before the picture. (G p.24)
-Expected: horizontal scroll once for each line; VSRAM for each pair of cells; backdrop and CRAM at once, with a wrong
-dot at a write in the picture; H32 / H40 in the running line; V28 / V30 and interlace once a frame. In the 2-cell mode
-with a scroll that is no multiple of 16: which value does the part of a cell pair at the left edge get? Source:
-SpritesMind, Plutiedev (raster effects), Sonic Retro.
+**18.8. When is each value read in a line?** Partly answered: horizontal scroll 8.15, VSRAM 8.13 to 8.15, sprites
+10.15 to 10.17, interlace and V28 / V30 12.7. Colours are looked up as the dots go out, after everything else, and a
+write in the picture shows as a wrong dot; H32 / H40 is switched at once in the middle of a line, with broken
+pictures. (Kabuto, access timing, picture size, timing tricks) **measured** Still open: base addresses, DISP, S/TE,
+window and backdrop. (Expected: at once, seen from the next cell that is fetched.)
 
-**18.9. DMA at its edges.**
-Expected: length 0 is 65536; the source stays inside 128 KB, so SA17 and up never change; after a DMA the length is 0
-and registers 21, 22 stand behind the last word; without M1 the command only sets the address; an odd destination
-swaps the bytes as in 3.2. Destinations outside CRAM and VSRAM (`$80`, `$50` and up)? Sources that are neither
-cartridge nor RAM? How long does the 68000 wait at the start?
-Source: Plutiedev (DMA), SpritesMind.
+**18.9. DMA at its edges.** Answered: 14.15, 14.16. Still open: destinations from `$80` in CRAM (the core goes round);
+sources that are neither cartridge nor RAM; whether registers 21 and 22 are read again by a DMA for which only the
+length was written (14.15 says so, a belief).
 
-**18.10. The line counter in all lines.** Section 7.4 is from the sister chips, and their manuals differ by one line.
-Expected: counts at the end of lines 0-223 and once more in line 224; gets N in every line after that. So N = 0 gives
-225 events, the last one after the frame interrupt. Source: SpritesMind (H-int tests).
+**18.10. The line counter in all lines.** Answered: 7.12. The words of the source leave a doubt of one line, which 7.5
+settles.
 
-**18.11. Where the places for access lie in a line,** and so how long the 68000 waits and when FULL and EMPT change;
-whether reads wait until the FIFO is empty; how long a status poll takes. A simple version may spread the 16 or 18
-places evenly (32 dots at most apart, 13.4, says that they are not quite even). Source: SpritesMind (VDP slots,
-measured with a logic analyser).
+**18.11. Where the places for access lie in a line.** Answered: 13.6 to 13.9. Still open: the place of the row in H32
+(13.7 assumes that of H40); how long the way into the memory is to an access (13.8). A read of the status takes as
+long as any other.
 
-**18.12. Forbidden and rare settings.** HSCR LSCR = 0 1 (expected: as every line, but only the lowest 3 bits of the
-line count); the window with both registers set (expected: as in 9.4); size bits 1 0; planes of more than 8 KB; window
-wider than the screen; what stands in the 2 wrong cells of 9.6; A11 and A9 set in H40 (expected: ignored); LSM 1 0; RS0
-other than RS1; V30 on NTSC (expected: the picture rolls). Source: SpritesMind, Sonic Retro.
+**18.12. Forbidden and rare settings.** Answered: HSCR LSCR = 0 1 (8.11), the window with both registers set (9.7), A9
+in H40 (10.14). RS1 (register 12 bit 0) alone chooses 32 or 40 cells, RS0 (bit 7) only the clock of the dots. (Kabuto,
+timing tricks) **measured** Still open: size bits 1 0; planes of more than 8 KB; window wider than the screen
+(expected: all of the screen); what stands in the wrong cells of 9.6, by 9.9 at most 15 dots; A11 of the window in H40
+(expected: ignored, like A9 of the sprites); LSM 1 0. V30 on NTSC is in section 6. Source: SpritesMind, Sonic Retro.
 
-**18.13. Smaller things of the memories.** VSRAM above `$4F`; swapped bytes at odd addresses of CRAM and VSRAM
-(expected: no swap); the unused bits of reads (expected: left over from the FIFO); bytes written to the data port
-(expected: doubled, 1.6); bytes read: the high byte at even addresses, the H counter at `$C00009`; what a read of VRAM
-gives if something was written after the address was set. Source: SpritesMind, Plutiedev.
+**18.13. Smaller things of the memories.** Answered: 3.12 to 3.15, 2.13. Still open: bytes written to the data port
+(expected: doubled, 1.6: no page tried it); a read of VRAM with an odd address (3.15 against 3.4).
 
-**18.14. The Z80's way to the ports.** Sound programs reach the PSG at `$7F11`; a few read the V counter or status.
-Expected: `$7F00`-`$7F1F` are `$C00000`-`$C0001F`; writes are doubled bytes; it works through the bank window too.
-What happens when the Z80 wants the 68000's memory during a DMA (expected: it waits)? Source: SMS Power, Plutiedev,
-SpritesMind.
+**18.14. The Z80's way to the ports.** Answered in `machine.md` (3.16 to 3.19), and here 15.4, 1.7. Still open:
+whether a Z80 can really use the data and control port, a byte at a time.
 
-**18.15. Interlace mode 2 in detail.** Few games (two-player modes).
-Expected: the pattern number is taken times 64 without its top bit; the fields have 262 and 263 lines; ODD is 0
-without interlace; the first field after switching? How the 10 or 11 bits lie on the V counter in blanking. Source:
-Sonic Retro, SpritesMind.
+**18.15. Interlace mode 2 in detail.** Few games (two-player modes). Partly answered: fields 12.4, cells 12.5, lines
+12.6. Still open: whether the top bit of the pattern number has no effect, as 12.5 calculates; the lines of the two
+fields (expected: 262 and 263); is ODD 0 without interlace; the first field after switching. How the bits of the 9 bit
+line counter lie on the V counter: with interlace bit 0 is V8 and bits 7-1 are V7-V1; with mode 2 bit 0 is V7 and bits
+7-1 are V6-V0. (Nemesis, SpritesMind p=35660) **measured** Source: Sonic Retro, SpritesMind.
 
-**18.16. Bits of registers 0 and 1 that must be 0 or 1.** Expected: register 0 bit 2 = 0 leaves one bit for each
-colour; bit 5 blanks the left 8 dots, as on the Mark III (M p.15); register 1 bit 7 is for 128 KB of VRAM. (Bit 2 is
-known: 4.2.) Does M3 = 1 stop the counter at once (6.8)? The page after S p.87 has a table of the fixed bits, of which
-the scan only keeps the title. Source: a better scan of that page; SpritesMind, SMS Power.
+**18.16. Bits of registers 0 and 1 that must be 0 or 1.** Answered: M3 (6.16), register 0 bit 5 (11.9), register 1 bit
+7: 128 KB of VRAM, of which only half is there, so that words are stored by halves (Kabuto, 128 KB mode abuse,
+**measured**; only Overdrive 2 uses it). Still open: register 0 bit 2 = 0 (expected: one bit for each colour part).
+Source: a better scan of the page after S p.87; SMS Power.
 
-**18.17. The forbidden ports.** Expected: `$C0000A`-`$C0000F` give the counter too; `$C00013`, `15`, `17` are the PSG;
-`$C00018` and `$C0001C` belong to a test register; reading the PSG stops the 68000 for good. Contents of the memories
-after power on. Source: Plutiedev, SpritesMind.
+**18.17. The forbidden ports.** Answered as far as it is needed: 1.7, 1.8, 16.3. Still open: `$C0000A` - `$C0000F`.
 
 ## 19. How the numbers were checked
 
@@ -768,9 +1105,10 @@ Calculated again with small scripts: base addresses, table ends, sprite limits, 
 2.4, the word examples of 3.3, the list of 10.5, the eight cases of 11.1 and the sums in 18.3. The rule of 7.4 was run
 as a program: with the extra line it gives the example of G p.24-25 (events after lines 10, 22, 23, 24, 25, 118, 119),
 without it the one of M p.18, and only without it No. 224 of 7.5 falls on the end of line 223. That shows that the facts
-fit each other. It does not show that the chip does it: nothing in here was tried on a real machine.
+fit each other. It does not show that the chip does it: nothing in here was tried on a real machine by us. What others
+tried is marked **measured**.
 
 A second reader went through O, S, S2, the addenda and the cited pages of G, M, T and U again and compared each fact.
 
-Not sure, and marked [?]: the drawing in 6.8, 7.6, 7.9, 8.8, 9.4, the places of the size bits in 10.1, 11.5, the last
-part of 14.7, 16.1.
+Not sure, and marked [?]: the drawing in 6.8, 7.6, 7.9, 8.8, 9.4 (but see 9.7), the places of the size bits in 10.1 (but
+see 10.12), 11.5 (but see 11.7), the last part of 14.7, 16.1.

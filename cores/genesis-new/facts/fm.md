@@ -8,6 +8,11 @@ Marks: **[B]** behaviour of the chip. **[R]** a rule for programmers; what happe
 **[C]** calculated here from facts of the documents. **O7** and so on: the question with that number in the last
 section, "Open". Bits are numbered from 0 (lowest). `$` is hexadecimal. "Clock" is one clock of the chip.
 
+Facts 96 to 133 came later, from what the community found out. They stand at the end of their sections, and each
+says what it rests on: **[M]** measured on a console or on the chip, by the person named; **[P]** read from a
+photograph of the opened chip; **[S]** somebody says so, without telling how he knows. Where one of them settles an
+older fact, that one points to it.
+
 Sources:
 
 | Short | Document |
@@ -19,6 +24,11 @@ Sources:
 | OV | Sega, Genesis Technical Overview 1.00; page numbers of the overview |
 | SW | Sega, Genesis Sound Software Manual, 21 February 1992, in the first scan of the Software Manual; nearly the text of OV |
 | TB11 | Sega, Genesis Technical Bulletin 11, 9 September 1991 (in both scans) |
+| p=5718 ... | Forum SpritesMind (gendev.spritesmind.net), thread "New Documentation: An authoritative reference on the YM2612", by the number of the post. Nemesis measured with test programs, an oscilloscope and by reading the chip's output through its test registers; p=7696 (February 2009) corrects p=5718. Others: Eke, TmEE, HardWareMan, GManiac. Read as reports of the pages, without the program code in them |
+| Sauraen | in the same thread, p=27098, p=30087, p=30937 (2015 to 2017): photographs of an opened YM2203 and YM2612, and measurements at a YM3438 through its test registers |
+| Kabuto | Kabuto, hardware notes (mirror at Plutiedev): measurements at several consoles |
+| PLU | Plutiedev (Sik), "YM2612 register reference" and "Common YM2612 operations" |
+| OPL | Olli Niemitalo and Matthew Gambrell, report on the opened YM3812 and YMF262, 18 April 2008: the two tables in Yamaha's chips |
 
 Two words are used differently: Yamaha calls each of the four operators a "slot"; Sega calls only the operators that
 are heard "slots" (OV p. 93). Here: operator, S1 to S4; carrier (heard) and modulator (changes another one).
@@ -33,6 +43,9 @@ are heard "slots" (OV p. 93). Here: operator, S1 to S4; carrier (heard) and modu
    2-1-3).
 4. The YM2612 is NMOS, the YM3438 CMOS (Y2612 [2]; Y3438 p. 2-45). The register maps are the same (Y3438 p. 2-49,
    2-50).
+96. **[M, P]** The order in time: S1 of channels 1 to 6, then S3 of all six, then S2, then S4 (Sauraen, read out of a
+    YM3438, p=30087). What an operator gives is ready 12 of the 24 places after it was begun, that is two operators
+    later, and not before (Sauraen, photograph, p=27098). What follows from it: fact 105.
 
 ## 2. Clock and sample rate
 
@@ -41,8 +54,11 @@ are heard "slots" (OV p. 93). Here: operator, S1 to S4; carrier (heard) and modu
    divider that is set after a reset there. The YM2612 has no register for this divider.
 6. Yamaha's numbers in hertz and seconds are all for a clock of 8 MHz (Y2612 [2]).
 7. **[C]** If the chip runs with the clock of the 68000 (OV p. 72: 7.67 MHz for NTSC, 7.60 MHz for PAL; that the chip
-   gets this clock is not written: **O5**), the sample rate is 53.26 kHz for NTSC and 52.78 kHz for PAL. Everything
+   gets this clock: fact 97), the sample rate is 53.26 kHz for NTSC and 52.78 kHz for PAL. Everything
    that the manuals give in hertz is then lower by 4.1 % and 5 %.
+97. The chip has the clock of the 68000, master clock / 7 (PLU, with the frequencies; Nemesis' PAL console had 7.61
+    MHz and a sample rate of that / 144, p=5718 **[M]**). **[C]** One sample is 144 x 7 = **1008 master clocks**:
+    53,267 Hz for NTSC, 52,781 Hz for PAL.
 
 ## 3. Ports
 
@@ -56,7 +72,7 @@ are heard "slots" (OV p. 93). Here: operator, S1 to S4; carrier (heard) and modu
 8. The lower half has the registers for all channels and those of channels 1 to 3, the upper half those of channels 4
    to 6 (OV p. 90, 98, 99; Y2612 [6], [7]; Y3438 p. 2-49).
 9. **[B]** The register number stays until another one is written, so the same register can be written again and again
-   with one number (Y2612 [8]; Y2608 1-5). Whether the two halves have one place for it or two: **O19**.
+   with one number (Y2612 [8]; Y2608 1-5). Both halves have one place for it: fact 98.
 10. **[R]** The 68000 has to use bytes ("timing problem", OV p. 77), and it has to take the bus of the Z80 first,
     because the chip hangs on that bus (OV p. 91). The Z80 is the one that normally drives the chip; for it Sega names
     no condition (OV p. 91).
@@ -71,7 +87,7 @@ are heard "slots" (OV p. 93). Here: operator, S1 to S4; carrier (heard) and modu
 
 | Bit | |
 |---|---|
-| 7 | busy: 1 while the last write is being taken in |
+| 7 | busy: 1 while the last write is being taken in (fact 99) |
 | 6-2 | not used (value: **O11**) |
 | 1 | flag of timer B |
 | 0 | flag of timer A |
@@ -80,7 +96,7 @@ are heard "slots" (OV p. 93). Here: operator, S1 to S4; carrier (heard) and modu
 
 13. OV p. 99 and SW say that the status can be read at all four addresses. TB11 corrects that: only $4000 (A1 = A0 =
     0) is right. **[B]** At $4001 the YM2612 puts nothing defined on the bus; it was then read as "not busy", and
-    games lost their sound. What is really read: **O11**.
+    games lost their sound. Which chip does so: fact 99.
 14. **[R]** Wait until bit 7 is 0 before each write (OV p. 99), or wait a fixed time. With the flag no other wait is
     needed, neither before a number nor before data; it is 1 while data is loaded into a register (Y2608 5-3). A read
     must not follow a write at once: the YM3438 forbids that for a time whose number is lost (p. 2-53, 2-55).
@@ -96,10 +112,19 @@ are heard "slots" (OV p. 93). Here: operator, S1 to S4; carrier (heard) and modu
 
 The scan of Y2612 shows "$8E" as the end of the second group; Y3438 has $9E, and only that leaves no gap up to $A0.
 
-16. The only reason given is the way the chip handles data inside (Y2612 [8]; Y2608 1-5). **[C]** That a write is first
-    held and reaches its register later is our conclusion from it; no manual says so. 144 clocks are one round over all
-    24 operators, so 83 is less than a round. How long the busy flag really lasts, and what a write during busy does:
-    **O11**.
+16. The only reason given is the way the chip handles data inside (Y2612 [8]; Y2608 1-5). **[C]** That a write is
+    first held and reaches its register later is our conclusion from it; no manual says so. 144 clocks are one round
+    over all 24 operators, so 83 is less than a round. How long the busy flag really lasts: fact 99.
+98. **[M]** There is one place for the register number, with 9 bits: the number and the half ($4000 or $4002). A
+    data write goes there, whether it comes to $4001 or $4003. Number to $4000, data to $4003: that is a register of
+    the lower half (Nemesis, tried on a Mega Drive 1 and 2, p=7696).
+99. **[M]** Busy (Eke, 2 April 2017, p=30937; a first console with a YM2612 and a Mega Drive 2 with the chip in one
+    part with others): only a data write sets it, not a register number. It lasts 32 internal clocks, that is **192
+    clocks** or 1344 master clocks, for every register the same, on both consoles; he also tried 24, 30 and 48,
+    which did not fit. The YM2612 shows the status only at $4000, the later chip at all four addresses.
+100. **[M]** The registers from $30 on lie in memory that turns round all the time, and a write has to wait until
+    its place comes by. So after data one has to wait about half a sample (Kabuto). One write for each sample loses
+    none (TmEE, p=30937).
 
 ### Interrupt and reset
 
@@ -107,7 +132,8 @@ The scan of Y2612 shows "$8E" as the end of the second group; Y3438 has $9E, and
     Sega says that the timers make no interrupt and have to be read (OV p. 93), and the Z80 gets only the vertical
     interrupt (OV p. 90).
 18. **[B]** The reset line of the Z80 ($A11200) also resets this chip (OV p. 91; SW p. 2). The reset "initializes the
-    internal registers" (Y2612 [6]; Y3438 p. 2-47); their values: **O13**. **[R]** Sega's sample for power on does not
+    internal registers" (Y2612 [6]; Y3438 p. 2-47); their values: **O13**. That it resets the chip and not the PSG
+    also Plutiedev, cartridge slot, /VRES. **[R]** Sega's sample for power on does not
     rely on it: it writes 0 to $22, $27 and $2B, all keys off, 0 to $90+ and $C0 to $B4 (OV p. 117, 118).
 19. The reset has to last at least 192 clocks (Y3438 p. 2-53; the YM2608 has the same 192, Y2608 3-6). Sega's text
     says "this period requires 26ms". **[C]** 192 clocks at 7.67 MHz are 25.0 us, so 26 microseconds must be meant: it
@@ -149,23 +175,34 @@ A cross means not used. Registers from $30 on exist in both halves.
 20. Sega's names differ: DT1 = DT, RS = KS, D1R = DR, D2R = SR, D1L = SL, FMS = PMS. Here Yamaha's are used.
 21. **[C]** A check of the layout: Sega's sample program (OV p. 118) writes $22 to $A4 and $69 to $A0. That is block 4
     and F = $269 = 617, the lowest number of Sega's own list of notes (OV p. 114).
-22. $30 to $9E: register = base + channel (0, 1, 2) + 4 x column (0 to 3). Numbers that end with 3, 7, $B or $F do not
-    exist (Y3438 p. 2-49; Y2608 1-5). Sega says columns 0, 1, 2, 3 are operators 1, 2, 3, 4 (OV p. 100). Yamaha has a
-    table for this (Y2612 [16] table 2.1; Y2608 table 2-2) that cannot be read in the scans. **This matters most of
-    all: see O1.**
+22. $30 to $9E: register = base + channel (0, 1, 2) + 4 x column (0 to 3). Numbers that end with 3, 7, $B or $F do
+    not exist (Y3438 p. 2-49; Y2608 1-5). Sega says columns 0, 1, 2, 3 are operators 1, 2, 3, 4 (OV p. 100). Yamaha
+    has a table for this (Y2612 [16] table 2.1; Y2608 table 2-2) that cannot be read in the scans. **Sega is wrong
+    here: fact 101.**
 23. $A0 to $B6: register = base + channel (0, 1, 2).
 24. **[R]** $21 and $2C are for tests in the factory and stay 0 (Y3438 p. 2-50; Y2612 [12], [15]).
 25. $29, $2D to $2F of the YM2608 (three or six channels, interrupt enable, divider) are in none of the documents
     about the YM2612 and YM3438. OV p. 100 shows an empty row for $29.
+101. The columns 0, 1, 2, 3 of $30 to $9E are the operators **S1, S3, S2, S4**: $30 S1, $34 S3, $38 S2, $3C S4 (PLU,
+    tables for each register). It names them as Yamaha's data sheet of the YM3438 does. The operators in $28 (fact
+    26) go in plain order.
+133. **[M, P]** What the test registers do (Sauraen, p=27098, p=30087, mostly at a YM3438). $21: bits 6, 7 and 0 let
+    the outputs of the operators be read in place of the status, bit 1 speeds up the LFO. $2C: bit 7 makes a pin an
+    output, bit 6 belongs to it, bit 4 chooses operators or channels for reading; bit 3 is the ninth, lowest bit of
+    the sample channel; with bit 5 the sample channel takes the time of other channels, too: Kabuto measured about 5
+    times the loudness on a Mega Drive 2 and 30 times on a first one. TmEE saw a bit of $2C that stops all envelopes
+    (p=16574, a YMF276). Shinobi III writes rubbish there (TmEE). Here all of them do nothing.
 
 ### Key on and off, $28
 
 26. One write sets all four operators of one channel: bits 4 to 7 are S1 to S4, 1 is on, 0 is off (Y2612 [15]; Y2608
     2-2-1; OV p. 106). $28 is in the lower half only, also for channels 4 to 6.
 27. The channel (OV p. 107; Y2612 [15]): 0, 1, 2 are channels 1, 2, 3; 4, 5, 6 are channels 4, 5, 6. 3 and 7 are not
-    listed (**O19**). Both tables are damaged; what is left of them fits, and Sega's sample switches all channels off
-    with values up to 6 (OV p. 117).
+    listed (**O19**; the test there: nothing). Both tables are damaged; what is left of them fits, and Sega's sample
+    switches all channels off with values up to 6 (OV p. 117).
 28. The operators of one channel may be switched at different times (OV p. 93, 106).
+102. Bits 4 to 7 are S1, S2, S3, S4 (PLU). An operator whose bit stays the same goes on undisturbed; only the change
+    from 0 to 1 starts the attack, and from 1 to 0 the release (PLU).
 
 ## 5. Algorithms and feedback
 
@@ -198,7 +235,29 @@ A cross means not used. Registers from $30 on exist in both halves.
 
 33. The rule for one operator: output = A x sin(phase + modulation) (Y2608 2-1-1; Y3438 p. 2-48). It is the phase that
     is modulated, not the frequency. With feedback the modulation of S1 is a part of its own output. How far one
-    operator can shift the phase of another is given in no document: **O4**.
+    operator can shift the phase of another: fact 104.
+103. The arithmetic of one operator. **[P]** It adds in logarithms and turns the sum back (Sauraen, p=27098). The
+    tables are those of the OPL chips, whose formulas are known (OPL): a quarter of the sine, for i = 0 to 255:
+    round(-log2(sin((i + 1/2) x pi / 512)) x 256); and the power table, for i = 0 to 255: round((2^(i/256) - 1) x
+    1024), to which 1024 is added. **[C]** So: the upper 10 bits of the phase choose the sine: bit 9 is the sign,
+    bit 8 mirrors the place, 8 bits are the place in the table. The attenuation in steps of 0.09375 dB (10 bits)
+    times 4 is added; that makes a loss of 256 for each halving. The result is (1024 + power[255 - lower 8 bits of
+    the loss]) x 4, shifted right by the rest of the loss, then the sign: **14 bits with the sign**, at most 8168.
+    **[M]** That the tables are the same in this chip fits three outputs that Nemesis names (p=7696): $1FE8 = 8168
+    is the loudest, $21 is the last one of a release with SSG-EG, $1F another at the end of a run. **[C]** These
+    formulas give just that for the attenuations 0, $1FC and $200 or $201, the ones that belong to these moments.
+    That an operator gives 14 bits he also measured directly (p=6021). The width fits the photograph: 11 bits from
+    the sine, the attenuation added to the upper 10 of 12 bits, 10 bits from the power table (Sauraen).
+104. **[P]** The modulation is an adder of 10 bits in front of the sine (Sauraen, p=27098): 1024 are a full turn,
+    and what is over is lost. **[S]** The outputs of the modulators, 14 bits each, are added, and the sum is shifted
+    right by 1 (GManiac, p=18777, "special tests"). So a full modulator shifts by 4 turns each way. S1 feeds back
+    the sum of its last two outputs (GManiac). **[C]** Shifted right by 10 - FB, that gives exactly the table of
+    fact 32.
+105. **[P]** Which output a modulated operator sees (Sauraen, 3 October 2015, p=27098, from a summary of the page):
+    S2 sees S1 of the same sample; S3 sees S1 and S2 of the sample **before**; S4 sees S1 and S3 of the same sample,
+    but S2 of the one before; S1 sees its own last two. **[C]** That is just what fact 96 gives: order S1, S3, S2,
+    S4, each ready two places later. So the two readings support each other. Calculated in the order S3, S1, S4, S2,
+    each finds the right one in place.
 
 ## 6. Phase and frequency
 
@@ -207,12 +266,12 @@ A cross means not used. Registers from $30 on exist in both halves.
 35. The amount comes from F (11 bits), the block (3 bits, the octave), DT and MUL (Y2608 2-4). F and block are the
     same for all operators of a channel, DT and MUL belong to the operator.
 36. **[R]** Write $A4 (block and upper bits) first and $A0 second (Y2612 [23]; Y2608 2-4-1; OV p. 114). What the chip
-    does between the two writes: **O7**.
+    does between the two writes: fact 108.
 37. The formula of the manuals (Y2612 [23]; Y2608 2-4-1): F = (144 x note x 2^20 / clock) / 2^(block - 1). In the
     scans the exponents are damaged; the example settles them: 440 Hz, 8 MHz, block 4 gives 1038.1, which is what
     comes out.
 38. **[C]** Solved for the chip: the phase has 20 bits for one turn and grows for each sample by **step = F x 2^block
-    / 2**; the frequency is step x clock / (144 x 2^20). For block 0 the half of an odd F is lost or kept: **O14**.
+    / 2**; the frequency is step x clock / (144 x 2^20). For block 0 the half of an odd F is lost: fact 106.
 39. MUL multiplies: 0 means x 1/2, 1 to 15 mean x 1 to x 15 (OV p. 108; Y2608 2-4-2).
 40. DT adds a small fixed amount that depends on DT and on the key code (Y2608 2-4-3; Y2612 [25]). Bit 2 of DT is the
     sign (0 plus, 1 minus), bits 0 and 1 the size: 0 and 4 change nothing, 1, 2, 3 raise and 5, 6, 7 lower (OV p. 108,
@@ -221,7 +280,7 @@ A cross means not used. Registers from $30 on exist in both halves.
     phase is 8 MHz / 144 / 2^20 = 0.05298 Hz, and all printed values are whole multiples of it within the last digit.
     So the table is a table of small whole numbers that are added to the step, independent of the clock.
 42. Sega describes DT as a factor (1 + n x E) on the frequency after MUL (OV p. 108, 109). That fits an amount that is
-    added **before** the multiplication. No document says it plainly: **O14**.
+    added **before** the multiplication: fact 106.
 
 ### Key code
 
@@ -258,10 +317,10 @@ A cross means not used. Registers from $30 on exist in both halves.
 | 10 | 1 | 3 | 4 | | 22 | 4 | 9 | 13 |
 | 11 | 1 | 3 | 5 | | 23 | 5 | 10 | 14 |
 
-46. **[C]** All 72 values are the whole part of **2^(KC / 8 + c)**, with c = -1/2 for size 1, 1/2 for size 2 and 1 for
-    size 3. So the amount doubles every two octaves, and the columns are one curve, shifted. The formula was found from
-    the table; no manual prints it. The rows KC 24 to 31 (blocks 6 and 7) cannot be read in either scan. By the formula
-    **(?)** they are:
+46. **[C]** All 72 values are the whole part of **2^(KC / 8 + c)**, with c = -1/2 for size 1, 1/2 for size 2 and 1
+    for size 3. So the amount doubles every two octaves, and the columns are one curve, shifted. The formula was
+    found from the table; no manual prints it. The rows KC 24 to 31 (blocks 6 and 7) cannot be read in either scan.
+    By the formula **(?)** they are:
 
 | KC | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 |
 |---|---|---|---|---|---|---|---|---|
@@ -271,12 +330,25 @@ A cross means not used. Registers from $30 on exist in both halves.
 
 Whether the growth really goes on to the end: **O20**.
 
+106. **[M]** The steps from F to the phase (Nemesis, p=8908): F with 11 bits; the change by the LFO is added;
+    shifted by the block to 17 bits; the detune is added or subtracted, still 17 bits; multiplied by MUL to 20 bits;
+    added to the phase of 20 bits. **[P]** The photograph has the adder for the detune with 17 bits and no way out
+    for a carry (Sauraen, p=30937). So a detune under 0 becomes a very high frequency. **[C]** F x 2^7 / 2 just fits
+    17 bits, so in block 0 the lowest bit is cut.
+107. **[P]** The key code is made from block and F as they were written, before the LFO changes F, and it is made
+    for each operator when its turn comes; the same five bits go to the detune and to the envelope (Sauraen,
+    p=30937, from a summary of the page). **[C]** So in the modes of channel 3 each operator has its own key code,
+    for DT and for the rates.
+108. **[M]** What is written to $A4 to $A6 is only held; it works with the next write to $A0 to $A2 of its channel
+    (Nemesis, test program with a tone, p=9175; also PLU). $A0 of channel 3 does not let a value held for channel 2
+    work on channel 2. Whether there is one such place for all channels: **O7**.
+
 ### Notes
 
 47. **[C]** Sega's list of twelve numbers for an octave (OV p. 114: 617, 653, 692, 733, 777, 823, 872, 924, 979, 1037,
     1099, 1164) runs from C to B and is right for 8 MHz: 1037 is A, and none is off by more than 3 cents. On the
-    Genesis a game that uses it sounds 4.1 % (0.7 of a semitone) lower, if the clock is as in fact 7 (**O5**). That is
-    how the machine sounds then, and nothing to correct.
+    Genesis a game that uses it sounds 4.1 % (0.7 of a semitone) lower. That is how the machine sounds, and nothing to
+    correct.
 
 ## 7. Channel 3: four frequencies, and CSM
 
@@ -289,22 +361,28 @@ Whether the growth really goes on to the end: **O20**.
 | 1 0 | effect: four frequencies | illegal |
 | 1 1 | not listed | illegal |
 
-Yamaha made the chip, so its column is what the program does. Games may use both values, because both give four
-frequencies. But a game that follows Sega and writes 0 1 while timer A runs gets a key on and off from the timer
-as well (fact 53), if Yamaha is right.
+Settled by fact 110, a measurement: 0 1 is what Sega calls special, and **1 0 is CSM**. Why Yamaha's table has it the
+other way round is not known.
 
 49. In these modes the operators of channel 3 have a block and an F each. One uses the normal $A2 and $A6 of the lower
     half, the others $A8 to $AA with $AC to $AE. In normal mode $A8 to $AE do nothing (Y2612 [16]; Y2608 2-2-2).
 50. Which is which, by Sega (OV p. 101, 105, 113): S1 $A2/$A6, S2 $A8/$AC, S3 $A9/$AD, S4 $AA/$AE. (OV p. 113 has "A7"
-    once in place of $A2, a slip.) Yamaha's table for it cannot be read, and Sega's order is doubtful: **O1**.
+    once in place of $A2, a slip.) Sega's order is wrong: fact 109.
 51. **[R]** $AC to $AE before $A8 to $AA, as in fact 36.
 52. Only the frequency is named as different (Y2612 [14], [16]; OV p. 105), so DT, MUL, envelope, algorithm and
-    feedback stay as in the normal mode. That each operator then also takes its own key code, for DT and for the rates,
-    is likely and not written: **O17**.
-53. CSM was made for speech: the timer A overflows and gives a key on and off (Y2612 [14]; Y2608 2-8-4). Which
-    operators, and how long the key is on: **O17**.
+    feedback stay as in the normal mode. Each operator then also takes its own key code: fact 107.
+53. CSM was made for speech: the timer A overflows and gives a key on and off (Y2612 [14]; Y2608 2-8-4). How: fact
+    111.
 54. Sega writes several times that channel 6 has the four frequencies too (OV p. 92, 95, 104). No document of Yamaha
     says so, and there is no mode bit and no register for it. Treat it as a mistake.
+109. Which register belongs to which operator of channel 3 (PLU): **S1 $A9/$AD, S2 $AA/$AE, S3 $A8/$AC, S4 $A2/$A6**.
+110. **[M]** The key of CSM works only if bits 7 and 6 of $27 are 1 0 (Nemesis, p=7696; PLU has the same table: 0 1
+    special, 1 0 CSM). **[C]** 1 1 then gives four frequencies without CSM.
+111. **[M]** CSM (Nemesis, p=7696): an overflow of timer A sets a key flag; the next sample looks at it and clears
+    it. The key of an operator is this flag or the bit of $28; an attack or a release starts when that changes from
+    one sample to the next. So the key is on for one sample, and with the shortest time ($3FF) it stays on. If CSM
+    is switched off, its key goes at once. (His sentence that the key off may come later, with a register write, was
+    not understood: O17.)
 
 ## 8. Envelope
 
@@ -318,18 +396,20 @@ as well (fact 53), if Yamaha is right.
 | sustain | SR | the sustain level | key off | straight line in dB |
 | release | RR | key off, from any phase | 96 dB | straight line in dB |
 
-57. The attack ends exactly when 0 dB is reached, and the decay when the sustain level is reached (Y2413 III-3, for the
-    sister chip; Y2608 2-5-1 describes the phases in the same way, its picture is lost).
-58. SL: bits 3 to 0 are 24, 12, 6 and 3 dB; so 3 dB for each step. All bits set is a special case: 93 dB in place of 45
-    (Y2608 2-5-1 and table 2-7; Y2612 [27]). Only 24, 12 and the 93 can be read, each in one scan; 6 and 3 follow. SL =
-    0: there is no decay phase to hear, the sustain rate works from 0 dB on. Sega disagrees: SL times 8 is to be
-    compared with TL (OV p. 112), which would be 6 dB for each step. By Yamaha's numbers it is times 4, and they count.
+57. The attack ends exactly when 0 dB is reached, and the decay when the sustain level is reached (Y2413 III-3, for
+    the sister chip; Y2608 2-5-1 describes the phases in the same way, its picture is lost).
+58. SL: bits 3 to 0 are 24, 12, 6 and 3 dB; so 3 dB for each step. All bits set is a special case: 93 dB in place of
+    45 (Y2608 2-5-1 and table 2-7; Y2612 [27]). Only 24, 12 and the 93 can be read, each in one scan; 6 and 3
+    follow. SL = 0: there is no decay phase to hear, the sustain rate works from 0 dB on. Sega disagrees: SL times 8
+    is to be compared with TL (OV p. 112), which would be 6 dB for each step. By Yamaha's numbers it is times 4, and
+    they count (Nemesis measured the same: steps of $20 of the envelope, p=7696).
 59. AR = 0: the envelope does not start, the operator stays silent. DR = 0: it stays at 0 dB. SR = 0: it stays at the
     sustain level (Y2612 [26], [27]; Y2608 2-5-1).
-60. TL is added to the envelope: 0.75 dB for each step, 0 to 95.25 dB; the manuals say 96 dB for $7F (Y2612 [30]; Y2608
-    2-5-3; OV p. 109).
-61. **[C]** One step of the envelope is probably 96 dB / 1024 = 0.09375 dB (10 bits): the three LFO depths (fact 75) are
-    whole multiples of it. Then TL counts 8 steps, SL 32 (and SL 15 is at 992). No manual names the width.
+60. TL is added to the envelope: 0.75 dB for each step, 0 to 95.25 dB; the manuals say 96 dB for $7F (Y2612 [30];
+    Y2608 2-5-3; OV p. 109).
+61. **[C]** One step of the envelope is probably 96 dB / 1024 = 0.09375 dB (10 bits): the three LFO depths (fact 75)
+    are whole multiples of it. Then TL counts 8 steps, SL 32 (and SL 15 is at 992). No manual names the width;
+    Nemesis measured it: 10 bits, $20 are 3 dB (p=5718).
 
 ### Rates
 
@@ -339,9 +419,10 @@ as well (fact 53), if Yamaha is right.
     1, 2, 3). Yamaha has a table (Y2612 table 2.6; Y2608 table 2-8). The few numbers of it that can be read fit: 15 as
     the end of the row for KS 2, and 17 to 22, 30 and 31 from the row for KS 3, where Rks is KC itself.
 64. A disagreement: Yamaha's text says that KS = 0 has no effect (Y2612 [27]; Y2608 2-5-1); by Sega's formula it adds
-    0 to 3, and Sega says that in words too (OV p. 110). The formula is probably right: **O3**.
+    0 to 3, and Sega says that in words too (OV p. 110). Nemesis takes Rks from Yamaha's table
+    and names no exception (p=5718); PLU says that 0 does nothing. Here the formula is used: **O3**.
 65. A larger rate is faster (all). How rates turn into steps and time is not in any of these documents for this
-    family; the table of times that Yamaha has for it in other manuals is missing: **O3**.
+    family; the community measured it: facts 112 to 116.
 66. A hint from the sister chip, which has rates of 0 to 63 too (Y2413 III-1-5, table of times, at 3.58 MHz): four
     rates more are twice as fast, and the rates between go as 4 : 5 : 6 : 7. Its decay by 48 dB takes 2.55, 2.05,
     1.71, 1.47 ms at 56 to 59 (two damaged digits settled by this rule) and 1.27 ms at all of 60 to 63, so the last
@@ -353,7 +434,46 @@ as well (fact 53), if Yamaha is right.
 67. Key on starts the attack, key off starts the release (Y2612 [26], [27]; OV p. 96). If the key goes off during the
     attack, the release starts at once, from the level reached so far (so we read OV p. 96: with a slow attack a short
     note never gets loud).
-68. Where the attack starts, if the last note still sounds, and what happens with the phase: **O6**.
+68. Where the attack starts, if the last note still sounds, and what happens with the phase: fact 118.
+
+### Steps of the envelope
+
+All of this Nemesis measured (p=5718, corrected in p=7696), except where another name stands.
+
+112. **[M]** The envelopes move once in **three samples**. (Earlier he had 351 clocks for it in place of 432.) One
+    counter that never stops counts these ticks for all operators, with at least 14 bits.
+113. **[M]** How often: at rate r an envelope moves in every tick whose number can be divided by 2^s, where s = 11 -
+    r / 4 (without the rest) for rates under 48 and 0 from there on.
+114. **[M]** How far: his table 2 has eight numbers for each rate; the number is chosen by (tick / 2^s) mod 8. As a
+    rule **[C]**, with q = r mod 4:
+
+| Rate | Steps in eight turns |
+|---|---|
+| 0, 1 | none (1 never occurs) |
+| 2 to 5 | 0 1 0 1 0 1 0 1 |
+| 6, 7 | 0 1 1 1 0 1 1 1 |
+| 8 to 47, q = 0, 1, 2, 3 | 0 1 0 1 0 1 0 1; 0 1 0 1 1 1 0 1; 0 1 1 1 0 1 1 1; 0 1 1 1 1 1 1 1 |
+| 48 to 51, q = 0, 1, 2, 3 | 1 1 1 1 1 1 1 1; 1 1 1 2 1 1 1 2; 1 2 1 2 1 2 1 2; 1 2 2 2 1 2 2 2 |
+| 52 to 55, 56 to 59 | twice and four times the row above |
+| 60 to 63 | 8 in every tick |
+
+    In eight turns that is 4, 5, 6 or 7 steps where fact 66 has 4 : 5 : 6 : 7. The fastest decay takes 128 ticks,
+    384 samples. (PLU says 128 samples for the fastest release: it may have taken a tick for a sample.)
+115. **[M]** Decay, sustain and release add n steps, up to 1023. The attack makes the level a smaller:
+    **a = a + ((not a) x n >> 4)**, where "not a" is -(a + 1) and the shift rounds down. So n sixteenths of a + 1 go,
+    rounded up once, and it ends at 0. At rate 60 that is ten steps from 1023 to 0, as he says.
+116. **[M]** If the rate of the attack is 62 or 63 when it begins, the level is 0 at once, without waiting for a
+    tick. If the rate only becomes 62 or 63 on the way, the attack stands still until the rate is lower again or the
+    key goes off.
+117. **[M]** The rate is worked out anew at every tick, so a new AR, DR, SR, RR or KS works at once; so do TL, DT,
+    MUL, AMS, PMS, L, R, block and F. The decay ends when the level has reached SL or passed it; it is not put back
+    to SL, and sustain begins with the next tick. After that SL does not matter any more. **[C]** SL = 0 goes from
+    the attack to the sustain phase without a step of the decay rate: he does not say so, but Yamaha does (fact 58).
+118. **[M]** Key on sets the phase of the operator to 0. **[S]** The attack starts from the level that is there: he
+    first thought it was cleared, then that it is not (p=5718), and the formula of fact 115 needs no clearing. Keys
+    are looked at once in each sample, not only in the ticks. So off and on again between two samples is not seen.
+119. SL 15: by Yamaha 93 dB, that is $3E0 (fact 58); Nemesis writes $3FF (p=7696). Both are silent for a carrier.
+    Here: $3E0.
 
 ### SSG-EG
 
@@ -364,7 +484,30 @@ as well (fact 53), if Yamaha is right.
 70. **[R]** Set AR to $1F with it. The speed and the levels come from DR, SR and SL; the release works as always
     (Y2612 [29]).
 71. **[R]** Sega did not know what the register does and says to write 0 (OV p. 97, 112), so few games can be expected
-    to use it. Details: **O18**.
+    to use it. Details: facts 120 to 123.
+
+All **[M]** by Nemesis (p=7696), who compared a recording of a console with his calculation:
+
+120. With bit 3 set, decay, sustain and release go **four times** as far in each step (not six times, as in p=5718),
+    as long as the level is under $200 (48 dB). From $200 on the level does not move by itself any more. The attack
+    is as always.
+121. The volume can be turned over: then ($200 - level), 10 bits of it, is used in place of the level, before TL and
+    the LFO are added ($001 gives $1FF, $110 gives $0F0, $250 gives $3B0). It is turned over if exactly one of these
+    is 1: bit 2 of the register (ATT) and a flag that each key on clears. A new ATT works at once. It is never
+    turned over in the release.
+122. When the level is $200 or more, the chip does this in **every sample**, before the tick of the envelope and
+    before the output, so one sample at $200 is still heard:
+    a. If bit 1 (ALT) is set, the flag changes. With bit 0 (HLD) set, too, it changes only once.
+    b. If ALT and HLD are both 0, the phase of the operator is held at 0.
+    c. If HLD is 0 and the operator is in decay or sustain, a new attack begins. With AR 31 the level is 0 at once.
+       The level is not put to $200 before.
+    d. Else, if it is not in the attack and not turned over, the level becomes $3FF: silent. (A release at the
+       slowest steps goes from $21 to 0; he read that from the chip.) If it is turned over and held, it stays loud.
+
+    With a slow attack and ALT the flag changes in every sample until the level is under $200, which is heard as
+    noise, and not the same each time.
+123. Key off while the volume is turned over: the level becomes $200 - level, so the release goes on from what is
+    heard. **[C]** The eight shapes of O18 all follow from these rules.
 
 ## 9. LFO
 
@@ -380,8 +523,8 @@ as well (fact 53), if Yamaha is right.
 
 73. **[C]** The second row is found by dividing: 55,556 Hz / frequency / 128 comes within 0.14 of a whole number for
     all eight speeds. With 256 it does not. So a turn has 128 steps, and a divider counts the samples.
-74. All manuals call its wave a sine (Y2612 [3], [31]; Y2608 2-6; Y3438 only "oscillator"). Whether it is one:
-    **O10**.
+74. All manuals call its wave a sine (Y2612 [3], [31]; Y2608 2-6; Y3438 only "oscillator"). For the volume it is a
+    triangle: fact 124.
 75. AMS and PMS set the depth for each channel (OV p. 116, the only readable scan; the pattern checks them; the units
     also Y2612 [31]). Sega: with the LFO off the two have no effect (OV p. 111, 116).
 
@@ -396,13 +539,27 @@ as well (fact 53), if Yamaha is right.
 | n **[C]** | 0 | 1 | 2 | 3 | 4 | 6 | 12 | 24 |
 
 76. **[C]** 15, 63 and 126 are 126 shifted right by 3, 1 and 0. A wave from 0 to 126 and back in 128 steps gives them,
-    for example 2 x i for step i = 0 to 63 and 2 x (127 - i) for 64 to 127. That it has this shape, and at which end it
-    starts, is not written: **O10**.
+    for example 2 x i for step i = 0 to 63 and 2 x (127 - i) for 64 to 127. It starts at the other end: fact 124.
 77. **[C]** The depths of PMS fit a change of the frequency by at most F x n / 512 up and down: that gives 3.4, 6.8,
-    10.1, 13.5, 20.2, 40.1 and 79 to 83 cents. How the chip rounds it for each F: **O10**.
+    10.1, 13.5, 20.2, 40.1 and 79 to 83 cents. How the chip calculates it: fact 125.
 78. The pitch change works on the frequency of the whole channel, set by F and block (Y2612 [31]; Y2608 2-6).
 79. The volume change is added to TL, so it only makes quieter, and only in operators whose bit "AM on" ($60+, bit 7)
     is set (Y2612 [31], [32]; Y2608 2-6; OV p. 111). In carriers it changes the volume, in modulators the colour.
+124. The volume. **[P]** A counter of 7 bits; the envelope gets its bits 1 to 6 (Sauraen, p=30937). **[S]** The wave
+    is a triangle that starts at its highest attenuation: 126 at step 0, down to 0 at 63, 0 at 64, up to 126 at 127
+    (Nemesis, a comment in his program, p=15664, which he says was tried on a console part by part; Eke says the
+    same; TmEE had to turn his wave over to get California Games right). With the LFO off the counter stands at 0,
+    so an operator with "AM on" is then quieter by the full depth of AMS (Nemesis, the same place). Sega says that
+    AMS does nothing then (fact 75). Here: as Nemesis.
+125. The pitch. **[P]** The photograph shows that F is changed, not the phase, by adding: bits 4 to 10 of F,
+    multiplied by the state of the LFO, and one bit more comes out than goes in (Sauraen, p=30937; the last from a
+    summary of the page). **[M]** Nemesis (p=8905, p=8908, p=9175): if the upper six bits of F are 0, nothing
+    changes; over the top F runs round (11 bits); the first half of the turn goes up. **[S]** There are eight values
+    in a quarter of a turn, for each PMS; those for bit 10 of F are twice those for bit 9, for bit 8 half of them,
+    and so on, cut (Nemesis; the values stand only in program code and were not read). **[C]** With the largest
+    values of fact 77 that is for bit 10: 2, 4, 6, 8, 12, 24, 48 for PMS 1 to 7. With one bit more (F in halves) bit
+    4 still counts for PMS 7 (24 x 4 / 64 = 1), and bit 3 does not, as the photograph has it. That with 11 bits only
+    six bits count is what Nemesis saw. How the eight values rise: **O10**.
 
 ## 10. Sample channel
 
@@ -413,6 +570,11 @@ as well (fact 53), if Yamaha is right.
 82. Of the registers of channel 6 only L and R ($B6 in the upper half) still count (OV p. 107, SW).
 83. There is no buffer and no timer for it. The program writes each sample at the right moment (OV p. 92). Sega's
     sentence that FM cannot be used at the same time is about the work for the program: channels 1 to 5 go on.
+126. The value has $80 subtracted, and is as loud as a channel: it goes to the upper 8 of the 9 bits (Nemesis,
+    p=6021 **[M]**: its highest value is a little under that of an FM channel). The ninth is bit 3 of $2C (Sauraen
+    **[P]**), and usually 0; Kabuto measured the steps with both **[M]**. The chip takes $2A once in each sample
+    (Kabuto **[M]**); at which moment differs between consoles. More than about 26,000 values a second sound bad
+    (TmEE **[M]**).
 
 ## 11. Timers
 
@@ -432,9 +594,9 @@ as well (fact 53), if Yamaha is right.
 Yamaha's example fits its formula (9 us shortest, 9216 us longest), Sega's fits Sega's (18.4 ms longest; for B it
 prints 73.44 ms, the formula gives 73.73). In both a step of B is 16 steps of A. 144 clocks are one sample, which
 speaks for Sega; but Sega also writes that nobody there has used the timers (OV p. 105). **[C]** 72 clocks are 12
-operators x 6, one sample of a chip with three channels, as the YM2203 is (Y2608 2-2-1, "OPN mode"): Yamaha's formula
-may have been kept from there. A game that takes its tempo from a timer plays at half or double speed if this is wrong:
-**O2**.
+operators x 6, one sample of a chip with three channels, as the YM2203 is (Y2608 2-2-1, "OPN mode"): Yamaha's
+formula may have been kept from there. A game that takes its tempo from a timer plays at half or double speed if
+this is wrong. Settled by fact 127: Sega is right.
 
 87. $27 (Y2612 [14]; Y2608 2-8-3; OV p. 105):
 
@@ -446,45 +608,58 @@ may have been kept from there. A game that takes its tempo from a timer plays at
 
 88. The mode of channel 3 is in the same register, so each write for a timer sets it again.
 89. Timer A also drives CSM (fact 53). When exactly a new number or a start works: **O12**.
+127. One step of timer A is one sample, 144 clocks; one of timer B is 16 samples, 2304 clocks. (PLU: 18.77 us and
+    300.34 us at 7.67 MHz **[C]**: 144.0 and 2304. Nemesis saw that timer A with $3FF runs over in every sample,
+    p=7696 **[M]**.) Timer A counts from NA to 1024, then again from NA; timer B from NB to 256 (PLU).
+128. **[M]** The interrupt pin is just both flags together: it goes when the flags are reset (Nemesis, p=7696).
 
 ## 12. Output
 
 90. The converter has 9 bits (Y2612 [2], [3]; Y3438 p. 2-45, 2-48). Yamaha says that this is 54 dB of real range
     (Y2612 [30]; **[C]** 20 x log10(512) = 54.2), though the envelopes have 96 dB.
-91. **[B]** So the same settings may sound different from an OPN: loud ones overflow and very quiet ones fall under the
-    last step (Y2612 [30]). Whether "overflow" is a limit or a jump to the other sign: **O4**.
+91. **[B]** So the same settings may sound different from an OPN: loud ones overflow and very quiet ones fall under
+    the last step (Y2612 [30]). "Overflow" is a limit: fact 129.
 92. L and R ($B4+, bits 7 and 6): 1 sends the channel to that side, 0 does not (Y2612, section on output selection
     after [32]; OV p. 115). Both can be on.
 93. **[B]** With 0 something may still be heard on that side, depending on the sound (Y2612, the same section). A
-    fault of the analog part: **O4**.
+    fault of the analog part: fact 130.
 94. Two analog outputs, left (MOL) and right (MOR), as source followers (Y2612 [6]). Sega: stereo is heard only at the
     headphones (OV p. 93, 115); so the other output of the console is mono.
-95. How the six channels share the converter, in which order, is not told: **O4**. A hint: the YM2413 gives its channels
+95. The six channels share the converter, one after the other (fact 129). A hint of it: the YM2413 gives its channels
     to the converter one after the other, without adding them; the analog part behind it does that (Y2413 III-4).
+129. **[P]** Only the upper 9 of the 14 bits of an operator go to the sum of the carriers, cut and not rounded; the
+    adder has 9 bits (Sauraen, p=27032, p=30087). **[M]** The sum stops at the ends, -256 and 255 (Sauraen at a
+    YM3438; Nemesis saw the wave of two and four loud operators cut off at the top, p=6021). The channels then go to
+    the converter one after the other, each for a sixth of the sample, and are never added in the chip (HardWareMan
+    with an oscilloscope, p=6021; Kabuto). The order: 1, 5, 3, 2, 6, 4 (p=30087). So the whole output is not
+    limited.
+130. **[M]** The converter of the YM2612 has a jump in the middle: about three steps between $7F and $80 of the
+    sample channel, and a few other values are off, too; on the Mega Drive 2 it is mostly gone (Kabuto). **[P]** It
+    is a chain of resistors with two halves that do not meet (Sauraen, HardWareMan). It makes quiet sounds louder
+    and rougher, and is the reason of fact 93. Nobody there has the 512 values.
+131. **[M]** All four channels of the PSG at their loudest are as loud as one channel of this chip at its loudest
+    (Nemesis, p=6021). See `machine.md`, 10.24.
+132. **[M]** Behind the chip the first console has a simple filter, the Mega Drive 2 one of second order, and its
+    amplifier distorts much (Kabuto, who prefers the first one; Nemesis says the same of the distortion, p=6021). No
+    numbers in the text.
 
 ## 13. One sample, put together
 
-A plan for the simple version. All of it is from the facts above; what they leave open is named. There the program does
-what stands after "Expected" or "Until then" in section 14, with a comment that names the question, until a source says
-otherwise. So two people write the same thing, and it can be changed in one place.
+What `fm.c` does for each sample, in this order.
 
-1. Timers: one step of A, and of B each 16th time (O2). Overflow: flag if enabled; in CSM mode key on (O17).
-2. LFO: after the number of samples of fact 72 one step of 128 (O10).
-3. Each operator: step = F x 2^block / 2, with F changed by the LFO (77); add or subtract detune (45, 46) by the key
-   code (43) of the F that was written (O10); times MUL, MUL = 0 halves (O14); add to the 20-bit phase. In channel 3
-   with four frequencies each operator with its own F, block and key code (O17).
-4. Each operator: move the envelope by its rate (62), in every third sample (O3), and change the phase of the envelope
-   (56).
-5. Attenuation = envelope + 8 x TL + LFO part if "AM on" (75, 79), in steps of 0.09375 dB, at most 1023.
-6. For each channel, in the order S1, S3, S2, S4 (O4): output = sine(phase + modulation), made smaller by the
-   attenuation. The modulation is the sum of the last outputs of the modulators by the table (29), so where S2 modulates
-   S3 it is the output of the sample before. S1 takes its own last two outputs by FB (32, O4).
-7. For each channel: add the carriers, limit, cut to 9 bits (90, O4); channel 6: the sample if $2B bit 7 is set (80,
-   O8). Give it to left and right by L and R (92), and add the channels of each side.
+1. For each channel and operator: the key, from $28 and CSM (118, 111). SSG-EG (122). In every third sample a step
+   of the envelope (112 to 117). The step of the phase from F, LFO, block, DT, MUL (106, 125), in channel 3 with
+   four frequencies from the operator's own F and block (109).
+2. The operators in the order S3, S1, S4, S2, so that each finds the outputs of the right sample in place (105):
+   attenuation = level (or 121) + 8 x TL + LFO if "AM on" (124), at most 1023; output = sine(phase + modulation),
+   made smaller by it (103, 104). Then the phases go on.
+3. The carriers, each cut to 9 bits, added, limited (129); channel 6: the sample if $2B bit 7 is set (126). Times
+   32, to left and right by L and R (92), all channels added without a limit.
+4. The LFO: after the number of samples of fact 72 one step of 128. The timers (127).
 
 ### Numbers for a test
 
-All **[C]**, and safe, because they need nothing from "Open" but O14 for the last bit. The clock is given with each.
+All **[C]**. The clock is given with each.
 
 - F = 1038, block 4, MUL 1, DT 0: step 8304, that is 439.96 Hz at 8 MHz and 421.8 Hz at 7.67 MHz.
 - The same with MUL 0: step 4152. With DT 3: key code 18, step 8313. With DT 7: step 8295.
@@ -493,121 +668,64 @@ All **[C]**, and safe, because they need nothing from "Open" but O14 for the las
 - Key code 31, KS 0, 1, 2, 3: Rks 3, 7, 15, 31. Key code 18: 2, 4, 9, 18.
 - TL 8 halves the output (6 dB); SL 14 is 42 dB, SL 15 is 93 dB.
 - LFO speed 7: one turn every 768 samples; speed 0: every 13952.
-- A first sound: the sample program of Sega (OV p. 117, 118), which it calls tested. It sets all of channel 1 (ALG 2, FB
-  6). $3C, the last column, is S4 in every order that is in question (O1), and has MUL 1 and DT 0. So the note is F 617
-  in block 4: step 4936, that is 261.5 Hz at 8 MHz and 250.7 Hz at 7.67 MHz.
+- Outputs of an operator that Nemesis read from the chip: fact 103. From 1023 to 0 in ten steps at rate 60: 1023,
+  511, 255, 127, 63, 31, 15, 7, 3, 1, 0 (115). At rate 48 the first are 959, 899, 842, 789, 739, 692, 648.
+- A first sound: the sample program of Sega (OV p. 117, 118), which it calls tested. It sets all of channel 1 (ALG
+  2, FB 6). $3C is S4 and has MUL 1 and DT 0. So the note is F 617 in block 4: step 4936, that is 261.5 Hz at 8 MHz
+  and 250.7 Hz at 7.67 MHz.
 
 ## 14. Open
 
-Sorted by how much games depend on it; that order, and words as "many games" and "few games", are estimates. "Expected"
-is general knowledge or a guess that these documents do not prove: **it needs a source** before it counts as a fact.
-"Until then" is our own choice for the simple version, made only so that it is not left to chance. The community has
-measured the chip; the places are the forum SpritesMind (tests on a real console, above all the long thread about the
-YM2612 with its measurements of envelope, LFO and SSG-EG), Plutiedev and Sega Retro (register descriptions), and SMS
-Power for the sister chips. None could be read here. Some answers are printed in Yamaha's manuals and are only lost in
-the scan: then a look at the picture of the page is enough.
+What was asked here and is answered now: **O1** (facts 101, 109), **O2** (127), **O5** (97), **O9** (131), **O14**
+(106). The other questions keep their numbers; what is left of each stands here, with what `fm.c` does until somebody
+knows better. We think that most games do not depend on any of it; that is an estimate.
 
-**O1. Which operator is in which column of the registers $30 to $9E, and in $A8 to $AE?** All games depend on it.
-Sega: in plain order 1, 2, 3, 4. Expected: the columns are S1, S3, S2, S4 (while $28 has S1, S2, S3, S4 in bits 4 to
-7), and in channel 3 S1 has $A9/$AD, S2 $AA/$AE, S3 $A8/$AC, S4 $A2/$A6. Needs a source: the pictures of Y2612 page
-[16], table 2.1, or Y2608 table 2-2 (what is left of it in the scan shows the numbers in rising order, $90, $94, $98,
-$9C, under a heading that is broken); Plutiedev or Sega Retro. A wrong order still makes sounds, but wrong ones. In the
-program: one small table in one place.
+**O3. KS = 0.** Does it add KC / 8 to the rate (Sega's formula, Yamaha's table) or nothing (Yamaha's text,
+Plutiedev)? Until then: the formula. It changes the speed of high notes only, by up to 3 rates of 63.
 
-**O2. Timer steps: 72 or 144 clocks for A, 1152 or 2304 for B?** The tempo of the music of many games. Expected:
-Sega's 144 and 2304, so one step of A for each sample. Needs a source: Plutiedev, or any measured time of a timer.
+**O4. The way out.** Is the sum of the carriers limited after each one or at the end? Until then: at the end. It is
+the same unless three or four loud carriers pull in different directions. Does each operator's output go to the
+converter in the sample in which the next one uses it? Until then: yes; a difference would be one sample. The 512
+values of the converter of the YM2612 (fact 130) are not known: nobody has measured them.
 
-**O3. How a rate becomes a speed.** All sounds. How often does the envelope move, by how much, in what pattern; the
-formula of the attack; and is KS = 0 really KC >> 3? Expected: the envelope has 10 bits and one tick for every third
-sample; at rate 48 each tick is one step of 0.09375 dB; four rates less halve that, four more double it, up to 60 where
-it stays; the rates between take 5, 6 or 7 steps where the first takes 4 (as fact 66), spread evenly over eight turns.
-In the attack each step takes away a sixteenth of what is left, rounded up, so that it ends at 0; from rate 62 on the
-attack is over at once. Sega's formula for KS = 0 holds. Rates 0 and 1 do not move at all. Needs a source: SpritesMind
-(measurements of the envelope); as a check the table of attack and decay times that Yamaha prints for the YM2203, YM2151
-or in the English YM2608 manual. The same as a formula, which says no more than the sentences above: in eight ticks a
-rate makes m = (4 + rate mod 4) x 2^(rate / 4 - 11) steps, with rate / 4 without its rest, and 61 to 63 as 60; for 48 to
-51 that is 8, 10, 12, 14. Until then: after tick t the number of steps made since the start of a counter that all
-operators share is the whole part of t x m / 8; and an attack that has n steps in one tick takes away n sixteenths,
-rounded up once.
+**O6. Key on.** That the attack starts from the level that is there is what Nemesis came to think (fact 118), not a
+measurement that he tells of. Until then: so. The other way, always from silence, would make a soft gap before each new
+note that comes while the last one still sounds.
 
-**O4. The arithmetic of an operator and the way out.** All sounds. The manuals give only "sine", 96 dB, 0.75 dB for TL,
-9 bits. Missing: how wide the sine and the power table are and how they are rounded, how many bits an operator has, how
-far it shifts the phase of the next, what S1 feeds back, where the sum of the carriers is limited, how it is cut to 9
-bits and whether that happens before or after the carriers are added, the order in time. Expected: the sine is kept as a
-logarithm, for a quarter of a turn in 256 entries: -log2(sin((i + 1/2) x pi / 512)) in 1/256; the upper 10 of the 20
-bits of the phase select it; the attenuation is added to it (4 units for one envelope step, because 0.09375 dB is 1/64
-of a halving of 6 dB); a power table of 256 entries, 2^-x, turns it back; the result has 14 bits with its sign. A full
-modulator shifts the phase by 4 turns each way (output / 2 in units of 1/1024 turn). S1 feeds back the sum of its last
-two outputs, shifted right by 10 - FB; that gives exactly the table of fact 32 **[C]**. The sum of the carriers is
-limited to 14 bits, then the lowest 5 bits are cut. The operators are calculated in the order S1, S3, S2, S4, so that
-some modulators work with the output of the sample before. The converter gives the channels one after the other; the
-YM2612, but not the YM3438, has a jump around zero there that makes quiet sounds louder and rougher, and is the reason
-of fact 93. Until then: both tables rounded to the nearest whole number, the power table as 8191 x 2^(-x / 256) for x =
-0 to 255 and then shifted right by the whole halvings, and no jump. Needs a source: SpritesMind; for the two tables the
-measurements of the opened OPL chips by Gambrell and Niemitalo.
+**O7. $A4: one place or six?** Expected: one for all six channels, and a second one for $AC to $AE. Nemesis' test
+fits both. Until then: as expected. It matters only for a program that writes $A4 of several channels before $A0 of
+the first.
 
-**O5. The clock of the chip in the console.** All pitches. Expected: the clock of the 68000 (master clock / 7) for
-NTSC and PAL. Needs a source: Sega Retro, a circuit diagram; `machine.md` has the clocks.
+**O8. The sample channel.** Does channel 6 go on unheard? Expected, and done: yes.
 
-**O6. Key on.** All sounds. Expected: the phase of the operator starts again at 0; the attack starts from the
-attenuation that is just there, not from silence; a key on for an operator that is already on does nothing, so a new
-note needs key off first; after key off the phase goes on. Also: does a key off and on between two samples count?
-Needs a source: SpritesMind, Plutiedev.
+**O10. The LFO.** How the eight values in a quarter of a turn rise is not in a text that could be read. Until then:
+n x sine, from 0 at the first to n (fact 75) at the eighth, rounded; F in halves gets 4 times that for bit 10, and
+for each lower bit of F the half, each cut by itself. The largest values are Yamaha's, so the depth is right; a step
+between may be off by one or two of 24. Is the volume with the LFO off at its quietest (fact 124, a comment of
+Nemesis) or untouched (Sega)? Until then: Nemesis. A game with AMS set and the LFO off is the test.
 
-**O7. Writing $A4 and $A0.** Pitch slides in many games. Expected: $A4 is only held, and works together with the next
-write to $A0; there is one such place for all six channels, and a second one for $AC to $AE. Needs a source:
-Plutiedev, SpritesMind.
+**O11. Busy.** What is read in bits 6 to 2? Until then: 0. What does a write while busy do? Sauraen supposes that it
+is lost for the registers from $30 on, and works for $2X; not tried. Until then: it works. A game that relies on a
+loss is not known.
 
-**O8. The sample channel.** All games with samples, for loudness. How is the 8-bit value put into the 9 bits
-(expected: value - $80, times two, so a full sample is as loud as a full channel)? At what moment of a round is $2A
-taken? Does channel 6 go on unheard (expected: yes)? Needs a source: SpritesMind.
+**O12. Details of the timers.** Until then, as expected: load 0 to 1 sets the counter to its start, 1 to 1 does
+nothing; a new number is used at the next overflow; load 0 stops the counter and leaves the flag; the sixteenth of
+timer B runs always, so its first turn can be shorter by up to 15 samples.
 
-**O9. How loud is it against the PSG?** All games. In no document. Needs a source: measurements of consoles, and they
-differ between models (Sega Retro, SpritesMind).
+**O13. Values after a reset.** Until then: all registers 0, but L and R of all channels on; the envelopes silent, in
+release.
 
-**O10. The LFO.** Vibrato and tremolo, in many games. Expected: for the volume a triangle, not a sine, 0 to 126 and back
-in 128 steps; for the pitch 32 steps in a turn, eight for each quarter, near to a sine, with the change calculated from
-the upper seven bits of F by shifting and adding, not with an exact product; off means that it stands at 0. Whether the
-key code comes from the changed F or from the written one, and where in its turn the LFO starts, is open too. Until
-then: both start at step 0 of their turn, the volume with the wave of fact 76; the pitch, for step p = 0 to 31 (the step
-of 128, divided by 4), with F + F x n x s / 4096, where s = 8 x sin(2 pi x p / 32) rounded to the nearest whole number,
-and the change is cut towards 0 (so its largest value is that of fact 77); the key code from the written F; no effect
-while the LFO is off. Needs a source: SpritesMind (LFO tables).
+**O15. Which chip?** Decided: the later one (YM3438 in one chip with others). No jump at zero, the status at all four
+addresses.
 
-**O11. Busy.** Some games wait for it, a few read it at the wrong address. How long is it 1 (Yamaha only says that
-waits of 83 and 47 clocks are enough)? What is read in bits 6 to 2, and at $4001 to $4003? Is a write while busy lost,
-or does it replace the one before? Is it set by a register number too (Y2608 5-3 speaks only of data)? Expected: the
-wrong addresses give something left over from before, which fades to 0. Until then: busy for 83 or 47 clocks
-after data, by the groups of fact 15, not after a number; bits 6 to 2 are 0; $4001 to $4003 read 0; a write while
-busy works like any other. Needs a source: SpritesMind.
+**O16. The analog filter.** The kinds are known (fact 132), no numbers. Until then: none, only the steady part is
+taken away (`sound.c`).
 
-**O12. Details of the timers.** The tempo of a few games. Expected: writing load 1 where it was 0 sets the counter to
-NA; writing 1 again does nothing; a new NA is used at the next overflow; load 0 stops and does not clear the flag; the
-divider by 16 of B runs always, so the first period of B can be shorter by up to one step. Needs a source:
-SpritesMind, Plutiedev.
+**O17. CSM.** Which operators get the key? Until then: all four. Does it need the enable bit of timer A? Until then:
+no. Nemesis writes that the key off "runs on a separate cycle and can be delayed until a register write"; until
+then: one sample later.
 
-**O13. Values after a reset.** Games that do not set everything. "Initialized" is all that is said. A hint: in the
-YM2413 a reset sets all registers to 0 (Y2413 III-1). Expected: all registers 0, but L and R of all channels on; the
-envelopes silent, in release. Needs a source: SpritesMind.
-
-**O14. The rounding of the step.** All sounds, but little to hear. Expected: F x 2^block is shifted right by one and
-the lost bit is cut; the detune is added before MUL; the step has 17 bits before MUL, so that a negative result at
-very low notes becomes a very high frequency; for MUL = 0 the result is halved and cut. Needs a source: SpritesMind.
-
-**O15. Which chip?** The first consoles have a YM2612, later ones the FM part of the YM3438 in a larger chip. Expected
-differences: no jump around zero (O4), and the status can be read at all four addresses. The simple version needs a
-decision. Until then: no jump, and the status only at $4000 (O11); a game that reads it elsewhere then never waits, and
-no write is lost. Needs a source: Sega Retro for the models.
-
-**O16. The analog filter behind the chip.** All sounds, a matter of taste. Not in these documents. Needs a source:
-circuit diagrams and measurements (Sega Retro).
-
-**O17. Channel 3.** A few games. Does each operator use its own key code (expected: yes)? What does 1 1 do (expected:
-the same as 1 0)? CSM: which operators get the key (expected: all four, with the state of $28 or-ed to it), for how
-long (expected: one sample)? Needs a source: SpritesMind.
-
-**O18. SSG-EG.** A small number of games. Expected from the names of the bits: bit 3 switches it on (0: the normal
-envelope). Then:
+**O18. SSG-EG.** The shapes follow from facts 120 to 123, and are those that the names of the bits promise:
 
 | Bits 2 1 0 (ATT ALT HLD) | Volume |
 |---|---|
@@ -620,23 +738,20 @@ envelope). Then:
 | 1 1 0 | rises, falls, rises ... |
 | 1 1 1 | rises once, then silent |
 
-Expected too: the decays run four times as fast, a run ends at half of the range (48 dB), the phase of the sine starts
-again when the shape repeats without changing direction, and with ATT the value is turned over at the output, not in
-the envelope. Needs a source: SpritesMind (measurements of SSG-EG); the shapes: the picture on page [29] of Y2612 or
-page 31 of Y2608.
+One sentence of the report could also mean that a shape that is held loud ends at an output of $1F, nearly silent. That
+would contradict rule d of fact 122 and Yamaha's shapes, so it is not taken.
 
-**O19. Addresses that are not listed.** Few games. Does $4004 to $5FFF repeat the four ports (expected: yes)? Is there
-one place for the register number or two, and does data written to $4003 after a number written to $4000 go somewhere
-(expected: one place, which also remembers the half)? What do $28 with channel 3 or 7, and registers with 3, 7, $B, $F
-at the end do (expected: nothing)? Needs a source: Plutiedev, SpritesMind.
+With an attack slower than 31, which Yamaha forbids: does a run that is not turned over start its attack from $200
+or from $3FF? The report of Nemesis' text can be read both ways. Until then: from where the level is.
 
-**O20. Detune for KC 24 to 31.** Only very high notes. The formula of fact 46 gives values; does the growth go on to KC
-31, or stop before? Expected: it stops at KC 28, and 29 to 31 have the same values as 28. Needs a source: the picture of
-table 2-6 in the YM2608 manual, or of table 2.4 on page [25] of the YM2612 manual. It is one look at a page.
+**O19. Addresses that are not listed.** What do $28 with channel 3 or 7, registers with 3, 7, $B, $F at the end, and
+$21 to $2F of the upper half do? Until then: nothing. Whether $4004 to $5FFF repeats the four ports belongs to
+`machine.md`.
 
-**O21. When does a write work within a sample?** Hardly to hear, except for samples in $2A. Expected: at the turn of
-the operator or channel concerned, up to one sample later. The simple version can take a write at the start of the
-next sample. Needs a source: SpritesMind.
+**O20. Detune for KC 29 to 31.** Only the highest notes. Expected: as KC 28. Needs one look at the picture of table
+2-6 in the YM2608 manual, or of table 2.4 on page [25] of the YM2612 manual.
 
-**O22. The test registers $21 and $2C.** No known game. Expected: they stop or show parts of the chip. The simple
-version ignores them.
+**O21. When does a write work within a sample?** It depends on the console even for $2A (fact 126). Until then: at
+the start of the sample in which it comes.
+
+**O22. The test registers** (fact 133) do nothing here.

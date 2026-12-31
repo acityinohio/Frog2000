@@ -2,7 +2,7 @@
  *
  * run.c: runs a game file on a computer and writes down what it does, shows and plays
  *
- *   run GAME [-n FRAMES] [-t FROM-TO] [-z FROM-TO] [-m FILE] [-w FILE] [-p FILE] [-v FILE] [-b FRAME:BUTTONS]...
+ *   run GAME [-n FRAMES] [-t FROM-TO] [-z FROM-TO] [-m FILE] [-w FILE] [-p FILE] [-v FILE] [-b FRAME:BUTTONS]... [-s FRAME] [-l STATE] [-o FRAME:STATE]
  *
  *   -t   a line for each instruction of the first processor in these frames: address, registers, line and clock in it
  *   -z   the same for the Z80 of the Genesis
@@ -13,6 +13,9 @@
  *   -v   writes all pictures: width and height as 16 bits, then the dots as in md_picture
  *   -b   from this frame on, these buttons are down (hex, PAD_... of md.h; the second pad in the upper 16 bits)
  *   -s   a state is taken after this frame and loaded again at once: nothing may change
+ *   -l   starts from a state (the block md, as -o writes it)
+ *   -o   writes the state after this frame, any number of times
+ *   -f   0: the Z80 runs in slices (md_fine in md.h)
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -81,9 +84,9 @@ static FILE *open_or_end(const char *name)
 
 int main(int n, char **v)
 {
-	unsigned frames = 60, from = 1, to = 0, zfrom = 1, zto = 0, buttons = 0, at[256], what[256], samples = 0, state = ~0u;
+	unsigned frames = 60, from = 1, to = 0, zfrom = 1, zto = 0, buttons = 0, at[256], what[256], samples = 0, state = ~0u, outs = 0;
 	FILE *f, *sums = NULL, *wav = NULL, *all = NULL;
-	const char *last = NULL, *why, *dot;
+	const char *last = NULL, *why, *dot, *start = NULL, *out[64];
 	uint8_t *file;
 	uint16_t *room;
 	long size;
@@ -104,6 +107,12 @@ int main(int n, char **v)
 		case 'p': last = a; break;
 		case 'v': all = open_or_end(a); break;
 		case 's': state = (unsigned)strtoul(a, NULL, 0); break;
+		case 'l': start = a; break;
+		case 'o':
+			if (outs < 64)
+				out[outs++] = a;
+			break;
+		case 'f': md_fine = *a != '0'; break;
 		case 'b':
 			if (buttons < 256 && sscanf(a, "%u:%x", &at[buttons], &what[buttons]) == 2)
 				buttons++;
@@ -128,6 +137,20 @@ int main(int n, char **v)
 		return 1;
 	}
 	md_power();
+	if (start) {
+		size_t k = offsetof(md_t, sram) + cart.sram_size;
+		uint8_t *copy = malloc(k + 1);
+
+		f = fopen(start, "rb");
+		if (!f || fread(copy, 1, k + 1, f) != k || !md_fits(copy)) {
+			fprintf(stderr, "run: %s is no state of this game\n", start);
+			return 1;
+		}
+		fclose(f);
+		memcpy(&md, copy, k);
+		cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
+		free(copy);
+	}
 	if (wav)
 		wav_head(wav, 0);
 	for (unsigned i = 0; i < frames; i++) {
@@ -150,9 +173,15 @@ int main(int n, char **v)
 				return 1;
 			}
 			memcpy(&md, copy, k);
-			vdp_loaded();
+			cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
 			free(copy);
 		}
+		for (unsigned k = 0; k < outs; k++)
+			if (strtoul(out[k], NULL, 0) == i && strchr(out[k], ':')) {
+				f = open_or_end(strchr(out[k], ':') + 1);
+				fwrite(&md, 1, offsetof(md_t, sram) + cart.sram_size, f);
+				fclose(f);
+			}
 		if (sums)
 			fprintf(sums, "%u %08x %08x %08x %08x %08x %08x %08x %08x\n", i, sum(md.ram, sizeof(md.ram)), sum(md.vram, sizeof(md.vram)),
 				sum(md.zram, sizeof(md.zram)), sum(md.vdp.cram, sizeof(md.vdp.cram)), sum(md.vdp.vsram, sizeof(md.vdp.vsram)),
