@@ -433,8 +433,8 @@ menuh() {
 
 # m48: a stretch without a look at the pad raises no doubt.
 menuh m48-keys-no-doubt '		p->blind_us = now_us;
-	p->last_us' '		p->blind_us = 0;
-	p->last_us'
+	if (now_us - p->last_us > p->longest_us)' '		p->blind_us = 0;
+	if (now_us - p->last_us > p->longest_us)'
 # m49: A and B count before the menu is on the screen.
 menuh m49-keys-unseen '		pressed &= ~(FROG_BTN_A | FROG_BTN_B);' '		(void)0;'
 # m50: the end of the chord closes the menu.
