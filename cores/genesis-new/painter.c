@@ -108,6 +108,7 @@ static struct {
 	strip_t strip[3][STRIPS];
 	strip_t *seen[3];		/* the same, or if pairs of cells are scrolled by themselves: a line of all of them */
 	unsigned seens[3];
+	const strip_t *last[3];		/* where cells_at() has looked */
 	strip_t line_seen[2][LINES_MOST];
 	item_t item[ITEMS], shown_item[ITEMS];
 	uint8_t under[ITEMS];		/* a sprite without priority under cells with it */
@@ -1395,29 +1396,90 @@ static void slow(unsigned y, cells_t groups)
 
 /* ---------------------------------------------------------------- sprites */
 
-/* w cells of a sprite with shading, in one line, where it or what is below it is mixed.  from: their patterns; row: of these */
-static void put_row(const item_t *t, unsigned y, const uint32_t *const *from, unsigned row, unsigned w)
+/* 8 dots of a plane or the window in some lines: they are from two cells.  Add 4 bytes for each line of the picture */
+typedef struct {
+	const uint8_t *left, *right;	/* the patterns */
+	uint32_t look;
+	unsigned f, end;		/* 4 bits for each dot that the right one goes to the right; the first line that is another */
+} two_cells_t;
+
+static void cells_at(two_cells_t *to, unsigned which, unsigned y, unsigned g)
 {
-	const struct known *k = known_line(y);
-	const unsigned right = 4 * (t->x & 7);
-	const uint32_t look = look_of(t->entry);
-	uint32_t before = 0;			/* the dots of the last cell */
+	const strip_t *s = p.last[which], *last = &p.strip[which][p.strips[which]];
 
-	for (unsigned c = 0; c <= w; c++) {
-		const uint32_t v = c < w && from[c] ? from[c][row] >> 16 | from[c][row] << 16 : 0;
-		const unsigned g = (unsigned)((t->x >> 3) + (int)c);
-		uint32_t dots = before | v >> right, high;
-		uint16_t *to = dot(y, 8 * (int)g);
-		layer_t all;
+	if (s >= last)
+		s = last - 1;
+	while (s->y > y)
+		s--;
+	while (s->y + s->rows <= y)
+		s++;
+	p.last[which] = s;
+	const unsigned e = name_of(s, g + 1);
 
-		before = v << 1 << (31 - right);
-		if (!dots || g > 39 || !(p.groups & BIT(g)))
+	to->end = s->y + s->rows;
+	to->f = 4 * s->f;
+	to->right = (const uint8_t *)(rows_of((e & p.names_mask) | s->odd) + s->row - s->y);
+	to->left = to->right;
+	to->look = look_of(e);
+	if (s->f) {
+		const unsigned before = name_of(s, g);
+
+		to->left = (const uint8_t *)(rows_of((before & p.names_mask) | s->odd) + s->row - s->y);
+		to->look = to->look >> to->f | look_of(before) << (32 - to->f);
+	}
+}
+static inline uint32_t dots_at(const uint8_t *left, const uint8_t *right, unsigned f, unsigned at)
+{
+	const uint32_t l = *(const uint32_t *)(const void *)(left + at), r = *(const uint32_t *)(const void *)(right + at);
+
+	return (l >> 16 | l << 16) << 1 << (31 - f) | (r >> 16 | r << 16) >> f;
+}
+/* A sprite with shading in the group g, where it or what is below it is mixed.  lines: a bit for each one from y on; left, right: the
+ * patterns of its two cells there, from line y on; f: as above */
+static void put_column(unsigned g, unsigned y, unsigned lines, const uint32_t *left, const uint32_t *right, unsigned f, uint32_t look)
+{
+	const unsigned end = (md.vdp.reg[18] & 31) * 8, across = md.vdp.reg[17];
+	const unsigned beside = across & 0x80 ? g >= (across & 31) * 2 : g < (across & 31) * 2;
+	const uint8_t *l = (const uint8_t *)(left - y), *r = (const uint8_t *)(right - y);
+	two_cells_t a = { .end = 0 }, b = { .end = 0 };
+
+	for (; lines; lines >>= 1, y++) {
+		uint32_t s, ad, bd, high, wins, dots, in, m;
+
+		if (!(lines & 1))
 			continue;
-		all = ground_of(k, g, &high);
-		put_sprites(&all, high, dots, look);
-		for (; dots; dots <<= 4, to++, all.dots <<= 4, all.look <<= 4)
-			if (dots >> 28)
-				*to = colours[0][all.look >> 28 << 4 | all.dots >> 28];
+		s = dots_at(l, r, f, 4 * y);
+		if (!s)
+			continue;
+		if (y >= a.end)
+			cells_at(&a, beside || (md.vdp.reg[18] & 0x80 ? y >= end : y < end) ? 2 : 0, y, g);
+		if (y >= b.end)
+			cells_at(&b, 1, y, g);
+		ad = dots_at(a.left, a.right, a.f, 4 * y);
+		bd = dots_at(b.left, b.right, b.f, 4 * y);
+		high = set_dots(bd) & ~(b.look >> 2);			/* where B has priority */
+		wins = set_dots(ad) & (~(a.look >> 2) | ~high);		/* where A is seen */
+		high |= wins & ~(a.look >> 2);
+		m = wide(wins);
+		dots = bd ^ ((bd ^ ad) & m);
+		in = ((b.look ^ ((b.look ^ a.look) & m)) & 3 * EACH_DOT) | (a.look & b.look & 4 * EACH_DOT);
+		/* the sprite */
+		wins = set_dots(s) & ~(look >> 2 & high);
+		{
+			const uint32_t from_14 = s >> 3 & s >> 2 & s >> 1 & wins, works = from_14 & look & look >> 1;
+			const uint32_t lights = works & ~s;
+
+			in |= (lights & ~(in >> 2)) << 3;	/* what was not in the shadow is brighter */
+			in = (in & ~(lights << 2)) | (works & s) << 2;
+			wins &= ~works;
+			in &= ~((wins & (~(look >> 2) | (from_14 & ~s))) << 2);
+		}
+		m = wide(wins);
+		dots ^= (dots ^ s) & m;
+		in ^= (in ^ look) & m & 3 * EACH_DOT;
+		for (uint16_t *to = dot(y, 8 * (int)g); s; s <<= 4, to++, dots <<= 4, in <<= 4)
+			if (s >> 28)
+				*to = colours[0][in >> 28 << 4 | dots >> 28];
 	}
 }
 /* cells of a sprite, some of them empty: from is 0 */
@@ -1438,7 +1500,7 @@ static void draw_shaded_row(const item_t *t, unsigned y, unsigned rows, unsigned
 {
 	const unsigned pal = t->entry >> 13 & 3, row = (unsigned)((int)y - t->top) & 7;
 	const uint32_t *from[4];
-	unsigned rest = 0;			/* a bit for each line that needs put_row() */
+	unsigned rest = 0;			/* a bit for each line that needs put_column() */
 
 	for (unsigned c = 0; c < w; c++) {
 		const int g = (t->x >> 3) + (int)c;
@@ -1475,9 +1537,22 @@ static void draw_shaded_row(const item_t *t, unsigned y, unsigned rows, unsigned
 		}
 		put_places(dot(y + i, t->x), place, w, ROWS(i, n - i));
 	}
-	for (unsigned i = 0; rest; i++, rest >>= 1)
-		if (rest & 1)
-			put_row(t, y + i, from, i, w);
+	if (!rest)
+		return;
+	if (md.vdp.reg[11] & 4) {		/* pairs of cells with their own scroll: there are no strips for this */
+		for (unsigned i = 0; i < rows; i++)
+			if (rest >> i & 1)
+				add_slow(y + i, 1, t->groups);
+		return;
+	}
+	for (unsigned c = 0; c <= w; c++) {
+		static const uint32_t nothing[8];
+		const uint32_t *left = c && from[c - 1] ? from[c - 1] : nothing, *right = c < w && from[c] ? from[c] : nothing;
+		const unsigned g = (unsigned)((t->x >> 3) + (int)c);
+
+		if (left != right && (c < w || (t->x & 7)) && g < 40 && (p.groups & BIT(g)))
+			put_column(g, y, rest, left, right, 4 * (t->x & 7), look_of(t->entry));
+	}
 }
 /* some lines of a sprite, w cells of it */
 static void draw_item(const item_t *t, unsigned y, unsigned end, unsigned w)
@@ -1753,7 +1828,7 @@ static void prepare(unsigned y, unsigned end)
 	p.cells = p.h40 ? ~FROM(41) : ~FROM(33);
 	p.names_mask = p.tall ? 0x1bff : 0x1fff;
 	for (unsigned k = 0; k < 3; k++)
-		p.seen[k] = p.strip[k];
+		p.last[k] = p.seen[k] = p.strip[k];
 	p.seens[0] = p.seens[1] = 0;
 	plane_strips(1, y, end, p.groups);
 	/* the lines that the window has for itself (9.4), and beside it */
