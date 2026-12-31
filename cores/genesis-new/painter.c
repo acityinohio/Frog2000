@@ -19,7 +19,11 @@ enum { USED_UP = 1, DARK = 2 };		/* md.vdp.masked */
 /* ---------------------------------------------------------------- what is noted */
 
 /* something that changed while lines wait to be painted: from this line on.  Who goes back and forth in time swaps it */
-typedef struct { uint16_t line, what, value; } change_t;
+typedef struct {
+	uint8_t line, next;		/* VRAM: next is the next line at which these 32 bytes change, or NEVER */
+	uint16_t what, value;
+} change_t;
+enum { NEVER = 255 };
 enum { REG = 0x8000, CRAM = 0x8100, VSRAM = 0x8200 };	/* below: a word of VRAM */
 
 /* a sprite of the list, in some lines */
@@ -50,7 +54,6 @@ typedef struct {
 
 /* 32 names of a table: as in strip_t */
 typedef struct { uint32_t some, full, flat, high; } look_t;
-enum { NEVER = 255 };
 
 /* what a line was painted with, beside its scroll, its cells and its sprites */
 typedef struct {
@@ -114,7 +117,7 @@ static struct {
 	uint8_t under[ITEMS];		/* a sprite without priority under cells with it */
 	state_t state[2][STATES];
 	uint32_t new_part[64];		/* a bit for each 32 bytes of VRAM that has changed since the last picture was painted */
-	uint8_t wait_pattern[0x800], wait_names[0x400];	/* the next line at which these 32 bytes, 32 names change, or NEVER */
+	uint8_t wait[0x800], wait_after[0x800];	/* while some wait: the next line at which these 32 bytes change, or NEVER */
 	change_t change[CHANGES];
 	uint16_t check[CHECKS];		/* patterns that names have, and that have changed */
 } p;
@@ -122,7 +125,7 @@ static struct {
 struct painter_due painter_due;
 struct md_shown md_shown __attribute__((aligned(16)));
 static uint32_t pairs[LIGHTS][4][256] __attribute__((aligned(1024)));	/* two dots for each byte of a pattern; not for HIGHLIGHT */
-static uint16_t colours[LIGHTS][64];
+static uint16_t colours[LIGHTS][64], colours_from[LIGHTS][64];	/* and the words of CRAM that these are from, or 0 */
 static uint8_t kind[0x2000];		/* of a pattern: see make() */
 static uint32_t made[0x2000][8] __attribute__((aligned(16)));	/* patterns that are turned */
 static look_t looks[0x400] __attribute__((aligned(16)));
@@ -535,11 +538,12 @@ void painter_flags_to(void)
 
 /* ---------------------------------------------------------------- colours */
 
-static uint16_t colour(unsigned c, unsigned light)		/* 11.7: normal 2c, shadow c, highlight c + 7 */
+/* 11.7: normal 2c, shadow c, highlight c + 7.  all: all bits of CRAM count */
+static uint16_t colour(unsigned c, unsigned light, unsigned all)
 {
 	unsigned r, g, b;
 
-	c = c >> 1 & (md.vdp.reg[0] & 4 ? 0x777 : 0x111);
+	c = c >> 1 & (all ? 0x777 : 0x111);
 	r = c & 7, g = c >> 4 & 7, b = c >> 8;
 	if (light == NORMAL)
 		r *= 2, g *= 2, b *= 2;
@@ -550,22 +554,34 @@ static uint16_t colour(unsigned c, unsigned light)		/* 11.7: normal 2c, shadow c
 /* brings the tables to the colours of this moment.  Dot 0 shows the backdrop */
 static void set_colours(unsigned light)
 {
-	const uint16_t back = colour(md.vdp.cram[md.vdp.reg[7] & 0x3f], light);
+	enum { ALL_BITS = 0x1000, KNOWN = 0x2000 };	/* beside the word of CRAM: register 0 lets all bits count */
+	const unsigned more = md.vdp.reg[0] & 4 ? ALL_BITS | KNOWN : KNOWN, back = md.vdp.cram[md.vdp.reg[7] & 0x3f];
 
-	for (unsigned k = 0; k < 4; k++) {
-		uint16_t *have = &colours[light][16 * k];
+	for (unsigned k = 0; k < 64; k += 16) {
+		uint16_t *have = &colours[light][k];
+		uint32_t *to = pairs[light][k >> 4], right[16];
 		unsigned other = 0;
 
 		for (unsigned i = 0; i < 16; i++) {
-			uint16_t c = !i ? back : colour(md.vdp.cram[16 * k + i], light != SPRITE_SHADOW ? light : i == 14 ? NORMAL : SHADOW);
+			const unsigned w = (i ? md.vdp.cram[k + i] : back) | more;
 
-			other |= have[i] ^ c;
-			have[i] = c;
+			if (colours_from[light][k + i] == w)
+				continue;
+			colours_from[light][k + i] = (uint16_t)w;
+			have[i] = colour(w, light != SPRITE_SHADOW ? light : i == 14 ? NORMAL : SHADOW, w & ALL_BITS);
+			other = 1;
 		}
 		if (!other || light == HIGHLIGHT)
 			continue;
-		for (unsigned i = 0; i < 256; i++)
-			pairs[light][k][i] = have[i >> 4] | (uint32_t)have[i & 15] << 16;
+		for (unsigned i = 0; i < 16; i++)
+			right[i] = (uint32_t)have[i] << 16;
+		for (unsigned i = 0; i < 16; i++)
+			for (unsigned j = 0; j < 16; j += 4, to += 4) {
+				to[0] = have[i] | right[j];
+				to[1] = have[i] | right[j + 1];
+				to[2] = have[i] | right[j + 2];
+				to[3] = have[i] | right[j + 3];
+			}
 	}
 }
 
@@ -644,16 +660,16 @@ static inline cells_t view(uint32_t a, uint32_t b, uint32_t c, unsigned left)
 static unsigned wait_of(unsigned c)
 {
 	const uint16_t *names = &md.vram[c << 5];
-	unsigned first = p.wait_names[c];
+	unsigned first = p.wait[2 * c] < p.wait[2 * c + 1] ? p.wait[2 * c] : p.wait[2 * c + 1];
 
 	if (uses[c] & p.waiting)
 		for (unsigned i = 0; i < 32; i++) {
 			unsigned n = p.tall ? (names[i] & 0x3ffu) << 1 : names[i] & 0x7ffu;
 
-			if (p.wait_pattern[n] < first)
-				first = p.wait_pattern[n];
-			if (p.tall && p.wait_pattern[n + 1] < first)
-				first = p.wait_pattern[n + 1];
+			if (p.wait[n] < first)
+				first = p.wait[n];
+			if (p.tall && p.wait[n + 1] < first)
+				first = p.wait[n + 1];
 		}
 	return first;
 }
@@ -1868,7 +1884,7 @@ static void prepare(unsigned y, unsigned end)
 		for (const item_t *t = p.item; t < &p.item[p.items]; t++)
 			if (t->y < end && t->end > y && (t->uses & p.waiting))
 				for (unsigned i = 0; i < (unsigned)(t->w * t->h) << t->tall; i++)
-					wait(p.wait_pattern[pattern_of(t, i)], t->y > y ? t->y : y, t->end < end ? t->end : end);
+					wait(p.wait[pattern_of(t, i)], t->y > y ? t->y : y, t->end < end ? t->end : end);
 }
 
 /* the strips were made for more lines than are painted now */
@@ -1931,15 +1947,18 @@ static void segment(unsigned y, unsigned end)
 		fill(y, end, width, p.width, colours[NORMAL][0]);
 }
 
-static void swap(change_t *c)
+static inline unsigned swap(change_t *c, unsigned part)		/* part: the 32 bytes of VRAM that were just told, or none */
 {
 	const unsigned i = c->what & 0xff, v = c->value;
 
 	if (c->what < REG) {
 		c->value = md.vram[c->what];
 		md.vram[c->what] = (uint16_t)v;
-		changed(c->what >> 4);
-	} else if (c->what < CRAM) {
+		if (part != c->what >> 4u)
+			changed(c->what >> 4);
+		return c->what >> 4;
+	}
+	if (c->what < CRAM) {
 		c->value = md.vdp.reg[i];
 		md.vdp.reg[i] = (uint8_t)v;
 	} else if (c->what < VSRAM) {
@@ -1949,35 +1968,53 @@ static void swap(change_t *c)
 		c->value = md.vdp.vsram[i];
 		md.vdp.vsram[i] = (uint16_t)v;
 	}
+	return part;
 }
-/* back to the first line that waits */
+/* back to the first line that waits, and what is found out on the way: when something changes */
 static void go_back(void)
 {
+	unsigned part = ~0u;
+
 	memset(p.break_at, 0, sizeof(p.break_at));
+	p.waiting = 0;
 	for (unsigned i = p.changes; i--; ) {
 		change_t *c = &p.change[i];
+		const unsigned k = c->what >> 4;
 
-		swap(c);
-		if (c->what < REG)
-			p.breaks |= 1;
-		else if (c->line < LINES_MOST)
-			p.break_at[c->line] = p.breaks |= 2;
-	}
-}
-/* what of VRAM changes from change i on, and when first */
-static void find_waiting(unsigned i)
-{
-	memset(p.wait_pattern, NEVER, sizeof(p.wait_pattern));
-	memset(p.wait_names, NEVER, sizeof(p.wait_names));
-	p.waiting = 0;
-	for (unsigned k = p.changes; k-- > i; ) {
-		const change_t *c = &p.change[k];
-
-		if (c->what < REG && c->line < TO) {
-			p.wait_pattern[c->what >> 4] = p.wait_names[c->what >> 5] = (uint8_t)c->line;
-			p.waiting |= 1u << (c->what >> 10);
+		part = swap(c, part);
+		if (c->what >= REG) {
+			if (c->line < LINES_MOST)
+				p.break_at[c->line] = p.breaks |= 2;
+			continue;
 		}
+		p.breaks |= 1;
+		if (c->line >= TO) {			/* it does not count for these lines */
+			c->next = NEVER;
+			continue;
+		}
+		p.waiting |= 1u << (k >> 6);
+		if (p.wait[k] != c->line) {
+			p.wait_after[k] = p.wait[k];
+			p.wait[k] = c->line;
+		}
+		c->next = p.wait_after[k];
 	}
+	checked();
+}
+/* and forward: the changes from number i on that come before or at line y.  Gives back the next one */
+static unsigned go_on(unsigned i, unsigned y)
+{
+	unsigned part = ~0u;
+
+	for (; i < p.changes && p.change[i].line <= y; i++) {
+		change_t *c = &p.change[i];
+
+		part = swap(c, part);
+		if (c->what < REG)
+			p.wait[c->what >> 4] = c->next;
+	}
+	checked();
+	return i;
 }
 
 /* pairs of cells with a scroll of their own: only so many lines at once that their strips have room */
@@ -2018,7 +2055,6 @@ static void paint(void)
 	if (p.changes) {
 		go_back();
 		take_written();				/* interlace may have been another */
-		find_waiting(0);
 	}
 	if (from || p.width != p.shown_width)
 		p.shown_to = 0;
@@ -2030,14 +2066,10 @@ static void paint(void)
 		unsigned end = to;
 
 		if (i < p.changes && p.change[i].line <= y) {
-			while (i < p.changes && p.change[i].line <= y)
-				swap(&p.change[i++]);
-			checked();
+			i = go_on(i, y);
 			p.turn++;
 			if (p.breaks & 2)
 				take_written();			/* interlace may be another */
-			if (p.breaks & 1)
-				find_waiting(i);
 		}
 		if (p.breaks & 2)
 			for (end = y + 1; end < to && !p.break_at[end]; end++)
@@ -2060,9 +2092,7 @@ static void paint(void)
 		segment(y, end);
 		y = end;
 	}
-	while (i < p.changes)
-		swap(&p.change[i++]);
-	checked();
+	go_on(i, NEVER);
 	/* for the next one */
 	p.shown_to = from || p.width != p.shown_width || p.states == STATES ? 0 : (uint16_t)to;
 	if (p.shown_to) {
@@ -2109,7 +2139,7 @@ static void note(unsigned what, unsigned value)
 	if (p.changes == CHANGES)
 		paint();
 	else if (!p.blind)
-		p.change[p.changes++] = (change_t){ TO, (uint16_t)what, (uint16_t)value };
+		p.change[p.changes++] = (change_t){ (uint8_t)TO, NEVER, (uint16_t)what, (uint16_t)value };
 }
 /* before something changes that decides about the sprites of the lines to come: we have looked too far ahead */
 static void before_sprites(void)
@@ -2162,7 +2192,7 @@ void painter_vram_waits(unsigned at, unsigned n)
 		paint();
 	if (FROM_LINE != TO && !p.blind)
 		for (; n--; at++)
-			p.change[p.changes++] = (change_t){ TO, (uint16_t)(at & 0x7fff), md.vram[at & 0x7fff] };
+			p.change[p.changes++] = (change_t){ (uint8_t)TO, NEVER, (uint16_t)(at & 0x7fff), md.vram[at & 0x7fff] };
 }
 void painter_finish(void)
 {
@@ -2176,4 +2206,6 @@ void painter_loaded(void)
 	nothing_waits();
 	p.first = painter_due.flags_to = TO;
 	p.all_changed = 1;
+	memset(p.wait, NEVER, sizeof(p.wait));
+	memset(colours_from, 0, sizeof(colours_from));
 }
