@@ -170,7 +170,28 @@ All earlier numbers here come from the first minutes of the games, with buttons 
 
 The work went into what these scenes have and menus do not: HDMA in every line, layers over layers, many sprites, voices that change all the time. In 25 of the 30 this core is faster than the present one now. It is still slower in three scenes with a chip in the cartridge (Bowser's Keep, Star Fox, the race of Super Mario Kart), a little in one of F-Zero, and by far in Yoshi's Island. The tables further down are older, where they do not say something else.
 
-How the model fits: on the console eight of these scenes took 0.86 to 1.07 times what the model says for this core, and 0.91 to 1.02 times for the present one (measured on a console, before the last changes).
+**Measured on a console**, both cores in turn, ms, mean of 600 pictures; in brackets the time that one picture in a hundred goes over. In six scenes the console also compared 1,800 pictures each, the sound and the state with what a computer had worked out: no difference.
+
+| | this core | present core |
+|---|--:|--:|
+| Final Fantasy III, a walk | 7.8 (11.1) | 11.2 (12.9) |
+| Final Fantasy III, a fight | 6.8 (11.1) | 10.1 (12.6) |
+| Super Metroid, Crateria | 8.2 (10.1) | 10.5 (12.5) |
+| Super Metroid, Ridley | 7.6 (9.7) | 9.6 (11.6) |
+| Chrono Trigger, a field | 6.1 (9.2) | 8.7 (10.5) |
+| Donkey Kong Country 2, a level | 8.6 (10.9) | 10.1 (12.1) |
+| Mortal Kombat 3, a fight | 10.5 (16.8) | 12.6 (15.5) |
+| Super Mario RPG, a fight | 10.2 (17.0) | 11.9 (14.1) |
+| F-Zero, a race | 11.6 (13.6) | 10.7 (12.7) |
+| F-Zero, the start | 11.5 (13.6) | 10.7 (13.0) |
+| Star Fox, first level | 13.1 (20.3) | 10.4 (16.1) |
+| Super Mario Kart, a race | 14.9 (17.3) | 11.5 (13.3) |
+| Super Mario RPG, Bowser's Keep | 15.9 (21.7) | 12.4 (14.5) |
+| Yoshi's Island, first level | 17.0 (19.6) | 9.5 (11.4) |
+
+How the model fits: on the console these scenes took 0.80 to 1.25 times what the model says for this core, 1.01 in the mean, and 0.88 to 1.05 times for the present one.
+
+**Played on a console** for 37 minutes, ten games: nothing stopped, and the pictures were right as far as an eye can see. Too slow were Star Fox, Yoshi's Island and Bowser's Keep, a little a boss in Mega Man X2. When pictures come late, the slanted line of the screen can be seen (docs/design.md 6.11). And a game that loads sounds slows down for that time: in Super Metroid a picture takes 27 ms there (measured on a console and in the model), in the present core 13 at most (from the model).
 
 ## Two instructions that the console does wrong
 
@@ -235,7 +256,7 @@ Three things keep it from drawing what is not needed:
 
 **How it was checked**
 
-- `test/painter.sh`: random memory, registers and sprites, and changes between the lines, in both painters: every dot, the size of the picture and the two flags of the sprites. Four of five pictures are nearly the one before, with a few small changes, because of what is not drawn again. On a computer, and on the console's processor in qemu with the loops in assembly. `test/mutants.sh pnt-` puts some 140 mistakes into it, one at a time; all are found.
+- `test/painter.sh`: random memory, registers and sprites, and changes between the lines, in both painters: every dot, the size of the picture and the two flags of the sprites. Four of five pictures are nearly the one before, with a few small changes, because of what is not drawn again; in many of them only sprites move. On a computer, and on the console's processor in qemu with the loops in assembly. `test/mutants.sh pnt-` puts some 140 mistakes into it, one at a time; all are found.
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, ran for 1,500 pictures with buttons pressed on a computer: every picture, sound, the memories and a state are the same with both painters. For 100 pictures also in qemu, with the 65816 in assembly.
 
@@ -263,13 +284,13 @@ These numbers are older than the three things above. In 26 scenes from the middl
 **How it was checked**
 
 - `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the version of issue 97, and more than 150,000 with the one of issue 120. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often. It also looks whether everything the sound chip reads was marked before, so that a write there would have been noticed: that found a third mistake, which no sound had shown.
-- `test/mutants.sh snd-`: 121 planted mistakes, 19 of them in the assembly, are all found.
+- `test/mutants.sh snd-`: 129 planted mistakes, 22 of them in the assembly, are all found.
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, as above: 1,500 pictures on a computer, 100 in qemu with all fast parts: the same.
 
 **What it costs** is in the table above, but from before the last changes. In 26 scenes of play of 16 games the sound needed 2.4 ms a picture then and 1.2 now (0.5 to 2.1): 340,000 instructions instead of 680,000, and 2,100 misses of the instruction cache instead of 5,300. A quarter of it is the SPC700, about 29 instructions for each of its own, and nearly a half the voices.
 
-**The sound still has to be heard on a console.** Nothing here was measured or heard there.
+**Heard on a console** in ten games: no clicks, voices and music right, but duller than the present core. Between two samples the description rounds with a curve, as the real chip does; the present core draws straight lines. In six scenes most tones from 2 to 11 kHz come out 0.5 to 8 dB weaker because of that (worked out on a computer). In games that are too slow the sound has holes.
 
 ## Special chips
 

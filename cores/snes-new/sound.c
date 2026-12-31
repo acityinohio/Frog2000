@@ -21,9 +21,6 @@
  *
  * With SOUND_ASM the SPC700 (spc_mips.S) and the inner loops of the sound chip (sound_mips.S) are in assembly.  The simple
  * versions here do the same.
- *
- * With SOUND_ASM the SPC700 (spc_mips.S) and the inner loops of the sound chip (sound_mips.S) are in assembly.  The simple
- * versions here do the same.
  */
 #include <stdint.h>
 #include <stddef.h>
@@ -1458,6 +1455,8 @@ static int put_warned(uint32_t a, uint32_t v, uint32_t end)
 		}
 		if (port == 2)
 			spc.changed |= sn.apu.dsp_at ^ v;
+		else if (port - 8 < 2)			/* the echo can have written to the memory behind them */
+			spc.changed |= sn.apu.aux[port - 8] ^ v;
 		port_write(port, (uint8_t)v);
 	}
 	return 1;
@@ -2061,6 +2060,7 @@ static void exact(void)
 		return;
 	cycle = 0;
 	spc_step(&c);
+	spc.changed |= (c.p ^ sn.apu.cpu.p) & (SI | SB);	/* a look at a loop in spc_mips.S does not see these */
 	sn.apu.cpu = c;
 	sn.apu.cycle = 0;
 }
@@ -2123,9 +2123,9 @@ static uint32_t clocks_until(uint32_t cycle)
 	return (int32_t)left < 2 ? 0 : (left < 100000 ? left - 1 : 100000) * 665 >> 5;
 }
 /* The picture is over: all its samples are made.  The rest may stay behind until apu_state() */
+static uint8_t pictures;		/* since the last mark_all() */
 void apu_finish(void)
 {
-	static uint8_t pictures;
 	uint32_t end;
 
 	time_passes();
@@ -2144,8 +2144,10 @@ void apu_finish(void)
 		timers_all(sn.apu.clock);
 	if (spc.target - counted > 1u << 30)
 		counted = spc.target - (1u << 30);
-	if (!(++pictures & 15))
+	if (++pictures > 15 && !spc.noted) {	/* a table that is noted says where a voice may still begin, but not to mark_all() */
+		pictures = 0;
 		mark_all();			/* forgets what was marked and is not needed any more */
+	}
 }
 /* everything in sn is as it should be now, for a state */
 void apu_state(void)

@@ -41,9 +41,19 @@ static void vram_fetch(void)
 		sn.vram_ahead = (uint16_t)(sn.vram[a] | sn.vram[a + 1] << 8);
 }
 
+/* only what is there when the next line comes counts */
+static void touched(unsigned r)
+{
+#ifdef PAINTER
+	painter_touched[r >> 5] |= 1u << (r & 31);
+#else
+	(void)r;
+#endif
+}
 static void oam_restart(void)
 {
 	sn.oam_addr = (uint16_t)(sn.oam_reload << 1);
+	touched(0x04);
 }
 static unsigned oam_at(void)
 {
@@ -78,15 +88,6 @@ void ppu_power(void)
 #endif
 }
 
-/* only what is there when the next line comes counts */
-static void touched(unsigned r)
-{
-#ifdef PAINTER
-	painter_touched[r >> 5] |= 1u << (r & 31);
-#else
-	(void)r;
-#endif
-}
 /* What is behind these three ports changes.  They stand apart so that ppu_write() needs no room on the stack: it runs some
  * thousand times in a picture, and mostly nothing changes.  Lines that wait want the old value. */
 static __attribute__((noinline)) void new_oam(uint8_t *o, uint32_t low, uint8_t v)	/* low: above 255 if there is only one byte */
@@ -176,12 +177,10 @@ void ppu_write(unsigned r, uint8_t v)
 	case 0x02:
 		sn.oam_reload = (uint16_t)((sn.oam_reload & 0x100) | v);
 		oam_restart();
-		touched(0x04);
 		return;
 	case 0x03:
 		sn.oam_reload = (uint16_t)((sn.oam_reload & 0xff) | (v & 1) << 8);
 		oam_restart();
-		touched(0x04);
 		return;
 	case 0x15:
 		return;
@@ -219,10 +218,8 @@ void ppu_write(unsigned r, uint8_t v)
 				sn.fixed = (uint16_t)((sn.fixed & ~(31 << 5 * i)) | (v & 31) << 5 * i);
 		break;
 	case 0x00:
-		if (was & 0x80 && !(v & 0x80) && sn.v == (sn.reg[0x33] & 4 ? 240 : 225)) {
+		if (was & 0x80 && !(v & 0x80) && sn.v == (sn.reg[0x33] & 4 ? 240 : 225))
 			oam_restart();
-			touched(0x04);
-		}
 		/* fall through */
 	default:
 		if (was == v)

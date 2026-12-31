@@ -41,9 +41,12 @@ one() {		# NAME FILE SED-COMMAND
 	esac
 	case $1 in snd-*)
 		case $1 in snd-asm-*) part=mips many=1500 ;; *) part=host many=8000 ;; esac
-		if NEWCORE=$d OUT=$d JOBS=1 PART=$part WERROR= timeout 250 sh "$HERE/test/both.sh" $many > "$d/log" 2>&1; then echo "$1: NOT FOUND"; return 1; fi
-		if ! grep -q "WRONG\|Segmentation" "$d/log"; then grep -q "error:" "$d/log" && { echo "$1: does not build"; return 1; }; fi
-		why=$(grep -m 1 "WRONG\|Segmentation" "$d/log" | cut -c1-80) || true; echo "$1: found (${why:-it does not end})"
+		s=0; NEWCORE=$d OUT=$d JOBS=1 PART=$part WERROR= timeout 900 sh "$HERE/test/both.sh" $many > "$d/log" 2>&1 || s=$?
+		if [ $s = 0 ]; then echo "$1: NOT FOUND"; return 1; fi
+		why=$(cat "$d/log" "$d"/both/log.* 2> /dev/null | grep -am 1 "WRONG\|Segmentation" | cut -c1-80) || true
+		if [ -z "$why" ] && grep -q "error:" "$d/log"; then echo "$1: does not build"; return 1; fi
+		if [ -z "$why" ] && [ $s = 124 ]; then echo "$1: NOT FOUND in 15 minutes"; return 1; fi
+		echo "$1: found (${why:-it crashes})"
 		return 0 ;;
 	esac
 	case $1 in prg-*|chp-*)
@@ -100,7 +103,7 @@ try division-one-step-short machine.c 's/sn.math_left = 16/sn.math_left = 15/'
 try fast-in-the-lower-banks machine.c 's/i >= 1024 \&\& i \& 0x204/i \& 0x204/'
 try vram-always-open ppu_ports.c 's/return sn.vblank || sn.reg\[0x00\] \& 0x80/return 1/'
 try vram-reads-ahead ppu_ports.c 's/vram_fetch();\t\t.*/vram_step(); vram_fetch(); sn.vram_addr--;/'
-try sprites-byte-by-byte ppu_ports.c 's/^		o\[-1\] = (uint8_t)low;/		;/'
+try sprites-byte-by-byte ppu_ports.c 's/o\[-1\] = (uint8_t)low;/;/'
 try exhirom-battery-as-hirom cart.c 's/cart.map == HIROM ? 0x20 : 0x80/0x20/'
 try small-chip-not-again cart.c 's/if (size > part) {/if (size > part \&\& 0) {/'
 try start-program-stops-at-a-page apu.c 's/0xab, 0x01,/0x00, 0x00,/'
@@ -397,6 +400,10 @@ try pnt-kept-in-part-one-column-short $Q 's/^		W.to = 32 - __builtin_clz(columns
 try pnt-kept-one-line-is-another $Q 's/^	memset(W.kept + line, 0, (size_t)n);$/	;/'
 try pnt-kept-lines-of-a-mosaic $Q 's/^	if (!W.usual || mosaics || R\[0x33\] \& 3 || /	if (!W.usual || /'
 try pnt-kept-dark-where-it-was-not $Q 's/^				if (W.kept\[i\] == BLACK)$/				if (W.kept[i])/'
+try pnt-kept-in-part-and-the-rest-black $Q 's/^			fill(dst + r \* PITCH + W.from \* 8, (W.to - W.from) \* 8, 0);$/			fill(dst + r * PITCH, PITCH, 0);/'
+try pnt-kept-although-nobody-saw-the-end $Q 's/^			if (W.upto <= 224)$/			if (0)/'
+try pnt-last-lines-of-a-high-picture $Q 's/^	if (W.usual \&\& line <= 224) {$/	if (W.usual \&\& line - 1 + rows <= 224) {/'
+try pnt-first-sprite-after-the-picture $V '/^void ppu_vblank(/,/^}/s/oam_restart();/sn.oam_addr = (uint16_t)(sn.oam_reload << 1);/'
 try pnt-kept-lines-that-were-not-drawn $Q 's/^	whole = !nowhere \&\& first_line == W.upto;$/	whole = 1;/'
 if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
 try pnt-asm-tile-with-holes-is-full $Q 's/ : hole ? HOLES : bits != 8/ : bits != 8/'
@@ -537,6 +544,11 @@ try snd-old-echo-is-read-too-late $S 's/now = heard - 32 \* (unsigned)(8 - i) + 
 try snd-echo-past-the-end-of-the-memory $S 's/^			if (a + (unsigned)n \* 4 > 65536)/			if (0)/'
 try snd-ports-stay-too-long $S 's/^	still = sn.clock + clocks_until(end);/	still = sn.clock + clocks_until(end) + 300;/'
 try snd-ports-stay-after-a-write $S '/^void apu_write(/,/^}/s/^	still = wanted;/	;/'
+try snd-marks-forget-what-a-noted-table-says $S 's/ > 15 \&\& !spc.noted) {/ > 15) {/'
+try snd-memory-cells-change-and-the-loop-goes-on $S 's/^			spc.changed |= sn.apu.aux\[port - 8\] ^ v;/			spc.changed |= 0;/'
+try snd-ports-are-silent-too-long $S '/^uint32_t apu_silent/,/^}/s/return clocks_until(end);/return clocks_until(end) + 60;/'
+try snd-ports-are-silent-although-something-was-said $S '/^uint32_t apu_silent/,/^}/s/^		end = said\[said_first % 32\].cycle;/		;/'
+try snd-ports-are-silent-and-nobody-listens $S 's/^		listening = 1;/		listening = 0;/'
 try snd-voice-ends-in-a-group-too-early $S 's/(far - way.at - 1) \/ way.step/(far - way.at) \/ way.step/'
 if [ -x "${QEMU:-$HERE/../../build/in/qemu-pr/inst/bin/qemu-mipsel}" ]; then
 A=sound_mips.S C=spc_mips.S
@@ -549,12 +561,15 @@ try snd-asm-echo-turns-over $A 's/^	bnez	T, 8.*/	nop/'
 try snd-asm-filter-turns-over $A 's/^	bne	W, GOT, 5f/	nop/'
 try snd-asm-sum-of-all-turns-over $A 's/^	bne	T, W, 9.*/	nop/'
 try snd-asm-filter-forgets $A 's/^	sw	N3, AHEAD_+12($4)/	nop/'
+try snd-asm-old-sums-after-a-rest-of-the-echo sound.c 's/behind = ahead_is_here = 0;/behind = 0;/'
 try snd-asm-filter-of-two-is-one sound.c 's/if (taps < 2) {/if (taps < 3) {/'
 try snd-asm-kon-twice-is-once $C 's/^	addiu	$24, $24, -0x4c/	li	$24, 1/'
 try snd-asm-endx-stays $C 's/^	xori	$24, $24, 8/	li	$24, 1/'
 try snd-asm-note-one-cycle-late $C 's/^	addiu	$25, $25, -1		.*/	nop/'
 try snd-asm-reads-before-it-is-written $C 's/^	bgtz	$24, leave/	nop/'
 try snd-asm-loop-with-other-flags $C 's/^	bne	$1, $24, other/	nop/'
+try snd-asm-loop-with-another-flag-i $S 's/^	spc.changed |= (c.p ^ sn.apu.cpu.p) .*/	;/'
+try snd-asm-loop-with-another-flag-i-from-the-stack $C 's/^	or	DIRTY, DIRTY, $3	\/\* clean .*/	nop/'
 try snd-asm-stack-does-not-go-round $C 's/^	beqz	S, call_slow	.*/	nop/'
 try snd-asm-memory-behind-f3 $C 's/^	bnez	$24, 7f/	nop/'
 try snd-asm-refused-and-goes-on $C 's/^	beqz	V, undo/	nop/'
@@ -726,7 +741,6 @@ try prg-copy-of-words-while-the-picture-is-on ppu_ports.c 's/if (sn.reg\[0x15\] 
 try prg-hdma-on-and-nobody-plans machine.c '/case 0x420c:/,/break/s/plan();/;/'
 try prg-hdma-falls-into-a-loop-at-its-first-speed-far cpu_mips.h 's/others(r->begins\[i < r->n ? i : 0\]);/others(st.spd);/'
 try chp-the-moment-at-the-end-of-a-calm-line machine.c '/^static FAR void pass_far/,/^}/s/^\t\tchip_happens();/\t\t;/'
-try snd-asm-old-sums-after-a-rest-of-the-echo sound.c 's/behind = ahead_is_here = 0;/behind = 0;/'
 try prg-ports-are-silent-too-long sound.c 's/(left < 100000 ? left - 1 : 100000)/(left < 100000 ? left + 90 : 100000)/'
 try prg-ports-are-silent-although-something-was-said sound.c 's/end = said\[said_first % 32\].cycle;/;/'
 try prg-ports-are-silent-and-nobody-listens sound.c 's/^		listening = 1;/		listening = 0;/'

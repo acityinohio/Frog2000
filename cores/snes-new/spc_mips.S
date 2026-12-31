@@ -1460,8 +1460,11 @@ push:	addu	AT, RAM, S
 	addu	$1, RAM, S
 	lbu	V, 0x100($1)
 	addiu	O, O, 1
+	lw	$3, OTHER_FLAGS(SPC)
 	andi	$1, V, 0x14		/* I and B: only the stack sees them */
 	sw	$1, OTHER_FLAGS(SPC)
+	xor	$3, $3, $1
+	or	DIRTY, DIRTY, $3	/* clean does not look at them */
 	andi	C, V, 1
 	ext	NZ, V, 1, 1
 	xori	NZ, NZ, 1

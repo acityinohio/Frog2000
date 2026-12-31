@@ -149,6 +149,25 @@ static void sprites(unsigned n)
 		poke(0x04, at & 1 ? (alike ? (rnd() >> 8 & 0xcf) | (same & 0x30) : rnd() >> 8) : far_ ? rnd() >> 8 : near_ + upto(high));
 	}
 }
+/* a sprite moves a little, or has other tiles or colours */
+static void step(void)
+{
+	unsigned at = upto(256), low = sn.oam[at * 2], high = sn.oam[at * 2 + 1], two = sn.reg[0x02], three = sn.reg[0x03];
+
+	if (at & 1) {
+		low ^= upto(4);
+		high ^= one_in(3) ? 1u << upto(8) : 0;
+	} else {
+		low += upto(17) - 8;
+		high += upto(9) - 4;
+	}
+	poke(0x02, at & 255);
+	poke(0x03, 0);
+	poke(0x04, low);
+	poke(0x04, high);
+	poke(0x02, two);
+	poke(0x03, three);
+}
 static void crowd(void)					/* all of them small, on a few lines */
 {
 	unsigned y = rnd() >> 8, high = 8 + upto(40), attr = rnd() >> 8;
@@ -203,6 +222,7 @@ static void anything(void)
 		poke(r, v);
 	}
 }
+static int quiet;				/* only sprites move from picture to picture */
 /* what a sane game sets: one thing at a time is odd */
 static void plain(void)
 {
@@ -234,6 +254,12 @@ static void plain(void)
 		poke(0x2d, 0x1f);
 		poke(0x30, 2);
 		poke(0x31, (rnd() >> 8 & 0xc0) | 0x3f);
+	}
+	if (quiet && one_in(2))			/* what is drawn in part: not in all modes */
+		poke(0x05, one_in(4) ? 3 : one_in(4) ? 0 : 1);
+	if (quiet && one_in(5)) {		/* a black main screen, and only what is added to it is seen */
+		poke(0x30, 0xc0 | (rnd() >> 8 & 3));
+		poke(0x31, 0x10 | (one_in(3) ? rnd() >> 8 & 0x7f : 0));
 	}
 	if (one_in(6)) {			/* mode 7 alone, and its map has an end */
 		poke(0x05, 7);
@@ -276,6 +302,7 @@ static void set_again(void)
 			poke(r, first.reg[r]);
 }
 
+static unsigned late;				/* from this line on there is interlace, or 512 dots */
 static unsigned busy, storm, calm, wave;	/* what kind of picture it is */
 static unsigned other;				/* the values are not quite those of the last picture */
 static void between_lines(void)
@@ -291,7 +318,7 @@ static void between_lines(void)
 				poke(0x22, (rnd() >> 8 ^ other) & 255);
 				poke(0x22, rnd() >> 8);
 			} else if (one_in(2)) {
-				unsigned k = upto(8), to = sn.scroll[k] ^ upto(8) ^ other;
+				unsigned k = upto(8), to = sn.scroll[k] ^ upto(one_in(2) ? 8 : 48) ^ other;
 
 				poke(0x0d + k, to & 255);
 				poke(0x0d + k, to >> 8);
@@ -300,6 +327,14 @@ static void between_lines(void)
 	}
 	if (one_in(300))
 		sprites(1 + upto(5));
+	if (sn.reg[0x03] & 0x80 && one_in(40)) {	/* which sprite is the first may change without a write to a port */
+		if (one_in(2))
+			ppu_vblank();
+		else for (unsigned i = 1 + upto(20); i; i--)
+			ppu_read(0x38);
+	}
+	if (late && sn.v == late)
+		poke(0x33, one_in(2) ? 5 : 12);
 	if (one_in(300))
 		poke(0x00, one_in(3) ? 15 : 0x80 | sn.reg[0x00]);
 	if (storm)				/* more changes than the list of the fast painter can hold */
@@ -317,7 +352,7 @@ static void between_lines(void)
 int main(int argc, char **argv)
 {
 	uint32_t within = 0, after = 0;		/* the chance that decides what happens between the lines */
-	unsigned pause = 0, back = 0;
+	unsigned pause = 0, back = 0, high = 0;
 	unsigned pictures = argc > 1 ? (unsigned)atoi(argv[1]) : 300, dark = 0, wides = 0, laces = 0, wrong = 0;
 	uint8_t flags = 0;
 
@@ -339,11 +374,15 @@ int main(int argc, char **argv)
 	sprites(500);
 	snes_alone = ref_alone = 1;
 	for (unsigned p = 0; p < pictures; p++) {
-		unsigned lines, laced, n, still = p && !one_in(5);
+		unsigned lines, laced, n, still = p && !one_in(quiet ? 10 : 5), seen;
 		int bad = -1;
 
 		sn.vblank = 1;
-		if (still) {				/* nearly as the last one: the fast painter leaves out what is the same */
+		if (still && quiet) {			/* only sprites move */
+			set_again();
+			for (unsigned i = 1 + upto(12); i; i--)
+				step();
+		} else if (still) {			/* nearly as the last one: the fast painter leaves out what is the same */
 			set_again();
 			storm = one_in(storm ? 2 : 50);
 			for (unsigned i = upto(3); i; i--)
@@ -359,10 +398,13 @@ int main(int argc, char **argv)
 			busy = one_in(3) ? 0 : 1 + upto(one_in(2) ? 100 : 8);
 			storm = one_in(50);
 			calm = one_in(3);
+			quiet = one_in(2);
+			if (quiet)
+				busy = one_in(3) ? 20 + upto(100) : 0;
 			wave = one_in(2);		/* only what may be another value in each line of a block */
-			if (calm || one_in(4))
+			if (calm || quiet || one_in(4))
 				plain();
-			for (unsigned i = calm ? 0 : upto(12); i; i--)
+			for (unsigned i = calm ? 0 : upto(quiet ? 4 : 12); i; i--)
 				anything();
 			if (one_in(4))
 				tiles(upto(0x8000) & 0x7ff0, 16 + upto(4000));
@@ -374,6 +416,13 @@ int main(int argc, char **argv)
 				sprites(upto(200));
 			if (one_in(12))
 				crowd();
+			if (one_in(6)) {
+				poke(0x02, rnd() >> 8);
+				poke(0x03, 0x80 | upto(2));
+			}
+			high = one_in(6) ? 216 + upto(10) : 0;
+			if (high)
+				poke(0x33, 4);
 		}
 		if (one_in(60)) {			/* a state is loaded: nobody tells what of the memories is new */
 			for (unsigned i = upto(3000); i; i--)
@@ -385,20 +434,22 @@ int main(int argc, char **argv)
 			sn.scroll[upto(8)] ^= (uint16_t)upto(1024);
 			painter_new();
 		}
+		late = one_in(2) ? high : 0;
 		remember();
 		sn.vblank = 0;
 		sn.field ^= 1;
 		sn.obj_over = flags = 0;
 		snes_blind = ref_blind = one_in(still ? 20 : 8);
-		sn.frame_done = one_in(12);			/* the lines count although nobody looks */
+		sn.frame_done = one_in(snes_blind ? 3 : 12);	/* the lines count although nobody looks */
+		seen = one_in(3) ? 1 + upto(230) : 0;		/* and this is the first that nobody sees */
 		lines = 0;
 		/* a still picture has the same changes between the lines, or nearly: with other values, or all of them one line
 		 * later from a line on, or at a line everything is once more as it was at the first one */
-		other = still && one_in(4) ? 1 + upto(255) : 0;
-		pause = still && one_in(4) ? 1 + upto(224) : 0;
-		back = still && one_in(6) ? 1 + upto(224) : 0;
+		other = still && !quiet && one_in(4) ? 1 + upto(255) : 0;
+		pause = still && !quiet && one_in(4) ? 1 + upto(224) : 0;
+		back = still && !quiet && one_in(6) ? 1 + upto(224) : 0;
 		after = seed;
-		if (still && !one_in(8))
+		if (still && (quiet || !one_in(8)))
 			seed = within;
 		else
 			after = 0;
@@ -409,6 +460,8 @@ int main(int argc, char **argv)
 
 			if (sn.v > (sn.reg[0x33] & 4 ? 239 : 224))
 				break;
+			if (sn.v == seen)
+				sn.frame_done = 0;
 			if (sn.v == back)
 				set_again();
 			if (sn.v != pause)

@@ -21,8 +21,10 @@
 #include "../apu.c"
 snes_t simple;
 #else
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 static unsigned unmarked;			/* the chip has read something that is not marked: a write there would be noticed too late */
 #define CHIP_READS(A, WHAT) (unmarked |= !(place[(A) >> 4 & 4095] & (WHAT)))
 #include "../sound.c"
@@ -62,7 +64,7 @@ static unsigned pc;			/* where the program is written */
 static unsigned area[8];		/* addresses that are used often */
 static uint8_t *ram;
 static int quiet_echo;			/* nobody hears it */
-static int over_table, sweep;
+static int over_table, sweep, tables;
 
 static void put(unsigned v) { ram[pc++ & 0xffff] = (uint8_t)v; }
 static void put_place(void)		/* two bytes: an address */
@@ -128,7 +130,7 @@ static void piece(unsigned begin)	/* some instructions */
 {
 	unsigned at = pc, op, n, r, q;
 
-	switch (sweep ? 13 : any(23)) {
+	switch (sweep ? 13 : tables && one_in(2) ? 23 : any(24)) {
 	case 0:					/* waits for a timer */
 		n = 0xfd + any(3);
 		if (one_in(2)) {
@@ -263,6 +265,25 @@ static void piece(unsigned begin)	/* some instructions */
 		put(0xcd); put(0);
 		put(0xd5); put(r); put(r >> 8);
 		put(0x3d); put(0xd0); put(0xfa);
+		break;
+	case 23:				/* a note begins, then its sample begins somewhere else, and something writes over the old one */
+		n = (area[0] & 0xff00) + any(6) * 4 + 1;
+		q = any(8);
+		r = ram[n & 0xffff];
+		put(0x8f); put(q * 16 + SRCN); put(0xf2);
+		set_dsp(SRCN, n >> 2 & 63);
+		put(0x8f); put(KON); put(0xf2);
+		set_dsp(KON, 1u << q);
+		put(0xcd); put(1 + any(20));
+		put(0x1d); put(0xd0); put(0xfd);
+		put(0xe8); put(area[any(8)] >> 8);
+		put(0xc5); put(n); put(n >> 8);
+		put(0xe8); put(any(256));
+		put(0xcd); put(1 + any(30));
+		put(0xd5); put(any(256)); put(r + any(2));
+		put(0x1d); put(0xd0); put(0xfa);
+		put(0xe8); put(r);			/* and back */
+		put(0xc5); put(n); put(n >> 8);
 		break;
 	case 20:				/* the ports are a pointer and count, as in the loader of a game */
 		n = one_in(3) ? 0xf3 + any(6) : 0xf4 + 2 * any(3);
@@ -437,6 +458,7 @@ static void make(void)
 	}
 	pc = begin = one_in(10) ? 0xff00 + any(256) : one_in(10) ? any(256) : area[6];
 	sweep = one_in(over_table ? 2 : 20);
+	tables = one_in(8);
 	for (unsigned i = 1 + any(one_in(3) ? 30 : 6); i; i--)
 		piece(begin);
 	put(0x5f);
@@ -488,16 +510,153 @@ static int compare(void)
 	       DIFFER(dsp.reg) | DIFFER(dsp.v) | DIFFER(dsp.fir) | DIFFER(dsp.sum) | DIFFER(dsp.echo) | DIFFER(dsp.heard) | differ("the rest of the sound chip", &sn.dsp, &simple.dsp, sizeof(dsp_t)) |
 	       (snes_sounds != simple_sounds) | differ("the sound", snes_sound, simple_sound, snes_sounds * 4);
 }
+/* a sound side that is silent, with a program at 400h that is still to be written */
+static void empty(unsigned first)
+{
+	memset(&sn, 0, sizeof(sn));
+	cart.pal = 0;
+	apu_power();
+	simple_power();
+	ram = sn.apu.ram;
+	seed = first * 2654435761u | 1;
+	for (int i = 0; i < 65536; i++)
+		ram[i] = (uint8_t)any(256);
+	memset(sn.dsp.reg, 0, 128);
+	sn.dsp.reg[FLG] = 0x20;
+	sn.apu.control = 0;
+	sn.apu.cpu.pc = pc = 0x400;
+	sn.apu.cpu.s = 0xef;
+	sn.apu.clock = 32000;
+}
+static void begin_both(void)
+{
+	simple = sn;
+	snes_sounds = simple_sounds = 0;
+	apu_new();
+}
+static int picture_of(uint32_t cycles)	/* so long; the 65816 asks once, at its begin */
+{
+	over = sn.clock + (uint32_t)(((uint64_t)cycles * 2147727 + 102399) / 102400);
+	simple.clock = sn.clock += 6;
+	if (apu_read(0) != simple_read(0))
+		printf("WRONG port\n");
+	simple.clock = sn.clock = over;
+	apu_run();
+	simple_run();
+	apu_finish();
+	simple_finish();
+	return differ("the sound", snes_sound, simple_sound, snes_sounds * 4);
+}
+/* A note has begun, and a moment later the table says that its sample begins somewhere else.  The picture ends so soon after
+ * it that the chip has not looked there yet, and all marks are made anew then.  After that something writes over the sample,
+ * long after the chip has read it, but the chip only comes to it at the end of the next picture. */
+static int table_is_noted(unsigned wait)
+{
+	unsigned from;
+
+	empty(1);
+	ram[0x3005] = 0x40;				/* sample 1 begins at 4000h, where nothing ends */
+	ram[0x3004] = 0;
+	for (int i = 0; i < 256; i += 9)
+		ram[0x4000 + i] = 0xa0;
+	sn.dsp.reg[DIR] = 0x30;
+	sn.dsp.reg[SRCN] = 1;
+	sn.dsp.reg[PITCHH] = 0x10;
+	sn.dsp.reg[GAIN] = sn.dsp.reg[VOLL] = sn.dsp.reg[VOLR] = sn.dsp.reg[MVOLL] = sn.dsp.reg[MVOLL + 16] = 0x7f;
+	put(0x8f); put(KON); put(0xf2);
+	set_dsp(KON, 1);
+	put(0xe8); put(0x50);				/* 12 cycles so far */
+	for (unsigned i = 0; i < wait; i++)
+		put(0);
+	put(0xc5); put(0x05); put(0x30);
+	from = pc;
+	put(0xcd); put(0);
+	put(0xd5); put(0); put(0x40);
+	put(0x1d); put(0xd0); put(0xfa);
+	put(0x2f); put(from - pc - 1);
+	begin_both();
+	pictures = 15;					/* now they are due */
+	if (picture_of(12 + 2 * wait + 5 + 1) | picture_of(8000))
+		return 1;
+	apu_state();
+	return compare();
+}
+/* A loop that comes round some times and does nothing, and then once changes something that is neither memory nor in A, X, Y or
+ * a flag for a branch; only the next round finds that.  what: F8, which is memory, but what lies behind it can be something
+ * else, if the echo wrote there, and the loop writes just that; or flag I, by EI or from the stack */
+static int hidden_change(unsigned what, unsigned rounds)
+{
+	empty(2);
+	ram[0xf8] = 0x55;
+	sn.apu.aux[0] = 0;
+	ram[0x1ef] = sn.apu.cpu.a = SZ | SC;
+	ram[0x1f0] = ram[0x20] = SI | SZ | SC;
+	put(0x8d); put(rounds);
+	put(0xad); put(0);				/* 402: cmp y,#0 */
+	put(0xf0); put(4);				/*      beq 40a */
+	put(0xdc);					/*      dec y */
+	put(0x5f); put(2); put(4);			/*      jmp 402 */
+	if (!what) {
+		put(0xf8); put(0xf8);			/* 40a: mov x,$f8 */
+		put(0xd0); put(6);			/*      bne out */
+		put(0x8f); put(0x55); put(0xf8);	/*      mov $f8,#$55 */
+	} else {
+		put(0x0d); put(0xae);			/* 40a: push psw, pop a */
+		put(0x2e); put(0x20); put(2);		/*      cbne $20,go */
+		put(0x2f); put(what == 1 ? 4 : 5);	/*      bra out */
+		if (what == 1)
+			put(0xa0);			/* go:  ei */
+		else {
+			put(0x8e); put(0x0d);		/* go:  pop psw, push psw */
+		}
+	}
+	put(0x5f); put(2); put(4);			/*      jmp 402 */
+	put(0x8f); put(0x77); put(0xf4);		/* out: here it says so */
+	put(0x2f); put(0xfe);
+	begin_both();
+	if (picture_of(20000))
+		return 1;
+	apu_state();
+	return compare();
+}
+/* The 65816 asks a port again and again until it changes, or for some time: rounds() of cpu_mips.h.  Then it writes nothing. */
+static int waits_for(unsigned port)
+{
+	uint32_t end = sn.clock + any(over - sn.clock), round = 20 + any(60);
+	uint8_t was[4], first = apu_read(port);
+
+	while ((int32_t)(end - sn.clock) > 0) {
+		uint32_t n = apu_silent(end - sn.clock);
+
+		memcpy(was, simple.apu.out, 4);
+		simple.clock = sn.clock += n - n % round;
+		simple_run();
+		if (n % round < n && memcmp(was, simple.apu.out, 4)) {
+			printf("WRONG: the ports did not stay the same for %u clocks\n", n);
+			return 1;
+		}
+		simple.clock = sn.clock += round;
+		if (apu_read(port) != simple_read(port)) {
+			printf("WRONG port %u at cycle %u, after a time without a look\n", port, simple.apu.clock);
+			return 1;
+		}
+		if (simple.apu.out[port] != first)
+			break;
+	}
+	return 0;
+}
 static int one_case(void)
 {
+	int pictures = one_in(8) ? 40 : 3;
+
 	make();
 	simple = sn;
 	snes_sounds = simple_sounds = 0;
 	apu_new();
-	for (int picture = 0; picture < 3; picture++) {
+	for (int picture = 0; picture < pictures; picture++) {
 		unsigned busy = one_in(3) ? 60 : one_in(2) ? 1364 : one_in(3) ? 60000 : 20000;
 
-		over = sn.clock + any(busy == 60 ? 60000 : busy * 40);
+		over = sn.clock + any(pictures > 3 ? 8000 : busy == 60 ? 60000 : busy * 40);
 		for (;;) {
 			unsigned port = any(4), v = one_in(3) ? any(256) : any(4), a, b;
 
@@ -526,6 +685,8 @@ static int one_case(void)
 					printf("WRONG port %u at cycle %u: %02x, should be %02x\n", port, simple.apu.clock, a, b);
 					return 1;
 				}
+				if (one_in(busy == 60 ? 60 : 6) && waits_for(port))
+					return 1;
 			}
 		}
 		apu_finish();
@@ -535,7 +696,7 @@ static int one_case(void)
 			unmarked = 0;
 			return 1;
 		}
-		if (one_in(3) && picture < 2) {		/* only what is heard; the rest may not be there yet */
+		if (one_in(3) && picture < pictures - 1) {	/* only what is heard; the rest may not be there yet */
 			if ((snes_sounds != simple_sounds) | differ("the sound", snes_sound, simple_sound, snes_sounds * 4))
 				return 1;
 			snes_sounds = simple_sounds = 0;
@@ -598,10 +759,26 @@ static int echo_rests(unsigned phase)
 	apu_state();
 	return compare();
 }
+static void too_long(int s)
+{
+	static const char text[] = "WRONG: a case does not end\n";
+
+	(void)s;
+	_exit(write(1, text, sizeof(text) - 1) > 0 ? 1 : 2);
+}
+
 int main(int argc, char **argv)
 {
 	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 1000, first = argc > 2 ? (unsigned)atoi(argv[2]) : 1, bad = 0;
 
+	setvbuf(stdout, NULL, _IOLBF, 0);		/* what was found is there, too, if somebody stops this */
+	signal(SIGALRM, too_long);
+	alarm(100);
+	for (unsigned i = 0; i < 64; i++)
+		if (table_is_noted(i) || (i < 48 && hidden_change(i / 16, i & 15))) {
+			printf("in the ones that are not random, number %u: WRONG\n", i);
+			return 1;
+		}
 	apu_power();
 	simple_power();
 	for (unsigned i = 0; i < 32 && !bad; i++)
@@ -610,6 +787,7 @@ int main(int argc, char **argv)
 			bad++;
 		}
 	for (unsigned i = 0; i < cases && bad < 3; i++) {
+		alarm(100);				/* a case takes some thousandths of a second */
 		seed = (first + i) * 2654435761u | 1;
 		for (int k = 0; k < 8; k++)
 			any(2);

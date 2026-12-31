@@ -751,8 +751,6 @@ static __attribute__((noinline)) void bg_items(rowlist_t *li, int layer, unsigne
 			else if (h && stop > c + (uint32_t)__builtin_ctz(h))
 				stop = c + (uint32_t)__builtin_ctz(h);
 		}
-		if (stop > end >> 4)
-			stop = end >> 4;
 		stop *= 16;
 		do {
 			uint32_t e = *at++, t = (first + (e & 1023)) & last, flags = e >> 13 & (I_HFLIP | I_VFLIP), p;
@@ -2031,8 +2029,8 @@ static uint16_t *rows_of(int line, int rows, int is_wide)
 	uint16_t *to = is_wide ? W.wide[f][line - 1] : W.picture[f][line - 1];
 
 	if (W.usual && line <= 224) {
-		if (laced || is_wide) {
-			memset(W.kept, 0, sizeof(W.kept));	/* what follows is not where they were */
+		if (laced | is_wide) {			/* what follows is not where they were */
+			memset(W.kept, 0, sizeof(W.kept));
 			W.usual = 0;
 		} else if (line - 1 + rows <= 224)
 			return to;
@@ -2087,7 +2085,7 @@ static int plain_lines(int line, int at, int rows)
 		if (W.own[o[r]].fixed != W.own[o[0]].fixed)
 			rows = r;
 	dst = rows_of(line + at, rows, 0);
-	if (W.math.dark) {
+	if (W.math.dark) {		/* in other columns there may be something that is added to the black */
 		for (int r = 0; r < rows; r++)
 			fill(dst + r * PITCH + W.from * 8, (W.to - W.from) * 8, 0);
 		return rows;
@@ -2274,7 +2272,7 @@ static __attribute__((noinline)) int block(int line, int most)	/* gives back how
 			out |= ~W.math.win[i];
 		}
 		if (in && out)
-			uniform = (!with || does == 3) && (dark == 0 || dark == 3);
+			uniform = 0;
 		else if (in) {
 			does = does >> 1 ? 3 : 0;
 			dark = dark >> 1 ? 3 : 0;
