@@ -12,7 +12,7 @@ typedef uint64_t cells_t;		/* a bit for each cell or 8 dots of a line, the left 
 #define ALL (~0ull)
 
 enum { WIDE = sizeof(*md_picture) / 2 };
-enum { CHANGES = 1024, ITEMS = 512, STRIPS = LINES_MOST + 32, STATES = 40 };
+enum { CHECKS = 256, CHANGES = 1024, ITEMS = 512, STRIPS = LINES_MOST + 32, STATES = 40 };
 enum { NORMAL, SHADOW, HIGHLIGHT, SPRITE_SHADOW, LIGHTS };	/* SPRITE_SHADOW: colour 14 of a palette does not become dark */
 enum { USED_UP = 1, DARK = 2 };		/* md.vdp.masked */
 
@@ -71,6 +71,7 @@ static struct {
 	uint8_t all_changed;		/* nothing that is known of VRAM counts */
 	uint8_t any_cut, shown_any_cut;	/* cut[] says something */
 	uint8_t breaks;			/* all of break_at[] */
+	uint16_t checks;
 	/* for the lines that are painted */
 	uint8_t shading;
 	uint8_t whole;			/* all of them are painted from side to side */
@@ -113,6 +114,7 @@ static struct {
 	uint32_t new_part[64];		/* a bit for each 32 bytes of VRAM that has changed since the last picture was painted */
 	uint8_t wait_pattern[0x800], wait_names[0x400];	/* the next line at which these 32 bytes, 32 names change, or NEVER */
 	change_t change[CHANGES];
+	uint16_t check[CHECKS];		/* patterns that names have, and that have changed */
 } p;
 
 struct painter_due painter_due;
@@ -136,7 +138,8 @@ static inline uint16_t *dot(unsigned y, int x) { return md_shown.before + 8 + (i
  * A pattern is known by the bits of its name: 0-10 the number, 11 mirrored, 12 upside down.  In interlace mode 2 the number has
  * 10 bits, and bit 10 is set for the odd rows of its 16.  The plain ones lie in VRAM, the others are made when somebody wants them.
  */
-enum { FILLED = 0x80, IN_USE = 0x40, HAS_14 = 4, PART = 1, FULL = 2 };	/* FILLED | n: all dots are n; 0: not known */
+enum { FILLED = 0x80, IN_USE = 0x40, TO_CHECK = 0x20, HAS_14 = 4, PART = 1, FULL = 2 };	/* FILLED | n: all dots are n; 0: not known.
+						 * IN_USE: names have it */
 
 static unsigned make(unsigned id)
 {
@@ -176,22 +179,43 @@ static inline const uint32_t *rows_of(unsigned id)
 	return p.tall || (id & 0x1800) ? made[id] : (const uint32_t *)(const void *)&md.vram[id << 4];
 }
 
-/* these 32 bytes of VRAM have changed */
+/* a pattern that names have is another now: who changes something begins a new turn */
+static void other_kind(unsigned id)
+{
+	p.news_planes |= 1u << ((p.tall ? (id & 0x3ff) << 1 : id & 0x7ff) >> 6);
+	p.valid_turn = p.turn + 1;
+}
+/* These 32 bytes of VRAM have changed.  When all have been told, say checked() */
 static void changed(unsigned part)
 {
 	const unsigned step = p.tall ? 0x400 : 0x800;
-	unsigned used = 0;
 
 	looked[part >> 1] = 0;
-	for (unsigned k = p.tall ? part >> 1 : part; k < 0x2000; k += step) {
-		used |= kind[k];
-		kind[k] = 0;
-	}
+	for (unsigned k = p.tall ? part >> 1 : part; k < 0x2000; k += step)
+		if (!(kind[k] & IN_USE))
+			kind[k] = 0;
+		else if (!(kind[k] & TO_CHECK)) {
+			if (p.checks < CHECKS) {
+				p.check[p.checks++] = (uint16_t)k;
+				kind[k] |= TO_CHECK;
+			} else {
+				kind[k] = 0;
+				other_kind(k);
+			}
+		}
 	p.new_part[part >> 5] |= 1u << (part & 31);
 	p.news |= 1u << (part >> 6);
-	if (used & IN_USE) {
-		p.news_planes |= 1u << (part >> 6);
-		p.valid_turn = p.turn + 1;		/* who changes something begins a new turn */
+}
+/* names have these patterns: only if one is of another kind now, the names have to be looked at */
+static void checked(void)
+{
+	while (p.checks) {
+		const unsigned k = p.check[--p.checks], before = kind[k] & ~(unsigned)TO_CHECK;
+
+		if ((make(k) | IN_USE) != before)
+			other_kind(k);
+		else
+			kind[k] = (uint8_t)before;
 	}
 }
 static inline unsigned is_new(unsigned part) { return p.new_part[part >> 5] >> (part & 31) & 1; }
@@ -217,6 +241,7 @@ static void take_written(void)
 			if (w & 1)
 				changed(k);
 	}
+	checked();
 	p.turn++;
 }
 
@@ -1196,101 +1221,80 @@ static void window_line(line_t *l, unsigned y)
 	l->column = l->wrap;
 	l->f = 0;
 }
-/* groups from <= g < to of a plane or the window */
-static void layer_of(layer_t *layer, const line_t *l, unsigned g, unsigned to)
+/* group g of a plane or the window: from two cells, unless it lies at a round place */
+static inline layer_t layer_of(const line_t *l, unsigned g)
 {
-	const unsigned right = 4 * l->f, left = 31 - right;
-	uint32_t dots = 0, look = 0;
+	const unsigned e = l->names[(l->column + g + 1) & l->wrap], right = 4 * l->f;
+	layer_t r = { row_in_order((e & p.names_mask) | l->odd, l->row), look_of(e) };
 
 	if (right) {
-		const unsigned e = l->names[(l->column + g) & l->wrap];
+		const unsigned before = l->names[(l->column + g) & l->wrap];
 
-		dots = row_in_order((e & p.names_mask) | l->odd, l->row) << 1 << left;
-		look = look_of(e) << 1 << left;
+		r.dots = r.dots >> right | row_in_order((before & p.names_mask) | l->odd, l->row) << (32 - right);
+		r.look = r.look >> right | look_of(before) << (32 - right);
 	}
-	for (layer += g; g < to; g++, layer++) {	/* they are from two cells, unless it lies at a round place */
-		const unsigned e = l->names[(l->column + g + 1) & l->wrap];
-		const uint32_t w = row_in_order((e & p.names_mask) | l->odd, l->row), k = look_of(e);
-
-		layer->dots = dots | w >> right;
-		layer->look = look | k >> right;
-		if (right)
-			dots = w << 1 << left, look = k << 1 << left;
-	}
+	return r;
 }
 /* the same for a plane whose pairs of cells are scrolled by themselves */
-static void layer_of_columns(layer_t *layer, unsigned which, unsigned y, unsigned g, unsigned to)
+static layer_t layer_of_columns(unsigned which, unsigned y, unsigned g)
 {
 	const unsigned x = scroll_of[y] >> (which ? 16 : 0), half = x >> 3 & 1;
-	const uint32_t mask = ~(~0u >> 4 * (x & 7));
-	layer_t before[41];
+	layer_t r;
 	line_t l;
 
-	for (; g < to; g++) {
-		line_of(&l, which, y, ((int)g - (int)half) >> 1);	/* cell g + 1: its pair is (g + 1 - 1 - half) / 2 */
-		layer_of(layer, &l, g, g + 1);
-		if (mask && (((int)g - (int)half) & 1) == 0) {		/* cell g is of the pair before */
-			line_of(&l, which, y, ((int)g - 1 - (int)half) >> 1);
-			layer_of(before, &l, g, g + 1);
-			layer[g].dots = (layer[g].dots & ~mask) | (before[g].dots & mask);
-			layer[g].look = (layer[g].look & ~mask) | (before[g].look & mask);
-		}
-	}
-}
-/* What A, B and the window give for the groups from <= g < to of a line.  The look is then that of what is seen, but 4 is the
- * shadow, and sprites without priority are not seen where high[] says so */
-static void ground_of(layer_t *ground, uint32_t *high, unsigned y, unsigned from, unsigned to)
-{
-	static struct {
-		unsigned y;
-		cells_t beside;			/* the groups that show the window */
-		line_t line[3];
-	} known[8];
-	const unsigned columns = md.vdp.reg[11] & 4, i = y & 7;
-	const line_t *l = known[i].line;
-	cells_t beside;
-	layer_t a[41];
+	line_of(&l, which, y, ((int)g - (int)half) >> 1);		/* cell g + 1: its pair is (g + 1 - 1 - half) / 2 */
+	r = layer_of(&l, g);
+	if (l.f && (((int)g - (int)half) & 1) == 0) {			/* cell g is of the pair before */
+		const uint32_t mask = ~0u << (32 - 4 * l.f);
+		layer_t before;
 
-	if (known[i].y != y || !(p.lines_known & 1u << i)) {
+		line_of(&l, which, y, ((int)g - 1 - (int)half) >> 1);
+		before = layer_of(&l, g);
+		r.dots = (r.dots & ~mask) | (before.dots & mask);
+		r.look = (r.look & ~mask) | (before.look & mask);
+	}
+	return r;
+}
+/* the lines of names of A, B and the window for a line of the picture */
+static struct known {
+	unsigned y;
+	cells_t beside;			/* the groups that show the window */
+	line_t line[3];
+} known[8];
+
+static const struct known *known_line(unsigned y)
+{
+	struct known *k = &known[y & 7];
+
+	if (k->y != y || !(p.lines_known & 1u << (y & 7))) {
 		const unsigned across = md.vdp.reg[17], down = md.vdp.reg[18];
 
-		beside = FROM((across & 31) * 2 > 40 ? 40 : (across & 31) * 2);
+		p.lines_known |= 1u << (y & 7);
+		k->y = y;
+		k->beside = FROM((across & 31) * 2 > 40 ? 40 : (across & 31) * 2);
 		if (!(across & 0x80))
-			beside = ~beside;
+			k->beside = ~k->beside;
 		if (down & 0x80 ? y >= (down & 31) * 8 : y < (down & 31) * 8)
-			beside = ALL;
-		p.lines_known |= 1u << i;
-		known[i].y = y;
-		known[i].beside = beside;
-		line_of(&known[i].line[0], 0, y, 0);
-		line_of(&known[i].line[1], 1, y, 0);
-		window_line(&known[i].line[2], y);
+			k->beside = ALL;
+		line_of(&k->line[0], 0, y, 0);
+		line_of(&k->line[1], 1, y, 0);
+		window_line(&k->line[2], y);
 	}
-	beside = known[i].beside;
-	for (unsigned g = from, n; g < to; g = n) {
-		const cells_t it = beside & BIT(g) ? beside : ~beside;
+	return k;
+}
+/* What A, B and the window give for a group.  The look is then that of what is seen, but 4 is the shadow, and sprites without
+ * priority are not seen where high says so */
+static inline layer_t ground_of(const struct known *k, unsigned g, uint32_t *high)
+{
+	const unsigned columns = md.vdp.reg[11] & 4;
+	const layer_t a = k->beside & BIT(g) ? layer_of(&k->line[2], g) : columns ? layer_of_columns(0, k->y, g) : layer_of(&k->line[0], g);
+	const layer_t b = columns ? layer_of_columns(1, k->y, g) : layer_of(&k->line[1], g);
+	const uint32_t b_high = set_dots(b.dots) & ~(b.look >> 2), a_wins = set_dots(a.dots) & (~(a.look >> 2) | ~b_high);
+	const uint32_t m = wide(a_wins);
 
-		for (n = g + 1; n < to && (it & BIT(n)); n++)
-			;
-		if (it == beside)
-			layer_of(a, &l[2], g, n);
-		else if (columns)
-			layer_of_columns(a, 0, y, g, n);
-		else
-			layer_of(a, &l[0], g, n);
-	}
-	if (columns)
-		layer_of_columns(ground, 1, y, from, to);
-	else
-		layer_of(ground, &l[1], from, to);
-	for (unsigned g = from; g < to; g++) {
-		const uint32_t ad = a[g].dots, al = a[g].look, bd = ground[g].dots, bl = ground[g].look;
-		const uint32_t b_high = set_dots(bd) & ~(bl >> 2), a_wins = set_dots(ad) & (~(al >> 2) | ~b_high), m = wide(a_wins);
-
-		ground[g].dots = bd ^ ((bd ^ ad) & m);
-		ground[g].look = ((bl ^ ((bl ^ al) & m)) & 3 * EACH_DOT) | (p.shading ? al & bl & 4 * EACH_DOT : 0);
-		high[g] = b_high | (a_wins & ~(al >> 2));
-	}
+	*high = b_high | (a_wins & ~(a.look >> 2));
+	return (layer_t){ b.dots ^ ((b.dots ^ a.dots) & m),
+		((b.look ^ ((b.look ^ a.look) & m)) & 3 * EACH_DOT) | (p.shading ? a.look & b.look & 4 * EACH_DOT : 0) };
 }
 /* and with sprites */
 static inline void put_sprites(layer_t *to, uint32_t high, uint32_t dots, uint32_t look)
@@ -1352,30 +1356,25 @@ static void sprites_of_line(layer_t *to, unsigned y, cells_t groups)
 static void slow(unsigned y, cells_t groups)
 {
 	const unsigned with_sprites = (p.line[y] & 0x3fc00) != (NO_SPRITES(0, p.h40 ? 20 : 16) & 0x3fc00);
-	layer_t sprites[42], ground[41];
-	uint32_t high[41];
+	const struct known *k = known_line(y);
+	layer_t sprites[42];
 
 	if (with_sprites) {
 		memset(sprites, 0, sizeof(sprites));
 		sprites_of_line(sprites, y, groups);
 	}
-	while (groups) {
-		const unsigned from = (unsigned)__builtin_clzll(groups), to = (unsigned)__builtin_clzll(~(groups << from)) + from;
+	EACH(g, groups) {
+		uint16_t *d = dot(y, 8 * (int)g);
+		uint32_t even, odd, high;
+		layer_t all = ground_of(k, g, &high);
 
-		groups &= FROM(to);
-		ground_of(ground, high, y, from, to);
-		for (unsigned g = from; g < to; g++) {
-			uint16_t *d = dot(y, 8 * (int)g);
-			uint32_t even, odd;
-
-			if (with_sprites && sprites[g + 1].dots)
-				put_sprites(&ground[g], high[g], sprites[g + 1].dots, sprites[g + 1].look);
-			even = (ground[g].look & 0xf0f0f0f0) | (ground[g].dots >> 4 & 0x0f0f0f0f);
-			odd = (ground[g].look << 4 & 0xf0f0f0f0) | (ground[g].dots & 0x0f0f0f0f);
-			for (unsigned i = 0; i < 8; i += 2, even <<= 8, odd <<= 8) {
-				d[i] = colours[0][even >> 24];
-				d[i + 1] = colours[0][odd >> 24];
-			}
+		if (with_sprites && sprites[g + 1].dots)
+			put_sprites(&all, high, sprites[g + 1].dots, sprites[g + 1].look);
+		even = (all.look & 0xf0f0f0f0) | (all.dots >> 4 & 0x0f0f0f0f);
+		odd = (all.look << 4 & 0xf0f0f0f0) | (all.dots & 0x0f0f0f0f);
+		for (unsigned i = 0; i < 8; i += 2, even <<= 8, odd <<= 8) {
+			d[i] = colours[0][even >> 24];
+			d[i + 1] = colours[0][odd >> 24];
 		}
 	}
 }
@@ -1385,33 +1384,26 @@ static void slow(unsigned y, cells_t groups)
 /* w cells of a sprite with shading, in one line, where it or what is below it is mixed.  from: their patterns; row: of these */
 static void put_row(const item_t *t, unsigned y, const uint32_t *const *from, unsigned row, unsigned w)
 {
-	const unsigned right = 4 * (t->x & 7), most = p.h40 ? 40 : 32;
-	const int g0 = t->x >> 3;
+	const struct known *k = known_line(y);
+	const unsigned right = 4 * (t->x & 7);
 	const uint32_t look = look_of(t->entry);
-	unsigned g = g0 < 0 ? 0 : (unsigned)g0, end = (unsigned)(g0 + (int)w + (right != 0));
-	uint32_t dots[6] = { 0 }, high[41];		/* dots[0] and those behind the picture are not seen */
-	layer_t ground[41];
+	uint32_t before = 0;			/* the dots of the last cell */
 
-	for (unsigned c = 0; c < w; c++)
-		if (from[c]) {
-			const uint32_t v = from[c][row] >> 16 | from[c][row] << 16;
-
-			dots[c] |= v >> right;
-			dots[c + 1] = v << 1 << (31 - right);
-		}
-	if (end > most)
-		end = most;
-	ground_of(ground, high, y, g, end);
-	for (; g < end; g++) {
-		uint32_t d = dots[(int)g - g0], in, look_in;
+	for (unsigned c = 0; c <= w; c++) {
+		const uint32_t v = c < w && from[c] ? from[c][row] >> 16 | from[c][row] << 16 : 0;
+		const unsigned g = (unsigned)((t->x >> 3) + (int)c);
+		uint32_t dots = before | v >> right, high;
 		uint16_t *to = dot(y, 8 * (int)g);
+		layer_t all;
 
-		if (!d)
+		before = v << 1 << (31 - right);
+		if (!dots || g > 39 || !(p.groups & BIT(g)))
 			continue;
-		put_sprites(&ground[g], high[g], d, look);
-		for (in = ground[g].dots, look_in = ground[g].look; d; d <<= 4, to++, in <<= 4, look_in <<= 4)
-			if (d >> 28)
-				*to = colours[0][look_in >> 28 << 4 | in >> 28];
+		all = ground_of(k, g, &high);
+		put_sprites(&all, high, dots, look);
+		for (; dots; dots <<= 4, to++, all.dots <<= 4, all.look <<= 4)
+			if (dots >> 28)
+				*to = colours[0][all.look >> 28 << 4 | all.dots >> 28];
 	}
 }
 /* cells of a sprite, some of them empty: from is 0 */
@@ -1901,6 +1893,7 @@ static void paint(void)
 		if (i < p.changes && p.change[i].line <= y) {
 			while (i < p.changes && p.change[i].line <= y)
 				swap(&p.change[i++]);
+			checked();
 			p.turn++;
 			if (p.breaks & 2)
 				take_written();			/* interlace may be another */
@@ -1930,6 +1923,7 @@ static void paint(void)
 	}
 	while (i < p.changes)
 		swap(&p.change[i++]);
+	checked();
 	/* for the next one */
 	p.shown_to = from || p.width != p.shown_width || p.states == STATES ? 0 : (uint16_t)to;
 	if (p.shown_to) {
