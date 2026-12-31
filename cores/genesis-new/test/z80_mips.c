@@ -13,8 +13,8 @@
  *   ends or begins, for one to some instructions
  * - rows: a thousand instructions of one byte and 4 clocks, and then one of two bytes and 8 clocks: so many fetches as
  *   the assembly can count at most
- * - looks: a waiting loop, somewhere in it a look for loops begins, and a flag or an interrupt comes in the round that is
- *   looked at or soon behind it
+ * - looks: a waiting loop, somewhere in it a look for loops begins, and a flag or an interrupt comes in the round
+ *   that is looked at or soon behind it
  * - programs: random ones, with waiting loops of all kinds, for up to a picture at a time.  In between the test does
  *   what the 68000 could do: another value in the memory, an interrupt, DMA, another bank
  * - long: some of them for up to a second at once, as a state could ask for

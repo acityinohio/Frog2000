@@ -1121,9 +1121,9 @@ def rare():
         bitf:
         b bitz
         clk 1,0
-        # The bit is 0.  Is JP Z back to here behind it, and is it the FM chip?  The bit stays 0 until FMU, so all rounds
-        # that read before it are added at once, as far as they fit into the piece (while a loop is looked for none
-        # does: CLK is too large)
+        # The bit is 0.  Is JP Z back to here behind it, and is it the FM chip?  The bit stays 0 until FMU, so all
+        # rounds that read before it are added at once, as far as they fit into the piece (while a loop is looked for
+        # none does: CLK is too large)
         poll:
         lbu v1,2(PC)
         lbu t0,1(PC)
