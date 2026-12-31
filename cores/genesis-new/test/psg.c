@@ -214,6 +214,13 @@ static void tones(void)
 		check("the old one to its end", next() > 0, 1);
 	for (unsigned i = 0; i < 8; i++)
 		check("then the new one", next() > 0, i / 2 % 2);
+	/* a new volume leaves the wave where it is: games write one in every picture */
+	start();
+	tone(0, 6);
+	for (unsigned i = 0; i < 60; i++) {
+		volume(0, i % 5);
+		check("volume within a wave", next(), i / 6 % 2 ? 0 : list[i % 5]);
+	}
 	/* 0 and 1: up for good (10.20) */
 	for (unsigned n = 0; n < 2; n++) {
 		start();
@@ -283,6 +290,20 @@ static void noises(void)
 	}
 	psg_write(0xf0);
 	check("the volume does not", md.psg.shift != 0x8000, 1);
+	/* but its square wave goes on: the first shift comes when that goes up, 32 steps after the last (open) */
+	start();
+	volume(3, 0);
+	psg_write(0xe4);
+	for (unsigned i = 0; i < 32 * 100 + 10; i++)
+		next();
+	psg_write(0xe4);
+	{
+		unsigned n = 0;
+
+		while (next() == 0 && n < 5000)
+			n++;
+		check("again, in the middle of a wave", n, 15 * 32 - 10);
+	}
 	done("noise (10.9-10.13, 10.21, 10.22)");
 }
 
@@ -359,32 +380,34 @@ static void clocks(void)
 /* the average: a step is 5, a sample 21 units of 48 clocks */
 static void average(void)
 {
-	static int32_t level[6000];
+	static int32_t level[6000][2];
 	static const unsigned n[] = { 2, 3, 4, 5, 7, 9, 21, 40 };
 
-	for (unsigned k = 0; k < 8; k++) {
-		unsigned wrong = 0;
+	/* the second time in the Game Gear: tone 1 left, tone 2 right (10.25), all twice as loud (head of sound.c) */
+	for (unsigned k = 0; k < 16; k++) {
+		unsigned wrong = 0, gear = k / 8;
 
-		begin(GENESIS, 0);
-		volume(0, 0);
-		tone(0, n[k]);
-		volume(1, 3);
-		tone(1, n[k] + 1);
-		for (unsigned i = 0; i < 6000; i++)
-			level[i] = next();
-		begin(GENESIS, 0);
-		volume(0, 0);
-		tone(0, n[k]);
-		volume(1, 3);
-		tone(1, n[k] + 1);
+		for (unsigned again = 0; again < 2; again++) {
+			begin(gear ? GAME_GEAR : GENESIS, 0);
+			md.psg.stereo = gear ? 0x12 : 0xff;
+			volume(0, 0);
+			tone(0, n[k % 8]);
+			volume(1, 3);
+			tone(1, n[k % 8] + 1);
+			for (unsigned i = 0; i < 6000 && !again; i++) {
+				level[i][0] = level[i][1] = 0;
+				psg_steps(1, level[i]);
+			}
+		}
 		for (unsigned i = 0; i < 1000; i++) {
-			long sum = 0;
+			long sum[2] = { 0, 0 };
 
-			for (unsigned u = 0; u < 21; u++)
-				sum += level[(i * 21 + u) / 5];
+			for (unsigned u = 0; u < 42; u++)
+				sum[u % 2] += level[(i * 21 + u / 2) / 5][u % 2];
 			md.psg.steady[0] = md.psg.steady[1] = 0;	/* without the capacitor */
 			sound_to((i + 1) * 1008);
-			wrong += md_sound[i][0] != sum / 21 || md_sound[i][1] != sum / 21;
+			for (unsigned s = 0; s < 2; s++)
+				wrong += md_sound[i][s] != sum[s] / 21 * (gear ? 2 : 1);
 		}
 		check("average by time", wrong, 0);
 	}

@@ -82,7 +82,6 @@ static uint8_t gear_read(unsigned port)
 				 (cart.pal ? 0x20 : 0));
 	case P_LINK: return (v | md.ports[P_DIRECTION]) & 0x7f;		/* an input is 1 */
 	case P_SERIAL: return v & 0xf8;		/* nothing came, no mistake in it, ready for the next one */
-	case 6: return 0xff;
 	default: return v;
 	}
 }
@@ -92,7 +91,7 @@ static uint8_t port_read(unsigned port)
 	unsigned odd = port & 1;
 
 	switch (port >> 6) {
-	case 0: return cart.machine == GAME_GEAR && port < 7 ? gear_read(port) : 0xff;
+	case 0: return cart.machine == GAME_GEAR && port < 6 ? gear_read(port) : 0xff;	/* 06 is only written */
 	case 1: return vdp4_read(2 + odd);
 	case 2: return vdp4_read(odd);
 	default:

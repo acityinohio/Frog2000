@@ -2,7 +2,8 @@
  *
  * run.c: runs a game file on a computer and writes down what it does, shows and plays
  *
- *   run GAME [-n FRAMES] [-t FROM-TO] [-z FROM-TO] [-m FILE] [-w FILE] [-p FILE] [-v FILE] [-b FRAME:BUTTONS]... [-s FRAME] [-l STATE] [-o FRAME:STATE]
+ *   run GAME [-n FRAMES] [-t FROM-TO] [-z FROM-TO] [-m FILE] [-w FILE] [-p FILE] [-v FILE] [-b FRAME:BUTTONS]...
+ *       [-s FRAME] [-l STATE] [-o FRAME:STATE]... [-f 1]
  *
  *   -t   a line for each instruction of the first processor in these frames: address, registers, line and clock in it
  *   -z   the same for the Z80 of the Genesis
@@ -15,7 +16,7 @@
  *   -s   a state is taken after this frame and loaded again at once: nothing may change
  *   -l   starts from a state (the block md, as -o writes it)
  *   -o   writes the state after this frame, any number of times
- *   -f   0: the Z80 runs in slices (md_fine in md.h)
+ *   -f   1: the Z80 is brought up behind each instruction of the 68000: the result has to be the same (md_fine in md.h)
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -30,9 +31,9 @@ static void line_z80(void)
 {
 	const z80_t *c = &md.z80;
 
-	printf("%04x af%02x%02x bc%02x%02x de%02x%02x hl%02x%02x ix%04x iy%04x sp%04x i%02x %d%d v%03u h%04u\n", c->pc, c->a, c->f, c->b, c->c,
-	       c->d, c->e, c->h, c->l, c->ix, c->iy, c->sp, c->i, c->iff1, c->im, md.vdp.line,
-	       clock_in_line(cart.machine == GENESIS ? md.z80_clock : md.clock));
+	printf("%04x af%02x%02x bc%02x%02x de%02x%02x hl%02x%02x ix%04x iy%04x sp%04x i%02x %d%d v%03u h%04u\n",
+	       c->pc, c->a, c->f, c->b, c->c, c->d, c->e, c->h, c->l, c->ix, c->iy, c->sp, c->i, c->iff1, c->im,
+	       md.vdp.line, clock_in_line(cart.machine == GENESIS ? md.z80_clock : md.clock));
 }
 static void line_68k(void)
 {
@@ -82,11 +83,23 @@ static FILE *open_or_end(const char *name)
 	return f;
 }
 
+static unsigned machine_of(const char *name)		/* what the name of the file says */
+{
+	const char *dot = strrchr(name, '.');
+
+	if (dot && !strcasecmp(dot, ".sms"))
+		return MASTER_SYSTEM;
+	return dot && !strcasecmp(dot, ".gg") ? GAME_GEAR : GENESIS;
+}
+
+enum { BUTTONS_MOST = 4096, OUTS_MOST = 4096 };
 int main(int n, char **v)
 {
-	unsigned frames = 60, from = 1, to = 0, zfrom = 1, zto = 0, buttons = 0, at[256], what[256], samples = 0, state = ~0u, outs = 0;
+	static unsigned at[BUTTONS_MOST], what[BUTTONS_MOST];
+	static const char *out[OUTS_MOST];
+	unsigned frames = 60, from = 1, to = 0, zfrom = 1, zto = 0, buttons = 0, samples = 0, state = ~0u, outs = 0;
 	FILE *f, *sums = NULL, *wav = NULL, *all = NULL;
-	const char *last = NULL, *why, *dot, *start = NULL, *out[64];
+	const char *last = NULL, *why, *start = NULL;
 	uint8_t *file;
 	uint16_t *room;
 	long size;
@@ -109,13 +122,19 @@ int main(int n, char **v)
 		case 's': state = (unsigned)strtoul(a, NULL, 0); break;
 		case 'l': start = a; break;
 		case 'o':
-			if (outs < 64)
-				out[outs++] = a;
+			if (outs == OUTS_MOST || !strchr(a, ':')) {
+				fprintf(stderr, "run: -o %s: FRAME:STATE, up to %d times\n", a, OUTS_MOST);
+				return 2;
+			}
+			out[outs++] = a;
 			break;
 		case 'f': md_fine = *a != '0'; break;
 		case 'b':
-			if (buttons < 256 && sscanf(a, "%u:%x", &at[buttons], &what[buttons]) == 2)
-				buttons++;
+			if (buttons == BUTTONS_MOST || sscanf(a, "%u:%x", &at[buttons], &what[buttons]) != 2) {
+				fprintf(stderr, "run: -b %s: FRAME:BUTTONS, up to %d times\n", a, BUTTONS_MOST);
+				return 2;
+			}
+			buttons++;
 			break;
 		default: fprintf(stderr, "run: %s?\n", v[i]); return 2;
 		}
@@ -129,10 +148,10 @@ int main(int n, char **v)
 		return 2;
 	fclose(f);
 	memset(room, 0, ((size_t)size + 0x80000 + 0xffff) & ~(size_t)0xffff);
-	dot = strrchr(v[1], '.');
-	why = cart_load(file, (uint32_t)size, room, !dot ? GENESIS : !strcasecmp(dot, ".sms") ? MASTER_SYSTEM : !strcasecmp(dot, ".gg") ? GAME_GEAR : GENESIS);
+	why = cart_load(file, (uint32_t)size, room, machine_of(v[1]));
 	free(file);
 	if (why) {
+		free(room);
 		fprintf(stderr, "run: %s\n", why);
 		return 1;
 	}
@@ -177,15 +196,17 @@ int main(int n, char **v)
 			free(copy);
 		}
 		for (unsigned k = 0; k < outs; k++)
-			if (strtoul(out[k], NULL, 0) == i && strchr(out[k], ':')) {
+			if (strtoul(out[k], NULL, 0) == i) {
 				f = open_or_end(strchr(out[k], ':') + 1);
 				fwrite(&md, 1, offsetof(md_t, sram) + cart.sram_size, f);
 				fclose(f);
 			}
 		if (sums)
-			fprintf(sums, "%u %08x %08x %08x %08x %08x %08x %08x %08x\n", i, sum(md.ram, sizeof(md.ram)), sum(md.vram, sizeof(md.vram)),
-				sum(md.zram, sizeof(md.zram)), sum(md.vdp.cram, sizeof(md.vdp.cram)), sum(md.vdp.vsram, sizeof(md.vdp.vsram)),
-				sum(md.vdp.reg, sizeof(md.vdp.reg)), sum(md_sound, md_sounds * sizeof(*md_sound)), sum(md_picture, sizeof(md_picture)));
+			fprintf(sums, "%u %08x %08x %08x %08x %08x %08x %08x %08x\n", i, sum(md.ram, sizeof(md.ram)),
+				sum(md.vram, sizeof(md.vram)), sum(md.zram, sizeof(md.zram)),
+				sum(md.vdp.cram, sizeof(md.vdp.cram)), sum(md.vdp.vsram, sizeof(md.vdp.vsram)),
+				sum(md.vdp.reg, sizeof(md.vdp.reg)), sum(md_sound, md_sounds * sizeof(*md_sound)),
+				sum(md_picture, sizeof(md_picture)));
 		if (wav)
 			fwrite(md_sound, sizeof(*md_sound), md_sounds, wav);
 		samples += md_sounds;

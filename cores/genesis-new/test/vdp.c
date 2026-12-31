@@ -23,7 +23,7 @@
 md_t md;
 cart_t cart;
 
-static struct { unsigned line; uint32_t clock; uint16_t probe; unsigned done; } drawn[2000];
+static struct { unsigned line; uint32_t clock; uint16_t probe, scroll[2]; unsigned done; } drawn[2000];
 static unsigned draws;
 static uint16_t *probe = md.vram;		/* what a line looks at */
 void picture_line(unsigned y)
@@ -32,6 +32,7 @@ void picture_line(unsigned y)
 		drawn[draws].line = y;
 		drawn[draws].clock = md.vdp.line_at + (md.vdp.reg[12] & 1 ? 988 : 1000);	/* 6.12 */
 		drawn[draws].probe = *probe;
+		memcpy(drawn[draws].scroll, md.vdp.scroll, sizeof(md.vdp.scroll));
 		drawn[draws].done = 0;
 		while (drawn[draws].done < 0x8000 && md.vram[drawn[draws].done])
 			drawn[draws].done++;
@@ -48,10 +49,6 @@ void z80_to(uint32_t clock)
 	z80_n++;
 	z80_line_then = md.z80_int;
 }
-static uint32_t sound_clock;
-static unsigned sounds, psg_byte, psg_bytes;
-void sound_to(uint32_t clock) { sound_clock = clock; sounds++; }
-void psg_write(uint8_t b) { psg_byte = b; psg_bytes++; }
 
 /* what a DMA finds: a number for each word of the 16 MB, never 0 */
 static uint32_t asked[0x10000], asks;
@@ -122,6 +119,7 @@ static void begin(unsigned pal, unsigned h40, unsigned shown)
 	draws = z80_n = asks = 0;
 	probe = md.vram;
 }
+enum { SOON = 100 };		/* clocks until the 68000 has noticed that an interrupt was switched on, 7.15 */
 /* lets time pass until that clock of that line */
 static void go(unsigned line, unsigned at)
 {
@@ -136,6 +134,14 @@ static void pass(unsigned clocks)
 {
 	md.clock += clocks;
 	vdp_to(md.clock);
+}
+static void dma_registers(uint32_t from, unsigned n)		/* 4.2, 14.1; from is an address of bytes */
+{
+	reg(19, n & 0xff);
+	reg(20, n >> 8 & 0xff);
+	reg(21, from >> 1 & 0xff);
+	reg(22, from >> 9 & 0xff);
+	reg(23, from >> 17 & 0x7f);
 }
 
 /* ---------------------------------------------------------------- the H counter: a list of half dots, 6.11 and 6.13 */
@@ -294,13 +300,15 @@ static void events(void)
 		check("before its line changed", z80_line_then, 0);
 		check("level", vdp_level(), 0);
 		reg(1, 0x34 | ON);
+		pass(SOON);
 		check("level when it is switched on", vdp_level(), 6);			/* 7.14 */
 		reg(1, 0x14 | ON);
 		check("off again", vdp_level(), 0);
-		go(224, f[w] - 1);
+		go(224, f[w] - 1 - SOON);
 		check("F stays for a picture", !!(status_word() & F), 1);	/* 5.4 */
-		check("time between two", md.clock + 1 - f_at, 262 * 3420);
 		reg(1, 0x34 | ON);
+		pass(SOON);
+		check("time between two", md.clock + 1 - f_at, 262 * 3420);
 		vdp_taken(6);
 		check("taken", status_word() & F, 0);
 		check("next one comes at once", (pass(1), !!(status_word() & F)), 1);
@@ -372,12 +380,13 @@ static void drawing(void)
 		}
 	/* a word that is there before the edge counts for that line */
 	begin(NTSC, H40, ON);
-	command(VRAM, 0);
+	command(VRAM, 0x100);
+	probe = md.vram + 0x80;
 	go(20, 987);
 	draws = 0;
 	data(0x1234);
 	go(21, 988);
-	command(VRAM, 0);
+	command(VRAM, 0x100);
 	data(0x5678);
 	go(22, 1000);
 	check("before the edge", drawn[0].probe, 0x1234);
@@ -398,7 +407,103 @@ static void drawing(void)
 	group("which lines are drawn, and when");
 }
 
-/* ---------------------------------------------------------------- the line interrupt, 7.12 */
+/* ---------------------------------------------------------------- the horizontal scroll, 8.15 */
+
+/* Each word of the table has a number of its own; once it must be read already, all get lost.  So the numbers that
+ * picture.c gets show which entry was read, and when */
+static void number_table(unsigned table, unsigned more)
+{
+	for (unsigned i = 0; i < 512; i++)
+		md.vram[table / 2 + i] = (uint16_t)(0x1000 + more + i);
+}
+static void scroll(void)
+{
+	for (unsigned w = 0; w < 2; w++) {
+		unsigned read = clock_at[w][w ? 0x1eb : 0x1e9];			/* 47 dots before 01A or 018 */
+
+		for (unsigned mode = 0; mode < 4; mode++)			/* 8.5, 8.11 */
+			for (unsigned y = 0; y < 224; y += y % 13 + 1) {
+				unsigned entry = mode == 3 ? y : mode == 2 ? y / 8 * 8 : mode == 1 ? y % 8 : 0;
+				unsigned table = y & 2 ? 0xb000 : 0xb400;
+
+				begin(NTSC, w, ON);
+				reg(13, table >> 10 | (y & 1 ? 0xc0 : 0));	/* 4.4 */
+				reg(11, mode);
+				if (y % 3 == 1)
+					reg(12, w ? 0x87 : 6);			/* 12.6: the lines of a field count */
+				number_table(table, 0x300);
+				go(y ? y - 1 : 261, 3000);
+				number_table(table, 0);
+				go(y, y & 1 ? read : 900);
+				number_table(table, 0x600);
+				draws = 0;
+				go(y, 1000);
+				check("scroll of A", drawn[0].scroll[0], 0x1000 + 2 * entry);
+				check("scroll of B", drawn[0].scroll[1], 0x1001 + 2 * entry);
+			}
+		/* to the clock */
+		for (unsigned late = 0; late < 2; late++) {
+			begin(NTSC, w, ON);
+			reg(13, 0x2c);
+			go(70, read - 1 + late);
+			md.vram[0x5800] = 0x77;
+			draws = 0;
+			go(72, 0);
+			check("the clock of the read", drawn[0].scroll[0], late ? 0 : 0x77);
+			check("the next line", drawn[1].scroll[0], 0x77);
+		}
+		/* DISP = 0 at that moment: the value of the line before stays */
+		begin(NTSC, w, ON);
+		reg(13, 0x2c);
+		md.vram[0x5800] = 0x11;
+		go(80, 0);
+		md.vram[0x5800] = 0x22;
+		reg(1, 0x14);
+		go(80, 900);
+		reg(1, 0x14 | ON);
+		draws = 0;
+		go(82, 0);
+		check("read with DISP = 0", drawn[0].scroll[0], 0x11);
+		check("then again", drawn[1].scroll[0], 0x22);
+		/* what waits in the queue is not there yet.  A word has left it, one or two are behind each other */
+		for (unsigned plane = 0; plane < 2; plane++)
+			for (unsigned gone = 0; gone < 2; gone++)
+				for (unsigned n = 1; n <= 4; n++) {
+					begin(NTSC, w, ON);
+					reg(13, 0x2c);
+					reg(15, 0);
+					md.vram[0x5800 + plane] = 0x33;
+					md.vram[0x5801 - plane] = 0x34;
+					go(90, 1100);
+					command(VRAM, 0xb000 + 2 * plane);
+					if (gone)
+						data(0x44);
+					go(91, read - 200);
+					for (unsigned i = 0; i < n; i++)
+						data(0x55 + i);
+					draws = 0;
+					go(94, 0);
+					check("waits", drawn[0].scroll[plane], gone ? 0x44 : 0x33);
+					check("the other plane", drawn[1].scroll[!plane], 0x34);
+					check("is there", drawn[2].scroll[plane], 0x54 + n);
+				}
+		/* the same with words that a DMA has left there */
+		begin(NTSC, w, ON);
+		reg(13, 0x2c);
+		md.vram[0x5801] = 0x33;
+		dma_registers(0x2000, 2);
+		go(91, read - 200);
+		command(VRAM | START, 0xb000);
+		check("the DMA is over before", md.clock - md.vdp.line_at < read, 1);
+		draws = 0;
+		go(93, 0);
+		check("the DMA waits", drawn[0].scroll[1], 0x33);
+		check("is there", drawn[1].scroll[1], word_at(0x2002));
+	}
+	group("horizontal scroll");
+}
+
+/* ---------------------------------------------------------------- the line interrupt, 7.4, 7.12 */
 
 static void line_interrupt(void)
 {
@@ -411,11 +516,11 @@ static void line_interrupt(void)
 			begin(IS_PAL, H40, k & 1 ? ON : OFF);			/* 7.14: the picture may be off */
 			reg(1, 0x14 | (v30 ? 8 : 0));
 			reg(10, n[k]);
+			go(311, 0);
 			go(312, 0);
-			go(0, 0);
 			md.vdp.hint = 0;
 			for (unsigned line = 0; line < 313; line++) {
-				/* after lines N, 2N + 1, ... as long as they are not below 224 (240) */
+				/* when V steps to N, 2N + 1, ... as long as they are not below 224 (240) */
 				int want = line <= last && (line + 1) % (n[k] + 1) == 0;
 
 				pass(3419);
@@ -427,6 +532,31 @@ static void line_interrupt(void)
 			}
 			check("how many", count, (last + 1) / (n[k] + 1));
 		}
+	{	/* the example of G p.24-25: after which lines they come,
+		and what the routine writes to register 10 then */
+		static const struct { uint8_t after; int next; } example[7] = {
+			{ 10, 0 }, { 22, -1 }, { 23, -1 }, { 24, 92 }, { 25, 0 }, { 118, -1 }, { 119, -1 } };
+		unsigned seen = 0;
+
+		begin(NTSC, H40, ON);
+		reg(10, 11);
+		go(260, 0);
+		go(261, 0);
+		md.vdp.hint = 0;
+		for (unsigned line = 0; line < 121; line++) {
+			pass(3420);
+			if (!md.vdp.hint)
+				continue;
+			md.vdp.hint = 0;
+			if (seen < 7) {
+				check("example", line - 1, example[seen].after);
+				if (example[seen].next >= 0)
+					reg(10, (unsigned)example[seen].next);
+			}
+			seen++;
+		}
+		check("all of them", seen, 7);
+	}
 	/* a new N counts from the next interrupt on (7.4) */
 	begin(NTSC, H40, ON);
 	reg(10, 9);
@@ -434,16 +564,52 @@ static void line_interrupt(void)
 	go(5, 0);
 	reg(10, 3);
 	md.vdp.hint = 0;
-	go(9, 3419);
+	go(8, 3419);
 	check("the old one still counts", md.vdp.hint, 0);
 	pass(1);
-	check("after line 9", md.vdp.hint, 1);
+	check("at line 9", md.vdp.hint, 1);
 	md.vdp.hint = 0;
-	go(13, 3419);
+	go(12, 3419);
 	check("then the new one", md.vdp.hint, 0);
 	pass(1);
-	check("after line 13", md.vdp.hint, 1);
+	check("at line 13", md.vdp.hint, 1);
 	group("line interrupt");
+}
+
+/* 7.15: what is switched on and waits is not seen in the bus cycle after the write, but an instruction later */
+static void switching_on(void)
+{
+	begin(NTSC, H40, ON);
+	reg(10, 0);
+	go(230, 0);
+	for (unsigned both = 0; both < 2; both++)
+		for (unsigned line = 0; line < 2; line++) {
+			/* with both, the other one is on already */
+			reg(0, both && !line ? 0x14 : 4);
+			reg(1, ON | (both && line ? 0x34 : 0x14));
+			pass(SOON);
+			check("before", vdp_level(), both ? line ? 6 : 4 : 0);
+			reg(!line, line ? 0x14 : 0x34 | ON);
+			for (unsigned i = 0; i <= 4; i++, pass(7))
+				check("not yet", vdp_level(), both ? line ? 6 : 4 : 0);
+			pass(4 * 7);
+			check("then", vdp_level(), both || !line ? 6 : 4);
+			reg(!line, line ? 4 : 0x14 | ON);
+			check("off at once", vdp_level(), both ? line ? 6 : 4 : 0);
+		}
+	/* one after the other with one move.l: the first one is seen, and the chip then forgets the frame (7.11) */
+	reg(0, 4);
+	reg(1, 0x14 | ON);
+	pass(SOON);
+	reg(0, 0x14);
+	pass(4 * 7);
+	reg(1, 0x34 | ON);
+	check("the first is seen", vdp_level(), 4);
+	pass(SOON);
+	vdp_taken(4);
+	check("the frame is forgotten", status_word() & F, 0);
+	check("the line still waits", vdp_level(), 4);
+	group("interrupts that are switched on late");
 }
 
 static void interrupts(void)
@@ -456,6 +622,7 @@ static void interrupts(void)
 	md.vdp.vint = 0;
 	check("line, off", vdp_level(), 0);
 	reg(0, 0x14);
+	pass(SOON);
 	check("line, on", vdp_level(), 4);
 	status_word();
 	check("reading does not take it", vdp_level(), 4);
@@ -900,15 +1067,6 @@ static void waiting_reads(void)
 
 /* ---------------------------------------------------------------- DMA from the memory of the 68000 */
 
-static void dma_registers(uint32_t from, unsigned n)		/* 4.2, 14.1; from is an address of bytes */
-{
-	reg(19, n & 0xff);
-	reg(20, n >> 8 & 0xff);
-	reg(21, from >> 1 & 0xff);
-	reg(22, from >> 9 & 0xff);
-	reg(23, from >> 17 & 0x7f);
-}
-
 /* word after word, from 13.8 and 14.16: fetched as fast as it goes, waits for room, leaves when its places have come */
 static uint32_t end_word_by_word(uint32_t start, unsigned n, unsigned each)
 {
@@ -1284,7 +1442,7 @@ static void fill_and_copy(void)
 	group("fill and copy");
 }
 
-/* ---------------------------------------------------------------- the rest of the status, the PSG, addresses */
+/* ---------------------------------------------------------------- the rest of the status, addresses */
 
 static void small_things(void)
 {
@@ -1301,23 +1459,14 @@ static void small_things(void)
 	md.open_bus = 0x4e71;
 	check("bits 15-10 are those of the bus", status_word(), 0x4e00);
 	check("test registers", vdp_read(0x1c), 0x4e71);		/* 1.7 */
-	for (unsigned port = 0; port < 0x20; port += 2) {
+	for (unsigned port = 8; port < 0x20; port += 2) {
 		md_t before;
 
-		psg_bytes = sounds = 0;
-		if (port < 8)
-			continue;
 		memcpy(&before, &md, sizeof(md));
 		vdp_write(port, (uint16_t)(0x1200 | port));
-		check("PSG", psg_bytes, port >= 0x10 && port < 0x18);	/* 1.7 */
-		if (psg_bytes) {
-			check("its byte", psg_byte, port);
-			check("after the sound was brought up", sounds, 1);
-			check("to now", sound_clock - md.clock, 0);
-		}
-		check("nothing else changes", memcmp(&before, &md, sizeof(md)), 0);
+		check("counters, test registers: nothing changes", memcmp(&before, &md, sizeof(md)), 0);
 	}
-	group("status, PSG");
+	group("status, other addresses");
 }
 
 /* ---------------------------------------------------------------- the same result whatever the steps of time */
@@ -1420,13 +1569,39 @@ static void programs(unsigned many)
 		}
 		check("still in the picture", md.vdp.line < 313 && md.vdp.fifo_n <= 4, 1);
 	}
+	/* clocks for which the 68000 would wait half a minute; a line that is not in the picture */
+	for (unsigned way = 0; way < 2; way++) {
+		uint32_t t;
+
+		begin(NTSC, H40, ON);
+		command(way ? FROM_VRAM : VRAM, 0);
+		data(1);
+		if (way)
+			md.vdp.ahead_at = md.clock + 0x7ffffff0;
+		else
+			md.vdp.fifo_next = md.clock + 0x7ffffff0, md.vdp.fifo_n = 4;
+		vdp_loaded();
+		t = md.clock;
+		if (way)
+			vdp_read(DATA);
+		else
+			data(2);
+		check("no long wait", md.clock - t < 20 * 3420, 1);
+		go(230, 0);
+		draws = 0;
+		md.vdp.event = way ? LEFT_EDGE : SCROLL;
+		vdp_loaded();
+		go(231, 0);
+		check("nothing is drawn below", draws, 0);
+	}
 	for (unsigned i = 0; i < sizeof(md.vdp); i++) {	/* and one byte of a good state */
 		begin(i & 1, 0, ON);
 		pass(rnd() % 2000000);
 		((uint8_t *)&md.vdp)[i] ^= (uint8_t)(1 + rnd() % 255);
 		vdp_loaded();
 		check("a line of this picture", md.vdp.line < (i & 1 ? 313 : 262), 1);
-		check("a time of this line", md.clock - md.vdp.line_at <= 1 << 24 && md.vdp.next - md.vdp.line_at <= 3420, 1);
+		check("a time of this line", md.clock - md.vdp.line_at <= 1 << 24 &&
+		      md.vdp.next - md.vdp.line_at <= 3420, 1);
 		check("a queue of four", md.vdp.fifo_at < 4 && md.vdp.fifo_n <= 4, 1);
 		pass(5000);
 	}
@@ -1439,8 +1614,10 @@ int main(int n, char **v)
 	lines_of_a_picture();
 	events();
 	drawing();
+	scroll();
 	line_interrupt();
 	interrupts();
+	switching_on();
 	control_port();
 	memories();
 	sprite_copy();

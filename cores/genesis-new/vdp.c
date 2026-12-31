@@ -10,10 +10,12 @@
  *     ----+---------------------+------+-------+==============+-------+------+---------- ... ---+
  *     H40 0                     128    224     312          626   788 868    988                3420
  *     H32 0                     140    280     370          630   770 860    1000               3420
- *         |                            |                          |   |      |                  |
- *         V counter steps              HB set                     |   HB     left edge:         the next line
- *         line interrupt                                          |   clear  picture_line(y)
- *         VB set or cleared                                       frame interrupt, in the first line without a picture
+ *         |                            |                   |      |   |      |                  |
+ *         V counter steps              HB set              |      |   HB     left edge:         the next line
+ *         line interrupt                                   |      |   clear  picture_line(y)
+ *         VB set or cleared                                |      frame interrupt, in the first line without
+ *                                                          |      a picture
+ *                                                          horizontal scroll read (H40 606, H32 530)
  *
  * It is all counted in dots: a line of H32 has 342 of 10 clocks, one of H40 420 of 8, but 30 dots in its sync have 10
  * (6.13).  The chip does one access to its memory in 2 dots.  Which of them the 68000 and DMA get is a table for each
@@ -28,11 +30,12 @@
  * - Memory has a word as soon as the 68000 has written it, and not when its place comes some dots later.  A line that
  *   is drawn meanwhile can see up to four words too early; nothing else can tell, because reads wait for the queue,
  *   and the flags EMPT and FULL go by the right time.  Words of a DMA come at their places.
- * - A line is drawn as a whole when its left edge comes.  What is written later shows from the next line on.
- *   The chip has read the horizontal scroll 47 dots before that, near clock 610 (13.6, 13.7).  A program that writes it
- *   between the two shows it one line earlier here than on the console.
+ * - A line is drawn as a whole when its left edge comes.  What is written later shows from the next line on.  Only the
+ *   horizontal scroll is taken earlier, at its own time (8.15).
  * - The time at which the oldest waiting word is written is fixed when it becomes the oldest: if DISP or the width is
  *   switched just then, only the words behind it notice.
+ * - How long an interrupt needs from its switch to the 68000 is in no document, only that it is some dots.  Here one
+ *   more instruction runs (7.15).
  * - Fill and copy have their result at once.  Only the flag DMA lasts as long as on the console (14.17).  If the 68000
  *   writes to the memory meanwhile, it is as if the fill was over.
  * - A DMA from the memory of the 68000 waits until the queue is empty.  Then its words follow each other without a
@@ -61,9 +64,10 @@ static vdp_t *const v = &md.vdp;
 
 /* CD3-0 (2.4) */
 enum { VRAM_READ = 0, VRAM_WRITE = 1, CRAM_WRITE = 3, VSRAM_READ = 4, VSRAM_WRITE = 5, CRAM_READ = 8 };
-enum { LINE, LEFT_EDGE, FRAME };			/* v->event */
+enum { LINE, SCROLL, LEFT_EDGE, FRAME };		/* v->event */
 enum { HB_SET = 28, SYNC = 312 };
 enum { DMA_START = 6 * MCLK_68K };			/* until a DMA fetches its first word (14.16) */
+enum { SWITCH_LATE = 5 * MCLK_68K };			/* more than the bus cycle that follows a write (7.15) */
 
 /* ---------------------------------------------------------------- the line in dots */
 
@@ -177,9 +181,11 @@ static void queue_to(uint32_t clock)
 		if (--v->fifo_n)
 			v->fifo_next = place(v->fifo_next, v->fifo[(v->fifo_at - v->fifo_n) & 3].places, 0);
 }
-static void queue_in(uint16_t w)
+static void queue_in(uint16_t w)			/* before store() */
 {
-	v->fifo[v->fifo_at] = (fifo_t){ .data = w, .places = places_of_word() };
+	unsigned at = v->addr >> 1;
+
+	v->fifo[v->fifo_at] = (fifo_t){ w, (uint16_t)at, md.vram[at], places_of_word(), 0 };
 	v->fifo_at = (v->fifo_at + 1) & 3;
 }
 /* a word needs 2 accesses until it can be written (13.8) */
@@ -415,12 +421,19 @@ static uint16_t status(void)			/* 5.1 and what follows it */
 	return (uint16_t)s;
 }
 
+/* the interrupts that are switched on: 0x20 frame, 0x10 line */
+static uint8_t switches(void) { return (v->reg[1] & 0x20) | (v->reg[0] & 0x10); }
+
 static void set_register(unsigned r, uint8_t value)
 {
 	if (r > 23 || (r > 10 && !(v->reg[1] & 4)))	/* 4.2 */
 		return;
 	if (r == 0 && (value & 2) && !(v->reg[0] & 2))
 		v->hv = counters();		/* 6.16 */
+	if (r < 2) {
+		v->switches = switches();
+		v->switched_at = md.clock + SWITCH_LATE;
+	}
 	v->reg[r] = value;
 }
 
@@ -469,19 +482,20 @@ void vdp_write(unsigned port, uint16_t w)
 	switch (port >> 2 & 7) {
 	case 0: data_write(w); break;
 	case 1: control(w); break;
-	case 4: case 5:
-		sound_to(md.clock);
-		psg_write((uint8_t)w);
-		break;
 	}
 }
 
 /* ---------------------------------------------------------------- interrupts (section 7) */
 
-/* as of the last vdp_to() */
+/* As of the last vdp_to().  The 68000 looks at the level at the start of the last bus cycle of an instruction.  If the
+ * one before that has switched an interrupt on, it comes too late for this look: one more instruction runs (7.15) */
 unsigned vdp_level(void)
 {
-	return v->vint && (v->reg[1] & 0x20) ? 6 : v->hint && (v->reg[0] & 0x10) ? 4 : 0;
+	unsigned on = switches();
+
+	if (!md_past(md.clock, v->switched_at))
+		on &= v->switches;
+	return v->vint && (on & 0x20) ? 6 : v->hint && (on & 0x10) ? 4 : 0;
 }
 /* The chip takes away the one that it asks for at this moment, and that need not be the one that the 68000 has chosen:
  * if the frame interrupt came in between, it is lost, and the line interrupt is taken a second time (7.8, 7.11) */
@@ -503,10 +517,14 @@ static void plan(unsigned event, unsigned dot)
 	v->next = v->line_at + clock_of[wide()][dot];
 }
 
-/* The V counter steps: line v->line is over.  The counter of the line interrupt goes down after each line of the
- * picture and after the one below it (7.12) */
+/* The V counter steps to the next line.  The counter of the line interrupt goes down with each step to a line of the
+ * picture or to the one below it, so with N in register 10 the lines from N on can look different (7.12) */
 static void next_line(void)
 {
+	v->line_at = v->next;
+	v->line = (uint16_t)line_after(v->line);
+	if (!line_after(v->line))
+		v->lines = v->reg[1] & 8 ? 240 : 224;	/* 12.7 */
 	if (v->line > v->lines)
 		v->lines_left = v->reg[10];
 	else if (v->lines_left)
@@ -515,16 +533,32 @@ static void next_line(void)
 		v->lines_left = v->reg[10];
 		v->hint = 1;
 	}
-	v->line_at = v->next;
-	v->line = (uint16_t)line_after(v->line);
-	if (!line_after(v->line))
-		v->lines = v->reg[1] & 8 ? 240 : 224;	/* 12.7 */
 	if (v->line < v->lines)
-		plan(LEFT_EDGE, shape[wide()].edge);
+		plan(SCROLL, shape[wide()].edge - FIRST_ACCESS);
 	else if (v->line == v->lines)
 		plan(FRAME, shape[wide()].frame);
 	else
 		plan(LINE, shape[wide()].dots);
+}
+
+/* The first access for a line reads its horizontal scroll, long before the left edge (8.15, 13.7): what a routine of
+ * the line interrupt writes there counts from the next line on.  Words in the queue are not there yet: in the last
+ * places before this one nothing of such a routine can come */
+static void read_scroll(void)
+{
+	static const uint8_t bits[4] = { 0, 7, 0xf8, 0xff };	/* those of the line that count (8.5, 8.11, 8.12) */
+	unsigned at = (v->reg[13] & 0x3fu) << 9 | (v->line & bits[v->reg[11] & 3]) << 1;
+
+	plan(LEFT_EDGE, shape[wide()].edge);
+	if (!(v->reg[1] & 0x40))			/* the old one stays */
+		return;
+	memcpy(v->scroll, &md.vram[at], sizeof(v->scroll));
+	for (unsigned i = 1; i <= v->fifo_n; i++) {	/* the last one first */
+		const fifo_t *f = &v->fifo[(v->fifo_at - i) & 3];
+
+		if (f->at >> 1 == at >> 1)
+			v->scroll[f->at & 1] = f->old;
+	}
 }
 
 static void left_edge(void)
@@ -559,6 +593,8 @@ static void frame(uint32_t now)
 		v->busy = now;
 	if (md_past(now, v->ahead_at))
 		v->ahead_at = now;
+	if (md_past(now, v->switched_at))
+		v->switched_at = now;
 }
 
 void vdp_to(uint32_t clock)
@@ -569,6 +605,7 @@ void vdp_to(uint32_t clock)
 		queue_to(now);
 		switch (v->event) {
 		case LINE: next_line(); break;
+		case SCROLL: read_scroll(); break;
 		case LEFT_EDGE: left_edge(); break;
 		default: frame(now);
 		}
@@ -584,7 +621,7 @@ void vdp_power(void)
 	tables();
 	memset(v, 0, sizeof(*v));
 	memset(md.vram, 0, sizeof(md.vram));
-	v->line_at = v->busy = v->ahead_at = md.clock;
+	v->line_at = v->busy = v->ahead_at = v->switched_at = md.clock;
 	v->lines = 224;
 	plan(LEFT_EDGE, shape[0].edge);			/* of line 0 */
 }
@@ -600,9 +637,12 @@ void vdp_loaded(void)
 		v->line_at = md.clock;
 		plan(LEFT_EDGE, shape[wide()].edge);
 	}
-	if (v->event == LEFT_EDGE && v->line >= v->lines)
+	if ((v->event == SCROLL || v->event == LEFT_EDGE) && v->line >= v->lines)
 		v->event = LINE;
 	v->fifo_at &= 3;
-	if (v->fifo_n > 4)
+	/* the 68000 waits for these two, and never for as long as 20 lines */
+	if (v->fifo_n > 4 || !md_past(md.clock + 20 * MCLK_LINE, v->fifo_next))
 		v->fifo_n = 0;
+	if (!md_past(md.clock + 20 * MCLK_LINE, v->ahead_at))
+		v->ahead_at = md.clock;
 }

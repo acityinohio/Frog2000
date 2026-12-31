@@ -140,16 +140,17 @@ static void formulas(void)
 	done("sine and power (103)");
 }
 
+/* (45), KC 0 to 23, typed from Yamaha's table; 24 to 28 by the formula (46) */
+static const uint8_t amount[29][3] = {
+	{ 0, 1, 2 }, { 0, 1, 2 }, { 0, 1, 2 }, { 0, 1, 2 }, { 1, 2, 2 }, { 1, 2, 3 }, { 1, 2, 3 }, { 1, 2, 3 },
+	{ 1, 2, 4 }, { 1, 3, 4 }, { 1, 3, 4 }, { 1, 3, 5 }, { 2, 4, 5 }, { 2, 4, 6 }, { 2, 4, 6 }, { 2, 5, 7 },
+	{ 2, 5, 8 }, { 3, 6, 8 }, { 3, 6, 9 }, { 3, 7, 10 },
+	{ 4, 8, 11 }, { 4, 8, 12 }, { 4, 9, 13 }, { 5, 10, 14 },
+	{ 5, 11, 16 }, { 6, 12, 17 }, { 6, 13, 19 }, { 7, 14, 20 }, { 8, 16, 22 }
+};
+
 static void frequencies(void)
 {
-	/* (45), KC 0 to 23, typed from Yamaha's table; 24 to 28 by the formula (46) */
-	static const uint8_t amount[29][3] = {
-		{ 0, 1, 2 }, { 0, 1, 2 }, { 0, 1, 2 }, { 0, 1, 2 }, { 1, 2, 2 }, { 1, 2, 3 }, { 1, 2, 3 }, { 1, 2, 3 },
-		{ 1, 2, 4 }, { 1, 3, 4 }, { 1, 3, 4 }, { 1, 3, 5 }, { 2, 4, 5 }, { 2, 4, 6 }, { 2, 4, 6 }, { 2, 5, 7 },
-		{ 2, 5, 8 }, { 3, 6, 8 }, { 3, 6, 9 }, { 3, 7, 10 },
-		{ 4, 8, 11 }, { 4, 8, 12 }, { 4, 9, 13 }, { 5, 10, 14 },
-		{ 5, 11, 16 }, { 6, 12, 17 }, { 6, 13, 19 }, { 7, 14, 20 }, { 8, 16, 22 }
-	};
 	static const uint16_t f_of[4] = { 600, 1000, 1100, 1300 };	/* one of each range (44) */
 	static const struct { unsigned f, n; } edge[] = {		/* (44) */
 		{ 895, 0 }, { 896, 1 }, { 1023, 1 }, { 1024, 2 }, { 1151, 2 }, { 1152, 3 }, { 2047, 3 }, { 0, 0 }
@@ -831,14 +832,16 @@ static void shapes(void)
 	done("SSG-EG (69, 120-123)");
 }
 
+/* n x sine, rounded, by hand with 50 digits (125) */
+static const uint8_t quarter[8][8] = {
+	{ 0 }, { 0, 0, 0, 1, 1, 1, 1, 1 }, { 0, 0, 1, 1, 2, 2, 2, 2 }, { 0, 1, 1, 2, 2, 3, 3, 3 },
+	{ 0, 1, 2, 2, 3, 4, 4, 4 }, { 0, 1, 3, 4, 5, 5, 6, 6 }, { 0, 3, 5, 7, 9, 11, 12, 12 },
+	{ 0, 5, 10, 15, 19, 22, 23, 24 }
+};
+
 static void slow_waves(void)
 {
 	static const double hertz[8] = { 3.98, 5.56, 6.02, 6.37, 6.88, 9.63, 48.1, 72.2 };	/* (72) */
-	static const uint8_t quarter[8][8] = {		/* n x sine, rounded, by hand with 50 digits (125) */
-		{ 0 }, { 0, 0, 0, 1, 1, 1, 1, 1 }, { 0, 0, 1, 1, 2, 2, 2, 2 }, { 0, 1, 1, 2, 2, 3, 3, 3 },
-		{ 0, 1, 2, 2, 3, 4, 4, 4 }, { 0, 1, 3, 4, 5, 5, 6, 6 }, { 0, 3, 5, 7, 9, 11, 12, 12 },
-		{ 0, 5, 10, 15, 19, 22, 23, 24 }
-	};
 	static const double cents[8] = { 0, 3.4, 6.7, 10, 14, 20, 40, 80 };			/* (75) */
 	fm_op_t *o = OP(2, 0);
 
@@ -1242,13 +1245,320 @@ static void way_out(void)
 	done("way out, sample channel (80-83, 126, 129)");
 }
 
-/* any program: a state is all there is, and nothing leaves its bounds */
 static uint32_t dice;
 static uint32_t roll(void)
 {
 	dice = dice * 1664525 + 1013904223;
 	return dice >> 8;
 }
+
+/* ---- a second chip ----
+ * Worked out anew from the facts, in another way: the registers stay as they were written, everything is calculated
+ * from them in every sample, with formulas and typed tables, and the operators come one after the other in the 24
+ * places of the chip (96).  It is slow, and it has to agree in every sample with any program. */
+static struct {
+	uint8_t reg[2][256], key[6];		/* key: bits 0 to 3 for S1 to S4 */
+	unsigned number, held, held3, pitch[6], pitch3[3];
+	struct { int level, state, turned, on, phase, out[2]; } op[6][4];	/* out: the last, and the one before */
+	unsigned samples, lfo_count, lfo_step, a, b, csm, flags;
+} two;
+#define TWO(c, s) (&two.op[c][s])
+
+/* a register of an operator, "bits" from bit "low" on */
+static int two_reg(unsigned c, unsigned s, unsigned r, unsigned low, unsigned bits)
+{
+	static const uint8_t at[4] = { 0, 8, 4, 12 };			/* (101) */
+
+	return two.reg[c / 3][r + at[s] + c % 3] >> low & ((1 << bits) - 1);
+}
+static unsigned two_mode(void) { return two.reg[0][0x27] >> 6; }
+static unsigned two_pitch(unsigned c, unsigned s)
+{
+	static const uint8_t at[3] = { 1, 2, 0 };			/* S1 $A9, S2 $AA, S3 $A8 (109) */
+
+	return c == 2 && two_mode() && s < 3 ? two.pitch3[at[s]] : two.pitch[c];
+}
+static unsigned two_code(unsigned c, unsigned s)			/* (43) */
+{
+	unsigned p = two_pitch(c, s), f11 = p >> 10 & 1, f10 = p >> 9 & 1, f9 = p >> 8 & 1, f8 = p >> 7 & 1;
+
+	return p >> 11 << 2 | f11 << 1 | (f11 ? f10 | f9 | f8 : f10 & f9 & f8);
+}
+static unsigned two_rate(unsigned c, unsigned s)			/* (62, 63) */
+{
+	int state = TWO(c, s)->state, r = state == FM_RELEASE ? two_reg(c, s, 0x80, 0, 4) * 2 + 1 :
+		two_reg(c, s, 0x50 + 16 * (unsigned)state, 0, 5);
+
+	r = r ? r * 2 + (int)two_code(c, s) / (1 << (3 - two_reg(c, s, 0x50, 6, 2))) : 0;
+	return r > 63 ? 63 : (unsigned)r;
+}
+static int two_moves(unsigned c, unsigned s)				/* (45, 106, 125) */
+{
+	unsigned p = two_pitch(c, s), at = two.lfo_step / 4, up = at % 16, pms = two.reg[c / 3][0xb4 + c % 3] & 7;
+	int f = p & 0x7ff, by = 0, step, dt = two_reg(c, s, 0x30, 4, 3), mul = two_reg(c, s, 0x30, 0, 4);
+	unsigned kc = two_code(c, s);
+
+	for (unsigned bit = 4; bit < 11; bit++)
+		by += f >> bit & 1 ? quarter[pms][up < 8 ? up : 15 - up] * 4 / (1 << (10 - bit)) : 0;
+	step = (2 * f + (at < 16 ? by : -by) + 4096) % 4096 * (1 << (p >> 11)) / 4;
+	by = dt & 3 ? amount[kc < 28 ? kc : 28][(dt & 3) - 1] : 0;
+	step = (step + (dt < 4 ? by : -by) + 0x20000) % 0x20000;
+	return mul ? step * mul % 0x100000 : step / 2;
+}
+static int two_turned(unsigned c, unsigned s)				/* (121) */
+{
+	return two_reg(c, s, 0x90, 3, 1) && TWO(c, s)->state != FM_RELEASE &&
+		two_reg(c, s, 0x90, 2, 1) + TWO(c, s)->turned == 1;
+}
+static void two_attack(unsigned c, unsigned s)				/* (116) */
+{
+	TWO(c, s)->state = FM_ATTACK;
+	if (two_rate(c, s) >= 62)
+		TWO(c, s)->level = 0;
+}
+static void two_next(unsigned c, unsigned s)				/* (117, 119) */
+{
+	int sl = two_reg(c, s, 0x80, 4, 4);
+
+	if (TWO(c, s)->state == FM_ATTACK && TWO(c, s)->level == 0)
+		TWO(c, s)->state = FM_DECAY;
+	if (TWO(c, s)->state == FM_DECAY && TWO(c, s)->level >= (sl == 15 ? 0x3e0 : sl * 0x20))
+		TWO(c, s)->state = FM_SUSTAIN;
+}
+static void two_envelope(unsigned c, unsigned s)
+{
+	int on = two.key[c] >> s & 1, ssg = two_reg(c, s, 0x90, 0, 4), alternate = ssg >> 1 & 1, hold = ssg & 1;
+
+	if (c == 2 && two.csm && two_mode() == 2)			/* (110, 111) */
+		on = 1;
+	if (on && !TWO(c, s)->on) {					/* (118) */
+		TWO(c, s)->phase = TWO(c, s)->turned = 0;
+		two_attack(c, s);
+		two_next(c, s);
+	} else if (!on && TWO(c, s)->on) {				/* (123) */
+		if (two_turned(c, s))
+			TWO(c, s)->level = (0x200 - TWO(c, s)->level) & 0x3ff;
+		TWO(c, s)->state = FM_RELEASE;
+	}
+	TWO(c, s)->on = on;
+	if (ssg & 8 && TWO(c, s)->level >= 0x200) {			/* (122) */
+		if (alternate && !(hold && TWO(c, s)->turned))
+			TWO(c, s)->turned = !TWO(c, s)->turned;
+		if (!alternate && !hold)
+			TWO(c, s)->phase = 0;
+		if (!hold && (TWO(c, s)->state == FM_DECAY || TWO(c, s)->state == FM_SUSTAIN)) {
+			two_attack(c, s);
+			two_next(c, s);
+		} else if (TWO(c, s)->state != FM_ATTACK && !two_turned(c, s))
+			TWO(c, s)->level = 0x3ff;
+	}
+	if (two.samples % 3 == 0) {					/* (112 to 115, 120) */
+		unsigned rate = two_rate(c, s);
+		int n = (int)moved(rate, two.samples / 3), level = TWO(c, s)->level;
+
+		if (TWO(c, s)->state == FM_ATTACK)
+			level -= rate < 62 ? ((level + 1) * n + 15) / 16 : 0;
+		else
+			level += ssg & 8 ? level < 0x200 ? 4 * n : 0 : n;
+		TWO(c, s)->level = level < 0x3ff ? level : 0x3ff;
+		two_next(c, s);
+	}
+}
+static int two_quiet(unsigned c, unsigned s)				/* (79, 121, 124) */
+{
+	static const int part[4] = { 1000, 8, 2, 1 };
+	int at = (int)two.lfo_step, a = at < 64 ? 126 - 2 * at : 2 * (at - 64), level = TWO(c, s)->level;
+
+	if (two_turned(c, s))
+		level = (0x200 - level) & 0x3ff;
+	level += 8 * two_reg(c, s, 0x40, 0, 7);
+	if (two_reg(c, s, 0x60, 7, 1))
+		level += a / part[two.reg[c / 3][0xb4 + c % 3] >> 4 & 3];
+	return level < 0x3ff ? level : 0x3ff;
+}
+static int down(int v, int by) { return (int)floor((double)v / by); }
+
+/* the operator in one of the 24 places: what was begun 12 places before is ready (96, 105) */
+static void two_place(unsigned place, int quiet)
+{
+	static const uint8_t column[4] = { 0, 2, 1, 3 };		/* S1, S3, S2, S4; and back the same */
+	unsigned c = place % 6, s = column[place / 6], connect = two.reg[c / 3][0xb0 + c % 3], fb = connect >> 3 & 7;
+	int by = 0, *out = TWO(c, s)->out;
+
+	for (unsigned from = 0; from < 4; from++) {
+		unsigned begun = column[from] * 6 + c;
+
+		if (wired(connect & 7, from, s))		/* begun, but not ready: the one before */
+			by += TWO(c, from)->out[begun < place && begun + 12 > place];
+	}
+	by = s ? down(by, 2) : fb ? down(out[0] + out[1], 1 << (10 - fb)) : 0;		/* (104) */
+	out[1] = out[0];
+	out[0] = by_formula((TWO(c, s)->phase / 1024 + by) & 1023, quiet);
+}
+static void two_sample(int32_t sides[2])
+{
+	static const uint8_t length[8] = { 109, 78, 72, 68, 63, 45, 9, 6 };		/* (73) */
+	uint8_t *reg = two.reg[0];
+
+	sides[0] = sides[1] = 0;
+	for (unsigned c = 0; c < 6; c++)
+		for (unsigned s = 0; s < 4; s++)
+			two_envelope(c, s);
+	for (unsigned place = 0; place < 24; place++) {
+		static const uint8_t column[4] = { 0, 2, 1, 3 };
+
+		two_place(place, two_quiet(place % 6, column[place / 6]));
+	}
+	for (unsigned c = 0; c < 6; c++) {
+		int v = 0;
+
+		for (unsigned s = 0; s < 4; s++) {
+			/* (129) */
+			v += heard(two.reg[c / 3][0xb0 + c % 3] & 7, s) ? down(TWO(c, s)->out[0], 32) : 0;
+			TWO(c, s)->phase = (TWO(c, s)->phase + two_moves(c, s)) % 0x100000;
+		}
+		v = v > 255 ? 255 : v < -256 ? -256 : v;
+		if (c == 5 && reg[0x2b] >= 0x80)
+			v = 2 * reg[0x2a] - 256;					/* (126) */
+		for (unsigned side = 0; side < 2; side++)
+			sides[side] += two.reg[c / 3][0xb4 + c % 3] >> (7 - side) & 1 ? 32 * v : 0;
+	}
+	two.samples++;
+	two.lfo_count++;
+	if (two.lfo_count >= length[reg[0x22] & 7]) {
+		two.lfo_count = 0;
+		two.lfo_step = (two.lfo_step + 1) % 128;
+	}
+	if (!(reg[0x22] & 8))
+		two.lfo_count = two.lfo_step = 0;
+	two.csm = reg[0x27] & 1 && ++two.a == 1024;					/* (127) */
+	if (two.csm) {
+		two.a = reg[0x24] * 4u + (reg[0x25] & 3);
+		two.flags |= reg[0x27] >> 2 & 1;
+	}
+	if (two.samples % 16 == 0 && reg[0x27] & 2 && ++two.b == 256) {
+		two.b = reg[0x26];
+		two.flags |= reg[0x27] >> 2 & 2;
+	}
+}
+static void two_write(unsigned port, uint8_t v)
+{
+	unsigned half = two.number >> 8, r = two.number & 255, was = two.reg[half][r];
+
+	if (port % 2 == 0) {
+		two.number = v + port / 2 * 256;
+		return;
+	}
+	if (half && r < 0x30)
+		return;
+	two.reg[half][r] = v;
+	if (r == 0x28 && v % 4 < 3)
+		two.key[v % 4 + (v & 4 ? 3 : 0)] = v >> 4;
+	if (r == 0x27) {
+		if (v & ~was & 1)
+			two.a = two.reg[0][0x24] * 4u + (two.reg[0][0x25] & 3);
+		if (v & ~was & 2)
+			two.b = two.reg[0][0x26];
+		two.flags &= ~(v >> 4) & 3u;
+	}
+	if (r >= 0xa0 && r < 0xa3)						/* (108) */
+		two.pitch[half * 3 + r - 0xa0] = two.held % 64 * 256 + v;
+	if (r >= 0xa4 && r < 0xa7)
+		two.held = v;
+	if (!half && r >= 0xa8 && r < 0xab)
+		two.pitch3[r - 0xa8] = two.held3 % 64 * 256 + v;
+	if (!half && r >= 0xac && r < 0xaf)
+		two.held3 = v;
+}
+static void two_power(void)
+{
+	memset(&two, 0, sizeof(two));
+	for (unsigned c = 0; c < 24; c++) {
+		two.reg[c / 12][0xb4 + c / 4 % 3] = 0xc0;			/* open (O13) */
+		TWO(c / 4, c % 4)->level = 0x3ff;
+		TWO(c / 4, c % 4)->state = FM_RELEASE;
+	}
+}
+static void both(unsigned half, unsigned r, unsigned v)
+{
+	w(half, r, v);
+	two_write(half * 2, (uint8_t)r);
+	two_write(half * 2 + 1, (uint8_t)v);
+}
+static long differences(void)
+{
+	long n = 0;
+	int32_t sides[2];
+
+	run(1);
+	two_sample(sides);
+	n += out[0] != sides[0] || out[1] != sides[1] || (fm_read(0, md.sound_clock) & 3u) != two.flags;
+	for (unsigned c = 0; c < 24; c++) {
+		const fm_op_t *o = OP(c / 4, c % 4);
+
+		n += o->level != TWO(c / 4, c % 4)->level || o->state != TWO(c / 4, c % 4)->state ||
+			(int)o->phase != TWO(c / 4, c % 4)->phase || o->out != TWO(c / 4, c % 4)->out[0];
+	}
+	return n;
+}
+
+static void second_chip(void)
+{
+	/* a program: any patches, then a write now and then: keys, $22 to $2B, any register, a port alone */
+	for (unsigned program = 0; program < 24; program++) {
+		static const unsigned often[3] = { 3, 20, 150 };
+		long wrong = 0;
+
+		start();
+		two_power();
+		dice = program * 7919 + 1;
+		for (unsigned r = 0x30; r < 0xb7; r++)
+			for (unsigned half = 0; half < 2; half++) {
+				unsigned v = roll() % 256;
+
+				if (r < 0xa0 && r >> 4 == 4)
+					v %= 40;			/* TL: so that something is heard */
+				if (r >> 4 == 5)
+					v |= roll() % 2 ? 31 : 16;	/* AR */
+				if (r >> 4 == 9 && roll() % 3)
+					v = 0;				/* SSG-EG in a third of them */
+				both(half, r, v);
+			}
+		for (unsigned c = 0; c < 6; c++) {
+			both(c / 3, 0xa4 + c % 3, roll() % 256);
+			both(c / 3, 0xa0 + c % 3, roll() % 256);
+		}
+		both(0, 0x27, program % 4 == 3 ? 0x85 : roll() % 256);
+		both(0, 0x24, 0xf0 + roll() % 16);
+		for (unsigned i = 0; i < 4000 && !wrong; i++) {
+			if (roll() % often[program % 3] == 0)
+				switch (roll() % 5) {
+				case 0:
+				case 1:
+					both(0, 0x28, roll() % 256);
+					break;
+				case 2:
+					both(0, 0x22 + roll() % 10, roll() % 256);
+					break;
+				case 3:
+					both(roll() % 2, 0x30 + roll() % 0x88, roll() % 256);
+					break;
+				case 4: {
+					unsigned port = roll() % 4;
+					uint8_t v = (uint8_t)roll();
+
+					fm_write(port, v, md.sound_clock);
+					two_write(port, v);
+				}
+				}
+			wrong = differences() ? (long)i + 1 : 0;
+		}
+		check("in this sample the second chip differs", wrong, 0);
+	}
+	done("any program, beside a second chip");
+}
+
+/* any program: a state is all there is, and nothing leaves its bounds */
 static unsigned beyond, sounds;
 /* some samples, with writes at any time to any register; keys most often.  what is heard is summed up */
 static uint32_t play(unsigned samples)
@@ -1314,6 +1624,7 @@ int main(void)
 	timer_rules();
 	status();
 	way_out();
+	second_chip();
 	any_program();
 	printf("%u checks, %u wrong\n", checks, failed);
 	return failed != 0;

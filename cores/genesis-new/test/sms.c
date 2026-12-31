@@ -29,7 +29,8 @@ static uint8_t rom[0xc000];
 static struct { unsigned n, address, value; } wrote;
 static struct { unsigned n, value; uint32_t clock, sound; } psg;
 static uint32_t sound_at;
-void cart_power(void) { }
+static unsigned powered;
+void cart_power(void) { powered++; }
 uint8_t cart_sms_read(uint16_t a) { return rom[a]; }
 void cart_sms_write(uint16_t a, uint8_t v)
 {
@@ -37,7 +38,7 @@ void cart_sms_write(uint16_t a, uint8_t v)
 	wrote.address = a;
 	wrote.value = v;
 }
-void sound_power(void) { sound_at = 0; }
+void sound_power(void) { sound_at = 0; powered += 16; }
 void sound_to(uint32_t clock) { sound_at = clock; }
 void psg_write(uint8_t v)
 {
@@ -65,13 +66,14 @@ static void group(const char *name)
 	group_checks = group_failed = 0;
 }
 static uint32_t seed = 1;
-static unsigned chance(unsigned n)	/* 0 to n - 1; always the same row */
+static uint32_t any(void)
 {
 	seed ^= seed << 13;
 	seed ^= seed >> 17;
 	seed ^= seed << 5;
-	return (seed >> 8) % n;
+	return seed;
 }
+static unsigned chance(unsigned n) { return (any() >> 8) % n; }	/* 0 to n - 1; always the same row */
 static uint8_t *video(void) { return (uint8_t *)md.vram; }
 
 static void power(unsigned machine, unsigned pal, unsigned overseas)
@@ -80,6 +82,7 @@ static void power(unsigned machine, unsigned pal, unsigned overseas)
 	cart.machine = (uint8_t)machine;
 	cart.pal = (uint8_t)pal;
 	cart.overseas = (uint8_t)overseas;
+	cart.first_chip = machine == MASTER_SYSTEM && !overseas;
 	memset(rom, 0, sizeof(rom));
 	memset(&wrote, 0, sizeof(wrote));
 	memset(&psg, 0, sizeof(psg));
@@ -109,7 +112,9 @@ static void start(void)
 	static const uint8_t gear[7] = { 0xc0, 0x7f, 0xff, 0x00, 0xff, 0x00, 0xff };
 	unsigned dirt = 0;
 
+	powered = 0;
 	power(MASTER_SYSTEM, 0, 1);
+	check("cartridge and sound, too", powered, 17);
 	check("C000 has what is in port 3E (2.22)", md.zram[0], 0xab);
 	check("port 3E (2.22)", md.ports[P_3E], 0xab);
 	for (unsigned i = 1; i < sizeof(md.zram); i++)
@@ -118,6 +123,7 @@ static void start(void)
 		dirt |= video()[i];
 	check("the rest of the memory (own)", dirt, 0);
 	check("stack (2.5, 2.23)", md.z80.sp, 0xdff0);
+	check("the Z80 after its reset (z80.h)", md.z80.af, 0xffff);
 	check("interrupt mode (2.16)", md.z80.im, 1);
 	check("no interrupts", md.z80.iff1, 0);
 	check("first instruction (2.14)", md.z80.pc, 0);
@@ -149,6 +155,7 @@ static void memory(void)
 	static const uint8_t code[] = { 0x3e, 0x12, 0x32, 0x23, 0xc1, 0x32, 0xfe, 0xff, 0x3a, 0x23, 0xe1, 0x32, 0x01,
 		0x40, 0x3a, 0xff, 0xbf, 0xf5, 0xd3, 0x7f, 0xdb, 0xbf };
 	uint32_t before;
+	unsigned wrong = 0;
 
 	power(MASTER_SYSTEM, 0, 1);
 	memcpy(rom, code, sizeof(code));
@@ -179,6 +186,17 @@ static void memory(void)
 	run(1);
 	check("IN takes 11 clocks", md.clock - before, 11 * 15);
 	check("the port is BF, whatever A is (3.2)", md.z80.a & 0x1f, 0x1f);
+	/* both ends of the work memory and its copy (1) */
+	for (unsigned a = 0xbf00; a < 0x10000; a++) {
+		uint8_t was = md.zram[a & 0x1fff], v = (uint8_t)(a * 7 + (a >> 8) + 1);
+
+		bus_write((uint16_t)a, v);
+		if (a < 0xc000)
+			wrong += md.zram[a & 0x1fff] != was || bus_read((uint16_t)a, 3) != rom[a];
+		else
+			wrong += md.zram[a & 0x1fff] != v || bus_read((uint16_t)(a ^ 0x2000), 3) != v;
+	}
+	check("C000 to DFFF, and once more from E000 on (1)", wrong, 0);
 	group("memory and clocks");
 }
 
@@ -281,6 +299,13 @@ static void ports(void)
 	check("the byte to send", port_read(3), 0x5a);
 	port_write(5, 0xff);
 	check("ready to send, nothing came", port_read(5), 0xf8);
+	power(GAME_GEAR, 0, 1);
+	port_write(2, 0);
+	check("pins that nobody has written (12.8)", port_read(1), 0x7f);
+	md.vdp.hv = 0x5555;
+	port_write(7, 0x55);
+	check("07 is not one of them but 3F (3.5)", md.ports[P_3F] << 8 | (vdp4_read(3) != 0x55), 0x5501);
+	check("and nobody answers there", port_read(7), 0xff);
 	group("ports");
 }
 
@@ -317,6 +342,9 @@ static void controllers(void)
 	md.pressed[1] = PAD_B | PAD_UP;
 	port_write(0x3e, 0xff);
 	check("Game Gear: one pad, and 3E does nothing (2.19, own)", port_read(0xdc) << 8 | port_read(0xdd), 0xeeff);
+
+	power(MASTER_SYSTEM, 0, 0);
+	check("Japan: all pins are inputs at power on (own)", port_read(0xdc) << 8 | port_read(0xdd), 0xffff);
 
 	/* port 3F: level and direction (10.4, 10.13), country (10.14) */
 	for (unsigned overseas = 0; overseas < 2; overseas++) {
@@ -483,12 +511,12 @@ static void counters(void)
 		md.clock = at(1, n);
 		check("and from the start", vdp4_read(2), 0);
 	}
-	/* the height needs mode 4 and both lower bits of register 0 (5.7) */
-	for (unsigned r0 = 0; r0 < 8; r0++)
-		for (unsigned r1 = 0; r1 < 0x20; r1 += 8) {
+	/* the height needs mode 4 and both lower bits of register 0 (5.7), and no other bit of the two */
+	for (unsigned i = 0; i < 64; i++)
+		for (unsigned r0 = i & 7, r1 = 0; r1 < 0x20; r1 += 8) {
 			power(MASTER_SYSTEM, 0, 1);
-			set(0, r0);
-			set(1, r1);
+			set(0, r0 | (chance(32) << 3));
+			set(1, r1 | (chance(256) & 0xe7));
 			check("the height changes only at the top (own)", md.vdp.lines, 192);
 			go(at(1, 0));
 			check("height (5.7)", md.vdp.lines, r0 < 6 ? 192 : r1 == 0x10 ? 224 : r1 == 8 ? 240 : 192);
@@ -634,6 +662,15 @@ static void frame_flag(void)
 		go(at(4, 5));
 		check("it stays (6.18)", vdp4_read(1), 0x9f);
 	}
+	for (unsigned v = 0; v < 256; v++) {		/* only this bit is the switch (6.11, 6.25) */
+		md.vdp.reg[0] = md.vdp.reg[1] = (uint8_t)v;
+		md.vdp.vint = 1;
+		md.vdp.hint = 0;
+		check("register 1 bit 5 is for F", vdp4_interrupt() != 0, v >> 5 & 1);
+		md.vdp.vint = 0;
+		md.vdp.hint = 1;
+		check("register 0 bit 4 is for the lines", vdp4_interrupt() != 0, v >> 4 & 1);
+	}
 	/* scroll up is taken over at the top (7.5), the height as well */
 	power(MASTER_SYSTEM, 0, 1);
 	set(9, 100);
@@ -712,6 +749,17 @@ static void sprite_flags(void)
 	go(at(7, 60));
 	check("no flags with the display off (8.18)", vdp4_read(1), 0x9f);
 
+	/* the last line of the picture, and the one below it, which is not shown (own) */
+	for (unsigned y = 190; y < 192; y++) {
+		power(MASTER_SYSTEM, 0, 1);
+		crowd(9, 1);
+		memset(video() + 4, 0, 28);		/* only their first line has dots */
+		memset(video() + 0x3f00, (int)y, 9);
+		go(at(0, 192));
+		check("flags of line 191", vdp4_read(1), y == 190 ? 0x7f : 0x1f);
+		go(at(0, 200));
+		check("only F after it", vdp4_read(1), 0x9f);
+	}
 	/* old modes: the number of the fifth sprite (9.9) */
 	power(MASTER_SYSTEM, 0, 1);
 	set(0, 0);
@@ -722,12 +770,28 @@ static void sprite_flags(void)
 		video()[4 * i] = i % 3 == 1 ? 9 : 100;		/* sprites 1, 4, 7, 10, 13 on line 10 */
 	go(at(0, 11));
 	check("the fifth sprite and its number (9.9)", vdp4_read(1), 0x40 | 13);
+	for (unsigned i = 1; i < 32; i++)
+		video()[4 * i] = i % 6 == 2 ? 20 : i % 6 == 1 ? 40 : 100;	/* 26 on line 21, 25 on line 41 */
+	go(at(1, 22));
+	check("only the first number until the status is read (own)", md.vdp.over, 0x40 | 26);
+	go(at(1, 0xc1));
+	check("with F (6.4)", vdp4_read(1), 0xc0 | 26);
+	go(at(2, 0xc1));
+	set(0, 4);
+	check("in mode 4 there is no number (own)", vdp4_read(1), 0xdf);
 	group("flags of the sprites");
 }
 
 /* the moment at which a line is drawn (part 15), shown with the border colour of a picture that is off */
 static void left_edge_of_a_line(void)
 {
+	power(MASTER_SYSTEM, 0, 1);
+	md.vdp.cram[16] = 0x3f;
+	md_picture[0][0] = 7;
+	go(239);
+	check("the first line of all is not there yet", md_picture[0][0], 7);
+	go(240);
+	check("and now it is", md_picture[0][0], 0xfff);
 	power(GAME_GEAR, 0, 1);
 	set(0, 0x06);
 	for (unsigned i = 16; i < 32; i++)
@@ -850,6 +914,20 @@ static void frames(void)
 	md.vdp.line = 5000;
 	vdp4_loaded();
 	check("a spoiled state", md.vdp.lines << 16 | md.vdp.line, 192 << 16);
+	md.vdp.lines = 240;
+	md.vdp.line = 312;
+	vdp4_loaded();
+	check("a good one", md.vdp.lines << 16 | md.vdp.line, 240 << 16 | 312);
+	md.vdp.line = 313;
+	vdp4_loaded();
+	check("one line too many", md.vdp.lines << 16 | md.vdp.line, 240 << 16);
+	for (unsigned i = 0; i < 4; i++) {	/* a picture would end after many seconds */
+		*(i == 0 ? &md.vdp.next : i == 1 ? &md.vdp.line_at : &md.clock) += i == 3 ? 3u << 30 : 1u << 30;
+		vdp4_loaded();
+		before = md.clock;
+		sms_frame();
+		check("clocks that do not fit", md.clock - before < 313 * 3420 && md.clock - md.vdp.line_at < 3420, 1);
+	}
 	group("frames");
 }
 
@@ -869,8 +947,11 @@ static void noise(unsigned y)
 	uint8_t *v = video();
 	unsigned sparse = chance(4);
 
-	for (unsigned i = 0; i < 0x4000; i++)
-		v[i] = (uint8_t)(sparse ? chance(256) & chance(256) : chance(256));
+	for (unsigned i = 0; i < 0x4000; i += 4) {
+		uint32_t four = sparse ? any() & any() : any();
+
+		memcpy(v + i, &four, 4);
+	}
 	for (unsigned i = 0; i < 32; i++)
 		md.vdp.cram[i] = (uint16_t)chance(cart.machine == GAME_GEAR ? 4096 : 64);
 	for (unsigned r = 0; r < 11; r++)
@@ -896,6 +977,29 @@ static void noise(unsigned y)
 				s[4 * i + 1] = (uint8_t)(chance(2) ? chance(60) : 255 - chance(20));
 		}
 	}
+}
+
+/* the clock runs over after 80 seconds (md.h): nothing may be different then.  Six pictures with both interrupts */
+static uint32_t runs_over(uint32_t from)
+{
+	/* EI; HALT; INC (HL); JR back to the EI */
+	static const uint8_t code[] = { 0xfb, 0x76, 0x34, 0x18, 0xfb };
+	static const uint8_t irq[] = { 0xdb, 0xbf, 0x12, 0x13, 0xdb, 0x7e, 0x12, 0x13, 0xd3, 0x3f, 0xdb, 0x7f, 0x12,
+		0x13, 0xc9 };	/* the status, the line counter (to port 3F, too), the dot counter to where DE points */
+
+	power(MASTER_SYSTEM, 0, 1);
+	memcpy(rom, code, sizeof(code));
+	memcpy(rom + 0x38, irq, sizeof(irq));
+	set(0, 0x16);
+	set(10, 6);
+	md.z80.d = 0xc1;
+	md.z80.h = 0xc0;
+	md.clock += from;
+	md.vdp.line_at += from;
+	md.vdp.next += from;
+	for (unsigned i = 0; i < 6; i++)
+		sms_frame();
+	return sum(md.zram, sizeof(md.zram)) ^ (md.clock - from);
 }
 
 /* the machine does not notice whether somebody looks, in how many steps it is brought up to a clock, or that it was put
@@ -1022,7 +1126,7 @@ static unsigned dot_mode4(int x, unsigned y, const unsigned *list, unsigned n, u
 		base = (r[2] >> 1 & 7) * 0x800u;		/* 5.1 */
 		if (md.vdp.lines != 192)
 			base = (r[2] >> 2 & 3) * 0x1000u + 0x700;	/* 5.6 */
-		if (cart.old_modes && md.vdp.lines == 192 && !(r[2] & 1))	/* 7.14 */
+		if (cart.first_chip && md.vdp.lines == 192 && !(r[2] & 1))	/* 7.14 */
 			line %= 128;
 		name = base + line / 8 * 64 + column / 8 * 2;
 		dx = bit(name + 1, 1) ? 7 - column % 8 : column % 8;
@@ -1151,12 +1255,14 @@ static unsigned compare(unsigned y)	/* returns the number of wrong dots */
 
 static void picture(void)
 {
-	static const struct { const char *name; unsigned machine, lines, r0, r1, old, cases; } t[] = {
+	static const struct { const char *name; unsigned machine, lines, r0, r1, japan, cases; } t[] = {
 		{ "mode 4, 192 lines", MASTER_SYSTEM, 192, 4, 0, 0, 3000 },
 		{ "mode 4, 224 lines", MASTER_SYSTEM, 224, 4, 0, 0, 1500 },
 		{ "mode 4, 240 lines", MASTER_SYSTEM, 240, 4, 0, 0, 1500 },
-		{ "mode 4, first chip", MASTER_SYSTEM, 192, 4, 0, 1, 600 },
+		{ "mode 4, Japan", MASTER_SYSTEM, 192, 4, 0, 1, 600 },
+		{ "mode 4, Japan, 224 lines", MASTER_SYSTEM, 224, 4, 0, 1, 300 },
 		{ "mode 4, Game Gear", GAME_GEAR, 192, 4, 0, 0, 1500 },
+		{ "mode 4, Game Gear, Japan", GAME_GEAR, 192, 4, 0, 1, 500 },
 		{ "mode 4, Game Gear, 224", GAME_GEAR, 224, 4, 0, 0, 500 },
 		{ "Graphics I", MASTER_SYSTEM, 192, 0, 0, 0, 1000 },
 		{ "Graphics II", MASTER_SYSTEM, 192, 2, 0, 0, 1000 },
@@ -1169,8 +1275,7 @@ static void picture(void)
 	for (unsigned i = 0; i < sizeof(t) / sizeof(*t); i++) {
 		unsigned bad = 0;
 
-		power(t[i].machine, 0, 1);
-		cart.old_modes = (uint8_t)t[i].old;
+		power(t[i].machine, 0, !t[i].japan);
 		lines_compared = sprites_seen = with_over = with_hit = 0;
 		for (unsigned k = 0; k < t[i].cases; k++) {
 			unsigned y = chance(8) ? chance(t[i].lines) : chance(2) ? t[i].lines - 1 : 0;
@@ -1250,6 +1355,13 @@ static void by_hand(void)
 	v[0x3f00] = 24;
 	picture4_line(24);
 	check("not on the line before (8.3)", md_picture[0][2], 0x105);
+	md_picture[0][0] = md_picture[143][0] = md_picture[144][0] = 7;
+	picture4_line(23);
+	picture4_line(168);
+	check("lines 24 to 167 are the screen (12.1)", md_picture[0][0] << 16 | md_picture[144][0], 0x70007);
+	picture4_line(167);
+	check("the last one", md_picture[143][0] != 7, 1);
+	picture4_line(24);
 	/* over and under the background (8.13): there the background has the colours 5, 5, 1, 1 from dot 2 on */
 	v[0x3f00] = 23;
 	v[0x3800 + 3 * 64 + 6 * 2 + 1] = 0x10;
@@ -1288,6 +1400,8 @@ int main(void)
 	frames();
 	same(MASTER_SYSTEM);
 	same(GAME_GEAR);
+	for (unsigned i = 0; i < 20; i++)
+		check("the clock runs over", runs_over(0u - 200000 * (i + 1)), runs_over(0));
 	group("same result on other ways");
 	left_edge_of_a_line();
 	by_hand();

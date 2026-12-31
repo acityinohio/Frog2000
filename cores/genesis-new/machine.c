@@ -11,8 +11,8 @@
  * their end.  If a chip lets the 68000 wait, or does DMA, it moves md.clock on itself.
  *
  * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to it,
- * and the Z80 at the start of each line, or before the 68000 touches something that the Z80 can change (md.h).  The
- * Z80 ends the instruction that it has begun, so it can be a few clocks ahead of the 68000 afterwards.
+ * and the Z80 once in each line, or before the 68000 touches something that the Z80 can change (md.h).  The Z80 ends
+ * the instruction that it has begun, so it can be a few clocks ahead of the 68000 afterwards.
  *
  * What the descriptions leave open, and how it is done here:
  * - The bus of the Z80 is granted at once (4.15: 0 or 1 instructions later), and between two instructions (4.21).  It
@@ -26,11 +26,13 @@
  *   and up are A10000 again (2.9).  A111xx and A112xx are the same register 128 times.
  * - The Z80's side repeats: its memory at 2000, the FM chip every 4 bytes, the bank register up to 60FF (O6, from
  *   general knowledge, needs a source).  The 68000 reaches the same up to 7EFF; behind that it reads FF and writes
- *   nothing.
+ *   nothing.  From A08000 on all this comes again (3.23).
  * - The window of the Z80 reaches the cartridge, the work memory for writing, and the picture chip with the PSG.
  *   Elsewhere it reads FF and writes nothing.  Its ports have no device.
- * - 3.16: the Z80 pays 3.3 of its clocks for each access to the bus of the 68000, always the average.  The 68000
- *   would lose about 11 clocks each time; it does not here, because it has run already when the Z80 is brought up.
+ * - 3.16: for each access of the Z80 to the bus of the 68000 the Z80 pays 3.3 of its clocks and the 68000 11 of its
+ *   own, always the average.  The 68000 has run already when the Z80 is brought up, so it pays once in a line for all
+ *   of them, as soon as the picture of the line has begun (PAID).  On a console the time goes at each access.  Then a
+ *   program that writes to the picture chip beside the picture may come too late now and then; here it does not.
  * - While the 68000 waits at the picture chip without a DMA, the Z80 could not use the other bus either (3.17).  It
  *   does.
  * - 1.9: the 68000 loses 8 clocks at the start of each line, all in one piece, instead of 2 in every 128 and what the
@@ -47,17 +49,19 @@
 enum {
 	LOST = 8 * MCLK_68K,		/* what the 68000 loses in a line (1.9) */
 	DETOUR = 50,			/* 3.3 clocks of the Z80, for the way over the other bus (3.16) */
+	STOLEN = 11 * MCLK_68K,		/* and what the 68000 loses by it */
+	PAID = 1000,			/* so far behind the start of a line: the picture begins at 988 (H40) or 1000 */
 	SECOND = 0x4000000		/* a bit more than one, of the master clock */
 };
 
 md_t md;
-uint8_t md_fine = 1;
+uint8_t md_fine;
 void (*md_trace)(void);
 void (*md_trace_z80)(void);
 
 /* ---------------------------------------------------------------- what both processors reach */
 
-/* the Z80's side below 7F00; now is the clock of the one that asks */
+/* the Z80's side below 7F00 (behind that nothing); now is the clock of the one that asks */
 static uint8_t side_read(unsigned a, uint32_t now)
 {
 	if (a < 0x4000)
@@ -107,6 +111,7 @@ static void z80_takes(uint16_t a, unsigned clocks)
 		if (!md_past(md.z80_clock, md.bus_end))
 			md.z80_clock = md.bus_end;
 		md.z80_clock += DETOUR;
+		md.detours++;
 	}
 	md.z80_clock += clocks * MCLK_Z80;
 }
@@ -207,7 +212,7 @@ static uint16_t chips_read(uint32_t a)
 	if (a < 0xa20000)
 		z80_to(md.clock);
 	if (a < 0xa10000)			/* a word is the byte of the even address twice (3.14) */
-		return md.z80_bus ? (uint16_t)(side_read(a & 0xffff, md.clock) * 0x101) : open;
+		return md.z80_bus ? (uint16_t)(side_read(a & 0x7fff, md.clock) * 0x101) : open;
 	switch (a >> 8) {
 	case 0xa100: return (uint16_t)(pads_read(a >> 1 & 15) * 0x101);
 	case 0xa111: return (uint16_t)((open & ~0x100) | (md.z80_bus ? 0 : 0x100));	/* 4.1, 4.17 */
@@ -228,7 +233,7 @@ static void chips_write(uint32_t a, uint16_t v, unsigned lanes)
 		z80_to(md.clock);
 	if (a < 0xa10000) {			/* of a word only the upper byte arrives (3.13) */
 		if (md.z80_bus)
-			side_write(a & 0xffff, (uint8_t)(v >> 8), md.clock);
+			side_write(a & 0x7fff, (uint8_t)(v >> 8), md.clock);
 		return;
 	}
 	switch (a >> 8) {
@@ -347,7 +352,7 @@ void genesis_reset(void)
 void genesis_frame(void)
 {
 	uint32_t line_at = md.vdp.line_at;
-	int new_line;
+	int paid = md.clock - line_at >= PAID;
 
 	if (md_past(md.z80_clock, md.bus_end))	/* md.h: a clock that has passed must not get too old */
 		md.bus_end = md.z80_clock;
@@ -357,15 +362,22 @@ void genesis_frame(void)
 			md_trace();
 		m68k_step(&md.cpu);
 		vdp_to(md.clock);
-		new_line = md.vdp.line_at != line_at;
-		if (new_line) {
+		if (md.vdp.line_at != line_at) {
 			line_at = md.vdp.line_at;
+			paid = 0;
 			if (md_past(line_at, md.bus_end)) {	/* no DMA had the bus then */
 				md.clock += LOST;
 				vdp_to(md.clock);
 			}
 		}
-		if (new_line || md_fine)
+		if (!paid && md.clock - line_at >= PAID) {
+			paid = 1;
+			z80_to(md.clock);
+			md.clock += md.detours * STOLEN;
+			md.detours = 0;
+			vdp_to(md.clock);
+		}
+		if (md_fine)
 			z80_to(md.clock);
 	} while (!md.vdp.frame_done);
 	md.vdp.frame_done = 0;

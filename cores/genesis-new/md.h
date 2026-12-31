@@ -9,20 +9,22 @@
  * can be computed from the block or from the cartridge lies outside.
  *
  * Memory.  The 68000 keeps the upper byte of a word first, our processor the lower one, and it has no instruction that
- * turns bytes round.  So program, work memory and picture memory of the Genesis are kept as words in OUR order: a word is
- * read as it is, the byte with the address a lies at a ^ 1, a long word is two words.  DMA is a plain copy this way.
+ * turns bytes round.  So program, work memory and picture memory of the Genesis are kept as words in OUR order: a word
+ * is read as it is, the byte with the address a lies at a ^ 1, a long word is two words.  DMA is a plain copy this way.
  * What belongs to the Z80 (its memory, all memory of the two small machines) is kept as plain bytes.
  *
- * Time.  There is one clock, the master clock: 53,693,175 Hz with 60 pictures a second, 53,203,424 with 50.  md.clock counts
- * it since power on and runs over; only differences count (md_past()).  The 68000 has 7 of it for a clock, the Z80 15.
- * A clock that is kept for later (md.vdp.busy, md.bus_end, md.pad[].since, ...) must not get older than some seconds, or
- * it looks as if it lay ahead: who keeps one moves it on once in each picture when it has passed.
+ * Time.  There is one clock, the master clock: 53,693,175 Hz with 60 pictures a second, 53,203,424 with 50.  md.clock
+ * counts it since power on and runs over; only differences count (md_past()).  The 68000 has 7 of it for a clock, the
+ * Z80 15.  A clock that is kept for later (md.vdp.busy, md.bus_end, md.pad[].since, ...) must not get older than some
+ * seconds, or it looks as if it lay ahead: who keeps one moves it on once in each picture when it has passed.
  *
- * Who runs when.  The first processor leads, md.clock is where it is.  Everything else is behind and is brought up to that
- * clock when it is touched, or when something can happen: vdp_to(), sound_to(), and for the Z80 of the Genesis z80_to().
+ * Who runs when.  The first processor leads, md.clock is where it is.  Everything else is behind and is brought up to
+ * that clock when it is touched, or when something can happen: vdp_to(), sound_to(), and for the Z80 of the Genesis
+ * z80_to().
  * The machine brings the Z80 up before each access of the 68000 to A00000-A1FFFF and to the sound chip in the picture
- * chip, before each DMA, and at the start of each line.  With md_fine (as it comes) also after each instruction of the
- * 68000: that is nearer to the console.  Without it the result is the one that a fast version can reach exactly.
+ * chip, before each DMA, and once in each line, when its picture has begun.  So the Z80 runs in slices of up to a line,
+ * and a fast version can reach the same result exactly.  md_fine brings it up behind each instruction of the 68000,
+ * too.  That is an aid for tests: if something comes out differently with it, a place is missing in the list above.
  *
  * Sources: facts/machine.md, facts/vdp.md, facts/sms.md, facts/fm.md, which name theirs.
  * No source of an emulator was read for it.
@@ -43,13 +45,14 @@ enum { MCLK_68K = 7, MCLK_Z80 = 15, MCLK_LINE = 3420, MCLK_PSG = 15 * 16, MCLK_F
 
 typedef struct {
 	uint16_t data;
+	uint16_t at, old;		/* for VRAM: the word it goes to (address / 2), and what was there */
 	uint8_t places;			/* accesses that it takes: 2 for VRAM, else 1 */
 	uint8_t pad;
 } fifo_t;
 
 /* the picture chip */
 typedef struct {
-	uint32_t line_at;		/* md.clock when the present line began: Genesis: when the V counter stepped, see vdp.c */
+	uint32_t line_at;		/* md.clock when the present line began (Genesis: when the V counter stepped) */
 	uint32_t next;			/* when something happens next */
 	uint32_t busy;			/* the clock at which the fill or copy under way ends */
 	uint16_t line;			/* since the top of the picture: 0 is the first one shown */
@@ -67,9 +70,12 @@ typedef struct {
 	uint16_t ahead;			/* the word that was read in advance */
 	uint32_t ahead_at;		/* md.clock when that word is there */
 	uint32_t fifo_next;		/* md.clock when the oldest word that waits is written */
+	uint32_t switched_at;		/* md.clock when the 68000 notices that an interrupt was switched on */
 	uint8_t fill;			/* a fill waits for its value */
-	uint8_t masked;			/* sprites: the line before had too many dots */
+	uint8_t switches;		/* until then: which were on before: 0x20 frame, 0x10 line */
+	uint8_t masked;			/* sprites: the line before used all its cells (1), or was not shown (2) */
 	uint16_t hv;			/* the counters, as long as register 0 holds them */
+	uint16_t scroll[2];		/* horizontal scroll of A and B, as it was read for the present line */
 	fifo_t fifo[4];
 	uint16_t cram[64];		/* 0000bbb0ggg0rrr0; Master System: 00bbggrr, Game Gear: 0000bbbbggggrrrr */
 	uint16_t vsram[64];		/* 40 are shown */
@@ -110,9 +116,9 @@ typedef struct {
 
 /* what the cartridge can change */
 typedef struct {
-	uint8_t bank[8];		/* Genesis: A130F1, F3, ... FF.  The others: [0] is FFFC, [1] the 4000 of Codemasters */
-	uint16_t page[6];		/* Master System, Game Gear: which 8 KiB of the program lie at 0000, 2000, ... A000 */
-	uint8_t mirrored;		/* Janggun: bit 0 for 4000-7FFF, 1 for 8000-BFFF: the bits come in reverse order */
+	uint8_t bank[8];		/* Genesis: A130F1, F3, ... FF; else [0] is FFFC, [1] the 4000 of Codemasters */
+	uint16_t page[6];		/* small machines: which 8 KiB of the program lie at 0000, 2000, ... A000 */
+	uint8_t mirrored;		/* Janggun: bit 0 for 4000-7FFF, 1 for 8000-BFFF: bits in reverse order */
 	/* the EEPROM */
 	uint8_t sda, scl;		/* its two wires, as the program drives them */
 	uint8_t out;			/* 0: the chip pulls SDA down */
@@ -136,15 +142,15 @@ typedef struct {
 	uint32_t z80_clock;		/* Genesis: how far the Z80 is */
 	uint32_t sound_clock;		/* how far the sound is: always a multiple of MCLK_FM since power on */
 	uint32_t psg_clock;		/* and the PSG, a multiple of MCLK_PSG */
-	uint32_t noise;			/* free for tests */
+	uint32_t unused;
 
 	uint8_t z80_bus;		/* A11100: the 68000 has the bus of the Z80 */
 	uint8_t z80_reset;		/* A11200: the Z80 is held in reset */
-	uint8_t z80_int;		/* its interrupt line: vdp.c sets it and z80_int_end when the frame interrupt comes, for */
-					/* the MCLK_LINE clocks before z80_int_end; machine.c clears it when the Z80 is past that */
-	uint8_t unused;
+	uint8_t z80_int;		/* its interrupt line: vdp.c sets it and z80_int_end with the frame interrupt */
+					/* and it counts for the MCLK_LINE clocks before z80_int_end */
+	uint8_t detours;		/* how often the Z80 went over the bus of the 68000 since that paid for it */
 	uint16_t z80_bank;		/* the upper 9 bits of the window */
-	uint16_t open_bus;		/* what bits read that nobody drives: machine.c sets it before vdp_read(), cart_read() */
+	uint16_t open_bus;		/* bits that nobody drives: machine.c sets it before vdp_read(), cart_read() */
 	uint32_t z80_int_end;
 	uint32_t bus_end;		/* a DMA has the bus of the 68000 until then: the Z80 waits at its window */
 	pad_t pad[3];
@@ -176,19 +182,19 @@ typedef struct {
 	uint32_t sram_size;		/* bytes in md.sram that are used, 0: none */
 	uint8_t machine;
 	uint8_t pal, overseas;		/* 50 pictures a second; not Japan */
-	uint8_t battery;
+	uint8_t first_chip;		/* Master System: made for the first picture chip (sms.md 7.14) */
+	uint8_t battery;		/* the memory is offered as a save file: always, if there is some */
 	uint8_t sram_lanes;		/* 1: odd bytes only, 2: even bytes only, 3: both */
 	uint8_t switched;		/* Genesis: A130F1 chooses between battery memory and program */
 	uint8_t board;			/* how the program is reached: cart.c */
 	uint8_t eeprom, wires;		/* Genesis: which serial memory (0: none), and how it is connected: cart.c */
 	uint8_t jcart;			/* Genesis: two more sockets for pads at 380000 */
 	uint8_t six_buttons;		/* a pad with six buttons */
-	uint8_t old_modes;		/* Master System: needs the smaller picture memory or the like */
 } cart_t;
 extern cart_t cart;
 
-/* file: the plain file, size bytes; room: at least size + 512 KiB, taken by the caller at a round address, where the program
- * goes; machine: what the name of the file says.  NULL, or why it cannot be played */
+/* file: the plain file, size bytes; room: at least size + 512 KiB, taken by the caller at a round address, where the
+ * program goes; machine: what the name of the file says.  NULL, or why it cannot be played */
 const char *cart_load(const uint8_t *file, uint32_t size, uint16_t *room, unsigned machine);
 void cart_power(void);
 uint16_t cart_read(uint32_t a);			/* Genesis, 000000-9FFFFF, a word */
@@ -203,7 +209,7 @@ void cart_sms_write(uint16_t a, uint8_t v);	/* 0000-FFFF: the registers lie in t
 void md_power(void);				/* chooses by cart.machine */
 void md_reset(void);				/* the button, or for the Game Gear power on */
 void md_frame(void);				/* until the last line of the picture is drawn: md.vdp.frame_done */
-extern uint8_t md_fine;				/* 1: see the head of this file */
+extern uint8_t md_fine;				/* an aid for tests, 0 as it comes: see the head of this file */
 int md_fits(const void *state);			/* may these bytes be copied to md? */
 extern void (*md_trace)(void);			/* called before each instruction of the first processor, if set */
 extern void (*md_trace_z80)(void);
@@ -219,7 +225,7 @@ void z80_to(uint32_t clock);			/* Genesis: the Z80 up to this clock, unless it i
 void vdp_power(void);
 void vdp_to(uint32_t clock);			/* does all that happens up to this clock */
 uint16_t vdp_read(unsigned port);		/* Genesis: 0-1E, words */
-void vdp_write(unsigned port, uint16_t v);	/* moves md.clock on when the 68000 has to wait */
+void vdp_write(unsigned port, uint16_t v);	/* moves md.clock on when the 68000 has to wait; not for the PSG */
 unsigned vdp_level(void);			/* the interrupt for the 68000: 0, 4, 6 */
 void vdp_taken(unsigned level);
 void vdp_loaded(void);				/* after a state was loaded */
@@ -233,11 +239,11 @@ int vdp4_interrupt(void);
 void vdp4_latch(void);				/* the H counter is held (light gun, port 3F) */
 void vdp4_loaded(void);
 
-/* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws line y as it is now, and sets
- * md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
+/* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws
+ * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
 void picture_line(unsigned y);
 void picture4_line(unsigned y);
-extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, for the Genesis in 15 steps: shadow, normal, highlight */
+extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight) */
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
 

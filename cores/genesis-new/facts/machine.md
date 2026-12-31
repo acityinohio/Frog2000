@@ -137,7 +137,7 @@ Source of the table: SM 1-4, TO 7-10; C00000-C00007: TO 18-20.
 | 6001-7F10 | A06001-A07FFF | access forbidden |
 | 7F11 | none: use C00011 | PSG, write only |
 | 7F12-7FFF | | access forbidden |
-| 8000-FFFF | A08000-A0FFFF: forbidden | window of 32 KB to the memory of the 68000 |
+| 8000-FFFF | A08000-A0FFFF: forbidden (3.23) | window of 32 KB to the memory of the 68000 |
 
 Source of the table: SM 2, 77; TO 8, 77, 90; SND 1.
 
@@ -165,6 +165,7 @@ Source of the table: SM 2, 77; TO 8, 77, 90; SND 1.
 | 3.20 | M | If the Z80 reaches for the bus while a DMA begins or runs, the DMA can fetch wrong words, or the work RAM can change. Rare with a normal game, worse on early consoles. (C: a fault that no game wants; the simple version leaves it out) | KAB, footnote 2; PD hardware-issues, using-the-z80 |
 | 3.21 | S | The Z80 at A00000-A1FFFF through its window: the machine stands, and no game does it | Stef p=35205 |
 | 3.22 | M | More to 3.11: in the first consoles the busy flag can only be read at 4000, in the later ones, where the chip is part of a larger one, at all four addresses. A game that reads elsewhere plays its music at another speed on one of the two | Eke p=30937; PD hardware-issues |
+| 3.23 | S | For the 68000 the address bit A15 does not matter in A00000-A0FFFF. (C: so A08000-A0FFFF is A00000-A07FFF again, not the window.) He had not tried it | byuu p=35205 |
 
 Why 3.2 is right (C, from the program code of two free games, read with UMZ; that they play right on a console is
 general knowledge). Both players of samples send the bits of one byte, the lowest first. In `sgdk_cube3d.bin` this
@@ -434,7 +435,7 @@ N is the clock of the PSG, 3.579545 MHz (1.4).
 | 10.17 | - | How loud it is beside the YM2612: 10.24. For the YM2612 stereo is described (heard only at the plug for headphones, SND 4), for the PSG nothing (expected: the same on both sides) | |
 | 10.18 | - | Which voltage the lower half of a wave has is not said. (C: count 0 for down and the factor of 10.8 for up, for the noise as well. The other way, minus and plus, differs only by a steady part, which a filter takes away; but it makes a change of the volume sound different while the output stands. Decided: 0 and the factor, see the head of `psg.c`) | |
 | 10.19 | S | Every byte works at once. The first byte of a tone changes its lower four bits and leaves the upper six; the second one does not wait for a first: it goes to the register that was chosen last, again and again. After a volume or the noise was chosen, a byte with bit 7 = 0 sets that from its lower four or three bits. Two games need it (Alex Kidd in Miracle World, Micro Machines) | SMSP |
-| 10.20 | S | A tone with n = 0 or 1 does not swing: its output stays up, and changes of the volume are heard as samples. As the clock of the noise (speed 3) tone 3 with n = 1 works like any other: 6991 Hz for the periodic one | SMSP |
+| 10.20 | S | A tone with n = 0 or 1 does not swing: its output stays up, and changes of the volume are heard as samples. As the clock of the noise (speed 3) tone 3 with n = 1 works like any other: 6991 Hz for the periodic one. (C: After Burner II plays its samples in this way, with all three tones at once: found by running it) | SMSP |
 | 10.21 | S | Noise: 16 bits. The lowest bit is the output. At a shift all move down by one, and at the top comes in: for white noise bit 0 exclusive-or bit 3, for the periodic one bit 0. It shifts when its own square wave goes up. Charles MacDonald recorded a Master System, a Game Gear and a Genesis: all three have this noise (M) | SMSP |
 | 10.22 | S | Every write to the noise register, by either kind of byte, sets the shift register to 8000 | SMSP |
 | 10.23 | S | In Sega's chips the tones and the noise register are 0 after power on, the volumes 15: silent | SMSP |
@@ -513,6 +514,7 @@ These numbers are not used again.
 | O17 | Waits of the 68000 on the Z80's side and at the YM2612, and in the work RAM ("a little slower", 1.9). Refresh is 1.9 | exact timing only | expected: 1 to 2 clocks more on the Z80's side | SpritesMind (measurements) |
 | O20 | RESET of the 68000: does its line reach the Z80 and the YM2612, like the button (11.8)? What does the button do to the bank register of the Z80, the bus request and the registers of the cartridge? | few | expected: RESET does what the button does, without the 68000 itself. Taken: it does nothing, and the button gives the bus back and leaves the bank registers | SpritesMind |
 | O21 | TMSS: what is locked until "SEGA" is at A14000, and what does A14101 do? (7.3 is about the head) | no game, if the version is 0 (5.3) | expected: any access to the picture chip stops the machine until it is written. A14101 bit 0 chooses cartridge or built-in program. Leave both out | Sonic Retro |
+| O25 | How long the 68000 takes for the acknowledge of an interrupt. It is told by VPA to make the number itself (UM68 5.1.4), and a cycle that ends with VPA goes in step with E, a tenth of its clock. The appendix with the times (B.1, B.2) is not in the scan | effects in the middle of a line that count clocks from the interrupt | expected: up to about 10 clocks more than the 44 of the table, a few dots. Taken: 44, always | the appendix, or a measurement |
 
 Two ways to answer some of them without the web: O6 with the free games and test programs that
 `tools/fetch.sh` gets, by watching which choice gives sensible addresses (O1 was settled this way); O2, O9 with a
@@ -526,3 +528,21 @@ console.
 - Mouse (a whole driver with its handshake is in TB 27 and in PD mouse), adapter for four players, keyboard, modem, CD
   and 32X: not needed here.
 - The fixed registers of the picture chip, DMA and the order of its interrupts: `vdp.md`.
+
+## What the core leaves out
+
+Parts of the hardware that games use and that this core does not have. The console has one pad, so most of them would
+need somebody else to hold something. "Works" means that the game runs without it.
+
+| What | Which games | What happens here |
+|---|---|---|
+| Pads 3 and 4: Sega's and EA's adapters (described in PD sega-multitap and ea-multitap), the sockets of a J-Cart | sports games, Micro Machines | works with two pads; pad 2 is in the core, the player has no buttons for it |
+| Mouse, light guns with level 2 and the caught counters (12.5, `vdp.md` 6.8) | a few | games that need a gun cannot be played |
+| Modem, keyboard, printer, serial port | none without them | works; a byte is never received |
+| The processor SVP in Virtua Racing (`cartridges.md` 6.6) | one | refused, with a message |
+| 32X, CD, Pico | their own games | refused, or no file for this core |
+| The jump of the first console's converter at zero, the filters of both (`fm.md` O15, O16) | sound of all games | sounds like the Mega Drive 2 without its filter |
+| Writes to the FM chip while it is busy (`fm.md` O11), waits of the 68000 there (O17) | a game with a fault, perhaps | all writes arrive |
+| Old modes and mode 4 of the picture chip on the Genesis (section 13) | none known | shows mode 5 |
+| Half of a line with other registers or colours (`vdp.md` 18.8, 18.18) | effects at a line's edge | counts from the next line on |
+| On the small machines: FM unit, paddle, track ball, gun, glasses, cable (`sms.md` 18), 50 Hz, SG-1000 files | a few each | works without, or cannot be played (paddle, gun) |

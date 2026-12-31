@@ -11,9 +11,9 @@
  * - A line is drawn as a whole, at its left edge.  What a program changes while the line is on its way shows from the
  *   next line on.  The console shows it from the dot where the beam is (Open 16).
  * - It is the later chip (Master System 2, Game Gear): it has 224 and 240 lines, doubles all sprites of a line in both
- *   directions, and the lower bits of registers 2, 5 and 6 do nothing.  One thing of the first chip is here for the one
- *   game that needs it, Y's of Japan: with cart.old_modes bit 0 of register 2 is a mask of the table of names (fact
- *   7.14).
+ *   directions, and the lower bits of registers 2, 5 and 6 do nothing.  One thing of the first chip is here because a
+ *   game needs it, Y's of Japan: bit 0 of register 2 is a mask of the table of names (fact 7.14).  Japanese games get
+ *   it: they were made for machines with that chip, so they cannot need the other behaviour.  cart.c says which.
  * - In mode 4 only dots inside the picture count for "two sprites touched", those under the hidden left column and
  *   under the background too.  Nobody says what overlaps beside the picture do there; in the old modes TMS says that
  *   they count.
@@ -58,7 +58,7 @@ static void back4(unsigned y, dots_t *d)
 
 		row = high ? row & 255 : row % 224;
 		at = base + (row >> 3) * 64 + ((column - (scroll >> 3)) & 31) * 2;
-		if (cart.old_modes && !high && !(reg[2] & 1))
+		if (cart.first_chip && !high && !(reg[2] & 1))
 			at &= ~0x400u;			/* fact 7.14 */
 		name = VRAM[at] | (unsigned)VRAM[at + 1] << 8;		/* ---p cvhn nnnn nnnn */
 		from = (name & 0x1ff) * 32 + ((row & 7) ^ (name & 0x400 ? 7 : 0)) * 4;

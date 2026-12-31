@@ -52,8 +52,8 @@ static void start_line(void)
 	v->line = v->line + 1u >= all_lines() ? 0 : (uint16_t)(v->line + 1);
 	/* the sprites of the line that is over (fact 6.20); too many of them only while no end of a picture waits */
 	v->hit |= v->flags & 0x20;
-	if (v->flags & 0x40 && !v->vint && !v->over)
-		v->over = v->flags & 0x5f;
+	if (!v->vint && !v->over)
+		v->over = v->flags & 0x5f;	/* old modes: and the number of the fifth */
 	v->flags = 0;
 	if (v->line == 0) {
 		v->lines = height();
@@ -117,19 +117,17 @@ static uint8_t line_counter(void)
 	return (uint8_t)(line > last ? line + 0x200 - all_lines() : line);
 }
 
-/* 00 to 93 and E9 to FF; a line begins at F4 (facts 6.6, 6.8) */
+/* E9 to FF, then 00 to 93; a line begins at F4 (facts 6.6, 6.8) */
 static uint8_t dot_counter(void)
 {
 	unsigned steps = (md.clock - md.vdp.line_at) / STEP + 0xf4 - 0xe9;	/* since E9, or since the E9 before */
 
-	steps %= MCLK_LINE / STEP;
-	return (uint8_t)(steps < 0x100 - 0xe9 ? 0xe9 + steps : steps - (0x100 - 0xe9));
+	return (uint8_t)(0xe9 + steps % (MCLK_LINE / STEP));
 }
 
 void vdp4_latch(void)
 {
-	vdp4_to(md.clock);
-	md.vdp.hv = dot_counter();
+	md.vdp.hv = dot_counter();		/* it does not matter if lines have gone by since line_at */
 }
 
 static uint8_t *vram(void) { return (uint8_t *)md.vram + (md.vdp.addr & 0x3fff); }
@@ -209,29 +207,36 @@ void vdp4_write(unsigned port, uint8_t v)
 		data(v);
 }
 
+static void line_0(void)	/* it begins now */
+{
+	md.vdp.line = 0;
+	md.vdp.line_at = md.clock;
+	md.vdp.event = AT_LEFT_EDGE;
+	md.vdp.next = md.clock + LEFT_EDGE;
+}
+
 /* The registers as the manuals have them.  Master System: what its start program writes (fact 2.16).  Game Gear: 0, and
- * those that are "left to chance" and register 10 as on the other one (fact 5.3). */
+ * those that are "left to chance" and register 10 as on the other one (fact 5.3).  The rest is 0 already (sms.c). */
 void vdp4_power(void)
 {
 	static const uint8_t start[11] = { 0x36, 0xa0, 0xff, 0xff, 0xff, 0xff, 0xfb, 0, 0, 0, 0xff };
 
-	memset(&md.vdp, 0, sizeof(md.vdp));
-	memset(md.vram, 0, 0x4000);
 	memcpy(md.vdp.reg, start, sizeof(start));
 	if (cart.machine == GAME_GEAR)
 		md.vdp.reg[0] = md.vdp.reg[1] = 0;
 	md.vdp.lines = 192;
 	md.vdp.lines_left = md.vdp.reg[10];
-	md.vdp.line_at = md.clock;		/* line 0 begins */
-	md.vdp.event = AT_LEFT_EDGE;
-	md.vdp.next = md.clock + LEFT_EDGE;
+	line_0();
 }
 
-/* nothing is kept outside of md; but a state that somebody spoiled must not lead out of the picture */
+/* nothing is kept outside of md; but a state that somebody spoiled must not lead out of the picture, nor to a next line
+ * that is minutes away */
 void vdp4_loaded(void)
 {
-	if (md.vdp.lines != 224 && md.vdp.lines != 240)
+	const vdp_t *v = &md.vdp;
+
+	if (v->lines != 224 && v->lines != 240)
 		md.vdp.lines = 192;
-	if (md.vdp.line >= all_lines())
-		md.vdp.line = 0;
+	if (v->line >= all_lines() || v->next - v->line_at > MCLK_LINE || md.clock - v->line_at > 1u << 24)
+		line_0();
 }

@@ -35,7 +35,8 @@ static void check(const char *what, long got, long want)
 		return;
 	failed++;
 	if (group_failed++ < 12)
-		printf("  %s: %ld ($%lx), should be %ld ($%lx)\n", what, got, (unsigned long)got, want, (unsigned long)want);
+		printf("  %s: %ld ($%lx), should be %ld ($%lx)\n", what, got, (unsigned long)got, want,
+		       (unsigned long)want);
 }
 static void group(const char *name)
 {
@@ -163,6 +164,7 @@ static void backdrop(void)
 	check("11.8 display off: no shadow", all(0, 320, 0x2a), 1);
 	md.vdp.reg[12] &= 0xf7;
 	md.vdp.reg[1] = 0x44;
+	draw(4);					/* 10.21: no sprites yet */
 	draw(5);
 	check("display on: sprite", all(0, 32, 3), 1);
 	check("display on: plane A", all(32, 320, 1), 1);
@@ -229,8 +231,10 @@ static void colours(void)
 static void planes(void)
 {
 	static const struct { uint8_t reg; unsigned w, h; } size[] = {		/* 8.1 and 4.3 */
-		{ 0x00, 32, 32 }, { 0x01, 64, 32 }, { 0x03, 128, 32 }, { 0x10, 32, 64 }, { 0x11, 64, 64 }, { 0x30, 32, 128 },
-		{ 0x02, 32, 32 }, { 0x20, 32, 32 }, { 0x22, 32, 32 }, { 0x12, 32, 64 }, { 0x21, 64, 32 },	/* open */
+		{ 0x00, 32, 32 }, { 0x01, 64, 32 }, { 0x03, 128, 32 }, { 0x10, 32, 64 }, { 0x11, 64, 64 },
+		{ 0x30, 32, 128 },
+		{ 0x02, 32, 32 }, { 0x20, 32, 32 }, { 0x22, 32, 32 }, { 0x12, 32, 64 },
+		{ 0x21, 64, 32 },	/* open */
 	};
 
 	for (unsigned i = 0; i < 8; i++) {
@@ -255,12 +259,13 @@ static void planes(void)
 		start();
 		md.vdp.reg[16] = size[i].reg;
 		md.vdp.reg[4] = A >> 13;			/* both from the same table */
-		put(SCROLL, 8);
-		put(SCROLL + 2, 8);
+		md.vdp.scroll[0] = 8;
+		md.vdp.scroll[1] = 8;
 		md.vdp.vsram[0] = md.vdp.vsram[1] = (uint16_t)(8 * h - 8);
 		for (unsigned r = 0; r < h; r++)
 			for (unsigned c = 0; c < w; c++)
-				put(A + 2 * (r * w + c), (r == h - 1 ? 1 : r == 0 ? 3 : 5) + (c == w - 1) + (c == 0 ? 8 : 0));
+				put(A + 2 * (r * w + c), (r == h - 1 ? 1 : r == 0 ? 3 : 5) + (c == w - 1) +
+				    (c == 0 ? 8 : 0));
 		for (unsigned plane = 0; plane < 2; plane++) {
 			md.vdp.reg[17] = plane ? 0x80 : 0;	/* a window without a dot hides plane A */
 			draw(7);
@@ -286,14 +291,14 @@ static void planes(void)
 	draw(0);
 	check("8.10 A lies over B", at(0), 1);
 	check("8.4 code 0 is transparent", all(8, 16, 2), 1);
-	put(SCROLL, 3);
+	md.vdp.scroll[0] = 3;
 	draw(0);
 	check("8.6 larger moves right", all(11, 19, 2) && at(10) == 1 && at(19) == 1, 1);
-	put(SCROLL, 0xfffd);
+	md.vdp.scroll[0] = 0xfffd;
 	draw(0);
 	check("8.6 minus 3 moves left; bits 15-10 do not count", all(5, 13, 2) && at(4) == 1 && at(13) == 1, 1);
-	put(SCROLL, 0);
-	put(SCROLL + 2, 77);
+	md.vdp.scroll[0] = 0;
+	md.vdp.scroll[1] = 77;
 	draw(0);
 	check("8.5 the second word is for B", all(8, 16, 2) && at(7) == 1, 1);
 	md.vdp.vsram[0] = 3;
@@ -308,7 +313,7 @@ static void planes(void)
 	md.vdp.vsram[1] = 8;
 	put(B + 2 * 65, 7);
 	draw(0);
-	put(SCROLL + 2, 0);
+	md.vdp.scroll[1] = 0;
 	draw(0);
 	check("8.7 word 1 is for B", all(8, 16, 7), 1);
 
@@ -322,7 +327,8 @@ static void planes(void)
 		for (unsigned r = 0; r < 8; r++) {
 			draw(r);
 			for (unsigned c = 0; c < 8; c++)
-				bad += at(24 + c) != (int)(rough_dot(20, k & 2 ? 7 - r : r, k & 1 ? 7 - c : c) + 16 * (k >> 2));
+				bad += at(24 + c) != (int)(rough_dot(20, k & 2 ? 7 - r : r, k & 1 ? 7 - c : c) +
+							   16 * (k >> 2));
 		}
 		check("8.3 turned cells and palettes", bad, 0);
 	}
@@ -331,32 +337,22 @@ static void planes(void)
 
 static void scrolling(void)
 {
-	static const uint8_t lines[] = { 0, 1, 7, 8, 9, 100, 223, 239 };
-
-	/* column 0 of both planes is marked; the pairs of the table are all different */
+	/* column 0 of both planes is marked.  The table has other values: vdp.c has read it before */
 	start();
 	for (unsigned r = 0; r < 32; r++) {
 		put(A + 128 * r, 1);
 		put(B + 128 * r, 2);
 	}
-	for (unsigned k = 0; k < 256; k++) {
-		put(SCROLL + 4 * k, 0xa400 | (k + 5));
-		put(SCROLL + 4 * k + 2, 0x5800 | (k + 45));
+	for (unsigned k = 0; k < 512; k++)
+		put(SCROLL + 2 * k, 100);
+	for (unsigned k = 0; k < 256; k += k % 9 + 1) {
+		md.vdp.reg[11] = k & 3;
+		md.vdp.scroll[0] = (uint16_t)(0xa400 | (k + 5));
+		md.vdp.scroll[1] = (uint16_t)(0x5800 | (k + 45));
+		draw(k % 224);
+		check("8.5, 8.15 scroll of A", all(k + 5, k + 13, 1) && at(k + 4) == 0 && at(k + 13) == 0, 1);
+		check("8.5, 8.15 scroll of B", all(k + 45, k + 53, 2) && at(k + 44) == 0 && at(k + 53) == 0, 1);
 	}
-	for (unsigned mode = 0; mode < 4; mode++)
-		for (unsigned i = 0; i < sizeof(lines); i++) {
-			unsigned y = lines[i], pair = mode == 0 ? 0 : mode == 1 ? y % 8 : mode == 2 ? y / 8 * 8 : y;
-
-			md.vdp.reg[11] = (uint8_t)mode;
-			draw(y);
-			check("8.5, 8.11 scroll of A", all(pair + 5, pair + 13, 1) && at(pair + 4) == 0 && at(pair + 13) == 0, 1);
-			check("8.5, 8.11 scroll of B", all(pair + 45, pair + 53, 2) && at(pair + 44) == 0 && at(pair + 53) == 0, 1);
-		}
-	md.vdp.reg[11] = 0;
-	md.vdp.reg[13] = 0x80 | 0x40 | 0x0a;
-	put(0x2800, 33);
-	draw(0);
-	check("4.4 table of the horizontal scroll", all(33, 41, 1) && at(32) == 0, 1);
 
 	/* vertical scroll by 2 cells: row r of A is full of r + 1, that of B of the same */
 	for (unsigned wide = 0; wide < 2; wide++)
@@ -375,12 +371,13 @@ static void scrolling(void)
 			draw(0);
 			for (unsigned n = 0; n < (wide ? 20 : 16); n++)
 				check("8.7 pair n of cells", all(16 * n, 16 * n + 16, (int)(n % 13) + 1), 1);
-			put(SCROLL + 2 * plane, 0x40 + 5);
+			md.vdp.scroll[plane] = 0x40 + 5;
 			md.vdp.vsram[38] = 8 * 7 | 0x400;	/* 0111000 */
 			md.vdp.vsram[39] = 8 * 13;		/* 1101000: both 0101000 */
 			draw(0);
 			for (unsigned n = 0; n < (wide ? 19 : 16); n++)
-				check("8.13 pair n of cells is pushed along", all(16 * n + 5, 16 * n + 21 < (wide ? 320u : 256u) ?
+				check("8.13 pair n of cells is pushed along",
+				      all(16 * n + 5, 16 * n + 21 < (wide ? 320u : 256u) ?
 				      16 * n + 21 : (wide ? 320 : 256), (int)(n % 13) + 1), 1);
 			check("8.13 the last pair", at(319), !wide ? 0 : plane ? 14 : 8);
 			check("8.14 column -1", all(0, 5, wide ? 6 : 1), 1);
@@ -395,12 +392,17 @@ static void scrolling(void)
 static void windows(void)
 {
 	static const struct { uint8_t across, down, y; uint16_t from, to; } row[] = {	/* 9.2 to 9.4, 9.7, in H40 */
-		{ 0x00, 0x00, 0, 0, 0 }, { 0x02, 0x00, 0, 0, 32 }, { 0x82, 0x00, 0, 32, 320 }, { 0x13, 0x00, 0, 0, 304 },
-		{ 0x93, 0x00, 223, 304, 320 }, { 0x14, 0x00, 0, 0, 320 }, { 0x94, 0x00, 0, 0, 0 }, { 0x80, 0x00, 0, 0, 320 },
+		{ 0x00, 0x00, 0, 0, 0 }, { 0x02, 0x00, 0, 0, 32 }, { 0x82, 0x00, 0, 32, 320 },
+		{ 0x13, 0x00, 0, 0, 304 },
+		{ 0x93, 0x00, 223, 304, 320 }, { 0x14, 0x00, 0, 0, 320 }, { 0x94, 0x00, 0, 0, 0 },
+		{ 0x80, 0x00, 0, 0, 320 },
 		{ 0x00, 0x02, 0, 0, 320 }, { 0x00, 0x02, 15, 0, 320 }, { 0x00, 0x02, 16, 0, 0 },
-		{ 0x00, 0x82, 0, 0, 0 }, { 0x00, 0x82, 15, 0, 0 }, { 0x00, 0x82, 16, 0, 320 }, { 0x00, 0x80, 0, 0, 320 },
-		{ 0x03, 0x02, 15, 0, 320 }, { 0x03, 0x02, 16, 0, 48 }, { 0x83, 0x02, 15, 0, 320 }, { 0x83, 0x02, 16, 48, 320 },
-		{ 0x03, 0x82, 15, 0, 48 }, { 0x03, 0x82, 16, 0, 320 }, { 0x83, 0x82, 15, 48, 320 }, { 0x83, 0x82, 16, 0, 320 },
+		{ 0x00, 0x82, 0, 0, 0 }, { 0x00, 0x82, 15, 0, 0 }, { 0x00, 0x82, 16, 0, 320 },
+		{ 0x00, 0x80, 0, 0, 320 },
+		{ 0x03, 0x02, 15, 0, 320 }, { 0x03, 0x02, 16, 0, 48 }, { 0x83, 0x02, 15, 0, 320 },
+		{ 0x83, 0x02, 16, 48, 320 },
+		{ 0x03, 0x82, 15, 0, 48 }, { 0x03, 0x82, 16, 0, 320 }, { 0x83, 0x82, 15, 48, 320 },
+		{ 0x83, 0x82, 16, 0, 320 },
 		{ 0x00, 0x1e, 239, 0, 320 }, { 0x00, 0x9e, 239, 0, 0 }, { 0x62, 0x60, 0, 0, 32 },
 		{ 0x1f, 0x00, 0, 0, 320 }, { 0x9f, 0x00, 0, 0, 0 },		/* wider than the picture: open */
 	};
@@ -409,7 +411,8 @@ static void windows(void)
 		start();
 		fill(A, 1);
 		fill(WINDOW, 2);
-		put(SCROLL, 5);						/* right of a window at the left: open */
+		/* right of a window at the left: open */
+		md.vdp.scroll[0] = 5;
 		md.vdp.reg[17] = row[i].across;
 		md.vdp.reg[18] = row[i].down;
 		draw(row[i].y);
@@ -437,7 +440,7 @@ static void windows(void)
 			h32();
 		put(WINDOW + 2 * (27 * across + last), 5);
 		put(WINDOW + 2 * (1 * across), 6);
-		put(SCROLL, 3);
+		md.vdp.scroll[0] = 3;
 		md.vdp.vsram[0] = 5;
 		md.vdp.reg[17] = 0x80;
 		draw(223);
@@ -519,7 +522,8 @@ static void sprites_alone(void)
 
 				dx = k & 16 ? 8 * w - 1 - dx : dx;
 				dy = k & 32 ? 8 * h - 1 - dy : dy;
-				bad += at(x) != (in ? 32 + (int)rough_dot(100 + dx / 8 * h + dy / 8, dy % 8, dx % 8) : 0);
+				bad += at(x) != (!in ? 0 :
+						 32 + (int)rough_dot(100 + dx / 8 * h + dy / 8, dy % 8, dx % 8));
 			}
 		}
 		check("10.3, 10.11, 10.12 all sizes, turned", bad, 0);
@@ -661,7 +665,8 @@ static void limits(void)
 		solid(200, 1), solid(201, 2), solid(202, 3);
 		put(SPRITES + 8 * 10 + 4, 200 | (mirrored ? MIRROR : 0));
 		draw(0);
-		check(mirrored ? "open: H32: the left cells of a mirrored one" : "10.7 H32: the 11th of 3 cells has 16 dots",
+		check(mirrored ? "open: H32: the left cells of a mirrored one" :
+		      "10.7 H32: the 11th of 3 cells has 16 dots",
 		      all(100, 108, mirrored ? 3 : 1) && all(108, 116, 2) && all(116, 256, 0), 1);
 	}
 	/* 10.17: cells of X = 0 count.  10 of 4 cells with X = 0 at the start of the list */
@@ -757,10 +762,6 @@ static void masks(void)
 	put(SPRITES + 8 * 5 + 6, 0);
 	draw(0);
 	check("10.19 hidden sprites fill the line, too", md.vdp.masked, 1);
-	md.vdp.reg[1] = 0x04;
-	draw(1);
-	check("10.21 with the display off nothing is looked at", md.vdp.masked, 1);
-	md.vdp.reg[1] = 0x44;
 	sprite(0, 0, 128, 1, 1, 1, 1);
 	sprite(1, 128 + 30, 128, 1, 1, 3, 0);
 	draw(0);
@@ -774,6 +775,49 @@ static void masks(void)
 	check("10.19 all behind the mask are hidden", all(64, 320, 0), 1);
 	check("10.19 and all cells were used", md.vdp.masked, 1);
 	group("sprites with X = 0");
+}
+
+/* 10.21 */
+static void display_off(void)
+{
+	start();
+	fill(A, 1);
+	sprite(0, 128 + 30, 128, 1, 4, 2, 1);
+	sprite(1, 128 + 34, 128, 1, 4, 2, 0);
+	for (unsigned blind = 0; blind < 2; blind++) {
+		md_blind = (uint8_t)blind;
+		md.vdp.hit = 0;
+		md.vdp.reg[1] = 0x04;
+		draw(9);
+		draw(10);
+		md.vdp.reg[1] = 0x44;
+		draw(11);
+		check("10.21 the first line that is shown again has no sprites", blind || all(0, 320, 1), 1);
+		check("10.21 and none meet in it", md.vdp.hit, 0);
+		draw(12);
+		check("10.21 the second has them", blind || (all(0, 30, 1) && all(30, 42, 3) && all(42, 320, 1)), 1);
+		check("10.21 and they meet", md.vdp.hit, 1);
+	}
+	md_blind = 0;
+	md.vdp.reg[1] = 0x04;
+	draw(223);
+	md.vdp.reg[1] = 0x44;
+	draw(0);
+	check("10.22 the line before line 0 is a line, too", all(30, 42, 2), 1);
+	/* 10.19 by the line before: a dark line in between, and the first one behind it, forget it */
+	full_line(10, 4, 1, 30);
+	sprite(30, 0, 128 + 11, 1, 1, 1, 31);
+	sprite(31, 128 + 30, 128 + 11, 1, 1, 3, 0);
+	draw(7);
+	check("10.19 a full line", md.vdp.masked, 1);
+	md.vdp.reg[1] = 0x04;
+	draw(9);
+	md.vdp.reg[1] = 0x44;
+	draw(10);
+	check("10.21 nothing is fetched for it", md.vdp.masked, 0);
+	draw(11);
+	check("10.21 a dark line, and nothing is hidden any more", all(30, 38, 3), 1);
+	group("sprites after the display was off");
 }
 
 static void meeting(void)
@@ -845,7 +889,8 @@ static void meeting(void)
 	check("blind: too many", md.vdp.over, 1);
 	check("blind: C", md.vdp.hit, 1);
 	check("blind: masked", md.vdp.masked, 1);
-	check("blind: nothing is drawn", all(0, 1, -1) && md_picture[0][0] == 0xffff && md_picture[0][319] == 0xffff, 1);
+	check("blind: nothing is drawn",
+	      all(0, 1, -1) && md_picture[0][0] == 0xffff && md_picture[0][319] == 0xffff, 1);
 	md.vdp.reg[1] = 4;
 	draw(0);
 	check("blind: nothing is drawn, display off", md_picture[0][0] == 0xffff && md_picture[0][319] == 0xffff, 1);
@@ -908,7 +953,8 @@ static void layers(void)
 				draw(0);
 				check(shading ? "11.6 shadow and highlight" : "11.1 who is in front", md_picture[0][3],
 				      shown(winner(s, sh, a, ah, b, bh, shading)));
-				check("beside the sprite", md_picture[0][8], shown(winner(0, 0, a, ah, b, bh, shading)));
+				check("beside the sprite", md_picture[0][8],
+				      shown(winner(0, 0, a, ah, b, bh, shading)));
 			}
 	/* some of them written out */
 	start();
@@ -998,7 +1044,8 @@ static void interlace(void)
 					unsigned dy = 2 * y + field - 101, in = dy < 48;
 					unsigned c = k & 1 ? 15 - dx : dx, r = k & 2 ? 47 - dy : dy;
 
-					bad += at(50 + dx) != (in ? (int)rough_dot(2 * (21 + c / 8 * 3 + r / 16), r % 16, c % 8) : 0);
+					bad += at(50 + dx) != (!in ? 0 :
+						(int)rough_dot(2 * (21 + c / 8 * 3 + r / 16), r % 16, c % 8));
 				}
 			}
 	}
@@ -1014,9 +1061,10 @@ static void interlace(void)
 	md.vdp.field = 1;
 	for (unsigned r = 0; r < 32; r++)
 		put(A + 128 * r, 1);			/* patterns 2 and 3 */
-	put(SCROLL + 4 * 20, 9);
+	md.vdp.scroll[0] = 9;
 	draw(20);
-	check("12.6 horizontal scroll by lines of the field", at(9), 3);
+	check("12.6 horizontal scroll in single dots", at(9), 3);
+	md.vdp.scroll[0] = 0;
 	md.vdp.reg[18] = 0x80 | 3;
 	put(WINDOW + 128 * 3, 5);
 	rough(10), rough(11);
@@ -1076,17 +1124,9 @@ static layer_t plane_dot(int is_b, int x, int line)
 	int h = is_double() ? 16 : 8, l = is_double() ? 2 * line + md.vdp.field : line;
 	int columns = cells[reg[16] % 4], rows = cells[(reg[16] >> 4) % 4];
 	uint32_t table = is_b ? (uint32_t)(reg[4] % 8) * 0x2000 : (uint32_t)((reg[2] >> 3) % 8) * 0x2000;
-	uint32_t scroll = (uint32_t)(reg[13] % 64) * 0x400;
-	int pair, sx, sy;
+	int sx = md.vdp.scroll[is_b] % 1024, sy;
 	unsigned px, py;
 
-	switch (reg[11] % 4) {
-	case 0: pair = 0; break;
-	case 1: pair = line % 8; break;
-	case 2: pair = line - line % 8; break;
-	default: pair = line;
-	}
-	sx = (int)word_at(scroll + 4 * (uint32_t)pair + (is_b ? 2 : 0)) % 1024;
 	if (!(reg[11] & 4))
 		sy = md.vdp.vsram[is_b];
 	else if (x < sx % 16)					/* column -1 */
@@ -1119,9 +1159,9 @@ typedef struct { int x, w, h, cells, dy, hidden; unsigned entry; } found_t;
 static found_t list[20];
 static int listed;
 static int ref_over, ref_hit, ref_masked;
-static unsigned came[16];			/* how often the rare things came up */
-enum { OVER, HIT, FULL, HIDES, HIDES_BY_LINE_BEFORE, CUT, CUT_MIRRORED, CIRCLE, LINK_OUT, PART_OF_A, WINDOW_ALL,
-	COLUMN, DOUBLE, SPECIAL, OFF, OTHER_WIDTH };
+enum { OVER, HIT, ALL_USED, HIDES, HIDES_BY_LINE_BEFORE, CUT, CUT_MIRRORED, CIRCLE, LINK_OUT, PART_OF_A, WINDOW_ALL,
+	COLUMN, DOUBLE, SPECIAL, OFF, OTHER_WIDTH, FIRST, RARE };
+static unsigned came[RARE];			/* how often the rare things came up */
 
 static void find_sprites(int line)
 {
@@ -1176,7 +1216,7 @@ static void find_sprites(int line)
 		last = f->x;
 	}
 	ref_masked = room == 0 && last > 0;
-	came[FULL] += ref_masked != 0;
+	came[ALL_USED] += ref_masked != 0;
 	came[OVER] += ref_over != 0;
 }
 /* the first of them with a dot at x wins */
@@ -1238,7 +1278,7 @@ static void random_memory(int line)
 	if (below(4))
 		reg[12] &= 0xf9;			/* most without interlace */
 	md.vdp.field = (uint8_t)below(2);
-	md.vdp.masked = (uint8_t)below(2);
+	md.vdp.masked = (uint8_t)below(3);
 	md_width = (reg[12] & 1) == (below(16) != 0) ? 320 : 256;
 	for (unsigned i = 0; i < 0x8000; i++) {
 		unsigned v = word();
@@ -1258,10 +1298,12 @@ static void random_memory(int line)
 	base = (reg[5] & (reg[12] & 1 ? 0x7eu : 0x7fu)) << 8;
 	for (unsigned way = below(8), near = 8 + below(300), wide = below(3), zero = 1 + below(20); n < 80; n++) {
 		int twice = (reg[12] & 6) == 6, y = twice ? 2 * line + 256 : line + 128;
-		unsigned link = way == 7 ? word() : way == 6 && !below(12) ? word() : n + 1 == 80 ? 0 : n + 1, x = word();
+		unsigned link = way == 7 ? word() : way == 6 && !below(12) ? word() : n + 1 == 80 ? 0 : n + 1,
+			x = word();
 
 		y -= (int)below(near) - (int)below(near / 4 + 1);
-		md.vdp.sat[n][0] = (uint16_t)((word() & (twice ? 0xfc00 : 0xfe00)) | ((unsigned)y & (twice ? 0x3ff : 0x1ff)));
+		md.vdp.sat[n][0] = (uint16_t)((word() & (twice ? 0xfc00 : 0xfe00)) |
+					      ((unsigned)y & (twice ? 0x3ff : 0x1ff)));
 		md.vdp.sat[n][1] = (uint16_t)((word() & 0xff80) | (link & 0x7f) | (wide == 2 ? 0x0c00 : 0));
 		if (wide == 1)
 			md.vdp.sat[n][1] &= 0xf3ff;
@@ -1284,14 +1326,17 @@ static int same_line(int line)
 	static uint16_t old[320];
 	static md_t before;
 	uint16_t *now = md_picture[line];
-	int w = is_h40() ? 320 : 256, bad = 0, on = md.vdp.reg[1] >> 6 & 1;
+	int was_dark, w = is_h40() ? 320 : 256, bad = 0, on = md.vdp.reg[1] >> 6 & 1;
 	int blind = !below(8);
 
 	if (!line)
 		md.vdp.masked = 0;			/* open: line 0 begins free */
-	ref_masked = md.vdp.masked;
+	was_dark = md.vdp.masked & 2;			/* 10.21: no sprites */
+	ref_masked = md.vdp.masked & 1;
 	ref_hit = 0;
 	md_blind = (uint8_t)blind;
+	if (below(8))					/* vdp.c reads them for each line */
+		md.vdp.scroll[0] = (uint16_t)word(), md.vdp.scroll[1] = (uint16_t)word();
 	for (int x = 0; x < 320; x++)
 		now[x] = old[x] = (uint16_t)word();
 	md.vdp.over = md.vdp.hit = 0;
@@ -1304,8 +1349,13 @@ static int same_line(int line)
 		picture_line((unsigned)line);
 	listed = 0;
 	ref_over = 0;
-	if (on)
+	if (!on)
+		ref_masked = 2;
+	else if (was_dark)
+		ref_masked = 0;
+	else
 		find_sprites(line);
+	came[FIRST] += on && was_dark;
 	for (int x = 0; x < 320; x++) {
 		seen_t back = { md.vdp.reg[7] % 64, 1 };
 		unsigned want = x < w && on ? dot_of_picture(x, line) : shown(back);
@@ -1324,10 +1374,11 @@ static int same_line(int line)
 }
 static void random_lines(unsigned lines)
 {
-	static const char *const name[16] = { "too many sprites", "two on one dot", "all cells used", "X = 0 hides",
-		"X = 0 hides, by the line before", "cut by the limit", "cut, mirrored", "80 or 64 looked at", "link out of the table",
+	static const char *const name[RARE] = { "too many sprites", "two on one dot", "all cells used", "X = 0 hides",
+		"X = 0 hides, by the line before", "cut by the limit", "cut, mirrored", "80 or 64 looked at",
+		"link out of the table",
 		"window beside plane A", "window over the whole line", "vertical scroll by 2 cells", "interlace mode 2",
-		"dots that shade", "display off", "width changed" };
+		"dots that shade", "display off", "width changed", "the first line after it" };
 	unsigned wrong = 0;
 
 	for (unsigned done = 0; done < lines; ) {
@@ -1339,10 +1390,11 @@ static void random_lines(unsigned lines)
 			int bad = same_line(line);
 
 			if (bad && wrong++ < 6)
-				printf("  seed %u line %d: %d dots differ; regs 0 1: %02x %02x, 11 12: %02x %02x, 16-18: %02x %02x %02x, "
-				       "over %d %d hit %d %d masked %d %d\n", from, line, bad, md.vdp.reg[0], md.vdp.reg[1], md.vdp.reg[11],
-				       md.vdp.reg[12], md.vdp.reg[16], md.vdp.reg[17], md.vdp.reg[18], md.vdp.over, ref_over,
-				       md.vdp.hit, ref_hit, md.vdp.masked, ref_masked);
+				printf("  seed %u line %d: %d dots differ; regs 0 1: %02x %02x, 11 12: %02x %02x, "
+				       "16-18: %02x %02x %02x, over %d %d hit %d %d masked %d %d\n", from, line, bad,
+				       md.vdp.reg[0], md.vdp.reg[1], md.vdp.reg[11], md.vdp.reg[12], md.vdp.reg[16],
+				       md.vdp.reg[17], md.vdp.reg[18], md.vdp.over, ref_over, md.vdp.hit, ref_hit,
+				       md.vdp.masked, ref_masked);
 			if (!below(4))				/* something changes in the middle of the picture */
 				md.vdp.reg[below(24)] ^= (uint8_t)(1 << below(8));
 		}
@@ -1354,7 +1406,7 @@ static void random_lines(unsigned lines)
 	printf("%-38s %7u lines, %u wrong\n", "random lines, two ways", lines, wrong);
 	group_checks = group_failed = 0;
 	if (lines >= 20000)
-		for (unsigned i = 0; i < 16; i++) {
+		for (unsigned i = 0; i < RARE; i++) {
 			check(name[i], came[i] >= 50, 1);
 			printf("  %-34s %u\n", name[i], came[i]);
 		}
@@ -1366,7 +1418,8 @@ static void random_lines(unsigned lines)
 static void how_long(void)
 {
 	static const struct { const char *name; uint8_t reg12, reg11, blind; } way[] = {
-		{ "H40", 0x81, 3, 0 }, { "H40, shadow, 2 cells", 0x89, 7, 0 }, { "H32", 0x00, 3, 0 }, { "H40, blind", 0x81, 3, 1 },
+		{ "H40", 0x81, 3, 0 }, { "H40, shadow, 2 cells", 0x89, 7, 0 }, { "H32", 0x00, 3, 0 },
+		{ "H40, blind", 0x81, 3, 1 },
 	};
 
 	for (unsigned k = 0; k < sizeof(way) / sizeof(*way); k++) {
@@ -1410,6 +1463,7 @@ int main(int n, char **v)
 	sprites_alone();
 	limits();
 	masks();
+	display_off();
 	meeting();
 	layers();
 	interlace();

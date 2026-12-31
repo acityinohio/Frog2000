@@ -7,7 +7,7 @@
  * Sean Young, The Undocumented Z80 Documented 0.4 ("Undoc": instructions, flags and interrupt details that are not in
  * the manual); and the lists of github.com/SingleStepTests/z80, folder v1 ("lists"), which it is checked with by
  * test/z80.c.  From the lists alone come WZ, Q, the flags of repeated block instructions, and where in an instruction
- * the clocks without the bus are.
+ * the clocks without the bus are; the lists were made by a program, not measured at a chip.
  * No source of an emulator was read for it.
  *
  * What the descriptions leave open, and how it is done here:

@@ -8,11 +8,12 @@
  * No source of an emulator was read for it.
  *
  * What the descriptions leave open, and how it is done here:
- * - The save file (SAVE_PACKED below): a memory of 8 bits gives a file with its own bytes and nothing between them.
- *   With 0 the file has a byte for every address, also for those where nothing is.
+ * - The save file has a byte for every address, also for those where nothing is: as in the files that are there already
+ *   (section 10).
  * - The half of a word where no chip answers, and addresses without anything: what was last on the bus (md.open_bus).
  * - No entry about battery memory in the head: there is one if the program names the switch A130F1 or an address at
  *   200000.  Then all 64 KiB are there, even and odd bytes.
+ * - Whether there is a battery: all memory counts as if it had one, whatever the head says (fact 10.3).
  * - A memory in the same place as the program is switched by A130F1.  One beside the program is always there.
  * - An EEPROM is never busy after a write, and keeps each byte at once and not at the stop.
  * - Pads at a J-Cart: nobody has plugged one in (other_pads()).
@@ -20,10 +21,6 @@
  */
 #include <string.h>
 #include "md.h"
-
-#ifndef SAVE_PACKED
-#define SAVE_PACKED 1			/* fact 10.1: 1 or 0, nothing else has to be changed */
-#endif
 
 cart_t cart;
 
@@ -144,12 +141,14 @@ static uint32_t product(void)
 	return n;
 }
 
-/* Does the program name an address from..to?  With plain: any long word counts.  Otherwise only the address of an
- * instruction that goes there: LEA, MOVEA.L #, MOVE.B from it and to it (M68000 Programmer's Reference Manual, part 4;
- * the words of the source come before those of the destination, so MOVE.B #x is looked for two words back) */
-static int names(uint32_t from, uint32_t to, int plain)
+/* How often does the program name an address from..to?  LONG: in any long word.  POINTS: with LEA or MOVEA.L #.  MOVES:
+ * with MOVE.B from it or to it (M68000 Programmer's Reference Manual, part 4; the words of the source come before those
+ * of the destination, so MOVE.B #x is looked for two words back) */
+enum { LONG, POINTS, MOVES };
+static unsigned names(uint32_t from, uint32_t to, unsigned how)
 {
 	const uint16_t *p = cart.rom;
+	unsigned n = 0;
 
 	for (uint32_t i = 0x100; i + 1 < cart.size / 2; i++) {
 		uint32_t a = (uint32_t)p[i] << 16 | p[i + 1];
@@ -157,11 +156,22 @@ static int names(uint32_t from, uint32_t to, int plain)
 
 		if (a < from || a > to)
 			continue;
-		if (plain || (op & 0xf1ff) == 0x41f9 || (op & 0xf1ff) == 0x207c || (op & 0xf1ff) == 0x1039 ||
-		    ((op & 0xffc0) == 0x13c0 && (op & 0x3f) < 0x28) || p[i - 2] == 0x13fc)
-			return 1;
+		if (how == POINTS)
+			n += (op & 0xf1ff) == 0x41f9 || (op & 0xf1ff) == 0x207c;
+		else
+			n += how == LONG || (op & 0xf1ff) == 0x1039 || p[i - 2] == 0x13fc ||
+				((op & 0xffc0) == 0x13c0 && (op & 0x3f) < 0x28);
 	}
-	return 0;
+	return n;
+}
+
+/* Fact 1.8: the head says that the program is longer than the file, and the program looks for things in the part that
+ * is not there.  From 200000 on it may mean something else */
+static int is_cut(uint32_t size)
+{
+	uint32_t end = least(two_words(0x1a4), 0x1fffff);
+
+	return says(0x100, "SEGA") && names(size, end, POINTS) >= 16;
 }
 
 /* ---------------------------------------------------------------- EEPROM (section 5) */
@@ -203,7 +213,8 @@ static int find_eeprom(void)
 	uint32_t number = product();
 
 	for (unsigned i = 0; i < sizeof(games) / sizeof(*games); i++)
-		if (games[i].product ? games[i].product == number : games[i].sum == word(0x18e) && cart.size <= 0x200000) {
+		if (games[i].product ? games[i].product == number :
+		    games[i].sum == word(0x18e) && cart.size <= 0x200000) {
 			cart.eeprom = games[i].eeprom;
 			cart.wires = games[i].wires;
 			return 1;
@@ -244,7 +255,7 @@ static int eeprom_takes(unsigned v)
 		return 1;
 	case WRITE:
 		md.sram[b->at & (cart.sram_size - 1)] = (uint8_t)v;
-		b->at = (uint16_t)((b->at & ~page) | ((b->at + 1) & page));	/* fact 5.6: round and round in the page */
+		b->at = (uint16_t)((b->at & ~page) | ((b->at + 1) & page));	/* round in the page (5.6) */
 		return 1;
 	default:
 		return 0;
@@ -304,13 +315,6 @@ static unsigned eeprom_sda(void)
 
 /* ---------------------------------------------------------------- battery memory (section 4) */
 
-/* where the byte at address a lies in md.sram, and so in the save file */
-static uint32_t save_place(uint32_t a)
-{
-	a -= cart.sram_from;
-	return SAVE_PACKED && cart.sram_lanes != 3 ? a >> 1 : a;
-}
-
 /* reads the entry at 1B0 of the head that begins at base; returns 0 if there is none, 1 if it is one of an EEPROM, 2 if
  * it is one of battery memory */
 static int read_entry(uint32_t base)
@@ -320,7 +324,6 @@ static int read_entry(uint32_t base)
 
 	if (!says(base + 0x1b0, "RA"))
 		return 0;
-	cart.battery = (kind & 0xe7) != 0xa0;			/* fact 4.2; what is no kind at all may have one */
 	cart.sram_from = from;
 	cart.sram_to = to;
 	if (kind == 0xe8 || byte(base + 0x1b3) == 0x40 || (from >> 1 == to >> 1 && from >= 0x200000 && from < 0x400000))
@@ -354,27 +357,24 @@ static void find_memory(void)
 		cart.wires = cart.sram_from & 1 ? SEGA_WIRES : ACCLAIM_WIRES;
 	}
 	if (entry == 1) {
-		cart.battery = 1;
 		cart.sram_from = cart.sram_to = 0;
 		cart.sram_lanes = 0;
 		cart.sram_size = eeproms[cart.eeprom].size;
 		/* fact 5.11: the switch, if the program is there as well and knows the switch */
-		cart.switched = cart.size > wires[cart.wires].read && names(0xa130f0, 0xa130f1, 1);
+		cart.switched = cart.size > wires[cart.wires].read && names(0xa130f0, 0xa130f1, LONG);
 		return;
 	}
 	if (!entry) {				/* fact 4.6 */
-		if (cart.board == LOCK_ON || (!names(0xa130f0, 0xa130f1, 1) &&
-		    (cart.size > 0x200000 || !names(0x200000, 0x20ffff, 0))))
+		if (cart.board == LOCK_ON || (!names(0xa130f0, 0xa130f1, LONG) && (cart.size > 0x200000 ||
+		    (!names(0x200000, 0x20ffff, POINTS) && names(0x200000, 0x20ffff, MOVES) < 3))))
 			return;
 		cart.sram_from = 0x200000;
 		cart.sram_to = 0x20ffff;
 		cart.sram_lanes = 3;
-		cart.battery = 1;
 	}
 	cart.sram_from &= ~1u;			/* from here on whole words */
-	cart.sram_to = least(cart.sram_to | 1, 0x3fffff);
-	cart.sram_to = least(cart.sram_to, cart.sram_from + SRAM_MOST * (SAVE_PACKED && cart.sram_lanes != 3 ? 2 : 1) - 1);
-	cart.sram_size = save_place(cart.sram_to) + 1;
+	cart.sram_to = least(least(cart.sram_to | 1, 0x3fffff), cart.sram_from + SRAM_MOST - 1);
+	cart.sram_size = cart.sram_to - cart.sram_from + 1;	/* fact 10.1 */
 	cart.switched = cart.board == LOCK_ON || cart.sram_from < cart.size;	/* facts 4.7, 4.8 */
 }
 
@@ -437,6 +437,8 @@ static const char *load_genesis(const uint8_t *file, uint32_t size, uint16_t *ro
 	start = two_words(4) & 0xffffff;
 	if (start & 1 || start >= 0x400000)		/* fact 1.6 */
 		return "This is not a program for the Genesis";
+	if (is_cut(size))
+		return "A part of this file is missing";
 
 	c = countries();				/* fact 3.7 */
 	cart.overseas = c & 4 || (!(c & 1) && c & 8);
@@ -448,10 +450,12 @@ static const char *load_genesis(const uint8_t *file, uint32_t size, uint16_t *ro
 		cart.board = BANKS;
 	find_memory();
 	cart.jcart = (cart.eeprom && cart.wires == JCART_WIRES) ||	/* fact 6.2 */
-		(cart.board == PLAIN && cart.size <= 0x200000 && names(0x380000, 0x38ffff, 0));
+		(cart.board == PLAIN && cart.size <= 0x200000 &&
+		 names(0x380000, 0x38ffff, POINTS) + names(0x380000, 0x38ffff, MOVES));
 
 	if (cart.board == LOCK_ON) {			/* facts 6.3 to 6.5: place[8-15] is for A130F1 = 1 */
-		uint32_t top = cart.size == 0x340000 ? 2 * PIECE : ((cart.size + PIECE - 1) & ~(uint32_t)(PIECE - 1)) - 0x200000;
+		uint32_t whole = (cart.size + PIECE - 1) & ~(uint32_t)(PIECE - 1);
+		uint32_t top = cart.size == 0x340000 ? 2 * PIECE : whole - 0x200000;
 
 		for (unsigned i = 0; i < 4; i++) {
 			place[i + 4] = top ? (uint8_t)(4 + in_chips(top, i * PIECE) / PIECE) : NOTHING;
@@ -487,10 +491,10 @@ static uint16_t beyond_plain(uint32_t a)
 	if (a >= 0x400000)
 		return md.open_bus;
 	if (cart.sram_lanes && a >= cart.sram_from && a < cart.sram_to && memory_on()) {
-		unsigned high = cart.sram_lanes & 2 ? md.sram[save_place(a)] : md.open_bus >> 8;
-		unsigned low = cart.sram_lanes & 1 ? md.sram[save_place(a + 1)] : md.open_bus & 0xff;
+		const uint8_t *m = md.sram + (a - cart.sram_from);
 
-		return (uint16_t)(high << 8 | low);
+		return (uint16_t)((cart.sram_lanes & 2 ? m[0] << 8 : md.open_bus & 0xff00) |
+			(cart.sram_lanes & 1 ? m[1] : md.open_bus & 0xff));
 	}
 	if (cart.jcart && a >= 0x380000) {
 		unsigned sda = cart.eeprom ? eeprom_sda() : md.open_bus >> 7 & 1;
@@ -519,7 +523,8 @@ void cart_write(uint32_t a, uint16_t v, unsigned lanes)
 {
 	a &= ~1u;
 	if (cart.eeprom && a == wires[cart.wires].write) {
-		unsigned sda = md.board.sda, scl = md.board.scl, had = lanes == 1 ? 0x00ff : lanes == 2 ? 0xff00 : 0xffff;
+		unsigned sda = md.board.sda, scl = md.board.scl;
+		unsigned had = lanes == 1 ? 0x00ff : lanes == 2 ? 0xff00 : 0xffff;
 
 		if (wires[cart.wires].either) {		/* fact 5.8 */
 			v = lanes == 2 ? v >> 8 : v & 0xff;
@@ -535,9 +540,9 @@ void cart_write(uint32_t a, uint16_t v, unsigned lanes)
 	if (cart.sram_lanes && a >= cart.sram_from && a < cart.sram_to && memory_on() &&
 	    !(cart.switched && (md.board.bank[0] & 2))) {	/* fact 4.7: bit 1 protects */
 		if (lanes & cart.sram_lanes & 2)
-			md.sram[save_place(a)] = (uint8_t)(v >> 8);
+			md.sram[a - cart.sram_from] = (uint8_t)(v >> 8);
 		if (lanes & cart.sram_lanes & 1)
-			md.sram[save_place(a + 1)] = (uint8_t)v;
+			md.sram[a - cart.sram_from + 1] = (uint8_t)v;
 	}
 }
 
@@ -600,6 +605,8 @@ static const char *load_small(const uint8_t *file, uint32_t size, uint16_t *room
 			head = p + at;
 	/* fact 7.3: 3 and 5 are Japan.  Fact 7.4: a machine for export does not start a program without a head */
 	cart.overseas = head ? head[15] >> 4 != 3 && head[15] >> 4 != 5 : cart.machine == GAME_GEAR;
+	/* sms.md 7.14.  A small file without a head can be Japanese or somebody's own program for any machine */
+	cart.first_chip = cart.machine == MASTER_SYSTEM && !cart.overseas && (head || size > 0x10000);
 	cart.board = (uint8_t)small_board(p);
 	if (cart.board == CODEMASTERS)				/* fact 8.8 */
 		cart.sram_size = 0x2000;
@@ -608,7 +615,6 @@ static const char *load_small(const uint8_t *file, uint32_t size, uint16_t *room
 			cart.sram_size = 0x8000;
 			break;
 		}
-	cart.battery = cart.sram_size != 0;
 	return NULL;
 }
 
@@ -627,6 +633,7 @@ const char *cart_load(const uint8_t *file, uint32_t size, uint16_t *room, unsign
 		why = machine == GENESIS ? load_genesis(file, size, room) : load_small(file, size, room);
 	if (why)
 		memset(&cart, 0, sizeof(cart));
+	cart.battery = cart.sram_size != 0;			/* fact 10.3 */
 	return why;
 }
 
@@ -701,8 +708,10 @@ void cart_sms_write(uint16_t a, uint8_t v)
 		break;
 	case JANGGUN:						/* facts 8.11, 8.12 */
 		if (a >= 0xfffe) {
-			show_two(a == 0xfffe ? 2 : 4, v & 0x3f);
-			b->mirrored = (uint8_t)((b->mirrored & (a == 0xfffe ? 2 : 1)) | (v & 0x40 ? (a == 0xfffe ? 1 : 2) : 0));
+			unsigned half = a == 0xfffe ? 1 : 2;	/* 4000-7FFF or 8000-BFFF */
+
+			show_two(2 * half, v & 0x3f);
+			b->mirrored = (uint8_t)((b->mirrored & ~half) | (v & 0x40 ? half : 0));
 		} else if (a >= 0x4000 && a < 0xc000 && !(a & 0x1fff))
 			show(a >> 13, v & 0x3f);
 		break;

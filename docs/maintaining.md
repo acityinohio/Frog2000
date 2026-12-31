@@ -55,11 +55,11 @@ everybody to run the tests. So read tests and build scripts of people you do not
 the console, and say in the recommendation what they start, write or fetch.
 
 **Changes that need no card.** If a pull request changes only files that no card and no test needs (pages, their pictures, the forms,
-`cores/snes-new/`), the jobs `card`, `saves`, `player` and `cores` are "skipped" and `checks` is green without them. `tools/pr-text.py` has the
+`cores/snes-new/`, `cores/genesis-new/`), the jobs `card`, `saves`, `player` and `cores` are "skipped" and `checks` is green without them. `tools/pr-text.py` has the
 list, and the job `text only` uses the copy on `main`. `tools/pr-class.py` looks again: if one of the four jobs was left out and the
 change has any other file, it says "not now". In every full run the four jobs delete these files first, so a script that
 begins to read one makes the checks red; then take the file out of the list. Do the same when a part of
-`cores/snes-new/` goes onto the card. After a merge everything runs on `main`, whatever was changed.
+`cores/snes-new/` or `cores/genesis-new/` goes onto the card. After a merge everything runs on `main`, whatever was changed.
 
 **Starting the checks for a newcomer.** GitHub holds them back until somebody says yes. Read the whole change
 first (step 3 below). Say yes when `tools/pr-class.py` prints "may be started: yes" and nothing in the change looks

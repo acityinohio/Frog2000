@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: MIT
  *
  * cart.c: checks ../cart.c with made-up cartridges: files, chips and their repeats, bank registers, countries, battery
- * memory, EEPROM, odd boards, the boards of Master System and Game Gear, and that no file and no state can make it read or
- * write beside its memory.  Returns 1 if anything is wrong.  cart_mutants.txt has mistakes that it must find.
+ * memory, EEPROM, odd boards, the boards of Master System and Game Gear, and that no file and no state can make it read
+ * or write beside its memory.  If libretro.h is there, also ../libretro.c: colours, times, buttons, save memory,
+ * states, and what it says to a file that it does not take; the machine is played by a few lines here.  Returns 1 if
+ * anything is wrong.  cart_mutants.txt has mistakes that it must find.
  *
- *   cc -std=gnu11 -O2 -Wall -Wextra -I.. -o cart cart.c && ./cart [HOW MANY RANDOM FILES]
- *   cc -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover -I.. -o cart cart.c && ./cart
- *   both once more with -DSAVE_PACKED=0: the other kind of save file
+ *   L=../../../build/in/deps/libretro-common/include
+ *   cc -std=gnu11 -O2 -Wall -Wextra -I.. -I$L -o cart cart.c && ./cart [HOW MANY RANDOM FILES]
+ *   cc -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover -I.. -I$L -o cart cart.c && ./cart
  *   ./cart GAME...    says what cart.c thinks of these files
  *
- * Written from: ../facts/cartridges.md; the number of the fact stands with each check, and the expected values are worked
- * out by hand from it.  No source of an emulator was read for it.
+ * Written from: ../facts/cartridges.md; the number of the fact stands with each check, and the expected values are
+ * worked out by hand from it.  No source of an emulator was read for it.
  */
 #include <stdarg.h>
 #include <stddef.h>
@@ -18,6 +20,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../cart.c"
+#if __has_include("libretro.h")
+#define INTERFACE
+#define show show_picture		/* names that both have */
+#define room its_room
+#include "../libretro.c"
+#undef show
+#undef room
+#endif
 
 md_t md;
 
@@ -145,7 +155,8 @@ static unsigned made_word(uint32_t at) { return (unsigned)made(at) << 8 | made(a
 static void shows(uint32_t a, uint32_t at)
 {
 	for (uint32_t i = 0; i < 0x20; i += 2)
-		check(cart_read(a + i) == made_word(at + i), "%06x shows %04x and not the program at %06x", a + i, cart_read(a + i),
+		check(cart_read(a + i) == made_word(at + i), "%06x shows %04x and not the program at %06x", a + i,
+		      cart_read(a + i),
 		      at + i);
 }
 static void shows_bus(uint32_t a) { check(cart_read(a) == 0x5aa5, "%06x answers with %04x", a, cart_read(a)); }
@@ -190,7 +201,8 @@ static void as_made(uint32_t size, const char *what)
 	for (uint32_t i = 0x200; i < size; i += 2)
 		bad += cart.rom[i / 2] != made_word(i);
 	check(!bad, "%s: %u words differ", what, bad);
-	check(cart_read(0x100) == ('S' << 8 | 'E') || cart_read(0x100) == ' ' << 8 || cart_read(0x100) == made_word(0x100),
+	check(cart_read(0x100) == ('S' << 8 | 'E') || cart_read(0x100) == ' ' << 8 ||
+	      cart_read(0x100) == made_word(0x100),
 	      "%s: the head", what);
 }
 
@@ -268,6 +280,26 @@ static void files(void)
 	genesis(0x20000);
 	put(0x120, "VIRTUA RACING");
 	check(load(GENESIS) && strstr(load(GENESIS), "SVP"), "SVP (6.6), name in Japan");
+	/* fact 1.8 */
+	for (unsigned k = 0; k < 6; k++) {
+		static const struct { const char *what; uint32_t end, at; unsigned times; int cut; } c[] = {
+			{ "256 KiB of 512 are missing", 0x7ffff, 0x5ff00, 16, 1 },
+			{ "the head is right", 0x3ffff, 0x5ff00, 16, 0 },
+			{ "the head says too much, but nobody goes there", 0x3fffff, 0x3ff00, 40, 0 },
+			{ "15 times", 0x7ffff, 0x40000, 15, 0 },
+			{ "battery memory", 0x3fffff, 0x200001, 40, 0 },
+			{ "beyond what the head says", 0x7ffff, 0x80000, 40, 0 },
+		};
+		genesis(0x40000);
+		put_long(0x1a0, 0);
+		put_long(0x1a4, c[k].end);
+		for (unsigned i = 0; i < c[k].times; i++) {
+			put_word(0x1000 + 6 * i, i & 1 ? 0x41f9 : 0x267c);
+			put_long(0x1002 + 6 * i, c[k].at);
+		}
+		check(!!load(GENESIS) == c[k].cut, "a part is missing (1.8): %s", c[k].what);
+		check(!c[k].cut || strstr(load(GENESIS), "missing"), "and it says so");
+	}
 	new_file(0x1000200);
 	check(!!load(GENESIS), "more than 16 MiB were loaded");
 	new_file(0x500000);
@@ -281,9 +313,11 @@ static void chips(void)
 {
 	/* size, address, byte of the program: facts 2.2, 2.3 */
 	static const uint32_t t[][3] = {
-		{ 0x20000, 0x20000, 0 }, { 0x20000, 0x3ffe0, 0x1ffe0 }, { 0x20000, 0x3fffe0, 0x1ffe0 }, { 0x20000, 0x123400, 0x3400 },
+		{ 0x20000, 0x20000, 0 }, { 0x20000, 0x3ffe0, 0x1ffe0 }, { 0x20000, 0x3fffe0, 0x1ffe0 },
+		{ 0x20000, 0x123400, 0x3400 },
 		{ 0x80000, 0x80200, 0x200 }, { 0x80000, 0x3fffe0, 0x7ffe0 },
-		{ 0xa0000, 0x9ff00, 0x9ff00 }, { 0xa0000, 0xa0200, 0x80200 }, { 0xa0000, 0xe0200, 0x80200 }, { 0xa0000, 0x100200, 0x200 },
+		{ 0xa0000, 0x9ff00, 0x9ff00 }, { 0xa0000, 0xa0200, 0x80200 }, { 0xa0000, 0xe0200, 0x80200 },
+		{ 0xa0000, 0x100200, 0x200 },
 		{ 0xc0000, 0xc0200, 0x80200 }, { 0xc0000, 0x1fff00, 0xbff00 },
 		{ 0x100000, 0x200200, 0x200 }, { 0x100000, 0x3fff00, 0xfff00 },
 		{ 0x140000, 0x140200, 0x100200 }, { 0x140000, 0x1c0200, 0x100200 }, { 0x140000, 0x340200, 0x100200 },
@@ -300,7 +334,8 @@ static void chips(void)
 			genesis(t[i][0]);
 			play();
 			is("size", cart.size, t[i][0]);
-			check(cart.mask + 1 >= cart.size && cart.mask / 2 + 1 < cart.size, "mask %x for %x", cart.mask, cart.size);
+			check(cart.mask + 1 >= cart.size && cart.mask / 2 + 1 < cart.size, "mask %x for %x", cart.mask,
+			      cart.size);
 			is("nothing but program", cart.plain, t[i][0]);
 			is("no battery memory", cart.sram_size, 0);
 			for (uint32_t a = 0x200; a < cart.size; a += 0x3ff0)
@@ -368,18 +403,23 @@ static void head(void)
 {
 	/* 1F0-1F2, overseas, 50 Hz: facts 3.4 to 3.7 */
 	static const struct { const char *text; uint8_t overseas, pal; } t[] = {
-		{ "JUE", 1, 0 }, { "J  ", 0, 0 }, { "U  ", 1, 0 }, { "E  ", 1, 1 }, { "JE ", 0, 0 }, { "JU ", 1, 0 }, { "UE ", 1, 0 },
+		{ "JUE", 1, 0 }, { "J  ", 0, 0 }, { "U  ", 1, 0 }, { "E  ", 1, 1 }, { "JE ", 0, 0 }, { "JU ", 1, 0 },
+		{ "UE ", 1, 0 },
 		{ " U ", 1, 0 }, { "  E", 1, 1 }, { "J E", 0, 0 }, { "  J", 0, 0 }, { "e  ", 1, 1 }, { "j  ", 0, 0 },
-		{ "1  ", 0, 0 }, { "2  ", 0, 1 }, { "3  ", 0, 0 }, { "4  ", 1, 0 }, { "5  ", 1, 0 }, { "8  ", 1, 1 }, { "9  ", 0, 0 },
-		{ "A  ", 1, 1 }, { "B  ", 0, 0 }, { "C  ", 1, 0 }, { "D  ", 1, 0 }, { "F  ", 1, 0 }, { "0  ", 1, 0 }, { "   ", 1, 0 },
-		{ "\0\0\0", 1, 0 }, { "\xff\xff\xff", 1, 0 }, { "a  ", 1, 1 }, { "K  ", 1, 0 }, { "AE ", 1, 1 }, { "E4 ", 1, 1 }, { "JA ", 0, 0 },
+		{ "1  ", 0, 0 }, { "2  ", 0, 1 }, { "3  ", 0, 0 }, { "4  ", 1, 0 }, { "5  ", 1, 0 }, { "8  ", 1, 1 },
+		{ "9  ", 0, 0 },
+		{ "A  ", 1, 1 }, { "B  ", 0, 0 }, { "C  ", 1, 0 }, { "D  ", 1, 0 }, { "F  ", 1, 0 }, { "0  ", 1, 0 },
+		{ "   ", 1, 0 },
+		{ "\0\0\0", 1, 0 }, { "\xff\xff\xff", 1, 0 }, { "a  ", 1, 1 }, { "K  ", 1, 0 }, { "AE ", 1, 1 },
+		{ "E4 ", 1, 1 }, { "JA ", 0, 0 },
 	};
 
 	for (unsigned i = 0; i < sizeof(t) / sizeof(*t); i++) {
 		genesis(0x20000);
 		memcpy(file + 0x1f0, t[i].text, 3);
 		play();
-		check(cart.overseas == t[i].overseas && cart.pal == t[i].pal, "country %.3s: overseas %u, 50 Hz %u", t[i].text, cart.overseas,
+		check(cart.overseas == t[i].overseas && cart.pal == t[i].pal, "country %.3s: overseas %u, 50 Hz %u",
+		      t[i].text, cart.overseas,
 		      cart.pal);
 	}
 	genesis(0x20000);
@@ -423,64 +463,61 @@ static void head(void)
 
 static void memory(void)
 {
-	/* kind, first, last address: lanes, bytes, battery: facts 4.1 to 4.3 */
-	static const struct { uint32_t kind, from, to, lanes, size, battery; } t[] = {
-		{ 0xf8, 0x200001, 0x203fff, 1, 0x2000, 1 }, { 0xf8, 0x200000, 0x20ffff, 1, 0x8000, 1 },
-		{ 0xf8, 0x200001, 0x2003ff, 1, 0x200, 1 }, { 0xf0, 0x200000, 0x203ffe, 2, 0x2000, 1 },
-		{ 0xe0, 0x200000, 0x203fff, 3, 0x4000, 1 }, { 0xe0, 0x200000, 0x20ffff, 3, 0x10000, 1 },
-		{ 0xb8, 0x200001, 0x203fff, 1, 0x2000, 0 }, { 0xb0, 0x200000, 0x203ffe, 2, 0x2000, 0 },
-		{ 0xa0, 0x200000, 0x203fff, 3, 0x4000, 0 }, { 0xf8, 0x300001, 0x303fff, 1, 0x2000, 1 },
-		{ 0xf8, 0x200001, 0x21ffff, 1, 0x10000, 1 },
+	/* kind, first, last address: lanes, bytes in the file: facts 4.1 to 4.3, 10.1 */
+	static const struct { uint32_t kind, from, to, lanes, size; } t[] = {
+		{ 0xf8, 0x200001, 0x203fff, 1, 0x4000 }, { 0xf8, 0x200000, 0x20ffff, 1, 0x10000 },
+		{ 0xf8, 0x200001, 0x2003ff, 1, 0x400 }, { 0xf0, 0x200000, 0x203ffe, 2, 0x4000 },
+		{ 0xe0, 0x200000, 0x203fff, 3, 0x4000 }, { 0xe0, 0x200000, 0x20ffff, 3, 0x10000 },
+		{ 0xb8, 0x200001, 0x203fff, 1, 0x4000 }, { 0xb0, 0x200000, 0x203ffe, 2, 0x4000 },
+		{ 0xa0, 0x200000, 0x203fff, 3, 0x4000 }, { 0xf8, 0x300001, 0x303fff, 1, 0x4000 },
 		/* fact 4.5: a kind that is none */
-		{ 0x20, 0x200001, 0x203fff, 1, 0x2000, 1 }, { 0x00, 0x200000, 0x203fff, 3, 0x4000, 1 }, { 0x98, 0x200000, 0x203fff, 3, 0x4000, 1 },
+		{ 0x20, 0x200001, 0x203fff, 1, 0x4000 }, { 0x00, 0x200000, 0x203fff, 3, 0x4000 },
+		{ 0x98, 0x200000, 0x203fff, 3, 0x4000 },
 		/* more than there is room for: the beginning of it */
-		{ 0xf8, 0x200001, 0x3fffff, 1, 0x10000, 1 }, { 0xe0, 0x200000, 0x3fffff, 3, 0x10000, 1 },
+		{ 0xf8, 0x200001, 0x21ffff, 1, 0x10000 }, { 0xf8, 0x200001, 0x3fffff, 1, 0x10000 },
+		{ 0xe0, 0x200000, 0x3fffff, 3, 0x10000 },
 		/* fact 4.5: addresses that cannot be right */
-		{ 0xf8, 0, 0, 1, 0x8000, 1 }, { 0xf8, 0x20ffff, 0x200001, 1, 0x8000, 1 }, { 0xe0, 0xff0000, 0xffffff, 3, 0x10000, 1 },
+		{ 0xf8, 0, 0, 1, 0x10000 }, { 0xf8, 0x20ffff, 0x200001, 1, 0x10000 },
+		{ 0xe0, 0xff0000, 0xffffff, 3, 0x10000 },
 	};
 
 	for (unsigned i = 0; i < sizeof(t) / sizeof(*t); i++) {
 		uint32_t from = t[i].from & ~1u, n = t[i].size, step = t[i].lanes == 3 ? 1 : 2, first = t[i].lanes == 1;
-		uint32_t gap = SAVE_PACKED ? 1 : step;	/* 10.1: in the file, from one byte of the memory to the next */
 
-		if (n * gap > SRAM_MOST)
-			n = SRAM_MOST / gap;
 		if (from < 0x200000 || t[i].from > t[i].to || from >= 0x400000)
 			from = 0x200000;
 		genesis(0x20000);
 		entry(t[i].kind, 0x20, t[i].from, t[i].to);
 		play();
-		is("bytes", cart.sram_size, n * gap);
+		is("bytes", cart.sram_size, n);
 		is("lanes", cart.sram_lanes, t[i].lanes);
-		is("battery", cart.battery, t[i].battery);
+		is("counts as with battery, whatever the head says (10.3)", cart.battery, 1);
 		is("first address", cart.sram_from, from);
-		is("last address", cart.sram_to, from + n * step - 1);
+		is("last address", cart.sram_to, from + n - 1);
 		is("the program ends below it", cart.plain, 0x20000);
 		is("a new one is full of FF (4.9)", md.sram[n - 1], 0xff);
 		/* one after the other as bytes, without the switch (4.8) */
-		for (uint32_t k = 0; k < n; k++) {
-			uint32_t a = from + first + k * step;
+		for (uint32_t k = first; k < n; k += step)
+			cart_write((from + k) & ~1u, (uint16_t)((k * 7 + k / 251) & 0xff) * 0x101, k & 1 ? 1 : 2);
+		for (uint32_t k = first; k < n; k += step) {
+			unsigned v = (k * 7 + k / 251) & 0xff, got = cart_read((from + k) & ~1u);
 
-			cart_write(a & ~1u, (uint16_t)((k * 7 + k / 251) & 0xff) * 0x101, a & 1 ? 1 : 2);
-		}
-		for (uint32_t k = 0; k < n; k++) {
-			uint32_t a = from + first + k * step;
-			unsigned v = (k * 7 + k / 251) & 0xff, got = cart_read(a & ~1u);
-
-			check(md.sram[k * gap + (gap == 2 && first)] == v, "byte %x of the memory in the file (10.1)", k);
-			check(gap == 1 || md.sram[k * gap + !first] == 0xff, "beside byte %x in the file (10.1)", k);
-			check((a & 1 ? got & 0xff : got >> 8) == v, "address %x", a);
-			if (step == 2)
-				check((a & 1 ? got >> 8 : got & 0xff) == (a & 1 ? 0x5au : 0xa5u), "the other half at %x (4.10)", a);
+			check(md.sram[k] == v, "byte %x of the file (10.1)", k);
+			check((k & 1 ? got & 0xff : got >> 8) == v, "address %x", from + k);
+			if (step == 2) {
+				check(md.sram[k ^ 1] == 0xff, "beside byte %x of the file (10.1)", k);
+				check((k & 1 ? got >> 8 : got & 0xff) == (k & 1 ? 0x5au : 0xa5u),
+				      "the other half at %x (4.10)", from + k);
+			}
 		}
 		cart_power();
-		is("power on leaves it (4.9)", md.sram[gap + (gap == 2 && first)], 7);
+		is("power on leaves it (4.9)", md.sram[first + step], (first + step) * 7);
 		cart_write(from, 0x1234, 3);		/* a word */
 		is("a word", cart_read(from), t[i].lanes == 3 ? 0x1234 : t[i].lanes == 1 ? 0x5a34 : 0x12a5);
 		cart_write(from, 0xabcd, t[i].lanes == 1 ? 2 : 1);	/* a byte on the other side */
 		is("a byte beside it", cart_read(from), t[i].lanes == 3 ? 0x12cd : t[i].lanes == 1 ? 0x5a34 : 0x12a5);
-		if (from + n * step + 0x200 < 0x300000 && t[i].to == from + n * step - 1)
-			shows(from + n * step + 0x200, (from + n * step + 0x200) & 0x1ffff);
+		if (from + n + 0x200 < 0x300000 && (t[i].to | 1) == from + n - 1)
+			shows(from + n + 0x200, (from + n + 0x200) & 0x1ffff);
 	}
 	group("battery memory: entries (4.1-4.5, 4.9, 4.10)");
 
@@ -504,7 +541,7 @@ static void memory(void)
 	is("3 MiB: only program", cart.plain, 0x200000);
 	shows(0x200200, 0x200200);			/* at the start it is off */
 	cart_write(0x200200, 0x77, 1);
-	is("nothing is written while it is off", md.sram[SAVE_PACKED ? 0x100 : 0x201], 0xff);
+	is("nothing is written while it is off", md.sram[0x201], 0xff);
 	cart_port(0xa130f1, 1);
 	is("on", cart_read(0x200200), 0x5aff);
 	cart_write(0x200200, 0x77, 1);
@@ -540,26 +577,40 @@ static void memory(void)
 
 	/* fact 4.6: no entry, but the program names it */
 	{
-		static const struct { const char *what; uint16_t op[4]; int finds; } p[] = {
-			{ "LEA 200001,A0", { 0x41f9, 0x0020, 0x0001 }, 1 }, { "LEA 200000,A7", { 0x4ff9, 0x0020, 0x0000 }, 1 },
-			{ "LEA 20FFFF,A1", { 0x43f9, 0x0020, 0xffff }, 1 }, { "MOVEA.L #200001,A3", { 0x267c, 0x0020, 0x0001 }, 1 },
-			{ "MOVE.B 200001,D5", { 0x1a39, 0x0020, 0x0001 }, 1 }, { "MOVE.B D1,200001", { 0x13c1, 0x0020, 0x0001 }, 1 },
-			{ "MOVE.B -(A7),200001", { 0x13e7, 0x0020, 0x0001 }, 1 }, { "MOVE.B #5,200001", { 0x13fc, 0x0005, 0x0020, 0x0001 }, 1 },
-			{ "MOVE.B #20,FFxxxx", { 0x13fc, 0x0020, 0x00ff, 0x1234 }, 0 }, { "LEA 210000,A0", { 0x41f9, 0x0021, 0x0000 }, 0 },
-			{ "LEA 1FFFFF,A0", { 0x41f9, 0x001f, 0xffff }, 0 }, { "a table", { 0x0000, 0x0020, 0x0001 }, 0 },
-			{ "MOVE.B #1,A130F1", { 0x13fc, 0x0001, 0x00a1, 0x30f1 }, 1 }, { "a pointer to A130F0", { 0x0000, 0x00a1, 0x30f0 }, 1 },
-			{ "A130F3", { 0x0000, 0x00a1, 0x30f3 }, 0 }, { "MOVE.B 20(A1),200000", { 0x13e9, 0x0020, 0x0000 }, 0 },
+		/* finds: when it is there so often */
+		static const struct { const char *what; uint16_t op[4]; unsigned finds; } p[] = {
+			{ "LEA 200001,A0", { 0x41f9, 0x0020, 0x0001 }, 1 },
+			{ "LEA 200000,A7", { 0x4ff9, 0x0020, 0x0000 }, 1 },
+			{ "LEA 20FFFF,A1", { 0x43f9, 0x0020, 0xffff }, 1 },
+			{ "MOVEA.L #200001,A3", { 0x267c, 0x0020, 0x0001 }, 1 },
+			{ "MOVE.B 200001,D5", { 0x1a39, 0x0020, 0x0001 }, 3 },
+			{ "MOVE.B D1,200001", { 0x13c1, 0x0020, 0x0001 }, 3 },
+			{ "MOVE.B -(A7),200001", { 0x13e7, 0x0020, 0x0001 }, 3 },
+			{ "MOVE.B #5,200001", { 0x13fc, 0x0005, 0x0020, 0x0001 }, 3 },
+			{ "MOVE.B #20,FFxxxx", { 0x13fc, 0x0020, 0x00ff, 0x1234 }, 0 },
+			{ "LEA 210000,A0", { 0x41f9, 0x0021, 0x0000 }, 0 },
+			{ "LEA 1FFFFF,A0", { 0x41f9, 0x001f, 0xffff }, 0 },
+			{ "a table", { 0x0000, 0x0020, 0x0001 }, 0 },
+			{ "MOVE.B #1,A130F1", { 0x13fc, 0x0001, 0x00a1, 0x30f1 }, 1 },
+			{ "a pointer to A130F0", { 0x0000, 0x00a1, 0x30f0 }, 1 },
+			{ "A130F3", { 0x0000, 0x00a1, 0x30f3 }, 0 },
+			{ "MOVE.B 20(A1),200000", { 0x13e9, 0x0020, 0x0000 }, 0 },
 		};
+		/* one LEA is enough, but MOVE.B has to be there three times */
 		for (unsigned i = 0; i < sizeof(p) / sizeof(*p); i++)
-			for (unsigned at = 0x200; at < 0x20000; at += 0x1fdf8) {	/* the first and the last place */
+			for (unsigned n = 1; n < 5; n++) {
+				int found = p[i].finds && n >= p[i].finds;
+
+				/* the last places and, for one alone, the first one, too */
 				genesis(0x20000);
-				for (unsigned k = 0; k < 4; k++)
-					put_word(at + 2 * k, p[i].op[k]);
+				for (unsigned k = 0; k < 4 * n; k++)
+					put_word((n == 1 && i & 1 ? 0x200 : 0x20000 - 8 * n) + 2 * k, p[i].op[k & 3]);
 				play();
-				check(cart.sram_size == (p[i].finds ? 0x10000u : 0), "%s at %x: %x bytes", p[i].what, at, cart.sram_size);
-				check(cart.battery == p[i].finds, "%s: battery %u", p[i].what, cart.battery);
+				check(cart.sram_size == (found ? 0x10000u : 0), "%u times %s: %x bytes", n, p[i].what,
+				      cart.sram_size);
+				check(cart.battery == found, "%s: battery %u", p[i].what, cart.battery);
 				check(!cart.switched, "%s: a switch", p[i].what);
-				if (p[i].finds) {
+				if (found) {
 					cart_write(0x200000, 0x1234, 3);
 					is("both halves", cart_read(0x200000), 0x1234);
 				}
@@ -596,12 +647,14 @@ static void sda(unsigned v)
 {
 	line_sda = v;
 	/* the wires of one byte are written together */
-	cart_write(w->sda_at, (uint16_t)((v ? w->sda : 0) | (w->lane_scl == w->lane_sda && line_scl ? w->scl : 0)), w->lane_sda);
+	cart_write(w->sda_at, (uint16_t)((v ? w->sda : 0) | (w->lane_scl == w->lane_sda && line_scl ? w->scl : 0)),
+		   w->lane_sda);
 }
 static void scl(unsigned v)
 {
 	line_scl = v;
-	cart_write(w->scl_at, (uint16_t)((v ? w->scl : 0) | (w->lane_scl == w->lane_sda && line_sda ? w->sda : 0)), w->lane_scl);
+	cart_write(w->scl_at, (uint16_t)((v ? w->scl : 0) | (w->lane_scl == w->lane_sda && line_sda ? w->sda : 0)),
+		   w->lane_scl);
 }
 static unsigned in(void) { return !!(cart_read(w->read_at) & w->out); }
 static void start(void) { sda(1); scl(1); sda(0); scl(0); }
@@ -748,7 +801,12 @@ static void use_eeprom(const char *name, const board_wires *wire, unsigned width
 
 static void eeprom(void)
 {
-	static const struct { const char *name, *number; uint32_t from, to, size; unsigned width, bytes, page; const board_wires *wire; } t[] = {
+	static const struct {
+		const char *name, *number;
+		uint32_t from, to, size;
+		unsigned width, bytes, page;
+		const board_wires *wire;
+	} t[] = {
 		{ "NBA Jam", "GM T-081326-00", 0x200001, 0x200001, 0x200000, 8, 0x100, 4, &w_nba_low },
 		{ "NBA Jam, even bytes", "GM T-081326-01", 0x200001, 0x200001, 0x200000, 8, 0x100, 4, &w_nba_high },
 		{ "NBA Jam (J), words", "GM T-81033 -00", 0x200001, 0x200001, 0x200000, 8, 0x100, 4, &w_nba_word },
@@ -763,7 +821,8 @@ static void eeprom(void)
 		{ "Evander Holyfield", "GM MK-1215 -00", 0x200001, 0x200001, 0x100000, 7, 0x80, 4, &w_sega },
 		{ "Greatest Heavyweights", "GM MK-1228 -00", 0x200001, 0x200001, 0x200000, 7, 0x80, 4, &w_sega },
 		{ "Wonder Boy V", "GM G-4060  -00", 0x200001, 0x200001, 0xc0000, 7, 0x80, 4, &w_sega },
-		{ "nobody knows it, two addresses", "GM T-99999 -00", 0x200000, 0x200001, 0x100000, 8, 0x100, 4, &w_acclaim },
+		{ "nobody knows it, two addresses", "GM T-99999 -00", 0x200000, 0x200001, 0x100000, 8, 0x100, 4,
+		  &w_acclaim },
 		{ "Micro Machines 2", "GM T-120096-50", 0, 0, 0x100000, 8, 0x400, 16, &w_codemasters },
 		{ "Micro Machines Military", "168B", 0, 0, 0x100000, 8, 0x400, 16, &w_codemasters },
 		{ "Micro Machines Military", "CEE0", 0, 0, 0x100000, 8, 0x400, 16, &w_codemasters },
@@ -782,7 +841,8 @@ static void eeprom(void)
 		play();
 		if (i == 15)				/* fact 5.12 */
 			for (unsigned k = 0; k < 0x400; k++)
-				check(md.sram[k] == (uint8_t)"PETETEST01234567"[k & 15], "Micro Machines 2: byte %x of a new one", k);
+				check(md.sram[k] == (uint8_t)"PETETEST01234567"[k & 15],
+				      "Micro Machines 2: byte %x of a new one", k);
 		else
 			is("a new one (4.9)", md.sram[0], 0xff);
 		use_eeprom(t[i].name, t[i].wire, t[i].width, t[i].bytes, t[i].page);
@@ -808,7 +868,7 @@ static void eeprom(void)
 	put(0x180, "GM T-50396 -00");
 	entry(0xf8, 0x20, 0x200001, 0x203fff);
 	play();
-	is("battery memory goes before the list", cart.sram_size, SAVE_PACKED ? 0x2000 : 0x4000);
+	is("battery memory goes before the list", cart.sram_size, 0x4000);
 	genesis(0x300000);				/* a sum counts only for the size of those games */
 	put_word(0x18e, 0x168b);
 	play();
@@ -895,7 +955,7 @@ static void odd(void)
 	put_long(0x2001b4, 0x200001);
 	put_long(0x2001b8, 0x2003ff);
 	play();
-	is("with Sonic 3: 512 bytes", cart.sram_size, SAVE_PACKED ? 0x200 : 0x400);
+	is("with Sonic 3: 512 bytes, each second one", cart.sram_size, 0x400);
 	is("with Sonic 3: battery", cart.battery, 1);
 	is("its head is seen", cart_read(0x200100), 'S' << 8 | 'E');
 	shows(0x200200, 0x200200);
@@ -905,7 +965,7 @@ static void odd(void)
 	shows(0x200400, 0x200400);
 	shows(0x300200, 0x300200);
 	cart_write(0x200000, 0x42, 1);
-	is("written", md.sram[!SAVE_PACKED], 0x42);
+	is("written", md.sram[1], 0x42);
 
 	/* fact 6.5: with Sonic 2 and the extra ROM */
 	genesis(0x340000);
@@ -1223,7 +1283,8 @@ static void small_boards(void)
 	/* facts 7.2 to 7.4 */
 	{
 		static const struct { unsigned machine, digit, overseas; } h[] = {
-			{ MASTER_SYSTEM, 3, 0 }, { MASTER_SYSTEM, 4, 1 }, { GAME_GEAR, 5, 0 }, { GAME_GEAR, 6, 1 }, { GAME_GEAR, 7, 1 },
+			{ MASTER_SYSTEM, 3, 0 }, { MASTER_SYSTEM, 4, 1 }, { GAME_GEAR, 5, 0 }, { GAME_GEAR, 6, 1 },
+			{ GAME_GEAR, 7, 1 },
 		};
 		static const uint32_t places[] = { 0x7ff0, 0x3ff0, 0x1ff0 };
 
@@ -1232,14 +1293,23 @@ static void small_boards(void)
 				small(k == 0 ? 0x20000 : k == 1 ? 0x4000 : 0x2000);
 				put(places[k], "TMR SEGA");
 				file[places[k] + 15] = (uint8_t)(h[i].digit << 4 | 0xc);
-				check(!load(h[i].machine) && cart.overseas == h[i].overseas, "digit %u at %x", h[i].digit, places[k]);
+				check(!load(h[i].machine) && cart.overseas == h[i].overseas, "digit %u at %x",
+				      h[i].digit, places[k]);
 				is("60 Hz (7.6)", cart.pal, 0);
+				is("first picture chip: head of Japan (sms.md 7.14)", cart.first_chip, h[i].digit == 3);
 			}
 		small(0x20000);
 		load(MASTER_SYSTEM);
 		is("Master System without a head: Japan", cart.overseas, 0);
+		is("128 KB without a head: first picture chip", cart.first_chip, 1);
+		small(0x10000);
+		load(MASTER_SYSTEM);
+		is("64 KB without a head: Japan, too", cart.overseas, 0);
+		is("64 KB without a head: any picture chip", cart.first_chip, 0);
+		small(0x20000);
 		load(GAME_GEAR);
 		is("Game Gear without a head: overseas", cart.overseas, 1);
+		is("Game Gear: never the first picture chip", cart.first_chip, 0);
 		is("machine", cart.machine, GAME_GEAR);
 	}
 	group("small machines: head (7.2-7.4)");
@@ -1272,12 +1342,17 @@ static uint32_t rest_of_md(void)
 }
 static void anything(unsigned n)
 {
-	static const uint32_t sizes[] = { 0x200, 0x201, 0x3ff, 0x400, 0x401, 0x600, 0x2000, 0x2200, 0x4000, 0x4200, 0x8000, 0x8200, 0xc000, 0xc001,
-		0x10000, 0x20000, 0x7ffff, 0x80000, 0x80001, 0x80200, 0xfffff, 0x100001, 0x17ffff, 0x200000, 0x200200, 0x240001, 0x300001,
+	static const uint32_t sizes[] = { 0x200, 0x201, 0x3ff, 0x400, 0x401, 0x600, 0x2000, 0x2200, 0x4000, 0x4200,
+		0x8000, 0x8200, 0xc000, 0xc001, 0x10000, 0x20000, 0x7ffff, 0x80000, 0x80001, 0x80200, 0xfffff,
+		0x100001, 0x17ffff, 0x200000, 0x200200,
+		0x240001, 0x300001,
 		0x340000, 0x3fffff, 0x400000, 0x400200, 0x400001, 0x500000 };
-	static const char *const words[] = { "SEGA", " SEGA", "SEGA SSF", "RA", "TMR SEGA", "SONIC & KNUCKLES", "GM T-81406 -00", "GM T-120096-50",
-		"GM T-50396 -00", "GM T-81576 -00", "\x32\xff\xff", "\x32\x01\x00\x32\x02\x00\x32\x03", "\x32\xfc\xff" };
-	static const uint32_t spots[] = { 0x100, 0x180, 0x1b0, 0x150, 0x300, 0x7ff0, 0x3ff0, 0x1ff0, 0x2001b0, 0x80, 0x2080 };
+	static const char *const words[] = { "SEGA", " SEGA", "SEGA SSF", "RA", "TMR SEGA", "SONIC & KNUCKLES",
+		"GM T-81406 -00", "GM T-120096-50", "GM T-50396 -00", "GM T-81576 -00", "\x32\xff\xff",
+		"\x32\x01\x00\x32\x02\x00\x32\x03",
+		"\x32\xfc\xff" };
+	static const uint32_t spots[] = { 0x100, 0x180, 0x1b0, 0x150, 0x300, 0x7ff0, 0x3ff0, 0x1ff0, 0x2001b0, 0x80,
+		0x2080 };
 	static const uint8_t kinds[] = { 0xe8, 0xf8, 0xe0, 0xf0, 0xb8 };
 	unsigned loaded = 0;
 
@@ -1299,7 +1374,8 @@ static void anything(unsigned n)
 		if (size >= 0x200 && dice() % 4) {
 			put_long(4, dice() & (dice() & 1 ? 0x3ffffe : 0xffffffff));
 			if (dice() & 1)
-				entry(kinds[dice() % 5], dice() & 1 ? 0x20 : 0x40, dice() % 2 ? 0x200001 : dice() & 0xffffff,
+				entry(kinds[dice() % 5], dice() & 1 ? 0x20 : 0x40,
+				      dice() % 2 ? 0x200001 : dice() & 0xffffff,
 				      dice() % 3 ? 0x200001 + (dice() & 0x1ffff) : dice());
 		}
 		if (load(machine)) {
@@ -1308,7 +1384,8 @@ static void anything(unsigned n)
 		}
 		loaded++;
 		check(cart.sram_size <= SRAM_MOST, "%x bytes of battery memory", cart.sram_size);
-		check(cart.size >= 0x2000 && cart.size - 1 <= cart.mask && !(cart.mask & (cart.mask + 1)), "size %x, mask %x", cart.size, cart.mask);
+		check(cart.size >= 0x2000 && cart.size - 1 <= cart.mask && !(cart.mask & (cart.mask + 1)),
+		      "size %x, mask %x", cart.size, cart.mask);
 		check(cart.plain <= cart.size && cart.plain <= 0x400000, "plain %x, size %x", cart.plain, cart.size);
 		/* a state from somebody else can have anything in it */
 		if (seed & 1)
@@ -1342,6 +1419,222 @@ static void anything(unsigned n)
 	group("anything at all");
 }
 
+/* ---------------------------------------------------------------- the interface: libretro.c */
+
+#ifdef INTERFACE
+uint16_t md_picture[LINES_MOST][320], md_width, md_lines;
+uint8_t md_blind;
+int16_t md_sound[SOUND_MOST][2];
+unsigned md_sounds;
+static int damaged;			/* what md_fits() says */
+static unsigned loaded_md, loaded_small, resets;
+
+void md_power(void) { memset(&md, 0, offsetof(md_t, sram)); cart_power(); }
+void md_reset(void) { resets++; }
+int md_fits(const void *state) { (void)state; return !damaged; }
+void vdp_loaded(void) { loaded_md++; }
+void vdp4_loaded(void) { loaded_small++; }
+/* counts, and shows all codes: red in line 0, green in line 1, blue in line 2 */
+void md_frame(void)
+{
+	md.clock++;
+	md_width = cart.machine == GAME_GEAR ? 160 : 256;
+	md_lines = 224;
+	for (unsigned x = 0; x < 16; x++)
+		for (unsigned y = 0; y < 3; y++)
+			md_picture[y][x] = (uint16_t)(x << 4 * y);
+	md_sounds = 888;
+	for (int i = 0; i < 888; i++)
+		md_sound[i][0] = md_sound[i][1] = (int16_t)i;
+}
+
+static char said[100];
+static int enabled = 3, format = -1;
+static unsigned down[2], polled, shown, heard, heard_wrong, most_at_once, row;
+static uint16_t dots[3][16];
+static bool ask(unsigned c, void *d)
+{
+	switch (c) {
+	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: format = *(const enum retro_pixel_format *)d; return true;
+	case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE: *(int *)d = enabled; return true;
+	case RETRO_ENVIRONMENT_SET_MESSAGE:
+		snprintf(said, sizeof(said), "%s", ((const struct retro_message *)d)->msg);
+		return false;
+	default: return false;
+	}
+}
+static void look(const void *d, unsigned x, unsigned y, size_t bytes)
+{
+	shown++;
+	row = x;
+	for (unsigned i = 0; i < 3 && i < y; i++)
+		memcpy(dots[i], (const uint8_t *)d + i * bytes, sizeof(dots[i]));
+}
+static size_t listen(const int16_t *d, size_t n)
+{
+	n = n < most_at_once ? n : most_at_once;
+	for (size_t i = 0; i < n; i++)
+		heard_wrong += d[2 * i] != (int16_t)((heard + i) % 888);
+	heard += (unsigned)n;
+	return n;
+}
+static void ask_pads(void) { polled++; }
+static int16_t pad(unsigned port, unsigned device, unsigned i, unsigned id)
+{
+	return device == RETRO_DEVICE_JOYPAD && !i ? (int16_t)(down[port] >> id & 1) : 0;
+}
+static bool start_core(const char *name)
+{
+	struct retro_game_info g = { name, file, file_size, NULL };
+
+	said[0] = 0;
+	return retro_load_game(&g);
+}
+static int memory_there(void)
+{
+	return retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) || retro_get_memory_size(RETRO_MEMORY_SAVE_RAM);
+}
+static void refuses(const char *what, const uint8_t *state, size_t n)
+{
+	static md_t before;
+
+	before = md;
+	check(!retro_unserialize(state, n), "a state is taken: %s", what);
+	check(!memcmp(&before, &md, sizeof(md)), "and something has changed: %s", what);
+}
+
+static void interface(void)
+{
+	/* vdp.md 11.7, the 15 steps of 255 in 31 and in 63 parts, rounded; step 15 does not come.  Small machines: even
+	 * steps */
+	static const uint8_t in_31[2][16] = { { 0, 4, 6, 9, 11, 12, 14, 16, 18, 19, 21, 23, 25, 28, 31, 31 },
+		{ 0, 2, 4, 6, 8, 10, 12, 14, 17, 19, 21, 23, 25, 27, 29, 31 } };
+	static const uint8_t in_63[2][16] = { { 0, 7, 13, 17, 21, 25, 29, 32, 36, 39, 42, 46, 51, 56, 63, 63 },
+		{ 0, 4, 8, 13, 17, 21, 25, 29, 34, 38, 42, 46, 50, 55, 59, 63 } };
+	/* fps and rate: 53,693,175 / (3420 x 262) and / 1008; 53,203,424 / (3420 x 313) and / 1008 */
+	static const struct { const char *name, *country; unsigned machine, fps, rate, w, h, region; } m[] = {
+		{ "a.gen", "JUE", GENESIS, 59922, 53267, 320, 224, RETRO_REGION_NTSC },
+		{ "a.sms/c.md", "E  ", GENESIS, 49701, 52781, 320, 224, RETRO_REGION_PAL },
+		{ "a.b/c.SMS", "", MASTER_SYSTEM, 59922, 53267, 256, 192, RETRO_REGION_NTSC },
+		{ "a.gg", "", GAME_GEAR, 59922, 53267, 160, 144, RETRO_REGION_NTSC },
+	};
+	/* padmap.h: Y B A are A B C; the pad with six buttons has X Y Z above them, on L X R; Select is Mode */
+	static const uint16_t keys[12] = { PAD_B, PAD_A, PAD_MODE, PAD_START, PAD_UP, PAD_DOWN, PAD_LEFT, PAD_RIGHT,
+		PAD_C, PAD_Y, PAD_X, PAD_Z };
+	static const char *const other[4] = { "something else", "another version", "another size", "another game" };
+	struct retro_system_info info;
+	struct retro_system_av_info av;
+	uint8_t *state;
+	size_t n;
+
+	retro_set_environment(ask);
+	retro_set_video_refresh(look);
+	retro_set_audio_sample_batch(listen);
+	retro_set_input_poll(ask_pads);
+	retro_set_input_state(pad);
+	retro_get_system_info(&info);
+	is("the file comes as memory", info.need_fullpath, 0);
+	check(!memory_there(), "memory without a game");
+	is("no state without a game", retro_serialize_size(), 0);
+	for (unsigned i = 0; i < 4; i++) {
+		if (m[i].machine == GENESIS) {
+			genesis(0x20000);
+			put(0x1f0, m[i].country);
+		} else
+			small(0x20000);
+		check(start_core(m[i].name), "%s: %s", m[i].name, said);
+		is("machine", cart.machine, m[i].machine);
+		retro_get_system_av_info(&av);
+		is("pictures in 1000 seconds", (unsigned long)(av.timing.fps * 1000), m[i].fps);
+		is("samples in a second", (unsigned long)av.timing.sample_rate, m[i].rate);
+		is("width", av.geometry.base_width, m[i].w);
+		is("height", av.geometry.base_height, m[i].h);
+		is("the most", av.geometry.max_width * 1000 + av.geometry.max_height, 320240);
+		is("region", retro_get_region(), m[i].region);
+		most_at_once = 100;			/* somebody who takes little at a time gets all of it */
+		heard = shown = polled = 0;
+		retro_run();
+		is("565", (unsigned)format, RETRO_PIXEL_FORMAT_RGB565);
+		is("sound", heard * 10 + heard_wrong, 8880);
+		is("one picture, one question", shown * 10 + polled, 11);
+		is("its width", row, m[i].machine == GAME_GEAR ? 160 : 256);
+		for (unsigned x = 0; x < 16; x++) {
+			unsigned k = m[i].machine != GENESIS;
+
+			check(dots[0][x] == in_31[k][x] << 11 && dots[1][x] == in_63[k][x] << 5 &&
+			      dots[2][x] == in_31[k][x],
+			      "%s: step %u is %04x %04x %04x", m[i].name, x, dots[0][x], dots[1][x], dots[2][x]);
+		}
+	}
+	enabled = 2;					/* nobody looks */
+	retro_run();
+	is("no picture, but sound", shown * 10000 + heard, 11776);
+	is("and the machine knows it", md_blind, 1);
+	enabled = 3;
+	for (unsigned id = 0; id < 12; id++) {
+		down[0] = 1u << id;
+		down[1] = 1u << (11 - id);
+		retro_run();
+		check(md.pressed[0] == keys[id] && md.pressed[1] == keys[11 - id], "button %u is %x", id,
+		      md.pressed[0]);
+	}
+	down[0] = down[1] = 0;
+	retro_reset();
+	is("reset", resets, 1);
+
+	/* save memory: 10.1 to 10.3 */
+	genesis(0x20000);
+	start_core("a.md");
+	check(!memory_there(), "memory that is not there");
+	entry(0xb8, 0x20, 0x200001, 0x203fff);
+	start_core("a.md");
+	check(retro_get_memory_data(RETRO_MEMORY_SAVE_RAM) == md.sram, "the save memory is somewhere else");
+	is("its size", retro_get_memory_size(RETRO_MEMORY_SAVE_RAM), 0x4000);
+	md.sram[7] = 0x77;				/* the player puts a file in, before the first picture */
+	retro_run();
+	is("it is still there", cart_read(0x200006) & 0xff, 0x77);
+
+	/* states */
+	n = retro_serialize_size();
+	is("a state holds the save memory and no more", n, 16 + offsetof(md_t, sram) + 0x4000);
+	state = malloc(n);
+	check(!retro_serialize(state, n - 1), "too little room for a state");
+	check(retro_serialize(state, n), "no state");
+	md.ram[5] = 0x1234;
+	md.sram[7] = 0x78;
+	md.sram[0x4000] = 0x79;				/* behind the memory of this cartridge */
+	md_sounds = 5;
+	loaded_md = loaded_small = 0;
+	check(retro_unserialize(state, n), "its own state is refused");
+	is("as it was", md.ram[5] << 8 | md.sram[7], 0x77);
+	is("nothing behind the save memory", md.sram[0x4000], 0x79);
+	is("the picture chip is told", loaded_md * 10 + loaded_small, 10);
+	is("no old sound", md_sounds, 0);
+	md.ram[5] = 0x4321;
+	refuses("too short", state, n - 1);
+	refuses("nearly nothing", state, 15);
+	damaged = 1;
+	refuses("damaged (md_fits)", state, n);
+	damaged = 0;
+	for (unsigned i = 0; i < 4; i++) {		/* magic, version, size, game */
+		state[4 * i] ^= 3;
+		refuses(other[i], state, n);
+		state[4 * i] ^= 3;
+	}
+	file[0x1fffe] ^= 1;
+	start_core("a.md");
+	refuses("a game with one other bit", state, n);
+	free(state);
+
+	/* files that it does not take: it says why */
+	put(0x100, "SEGA 32X        ");
+	check(!start_core("a.md") && strstr(said, "32X"), "32X: \"%s\"", said);
+	is("and nothing is left", retro_serialize_size() + (unsigned)memory_there(), 0);
+	check(!retro_load_game(NULL), "no game at all was loaded");
+	group("the interface: libretro.c");
+}
+#endif
+
 /* ---------------------------------------------------------------- */
 
 static int tell(const char *name)
@@ -1361,13 +1654,14 @@ static int tell(const char *name)
 	fclose(f);
 	why = load(dot && !strcmp(dot, ".sms") ? MASTER_SYSTEM : dot && !strcmp(dot, ".gg") ? GAME_GEAR : GENESIS);
 	printf("%s: ", name);
-	if (why)
+	if (why) {
 		printf("%s\n", why);
-	else
-		printf("size %x plain %x board %u; memory %x at %x-%x lanes %u battery %u switched %u eeprom %u wires %u jcart %u; "
-		       "overseas %u pal %u six %u\n", cart.size, cart.plain, cart.board, cart.sram_size, cart.sram_from, cart.sram_to,
-		       cart.sram_lanes, cart.battery, cart.switched, cart.eeprom, cart.wires, cart.jcart, cart.overseas, cart.pal,
-		       cart.six_buttons);
+		return 0;
+	}
+	printf("size %x plain %x board %u; memory %x at %x-%x lanes %u battery %u switched %u ", cart.size, cart.plain,
+	       cart.board, cart.sram_size, cart.sram_from, cart.sram_to, cart.sram_lanes, cart.battery, cart.switched);
+	printf("eeprom %u wires %u jcart %u; overseas %u pal %u six %u\n", cart.eeprom, cart.wires, cart.jcart,
+	       cart.overseas, cart.pal, cart.six_buttons);
 	return 0;
 }
 
@@ -1386,6 +1680,12 @@ int main(int n, char **v)
 	eeprom();
 	odd();
 	small_boards();
+#ifdef INTERFACE
+	interface();
+	retro_unload_game();
+#else
+	printf("SKIP: libretro.c, there is no libretro.h\n");
+#endif
 	anything(n > 1 ? (unsigned)atoi(v[1]) : 1500);
 	printf("%u checks, %u wrong\n", checks, wrong);
 	free(file);

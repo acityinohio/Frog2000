@@ -99,3 +99,13 @@ try sum-cut-behind-the-adding fm.c 's/v = sum(c, wire\[3\], 5);/v = sum(c, wire[
 try dac-without-the-middle fm.c 's/(FM.dac - 0x80) \* 2/FM.dac/'
 try left-and-right-exchanged fm.c 's/sides & 0x80)/sides \& 0x04)/;s/sides & 0x40)/sides \& 0x80)/;s/sides & 0x04)/sides \& 0x40)/'
 try off-after-a-reset fm.c 's/\.sides = 0xc0;/.sides = 0;/'
+
+# found only by the second chip of the test, in the middle of any program
+try lfo-volume-before-the-turning-over fm.c 's/^\tunsigned a = is_turned(o) ? (SSG_END - o->level) & SILENT : o->level;/\tunsigned a = is_turned(o) ? (SSG_END - o->level - (o->reg[FM_DR] \& 0x80 ? am : 0)) \& SILENT : o->level + (o->reg[FM_DR] \& 0x80 ? am : 0);/;s/^\tif (o->reg\[FM_DR\] & 0x80)$/\tif (0)/'
+try feedback-rounds-to-0 fm.c 's/(o->out + c->before) >> (10 - feedback)/(o->out + c->before) \/ (1 << (10 - feedback))/'
+try modulation-rounds-to-0 fm.c 's/sum(c, wire\[i - 1\], 0) >> 1 :/sum(c, wire[i - 1], 0) \/ 2 :/'
+try lfo-count-goes-on-when-off fm.c 's/^\t\tFM.lfo_count = FM.lfo_step = 0;/\t\tFM.lfo_step = 0;/'
+try lfo-speed-waits-for-the-next-turn fm.c 's/++FM.lfo_count >= samples\[FM.lfo & 7\]/++FM.lfo_count == samples[FM.lfo \& 7]/'
+try csm-in-channel-6-too fm.c 's/(n == 2 && FM.csm/(n % 3 == 2 \&\& FM.csm/'
+try timer-b-start-sets-the-sixteenth fm.c 's/^\t\tFM.b_count = FM.b;$/\t\tFM.b_count = FM.b, FM.sixteenth = 0;/'
+try step-of-the-sample-before fm.c 's/^\t\tc->op\[i\].phase = (c->op\[i\].phase + step\[i\]) & 0xfffff;//;s/^\t\tstep\[i\] = phase_step(o, pitch, c->sides & 7);/&\n\t\to->phase = (o->phase + step[i]) \& 0xfffff;/'

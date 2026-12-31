@@ -6,7 +6,8 @@
  * Written from: M68000 Family Programmer's Reference Manual, rev. 1 (PRM: formats, what each instruction does, flags);
  * M68000 8-/16-/32-Bit Microprocessors User's Manual (UM: section 6 exceptions, section 8 clocks); the tests of
  * github.com/SingleStepTests/m68000 and /680x0 (order of the bus cycles, idle clocks, the queue, flags that the manuals
- * leave undefined).  test/m68k.c runs both lists and says where they disagree.
+ * leave undefined).  Both lists were made by programs, not measured at a chip: where they disagree with each other or
+ * with a manual, the manual counts, and test/m68k.c names the place.
  * No source of an emulator was read for it.
  *
  * What the descriptions leave open, and how it is done here ("unreadable": in the scan that this was written from):

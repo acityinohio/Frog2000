@@ -13,9 +13,12 @@
  * No source of an emulator was read for it.
  *
  * What the descriptions leave open, and how it is done here:
- * - Everything counts as it is when the line is drawn.  The chip looks for the sprites two lines earlier and reads
- *   their X and pattern one line earlier (10.15, 10.16), so a change in the middle of a picture shows later there, and
- *   the first line after the display goes on has no sprites (10.21).  Here it has them.
+ * - Everything counts as it is when the line is drawn; only the horizontal scroll is as vdp.c has read it some dots
+ *   before, md.vdp.scroll (8.15).  The chip looks for the sprites two lines earlier and reads their X and pattern one
+ *   line earlier (10.15, 10.16), so a change in the middle of a picture shows later there.
+ * - The first line after the display goes on has no sprites (10.21).  Whether it was on is only looked at when a line
+ *   is drawn.  A program that switches it off and on again between two lines loses some of the cells that are fetched
+ *   there (Kabuto, disable display); here it loses none.  Mickey Mania hides sprites that way.
  * - Plane A right of a window at the left edge: up to 15 dots are wrong on the console (9.6, 9.9), how is not known.
  *   Here they are right.  Sega told programmers to hide them.
  * - Column -1 with vertical scroll by 2 cells is that of the Mega Drive 2 that Eke measured (8.14).  Others differ.
@@ -42,6 +45,7 @@
 enum { PRIORITY = 0x80, CODE = 0x0f };
 enum { EDGE = 16 };			/* dots more at each side of the line of a plane */
 enum { NORMAL, SHADOW, HIGHLIGHT };
+enum { FULL = 1, DARK = 2 };		/* md.vdp.masked: the line before used all its cells, or was not shown */
 
 /* what holds for the whole line */
 static unsigned width;			/* 256 or 320 */
@@ -78,15 +82,6 @@ static void plane_cell(uint8_t *to, uint16_t entry, unsigned v)
 		to[i] = (uint8_t)(look | dots >> 28);
 }
 
-/* the horizontal scroll of a plane in line y (8.5, 8.11, 8.12) */
-static unsigned scroll_x(unsigned which, unsigned y)
-{
-	static const uint8_t count[4] = { 0, 7, 0xf8, 0xff };	/* the bits of y that count */
-	unsigned table = (md.vdp.reg[13] & 0x3fu) << 9;		/* in words, as the addresses below */
-
-	return md.vram[table + 2 * (y & count[md.vdp.reg[11] & 3]) + which];
-}
-
 /* the vertical scroll of a plane for pair n of cells; -1 is the one that looks in at the left (8.7, 8.13, 8.14) */
 static unsigned scroll_y(unsigned which, int n)
 {
@@ -99,14 +94,14 @@ static unsigned scroll_y(unsigned which, int n)
 	return v[2 * (unsigned)n + which];
 }
 
-/* plane A (0) or B (1).  It is fetched in pairs of cells; the lower 4 bits of the scroll push all of them to the right
- * (8.13), the others choose the column that comes first */
-static void plane(uint8_t *line, unsigned which, unsigned y)
+/* plane A (0) or B (1).  It is fetched in pairs of cells; the lower 4 bits of the horizontal scroll, which vdp.c has
+ * read before, push all of them to the right (8.13), the others choose the column that comes first */
+static void plane(uint8_t *line, unsigned which)
 {
 	static const uint8_t cells[4] = { 32, 64, 32, 128 };	/* 2 is forbidden */
-	unsigned base = which ? (md.vdp.reg[4] & 7u) << 12 : (md.vdp.reg[2] & 0x38u) << 9;
+	unsigned base = which ? (md.vdp.reg[4] & 7u) << 12 : (md.vdp.reg[2] & 0x38u) << 9;	/* in words */
 	unsigned w = cells[md.vdp.reg[16] & 3], h = cells[md.vdp.reg[16] >> 4 & 3];
-	unsigned x = scroll_x(which, y);
+	unsigned x = md.vdp.scroll[which];
 	int pairs = (int)width / 16;
 	uint8_t *to = line + EDGE - 16 + (x & 15);
 
@@ -180,7 +175,7 @@ static void sprites(uint8_t *line)
 			break;
 	}
 	/* their cells, until 40 or 32 are fetched, wherever they lie (10.17) */
-	before = md.vdp.masked;				/* the last sprite had an X that is not 0 (10.19) */
+	before = md.vdp.masked & FULL;			/* the last sprite had an X that is not 0 (10.19) */
 	for (unsigned i = 0; i < n && cells; i++) {
 		const uint16_t *own = md.vdp.sat[found[i]], *entry = &md.vram[table + 4 * found[i] + 2];
 		unsigned w = (own[1] >> 10 & 3) + 1, h = (own[1] >> 8 & 3) + 1;
@@ -200,7 +195,7 @@ static void sprites(uint8_t *line)
 					    dots_of(pattern, r & ((1u << tall) - 1), *entry & 0x800), look_of(*entry));
 		}
 	}
-	md.vdp.masked = !cells && before;		/* places that are left act as X = 0 */
+	md.vdp.masked = !cells && before ? FULL : 0;	/* places that are left act as X = 0 */
 }
 
 /* a colour in 15 steps: normal 2c, shadow c, highlight c + 7 (11.7) */
@@ -256,20 +251,24 @@ void picture_line(unsigned y)
 	row = tall == 4 ? 2 * y + md.vdp.field : y;	/* 12.4 */
 	if (!y)
 		md.vdp.masked = 0;
-	if (md.vdp.reg[1] & 0x40) {			/* else no sprite is looked for (10.21), and all is backdrop (11.8) */
+	if (md.vdp.reg[1] & 0x40) {			/* else all is backdrop (11.8) */
 		memset(s, 0, sizeof(s));
-		sprites(s);
+		if (md.vdp.masked & DARK)		/* nobody has looked for the sprites of this line (10.21) */
+			md.vdp.masked = 0;
+		else
+			sprites(s);
 		if (!md_blind) {
-			plane(a, 0, y);
+			plane(a, 0);
 			window(a, y);
-			plane(b, 1, y);
-			x = width < md_width ? width : md_width;	/* the picture keeps its width, the line may change it */
+			plane(b, 1);
+			x = width < md_width ? width : md_width;	/* the picture keeps its width */
 			mix(to, x, a + EDGE, b + EDGE, s);
 			if (md.vdp.reg[0] & 0x20)	/* 11.9 */
 				for (unsigned i = 0; i < 8; i++)
 					to[i] = backdrop;
 		}
-	}
+	} else
+		md.vdp.masked = DARK;
 	if (!md_blind)
 		for (; x < md_width; x++)
 			to[x] = backdrop;

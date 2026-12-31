@@ -11,13 +11,15 @@
  *
  * The steady part.  Outputs of the PSG are never below 0, a tone lies half its volume above it on the average, and a
  * game may leave a value in the FM chip's sample channel.  The console has capacitors behind the chips that take such
- * a part away (10.27).  Here it is done, too: it would eat up the room for the loud places on one side, and give a knock
- * whenever the sound stops for a menu.  What is taken away follows the sound with 1/1024 for each sample: that cuts
- * below 8 Hz, which nobody hears.
+ * a part away (10.27).  Here it is done, too: it would eat up the room for the loud places on one side, and give a
+ * knock whenever the sound stops for a menu.  What is taken away follows the sound with 1/1024 for each sample: that
+ * cuts below 8 Hz, which nobody hears.
  *
  * What the descriptions leave open, and how it is done here:
  * - Writes take effect at the start of the sample in which they come, or for the PSG up to one step later.
  * - The filters of the consoles (they differ from one to the next) are left out.
+ * - A tone of the PSG above half the sample rate is not heard in the console.  The average leaves a weak one below it:
+ *   n = 2 at 2.7 kHz with 1/20 of its height, n = 3 at 16 kHz with 1/3.
  * - Loudness of the small machines beside the Genesis: SMALL times as loud as the PSG of the Genesis, so that all
  *   four channels just fill the 16 bits.  There is nothing beside them there that needs the room.
  */

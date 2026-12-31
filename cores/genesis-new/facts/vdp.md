@@ -186,7 +186,8 @@ there: 3.13.
 3.10. Data that is read must not be followed too soon by a new address, or the read can go wrong. Between the last
 read and the next address: more than 116 clocks of the 68000 in the picture, more than 12 in vertical blanking. Reads
 after each other need no wait. (N2) [rule] A likely reason, but only a guess: after a read the chip already fetches the
-next word.
+next word. The numbers fit this and 3.15: the longest time over two places of the picture is 100 dots of H40, with
+the slow ones of the sync 114 to 123 clocks; over one place it would be 68 at most. (13.6, 6.13) [calc]
 
 3.11. All tables but the patterns can lie anywhere their base registers allow, and can overlap. Patterns of planes and
 sprites always start at VRAM 0. (O p.79)
@@ -438,28 +439,29 @@ the number from memory) **measured**
 back. (O p.16)
 
 7.3. Register 10 holds N: the line interrupt comes after every N + 1 lines. 0: every line; 1: every second. (O p.16)
-The first one of a picture comes at the end of line N, then N + 1 lines later and so on. For N = 0 this follows from
-7.5; for other N it is [sister] (M p.18: value 94 means after the 95th line).
+The first one of a picture comes at the end of the line before N, so that a routine can change the picture from line N
+or N + 1 on (7.6), then N + 1 lines later and so on: 7.4, 7.12.
 
 7.4. How the counter works. [sister] (G p.24, 25) In blanking it is loaded with N in each line and gives no interrupt.
-In the picture it goes down by 1 in each line; if it is 0, the event comes instead and it gets N again. So a new N is
-used only after the next event, unless it is written in blanking. (also M p.18) As a program, at the end of each line L:
-[calc]
+In the picture, and in the line before it, it goes down by 1 in each line; if it is 0, the event comes instead and it
+gets N again. So a new N is used only after the next event, unless it is written in blanking. (also M p.18) As a
+program, when the V counter steps to line L: [calc from 7.12]
 
-    L in the picture (0-223, V30: 0-239):   if cnt == 0:  line interrupt, cnt = r10;   else:  cnt = cnt - 1
-    every other L:                          cnt = r10
+    L = 0-224 (V30: 0-240):   if cnt == 0:  line interrupt, cnt = r10;   else:  cnt = cnt - 1
+    every other L:            cnt = r10
 
-**The two sister manuals differ by one line.** The Game Gear also counts in the line before the picture. There the
-first event is one line earlier: with N = 11 after line 10 (G p.24). The Mark III manual has it after line N (M p.18).
-The Genesis cannot do it like the Game Gear: with N = 0 the event No. 224 would then be at the end of line 222, and the
-frame interrupt could not follow 14.7 us later (7.5). [calc, if Sega counts from the first event of a picture] Whether
-the Genesis counts in the line after the picture instead: it does (7.12).
+**The two sister manuals differ by one line.** The Game Gear has it as it is here: the first event with N = 11 is at the
+end of line 10 (G p.24). The Mark III manual has it at the end of line N: value 94 means after the 95th line (M p.18).
+For the Genesis 7.12 settles it, and games agree: Altered Beast, After Burner II, Ghouls'n Ghosts and Mortal Kombat II
+write a multiple of 8 for a change between two rows of cells, and with the count of the Mark III Burning Force shows
+stray lines. [calc, from running them here]
 
 7.5. With N = 0 the line interrupts are 63.7 us apart, and No. 224 of a V28 picture comes 14.7 us before the frame
-interrupt. (A3 part 2) So No. 224 is the end of line 223, No. 1 the end of line 0. [calc] 14.7 us are about 113 clocks
-of the 68000, 79 dots in H32 or 99 dots in H40. [calc] On the Game Gear both come at the same H position (G p.33, 34),
-so its `$F4` is not true here. A "No. 225" is named too, but there it is No. 224 taken a second time (7.8). Whether a
-true event also comes at the end of line 224 is not said.
+interrupt. (A3 part 2) So No. 224 is the one at the step of V to 224, the end of line 223. [calc] By 7.12 there is one
+at the step to 0 too: Sega's numbers are those of the lines, or do not count it. 14.7 us are about 113 clocks of the
+68000, 79 dots in H32 or 99 dots in H40. [calc] On the Game Gear both come at the same H position (G p.33, 34), so its
+`$F4` is not true here. A "No. 225" is named too, but there it is No. 224 taken a second time (7.8). A true event after
+the frame interrupt is not named, and there is none (7.12).
 
 7.6. The chip loads registers and tables for a line in about 36 clocks of the 68000 around the end of the line before.
 A routine of the line interrupt is too late for the line that is loaded just then; it changes the one after that. (O
@@ -487,11 +489,11 @@ sets it again, and then the 224th counts. (A3 part 2, solution A [?], one word u
 then asks for the other one if that still waits. (Eke, p=11687; also with both waiting) **measured** It asks only for
 sources that are switched on, so this is 7.7 without those that are off. [calc]
 
-7.12. The line counter goes down at the end of each of the lines 0 to 224 (V30: 240), both included, and is loaded
-from register 10 when it runs out and in the other lines. (Eke, p=11687, "from line 0 through $E0") **measured** So
-with N = 0 there are 225 events, the last one after the frame interrupt; No. 224 comes at the step from 223 to 224, as
-7.5 has it. [calc] [sister] The same with 193 lines: Charles MacDonald on the Master System (`sms.md`). His words
-leave room for a second reading, in which the first event is one line earlier; that one does not fit No. 224 of 7.5.
+7.12. V steps when H on the port is `$A5` in H40, and the line counter goes down one step later, "from line 0 through
+$E0" (V30: `$F0`); it is loaded from register 10 when it runs out and in the other lines. (Eke, p=11687) **measured**
+So the line is the one that V shows after its step, and the first count is at the end of line `$1FF`. [calc] With N = 0
+there are 225 events, the last one 14.7 us before the frame interrupt, as 7.5 has it. [calc] [sister] The Game Gear
+does the same (G p.24), and with 193 lines the Master System: Charles MacDonald (`sms.md`).
 
 7.13. The interrupt line of the Z80 goes down together with F, and up again a line later, whatever the Z80 does. (Eke,
 p=11687, "needs to be confirmed") **belief** It fits 15.1.
@@ -499,6 +501,12 @@ p=11687, "needs to be confirmed") **belief** It fits 15.1.
 7.14. Both flags are set whether their interrupt is switched on or not, and stay until they are taken. A flag that
 waits gives the interrupt as soon as it is switched on. (Eke, p=11687, tests 4 to 8) **measured** DISP changes nothing
 about it. (the same) **measured**
+
+7.15. The 68000 notices an interrupt that waits one instruction after the one that has switched it on. [calc] The chip
+takes the value of a register 2 dots after the write (2.9), and the 68000 looks at its interrupt inputs in the last bus
+cycle of an instruction (U figure 5-11; the scan does not show the clock). `move.w` to the control port has just one
+bus cycle after its write, 4 clocks long, and the inputs have to stand still for a while before they count: it comes too
+late. How long the way is, was measured by nobody whom we have read.
 
 ## 8. Planes and scrolling
 
@@ -571,6 +579,12 @@ here.
 line before stays. (Kabuto, disable display) **measured** VSRAM is read for each pair of cells as it is fetched, for
 40 cells also in H32, and in every line, also with DISP = 0. (Nemesis, SpritesMind "VDP internals"; he does not say
 how he knows) **belief**
+
+The horizontal scroll is the first access of a line, 47 dots before its left edge (13.6, 13.7): dot 69 after the step
+of V in H40, clock 606, and dot 53 in H32, clock 530. That is 86 or 75 clocks of the 68000, and the interrupt itself
+takes about 44 of them (general knowledge: U table 8-14 cannot be read). A word for VRAM needs two places, and when
+the routine of a line interrupt begins there is one at most until then. So what it writes to the table shows one line
+later, as Sega says it of all that is loaded for a line (7.6). [calc]
 
 8.16. Plane sizes that are not in 8.1 "will not work as expected". (Plutiedev, VDP registers) What they give: open
 (18.12).
@@ -724,7 +738,12 @@ randomly" **measured**. Tiido, in Kabuto: in H32 the old copies 64-79 from H40 a
 
 10.21. With DISP = 0 no sprites are looked for (first step) and no cells fetched (third step); the buffer is neither
 shown nor emptied. (Kabuto, disable display) **measured** So after DISP goes on, the first line has no sprites:
-Charles MacDonald (SpritesMind p=37032) says it of Power Instinct and Sonic 2. **belief**
+Charles MacDonald (SpritesMind p=37032) says it of Power Instinct and Sonic 2. **belief** With DISP = 0 only for a part
+of the blanking, each access `s` of 13.6 that falls into it is lost and the line has so many cells less, and a lost `S`
+ends the sprites of the line. (Kabuto, disable display) **measured** Mickey Mania sends its colours that way in its 3D
+level and needs what follows: 120 to 128 dots of sprites a line instead of 320, so that its sprites with X = 0 use up
+all cells and hide the others (TascoDLX, SpritesMind p=8452, 8502, 12328, from trying, he does not say on which
+machine). **belief** Not done here: 18.18.
 
 10.22. The line before the first one is worked through like a line of the picture, but not shown, so that line 0 has its
 sprites. In the blanking before it the cells of line 224 are fetched, only 36 of them. (Kabuto, topmost raster line)
@@ -1014,7 +1033,7 @@ meanwhile has no effect. (B12)
 | O p.36 | all three kinds of DMA can go to VRAM, CRAM and VSRAM | only the one from memory; fill is for VRAM (O p.38), copy inside VRAM (O p.42) |
 | O p.81, S p.81 | H scroll table of 2 KB in the example for H40 | 1 KB (O p.79; the window begins 1 KB later) |
 | O p.2 | pattern name of 10 bits | 11 (O p.52) |
-| G p.24 / M p.18 | the first line interrupt comes after line N - 1 / after line N | after line N (7.4) |
+| G p.24 / M p.18 | the first line interrupt comes after line N - 1 / after line N | after line N - 1 (7.4, 7.12) |
 | G p.24 / M p.17 | a larger horizontal scroll moves right / left | right (8.6) |
 | O p.28, 32, 33 | byte access to the data port is fine | not to be used (B13) |
 | O p.12 / p.33 | VSRAM has 10 / 11 bits | 11, of which 10 count without interlace mode 2 |
@@ -1064,8 +1083,8 @@ window and backdrop. (Expected: at once, seen from the next cell that is fetched
 sources that are neither cartridge nor RAM; whether registers 21 and 22 are read again by a DMA for which only the
 length was written (14.15 says so, a belief).
 
-**18.10. The line counter in all lines.** Answered: 7.12. The words of the source leave a doubt of one line, which 7.5
-settles.
+**18.10. The line counter in all lines.** Answered: 7.12. Still open: how long an interrupt that waits needs from its
+switch to the 68000 (7.15), and what happens if it is switched on and off again before the 68000 has looked.
 
 **18.11. Where the places for access lie in a line.** Answered: 13.6 to 13.9. Still open: the place of the row in H32
 (13.7 assumes that of H40); how long the way into the memory is to an access (13.8). A read of the status takes as
@@ -1096,6 +1115,13 @@ Source: a better scan of the page after S p.87; SMS Power.
 
 **18.17. The forbidden ports.** Answered as far as it is needed: 1.7, 1.8, 16.3. Still open: `$C0000A` - `$C0000F`.
 
+**18.18. What is known and not done.** The display off for a part of the blanking (10.21): the core looks at DISP when
+the line is drawn, so no cells are lost. In the 3D level of Mickey Mania sprites would show that the console hides;
+other games that send colours in the blanking with the display off may show more sprites than the console in full
+lines. It could be done by counting the accesses `s` between two writes to register 1. Colours and registers that
+change in the middle of a line (18.8) count from the next line on. The border opened with V28 and V30 (Kabuto,
+V28/V30 tricks), 128 KB of VRAM (18.16) and the test registers are for demonstrations only.
+
 ## 19. How the numbers were checked
 
 Bits and codes: the line spacing of the text of O keeps the columns of its tables, so empty cells can be counted. The
@@ -1103,10 +1129,9 @@ result was compared with S and S2 where they are readable, and with the worked e
 
 Calculated again with small scripts: base addresses, table ends, sprite limits, DMA sums, times, the long commands of
 2.4, the word examples of 3.3, the list of 10.5, the eight cases of 11.1 and the sums in 18.3. The rule of 7.4 was run
-as a program: with the extra line it gives the example of G p.24-25 (events after lines 10, 22, 23, 24, 25, 118, 119),
-without it the one of M p.18, and only without it No. 224 of 7.5 falls on the end of line 223. That shows that the facts
-fit each other. It does not show that the chip does it: nothing in here was tried on a real machine by us. What others
-tried is marked **measured**.
+as a program: it gives the example of G p.24-25 (events after lines 10, 22, 23, 24, 25, 118, 119); without the line
+before the picture it gives the one of M p.18. That shows that the facts fit each other. It does not show that the
+chip does it: nothing in here was tried on a real machine by us. What others tried is marked **measured**.
 
 A second reader went through O, S, S2, the addenda and the cited pages of G, M, T and U again and compared each fact.
 

@@ -2,11 +2,17 @@
  *
  * libretro.c: how the player starts the core, runs a picture, and saves and loads.
  *
- * Sources: the interface itself (libretro.h of libretro-common, MIT licence), and facts/ for the clocks and the colours.
+ * Written from: the interface itself (libretro.h of libretro-common, MIT licence), and facts/ for clocks and colours.
  * No source of an emulator was read for it.
  *
  * A state is the block md, with as much battery memory as the cartridge has, behind a short head.  The player's file
  * around it knows game and core and has a checksum; the head is for a state that is not from this version.
+ *
+ * Sound: 53,267 samples a second (50 Hz: 52,781), one for each of the FM chip.  The player takes any rate: it adds left
+ * and right, and draws straight lines from sample to sample to its own 44,100 (lib/include/frog_resample.h).  It would
+ * like 32,000 (GET_TARGET_SAMPLE_RATE), but a fast version should give 53,267 as well: these lines lose 1 dB at 10 kHz
+ * then, and 2.9 from 32,000; a filter down to 32,000 would be work for the core; and a sample more costs the player
+ * some twenty instructions (counted in its source, not measured).  Nobody hears it if both sides are (l + r) >> 1.
  */
 #include <stddef.h>
 #include <stdlib.h>
@@ -16,7 +22,7 @@
 #include "md.h"
 
 #define STATE_MAGIC 0x444d5246u		/* "FRMD" */
-#define STATE_VERSION 1u		/* one more whenever md_t changes: also "abi" in build.sh */
+#define STATE_VERSION 2u		/* one more whenever md_t changes: also "abi" in build.sh */
 #define ROUND 0x10000u
 #define ROOM_MORE 0x80000u		/* cart_load() may fill up behind the program */
 
@@ -46,7 +52,11 @@ unsigned retro_api_version(void) { return RETRO_API_VERSION; }
 unsigned retro_get_region(void) { return cart.pal ? RETRO_REGION_PAL : RETRO_REGION_NTSC; }
 void retro_cheat_reset(void) { }
 void retro_cheat_set(unsigned i, bool on, const char *code) { (void)i; (void)on; (void)code; }
-bool retro_load_game_special(unsigned t, const struct retro_game_info *g, size_t n) { (void)t; (void)g; (void)n; return false; }
+bool retro_load_game_special(unsigned t, const struct retro_game_info *g, size_t n)
+{
+	(void)t; (void)g; (void)n;
+	return false;
+}
 void retro_init(void) { }
 void retro_deinit(void) { }
 
@@ -72,8 +82,15 @@ void retro_get_system_av_info(struct retro_system_av_info *i)
 	i->timing.sample_rate = clock / MCLK_FM;
 }
 
-/* a step of the brightness, 0 to most, in bits */
-static uint16_t bits(unsigned step, unsigned most, unsigned full) { return (uint16_t)((step * full + most / 2) / most); }
+/* The brightness of the 15 steps of the Genesis, 0 to 255, as measured (facts/vdp.md 11.7).  The steps of the small
+ * machines are even */
+static const uint8_t ramp[15] = { 0, 29, 52, 70, 87, 101, 116, 130, 144, 158, 172, 187, 206, 228, 255 };
+static uint16_t part(unsigned step, unsigned full)
+{
+	unsigned v = cart.machine != GENESIS ? step * 17 : step < 15 ? ramp[step] : 255;
+
+	return (uint16_t)((v * full + 127) / 255);
+}
 
 static unsigned machine_of(const struct retro_game_info *g)
 {
@@ -87,30 +104,30 @@ static unsigned machine_of(const struct retro_game_info *g)
 bool retro_load_game(const struct retro_game_info *g)
 {
 	enum retro_pixel_format format = RETRO_PIXEL_FORMAT_RGB565;
+	struct retro_message no = { NULL, 300 };
 	uint16_t *at;
-	unsigned most;
 
 	retro_unload_game();
-	if (!g || !g->data || !g->size || g->size > 0x1000000 || !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
+	if (!g || !g->data || !g->size || g->size > 0x1000000 ||
+	    !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
 		return false;
 	/* the player gives its copy back, and the words have to be turned round anyway */
 	if (!(room = calloc(1, g->size + ROOM_MORE + ROUND)))
 		return false;
 	at = (uint16_t *)(void *)(((uintptr_t)room + ROUND - 1) & ~(uintptr_t)(ROUND - 1));
-	if (cart_load(g->data, (uint32_t)g->size, at, machine_of(g))) {
+	no.msg = cart_load(g->data, (uint32_t)g->size, at, machine_of(g));
+	if (no.msg) {
+		environment(RETRO_ENVIRONMENT_SET_MESSAGE, &no);	/* why: for a player that shows it */
 		retro_unload_game();
 		return false;
 	}
 	game = 2166136261u;
 	for (uint32_t i = 0; i < cart.size / 2; i++)
 		game = (game ^ cart.rom[i]) * 16777619u;
-	most = cart.machine == GENESIS ? 14 : 15;
 	for (unsigned i = 0; i < 16; i++) {
-		unsigned step = i < most ? i : most;
-
-		red[i] = (uint16_t)(bits(step, most, 31) << 11);
-		green[i] = (uint16_t)(bits(step, most, 63) << 5);
-		blue[i] = bits(step, most, 31);
+		red[i] = (uint16_t)(part(i, 31) << 11);
+		green[i] = (uint16_t)(part(i, 63) << 5);
+		blue[i] = part(i, 31);
 	}
 	md_power();
 	md_sounds = 0;
@@ -147,8 +164,9 @@ void retro_run(void)
 	static const struct { uint8_t id; uint16_t pad; } keys[] = {
 		{ RETRO_DEVICE_ID_JOYPAD_UP, PAD_UP }, { RETRO_DEVICE_ID_JOYPAD_DOWN, PAD_DOWN },
 		{ RETRO_DEVICE_ID_JOYPAD_LEFT, PAD_LEFT }, { RETRO_DEVICE_ID_JOYPAD_RIGHT, PAD_RIGHT },
-		{ RETRO_DEVICE_ID_JOYPAD_B, PAD_B }, { RETRO_DEVICE_ID_JOYPAD_A, PAD_C }, { RETRO_DEVICE_ID_JOYPAD_Y, PAD_A },
-		{ RETRO_DEVICE_ID_JOYPAD_START, PAD_START }, { RETRO_DEVICE_ID_JOYPAD_L, PAD_X }, { RETRO_DEVICE_ID_JOYPAD_X, PAD_Y },
+		{ RETRO_DEVICE_ID_JOYPAD_Y, PAD_A }, { RETRO_DEVICE_ID_JOYPAD_B, PAD_B },
+		{ RETRO_DEVICE_ID_JOYPAD_A, PAD_C }, { RETRO_DEVICE_ID_JOYPAD_START, PAD_START },
+		{ RETRO_DEVICE_ID_JOYPAD_L, PAD_X }, { RETRO_DEVICE_ID_JOYPAD_X, PAD_Y },
 		{ RETRO_DEVICE_ID_JOYPAD_R, PAD_Z }, { RETRO_DEVICE_ID_JOYPAD_SELECT, PAD_MODE },
 	};
 	int seen = 3;
@@ -201,8 +219,8 @@ bool retro_unserialize(const void *from, size_t n)
 	if (!room || n < sizeof(h))
 		return false;
 	memcpy(&h, from, sizeof(h));
-	if (h.magic != STATE_MAGIC || h.version != STATE_VERSION || h.game != game || h.size != retro_serialize_size() ||
-	    n < h.size || !md_fits((const uint8_t *)from + sizeof(h)))
+	if (h.magic != STATE_MAGIC || h.version != STATE_VERSION || h.game != game ||
+	    h.size != retro_serialize_size() || n < h.size || !md_fits((const uint8_t *)from + sizeof(h)))
 		return false;
 	memcpy(&md, (const uint8_t *)from + sizeof(h), h.size - sizeof(h));
 	cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
@@ -213,7 +231,7 @@ bool retro_unserialize(const void *from, size_t n)
 void *retro_get_memory_data(unsigned id)
 {
 	switch (room ? id : ~0u) {
-	case RETRO_MEMORY_SAVE_RAM: return cart.sram_size ? md.sram : NULL;
+	case RETRO_MEMORY_SAVE_RAM: return cart.battery ? md.sram : NULL;
 	case RETRO_MEMORY_SYSTEM_RAM: return cart.machine == GENESIS ? (void *)md.ram : (void *)md.zram;
 	case RETRO_MEMORY_VIDEO_RAM: return md.vram;
 	default: return NULL;
@@ -222,7 +240,7 @@ void *retro_get_memory_data(unsigned id)
 size_t retro_get_memory_size(unsigned id)
 {
 	switch (room ? id : ~0u) {
-	case RETRO_MEMORY_SAVE_RAM: return cart.sram_size;
+	case RETRO_MEMORY_SAVE_RAM: return cart.battery ? cart.sram_size : 0;
 	case RETRO_MEMORY_SYSTEM_RAM: return cart.machine == GENESIS ? sizeof(md.ram) : sizeof(md.zram);
 	case RETRO_MEMORY_VIDEO_RAM: return cart.machine == GENESIS ? sizeof(md.vram) : 0x4000;
 	default: return 0;

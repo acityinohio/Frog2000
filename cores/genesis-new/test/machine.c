@@ -400,10 +400,12 @@ static void side(void)
 	}
 	calls = 0;
 	cpu_write8(0xa07f11, 0x99, 5);			/* section 3: the 68000 has C00011 for this */
-	cpu_write8(0xa08000, 0x99, 5);			/* 3.6 */
-	cpu_write8(0xa0c000, 0x99, 5);
-	check("behind it nothing: head", calls << 16 | cpu_read(0xa08000, 5), 0xffff);
-	check("not even the memory", z[0], 0);
+	check("behind it nothing: head", calls << 16 | cpu_read(0xa07f04, 5), 0xffff);
+	cpu_write8(0xa08012, 0x9a, 5);						/* 3.23 */
+	check("from A08000 on all of it again", z[0x12] << 8 | cpu_read8(0xa0a012, 5), 0x9a9a);
+	cpu_write8(0xa0c001, 0x28, 5);
+	check("also the FM chip", only().what == FM_W && only().a == 1 && only().v == 0x28, 1);
+	check("and the end of it", cpu_read(0xa0ff04, 5), 0xffff);
 	/* 3.2: nine bits, A15 first; 3.5: the 68000 may do it, too */
 	for (unsigned i = 0; i < 9; i++)
 		cpu_write8(0xa06000 + (i & 1 ? 0xff : 0), 0xfe | (0x101 >> i & 1), 5);
@@ -756,7 +758,7 @@ static void time(void)
 	check("before it", traced[0], 0x200);
 	check("and for the Z80", traced_z80 >= 224 * 19 - 2 && traced_z80 <= 224 * 19 + 2, 1);
 
-	/* not md_fine: only at the start of a line.  The loop writes the clock down in the stand-in of the FM chip */
+	/* not md_fine: only once in a line.  The loop writes the clock down in the stand-in of the FM chip */
 	for (unsigned fine = 0; fine < 2; fine++) {
 		unsigned far = 0;
 
@@ -794,6 +796,86 @@ static void time(void)
 	md_frame();
 	check("the clock runs over", md.vdp.line << 16 | (md.clock - 0xffff0000) / MCLK_LINE, 224 << 16 | (262 + 224));
 	group("time");
+}
+
+/* 3.16: what the 68000 loses by the Z80's way over its bus, and when: head of machine.c */
+/* time that no instruction took, where in a line it began */
+static uint32_t jumps, jump_from[2], untold, last_trace;
+static void trace_jump(void)
+{
+	uint32_t took = md.clock - last_trace, from = (last_trace + MCLK_LINE - md.vdp.line_at) % MCLK_LINE;
+
+	untold += vdp_last != md.clock;
+	if (took > 10 * 7 + 56) {				/* the longest instruction here, and 1.9 */
+		jumps++;
+		jump_from[0] = from < jump_from[0] ? from : jump_from[0];
+		jump_from[1] = from > jump_from[1] ? from : jump_from[1];
+	}
+	last_trace = md.clock;
+}
+static void stolen(void)
+{
+	static const struct { uint16_t to; int what; unsigned price; } place[] = {
+		{ 0x8000, CART_W, 77 }, { 0xffff, CART_W, 77 }, { 0x7f11, PSG_W, 77 }, { 0x7f00, VDP_W, 77 },
+		{ 0x4000, FM_W, 0 },
+	};
+	static md_t slices;
+	uint32_t before, rest;
+
+	for (unsigned i = 0; i < 5; i++) {
+		start();
+		org(0x500);
+		W(0x5287, 0x60fc);						/* addq.l #1,d7: 8; bra.s: 10 */
+		P(0x4ef9, 0, 0x0500);						/* jmp 500.l */
+		/* ld (to),a: 13; jr: 12 */
+		Z(0x32, (uint8_t)place[i].to, (uint8_t)(place[i].to >> 8), 0x18, 0xfb);
+		md_frame();
+		md.cpu.d[7] = 0;
+		md_trace = trace_jump;
+		last_trace = before = md.clock;
+		calls = jumps = untold = jump_from[1] = 0;
+		jump_from[0] = MCLK_LINE;
+		md_frame();
+		md_trace = NULL;
+		check("the Z80 did that", calls > 2000 && calls < CALLS && call[9].what == place[i].what, 1);
+		/* a picture less 1.9 and the work.  The last accesses may be paid later, so 700 to both sides */
+		rest = md.clock - before - 262 * 56 - md.cpu.d[7] * 18 * 7;
+		check("11 clocks for each access", rest + 700 - calls * place[i].price < 1400, 1);
+		check("once in a line", place[i].price ? jumps >= 260 && jumps <= 262 : !jumps, 1);
+		if (place[i].price)			/* behind the first instruction that ends at 1000 or later */
+			check("when the picture of the line has begun",
+			      jump_from[0] >= 1000 - 70 && jump_from[1] < 1000, 1);
+		check("the picture chip hears of it at once", untold, 0);
+	}
+	/* md_fine changes when the Z80 runs, not what comes out: md.h */
+	for (unsigned fine = 0; fine < 2; fine++) {
+		start();
+		/* addq.l #1,d7; move.w d7,A11100.l; bra.s */
+		P(0x5287, 0x33c7, 0x00a1, 0x1100, 0x60f6);
+		Z(0x3a, 0x00, 0x80, 0x34, 0x18, 0xfa);				/* ld a,(8000); inc (hl); jr */
+		md.z80.hl = 0x100;
+		md_fine = (uint8_t)fine;
+		for (unsigned i = 0; i < 3; i++)
+			md_frame();
+		if (!fine)
+			memcpy(&slices, &md, sizeof(md));
+	}
+	md_fine = 0;
+	check("md_fine gives the same", memcmp(&slices, &md, sizeof(md)), 0);
+	check("and the Z80 did something", md.zram[0x100] != 0, 1);
+	/* what is not paid yet is in the state */
+	start();
+	P(0x5287, 0x60fc);
+	Z(0x3a, 0x00, 0x80, 0x18, 0xfb);
+	md_frame();
+	memcpy(&slices, &md, sizeof(md));
+	md_frame();
+	rest = md.cpu.d[7] ^ md.clock ^ md.z80_clock;
+	z80_to(md.clock + 3000);
+	memcpy(&md, &slices, sizeof(md));
+	md_frame();
+	check("a state holds what is not paid yet", md.cpu.d[7] ^ md.clock ^ md.z80_clock, rest);
+	group("what the Z80 costs the 68000");
 }
 
 /* the Z80 is brought up before the 68000 touches what it can change */
@@ -1153,7 +1235,7 @@ static void fits(void)
 
 int main(void)
 {
-	check("fine, as it comes: md.h", md_fine, 1);
+	check("slices, as it comes: md.h", md_fine, 0);
 	memory();
 	open_bus();
 	picture();
@@ -1164,6 +1246,7 @@ int main(void)
 	interrupts();
 	levels();
 	time();
+	stolen();
 	order();
 	others();
 	power();

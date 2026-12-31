@@ -250,9 +250,11 @@ A cross means not used. Registers from $30 on exist in both halves.
     the sine, the attenuation added to the upper 10 of 12 bits, 10 bits from the power table (Sauraen).
 104. **[P]** The modulation is an adder of 10 bits in front of the sine (Sauraen, p=27098): 1024 are a full turn,
     and what is over is lost. **[S]** The outputs of the modulators, 14 bits each, are added, and the sum is shifted
-    right by 1 (GManiac, p=18777, "special tests"). So a full modulator shifts by 4 turns each way. S1 feeds back
-    the sum of its last two outputs (GManiac). **[C]** Shifted right by 10 - FB, that gives exactly the table of
-    fact 32.
+    right by 1 (GManiac, p=18777, about his own program; for the feedback he names "special tests", without saying
+    how). So a full modulator shifts by 4 turns each way. S1 feeds back the sum of its last two outputs (GManiac).
+    **[C]** Shifted right by 10 - FB, that gives exactly Yamaha's table of fact 32: the feedback is safe. For the
+    shift between two operators there is no such table, see **O23**. What fits it: two modulators sound like one at
+    twice the level (TmEE, p=15664).
 105. **[P]** Which output a modulated operator sees (Sauraen, 3 October 2015, p=27098, from a summary of the page):
     S2 sees S1 of the same sample; S3 sees S1 and S2 of the sample **before**; S4 sees S1 and S3 of the same sample,
     but S2 of the one before; S1 sees its own last two. **[C]** That is just what fact 96 gives: order S1, S3, S2,
@@ -472,8 +474,9 @@ All of this Nemesis measured (p=5718, corrected in p=7696), except where another
 118. **[M]** Key on sets the phase of the operator to 0. **[S]** The attack starts from the level that is there: he
     first thought it was cleared, then that it is not (p=5718), and the formula of fact 115 needs no clearing. Keys
     are looked at once in each sample, not only in the ticks. So off and on again between two samples is not seen.
-119. SL 15: by Yamaha 93 dB, that is $3E0 (fact 58); Nemesis writes $3FF (p=7696). Both are silent for a carrier.
-    Here: $3E0.
+119. SL 15: by Yamaha 93 dB, that is $3E0 (fact 58); Nemesis writes $3FF (p=7696). Here: $3E0. **[C]** It cannot
+    be heard: by fact 103 an operator gives 0 at both, in a carrier as in a modulator. Only the next attack starts
+    31 of 1024 steps lower.
 
 ### SSG-EG
 
@@ -506,6 +509,10 @@ All **[M]** by Nemesis (p=7696), who compared a recording of a console with his 
 
     With a slow attack and ALT the flag changes in every sample until the level is under $200, which is heard as
     noise, and not the same each time.
+
+    **[C]** A fast run may pass $200. With the rates 49 to 51, 53 to 55 and 57 to 59 the steps are not all alike, and
+    it depends on the place of the counter (114) if one of them ends at $200 or up to $10 behind it. Turned over, $208
+    is $3F8. So a shape that is held loud is silent in some of the notes with such a rate, by chance.
 123. Key off while the volume is turned over: the level becomes $200 - level, so the release goes on from what is
     heard. **[C]** The eight shapes of O18 all follow from these rules.
 
@@ -547,10 +554,11 @@ All **[M]** by Nemesis (p=7696), who compared a recording of a console with his 
     is set (Y2612 [31], [32]; Y2608 2-6; OV p. 111). In carriers it changes the volume, in modulators the colour.
 124. The volume. **[P]** A counter of 7 bits; the envelope gets its bits 1 to 6 (Sauraen, p=30937). **[S]** The wave
     is a triangle that starts at its highest attenuation: 126 at step 0, down to 0 at 63, 0 at 64, up to 126 at 127
-    (Nemesis, a comment in his program, p=15664, which he says was tried on a console part by part; Eke says the
-    same; TmEE had to turn his wave over to get California Games right). With the LFO off the counter stands at 0,
-    so an operator with "AM on" is then quieter by the full depth of AMS (Nemesis, the same place). Sega says that
-    AMS does nothing then (fact 75). Here: as Nemesis.
+    (Nemesis, a comment in his program, p=15664. It does not say how he knows; elsewhere, p=18777, he writes that all
+    parts of that program were tried on a console and that its comments say which. Eke says the same of his own
+    program, and TmEE had to turn the wave over in his to get California Games right: beliefs, not measurements).
+    With the LFO off the counter stands at 0, so an operator with "AM on" is then quieter by the full depth of AMS
+    (Nemesis, the same comment). Sega says that AMS does nothing then (fact 75). Here: as Nemesis; **O10**.
 125. The pitch. **[P]** The photograph shows that F is changed, not the phase, by adding: bits 4 to 10 of F,
     multiplied by the state of the LFO, and one bit more comes out than goes in (Sauraen, p=30937; the last from a
     summary of the page). **[M]** Nemesis (p=8905, p=8908, p=9175): if the upper six bits of F are 0, nothing
@@ -559,7 +567,8 @@ All **[M]** by Nemesis (p=7696), who compared a recording of a console with his 
     and so on, cut (Nemesis; the values stand only in program code and were not read). **[C]** With the largest
     values of fact 77 that is for bit 10: 2, 4, 6, 8, 12, 24, 48 for PMS 1 to 7. With one bit more (F in halves) bit
     4 still counts for PMS 7 (24 x 4 / 64 = 1), and bit 3 does not, as the photograph has it. That with 11 bits only
-    six bits count is what Nemesis saw. How the eight values rise: **O10**.
+    six bits count is what Nemesis saw; later he found notes of his that speak against it (p=9175): **O10**. How the
+    eight values rise: **O10**, too.
 
 ## 10. Sample channel
 
@@ -681,7 +690,11 @@ What was asked here and is answered now: **O1** (facts 101, 109), **O2** (127), 
 knows better. We think that most games do not depend on any of it; that is an estimate.
 
 **O3. KS = 0.** Does it add KC / 8 to the rate (Sega's formula, Yamaha's table) or nothing (Yamaha's text,
-Plutiedev)? Until then: the formula. It changes the speed of high notes only, by up to 3 rates of 63.
+Plutiedev)? Until then: the formula. It changes the speed of notes from block 2 on only, by up to 3 rates of 63: at the
+most 1.75 times as fast (KC 24 and higher). For the formula: Sega gives it for KS 0 to 3 and says in words that KS 0
+adds 0 to 3, in both prints; Nemesis takes Yamaha's table and names no exception (64). Many games leave KS at 0 for
+notes from block 2 on, so it is worth a measurement: does a note with KC 31 and KS 0 last as long as one with KC 0,
+or 4/7 of that?
 
 **O4. The way out.** Is the sum of the carriers limited after each one or at the end? Until then: at the end. It is
 the same unless three or four loud carriers pull in different directions. Does each operator's output go to the
@@ -701,8 +714,15 @@ the first.
 **O10. The LFO.** How the eight values in a quarter of a turn rise is not in a text that could be read. Until then:
 n x sine, from 0 at the first to n (fact 75) at the eighth, rounded; F in halves gets 4 times that for bit 10, and
 for each lower bit of F the half, each cut by itself. The largest values are Yamaha's, so the depth is right; a step
-between may be off by one or two of 24. Is the volume with the LFO off at its quietest (fact 124, a comment of
-Nemesis) or untouched (Sega)? Until then: Nemesis. A game with AMS set and the LFO off is the test.
+between may be off by one or two of 24. Do the lower bits of F count, too? By fact 125 not; but Nemesis' older notes
+show a change in the falling half with only the lowest bits set, and he thinks it likely that the chip calculates with
+all bits and cuts afterwards (p=9175, not tried to the end). **[C]** Between the two ways lie 1 to 5 hundredths of a
+semitone at the most, for PMS 1 to 7: only a comparison sample by sample would show it.
+
+Is the volume with the LFO off at its quietest (fact 124, a comment of Nemesis) or untouched (Sega)? Until then:
+Nemesis. A game with AMS set and the LFO off is the test, and there is one: Ecco the Dolphin has instruments with
+AMS 3 and "AM on" in all operators, and switches the LFO off after it has loaded them. Their carriers are 11.8 dB
+quieter here than by Sega's words.
 
 **O11. Busy.** What is read in bits 6 to 2? Until then: 0. What does a write while busy do? Sauraen supposes that it
 is lost for the registers from $30 on, and works for $2X; not tried. Until then: it works. A game that relies on a
@@ -723,7 +743,9 @@ taken away (`sound.c`).
 
 **O17. CSM.** Which operators get the key? Until then: all four. Does it need the enable bit of timer A? Until then:
 no. Nemesis writes that the key off "runs on a separate cycle and can be delayed until a register write"; until
-then: one sample later.
+then: one sample later. A game in this mode: Vectorman 2 writes $BF to $27 for each sample that it plays while an
+effect sounds in channel 3, so the effect gets a key in one sample of ten after its key off, too. Here nothing of that
+is heard; at the worst place of the counters it is a tone of 32 of 32768 under the music.
 
 **O18. SSG-EG.** The shapes follow from facts 120 to 123, and are those that the names of the bits promise:
 
@@ -739,10 +761,13 @@ then: one sample later.
 | 1 1 1 | rises once, then silent |
 
 One sentence of the report could also mean that a shape that is held loud ends at an output of $1F, nearly silent. That
-would contradict rule d of fact 122 and Yamaha's shapes, so it is not taken.
+would contradict rule d of fact 122 and Yamaha's shapes, so it is not taken. **[C]** It is the reason for the rule: the
+level $3FF, turned over, is $201, and an operator gives $1F at that (103). So the level must not become $3FF while it
+is turned over, and rule d leaves it.
 
 With an attack slower than 31, which Yamaha forbids: does a run that is not turned over start its attack from $200
-or from $3FF? The report of Nemesis' text can be read both ways. Until then: from where the level is.
+or from $3FF? The report of Nemesis' text can be read both ways. Until then: from where the level is. Strider II has one
+effect of this kind (shape 0 0 0, AR 24, SR 27): its runs come 168 times a second so, and 153 times the other way.
 
 **O19. Addresses that are not listed.** What do $28 with channel 3 or 7, registers with 3, 7, $B, $F at the end, and
 $21 to $2F of the upper half do? Until then: nothing. Whether $4004 to $5FFF repeats the four ports belongs to
@@ -755,3 +780,9 @@ $21 to $2F of the upper half do? Until then: nothing. Whether $4004 to $5FFF rep
 the start of the sample in which it comes.
 
 **O22. The test registers** (fact 133) do nothing here.
+
+**O23. How deep an operator changes the pitch of the next one** (fact 104): 4 turns each way at full volume, on the
+word of one person who wrote it about his own program. Until then: that. It decides the colour of nearly every
+instrument, so a mistake would be heard at once: with half or double the depth all games sound wrong. The present core
+gives the same waves (`test/present_sound.py`), which is no proof. A recording of one instrument with a single
+modulator from a console would settle it.

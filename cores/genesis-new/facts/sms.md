@@ -468,7 +468,8 @@ assumption. MK 18 fits it: about 10 microseconds without a picture between two l
 13. [w] Fact 9 speaks of the columns 24 to 31 as they are drawn, not as they stand in the table (CV: "columns 24-31").
     [c] With fact 12 they begin at dot 192 + R8 mod 8.
 14. [w] First chip only: R2 bit 0 = 0 clears bit 4 of the row, so the lower 8 rows show rows of the upper 16 once more.
-    Only the Japanese Y's needs it (CV). In C: with `cart.old_modes`, address and not $0400.
+    Only the Japanese Y's needs it (CV). In C: for Japanese games of the Master System (Open 26), address and not
+    $0400.
 15. [w] With 224 and 240 lines the table has 32 rows, and R9 goes round at 256 instead of 224 (CV).
 16. [w] A new R9 is kept, and taken over when the picture has ended; switching the display off (R1 bit 6) is no end
     (CV). [c] The same as fact 5 for everything that is seen.
@@ -852,11 +853,12 @@ what the simple version does until somebody knows better. "Expected" is general 
    In C: 192, and the read sees it. A test program on a console could tell: wait for F with the interrupts off, then
    read $7E.
 5. **Stack pointer after the start ROM** (fact 2.23), and what it leaves in work memory and the other registers. In C:
-   $DFF0, zeros. $C000 is answered (fact 2.21).
+   $DFF0, zeros. $C000 is answered (fact 2.21). A game that reads work memory before it writes there would notice: other
+   numbers of chance, or a table of the best that is not empty.
 8. **Sprites**: places beside the picture and the touch flag (fact 8.19); flags with the display off on this chip
-   (8.18).
+   (8.18). A game notices a touch that is not there, or misses one.
 9. **Colours of the old modes** on a Master System (fact 9.11). Expected: colours with 2 bits each, near those of the
-   TMS9918A. Seen in one game.
+   TMS9918A. Seen in one game, F16 Fighter.
 
 **Some games**
 
@@ -883,3 +885,15 @@ what the simple version does until somebody knows better. "Expected" is general 
 21. Port $3E: what $C000 reads with bit 4 = 1; the Game Gear and bit 2 (fact 2.19). In C neither does anything.
 22. Game Gear ports with nothing connected (fact 12.9). A single player needs only $00 and "nothing there".
 25. The line counter with 240 lines at 60 Hz (fact 6.21), one value more than lines.
+26. **First chip or later one?** A few things differ (facts 5.8, 7.14, 8.16), and the file does not say which machine it
+    was made for. In C the later one, but with the mask of fact 7.14 for games whose head says Japan, and for files of
+    more than 64 KB without a head. Expected: in Japan only machines with the first chip were sold, so none of its games
+    can need the later behaviour. Smaller files without a head can be programs that somebody wrote later and never tried
+    on a machine: there is one (64 KB, unfinished) that writes an even number to R2 with 192 lines and loses its status
+    bar with the mask. Whether the Japanese Y's has a head, no document says; it is larger than 64 KB (general knowledge).
+27. **Graphics II with other bits in R3 and R4** than those that fact 9.3 asks for. Expected: they are masks of the
+    address, 0 there shows the first third of the characters or colours again. In C they do nothing. Games of the MSX
+    on Korean cartridges could notice.
+28. **Game Gear, the even byte of a colour** (fact 4.10): has it a place of its own, or is it the byte that waits to be
+    read (fact 4.13)? In C a place of its own. Only a program that writes an odd byte alone after another access to the
+    data port can tell.

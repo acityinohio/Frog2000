@@ -37,14 +37,34 @@ try z80-interrupt-for-two-lines vdp.c 's/md.z80_int_end = now + MCLK_LINE/md.z80
 try odd-without-interlace vdp.c 's/v->field = v->reg\[12\] \& 2 ? !v->field : 0;/v->field = !v->field;/'
 try odd-stays vdp.c 's/v->field = v->reg\[12\] \& 2 ? !v->field : 0;/v->field = v->reg[12] >> 1 \& 1;/'
 
+# the horizontal scroll
+try scroll-read-at-the-left-edge vdp.c 's/plan(SCROLL, shape\[wide()\].edge - FIRST_ACCESS)/plan(SCROLL, shape[wide()].edge)/'
+try scroll-read-a-dot-early vdp.c 's/plan(SCROLL, shape\[wide()\].edge - FIRST_ACCESS)/plan(SCROLL, shape[wide()].edge - FIRST_ACCESS - 1)/'
+try scroll-read-without-a-picture vdp.c '/^static void read_scroll/,/^}/s/if (!(v->reg\[1\] \& 0x40))/if (0)/'
+try scroll-sees-what-waits vdp.c 's/v->scroll\[f->at \& 1\] = f->old;/;/'
+try scroll-from-the-word-before-the-last vdp.c '/^static void read_scroll/,/^}/s/(v->fifo_at - i) \& 3/(v->fifo_at - v->fifo_n + i - 1) \& 3/'
+try scroll-looks-at-one-word-only vdp.c '/^static void read_scroll/,/^}/s/i <= v->fifo_n/i <= 1/'
+try scroll-of-the-line-in-mode-1 vdp.c 's/{ 0, 7, 0xf8, 0xff }/{ 0, 0xff, 0xf8, 0xff }/'
+try scroll-of-each-line-in-mode-2 vdp.c 's/{ 0, 7, 0xf8, 0xff }/{ 0, 7, 0xff, 0xff }/'
+try scroll-table-without-bit-0 vdp.c 's/(v->reg\[13\] \& 0x3fu) << 9/(v->reg[13] \& 0x3eu) << 9/'
+try scroll-table-with-bit-6 vdp.c 's/(v->reg\[13\] \& 0x3fu) << 9/(v->reg[13] \& 0x7fu) << 9/'
+try scroll-of-now vdp.c 's/^\tpicture_line(y);/\tmemcpy(v->scroll, \&md.vram[(v->reg[13] \& 0x3fu) << 9 | (v->reg[11] \& 3 ? y : 0) << 1], 4);\n&/'
+try dma-hides-what-was-there vdp.c '/^static void dma_words/,/^}/{s/^\t\tqueue_in(w);/\t\t;/;s/^\t\tstore(w);/\t\tstore(w); v->addr -= v->reg[15]; queue_in(w); v->addr += v->reg[15];/}'
+
 # interrupts
+try line-interrupt-one-line-late vdp.c 's/if (v->line > v->lines)/if (!v->line || v->line > v->lines + 1u)/'
 try line-counter-not-below-the-picture vdp.c 's/if (v->line > v->lines)/if (v->line >= v->lines)/'
 try line-counter-two-lines-below vdp.c 's/if (v->line > v->lines)/if (v->line > v->lines + 1u)/'
 try line-counter-from-the-line-before vdp.c 's/if (v->line > v->lines)/if (v->line > v->lines \&\& line_after(v->line))/'
 try line-interrupt-one-line-early vdp.c 's/else if (v->lines_left)$/else if (v->lines_left > 1)/'
 try line-interrupt-only-if-switched-on vdp.c 's/^\t\tv->hint = 1;/\t\tv->hint = v->reg[0] >> 4 \& 1;/'
 try frame-interrupt-only-if-switched-on vdp.c 's/^\tv->vint = 1;/\tv->vint = v->reg[1] >> 5 \& 1;/'
-try line-before-frame vdp.c 's/return v->vint \&\& (v->reg\[1\] \& 0x20) ? 6 : v->hint \&\& (v->reg\[0\] \& 0x10) ? 4 : 0;/return v->hint \&\& (v->reg[0] \& 0x10) ? 4 : v->vint \&\& (v->reg[1] \& 0x20) ? 6 : 0;/'
+try line-before-frame vdp.c 's/return v->vint \&\& (on \& 0x20) ? 6 : v->hint \&\& (on \& 0x10) ? 4 : 0;/return v->hint \&\& (on \& 0x10) ? 4 : v->vint \&\& (on \& 0x20) ? 6 : 0;/'
+try switch-seen-at-once vdp.c 's/SWITCH_LATE = 5 \* MCLK_68K/SWITCH_LATE = 0/'
+try switch-seen-two-instructions-later vdp.c 's/SWITCH_LATE = 5 \* MCLK_68K/SWITCH_LATE = 12 * MCLK_68K/'
+try switch-hides-the-other-one vdp.c 's/on \&= v->switches;/on = 0;/'
+try switched-off-too-late vdp.c 's/on \&= v->switches;/on = v->switches;/'
+try switch-forgets-the-one-before vdp.c 's/^\t\tv->switches = switches();/\t\tv->switches \&= switches();/'
 try takes-what-the-68000-says vdp.c '/^void vdp_taken/,/^}/s/switch (vdp_level())/switch (level)/'
 try taken-before-the-chip-is-brought-up vdp.c '/^void vdp_taken/,/^}/s/^\tvdp_to(md.clock);/\t;/'
 try taking-one-takes-both vdp.c 's/case 6: v->vint = 0; break;/case 6: v->vint = v->hint = 0; break;/'
@@ -65,8 +85,6 @@ try full-with-three-words vdp.c 's/s |= (v->fifo_n == 4) << 8;/s |= (v->fifo_n >
 try sprite-flags-stay vdp.c 's/v->over = v->hit = 0;/;/'
 try vb-in-the-last-line vdp.c 's/(y >= v->lines \&\& line_after(y))/y >= v->lines/'
 try vb-only-in-blanking vdp.c 's/^\ts |= blank(v->line) << 3;/\ts |= (v->line >= v->lines \&\& line_after(v->line)) << 3;/'
-try psg-without-sound-before vdp.c '/^void vdp_write/,/^}/s/sound_to(md.clock);/;/'
-try psg-at-the-test-registers vdp.c 's/case 4: case 5:$/case 4: case 5: case 6: case 7:/'
 
 # the memories
 try odd-address-not-swapped vdp.c 's/a \& 1 ? (uint16_t)(w << 8 | w >> 8) : w/w/'
@@ -125,5 +143,9 @@ try copy-of-whole-words vdp.c '/^static void dma_copy/,/^}/s/vram_byte(v->addr ^
 try copy-as-fast-as-a-fill vdp.c 's/place(queue_end(), 2 \* n, 0)/place(queue_end(), n, 0)/'
 
 # power, states
-try state-loses-a-full-queue vdp.c 's/if (v->fifo_n > 4)/if (v->fifo_n > 3)/'
+try state-loses-a-full-queue vdp.c 's/if (v->fifo_n > 4 /if (v->fifo_n > 3 /'
 try state-with-a-line-too-far vdp.c 's/if (v->line >= lines_in_all() || v->next/if (v->next/'
+try state-with-a-word-that-waits-for-ever vdp.c 's/v->fifo_n > 4 || !md_past(md.clock + 20 \* MCLK_LINE, v->fifo_next)/v->fifo_n > 4/'
+try state-with-a-read-that-waits-for-ever vdp.c 's/^\t\tv->ahead_at = md.clock;$/\t\t;/'
+try state-reads-a-scroll-below-the-picture vdp.c 's/if ((v->event == SCROLL || v->event == LEFT_EDGE)/if ((v->event == LEFT_EDGE)/'
+try state-draws-below-the-picture vdp.c 's/if ((v->event == SCROLL || v->event == LEFT_EDGE)/if ((v->event == SCROLL)/'
