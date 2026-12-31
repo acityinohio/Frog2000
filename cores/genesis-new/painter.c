@@ -85,8 +85,8 @@ static struct {
 	uint16_t names_mask;		/* of a name: what chooses the pattern */
 	uint32_t picture, turn;		/* the pictures, and the times that the memories were another, are counted */
 	uint32_t news, news_planes;	/* as uses[]: patterns that have changed since they were painted; and names have them */
-	uint32_t planes_turn;		/* what was looked at before this turn: names may have patterns that are new since */
-	uint32_t valid_turn;		/* what was looked at in this turn or later: no pattern of names has changed since */
+	uint32_t valid_turn;		/* what was looked at in this turn or later: no pattern of names is of another kind since */
+	uint32_t planes_turn;		/* the same as it was after the last picture: who was looked at before has missed something */
 	uint32_t waiting;		/* as uses[]: patterns that change in a line to come */
 	uint32_t any_line;		/* all of line[] */
 	cells_t cells, groups;		/* a line has these */
@@ -1998,7 +1998,7 @@ static void paint(void)
 	if (p.news)
 		memset(p.new_part, 0, sizeof(p.new_part));
 	if (p.news_planes)
-		p.planes_turn = p.turn;
+		p.planes_turn = p.valid_turn;
 	p.news = p.news_planes = 0;
 	if (p.breaks & 1)			/* what was another at the top is new for it */
 		for (i = 0; i < p.changes; i++)
