@@ -33,7 +33,8 @@ cart_t cart;
 #else
 #include <stdio.h>
 #include <stdlib.h>
-static unsigned long taken[128], alone, nothing;	/* loops */
+#define LOOPS_ALL 130
+static unsigned long taken[LOOPS_ALL], alone, nothing;	/* loops */
 #define TAKEN(ways) (taken[ways]++)
 #include "../sound_fast.c"
 
@@ -522,7 +523,7 @@ int main(int count, char **arg)
 			any();
 		a_case();
 	}
-	for (unsigned i = 0; i < 128; i++) {
+	for (unsigned i = 0; i < SKIP; i++) {
 		ways += !!taken[i];
 		if (heard[i >> 4] & ~i & 15) {			/* somebody is heard: a loop of its own */
 			nothing += !taken[i];
@@ -533,8 +534,8 @@ int main(int count, char **arg)
 		}
 	}
 	printf("%lu cases, %lu pictures, %lu writes, %lu reads, %lu samples: %lu wrong\n", cases, pictures, writes, reads, samples, wrong);
-	printf("loops: %u taken, %lu never, the rarest %lu times (algorithm %u, silent %x), %lu that do not exist\n", ways, nothing,
-	       taken[least], least >> 4, least & 15, alone);
+	printf("loops: %u taken, %lu never, the rarest %lu times (algorithm %u, silent %x), %lu that do not exist; nothing %lu, S1 %lu\n",
+	       ways, nothing, taken[least], least >> 4, least & 15, alone, taken[SKIP], taken[FIRST]);
 	return wrong || alone;
 }
 #endif

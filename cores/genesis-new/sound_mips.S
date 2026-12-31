@@ -36,7 +36,7 @@
 #define O4	$19
 #define B1	$20			/* and S1 before that */
 #define TO	$21			/* the sum */
-#define END	$22
+#define END	$22			/* as far as nothing changes */
 #define SINE	$23
 #define EVEN	$25			/* -2 */
 #define TURN	$30			/* 9 - feedback */
@@ -53,12 +53,20 @@
 #define OUT	48
 #define BEFORE	64
 #define TOS	68
-#define ENDS	72
+#define STOPS	72
 #define TURNS	76
 #define MASKS	80
 #define TWICES	84
 #define SINES	88
 #define CODE	92
+#define WHEN	96			/* one word for each operator */
+#define ENV	112			/* 24 bytes for each */
+#define E_TURN	0
+#define E_GAPS	4
+#define E_TWICE	8
+#define E_INC	12
+#define E_LIMIT	16
+#define E_UNIT	20
 
 /* The loop for an algorithm and the operators that are silent (bit 0: S1).  by2, by3, by4: what changes the phase of S2, S3, S4;
  * heard: what is heard; both without the silent ones.  S3 takes what S1 and S2 gave in the sample before, S4 what S2 gave then:
@@ -237,8 +245,8 @@
 	addu	U, U, T
 9:	bne	TO, END, \name
 	sh	U, -2(TO)
-	b	sound_loop_end
-	nop
+	b	sound_event
+	lw	END, STOPS(W)
 8:	sra	T, T, 31			/* too loud: 255 or -256 */
 	xori	T, T, 255
 	sllv	T, T, TWICE
@@ -249,18 +257,50 @@
 	addu	U, U, T
 	bne	TO, END, \name
 	sh	U, -2(TO)
-	b	sound_loop_end
-	nop
+	b	sound_event
+	lw	END, STOPS(W)
 	.endif
 .endm
 
-	.section .text.sound_loop, "ax", @progbits
-	.globl	sound_loop
+/* Operator i, whose envelope makes a step in the sample at TO: its power[] moves on, and it gets the sample of its next step.  Both
+ * are left as they are, and the whole function ends, if the step comes to the limit. */
+.macro due i, power
+	.set	env, ENV + 24 * \i
+	lw	T, env+E_TURN(W)
+	lw	U, env+E_TWICE(W)
+	lw	X, env+E_INC(W)
+	srlv	U, U, T
+	andi	U, U, 1
+	sllv	X, X, U
+	lw	U, env+E_LIMIT(W)
+	addu	X, X, \power
+	sltu	U, X, U
+	beqz	U, sound_end
+	lw	U, env+E_GAPS(W)
+	move	\power, X
+	addiu	T, T, 1
+	srlv	U, U, T
+	andi	U, U, 1				/* 1: no step at the next turn, but at the one behind it */
+	addu	T, T, U
+	sw	T, env+E_TURN(W)
+	lw	X, env+E_UNIT(W)
+	lw	T, WHEN+4*\i(W)
+	sllv	X, X, U
+	addu	T, T, X
+	sw	T, WHEN+4*\i(W)
+	lw	U, CODE(W)
+	b	5b + \i * 16
+	sltu	X, T, END
+.endm
+
+/* sound_run(work): from .to to .stop, or to a step of an envelope that is not for here.  sound_fast.c has it in C */
+	.section .text.sound_run, "ax", @progbits
+	.globl	sound_run
 	.globl	sound_code
 	.align	4
-	.type	sound_loop, @function
-	.ent	sound_loop
-sound_loop:
+	.type	sound_run, @function
+	.ent	sound_run
+sound_run:
 sound_code:
 	addiu	$29, $29, -40
 	sw	$16, 0($29)
@@ -291,24 +331,54 @@ sound_code:
 	lw	O4, OUT+12(W)
 	lw	B1, BEFORE(W)
 	lw	TO, TOS(W)
-	lw	END, ENDS(W)
-	lw	T, CODE(W)
+	lw	END, STOPS(W)
 	lw	TURN, TURNS(W)
 	lw	MASK, MASKS(W)
 	lw	TWICE, TWICES(W)
 	lw	SINE, SINES(W)
-	jr	T
 	addiu	EVEN, $0, -2
-sound_loop_end:
+	/* TO has come to END: is that the stop?  Else the envelopes that are due, and how far it goes on without one */
+sound_event:
+	beq	TO, END, sound_end		/* END is the stop here */
+	lw	T, WHEN(W)
+	lw	U, CODE(W)
+	beq	T, TO, 1f
+	sltu	X, T, END
+	.align	4
+5:	movn	END, T, X
+	lw	T, WHEN+4(W)
+	beq	T, TO, 2f
+	sltu	X, T, END
+	movn	END, T, X
+	lw	T, WHEN+8(W)
+	beq	T, TO, 3f
+	sltu	X, T, END
+	movn	END, T, X
+	lw	T, WHEN+12(W)
+	beq	T, TO, 4f
+	sltu	X, T, END
+	jr	U
+	movn	END, T, X
+1:	due	0, A1
+2:	due	1, A2
+3:	due	2, A3
+4:	due	3, A4
+
+sound_end:
 	sw	P1, PHASE(W)
 	sw	P2, PHASE+4(W)
 	sw	P3, PHASE+8(W)
 	sw	P4, PHASE+12(W)
+	sw	A1, POWER(W)
+	sw	A2, POWER+4(W)
+	sw	A3, POWER+8(W)
+	sw	A4, POWER+12(W)
 	sw	O1, OUT(W)
 	sw	O2, OUT+4(W)
 	sw	O3, OUT+8(W)
 	sw	O4, OUT+12(W)
 	sw	B1, BEFORE(W)
+	sw	TO, TOS(W)
 	lw	$16, 0($29)
 	lw	$17, 4($29)
 	lw	$18, 8($29)
@@ -321,6 +391,30 @@ sound_loop_end:
 	lw	$31, 36($29)
 	jr	$31
 	addiu	$29, $29, 40
+
+/* nothing but the envelopes */
+.Lskip:	move	TO, END
+	b	sound_event
+	lw	END, STOPS(W)
+
+/* S1 alone; only with feedback */
+.Lfirst:
+	addu	T, O1, B1
+	move	B1, O1
+	srav	T, T, TURN
+	srl	U, P1, 9
+	and	T, T, EVEN
+	addu	T, T, U
+	andi	T, T, 0x7fe
+	addu	T, T, SINE
+	lhu	O1, 0(T)
+	addiu	TO, TO, 2
+	addu	O1, O1, A1
+	lh	O1, 0(O1)
+	bne	TO, END, .Lfirst
+	addu	P1, P1, S1
+	b	sound_event
+	lw	END, STOPS(W)
 
 /* all loops of an algorithm: for each set of silent operators that leaves something to hear */
 .macro algorithm n, by2, by3, by4, heard
@@ -338,8 +432,8 @@ sound_loop_end:
 	algorithm 5, 1, 1, 1, 14
 	algorithm 6, 1, 0, 0, 14
 	algorithm 7, 0, 0, 0, 15
-	.end	sound_loop
-	.size	sound_loop, . - sound_loop
+	.end	sound_run
+	.size	sound_run, . - sound_run
 
 	.section .rodata.sound_loops, "a", @progbits
 	.globl	sound_loops
@@ -351,7 +445,7 @@ sound_loops:
 	.if	\heard & ~\off
 	.half	.Lway\n\()_\off - sound_code
 	.else
-	.half	sound_loop_end - sound_code
+	.half	sound_end - sound_code		/* there is none */
 	.endif
 	.endr
 .endm
@@ -363,46 +457,8 @@ sound_loops:
 	places	5, 14
 	places	6, 14
 	places	7, 15
+	.half	.Lskip - sound_code, .Lfirst - sound_code
 	.size	sound_loops, . - sound_loops
-
-/* sound_first(work, n): S1 alone, n samples; only with feedback */
-#define N	$5
-#define TS	$6
-#define PS	$7
-	.section .text.sound_first, "ax", @progbits
-	.globl	sound_first
-	.align	4
-	.type	sound_first, @function
-	.ent	sound_first
-sound_first:
-	lw	$8, PHASE(W)
-	lw	$9, STEP(W)
-	lw	$10, POWER(W)
-	lw	$11, OUT(W)
-	lw	$12, BEFORE(W)
-	lw	$13, TURNS(W)
-	lw	$14, SINES(W)
-	addiu	$15, $0, -2
-1:	addu	T, $11, $12
-	move	$12, $11
-	srav	T, T, $13
-	srl	U, $8, 9
-	and	T, T, $15
-	addu	T, T, U
-	andi	T, T, 0x7fe
-	addu	T, T, $14
-	lhu	$11, 0(T)
-	addiu	N, N, -1
-	addu	$11, $11, $10
-	lh	$11, 0($11)
-	bnez	N, 1b
-	addu	$8, $8, $9
-	sw	$8, PHASE(W)
-	sw	$11, OUT(W)
-	jr	$31
-	sw	$12, BEFORE(W)
-	.end	sound_first
-	.size	sound_first, . - sound_first
 
 /* sound_mix(mix, n, psg): n samples of the sum with one value of the PSG.  v = 16 x the FM channels + psg - steady / 1024;
  * steady += v; and v, cut to 16 bits, twice */
