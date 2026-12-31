@@ -177,28 +177,32 @@ All earlier numbers here come from the first minutes of the games, with buttons 
 
 In all 45 this core is faster than the present one now. It is closest in the three scenes of Yoshi's Island, where it needs 86 to 91 % of the time. What the misses of the instruction cache cost depends on where the code lies; without that part 44 of the 45 are faster, 7.3 ms in the mean and 11.0 in the present core. The tables further down are older, where they do not say something else.
 
-**Measured on a console**, both cores in turn, this one in an earlier version; ms, mean of 600 pictures; in brackets the time that one picture in a hundred goes over. In six scenes the console also compared 1,800 pictures each, the sound and the state with what a computer had worked out: no difference.
+**Measured on a console**, both cores in turn, each scene from the same place with the same buttons; ms, mean of 600 pictures; in brackets the time that one picture in a hundred goes over:
 
 | | this core | present core |
 |---|--:|--:|
-| Final Fantasy III, a walk | 7.8 (11.1) | 11.2 (12.9) |
-| Final Fantasy III, a fight | 6.8 (11.1) | 10.1 (12.6) |
-| Super Metroid, Crateria | 8.2 (10.1) | 10.5 (12.5) |
-| Super Metroid, Ridley | 7.6 (9.7) | 9.6 (11.6) |
-| Chrono Trigger, a field | 6.1 (9.2) | 8.7 (10.5) |
-| Donkey Kong Country 2, a level | 8.6 (10.9) | 10.1 (12.1) |
-| Mortal Kombat 3, a fight | 10.5 (16.8) | 12.6 (15.5) |
-| Super Mario RPG, a fight | 10.2 (17.0) | 11.9 (14.1) |
-| F-Zero, a race | 11.6 (13.6) | 10.7 (12.7) |
-| F-Zero, the start | 11.5 (13.6) | 10.7 (13.0) |
-| Star Fox, first level | 13.1 (20.3) | 10.4 (16.1) |
-| Super Mario Kart, a race | 14.9 (17.3) | 11.5 (13.3) |
-| Super Mario RPG, Bowser's Keep | 15.9 (21.7) | 12.4 (14.5) |
-| Yoshi's Island, first level | 17.0 (19.6) | 9.5 (11.4) |
+| Final Fantasy III, a fight | 4.6 (8.3) | 9.5 (11.7) |
+| Mega Man X2, a boss | 5.8 (7.4) | 10.0 (12.1) |
+| Super Metroid, while it loads sounds | 5.9 (8.0) | 9.5 (12.1) |
+| Super Metroid, the landing | 6.3 (7.2) | 10.3 (12.3) |
+| Earthworm Jim 2, a level | 6.8 (9.7) | 9.0 (10.9) |
+| Star Fox, a level over a city | 6.8 (13.6) | 11.1 (18.2) |
+| Star Fox, the training | 6.8 (12.6) | 10.4 (15.8) |
+| Mortal Kombat 3, a fight | 7.2 (10.4) | 12.6 (15.5) |
+| Super Mario RPG, Bowser's Keep, a jump | 7.4 (10.7) | 12.4 (15.4) |
+| Super Mario RPG, Bowser's Keep | 8.2 (10.9) | 12.4 (14.7) |
+| Yoshi's Island, first level | 8.4 (10.2) | 9.5 (11.1) |
+| F-Zero, a race | 8.7 (10.3) | 10.8 (12.8) |
+| Super Mario Kart, a race | 9.6 (11.5) | 11.5 (13.4) |
+| Yoshi's Island, a cave, second scene | 10.1 (13.3) | 11.8 (14.0) |
+| Yoshi's Island, a cave | 10.6 (13.2) | 12.0 (14.2) |
+| **mean** | **7.5** | **10.9** |
 
-How the model fits: on the console these scenes took 0.80 to 1.25 times what the model says for this core, 1.01 in the mean, and 0.88 to 1.05 times for the present one.
+So this core is faster in all 15. In 8 of the scenes the console also played 1,800 pictures and compared each one and its sound with what a computer had worked out before: no difference.
 
-**Played on a console** for 37 minutes, ten games: nothing stopped, and the pictures were right as far as an eye can see. Too slow were Star Fox, Yoshi's Island and Bowser's Keep, a little a boss in Mega Man X2. When pictures come late, the slanted line of the screen can be seen (docs/design.md 6.11). And a game that loaded sounds slowed down for that time: in Super Metroid a picture took 27 ms there (measured on a console and in the model), in the present core 13 at most (from the model). That was an earlier version; this one takes 4.4 there, 5.4 at most (from the model).
+How the model fits: on the console these scenes took 0.51 to 1.28 times what the model says for this core, 0.87 in the mean, and 0.46 to 0.95 times for the present one, 0.83 in the mean. The model looks at 40 pictures of a scene and the console at 600, so a busy moment counts for more in the model.
+
+**Played on a console** for 17 minutes, nine games, 58,929 pictures: 75 came late, 30 of them in Yoshi's Island and 24 in Star Fox. In ten more live runs of 40 or 90 seconds with this core it was 2 to 4 of 2,400 or 5,400. The pictures were right as far as an eye can see, and no game slows down while it loads sounds any more. **One start of Super Mario RPG stayed on the "Loading" page for good**; after the console had been off, the game started. The cause is not known (issue 164).
 
 ## Two instructions that the console does wrong
 
