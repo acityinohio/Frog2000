@@ -20,13 +20,14 @@
  *
  * Who runs when.  The first processor leads, md.clock is where it is.  Everything else is behind and is brought up to
  * that clock when it is touched, or when something can happen: vdp_to(), sound_to(), and for the Z80 of the Genesis
- * z80_to().  The machine brings the Z80 up before the 68000 reads something of its side (A00000-A0FFFF), and when the
- * picture is over.  What the 68000 writes there, to the bus request, the reset or the sound chip in the picture chip
- * waits in a list with its clock, and the Z80 finds it at that clock.  So the Z80 runs in slices of up to a picture,
- * and a fast version can reach the same result exactly.  Once the Z80 has reached anything but plain program and the
- * PSG over the bus of the 68000 (md.z80_near), writes bring it up, too, and while its window shows something else
- * than plain program, it comes up at the start of each line.  md_fine brings it up behind each instruction of the
- * 68000.  That is an aid for tests: if something comes out differently with it, a place is missing in the list above.
+ * z80_to().  The machine brings the Z80 up before the 68000 reads something of its side (A00000-A0FFFF), before it
+ * writes to the registers of the cartridge (A13000-A130FF), and when the picture is over.  What it writes to that side,
+ * to the bus request, the reset or the sound chip in the picture chip waits in a list with its clock, and the Z80 finds
+ * it at that clock.  So the Z80 runs in slices of up to a picture, and a fast version can reach the same result
+ * exactly.  Once the Z80 has reached anything but plain program and the PSG over the bus of the 68000 (md.z80_near),
+ * writes bring it up, too, and while its window shows something else than plain program, it comes up at the start of
+ * each line.  md_fine brings it up behind each instruction of the 68000.  That is an aid for tests: if something
+ * comes out differently with it, a place is missing in the list above.
  *
  * Sources: facts/machine.md, facts/vdp.md, facts/sms.md, facts/fm.md, which name theirs.
  * No source of an emulator was read for it.

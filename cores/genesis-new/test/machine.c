@@ -1052,6 +1052,13 @@ static void order(void)
 	vdp_last = 0;
 	(void)cpu_read8(0xa00080, 5);
 	check("the picture chip before the Z80", vdp_last, md.clock);
+	/* another piece of the cartridge: until then the Z80 reads what was there */
+	start();
+	Z(0x18, 0xfe);
+	md.clock += 2000;
+	calls = 0;
+	cpu_write8(0xa130f1, 1, 5);
+	check("the Z80 before the cartridge changes", only().what == CART_PORT && md_past(only().z80, only().clock), 1);
 	/* the PSG hears both in the right order */
 	start();
 	Z(0x3e, 0x9f, 0x32, 0x11, 0x7f, 0x18, 0xfe);					/* ld a,9f; ld (7f11),a */

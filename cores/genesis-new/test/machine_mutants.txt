@@ -66,6 +66,7 @@ try list-with-the-clock-of-the-z80 machine.c 's/z80_wait(&later.at\[later.n++\],
 try list-done-at-the-clock-of-the-68000 machine.c '/^static .*void z80_now/,/^}/s/w->clock/md.clock/'
 try list-does-not-know-who-had-the-bus machine.c '/^void z80_to/,/^}/s/if (w->held)/if (end->held)/'
 try list-gives-the-bus-too-early machine.c 's/z80_later(LATER_BUS, v >> 8 \& 1);/;/'
+try cartridge-changes-too-early machine.c '/^	case 0xa130:/,/break/s/z80_up();/;/'
 try near-does-not-matter machine.c 's/if (later.n == LATER || md.z80_near)/if (later.n == LATER)/'
 try near-by-the-program machine.c 's/md.z80_near |= at >= cart.plain;/md.z80_near = 1;/'
 try near-not-by-the-cartridge machine.c 's/md.z80_near |= at >= cart.plain;/;/'

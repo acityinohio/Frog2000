@@ -11,11 +11,11 @@
  * their end.  If a chip lets the 68000 wait, or does DMA, it moves md.clock on itself.
  *
  * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to
- * it.  The Z80 is brought up before the 68000 reads something that the Z80 can change, and when the picture is over
- * (md.h).  What the 68000 writes to its side waits in a list until then: z80_later().  It ends the instruction that
- * it has begun, so it can be a few clocks ahead of the 68000 afterwards.  While its window shows anything else than
- * plain program, it comes up at the start of each line, too: near_window(); and once it has reached anything else
- * there, nothing waits any more: md.z80_near.
+ * it.  The Z80 is brought up before the 68000 reads something that the Z80 can change or exchanges pieces of the
+ * cartridge, and when the picture is over (md.h).  What the 68000 writes to its side waits in a list until then:
+ * z80_later().  It ends the instruction that it has begun, so it can be a few clocks ahead of the 68000 afterwards.
+ * While its window shows anything else than plain program, it comes up at the start of each line, too: near_window();
+ * and once it has reached anything else there, nothing waits any more: md.z80_near.
  *
  * What the descriptions leave open, and how it is done here:
  * - The bus of the Z80 is granted at once (4.15: 0 or 1 instructions later), and between two instructions (4.21).  It
@@ -352,7 +352,8 @@ static void chips_write(uint32_t a, uint16_t v, unsigned lanes)
 			md.z80_reset = !(v & 0x100);
 		}
 		break;
-	case 0xa130:
+	case 0xa130:				/* the Z80 may still have to read what was there */
+		z80_up();
 		cart_port(lanes == 3 ? a | 1 : a, (uint8_t)v);
 		break;
 	}
