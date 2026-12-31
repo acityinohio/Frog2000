@@ -14,8 +14,8 @@
  * - programs: random ones, with waiting loops of all kinds, for up to a picture at a time.  In between the test does
  *   what the 68000 could do: another value in the memory, an interrupt, DMA, another bank
  * - lists: those of SingleStepTests/z80 as z80.py converts them (z80.c compares z80.h with them).  Their addresses go
- *   over 64 KiB of memory, which this machine does not have.  Cases that stay in the first 8 KiB are compared with
- *   the list itself, the others are only starting points for both.
+ *   over 64 KiB of memory, which this machine does not have.  Cases that stay in the first 8 KiB and read no port are
+ *   compared with the list itself, the others are only starting points for both.
  *
  * The assembly is built with COUNT=1 for this: it counts at each of its labels.  A label that nobody came to is a
  * mistake of the test, and is reported as one.  z80_mips.sh builds and runs it, z80_mips_mutants.txt has mistakes
@@ -722,7 +722,7 @@ static void list(const char *file)
 		for (unsigned k = 4 * word(f); k--;) {
 			unsigned x = word(f);
 
-			near &= k % 4 != 2 || x < 4 || x == 5;		/* the kind: no ports */
+			near &= k % 4 != 2 || x != 3;		/* the kind, IN: here is nothing at the ports */
 		}
 		memset(&md.z80, 0, sizeof md.z80);
 		for (unsigned k = 0; k < NREG; k++)
