@@ -60,7 +60,7 @@ typedef struct {
 	uint16_t y, end;
 	uint8_t reg[12];		/* the last two as the names below say */
 	uint16_t cram[64], vsram[64];
-} state_t;
+} __attribute__((aligned(4))) state_t;
 enum { STATE_COLUMNS = 10, STATE_FIELD };
 
 static struct {
@@ -95,7 +95,7 @@ static struct {
 	cells_t cells, groups;		/* a line has these */
 	unsigned strips[3];
 	/* what the lines of the last picture were painted with, 0 <= y < shown_to */
-	uint16_t shown_to, shown_items, shown_width, states;
+	uint16_t shown_to, shown_count, shown_width, states;
 	uint8_t shown_state;		/* which half of state[] */
 	uint8_t break_at[LINES_MOST];	/* not 0: something else than VRAM changes at this line */
 	uint32_t line[LINES_MOST + 1];	/* the sprites of a line */
@@ -113,7 +113,6 @@ static struct {
 	unsigned seens[3];
 	const strip_t *last[3];		/* where cells_at() has looked */
 	strip_t line_seen[2][LINES_MOST];
-	item_t item[ITEMS], shown_item[ITEMS];
 	uint8_t under[ITEMS];		/* a sprite without priority under cells with it */
 	state_t state[2][STATES];
 	uint32_t other[64];		/* a bit for each pattern that names have and that is of another kind since the last picture */
@@ -122,6 +121,8 @@ static struct {
 	change_t change[CHANGES];
 	uint16_t check[CHECKS];		/* patterns that names have, and that have changed */
 } p;
+
+static item_t item_room[2][ITEMS], *items = item_room[0], *shown_items = item_room[1];	/* now, and in the last picture */
 
 struct painter_due painter_due;
 struct md_shown md_shown __attribute__((aligned(16)));
@@ -138,6 +139,26 @@ static uint32_t uses[0x400];		/* a bit for each 2 KiB of patterns that its names
 #define TO painter_due.to
 
 static inline uint16_t *dot(unsigned y, int x) { return md_shown.before + 8 + (int)(y * WIDE) + x; }
+
+/* bits for lines */
+
+/* those of the lines from y on that are in the same word, but before end */
+static inline uint32_t lines_of(unsigned y, unsigned end)
+{
+	return ~0u << (y & 31) & (end > (y | 31) ? ~0u : ~(~0u << (end & 31)));
+}
+static inline void mark(uint32_t *bits, unsigned y, unsigned end)
+{
+	for (; y < end; y = (y | 31) + 1)
+		bits[y >> 5] |= lines_of(y, end);
+}
+static int some_stay(const uint32_t *bits, unsigned y, unsigned end)	/* is there one without its bit? */
+{
+	for (; y < end; y = (y | 31) + 1)
+		if (~bits[y >> 5] & lines_of(y, end))
+			return 1;
+	return 0;
+}
 
 /* ---------------------------------------------------------------- patterns
  *
@@ -256,17 +277,6 @@ static void take_written(void)
 
 /* ---------------------------------------------------------------- sprites: who is in which line */
 
-/* the bits of the lines from y on that are in the same word, but before end */
-static inline uint32_t lines_of(unsigned y, unsigned end)
-{
-	return ~0u << (y & 31) & (end > (y | 31) ? ~0u : ~(~0u << (end & 31)));
-}
-static inline void mark(uint32_t *bits, unsigned y, unsigned end)
-{
-	for (; y < end; y = (y | 31) + 1)
-		bits[y >> 5] |= lines_of(y, end);
-}
-
 static unsigned masked_after(unsigned y)
 {
 	const uint32_t l = p.line[y];
@@ -303,7 +313,7 @@ static void find_meeting(cells_t *there, uint32_t *meet, const item_t *t, unsign
 	if (!near)
 		return;
 	for (unsigned k = p.last_items; k < n; k++) {
-		const item_t *o = &p.item[k];
+		const item_t *o = &items[k];
 
 		if (boxes_meet(t, o))
 			mark(meet, t->y > o->y ? t->y : o->y, t->end < o->end ? t->end : o->end);
@@ -423,7 +433,7 @@ static void scan(unsigned from, unsigned end)
 				const int left = (int)q.x - 128, first = left >> 3, last = (left + 8 * (int)q.w + 7) >> 3;
 				const unsigned e = md.vram[((md.vdp.reg[5] & (h40 ? 0x7eu : 0x7fu)) << 8) + 4 * s + 2];
 				const unsigned part = (e & (p.scan_tall ? 0x3ff : 0x7ff)) << p.scan_tall;
-				item_t *t = &p.item[n];
+				item_t *t = &items[n];
 
 				t->groups = FROM(first < 0 ? 0 : first) & ~FROM(last);
 				t->uses = 1u << (part >> 6) | 1u << ((part + (q.w * q.h << p.scan_tall) - 1) >> 6 & 31);
@@ -485,7 +495,7 @@ static int hit(unsigned y, unsigned width)
 	uint32_t there[42] = { 0 };		/* the dots by 8, one more at each side */
 
 	for (unsigned k = 0; k < p.items && k <= most; k++) {
-		const item_t *t = &p.item[k];
+		const item_t *t = &items[k];
 		const unsigned w = k == most ? cut & 7 : t->w, right = 4 * (t->x & 7);
 
 		if (y < t->y || y >= t->end)
@@ -1396,7 +1406,7 @@ static void sprites_of_line(layer_t *to, unsigned y, cells_t groups)
 	const unsigned cut = cut_of(y), most = cut >> 3;
 
 	for (unsigned k = 0; k < p.items && k <= most; k++) {
-		const item_t *t = &p.item[k];
+		const item_t *t = &items[k];
 		const unsigned w = k == most ? cut & 7 : t->w, right = 4 * (t->x & 7);
 
 		if (y < t->y || y >= t->end || !(t->groups & groups))
@@ -1636,7 +1646,7 @@ static void draw_item(const item_t *t, unsigned y, unsigned end, unsigned w)
 static void paint_items(unsigned y, unsigned end, unsigned under)
 {
 	for (unsigned k = p.items; k--; ) {
-		const item_t *t = &p.item[k];
+		const item_t *t = &items[k];
 		unsigned from = t->y > y ? t->y : y, to = t->end < end ? t->end : end, n;
 		cells_t g;
 
@@ -1692,7 +1702,7 @@ static int find_under(unsigned y, unsigned end)
 				p.high[(s->y + s->rows - 1u) >> 3] |= g;
 			}
 	for (unsigned k = 0; k < p.items; k++) {
-		const item_t *t = &p.item[k];
+		const item_t *t = &items[k];
 		const unsigned from = t->y > y ? t->y : y, to = t->end < end ? t->end : end;
 		cells_t near = 0;
 
@@ -1703,7 +1713,7 @@ static int find_under(unsigned y, unsigned end)
 			for (unsigned i = from >> 3; i <= (to - 1) >> 3; i++)
 				near |= p.touched[i];
 			for (unsigned i = 0; (near & t->groups) && i < k; i++) {
-				const item_t *o = &p.item[i];
+				const item_t *o = &items[i];
 
 				if (p.under[i] && boxes_meet(t, o)) {
 					const unsigned a = from > o->y ? from : o->y, b = to < o->end ? to : o->end;
@@ -1771,16 +1781,24 @@ static int item_is_new(const item_t *t)
 				return 1;
 	return 0;
 }
+static inline int same_words(const void *a, const void *b, unsigned n)
+{
+	const uint32_t __attribute__((may_alias)) *x = a, *y = b;
+
+	while (n && *x == *y)
+		x++, y++, n--;
+	return !n;
+}
 /* where sprites come, go or change: that is what has to be painted in lines that are else as they were */
 static void compare_items(unsigned to)
 {
-	const unsigned n = p.items, old = p.shown_items;
+	const unsigned n = p.items, old = p.shown_count;
 
 	memset(p.need, 0, to * sizeof(*p.need));
 	for (unsigned k = 0; k < n || k < old; k++) {
-		item_t *t = &p.item[k], *o = &p.shown_item[k];
+		item_t *t = &items[k], *o = &shown_items[k];
 
-		if (k < n && k < old && !memcmp(t, o, sizeof(*t)) && !item_is_new(t))
+		if (k < n && k < old && same_words(t, o, sizeof(*t) / 4) && !item_is_new(t))
 			continue;
 		if (k < old && o->y < to)
 			add(p.need, o->y, (o->end < to ? o->end : to) - o->y, o->groups);
@@ -1794,8 +1812,8 @@ static void compare_items(unsigned to)
 }
 static int same_state(const state_t *a, const state_t *b)
 {
-	return !memcmp(a->reg, b->reg, sizeof(a->reg)) && !memcmp(a->cram, b->cram, sizeof(a->cram)) &&
-		!memcmp(a->vsram, b->vsram, a->reg[STATE_COLUMNS] & 4 ? sizeof(a->vsram) : 2 * sizeof(*a->vsram));
+	return same_words(a->reg, b->reg, 3) && same_words(a->cram, b->cram, 32) &&
+		same_words(a->vsram, b->vsram, a->reg[STATE_COLUMNS] & 4 ? 32 : 1);
 }
 /* p.need for these lines, from what is known before their cells are looked at */
 static void begin_need(unsigned y, unsigned end)
@@ -1805,8 +1823,8 @@ static void begin_need(unsigned y, unsigned end)
 	uint32_t all[LINES_MOST / 32 + 1];			/* a bit for each line that has to be painted from side to side */
 	unsigned i = 0;
 
-	p.whole = 1;
 	if (p.states == STATES) {			/* that many are not kept: what comes now is not known in the next one */
+		p.whole = 1;
 		return;
 	}
 	now->y = (uint16_t)y;
@@ -1834,9 +1852,7 @@ static void begin_need(unsigned y, unsigned end)
 		}
 		mark(all, from, n);
 	}
-	for (unsigned k = y; k < end; k = (k | 31) + 1)
-		if (~all[k >> 5] & lines_of(k, end))
-			p.whole = 0;
+	p.whole = !some_stay(all, y, end);
 	if (!p.whole)
 		for (unsigned k = y; k < end; k++)
 			if (all[k >> 5] >> (k & 31) & 1)
@@ -1913,7 +1929,7 @@ static void prepare(unsigned y, unsigned end)
 			shade(p.seen[k], p.seens[k]);
 	}
 	if (p.breaks & 1)
-		for (const item_t *t = p.item; t < &p.item[p.items]; t++)
+		for (const item_t *t = items; t < &items[p.items]; t++)
 			if (t->y < end && t->end > y && (t->uses & p.waiting))
 				for (unsigned i = 0; i < (unsigned)(t->w * t->h) << t->tall; i++)
 					wait(p.wait[pattern_of(t, i)], t->y > y ? t->y : y, t->end < end ? t->end : end);
@@ -2091,7 +2107,7 @@ static void paint(void)
 	if (from || p.width != p.shown_width)
 		p.shown_to = 0;
 	p.shown_width = p.width;
-	if (p.shown_to)
+	if (p.shown_to && some_stay(painter_due.moved, 0, to))
 		compare_items(to);
 	p.states = 0;
 	while (y < to) {
@@ -2129,9 +2145,10 @@ static void paint(void)
 	p.shown_to = from || p.width != p.shown_width || p.states == STATES ? 0 : (uint16_t)to;
 	if (p.shown_to) {
 		p.shown_state = !p.shown_state;
-		p.shown_items = p.items;
+		p.shown_count = p.items;
 		p.shown_any_cut = p.any_cut;
-		memcpy(p.shown_item, p.item, p.items * sizeof(*p.item));
+		shown_items = items;
+		items = item_room[items == item_room[0]];
 		memset(painter_due.moved, 0, sizeof(painter_due.moved));
 		if (p.any_cut)
 			memcpy(p.shown_cut, p.cut, sizeof(p.cut));
@@ -2184,7 +2201,7 @@ static void before_sprites(void)
 	if (p.sprites_to <= TO)
 		return;
 	for (unsigned k = p.last_items; k < p.items; k++) {
-		item_t *t = &p.item[k];
+		item_t *t = &items[k];
 
 		if (t->end > TO)
 			t->end = t->y > TO ? t->y : (uint8_t)TO;
