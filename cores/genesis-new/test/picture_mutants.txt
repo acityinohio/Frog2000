@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: MIT
+#
+# picture_mutants.txt: small mistakes in a copy of ../picture.c.  picture.c here has to find each of them: it must return 1
+# with it.  20000 random lines are enough (./picture 20000).
+# One a line, try NAME FILE SED-COMMAND, as in cores/snes-new/test/mutants.sh: a shell script that has a function try()
+# can read this file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a fault of the list.
+
+# cells, planes, scrolling
+try dots-of-a-byte-the-wrong-way-round picture.c '/^static uint32_t dots_of/,/^}/s/<< 16 | md.vram\[at + 1\]/| (uint32_t)md.vram[at + 1] << 16/'
+try patterns-do-not-go-round picture.c '/^static uint32_t dots_of/,/^}/s/\tunsigned at = .*/&\n\tif (pattern > (tall == 4 ? 0x3ff : 0x7ff)) return 0;/'
+try mirror-and-upside-down-changed picture.c '/^static void plane_cell/,/^}/{s/0x1000/0x0400/;s/0x800/0x1000/;s/0x0400/0x800/}'
+try priority-of-the-entry-lost picture.c '/look_of(uint16_t/s/(entry >> 8 & PRIORITY) | //'
+try transparent-dots-without-their-look picture.c '/^static void plane_cell/,/^}/s/(look | dots >> 28)/(dots >> 28 ? look | dots >> 28 : 0)/'
+try table-of-plane-b-in-steps-of-16k picture.c 's/(md.vdp.reg\[4\] & 7u) << 12/(md.vdp.reg[4] \& 6u) << 12/'
+try width-and-height-of-the-planes-changed picture.c 's/unsigned w = cells\[md.vdp.reg\[16\] & 3\], h = cells\[md.vdp.reg\[16\] >> 4 & 3\]/unsigned h = cells[md.vdp.reg[16] \& 3], w = cells[md.vdp.reg[16] >> 4 \& 3]/'
+try large-planes-leave-their-8k picture.c '/^static void plane(/,/^}/s/base + (((v >> tall) \* w + ((column + i) & (w - 1))) & 0xfff)/(base + (v >> tall) * w + ((column + i) \& (w - 1))) \& 0x7fff/'
+try scroll-moves-left picture.c 's/unsigned x = md.vdp.scroll\[which\];/unsigned x = 0u - md.vdp.scroll[which];/'
+try scroll-moves-down picture.c 's/(row + scroll_y(which, n))/(row - scroll_y(which, n))/'
+try pair-moves-one-dot-late picture.c '/^static void plane(/,/^}/s/2 \* ((unsigned)n - (x >> 4))/2 * ((unsigned)n - ((x - 1) >> 4))/'
+try rows-of-the-plane-are-not-round picture.c '/^static void plane(/,/^}/s/& ((h << tall) - 1);/\& 0x7ff;/'
+try scroll-from-the-table-of-now picture.c 's/unsigned x = md.vdp.scroll\[which\];/unsigned x = md.vram[((md.vdp.reg[13] \& 0x3fu) << 9) + which];/'
+try both-planes-scroll-as-a picture.c 's/unsigned x = md.vdp.scroll\[which\];/unsigned x = md.vdp.scroll[0];/'
+try whole-scroll-up-as-a picture.c '/^static unsigned scroll_y/,/^}/s/return v\[which\];/return v[0];/'
+try column-minus-1-as-column-0 picture.c '/^static unsigned scroll_y/,/^}/s/return h40() ? .*/return v[which];/'
+try column-minus-1-from-word-38-alone picture.c '/^static unsigned scroll_y/,/^}/s/v\[38\] & v\[39\]/v[38 + which]/'
+try column-minus-1-in-h32-as-in-h40 picture.c '/^static unsigned scroll_y/,/^}/s/return h40() ? \(.*\) : 0;/return \1;/'
+try column-minus-1-also-without-2-cells picture.c '/^static unsigned scroll_y/,/^}/s/if (!(md.vdp.reg\[11\] & 4))/if (!(md.vdp.reg[11] \& 4) \&\& n >= 0)/'
+
+# window
+try window-only-where-both-cover picture.c '/^static void window/,/^}/{s/^\tif (down & 0x80 ?/\tif (!(down \& 0x80 ?/;s/(down & 31) \* 8) {/(down \& 31) * 8)) {/;s/^\ttable += /\telse from = to;\n&/}'
+try window-one-line-late picture.c '/^static void window/,/^}/s/y >= (down & 31) \* 8/y > (down \& 31) * 8/'
+try window-at-the-bottom-as-at-the-top picture.c '/^static void window/,/^}/s/down & 0x80 ? y < (down & 31) \* 8 : //'
+try window-at-the-right-as-at-the-left picture.c '/^static void window/,/^}/s/if (across & 0x80)/if (0)/'
+try window-table-with-a11-in-h40 picture.c '/^static void window/,/^}/s/h40() ? (md.vdp.reg\[3\] & 0x3cu) << 9 : //'
+try window-shows-a-through-its-holes picture.c '/^static void window/,/^}/s/^\t\tplane_cell(.*/\t\t{ uint8_t c[8]; plane_cell(c, md.vram[table + x \/ 8], row); for (int i = 0; i < 8; i++) if (c[i] \& CODE) line[EDGE + x + i] = c[i]; }/'
+
+# which sprites, and how many
+try sprites-of-the-line-before picture.c 's/unsigned line_y = row + (16u << tall);/unsigned line_y = row + (16u << tall) - 1;/'
+try sprite-y-of-10-bits picture.c 's/unsigned round = (128u << (tall - 1)) - 1;/unsigned round = 1023;/'
+try sprites-from-vram-not-from-the-copy picture.c '/^static void sprites(/,/their cells/s/own = md.vdp.sat\[s\];/own = \&md.vram[table + 4 * s];/'
+try sprite-table-with-a9-in-h40 picture.c 's/(h40() ? 0x7eu : 0x7fu)/0x7fu/'
+try width-and-height-of-a-sprite-changed picture.c 's/unsigned w = (own\[1\] >> 10 & 3) + 1, h = (own\[1\] >> 8 & 3) + 1;/unsigned h = (own[1] >> 10 \& 3) + 1, w = (own[1] >> 8 \& 3) + 1;/'
+try one-sprite-more-in-a-line picture.c 's/uint8_t found\[20\];/uint8_t found[24];/;s/h40() ? 20 : 16;/h40() ? 21 : 17;/'
+try flag-for-too-many-dots picture.c 's/^\tmd.vdp.masked = !cells/\tif (!cells) md.vdp.over = 1;\n&/'
+try flag-goes-out-by-itself picture.c 's/^\tint before, hidden = 0;/&\n\tmd.vdp.over = 0;/'
+try one-sprite-less-is-looked-at picture.c 's/i < most; i++) {/i < most - 1; i++) {/'
+try h32-looks-at-80 picture.c 's/unsigned most = h40() ? 80 : 64;/unsigned most = 80;/'
+try list-goes-on-behind-link-0 picture.c 's/if (!s || s >= most)/if ((!s \&\& i > 40) || s >= most)/'
+try link-out-of-the-table-goes-to-0 picture.c 's/^\t\tif (!s || s >= most)/\t\tif (s >= most) { s = 0; continue; }\n\t\tif (!s)/'
+try link-with-8-bits picture.c 's/s = own\[1\] & 0x7f;/s = own[1] \& 0xff;/'
+
+# their cells
+try one-cell-more-in-a-line picture.c 's/h40() ? 40 : 32;/h40() ? 41 : 33;/'
+try cells-beside-the-picture-do-not-count picture.c 's/c < w && cells; c++, cells--)/c < w \&\& cells; c++, cells -= x + 8 * c > 120 \&\& x + 8 * c < 128 + width)/'
+try cut-sprite-loses-the-other-end picture.c 's/column = \*entry & 0x800 ? w - 1 - c : c;/column = *entry \& 0x800 ? (w < cells + c ? w : cells + c) - 1 - c : c;/'
+try sprite-x-of-10-bits picture.c 's/unsigned x = entry\[1\] & 0x1ff,/unsigned x = entry[1] \& 0x3ff,/'
+try sprite-cells-across-first picture.c 's/+ column \* h + (r >> tall);/+ column + w * (r >> tall);/'
+try sprite-cells-turned-one-by-one picture.c 's/unsigned column = \*entry & 0x800 ? w - 1 - c : c;/unsigned column = c;/'
+try sprite-upside-down-cell-by-cell picture.c 's/^\t\t\tr = (h << tall) - 1 - r;/\t\t\tr ^= (1u << tall) - 1;/'
+try later-sprites-on-top picture.c '/^static void sprite_cell/,/^}/{s/^\t\t\tmd.vdp.hit = 1;/\t\t\tmd.vdp.hit = 1, line[x] = (uint8_t)(look | dots >> 28);/}'
+try priority-counts-among-sprites picture.c '/^static void sprite_cell/,/^}/{s/^\t\t\tmd.vdp.hit = 1;/\t\t\tmd.vdp.hit = 1, line[x] = look > line[x] ? (uint8_t)(look | dots >> 28) : line[x];/}'
+try sprites-meet-with-code-0 picture.c '/^static void sprite_cell/,/^}/s/^\t\tif (!(dots >> 28) || x < 0/\t\tif (!(dots >> 28) \&\& x >= 0 \&\& x < (int)width \&\& (line[x] \& CODE)) md.vdp.hit = 1;\n&/'
+try sprites-meet-behind-the-edge-of-h32 picture.c '/^static void sprite_cell/,/^}/s/x >= (int)width/x >= 320/'
+
+# X = 0
+try x-0-hides-always picture.c 's/if (!x && before)/if (!x)/'
+try x-0-hides-only-itself picture.c 's/^\t\t\thidden = 1;/\t\t\thidden = 2;/;s/^\t\tbefore = x != 0;/\t\tif (x) hidden = 0;\n&/'
+try hidden-cells-do-not-count picture.c 's/c < w && cells; c++, cells--)/c < w \&\& cells; c++, cells -= !hidden)/'
+try line-before-does-not-count picture.c 's/^\tbefore = md.vdp.masked & FULL;/\tbefore = 0;/'
+try full-line-with-any-last-sprite picture.c 's/md.vdp.masked = !cells && before ?/md.vdp.masked = !cells ?/'
+try last-sprite-counts-in-any-line picture.c 's/md.vdp.masked = !cells && before ?/md.vdp.masked = before ?/'
+try line-0-goes-on-from-the-last picture.c 's/^\tif (!y)$/\tif (0)/'
+
+# the first line after the display was off
+try sprites-at-once-after-display-off picture.c 's/^\t\tif (md.vdp.masked & DARK)/\t\tif (0)/'
+try display-off-does-not-count picture.c 's/^\t\tmd.vdp.masked = DARK;/\t\t;/'
+try display-off-as-a-full-line picture.c 's/^\t\tmd.vdp.masked = DARK;/\t\tmd.vdp.masked = FULL;/'
+try no-sprites-until-line-0 picture.c '/^\t\tif (md.vdp.masked & DARK)/{n;s/md.vdp.masked = 0;/;/}'
+try full-line-counts-over-a-dark-one picture.c '/^\t\tif (md.vdp.masked & DARK)/{n;s/md.vdp.masked = 0;/md.vdp.masked \&= FULL;/};s/^\t\tmd.vdp.masked = DARK;/\t\tmd.vdp.masked |= DARK;/'
+try no-sprites-in-line-0-after-a-dark-picture picture.c 's/^\tif (!y)$/\tif (!y \&\& md.vdp.masked != DARK)/'
+try dark-line-leaves-flags picture.c 's/^\t\tmd.vdp.masked = DARK;/\t\tsprites(s), md.vdp.masked = DARK;/;s/, s\[320\];/, s[320] = { 0 };/'
+
+# who wins, colours
+try b-over-a picture.c 's/(a\[x\] & PRIORITY) >= (top & PRIORITY)/((a[x] \& PRIORITY) > (top \& PRIORITY) || !(b[x] \& CODE))/'
+try a-always-over-b picture.c 's/ && (a\[x\] & PRIORITY) >= (top & PRIORITY))/)/'
+try low-sprite-behind-a-low-plane picture.c 's/(s\[x\] & PRIORITY) >= (top & PRIORITY)/((s[x] \& PRIORITY) > (top \& PRIORITY) || !(top \& CODE))/'
+try shadow-by-plane-a-alone picture.c 's/!((a\[x\] | b\[x\]) & PRIORITY)/!(a[x] \& PRIORITY)/'
+try shadow-by-the-dot-that-is-seen picture.c 's/!((a\[x\] | b\[x\]) & PRIORITY)/!(((a[x] \& CODE ? a[x] : 0) | (b[x] \& CODE ? b[x] : 0)) \& PRIORITY)/'
+try highlight-on-shadow picture.c 's/light = light == SHADOW ? NORMAL : HIGHLIGHT;/light = HIGHLIGHT;/'
+try 14-and-15-of-all-palettes picture.c 's/(s\[x\] & 0x3f) == 0x3/(s[x] \& 0x0f) == 0x0/'
+try 14-of-the-other-palettes-in-shadow picture.c 's/ || (s\[x\] & CODE) == 14)/)/'
+try sprites-with-priority-in-shadow picture.c 's/if ((s\[x\] & PRIORITY) || (s\[x\] & CODE) == 14)/if ((s[x] \& CODE) == 14)/'
+try sprites-never-in-shadow picture.c 's/if ((s\[x\] & PRIORITY) || (s\[x\] & CODE) == 14)/if (1)/'
+try 14-hides-behind-the-plane-and-works picture.c 's/^\t\tto\[x\] = colours/\t\tif (shading \&\& top != s[x] \&\& (s[x] \& 0x3f) == 0x3e \&\& light == NORMAL \&\& (top \& PRIORITY)) light = HIGHLIGHT;\n&/'
+try shading-without-its-bit picture.c 's/int shading = md.vdp.reg\[12\] & 8;/int shading = 8;/'
+try colours-from-the-low-bits picture.c 's/md.vdp.cram\[i\] >> 1 & 0x777/md.vdp.cram[i] \& 0x777/'
+try register-0-bit-2-does-nothing picture.c 's/^\t\tc &= 0x111;/\t\t;/'
+
+# the line as a whole
+try display-off-is-black picture.c 's/^\t\t\tto\[x\] = backdrop;/\t\t\tto[x] = 0;/'
+try left-column-in-shadow picture.c 's/^\t\t\t\t\tto\[i\] = backdrop;/\t\t\t\t\tto[i] = (md.vdp.reg[12] \& 8) \&\& !((a[EDGE + i] | b[EDGE + i]) \& PRIORITY) ? backdrop >> 1 : backdrop;/'
+try sprites-wait-when-nobody-looks picture.c 's/^\t\t\tsprites(s);/\t\t\tif (!md_blind) sprites(s);/'
+try 40-cells-by-the-other-bit picture.c '/^static int h40/s/reg\[12\] & 1/reg[12] >> 7/'
+try interlace-bits-1-0-as-mode-2 picture.c 's/(md.vdp.reg\[12\] & 6) == 6 ? 4 : 3/md.vdp.reg[12] \& 4 ? 4 : 3/'
+try both-fields-the-same picture.c 's/2 \* y + md.vdp.field : y;/2 * y : y;/'
+try window-in-double-lines picture.c 's/window(a, y);/window(a, row \& 255);/'

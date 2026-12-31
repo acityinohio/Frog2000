@@ -846,6 +846,7 @@ FREE_CASES = [
     ("a page less", {"docs/design.md": None}, True),
     ("a page that can run", {"docs/design.md": ("100755", "x")}, True),
     ("the new core", {"cores/snes-new/run.c": "x", "cores/snes-new/test/run.sh": "x"}, True),
+    ("the new Genesis core", {"cores/genesis-new/vdp.c": "x", "cores/genesis-new/facts/vdp.txt": "x"}, True),
     ("a page and code", {"README.md": "x", "launcher/ui.c": "x"}, False),
     ("code and a page", {"launcher/ui.c": "x", "test/README.md": "x"}, False),
     ("the page on the card", {"README-Frog2000.txt": "x"}, False),
@@ -856,6 +857,7 @@ FREE_CASES = [
     ("this tool", {"tools/pr-text.py": "x"}, False),
     ("a test", {"launcher/test/run.py": "x"}, False),
     ("another core", {"cores/snes-newer/run.c": "x"}, False),
+    ("the present Genesis core", {"cores/picodrive/build.sh": "x"}, False),
     ("a picture elsewhere", {"launcher/start.png": "x"}, False),
     ("code becomes a page", {"launcher/ui.c": None, "docs/ui.md": "the same words " * 30}, False),
     ("a page becomes code", {"docs/design.md": None, "launcher/new.c": "before"}, False),
@@ -871,7 +873,7 @@ FREE_MUTANTS = [
     ('"--no-renames", ', '"--find-renames", '), ("if not free(path) or", "if"), ("or not set(modes) <=", "or set() and not set(modes) <="),
     ("re.fullmatch(rx, path)", "re.match(rx, path)"), ('else ["(no file at all)"]', "else []"), ("return 1 if rest else 0", "return 0"),
     ("for rx in FREE)", "for rx in FREE[1:])"), ("for rx in FREE)", "for rx in FREE[:3])"), ('"100755", "000000"', '"100755", "000000", "120000"'),
-    (r'_-]+\.md"', r'_-]+\.(md|txt)"'), (r"docs/images/", r"[a-z/]+/"), ("cores/snes-new/", "cores/"),
+    (r'_-]+\.md"', r'_-]+\.(md|txt)"'), (r"docs/images/", r"[a-z/]+/"), ("cores/snes-new/", "cores/"), ("cores/genesis-new/", "cores/genesis-old/"),
     (r"\.github/(ISSUE", r"\.github/(workflows/[a-z]+|ISSUE"), ('!= "true"', '== "never"'), ("if free(p)]", "if p]"),
 ]
 free_repo = {}      # made once: folder, the commit before, name -> the commit after
