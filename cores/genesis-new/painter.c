@@ -53,6 +53,7 @@ typedef struct {
 	uint32_t fresh, picture;	/* those that are new in this picture */
 	uint32_t turn;			/* as of this turn; 0: the names have changed */
 } look_t;
+enum { NEVER = 255 };
 
 /* what a line was painted with, beside its scroll, its cells and its sprites */
 typedef struct {
@@ -79,18 +80,18 @@ static struct {
 	uint8_t h40;
 	uint8_t some_high[3];		/* a strip has cells with priority */
 	uint8_t edge, edge_left;	/* the cell of A that the window covers in part, if there is one; A is at the left of it */
-	uint8_t waits;			/* something is used here that will change in the middle of these lines */
+	uint8_t wait_at;		/* from this line on something in VRAM is used that has changed before it */
 	uint16_t names_mask;		/* of a name: what chooses the pattern */
 	uint32_t picture, turn;		/* the pictures, and the times that the memories were another, are counted */
 	uint32_t news, news_planes;	/* as look_t.uses: patterns that have changed since they were painted; and names have them */
 	uint32_t planes_turn;		/* what was looked at before this turn: names may have patterns that are new since */
-	uint32_t waiting;		/* as look_t.uses: patterns that will change */
+	uint32_t waiting;		/* as look_t.uses: patterns that change in a line to come */
 	cells_t cells, groups;		/* a line has these */
 	unsigned strips[3];
 	/* what the lines of the last picture were painted with, 0 <= y < shown_to */
 	uint16_t shown_to, shown_items, shown_width, states;
 	uint8_t shown_state;		/* which half of state[] */
-	uint8_t break_at[LINES_MOST];	/* what changes at this line: 1 VRAM, 2 something else */
+	uint8_t break_at[LINES_MOST];	/* not 0: something else than VRAM changes at this line */
 	uint32_t line[LINES_MOST];	/* the sprites of a line */
 	uint32_t shown_scroll[LINES_MOST];
 	uint16_t cut[LINES_MOST];	/* the first one that is not all there, times 8, and how many of its cells are */
@@ -109,7 +110,7 @@ static struct {
 	uint8_t under[ITEMS];		/* a sprite without priority under cells with it */
 	state_t state[2][STATES];
 	uint32_t new_pattern[64];	/* a bit for each 32 bytes of VRAM: as news */
-	uint32_t waiting_names[32];	/* a bit for each look_t: these names will change */
+	uint8_t wait_pattern[0x800], wait_names[0x400];	/* the next line at which these 32 bytes, 32 names change, or NEVER */
 	struct { uint16_t at, end; } range[RANGES];	/* words of VRAM that were written */
 	change_t change[CHANGES];
 } p;
@@ -531,13 +532,35 @@ static inline cells_t view(uint32_t a, uint32_t b, uint32_t c, unsigned left)
 
 	return (cells_t)hi << 32 | lo;
 }
+static unsigned wait_of(const look_t *l)
+{
+	const uint16_t *names = &md.vram[(unsigned)(l - looks) << 5];
+	unsigned first = p.wait_names[l - looks];
+
+	if (l->uses & p.waiting)
+		for (unsigned i = 0; i < 32; i++) {
+			unsigned n = p.tall ? (names[i] & 0x3ffu) << 1 : names[i] & 0x7ffu;
+
+			if (p.wait_pattern[n] < first)
+				first = p.wait_pattern[n];
+			if (p.tall && p.wait_pattern[n + 1] < first)
+				first = p.wait_pattern[n + 1];
+		}
+	return first;
+}
 static inline void see(look_t *l)
 {
 	if (!l->turn || l->turn < p.planes_turn || ((l->uses & p.news_planes) && l->turn != p.turn))
 		look_at(l);
 	l->turn = p.turn;
-	if (p.breaks && ((l->uses & p.waiting) || (p.waiting_names[(l - looks) >> 5] >> ((l - looks) & 31) & 1)))
-		p.waits = 1;
+}
+/* these lines use something that changes in line at */
+static inline void wait(unsigned at, unsigned y, unsigned end)
+{
+	if (at < y)
+		at = y;
+	if (at < end && at < p.wait_at)
+		p.wait_at = (uint8_t)at;
 }
 static void look(strip_t *s)
 {
@@ -552,6 +575,12 @@ static void look(strip_t *s)
 	s->full = view(a->full, b->full, c->full, left) & s->cells;
 	s->flat = view(a->flat, b->flat, c->flat, left);
 	s->high = view(a->high, b->high, c->high, left) & s->cells;
+	if (p.breaks & 1) {
+		wait(wait_of(a), s->y, s->y + s->rows);
+		wait(wait_of(b), s->y, s->y + s->rows);
+		if (left > 23)
+			wait(wait_of(c), s->y, s->y + s->rows);
+	}
 	if (!p.whole) {					/* what is new in them */
 		uint32_t fa = a->picture == p.picture ? a->fresh : 0, fb = b->picture == p.picture ? b->fresh : 0,
 			fc = left > 23 && c->picture == p.picture ? c->fresh : 0;
@@ -1326,11 +1355,16 @@ static void slow(unsigned y, cells_t groups)
 
 /* ---------------------------------------------------------------- what is as it was in the last picture */
 
+/* the pattern i of a sprite: which 32 bytes of VRAM */
+static inline unsigned pattern_of(const item_t *t, unsigned i)
+{
+	return (((t->entry & (t->tall ? 0x3ffu : 0x7ffu)) << t->tall) + i) & 0x7ff;
+}
 static int item_is_new(const item_t *t)
 {
 	if (t->uses & p.news)
 		for (unsigned i = 0, n = (unsigned)(t->w * t->h) << t->tall; i < n; i++) {
-			unsigned at = (((t->entry & (t->tall ? 0x3ffu : 0x7ffu)) << t->tall) + i) & 0x7ff;
+			const unsigned at = pattern_of(t, i);
 
 			if (p.new_pattern[at >> 5] >> (at & 31) & 1)
 				return 1;
@@ -1430,7 +1464,7 @@ static void prepare(unsigned y, unsigned end)
 	p.strips[0] = p.strips[1] = p.strips[2] = 0;
 	p.some_high[0] = p.some_high[1] = p.some_high[2] = 0;
 	p.edge = 0;
-	p.waits = 0;
+	p.wait_at = (uint8_t)end;
 	p.shading = 0;
 	if (!(r[1] & 0x40))
 		return;
@@ -1475,9 +1509,10 @@ static void prepare(unsigned y, unsigned end)
 			shade(p.seen[k], p.seens[k]);
 	}
 	if (p.breaks & 1)
-		for (unsigned k = 0; k < p.items && !p.waits; k++)
-			if (p.item[k].y < end && p.item[k].end > y && (p.item[k].uses & p.waiting))
-				p.waits = 1;
+		for (const item_t *t = p.item; t < &p.item[p.items]; t++)
+			if (t->y < end && t->end > y && (t->uses & p.waiting))
+				for (unsigned i = 0; i < (unsigned)(t->w * t->h) << t->tall; i++)
+					wait(p.wait_pattern[pattern_of(t, i)], t->y > y ? t->y : y, t->end < end ? t->end : end);
 }
 
 /* lines in which nothing changes but the horizontal scroll */
@@ -1550,26 +1585,30 @@ static void swap(change_t *c)
 static void go_back(void)
 {
 	memset(p.break_at, 0, sizeof(p.break_at));
-	memset(p.waiting_names, 0, sizeof(p.waiting_names));
-	p.waiting = 0;
 	for (unsigned i = p.changes; i--; ) {
 		change_t *c = &p.change[i];
 
 		swap(c);
-		if (c->what < REG) {
-			p.waiting |= 1u << (c->what >> 10);
-			p.waiting_names[c->what >> 10] |= 1u << (c->what >> 5 & 31);
-		}
-		if (c->line < LINES_MOST)
-			p.break_at[c->line] |= c->what < REG ? 1 : 2;
-		p.breaks |= c->what < REG ? 1 : 2;
+		if (c->what < REG)
+			p.breaks |= 1;
+		else if (c->line < LINES_MOST)
+			p.break_at[c->line] = p.breaks |= 2;
 	}
 }
-static unsigned next_break(unsigned y, unsigned end, unsigned what)
+/* what of VRAM changes from change i on, and when first */
+static void find_waiting(unsigned i)
 {
-	for (y++; y < end && !(p.break_at[y] & what); y++)
-		;
-	return y;
+	memset(p.wait_pattern, NEVER, sizeof(p.wait_pattern));
+	memset(p.wait_names, NEVER, sizeof(p.wait_names));
+	p.waiting = 0;
+	for (unsigned k = p.changes; k-- > i; ) {
+		const change_t *c = &p.change[k];
+
+		if (c->what < REG && c->line < TO) {
+			p.wait_pattern[c->what >> 4] = p.wait_names[c->what >> 5] = (uint8_t)c->line;
+			p.waiting |= 1u << (c->what >> 10);
+		}
+	}
 }
 
 /* pairs of cells with a scroll of their own: only so many lines at once that their strips have room */
@@ -1605,6 +1644,7 @@ static void paint(void)
 	if (p.changes) {
 		go_back();
 		take_ranges();				/* interlace may have been another */
+		find_waiting(0);
 	}
 	if (from || p.width != p.shown_width)
 		p.shown_to = 0;
@@ -1621,9 +1661,12 @@ static void paint(void)
 			p.turn++;
 			if (p.breaks & 2)
 				take_ranges();			/* interlace may be another */
+			if (p.breaks & 1)
+				find_waiting(i);
 		}
 		if (p.breaks & 2)
-			end = next_break(y, end, 2);
+			for (end = y + 1; end < to && !p.break_at[end]; end++)
+				;
 		if ((md.vdp.reg[12] & 1) && p.width == 256) {	/* vdp.c made the lines above black at the right */
 			for (unsigned k = 0; k < y; k++)
 				memset(dot(k, 256), 0, 64 * sizeof(uint16_t));
@@ -1634,8 +1677,8 @@ static void paint(void)
 		if (md.vdp.reg[11] & 4)
 			end = lines_of_columns(y, end);
 		prepare(y, end);
-		if (p.waits && next_break(y, end, 3) < end) {
-			end = next_break(y, end, 3);
+		if (p.wait_at < end) {
+			end = p.wait_at;
 			prepare(y, end);
 		}
 		p.state[!p.shown_state][p.states - 1].end = (uint16_t)end;
