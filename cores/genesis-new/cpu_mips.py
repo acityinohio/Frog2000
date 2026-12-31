@@ -371,8 +371,11 @@ for c in COND[2:] + ['T']:
     piece('w' + c, branch(c, 'nt_w', ['lh t0,0(PC)', 'b takenw', '+nop']))
 l = label()
 piece('dbf', HAA, 'lhu t1,0(HA)', 'lh t0,0(PC)', 'addiu t2,t1,-1', 'andi at,t0,1', 'bnez at,step', 'beqz t1,' + l,
-      'addu EA,PC,t0', 'subu at,EA,BASE', 'sltu at,at,SIZE', 'beqz at,step', '+nop', 'sh t2,0(HA)', clk(10), 'b next', '+move PC,EA',
+      '+li at,-2', 'beq t0,at,dbf_self', 'addu EA,PC,t0', 'subu at,EA,BASE', 'sltu at,at,SIZE', 'beqz at,step', '+nop', 'sh t2,0(HA)', clk(10), 'b next', '+move PC,EA',
       l + ':', 'sh t2,0(HA)', 'addiu PC,PC,2', 'b next', '+' + clk(14))
+# it goes to itself: as many rounds as the counter has and as begin before something is due
+piece('dbf_self', 'addiu at,CY,69', 'li t2,70', 'divu zero,at,t2', 'mflo at', 'sltu t0,t1,at', 'movn at,t1,t0', 'subu t1,t1,at', 'sh t1,0(HA)',
+      'mul t2,at,t2', 'subu CY,CY,t2', 'b next', '+addiu PC,PC,-2')
 piece('dbT', 'addiu PC,PC,2', 'b next', '+' + clk(12))
 for c in COND[2:]:
     piece('db' + c, branch(c, 'dbf', ['nop', 'b dbT']))

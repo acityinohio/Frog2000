@@ -588,71 +588,72 @@ FAR uint32_t cpu_out_far(uint32_t a, unsigned size, uint32_t v, cpu_mips_t *p, u
 	}
 	return v;
 }
-/* The next instruction is the same word again, MOVE to (An), which is a port: its operand, if it is easy to have */
-static int cpu_more(cpu_mips_t *p, md_t *m, unsigned op, unsigned size, uint32_t *v)
+/* a write to the ports of the picture chip.  late: the clocks of the late words.  0: a new plan was made */
+NEAR int cpu_port(cpu_mips_t *p, md_t *m, uint32_t a, unsigned size, uint32_t v, uint32_t late)
 {
-	const unsigned r = op & 7;
-	const uint16_t *at;
-	uint32_t a = m->cpu.a[r], clocks = size == 4 ? 20 : 12, words = 1;
+	const uint32_t at = cpu_now(p) - late;
 
-	switch (op >> 3 & 7) {
-	case 3:
-		if (r == (op >> 9 & 7))
-			return 0;
-		break;
-	case 5:
-		a += (uint32_t)(int16_t)PROGRAM(p->pc)[1];
-		clocks += 4;
-		words = 2;
-		break;
-	default: return 0;
+	CPU_SEEN("port write");
+	m->clock = at;
+	if (size == 4) {
+		m->clock = at - 4 * MCLK_68K;
+		vdp_write(late ? a : a + 2, (uint16_t)(late ? v >> 16 : v));
+		m->clock += 4 * MCLK_68K;
+		a = late ? a + 2 : a;
+		v = late ? v : v >> 16;
+	} else if (size == 1) {
+		v = (v & 0xff) * 0x101;
 	}
-	if ((a & 0xe00001) == WORK && (a & 0xffff) <= 0x10000 - size)
-		at = &m->ram[(a & 0xffff) >> 1];
-	else if (!(a & 1) && a << 8 < p->plain)
-		at = PROGRAM(p->rom + (a & 0xffffff));
-	else
-		return 0;
-	if (words == 1)
-		m->cpu.a[r] = a + size;
-	*v = size == 4 ? (uint32_t)at[0] << 16 | at[1] : (uint32_t)(int16_t)at[0];
-	p->pc += 2 * words;
-	p->cy -= clocks * MCLK_68K;
-	return 1;
+	vdp_write(a, (uint16_t)v);
+	p->cy -= m->clock - at;
+	if (a & 4 ? (int32_t)p->cy > 0 && !cpu_changed(p, m) : (int32_t)p->cy >= -1000)
+		return 1;
+	cpu_again(p);
+	return 0;
+}
+/* The next instruction is the same word again, MOVE to (An), which is a port.  All of them, if the operand is easy to have */
+FAR uint32_t cpu_ports(cpu_mips_t *p, md_t *m, uint32_t a, unsigned size, uint32_t v)
+{
+	const unsigned op = p->op >> 2, r = op & 7, mode = op >> 3 & 7;
+
+	while (*PROGRAM(p->pc) == op && (int32_t)p->cy > 0) {
+		uint32_t from = m->cpu.a[r];
+		const uint16_t *at;
+
+		if (mode == 5)
+			from += (uint32_t)(int16_t)PROGRAM(p->pc)[1];
+		else if (mode != 3 || r == (op >> 9 & 7))
+			break;
+		if ((from & 0xe00001) == WORK && (from & 0xffff) <= 0x10000 - size)
+			at = &m->ram[(from & 0xffff) >> 1];
+		else if (!(from & 1) && from << 8 < p->plain)
+			at = PROGRAM(p->rom + (from & 0xffffff));
+		else
+			break;
+		if (mode == 3)
+			m->cpu.a[r] = from + size;
+		v = size == 4 ? (uint32_t)at[0] << 16 | at[1] : (uint32_t)(int16_t)at[0];
+		p->pc += mode == 5 ? 4 : 2;
+		p->cy -= ((size == 4 ? 20u : 12u) + (mode == 5 ? 4u : 0u)) * MCLK_68K;
+		if (!cpu_port(p, m, a, size, v, LAST_FETCH))
+			break;
+	}
+	return v;
 }
 static uint32_t cpu_out(uint32_t ea, unsigned size, uint32_t v, cpu_mips_t *p)
 {
 	const unsigned op = p->op >> 2, a = ea & 0xffffff;
-	md_t *m = cpu_md(p);
+	md_t *m;
 	unsigned late = 0;
-	uint32_t at;
 
 	if (op - 0x1000 < 0x3000 && (op & 0x1c0) != 0x100)		/* MOVE, but not to -(An) */
 		late = (op & 0xfc0) == 0x3c0 && (op >> 9 & 7) == 1 && (op & 0x3f) > 15 && (op & 0x3f) != 0x3c ? 2 : 1;
 	if ((a & 0xfffff8) != 0xc00000 || (size > 1 && a & 1) || p->in_ram)
 		return cpu_out_far(a, size, v, p, late);
-	/* the ports of the picture chip */
+	m = cpu_md(p);
 	p->touched = 1;
-	for (;;) {
-		CPU_SEEN("port write");
-		at = cpu_now(p) - late * 4 * MCLK_68K;
-		if (size == 4) {
-			m->clock = at - 4 * MCLK_68K;
-			vdp_write(late ? a : a + 2, (uint16_t)(late ? v >> 16 : v));
-			m->clock += 4 * MCLK_68K;
-			vdp_write(late ? a + 2 : a, (uint16_t)(late ? v : v >> 16));
-		} else {
-			m->clock = at;
-			vdp_write(a, (uint16_t)(size == 2 ? v : (v & 0xff) * 0x101));
-		}
-		p->cy -= m->clock - at;
-		if (a & 4 ? (int32_t)p->cy <= 0 || cpu_changed(p, m) : (int32_t)p->cy < -1000) {
-			cpu_again(p);
-			break;
-		}
-		if (*PROGRAM(p->pc) != op || (op & 0x1c0) != 0x80 || !late || size == 1 || (int32_t)p->cy <= 0 || !cpu_more(p, m, op, size, &v))
-			break;
-	}
+	if (cpu_port(p, m, a, size, v, late * LAST_FETCH) && *PROGRAM(p->pc) == op && size > 1 && late && (op & 0x1c0) == 0x80)
+		return cpu_ports(p, m, a, size, v);
 	return v;
 }
 /* the program goes on at ea, which is even and not in the present piece: may it? */
