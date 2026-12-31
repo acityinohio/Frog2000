@@ -354,6 +354,21 @@ static int cpu_takes(int level)
 #define BUS_LEVEL() ((int)vdp_level())
 #define BUS_ACK(level) cpu_takes(level)
 #include "m68k.h"
+
+/* the picture chip up to the end of an instruction, and what a line that has begun means for the processors */
+static void genesis_lines(uint32_t *line_at)
+{
+	vdp_to(md.clock);
+	if (md.vdp.line_at == *line_at)
+		return;
+	*line_at = md.vdp.line_at;
+	if (md_past(*line_at, md.bus_end)) {	/* no DMA had the bus then */
+		md.clock += LOST + md.stolen;
+		vdp_to(md.clock);
+	}
+	if (near_window())
+		z80_to(md.clock);
+}
 #ifdef CPU_ASM
 #include "cpu_mips.h"
 #endif
@@ -402,16 +417,7 @@ static void genesis_turn(uint32_t *line_at)
 	else
 #endif
 		m68k_step(&md.cpu);
-	vdp_to(md.clock);
-	if (md.vdp.line_at != *line_at) {
-		*line_at = md.vdp.line_at;
-		if (md_past(*line_at, md.bus_end)) {	/* no DMA had the bus then */
-			md.clock += LOST + md.stolen;
-			vdp_to(md.clock);
-		}
-		if (near_window())
-			z80_to(md.clock);
-	}
+	genesis_lines(line_at);
 	if (md_fine)
 		z80_to(md.clock);
 }

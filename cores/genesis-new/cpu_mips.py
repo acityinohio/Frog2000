@@ -51,7 +51,7 @@ USE = """
  BASE SIZE  the piece of memory where the program is
 """
 # the variables, a word each.  Those that are used most lie in the first lines
-VARS = ('lines net last seen  pcb base size m2  plain rom ram pend  known wrote todo hole  cy pc op ea  ra d regs '
+VARS = ('lines net last due  stop seen known cy  pcb base size m2  plain rom ram pend  wrote todo hole pc  op ea ra d  regs '
         'f_in f_out f_where f_undo').split()
 OFF = {v.upper(): 4 * i for i, v in enumerate(VARS)}
 OFF['MAP'] = 4 * len(VARS)
@@ -586,11 +586,12 @@ for sz in 'wbl':                        # CMPM: two times (An)+; both must be ev
 # ---------------------------------------------------------------- what comes between, and the way out
 
 # the start of a line.  If the end is behind this line already, C has to see the line itself.  Where was the program a line ago?
-piece('event', 'lw t0,@LINES(TAB)', 'lw t1,@NET(TAB)', 'blez t0,leave', '+addiu t0,t0,-1', 'subu t2,PC,BASE', 'sltu t2,t2,SIZE', 'beqz t0,event_last', '+sw t0,@LINES(TAB)',
-      'event_2:', 'beqz t2,leave', '+addu CY,CY,t1', 'lw t1,@SEEN(TAB)', 'lw t2,@KNOWN(TAB)', 'subu t1,PC,t1', 'addiu t1,t1,16', 'sltiu t1,t1,33', 'bnez t1,again',
+piece('event', 'lw t0,@LINES(TAB)', 'lw t2,@DUE(TAB)', 'blez t0,leave', '+addiu t0,t0,-1', 'lw t1,@NET(TAB)', 'beqz t0,event_last', '+addiu t2,t2,3420',
+      'event_2:', 'sw t0,@LINES(TAB)', 'sw t2,@DUE(TAB)', 'subu t2,PC,BASE', 'sltu t2,t2,SIZE', 'beqz t2,leave', '+addu CY,CY,t1',
+      'lw t1,@SEEN(TAB)', 'lw t2,@KNOWN(TAB)', 'subu t1,PC,t1', 'addiu t1,t1,16', 'sltiu t1,t1,33', 'bnez t1,again',
       '+sw PC,@SEEN(TAB)', 'subu t2,PC,t2', 'addiu t2,t2,16', 'sltiu t2,t2,33', 'beqz t2,next2', '+nop',
       'again:', 'srl t1,PC,2', 'andi t1,t1,0x7c', 'addu t1,t1,TAB', 'lw t1,@BAD(t1)', 'srl t2,PC,4', 'beq t1,t2,next2', '+li t0,2', 'b leave', '+sw t0,@TODO(TAB)')
-piece('event_last', 'lw t1,@LAST(TAB)', 'addu at,CY,t1', 'bgtz at,event_2', '+li t0,1', 'b leave', '+sw t0,@LINES(TAB)')
+piece('event_last', 'lw t1,@LAST(TAB)', 'lw t2,@STOP(TAB)', 'addu at,CY,t1', 'bgtz at,event_2', '+nop', 'b leave', '+nop')
 piece('undo', 'lw M2,@F_UNDO(TAB)', 'b ccall', '+nop')      # it sets TODO
 SAVED = ('PC', 'CY', 'REG', 'TAB', 'NZ', 'LT', 'CF', 'XF', 'CODE')
 piece('step', 'addiu PC,PC,-2', 'li t0,1', 'sw t0,@TODO(TAB)',
