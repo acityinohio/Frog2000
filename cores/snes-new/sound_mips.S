@@ -10,8 +10,8 @@
 	.set	mips32r2		/* only for ext */
 	.text
 
-/* sound_voice(at, step, level, volumes, sum, many, from, by): a voice with one level, so many samples.  at is where it is in
- * from[], 1000h for each; from lies at a multiple of 16 * MANY, by at one of 2048, so their places are only put together. */
+/* sound_voice(at, step, level, volumes, sum, many, from): a voice with one level, so many samples.  at is where it is in
+ * from[], 1000h for each. */
 #define AT $4
 #define STEP $5
 #define LEVEL $6
@@ -20,62 +20,18 @@
 #define SUM $9
 #define END $10
 #define FROM $11
-#define BY $12
+#define WHOLE $12
 #define A0 $2
 #define A1 $3
 #define A2 $13
 #define A3 $14
 #define B0 $15
 #define B1 $24
-#define B2 $25
-#define B3 $1
+#define PART $25
+#define FOUR $1
 
-/* the sum of the four, and then its place in the sums.  loud: 1 if it can turn over */
-.macro sample loud=0
-	srl	A3, AT, 1
-	srl	B3, AT, 11
-	andi	A3, A3, 0xff << 3	/* which four numbers */
-	andi	B3, B3, 0x3ff << 1	/* which four samples */
-	addu	A3, A3, BY
-	addu	B3, B3, FROM
-	lh	A0, 0(A3)
-	lh	B0, 0(B3)
-	lh	A1, 2(A3)
-	lh	B1, 2(B3)
-	lh	A2, 4(A3)
-	lh	B2, 4(B3)
-	mul	A0, A0, B0
-	lh	A3, 6(A3)
-	mul	A1, A1, B1
-	lh	B3, 6(B3)
-	mul	A2, A2, B2
-	addu	AT, AT, STEP
-	mul	A3, A3, B3
-	sra	A0, A0, 10
-	sra	A1, A1, 10
-	addu	A0, A0, A1
-	sra	A2, A2, 10
-	addu	A0, A0, A2
-	sra	A3, A3, 10
-	.if	\loud			/* after three it turns over, and with the last one it is cut off */
-	sll	A0, A0, 16
-	sra	A0, A0, 16
-	.endif
-	addu	A0, A0, A3
-	.if	\loud
-	sra	A1, A0, 15
-	sra	A2, A0, 31
-	bne	A1, A2, 3f
-	.endif
-	sra	A0, A0, 1
-2:	mul	A0, A0, LEVEL
-	lw	A3, 0(SUM)
-	addiu	SUM, SUM, 4
-	sra	A0, A0, 11
-	mul	A1, A0, LEFT
-	mul	A2, A0, RIGHT		/* it is 1024 times as much: the upper half is what counts */
-.endm
 .macro begin
+	lb	RIGHT, 1($7)
 	lb	LEFT, 0($7)
 	lw	SUM, 16($29)
 	lw	END, 20($29)
@@ -83,7 +39,36 @@
 	sll	END, END, 2
 	lw	FROM, 24($29)
 	addu	END, END, SUM
-	lw	BY, 28($29)
+	addiu	WHOLE, $0, 256
+	srl	FOUR, AT, 11
+	andi	FOUR, FOUR, 0x3ff << 1
+	addu	FOUR, FOUR, FROM
+	ext	PART, AT, 4, 8
+	addu	AT, AT, STEP
+.endm
+/* The straight line from the second of the four samples to the third, its level, and both sides of it.  While a product is on
+ * its way, the place of the next sample is worked out: FOUR, the first of its four, and PART, how far it is between two */
+.macro sample
+	lh	A0, 2(FOUR)
+	lh	A2, 4(FOUR)
+	subu	A1, WHOLE, PART
+	mul	A0, A1, A0
+	mul	A2, PART, A2
+	lw	A3, 0(SUM)
+	addiu	SUM, SUM, 4
+	srl	FOUR, AT, 11
+	sra	A0, A0, 7
+	sra	A2, A2, 7
+	addu	A0, A0, A2
+	sra	A0, A0, 1
+	mul	A0, A0, LEVEL
+	andi	FOUR, FOUR, 0x3ff << 1
+	addu	FOUR, FOUR, FROM
+	ext	PART, AT, 4, 8
+	addu	AT, AT, STEP
+	sra	A0, A0, 11
+	mul	A1, A0, LEFT
+	mul	A2, A0, RIGHT		/* it is 1024 times as much: the upper half is what counts */
 .endm
 
 	.section .text.sound_voice, "ax", @progbits
@@ -91,13 +76,12 @@
 	.align	4
 	.ent	sound_voice
 sound_voice:
-	lb	RIGHT, 1($7)
 	begin
+	lui	B1, 0xffff
 1:	sample
 	sra	A1, A1, 6
-	srl	A2, A2, 16
-	sll	A2, A2, 16
 	addu	A3, A3, A1
+	and	A2, A2, B1
 	addu	A3, A3, A2
 	bne	SUM, END, 1b
 	sw	A3, -4(SUM)
@@ -111,13 +95,12 @@ sound_voice:
 	.align	4
 	.ent	sound_voice_twice
 sound_voice_twice:
-	lb	RIGHT, 1($7)
 	begin
+	lui	B1, 0xffff
 1:	sample
 	lw	B0, 4*MANY-4(SUM)
 	sra	A1, A1, 6
-	srl	A2, A2, 16
-	sll	A2, A2, 16
+	and	A2, A2, B1
 	addu	A1, A1, A2
 	addu	A3, A3, A1
 	addu	B0, B0, A1
@@ -128,20 +111,20 @@ sound_voice_twice:
 	nop
 	.end	sound_voice_twice
 
-/* one that can be too loud, or make the sum too loud, or gets lower by the same with each sample */
+/* one that can make the sum too loud, or gets lower by the same with each sample */
 #define LESS $16
 	.section .text.sound_voice_loud, "ax", @progbits
 	.globl	sound_voice_loud
 	.align	4
 	.ent	sound_voice_loud
 sound_voice_loud:
-	lb	RIGHT, 1($7)
 	begin
 	sw	LESS, 0($29)			/* the four words there are ours */
-	lw	LESS, 32($29)
-1:	sample	1
+	lw	LESS, 28($29)
+1:	sample
 	andi	B0, A3, 0xffff
 	srl	B1, A3, 16
+	subu	LEVEL, LEVEL, LESS
 	sra	A1, A1, 6
 	sra	A2, A2, 16
 	addu	A1, A1, B0
@@ -149,17 +132,13 @@ sound_voice_loud:
 	or	B0, A1, A2
 	srl	B0, B0, 16
 	bnez	B0, 4f				/* one of them turned over */
-	subu	LEVEL, LEVEL, LESS
+	sll	B1, A2, 16
 5:	andi	A1, A1, 0xffff
-	sll	A2, A2, 16
-	or	A1, A1, A2
+	or	A1, A1, B1
 	bne	SUM, END, 1b
 	sw	A1, -4(SUM)
 	jr	$31
 	lw	LESS, 0($29)
-3:	ori	A0, $0, 0x3fff
-	b	2b
-	xor	A0, A0, A2
 4:	srl	B0, A1, 16			/* below 0: 0, above FFFFh: that */
 	sra	B1, A1, 31
 	nor	B1, B1, $0
@@ -167,8 +146,9 @@ sound_voice_loud:
 	srl	B0, A2, 16
 	sra	B1, A2, 31
 	nor	B1, B1, $0
-	b	5b
 	movn	A2, B1, B0
+	b	5b
+	sll	B1, A2, 16
 	.end	sound_voice_loud
 
 /* ---------------------------------------------------------------- echo and volume */

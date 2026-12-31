@@ -9,7 +9,6 @@
  * is read (voice n in cycle 3n), the echo at the cycles where its memory is read and written, and KON and KOFF
  * in the last cycle of every other sample.
  */
-#include <math.h>
 #include <string.h>
 #include "snes.h"
 
@@ -20,23 +19,6 @@ enum { MVOLL = 0x0c, EVOLL = 0x2c, KON = 0x4c, KOFF = 0x5c, FLG = 0x6c, ENDX = 0
 
 static int clamp16(int v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
 static int sext15(int v) { return (int16_t)(uint16_t)((unsigned)v << 1) >> 1; }
-
-/* The chip mixes four samples by 512 numbers it holds.  The description prints them; here they are made by a
- * sum of cosines of our own that gives each of them exactly (found by linear programming). */
-static int16_t weight[512];
-static void make_weights(void)
-{
-	static const double k[12] = { 511.9989, 648.0048, 140.2209, 4.6244, -0.0049, -0.1663,
-				      0.0626, -0.0627, -0.0109, -0.0214, 0.0110, -0.0150 };
-
-	for (int i = 0; i < 512; i++) {
-		double t = 0.5;
-
-		for (int j = 0; j < 12; j++)
-			t += k[j] * cos(3.14159265358979323846 * j * (511.5 - i) / 512);
-		weight[i] = (int16_t)floor(t);
-	}
-}
 
 /* rates: "1, 3 or 5 shifted"; how many samples from one step to the next */
 static const uint16_t every[32] = {
@@ -99,15 +81,14 @@ static void decode(voice_t *v, int n)
 	}
 }
 
-/* between four samples: 15 bits */
+/* Between two samples: a straight line, 15 bits.  The chip of the console mixes four samples there with a curve that makes
+ * high sounds duller.  The owner of this project heard both and chose the lines: README.md, "Heard on a console" */
 static int between(const voice_t *v)
 {
-	const int16_t *s = &v->s[v->at >> 12];
-	int i = v->at >> 4 & 255, t;
+	const int16_t *s = &v->s[(v->at >> 12) + 1];
+	int part = v->at >> 4 & 255;
 
-	t = (weight[255 - i] * s[0] >> 10) + (weight[511 - i] * s[1] >> 10) + (weight[256 + i] * s[2] >> 10);
-	t = (int16_t)t;					/* here it can turn over, at the last one not */
-	return clamp16(t + (weight[i] * s[3] >> 10)) >> 1;
+	return ((s[0] * (256 - part) >> 7) + (s[1] * part >> 7)) >> 1;
 }
 
 static void envelope(voice_t *v, const uint8_t *r, unsigned tick)
@@ -309,8 +290,6 @@ void dsp_write(unsigned reg, uint8_t v)
 void dsp_power(void)
 {
 	memset(&sn.dsp, 0, sizeof(sn.dsp));
-	if (!weight[511])
-		make_weights();
 	sn.dsp.reg[FLG] = 0xe0;
 	sn.dsp.reg[ENDX] = 0xff;
 	sn.dsp.noise = -0x4000;

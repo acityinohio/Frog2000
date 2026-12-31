@@ -1300,6 +1300,26 @@ static int empties(unsigned a)
 	return goes_on_at(a, 1);
 }
 
+/* LOOP.  Its bytes have come, and at is the one behind it, which can be paid for with it, but not where 16 bytes begin */
+static void loops(unsigned at)
+{
+	int l = (at & 15) != 0;
+	uint32_t *from;
+
+	changes(12, ALL & ~IS_SZ);
+	op_r(SUBU, home(12), home(12), ONE);
+	here.f[SZ] = of_value(12);
+	op_i(BEQ, 0, home(12), 0);
+	from = out - 1;
+	here.took += l;
+	if (here.took)
+		sync();
+	else
+		nop();
+	here.took = -l;
+	leave_there(from, GO_ON, at, at + 1, nothing);
+	leave_here(LOOPED, at, 0, nothing)->dynamic = 2;
+}
 static int fits_in(unsigned n) { return cold - out > (int)n && site_count + 60 < SITES && block_count + 4 < BLOCKS * 3 / 4; }
 /* A jump is done, but for the byte behind it at j->at.  1: the code goes on at *next; -1: that byte was one more jump, and now
  * that is in *j */
@@ -1314,6 +1334,9 @@ static int behind_one(struct jump *j, unsigned *next)
 	int far = how == TO_ANYWHERE || (uint16_t)(at + 1) != to, near = within(at), fast;
 	/* its beginning is here, and the rest there, outside of the cache: once the first byte has come there is no way back */
 	int apart = !i.lead && i.n > 1 && !within(to), empty = 0;
+	/* A branch to LOOP with a prefix behind it: that is for the way that is not taken, where it means something.  So it is in
+	 * the program that draws the map of Star Fox, 500 times in a picture */
+	int loop = i.op == DO_loop && i.lead && how == TO_THERE && fits_in(300);
 	unsigned live;
 	site_t *s;
 
@@ -1331,9 +1354,9 @@ static int behind_one(struct jump *j, unsigned *next)
 	}
 	if (not_now(&i) || (no_rom && (i.n > 1 || !near || !within(to) || !(here.known >> (at >> 4 & 31) & 1)))) {
 		i.op = DO_slow;
-		empty = 0;
+		empty = loop = 0;
 	}
-	if ((i.op >= DO_branch && i.op != DO_jump && !empty && (i.op != DO_jump_r || i.n == 1 || !fits_in(300))) ||
+	if ((i.op >= DO_branch && i.op != DO_jump && !loop && !empty && (i.op != DO_jump_r || i.n == 1 || !fits_in(300))) ||
 	    into(&i, 15) || (apart && (to & 15) + i.n - 1 > 16)) {
 		s = leave_here(SLOWLY_BEHIND, at, to, p);
 		s->dynamic = how == TO_R13 ? 2 : how == TO_ANYWHERE;
@@ -1420,6 +1443,10 @@ static int behind_one(struct jump *j, unsigned *next)
 		*j = (struct jump){ *next, 0, nothing, TO_ANYWHERE };
 		return -1;
 	}
+	if (loop) {
+		loops(*next);
+		return 0;
+	}
 	if (empty)
 		return empties(*next);
 	if (how == TO_ANYWHERE)
@@ -1466,7 +1493,6 @@ static void code_from(unsigned a, pre_t p, int begin)
 		unsigned n = 0, at = a, next, l;
 		int goes_on = 0, near = within(a);
 		uint32_t *from;
-		site_t *s;
 
 		look(a);
 		if (!fits_in(40 * MOST + 80)) {			/* in another piece */
@@ -1586,20 +1612,7 @@ static void code_from(unsigned a, pre_t p, int begin)
 			leave_here(GO_ON, at, at + 1, last->pre);
 			return;
 		case DO_loop:
-			changes(12, ALL & ~IS_SZ);
-			op_r(SUBU, home(12), home(12), ONE);
-			here.f[SZ] = of_value(12);
-			op_i(BEQ, 0, home(12), 0);
-			from = out - 1;
-			here.took += (int)l;
-			if (here.took)
-				sync();
-			else
-				nop();
-			here.took = -(int)l;
-			leave_there(from, GO_ON, at, at + 1, nothing);
-			s = leave_here(LOOPED, at, 0, nothing);
-			s->dynamic = 2;
+			loops(at);
 			return;
 		case DO_jump:
 			here.took += (int)l;
