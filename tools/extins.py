@@ -37,7 +37,7 @@ import sys
 LOADS = (0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x30)
 LIKELY = (20, 21, 22, 23)
 FAR = 128               # so many instructions back a load is looked for
-CALLER = (*range(16, 24), 26, 27, 28, 29, 30)   # a function finds the caller's values in them, the kernel's, or an address
+CALLER = (*range(16, 24), 30)   # a function finds the caller's values in them
 
 
 def fields(w):

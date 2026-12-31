@@ -16,7 +16,7 @@
  *       so many instructions before it the register was written, load: by a load
  * A load counts for FAR instructions, as in extins.py.  The guest is assumed to
  * be single-threaded.  A system call loads all registers again, as the kernel
- * does.  3 to 9 times slower than without (gpSP).
+ * does.  3 to 12 times slower than without (gpSP).
  */
 #include <glib.h>
 #include <inttypes.h>

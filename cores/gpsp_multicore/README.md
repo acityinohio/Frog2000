@@ -435,8 +435,9 @@ an ADC, and CMN and ADDS with RRX.  Mutants, with the number of blocks that are
 still right: `flags-order` (the old order, 16), `flags-odd` (16), `flags-swap`
 (14), `flags-rrx` (the old RRX, 27), `flags-rrxbit` (27).  The gate's step 4 also
 sees the old order (drcfuzz-arm), and the mutation `g3-palette`, an `ext` too
-early in the code that turns a colour.  The repaired core itself has not run on a
-console yet; at the distances of the new order the console was right in every one
+early in the code that turns a colour.
+`TIMEOUT=3600 JOBS=4 test/gate.sh gpsp_multicore`: **GATE PASS**, 0 forbidden in the
+made code of all its ROMs.  The repaired core itself has not run on a console yet; at the distances of the new order the console was right in every one
 of the measurements of issue 128.
 
 ## A fade does not read the picture back (0010)

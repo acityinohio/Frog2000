@@ -29,7 +29,8 @@
  * written: jumps can lead to it from everywhere.  An ext or ins right before
  * or right behind the range counts too, because its neighbour is new.  Not in
  * the program's own code: tools/extins.py reads that.  Made code that nobody
- * flushes is not seen.
+ * flushes is not seen.  (A range that ends where a mapped file ends, in the
+ * middle of the mapping, stops qemu with SIGBUS; made code is in no file.)
  *
  * And it counts executions of given addresses (function entry points, so
  * a gate can count calls such as gpSP's full RAM-cache flushes without
