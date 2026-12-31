@@ -459,7 +459,8 @@ static void scan(unsigned from, unsigned end)
 	const uint32_t empty = h40 ? IS_H40 | NO_SPRITES(40, 20) : NO_SPRITES(32, 16);
 	unsigned before = !from ? 0 : from == p.first ? p.masked : masked_after(from - 1), n = p.items;
 	static cells_t there[LINES_MOST / 8 + 1];	/* where there is a sprite already, by 8 lines */
-	uint32_t any = 0, all = empty, meet[LINES_MOST / 32 + 1] = { 0 }, at_0[LINES_MOST / 32 + 1] = { 0 };
+	static uint32_t meet[LINES_MOST / 32 + 1], at_0[LINES_MOST / 32 + 1];	/* a bit for each line */
+	uint32_t any = 0, all = empty;
 	place_of_t q;
 
 	p.last_items = p.items;
@@ -470,6 +471,8 @@ static void scan(unsigned from, unsigned end)
 		return;
 	}
 	memset(there, 0, sizeof(there));
+	memset(meet, 0, sizeof(meet));
+	memset(at_0, 0, sizeof(at_0));
 	/* first what is more or less than in the line before */
 	memset(&p.line[from], 0, (end + 1 - from) * sizeof(*p.line));
 	if (p.any_cut)
@@ -1489,7 +1492,7 @@ static void slow(unsigned y, cells_t groups)
 	const unsigned with_sprites = (p.line[y] & 0x3fc00) != (NO_SPRITES(0, p.h40 ? 20 : 16) & 0x3fc00);
 	const unsigned across = md.vdp.reg[17], down = md.vdp.reg[18], edge = (across & 31) * 2;
 	const unsigned window = down & 0x80 ? y >= (down & 31) * 8 : y < (down & 31) * 8;	/* from side to side */
-	line_t a, b, w;
+	static line_t a, b, w;			/* not on the stack: they are large */
 	static layer_t sprites[42];
 
 	if (with_sprites) {
@@ -2218,7 +2221,7 @@ static void end_strips(unsigned end)
 	}
 }
 /* lines in which nothing changes but the horizontal scroll */
-static void segment(unsigned y, unsigned end)
+static __attribute__((noinline)) void segment(unsigned y, unsigned end)
 {
 	const uint8_t *r = md.vdp.reg;
 	const unsigned width = r[12] & 1 ? 320 : 256;
