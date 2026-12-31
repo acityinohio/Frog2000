@@ -254,6 +254,7 @@ static int case_run(int small)
 {
 	uint32_t line_at = md.vdp.line_at, s_line_at = line_at, before = cpu_mips.wrote;
 	m68k_t was = md.cpu;
+	uint32_t was_clock = md.clock, was_z80 = md.z80_clock, was_line = md.vdp.line, was_event = md.vdp.event, was_next = md.vdp.next;
 	int bad;
 
 	(void)before;
@@ -272,6 +273,7 @@ static int case_run(int small)
 	show("before", &was, 0);
 	show("is", &md.cpu, md.clock);
 	show("simple", &sm.cpu, sm.clock);
+	printf("  before: clock %08x z80_clock %08x bank %03x line %u event %u next %08x bus %u reset %u; line_at %08x\n", was_clock, was_z80, md.z80_bank, was_line, was_event, was_next, md.z80_bus, md.z80_reset, md.vdp.line_at);
 	return 1;
 }
 static int test_words(unsigned groups, uint64_t seed)

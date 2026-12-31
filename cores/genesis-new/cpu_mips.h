@@ -20,7 +20,6 @@ enum { CPU_STEP = 1, CPU_WAIT, CPU_DIV0 };	/* cpu_mips.todo: what C has to do be
 enum { WORK = 0xe00000, NEVER = 2, MARGIN = 512 };
 #define NOWHERE 0xffffffff
 extern struct cpu_mips cpu_mips;
-extern const char cpu_mips_code[];
 void cpu_mips_run(struct cpu_mips *);
 #define cp cpu_mips
 
@@ -39,6 +38,9 @@ static struct {
 
 #ifndef CPU_ONE_BY_ONE
 #define CPU_ONE_BY_ONE 0		/* a test wants it to come back after each instruction */
+#endif
+#ifndef CPU_SEEN
+#define CPU_SEEN(what) ((void)0)	/* a test counts the ways that were taken */
 #endif
 #define HOST(p) ((uint32_t)(uintptr_t)(p))
 #define PROGRAM(a) ((const uint16_t *)(uintptr_t)(a))
@@ -155,8 +157,8 @@ static void cpu_undo_to(int when)
 	told.at = 0;
 	if (when == WRITING) {
 		operand(to, size, &clocks, &words);
-		clocks += (size == 4 ? 12 : 8) - (to >> 3 == 4 ? 2 : 0);
-		if (before == cpu_now() - (uint32_t)clocks * MCLK_68K)	/* its first half was at a chip */
+		clocks += (size == 4 ? 8 : 4) - (to >> 3 == 4 ? 2 : 0);
+		if (before == cpu_now() - (uint32_t)(clocks + 4) * MCLK_68K)	/* its first half was at a chip */
 			for (told.n = 0; told.n < told.had; told.n++)
 				cp.cy += told.wait[told.n];
 	}
@@ -170,12 +172,13 @@ static void cpu_undo_to(int when)
 		operand(ea, 2, &none, &words);
 	} else if (when == OTHER && (op & 0xffc0) == 0x4840) {		/* PEA */
 		operand(ea, 2, &clocks, &words);
-		clocks += ea >> 3 == 6 || ea == 0x3b ? 2 : 0;
+		clocks += ea >> 3 == 6 || ea == 0x3b ? 14 : 12;
 	} else if (when == OTHER && (op & 0xfb80) == 0x4880) {		/* MOVEM */
 		words = 1;
 		operand(ea >> 3 == 3 ? 0x10 : ea, 2, &clocks, &words);
+		clocks += 4;
 	} else if (when == OTHER && group == 0) {			/* ANDI and the like to SR */
-		clocks = 8;
+		clocks = 12;
 		words = 1;
 	} else {
 		if (!group && !(op & 0x100)) {				/* # comes before the operand */
@@ -198,6 +201,7 @@ static void cpu_undo_to(int when)
 		operand(ea, size, &clocks, &words);
 		if (ea >> 3 > 1 && ea != 0x3c)
 			clocks += size == 4 ? 8 : 4;
+		clocks += 4;						/* the last fetch */
 	}
 	cp.cy += (uint32_t)clocks * MCLK_68K;
 	cp.pc -= 2 * ((uint32_t)words + 1);
@@ -211,6 +215,11 @@ static uint32_t cpu_undo(void)
 
 /* ---------------------------------------------------------------- what the assembly calls */
 
+/* The picture chip without its PSG, and not in one of the cases that need more care: the usual way */
+static int is_picture(uint32_t a, unsigned size)
+{
+	return a >= 0xc00000 && a < WORK && !run.in_ram && (size == 1 || !(a & 1)) && (size == 4 ? (a & 0x1f) < 8 : (a & 0x18) != 0x10);
+}
 static int is_chip(uint32_t a) { return a >= 0xa00000 && a < WORK; }
 /* one word.  If it comes from a chip, it is kept for the case that the instruction has to begin again */
 static uint32_t cpu_word(uint32_t a)
@@ -224,12 +233,27 @@ static uint32_t cpu_word(uint32_t a)
 	}
 	return v;
 }
-/* reads size bytes at ea.  The clocks of the access are off cp.cy already */
+/* reads size bytes at ea.  The clocks of the access are off cp.cy already, and 4 for the last fetch */
 static uint32_t cpu_in(uint32_t ea, unsigned size)
 {
-	uint32_t a = ea & 0xffffff, at = cpu_now(), v;
-	int chip = is_chip(a) || (size == 4 && a == 0x9ffffe), op = (int)(cp.op >> 2);
+	uint32_t a = ea & 0xffffff, at = cpu_now() - 4 * MCLK_68K, v;
+	unsigned op = cp.op >> 2;
+	int chip;
 
+	/* MOVE.W to memory can begin again, and MOVE to SR */
+	if (size < 4 && is_picture(a, size) && ((op & 0xf000) != 0x3000 || (op & 0x1c0) < 0x80) && (op & 0xffc0) != 0x46c0) {
+		CPU_SEEN("chip read");
+		md.clock = at;
+		md.open_bus = *PROGRAM(cp.pc);
+		v = vdp_read(a & 0x1e);
+		run.touched = 1;
+		if (md.clock != at) {
+			cp.cy -= md.clock - at;
+			cpu_check();
+		}
+		return size == 2 ? (uint32_t)(int16_t)v : (uint32_t)(int8_t)(a & 1 ? v : v >> 8);
+	}
+	chip = is_chip(a) || (size == 4 && a == 0x9ffffe);
 	/* MOVE to SR can fail behind the read.  A Z80 that runs can write over a program in the work memory */
 	if ((size > 1 && a & 1) || (chip && (run.in_ram || (op & 0xffc0) == 0x46c0))) {
 		cpu_undo_to(READING);
@@ -237,6 +261,7 @@ static uint32_t cpu_in(uint32_t ea, unsigned size)
 	}
 	md.cpu.next[1] = *PROGRAM(cp.pc);
 	md.clock = at - size / 4 * 4 * MCLK_68K - 4 * MCLK_68K;
+	CPU_SEEN(chip ? "chip read" : a < WORK ? "cartridge read" : "work memory read");
 	told.had = 0;
 	if (size == 1) {
 		v = (uint32_t)(int8_t)cpu_read8(a, 0);
@@ -254,18 +279,39 @@ static uint32_t cpu_in(uint32_t ea, unsigned size)
 /* writes v, and gives it back: the assembly makes the flags from it.  The clocks of the whole instruction are off cp.cy already */
 static uint32_t cpu_out(uint32_t ea, unsigned size, uint32_t v)
 {
-	const uint16_t *pc = PROGRAM(cp.pc);
-	uint16_t was[2] = { pc[0], pc[1] };
+	const uint16_t *pc;
+	uint16_t was[2];
 	unsigned op = cp.op >> 2, to = op >> 6 & 7, late = 0;		/* late: so many words are fetched behind the write */
 	uint32_t a = ea & 0xffffff, at = cpu_now(), end;
-	int move = op - 0x1000 < 0x3000, chip = is_chip(a) || (size == 4 && a == 0x9ffffe);
+	int chip;
 
-	if (move && to != 4)
+	if (op - 0x1000 < 0x3000 && to != 4)
 		late = (op & 0xfc0) == 0x3c0 && (op >> 9 & 7) == 1 && (op & 0x3f) > 15 && (op & 0x3f) != 0x3c ? 2 : 1;
+	if (is_picture(a, size)) {
+		CPU_SEEN("chip write");
+		at -= late * 4 * MCLK_68K;
+		md.clock = at;
+		if (size == 4) {
+			md.clock -= 4 * MCLK_68K;
+			vdp_write(late ? a & 0x1e : (a + 2) & 0x1e, (uint16_t)(late ? v >> 16 : v));
+			md.clock += 4 * MCLK_68K;
+			vdp_write(late ? (a + 2) & 0x1e : a & 0x1e, (uint16_t)(late ? v : v >> 16));
+		} else {
+			vdp_write(a & 0x1e, size == 2 ? (uint16_t)v : (uint16_t)((v & 0xff) * 0x101));
+		}
+		cp.cy -= md.clock - at;
+		cpu_check();
+		return v;
+	}
+	pc = PROGRAM(cp.pc);
+	was[0] = pc[0];
+	was[1] = pc[1];
+	chip = is_chip(a) || (size == 4 && a == 0x9ffffe);
 	if ((size > 1 && a & 1) || (chip && run.in_ram)) {
 		cpu_undo_to(WRITING);
 		return v;
 	}
+	CPU_SEEN(chip ? "chip write" : a < WORK ? "cartridge write" : "work memory write");
 	at -= late * 4 * MCLK_68K;
 	md.clock = at - size / 4 * 4 * MCLK_68K - 4 * MCLK_68K;
 	if (size == 1) {
@@ -304,6 +350,7 @@ static uint32_t cpu_out(uint32_t ea, unsigned size, uint32_t v)
 /* the program goes on at ea, which is even and not in the present piece: may it? */
 static uint32_t cpu_where(uint32_t ea)
 {
+	CPU_SEEN("where");
 	/* a call whose return address goes over the first words of the routine */
 	if ((ea & 0xffffff) >= WORK && ((md.cpu.a[7] - ea + 8) & 0xffff) < 16)
 		return 0;
@@ -321,7 +368,7 @@ static unsigned cpu_stretch(uint32_t *line_at, unsigned lines, uint32_t stop)
 	run.first = *line_at + MCLK_LINE;
 	run.total = cp.lines = lines;
 	run.stop = stop;
-	run.stale = run.touched = 0;
+	run.stale = 0;
 	cp.net = MCLK_LINE - lost;
 	cp.last = stop - (*line_at + lines * MCLK_LINE) - lost;
 	cp.cy = (lines ? run.first : stop) - md.clock;
@@ -342,16 +389,17 @@ static int cpu_same_queue(void)
 
 /* ---------------------------------------------------------------- loops that wait */
 
-/* n rounds of r clocks each, all of which end before stop; the lines that begin meanwhile cost their part */
-static void cpu_skip(uint32_t *line_at, uint32_t n, uint32_t r, unsigned lines)
+/* n rounds of r clocks each, all of which end before stop; the lines that begin meanwhile cost their part.  Returns their number */
+static unsigned cpu_skip(uint32_t *line_at, uint32_t n, uint32_t r)
 {
 	const uint32_t lost = LOST + md.stolen;
 	uint32_t t = md.clock + n * r, k = 0;
 
-	if (lines && md_past(t, *line_at + MCLK_LINE))
+	if (md_past(t, *line_at + MCLK_LINE))
 		k = (t - *line_at - MCLK_LINE) / (MCLK_LINE - lost) + 1;
 	md.clock = t + k * lost;
 	*line_at += k * MCLK_LINE;
+	return k;
 }
 static uint32_t cpu_rounds(uint32_t r, unsigned lines, uint32_t stop)
 {
@@ -359,35 +407,42 @@ static uint32_t cpu_rounds(uint32_t r, unsigned lines, uint32_t stop)
 
 	return room > 0 ? (uint32_t)room / r : 0;
 }
-/* The program was here a line ago.  Runs one round; if nothing is another then but the time, all rounds until stop are the same. */
-static void cpu_wait(uint32_t *line_at, unsigned lines, uint32_t stop)
+/* The program was here a line ago.  Runs one round; if nothing is another then but the time, all rounds until stop are the same, and they
+ * are over.  Returns how many lines are left before stop, or -1 if something has happened */
+static int cpu_wait(uint32_t *line_at, unsigned lines, uint32_t stop)
 {
 	enum { MOST = 12 };
+	static uint32_t round;			/* what one round of the loop at cp.known takes */
 	m68k_t *c = &md.cpu, was = *c;
-	uint32_t from = md.clock, wrote = cp.wrote, first = lines ? *line_at + MCLK_LINE : stop, n, m2 = cp.m2;
-	unsigned i, todo;
+	const uint32_t from = md.clock, wrote = cp.wrote, here = cp.pcb + c->pc, m2 = cp.m2;
+	uint32_t first = lines ? *line_at + MCLK_LINE : stop, n = 1;
+	unsigned todo;
 
-	for (i = 0; i < MOST; i++) {
+	if (here == cp.known && !md_past(from + round, first))
+		n = round;				/* all of it at once: no instruction of it ends behind first */
+
+	run.touched = 0;
+	for (int i = 0; i < MOST; i++) {
 		cp.m2 = NEVER;
-		todo = cpu_stretch(line_at, 0, md.clock + 1);
+		todo = cpu_stretch(line_at, 0, md.clock + n);
 		cp.m2 = m2;
 		if (md_past(md.clock, first))
-			return;				/* no room; at another time */
+			return -1;			/* no room; at another time */
 		if (todo || cp.wrote != wrote || run.touched)
 			break;
-		if (c->pc == was.pc)
-			break;
-	}
-	if (i < MOST && !todo && c->pc == was.pc && cp.wrote == wrote && !run.touched) {
-		if (!memcmp(c->d, was.d, sizeof(was.d) + sizeof(was.a)) && c->sr == was.sr) {
-			cp.known = cp.pcb + c->pc;
-			n = cpu_rounds(md.clock - from, lines, stop);
-			cpu_skip(line_at, n, md.clock - from, lines);
-			return;
+		if (c->pc != was.pc) {
+			n = 1;
+			continue;
 		}
+		if (memcmp(c->d, was.d, sizeof(was.d) + sizeof(was.a)) || c->sr != was.sr)
+			break;
+		cp.known = here;
+		round = md.clock - from;
+		return (int)(lines - cpu_skip(line_at, cpu_rounds(round, lines, stop), round));
 	}
 	cp.known = 1;
-	cp.bad[(cp.pcb + c->pc) >> 4 & 31] = (cp.pcb + c->pc) >> 4;
+	cp.bad[here >> 4 & 31] = here >> 4;
+	return todo || run.touched ? -1 : (int)lines;
 }
 
 /* ---------------------------------------------------------------- what genesis_frame() calls */
@@ -396,9 +451,9 @@ static void cpu_begin(void)			/* before each picture: the cartridge or the state
 {
 	static unsigned age;
 
+	_Static_assert(offsetof(m68k_t, sr) == CPU_MIPS_SR && offsetof(m68k_t, next) == CPU_MIPS_NEXT && offsetof(m68k_t, pc) == CPU_MIPS_PC && !offsetof(m68k_t, d) &&
+		       offsetof(m68k_t, a) == 32, "cpu_mips.py knows other places");
 	if (!cp.f_in) {
-		for (unsigned i = 0; i < 65536; i++)
-			cp.table[i] += HOST(cpu_mips_code);
 		cp.f_in = HOST(cpu_in);
 		cp.f_out = HOST(cpu_out);
 		cp.f_where = HOST(cpu_where);
@@ -408,6 +463,7 @@ static void cpu_begin(void)			/* before each picture: the cartridge or the state
 	}
 	cp.rom = HOST(cart.rom);
 	cp.seen = 1;
+	cp.size = 0;				/* cpu_go() looks where the program is */
 	if (!(++age & 63))			/* loops can change what they do */
 		memset(cp.bad, 0, sizeof(cp.bad));
 	cpu_map();
@@ -422,8 +478,33 @@ static void cpu_div0(void)
 	c->next[0] = c->ir = (uint16_t)(cp.op >> 2);
 	if (setjmp(m68k_out))
 		return;
-	BUS_IDLE(8);
+	BUS_IDLE(8 - 4);			/* the last fetch does not come */
 	m_exception(c, 5, c->pc + 2, 0);
+}
+/* An interrupt, as m_exception() does it, for the usual case */
+static int cpu_interrupt(unsigned level)
+{
+	m68k_t *c = &md.cpu;
+	uint32_t sp = c->a[7] - 6, to, vector = 4 * (24 + level);
+	uint16_t *p = &md.ram[(sp & 0xffff) >> 1];
+
+	if ((sp & 0xe00001) != WORK || (sp & 0xffff) > 0xfff8 || (c->sr & (M_S | M_T)) != M_S || c->trace || run.in_ram)
+		return 0;
+	to = (uint32_t)cart.rom[vector / 2] << 16 | cart.rom[vector / 2 + 1];
+	if (!cpu_region(to))
+		return 0;
+	c->stopped = 0;
+	p[2] = (uint16_t)c->pc;
+	md.clock += (6 + 4 + 4) * MCLK_68K;
+	cpu_takes((int)level);
+	md.clock += (4 + 8 + 8 + 4 + 2 + 4) * MCLK_68K;
+	p[0] = c->sr;
+	p[1] = (uint16_t)(c->pc >> 16);
+	c->a[7] = sp;
+	c->sr = (uint16_t)((c->sr & 0xff) | M_S | level << 8);
+	c->pc = to;
+	memcpy(c->next, PROGRAM(to + cp.pcb), sizeof(c->next));
+	return 1;
 }
 /* When does the assembly have to stop at the latest?  vdp_to(md.clock) was called */
 static uint32_t cpu_stop(uint32_t line_at)
@@ -444,31 +525,39 @@ static uint32_t cpu_stop(uint32_t line_at)
 		stop = next;
 	return stop;
 }
+static unsigned cpu_lines(uint32_t line_at, uint32_t stop)		/* that begin before stop */
+{
+	return md_past(line_at + MCLK_LINE, stop) ? 0 : (stop - line_at - 1) / MCLK_LINE;
+}
 /* The next instruction, or as many as nobody has to look at.  *line_at: the start of the last line that is done */
 static void cpu_go(uint32_t *line_at)
 {
 	m68k_t *c = &md.cpu;
-	const uint32_t next = *line_at + MCLK_LINE;
 	uint32_t stop, level = vdp_level();
-	unsigned lines, todo;
+	unsigned todo;
+	int lines;
 
-	if (((level > (c->sr >> 8 & 7) || c->trace || c->sr & M_T) && !c->halted) || *line_at != md.vdp.line_at) {
+	if (level > (c->sr >> 8 & 7) && !c->halted) {
+		CPU_SEEN("interrupt");
+		if (!cpu_interrupt(level))
+			m68k_step(c);
+		return;
+	}
+	if (((c->trace || c->sr & M_T) && !c->halted) || *line_at != md.vdp.line_at) {
+		CPU_SEEN("trace or line");
 		m68k_step(c);
 		return;
 	}
 	stop = cpu_stop(*line_at);
-	lines = md_past(next, stop) ? 0 : (stop - next - 1) / MCLK_LINE + 1;
+	lines = (int)cpu_lines(*line_at, stop);
 	if (c->halted || c->stopped) {
-		unsigned n = cpu_rounds(4 * MCLK_68K, lines, stop);
+		uint32_t n = cpu_rounds(4 * MCLK_68K, (unsigned)lines, stop);
 
+		CPU_SEEN("stopped");
 		if (n)
-			cpu_skip(line_at, n, 4 * MCLK_68K, lines);
+			cpu_skip(line_at, n, 4 * MCLK_68K);
 		else
 			m68k_step(c);
-		return;
-	}
-	if (md_past(md.clock, stop) || !cpu_region(c->pc) || !cpu_same_queue()) {
-		m68k_step(c);
 		return;
 	}
 	run.regs[0] = md.vdp.reg[0];
@@ -478,14 +567,26 @@ static void cpu_go(uint32_t *line_at)
 	run.bus_end = md.bus_end;
 	run.near = (uint8_t)near_window();
 	cp.pend = level << 8;
-	if (!lines && cp.pcb + c->pc - cp.known + 16 < 33) {	/* the assembly looks for loops only at the start of a line */
-		cpu_wait(line_at, lines, stop);
-		return;
-	}
-	todo = cpu_stretch(line_at, lines, stop);
-	if (todo == CPU_WAIT)
-		cpu_wait(line_at, cp.lines, stop);
-	else if (todo == CPU_DIV0)
+	do {
+		if (md_past(md.clock, stop) || c->pc & 1 || (c->pc + cp.pcb - cp.base >= cp.size && !cpu_region(c->pc)) || !cpu_same_queue()) {
+			CPU_SEEN("not possible");
+			m68k_step(c);
+			return;
+		}
+		if (!lines && cp.pcb + c->pc - cp.known + 16 < 33) {	/* the assembly looks for loops only at the start of a line */
+			CPU_SEEN("wait at once");
+			cpu_wait(line_at, 0, stop);
+			return;
+		}
+		CPU_SEEN("stretch");
+		todo = cpu_stretch(line_at, (unsigned)lines, stop);
+		if (todo == CPU_WAIT) {
+			CPU_SEEN("wait");
+			lines = cpu_wait(line_at, cp.lines, stop);
+		}
+	} while (todo == CPU_WAIT && lines >= 0);
+	CPU_SEEN(todo == CPU_STEP ? "step" : todo ? "other" : cp.lines || run.stop != stop ? "back early" : "back");
+	if (todo == CPU_DIV0)
 		cpu_div0();
 	else if (todo == CPU_STEP && !setjmp(m68k_out))
 		m_execute(c);				/* no interrupt was there when it began */
