@@ -231,8 +231,8 @@ static void z80_up(void)
 /* ---------------------------------------------------------------- the 68000 */
 
 #ifdef CPU_ASM
-/* cpu_mips.h: what a chip gave to an instruction that has to be done again, how long it took, and n: so many of the words that it had
- * have to be told once more */
+/* cpu_mips.h: what a chip gave to an instruction that has to be done again, how long it took, and n: so many of the
+ * words that it had have to be told once more */
 static struct { uint32_t at, wait[2]; uint16_t v[2]; unsigned had, n; } told;
 #endif
 /* the registers between the memories.  a is odd for a byte at an odd address; the word around it is returned */
@@ -405,8 +405,8 @@ void genesis_reset(void)
 	sound_fm_reset(md.clock);
 	m68k_reset(&md.cpu);
 }
-/* An instruction of the 68000, or as many as nobody has to look at, and what comes behind.  *line_at: the start of the last line
- * for that this was done */
+/* An instruction of the 68000, or as many as nobody has to look at, and what comes behind.  *line_at: the start of the
+ * last line for that this was done */
 static void genesis_turn(uint32_t *line_at)
 {
 	if (md_trace)
