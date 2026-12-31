@@ -59,8 +59,8 @@ complete; the file system must be sound but for lost clusters; and the next star
 
 A check counts only when it has been seen to fail. For most checks there is a list of deliberate mistakes
 that are made in a copy of the source; the check must catch each one. `sh player/test/mutations.sh`,
-`python3 launcher/test/mutations.py`, `sh lib/test/mutations.sh`, `sh test/mutations.sh`, and the scripts of
-the cores.
+`python3 launcher/test/mutations.py`, `sh lib/test/mutations.sh`, `sh lib/test/tone_mutations.sh`, `sh test/mutations.sh`,
+and the scripts of the cores.
 
 ## Speed
 

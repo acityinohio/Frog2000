@@ -77,7 +77,7 @@ game by game.
 | Pictures a second | the game's own rate, about 60 | about 49, so about 11 of 60 are never shown |
 | Tearing | hidden in 60 Hz games on the console we tested | visible, according to the notes |
 | Picture shape | Game Boy and GBA keep their shape, the others fill the 4:3 screen | everything stretched to the full screen |
-| Sound | both channels mixed for the one speaker, loud peaks held back, amplifier off in silence | only the left channel is heard |
+| Sound | both channels mixed for the one speaker, the high tones of NES and Sega games kept, loud peaks held back, amplifier off in silence | only the left channel is heard |
 | Saves made in the game | kept, with the copy before | not reliable for most systems, according to the notes; save states work |
 | Save states | four slots with pictures; the older copy is kept until the new one is written | four slots with pictures |
 | Power switch during a save | tested with hundreds of power cuts in a simulated console | unknown |

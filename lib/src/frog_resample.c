@@ -4,6 +4,8 @@
  */
 #include "frog_resample.h"
 
+#include <string.h>
+
 static uint32_t step_for(uint32_t in_rate, uint32_t out_rate)
 {
 	return (uint32_t)((((uint64_t)in_rate << 16) + out_rate / 2u) / out_rate);
@@ -24,7 +26,17 @@ int frog_rs_init(struct frog_rs *r, unsigned in_rate, unsigned out_rate)
 	r->dc = 0;
 	r->dc_x1 = 0;
 	r->dc_acc = 0;
+	r->tone = NULL;
 	return 0;
+}
+
+void frog_rs_set_tone(struct frog_rs *r, const int16_t (*tone)[8])
+{
+	if (!r)
+		return;
+	r->tone = tone;
+	r->at = 0;
+	memset(r->last, 0, sizeof(r->last));
 }
 
 void frog_rs_set_dc(struct frog_rs *r, int on)
@@ -73,6 +85,43 @@ size_t frog_rs_max_out(const struct frog_rs *r, size_t frames)
 	return (size_t)((((uint64_t)frames << 16) + r->step - 1u) / r->step) + 2u;
 }
 
+/* the same as below with a table of weights */
+static size_t rs_tone(struct frog_rs *r, const int16_t *stereo, size_t frames, int16_t *out, size_t cap, size_t *used)
+{
+	const uint32_t step = r->step;
+	uint32_t phase = r->phase;
+	size_t i, n = 0;
+
+	if (!r->primed && frames) {
+		r->dc_x1 = ((int32_t)stereo[0] + (int32_t)stereo[1]) >> 1; /* starts at exact zero */
+		r->primed = 1;
+	}
+	for (i = 0; i < frames; i++) {
+		const int16_t *h;
+		uint32_t p = phase;
+
+		/* a frame whose outputs do not all fit is left whole for the next call */
+		if (p < 0x10000u && n + (0x10000u - p + step - 1u) / step > cap)
+			break;
+		r->last[r->at] = r->last[r->at + 8] = (int16_t)fold(r->dc, &r->dc_x1, &r->dc_acc, stereo + i * 2);
+		r->at = (r->at + 1u) & 7u;
+		h = r->last + r->at; /* the oldest of the eight */
+		for (; p < 0x10000u; p += step) {
+			const int16_t *w = r->tone[p >> 9];
+			int32_t t = 8192 + h[0] * w[0] + h[1] * w[1] + h[2] * w[2] + h[3] * w[3] +
+				    h[4] * w[4] + h[5] * w[5] + h[6] * w[6] + h[7] * w[7];
+
+			t >>= 14;
+			out[n++] = (int16_t)(t > 32767 ? 32767 : t < -32768 ? -32768 : t);
+		}
+		phase = p - 0x10000u;
+	}
+	r->phase = phase;
+	if (used)
+		*used = i;
+	return n;
+}
+
 size_t frog_rs_stereo(struct frog_rs *r, const int16_t *stereo, size_t frames, int16_t *out,
 		      size_t cap, size_t *used)
 {
@@ -84,6 +133,8 @@ size_t frog_rs_stereo(struct frog_rs *r, const int16_t *stereo, size_t frames, i
 	/* the most outputs one input frame can emit (phase 0) */
 	const size_t per = step ? (0x10000u + step - 1u) / step : 0;
 
+	if (r->tone)
+		return rs_tone(r, stereo, frames, out, cap, used);
 	if (!r->primed && frames) {
 		/* the first frame starts the stream at position 0; the
 		 * outputs from there on are emitted with frame 1 */

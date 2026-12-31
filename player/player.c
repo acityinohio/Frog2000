@@ -2856,6 +2856,13 @@ static void snd_stats_reset(void)
 	frog_lim_init(&snd_lim);
 }
 
+/* 32 kHz to the driver's rate without losing the high tones (frog_resample.h) */
+static void audio_tone(void)
+{
+	if (host.audio_rate == 32000u && !snd_safe)
+		frog_rs_set_tone(&host.resampler, frog_tone32);
+}
+
 static void audio_stream_setup(unsigned rate)
 {
 	host.audio_sink_rate = rate;
@@ -2865,6 +2872,7 @@ static void audio_stream_setup(unsigned rate)
 	(void)frog_rs_init(&host.resampler, host.audio_rate, rate);
 	/* round 5: the DC blocker (not with L+R); the bench times the same */
 	frog_rs_set_dc(&host.resampler, !snd_safe);
+	audio_tone();
 	frog_ratectl_init(&ratectl, rate, AUDIO_FEEDBACK_INTERVAL, host.fps);
 	host.audio_delay = 0;
 	snd_skip = 0;
@@ -3735,13 +3743,15 @@ static void pause_audio(unsigned resume)
 		return;
 	(void)frog_pcm_drop(&host.pcm);
 	{
-		/* the DC blocker's state is kept across the pause */
+		/* the DC blocker stays on; with a table of weights its wave also goes on where it was
+		 * (straight lines begin at zero again) */
 		struct frog_rs keep = host.resampler;
 
 		(void)frog_rs_init(&host.resampler, host.audio_rate, host.audio_resample_rate);
 		host.resampler.dc = keep.dc;
 		host.resampler.dc_x1 = keep.dc_x1;
 		host.resampler.dc_acc = keep.dc_acc;
+		audio_tone();
 	}
 	host.audio_delay = 0;
 	snd_skip = 0;
@@ -5026,8 +5036,10 @@ static int pause_load(void)
 		pause_status(NULL);
 		return 0;
 	}
-	if (state_load(menu.slot) == 0)
+	if (state_load(menu.slot) == 0) {
+		host.resampler.dc_acc = 0; /* the wave from before the load does not go on */
 		return 1;
+	}
 	(void)state_look(menu.slot);
 	pause_status("Could not load");
 	pause_watch();
