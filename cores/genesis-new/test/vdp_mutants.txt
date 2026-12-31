@@ -116,7 +116,7 @@ try sprite-copy-takes-the-other-words vdp.c 's/ \&\& !(in \& 4)) {/ \&\& (in \& 
 try sprite-copy-whole-word-for-a-byte vdp.c '/^static APART void vram_write/,/^}/s/^\t\t\*to = (uint16_t)((\*to \& ~mask) | (w \& mask));/\t\t*to = md.vram[a >> 1];/'
 try sprite-copy-of-a-run-begins-late vdp.c 's/in = a > table ? a - table : 0;/in = (a > table ? a - table : 0) + 7 \& ~7u;/'
 try sprite-copy-of-a-run-ends-late vdp.c 's/^\tif (end > size)$/\tif (0)/;s/v->sat\[in >> 3\]\[\([01]\)\]/v->sat[(in >> 3) % 80][\1]/'
-try sprite-copy-of-a-run-half-a-sprite vdp.c 's/in + 8 <= end/in + 4 <= end/'
+try sprite-copy-of-a-run-half-a-sprite vdp.c 's/in + 8 <= end/in + 2 <= end/'
 
 # the queue
 try refresh-is-free vdp.c "s/here != 'r' \&\& (kind == BLANK/(here != 'r' || kind == BLANK) \&\& (kind == BLANK/"
@@ -147,7 +147,7 @@ try queue-gone-too-soon-in-the-picture vdp.c 's/now.here \& NO_PICTURE ? gone_so
 try empty-queue-leaves-its-clock vdp.c 's/^\t\tv->fifo_next = n = 0;/\t\tn = 0;/'
 
 # DMA
-try dma-leaves-its-128-kb vdp.c 's/uint32_t in = from << 1 \& 0x1ffff,/uint32_t in = from << 1,/'
+try dma-leaves-its-128-kb vdp.c 's/uint32_t in = from << 1 \& 0x1ffff;/uint32_t in = from << 1;/'
 try dma-run-leaves-its-128-kb vdp.c 's/uint32_t most = 0x20000 - in;/uint32_t most = 0x200000 - in;/'
 try dma-run-over-the-end-of-the-program vdp.c 's/^\t\t\tif (most > cart.plain - a)/\t\t\tif (0)/'
 try dma-program-one-word-longer vdp.c 's/^\t\tif (a < cart.plain) {/\t\tif (a <= cart.plain) {/;s/most > cart.plain - a)/most > cart.plain + 2 - a)/;s/most = cart.plain - a;/most = cart.plain + 2 - a;/'
@@ -201,7 +201,7 @@ try painter-hears-of-a-fill-without-its-end vdp.c 's/((a + n - 1) >> 1) - (a >> 
 try painter-does-not-hear-of-a-colour vdp.c 's/^\t\tPICTURE(painter_colour(i, w));/\t\t;/'
 try painter-does-not-hear-of-vsram vdp.c 's/^\t\tPICTURE(painter_vscroll(i, w));/\t\t;/'
 try painter-hears-of-a-register-too-late vdp.c '/^static SMALL void important_register/,/^}/{s/^\t\tPICTURE(painter_register(r, value));/\t\t;/;s/^\t\tlook();/\t\tPICTURE(painter_register(r, value));\n\t\tlook();/}'
-try painter-does-not-hear-of-the-window vdp.c 's/{ 0x33 }, { 0xff }, { 0xff }/{ 0x33 }, { 0x9f }, { 0xff }/'
+try painter-does-not-hear-of-the-window vdp.c 's/{ 0x33 }, { 0xff }, { 0xff }/{ 0x33 }, { 0x7f }, { 0xff }/'
 try painter-asked-for-old-flags vdp.c 's/^\tif (now.drawn) {/\tif (0) {/;s/ || now.drawn || md_past(clock, v->next)/ || md_past(clock, v->next)/'
 try status-does-not-see-a-new-line vdp.c 's/ \&\& at < left_edge(wide()))/)/;s/^\t\tif (at < left_edge(wide()))/\t\tif (1)/'
 try status-forgets-the-line-that-is-due vdp.c 's/ \&\& k + v->event == LINE + 1 / /'

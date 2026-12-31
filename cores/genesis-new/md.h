@@ -235,7 +235,8 @@ void vdp_loaded(void);				/* after a state was loaded */
 /* For a fast version, behind vdp_to(md.clock): the next clock at which the 68000 or the Z80 can notice something without
  * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they have to,
  * and the frame interrupt is among those clocks, so z80_to() does not need it before.  Both answers, that and the one of
- * vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back */
+ * vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an interrupt has
+ * come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough to look there */
 uint32_t vdp_stop(void);
 extern uint8_t vdp_news;
 /* What vdp.c tells the one who draws (below), in the order in which it happens:

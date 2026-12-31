@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT
  *
  * vdp_slow.h: the picture chip once more, as plainly as the facts tell it: one access, one byte and one event after the
- * other, each at its clock.  beside() in test/vdp.c lets it run beside ../vdp.c, which does many of them at once, and all
- * has to come out the same.  From ../vdp.c it takes the row of accesses and nothing else; other checks look at that.
- * What the facts leave open is done here as the head of ../vdp.c says.
+ * other, each at its clock.  beside() in test/vdp.c lets it run beside ../vdp.c, which does many of them at once, and
+ * all has to come out the same.  From ../vdp.c it takes the row of accesses and nothing else; other checks look at
+ * that.  What the facts leave open is done here as the head of ../vdp.c says.
  *
  * Written from: facts/vdp.md; the numbers in the comments are its facts.
  * No source of an emulator was read for it.
@@ -18,7 +18,8 @@ static void say(unsigned slowly, unsigned what, uint32_t a, uint32_t b);
 static void z80_beside(unsigned slowly, uint32_t clock);	/* what the Z80 does to the chip meanwhile */
 static uint16_t word_beside(uint32_t a);			/* a word of the 68000's memories */
 
-static char slow_does[2][3420], slow_did[2][3420];	/* the access that begins at a clock of the line, and the one before it */
+/* the access that begins at a clock of the line, and the one before it */
+static char slow_does[2][3420], slow_did[2][3420];
 
 static void slow_tables(void)
 {
@@ -35,7 +36,10 @@ static void slow_tables(void)
 static unsigned slow_wide(void) { return s->reg[12] & 1; }
 static unsigned slow_lines(void) { return cart.pal ? 313 : 262; }
 static unsigned slow_height(void) { return s->reg[1] & 8 ? 240 : 224; }
-static int slow_blank(unsigned y) { return !(s->reg[1] & 0x40) || (y >= s->lines && y + 1 < slow_lines()); }	/* 5.5, 5.6 */
+static int slow_blank(unsigned y)		/* 5.5, 5.6 */
+{
+	return !(s->reg[1] & 0x40) || (y >= s->lines && y + 1 < slow_lines());
+}
 
 /* the n-th access for the 68000 behind a clock, or the n-th that fetches a word for DMA */
 static uint32_t slow_place(uint32_t clock, unsigned n, int fetch)
@@ -105,10 +109,10 @@ static void slow_event(void)
 		entry = entry == 3 ? s->line : entry == 2 ? s->line / 8 * 8 : entry == 1 ? s->line % 8 : 0;
 		for (unsigned plane = 0; plane < 2; plane++) {
 			s->scroll[plane] = table[2 * entry + plane];
-			for (unsigned i = s->fifo_n; i; i--) {		/* what the first of the words that wait has found */
+			for (unsigned i = s->fifo_n; i; i--) {		/* what the first word that waits has found */
 				const fifo_t *f = &s->fifo[(s->fifo_at - i) & 3];
 
-				if (&slow.vram[f->at] == &table[2 * entry + plane]) {
+				if (f->at == (table - slow.vram) + 2 * entry + plane) {
 					s->scroll[plane] = f->old;
 					break;
 				}
@@ -140,11 +144,17 @@ static void slow_event(void)
 			s->switched_at = clock;
 	}
 }
+/* the first word of the queue is written, and the next one gets its places */
+static void slow_written(void)
+{
+	s->fifo_n--;
+	s->fifo_next = s->fifo_n ? slow_place(s->fifo_next, s->fifo[(s->fifo_at - s->fifo_n) & 3].places, 0) : 0;
+}
 static void slow_to(uint32_t clock)
 {
 	for (;;)
 		if (s->fifo_n && md_past(s->next, s->fifo_next) && md_past(clock, s->fifo_next))
-			s->fifo_next = --s->fifo_n ? slow_place(s->fifo_next, s->fifo[(s->fifo_at - s->fifo_n) & 3].places, 0) : 0;
+			slow_written();
 		else if (md_past(clock, s->next))
 			slow_event();
 		else
@@ -218,7 +228,12 @@ static void slow_read_ahead(void)		/* 13.9, 3.14 */
 
 /* ---------------------------------------------------------------- DMA */
 
-static unsigned slow_steps(void) { return s->reg[19] | s->reg[20] << 8 ? (unsigned)(s->reg[19] | s->reg[20] << 8) : 0x10000; }
+static unsigned slow_steps(void)
+{
+	unsigned n = s->reg[19] | s->reg[20] << 8;
+
+	return n ? n : 0x10000;
+}
 static unsigned slow_source(void) { return s->reg[21] | s->reg[22] << 8; }
 static void slow_done(unsigned n)
 {
@@ -229,8 +244,8 @@ static void slow_done(unsigned n)
 	s->reg[22] = (uint8_t)(from >> 8);
 }
 
-/* 14.16.  Fetched one behind the other; each is written when its places have come, but the last four can wait in the queue,
- * and the 68000 goes on then */
+/* 14.16.  Fetched one behind the other; each is written when its places have come, but the last four can wait in the
+ * queue, and the 68000 goes on then */
 static void slow_dma(void)
 {
 	const unsigned n = slow_steps(), each = slow_places(), last = n < 4 ? n : 4;
@@ -269,9 +284,9 @@ static void slow_dma(void)
 		if (++count % each)
 			continue;
 		{
-			uint32_t a = (s->reg[23] & 0x7fu) << 17 | ((slow_source() + done++) & 0xffff) << 1;	/* 14.15 */
+			unsigned in = (slow_source() + done++) & 0xffff;		/* 14.15 */
 
-			slow_through_the_queue(word_beside(a));
+			slow_through_the_queue(word_beside((s->reg[23] & 0x7fu) << 17 | in << 1));
 		}
 	}
 	slow.open_bus = 0xffff;
@@ -437,7 +452,8 @@ static void slow_taken(void)			/* 7.8, 7.11 */
 	if (level == 4)
 		s->hint = 0;
 }
-/* the next clock at which vdp_level() can say something else, the picture is over, or the Z80 is asked: from event to event */
+/* the next clock at which vdp_level() can say something else, the picture is over, or the Z80 is asked: from event to
+ * event */
 static uint32_t slow_stop(void)
 {
 	const vdp_t was = *s;
