@@ -52,18 +52,71 @@ enum { OFF = 832,			/* from this attenuation on the wave is 0 */
 int16_t md_sound[SOUND_MOST][2];
 unsigned md_sounds;
 
-/* ---------------------------------------------------------------- tables */
+/* ---------------------------------------------------------------- what the loops work with */
 
-/* The upper half of the sine: 2 x how far it is under the top (256 are a half).  That and 8 x the attenuation is the
- * place in power[], in bytes, where the value of the wave is.  The lower half is the same below 0.  To have that in
- * the tables, too, would save three instructions; but these are touched all over, and as large as that they do not
- * fit in the cache. */
+/* What sound_run() works with; sound_mips.S knows where each of these is.  A sample is named here by the address in
+ * t.sum[] that it is added to: AT() */
+struct work {
+	uint32_t phase[4], step[4];
+	uintptr_t power[4];		/* t.power and the attenuation */
+	int32_t out[4], before;
+	uintptr_t to, stop;		/* from there up to here */
+	uint32_t turn;			/* 9 - feedback */
+	int32_t mask;			/* -2, without feedback 0 */
+	uint32_t twice;			/* 0 or 1: heard on one side or both; MUTE */
+	const uint16_t *sine;
+	const void *code;		/* the loop: sound_loops[] and sound_code */
+	/* The envelopes.  Each turn that has no bit in gaps makes it quieter by inc, or by twice that if it has one
+	 * in twice */
+	uintptr_t when[4];		/* the sample of the next step */
+	struct env {
+		uint32_t turn;		/* that one; it counts on for ever */
+		uint32_t gaps, twice;	/* the pattern repeats after 8 */
+		uint32_t inc;		/* of power */
+		uintptr_t limit;	/* a step that comes there is left to look(); 0: all are */
+		uint32_t unit;		/* from turn to turn */
+	} env[4];
+	/* only for this file */
+	uintptr_t zero;			/* AT(0) */
+	uintptr_t placed[4];		/* power[] as it was when op[].level was right */
+	uint16_t target[4];		/* the level at which something else begins, 0: always */
+	fm_channel_t *c;
+	const uint32_t *next;		/* the next write */
+	unsigned ways;			/* 16 x the algorithm */
+	unsigned off;			/* the operators that are silent, as bits */
+	unsigned heard;			/* those that are heard */
+	unsigned idle;			/* those that SSG-EG has ended, and whose key is off */
+	unsigned am;			/* the volume change of the LFO, as it is now */
+	unsigned bend;			/* 32 x how much it changes the pitch + its place, 0 to 31; or 0 */
+	int lfo_when;			/* the sample of its next change */
+	int csm_when;
+	int tick;			/* the first sample in which envelopes move, and the counter then */
+	unsigned ticks;
+	uint8_t number;			/* of the channel */
+	uint8_t mode, dac;		/* bits 6 and 7 of $27; the sample channel has the place of this one */
+	uint8_t kc[4];
+	uint16_t pitch[4];
+	int8_t detune[4];
+	uint8_t twice_mul[4];		/* 1 is one half */
+};
+
+/* The loops look things up here all the time.  sine[]: the upper half of the sine, 2 x how far it is under the top
+ * (256 are a half).  That and 8 x the attenuation is the place in power[], in bytes, where the value of the wave is.
+ * The lower half is the same below 0.  To have that in the tables, too, would save three instructions; but these are
+ * touched all over, and as large as that they do not fit in the cache.  The order is for the cache as well.  What
+ * lies 8 KiB apart shares two lines of it: so nothing shares them with the loud part of power[], and everything else
+ * in here only with quiet parts of it. */
 static struct {
 	uint16_t sine[512];
+	struct work work;
 	int16_t sum[BLOCK];			/* of the FM channels, left and right together */
 	int16_t power[LOSS_MOST + 1 + MOST * 4];
 	uint8_t pieces[10][8];			/* sound_noise() */
 } t __attribute__((aligned(16)));
+#define w t.work
+
+/* ---------------------------------------------------------------- tables */
+
 static uint8_t detune[4][32];
 static uint8_t vibrato[8][8];
 static uint16_t loudness[16];
@@ -491,51 +544,6 @@ void sound_to(uint32_t clock)
 
 /* ---------------------------------------------------------------- FM: one channel for many samples */
 
-/* What sound_run() works with; sound_mips.S knows where each of these is.  A sample is named here by the address in
- * t.sum[] that it is added to: AT() */
-static struct work {
-	uint32_t phase[4], step[4];
-	uintptr_t power[4];		/* t.power and the attenuation */
-	int32_t out[4], before;
-	uintptr_t to, stop;		/* from there up to here */
-	uint32_t turn;			/* 9 - feedback */
-	int32_t mask;			/* -2, without feedback 0 */
-	uint32_t twice;			/* 0 or 1: heard on one side or both; MUTE */
-	const uint16_t *sine;
-	const void *code;		/* the loop: sound_loops[] and sound_code */
-	/* The envelopes.  Each turn that has no bit in gaps makes it quieter by inc, or by twice that if it has one
-	 * in twice */
-	uintptr_t when[4];		/* the sample of the next step */
-	struct env {
-		uint32_t turn;		/* that one; it counts on for ever */
-		uint32_t gaps, twice;	/* the pattern repeats after 8 */
-		uint32_t inc;		/* of power */
-		uintptr_t limit;	/* a step that comes there is left to look(); 0: all are */
-		uint32_t unit;		/* from turn to turn */
-	} env[4];
-	/* only for this file */
-	uintptr_t zero;			/* AT(0) */
-	uintptr_t placed[4];		/* power[] as it was when op[].level was right */
-	uint16_t target[4];		/* the level at which something else begins, 0: always */
-	fm_channel_t *c;
-	const uint32_t *next;		/* the next write */
-	unsigned ways;			/* 16 x the algorithm */
-	unsigned off;			/* the operators that are silent, as bits */
-	unsigned heard;			/* those that are heard */
-	unsigned idle;			/* those that SSG-EG has ended, and whose key is off */
-	unsigned am;			/* the volume change of the LFO, as it is now */
-	unsigned bend;			/* 32 x how much it changes the pitch + its place, 0 to 31; or 0 */
-	int lfo_when;			/* the sample of its next change */
-	int csm_when;
-	int tick;			/* the first sample in which envelopes move, and the counter then */
-	unsigned ticks;
-	uint8_t number;			/* of the channel */
-	uint8_t mode, dac;		/* bits 6 and 7 of $27; the sample channel has the place of this one */
-	uint8_t kc[4];
-	uint16_t pitch[4];
-	int8_t detune[4];
-	uint8_t twice_mul[4];		/* 1 is one half */
-} w;
 #define AT(s) (w.zero + (uintptr_t)(s) * sizeof(*t.sum))
 
 /* what has to be worked out again: a bit for each operator */
@@ -552,7 +560,7 @@ static const uint8_t heard[8] = { 8, 8, 8, 8, 10, 14, 14, 15 };
 #ifdef SOUND_ASM
 extern const uint16_t sound_loops[LOOPS];	/* where each of them is */
 extern const uint8_t sound_code[];
-void sound_run(struct work *w);
+void sound_run(struct work *me);
 #define AT_W(part, place) (offsetof(struct work, part) == (place))
 _Static_assert(AT_W(step, 16) && AT_W(power, 32) && AT_W(out, 48) && AT_W(before, 64) && AT_W(to, 68) &&
 	       AT_W(stop, 72) && AT_W(turn, 76) && AT_W(mask, 80) && AT_W(twice, 84) && AT_W(sine, 88) &&
