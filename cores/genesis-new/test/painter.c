@@ -1,24 +1,24 @@
 /* SPDX-License-Identifier: MIT
  *
- * painter.c [STORIES [FIRST]]: ../painter.c beside ../picture.c.  A story is a machine with random settings and memories, and
- * some pictures of it, one after the other: between the lines and between the pictures some of it changes, most stays as it
- * is.  picture.c draws each line at once from a machine of its own (yard); the painter is told of each line and, before it
- * happens, of each change, as vdp.c does it.  When the picture is over both must show the same and have found the same about
- * the sprites, and nothing else of the machine may have changed.  Between the lines somebody asks for the flags of the
- * sprites, there are pictures that nobody sees, and states come in the middle of one.  2,000 stories if not given, from
- * number FIRST (1) on.  Returns 1 if anything is wrong.  painter_mutants.txt has mistakes that it must find.
+ * painter.c [STORIES [FIRST]]: ../painter.c beside ../picture.c.  A story is a machine with random settings and
+ * memories, and some pictures of it, one after the other: between the lines and between the pictures some of it
+ * changes, most stays as it is.  picture.c draws each line at once from a machine of its own (yard); the painter is
+ * told of each line and, before it happens, of each change, as vdp.c does it.  When the picture is over both must show
+ * the same and have found the same about the sprites, and nothing else of the machine may have changed.  Between the
+ * lines somebody asks for the flags of the sprites, there are pictures that nobody sees, and states come in the middle
+ * of one.  2,000 stories if not given, from number FIRST (1) on.  Returns 1 if anything is wrong.
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -DFAST_PICTURE -o painter painter.c ../painter.c
  *
- * test/painter.sh does this with the compiler's checks, looks if each line of the painter ran, and runs the same with the
- * assembly in qemu.  No source of an emulator was read for it.
+ * painter.sh does this with the compiler's checks, looks if each line of the painter ran, and runs the same with the
+ * assembly in qemu.  painter_mutants.txt has mistakes that it must find.  No source of an emulator was read for it.
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../md.h"
 
-static md_t yard;				/* the machine of the simple version, and what it needs under other names */
+static md_t yard;		/* the machine of the simple version, and what it needs under other names */
 static uint16_t yard_picture[LINES_MOST][320];
 void yard_line(unsigned y);
 #pragma push_macro("md_picture")
@@ -96,11 +96,13 @@ static struct {
 	unsigned patterns;			/* the names choose among the first so many */
 	unsigned high;				/* so many of 8 names have priority */
 	unsigned plain;				/* names: neither turned nor in another palette */
-	unsigned scroll_way, scroll_x[2];	/* 0 the same in all lines, 1 in 8 lines, 2 each line another, 3 anything */
+	unsigned scroll_x[2];
+	unsigned scroll_way;			/* 0: all lines alike, 1: 8 lines, 2: each line another, 3: anything */
 	unsigned lines;
 	unsigned near, line;			/* where the sprites are */
-	unsigned changes;			/* in a picture, about */
-	unsigned rows;				/* 7 or 15 */
+	unsigned changes;			/* so many lines of a picture, about, come after one */
+	unsigned colour;			/* not 0: this one is another in each line */
+	unsigned moving;			/* in each line sprites are moved to the next ones */
 } is;
 
 static unsigned pattern_word(unsigned way)
@@ -118,11 +120,10 @@ static unsigned pattern_word(unsigned way)
 	default: return v;
 	}
 }
-static void random_pattern(unsigned n, uint16_t *to)
+static void random_pattern(uint16_t *to)
 {
 	unsigned way = below(10), all = word() % 16 * 0x1111;
 
-	(void)n;
 	if (way > 7)				/* the whole pattern has one colour, or none */
 		for (unsigned i = 0; i < 16; i++)
 			to[i] = (uint16_t)(way == 9 ? 0 : all);
@@ -176,11 +177,13 @@ static void random_story(void)
 	is.high = below(3) ? below(3) : below(9);
 	is.plain = below(3);
 	is.scroll_way = below(4);
-	is.changes = below(3) ? 0 : below(3) ? below(6) : below(100);
+	is.changes = below(3) ? 0 : below(3) ? below(6) : below(6) ? below(100) : 1000;
+	is.colour = below(12) ? 0 : 1 + below(63);
+	is.moving = !below(16);
 	is.near = below(3) ? 260 : 20 + below(100);
 	is.line = is.near > 200 ? 0 : below(200);
 	is.lines = below(8) ? 224 : 240;
-	md.vdp.lines = yard.vdp.lines = below(16) ? (uint8_t)is.lines : 0;	/* 0: it helps the painter, but it has to do without */
+	md.vdp.lines = yard.vdp.lines = below(16) ? (uint8_t)is.lines : 0;	/* helps the painter, must not count */
 	for (unsigned i = 0; i < 2; i++)
 		is.scroll_x[i] = below(2) ? 8 * word() : word();
 	for (unsigned i = 0; i < 24; i++)
@@ -207,7 +210,7 @@ static void random_story(void)
 		set_vscroll(i, below(2) ? word() : 8 * word());
 	}
 	for (unsigned i = 0; i < 0x8000; i += 16)
-		random_pattern(i / 16, &some[i]);
+		random_pattern(&some[i]);
 	if (!below(16))
 		for (unsigned i = 0; i < 0x8000; i++)
 			some[i] = (uint16_t)word();
@@ -246,7 +249,8 @@ static void change(unsigned y)
 	case 3: set_register(17 + below(2), word()); break;
 	case 4: set_register(ONE_OF(2, 3, 4, 5, 7), word()); break;
 	case 5:
-		for (at = below(64), n = 1 + below(8); n--; at++)
+		n = below(100) ? 1 + below(8) : 3000;		/* so many that the painter's log is full */
+		for (at = below(64); n--; at++)
 			set_colour(at & 63, below(2) ? word() : md.vdp.cram[at & 63]);
 		break;
 	case 6: set_vscroll(below(3) ? below(2) : below(64), word()); break;
@@ -263,7 +267,7 @@ static void change(unsigned y)
 	case 10: case 11:					/* a pattern, or a word of it */
 		at = 16 * below(is.patterns);
 		if (below(2)) {
-			random_pattern(at / 16, some);
+			random_pattern(some);
 			set_words(at, 16, some);
 		} else
 			set_word(at + below(16), word());
@@ -315,17 +319,20 @@ static void line(unsigned y)
 	yard_line(y);
 }
 
-static int wrong_dots(unsigned lines, unsigned *x, unsigned *y)
+static uint16_t on_the_screen(uint16_t c)
+{
+	return (uint16_t)(md_rgb[0][c & 15] + md_rgb[1][c >> 4 & 15] + md_rgb[2][c >> 8]);
+}
+
+/* in the lines from <= i < end; x, y: the first one */
+static int wrong_dots(unsigned from, unsigned end, unsigned *x, unsigned *y)
 {
 	int n = 0;
 
-	for (unsigned i = 0; i < lines; i++)
-		for (unsigned k = 0; k < md_width; k++) {
-			uint16_t c = yard_picture[i][k];
-
-			if (md_picture[i][k] != (uint16_t)(md_rgb[0][c & 15] + md_rgb[1][c >> 4 & 15] + md_rgb[2][c >> 8]) && !n++)
+	for (unsigned i = from; i < end; i++)
+		for (unsigned k = 0; k < md_width; k++)
+			if (md_picture[i][k] != on_the_screen(yard_picture[i][k]) && !n++)
 				*x = k, *y = i;
-		}
 	return n;
 }
 
@@ -342,14 +349,13 @@ static void explain(unsigned x, unsigned y)
 	memcpy(w, a, sizeof(w));
 	window(w, y);
 	plane(b, 1);
-	printf("  if nothing has changed since: A %02x, with window %02x, B %02x, sprites %02x\n", a[EDGE + x], w[EDGE + x],
-	       b[EDGE + x], x < 320 ? s[x] : 0);
+	printf("  if nothing has changed since: A %02x, with window %02x, B %02x, sprites %02x\n",
+	       a[EDGE + x], w[EDGE + x], b[EDGE + x], x < 320 ? s[x] : 0);
 }
 
 static int story(uint32_t number)
 {
-	unsigned pictures, plain = 0;
-	int first = 1;
+	unsigned pictures, plain;
 
 	seed = number * 2654435761u | 1;
 	for (unsigned i = 0; i < 8; i++)
@@ -381,13 +387,18 @@ static int story(uint32_t number)
 			painter_loaded();
 			from = below(3) ? 0 : below(is.lines);
 			md.vdp.masked = yard.vdp.masked = (uint8_t)below(3);
-			first = 1;
 		}
 		md_blind = !below(6);
 		if (!below(8))				/* a picture may end before all its lines are there */
 			end = from + below(is.lines - from) + 1;
 		md_width = md.vdp.reg[12] & 1 ? 320 : 256;
 		for (y = from; y < end; y++) {
+			if (is.colour)
+				set_colour(is.colour, y << 4);
+			if (is.moving && y) {
+				is.line = y, is.near = 60;
+				random_sprite(y % 80, y % 80 + 1);
+			}
 			if (changes && y && below(is.lines) < changes) {
 				unsigned k = below(4) ? 1 : below(12);
 
@@ -398,8 +409,8 @@ static int story(uint32_t number)
 			if (!below(is.changes ? 40 : 400)) {
 				painter_flags();
 				if (md.vdp.over != yard.vdp.over || md.vdp.hit != yard.vdp.hit) {
-					printf("story %u, picture %u: flags at line %u: %d %d, should be %d %d\n", number, n, y,
-					       md.vdp.over, md.vdp.hit, yard.vdp.over, yard.vdp.hit);
+					printf("story %u, picture %u: flags at line %u: %d %d, should be %d %d\n",
+					       number, n, y, md.vdp.over, md.vdp.hit, yard.vdp.over, yard.vdp.hit);
 					return 1;
 				}
 				if (below(4))
@@ -410,33 +421,24 @@ static int story(uint32_t number)
 			for (unsigned k = below(20); k--; )
 				change(is.lines);
 		painter_finish();
-		if (from || end < is.lines)		/* what is not drawn may be anything */
-			first = 1;
-		bad = md_blind || from ? 0 : wrong_dots(end, &x, &y);
+		bad = md_blind ? 0 : wrong_dots(from, end, &x, &y);
 		if (bad)
-			printf("story %u, picture %u: %d dots differ, the first is %u in line %u: %04x, should be %04x (plain: %d)\n",
-			       number, n, bad, x, y, md_picture[y][x], yard_picture[y][x], !!plain);
-		if (from && !md_blind)
-			for (unsigned i = from; i < end; i++)
-				for (unsigned k = 0; k < md_width; k++) {
-					uint16_t c = yard_picture[i][k];
-
-					bad += md_picture[i][k] != (uint16_t)(md_rgb[0][c & 15] + md_rgb[1][c >> 4 & 15] +
-									      md_rgb[2][c >> 8]);
-				}
+			printf("story %u, picture %u: %d dots differ, first %u in line %u: %04x, should be %04x\n",
+			       number, n, bad, x, y, md_picture[y][x], on_the_screen(yard_picture[y][x]));
 		if (memcmp(&md, &yard, sizeof(md))) {
 			unsigned at = 0;
 
 			while (((uint8_t *)&md)[at] == ((uint8_t *)&yard)[at])
 				at++;
-			printf("story %u, picture %u: the machine differs at %x: over %d %d hit %d %d masked %d %d\n", number, n, at,
-			       md.vdp.over, yard.vdp.over, md.vdp.hit, yard.vdp.hit, md.vdp.masked, yard.vdp.masked);
+			printf("story %u, picture %u: the machine differs at %x: over %d %d hit %d %d masked %d %d\n",
+			       number, n, at, md.vdp.over, yard.vdp.over, md.vdp.hit, yard.vdp.hit, md.vdp.masked,
+			       yard.vdp.masked);
 			bad++;
 		}
 		if (bad) {
-			printf("  regs 0 1: %02x %02x, 11 12: %02x %02x, 16-18: %02x %02x %02x, lines %u-%u, seen %d, changes %u\n",
-			       md.vdp.reg[0], md.vdp.reg[1], md.vdp.reg[11], md.vdp.reg[12], md.vdp.reg[16], md.vdp.reg[17],
-			       md.vdp.reg[18], from, end, !md_blind, changes);
+			printf("  regs 0 1: %02x %02x, 11 12: %02x %02x, 16-18: %02x %02x %02x, lines %u-%u, seen %d\n",
+			       md.vdp.reg[0], md.vdp.reg[1], md.vdp.reg[11], md.vdp.reg[12], md.vdp.reg[16],
+			       md.vdp.reg[17], md.vdp.reg[18], from, end, !md_blind);
 			explain(x, y);
 			return 1;
 		}
@@ -454,7 +456,6 @@ static int story(uint32_t number)
 		md.vdp.over = yard.vdp.over;
 		md.vdp.hit = yard.vdp.hit;
 	}
-	(void)first;
 	return 0;
 }
 
