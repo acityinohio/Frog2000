@@ -95,7 +95,7 @@ static struct {
 	uint16_t shown_to, shown_items, shown_width, states;
 	uint8_t shown_state;		/* which half of state[] */
 	uint8_t break_at[LINES_MOST];	/* not 0: something else than VRAM changes at this line */
-	uint32_t line[LINES_MOST];	/* the sprites of a line */
+	uint32_t line[LINES_MOST + 1];	/* the sprites of a line */
 	uint16_t cut[LINES_MOST];	/* the first one that is not all there, times 8, and how many of its cells are */
 	uint16_t shown_cut[LINES_MOST];
 	cells_t need[LINES_MOST];	/* what has to be painted, by 8 dots */
@@ -249,6 +249,17 @@ static void take_written(void)
 
 /* ---------------------------------------------------------------- sprites: who is in which line */
 
+/* the bits of the lines from y on that are in the same word, but before end */
+static inline uint32_t lines_of(unsigned y, unsigned end)
+{
+	return ~0u << (y & 31) & (end > (y | 31) ? ~0u : ~(~0u << (end & 31)));
+}
+static inline void mark(uint32_t *bits, unsigned y, unsigned end)
+{
+	for (; y < end; y = (y | 31) + 1)
+		bits[y >> 5] |= lines_of(y, end);
+}
+
 static unsigned masked_after(unsigned y)
 {
 	const uint32_t l = p.line[y];
@@ -272,8 +283,8 @@ static inline int boxes_meet(const item_t *a, const item_t *b)
 {
 	return a->x < b->x + 8 * b->w && b->x < a->x + 8 * a->w && a->y < b->end && b->y < a->end;
 }
-/* does the box of this new one touch one before it?  Most do not come near one */
-static void find_meeting(cells_t *there, const item_t *t, unsigned n)
+/* does the box of this new one touch one before it?  Most do not come near one.  meet: a bit for each line in which two do */
+static void find_meeting(cells_t *there, uint32_t *meet, const item_t *t, unsigned n)
 {
 	const cells_t g = t->groups;
 	unsigned near = 0;
@@ -288,8 +299,7 @@ static void find_meeting(cells_t *there, const item_t *t, unsigned n)
 		const item_t *o = &p.item[k];
 
 		if (boxes_meet(t, o))
-			for (unsigned y = t->y > o->y ? t->y : o->y; y < t->end && y < o->end; y++)
-				p.line[y] |= MAY_HIT, p.any_line |= MAY_HIT;
+			mark(meet, t->y > o->y ? t->y : o->y, t->end < o->end ? t->end : o->end);
 	}
 }
 
@@ -374,8 +384,8 @@ static void scan(unsigned from, unsigned end)
 	const unsigned h40 = md.vdp.reg[12] & 1;
 	const uint32_t empty = h40 ? IS_H40 | NO_SPRITES(40, 20) : NO_SPRITES(32, 16);
 	unsigned before = !from ? 0 : from == p.first ? p.masked : masked_after(from - 1), n = p.items;
-	cells_t there[LINES_MOST / 8 + 1] = { 0 };	/* where there is a sprite already, by 8 lines */
-	uint32_t any = 0;
+	static cells_t there[LINES_MOST / 8 + 1];	/* where there is a sprite already, by 8 lines */
+	uint32_t any = 0, all = empty, meet[LINES_MOST / 32 + 1] = { 0 }, at_0[LINES_MOST / 32 + 1] = { 0 };
 	place_of_t q;
 
 	p.last_items = p.items;
@@ -385,12 +395,12 @@ static void scan(unsigned from, unsigned end)
 			p.line[y] = IS_DARK;
 		return;
 	}
-	for (unsigned y = from; y < end; y++)
-		p.line[y] = empty;
+	memset(there, 0, sizeof(there));
+	memset(&p.line[from], 0, (end + 1 - from) * sizeof(*p.line));	/* first what is more or less than in the line before */
 	if (p.any_cut)
 		memset(&p.cut[from], 0xff, (end - from) * sizeof(*p.cut));
 	if (before & DARK) {				/* nobody has looked for the sprites of this line (10.21) */
-		from++;
+		p.line[from++] = empty;
 		before = 0;
 	}
 	p.scan_tall = (md.vdp.reg[12] & 6) == 6;
@@ -398,13 +408,10 @@ static void scan(unsigned from, unsigned end)
 		if (place_of(&q, s, (int)from, (int)end)) {
 			const uint32_t more = A_SPRITE + q.w;
 
-			for (unsigned y = (unsigned)q.a; y < (unsigned)q.b; y++)
-				p.line[y] += more;
-			if (!q.x) {
-				any = AT_0;
-				for (unsigned y = (unsigned)q.a; y < (unsigned)q.b; y++)
-					p.line[y] |= AT_0;
-			}
+			p.line[q.a] += more;
+			p.line[q.b] -= more;
+			if (!q.x)
+				mark(at_0, (unsigned)q.a, (unsigned)q.b);
 			if (q.seen) {
 				const int left = (int)q.x - 128, first = left >> 3, last = (left + 8 * (int)q.w + 7) >> 3;
 				const unsigned e = md.vram[((md.vdp.reg[5] & (h40 ? 0x7eu : 0x7fu)) << 8) + 4 * s + 2];
@@ -418,7 +425,7 @@ static void scan(unsigned from, unsigned end)
 				t->entry = (uint16_t)e;
 				t->odd = p.scan_tall && ((md.vdp.sat[s][0] ^ p.field) & 1);
 				t->tall = p.scan_tall;
-				find_meeting(there, t, n);
+				find_meeting(there, meet, t, n);
 				n++;
 			}
 		}
@@ -427,8 +434,18 @@ static void scan(unsigned from, unsigned end)
 			break;
 	}
 	p.items = (uint16_t)n;
-	for (unsigned y = from; y < end; y++)
-		any |= p.line[y];
+	for (unsigned y = from; y < end; y++) {
+		p.line[y] = all += p.line[y];
+		any |= all;
+	}
+	for (unsigned i = 0; i < LINES_MOST / 32 + 1; i++)
+		if (meet[i] | at_0[i])
+			for (unsigned y = 32 * i, m = meet[i], z = at_0[i]; m | z; y++, m >>= 1, z >>= 1) {
+				const uint32_t l = (m & 1 ? MAY_HIT : 0) | (z & 1 ? AT_0 : 0);
+
+				if (l)
+					p.line[y] |= l, any |= l;
+			}
 	p.any_line |= any;
 	if (any & (TOO_WIDE | OVER | AT_0))
 		limits(from, end, p.last_items, before);
@@ -447,40 +464,45 @@ static inline unsigned item_id(const item_t *t, unsigned c, unsigned y)
 	return t->tall ? (n & 0x3ff) | (t->odd ? 0x400u : 0) | (e & 0x1800) : (n & 0x7ff) | (e & 0x1800);
 }
 static inline unsigned cut_of(unsigned y) { return p.any_cut ? p.cut[y] : 0xffff; }
+/* where the dots of a pattern's row are not 0: the lowest of the 4 bits of each */
+#define EACH_DOT 0x11111111u
+static inline uint32_t set_dots(uint32_t w)
+{
+	w |= w >> 1;
+	return (w | w >> 2) & EACH_DOT;
+}
 /* do two sprites of a line have a dot at the same place? */
 static int hit(unsigned y, unsigned width)
 {
-	uint32_t there[(16 + 512 + 32) / 32 + 1] = { 0 };
 	const unsigned cut = cut_of(y), most = cut >> 3;
+	uint32_t there[42] = { 0 };		/* the dots by 8, one more at each side */
 
 	for (unsigned k = 0; k < p.items && k <= most; k++) {
 		const item_t *t = &p.item[k];
-		unsigned w = k == most ? cut & 7 : t->w;
+		const unsigned w = k == most ? cut & 7 : t->w, right = 4 * (t->x & 7);
 
 		if (y < t->y || y >= t->end)
 			continue;
 		for (unsigned c = 0; c < w; c++) {
-			int x = t->x + 8 * (int)c;
-			uint32_t v, dots, *to;
+			const int g = (t->x >> 3) + (int)c;
+			uint32_t v, dots;
 			unsigned id;
 
-			if (x <= -8 || x >= (int)width)
+			if (g < -1 || g >= (int)width / 8)
 				continue;
 			id = item_id(t, c, y);
-			if (kind_of(id) == FILLED)
+			if ((kind_of(id) & ~(unsigned)IN_USE) == FILLED)
 				continue;
 			v = rows_of(id)[((unsigned)((int)y - t->top)) & 7];
-			v = v >> 16 | v << 16;			/* the left one on top */
-			dots = 0;
-			for (unsigned i = 0; i < 8; i++, v <<= 4)
-				if (v >> 28 && x + (int)i >= 0 && x + (int)i < (int)width)
-					dots |= 0x80u >> i;
-			to = &there[(x + 32) >> 5];
-			dots = dots << 24;
-			if ((to[0] & dots >> ((x + 32) & 31)) | (to[1] & dots << 1 << (31 - ((x + 32) & 31))))
+			v = set_dots(v >> 16 | v << 16);	/* the left one on top */
+			dots = v >> right;
+			if (g >= 0 && (there[g + 1] & dots))
 				return 1;
-			to[0] |= dots >> ((x + 32) & 31);
-			to[1] |= dots << 1 << (31 - ((x + 32) & 31));
+			there[g + 1] |= dots;
+			dots = v << 1 << (31 - right);
+			if (g + 1 < (int)width / 8 && (there[g + 2] & dots))
+				return 1;
+			there[g + 2] |= dots;
 		}
 	}
 	return 0;
@@ -1196,14 +1218,6 @@ typedef struct {
 } line_t;
 typedef struct { uint32_t dots, look; } layer_t;	/* look: 1 and 2 are the palette, 4: without priority */
 
-#define EACH_DOT 0x11111111u
-
-/* where the dots are not 0 */
-static inline uint32_t set_dots(uint32_t w)
-{
-	w |= w >> 1;
-	return (w | w >> 2) & EACH_DOT;
-}
 static inline uint32_t wide(uint32_t mask) { return (mask << 4) - mask; }
 static inline uint32_t row_in_order(unsigned id, unsigned row)
 {
@@ -1737,11 +1751,6 @@ static int same_state(const state_t *a, const state_t *b)
 	return !memcmp(a->reg, b->reg, sizeof(a->reg)) && !memcmp(a->cram, b->cram, sizeof(a->cram)) &&
 		!memcmp(a->vsram, b->vsram, a->reg[STATE_COLUMNS] & 4 ? sizeof(a->vsram) : 2 * sizeof(*a->vsram));
 }
-/* the bits of the lines from y on that are in the same word, but before end */
-static inline uint32_t lines_of(unsigned y, unsigned end)
-{
-	return ~0u << (y & 31) & (end > (y | 31) ? ~0u : ~(~0u << (end & 31)));
-}
 /* p.need for these lines, from what is known before their cells are looked at */
 static void begin_need(unsigned y, unsigned end)
 {
@@ -1777,8 +1786,7 @@ static void begin_need(unsigned y, unsigned end)
 			if (same_state(now, old))
 				continue;
 		}
-		for (unsigned k = from; k < n; k = (k | 31) + 1)
-			all[k >> 5] |= lines_of(k, n);
+		mark(all, from, n);
 	}
 	for (unsigned k = y; k < end; k = (k | 31) + 1)
 		if (~all[k >> 5] & lines_of(k, end))
