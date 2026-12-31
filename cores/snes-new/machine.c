@@ -3,8 +3,8 @@
  * machine.c: time, the bus, interrupts, DMA and HDMA, the registers of the processor's chip.
  *
  * One bus access of the processor follows the other, and time passes with each of them.  What happens
- * at a certain place in a line (interrupts, HDMA, the pause for the memory, the end of the line) is
- * done as soon as an access has passed that place.
+ * at a certain place in a line (interrupts, the pause for the memory, the end of the line) is done as
+ * soon as an access has passed that place.  DMA and HDMA take the bus between two instructions.
  *
  * Sources: Fullsnes ("SNES Timings", "SNES DMA Transfers", "SNES PPU Interrupts", "SNES Maths", "SNES
  * Controllers I/O Ports", "SNES Unpredictable Things", "SNES I/O Map"), Super Famicom Development Wiki
@@ -15,11 +15,16 @@
  * - A multiplication and a division show the sum and the rest that they have reached when somebody
  *   reads too early.  The descriptions only say: one bit for each cycle.
  * - The automatic reading of the controllers begins at dot 74.5 of its line, always.
+ *
+ * And what is simpler here than in the console: there DMA and HDMA stop the processor between two cycles, here between two
+ * instructions, so they begin up to one instruction later.  The processor loses the same time.  What a program could see
+ * of it: a register that it writes in the very instruction in which HDMA comes is written before HDMA and not after it.
  */
 #include <stddef.h>
 #include <string.h>
 #include "chip.h"
 
+#define FAR __attribute__((noinline))	/* rare, or large: not in the middle of what is done in every line */
 #ifndef CPU_ASM
 snes_t sn;
 #endif
@@ -113,6 +118,14 @@ static unsigned clocks(uint32_t a)	/* of a page without memory of its own */
 
 /* ---------------------------------------------------------------- time */
 
+/* The shortcuts of the fast version, which are here because they need this file: calm lines, and HDMA and DMA with all bytes at
+ * once.  The simple one goes without, so that the comparisons of the two (test/programs.sh) test these, too */
+#ifdef CPU_ASM
+#define FAST 1
+#else
+#define FAST 0
+#endif
+
 enum { H_NMI = 2, H_OVER = 4, H_HDMA_INIT = 24, H_OAM = 40, H_DRAW = 88, H_JOY = 298, H_BLANK = 1096, H_HDMA = 1112 };
 
 static int line_clocks(void) { return sn.length == 0 ? 1364 : sn.length == 1 ? 1360 : 1368; }
@@ -137,14 +150,50 @@ unsigned snes_dot(void)		/* two dots of a line take 6 clocks, all others 4 */
 	return (unsigned)(h - 4) / 4;
 }
 
-/* The next clock of this line at which something happens.  Whatever changes what is asked here calls it again: a new
- * line, 2133, 4200, 4207-A, 420C, a chip. */
-static inline int32_t sooner(int32_t t, int32_t at) { return at > sn.h && at < t ? at : t; }
-static int32_t behind;			/* pass_far(): sn.h has still to go so far until it is where sn.clock is */
-static void plan(void)
-{
-	int32_t t = sooner(line_clocks(), sn.refresh);
+static unsigned hdma_active(void) { return sn.hdmaen & ~sn.hdma_over; }	/* a bit for each channel that is not over for this picture */
 
+/* Up to the end of line "calm", and from line 1 on, nothing happens but what happens in every line: the pause for the memory,
+ * the line is drawn, HDMA.  0: not known.  Whatever changes it calls changed(): a new picture, 2133, 4200, 4207-A, a chip */
+static int calm;
+static int32_t behind;			/* while something happens: sn.h has still to go so far until it is where sn.clock is */
+static inline int calm_now(void) { return sn.v && sn.v <= calm; }
+static FAR void calm_lines(void)
+{
+	int last = (int)vblank_line() - 1;
+
+	calm = 0;
+	if (!FAST || sn.vblank | sn.joy_busy | sn.frame_done)	/* it can be done, and a long DMA goes on */
+		return;
+	if (sn.irq_h >= 0) {
+		if (!(sn.nmitimen & 0x20))
+			return;
+		if (sn.vtime + (sn.irq_h > 1350) >= sn.v && sn.vtime <= last)	/* so late in a line it can be the next one: see happens() */
+			last = sn.vtime - 1;
+	}
+	if (sn.chip_waits) {
+		int32_t in = (int32_t)(sn.chip_at - sn.clock) + behind + sn.h;
+
+		if (in < 2 * 1364)
+			return;
+		if (in < 256 * 1364 && in / 1364 - 1 + sn.v < last)
+			last = in / 1364 - 1 + sn.v;
+	}
+	calm = last;
+}
+
+/* The next clock of this line at which something happens.  Whatever changes what is asked here calls it again, or changed():
+ * a new line, 420C. */
+static inline int32_t sooner(int32_t t, int32_t at) { return at > sn.h && at < t ? at : t; }
+static void plan_calm(void) { sn.next = sn.h < H_DRAW ? H_DRAW : sn.h < sn.refresh ? sn.refresh : sn.h < H_HDMA && sn.hdmaen ? H_HDMA : 1364; }
+static FAR void plan(void)
+{
+	int32_t t;
+
+	if (calm_now()) {
+		plan_calm();
+		return;
+	}
+	t = sooner(line_clocks(), sn.refresh);
 	if (sn.chip_waits) {
 		int32_t in = (int32_t)(sn.chip_at - sn.clock) + behind;
 
@@ -161,17 +210,22 @@ static void plan(void)
 		t = sooner(sooner(sooner(t, H_NMI), H_OAM), H_JOY);
 	sn.next = t;
 }
+static void changed(void)
+{
+	calm_lines();
+	plan();
+}
 
 void snes_chip_at(uint32_t clock)
 {
 	sn.chip_at = clock;
 	sn.chip_waits = chip_asked = 1;
-	plan();
+	changed();
 }
 void snes_chip_never(void)
 {
 	sn.chip_waits = 0;
-	plan();
+	changed();
 }
 
 static void irq_plan(void)
@@ -179,8 +233,8 @@ static void irq_plan(void)
 	if (!(sn.nmitimen & 0x30))
 		sn.irq_h = -1;
 	else
-		sn.irq_h = (int16_t)(sn.nmitimen & 0x10 && sn.htime ? 14 + 4 * sn.htime : 10);
-	plan();
+		sn.irq_h = (int16_t)(!(sn.nmitimen & 0x10) || !sn.htime ? 10 : sn.htime > 339 ? -1 : 14 + 4 * sn.htime);	/* there is no dot 340 */
+	changed();
 }
 
 static void nmi_line(int was)	/* the processor sees the moment when flag and permission come together */
@@ -209,16 +263,19 @@ uint32_t snes_left(void)
 	return lines > 1 && !sn.frame_done ? (uint32_t)(lines - 1) * 1360 : 0;	/* it is done, but the instruction is not */
 }
 
-static void new_line(void)
+static FAR void new_line(void)
 {
 	int len = line_clocks();
 
 	/* not too seldom, and before the picture is over */
-	if (!(sn.v & 15) || sn.v == vblank_line() - 1 || sn.v >= last_line() || sn.frame_done)
+	if (!(sn.v & 15) || sn.v == vblank_line() - 1 || sn.v >= last_line() || sn.frame_done) {
+		sn.clock -= (uint32_t)behind;		/* up to the end of the line, however long the step is */
 		apu_run();
+		sn.clock += (uint32_t)behind;
+	}
 	sn.h -= len;
 	/* the pause for the memory: a multiple of 8 clocks after the last one, as near to clock 536 as can be */
-	sn.refresh = 532 + (((sn.refresh - len - 532) % 8) + 8) % 8;
+	sn.refresh = 532 + ((sn.refresh - len - 532) & 7);
 	if (sn.v >= last_line()) {		/* above it if interlace went off just now */
 		if (!sn.vblank)			/* 2133.2 changed so that neither line 225 nor line 240 was the end */
 			sn.frame_done = 1;
@@ -261,7 +318,7 @@ static void happens(int32_t t)
 		sn.joy_end = 4224 - behind;
 	}
 	if (t == H_HDMA && !sn.vblank)
-		sn.hdma_due = 1;
+		sn.hdma_due = (uint8_t)hdma_active();
 	if (sn.irq_h >= 0) {
 		int len = line_clocks(), v = -1;
 
@@ -282,7 +339,7 @@ static void chip_happens(void)		/* also at the very clock at which a line ends *
 	}
 }
 
-static void pass_far(int32_t n);
+static FAR void pass_far(int32_t n);
 static inline void pass(int32_t n)
 {
 	if (sn.h + n < sn.next && !sn.joy_busy) {	/* nearly always: nothing happens */
@@ -291,10 +348,59 @@ static inline void pass(int32_t n)
 	} else
 		pass_far(n);
 }
-static void pass_far(int32_t n)
+/* n clocks of calm lines; sn.clock has them already.  Gives back those that are left when the lines are not calm any more */
+static FAR int32_t pass_calm(int32_t n)
+{
+	int32_t from = sn.h, to = from + n;
+
+	for (;;) {
+		if (from < H_DRAW) {
+			if (to < H_DRAW)
+				break;
+			ppu_line();
+		}
+		if (from < sn.refresh) {
+			if (to < sn.refresh)
+				break;
+			sn.clock += 40;
+			to += 40;
+		}
+		if (from < H_HDMA) {
+			if (to < H_HDMA)
+				break;
+			sn.hdma_due = (uint8_t)hdma_active();
+		}
+		if (to < 1364)
+			break;
+		from = 0;
+		to -= 1364;
+		if (sn.v & 15 && sn.v < calm) {		/* new_line() for nearly all of them */
+			sn.refresh = 532 + ((sn.refresh - 1364 - 532) & 7);
+			sn.v++;
+			continue;
+		}
+		sn.h = 1364;
+		behind = to;
+		new_line();
+		behind = 0;
+		if (sn.v > calm)
+			return to;
+	}
+	sn.h = to;
+	return 0;
+}
+static FAR void pass_far(int32_t n)
 {
 	sn.clock += (uint32_t)n;
-	if (sn.joy_busy && (sn.joy_end -= n) <= 0)
+	if (calm_now()) {
+		behind = n = pass_calm(n);
+		if (calm_now()) {
+			plan_calm();
+			return;
+		}
+		chip_happens();
+		changed();
+	} else if (sn.joy_busy && (sn.joy_end -= n) <= 0)
 		joypads_read();
 	while (n) {
 		int32_t step = sn.next - sn.h;
@@ -317,7 +423,7 @@ static void pass_far(int32_t n)
 		else
 			happens(sn.h);
 		chip_happens();
-		plan();
+		changed();
 	}
 	behind = 0;
 }
@@ -415,17 +521,16 @@ static void next_entry(dma_t *d, int last)
 			d->count |= (uint16_t)(table_byte(d) << 8);
 		}
 	}
-	d->ended = !d->lines;
+	if (!d->lines)
+		sn.hdma_over |= (uint8_t)(1 << (d - sn.dma));
 	d->transfer = 1;
 }
-static void hdma_init(void)
+static FAR void hdma_init(void)
 {
 	sn.hdma_init_due = 0;
-	for (int i = 0; i < 8; i++) {
-		sn.dma[i].ended = 0;
-		/* a channel that is switched on later begins with a transfer if others were on already */
+	sn.hdma_over = 0;
+	for (int i = 0; i < 8; i++)	/* a channel that is switched on later begins with a transfer if others were on already */
 		sn.dma[i].transfer = sn.hdmaen != 0;
-	}
 	if (!sn.hdmaen)
 		return;
 	pass(8);
@@ -438,70 +543,137 @@ static void hdma_init(void)
 			next_entry(d, 0);
 		}
 }
-static unsigned hdma_active(void)	/* a bit for each channel that is not over for this picture */
+static const uint8_t *plain(uint32_t a)		/* memory that holds the next 8 bytes, too; NULL: it is not that simple */
 {
-	unsigned on = sn.hdmaen;
+	const uint8_t *p = rd_page[a >> 13];
 
-	for (unsigned left = on, i = 0; left; left >>= 1, i++)
-		if (left & 1 && sn.dma[i].ended)
-			on &= ~(1u << i);
-	return on;
+	return p && (a & 0x1fff) <= 0x1ff8 && page_mask[a >> 13] == 0x1fff ? p + (a & 0x1fff) : NULL;
 }
-/* The bytes of a line when nothing else happens before the last one, from plain memory to the picture chip: the time
- * passes at once.  Gives 0, and has done nothing, if it is not that simple */
-static int hdma_simple(unsigned on)
+/* what ppu_write() does with the bytes that HDMA has for one channel and line, in as little code as possible */
+static inline void hdma_bytes(unsigned port, unsigned mode, const uint8_t *p)
 {
-	const uint8_t *from[8], *other;
-	uint32_t at[8];
-	int32_t clocks = 8;
+	int n = mode & 2 ? 1 + (mode & 1) : unit[mode];
 
-	for (unsigned left = on, i = 0; left; left >>= 1, i++) {
-		const dma_t *d = &sn.dma[i];
-		uint32_t a = d->param & 0x40 ? (uint32_t)d->ibank << 16 | d->count : (uint32_t)d->bank << 16 | d->table;
+	do {
+		if (mode & 2) {
+			unsigned both = p[0] | (unsigned)p[1] << 8, scroll = port - 0x0d, m7 = port < 0x21 ? port - 0x1b : 8;
 
-		if (!(left & 1) || !d->transfer)
+			if (scroll < 8) {		/* these ports take two bytes, one after the other: here they come together */
+				sn.scroll[scroll] = (uint16_t)both;
+				sn.scroll_old = p[1];
+				if (scroll < 2)
+					m7 = scroll + 6;
+			}
+			if (m7 < 8) {
+				sn.m7[m7] = m7 < 4 ? (int16_t)both : (int16_t)((int16_t)(uint16_t)(both << 3) >> 3);
+				sn.m7_old = p[1];
+			} else if (scroll >= 8) {
+				ppu_write(port, p[0]);
+				ppu_write(port, p[1]);
+				p += 2;
+				port++;
+				continue;
+			}
+			p++;
+		} else if (port - 0x05 >= 8 && port - 0x23 >= 15) {	/* the others of 00-32 only keep what was written */
+			ppu_write(port++, *p++);
 			continue;
-		if (d->param & 0x80 || d->port + offset[d->param & 7][3] > 0x32 || !rd_page[a >> 13] || page_mask[a >> 13] != 0x1fff || (a & 0x1fff) > 0x1ffc)
+		}
+#ifdef PAINTER
+		if (mode & 2 || sn.reg[port] != *p)
+			painter_touched[port >> 5] |= 1u << (port & 31);
+#endif
+		sn.reg[port++] = *p++;
+	} while (--n);
+}
+/* HDMA of a line if it is as nearly always: from plain memory to the picture chip, and over before the next line is drawn or
+ * anything else happens.  So the bytes can come at once, and their time after them.  Gives the time, 8 clocks to begin and 8
+ * for each byte or count; before: what passes before that.  0: it is not that simple, and nothing was done */
+static FAR int32_t hdma_simple(unsigned on, int32_t before)
+{
+	const uint8_t *table[8], *data[8], *other;
+	int32_t time = 8;
+	dma_t *d = sn.dma;
+	int asks = chip && chip->dma;
+
+	for (unsigned left = on, i = 0; left; left >>= 1, i++, d++) {
+		if (!(left & 1))
+			continue;
+		if (!(table[i] = plain((uint32_t)d->bank << 16 | d->table)))
 			return 0;
-		from[i] = rd_page[a >> 13] + (a & 0x1fff);
-		at[i] = a;
-		clocks += 8 * unit[d->param & 7];
-	}
-	if (sn.joy_busy || sn.h + clocks >= sn.next)
-		return 0;
-	sn.clock += (uint32_t)clocks;
-	sn.h += clocks;
-	for (unsigned left = on, i = 0; left; left >>= 1, i++) {
-		dma_t *d = &sn.dma[i];
-		const uint8_t *o = offset[d->param & 7];
-		int n = unit[d->param & 7];
-
-		if (!(left & 1) || !d->transfer)
+		time += d->param & 0x40 && !((d->lines - 1) & 0x7f) ? 24 : 8;
+		if (!d->transfer)
 			continue;
-		if (chip && chip->dma && (other = chip->dma(i, at[i], (unsigned)n)) != NULL)
-			from[i] = other;
-		if (d->param & 0x40)
-			d->count = (uint16_t)(d->count + n);
-		else
-			d->table = (uint16_t)(d->table + n);
-		for (int k = 0; k < n; k++)
-			ppu_write((unsigned)d->port + o[k], from[i][k]);
-		sn.mdr = from[i][n - 1];
+		if (d->param & 0x80 || d->port + offset[d->param & 7][3] > 0x32)
+			return 0;
+		data[i] = d->param & 0x40 ? plain((uint32_t)d->ibank << 16 | d->count) : table[i];
+		if (!data[i])
+			return 0;
+		time += 8 * unit[d->param & 7];
 	}
-	return 1;
+	if (sn.h + time + before + 8 >= (sn.h >= H_DRAW && calm_now() && sn.v < calm ? 1364 + H_DRAW : sn.next))
+		return 0;
+	sn.mdr = 0;
+	d = sn.dma;
+	for (unsigned left = on, i = 0; left; left >>= 1, i++, d++) {
+		const uint8_t *p = table[i];
+
+		if (!(left & 1))
+			continue;
+		if (d->transfer) {
+			unsigned mode = d->param & 7, n = unit[mode];
+			const uint8_t *from = data[i];
+
+			if (asks && (other = chip->dma(i, d->param & 0x40 ? (uint32_t)d->ibank << 16 | d->count : (uint32_t)d->bank << 16 | d->table, n)) != NULL)
+				from = other;
+			if (d->param & 0x40)
+				d->count = (uint16_t)(d->count + n);
+			else {
+				d->table = (uint16_t)(d->table + n);
+				p += n;
+			}
+			if (mode != 5)
+				hdma_bytes(d->port, mode, from);
+			else
+				for (n = 0; n < 4; n++)
+					ppu_write(d->port + (n & 1), from[n]);
+		}
+		d->transfer = --d->lines >> 7;
+		if (!(d->lines & 0x7f)) {		/* the next entry, as in next_entry() */
+			d->lines = *p;
+			d->table++;
+			d->transfer = 1;
+			if (!*p)
+				sn.hdma_over |= (uint8_t)(1 << i);
+			if (d->param & 0x40) {
+				d->count = (uint16_t)(p[1] | p[2] << 8);
+				d->table = (uint16_t)(d->table + 2);
+				if (!*p && left == 1) {
+					d->count = (uint16_t)(p[1] << 8);
+					d->table--;
+					time -= 8;
+				}
+			}
+		}
+	}
+	return time;
 }
-static void hdma_line(unsigned on)	/* on: as hdma_active() says */
+/* A chip that has memory for DMA gives a whole piece as it is when the piece begins (dma in chip.h), and changes that memory while
+ * it is copied.  So with such a chip the simple version takes the same pieces */
+static inline int pieces(void) { return FAST || (chip && chip->dma); }
+static FAR void hdma_line(void)
 {
-	int simple;
+	unsigned on = sn.hdma_due;
+	int32_t time;
 
 	sn.hdma_due = 0;
-	if (!on)
-		return;
 	sn.dma_on &= (uint8_t)~on;		/* before a chip is asked: so it knows that it is not DMA */
-	simple = hdma_simple(on);
-	if (!simple)
-		pass(8);
-	for (unsigned left = simple ? 0 : on, i = 0; left; left >>= 1, i++) {
+	if (pieces() && (time = hdma_simple(on, 0)) != 0) {
+		pass(time);
+		return;
+	}
+	pass(8);
+	for (unsigned left = on, i = 0; left; left >>= 1, i++) {
 		dma_t *d = &sn.dma[i];
 
 		if (left & 1 && d->transfer)
@@ -524,6 +696,7 @@ static void hdma_line(unsigned on)	/* on: as hdma_active() says */
 		else
 			pass(8);
 	}
+	sn.mdr = 0;				/* and not the last byte: only a copy from an empty address could ever see it */
 }
 /* Is there plain memory at a and the next bytes?  apart: only the ROM or the work RAM, which nobody changes while the program
  * waits for a chip or the sound processor */
@@ -574,7 +747,7 @@ static void hdma_if_due(void)
 	if (sn.hdma_init_due)
 		hdma_init();
 	if (sn.hdma_due)
-		hdma_line(hdma_active());
+		hdma_line();
 }
 /* the bytes of a copy from plain memory to the picture chip up to the next thing that happens, in one go; k: how many came
  * before.  Gives back how many */
@@ -586,7 +759,8 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	const uint8_t *other;
 	unsigned n = d->count ? d->count : 0x10000, i = 0;
 
-	if (d->param & 0x80 || d->port + o[3] > 0x32 || sn.joy_busy || room <= 0)
+	if (d->param & 0x80 || (d->port + o[3] > 0x32 && (d->port != 0x80 || o[3] || (a & 0xfe0000) == 0x7e0000 || (!(a & 0x400000) && (a & 0xffff) < 0x2000))) ||
+	    sn.joy_busy || room <= 0)
 		return 0;
 	if (p ? page_mask[a >> 13] != 0x1fff : !chip || !chip->dma || no_a_bus(a) || cpu_register(a))
 		return 0;
@@ -606,7 +780,13 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 		return 0;
 	if (d->port == 0x18 && (d->param & 7) == 1 && by > 0 && !(k & 1))
 		i = ppu_words(p, n);
-	for (p += i; i < n; i++, p += by)
+	p += i * by;
+	if (d->port == 0x80)
+		for (; i < n; i++, p += by) {
+			sn.wram[sn.wmadd] = *p;
+			sn.wmadd = (sn.wmadd + 1) & 0x1ffff;
+		}
+	for (; i < n; i++, p += by)
 		ppu_write((unsigned)d->port + o[(k + i) & 3], *p);
 	sn.mdr = p[-by];
 	sn.clock += 8 * n;
@@ -615,7 +795,7 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	d->count = (uint16_t)(d->count - n);
 	return n;
 }
-static void dma_run(void)
+static FAR void dma_run(void)
 {
 	pass(8);
 	for (int i = 0; i < 8; i++) {
@@ -629,7 +809,7 @@ static void dma_run(void)
 			hdma_if_due();
 			if (!(sn.dma_on & 1 << i))	/* HDMA took the channel */
 				break;
-			if ((n = dma_simple(d, k)) != 0) {
+			if (pieces() && (n = dma_simple(d, k)) != 0) {
 				k += n;
 				continue;
 			}
@@ -642,36 +822,28 @@ static void dma_run(void)
 		sn.dma_on &= (uint8_t)~(1 << i);
 	}
 }
-/* before a cycle of the processor: does somebody else want the bus? */
-static void bus_free(unsigned cycle)
+static int bus_wanted(void) { return sn.dma_on | sn.hdma_due | sn.hdma_init_due; }
+/* Between two instructions, and somebody else wants the bus.  They begin at a multiple of 8 clocks, and the processor goes on
+ * after a multiple of its next cycle, which takes so many clocks */
+static FAR void others(unsigned cycle)
 {
-	uint32_t from;
+	uint32_t from = sn.clock;
+	int32_t time, wait = (int32_t)(8 - (from & 7));
 
-	if (sn.dma_wait)
-		sn.dma_wait--;
-	if (sn.hdma_due && !sn.hdma_init_due && !sn.dma_on) {	/* the usual one: a line with HDMA */
-		unsigned on = hdma_active();
-
-		from = sn.clock;
-		if (on)
-			pass((int32_t)(8 - (sn.clock & 7)));
-		hdma_line(on);
-		if (sn.hdma_due | sn.hdma_init_due)
-			hdma_if_due();
-		if (on)
-			pass((int32_t)(cycle - (sn.clock - from) % cycle));
+	if (sn.hdma_init_due && !sn.hdmaen)
+		hdma_init();			/* that takes no time */
+	if (!bus_wanted())
+		return;
+	if (pieces() && !(sn.dma_on | sn.hdma_init_due) && (time = hdma_simple(sn.hdma_due, wait)) != 0) {	/* the usual one */
+		sn.hdma_due = 0;
+		time += wait;
+		pass(time + (int32_t)(cycle - (unsigned)time % cycle));
 		return;
 	}
-	if (!(sn.hdma_due || sn.hdma_init_due || (sn.dma_on && !sn.dma_wait)))
-		return;
-	if (!(sn.hdma_init_due ? sn.hdmaen : hdma_active()))
-		hdma_if_due();		/* no channel has anything to do: that takes no time */
-	if (!(sn.hdma_due || sn.hdma_init_due || (sn.dma_on && !sn.dma_wait)))
-		return;
-	from = sn.clock;
-	pass((int32_t)(8 - (sn.clock & 7)));
+	pass(wait);
+	sn.mdr = 0;				/* what the instruction before has left there: the fast processor does not know it */
 	hdma_if_due();
-	if (sn.dma_on && !sn.dma_wait)
+	if (sn.dma_on)
 		dma_run();
 	hdma_if_due();
 	pass((int32_t)(cycle - (sn.clock - from) % cycle));
@@ -816,16 +988,10 @@ static void cpu_reg_write(unsigned o, uint8_t v)
 		break;
 	case 0x4207: sn.htime = (uint16_t)((sn.htime & 0x100) | v); irq_plan(); break;
 	case 0x4208: sn.htime = (uint16_t)((sn.htime & 0xff) | (v & 1) << 8); irq_plan(); break;
-	case 0x4209: sn.vtime = (uint16_t)((sn.vtime & 0x100) | v); break;
-	case 0x420a: sn.vtime = (uint16_t)((sn.vtime & 0xff) | (v & 1) << 8); break;
-	case 0x420b:
-		sn.dma_on = v;
-		sn.dma_wait = v ? 2 : 0;	/* one more cycle of the processor comes first */
-		break;
-	case 0x420c:
-		/* nobody has noted it if the place of HDMA was in this very cycle, which has 6 clocks */
-		if (!sn.hdmaen && !sn.vblank && sn.h >= H_HDMA && sn.h < H_HDMA + 6)
-			sn.hdma_due = 1;
+	case 0x4209: sn.vtime = (uint16_t)((sn.vtime & 0x100) | v); changed(); break;
+	case 0x420a: sn.vtime = (uint16_t)((sn.vtime & 0xff) | (v & 1) << 8); changed(); break;
+	case 0x420b: sn.dma_on = v; break;
+	case 0x420c:			/* who is on when a line comes to clock 1112 has HDMA in it */
 		sn.hdmaen = v;
 		plan();
 		break;
@@ -861,7 +1027,7 @@ static void b_write(unsigned port, uint8_t v)
 	if (port < 0x40) {
 		ppu_write(port, v);
 		if (port == 0x33)
-			plan();
+			changed();
 	} else if (port < 0x80)
 		apu_write(port & 3, v);
 	else if (port == 0x80) {
@@ -878,8 +1044,6 @@ static void b_write(unsigned port, uint8_t v)
 /* every cycle begins here: the last look at the interrupts counts, so it is the one before the last cycle */
 static void cycle(unsigned n)
 {
-	if (sn.dma_wait | sn.dma_on | sn.hdma_due | sn.hdma_init_due)
-		bus_free(n);
 	sn.nmi_seen = sn.nmi_edge;
 	sn.irq_seen = irq_waits() && !(sn.cpu.p & FI);
 	if (sn.math_left)
@@ -927,9 +1091,21 @@ static void bus_idle(void) { cycle(6); }
 
 /* ---------------------------------------------------------------- running */
 
-static void step(void)
+static unsigned next_clocks(void)		/* of the cycle that an instruction begins with */
+{
+	uint32_t a = (uint32_t)sn.cpu.pb << 16 | sn.cpu.pc;
+
+	return rd_page[a >> 13] ? page_clocks[a >> 13] : clocks(a);
+}
+static FAR void step(void)
 {
 	ref_t *c = &sn.cpu;
+
+	while (bus_wanted()) {			/* HDMA can come just when DMA is over */
+		others(next_clocks());
+		if (sn.frame_done)
+			return;
+	}
 
 	if (c->stopped) {
 		cycle(6);
@@ -971,6 +1147,7 @@ static void cpu_frame(void) { }
 void snes_frame(void)
 {
 	sn.frame_done = 0;
+	changed();			/* a state may have been loaded */
 	if (!snes_trace)
 		cpu_frame();		/* the fast processor, if there is one */
 	while (!sn.frame_done)
@@ -994,7 +1171,7 @@ static void start(int reset)
 	sn.htime = sn.vtime = 0x1ff;
 	memset(sn.dma, 0xff, sizeof(sn.dma));
 	for (int i = 0; i < 8; i++)
-		sn.dma[i].ended = sn.dma[i].transfer = 0;
+		sn.dma[i].transfer = 0;
 	sn.irq_h = -1;
 	sn.refresh = 538;
 	ppu_power();
@@ -1002,7 +1179,7 @@ static void start(int reset)
 	if (chip)
 		chip->power(reset);
 	snes_map();
-	plan();
+	changed();
 	c->e = 1;
 	c->p = FM | FX | FI;
 	c->s = 0x1ff;
@@ -1071,6 +1248,7 @@ int snes_fits(const void *state, const void *chip_state)
 		IN(dsp.v[i].part, 0, 3);
 		IN(dsp.v[i].at, 0, 0x3fff);
 		IN(dsp.v[i].start, 0, 5);
+		IN(dsp.v[i].level, 0, 0x7ff);
 	}
 #undef IN
 	return !bad && !(chip && chip->fits && !chip->fits(chip_state));

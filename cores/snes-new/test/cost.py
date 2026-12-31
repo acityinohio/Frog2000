@@ -30,7 +30,8 @@ QEMU = os.environ.get("QEMU_PREFIX", TOP + "/build/in/qemu-pr/inst")
 CROSS = TOP + "/build/in/toolchain/mipsel-unknown-linux-uclibc/bin/mipsel-unknown-linux-uclibc-"
 FLAGS = "-O2 -EL -march=mips32 -mtune=mips32 -mabi=32 -msoft-float -G0 -mabicalls -fPIC -fomit-frame-pointer -ffast-math -fno-strict-aliasing".split()
 PARTS = {"machine": "processor", "cart": "processor", "round": "processor", "apu": "sound", "dsp": "sound", "sound": "sound", "ppu": "picture", "painter": "picture",
-         "ppu_ports": "processor", "libretro": "picture", "painter_mips": "picture"}
+         "ppu_ports": "processor", "libretro": "picture", "painter_mips": "picture", "sound_mips": "sound", "spc_mips": "sound"}
+ASM = ("painter_mips", "sound_mips", "spc_mips")
 CHIPS = sorted(glob.glob(SRC + "/chips/*.c"))
 SOUND = r"_?_?(sig)?(long|set)jmp|__sigsetjmp.*|__sigjmp_save|__udivdi3|__umoddi3"  # of the C library, asked for by apu.c
 
@@ -59,21 +60,23 @@ def names(d):
 def build(cpu):
     d = f"{OUT}/{cpu}"
     os.makedirs(d, exist_ok=True)
-    more, objects, part = ["-DCPU_ASM", "-DPAINTER", "-DPAINTER_ASM", "-DFAST_SOUND"] if cpu == "asm" else [], [], dict(PARTS)
+    more, objects, part = ["-DCPU_ASM", "-DPAINTER", "-DPAINTER_ASM", "-DFAST_SOUND", "-DSOUND_ASM"] if cpu == "asm" else [], [], dict(PARTS)
     inc = ["-I" + SRC, "-I" + d, f"-I{TOP}/build/in/deps/libretro-common/include", f"-I{TOP}/lib/include"]
     if cpu == "asm":
         with open(d + "/cpu_mips.S", "w") as f:
             f.write(run("python3", SRC + "/cpu_mips.py", d + "/cpu_mips_regs.h", SRC + "/layout/places.txt"))
         run(CROSS + "gcc", *FLAGS, "-c", d + "/cpu_mips.S", "-o", d + "/cpu_mips.o")
-        run(CROSS + "gcc", *FLAGS, "-c", SRC + "/painter_mips.S", "-o", d + "/painter_mips.o")
-        objects += [d + "/cpu_mips.o", d + "/painter_mips.o"]
+        objects.append(d + "/cpu_mips.o")
+        for n in ASM:
+            objects.append(f"{d}/{n}.o")
+            run(CROSS + "gcc", *FLAGS, "-c", f"{SRC}/{n}.S", "-o", objects[-1])
     for n in CHIPS + sorted(glob.glob(SRC + "/chips/*.S")):
         name = os.path.basename(n)[:-2] + ("_S" if n.endswith(".S") else "")
         part[name] = "chip"
         if name.endswith("_S"):
             objects.append(f"{d}/{name}.o")
             run(CROSS + "gcc", *FLAGS, *inc, "-c", n, "-o", objects[-1])
-    for n in CHIPS + [f"{SRC}/{p}.c" for p in PARTS if p not in (("ppu", "apu", "dsp", "painter_mips") if cpu == "asm" else ("painter", "sound", "round", "painter_mips"))] + [TOP + "/tools/pr-run.c", TOP + "/lib/src/frog_coreopts.c"]:
+    for n in CHIPS + [f"{SRC}/{p}.c" for p in PARTS if p not in ASM + (("ppu", "apu", "dsp") if cpu == "asm" else ("painter", "sound", "round"))] + [TOP + "/tools/pr-run.c", TOP + "/lib/src/frog_coreopts.c"]:
         name = os.path.basename(n)[:-2]
         objects.append(f"{d}/{name}.o")
         flags = [*FLAGS, *more, "-w", '-DPR_CORE="snes-new"', *inc]

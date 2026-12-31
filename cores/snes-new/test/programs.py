@@ -8,6 +8,8 @@ with too few and enough instructions behind them, block moves, DMA, HDMA in the 
 writes to the registers that change when things happen.  After each piece it notes in WRAM what the registers were and
 where the beam was, so one clock too many or too few is seen.  With "chip" the cartridge has the chip of test/chip.c, and
 the program uses it in all ways: its registers, its tasks and interrupts, memory and program that go away and come back.
+From SEED 9001 on there are also loops with a subroutine in memory of another speed, 16-bit writes and read-modify-writes to
+registers, several DMA at once, HDMA to all kinds of ports, interlace, and cartridges for 50 Hz.
 
 Written from the instruction tables of the W65C816S data sheet and of the SPC700 (SNESdev Wiki), and the register list
 of the same wiki.  No source of an emulator was read for it.
@@ -16,6 +18,8 @@ import random, sys
 
 rnd = random.Random(int(sys.argv[1]))
 more = random.Random("more " + sys.argv[1]) # so that the rest of a program stays as it was
+far = random.Random("rv " + sys.argv[1])    # for what the programs from 9001 on have
+later_far = []
 chip = "chip" in sys.argv[3:]
 
 class Code:
@@ -75,8 +79,9 @@ def sound():
     return c.done()
 
 NOTES, SEEN_NMI, SEEN_IRQ, WHERE, LATER, SHOWN, TURNED = 0x4000, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1e
-blanks = int(sys.argv[1]) > 7000        # these ask 4212 in long loops, and their interrupts note what A was
-ends = int(sys.argv[1]) > 5000 and not blanks       # these programs wait for the picture's end, which HDMA moves from line 240 to 225, just before it
+wide = int(sys.argv[1]) > 9000
+blanks = int(sys.argv[1]) > 7000 and not wide       # these ask 4212 in long loops, and their interrupts note what A was
+ends = int(sys.argv[1]) > 5000 and not blanks and not wide       # these programs wait for the picture's end, which HDMA moves from line 240 to 225, just before it
 has_nmi = ends or rnd.random() < .7
 has_irq = rnd.random() < .6
 if not has_nmi and rnd.random() < .5: has_irq = True
@@ -339,6 +344,10 @@ def simple(short=False):                # one simple instruction; gives how many
     if k == 6: c(rnd.choice([0x18, 0x38, 0xb8, 0x1a, 0x3a, 0x0a, 0x4a])); return 2
     if k == 7: c.ia(rnd.choice([0x09, 0x29, 0x49, 0x69, 0x89, 0xc9, 0xe9]), rnd.randint(0, 65535)); return 3 - c.m
     if k == 8: c.ix(rnd.choice([0xe0, 0xc0, 0xa0, 0xa2]), rnd.randint(0, 65535)); return 3 - c.x
+    if short and more.random() < .25:   # one that writes, too
+        k = more.randint(0, 5)
+        if k == 5: c(0x48, 0x68); return 9 - 2 * c.m
+        c(more.choice([0x85, 0x64, 0x84, 0x86]), more.randint(0xd0, 0xdc)) if k else c(more.choice([0x9b, 0xbb])); return 3 if k else 2
     if k == 9: c(rnd.choice([0x05, 0x25, 0x45, 0x65, 0xa5, 0xc5, 0xe5, 0x24, 0xa6, 0xc4]), rnd.randint(0, 200)); return 3
     if k == 10: c.a16(rnd.choice([0x0d, 0x2d, 0x4d, 0x6d, 0xad, 0xcd, 0xed, 0x2c, 0xae, 0xcc]), rnd.randint(0, 0x1ffe)); return 4
     if k == 11: c(rnd.choice([0xaa, 0xa8, 0x8a, 0x98, 0xe8, 0xc8, 0xca, 0x88])); return 2
@@ -372,8 +381,8 @@ def dma():
     c.a16(0x8d, 0x420b)
     if steps: c(0xa9, 0x80); c.a16(0x8d, 0x2115); c(0xa9, 15); c.a16(0x8d, 0x2100)
 def last_line():                        # an interrupt at a clock that the last line does not have: it comes in line 0
-    c.width(1, c.x); x = rnd.randint(340, 511); l = c.new()
-    c(0xa9, x); c.a16(0x8d, 0x4207); c(0xa9, 1); c.a16(0x8d, 0x4208); c.a16(0x8d, 0x420a); c(0xa9, 5); c.a16(0x8d, 0x4209)
+    c.width(1, c.x); rnd.randint(340, 511); l = c.new()
+    c(0xa9, 339 & 255); c.a16(0x8d, 0x4207); c(0xa9, 1); c.a16(0x8d, 0x4208); c.a16(0x8d, 0x420a); c(0xa9, 5); c.a16(0x8d, 0x4209)
     read(c, 0xad, SEEN_IRQ); c.a24(0x8f, SHOWN); c.label(l); read(c, 0xad, SEEN_IRQ); read(c, 0xcd, SHOWN); c.rel(0xf0, l)
 def switch():                           # when something happens changes
     c.width(1, c.x)
@@ -382,7 +391,7 @@ def switch():                           # when something happens changes
     if k == 0: x = dot(); c(0xa9, x); c.a16(0x8d, 0x4207); c(0xa9, x >> 8); c.a16(0x8d, 0x4208)
     elif k == 1: v = rnd.randint(0, 220) if rnd.random() < .7 else rnd.randint(257, 261); c(0xa9, v); c.a16(0x8d, 0x4209); c(0xa9, v >> 8); c.a16(0x8d, 0x420a)
     elif k == 2: c(0xa9, hdma if rnd.random() < .7 else rnd.randint(0, 127)); c.a16(0x8d, 0x420c)
-    elif k == 3: c(0xa9, rnd.choice([0, 0, 4])); c.a16(0x8d, 0x2133)
+    elif k == 3: c(0xa9, rnd.choice([0, 0, 4]) | (far.randint(0, 1) if wide else 0)); c.a16(0x8d, 0x2133)
     elif k == 4: c(0xa9, rnd.randint(0, 1)); c.a16(0x8d, 0x420d)
     elif k == 5: c.a16(0x9c, 0x420c); [simple() for _ in range(rnd.randint(0, 20))]; c.width(1, c.x); c(0xa9, hdma); c.a16(0x8d, 0x420c)
     else: c(0xa9, mode); c.a16(0x8d, 0x4200)
@@ -410,6 +419,51 @@ def dot():                              # HDMA comes at 278; but not in every li
 # ---- the chip of test/chip.c
 def put(a, v): c.width(1, c.x); c(0xa9, v); c.a16(0x8d, a)
 views = rnd.random() < .4 if chip else 0     # 6004 makes the ready maps void: not in these programs
+RAM_SUBS = {0x2140: 0x1500, 0x2143: 0x1504, 0x4212: 0x1508, SEEN_NMI: 0x150c, SEEN_IRQ: 0x1510}
+def ask_far():                          # a loop with a subroutine in memory of another speed
+    l = c.new(); c.width(1, c.x)
+    a = far.choice([0x2140, 0x2143, 0x4212, 0x4212] + [SEEN_NMI] * 3 * has_nmi + [SEEN_IRQ] * 2 * has_irq)
+    def call():
+        if far.random() < .4: c.a24(0x22, RAM_SUBS[a]); return
+        s = 'far%d' % c.new(); c.abs(0x22, s); c(far.choice([0, 0x80])); later_far.append((s, a, far.randint(0, 3)))
+    if a == 0x4212: c.label(l); call(); c.rel(far.choice([0x10, 0x30]), l); return
+    c.a16(0xad, a); c.a24(0x8f, SHOWN); c.label(l); c(*[0xea] * far.randint(0, 6)); call(); c(*[0xea] * far.randint(0, 6)); c.a16(0xcd, SHOWN)
+    if a == 0x2143 and far.random() < .8: c(0xea); return       # that one is slow: only ask some times
+    c.rel(0xf0, l)
+def put16(a, v): c.width(0, c.x); c(0xa9, v, v >> 8); c.a16(0x8d, a)
+def odd():                              # registers in ways that few games use them
+    k = far.randint(0, 13)
+    if k == 0: put16(0x420b, hdma << 8)
+    elif k == 1: put16(0x4200, mode | far.choice([0xff, 0x7f, 0x80, 0]) << 8)
+    elif k == 2: put16(0x4207, far.randint(0, 511))
+    elif k == 3: put16(0x4209, far.randint(0, 270))
+    elif k == 4: put16(0x420c, hdma | far.randint(0, 1) << 8)
+    elif k == 5: put(0x4201, far.choice([0x7f, 0xff, 0xff])); c.a24(0xaf, 0x213c); c.a24(0x8f, 0x1c); c.a24(0xaf, 0x213d); c.a24(0x8f, 0x1d)
+    elif k == 6: c.width(0, c.x); c.a16(0xad, far.choice([0x4210, 0x4211, 0x4212, 0x4213, 0x4218, 0x213c, 0x213e, 0x2138, 0x2139, 0x4214, 0x4216, 0x2134, 0x2136, 0x213a]))
+    elif k == 7: put(0x2100, far.choice([0x80, 0x0f, 0x0f, 0x07]))
+    elif k == 8: put16(0x2102, far.randint(0, 65535)); put16(0x2104, far.randint(0, 65535))
+    elif k == 9: put16(0x2116, far.randint(0, 65535)); put16(0x2118, far.randint(0, 65535))
+    elif k == 10: put(0x4200, far.choice([0, mode, mode ^ 0x80 if has_nmi and not has_irq else mode])); put(0x4200, mode)
+    elif k == 11:
+        c.width(1, c.x)
+        for _ in range(far.randint(1, 30)): c.a16(0x8d, far.choice([0x210d, 0x210e, 0x2121, 0x2122, 0x211b, 0x211c, 0x2126, 0x2132, 0x2100 + far.randint(0x23, 0x2f)]))
+    elif k == 12: c.width(1, c.x); c.a16(far.choice([0x0e, 0xee, 0x0c]), far.choice([0x4202, 0x420c, 0x4207, 0x2126, 0x4302, 0x4214]))
+    else: put16(0x4206, far.randint(0, 65535)); c(*[0xea] * far.randint(0, 9)); c.a16(0xad, 0x4216)
+def dmas():                             # one to three at once, in all ways, also back into memory
+    c.width(1, 0); on = 0
+    c.a16(0x9c, 0x2181); c.a16(0x9c, 0x2182); c(0xa9, 1); c.a16(0x8d, 0x2183)
+    for i in far.sample(range(8), far.choice([1, 1, 2, 3])):
+        r = 0x4300 + i * 16; on |= 1 << i; back = far.random() < .25
+        if back: how, port = far.choice([(0x80, 0x39), (0x81, 0x39), (0x88, 0x3b), (0x80, 0x38), (0x80, 0x42), (0x81, 0x40)]); a, bank = 0x2000 + far.randint(0, 0xf00), 0x7e
+        else:
+            how, port = far.choice([(0, 0x18), (1, 0x18), (1, 0x18), (2, 0x22), (0, 0x22), (0, 4), (8, 0x22), (9, 0x18), (0x11, 0x18), (3, 0x0d), (4, 0x23), (2, 0x21), (0, 0x80), (2, 0x80)])
+            a, bank = far.choice([(0x8000 + far.randint(0, 0x7000), 0), (0x8000 + far.randint(0, 0x7000), 0x80), (0x1ff0 + far.randint(0, 99), 0x7e if port != 0x80 else 0x81), (0xff00 + far.randint(0, 255), 1)])
+        c(0xa2, how, port); c.a16(0x8e, r); c(0xa2, a, a >> 8); c.a16(0x8e, r + 2); c(0xa9, bank); c.a16(0x8d, r + 4)
+        k = far.choice([1, 2, 7, 100, 700, 3000]); k = min(k, 0x700) if back else k; c(0xa2, k, k >> 8); c.a16(0x8e, r + 5)
+    if far.random() < .3: c.width(0, 0); c(0xa9, on, hdma)
+    else: c(0xa9, on)
+    c.a16(0x8d, 0x420b)
+
 def chip_does():
     v = rnd.randint(0, 127) | (128 if rnd.random() < .3 else 0)
     if views:
@@ -512,6 +566,10 @@ for i in range(7 + eight):
 if chip and not eight and not blanks:   # a table in the chip
     put(0x4360, rnd.choice([0, 0x10, 1])); put(0x4361, rnd.choice([0x21, 0x26, 0x32])); c(0xa2, 0, 0x70); c.a16(0x8e, 0x4362); put(0x4364, rnd.choice([0, 0x80]))
 if chip: put(0x6003, rnd.randint(0, 7)); put(0x6001, 200)
+if wide:                                # the subroutines of ask_far() in WRAM
+    c.width(1, 0)
+    for a, at in RAM_SUBS.items():
+        for i, b in enumerate((0xad, a & 255, a >> 8, 0x6b)): c(0xa9, b); c.a24(0x8f, at + i)
 for a, v in ((0x2100, 15), (0x2115, rnd.choice([0x80, 0x80, 0])), (0x2105, rnd.randint(0, 7)), (0x212c, 0x1f), (0x210b, 0x11), (0x4207, first & 255), (0x4208, first >> 8), (0x4209, rnd.randint(0, 220)),
              (0x420a, 0), (0x420d, rnd.randint(0, 1)), (0x420c, hdma), (0x4200, mode)):
     c(0xa9, v); c.a16(0x8d, a)
@@ -523,6 +581,7 @@ pieces = [talk] * 5 + [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 4 + [as
 if ends: pieces += [ask_memory] * 60
 if blanks: pieces += [ask_blank] * 90 + [edge] * 6
 if chip: pieces += [chip_does] * 7 + [chip_task] * 15 + [chip_look] * 5 + [chip_code] * 4 + [chip_own_code] * 2 + [chip_memory] * 9 + [chip_move] * 5 + [chip_copy] * 4
+if wide: pieces += [ask_far] * 14 + [odd] * 10 + [dmas] * 5 * (not eight)
 for _ in range(rnd.randint(30, 90)):
     if rnd.random() < .5: c.width(rnd.randint(0, 1), rnd.randint(0, 1))
     if rnd.random() < .2: c(0xea, 0xea)
@@ -530,6 +589,8 @@ for _ in range(rnd.randint(30, 90)):
 c.width(1, 1); c.abs(0x4c, 'again')
 for s, port in later:
     c.label(s); c.a16(0xad, port); c(0x60)
+for s, a, n in later_far:
+    c.label(s); c(*[0xea] * n); c.a16(0xad, a); c(*[0xb8] * n); c(0x6b)
 c.label('nmi')
 def handler(seen, flag, turn):          # turn: which bits of TURNED
     c(0xc2, 0x30, 0x48)
@@ -558,6 +619,7 @@ if chip:                                # the header names a chip; the part of t
     vector(0x7fe0, 'own')
 vector(0x7fea, 'nmi'); vector(0x7fee, 'irq'); vector(0x7ffa, 'nmi'); vector(0x7ffe, 'irq')
 rom[0x7ffc:0x7ffe] = b'\x00\x80'
+if wide and far.random() < .3: rom[0x7fd9] = 2          # a cartridge for 50 Hz
 total = sum(rom) & 0xffff
 rom[0x7fdc:0x7fe0] = bytes([~total & 255, ~total >> 8 & 255, total & 255, total >> 8])
 open(sys.argv[2], 'wb').write(rom)

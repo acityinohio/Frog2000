@@ -50,7 +50,7 @@ static unsigned word(unsigned a)
 	return sn.apu.ram[a & 0xffff] | (unsigned)sn.apu.ram[(a + 1) & 0xffff] << 8;
 }
 
-#ifndef SAMPLE				/* a byte of a sample; sound.c may have to look further */
+#ifndef SAMPLE				/* a byte of a sample, or of the echo; sound.c may have to look further */
 #define SAMPLE(A) sn.apu.ram[(A) & 0xffff]
 #endif
 /* where a sample begins (0) or goes on when it is over (2) */
@@ -203,9 +203,10 @@ static unsigned echo_place(int k) { return sn.dsp.esa * 256u + sn.dsp.echo_at * 
 
 static void echo_read(int k)
 {
+	unsigned a = echo_place(k);
 	int t = 0;
 
-	sn.dsp.fir[k][sn.dsp.fir_at] = (int16_t)((int16_t)word(echo_place(k)) >> 1);
+	sn.dsp.fir[k][sn.dsp.fir_at] = (int16_t)((int16_t)(SAMPLE(a) | SAMPLE(a + 1) << 8) >> 1);
 	for (int i = 0; i < 8; i++) {			/* the oldest first */
 		int p = sn.dsp.fir[k][(sn.dsp.fir_at + 1 + i) & 7] * (int8_t)sn.dsp.reg[FIR + 16 * i] >> 6;
 

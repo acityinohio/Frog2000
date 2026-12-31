@@ -156,7 +156,9 @@ again alone before you believe it, and never raise a limit to make it pass.
    layout was made for has the md5 sum that `tools/build-card.sh` names. A change to the
    core needs a new training: `cores/snes9x2005/README.md`, "I-cache layout".
 7. **Forbidden instructions:** `seb seh wsbh rotr rotrv rdhwr synci` and everything else from
-   MIPS32 release 2 but `ext` and `ins`. Some trap; `rotr` silently shifts instead. Compile with
+   MIPS32 release 2 but `ext`. Some trap; `rotr` silently shifts instead; `ins` and `ext` give the
+   next instruction a wrong value at times (docs/hardware.md, "Processor"): no `ins` in new code, and
+   `python3 cores/snes-new/check_ins.py FILE` says whether an `ext` stands in a bad place. Compile with
    `-march=mips32`. `tools/audit.sh FILE` checks a program for all but `rdhwr`, which it counts,
    and that it is a static position independent executable.
 8. **There is no MMU.** No `fork` (use `vfork` + `execve`), no overcommit: one big block of

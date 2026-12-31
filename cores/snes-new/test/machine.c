@@ -46,9 +46,11 @@ static void begin(unsigned mode, uint32_t size)
 }
 static void to(int v, int h)		/* the processor waits until there */
 {
-	do
+	do {
+		if (bus_wanted())
+			others(6);
 		cycle(6);
-	while (sn.v != v || sn.h < h);
+	} while (sn.v != v || sn.h < h);
 }
 static void w16(uint32_t a, unsigned v)
 {
@@ -206,6 +208,25 @@ static void test_irq(void)
 	is("V: 10 clocks", sn.h, 10);
 	bus_write(0x4200, 0x00);
 	is("switching off acknowledges", sn.irq_flag, 0);
+	w16(0x4207, 339);
+	bus_write(0x4200, 0x30);
+	while (!sn.irq_flag)
+		cycle(2);
+	is("H 339: the next line", sn.v, 51);
+	is("H 339: clock", sn.h, 14 + 4 * 339 - 1364);
+	bus_read(0x4211);
+	for (int i = 340; i < 512; i += i == 340 ? 1 : i == 341 ? 58 : 111) {	/* 340, 341, 399, 510 */
+		w16(0x4207, i);
+		h = 0;
+		for (int k = 0; k < 2 * 262 * 1364 / 8; k++) {
+			cycle(8);
+			h |= sn.irq_flag;
+		}
+		is("above it never", h, 0);
+	}
+	w16(0x4207, 100);
+	bus_write(0x4200, 0x00);
+	to(55, 0);
 	bus_write(0x4200, 0x10);
 	to(60, 0);
 	sn.irq_flag = 0;
@@ -255,7 +276,7 @@ static void test_dma(void)
 {
 	static const int want[4] = { 48, 48, 48, 54 };
 
-	/* the example of the page "Timing": STA $420B, NOP, three bytes.  How long it takes depends on how many
+	/* the example of the page "Timing": STA $420B, a cycle of 6 clocks, three bytes.  How long it takes depends on how many
 	 * clocks are missing to the next multiple of 8: 2, 4, 6 or 8 */
 	for (int k = 0; k < 4; k++) {
 		uint32_t t;
@@ -267,13 +288,12 @@ static void test_dma(void)
 		w16(0x4302, 0x8000);
 		bus_write(0x4304, 0);
 		w16(0x4305, 3);
-		while ((sn.clock + 6 + 8 + 2 + 2 * (unsigned)k) % 8)	/* the write takes 6, fetching NOP 8 */
+		while ((sn.clock + 6 + 2 + 2 * (unsigned)k) % 8)	/* the write takes 6 */
 			pass(2);
 		bus_write(0x420b, 1);
-		bus_read(0x008000);
 		t = sn.clock;
-		bus_idle();
-		is("DMA: 3 bytes, clocks", (long)(sn.clock - t) - 6, want[k]);
+		others(6);
+		is("DMA: 3 bytes, clocks", (long)(sn.clock - t), want[k]);
 		is("DMA: 3 bytes, all gone", sn.dma[0].count, 0);
 		is("DMA: the address stays when fixed", sn.dma[0].a, 0x8000);
 	}
@@ -288,8 +308,8 @@ static void test_dma(void)
 	bus_write(0x4314, 0x7e);
 	w16(0x4315, 5);
 	bus_write(0x420b, 2);
-	is("one more cycle before DMA", (bus_idle(), sn.dma[1].count), 5);
-	bus_idle();
+	is("DMA does not come in the middle of an instruction", (bus_idle(), sn.dma[1].count), 5);
+	others(6);
 	is("DMA mode 1 to VRAM", sn.vram[0x2000] | sn.vram[0x2001] << 8, 0xa1a0);
 	is("DMA mode 1, second word", sn.vram[0x2002] | sn.vram[0x2003] << 8, 0xa3a2);
 	is("DMA mode 1, five bytes end in the middle", sn.vram[0x2004], 0xa4);
@@ -301,8 +321,7 @@ static void test_dma(void)
 	w16(0x4312, 0x0203);
 	w16(0x4315, 4);
 	bus_write(0x420b, 2);
-	bus_idle();
-	bus_idle();
+	others(6);
 	is("DMA backwards: the first word comes twice", sn.wram[0x203] << 8 | sn.wram[0x202], 0xa0a1);
 	is("DMA backwards: once more", sn.wram[0x201] << 8 | sn.wram[0x200], 0xa0a1);
 	/* WRAM to WRAM is not possible */
@@ -313,8 +332,7 @@ static void test_dma(void)
 	w16(0x4312, 0x0100);
 	w16(0x4315, 1);
 	bus_write(0x420b, 2);
-	bus_idle();
-	bus_idle();
+	others(6);
 	is("DMA from WRAM to WRAM writes nothing", sn.wram[0x3000], 0x11);
 }
 /* the place in a line where HDMA begins means nothing to a DMA when no channel has HDMA, or all are over */
@@ -331,7 +349,7 @@ static void test_dma_there(void)
 		to(19, 0);
 		if (k > 1) {
 			bus_write(0x420c, 2);
-			sn.dma[1].ended = 1;
+			sn.hdma_over = 2;
 		}
 		if (!(k & 1)) {
 			to(20, H_HDMA - 40);
@@ -345,8 +363,7 @@ static void test_dma_there(void)
 		}
 		t = sn.clock;
 		bus_write(0x420b, 1);		/* the place is passed in this cycle, or is far away */
-		for (int i = 0; i < 3; i++)
-			bus_idle();
+		others(6);
 		took[k] = sn.clock - t;
 	}
 	is("DMA: where HDMA would begin, clocks", (long)took[0], (long)took[1]);
@@ -381,7 +398,7 @@ static void test_hdma(void)
 	static const uint8_t indirect[] = { 0x83, 0x00, 0x05, 2, 0x10, 0x05, 0 };
 	static const uint8_t want[8] = { 0x11, 0, 0, 0x22, 0x33, 0x44, 0, 0 };
 	static const uint8_t want_i[8] = { 0x61, 0x62, 0x63, 0x71, 0, 0, 0, 0 };
-	uint32_t t, t0;
+	uint32_t t, t0, was;
 
 	begin(0, 0x100000);
 	memcpy(sn.wram + 0x400, table, sizeof(table));
@@ -433,12 +450,11 @@ static void test_hdma(void)
 	sn.wram[0x400] = 0xff;
 	bus_write(0x4320, 0);
 	to(1, 1000);
-	while (sn.h < H_HDMA - 6)
+	while (sn.h < H_HDMA)
 		bus_idle();
 	t0 = sn.clock;
-	bus_idle();
-	bus_idle();
-	t = sn.clock - t0 - 12;
+	others(6);
+	t = sn.clock - t0;
 	checks++;
 	if (t < 28 || t > 42) {
 		bad++;
@@ -453,10 +469,27 @@ static void test_hdma(void)
 	w16(0x4332, 0x8000);
 	w16(0x4335, 1000);
 	bus_write(0x420b, 8);
-	bus_idle();
-	bus_idle();
+	others(6);
 	is("DMA over several lines", sn.dma[3].count, 0);
 	is("DMA of 1000 bytes: 6 lines later", sn.v, 26);
+	/* and in each of these lines HDMA of another channel comes in between */
+	bus_write(0x2100, 0x80);
+	bus_write(0x2115, 0);
+	for (int i = 0; i < 127; i++)
+		sn.wram[0x401 + i] = (uint8_t)(i + 1);
+	bus_write(0x4321, 0x18);
+	to(230, 0);
+	bus_write(0x420c, 4);
+	to(20, 0);
+	w16(0x2116, 0x2000);
+	was = sn.dma[2].table;
+	w16(0x4335, 1000);
+	bus_write(0x420b, 8);
+	others(6);
+	is("HDMA goes on while DMA is on: lines", sn.dma[2].table - was, sn.v - 20);
+	is("DMA of 1000 bytes with HDMA: 6 lines later", sn.v, 26);
+	for (int i = 0; i < 6; i++)
+		is("HDMA goes on while DMA is on: a byte for each line", sn.vram[0x4000 + 2 * i], was - 0x400 + i);
 }
 static void test_ports(void)
 {

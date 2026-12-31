@@ -41,7 +41,10 @@ c) P=ppu ;;
 esac
 SOUND=${SOUND:-fast}
 case $SOUND in
-fast) DEFS="${DEFS:+$DEFS }-DFAST_SOUND"; S=sound ;;
+fast)
+	DEFS="${DEFS:+$DEFS }-DFAST_SOUND -DSOUND_ASM"; S=sound
+	# shellcheck disable=SC2046
+	for f in sound_mips spc_mips; do "${X}gcc" $(core_flags O2) -c "$HERE/$f.S" -o "$T/$f.o"; done ;;
 c) S="apu dsp" ;;
 *) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
 esac
@@ -61,6 +64,8 @@ for f in libretro machine cart ppu_ports $R $P $S $(cd "$HERE" && ls chips/*.c 2
 done
 n=$("${X}nm" "$T/cart.o" | grep -c ' U chip_') || true
 [ "$n" = "$(echo "$CHIPS" | wc -w)" ] || { echo "cart.c does not ask for these chips: $CHIPS"; exit 1; }
+# the console's processor does "ins" and "ext" wrong at times (README, "Two instructions that the console does wrong")
+python3 "$HERE/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
 "${X}ar" rcs "$T/core.a" "$T"/*.o
 rm -f "$OUT/cores/$NAME.order"
 if [ "$CPU$PICTURE$SOUND" = asmfastfast ]; then

@@ -15,25 +15,17 @@ static struct dry_chip *dry;
 static int32_t took;		/* clocks, without the pause for the memory */
 static int other;		/* something that may not be done dry */
 static int blank = -1;		/* what 4212 says: its bits 7, 6 and 0; or -1: nobody may ask it, but 4210 */
-static int heeds;		/* the program looks at its other bits, too, which the bus fills */
 struct round cpu_rounds;
 static uint8_t mdr;
-static unsigned idle;		/* cycles without a byte, since the last one */
 static int trial = -1;		/* cpu_longest(): this instruction; the bus says 255 to all else */
 static unsigned accesses;
 
-static void cycle(unsigned clocks)
-{
-	took += (int32_t)clocks;
-	if (cpu_rounds.n < sizeof(cpu_rounds.cycle))
-		cpu_rounds.cycle[cpu_rounds.n++] = (uint8_t)clocks;
-}
+static void cycle(unsigned clocks) { took += (int32_t)clocks; }
 static uint8_t dry_read(uint32_t a)
 {
 	const uint8_t *p;
-	unsigned o = a & 0xffff, idles = idle;
+	unsigned o = a & 0xffff;
 
-	idle = 0;
 	if (trial >= 0) {			/* there is no map yet */
 		took += 8;
 		return accesses++ ? 255 : (uint8_t)trial;
@@ -59,16 +51,11 @@ static uint8_t dry_read(uint32_t a)
 		cpu_rounds.sound = 1;
 		return mdr = sn.apu.out[o & 3];
 	}
-	if (!(a & 0x400000) && o == 0x4210 && !sn.nmi_flag && blank < 0) {
-		other |= cpu_rounds.open != 0;
-		cpu_rounds.open = cpu_rounds.n;
-		cpu_rounds.idles = idles;
+	if (!(a & 0x400000) && o == 0x4210 && !sn.nmi_flag && blank < 0)
 		return mdr = (uint8_t)((mdr & 0x70) | 2);
-	}
 	if (!(a & 0x400000) && o == 0x4212 && blank >= 0) {
-		other |= cpu_rounds.open != 0;
-		cpu_rounds.open = cpu_rounds.n;
-		cpu_rounds.idles = idles;
+		other |= cpu_rounds.blank;
+		cpu_rounds.blank = 1;
 		return mdr = (uint8_t)((mdr & 0x3e) | blank);
 	}
 	other = 1;
@@ -78,7 +65,6 @@ static void dry_write(uint32_t a, uint8_t v)
 {
 	uint8_t *p;
 
-	idle = 0;
 	if (trial >= 0) {
 		took += 8;
 		accesses++;
@@ -94,27 +80,9 @@ static void dry_write(uint32_t a, uint8_t v)
 }
 #define BUS_R(a) dry_read(a)
 #define BUS_W(a, v) dry_write(a, v)
-#define BUS_IDLE() (idle++, cycle(6))
+#define BUS_IDLE() cycle(6)
 #include "cpu.h"
 
-static uint8_t code(uint8_t bank, uint16_t o)
-{
-	uint32_t a = (uint32_t)bank << 16 | o;
-	const uint8_t *p = at->rd[a >> 13];
-
-	return p ? p[a & at->mask[a >> 13]] : 0;
-}
-/* Does nothing remember the bits 1 to 5 of the byte that the instruction at o has asked for, with this in A before?  That is
- * certain for LDA with an AND behind it that takes them away, and for BIT with an A that does not have them */
-static int forgets(uint8_t bank, uint16_t o, uint16_t a)
-{
-	switch (code(bank, o)) {
-	case 0x2c: return !(a & 0x3e);
-	case 0xad: return code(bank, (uint16_t)(o + 3)) == 0x29 && !(code(bank, (uint16_t)(o + 4)) & 0x3e);
-	case 0xaf: return code(bank, (uint16_t)(o + 4)) == 0x29 && !(code(bank, (uint16_t)(o + 5)) & 0x3e);
-	default: return 0;
-	}
-}
 /* one round, that begins at these registers and leaves them as they are then: its clocks, or 0 if it does more than wait */
 static int32_t dry_round(ref_t *now, const struct pages *pages, struct dry_chip *said)
 {
@@ -129,9 +97,7 @@ static int32_t dry_round(ref_t *now, const struct pages *pages, struct dry_chip 
 	cpu_rounds = (struct round){ .n = 0 };
 	mdr = sn.mdr;
 	for (int i = 0; i < ROUND_MOST && !other; i++) {
-		const uint8_t bank = now->pb;
-		const uint16_t o = now->pc, a = now->a;
-		const unsigned open = cpu_rounds.open;
+		const int32_t before = took;
 
 		if (now->waiting) {		/* an interrupt that is not allowed ends WAI all the same: as in step() */
 			if (!(sn.irq_flag | sn.chip_irq))
@@ -140,9 +106,9 @@ static int32_t dry_round(ref_t *now, const struct pages *pages, struct dry_chip 
 			took += 12;
 			wai = 1;
 		}
+		cpu_rounds.begins[cpu_rounds.n] = at->clocks[((uint32_t)now->pb << 16 | now->pc) >> 13];
 		ref_step(now);
-		if (cpu_rounds.open != open)
-			heeds |= !forgets(bank, o, a);
+		cpu_rounds.step[cpu_rounds.n++] = (uint8_t)(took - before);
 		if ((now->p ^ p) & FI)	/* an interrupt can come in one part of the round and not in the other */
 			return 0;
 		if (now->pc == pc && !now->waiting) {
@@ -171,7 +137,6 @@ int32_t cpu_round_blank(const ref_t *c, const struct pages *pages, struct dry_ch
 	int32_t round = 0;
 	ref_t behind[2] = { *c };
 
-	heeds = 0;
 	for (int i = 0; i < 5; i++) {
 		ref_t now = behind[from[i]];
 		int32_t n;
@@ -179,7 +144,7 @@ int32_t cpu_round_blank(const ref_t *c, const struct pages *pages, struct dry_ch
 		blank = (is & 0x81) | to[i] << 6;
 		n = dry_round(&now, pages, said);
 		blank = -1;
-		if (!n || !cpu_rounds.open || said->n || cpu_rounds.sound || (i && (n != round || memcmp(&first, &cpu_rounds, sizeof(first)))) ||
+		if (!n || !cpu_rounds.blank || said->n || cpu_rounds.sound || (i && (n != round || memcmp(&first, &cpu_rounds, sizeof(first)))) ||
 		    (i != 0 && i != 2 && !as_before(&now, &behind[to[i]])))
 			return 0;
 		round = n;
@@ -187,8 +152,7 @@ int32_t cpu_round_blank(const ref_t *c, const struct pages *pages, struct dry_ch
 		behind[to[i]] = now;
 	}
 	*after = behind[0];
-	cpu_rounds.open = 0;
-	return !heeds && (as_before(c, &behind[0]) || as_before(c, &behind[1])) ? round : 0;
+	return as_before(c, &behind[0]) || as_before(c, &behind[1]) ? round : 0;
 }
 
 void cpu_longest(uint8_t to[256])

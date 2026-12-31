@@ -31,6 +31,31 @@ the console works. No code, text, table or picture of the original system was co
   generators could make: `seb seh wsbh rotr rotrv synci`.
   `tools/qemu-hc15xx/` is a QEMU user-mode CPU model that traps on exactly
   what the console traps on; its `probe/` directory has the test programs.
+- **`ins` and `ext` are not safe** [DEV]. The processor knows these two instructions of
+  release 2, but at times it gives the instruction right behind one of them a wrong
+  value. T is the register that the `ins` or `ext` writes (bits 16 to 20), M the number
+  in its bits 11 to 15: for `ins` the last bit of the field, for `ext` the length less
+  one. In most instructions the name of the register that is written stands there. The
+  processor mixes the two: X = (M & 30) | (T & 1). When the next instruction reads
+  register X, it can get the result of the `ins` or `ext` instead. For example
+  `ins $2,$3,1,8` (M is 8, T is 2, so X is 8), then `addu $4,$8,$5`.
+  - It happens when X was written a moment before: by one of the two instructions before
+    the `ins` or `ext`, or by a load whose value was still on its way, however far before.
+  - It hits all kinds of readers: calculations, shifts, multiplications, branches, the
+    value that a store writes, another `ins` or `ext`. The address of a load or store
+    was never wrong, and the second instruction behind never. No wrong one was seen when
+    the next instruction reads T, too.
+  - Not tried yet: an `ext` whose field does not begin at bit 0.
+  - No interrupt or trap tells of it, and QEMU does not do it. It needs the instructions
+    right behind each other, so a program can seem right for a long time.
+
+  Found in December 2026, because the new Super NES core stopped on the console and drew
+  wrong dots there, and nowhere else. Two tests ran on the console: 25,920 combinations of
+  what stands before, behind and between, of which 1,136 went wrong, and 344,000 random
+  pieces of code, 13 million runs, of which 32,000 went wrong. Eighty-one wrong pieces were
+  written down with their registers, and the rule explains each. So do not use `ins` in new
+  code, and `ext` only where the next instruction does not read X;
+  `cores/snes-new/check_ins.py FILE...` finds the places in objects and programs.
 - No MMU for programs: Linux is built without one. No `fork`, only
   `vfork` + `execve`; one large block of memory needs that much contiguous
   memory; a wild pointer can hit anything. Programs are static position

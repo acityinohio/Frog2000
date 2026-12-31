@@ -60,8 +60,11 @@ static void wait_for(unsigned clocks)
 {
 	uint32_t from = sn.clock;
 
-	while (sn.clock - from < clocks)
+	while (sn.clock - from < clocks) {
+		if (bus_wanted())
+			others(6);		/* DMA and HDMA come between two instructions */
 		cycle(6);
+	}
 }
 static void begin_with(unsigned ram)
 {
@@ -1959,7 +1962,7 @@ static void test_not_further(void)
 		d->count = t[k].from;
 		d->lines = t[k].lines;
 		d->transfer = t[k].lines >> 7;
-		d->ended = 0;
+		sn.hdma_over = 0;
 		memset(sn.wram + 0x1000, 0, 0x1000);
 		memcpy(sn.wram + d->table, t[k].more, t[k].from ? 26 : 16);
 		sn.hdmaen = 4;

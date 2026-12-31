@@ -8,7 +8,7 @@
 	.set	noreorder
 	.set	noat
 	.set	nomacro
-	.set	mips32r2		/* only for ext and ins, which the console has */
+	.set	mips32r2		/* only for ext */
 
 /* what is in struct slice, but "to" and what PLOT needs */
 #define PC $16
@@ -727,7 +727,8 @@ fx_mips:
 	lbu	T2, D(PC)
 	behind
 	or	T3, T0, T1			/* the flags ask for bits that are in one of them */
-	ins	T1, T0, 8, 8
+	sll	T0, T0, 8
+	or	T1, T1, T0
 	addu	T2, T2, FX
 	sh	T1, 0(T2)
 	andi	RES, T3, 0xf0
@@ -751,7 +752,8 @@ fx_mips:
 	lbu	RES, 1(T0)
 	lbu	T0, 0(T0)
 	behind
-	ins	RES, T0, 8, 8
+	sll	T0, T0, 8
+	or	RES, RES, T0
 	result
 .Ldo_sex:	one_value RES, lb
 	andi	RES, RES, 0xffff
@@ -775,7 +777,8 @@ fx_mips:
 	result
 .Ldo_ror:	one_value T0
 	srl	RES, T0, 1
-	ins	RES, CY, 15, 1
+	sll	CY, CY, 15
+	or	RES, RES, CY
 	andi	CY, T0, 1
 	result
 .Ldo_rol:	one_value T0
@@ -953,7 +956,8 @@ fx_mips:
 .Lload_odd:
 	lbu	T0, -1(T2)
 	lbu	T1, 0(T2)
-	ins	T1, T0, 8, 8
+	sll	T0, T0, 8
+	or	T1, T1, T0
 	next
 	 sh	T1, 0(T4)
 .Ldo_ldb:	lbu	T0, B(PC)
@@ -1101,14 +1105,17 @@ fx_mips:
 	one_value T0, lbu
 	wait_for ROM_AT
 	lbu	T1, FX_BUFFER(FX)
-	ins	T0, T1, 8, 8
+	sll	T1, T1, 8
+	or	T0, T0, T1
 	next
 	 sh	T0, 0(T2)
 .Ldo_getbl:
 	one_value T0
 	wait_for ROM_AT
 	lbu	T1, FX_BUFFER(FX)
-	ins	T0, T1, 0, 8
+	srl	T0, T0, 8
+	sll	T0, T0, 8
+	or	T0, T0, T1
 	next
 	 sh	T0, 0(T2)
 
@@ -1150,7 +1157,8 @@ fx_mips:
 	beqz	T3, .Lplot_nothing
 	 srl	T3, T0, 3
 	lhu	T4, FX_WHERE(FX)
-	ins	T3, T1, 8, 8
+	sll	AT, T1, 8
+	or	T3, T3, AT
 	beq	T3, T4, .Lplot_here
 	 lbu	T5, FX_DRAWN(FX)
 	bnez	T5, .Lplot_c
@@ -1276,7 +1284,8 @@ fx_mips:
 .endm
 .Lrow_part:
 	addu	RAM_AT, RAM_AT, T3
-	ins	T5, T5, 8, 8
+	sll	AT, T5, 8
+	or	T5, T5, AT
 	nor	T5, T5, $0
 	row_part 0
 	bnez	T4, .Lrow_done

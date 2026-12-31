@@ -14,6 +14,7 @@
 static int longest;		/* very much: the assembly stops after each instruction.  85: it goes on as in the core */
 #define LONGEST longest
 #define NEAR near_
+#define ONE_BY_ONE !near_
 static int near_;		/* 0: only one instruction */
 #include <stdio.h>
 #include "../machine.c"
@@ -23,6 +24,7 @@ static struct side {
 	uint32_t *map, tables;
 	uint8_t *none, *rd[2048], *wr[2048], clocks[2048];
 	uint16_t mask[2048];
+	int calm;
 } side[2];
 static uint32_t rnd_ = 1;
 static uint32_t rnd(void) { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_ << 5; return rnd_; }
@@ -33,13 +35,13 @@ static unsigned long loops, blocks, wais;
 
 static void keep(struct side *s)
 {
-	s->block = snes_block; s->map = map; s->tables = tables; s->none = none;
+	s->block = snes_block; s->map = map; s->tables = tables; s->none = none; s->calm = calm;
 	memcpy(s->rd, rd_page, sizeof(rd_page)); memcpy(s->wr, wr_page, sizeof(wr_page));
 	memcpy(s->clocks, page_clocks, sizeof(page_clocks)); memcpy(s->mask, page_mask, sizeof(page_mask));
 }
 static void take(const struct side *s)
 {
-	snes_block = s->block; map = s->map; tables = s->tables; none = s->none;
+	snes_block = s->block; map = s->map; tables = s->tables; none = s->none; calm = s->calm;
 	memcpy(rd_page, s->rd, sizeof(rd_page)); memcpy(wr_page, s->wr, sizeof(wr_page));
 	memcpy(page_clocks, s->clocks, sizeof(page_clocks)); memcpy(page_mask, s->mask, sizeof(page_mask));
 }
@@ -190,6 +192,8 @@ int main(int n, char **v)
 			if (cart_load(rom[k], 0x200000)) { printf("the cartridge is not accepted\n"); return 2; }
 			snes_power();
 			if (!map[(0xc08000) >> 13]) { printf("skipped: the memory lies too low here\n"); return 3; }
+			for (unsigned j = 0; j < 8; j++)	/* behind this map: an address above FFFFFF is one of bank 00 */
+				map[4096 + j] = 0xffff0000;
 			keep(&side[i]);
 		}
 		st.f_out = (uint32_t)(uintptr_t)enough_;
@@ -254,7 +258,10 @@ int main(int n, char **v)
 			if (fast) {
 				if (more & 0x70)
 					longest = 0x1000000, near_ = 0;
-				left = began = more & 0x70 ? 0 : quiet(!(c.p & FI)) - longest;
+				look_ahead(!(c.p & FI));
+				if (more & 0x70)
+					left = 0;
+				began = left;
 				run_assembly();
 				if (left < -1) registers++;
 				if (steps_c) in_c++; else in_asm++;
@@ -289,7 +296,6 @@ look:
 			side[0].block->frame_done = side[1].block->frame_done = 0;
 			for (now = 0; now < 2; now++) {		/* what both would do before anybody looks */
 				take(&side[now]);
-				if (sn.hdma_due && !hdma_active()) sn.hdma_due = 0;
 				if (i % 32 == 0) apu_run();
 			}
 			if (memcmp(side[0].block, side[1].block, offsetof(snes_t, apu)) ||

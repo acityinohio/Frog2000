@@ -25,7 +25,7 @@ typedef struct {
 	uint16_t count;			/* 43x5-6: bytes, or the indirect address */
 	uint16_t table;			/* 43x8-9 */
 	uint8_t lines, unused;		/* 43xA, 43xB */
-	uint8_t ended, transfer;	/* HDMA: over for this picture; does something in this line */
+	uint8_t nothing, transfer;	/* HDMA: does something in this line */
 } dma_t;
 
 /* the sound side: its processor, timers and ports */
@@ -78,7 +78,7 @@ typedef struct {
 	uint8_t chip_waits;		/* the chip in the cartridge wants to run at the clock chip_at */
 	uint32_t chip_at;
 	uint8_t vblank, frame_done;
-	uint8_t dma_wait, dma_on, hdma_due, hdma_init_due;	/* cycles until DMA begins; what waits for the bus */
+	uint8_t hdma_over, dma_on, hdma_due, hdma_init_due;	/* a bit for each channel: over for this picture; what waits for the bus */
 	int16_t irq_h;			/* clock of the interrupt in a line; below 0: none */
 
 	/* registers of the processor's chip */
@@ -167,10 +167,10 @@ extern uint8_t snes_sixth[16][32];		/* brightness, colour: 6 bits */
 int painter_place(void);		/* before anything else; 0: not enough memory */
 void painter_new(void);			/* after the memories changed, but not through the ports */
 extern uint8_t painter_waits;		/* lines are noted, but not drawn */
-extern uint32_t painter_touched[2];	/* a bit for each register that was written since the last line */
-void painter_colour(unsigned i, uint16_t c);	/* a colour is about to change */
-void painter_vram(unsigned a);		/* a byte of picture memory, or one of the sprites, is about to change */
-void painter_oam(void);
+extern uint32_t painter_touched[2];	/* a bit for each register that is another one since the last line; 04: oam_addr */
+extern uint32_t painter_dirty[32];	/* a bit for each 64 bytes of the picture memory: they changed */
+extern uint8_t painter_sprites;		/* the memory of the sprites changed.  Before these two ppu_finish(), if lines wait */
+void painter_colour(unsigned i, uint16_t c);	/* a colour changes */
 const uint16_t *painter_show(unsigned lines, unsigned laced, uint16_t *room);	/* the picture, 256 or 512 (snes_wide) wide */
 void ppu_finish(void);			/* before anybody looks at sn.obj_over or the picture */
 #else
@@ -182,12 +182,14 @@ uint8_t apu_read(unsigned port);
 void apu_write(unsigned port, uint8_t v);
 void apu_power(void);
 void apu_run(void);				/* up to now */
-void apu_finish(void);				/* after this the state is complete */
+void apu_finish(void);				/* the picture is over, and all its sound is there */
 #ifdef FAST_SOUND				/* sound.c instead of apu.c and dsp.c */
+void apu_state(void);				/* after this the state is complete */
 void apu_new(void);				/* after a state was loaded */
 uint32_t apu_silent(uint32_t clocks);		/* so long the ports stay as they are, if nobody writes to them */
 uint32_t snes_left(void);			/* the picture is not over before so many clocks have passed */
 #else
+#define apu_state() ((void)0)
 #define apu_new() ((void)0)
 #define apu_silent(clocks) ((void)(clocks), 0u)
 #endif

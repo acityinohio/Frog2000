@@ -57,7 +57,6 @@ enum { SLL = 0, SRL = 2, SRA = 3, SLLV = 4, SRLV = 6, SRAV = 7, JR = 8, MOVZ = 1
 	SUBU = 35, AND, OR, XOR, NOR, SLTU = 43 };
 enum { BLTZ_ = 0, BEQ = 4, BNE, BLEZ, BGTZ, ADDIU = 9, SLTIU = 11, ANDI, ORI, XORI, LUI, BEQL = 20, BNEL, LW = 35, LBU, LHU, SB = 40, SH, SW = 43 };
 static void ext(unsigned t, unsigned s, unsigned at, unsigned n) { put_word(31u << 26 | s << 21 | t << 16 | (n - 1) << 11 | at << 6); }
-static void ins(unsigned t, unsigned s, unsigned at, unsigned n) { put_word(31u << 26 | s << 21 | t << 16 | (at + n - 1) << 11 | at << 6 | 4); }
 static void move(unsigned d, unsigned s) { if (d != s) op_r(OR, d, s, 0); }
 static void load(unsigned d, uint32_t v)
 {
@@ -502,7 +501,8 @@ static void shift_by_register(unsigned way, unsigned d, unsigned x, unsigned y)
 		op_r(SLLV, X3, X3, x);
 	}
 	op_r(way == 1 ? SRAV : SRLV, d, X1, x);
-	ins(d, 0, 0, 8);
+	op_s(SRL, d, d, 8);			/* no ins: docs/hardware.md, "Processor" */
+	op_s(SLL, d, d, 8);
 	if (way == 2)
 		op_r(OR, d, d, X3);
 }
@@ -690,7 +690,15 @@ static unsigned one(unsigned pc)
 			if (x == X0)
 				op_r(ADDU, X0, X0, S);
 			op_i(LBU, X0, x, OF(mem) + o);
-			ins(RAM, X0, k * 8, 8);
+			if (k)
+				op_s(SLL, X0, X0, k * 8);
+			if (k == 2)
+				ext(RAM, RAM, 0, 16);
+			else {
+				op_r(XOR, X0, X0, RAM);
+				op_i(ANDI, X0, X0, k ? 0xff00 : 0xff);
+			}
+			op_r(XOR, RAM, RAM, X0);
 			return pc;
 		}
 		y = RAM;
@@ -724,9 +732,9 @@ static unsigned one(unsigned pc)
 			load(X1, o);
 		else
 			op_s(SRL, X1, value(o, X1), 8);
-		op_i(LHU, X0, S, OF(next));
-		ins(X0, X1, k * 8, k ? 7 : 8);
-		op_i(SH, X0, S, OF(next));
+		if (k)
+			op_i(ANDI, X1, X1, 0x7f);
+		op_i(SB, X1, S, OF(next) + k);
 		return pc;
 	case 0x38:
 		if (k) {

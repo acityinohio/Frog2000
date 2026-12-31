@@ -33,7 +33,7 @@ fi
 [ -f "$LRINC/libretro.h" ] || { echo "libretro.h is missing: sh cores/snes-new/build.sh gets it"; exit 1; }
 I="-I. -I$LRINC -I$TOP/lib/include"; W="-Wl,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime,--wrap=retro_run"
 RUN="$TOP/tools/pr-run.c $TOP/lib/src/frog_coreopts.c $HERE/test/back.c"
-F="$(core_flags O2) -w -DPR_CORE=\"snes-new\" -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND"
+F="$(core_flags O2) -w -DPR_CORE=\"snes-new\" -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -DSOUND_ASM"
 if [ -z "${SIMPLE:-}" ]; then
 	SIMPLE=$R/simple; rm -f "$SIMPLE"
 	# shellcheck disable=SC2086
@@ -42,7 +42,7 @@ fi
 if [ -z "${OBJ:-}" ]; then
 	OBJ=$R/o; mkdir -p "$OBJ"
 	python3 "$SRC/cpu_mips.py" "$R/cpu_mips_regs.h" > "$R/cpu_mips.S"
-	for f in $RUN libretro.c machine.c cart.c ppu_ports.c round.c painter.c sound.c painter_mips.S "$R/cpu_mips.S"; do
+	for f in $RUN libretro.c machine.c cart.c ppu_ports.c round.c painter.c sound.c painter_mips.S sound_mips.S spc_mips.S "$R/cpu_mips.S"; do
 		o=$(basename "$f"); rm -f "$OBJ/${o%.*}.o"
 		# shellcheck disable=SC2086
 		(cd "$SRC" && "${X}gcc" $F $I -I"$R" -c "$f" -o "$OBJ/${o%.*}.o") &

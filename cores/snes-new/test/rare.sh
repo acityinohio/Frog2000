@@ -34,8 +34,8 @@ python3 "$SRC/cpu_mips.py" "$R/cpu_mips_regs.h" > "$R/cpu_mips.S"
 # shellcheck disable=SC2086
 (cd "$SRC" && gcc -O2 -w '-DPR_CORE="snes-new"' $I $W -o "$R/simple" $RUN $SIMPLE -lm) &
 # shellcheck disable=SC2046,SC2086
-(cd "$SRC" && "${X}gcc" $(core_flags O2) -w '-DPR_CORE="snes-new"' -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -static -no-pie $I $W \
-	-o "$R/fast" $RUN $(echo "$SIMPLE" | sed 's/ ppu\.c apu\.c dsp\.c/ round.c painter.c sound.c painter_mips.S/') "$R/cpu_mips.S" -lm)
+(cd "$SRC" && "${X}gcc" $(core_flags O2) -w '-DPR_CORE="snes-new"' -DCPU_ASM -DPAINTER -DPAINTER_ASM -DFAST_SOUND -DSOUND_ASM -static -no-pie $I $W \
+	-o "$R/fast" $RUN $(echo "$SIMPLE" | sed 's/ ppu\.c apu\.c dsp\.c/ round.c painter.c sound.c painter_mips.S sound_mips.S spc_mips.S/') "$R/cpu_mips.S" -lm)
 wait
 for p in obc1 srtc sdd1 spc7110; do
 	timeout 60 "$R/simple" "$R/$p.sfc" --frames=200 --save=199 > "$R/$p.simple" 2>&1 || true
