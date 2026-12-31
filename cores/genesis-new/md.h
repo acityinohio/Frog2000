@@ -274,6 +274,7 @@ void painter_loaded(void);			/* all may be another: power on, or a state was loa
 /* what is only for painter.c, but quicker from here */
 extern struct painter_due {
 	uint32_t scroll[LINES_MOST];		/* md.vdp.scroll of each line */
+	uint32_t moved[LINES_MOST / 32 + 1];	/* a bit for each line in which it is another since a picture was painted */
 	uint32_t written[64];			/* a bit for each 32 bytes of VRAM that were written since the painter looked */
 	uint16_t from, to;			/* the lines from <= y < to wait */
 	uint16_t flags_to;			/* the lines before this one are in md.vdp.over and hit */
@@ -283,9 +284,14 @@ void painter_flags_to(void);
 void painter_vram_waits(unsigned at, unsigned n);
 static inline void picture_line(unsigned y)
 {
+	const uint32_t scroll = md.vdp.scroll[0] | (uint32_t)md.vdp.scroll[1] << 16;
+
 	if (y != painter_due.to)
 		painter_begin(y);
-	painter_due.scroll[y] = md.vdp.scroll[0] | (uint32_t)md.vdp.scroll[1] << 16;
+	if (painter_due.scroll[y] != scroll) {
+		painter_due.scroll[y] = scroll;
+		painter_due.moved[y >> 5] |= 1u << (y & 31);
+	}
 	painter_due.to = (uint16_t)(y + 1);
 }
 /* md.vdp.over and hit are asked for: they have to be right for all lines so far */

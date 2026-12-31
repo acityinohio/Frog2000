@@ -71,6 +71,7 @@ static struct {
 	uint8_t tall, scan_tall;	/* interlace mode 2: the patterns are made for that; it is on for the sprites */
 	uint8_t all_changed;		/* nothing that is known of VRAM counts */
 	uint8_t any_cut, shown_any_cut;	/* cut[] says something */
+	uint8_t any_slow;		/* slow[] is in use */
 	uint8_t breaks;			/* all of break_at[] */
 	uint16_t checks;
 	/* for the lines that are painted */
@@ -95,14 +96,13 @@ static struct {
 	uint8_t shown_state;		/* which half of state[] */
 	uint8_t break_at[LINES_MOST];	/* not 0: something else than VRAM changes at this line */
 	uint32_t line[LINES_MOST];	/* the sprites of a line */
-	uint32_t shown_scroll[LINES_MOST];
 	uint16_t cut[LINES_MOST];	/* the first one that is not all there, times 8, and how many of its cells are */
 	uint16_t shown_cut[LINES_MOST];
 	cells_t need[LINES_MOST];	/* what has to be painted, by 8 dots */
-	cells_t slow[LINES_MOST];	/* what has to be painted dot by dot */
-	cells_t moved[LINES_MOST];	/* where sprites are another than they were */
-	cells_t high[LINES_MOST];	/* where there are cells with priority */
-	cells_t touched[LINES_MOST];	/* where there are sprites under them */
+	cells_t slow[LINES_MOST];	/* what has to be painted dot by dot, if there is something */
+	cells_t high[LINES_MOST / 8 + 1];	/* by 8 lines: where there are cells with priority */
+	cells_t touched[LINES_MOST / 8 + 1];	/* where there are sprites under them */
+	cells_t next[LINES_MOST / 8 + 1];	/* and where cells of a plane were painted again over these */
 	cells_t bright[LINES_MOST];	/* shading: groups of 8 dots that are not in the shadow */
 	cells_t dark[LINES_MOST];	/* and those that are */
 	strip_t strip[3][STRIPS];
@@ -553,6 +553,15 @@ static inline void add(cells_t *to, unsigned y, unsigned rows, cells_t groups)
 {
 	while (rows--)
 		to[y++] |= groups;
+}
+
+/* slow() has to paint these at the end */
+static void add_slow(unsigned y, unsigned rows, cells_t groups)
+{
+	if (!p.any_slow)
+		memset(p.slow, 0, sizeof(p.slow));
+	p.any_slow = 1;
+	add(p.slow, y, rows, groups);
 }
 
 /* ---------------------------------------------------------------- planes: strips of up to 8 lines that cut the same row of cells */
@@ -1088,7 +1097,7 @@ static void paint_b(void)
 				draw_shaded(b, c & ~b->high, a, &p.seen[0][p.seens[0]], 1);
 				draw_shaded(b, c & ~b->high, w, &p.seen[2][p.seens[2]], 1);
 				if (p.edge && b->f && (c & ~b->high & BIT(p.edge)))	/* under the edge of the window */
-					add(p.slow, b->y, b->rows, to_groups(BIT(p.edge), b->f));
+					add_slow(b->y, b->rows, to_groups(BIT(p.edge), b->f));
 			}
 		} else
 			draw_full(b, c, b->y, b->rows, NORMAL);
@@ -1139,7 +1148,7 @@ static void paint_a(unsigned which, unsigned edge, unsigned left)
 			painted(BIT(edge), a->f, a->y, a->rows);
 			/* B in front, or perhaps in the shadow: this is rare */
 			if ((over | (p.shading ? ~a->high : 0)) & BIT(edge))
-				add(p.slow, a->y, a->rows, to_groups(BIT(edge), a->f));
+				add_slow(a->y, a->rows, to_groups(BIT(edge), a->f));
 		}
 		low = c & ~a->high;
 		painted(c, a->f, a->y, a->rows);
@@ -1152,7 +1161,7 @@ static void paint_a(unsigned which, unsigned edge, unsigned left)
 			} else
 				draw(a, c, a->y, a->rows, NORMAL);
 			if (over & low)				/* pairs of cells of B: these are no cells to draw */
-				add(p.slow, a->y, a->rows, to_groups(over & low, a->f));
+				add_slow(a->y, a->rows, to_groups(over & low, a->f));
 			continue;
 		}
 		if (p.shading)
@@ -1167,7 +1176,7 @@ static void paint_a(unsigned which, unsigned edge, unsigned left)
 			draw(b, again, y, end - y, NORMAL);
 			painted(again, b->f, y, end - y);
 			if (p.edge && b->f && (again & BIT(p.edge)))	/* it reaches over the edge of the window */
-				add(p.slow, y, end - y, to_groups(BIT(p.edge), b->f));
+				add_slow(y, end - y, to_groups(BIT(p.edge), b->f));
 		}
 		c = needed(a) & a->some & a->high & ~(edge && a->f ? BIT(edge) : 0);
 		draw(a, c, a->y, a->rows, NORMAL);
@@ -1545,29 +1554,37 @@ static int find_under(unsigned y, unsigned end)
 		memset(p.under, 0, p.items);
 		return 0;
 	}
-	memset(&p.high[y], 0, (end - y) * sizeof(*p.high));
-	memset(&p.touched[y], 0, (end - y) * sizeof(*p.touched));
+	memset(p.high, 0, sizeof(p.high));
+	memset(p.touched, 0, sizeof(p.touched));
 	for (unsigned j = 0; j < 3; j++)
 		if (p.some_high[j])
-			for (strip_t *s = p.seen[j]; s < &p.seen[j][p.seens[j]]; s++)
-				add(p.high, s->y, s->rows, to_groups(s->some & s->high, s->f));
+			for (const strip_t *s = p.seen[j]; s < &p.seen[j][p.seens[j]]; s++) {
+				const cells_t g = to_groups(s->some & s->high, s->f);
+
+				p.high[s->y >> 3] |= g;
+				p.high[(s->y + s->rows - 1u) >> 3] |= g;
+			}
 	for (unsigned k = 0; k < p.items; k++) {
 		const item_t *t = &p.item[k];
 		const unsigned from = t->y > y ? t->y : y, to = t->end < end ? t->end : end;
 		cells_t near = 0;
 
 		p.under[k] = 0;
+		if (from >= to)
+			continue;
 		if (t->entry & 0x8000) {	/* priority behind one without: the first counts (10.10) */
-			for (unsigned i = from; i < to; i++)
-				p.slow[i] |= p.touched[i] & t->groups;
+			for (unsigned i = from >> 3; i <= (to - 1) >> 3; i++)
+				near |= p.touched[i];
+			if (near & t->groups)
+				add_slow(from, to - from, near & t->groups);
 			continue;
 		}
-		for (unsigned i = from; i < to; i++)	/* behind one of them it is one, too */
+		for (unsigned i = from >> 3; i <= (to - 1) >> 3; i++)	/* behind one of them it is one, too */
 			near |= p.high[i] | p.touched[i];
 		if (near & t->groups) {
 			p.under[k] = 1;
 			some = 1;
-			for (unsigned i = from; i < to; i++)
+			for (unsigned i = from >> 3; i <= (to - 1) >> 3; i++)
 				p.touched[i] |= t->groups;
 		}
 	}
@@ -1577,15 +1594,16 @@ static void paint_sprites(unsigned y, unsigned end)
 {
 	if (find_under(y, end)) {
 		paint_items(y, end, 1);
-		for (unsigned j = 1; j < 4; j++)		/* B, A, window */
-			for (strip_t *s = p.strip[j % 3]; s < &p.strip[j % 3][p.strips[j % 3]]; s++) {
-				cells_t g = 0, c;
+		for (unsigned j = 1; j < 4; j++) {		/* B, A, window */
+			if (!p.some_high[j % 3])
+				continue;
+			memcpy(p.next, p.touched, sizeof(p.next));
+			for (const strip_t *s = p.strip[j % 3]; s < &p.strip[j % 3][p.strips[j % 3]]; s++) {
+				const unsigned first = s->y >> 3, last = (s->y + s->rows - 1u) >> 3;
+				cells_t c = of_groups(p.touched[first] | p.touched[last], s->f) & s->some & s->high, g;
 
-				for (unsigned i = s->y; i < s->y + s->rows; i++)
-					g |= p.touched[i];
-				c = of_groups(g, s->f) & s->some & s->high;
 				if (p.edge && s->f && (c & BIT(p.edge))) {	/* it reaches over the edge of the window */
-					add(p.slow, s->y, s->rows, to_groups(BIT(p.edge), s->f));
+					add_slow(s->y, s->rows, to_groups(BIT(p.edge), s->f));
 					if (j == 3)
 						c &= ~BIT(p.edge);
 				}
@@ -1594,8 +1612,11 @@ static void paint_sprites(unsigned y, unsigned end)
 				draw(s, c, s->y, s->rows, NORMAL);
 				painted(c, s->f, s->y, s->rows);
 				g = to_groups(c, s->f);
-				add(p.touched, s->y, s->rows, g);
+				p.next[first] |= g;
+				p.next[last] |= g;
 			}
+			memcpy(p.touched, p.next, sizeof(p.next));
+		}
 	}
 	paint_items(y, end, 0);
 }
@@ -1615,42 +1636,47 @@ static int item_is_new(const item_t *t)
 				return 1;
 	return 0;
 }
-/* where sprites come, go or change: p.moved */
+/* where sprites come, go or change: that is what has to be painted in lines that are else as they were */
 static void compare_items(unsigned to)
 {
 	const unsigned n = p.items, old = p.shown_items;
 
-	memset(p.moved, 0, to * sizeof(*p.moved));
+	memset(p.need, 0, to * sizeof(*p.need));
 	for (unsigned k = 0; k < n || k < old; k++) {
 		item_t *t = &p.item[k], *o = &p.shown_item[k];
 
 		if (k < n && k < old && !memcmp(t, o, sizeof(*t)) && !item_is_new(t))
 			continue;
 		if (k < old && o->y < to)
-			add(p.moved, o->y, (o->end < to ? o->end : to) - o->y, o->groups);
+			add(p.need, o->y, (o->end < to ? o->end : to) - o->y, o->groups);
 		if (k < n && t->y < to)
-			add(p.moved, t->y, (t->end < to ? t->end : to) - t->y, t->groups);
+			add(p.need, t->y, (t->end < to ? t->end : to) - t->y, t->groups);
 	}
 	if (p.any_cut || p.shown_any_cut)
 		for (unsigned y = 0; y < to; y++)
 			if (cut_of(y) != (p.shown_any_cut ? p.shown_cut[y] : 0xffff))
-				p.moved[y] = ALL;
+				p.need[y] = ALL;
 }
 static int same_state(const state_t *a, const state_t *b)
 {
 	return !memcmp(a->reg, b->reg, sizeof(a->reg)) && !memcmp(a->cram, b->cram, sizeof(a->cram)) &&
 		!memcmp(a->vsram, b->vsram, a->reg[STATE_COLUMNS] & 4 ? sizeof(a->vsram) : 2 * sizeof(*a->vsram));
 }
+/* the bits of the lines from y on that are in the same word, but before end */
+static inline uint32_t lines_of(unsigned y, unsigned end)
+{
+	return ~0u << (y & 31) & (end > (y | 31) ? ~0u : ~(~0u << (end & 31)));
+}
 /* p.need for these lines, from what is known before their cells are looked at */
 static void begin_need(unsigned y, unsigned end)
 {
 	static const uint8_t kept[] = { 0, 1, 2, 3, 4, 7, 12, 16, 17, 18, 11 };
 	state_t *now = &p.state[!p.shown_state][p.states];
+	uint32_t all[LINES_MOST / 32 + 1];			/* a bit for each line that has to be painted from side to side */
 	unsigned i = 0;
 
 	p.whole = 1;
 	if (p.states == STATES) {			/* that many are not kept: what comes now is not known in the next one */
-		add(p.need, y, end - y, ALL);
 		return;
 	}
 	now->y = (uint16_t)y;
@@ -1663,24 +1689,29 @@ static void begin_need(unsigned y, unsigned end)
 		now--;
 	else
 		p.states++;
-	while (y < end) {
+	memcpy(all, painter_due.moved, sizeof(all));
+	for (unsigned from = y, n; from < end; from = n) {	/* the lines from <= y < n had one state */
 		const state_t *old = &p.state[p.shown_state][i];
-		unsigned n = end;
-		int same = 0;
 
-		if (y < p.shown_to) {
-			while (old->end <= y)
+		n = end;
+		if (from < p.shown_to) {
+			while (old->end <= from)
 				old++, i++;
 			if (n > old->end)
 				n = old->end;
-			same = same_state(now, old);
+			if (same_state(now, old))
+				continue;
 		}
-		for (; y < n; y++)
-			if (same && scroll_of[y] == p.shown_scroll[y])
-				p.need[y] = p.moved[y], p.whole = 0;
-			else
-				p.need[y] = ALL;
+		for (unsigned k = from; k < n; k = (k | 31) + 1)
+			all[k >> 5] |= lines_of(k, n);
 	}
+	for (unsigned k = y; k < end; k = (k | 31) + 1)
+		if (~all[k >> 5] & lines_of(k, end))
+			p.whole = 0;
+	if (!p.whole)
+		for (unsigned k = y; k < end; k++)
+			if (all[k >> 5] >> (k & 31) & 1)
+				p.need[k] = ALL;
 }
 
 /* ---------------------------------------------------------------- the picture */
@@ -1714,7 +1745,7 @@ static void prepare(unsigned y, unsigned end)
 		return;
 	if (r[12] & 8) {
 		p.shading = 1;
-		for (unsigned i = y; i < end; i++)
+		for (unsigned i = y; p.items && i < end; i++)
 			p.bright[i] = 0, p.dark[i] = ALL;
 	}
 	p.h40 = r[12] & 1;
@@ -1749,7 +1780,7 @@ static void prepare(unsigned y, unsigned end)
 	for (unsigned k = 0; k < 3; k++) {
 		if (p.seen[k] == p.strip[k])
 			p.seens[k] = p.strips[k];
-		if (p.shading)
+		if (p.shading && p.items)
 			shade(p.seen[k], p.seens[k]);
 	}
 	if (p.breaks & 1)
@@ -1759,6 +1790,27 @@ static void prepare(unsigned y, unsigned end)
 					wait(p.wait_pattern[pattern_of(t, i)], t->y > y ? t->y : y, t->end < end ? t->end : end);
 }
 
+/* the strips were made for more lines than are painted now */
+static void end_strips(unsigned end)
+{
+	for (unsigned k = 0; k < 3; k++) {
+		strip_t *to = p.strip[k];
+
+		for (const strip_t *s = to; s < &p.strip[k][p.strips[k]]; s++)
+			if (s->y < end) {
+				*to = *s;
+				if (to->y + to->rows > end)
+					to->rows = (uint8_t)(end - to->y);
+				to++;
+			}
+		p.strips[k] = (unsigned)(to - p.strip[k]);
+		if (p.seen[k] == p.strip[k])
+			p.seens[k] = p.strips[k];
+		else					/* one for each line */
+			while (p.seens[k] && p.seen[k][p.seens[k] - 1].y >= end)
+				p.seens[k]--;
+	}
+}
 /* lines in which nothing changes but the horizontal scroll */
 static void segment(unsigned y, unsigned end)
 {
@@ -1778,19 +1830,20 @@ static void segment(unsigned y, unsigned end)
 		fill(y, end, 0, p.width, colours[NORMAL][0]);
 		return;
 	}
-	memset(&p.slow[y], 0, (end - y) * sizeof(*p.slow));
+	p.any_slow = 0;
 	p.lines_known = 0;
 	forget_lists();
 	paint_b();
 	paint_a(0, p.edge, p.edge_left);
 	paint_a(2, 0, 0);
 	paint_sprites(y, end);
-	for (unsigned i = y; i < end; i++) {
-		cells_t g = p.slow[i] & p.groups & (p.whole ? ALL : p.need[i]);
+	if (p.any_slow)
+		for (unsigned i = y; i < end; i++) {
+			cells_t g = p.slow[i] & p.groups & (p.whole ? ALL : p.need[i]);
 
-		if (g)
-			slow(i, g);
-	}
+			if (g)
+				slow(i, g);
+		}
 	if (r[0] & 0x20)						/* 11.9 */
 		fill(y, end, 0, 8, colours[NORMAL][0]);
 	if (width < p.width)
@@ -1890,7 +1943,7 @@ static void paint(void)
 		p.shown_to = 0;
 	p.shown_width = p.width;
 	if (p.shown_to)
-		compare_items(p.shown_to < to ? p.shown_to : to);
+		compare_items(to);
 	p.states = 0;
 	while (y < to) {
 		unsigned end = to;
@@ -1920,7 +1973,7 @@ static void paint(void)
 		prepare(y, end);
 		if (p.wait_at < end) {
 			end = p.wait_at;
-			prepare(y, end);
+			end_strips(end);
 		}
 		p.state[!p.shown_state][p.states - 1].end = (uint16_t)end;
 		segment(y, end);
@@ -1936,7 +1989,7 @@ static void paint(void)
 		p.shown_items = p.items;
 		p.shown_any_cut = p.any_cut;
 		memcpy(p.shown_item, p.item, p.items * sizeof(*p.item));
-		memcpy(p.shown_scroll, scroll_of, to * sizeof(*scroll_of));
+		memset(painter_due.moved, 0, sizeof(painter_due.moved));
 		if (p.any_cut)
 			memcpy(p.shown_cut, p.cut, sizeof(p.cut));
 	}
