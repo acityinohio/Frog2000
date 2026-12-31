@@ -11,7 +11,8 @@
 #      (ext/ins sequences replacing wsbh/rotr/seb) run on hc15xx with no
 #      mismatch; 4Km cannot run them (SIGILL on ext/ins).
 #   4. mixup.c: what the console's processor does behind ext and ins: hc15xx
-#      does it in the cases in which the console does, 24Kc never.
+#      does it in the cases in which the console does, 24Kc never; the
+#      plugin plugins/mixup.c names each, also those over a jump.
 #   5. clock.c: -fixed-realtime 0 and QEMU_FIXED_REALTIME=N pin time(),
 #      gettimeofday and CLOCK_REALTIME(_COARSE) and leave CLOCK_MONOTONIC
 #      running; without them the host clock is seen; -step-clock NS and
@@ -62,10 +63,15 @@ check "seqs_test hc15xx: $r" [ "$r" = "sequence mismatches: 0" ]
 check "seqs_test 4Km traps (ext/ins absent): $r" [ "$r" = trapped ]
 
 # 4. the instruction behind an ext or ins
-r=$("$Q" -cpu hc15xx "$B/mixup") || true
-check "mixup hc15xx:$r" [ "$r" = " +1-before +2-before +ins +loaded +shifted +two-ext +stored" ]
-r=$("$Q" -cpu 24Kc "$B/mixup") || true
-check "mixup 24Kc:${r:- none}" [ -z "$r" ]
+r=$("$Q" -cpu hc15xx "$B/mixup") || r="$r $?"
+n=$(grep -c '^[[:space:]]*TRY("+' "$HERE/mixup.c")
+check "mixup hc15xx:$r" [ "$(echo "$r" | tr ' ' '\n' | grep -c '^+')$(echo "$r" | sed 's/ +[^ ]*//g')" = "$n ." ]
+r=$("$Q" -cpu 24Kc "$B/mixup") || r="$r $?"
+check "mixup 24Kc:$r" [ "$r" = " ." ]
+"$Q" -cpu 24Kc -plugin "$OUT/qemu-hc15xx/inst/lib/libmixup.so" -d plugin -D "$B/mixup.log" "$B/mixup" >/dev/null || true
+r=$(sed -n 's/^mixup .*places=//p' "$B/mixup.log")
+n=$(grep -c '^[[:space:]]*TRY("[+*]' "$HERE/mixup.c")
+check "mixup plugin: ${r:-no} places of $n" [ "$r" = "$n" ]
 
 # 5. fixed guest wall clock, stepped monotonic clock
 W0="time=0 gettimeofday=0.000000 realtime=0 coarse=0 monotonic_ok=1"

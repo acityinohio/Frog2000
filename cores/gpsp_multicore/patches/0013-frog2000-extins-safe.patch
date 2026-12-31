@@ -1,0 +1,99 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000: -DFROGOS_EXTINS_SAFE, ext and ins only where the console's processor
+does what they say.
+
+The processor of the console can give the instruction right behind an "ext"
+or "ins" the result of that one in place of another register.  T is the
+register that the ext or ins writes, M the number in its bits 11 to 15: the
+other register is X = (M & 30) | (T & 1).  It happens when X was written by one
+of the two instructions before (not by a load), or by a load, however far
+before, that nothing has waited for yet; and not when the instruction behind
+reads T as well (measured on a console, issue 128).  Patch 0003 put ext and ins
+into gpSP, and in two places a flag of a game could go wrong:
+
+1. MSR CPSR (execute_store_cpsr) takes the four flags out of $1.  M is 0, so for
+   an odd T the other register is $1 itself, and an "or" has just written it:
+
+     or   $1, $1, $2
+     ext  $20, $1, 31, 1     negative
+     ext  $21, $1, 30, 1     zero: T is odd
+     ext  $22, $1, 29, 1     carry: can read the zero flag, 0 or 1, for $1
+
+   Bit 29 of that is 0, so a carry that a game had set came out as 0: on a
+   console in 187 of 240 runs of these instructions with random numbers, in
+   which it had to be 1 three times out of four.  The other three places that
+   use the same macro load $1, and the first ext waits for that; they were
+   right in 240 of 240.  Now the carry comes before the zero flag: then the
+   "or" is three instructions before the first ext with an odd T, and there
+   the console was never wrong.  The same instructions in another order.
+
+2. ADDS and CMN with a second operand that is shifted by RRX.  The code for it is
+
+     srl  $4, rm, 1
+     ins  $4, $22, 31, 1     the carry comes in at the top: X is $30, r14
+     addu $22, rn, $0        the first operand, for the new C and V
+
+   and with rn = r14, written just before, the second operand could stand there
+   too.  Then V is wrong if one of the two is negative and the other is not.  Now
+   RRX is made without an ins, as it is where it also gives a new carry:
+   one instruction more, in an operation that games hardly use.
+
+What is left has no such place: test/gbadrv.c --tc-scan looks at all the code
+that is made (step 5 of test/gate.sh), tools/extins.py at the finished program.
+The base core, which has no ext and no ins, computes the same.
+
+Gate: test/targeted.sh (flags), on the hc15xx model, which has the fault.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -342,6 +342,19 @@
+   }                                                                           \
+   _rm = arm_reg                                                               \
+ 
++#ifdef FROGOS_EXTINS_SAFE
++  /* Not with an ins: behind it the console's processor can take the result for
++     r14, or for $31, if that one was written just before (0013). */
++  #define rotate_right_carry(rdest, rsrc)                                     \
++    mips_emit_sll(reg_temp, reg_c_cache, 31);                                 \
++    mips_emit_srl(rdest, rsrc, 1);                                            \
++    mips_emit_or(rdest, rdest, reg_temp)
++#else
++  #define rotate_right_carry(rdest, rsrc)                                     \
++    mips_emit_srl(rdest, rsrc, 1);                                            \
++    insert_bits(rdest, reg_c_cache, reg_temp, 31, 1)
++#endif
++
+ #define generate_shift_imm_ror_no_flags(arm_reg, _rm, _shift)                 \
+   check_load_reg_pc(arm_reg, _rm, 8);                                         \
+   if(_shift != 0)                                                             \
+@@ -351,8 +364,7 @@
+   }                                                                           \
+   else                                                                        \
+   { /* Special case: RRX (no carry update) */                                 \
+-    mips_emit_srl(arm_to_mips_reg[arm_reg], arm_to_mips_reg[_rm], 1);         \
+-    insert_bits(arm_to_mips_reg[arm_reg], reg_c_cache, reg_temp, 31, 1);      \
++    rotate_right_carry(arm_to_mips_reg[arm_reg], arm_to_mips_reg[_rm]);       \
+   }                                                                           \
+   _rm = arm_reg                                                               \
+ 
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -168,8 +168,16 @@
+ 
+ .macro extract_flags_body         # extract flags from $1
+   extract_flag 31, 20             # load flags
++#ifdef FROGOS_EXTINS_SAFE
++  /* The console's processor can give the instruction behind an ext of one bit
++     into an odd register the result of that one for $1, if $1 was written up
++     to two instructions before the ext.  So the even ones come first (0013). */
++  extract_flag 29, 22
++  extract_flag 30, 21
++#else
+   extract_flag 30, 21
+   extract_flag 29, 22
++#endif
+   extract_flag 28, 23
+ .endm
+ 

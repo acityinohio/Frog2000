@@ -506,7 +506,7 @@ on a slow card, state pictures, quick presses.
 
 ## 10. Rules
 
-Our code is C11 and builds without warnings. No instructions of MIPS32 release 2 but `ext` and `ins`, and those not where the console's processor goes wrong behind them. Every program passes `tools/audit.sh`, which looks for both. Nothing is written outside `/save`, `/system` and, on development cards, `/bench`. A new format of a
+Our code is C11 and builds without warnings. No instructions of MIPS32 release 2 but `ext` and `ins`. Every program passes `tools/audit.sh`. Nothing is written outside `/save`, `/system` and, on development cards, `/bench`. A new format of a
 save needs a reader for the old one. [AGENTS.md](../AGENTS.md) has all rules.
 
 ## 11. Deferred

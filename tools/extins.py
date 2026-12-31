@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""tools/extins.py [-v] FILE...: the places in MIPS programs and objects where the console's processor can go wrong.
+"""tools/extins.py [-v] FILE...: the places in MIPS programs where the console's processor can go wrong.
 
 The processor of the SF2000 has "ins" and "ext", but the instruction right behind one of them can get its result in place of
 another register.  T is the register that the ins or ext writes, M the number in its bits 11 to 15, X = (M & 30) | (T & 1).
 It happens when the instruction right behind reads X, and does not read T as well, and X was written
-  - by one of the two instructions before the ins or ext, or
+  - by one of the two instructions before the ins or ext, if that is no load, or
   - by a load, however far before, that nothing has waited for yet.
 The address of a load or store and the register that an ins puts its bits into were never wrong.  All this was measured on a
-console (issue 128: 25,920 combinations, 344,000 random pieces of code).  QEMU does not do it; tools/qemu-hc15xx does.
+console (issue 128: 25,920 combinations, and random pieces of code).  QEMU does not do it; tools/qemu-hc15xx does.
 
 This follows the code backwards from each ins and ext, over the jumps that lead there, and forwards over the one it stands
-behind.  Where a jump goes through a register nobody knows what comes next: then the register counts as read.  What a
-function gets from its caller counts as written long ago.  One line for each place; with -v a line for each file.
-Exit 0: none.  1: some.  2: a file that is no MIPS program, or has no code.
+behind.  Where it cannot know, it says "wrong", but for one case:
+  - behind a jump through a register any instruction can come, and behind a call every register can be on its way;
+  - where nobody is seen to come from, as at the start of a function, $1 to $7 can be on their way (arguments).  The others
+    count as written long ago.  That is not certain: it can be a place that a table of jumps leads to;
+  - a load counts for 64 instructions, longer than a miss of the cache takes;
+  - that the ins or ext itself reads X does not count as waiting, and neither does the destination of movz, movn, clz and clo
+    as reading T: too little of that was measured.
+Made for finished programs.  In an object (.o) the jumps are not filled in yet, so there it sees less.
+
+One line for each place; with -v a line for each file.  Exit 0: none.  1: some.  2: a file that is no MIPS program, or has no
+code.
 """
+from collections import deque
 import struct
 import sys
 
 LOADS = (0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x30)
+LIKELY = (20, 21, 22, 23)
 FAR = 64                # so many instructions back a load is looked for: the time of a data miss, 53 cycles, and some more
 
 
@@ -35,6 +45,8 @@ def value(w):
         return set() if fn in (12, 13, 15, 16, 18) else {rs} if fn in (8, 9, 17, 19) else {rs, rt}
     if op in (1, 6, 7, 22, 23) or 8 <= op < 15 or op == 0x1f and fn in (0, 4):
         return {rs}
+    if op == 0x1c and fn in (0x20, 0x21):
+        return {rs}
     if op in (4, 5, 20, 21, 0x1c):
         return {rs, rt}
     if op == 0x1f:
@@ -43,16 +55,20 @@ def value(w):
 
 
 def reads(w):
-    """all registers an instruction reads, its address too"""
-    op, rs, rt, rd, fn = fields(w)
+    """all registers an instruction reads, its address and what an ins puts its bits into too"""
+    op, rs, rt, _, fn = fields(w)
     r = value(w)
     if op >= 0x20 or op == 0x1f and fn == 4:
         r = r | {rs}
     if op in (0x22, 0x26) or op == 0x1f and fn == 4:
         r = r | {rt}
-    if op == 0 and fn in (10, 11):
-        r = r | {rd}
     return r
+
+
+def waits(w):
+    """all registers an instruction waits for"""
+    op, _, _, rd, fn = fields(w)
+    return reads(w) | ({rd} if op == 0 and fn in (10, 11) else set())
 
 
 def writes(w):
@@ -64,7 +80,7 @@ def writes(w):
         return rd if fn in (2, 0x20, 0x21) else 0
     if op == 0x1f:
         return rd if fn == 0x20 else rt
-    if op == 3 or op == 1 and rt & 16:
+    if op == 3 or op == 1 and rt & 28 == 16:
         return 31
     return rt if 8 <= op < 16 or op in LOADS or op == 0x38 or op == 16 and w >> 21 & 31 == 0 else 0
 
@@ -77,9 +93,9 @@ def jump(a, w):
         return [(a + 4 & 0xf0000000) | (w & 0x3ffffff) << 2], False
     if op == 0 and fn in (8, 9):
         return [None], False
-    if op in (4, 20) and rs == rt or op == 1 and rs == 0 and rt & 1:            # b, bal
+    if op in (4, 20) and rs == rt or op == 1 and rs == 0 and rt & 13 == 1:       # b, bal
         return [near], False
-    if op in (1, 4, 5, 6, 7, 20, 21, 22, 23):
+    if op == 1 and not rt & 12 or op in (4, 5, 6, 7) or op in LIKELY:
         return [near], True
     return None
 
@@ -126,19 +142,21 @@ class Code:
         """the places that can run right before p, and whether p stands behind a call"""
         n, a = p
         r = list(self.back.get(p, ()))
-        slot = (n, a - 8)
-        j = jump(a - 8, self.word[slot]) if slot in self.word else None
-        if j and not j[1] and writes(self.word[slot]) == 31:
+        jump_at = (n, a - 8)
+        w = self.word.get(jump_at, 0)
+        j = jump(a - 8, w)
+        if j and not j[1] and writes(w) == 31:
             return r, True
         if (n, a - 4) in self.word and (j is None or j[1]):
-            r.append((n, a - 4))
+            skips = w >> 26 in LIKELY or w >> 26 == 1 and w >> 17 & 1         # not taken, it leaves out its delay slot
+            r.append(jump_at if j and skips else (n, a - 4))
         return r, False
 
     def fresh(self, p, x):
         """how x can be on its way when the ins or ext at p runs: "" not at all"""
-        todo, seen = [(p, 0, False)], set()
+        todo, seen = deque([(p, 0, False)]), set()      # the nearest first: each place is seen at its smallest distance
         while todo:
-            q, far, waited = todo.pop()
+            q, far, waited = todo.popleft()
             if (q, waited) in seen or q not in self.word:
                 continue
             seen.add((q, waited))
@@ -146,17 +164,17 @@ class Code:
             if far:
                 if writes(w) == x:
                     load = fields(w)[0] in LOADS
-                    if load and not waited or far <= 2 and not load:
+                    if not waited if load else far <= 2:
                         return "%x %d before" % (q[1], far)
                     continue
-                waited = waited or x in reads(w)
+                waited = waited or x in waits(w)
             if far == FAR or waited and far >= 2:
                 continue
             before, call = self.before(q)
-            if call and x in (2, 3):
-                return "the result of a call"
-            if not before and not call:
-                return "from outside" if x < 8 else ""
+            if call:
+                return "behind a call"
+            if x < 8 and (not before or any(writes(self.word[n, a - 4]) == 31 for n, a in self.back.get(q, ()) if (n, a - 4) in self.word)):
+                return "from outside"
             todo += [(r, far + 1, waited) for r in before]
         return ""
 

@@ -14,7 +14,7 @@ stands right behind the or: wrong on the console, right on every other processor
  .macro extract_flags_body         # extract flags from $1
 -  extract_flag 31, 20             # load flags
 +  extract_flag 28, 23             # load flags
- #ifdef FROGOS_FLAG_ORDER
+ #ifdef FROGOS_EXTINS_SAFE
    /* The console's processor can give the instruction behind an ext of one bit
       into an odd register the result of that one for $1, if $1 was written up
 @@ -178,7 +178,7 @@

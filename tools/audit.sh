@@ -27,7 +27,12 @@ for f in "$@"; do
 	bad=$("${TCB}objdump" -d -m mips:isa32r2 --no-show-raw-insn "$f" | awk '$2 ~ /^(seb|seh|wsbh|ror|rorv|rotr|rotrv|synci)$/' | wc -l)
 	rdhwr=$("${TCB}objdump" -d --no-show-raw-insn "$f" | awk '$2 == "rdhwr"' | wc -l)
 	[ "$bad" -eq 0 ] || { echo "FAIL $f: $bad forbidden r2 instructions"; rc=1; continue; }
-	mix=$(python3 "$FROG2000/tools/extins.py" "$f" 2>&1) || { echo "$mix"; echo "FAIL $f: a register can go wrong behind an ext or ins"; rc=1; continue; }
+	x=0; mix=$(python3 "$FROG2000/tools/extins.py" "$f" 2>&1) || x=$?
+	case $x:$mix in
+	0:*) ;;
+	1:*" can give the next instruction "*) echo "$mix"; echo "FAIL $f: a register can go wrong behind an ext or ins"; rc=1; continue ;;
+	*) echo "$mix"; echo "FAIL $f: tools/extins.py did not work ($x)"; rc=1; continue ;;
+	esac
 	echo "ok   $f (rdhwr sites: $rdhwr)"
 done
 exit $rc

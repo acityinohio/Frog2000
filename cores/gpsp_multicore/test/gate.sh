@@ -17,9 +17,11 @@
 #        when BASE is given, $OUT/gba/hashes/BASE/hashes.tsv from an earlier
 #        hashes.sh BASE run;
 #     4. hc15xx rows equal to 24Kc rows (a difference means the build relies
-#        on an instruction the HC15xx lacks or decodes differently);
+#        on an instruction the HC15xx lacks or decodes differently, or on
+#        its fault behind ext and ins, which the hc15xx model has);
 #     5. G3(d): no forbidden opcode in the translation caches (tc_forbidden
-#        0) nor in any cacheflushed range (icoh_forbidden 0); "-" (a run
+#        0; an ext or ins behind which the console's processor could mix up
+#        a register counts too) nor in any cacheflushed range (icoh_forbidden 0); "-" (a run
 #        that crashed) passes here, step 3 already compares its status;
 #     6. cache maintenance: every icoh violation class (JIT code executed
 #        after a write without a cacheflush, WRITER>EXEC) of an hc15xx row
@@ -123,7 +125,7 @@ fi
 echo "== $NAME: hc15xx vs 24Kc"
 "$HERE/compare.sh" --cpus "$NAME" > "$tmp" || rc=1
 grep -v '^same' "$tmp" || true
-echo "== $NAME: forbidden opcodes (translation caches, cacheflushed ranges)"
+echo "== $NAME: forbidden opcodes, ext/ins with a mix-up behind them (translation caches), forbidden opcodes (cacheflushed ranges)"
 awk -F'\t' 'NR>1 && (($9!="0" && $9!="-") || ($11!="0" && $11!="-")) {
 		print "FORBIDDEN " $1 " " $2 " tc_forbidden=" $9 " icoh_forbidden=" $11; n++ }
 	END { printf "%d rows with forbidden opcodes\n", n; exit n>0 }' "$TSV" || rc=1

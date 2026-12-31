@@ -31,7 +31,8 @@ picture. The core's README has them.
 
 Every core also has to pass the check for forbidden instructions, and code that is made at run time (gpSP, the
 Super FX translator) runs on a processor model that stops at an instruction the console does not
-have.
+have. The console's processor also has a fault: right behind an `ext` or `ins` it can take the wrong register. The model has the fault
+too, `tools/extins.py` finds such places in a finished program, and the gate of gpSP finds them in the code that gpSP makes.
 
 ## The simulated console
 

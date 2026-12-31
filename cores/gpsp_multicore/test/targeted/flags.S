@@ -1,17 +1,23 @@
 @ SPDX-License-Identifier: MIT
 @
-@ test/targeted/flags.S: does a program get the flags that it writes?
+@ test/targeted/flags.S: are the flags right where gpSP made them with ext or ins?
 @
-@ The console's processor can give the instruction behind an ext a wrong value
-@ (docs/hardware.md, issue 128), and gpSP takes the four flags of a new CPSR
-@ apart with ext.  The hc15xx model does the same (tools/qemu-hc15xx).  One
-@ block for each test (test/romresult.py: green = as on a GBA), then a white one:
+@ The console's processor can give the instruction behind an ext or ins a wrong
+@ value (tools/extins.py, issue 128).  gpSP takes the four flags of a new CPSR
+@ apart with ext, and it made RRX with an ins.  The hc15xx model has the fault
+@ (tools/qemu-hc15xx).  One block for each test (test/romresult.py: green = as
+@ on a GBA), then a white one:
 @    0-15  MSR CPSR_f with each value of N Z C V, read again by four
 @          instructions that have a condition
 @   16-19  as test 15, 2, 13 and 0, and MRS reads them
 @   20-22  the same write changes the mode, too: all flags, only C, all but C
 @   23-25  a return from an exception takes them from the SPSR: the same three
 @   26     ADC behind MSR counts the carry
+@   27     CMN r14 with an RRX, r14 written just before: a positive and a negative
+@          number, so no overflow
+@   28     ADDS r14 with an RRX, r14 loaded just before: the same, and the sum
+@ All of them again and again, and a block that was red once stays red: on a
+@ console a look at it after a minute has seen each test thousands of times.
 
 	.syntax	unified
 	.cpu	arm7tdmi
@@ -51,7 +57,9 @@ main:
 	ldr	r1, =0x0403			@ mode 3, BG2
 	strh	r1, [r0]
 	msr	cpsr_fc, #SYS
+	mov	r9, #0				@ one bit for each test that was wrong
 
+again:
 	mov	r8, #0				@ tests 0 to 15
 1:	mov	r0, r8, lsl #28
 	msr	cpsr_f, r0
@@ -115,14 +123,39 @@ main:
 	mov	r2, #42
 	bl	report
 
+	mov	r5, #4				@ tests 27 and 28: 5 + 80000002h
+	cmp	r5, r5				@ sets the carry
+	mov	lr, #5
+	cmn	lr, r5, rrx
+	seen	r1
 	mov	r0, #27
+	mov	r2, #8
+	bl	report
+	ldr	r4, =0x03000000
+	mov	r6, #5
+	str	r6, [r4]
+	cmp	r5, r5
+	ldr	lr, [r4]
+	adds	r6, lr, r5, rrx
+	seen	r1
+	ldr	r2, =0x80000007
+	cmp	r6, r2
+	movne	r1, #16
+	mov	r0, #28
+	mov	r2, #8
+	bl	report
+
+	mov	r0, #29
 	ldr	r1, =0x7FFF7FFF
 	bl	block
-1:	b	1b
+	b	again
 
 @ report: r0 = index, r1 = result, r2 = expected
 report:
 	cmp	r1, r2
+	mov	r1, #1
+	orrne	r9, r9, r1, lsl r0
+	tst	r9, r1, lsl r0
 	ldreq	r1, =0x03E003E0			@ green
 	ldrne	r1, =0x001F001F			@ red
 @ block: r0 = index, r1 = colour pair: 8x8 block at x = 8 * index, y = 2

@@ -85,12 +85,14 @@ exec env -i "$D/inst/bin/qemu-mipsel" -fixed-realtime 0 -step-clock 1000 -seed 1
 W
 chmod +x "$D/inst/bin/qemu-mipsel-gate.tmp"
 mv -f "$D/inst/bin/qemu-mipsel-gate.tmp" "$D/inst/bin/qemu-mipsel-gate"
-# the plugin: our file, so -Wall -Wextra -Werror
+# the plugins: our files, so -Wall -Wextra -Werror
 mkdir -p "$D/inst/lib"
-cc -O2 -std=c11 -Wall -Wextra -Werror -shared -fPIC -I"$S/include/qemu" \
-	$(pkg-config --cflags glib-2.0) "$HERE/plugins/icoh.c" \
-	-o "$D/inst/lib/libicoh.so.tmp" $(pkg-config --libs glib-2.0)
-mv -f "$D/inst/lib/libicoh.so.tmp" "$D/inst/lib/libicoh.so"
-echo "qemu-hc15xx: $D/inst/bin/qemu-mipsel, $D/inst/bin/qemu-mipsel-gate, $D/inst/lib/libicoh.so"
+for p in icoh mixup; do
+	cc -O2 -std=c11 -Wall -Wextra -Werror -shared -fPIC -I"$S/include/qemu" \
+		$(pkg-config --cflags glib-2.0) "$HERE/plugins/$p.c" \
+		-o "$D/inst/lib/lib$p.so.tmp" $(pkg-config --libs glib-2.0)
+	mv -f "$D/inst/lib/lib$p.so.tmp" "$D/inst/lib/lib$p.so"
+done
+echo "qemu-hc15xx: $D/inst/bin/qemu-mipsel, $D/inst/bin/qemu-mipsel-gate, $D/inst/lib/libicoh.so, libmixup.so"
 [ "${1:-}" = test ] && exec "$HERE/probe/run.sh"
 exit 0

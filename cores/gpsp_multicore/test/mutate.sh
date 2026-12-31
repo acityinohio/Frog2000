@@ -20,7 +20,7 @@
 #   every one.  Prints per mutation which gate steps caught it:
 #     rows      rows (ROMs, splash-aware) differing from the baseline (step 3)
 #     cpus      ROMs whose hc15xx and 24Kc rows differ (step 4)
-#     forbid    rows with forbidden opcodes (step 5)
+#     forbid    rows with forbidden opcodes or a "mixup" behind ext, ins (step 5)
 #     icoh      rows with new unflushed-code writers (step 6)
 #     r2audit   static check (step 7)
 #   and exits 0 iff the gate failed on all of them.  The name "control" is

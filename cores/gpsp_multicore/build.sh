@@ -72,16 +72,19 @@
 #     0012-frog2000-direct-sound   -DFROGOS_DIRECT_SOUND (on): sampled sound
 #                                     at its full level, and tones that start
 #                                     with volume 0 run (the fork lost both)
-#     0013-frog2000-flag-order     -DFROGOS_FLAG_ORDER (on): MSR CPSR takes
-#                                     the flags apart in an order in which
-#                                     the console's processor does not lose
-#                                     the carry (its fault behind ext)
+#     0013-frog2000-extins-safe    -DFROGOS_EXTINS_SAFE (on): ext and ins
+#                                     only where the console's processor gets
+#                                     the instruction behind them right (MSR
+#                                     CPSR lost the carry, ADDS with RRX the V
+#                                     flag).  With 0003 and without this one
+#                                     tools/audit.sh refuses the frogbench:
+#                                     NOBENCH=1 then
 #   BASELINE=1   $OUT/cores/gpsp_multicore-base.a: frog2k's shipped core
 #                (frog2k patches only, no FROG2000_DEFS); frogbench
 #                frogbench-gpsp_multicore-base.  CHECK=1 (default for
 #                BASELINE) also compares every object with frog2k's own
 #                archive FE/build/mufrog/raw/gpsp-multicore.a when present.
-#   VARIANT=name [DEFS="-D..."] [PATCHES="0001 0003 ..."] [BASE_PATCHES=1]
+#   VARIANT=name [DEFS="-D..."] [PATCHES="0001 0003 0013 ..."] [BASE_PATCHES=1]
 #                experiment build $OUT/cores/gpsp_multicore-<name>.a with the
 #                Frog2000 series (or only the listed patch-name prefixes; or,
 #                with BASE_PATCHES=1, frog2k's patches only) and DEFS
@@ -155,7 +158,7 @@ SYSINC=$TC/mipsel-unknown-linux-uclibc/sysroot/usr/include
 # builds, so this archive is byte-identical to the gpsp_multicore-g8.a that
 # the SF2000 benchmarked (535eb0a5...); without -DFROGOS_MERGE_RUNS (round 4,
 # perf pass 4, appended after it) the archive is still that one.
-FROG2000_DEFS=${FROG2000_DEFS-"-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND -DFROGOS_FLAG_ORDER"}
+FROG2000_DEFS=${FROG2000_DEFS-"-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND -DFROGOS_EXTINS_SAFE"}
 # nog8 DEFS: the defines without -DFROGOS_SMC_BLOCKS (G8=0)
 nog8() { r=; for d in $1; do [ "$d" = -DFROGOS_SMC_BLOCKS ] || r="$r${r:+ }$d"; done; printf '%s' "$r"; }
 if [ "${G9REF:-0}" = 1 ]; then

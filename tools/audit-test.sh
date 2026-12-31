@@ -3,8 +3,8 @@
 #
 # tools/audit-test.sh: does tools/audit.sh see what it should?  Links a small
 # program the way frog2000-init is linked, once as it is, once with ext and
-# ins, once with each forbidden instruction in it, and with ext and ins in
-# places where the console's processor goes wrong and next to such.  Like the generated
+# ins, once with each forbidden instruction in it, and with an ext where the
+# console's processor goes wrong and where it just does not.  Like the generated
 # code of the cores, the instruction is assembled under ".set mips32r2" in a
 # program marked mips32: a disassembler that believes the mark does not
 # know it.
@@ -29,14 +29,9 @@ try FAIL wsbh 'wsbh $2, $3'
 try FAIL rotr 'rotr $2, $3, 5'
 try FAIL rotrv 'rotrv $2, $3, $2'
 try FAIL synci 'synci 0($3)'
-# $8 is the register that these ext and ins can spoil (tools/extins.py)
+# $8 is the register that these ext can spoil
 try FAIL 'ext, 2 behind' 'or $8, $2, $3; nop; ext $2, $3, 0, 9; addu $3, $8, $0'
-try FAIL 'ins, 1 behind' 'or $8, $2, $3; ins $2, $3, 1, 8; sll $3, $8, 1'
-try FAIL 'ext behind a load' 'lw $8, 0($3); nop; nop; nop; nop; ext $2, $3, 0, 9; addu $3, $8, $0'
-try FAIL 'ext before a jump' 'or $8, $2, $3; b 1f; ext $2, $3, 0, 9; nop; 1: addu $3, $8, $0'
 try ok 'ext, 3 behind' 'or $8, $2, $3; nop; nop; ext $2, $3, 0, 9; addu $3, $8, $0'
-try ok 'ext, read later' 'or $8, $2, $3; ext $2, $3, 0, 9; nop; addu $3, $8, $0'
-try ok 'ext, both read' 'or $8, $2, $3; ext $2, $3, 0, 9; addu $3, $8, $2'
-try ok 'ext, other register' 'or $8, $2, $3; ext $2, $3, 0, 11; addu $3, $8, $0'
-try ok 'ext behind a used load' 'lw $8, 0($3); addu $9, $8, $0; nop; nop; ext $2, $3, 0, 9; addu $3, $8, $0'
+# and everything else that decides about ext and ins
+python3 "$HERE/extins-test.py" --mutants || fail=1
 [ $fail = 0 ] && echo "audit-test: PASS" || { echo "audit-test: FAIL"; exit 1; }

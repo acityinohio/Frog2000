@@ -40,7 +40,8 @@
 #   test/gbadrv (same frames; dumps the final frame to OUTDIR/ppm/*.ppm and
 #   reads the gba-tests result line with test/gbatext.py, the smc ROM's
 #   blocks with test/romresult.py; --tc-scan counts instructions the HC15xx
-#   lacks in the emitted code).  The two hashes must agree; a crash (e.g.
+#   lacks in the emitted code, and ext or ins behind which it could mix up a
+#   register).  The two hashes must agree; a crash (e.g.
 #   SIGILL from a forbidden opcode on hc15xx) is recorded as the status.
 #   On hc15xx gbadrv runs under the icoh plugin (tools/qemu-hc15xx/
 #   plugins/icoh.c): JIT code executed without a cacheflush after its last
@@ -51,7 +52,8 @@
 #     1 rom  2 cpu  3 args  4 video_hash  5 audio_hash  6 final_frame
 #     7 result  8 status  9 tc_forbidden  10 icoh  11 icoh_forbidden
 #     12 counts
-#   tc_forbidden: gbadrv --tc-scan count ("-" if the run crashed);
+#   tc_forbidden: gbadrv --tc-scan count, forbidden opcodes and "mixup"
+#   ("-" if the run crashed);
 #   icoh: violation classes WRITER>EXEC:count;... ("none"; "-" on 24Kc or
 #   when the run crashed); icoh_forbidden: forbidden opcodes in cacheflushed
 #   ranges; counts: calls of flush_translation_cache_ram (flush_ram),

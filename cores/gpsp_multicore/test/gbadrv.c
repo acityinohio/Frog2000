@@ -302,90 +302,65 @@ static int tc_kind(uint32_t w)
 	return -1;
 }
 
-/* The registers a word reads (*value: those whose value the fault below can
- * change), and the one it writes. */
-static uint32_t tc_reads(uint32_t w, uint32_t *value, unsigned *writes)
+/* Does a word take the value of register x, and not t as well?  A load or
+ * store does not go wrong in its address, nor an ins in what it puts its bits
+ * into. */
+static bool tc_takes(uint32_t w, unsigned x, unsigned t)
 {
-	unsigned op = w >> 26, fn = w & 63, rs = (w >> 21) & 31, rt = (w >> 16) & 31, rd = (w >> 11) & 31;
-	uint32_t s = 1u << rs, t = 1u << rt, v = 0, other = 0;
-	unsigned d = 0;
-	if (op == 0) {
-		v = fn < 4 ? t : fn == 12 || fn == 13 || fn == 15 || fn == 16 || fn == 18 ? 0 :
-		    fn == 8 || fn == 9 || fn == 17 || fn == 19 ? s : s | t;
-		d = fn == 8 || fn == 12 || fn == 13 || fn == 15 || fn == 17 || fn == 19 ||
-		    (fn >= 24 && fn < 28) || fn >= 0x30 ? 0 : rd;
-	} else if (op == 0x1c) {
-		v = s | t;
-		d = fn == 2 || fn == 0x20 || fn == 0x21 ? rd : 0;
-	} else if (op == 0x1f) {		/* ext, ins: ins also reads what it puts its bits into */
-		v = s;
-		other = fn == 4 ? t : 0;
-		d = rt;
-	} else if (op == 4 || op == 5) {
-		v = s | t;
-	} else if (op == 1 || op == 6 || op == 7) {
-		v = s;
-		d = op == 1 && (rt & 16) ? 31 : 0;
-	} else if (op == 3) {
-		d = 31;
-	} else if (op >= 8 && op < 16) {
-		v = op == 15 ? 0 : s;
-		d = rt;
-	} else if (op >= 0x20 && op < 0x28) {
-		other = s | (op == 0x22 || op == 0x26 ? t : 0);
-		d = rt;
-	} else if (op >= 0x28 && op < 0x30) {
-		v = t;
+	unsigned op = w >> 26, fn = w & 63;
+	uint32_t s = 1u << ((w >> 21) & 31), r = 1u << ((w >> 16) & 31), value = 0, other = 0;
+	if (op == 0)
+		value = fn < 4 ? r : fn == 12 || fn == 13 || fn == 15 || fn == 16 || fn == 18 ? 0 :
+			fn == 8 || fn == 9 || fn == 17 || fn == 19 ? s : s | r;
+	else if (op == 0x1c)
+		value = fn == 0x20 || fn == 0x21 ? s : s | r;
+	else if (op == 4 || op == 5 || op == 20 || op == 21)
+		value = s | r;
+	else if (op == 1 || op == 6 || op == 7 || op == 22 || op == 23 || (op >= 8 && op < 15))
+		value = s;
+	else if (op == 0x1f && (fn == 0 || fn == 4)) {
+		value = s;
+		other = fn == 4 ? r : 0;
+	} else if ((op >= 0x28 && op < 0x2f) || op == 0x38) {
+		value = r;
 		other = s;
-	}
-	*value = v;
-	*writes = d;
-	return v | other;
+	} else if (op >= 0x20)
+		other = s | (op == 0x22 || op == 0x26 ? r : 0);
+	return (value >> x & 1) && !((value | other) >> t & 1);
 }
 
 /* Can the console's processor go wrong behind the ext or ins at p?  The
- * instruction right behind can get its result in place of register X; the
- * rule is in tools/extins.py, which reads finished programs.  Behind a jump
- * that leaves the cache, or goes through a register, any instruction can be
- * the next one.  Backwards the code is only followed in a straight line. */
+ * instruction right behind can get its result in place of register X, if that
+ * one was written just before; the rule is in tools/extins.py, which reads
+ * finished programs.  Here it does not matter what was before: jumps lead into
+ * this code from everywhere, and gpSP needs no such pair.  Behind a jump that
+ * leaves the cache, or goes through a register, any instruction can come. */
 static bool tc_mixup(const uint8_t *base, const uint8_t *p, const uint8_t *hi)
 {
-	uint32_t w, next, value;
 	const uint8_t *to[2] = { p + 4, p + 4 };
-	unsigned t, x, d;
-	bool hit = false, waited = false;
+	uint32_t w, before = 0, next;
 
 	memcpy(&w, p, 4);
-	t = (w >> 16) & 31;
-	x = ((w >> 11) & 30) | (t & 1);
-	if ((w >> 26) != 0x1f || ((w & 63) != 0 && (w & 63) != 4) || !x || x == t || p + 8 > hi)
+	unsigned t = (w >> 16) & 31, x = ((w >> 11) & 30) | (t & 1);
+	if ((w >> 26) != 0x1f || ((w & 63) != 0 && (w & 63) != 4) || !x || x == t)
 		return false;
-	if (p > base) {				/* in a delay slot? */
-		memcpy(&w, p - 4, 4);
-		unsigned op = w >> 26, fn = w & 63;
-		if (op == 2 || op == 3)
-			to[0] = to[1] = (const uint8_t *)(((uintptr_t)p & 0xf0000000u) | (w & 0x3ffffff) << 2);
-		else if (op == 1 || (op >= 4 && op < 8))
-			to[1] = p + (int16_t)w * 4;
-		else if (op == 0 && (fn == 8 || fn == 9))
-			to[0] = NULL;
-	}
+	if (p > base)
+		memcpy(&before, p - 4, 4);
+	unsigned op = before >> 26, fn = before & 63;
+	if (op == 2 || op == 3)			/* in a delay slot */
+		to[0] = to[1] = (const uint8_t *)(((uintptr_t)p & 0xf0000000u) | (before & 0x3ffffff) << 2);
+	else if (op == 1 || (op >= 4 && op < 8))
+		to[1] = p + (int16_t)before * 4;
+	else if (op == 0 && (fn == 8 || fn == 9))
+		to[0] = to[1] = NULL;
+	else if (p + 8 > hi)			/* the next one is not made yet: tc_scan_step() comes again */
+		return false;
 	for (int i = 0; i < 2; i++) {
-		if (to[i] < base || to[i] + 4 > hi) {
-			hit = true;
-			continue;
-		}
+		if (to[i] < base || to[i] + 4 > hi)
+			return true;
 		memcpy(&next, to[i], 4);
-		uint32_t r = tc_reads(next, &value, &d);
-		hit |= (value >> x & 1) && !(r >> t & 1);
-	}
-	for (unsigned far = 1; hit && far <= 64 && p - base >= (ptrdiff_t)far * 4; far++) {
-		memcpy(&w, p - 4 * far, 4);
-		uint32_t r = tc_reads(w, &value, &d);
-		bool load = (w >> 26) >= 0x20 && (w >> 26) < 0x28;
-		if (d == x)
-			return load ? !waited : far <= 2;
-		waited |= r >> x & 1;
+		if (tc_takes(next, x, t))
+			return true;
 	}
 	return false;
 }
