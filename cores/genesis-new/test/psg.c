@@ -30,6 +30,7 @@ static uint32_t fm_asked, fm_when;
 void fm_power(void) { fm_powers++; }
 void fm_write(unsigned port, uint8_t v, uint32_t now) { fm_asked = port << 16 | v; fm_when = now; }
 uint8_t fm_read(unsigned port, uint32_t now) { fm_when = now; return (uint8_t)(0x40 | port); }
+uint32_t fm_same(uint32_t now) { return now + 5; }
 void fm_sample(int32_t out[2])
 {
 	out[0] = fm_gives[0];

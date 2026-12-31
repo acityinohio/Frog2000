@@ -1609,6 +1609,45 @@ static void any_program(void)
 	done("any program: bounds, states");
 }
 
+/* fm_same(): until then each read gives the same, and then another one */
+static void same_reads(void)
+{
+	unsigned r = 1;
+
+	start();
+	for (unsigned i = 0; i < 3000; i++) {
+		uint32_t now, until, far;
+		unsigned was, all = 1;
+
+		r = r * 1103515245 + 12345;
+		w(0, 0x24, 0xe0 | (r >> 16 & 31));
+		w(0, 0x26, 0xfc | (r >> 21 & 3));
+		w(0, 0x27, r >> 24 & 63);
+		run(r >> 8 & 63);
+		if (r >> 14 & 1)
+			w(0, 0x40, 0);
+		now = md.sound_clock + (r >> 4) % MCLK_FM;
+		was = fm_read(0, now);
+		until = fm_same(now);
+		far = until - now;
+		check("it is still to come", far - 1 < 0x8000 * MCLK_FM, 1);
+		if (far > 200 * MCLK_FM)
+			far = 200 * MCLK_FM;
+		while (md.sound_clock + MCLK_FM - now < far) {
+			all &= fm_read(0, md.sound_clock + MCLK_FM - 1) == was;
+			run(1);
+		}
+		all &= fm_read(0, now + far - 1) == was;
+		check("the same until then", all, 1);
+		if (now + far != until)
+			continue;
+		if (md.sound_clock + MCLK_FM == until)
+			run(1);
+		check("and another one then", fm_read(0, until) != was, 1);
+	}
+	done("how long reads stay the same");
+}
+
 int main(void)
 {
 	formulas();
@@ -1623,6 +1662,7 @@ int main(void)
 	third_channel();
 	timer_rules();
 	status();
+	same_reads();
 	way_out();
 	second_chip();
 	any_program();

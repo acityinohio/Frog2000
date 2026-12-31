@@ -93,6 +93,7 @@ uint8_t sound_fm_read(unsigned port, uint32_t now)
 	sound_to(now);
 	return fm_read(port, now);
 }
+uint32_t sound_fm_same(uint32_t now) { return fm_same(now); }
 void sound_fm_reset(uint32_t now)
 {
 	sound_to(now);

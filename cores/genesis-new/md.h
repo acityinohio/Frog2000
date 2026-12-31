@@ -274,6 +274,8 @@ void painter_loaded(void);			/* all may be another: power on, or a state was loa
 void sound_power(void);
 void sound_fm(unsigned port, uint8_t v, uint32_t now);	/* the FM chip: 0 address, 1 data, 2 address of the upper half, 3 data */
 uint8_t sound_fm_read(unsigned port, uint32_t now);
+uint32_t sound_fm_same(uint32_t now);		/* reads give the same as now until this clock (which is not one of them), if
+						 * nobody writes; behind sound_fm_read(..., now) */
 void sound_psg(uint8_t v, uint32_t now);
 void sound_fm_reset(uint32_t now);
 void sound_to(uint32_t clock);			/* md_sound is there up to a clock */
@@ -285,6 +287,7 @@ void fm_power(void);
 /* the FM chip counts samples; now is the exact clock (busy).  Before both sound_to(now) was called */
 void fm_write(unsigned port, uint8_t v, uint32_t now);
 uint8_t fm_read(unsigned port, uint32_t now);
+uint32_t fm_same(uint32_t now);
 void fm_sample(int32_t out[2]);			/* one sample: MCLK_FM.  Full: one channel gives -8192 to 8191 */
 #define SOUND_MOST 1200
 extern int16_t md_sound[SOUND_MOST][2];		/* the sum of left and right, twice; one for each MCLK_FM */

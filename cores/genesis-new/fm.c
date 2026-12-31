@@ -456,6 +456,21 @@ uint8_t fm_read(unsigned port, uint32_t now)
 	return FM.flags | (md_past(now, FM.busy) ? 0 : 0x80);
 }
 
+/* until when it stays so: a flag comes with the sample in which its timer runs over, "busy" goes in between */
+uint32_t fm_same(uint32_t now)
+{
+	unsigned n = 0x8000, k;			/* samples; about half a second is far enough */
+	uint32_t until;
+
+	if ((FM.mode & 5) == 5 && !(FM.flags & 1))
+		n = 0x400u - FM.a_count;
+	k = 16u - FM.sixteenth + 16 * (0xffu - FM.b_count);
+	if ((FM.mode & 10) == 10 && !(FM.flags & 2) && k < n)
+		n = k;
+	until = md.sound_clock + n * MCLK_FM;
+	return !md_past(now, FM.busy) && md_past(until, FM.busy) ? FM.busy : until;
+}
+
 void fm_power(void)
 {
 	if (!power[1])
