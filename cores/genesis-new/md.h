@@ -70,7 +70,7 @@ typedef struct {
 	uint8_t fifo_at, fifo_n;	/* where the next word goes, how many still wait */
 	uint16_t ahead;			/* the word that was read in advance */
 	uint32_t ahead_at;		/* md.clock when that word is there */
-	uint32_t fifo_next;		/* md.clock when the oldest word that waits is written */
+	uint32_t fifo_next;		/* md.clock when the oldest word that waits is written; 0 if none does */
 	uint32_t switched_at;		/* md.clock when the 68000 notices that an interrupt was switched on */
 	uint8_t fill;			/* a fill waits for its value */
 	uint8_t switches;		/* until then: which were on before: 0x20 frame, 0x10 line */
@@ -231,9 +231,19 @@ uint16_t vdp_read(unsigned port);		/* Genesis: 0-1E, words */
 void vdp_write(unsigned port, uint16_t v);	/* moves md.clock on when the 68000 has to wait; not for the PSG */
 unsigned vdp_level(void);			/* the interrupt for the 68000: 0, 4, 6 */
 void vdp_taken(unsigned level);
-uint32_t vdp_stop(void);			/* for a fast version: when the 68000 can next notice something */
-extern uint8_t vdp_news;			/* for a fast version: not 0 when vdp_level() or vdp_stop() may have another answer */
 void vdp_loaded(void);				/* after a state was loaded */
+/* For a fast version, behind vdp_to(md.clock): the next clock at which the 68000 or the Z80 can notice something without
+ * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they have to,
+ * and the frame interrupt is among those clocks, so z80_to() does not need it before.  Both answers, that and the one of
+ * vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back */
+uint32_t vdp_stop(void);
+extern uint8_t vdp_news;
+/* What vdp.c tells the one who draws (below), in the order in which it happens:
+ * - picture_line() for each line once, but for many lines at once if nothing has changed between them: md.vdp.line,
+ *   line_at, next, event and lines_left can be those of another line meanwhile, and md_lines is right with the last line;
+ * - a register if a bit changes that is for the picture (vdp.c: counts), a colour, a word of VSRAM or a single word of VRAM
+ *   if it becomes another one, words that come behind each other in one call, also those that stay the same;
+ * - painter_flags() if a line was drawn since the last time.  md.vdp.over and hit are only looked at behind it */
 
 /* the same chip in the small machines (vdp4.c); it uses the same block, md.vdp */
 void vdp4_power(void);

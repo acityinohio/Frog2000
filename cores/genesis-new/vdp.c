@@ -23,10 +23,11 @@
  * now is found without counting dots: place().
  *
  * How it is made fast.  Nobody calls for each clock or line: vdp_to() is called when something is due for the 68000
- * (vdp_stop()) or when it touches a port, and events() then does all the lines since the last time in one loop.  Words
- * of a DMA are copied in runs.  What is needed all the time is small and lies together; what is rare is marked RARE and
- * lies elsewhere.  A line of code that is not in the cache costs as much as 100 instructions, so short comes before
- * clever.
+ * (vdp_stop()) or when it touches a port, and picture() then does all the lines since the last time at once, not one after
+ * the other.  Words of a DMA are copied in runs.  In most pictures nearly all of the time goes by while code comes into the
+ * cache, because the 68000 has filled it again since the last access: a line of 4 instructions costs as much as 100
+ * instructions.  So short comes before clever; what is needed at each access lies in few lines, and what is not lies apart
+ * (SMALL, RARE).  test/vdp_slow.h is the same chip one step after the other: test/vdp.c lets both run side by side.
  *
  * Written from: facts/vdp.md (the numbers in the comments are its facts), which rests on Sega's manuals and on what
  * Kabuto, Nemesis, Eke, Mask of Destiny and others measured on consoles.
@@ -45,7 +46,7 @@
  * - Fill and copy have their result at once.  Only the flag DMA lasts as long as on the console (14.17).  If the 68000
  *   writes to the memory meanwhile, it is as if the fill was over.
  * - A DMA from the memory of the 68000 waits until the queue is empty.  Then its words follow each other without a
- *   gap, from the first one on (14.16).
+ *   gap, from the first one on (14.16), but none of the last four is written before the last one is fetched.
  * - Interlace: both fields have the same number of lines.  A television needs half a line more; no document says which
  *   field gets it.
  * - V28 or V30 is taken over in the last line before the picture, so that each picture has one end and one frame
@@ -84,7 +85,10 @@ static inline vdp_t *chip(void)
 /* what lies around it */
 #define MD(v) ((md_t *)((uintptr_t)(v) - offsetof(md_t, vdp)))
 
+/* RARE: seldom needed.  SMALL: needed in each picture, but not often.  Both lie apart from the rest and are made short
+ * instead of quick */
 #define RARE __attribute__((noinline, cold))
+#define SMALL __attribute__((noinline, cold))
 #define APART __attribute__((noinline))
 #define SELDOM(x) __builtin_expect(!!(x), 0)
 
@@ -226,7 +230,7 @@ static void follow(void)
 }
 
 /* the clock of the n-th place (1 is the first) after a clock, which is not before the present line: in any line */
-static RARE uint32_t far_place(uint32_t clock, unsigned n, unsigned fetch)
+static SMALL uint32_t far_place(uint32_t clock, unsigned n, unsigned fetch)
 {
 	uint32_t line = v->line_at;
 	unsigned y = v->line, at = clock - line;
@@ -304,8 +308,8 @@ static inline uint32_t way_in(uint32_t clock) { return clock + 4 * (wide() ? 8 :
 
 /* Where most words of the 68000 are written: in a line without a picture, with nothing in the queue.  Behind the sync the
  * accesses follow each other without a gap, and one of 32 is for the memory itself.  This is place(way_in(clock), n, 0)
- * then, for n 1 or 2, from clock SOON of the line on, for SOON_LONG clocks */
-enum { SOON = 676, SOON_LONG = 3328 - SOON };
+ * then, for n 1 or 2, from clock EVEN_FROM of the line on, for EVEN_LONG clocks */
+enum { EVEN_FROM = 676, EVEN_LONG = 3328 - EVEN_FROM };
 static inline unsigned soon(unsigned at, unsigned n, unsigned h40)
 {
 	unsigned i = h40 ? (at - 20) / 16 : (at - 10) / 20;	/* accesses that are just missed */
@@ -525,7 +529,7 @@ static APART void copy(uint16_t *to, const uint16_t *from, unsigned n)
 
 /* n words behind each other in our memory go to where the command says.  All pass through the queue, but only the last four
  * can be found there later */
-static RARE void words_come(const uint16_t *words, unsigned n)
+static SMALL void words_come(const uint16_t *words, unsigned n)
 {
 	vdp_t *const v = chip();
 	const unsigned a = v->addr, at = a >> 1, code = v->code & 15, i = v->fifo_at - 4u;
@@ -555,7 +559,7 @@ static RARE void words_come(const uint16_t *words, unsigned n)
 }
 /* The words of a DMA with these numbers arrive, from included, to not.  What lies behind each other in the program or in
  * the work memory is taken as a run */
-static RARE void dma_words(unsigned from, unsigned to)
+static SMALL void dma_words(unsigned from, unsigned to)
 {
 	unsigned left = to - from, n;
 
@@ -616,7 +620,7 @@ static RARE unsigned dma_events(uint32_t at, uint32_t end, unsigned n, unsigned 
 }
 /* The 68000 waits until the last word is in the queue.  That is when it was fetched, or when the 4th before it was
  * written: that one makes room (14.16) */
-static RARE void dma_from_68000(void)
+static SMALL void dma_from_68000(void)
 {
 	unsigned n = dma_length(), each = (v->code & 15) == VRAM_WRITE ? 2 : 1, done = 0, y;
 	uint32_t asked = md.clock, start, at, end, next;	/* next: when the first of the last four is written; they still wait */
@@ -708,7 +712,7 @@ static RARE void dma_copy(void)
 /* ---------------------------------------------------------------- the ports */
 
 /* A word for the data port that finds the queue full, or for which a fill waits */
-static RARE void data_late(unsigned port, uint16_t w)
+static SMALL void data_late(unsigned port, uint16_t w)
 {
 	if (v->fifo_n == 4) {			/* the 68000 stands until there is room */
 		v->half = 0;
@@ -761,7 +765,7 @@ static const uint8_t counts[19][2] = {
 	{ 0x24, 0x10 }, { 0x40, 0x28 }, { 0x38 }, { 0x3e }, { 0x07 }, { 0x7f }, { 0 }, { 0x3f }, { 0 }, { 0 },
 	{ 0, 0xff }, { 0x04 }, { 0x0f, 0x01 }, { 0 }, { 0 }, { 0 }, { 0x33 }, { 0xff }, { 0xff }
 };
-static RARE void important_register(unsigned r, uint8_t value)
+static SMALL void important_register(unsigned r, uint8_t value)
 {
 	const unsigned other = v->reg[r] ^ value;
 
@@ -788,7 +792,7 @@ static RARE void important_register(unsigned r, uint8_t value)
 typedef uint32_t __attribute__((may_alias)) command_t;
 enum { HALF = 1 << 24 };			/* v->half; the code begins at bit 16 */
 
-static RARE void control(uint16_t w)
+static SMALL void control(uint16_t w)
 {
 	vdp_t *const v = chip();
 	command_t *command = (command_t *)(void *)&v->addr, c = *command;
@@ -847,7 +851,7 @@ static APART uint16_t counters_read(void)
 	}
 	return v->reg[0] & 2 ? v->hv : counters(at, y);
 }
-static RARE uint16_t read_other(unsigned port)
+static SMALL uint16_t read_other(unsigned port)
 {
 	unsigned at = md.clock - v->line_at, k = at >= MCLK_LINE;
 
@@ -880,7 +884,7 @@ uint16_t vdp_read(unsigned port)
 		return read_other(port);
 	return status(clock - v->line_at);
 }
-static RARE void write_late(unsigned port, uint16_t w)
+static SMALL void write_late(unsigned port, uint16_t w)
 {
 	vdp_to(md.clock);
 	vdp_write(port, w);
@@ -920,7 +924,7 @@ void vdp_write(unsigned port, uint16_t w)
 	if (!n) {
 		unsigned at = clock - v->line_at, places_of_word = code == VRAM_WRITE ? 2 : 1;
 
-		v->fifo_next = now.here & NO_PICTURE && at - SOON < SOON_LONG ?
+		v->fifo_next = now.here & NO_PICTURE && at - EVEN_FROM < EVEN_LONG ?
 			       v->line_at + soon(at, places_of_word, now.here & WIDE) :
 			       place(way_in(clock), places_of_word, 0);
 	}
@@ -978,7 +982,7 @@ void vdp_taken(unsigned level)
 /* ---------------------------------------------------------------- what happens when */
 
 /* the frame interrupt.  The line to the Z80 stays up for a line (7.13) */
-static RARE void frame(uint32_t clock)
+static SMALL void frame(uint32_t clock)
 {
 	v->event = LINE;
 	v->next = v->line_at + MCLK_LINE;
@@ -1007,7 +1011,7 @@ static RARE void new_width(unsigned y, unsigned width)
 }
 
 /* what waited in the queue when the scroll was read is not there yet */
-static RARE void scroll_before(unsigned at)
+static SMALL void scroll_before(unsigned at)
 {
 	for (unsigned i = 1; i <= v->fifo_n; i++) {	/* the last one first */
 		const fifo_t *f = &v->fifo[(v->fifo_at - i) & 3];
@@ -1022,7 +1026,10 @@ static RARE void scroll_before(unsigned at)
 static inline void picture_lines(unsigned y, unsigned n, const uint16_t *scroll, unsigned entries)
 {
 	for (; n; n--, y++) {
-		memmove(v->scroll, &scroll[2 * (y & entries)], sizeof(v->scroll));
+		const uint16_t *entry = &scroll[2 * (y & entries)];
+
+		v->scroll[0] = entry[0];
+		v->scroll[1] = entry[1];
 		picture_line(y);
 	}
 }
@@ -1036,7 +1043,7 @@ static inline void picture_lines(unsigned y, unsigned n, const uint16_t *scroll,
  *		last places before this one nothing of such a routine can come.  Without DISP the old one stays.
  * LEFT_EDGE	the line is drawn.
  * FRAME	frame() */
-static RARE void picture(uint32_t clock)
+static SMALL void picture(uint32_t clock)
 {
 	vdp_t *const v = chip();
 	const unsigned w = wide(), width = 256 + 64 * w, was = v->event;
@@ -1106,21 +1113,17 @@ static RARE void picture(uint32_t clock)
 				picture_lines((unsigned)from, (unsigned)(to - from), v->scroll, 0);
 		}
 	}
-	if (v->event != LEFT_EDGE) {
-		if (from >= to)
-			return;
-		y = to - 1;
-	}
-	if (v->reg[1] & 0x40) {
+	if (v->event == LEFT_EDGE && v->reg[1] & 0x40) {
 		scroll += 2 * ((unsigned)y & entries);
-		memcpy(v->scroll, scroll, sizeof(v->scroll));
+		v->scroll[0] = scroll[0];
+		v->scroll[1] = scroll[1];
 		if (SELDOM(v->fifo_n))
 			scroll_before((unsigned)(scroll - md.vram));
 	}
 }
 /* All that happens up to a clock, and something does.  Lines without a picture have only their beginning, and below the last
  * of them comes the first one of the next picture.  While something waits in the queue it goes from one event to the next */
-static RARE void go_on(uint32_t clock)
+static SMALL void go_on(uint32_t clock)
 {
 	vdp_t *const v = chip();
 
@@ -1204,7 +1207,7 @@ static uint32_t next_event(void)
 	}
 	return stop;
 }
-static RARE uint32_t next_stop(void)
+static SMALL uint32_t next_stop(void)
 {
 	uint32_t stop = next_event();
 
@@ -1261,6 +1264,8 @@ RARE void vdp_loaded(void)
 		v->event = LINE;
 	if (v->event == LINE)
 		v->next = v->line_at + MCLK_LINE;
+	v->hint = !!v->hint, v->vint = !!v->vint, v->field = !!v->field;
+	v->over = !!v->over, v->hit = !!v->hit, v->half = !!v->half;
 	v->fifo_at &= 3;
 	for (unsigned i = 0; i < 4; i++)
 		v->fifo[i].places = v->fifo[i].places == 2 ? 2 : 1;

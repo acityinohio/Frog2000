@@ -16,7 +16,7 @@ CC=${CC:-gcc}; ONLY=${2:-}; export HERE T CC LRINC
 cat > "$T/one.sh" <<'X'
 part=$1 name=$2 file=$3 change=$4
 d=$T/$part-$name; mkdir -p "$d/test"
-cp "$HERE"/*.c "$HERE"/*.h "$d"; cp "$HERE/test/$part.c" "$d/test"
+cp "$HERE"/*.c "$HERE"/*.h "$d"; cp "$HERE/test/$part"*.[ch] "$d/test"
 sed -i "$change" "$d/$file"
 if cmp -s "$d/$file" "$HERE/$file"; then echo "$part $name: THE MISTAKE WAS NOT MADE"; rm -r "$d"; exit; fi
 if ! $CC -std=gnu11 -O1 -w -I"$d" -I"$LRINC" -o "$d/t" "$d/test/$part.c" -lm 2> /dev/null; then echo "$part $name: DOES NOT BUILD"; rm -r "$d"; exit; fi
