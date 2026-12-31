@@ -996,9 +996,9 @@ static int begin(void)
 
 	/* the size of the RAM is in the longer header (Fullsnes); without one it is 32 KiB, but Star Fox 2 needs 64 */
 	cart.sram_size = h[0x1a] == 0x33 && h[-3] > 2 && h[-3] < 8 ? 1024u << h[-3] : memcmp(h, "STAR FOX 2", 10) ? 0x8000 : 0x10000;
-	/* Only Star Fox, called Starwing in Europe, is not as on a Super NES, and on purpose: its chip is eight times as fast.  The
-	 * owner of this project knows the game from the present core, where the chip takes no time, and wants it as quick as there.
-	 * README.md has the numbers.  The two spaces keep out Star Fox 2, which is another game */
+	/* Only Star Fox, called Starwing in Europe, is not as on a Super NES, and on purpose: its chip is eight times as fast.  In
+	 * the present core the chip takes no time, and the owner of this project decided for that pace.  README.md has the numbers.
+	 * The two spaces keep out Star Fox 2, which is another game */
 	brisk = memcmp(h, "STAR FOX  ", 10) && memcmp(h, "STARWING  ", 10) && memcmp(h, "STAR WING ", 10) ? 0 : 3;
 	fast_begin();
 	return 1;

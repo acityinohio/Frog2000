@@ -186,8 +186,8 @@ In all 45 this core is faster than the present one now. It is closest between th
 | Super Metroid, while it loads sounds | 5.9 (8.0) | 9.5 (12.1) |
 | Super Metroid, the landing | 6.3 (7.2) | 10.3 (12.3) |
 | Earthworm Jim 2, a level | 6.8 (9.7) | 9.0 (10.9) |
-| Star Fox, a level over a city | 6.8 (13.6) | 11.1 (18.2) |
-| Star Fox, the training | 6.8 (12.6) | 10.4 (15.8) |
+| Star Fox, a level over a city, its chip as in the original | 6.8 (13.6) | 11.1 (18.2) |
+| Star Fox, the training, the same | 6.8 (12.6) | 10.4 (15.8) |
 | Mortal Kombat 3, a fight | 7.2 (10.4) | 12.6 (15.5) |
 | Super Mario RPG, Bowser's Keep, a jump | 7.4 (10.7) | 12.4 (15.4) |
 | Super Mario RPG, Bowser's Keep | 8.2 (10.9) | 12.4 (14.7) |
@@ -410,7 +410,7 @@ The Super FX is a processor of its own that also draws dots. Its programs are in
 
 **Time.** A job of the chip takes as long as in the descriptions, while the 65816 goes on beside it. To the core this is work in one piece: the chip runs ahead of the 65816, for about 64 lines (at most 112, in a program that hardly ever jumps), and then waits until the machine has come to the same clock. In between nobody can see what it did: the 65816 has neither memory while the chip runs, and only asks whether it is done. If the 65816 takes a memory away in the middle of the work, which Star Fox does in every picture, the chip begins as much later again as it was ahead.
 
-**Star Fox is quicker than on a Super NES, and on purpose.** Its chip works eight times as fast as the real one. The owner of this project knows the game from the present core, where a job of the chip takes no time, played it here at the original's speed, and wished for the pace of the present core. So `begin()` in `chips/fx.c` looks at the name in the cartridge (Star Fox, and Starwing, as it is called in Europe); there is nothing to choose. All other games have the chip as it is described, Star Fox 2 and Yoshi's Island, too. A quicker chip does not make the game run faster by itself: it shows more new pictures in a second, and with them everything in it moves on faster. The game's own count of new pictures, in 300 pictures of the console:
+**Star Fox is quicker than on a Super NES, and on purpose.** Its chip works eight times as fast as the real one. In the present core a job of the chip takes no time, and that is the pace the game has had here. Beside it the original's speed felt slow on a console, so the owner of this project decided for the pace of the present core. So `begin()` in `chips/fx.c` looks at the name in the cartridge (Star Fox, and Starwing, as it is called in Europe); there is nothing to choose. All other games have the chip as it is described, Star Fox 2 and Yoshi's Island, too. A quicker chip does not make the game run faster by itself: it shows more new pictures in a second, and with them everything in it moves on faster. The game's own count of new pictures, in 300 pictures of the console:
 
 | | chip as in the original | eight times as fast | present core |
 |---|--:|--:|--:|
