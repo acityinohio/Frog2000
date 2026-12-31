@@ -3,7 +3,7 @@
 """tools/extins-test.py [--mutants] [--random=N] [--seed=N]: does tools/extins.py find the places where the console's processor
 can go wrong, and only them?
 
-  - a list of small pieces of code, in some of which it can;
+  - a list of small pieces of code, in some of which it can, and one finished program with tables and pointers;
   - N random functions (1000 if not given).  explore() below goes every way through each of them and does what the rule at the
     top of extins.py says; extins.py must name every place that it finds.  It may name more: it does not know what a caller
     has in $1 to $7;
@@ -51,6 +51,9 @@ CASES = [
     ("read by multu", 8, W + E + "multu $4, $8"),
     ("read by clz", 8, W + E + "clz $2, $8"),
     ("read by movn", 8, W + E + "movn $2, $8, $7"),
+    ("kept by movn", 8, W + E + "movn $8, $6, $7"),
+    ("mixed in by lwr", 8, "lwl $8, 3($5); " + E + "lwr $8, 0($5)"),
+    ("rdhwr reads nothing", 0, W + E + "rdhwr $8, $29"),
     ("read by bne", 8, W + E + "bne $8, $0, 1f; nop; 1: nop"),
     ("read by blez", 8, W + E + "blez $8, 1f; nop; 1: nop"),
     ("read by jr", 8, W + E + "jr $8"),
@@ -80,7 +83,38 @@ CASES = [
     ("behind a call, used", 0, "bal 1f; nop; addu $9, $16, $0; nop; nop; ext $2, $4, 0, 17; addu $3, $16, $0; 1: jr $31; nop"),
     ("an argument", 4, "ext $2, $6, 0, 5; addu $3, $4, $0"),
     ("a register that belongs to the caller", 0, "ext $2, $4, 0, 17; addu $3, $16, $0"),
+    ("the return address", 31, "ins $5, $5, 16, 16; jr $31; sw $5, 0($4)"),
+    ("behind a call that may be left out", 8, "bgezal $4, 1f; nop; " + E + R + "nop; 1: jr $31; nop"),
+    ("behind a call that puts $31 elsewhere", 8, "jalr $4, $25; nop; " + E + R),
+    ("in a slot that is the target of a jump", 8,
+     "beq $4, $0, 2f; nop; b 3f; 1: " + E + R + "jr $31; move $2, $3; 2: b 1b; " + W + "3: jr $31; nop"),
+    ("behind a slot that is the target of a jump", 8, "beq $4, $0, 2f; nop; b 3f; 1: " + W + E + R + "2: b 1b; nop; 3: jr $31; nop"),
 ]
+
+# a finished program: nobody is seen to come to t1, p1 and g1 from the places before t0, p0 and g0
+PROGRAM = """
+    .set noreorder; .set noat; .set mips32r2
+    .globl __start; .globl f
+    .text
+__start: lw $25, %got(f)($28); jr $25; nop
+f:  jr $5; lw $8, 0($4)
+    addu $9, $8, $0; nop; nop
+t1: ext $2, $3, 0, 9; addu $3, $8, $0; jr $5; nop
+    addu $9, $8, $0; nop; nop
+g1: ext $2, $3, 0, 9; addu $3, $8, $0; jr $5; nop
+    addu $9, $8, $0; nop; nop
+n1: ext $2, $3, 0, 9; addu $3, $8, $0; jr $31; nop
+    b 1f
+p1: ext $2, $3, 0, 9
+    addu $3, $8, $0
+1:  jr $31; nop
+    .section .rodata
+    .word t1
+    .gpword g1
+    .data
+    .word p1
+"""
+PROGRAM_PLACES = ["g1", "p1", "t1"]
 
 # (what, the text in extins.py, the text in its place)
 MUTANTS = [
@@ -89,10 +123,16 @@ MUTANTS = [
     ("the end of one way ends the search", '                return "from outside"\n', '                return "from outside"\n'
      '            if not before:\n                return ""\n'),
     ("a call leaves nothing", "if call:", "if False:"),
-    ("no arguments", "if x < 8 and", "if False and"),
+    ("only jal and bal are calls", "if j and writes(w):", "if j and not j[1] and writes(w) == 31:"),
+    ("no arguments", "if (x < 8 or x == 31) and", "if x == 31 and"),
+    ("no return address", "if (x < 8 or x == 31) and", "if x < 8 and"),
+    ("no way out of a slot but the jump", "if j and (slot in self.back or slot in self.entry) and slot not in r:", "if False:"),
+    ("no way behind a slot but the jump", "also = j[1] or p in self.back or p in self.entry", "also = j[1]"),
     ("loads only 8 back", "FAR = 64", "FAR = 8"),
     ("a load is like the others", "if not waited if load else far <= 2:", "if far <= 2:"),
-    ("a used load counts", "waited = waited or x in waits(w)", "pass"),
+    ("a used load counts", "waited = waited or x in reads(w)", "pass"),
+    ("movn keeps nothing", "x not in value(v) | keeps(v)", "x not in value(v)"),
+    ("rdhwr reads", "return {rt} if fn == 0x20 else set()", "return {rt}"),
     ("written 3 before", "else far <= 2:", "else far <= 3:"),
     ("written 1 before only", "else far <= 2:", "else far <= 1:"),
     ("no stores", "return {rt} if 0x28 <= op < 0x2f or op == 0x38 else set()", "return set()"),
@@ -100,13 +140,15 @@ MUTANTS = [
     ("no bne, no mul", "if op in (4, 5, 20, 21, 0x1c):", "if op in (99,):"),
     ("ext and ins read nothing", "or op == 0x1f and fn in (0, 4):", ":"),
     ("jr leads to nothing", "v = self.word.get(q) if q else None", "v = self.word.get(q) if q else 0"),
-    ("a jump is always taken", "+ ([(n, a + 4)] if j[1] else [])", ""),
+    ("a jump is always taken", "also = j[1] or", "also ="),
     ("X without the bit of T", "x = (m & 30) | (t & 1)", "x = m & 30"),
     ("X is M", "x = (m & 30) | (t & 1)", "x = m"),
     ("both read is wrong, too", "or t in reads(v)):", "):"),
-    ("movn reads what it writes", "t in reads(v)", "t in waits(v)"),
-    ("beql runs its slot", "r.append(jump_at if j and skips else (n, a - 4))", "r.append((n, a - 4))"),
+    ("movn reads what it writes", "t in reads(v)", "t in reads(v) | keeps(v)"),
+    ("beql runs its slot", "r.append(jump_at if j and skips else slot)", "r.append(slot)"),
     ("traps are jumps", "if op == 1 and not rt & 12 or", "if op == 1 or"),
+    ("no tables", "for v, in struct.iter_unpack", "for v, in () and struct.iter_unpack"),
+    ("tables count from 0", "for s in parts if names[s[0]:s[0] + 5] == b\".got\\0\"}", "for s in parts if False}"),
 ]
 
 
@@ -121,6 +163,17 @@ def assemble(functions):
         subprocess.run([GCC, "-march=mips32", "-msoft-float", "-mabi=32", "-mno-abicalls", "-c", d + "/t.s", "-o", d + "/t.o"], check=True)
         with open(d + "/t.o", "rb") as g:
             return g.read()
+
+
+def link():
+    """the finished PROGRAM, and where its places are"""
+    with tempfile.TemporaryDirectory() as d:
+        with open(d + "/t.s", "w") as g:
+            g.write(PROGRAM)
+        subprocess.run([GCC, "-march=mips32", "-msoft-float", "-mabi=32", "-fPIC", "-nostdlib", "-static", d + "/t.s", "-o", d + "/t"], check=True)
+        names = subprocess.run([GCC[:-3] + "nm", d + "/t"], check=True, capture_output=True, text=True).stdout
+        with open(d + "/t", "rb") as g:
+            return g.read(), {int(x[0], 16): x[2] for x in map(str.split, names.splitlines()) if len(x) == 3}
 
 
 def tool(change=("", "")):
@@ -151,6 +204,9 @@ def named(m, data, n):
 REG = (8, 9, 10, 11, 2, 3, 4)
 
 
+KEPT = -1                               # the register behind it is kept or mixed in: that goes wrong, but does not help
+
+
 def plain(rnd):
     """(text, the values it takes, what else it reads, what it writes, is it a load, (T, X) of an ext or ins)"""
     k, a, b, d = rnd.random(), rnd.choice(REG), rnd.choice(REG), rnd.choice(REG)
@@ -171,7 +227,7 @@ def plain(rnd):
     if k < .62:
         return "multu $%d, $%d" % (a, b), (a, b), (), 0, False, None
     if k < .65:
-        return "lwl $%d, 3($5)" % d, (), (5, d), d, True, None
+        return "lwl $%d, 3($5)" % d, (KEPT, d), (5,), d, True, None
     t, m = rnd.choice((2, 3, 9, 10)), rnd.choice((8, 9, 10, 2, 3))
     name, other = ("ext", ()) if k < .9 else ("ins", (t,))
     return "%s $%d, $%d, 0, %d" % (name, t, a, m + 1), (a,), other, t, False, (t, m & 30 | t & 1)
@@ -182,14 +238,16 @@ def function(rnd):
     f = []
     while len(f) < rnd.randint(5, 14):
         k = rnd.random()
-        if k < .42:
-            f.append([rnd.choice(("beq", "beq", "beq", "beql")), rnd.choice(REG), rnd.choice(REG), 0] if k < .35 else ["b", 0, 0, 0])
+        if k < .46:
+            f.append([rnd.choice(("beq", "beq", "beq", "beql")), rnd.choice(REG), rnd.choice(REG), 0] if k < .33 else
+                     ["b", 0, 0, 0] if k < .4 else [rnd.choice(("bal", "bgezal")), rnd.choice(REG), 0, 0] if k < .44 else ["jr", 0, 0, 0])
         f.append(plain(rnd))
-    free = [i for i in range(len(f)) if not (i and isinstance(f[i - 1], list))]
+    slots = rnd.random() < .5                           # can a jump lead into a delay slot?
+    free = [i for i in range(len(f)) if slots or not (i and isinstance(f[i - 1], list))]
     for x in f:
         if isinstance(x, list):
             x[3] = rnd.choice(free)
-    return f + [["jr"], ("nop", (), (), 0, False, None)]
+    return f + [["jr", 0, 0, 0], ("nop", (), (), 0, False, None)]
 
 
 def text(f):
@@ -202,27 +260,32 @@ def text(f):
             r[-1] += "jr $31"
         else:
             to = "%d%d%d%s" % (1, x[3] // 10, x[3] % 10, "b" if x[3] <= i else "f")
-            r[-1] += "b " + to if x[0] == "b" else "%s $%d, $%d, %s" % (x[0], x[1], x[2], to)
+            r[-1] += "%s %s" % (x[0], to) if x[0] in ("b", "bal") else \
+                "bgezal $%d, %s" % (x[1], to) if x[0] == "bgezal" else "%s $%d, $%d, %s" % (x[0], x[1], x[2], to)
     return "; ".join(r)
 
 
 def explore(f):
     """the ext and ins behind which a register can go wrong: every way through f, one instruction after the other"""
     wrong, seen = set(), set()
-    todo = [(0, None, (0, 0), frozenset(), None)]       # place, where the jump before leads, the last two written, loads on their way, the ext before
+    # place, where the jump before leads, the last two written, loads on their way, the ext before, where jr $31 leads
+    todo = [(0, None, (0, 0), frozenset(), None, -1)]
     while todo:
         s = todo.pop()
         if s in seen:
             continue
         seen.add(s)
-        at, to, near, loads, ext = s
+        at, to, near, loads, ext, back = s
         x = f[at]
         jump = isinstance(x, list)
         if jump:
-            value, other, d, load, field = {"jr": (31,), "b": ()}.get(x[0], tuple(x[1:3])), (), 0, False, None
+            call = x[0] in ("bal", "bgezal")
+            value = {"jr": (31,), "b": (), "bal": (), "bgezal": (x[1],)}.get(x[0], tuple(x[1:3]))
+            other, d, load, field = (), 31 if call else 0, False, None
+            leads, back = back if x[0] == "jr" else x[3], at + 2 if call else back
         else:
             _, value, other, d, load, field = x
-        if ext and ext[2] in value and ext[1] not in value and ext[1] not in other:
+        if ext and ext[2] in value and (ext[1] not in value or value[0] == KEPT) and ext[1] not in other:
             wrong.add(ext[0])
         ext = None
         if field and field[1] not in (0, field[0]) and (field[1] in near or field[1] in loads):
@@ -231,15 +294,13 @@ def explore(f):
         loads = loads - set(value) - set(other) - {d} | ({d} if load else set())
         if not jump:
             if to != -1:
-                todo.append((at + 1 if to is None else to, None, near, loads, ext))
-        elif x[0] == "jr":
-            todo.append((at + 1, -1, near, loads, ext))
+                todo.append((at + 1 if to is None else to, None, near, loads, ext, back))
         else:
-            todo.append((at + 1, x[3], near, loads, ext))
+            todo.append((at + 1, leads, near, loads, ext, back))
             if x[0] == "beql" and x[1] != x[2]:
-                todo.append((at + 2, None, near, loads, None))
-            elif x[0] == "beq" and x[1] != x[2]:
-                todo.append((at + 1, at + 2, near, loads, ext))
+                todo.append((at + 2, None, near, loads, None, back))
+            elif x[0] == "beq" and x[1] != x[2] or x[0] == "bgezal":
+                todo.append((at + 1, at + 2, near, loads, ext, back))
     return wrong
 
 
@@ -254,13 +315,16 @@ def main(args):
             sys.exit(__doc__)
     data = assemble([c[2] for c in CASES])
 
+    program, names = link()
+
     def differ(m):
         got = named(m, data, len(CASES))
-        return ["%s: %s, not %s" % (name, " and ".join("$%d" % x for x in g.values()) or "nothing", "$%d" % want if want else "nothing")
+        there = sorted(names.get(a, "%x" % a) for a, _, _, _, _ in m.Code(program).places()[0])
+        return ([] if there == PROGRAM_PLACES else ["the program: %s, not %s" % (" ".join(there) or "nothing", " ".join(PROGRAM_PLACES))]) + ["%s: %s, not %s" % (name, " and ".join("$%d" % x for x in g.values()) or "nothing", "$%d" % want if want else "nothing")
                 for (name, want, _), g in zip(CASES, got) if set(g.values()) != ({want} if want else set())]
 
     bad = differ(tool())
-    print("\n".join("FAIL " + b for b in bad) or "ok   %d pieces of code" % len(CASES))
+    print("\n".join("FAIL " + b for b in bad) or "ok   %d pieces of code and a program" % len(CASES))
 
     rnd = random.Random(seed)
     functions = [function(rnd) for _ in range(n)]

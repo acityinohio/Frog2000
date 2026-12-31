@@ -35,7 +35,7 @@ Neither stock model can validate code generated for the HC15xx: `4Km` rejects ex
 - `plugins/icoh.c` is a TCG plugin that checks JIT code against the HC15xx cache rules. qemu-user is coherent for self-modifying code and its `cacheflush` does nothing; the device has separate write-back L1 caches.
   - Every store marks its words written; `cacheflush` (syscall 4147) clears the 32-byte lines it covers.
   - Translating a still-marked word is a violation, attributed to the pc of the last store to it.
-  - It decodes every flushed range and counts words the HC15xx cannot execute (`forbidden_flushed`).
+  - It decodes every flushed range and counts words the HC15xx cannot execute (`forbidden_flushed`), and each `ext` and `ins` behind which it could mix up a register (kind `mixup`; it does not ask when that one was written, and it leaves out the program's own code, which `tools/extins.py` reads).
   - `count=NAME:ADDR` (repeatable) counts executions of an address, for example a flush function's entry point.
   - See the file's header for arguments and output.
 - `plugins/mixup.c` is a TCG plugin that applies the rule of the fault behind `ext` and `ins` to the instructions one after the other as they run, over jumps and calls, also in code that the program has made. It names each place that could go wrong, once. It runs on `24Kc` too.
@@ -52,9 +52,9 @@ Neither stock model can validate code generated for the HC15xx: `4Km` rejects ex
   1. `probe/probe.c` with `probe/insns.S` runs each instruction under a SIGILL handler and checks trap or result on `hc15xx`, `24Kc` and `4Km`.
   2. `tools/qemu-hc15xx/probe/rotr_t.S` must print `00123456` on hc15xx (rotr acts as srl) and `78123456` on 24Kc.
   3. `tools/qemu-hc15xx/probe/seqs_test.c` with `seqs_asm.S` runs the HC15xx idioms (ext/ins sequences that replace wsbh/rotr/seb). It must report 0 mismatches on hc15xx and trap on 4Km.
-  4. `probe/mixup.c`: an instruction behind `ext` or `ins`, in 24 ways. `hc15xx` goes wrong in the 12 in which it should (`+`), `24Kc` in none; `libmixup.so` names these and the 3 behind a jump (`*`), which the model does not make.
+  4. `probe/mixup.c`: an instruction behind `ext` or `ins`, in 36 ways. `hc15xx` goes wrong in the 15 in which it should (`+`), `24Kc` in none. `libmixup.so` names these, the 5 with a jump (`*`), which the model does not make, and 2 that nobody has measured (`?`), each with its register and how long before it was written; no other.
   5. `probe/clock.c`: `-fixed-realtime 0` and `QEMU_FIXED_REALTIME` pin the realtime clocks and leave `CLOCK_MONOTONIC` running; `-step-clock` and `QEMU_STEP_CLOCK` make a 2 ms wait take exactly 2 ms / NS reads; without them the host clocks are seen; `qemu-mipsel-gate` pins 0 and steps 1000 ns.
-  6. `probe/jit.c` under icoh: flushed JIT code gives no violation; unflushed or patched-in-place code gives violations attributed to the writing store; a flushed, never executed `seb` counts as `forbidden_flushed=1`; `count=` counts calls exactly.
+  6. `probe/jit.c` under icoh: flushed JIT code gives no violation; unflushed or patched-in-place code gives violations attributed to the writing store; a flushed, never executed `seb` counts as `forbidden_flushed=1`, and so does an `ext` with an instruction behind it that could get a wrong register; `count=` counts calls exactly.
 
 ## Use
 
@@ -74,7 +74,8 @@ The stock models remain available in the same binary: `-cpu 24Kc` and `-cpu 4Km`
 ## Limits
 
 - Only the instruction set is modelled. Apart from PRId, the CP0 values are the 4Km's. Timing and the HC15xx's real `rdhwr` emulation path are not modelled. Caches are only checked by rule (icoh): a missing or short `cacheflush` is reported, but stale code is not actually executed, so the effect on the guest is not reproduced.
-- The fault behind `ext` and `ins` is only made inside a translation block. What was written or loaded before the jump into the block does not count, and an `ext` or `ins` that is the last of its block (in a delay slot, at the end of a page) does no harm. So a comparison of `hc15xx` with `24Kc` does not show that a program is safe. `tools/extins.py` (finished programs, over jumps and calls too), `libmixup.so` (what runs) and gpSP's `--tc-scan` (the code it makes) do that.
+- The fault behind `ext` and `ins` is only made inside a translation block. What was written or loaded before the jump into the block does not count, and an `ext` or `ins` that is the last of its block (in a delay slot, at the end of a page) does no harm. So a comparison of `hc15xx` with `24Kc` does not show that a program is safe. `tools/extins.py` (finished programs, over jumps and calls too), `libmixup.so` (what runs) and `libicoh.so` (made code) do that.
+- `movz`, `movn`, `lwl` and `lwr` keep or mix in what stood in the register that they write. Whether that can go wrong was not measured: the model does it right, the three searches count it as wrong.
 - icoh attributes each violation to the last store before the translation. qemu translates a block once and may keep it, so a second rewrite of the same code without a flush is seen only if qemu retranslates it (it does after any write to the page).
 - Behaviour that only appears in kernel mode is not covered, because this is qemu-user.
-- The table's HC15xx column comes from the Frog2000 design (docs/design.md §7.2 G3). The "rotr acts as srl" row follows from R1 decoding. The model reproduces that behaviour, but it was not re-measured on a device here.
+- The table's HC15xx column comes from the Frog2000 design (docs/design.md §7.2 G3), but for the instruction right behind `ext` and `ins`, which was measured on a console (issue 128). The "rotr acts as srl" row follows from R1 decoding. The model reproduces that behaviour, but it was not re-measured on a device here.

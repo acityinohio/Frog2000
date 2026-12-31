@@ -11,14 +11,17 @@ The address of a load or store and the register that an ins puts its bits into w
 console (issue 128: 25,920 combinations, and random pieces of code).  QEMU does not do it; tools/qemu-hc15xx does.
 
 This follows the code backwards from each ins and ext, over the jumps that lead there, and forwards over the one it stands
-behind.  Where it cannot know, it says "wrong", but for one case:
-  - behind a jump through a register any instruction can come, and behind a call every register can be on its way;
-  - where nobody is seen to come from, as at the start of a function, $1 to $7 can be on their way (arguments).  The others
-    count as written long ago.  That is not certain: it can be a place that a table of jumps leads to;
-  - a load counts for 64 instructions, longer than a miss of the cache takes;
-  - that the ins or ext itself reads X does not count as waiting, and neither does the destination of movz, movn, clz and clo
-    as reading T: too little of that was measured.
-Made for finished programs.  In an object (.o) the jumps are not filled in yet, so there it sees less.
+behind.  Where it cannot know, or where nothing was measured, it says "wrong":
+  - behind a jump through a register any instruction can come;
+  - behind a call, and at a place that a table of jumps or a pointer in the data leads to, every register can be on its way;
+  - that the ins or ext itself reads X does not count as waiting;
+  - movz, movn, lwl and lwr keep or mix in what stood in the register that they write: that goes wrong if it is X, and does
+    not help if it is T.
+But for two cases, in which it says "right" and that is not certain:
+  - where nobody is seen to come from, as at the start of a function, only $1 to $7 (arguments) and $31 (the call has just
+    written it) can be on their way.  The others count as written long ago;
+  - a load counts for 64 instructions, longer than a miss of the cache takes.
+Made for finished programs.  In an object (.o) jumps and tables are not filled in yet, so there it sees less.
 
 One line for each place; with -v a line for each file.  Exit 0: none.  1: some.  2: a file that is no MIPS program, or has no
 code.
@@ -37,7 +40,7 @@ def fields(w):
 
 
 def value(w):
-    """the registers whose value an instruction takes in the way that can go wrong"""
+    """the registers that an instruction calculates with, stores or jumps by: they can go wrong"""
     op, rs, rt, _, fn = fields(w)
     if op == 0:
         if fn < 4:
@@ -50,25 +53,25 @@ def value(w):
     if op in (4, 5, 20, 21, 0x1c):
         return {rs, rt}
     if op == 0x1f:
-        return {rt}
+        return {rt} if fn == 0x20 else set()
     return {rt} if 0x28 <= op < 0x2f or op == 0x38 else set()
 
 
 def reads(w):
-    """all registers an instruction reads, its address and what an ins puts its bits into too"""
+    """these, its address, and what an ins puts its bits into: if T is one of them, nothing goes wrong"""
     op, rs, rt, _, fn = fields(w)
     r = value(w)
     if op >= 0x20 or op == 0x1f and fn == 4:
         r = r | {rs}
-    if op in (0x22, 0x26) or op == 0x1f and fn == 4:
+    if op == 0x1f and fn == 4:
         r = r | {rt}
     return r
 
 
-def waits(w):
-    """all registers an instruction waits for"""
-    op, _, _, rd, fn = fields(w)
-    return reads(w) | ({rd} if op == 0 and fn in (10, 11) else set())
+def keeps(w):
+    """the register of which movz, movn, lwl and lwr keep what stood there"""
+    op, _, rt, rd, fn = fields(w)
+    return {rd} if op == 0 and fn in (10, 11) else {rt} if op in (0x22, 0x26) else set()
 
 
 def writes(w):
@@ -111,7 +114,14 @@ class Code:
         self.word = {}
         self.open = set()               # jumps whose target the linker still fills in
         self.back = {}                  # place -> the delay slots before it, by a jump
+        self.entry = set()              # places that the data name: tables of jumps, pointers to functions
         one = kind != 1                 # not an object: one address is one place
+        if one and parts:
+            names = data[parts[struct.unpack_from("<H", data, 50)[0]][4]:]
+            bases = {0} | {s[3] + 0x7ff0 for s in parts if names[s[0]:s[0] + 5] == b".got\0"}          # tables count from $gp
+            for s in parts:
+                if s[1] not in (0, 8) and s[2] & 6 == 2:             # in memory, no code, not all zeros
+                    self.entry |= {(0, v + g & 0xffffffff) for v, in struct.iter_unpack("<I", data[s[4]:s[4] + (s[5] & ~3)]) for g in bases}
         for n, s in enumerate(parts):
             if s[1] == 1 and s[2] & 4:
                 for i, w in enumerate(struct.unpack_from("<%dI" % (s[5] // 4), data, s[4])):
@@ -136,20 +146,23 @@ class Code:
         j = jump(a - 4, self.word[before]) if before in self.word else None
         if j is None:
             return [(n, a + 4)]
-        return [t if t is None else (n, t) for t in self.targets(before)] + ([(n, a + 4)] if j[1] else [])
+        also = j[1] or p in self.back or p in self.entry            # not taken, or a jump leads into the delay slot
+        return [t if t is None else (n, t) for t in self.targets(before)] + ([(n, a + 4)] if also else [])
 
     def before(self, p):
         """the places that can run right before p, and whether p stands behind a call"""
         n, a = p
         r = list(self.back.get(p, ()))
-        jump_at = (n, a - 8)
+        jump_at, slot = (n, a - 8), (n, a - 4)
         w = self.word.get(jump_at, 0)
         j = jump(a - 8, w)
-        if j and not j[1] and writes(w) == 31:
+        if j and writes(w):
             return r, True
-        if (n, a - 4) in self.word and (j is None or j[1]):
+        if slot in self.word and (j is None or j[1]):
             skips = w >> 26 in LIKELY or w >> 26 == 1 and w >> 17 & 1         # not taken, it leaves out its delay slot
-            r.append(jump_at if j and skips else (n, a - 4))
+            r.append(jump_at if j and skips else slot)
+        if j and (slot in self.back or slot in self.entry) and slot not in r:
+            r.append(slot)
         return r, False
 
     def fresh(self, p, x):
@@ -167,13 +180,15 @@ class Code:
                     if not waited if load else far <= 2:
                         return "%x %d before" % (q[1], far)
                     continue
-                waited = waited or x in waits(w)
+                waited = waited or x in reads(w)
             if far == FAR or waited and far >= 2:
                 continue
             before, call = self.before(q)
             if call:
                 return "behind a call"
-            if x < 8 and (not before or any(writes(self.word[n, a - 4]) == 31 for n, a in self.back.get(q, ()) if (n, a - 4) in self.word)):
+            if q in self.entry:
+                return "a table or pointer leads to %x" % q[1]
+            if (x < 8 or x == 31) and (not before or any(writes(self.word[n, a - 4]) == 31 for n, a in self.back.get(q, ()) if (n, a - 4) in self.word)):
                 return "from outside"
             todo += [(r, far + 1, waited) for r in before]
         return ""
@@ -191,7 +206,7 @@ class Code:
                 continue
             for q in self.behind(p):
                 v = self.word.get(q) if q else None
-                if v is not None and (x not in value(v) or t in reads(v)):
+                if v is not None and (x not in value(v) | keeps(v) or t in reads(v)):
                     continue
                 why = self.fresh(p, x)
                 if why:

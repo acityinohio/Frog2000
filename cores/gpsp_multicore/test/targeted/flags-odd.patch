@@ -4,7 +4,8 @@ test/targeted/flags.S must expose.  Applied on top of the Frog2000 series
 (patches/), built with the default FROG2000_DEFS.  Not part of any build.
 
 Patch 0013: overflow and negative changed places, so an ext into an odd register
-stands right behind the or: wrong on the console, right on every other processor.
+stands right behind the or: wrong by the rule in tools/extins.py and in the hc15xx
+model, right on every other processor.
 
 --- a/mips/mips_stub.S
 +++ b/mips/mips_stub.S

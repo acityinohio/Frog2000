@@ -36,12 +36,15 @@ into gpSP, and in two places a flag of a game could go wrong:
      addu $22, rn, $0        the first operand, for the new C and V
 
    and with rn = r14, written just before, the second operand could stand there
-   too.  Then V is wrong if one of the two is negative and the other is not.  Now
-   RRX is made without an ins, as it is where it also gives a new carry:
-   one instruction more, in an operation that games hardly use.
+   too.  Then V comes out set, where it must be clear, if one of the two is
+   negative and the other is not.  This follows from the rule and shows in the
+   hc15xx model; it was not measured on a console.  Now RRX is made without an
+   ins, as it is where it also gives a new carry: one instruction more, in an
+   operation that games hardly use.
 
-What is left has no such place: test/gbadrv.c --tc-scan looks at all the code
-that is made (step 5 of test/gate.sh), tools/extins.py at the finished program.
+No other place was found: the icoh plugin looks at all the code that is made
+when it is flushed and test/gbadrv.c --tc-scan after each frame (both in step 5
+of test/gate.sh), tools/extins.py at the finished program.
 The base core, which has no ext and no ins, computes the same.
 
 Gate: test/targeted.sh (flags), on the hc15xx model, which has the fault.

@@ -26,6 +26,8 @@ Stubs and blocks get shorter, so the ROM cache watermark and the flush
 points move; the guest output does not change (gate: test/gate.sh on the
 hc15xx qemu model and 24Kc, every hash equal to the base build; no
 forbidden instruction in the static code or in any emitted block).
+On the console itself two of the uses can go wrong, because its processor
+has a fault behind ext and ins: 0013 repairs them.
 
 diff -ruN a/mips/mips_emit.h b/mips/mips_emit.h
 --- a/mips/mips_emit.h

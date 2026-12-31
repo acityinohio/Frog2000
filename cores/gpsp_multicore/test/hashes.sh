@@ -55,7 +55,7 @@
 #   tc_forbidden: gbadrv --tc-scan count, forbidden opcodes and "mixup"
 #   ("-" if the run crashed);
 #   icoh: violation classes WRITER>EXEC:count;... ("none"; "-" on 24Kc or
-#   when the run crashed); icoh_forbidden: forbidden opcodes in cacheflushed
+#   when the run crashed); icoh_forbidden: the same two in cacheflushed
 #   ranges; counts: calls of flush_translation_cache_ram (flush_ram),
 #   flush_translation_cache_rom (flush_rom), partial_flush_ram_safe_dma
 #   (dma_flush), the smc_write stub (smc_write) and cacheflush syscalls

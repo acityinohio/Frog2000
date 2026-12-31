@@ -75,8 +75,9 @@
 #     0013-frog2000-extins-safe    -DFROGOS_EXTINS_SAFE (on): ext and ins
 #                                     only where the console's processor gets
 #                                     the instruction behind them right (MSR
-#                                     CPSR lost the carry, ADDS with RRX the V
-#                                     flag).  With 0003 and without this one
+#                                     CPSR could lose the carry, ADDS and CMN
+#                                     with RRX could set V by mistake).  With
+#                                     0003 and without this one
 #                                     tools/audit.sh refuses the frogbench:
 #                                     NOBENCH=1 then
 #   BASELINE=1   $OUT/cores/gpsp_multicore-base.a: frog2k's shipped core

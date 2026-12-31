@@ -3,8 +3,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 test/targeted/flags.S must expose.  Applied on top of the Frog2000 series
 (patches/), built with the default FROG2000_DEFS.  Not part of any build.
 
-Patch 0013: RRX with an ins, as before: the V flag of ADDS and CMN with r14 goes wrong
-on the console, and is right on every other processor.
+Patch 0013: RRX with an ins, as before: the V flag of ADDS and CMN with r14 is wrong
+by the rule in tools/extins.py and in the hc15xx model, right on every other processor.
 
 --- a/mips/mips_emit.h
 +++ b/mips/mips_emit.h

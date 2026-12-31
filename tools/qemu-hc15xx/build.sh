@@ -7,7 +7,10 @@
 # cache maintenance.
 #
 #   hc15xx = MIPS32 R1 + EXT/INS (device PRId 0x00019655, 4Km CP0 otherwise).
-#     - EXT, INS execute (R2 bit-field instructions the HC15xx has);
+#     - EXT, INS execute (R2 bit-field instructions the HC15xx has), and
+#       the instruction right behind can take their result for another
+#       register, as on the device, inside a translation block
+#       (0004-mips-hc15xx-fault-behind-ext-ins.patch);
 #     - SEB, SEH, WSBH, RDHWR, SYNCI and every other R2-only instruction
 #       raise Reserved Instruction -> SIGILL;
 #     - ROTR/ROTRV execute as SRL/SRLV (the R1 decoding of those encodings).
@@ -30,6 +33,8 @@
 #   $D/inst/lib/libicoh.so         TCG plugin plugins/icoh.c: JIT code
 #       executed without a cacheflush after its last write, and forbidden
 #       HC15xx opcodes in cacheflushed ranges
+#   $D/inst/lib/libmixup.so        TCG plugin plugins/mixup.c: the places in
+#       what runs where the device could mix up a register behind EXT, INS
 #
 # Source: a copy of $WORK/qemu-user/qemu-10.2.2 (never modified), patched
 # with 0*.patch in name order in $D/src, built in $D/src/build.  Configured

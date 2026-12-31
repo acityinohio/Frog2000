@@ -45,8 +45,8 @@
  *                   (a flush and regrowth within one frame), every 64
  *                   frames and after the last frame.  The RAM cache is
  *                   rescanned whole every frame.  Code that exists only
- *                   between two scans is not seen here (the icoh plugin
- *                   scans every cacheflushed range).
+ *                   between two scans is not seen here; the icoh plugin
+ *                   scans every cacheflushed range for the same.
  *
  * Prints core=, rom=, warmup=, "hash=v2 video_hash= audio_hash=" (frames
  * >= K), "final_frame WxH hash=" (the last presented frame alone),
@@ -65,6 +65,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "../../../tools/qemu-hc15xx/plugins/extins.h"
 #include "libretro.h"
 
 /* Optional per-core counters (docs/design.md §7). */
@@ -294,7 +295,9 @@ static int tc_kind(uint32_t w)
 			return K_ROTR;
 		if (fn == 0x06 && sa == 1)
 			return K_ROTRV;
-		if ((fn == 0x08 || fn == 0x09) && (w & (1u << 10)))
+		/* with something in the fields that jr.hb and jalr.hb leave empty, or a jump
+		 * to $0, it is no code: the link to another block that stands before each */
+		if ((fn == 0x08 || fn == 0x09) && (w & (1u << 10)) && rs && !(w & (fn == 8 ? 0x1ff800 : 0x1f0000)))
 			return K_HB;
 	}
 	if (op == 0x11 || op == 0x31 || op == 0x35 || op == 0x39 || op == 0x3d)
@@ -302,64 +305,30 @@ static int tc_kind(uint32_t w)
 	return -1;
 }
 
-/* Does a word take the value of register x, and not t as well?  A load or
- * store does not go wrong in its address, nor an ins in what it puts its bits
- * into. */
-static bool tc_takes(uint32_t w, unsigned x, unsigned t)
-{
-	unsigned op = w >> 26, fn = w & 63;
-	uint32_t s = 1u << ((w >> 21) & 31), r = 1u << ((w >> 16) & 31), value = 0, other = 0;
-	if (op == 0)
-		value = fn < 4 ? r : fn == 12 || fn == 13 || fn == 15 || fn == 16 || fn == 18 ? 0 :
-			fn == 8 || fn == 9 || fn == 17 || fn == 19 ? s : s | r;
-	else if (op == 0x1c)
-		value = fn == 0x20 || fn == 0x21 ? s : s | r;
-	else if (op == 4 || op == 5 || op == 20 || op == 21)
-		value = s | r;
-	else if (op == 1 || op == 6 || op == 7 || op == 22 || op == 23 || (op >= 8 && op < 15))
-		value = s;
-	else if (op == 0x1f && (fn == 0 || fn == 4)) {
-		value = s;
-		other = fn == 4 ? r : 0;
-	} else if ((op >= 0x28 && op < 0x2f) || op == 0x38) {
-		value = r;
-		other = s;
-	} else if (op >= 0x20)
-		other = s | (op == 0x22 || op == 0x26 ? r : 0);
-	return (value >> x & 1) && !((value | other) >> t & 1);
-}
-
 /* Can the console's processor go wrong behind the ext or ins at p?  The
- * instruction right behind can get its result in place of register X, if that
- * one was written just before; the rule is in tools/extins.py, which reads
+ * instruction right behind can get its result in place of another register, if
+ * that one was written just before; the rule is in tools/extins.py, which reads
  * finished programs.  Here it does not matter what was before: jumps lead into
  * this code from everywhere, and gpSP needs no such pair.  Behind a jump that
  * leaves the cache, or goes through a register, any instruction can come. */
 static bool tc_mixup(const uint8_t *base, const uint8_t *p, const uint8_t *hi)
 {
-	const uint8_t *to[2] = { p + 4, p + 4 };
-	uint32_t w, before = 0, next;
+	uint32_t w, before = 0, next, to[2], at = (uint32_t)(uintptr_t)p;
 
 	memcpy(&w, p, 4);
-	unsigned t = (w >> 16) & 31, x = ((w >> 11) & 30) | (t & 1);
-	if ((w >> 26) != 0x1f || ((w & 63) != 0 && (w & 63) != 4) || !x || x == t)
+	if (!extins_x(w))
 		return false;
 	if (p > base)
 		memcpy(&before, p - 4, 4);
-	unsigned op = before >> 26, fn = before & 63;
-	if (op == 2 || op == 3)			/* in a delay slot */
-		to[0] = to[1] = (const uint8_t *)(((uintptr_t)p & 0xf0000000u) | (before & 0x3ffffff) << 2);
-	else if (op == 1 || (op >= 4 && op < 8))
-		to[1] = p + (int16_t)before * 4;
-	else if (op == 0 && (fn == 8 || fn == 9))
-		to[0] = to[1] = NULL;
-	else if (p + 8 > hi)			/* the next one is not made yet: tc_scan_step() comes again */
-		return false;
+	extins_behind(at, before, to);
 	for (int i = 0; i < 2; i++) {
-		if (to[i] < base || to[i] + 4 > hi)
+		const uint8_t *q = (const uint8_t *)(uintptr_t)to[i];
+		if (to[i] == at + 4 && p + 8 > hi)	/* not made yet: tc_scan_step() comes again */
+			continue;
+		if (q < base || q + 4 > hi)
 			return true;
-		memcpy(&next, to[i], 4);
-		if (tc_takes(next, x, t))
+		memcpy(&next, q, 4);
+		if (extins_hits(w, next))
 			return true;
 	}
 	return false;

@@ -14,7 +14,7 @@
 #                                audio and state hashes of the memo ROM against the build without the mutation)
 # test/gsujit.sh icoh            the strict icoh plugin (qemu-hc15xx/plugins/icoh.c + gsujiticoh.patch, or
 #                                $ICOH) on both builds' rows: no word executed that was written and
-#                                not flushed, no opcode the HC15xx lacks
+#                                not flushed, no opcode the HC15xx lacks, no ext or ins behind which it could mix up a register
 # test/gsujit.sh strict [NAME] [FRAMES]   the final build itself (default snes9x2005) under the strict plugin on the
 #                                translator ROMs and, with STATES=FILE (lines "KEY|ROM|frogbench options"), on
 #                                private states: 0 violations, and every flushed range well formed (gsujitdump.py)
@@ -80,7 +80,7 @@ icohbin() {	# build the strict plugin once
 	[ -z "$ICOH" ] || return 0
 	ICOH=$D/libgsujiticoh.so
 	cp "$FROG2000/tools/qemu-hc15xx/plugins/icoh.c" "$D/icoh.c"; patch -s "$D/icoh.c" < "$HERE/test/gsujiticoh.patch"
-	cc -O2 -shared -fPIC -Wall -I"${QEMU_INC:-$(dirname "$QEMU")/../include}" $(pkg-config --cflags glib-2.0) "$D/icoh.c" -o "$ICOH.$$" $(pkg-config --libs glib-2.0)
+	cc -O2 -shared -fPIC -Wall -I"$FROG2000/tools/qemu-hc15xx/plugins" -I"${QEMU_INC:-$(dirname "$QEMU")/../include}" $(pkg-config --cflags glib-2.0) "$D/icoh.c" -o "$ICOH.$$" $(pkg-config --libs glib-2.0)
 	mv -f "$ICOH.$$" "$ICOH"
 }
 MEMOSEQ="+15 7:63 s x l +2 s x l +3 s x l +1 s x l +4 s x l +2 s x l +5 s x l +3"	# after memo.sfc: states, and states with a spoilt screen table

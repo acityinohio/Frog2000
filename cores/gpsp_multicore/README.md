@@ -135,7 +135,7 @@ to the instruction on any host and day.
 5. No forbidden opcode in the translation caches (`--tc-scan`, every
    frame) or in any cacheflushed range (icoh plugin), and in the caches no
    `ext` or `ins` behind which the console's processor could mix up a register
-   ("mixup" in `gbadrv.c`; it counts as forbidden).
+   ("mixup"; it counts as forbidden in both).
 6. No new class of JIT code executed without a cacheflush (icoh) compared
    with the base's known classes (init stubs, the in-place jal patcher).
 7. `test/r2audit.sh` on the archive and the device frogbench (knows
@@ -403,23 +403,30 @@ could go wrong.  A GBA has no such fault, so both are repaired:
   Measured on a console with these instructions alone: wrong in 187 of 240 runs.
   Two instructions change places, 16 bytes at four places.
 - **ADDS and CMN with a second operand shifted by RRX** (code made while a game
-  runs): with r14 as the first operand, written just before, V could be
-  wrong when the two operands have different signs.  From the rule and the model,
+  runs): with r14 as the first operand, written just before, V could be set by
+  mistake when the two operands have different signs.  From the rule and the model,
   not measured on a console.  RRX is now made with `sll`, `srl`, `or` in place of
   `srl`, `ins`: one instruction more.
 
 No game is known in which either shows: 45 games of the owner, 3,000 frames each
 with buttons, give the same pictures and sound in the model with the fault and
-without it, also with the core as it was before.
+without it, also with the core as it was before.  (The model makes the fault only
+where no jump stands between, `tools/qemu-hc15xx/README.md`.)
 
-Three searches say that nothing is left, by the rule:
+One more pair looks like these and is safe: the `ext` and `ins` that turn a colour
+of the palette round.  The `ins` also reads what the `ext` wrote, and then nothing
+goes wrong: 0 of 240 runs on a console.
+
+Three searches find no other place.  What each cannot see is in its header:
 
 - `tools/extins.py`: the finished programs, all six players and the launcher.
   `tools/audit.sh` asks it about every program.
-- `--tc-scan` (step 5 of the gate, kind "mixup"): all code that gpSP makes while a
-  ROM runs, also what never ran.  It is stricter than the rule: it does not ask
-  when the register was written.
-- `tools/qemu-hc15xx/plugins/mixup.c`: what runs, in the order in which it runs.
+- Step 5 of the gate, kind "mixup": the code that gpSP makes while a ROM runs, also
+  what never ran.  The icoh plugin reads it when it is flushed, `--tc-scan` after
+  each frame.  Both are stricter than the rule: they do not ask when the register
+  was written.
+- `tools/qemu-hc15xx/plugins/mixup.c`: what runs, in the order in which it runs, over
+  jumps too; tried on `flags.S`.
 
 Tests: the hc15xx model has the fault.  `test/targeted.sh`: `flags.S`, 29 blocks:
 all 16 values with MSR CPSR, then MRS, a change of the mode, a return with SPSR,
@@ -549,11 +556,13 @@ its fault behind `ext` and `ins`, which the model has too).
 It also adds `-fixed-realtime` and `-step-clock` (determinism; the
 `qemu-mipsel-gate` wrapper) and the `icoh` TCG plugin, which checks the
 device's cache rule that JIT code must be cacheflushed after it is written
-(qemu itself is coherent) and scans flushed ranges for forbidden opcodes.
+(qemu itself is coherent) and scans flushed ranges for forbidden opcodes and
+for `ext` and `ins` with a mix-up behind them.
 The `mixup` plugin names the places where that fault can happen, over jumps too.
-`build.sh test` runs its probes (21 checks).  Limits: only the instruction
-set is modelled; jr.hb/jalr.hb execute on it (r2audit flags them
-statically; none are emitted).
+`build.sh test` runs its probes (22 checks).  Limits: only the instruction
+set and that fault are modelled, and the fault only where no jump stands
+between; jr.hb/jalr.hb execute on it (r2audit flags them statically; none are
+emitted).
 
 ## Open risks
 
