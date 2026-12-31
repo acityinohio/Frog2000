@@ -1,0 +1,28 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/flags.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0013: overflow and negative changed places, so an ext into an odd register
+stands right behind the or: wrong on the console, right on every other processor.
+
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -167,7 +167,7 @@
+ .endm
+ 
+ .macro extract_flags_body         # extract flags from $1
+-  extract_flag 31, 20             # load flags
++  extract_flag 28, 23             # load flags
+ #ifdef FROGOS_FLAG_ORDER
+   /* The console's processor can give the instruction behind an ext of one bit
+      into an odd register the result of that one for $1, if $1 was written up
+@@ -178,7 +178,7 @@
+   extract_flag 30, 21
+   extract_flag 29, 22
+ #endif
+-  extract_flag 28, 23
++  extract_flag 31, 20
+ .endm
+ 
+ .macro extract_flags

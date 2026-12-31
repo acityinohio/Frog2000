@@ -1,0 +1,53 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)
+
+Frog2000: -DFROGOS_FLAG_ORDER, the carry flag of a game that writes its flags.
+
+The processor of the console can give the instruction right behind an "ext"
+or "ins" the result of that one in place of another register.  T is the
+register that the ext writes, M the number in its bits 11 to 15: the register
+is (M & 30) | (T & 1), and it happens when that one was written by one of the
+two instructions before the ext (measured on a console, issue 128).
+
+Patch 0003 takes the flags out of $1 with four ext of one bit, so M is 0, and
+for an odd T the register is $1 itself.  In execute_store_cpsr, which does
+MSR CPSR, an "or" writes $1 right before the first ext:
+
+  or   $1, $1, $2
+  ext  $20, $1, 31, 1     negative
+  ext  $21, $1, 30, 1     zero: T is odd
+  ext  $22, $1, 29, 1     carry: can read the zero flag, 0 or 1, for $1
+
+Bit 29 of that is 0, so a carry flag that a game sets with MSR CPSR came out
+as 0: on a console in 187 of 240 runs of these instructions with random
+numbers, in which it had to be 1 three times out of four.  The other three
+places load $1; that was right in 240 of 240.
+
+With the define the carry comes before the zero flag.  Then the or is three
+instructions before the first ext with an odd T, and four before the one that
+could be hit: too far (issue 128: never wrong at that distance).  The same
+instructions in another order, so the same size, the same speed, and the same
+values on a processor without the fault.
+
+Gate: test/targeted.sh (flags), in which the hc15xx model has the fault, and
+the check of the finished program (tools/extins.py).
+
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -168,8 +168,16 @@
+ 
+ .macro extract_flags_body         # extract flags from $1
+   extract_flag 31, 20             # load flags
++#ifdef FROGOS_FLAG_ORDER
++  /* The console's processor can give the instruction behind an ext of one bit
++     into an odd register the result of that one for $1, if $1 was written up
++     to two instructions before the ext.  So the even ones come first (0013). */
++  extract_flag 29, 22
++  extract_flag 30, 21
++#else
+   extract_flag 30, 21
+   extract_flag 29, 22
++#endif
+   extract_flag 28, 23
+ .endm
+ 

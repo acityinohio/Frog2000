@@ -9,7 +9,9 @@
 #   - none of the r2 instructions that trap or misbehave on HC15xx
 #     (seb, seh, wsbh, synci, rotr, rotrv, which objdump prints as ror and
 #     rorv; rdhwr is reported, as it relies on kernel emulation).  Read as
-#     release 2: in a program marked mips32 objdump prints them as .word.
+#     release 2: in a program marked mips32 objdump prints them as .word;
+#   - no place where the HC15xx can take the result of an ext or ins for
+#     another register (tools/extins.py).
 # tools/audit-test.sh shows that it sees them.
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -25,6 +27,7 @@ for f in "$@"; do
 	bad=$("${TCB}objdump" -d -m mips:isa32r2 --no-show-raw-insn "$f" | awk '$2 ~ /^(seb|seh|wsbh|ror|rorv|rotr|rotrv|synci)$/' | wc -l)
 	rdhwr=$("${TCB}objdump" -d --no-show-raw-insn "$f" | awk '$2 == "rdhwr"' | wc -l)
 	[ "$bad" -eq 0 ] || { echo "FAIL $f: $bad forbidden r2 instructions"; rc=1; continue; }
+	mix=$(python3 "$FROG2000/tools/extins.py" "$f" 2>&1) || { echo "$mix"; echo "FAIL $f: a register can go wrong behind an ext or ins"; rc=1; continue; }
 	echo "ok   $f (rdhwr sites: $rdhwr)"
 done
 exit $rc

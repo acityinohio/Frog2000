@@ -32,7 +32,8 @@
  *   --tc-scan       after every frame, scans the code gpSP emitted into its
  *                   ROM and RAM translation caches for instructions the
  *                   HC15xx lacks (seb, seh, wsbh, rotr, rotrv, rdhwr, synci,
- *                   other SPECIAL3, jr.hb/jalr.hb, COP1) and prints
+ *                   other SPECIAL3, jr.hb/jalr.hb, COP1) and for ext and ins
+ *                   behind which it can go wrong (kind "mixup"), and prints
  *                   "tc_scan forbidden=N live_words= ext= ins= [kind=n...]":
  *                   N distinct (address, word) sightings over the run (G3(d)
  *                   wants 0), the first 16 as "tc_forbidden KIND addr= word=";
@@ -244,9 +245,9 @@ extern uint8_t *ram_translation_cache __attribute__((weak));
 extern uint8_t *ram_translation_ptr __attribute__((weak));
 extern uint32_t rom_cache_watermark __attribute__((weak));
 
-enum { K_SEB, K_SEH, K_WSBH, K_ROTR, K_ROTRV, K_RDHWR, K_SYNCI, K_SPECIAL3, K_HB, K_COP1, K_N };
+enum { K_SEB, K_SEH, K_WSBH, K_ROTR, K_ROTRV, K_RDHWR, K_SYNCI, K_SPECIAL3, K_HB, K_COP1, K_MIXUP, K_N };
 static const char *const k_names[K_N] = {
-	"seb", "seh", "wsbh", "rotr", "rotrv", "rdhwr", "synci", "special3", "hb", "cop1"
+	"seb", "seh", "wsbh", "rotr", "rotrv", "rdhwr", "synci", "special3", "hb", "cop1", "mixup"
 };
 static struct { uint32_t addr, word; int kind; } g_bad[16];
 static unsigned g_nbad, g_bad_total, g_bad_kind[K_N];
@@ -301,12 +302,100 @@ static int tc_kind(uint32_t w)
 	return -1;
 }
 
-static void tc_scan_range(const uint8_t *lo, const uint8_t *hi)
+/* The registers a word reads (*value: those whose value the fault below can
+ * change), and the one it writes. */
+static uint32_t tc_reads(uint32_t w, uint32_t *value, unsigned *writes)
+{
+	unsigned op = w >> 26, fn = w & 63, rs = (w >> 21) & 31, rt = (w >> 16) & 31, rd = (w >> 11) & 31;
+	uint32_t s = 1u << rs, t = 1u << rt, v = 0, other = 0;
+	unsigned d = 0;
+	if (op == 0) {
+		v = fn < 4 ? t : fn == 12 || fn == 13 || fn == 15 || fn == 16 || fn == 18 ? 0 :
+		    fn == 8 || fn == 9 || fn == 17 || fn == 19 ? s : s | t;
+		d = fn == 8 || fn == 12 || fn == 13 || fn == 15 || fn == 17 || fn == 19 ||
+		    (fn >= 24 && fn < 28) || fn >= 0x30 ? 0 : rd;
+	} else if (op == 0x1c) {
+		v = s | t;
+		d = fn == 2 || fn == 0x20 || fn == 0x21 ? rd : 0;
+	} else if (op == 0x1f) {		/* ext, ins: ins also reads what it puts its bits into */
+		v = s;
+		other = fn == 4 ? t : 0;
+		d = rt;
+	} else if (op == 4 || op == 5) {
+		v = s | t;
+	} else if (op == 1 || op == 6 || op == 7) {
+		v = s;
+		d = op == 1 && (rt & 16) ? 31 : 0;
+	} else if (op == 3) {
+		d = 31;
+	} else if (op >= 8 && op < 16) {
+		v = op == 15 ? 0 : s;
+		d = rt;
+	} else if (op >= 0x20 && op < 0x28) {
+		other = s | (op == 0x22 || op == 0x26 ? t : 0);
+		d = rt;
+	} else if (op >= 0x28 && op < 0x30) {
+		v = t;
+		other = s;
+	}
+	*value = v;
+	*writes = d;
+	return v | other;
+}
+
+/* Can the console's processor go wrong behind the ext or ins at p?  The
+ * instruction right behind can get its result in place of register X; the
+ * rule is in tools/extins.py, which reads finished programs.  Behind a jump
+ * that leaves the cache, or goes through a register, any instruction can be
+ * the next one.  Backwards the code is only followed in a straight line. */
+static bool tc_mixup(const uint8_t *base, const uint8_t *p, const uint8_t *hi)
+{
+	uint32_t w, next, value;
+	const uint8_t *to[2] = { p + 4, p + 4 };
+	unsigned t, x, d;
+	bool hit = false, waited = false;
+
+	memcpy(&w, p, 4);
+	t = (w >> 16) & 31;
+	x = ((w >> 11) & 30) | (t & 1);
+	if ((w >> 26) != 0x1f || ((w & 63) != 0 && (w & 63) != 4) || !x || x == t || p + 8 > hi)
+		return false;
+	if (p > base) {				/* in a delay slot? */
+		memcpy(&w, p - 4, 4);
+		unsigned op = w >> 26, fn = w & 63;
+		if (op == 2 || op == 3)
+			to[0] = to[1] = (const uint8_t *)(((uintptr_t)p & 0xf0000000u) | (w & 0x3ffffff) << 2);
+		else if (op == 1 || (op >= 4 && op < 8))
+			to[1] = p + (int16_t)w * 4;
+		else if (op == 0 && (fn == 8 || fn == 9))
+			to[0] = NULL;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (to[i] < base || to[i] + 4 > hi) {
+			hit = true;
+			continue;
+		}
+		memcpy(&next, to[i], 4);
+		uint32_t r = tc_reads(next, &value, &d);
+		hit |= (value >> x & 1) && !(r >> t & 1);
+	}
+	for (unsigned far = 1; hit && far <= 64 && p - base >= (ptrdiff_t)far * 4; far++) {
+		memcpy(&w, p - 4 * far, 4);
+		uint32_t r = tc_reads(w, &value, &d);
+		bool load = (w >> 26) >= 0x20 && (w >> 26) < 0x28;
+		if (d == x)
+			return load ? !waited : far <= 2;
+		waited |= r >> x & 1;
+	}
+	return false;
+}
+
+static void tc_scan_range(const uint8_t *base, const uint8_t *lo, const uint8_t *hi)
 {
 	for (const uint8_t *p = lo; p + 4 <= hi; p += 4) {
 		uint32_t w;
 		memcpy(&w, p, 4);
-		int k = tc_kind(w);
+		int k = tc_mixup(base, p, hi) ? K_MIXUP : tc_kind(w);
 		if (k < 0)
 			continue;
 		if (tc_seen((uint32_t)(uintptr_t)p, w))
@@ -355,13 +444,13 @@ static int tc_scan_step(bool final)
 		if (final || g_frame_no % 64 == 0 || !g_rom_done || g_rom_done < rb ||
 		    g_rom_done > rp || fp_changed(0, rp) || fp_changed(1, rp))
 			g_rom_done = rb;	/* rescan the whole cache */
-		tc_scan_range(g_rom_done, rp);
+		tc_scan_range(rb, g_rom_done > rb ? g_rom_done - 4 : rb, rp);	/* the last word may have been cut off from the next */
 		g_rom_done = rp;
 		fp_take(0, wm, rb, rp);
 		fp_take(1, rp - 4 * FP_WORDS, rb, rp);
 	}
 	if (ram_translation_cache && ram_translation_ptr)
-		tc_scan_range(ram_translation_cache, ram_translation_ptr);
+		tc_scan_range(ram_translation_cache, ram_translation_cache, ram_translation_ptr);
 	return 0;
 }
 

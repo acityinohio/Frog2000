@@ -72,6 +72,10 @@
 #     0012-frog2000-direct-sound   -DFROGOS_DIRECT_SOUND (on): sampled sound
 #                                     at its full level, and tones that start
 #                                     with volume 0 run (the fork lost both)
+#     0013-frog2000-flag-order     -DFROGOS_FLAG_ORDER (on): MSR CPSR takes
+#                                     the flags apart in an order in which
+#                                     the console's processor does not lose
+#                                     the carry (its fault behind ext)
 #   BASELINE=1   $OUT/cores/gpsp_multicore-base.a: frog2k's shipped core
 #                (frog2k patches only, no FROG2000_DEFS); frogbench
 #                frogbench-gpsp_multicore-base.  CHECK=1 (default for
@@ -151,7 +155,7 @@ SYSINC=$TC/mipsel-unknown-linux-uclibc/sysroot/usr/include
 # builds, so this archive is byte-identical to the gpsp_multicore-g8.a that
 # the SF2000 benchmarked (535eb0a5...); without -DFROGOS_MERGE_RUNS (round 4,
 # perf pass 4, appended after it) the archive is still that one.
-FROG2000_DEFS=${FROG2000_DEFS-"-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND"}
+FROG2000_DEFS=${FROG2000_DEFS-"-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND -DFROGOS_FLAG_ORDER"}
 # nog8 DEFS: the defines without -DFROGOS_SMC_BLOCKS (G8=0)
 nog8() { r=; for d in $1; do [ "$d" = -DFROGOS_SMC_BLOCKS ] || r="$r${r:+ }$d"; done; printf '%s' "$r"; }
 if [ "${G9REF:-0}" = 1 ]; then

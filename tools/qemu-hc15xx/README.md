@@ -5,6 +5,7 @@ The SF2000's HiChip HC15xx is a MIPS32 R1 core with one R2 extension:
 | Instruction | HC15xx | qemu `4Km` | qemu `24Kc` | qemu `hc15xx` |
 |---|---|---|---|---|
 | `ext`, `ins` | execute | SIGILL | execute | execute |
+| the instruction right behind `ext`, `ins` | can get their result for another register | right | right | gets it whenever it can |
 | `seb`, `seh`, `wsbh` | trap | SIGILL | execute | SIGILL |
 | `rdhwr` | trap (the kernel emulates some registers) | executes | executes | SIGILL |
 | `synci` | trap | SIGILL | execute | SIGILL |
@@ -27,6 +28,9 @@ Neither stock model can validate code generated for the HC15xx: `4Km` rejects ex
 - `0003-linux-user-step-clock.patch` adds `-step-clock NS` (environment `QEMU_STEP_CLOCK`). The guest's `CLOCK_MONOTONIC`, `_RAW`, `_COARSE`, `CLOCK_BOOTTIME` and the process/thread CPU-time clocks then form one counter that starts at 1 s and advances NS nanoseconds per read.
   - Why: frogbench times every frame with `CLOCK_MONOTONIC` and sorts the frame times. With host time, the sort and the soft-float statistics execute a different number of instructions on every run, which shows up as noise in instruction-count cost models (about 0.03% of the instructions per frame of a gpSP run).
   - Time still advances, so a guest that polls the clock until a deadline cannot hang. `times()`, `getrusage()` and multi-threaded guests are not made deterministic.
+- `0004-mips-hc15xx-fault-behind-ext-ins.patch` gives `hc15xx` the device's fault behind `ext` and `ins` (issue 128). With the target T and M = bits 11 to 15, the next instruction gets T's value in place of register X = (M & 30) | (T & 1), if it reads X and not T, and X was written by one of the two instructions before or by a load that nothing has waited for.
+  - Why: code that depends on it is right on every other processor, so no comparison of pictures found it. Now it gives another result on `hc15xx` than on `24Kc`, and every gate that compares the two sees it.
+  - It is made while a block is translated: the number of the register in the next instruction is changed. So it costs nothing, and it happens every time, where the device does it only when the instructions run right behind each other and a load is still on its way. On 551 of 551 combinations of the device's list without a jump that went wrong there, it goes wrong here; here 111 more do.
 - `plugins/icoh.c` is a TCG plugin that checks JIT code against the HC15xx cache rules. qemu-user is coherent for self-modifying code and its `cacheflush` does nothing; the device has separate write-back L1 caches.
   - Every store marks its words written; `cacheflush` (syscall 4147) clears the 32-byte lines it covers.
   - Translating a still-marked word is a violation, attributed to the pc of the last store to it.
@@ -46,8 +50,9 @@ Neither stock model can validate code generated for the HC15xx: `4Km` rejects ex
   1. `probe/probe.c` with `probe/insns.S` runs each instruction under a SIGILL handler and checks trap or result on `hc15xx`, `24Kc` and `4Km`.
   2. `tools/qemu-hc15xx/probe/rotr_t.S` must print `00123456` on hc15xx (rotr acts as srl) and `78123456` on 24Kc.
   3. `tools/qemu-hc15xx/probe/seqs_test.c` with `seqs_asm.S` runs the HC15xx idioms (ext/ins sequences that replace wsbh/rotr/seb). It must report 0 mismatches on hc15xx and trap on 4Km.
-  4. `probe/clock.c`: `-fixed-realtime 0` and `QEMU_FIXED_REALTIME` pin the realtime clocks and leave `CLOCK_MONOTONIC` running; `-step-clock` and `QEMU_STEP_CLOCK` make a 2 ms wait take exactly 2 ms / NS reads; without them the host clocks are seen; `qemu-mipsel-gate` pins 0 and steps 1000 ns.
-  5. `probe/jit.c` under icoh: flushed JIT code gives no violation; unflushed or patched-in-place code gives violations attributed to the writing store; a flushed, never executed `seb` counts as `forbidden_flushed=1`; `count=` counts calls exactly.
+  4. `probe/mixup.c`: fourteen cases of an instruction behind `ext` or `ins`. `hc15xx` goes wrong in the seven in which the device does, `24Kc` in none.
+  5. `probe/clock.c`: `-fixed-realtime 0` and `QEMU_FIXED_REALTIME` pin the realtime clocks and leave `CLOCK_MONOTONIC` running; `-step-clock` and `QEMU_STEP_CLOCK` make a 2 ms wait take exactly 2 ms / NS reads; without them the host clocks are seen; `qemu-mipsel-gate` pins 0 and steps 1000 ns.
+  6. `probe/jit.c` under icoh: flushed JIT code gives no violation; unflushed or patched-in-place code gives violations attributed to the writing store; a flushed, never executed `seb` counts as `forbidden_flushed=1`; `count=` counts calls exactly.
 
 ## Use
 
@@ -66,6 +71,7 @@ The stock models remain available in the same binary: `-cpu 24Kc` and `-cpu 4Km`
 ## Limits
 
 - Only the instruction set is modelled. Apart from PRId, the CP0 values are the 4Km's. Timing and the HC15xx's real `rdhwr` emulation path are not modelled. Caches are only checked by rule (icoh): a missing or short `cacheflush` is reported, but stale code is not actually executed, so the effect on the guest is not reproduced.
+- The fault behind `ext` and `ins` is only made inside a translation block: not when one of them stands in a delay slot, or right before a jump target or a page boundary. `tools/extins.py` finds those in finished programs, and gpSP's `--tc-scan` in the code it makes.
 - icoh attributes each violation to the last store before the translation. qemu translates a block once and may keep it, so a second rewrite of the same code without a flush is seen only if qemu retranslates it (it does after any write to the page).
 - Behaviour that only appears in kernel mode is not covered, because this is qemu-user.
 - The table's HC15xx column comes from the Frog2000 design (docs/design.md §7.2 G3). The "rotr acts as srl" row follows from R1 decoding. The model reproduces that behaviour, but it was not re-measured on a device here.

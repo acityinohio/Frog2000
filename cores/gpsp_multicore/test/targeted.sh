@@ -25,6 +25,10 @@
 #               volume 0 (mutations ds-*).  Green blocks, and
 #               test/soundlevel.py on what it plays; the baseline core
 #               fails both.
+#     flags     0013: a program gets the flags that it writes, also with the
+#               fault of the console's processor behind ext, which the hc15xx
+#               model has (mutations flags-*).  Green blocks; the baseline
+#               core has no ext and passes.
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -66,7 +70,8 @@ heard() { # ROM NAME: as green, and test/soundlevel.py finds nothing wrong in it
 }
 for t in rtcfold:equal:g6-foldrtc biosread:green:bios-irq,bios-swi,bios-handler,bios-div,bios-start \
 	cartend:green:cart-mirror,cart-page,cart-view cart1mib:green:cart-1mib \
-	dsound:heard:ds-brackets,ds-step,ds-right,ds-square1,ds-square2,ds-noise; do
+	dsound:heard:ds-brackets,ds-step,ds-right,ds-square1,ds-square2,ds-noise \
+	flags:green:flags-order,flags-odd,flags-swap; do
 	rom=${t%%:*}; how=${t#*:}; muts=${how#*:}; how=${how%%:*}
 	case ${ONLY:-$rom} in "$rom") ;; *) continue ;; esac
 	rom "$rom"

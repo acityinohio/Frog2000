@@ -1,0 +1,138 @@
+mips: hc15xx: the fault of the device behind EXT and INS
+
+On the SF2000 the instruction right behind an EXT or INS can get its result in
+place of another register.  Measured on a device (issue 128, 25,920
+combinations and 344,000 random pieces of code); the rule is in the comment.
+Code that depends on it computes something else on hc15xx than on 24Kc, as it
+does on the device, so every gate that compares the two finds it.
+
+SPDX-License-Identifier: GPL-2.0-or-later (as the files it patches)
+
+--- a/target/mips/tcg/translate.c
++++ b/target/mips/tcg/translate.c
+@@ -15112,6 +15112,7 @@
+     ctx->mi = (env->CP0_Config5 >> CP0C5_MI) & 1;
+     ctx->gi = (env->CP0_Config5 >> CP0C5_GI) & 3;
+     ctx->crcp = (env->CP0_Config5 >> CP0C5_CRCP) & 1;
++    ctx->hc_near[0] = ctx->hc_near[1] = ctx->hc_load = ctx->hc_x = 0;
+     restore_cpu_state(env, ctx);
+ #ifdef CONFIG_USER_ONLY
+         ctx->mem_idx = MIPS_HFLAG_UM;
+@@ -15149,6 +15150,94 @@
+                        ctx->btarget);
+ }
+ 
++/*
++ * HiChip HC15xx: the instruction right behind an EXT or INS can get its result
++ * in place of another register. T is the register that the EXT or INS writes,
++ * M the number in its bits 11 to 15, X = (M & 30) | (T & 1). It happens when
++ * the next instruction reads X and does not read T, and X was written by one
++ * of the two instructions before the EXT or INS, or by a load that nothing has
++ * waited for yet. The address of a load or store and the register that an INS
++ * puts its bits into are never wrong. On the device the load has to be still
++ * on its way; here it always counts.
++ *
++ * Here the next instruction is translated as if it named T. Only within a
++ * translation block: an EXT or INS in a delay slot, or in front of a jump
++ * target or a new page, does no harm.
++ */
++static void hc15xx_fault(DisasContext *ctx)
++{
++    uint32_t w = ctx->opcode;
++    uint32_t op = w >> 26, fn = w & 63;
++    uint32_t rs = extract32(w, 21, 5), rt = extract32(w, 16, 5);
++    uint32_t rd = extract32(w, 11, 5);
++    bool bitfield = op == 0x1f && (fn == 0 || fn == 4);
++    bool load = (op >= 0x20 && op <= 0x26) || op == 0x30;
++    bool store = (op >= 0x28 && op <= 0x2e) || op == 0x38;
++    bool vs = false, vt = false;    /* takes the value of rs, rt */
++    uint32_t reads, d = 0;
++
++    if (op == 0) {
++        vs = fn >= 4 && fn != 12 && fn != 13 && fn != 15 && fn != 16 &&
++             fn != 18;
++        vt = vs && fn != 8 && fn != 9 && fn != 17 && fn != 19;
++        vt |= fn < 4;
++        if (fn != 8 && fn != 12 && fn != 13 && fn != 15 && fn != 17 &&
++            fn != 19 && !(fn >= 24 && fn < 28) && fn < 0x30) {
++            d = rd;
++        }
++    } else if (op == 0x1c) {
++        vs = vt = true;
++        d = fn == 2 || fn == 0x20 || fn == 0x21 ? rd : 0;
++    } else if (op == 0x1f) {
++        vs = bitfield;
++        vt = fn == 0x20;
++        d = fn == 0x20 ? rd : rt;
++    } else if (op == 4 || op == 5 || op == 20 || op == 21) {
++        vs = vt = true;
++    } else if (op == 1 || op == 6 || op == 7 || op == 22 || op == 23) {
++        vs = true;
++        d = op == 1 && (rt & 16) ? 31 : 0;
++    } else if (op == 3) {
++        d = 31;
++    } else if (op >= 8 && op < 16) {
++        vs = op != 15;
++        d = rt;
++    } else if (load || store) {
++        vt = store;
++        d = load || op == 0x38 ? rt : 0;
++    }
++    reads = (vs || load || store ? 1u << rs : 0) | (vt ? 1u << rt : 0);
++    if ((bitfield && fn == 4) || op == 0x22 || op == 0x26) {
++        reads |= 1u << rt;
++    }
++
++    if (ctx->hc_x && !(reads & (1u << ctx->hc_t))) {
++        if (vs && rs == ctx->hc_x) {
++            ctx->opcode = deposit32(ctx->opcode, 21, 5, ctx->hc_t);
++        }
++        if (vt && rt == ctx->hc_x) {
++            ctx->opcode = deposit32(ctx->opcode, 16, 5, ctx->hc_t);
++        }
++    }
++
++    ctx->hc_x = 0;
++    if (bitfield) {
++        uint32_t x = (rd & 30) | (rt & 1);
++
++        if (x && x != rt && (x == ctx->hc_near[0] || x == ctx->hc_near[1] ||
++                             (ctx->hc_load & (1u << x)))) {
++            ctx->hc_x = x;
++            ctx->hc_t = rt;
++        }
++    }
++    ctx->hc_near[1] = ctx->hc_near[0];
++    ctx->hc_near[0] = load ? 0 : d;
++    ctx->hc_load &= ~(reads | (1u << d));
++    if (load) {
++        ctx->hc_load |= 1u << d;
++    }
++}
++
+ static void mips_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
+ {
+     CPUMIPSState *env = cpu_env(cs);
+@@ -15163,6 +15252,9 @@
+     } else if (!(ctx->hflags & MIPS_HFLAG_M16)) {
+         ctx->opcode = translator_ldl(env, &ctx->base, ctx->base.pc_next);
+         insn_bytes = 4;
++        if (ctx->insn_flags & INSN_HC15XX) {
++            hc15xx_fault(ctx);
++        }
+         decode_opc(env, ctx);
+     } else if (ctx->insn_flags & ASE_MICROMIPS) {
+         ctx->opcode = translator_lduw(env, &ctx->base, ctx->base.pc_next);
+--- a/target/mips/tcg/translate.h
++++ b/target/mips/tcg/translate.h
+@@ -52,6 +52,10 @@
+     bool mi;
+     int gi;
+     bool crcp;
++    /* hc15xx: what its fault behind EXT and INS depends on (hc15xx_fault) */
++    uint32_t hc_near[2];    /* written by the last instruction, the one before */
++    uint32_t hc_load;       /* loaded, and nothing has waited for it yet */
++    uint32_t hc_x, hc_t;    /* the next instruction gets $hc_t for $hc_x */
+ } DisasContext;
+ 
+ #define DISAS_STOP       DISAS_TARGET_0

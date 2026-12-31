@@ -10,13 +10,15 @@
 #   3. seqs_test.c + seqs_asm.S: the HC15xx idioms
 #      (ext/ins sequences replacing wsbh/rotr/seb) run on hc15xx with no
 #      mismatch; 4Km cannot run them (SIGILL on ext/ins).
-#   4. clock.c: -fixed-realtime 0 and QEMU_FIXED_REALTIME=N pin time(),
+#   4. mixup.c: what the console's processor does behind ext and ins: hc15xx
+#      does it in the cases in which the console does, 24Kc never.
+#   5. clock.c: -fixed-realtime 0 and QEMU_FIXED_REALTIME=N pin time(),
 #      gettimeofday and CLOCK_REALTIME(_COARSE) and leave CLOCK_MONOTONIC
 #      running; without them the host clock is seen; -step-clock NS and
 #      QEMU_STEP_CLOCK=NS make CLOCK_MONOTONIC start at 1 s and advance NS
 #      per read (a 2 ms wait takes 2 ms / NS reads); qemu-mipsel-gate pins
 #      0 and steps 1000 ns.
-#   5. jit.c under plugins/icoh.c: flushed JIT code gives no violation;
+#   6. jit.c under plugins/icoh.c: flushed JIT code gives no violation;
 #      unflushed or patched-in-place code gives violations attributed to the
 #      writing store (in emit()); a flushed, never executed seb is counted
 #      as forbidden_flushed=1; count=emit:ADDR counts emit()'s calls
@@ -36,6 +38,7 @@ LF="-static -no-pie"
 ${X}gcc $CF $LF -o "$B/probe" "$HERE/probe.c" "$HERE/insns.S"
 ${X}gcc $CF $LF -o "$B/rotr_t" "$EXP/rotr_m.c" "$EXP/rotr_t.S"
 ${X}gcc $CF $LF -o "$B/seqs_test" "$EXP/seqs_test.c" "$EXP/seqs_asm.S"
+${X}gcc $CF $LF -o "$B/mixup" "$HERE/mixup.c"
 ${X}gcc $CF $LF -o "$B/clock" "$HERE/clock.c"
 ${X}gcc $CF $LF -o "$B/jit" "$HERE/jit.c"
 
@@ -58,7 +61,13 @@ check "seqs_test hc15xx: $r" [ "$r" = "sequence mismatches: 0" ]
 "$Q" -cpu 4Km "$B/seqs_test" >/dev/null 2>&1 && r=ran || r=trapped
 check "seqs_test 4Km traps (ext/ins absent): $r" [ "$r" = trapped ]
 
-# 4. fixed guest wall clock, stepped monotonic clock
+# 4. the instruction behind an ext or ins
+r=$("$Q" -cpu hc15xx "$B/mixup") || true
+check "mixup hc15xx:$r" [ "$r" = " +1-before +2-before +ins +loaded +shifted +two-ext +stored" ]
+r=$("$Q" -cpu 24Kc "$B/mixup") || true
+check "mixup 24Kc:${r:- none}" [ -z "$r" ]
+
+# 5. fixed guest wall clock, stepped monotonic clock
 W0="time=0 gettimeofday=0.000000 realtime=0 coarse=0 monotonic_ok=1"
 r=$("$Q" -cpu hc15xx -fixed-realtime 0 "$B/clock" | head -1)
 check "clock -fixed-realtime 0: $r" [ "$r" = "$W0" ]
@@ -80,7 +89,7 @@ r=$("$OUT/qemu-hc15xx/inst/bin/qemu-mipsel-gate" -cpu hc15xx "$B/clock" | tr '\n
 check "clock via qemu-mipsel-gate: $r" \
 	[ "$r" = "$W0 mono0=1.000000000 mono1=1.002000000 reads=2000 " ]
 
-# 5. icoh plugin
+# 6. icoh plugin
 P=$OUT/qemu-hc15xx/inst/lib/libicoh.so
 emit=$(${X}nm "$B/jit" | awk '$3 == "emit" { print $1 }')
 for mode in flush noflush patch forbidden; do
