@@ -38,7 +38,7 @@ static retro_input_poll_t poll;
 static retro_input_state_t pressed;
 static uint8_t *room;
 static uint32_t game;
-static uint16_t screen[LINES_MOST * 320];
+static uint16_t screen[LINES_MOST * 320] __attribute__((aligned(4)));
 uint16_t md_rgb[3][16];			/* the steps in RGB565 */
 
 void retro_set_environment(retro_environment_t f) { environment = f; }
@@ -145,9 +145,14 @@ void retro_reset(void)
 	md_sounds = 0;
 }
 
+/* Where the dots are not in the colours of the screen yet.  The width is even.  Most dots look like the one before them, so
+ * two of them are looked at together, and the last colours are kept */
+static unsigned colour_of(unsigned c) { return md_rgb[0][c & 15] | md_rgb[1][c >> 4 & 15] | md_rgb[2][c >> 8 & 15]; }
+typedef uint32_t __attribute__((may_alias)) pair_t;
 static void show(void)
 {
-	uint16_t *to = screen;
+	pair_t *to = (pair_t *)(void *)screen;
+	uint32_t had = 0, shown = colour_of(0) * 0x10001;
 
 #ifdef FAST_PICTURE
 	if (cart.machine == GENESIS) {
@@ -155,12 +160,19 @@ static void show(void)
 		return;
 	}
 #endif
-	for (unsigned y = 0; y < md_lines; y++)
-		for (unsigned x = 0; x < md_width; x++) {
-			unsigned c = md_picture[y][x];
+	for (unsigned y = 0; y < md_lines; y++) {
+		const pair_t *from = (const pair_t *)(const void *)md_picture[y], *end = from + md_width / 2;
 
-			*to++ = md_rgb[0][c & 15] | md_rgb[1][c >> 4 & 15] | md_rgb[2][c >> 8 & 15];
+		while (from < end) {
+			uint32_t two = *from++;
+
+			if (two != had) {
+				had = two;
+				shown = colour_of(two & 0xffff) | colour_of(two >> 16) << 16;
+			}
+			*to++ = shown;
 		}
+	}
 	video(screen, md_width, md_lines, md_width * sizeof(*screen));
 }
 

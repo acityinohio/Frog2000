@@ -66,7 +66,7 @@
 #include "md.h"
 
 #ifndef FAST_PICTURE
-uint16_t md_picture[LINES_MOST][320];
+uint16_t md_picture[LINES_MOST][320] __attribute__((aligned(4)));	/* libretro.c looks at two dots at once */
 #endif
 uint16_t md_width, md_lines;
 uint8_t md_blind, vdp_news;
