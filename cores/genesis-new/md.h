@@ -231,20 +231,22 @@ uint16_t vdp_read(unsigned port);		/* Genesis: 0-1E, words */
 void vdp_write(unsigned port, uint16_t v);	/* moves md.clock on when the 68000 has to wait; not for the PSG */
 unsigned vdp_level(void);			/* the interrupt for the 68000: 0, 4, 6 */
 void vdp_taken(unsigned level);
-void vdp_loaded(void);				/* after a state was loaded */
-/* For a fast version, behind vdp_to(md.clock): the next clock at which the 68000 or the Z80 can notice something without
- * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they have to,
- * and the frame interrupt is among those clocks, so z80_to() does not need it before.  Both answers, that and the one of
- * vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an interrupt has
- * come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough to look there */
-uint32_t vdp_stop(void);
-extern uint8_t vdp_news;
+uint32_t vdp_stop(void);			/* for a fast version: when the 68000 can next notice something */
 uint32_t vdp_same(unsigned bits);		/* behind vdp_read() of the status: until when these bits stay */
+void vdp_loaded(void);				/* after a state was loaded */
+/* vdp_stop(), behind vdp_to(md.clock), is the next clock at which the 68000 or the Z80 can notice something without
+ * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they have
+ * to, and the frame interrupt is among those clocks, so z80_to() does not need it before.  Both answers, that and the
+ * one of vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an
+ * interrupt has come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough
+ * to look there */
+extern uint8_t vdp_news;
 /* What vdp.c tells the one who draws (below), in the order in which it happens:
  * - picture_line() for each line once, but for many lines at once if nothing has changed between them: md.vdp.line,
- *   line_at, next, event and lines_left can be those of another line meanwhile, and md_lines is right with the last line;
- * - a register if a bit changes that is for the picture (vdp.c: counts), a colour, a word of VSRAM or a single word of VRAM
- *   if it becomes another one, words that come behind each other in one call, also those that stay the same;
+ *   line_at, next, event and lines_left can be those of another line meanwhile, and md_lines is right with the last
+ *   line;
+ * - a register if a bit changes that is for the picture (vdp.c: counts), a colour, a word of VSRAM or a single word of
+ *   VRAM if it becomes another one, words that come behind each other in one call, also those that stay the same;
  * - painter_flags() if a line was drawn since the last time.  md.vdp.over and hit are only looked at behind it */
 
 /* the same chip in the small machines (vdp4.c); it uses the same block, md.vdp */
