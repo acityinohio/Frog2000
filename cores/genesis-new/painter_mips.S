@@ -217,51 +217,10 @@ finish painter_filled
  *
  * a0 where the first one goes, a1 a place_t of painter.c for each, a2 how many, a3 rows, and above them the first one.  In the loop:
  *	t4 the end of the list, t5 4 for each row of a pattern above this one, t7 the place, t9 where it goes, v0 its pattern, v1 its
- *	table
+ *	table, a2 a row with holes, t0 t1 a dot of it, t8 0x11111111, t6 0x88888888
  */
-.macro open_places
-	sll	t4, a2, 3
-	addu	t4, a1, t4
-	srl	t5, a3, 8
-	sll	t5, t5, 2
-	andi	a3, a3, 15
-.endm
-.macro row_of name store
-\name:	move	t7, a1
-	move	t9, a0
-1:	lw	v0, 0(t7)
-	lw	v1, 4(t7)
-	beqz	v1, 3f
-	addiu	t7, t7, 8
-	addu	v0, v0, t5
-	eight	0 v0 v1
-	\store	t9 t0 t1 t2 t3
-	bne	t7, t4, 1b
-	addiu	t9, t9, 16
-2:	addiu	a3, a3, -1
-	addiu	a0, a0, PITCH
-	bnez	a3, \name\()b
-	addiu	t5, t5, 4
-	jr	ra
-	nop
-3:	\store	t9 v0 v0 v0 v0			/* one colour */
-	bne	t7, t4, 1b
-	addiu	t9, t9, 16
-	b	2b
-	nop
-.endm
-begin painter_row
-	andi	t0, a0, 2
-	open_places
-	beqz	t0, 5f
-	nop
-	row_of	4 store_odd
-	row_of	5 store_round
-finish painter_row
 
-/* The same for cells with holes, but none has one colour: t0 t1 a dot, a2 the row, t8 0x11111111, t6 0x88888888.  Half a row is in the
- * lower 16 bits of a2, the left dot on top
- */
+/* a dot of a row with holes.  Half a row is in the lower 16 bits of a2, the left dot on top */
 .macro one dot next bits shift by at
 	beqz	\dot, 1f
 	andi	\next, a2, \bits		/* the dot behind it */
@@ -271,38 +230,33 @@ finish painter_row
 	sh	\dot, \at(t9)
 1:
 .endm
-begin painter_holes
-	open_places
-	lui	t8, 0x1111
-	ori	t8, t8, 0x1111
-	sll	t6, t8, 3
-6:	move	t7, a1
+.macro row_of name store
+\name:	move	t7, a1
 	move	t9, a0
 2:	lw	v0, 0(t7)
 	lw	v1, 4(t7)
+	bltz	v0, 4f
+	addiu	t7, t7, 8
+	addu	v0, v0, t5
+3:	eight	0 v0 v1
+	\store	t9 t0 t1 t2 t3
+	bne	t7, t4, 2b
+	addiu	t9, t9, 16
+	b	9f
+	addiu	a3, a3, -1
+4:	sll	v0, v0, 1			/* SPECIAL: holes, or one colour */
+	beqz	v0, 7f
+	srl	v0, v0, 1
 	addu	v0, v0, t5
 	lw	a2, 0(v0)
-	addiu	t7, t7, 8
-	beqz	a2, 9f				/* nothing in this row */
-	subu	t0, a2, t8
 	nor	t1, a2, zero
+	beqz	a2, 8f				/* nothing in this row */
+	subu	t0, a2, t8
 	and	t0, t0, t1
 	and	t0, t0, t6
-	bnez	t0, 4f
+	beqz	t0, 3b				/* no hole in this row */
 	andi	t0, a2, 0xf000
-	eight	0 v0 v1				/* no hole in this row */
-	andi	a2, a0, 2
-	bnez	a2, 3f
-	nop
-	store_round t9 t0 t1 t2 t3
-	b	8f
-	nop
-3:	store_odd t9 t0 t1 t2 t3
-8:	bne	t7, t4, 2b
-	addiu	t9, t9, 16
-	b	5f
-	addiu	a3, a3, -1
-4:	one	t0 t1 0x0f00 srl 10 0
+	one	t0 t1 0x0f00 srl 10 0
 	one	t1 t0 0x00f0 srl 6 2
 	one	t0 t1 0x000f srl 2 4
 	one	t1 t0 0 sll 2 6
@@ -312,12 +266,29 @@ begin painter_holes
 	one	t1 t0 0x00f0 srl 6 10
 	one	t0 t1 0x000f srl 2 12
 	one	t1 t0 0 sll 2 14
-9:	bne	t7, t4, 2b
+	b	8f
+	nop
+7:	\store	t9 v1 v1 v1 v1
+8:	bne	t7, t4, 2b
 	addiu	t9, t9, 16
 	addiu	a3, a3, -1
-5:	addiu	a0, a0, PITCH
-	bnez	a3, 6b
+9:	addiu	a0, a0, PITCH
+	bnez	a3, \name\()b
 	addiu	t5, t5, 4
 	jr	ra
 	nop
-finish painter_holes
+.endm
+begin painter_row
+	sll	t4, a2, 3
+	addu	t4, a1, t4
+	srl	t5, a3, 8
+	sll	t5, t5, 2
+	andi	a3, a3, 15
+	lui	t8, 0x1111
+	ori	t8, t8, 0x1111
+	andi	t0, a0, 2
+	beqz	t0, 6f
+	sll	t6, t8, 3
+	row_of	5 store_odd
+	row_of	6 store_round
+finish painter_row
