@@ -196,7 +196,7 @@ static void random_story(void)
 	set_register(1, below(32) ? 0x44 : 4);
 	set_register(12, (below(4) ? 0x81 : 0) | (below(4) ? 0 : 8) | (below(5) ? 0 : 6));
 	set_register(7, word());
-	set_register(11, below(8) ? word() & 3 : 7);
+	set_register(11, below(5) ? word() & 3 : 7);
 	set_register(16, below(2) ? ONE_OF(0, 1, 3, 0x10, 0x11, 0x30) : word());
 	if (!wild) {
 		set_register(2, ONE_OF(0x30, 0x38, 0x28));
@@ -213,7 +213,7 @@ static void random_story(void)
 		set_colour(i, word());
 		set_vscroll(i, below(2) ? word() : 8 * word());
 	}
-	if (!below(3))					/* all pairs of cells alike, or the planes, too */
+	if (below(3))					/* all pairs of cells alike, or the planes, too */
 		for (unsigned i = 1, k = below(4) ? 1 : 0; i < 64; i++)
 			set_vscroll(i, md.vdp.vsram[i & k]);
 	for (unsigned i = 0; i < 0x8000; i += 16)
@@ -237,13 +237,29 @@ static void random_story(void)
 		random_sprite(n, way == 7 ? word() : n == last ? 0 : n + 1);
 }
 
+/* the place of a name that plane which shows near line y, often at the left; exact for planes of the usual sizes */
+static unsigned place_shown(unsigned which, unsigned y)
+{
+	const uint16_t *v = md.vdp.vsram;
+	const unsigned dot = below(2) ? below(24) : below(320), x = md.vdp.scroll[which], size = md.vdp.reg[16];
+	const unsigned wide = 32 * ((size & 3) + 1), high = 32 * ((size >> 4 & 3) + 1);
+	unsigned down = v[which];
+
+	if ((md.vdp.reg[11] & 4) && dot < (x & 15))	/* part of a pair of cells */
+		down = md.vdp.reg[12] & 1 ? v[38] & v[39] : 0;
+	else if (md.vdp.reg[11] & 4)
+		down = v[((dot - (x & 15)) >> 4) * 2 + which];
+	down += y + below(8) - 4;
+	return table_of(which) + (down >> 3 & (high - 1)) * wide + ((dot - x) >> 3 & (wide - 1));
+}
+
 /* something small, before a line or between two pictures */
 static void change(unsigned y)
 {
 	uint16_t some[256];
 	unsigned n, at;
 
-	switch (is.still == 2 ? 14 : below(16)) {
+	switch (is.still == 2 ? 14 : below(17)) {
 	case 0:
 		n = below(24);
 		if (n == 1)
@@ -288,6 +304,13 @@ static void change(unsigned y)
 		n = ONE_OF(0, 1, 3);
 		if (at < 0x7ffc)
 			set_word(at + n, n == 1 ? md.vram[at + 1] ^ 0x100u << below(4) : md.vram[at + n] + 1u);
+		break;
+	case 15:						/* a name that is seen, or its pattern */
+		at = place_shown(below(2), y) & 0x7fff;
+		if (below(2))
+			set_word(at, random_name());
+		else
+			set_word(((md.vram[at] & 0x7ffu) << 4) + below(16), word());
 		break;
 	default:
 		if (y < is.lines)
