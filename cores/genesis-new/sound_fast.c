@@ -1,25 +1,28 @@
 /* SPDX-License-Identifier: MIT
  *
- * sound_fast.c: the FM chip, the small sound chip and their sum, fast.  It takes the place of fm.c, psg.c and sound.c, gives
- * the same samples and leaves the same bytes in md; test/sound_fast.c compares them.  Those three say how the chips work and
- * name the documents; here is only how the work is saved.
+ * sound_fast.c: the FM chip, the small sound chip and their sum, fast.  It takes the place of fm.c, psg.c and
+ * sound.c, gives the same samples and leaves the same bytes in md; test/sound_fast.c compares them.  Those three say
+ * how the chips work and name the documents; here is only how the work is saved.
  *
  * While the picture runs, nothing is rendered.
- * - What is written waits in lists with the sample in which it counts: one for each FM channel, one for the sample channel's
- *   values, one for the PSG.  What reaches no channel (addresses, timers, "busy", halves of a pitch that wait) is done at once.
- * - Reads are answered from that: the timers are two numbers, the samples in which they run over next.
+ * - What is written waits in lists with the time at which it counts: one for each FM channel, one for the values of
+ *   the sample channel, one for the PSG.  What reaches no channel (the timers, "busy", halves of a pitch) is done at
+ *   once.
+ * - Reads are answered from that: a timer is one number here, the clock at which it runs over next.
  * - sound_to(), at the end of the picture, renders everything: render().
- * - Behind render() all is in md, and nothing here is needed any more: so a state can be loaded without a word to this file.
- *   The first who comes after it calls begin().
+ * - Behind render() all is in md, and nothing here is needed any more: so a state can be loaded without a word to
+ *   this file.  The first who comes after it calls begin().
  *
- * A channel is calculated for the whole picture at once: channel().  It is cut into stretches in which nothing changes but the
- * phases: no write, no step of an envelope or of the LFO.  For a stretch one of the loops in sound_mips.S runs, one for each way
- * the operators hang together and each set of them that is silent (behind #ifndef SOUND_ASM: one simple loop for all).
- * An operator that is as good as off only moves its phase, by a multiplication.  Of a channel that nobody hears only the last two
- * samples are calculated, because its state holds them; S1 with feedback has to run through all.
+ * A channel is calculated for the whole picture at once: channel().  It is cut where something is written, where the
+ * LFO moves on and where an envelope comes to its next phase; work_out() works out what is another one from there
+ * on.  In between sound_run() does all by itself: the samples, with one loop for each way the operators hang together
+ * and each set of them that is silent, and the steps of the envelopes.  It is in sound_mips.S, and behind #ifndef
+ * SOUND_ASM in C, with one simple loop for all.  An operator that is silent only moves its phase, by a
+ * multiplication.  Of a channel that nobody hears only the last two samples are calculated, because its state holds
+ * them; S1 with feedback has to run through all.
  *
- * The PSG goes from edge to edge.  Between two edges its value is the same for each sample, and the loop sound_mix() puts it
- * together with the FM channels.
+ * The PSG goes from edge to edge.  Between two edges its value is the same for each sample, and the loop sound_mix()
+ * puts it together with the FM channels.  sound_noise() is for the noise when it is faster than the samples.
  *
  * No source of an emulator was read for it.
  */
@@ -42,17 +45,19 @@ enum { OFF = 832,			/* from this attenuation on the wave is 0 */
        LOSS_MOST = 2137,		/* the largest value in the table of the sine */
        STEP_OF_POWER = 8,		/* bytes in power[] for a step of the attenuation */
        BLOCK = 1120,			/* samples in one go: more than a picture has (1062) */
-       NEVER = 0x10000,			/* a sample that does not come */
+       NEVER = 0x210000,		/* a sample that does not come; as a clock it still fits */
        STANDS = 1 << 30 };		/* an output of the PSG without edges */
+#define NEVER_AT ((uint32_t)NEVER * MCLK_FM)
 
 int16_t md_sound[SOUND_MOST][2];
 unsigned md_sounds;
 
 /* ---------------------------------------------------------------- tables */
 
-/* The upper half of the sine: 2 x how far it is under the top (256 are a half).  That and 8 x the attenuation is the place in
- * power[], in bytes, where the value of the wave is.  The lower half is the same below 0: to have that in the tables, too, would
- * save three instructions, but these are touched all over, and as large as that they do not fit in the cache. */
+/* The upper half of the sine: 2 x how far it is under the top (256 are a half).  That and 8 x the attenuation is the
+ * place in power[], in bytes, where the value of the wave is.  The lower half is the same below 0.  To have that in
+ * the tables, too, would save three instructions; but these are touched all over, and as large as that they do not
+ * fit in the cache. */
 static struct {
 	uint16_t sine[512];
 	int16_t sum[BLOCK];			/* of the FM channels, left and right together */
@@ -88,8 +93,8 @@ static RARE void tables(void)
 	for (unsigned n = 0; n < 8; n++)
 		for (unsigned i = 0; i < 8; i++)
 			vibrato[n][i] = (uint8_t)lround(most[n] * sin(i / 7.0 * turn / 4));
-	/* A sample that begins 0 and 9 to 1 units before the next shift of the noise, by the lowest bits of its register (0: after
-	 * that shift): 4 x the units in which the bit that is heard is 1 */
+	/* A sample that begins 0 and 9 to 1 units before the next shift of the noise, by the lowest bits of its
+	 * register (at 0: after that shift): 4 x the units in which the bit that is heard is 1 */
 	for (unsigned left = 10; left; left--)
 		for (unsigned bits = 0; bits < 8; bits++)
 			t.pieces[10 - left][bits] =
@@ -102,14 +107,15 @@ static RARE void tables(void)
 
 /* ---------------------------------------------------------------- what waits */
 
-/* A write that a channel has to know: 12 bits the sample, 6 bits what it is, 14 bits the value.  What: for a byte that the
- * channel keeps, 16 x the operator and the place in its reg[]; $B0 and $B4 lie behind those of S4 (BYTE()).  Else one of these */
+/* A write that a channel has to know: 12 bits the sample, 6 bits what it is, 14 bits the value.  What: for a byte
+ * that the channel keeps, 16 x the operator and the place in its reg[]; $B0 and $B4 lie behind those of S4 (BYTE()).
+ * Else one of these */
 enum { W_CONNECT = 3 << 4 | 12, W_SIDES = 3 << 4 | 13,
        W_PITCH = 8, W_KEY = 9, W_MODE = 10, W_DAC = 11, W_PITCH3 = 1 << 4 | 8 };
 #define BYTE(c, what) ((uint8_t *)(c) + ((what) >> 4) * sizeof(fm_op_t) + offsetof(fm_op_t, reg) + ((what) & 15))
 _Static_assert(offsetof(fm_channel_t, connect) == 3 * sizeof(fm_op_t) + offsetof(fm_op_t, reg) + 12 &&
 	       offsetof(fm_channel_t, sides) == offsetof(fm_channel_t, connect) + 1, "BYTE() needs it so");
-#define END 0xffffffffu		/* behind the last one: in the lists of 24 bits it lies far behind every sample */
+#define END 0xffffffffu		/* behind the last one */
 
 /* The lists lie so that the address says when one is full; END has room then */
 enum { LIST = 128, VALUES = 1024 };
@@ -125,11 +131,11 @@ static struct {
 	uint32_t room;			/* somebody who comes less than this later needs no special care */
 	uint32_t calm;			/* before this clock no flag of the timers comes */
 	uint32_t *dac_end, *psg_end, *end[6];
-	uint32_t a_at, b_at;		/* the clock of the first sample that sees that a timer has run over (again) */
+	uint32_t a_at, b_at;		/* when a timer runs over next: the first sample that sees it */
 	uint32_t a_turn, b_turn;	/* from one to the next */
 	uint32_t a_was;			/* and of the last one that saw timer A run over, for the key of CSM */
 	uint8_t mode_then, dac_on_then;	/* as they were at base */
-	uint8_t mode, flags;		/* these are in md, too, but here they are at hand; render() takes them back there */
+	uint8_t mode, flags;		/* these belong to md, and are here to be at hand: render() */
 	uint16_t address;
 	uint32_t busy;
 } now_;
@@ -137,8 +143,8 @@ static struct {
 
 static void render(unsigned n);
 
-/* The functions that others call while the picture runs lie side by side, and what they seldom need lies behind them: each time
- * they are called, they come into the cache anew */
+/* The functions that others call while the picture runs lie side by side, and are small: often they are no longer in
+ * the cache when they are called again */
 #define FRONT __attribute__((section(".text.sound_front")))
 #define BEHIND __attribute__((section(".text.sound_front"), noinline))
 
@@ -169,7 +175,7 @@ static void turns(void)
 static inline void calm(void)
 {
 	unsigned coming = N.mode >> 2 & ~N.flags;
-	uint32_t at = coming & 1 ? N.a_at : NEVER * MCLK_FM;
+	uint32_t at = coming & 1 ? N.a_at : NEVER_AT;
 
 	N.calm = coming & 2 && N.b_at < at ? N.b_at : at;
 }
@@ -202,7 +208,7 @@ static BEHIND void begin(void)
 	N.busy = FM.busy;
 	N.dac_on_then = FM.dac_on;
 	N.a_was = 0;
-	N.a_at = N.b_at = NEVER * MCLK_FM;
+	N.a_at = N.b_at = NEVER_AT;
 	if (N.mode & 1) {
 		k = 0x401 - (uint16_t)(FM.a_count + 1);
 		N.a_at = (k < 1 ? 1 : (uint32_t)k) * MCLK_FM;
@@ -248,7 +254,8 @@ static BEHIND void change_mode(unsigned v, uint32_t now)
 {
 	unsigned at = now / MCLK_FM;
 
-	if (unlikely(v >> 6 == 2 || N.mode >> 6 == 2))	/* CSM: timer A belongs to channel 3, and nothing about it may wait */
+	/* CSM: timer A belongs to channel 3, and nothing about it may wait */
+	if (unlikely(v >> 6 == 2 || N.mode >> 6 == 2))
 		render(at);
 	else if (unlikely((v ^ N.mode) >> 6))
 		push(2, W_MODE, v >> 6, at);
@@ -264,7 +271,7 @@ static BEHIND void change_mode(unsigned v, uint32_t now)
 			N.a_at = (at + 0x400 - FM.a) * MCLK_FM;
 		} else {
 			FM.a_count = (uint16_t)(0x400 - (N.a_at / MCLK_FM - at));
-			N.a_at = NEVER * MCLK_FM;
+			N.a_at = NEVER_AT;
 		}
 	}
 	if ((v ^ N.mode) & 2) {
@@ -273,7 +280,7 @@ static BEHIND void change_mode(unsigned v, uint32_t now)
 			N.b_at = b_from(at, FM.b);
 		} else {
 			FM.b_count = b_count(at);
-			N.b_at = NEVER * MCLK_FM;
+			N.b_at = NEVER_AT;
 		}
 	}
 	N.mode = (uint8_t)v;
@@ -361,15 +368,17 @@ static inline __attribute__((always_inline)) void takes(unsigned port, unsigned 
 		write_mode(v, at);
 	} else if (likely((low - 0x30 < 0x70 || low >> 3 == 0xb0 >> 3) && (r & 3) != 3)) {
 		/* S1, S3, S2, S4 of $30, $40 to $90; and $B0, $B4 */
-		unsigned what = low < 0xa0 ? ((low & 8) << 1 | (low & 4) << 3) + (low >> 4) - 3 : W_CONNECT + (low >> 2 & 1);
+		unsigned what = W_CONNECT + (low >> 2 & 1);
 
+		if (low < 0xa0)
+			what = ((low & 8) << 1 | (low & 4) << 3) + (low >> 4) - 3;
 		push((r >> 8) * 3 + (r & 3), what, v, at / MCLK_FM);
 	} else {
 		write_special(r, v, at);
 	}
 }
 
-/* One who comes first after render(), who is a bit behind the one before, or who comes after a long time: the clock that
+/* One who comes first after render(), who is behind the one before, or who comes after a long time: the clock that
  * counts */
 static BEHIND uint32_t come(uint32_t now)
 {
@@ -442,6 +451,8 @@ FRONT uint32_t sound_fm_same(uint32_t now)
 
 	if (unlikely(!N.room || N.latest >= N.calm))
 		sound_fm_look(N.room ? N.base + N.latest : md.sound_clock);
+	if (unlikely((int32_t)(now - N.base - N.latest) < 0))		/* "busy", as in come() */
+		sound_fm_look(now);
 	until = N.base + (N.calm < 0x8000u * MCLK_FM ? N.calm : 0x8000u * MCLK_FM);
 	return !md_past(now, N.busy) && md_past(until, N.busy) ? N.busy : until;
 }
@@ -468,8 +479,8 @@ void sound_to(uint32_t clock)
 
 /* ---------------------------------------------------------------- FM: one channel for many samples */
 
-/* What sound_run() works with; sound_mips.S knows where each of these is.  A sample is named here by the address in t.sum[] that it
- * is added to: AT() */
+/* What sound_run() works with; sound_mips.S knows where each of these is.  A sample is named here by the address in
+ * t.sum[] that it is added to: AT() */
 static struct work {
 	uint32_t phase[4], step[4];
 	uintptr_t power[4];		/* t.power and the attenuation */
@@ -480,7 +491,8 @@ static struct work {
 	uint32_t twice;			/* 0 or 1: heard on one side or both; MUTE */
 	const uint16_t *sine;
 	const void *code;		/* the loop: sound_loops[] and sound_code */
-	/* The envelopes.  Each turn that has no bit in gaps makes it quieter by inc, or twice as much if it has one in twice */
+	/* The envelopes.  Each turn that has no bit in gaps makes it quieter by inc, or by twice that if it has one
+	 * in twice */
 	uintptr_t when[4];		/* the sample of the next step */
 	struct env {
 		uint32_t turn;		/* that one; it counts on for ever */
@@ -500,7 +512,7 @@ static struct work {
 	unsigned heard;			/* those that are heard */
 	unsigned idle;			/* those that SSG-EG has ended, and whose key is off */
 	unsigned am;			/* the volume change of the LFO, as it is now */
-	unsigned bend;			/* 32 x how much it changes the pitch + its place there, 0 to 31; 0: not at all */
+	unsigned bend;			/* 32 x how much it changes the pitch + its place, 0 to 31; or 0 */
 	int lfo_when;			/* the sample of its next change */
 	int csm_when;
 	int tick;			/* the first sample in which envelopes move, and the counter then */
@@ -515,10 +527,11 @@ static struct work {
 #define AT(s) (w.zero + (uintptr_t)(s) * sizeof(*t.sum))
 
 /* what has to be worked out again: a bit for each operator */
-enum { PLACE = 1, STEPS = 16, LOOK = 256, KEYS = 4096, PITCHES = 8192, LFO = 16384, WAYS = 32768, ALL = 65535, BENDS = 65536 };
+enum { PLACE = 1, STEPS = 16, LOOK = 256 };
+enum { KEYS = 4096, PITCHES = 8192, LFO = 16384, WAYS = 32768, ALL = 65535, BENDS = 65536 };	/* for all */
 
-/* The loops.  From 0 on: 16 x the algorithm and the operators that are silent.  They have given 0 before, too, and are left
- * alone.  Then one that calculates nothing, and one for S1 alone */
+/* The loops.  From 0 on: 16 x the algorithm and the operators that are silent.  They have given 0 before, too, and
+ * are left alone.  Then one that calculates nothing, and one for S1 alone */
 enum { SKIP = 8 * 16, FIRST, LOOPS };
 enum { MUTE = 31 };			/* for twice: nothing is added to the sum */
 
@@ -528,11 +541,10 @@ static const uint8_t heard[8] = { 8, 8, 8, 8, 10, 14, 14, 15 };
 extern const uint16_t sound_loops[LOOPS];	/* where each of them is */
 extern const uint8_t sound_code[];
 void sound_run(struct work *w);
-_Static_assert(offsetof(struct work, step) == 16 && offsetof(struct work, power) == 32 && offsetof(struct work, out) == 48 &&
-	       offsetof(struct work, before) == 64 && offsetof(struct work, to) == 68 && offsetof(struct work, stop) == 72 &&
-	       offsetof(struct work, turn) == 76 && offsetof(struct work, mask) == 80 && offsetof(struct work, twice) == 84 &&
-	       offsetof(struct work, sine) == 88 && offsetof(struct work, code) == 92 && offsetof(struct work, when) == 96 &&
-	       offsetof(struct work, env) == 112 && sizeof(struct env) == 24, "sound_mips.S knows other places");
+#define AT_W(part, place) (offsetof(struct work, part) == (place))
+_Static_assert(AT_W(step, 16) && AT_W(power, 32) && AT_W(out, 48) && AT_W(before, 64) && AT_W(to, 68) &&
+	       AT_W(stop, 72) && AT_W(turn, 76) && AT_W(mask, 80) && AT_W(twice, 84) && AT_W(sine, 88) && AT_W(code, 92) &&
+	       AT_W(when, 96) && AT_W(env, 112) && sizeof(struct env) == 24, "sound_mips.S knows other places");
 #define CODE(loop) (sound_code + sound_loops[loop])
 #else
 #define CODE(loop) ((const void *)(uintptr_t)(loop))
@@ -548,7 +560,8 @@ static int wave(unsigned i, int by)
 static void one_sample(unsigned loop)
 {
 	/* what changes the phase of S2, S3 and S4: fm.c, wires[] */
-	static const uint8_t wires[8][3] = { { 1, 2, 4 }, { 0, 3, 4 }, { 0, 2, 5 }, { 1, 0, 6 }, { 1, 0, 4 }, { 1, 1, 1 }, { 1, 0, 0 } };
+	static const uint8_t wires[8][3] = { { 1, 2, 4 }, { 0, 3, 4 }, { 0, 2, 5 }, { 1, 0, 6 },
+					     { 1, 0, 4 }, { 1, 1, 1 }, { 1, 0, 0 }, { 0, 0, 0 } };
 	unsigned off = loop == FIRST ? 14 : loop & 15;
 	const uint8_t *wire = wires[loop >> 4 & 7];
 	int32_t *o = w.out;
@@ -577,8 +590,8 @@ static void one_sample(unsigned loop)
 	v = v < -256 ? -256 : v > 255 ? 255 : v;
 	*(int16_t *)w.to += (int16_t)(v * (1 << w.twice));
 }
-/* From sample .to to sample .stop, with the steps of the envelopes, but for one at .stop.  Comes back earlier when one of them is
- * for look() */
+/* From sample .to to sample .stop, with the steps of the envelopes, but for one at .stop.  Comes back earlier when
+ * one of them is for look() */
 static void sound_run(struct work *me)
 {
 	while (me->to != me->stop) {
@@ -733,19 +746,20 @@ static RARE void idle(unsigned n)
 	}
 }
 
-/* Operator i at sample s: moves its envelope, if it is time for that, and says when the next step is and what sound_run() may do by
- * itself.  Between two steps its level does not change, nor anything else but the phase.  place() has to follow. */
+/* Operator i at sample s: moves its envelope, if it is time for that, and says when the next step is and what
+ * sound_run() may do by itself.  Between two steps its level does not change, nor anything else but the phase.
+ * place() has to follow. */
 static void look(unsigned i, int s)
 {
-	/* by the lowest two bits of a rate, for each of 8 turns: does it make no step there?  And of a fast one: is the step
-	 * twice as large? */
+	/* by the lowest two bits of a rate, for each of 8 turns: does it make no step there?  And of a fast one: is
+	 * the step twice as large? */
 	static const uint32_t gaps[4] = { 0x55555555, 0x45454545, 0x11111111, 0x01010101 };
 	static const uint32_t twice[4] = { 0, 0x88888888, 0xaaaaaaaa, 0xeeeeeeee };
 	fm_op_t *o = &w.c->op[i];
 	struct env *v = &w.env[i];
 	unsigned with_ssg = o->reg[FM_SSG] & SSG_ON, r, shift, turn;
-	int tick = s > w.tick ? (s + 2 - w.tick) / 3 : 0;	/* envelopes move in this sample, or in the next one that is */
-	int at = w.tick + tick * 3;				/* so many times three behind the first: here */
+	/* envelopes move in each third sample: the first one of these from s on */
+	int tick = s > w.tick ? (s + 2 - w.tick) / 3 : 0, at = w.tick + tick * 3;
 	unsigned count = w.ticks + (unsigned)tick;
 
 	w.idle &= ~(1u << i);
@@ -836,17 +850,17 @@ static void levels(void)
 
 /* ------------------------------------------------ the LFO */
 
-/* The volume change and the change of the pitch at sample s, and the sample of the next one that this channel notices.  Gives
- * what has to be worked out again */
+/* The volume change and the change of the pitch at sample s, and the sample of the next one that this channel
+ * notices.  Gives what has to be worked out again */
 static unsigned lfo(int s)
 {
 	static const uint8_t samples[8] = { 109, 78, 72, 68, 63, 45, 9, 6 };
 	static const uint8_t depth[4] = { 7, 3, 1, 0 };
-	unsigned sides = w.c->sides, turn = samples[FM.lfo & 7], step = FM.lfo_step, am, bend, need = 0;
+	unsigned sides = w.c->sides, turn = samples[FM.lfo & 7], step = FM.lfo_step, am = 0, bend, need = 0;
 	int first = 1, again = NEVER;
 
-	am = sides & 0x30 ? (w.c->op[0].reg[FM_DR] | w.c->op[1].reg[FM_DR] | w.c->op[2].reg[FM_DR] | w.c->op[3].reg[FM_DR]) & 0x80 : 0;
-
+	for (unsigned i = 0; sides & 0x30 && i < 4; i++)
+		am |= w.c->op[i].reg[FM_DR] & 0x80;
 	if (!(FM.lfo & 8)) {
 		if (s)
 			step = 0;
@@ -897,7 +911,7 @@ static RARE int csm(int s)
 			w.csm_when = 1;
 	}
 	if (N.mode_then & 1) {
-		int next = s < from ? from : from + (s - from + turn - 1) / turn * turn;	/* here, or the next time */
+		int next = s < from ? from : from + (s - from + turn - 1) / turn * turn;	/* here or later */
 
 		if (next == s)
 			on = 1;
@@ -921,10 +935,10 @@ static int same(uint32_t e)
 static unsigned apply(uint32_t e)
 {
 	static const uint16_t bytes[14] = {
-		[FM_MUL] = STEPS, [FM_TL] = PLACE, [FM_AR] = LOOK, [FM_DR] = LOOK | PLACE | LFO, [FM_SR] = LOOK, [FM_RR] = LOOK,
-		[FM_SSG] = LOOK | PLACE, [12] = WAYS, [13] = LFO | WAYS
+		[FM_MUL] = STEPS, [FM_TL] = PLACE, [FM_AR] = LOOK, [FM_DR] = LOOK | PLACE | LFO, [FM_SR] = LOOK,
+		[FM_RR] = LOOK, [FM_SSG] = LOOK | PLACE, [12] = WAYS, [13] = LFO | WAYS
 	};
-	unsigned what = e >> 14 & 63, v = e & 0x3fff;
+	unsigned what = e >> 14 & 63, v = e & 0x3fff, need;
 
 	switch (what) {
 	case W_PITCH:
@@ -945,7 +959,8 @@ static unsigned apply(uint32_t e)
 		return PITCHES;
 	}
 	*BYTE(w.c, what) = (uint8_t)v;
-	return what < W_CONNECT ? (bytes[what & 15] & 0xfffu) << (what >> 4) | (bytes[what & 15] & ~0xfffu) : bytes[what & 15];
+	need = bytes[what & 15];
+	return (need & 0xfff) << (what >> 4) | (need & ~0xfffu);
 }
 
 /* works out again what has changed at sample s */
@@ -1011,8 +1026,8 @@ static void work_out(unsigned need, int s)
 #define TAKEN(loop) ((void)0)
 #endif
 
-/* One of the loops from sample s to sample stop, or until look() has to do something: gives the sample.  still: the operators that
- * the loop leaves alone */
+/* One of the loops from sample s to sample stop, or until look() has to do something: gives the sample.  still: the
+ * operators that the loop leaves alone */
 static int run(unsigned loop, unsigned still, int s, int stop)
 {
 	unsigned n;
@@ -1042,8 +1057,8 @@ static void quiet(int n)
 			w.out[i] = 0;
 }
 
-/* From sample s on to stop, or until look() has to do something.  What makes a silent operator louder comes only at stop, so nobody
- * who is not heard now is heard before. */
+/* From sample s on to stop, or until look() has to do something.  What makes a silent operator louder comes only at
+ * stop, so nobody who is not heard now is heard before. */
 static int go(int s, int stop)
 {
 	int from;
@@ -1051,7 +1066,8 @@ static int go(int s, int stop)
 	if (likely(w.heard)) {
 		if (!w.off)
 			return run(w.ways, 0, s, stop);
-		if ((w.off & 1 && w.out[0]) || (w.off & 2 && w.out[1])) {	/* those who take the sample before still hear it */
+		/* those who take the sample before still hear it */
+		if ((w.off & 1 && w.out[0]) || (w.off & 2 && w.out[1])) {
 			s = run(w.ways, 0, s, s + 1);
 			if (s == stop)
 				return s;
@@ -1080,6 +1096,12 @@ static int go(int s, int stop)
 	return s;
 }
 
+/* where something from dac_list or psg_list counts */
+static inline int sample_of(uint32_t e)
+{
+	return e == END ? STANDS : (int)((e >> 8) / MCLK_FM);
+}
+
 /* channel 6 comes first: samples s to to - 1 of the sum begin with the sample channel, or with 0 */
 static const uint32_t *dac_next;
 static int dac_value, dac_on;
@@ -1090,7 +1112,7 @@ static void dac(int16_t *sum, int s, int to)
 	int v = dac_value, loud = w.dac ? ((w.c->sides >> 7) + (w.c->sides >> 6 & 1)) * 2 : 0;
 
 	while (s < to) {
-		int until = (int)((*d >> 8) / MCLK_FM), x;
+		int until = sample_of(*d), x;
 		uint32_t two;
 
 		if (until <= s) {
@@ -1171,7 +1193,7 @@ static void channel(unsigned n, int from, int to)
 			need |= KEYS;
 	}
 	levels();
-	for (unsigned i = 0; i < 4; i++) {
+	for (unsigned i = 0; to > from && i < 4; i++) {
 		w.c->op[i].phase = w.phase[i] & 0xfffff;
 		w.c->op[i].out = (int16_t)w.out[i];
 	}
@@ -1185,7 +1207,7 @@ static struct mix {
 	const int16_t *from;		/* the FM channels, left and right together, 9 bits each */
 	int16_t (*to)[2];
 	int32_t steady;			/* sound.c */
-	uint32_t half;			/* 1: the PSG is one half of the sum.  In the small machines it is alone, and twice as loud */
+	uint32_t half;			/* 1: the PSG is a half of the sum.  In the small machines it is louder */
 	/* only for sound_noise() */
 	const uint8_t *pieces;		/* where in t.pieces[] the next sample is */
 	uint32_t shift, tap;		/* the register of the noise; 3: white, 31: not */
@@ -1195,8 +1217,9 @@ static struct mix {
 #ifdef SOUND_ASM
 void sound_mix(struct mix *m, unsigned n, int32_t psg, int32_t first);
 void sound_noise(struct mix *m, unsigned n, int32_t tones, const uint8_t *pieces);
-_Static_assert(offsetof(struct mix, half) == 12 && offsetof(struct mix, pieces) == 16 && offsetof(struct mix, shift) == 20 &&
-	       offsetof(struct mix, tap) == 24 && offsetof(struct mix, part) == 28, "sound_mips.S knows other places");
+#define AT_M(part, place) (offsetof(struct mix, part) == (place))
+_Static_assert(AT_M(half, 12) && AT_M(pieces, 16) && AT_M(shift, 20) && AT_M(tap, 24) && AT_M(part, 28),
+	       "sound_mips.S knows other places");
 #else
 static void mix_one(struct mix *m, int32_t psg)
 {
@@ -1232,10 +1255,10 @@ static void sound_noise(struct mix *m, unsigned n, int32_t tones, const uint8_t 
 
 /* ---------------------------------------------------------------- PSG */
 
-/* The edges of an output come when its counter is through: at step edge[i], counted from the first one of the block.  Outputs
- * that nobody hears are left behind, until something about them changes: follow().
- * The noise is up and down like the others, but what is heard of it is the lowest bit of its register, which moves on at each
- * second edge.  So it is not cut at each of them: noise(). */
+/* The edges of an output come when its counter is through: at step edge[i], counted from the first one of the block.
+ * Outputs that nobody hears are left behind, until something about them changes: follow().  The noise is up and down
+ * like the others, but what is heard of it is the lowest bit of its register, which moves on at each second edge.  So
+ * it is not cut at each of them: noise(). */
 static struct {
 	int edge[4];
 	uint8_t zero[4];		/* the counter itself is 0, and not 1, before that step */
@@ -1417,16 +1440,20 @@ static void noise(int k, int to)
 	goes((to - begun) * STEP, p.tones + (s & 1 ? p.loud[3] : 0));
 }
 
-/* the PSG of n samples, and with it the sum of both chips; what is written to it comes from *next on */
+/* the PSG of n samples, and with it the sum of both chips; what is written to it comes from psg_next on */
 static const uint32_t *psg_next;
 static void psg(int from, int n)
 {
-	int begun = (int32_t)(md.psg_clock - (N.base + (uint32_t)from * MCLK_FM)) / UNIT;
-	int k = 0, end = (n * SAMPLE - begun + STEP - 1) / STEP;	/* the step it is at; that many begin in these samples */
-	/* md.psg.now is what the last step gave that goes on into the next sample.  If the last one ends with these samples, it is
-	 * the one that went on into the last sample: behind that one is a stop, too */
-	int stop = !n ? NEVER : (n * SAMPLE - begun) % STEP ? end : n > 1 ? ((n - 1) * SAMPLE - begun + STEP - 1) / STEP : NEVER;
+	int begun = (int32_t)(md.psg_clock - (N.base + (uint32_t)from * MCLK_FM)) / UNIT, units = n * SAMPLE - begun;
+	int k = 0, end = (units + STEP - 1) / STEP;	/* the step it is at; that many begin in these samples */
+	int stop = NEVER;
 
+	/* md.psg.now is what the last step gave that goes on into the next sample.  If the last one ends with these
+	 * samples, it is the one that went on into the last sample: behind that one is a stop, too */
+	if (n && units % STEP)
+		stop = end;
+	else if (n > 1)
+		stop = (units - SAMPLE + STEP - 1) / STEP;
 	for (unsigned i = 0; i < 4; i++) {
 		p.zero[i] = !PSG.count[i];
 		p.edge[i] = PSG.count[i] - !p.zero[i];
@@ -1436,7 +1463,7 @@ static void psg(int from, int n)
 	p.part = PSG.now * begun;
 	p.filled = begun;
 	for (;;) {
-		int at = (int)((*psg_next >> 8) / MCLK_FM) - from, due = end, until;
+		int at = sample_of(*psg_next) - from, due = end, until;
 
 		if (at < n) {
 			due = at * SAMPLE - begun;

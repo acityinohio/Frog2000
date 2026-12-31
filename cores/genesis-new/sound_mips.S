@@ -1,15 +1,22 @@
 /* SPDX-License-Identifier: MIT
  *
- * sound_mips.S: the inner loops of sound_fast.c for the console's processor.  Each has a simple version in C there, and
- * test/sound_fast.sh runs both beside fm.c, psg.c and sound.c.
+ * sound_mips.S: the inner loops of sound_fast.c for the console's processor.  Each has a simple version in C there,
+ * and test/sound_fast.sh runs both beside fm.c, psg.c and sound.c.
  *
- * One turn of a loop is one sample of a channel, all four operators: everything it needs is in registers, but for the two tables
- * and the sum.  There is a loop for each algorithm and each set of operators that are silent, made by the macros below; only
- * the few that a game uses come into the instruction cache, about 180 bytes each.
+ * sound_run() calculates samples of one channel.  One turn of a loop is one sample, all four operators: everything it
+ * needs is in registers, but for the two tables and the sum.  There is a loop for each algorithm and each set of
+ * operators that are silent, made by the macros below; only the few that a game uses come into the instruction cache,
+ * about 240 bytes each.  At the end of a loop sound_event moves the envelopes on, or ends the function.
  *
- * An operator:  place = (phase >> 9) + (modulation without its lowest bit), 11 bits, even: where t.sine[] has its loss
- *               out = the word at power[operator] + loss
- *               phase += step
+ * An operator:
+ *	place = (phase >> 9) + (modulation without its lowest bit): 11 bits, even
+ *	loss = t.sine[] at the lower 10 bits of it
+ *	out = the word at power[operator] + loss; and below 0, if bit 10 of the place is 1
+ *	phase += step
+ *
+ * sound_mix() and sound_noise() put the FM channels and the PSG together.
+ *
+ * Registers are named below, for sound_run() and for the other two apart.  $1 to $3 are for a moment only.
  * No source of an emulator was read for it.
  */
 	.set	noreorder
@@ -68,9 +75,10 @@
 #define E_LIMIT	16
 #define E_UNIT	20
 
-/* The loop for an algorithm and the operators that are silent (bit 0: S1).  by2, by3, by4: what changes the phase of S2, S3, S4;
- * heard: what is heard; both without the silent ones.  S3 takes what S1 and S2 gave in the sample before, S4 what S2 gave then:
- * so S3 and S1 come first, side by side, then S4 and S2.  A silent operator has given 0 before, and is left out. */
+/* The loop for an algorithm and the operators that are silent (bit 0: S1).  by2, by3, by4: what changes the phase of
+ * S2, S3, S4; heard: what is heard; both without the silent ones.  S3 takes what S1 and S2 gave in the sample before,
+ * S4 what S2 gave then: so S3 and S1 come first, side by side, then S4 and S2.  A silent operator has given 0 before,
+ * and is left out. */
 .macro way name, off, by2, by3, by4, heard
 	.align	2
 \name:
@@ -282,8 +290,8 @@
 	.endif
 .endm
 
-/* Operator i, whose envelope makes a step in the sample at TO: its power[] moves on, and it gets the sample of its next step.  Both
- * are left as they are, and the whole function ends, if the step comes to the limit. */
+/* Operator i, whose envelope makes a step in the sample at TO: its power[] moves on, and it gets the sample of its
+ * next step.  Both are left as they are, and the whole function ends, if the step comes to the limit. */
 .macro due i, power
 	.set	env, ENV + 24 * \i
 	lw	T, env+E_TURN(W)
@@ -483,8 +491,8 @@ sound_loops:
 	.half	.Lskip - sound_code, .Lfirst - sound_code
 	.size	sound_loops, . - sound_loops
 
-/* The sum of both chips, one sample after the other.  v = 16 x the FM channels + psg - steady / 1024; steady += v; and v, cut
- * to 16 bits, twice */
+/* The sum of both chips, one sample after the other.  v = 16 x the FM channels + psg - steady / 1024; steady += v;
+ * and v, cut to 16 bits, twice */
 #define FROM	$8
 #define MIXED	$9
 #define STEADY	$10
@@ -553,8 +561,8 @@ sound_mix:
 	.end	sound_mix
 	.size	sound_mix, . - sound_mix
 
-/* sound_noise(mix, n, tones, pieces): n samples with the noise, when it shifts each 10 units, 2 or 3 times in a sample.
- * pieces[left][the lowest bits of the register] says how much of the sample is up */
+/* sound_noise(mix, n, tones, pieces): n samples with the noise, when it shifts each 10 units, 2 or 3 times in a
+ * sample.  pieces[left][the lowest bits of the register] says how much of the sample is up */
 #define TONES	$6
 #define PIECES	$7
 #define AT	$13			/* in pieces[] */

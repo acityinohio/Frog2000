@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: MIT
  *
- * test/sound_fast.c: sound_fast.c beside fm.c, psg.c and sound.c, on random work.  test/sound_fast.sh builds and runs it.
+ * test/sound_fast.c: sound_fast.c beside fm.c, psg.c and sound.c, on random work.  test/sound_fast.sh builds and runs
+ * it.
  *
- *   sound_fast [CASES [SEED]]
+ * sound_fast [CASES [SEED]]
  *
- * This file is compiled twice: with -DSIMPLE it is the simple version under other names, without it the fast one and the test.
- * Both get the same writes and reads at the same clocks.  Compared: each read, how long it stays the same, and at the end of each
- * picture all samples, md.fm, md.psg and the clocks.  A case is some pictures; it begins at power on or from a random state, and
- * has a style: what is written, how often, and which values it likes.  The last lines say how often each of the loops was taken.
+ * This file is compiled twice: with -DSIMPLE it is the simple version under other names, without it the fast one and
+ * the test.  Both get the same writes and reads at the same clocks.  Compared: each read, how long it stays the same,
+ * and at the end of each picture all samples, md.fm, md.psg and the clocks.  A case is some pictures; it begins at
+ * power on or from a random state, and has a style: what is written, how often, and which values it likes.  The last
+ * lines say how often each of the loops was taken.
  *
  * No source of an emulator was read for it.
  */
@@ -101,11 +103,13 @@ static void read_status(void)
 
 	if (cart.machine != GENESIS)
 		return;
-	a = sound_fm_read(port, now);
-	b = simple_fm_read(port, now);
-	reads++;
-	if (a != b)
-		bad("the status", a, b);
+	if (!one_in(8)) {
+		a = sound_fm_read(port, now);
+		b = simple_fm_read(port, now);
+		reads++;
+		if (a != b)
+			bad("the status", a, b);
+	}
 	if (one_in(2) && simple_md.fm.a_count < 0x400 && simple_md.fm.b_count < 0x100 && simple_md.fm.sixteenth < 16) {
 		uint32_t c = sound_fm_same(now), d = simple_fm_same(now);
 
@@ -134,9 +138,11 @@ static void compare(void)
 			char text[60];
 
 			if (i < sizeof(fm_channel_t) * 6)
-				snprintf(text, sizeof(text), "md.fm: channel %zu, byte %zu", i / sizeof(fm_channel_t), i % sizeof(fm_channel_t));
+				snprintf(text, sizeof(text), "md.fm: channel %zu, byte %zu", i / sizeof(fm_channel_t),
+					 i % sizeof(fm_channel_t));
 			else
-				snprintf(text, sizeof(text), "md.fm: byte %zu behind the channels", i - sizeof(fm_channel_t) * 6);
+				snprintf(text, sizeof(text), "md.fm: byte %zu behind the channels",
+					 i - sizeof(fm_channel_t) * 6);
 			bad(text, a[i], b[i]);
 			break;
 		}
@@ -188,7 +194,8 @@ static uint8_t register_value(unsigned kind)
 {
 	switch (kind) {
 	case 3: return one_in(8) ? (uint8_t)any() : (uint8_t)(upto(8) << 4 | (one_in(3) ? upto(16) : upto(5)));
-	case 4: return one_in(12) ? (uint8_t)(any() | 0x60) : style.loud > upto(256) ? (uint8_t)upto(24) : (uint8_t)upto(128);
+	case 4:
+		return one_in(12) ? (uint8_t)(any() | 0x60) : style.loud > upto(256) ? (uint8_t)upto(24) : (uint8_t)upto(128);
 	case 5: return (uint8_t)(upto(4) << 6 | (one_in(3) ? 31 : a_rate()));
 	case 6: return (uint8_t)(upto(2) << 7 | a_rate());
 	case 7: return a_rate();
@@ -251,6 +258,11 @@ static void something(void)
 	}
 	what = upto(256);
 	if (what < style.reads) {
+		if (one_in(10)) {
+			sound_to(now);
+			simple_to(now);
+			take();
+		}
 		for (unsigned i = upto(12); i--; now += upto(1500))
 			read_status();
 		return;
@@ -259,7 +271,12 @@ static void something(void)
 	if (what < style.psg) {
 		uint8_t v = (uint8_t)any();
 
-		if (one_in(4))
+		if (one_in(40)) {			/* the noise with tone 3 at its fastest */
+			psg_byte((uint8_t)(0xc0 | upto(3)));
+			psg_byte(0);
+			psg_byte((uint8_t)(0xe3 | upto(2) << 2));
+			v = (uint8_t)(0xf0 | upto(16));
+		} else if (one_in(4))
 			v |= 0x90;			/* a volume */
 		else if (one_in(6))
 			v = (uint8_t)(0xc0 | upto(4));	/* a very high tone 3, for the noise */
@@ -334,7 +351,7 @@ static void something(void)
 		break;
 	case 9:
 		if (one_in(20))
-			now += upto(3) ? upto(300000) : upto(3000000);
+			now += upto(3) ? upto(300000) : one_in(20) ? upto(80000000) : upto(3000000);
 		break;
 	case 10:
 		for (unsigned i = upto(20); i--; now += upto(64))	/* many in one sample */
@@ -514,7 +531,8 @@ static void a_case(void)
 
 int main(int count, char **arg)
 {
-	unsigned long cases = count > 1 ? strtoul(arg[1], NULL, 0) : 1000, first = count > 2 ? strtoul(arg[2], NULL, 0) : 1;
+	unsigned long cases = count > 1 ? strtoul(arg[1], NULL, 0) : 1000;
+	unsigned long first = count > 2 ? strtoul(arg[2], NULL, 0) : 1;
 	unsigned ways = 0, least = 0;
 
 	for (the_case = first; the_case < first + cases && wrong < 20; the_case++) {
@@ -533,8 +551,10 @@ int main(int count, char **arg)
 			alone += taken[i];
 		}
 	}
-	printf("%lu cases, %lu pictures, %lu writes, %lu reads, %lu samples: %lu wrong\n", cases, pictures, writes, reads, samples, wrong);
-	printf("loops: %u taken, %lu never, the rarest %lu times (algorithm %u, silent %x), %lu that do not exist; nothing %lu, S1 %lu\n",
+	printf("%lu cases, %lu pictures, %lu writes, %lu reads, %lu samples: %lu wrong\n", cases, pictures, writes, reads,
+	       samples, wrong);
+	printf("loops: %u taken, %lu never, the rarest %lu times (algorithm %u, silent %x), %lu that do not exist; "
+	       "nothing %lu, S1 %lu\n",
 	       ways, nothing, taken[least], least >> 4, least & 15, alone, taken[SKIP], taken[FIRST]);
 	return wrong || alone;
 }
