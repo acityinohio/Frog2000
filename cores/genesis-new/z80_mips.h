@@ -34,8 +34,10 @@ static void z80_tell(void)
 	}
 }
 
+struct z80_look { uint32_t target, until, busy, value; };	/* z80_mips.py: STACK */
+
 /* md.z80_clock is set before, and is where the access ended afterwards */
-unsigned z80_far_read(unsigned a), z80_far_read16(unsigned a), z80_fm_look(unsigned port, uint32_t now);
+unsigned z80_far_read(unsigned a), z80_far_read16(unsigned a), z80_fm_look(unsigned port, uint32_t now, struct z80_look *k);
 void z80_far_write(unsigned a, unsigned v), z80_far_write16(unsigned a, unsigned v), z80_far_push(unsigned a, unsigned v);
 
 unsigned z80_far_read(unsigned a)
@@ -69,12 +71,22 @@ void z80_far_push(unsigned a, unsigned v)	/* the upper byte first */
 	z80_write((uint16_t)a, (uint8_t)v);
 	z80_tell();
 }
-/* the status of the FM chip, and until when it stays so */
-unsigned z80_fm_look(unsigned port, uint32_t now)
+/* The status of the FM chip.  The assembly keeps it without "busy", with the clock until which it stays so, and the one until which
+ * the chip is busy.  With 4 added to port: only until it is not busy any more.  z80_mips.py knows that a write makes the chip busy and leaves the
+ * flags alone, if it is not to a register of the timers */
+unsigned z80_fm_look(unsigned port, uint32_t now, struct z80_look *k)
 {
-	unsigned v = sound_fm_read(port, now);
+	unsigned v = sound_fm_read(port & 3, now);
+	uint32_t until = sound_fm_same(now);
 
-	z80_fast.until = sound_fm_same(now);
+	k->busy = now;
+	if (v & 0x80) {
+		k->busy = until;
+		if (!(port & 4))
+			until = sound_fm_same(until);
+	}
+	k->until = md_past(until, k->target) ? k->target : until;
+	k->value = v & 0x7f;
 	return v;
 }
 

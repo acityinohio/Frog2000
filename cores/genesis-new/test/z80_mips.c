@@ -53,8 +53,10 @@ static void note(uint32_t what, uint32_t a, uint32_t v, uint32_t clock)
 	calls[who]++;
 }
 
-/* the FM chip: a flag for each of two timers, and "busy" behind a write */
-static struct { uint32_t timer[2], busy; uint8_t was; } chip;
+/* the FM chip: a flag for each of two timers, and "busy" behind a write.  Of the registers only 24 to 27 in the lower half have to
+ * do with the flags; test/fm.c looks whether that is so in the real one */
+static struct { uint32_t timer[2], busy; uint16_t address; uint8_t was; } chip;
+static uint32_t asked;				/* the clock of the last read */
 static uint32_t turn;				/* the clock up to which the Z80 has to go */
 static uint8_t status(uint32_t now)
 {
@@ -64,6 +66,7 @@ uint8_t sound_fm_read(unsigned port, uint32_t now)
 {
 	if (!md_past(turn, now))
 		note(FM_R, port, 0, now);
+	asked = now;
 	return status(now);
 }
 uint32_t sound_fm_same(uint32_t now)
@@ -73,17 +76,22 @@ uint32_t sound_fm_same(uint32_t now)
 	if (!md_past(now, chip.busy) && md_past(until, chip.busy))
 		until = chip.busy;
 	for (int i = 0; i < 2; i++)
-		if (!md_past(now, chip.timer[i]) && md_past(until, chip.timer[i]))
+		if (!md_past(asked, chip.timer[i]) && md_past(until, chip.timer[i]))
 			until = chip.timer[i];
 	return until;
 }
 void sound_fm(unsigned port, uint8_t v, uint32_t now)
 {
 	note(FM_W, port, v, now);
-	if (port & 1)
-		chip.busy = now + 1344;
-	if (v & 16)
+	if (!(port & 1)) {
+		chip.address = (uint16_t)((port & 2) << 7 | v);
+		return;
+	}
+	chip.busy = now + 1344;
+	if (chip.address >> 2 == 0x24 >> 2 && v & 16)
 		chip.timer[v & 1] = now + v * 97u;
+	else if (chip.address >> 2 == 0x24 >> 2)
+		chip.was = v & 3;
 }
 void sound_psg(uint8_t v, uint32_t now) { note(PSG_W, 0, v, now); }
 void sound_fm_reset(uint32_t now) { (void)now; }
@@ -306,6 +314,8 @@ static void events(void)
 		chip.busy = now + below(1400);
 	if (one_in(4))
 		chip.was = (uint8_t)(below(4));
+	if (one_in(4))
+		chip.address = (uint16_t)(0x20 + below(12) + (one_in(4) ? 0x100 : 0));
 	if (one_in(2)) {			/* a look for a loop is due */
 		z80_fast.next = now + below(one_in(2) ? 1 : 3000);
 		z80_fast.wait = 1 + below(2000);
@@ -497,11 +507,21 @@ static void program(void)
 		} else if (k < 63) {
 			put(0x32);
 			put2(address());
-		} else if (k < 65) {		/* a sample for the FM chip */
-			put(0x3e);
-			put(rnd());
-			put(0x32);
-			put2(0x4000 + below(4));
+		} else if (k < 65) {		/* registers of the FM chip, and is it busy? */
+			for (unsigned i = 1 + below(5); i--;) {
+				put(0x3e);
+				put(one_in(2) ? 0x20 + below(12) : rnd());
+				put(0x32);
+				put2(0x4000 + (one_in(4) ? below(4) : i & 1));
+				if (one_in(3)) {
+					put(0x06);
+					put(1 + below(8));
+					put(0x10);
+					put(0xfe);
+				}
+				for (unsigned j = below(3); j--;)
+					put(0x46), put(0x3a), put2(0x4000 + below(4));
+			}
 		} else if (k < 67) {		/* LDIR and its like */
 			put(0x01);
 			put2(1 + below(40));

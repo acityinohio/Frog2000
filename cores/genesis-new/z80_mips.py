@@ -49,6 +49,7 @@ MCLK = 15                       # master clocks for one clock
 LINE = 3420                     # of a line of the picture: so long the interrupt is asked for
 LIMIT = 0x1b00                  # jumps to here and above are looked at
 PIECE = 4092 * MCLK             # 1023 fetches
+BUSY = 32 * 6 * 7               # the FM chip is busy so long after a write
 LOGS = 48                       # bytes and words that a round may write
 PROBE, LEVELS = 16, 4           # the first look takes 16 instructions, then 32, 64, 128, each from where the one before ended
 LEAST = 20000                   # no look if there is less than this to win
@@ -64,23 +65,23 @@ MD.update({n: Z + o for n, o in dict(c=0, e=2, l=4, f=6, a=7, ix=8, iy=10, bc2=1
 ZRAM = 0x20000                  # md.zram in md
 CART = dict(ROM=0, PLAIN=12)
 # the block z80_fast of z80_mips.h: words
-FAST = ['DMA', 'FROM', 'TO', 'UNTIL', 'NEXT', 'WAIT', 'STEPS', 'LEVEL', 'LOGGED', 'P_PC', 'P_A', 'P_F', 'P_Q', 'P_BC', 'P_DE', 'P_HL', 'P_SP', 'P_WZ', 'P_CLK',
+FAST = ['DMA', 'FROM', 'TO', 'NEXT', 'WAIT', 'STEPS', 'LEVEL', 'LOGGED', 'P_PC', 'P_A', 'P_F', 'P_Q', 'P_BC', 'P_DE', 'P_HL', 'P_SP', 'P_WZ', 'P_CLK',
         'P_IX', 'P_BC2', 'P_HL2', 'P_I', 'P_IFF', 'LOG']
 FO = {n: 4 * i for i, n in enumerate(FAST)}
 # the stack: 16 bytes for whom we call, these words, the registers of the caller
-STACK = ['RC', 'BASE', 'END', 'TARGET', 'FMC', 'FMR', 'FMV', 'PFM', 'FASTP', 'S_GP', 'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_RA', 'S_RA2', 'S_V', 'S_W']
+STACK = ['RC', 'BASE', 'END', 'TARGET', 'FMU', 'FMB', 'FMV', 'FMA', 'WIN', 'PFM', 'FASTP', 'S_GP', 'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_RA', 'S_RA2', 'S_V', 'S_W']
 SO = {n: 16 + 4 * i for i, n in enumerate(STACK)}
 SAVED = ['$16', '$17', '$18', '$19', '$20', '$21', '$22', '$23', '$30', '$31']
 SAVES = 16 + 4 * len(STACK)
 FRAME = (SAVES + 4 * len(SAVED) + 7) & ~7
 
-CB, DD, ED, SZP, HVC = 8192, 12288, 16384, 18432, 18688         # behind z80_table
+CB, DD, ED, SZP, HVC, INCS, DECS = 8192, 12288, 16384, 18432, 18688, 18752, 19008       # behind z80_table
 OP_EI, OP_57, OP_5F = 0xfb * 32, ED + 0x17 * 16, ED + 0x1f * 16
 
 OFF = {}
 def K(clocks, fetches=0):
     return clocks * 1024 + fetches
-MORE = dict(SZP=SZP, HVC=HVC, DD=DD, ED=ED, OP_EI=OP_EI, OP_57=OP_57, OP_5F=OP_5F, LIMIT=LIMIT, PIECE=PIECE, LOGS=LOGS, LINE=LINE, LEAST=LEAST, PROBE=PROBE,
+MORE = dict(SZP=SZP, HVC=HVC, HVCN=HVC + 32, INCS=INCS, DECS=DECS, BUSY_TIME=BUSY, DD=DD, ED=ED, OP_EI=OP_EI, OP_57=OP_57, OP_5F=OP_5F, LIMIT=LIMIT, PIECE=PIECE, LOGS=LOGS, LINE=LINE, LEAST=LEAST, PROBE=PROBE,
             PROBE2=2 * PROBE, LEVELS1=LEVELS - 1, WAIT_LEAST=WAIT_LEAST, MOST16=WAIT_MOST >> 16, FAR16=FAR >> 16, FARB16=(FAR >> 10) * MCLK >> 16,
             ZRAM16=ZRAM >> 16, DJ12=K(12, 1), DJ13=K(13, 1))
 for group in (MD, CART, FO, SO, MORE):
@@ -227,10 +228,14 @@ def make_main():
             m[0x36] = 'lbu a1,0(PC); addiu PC,PC,1; move a0,HL; b wr8; ' + clk(10, 1)
             continue
         for q, (step, name) in enumerate(((1, 'inc'), (-1, 'dec'))):
+            p = PAIR[r]
             if r == 'a':
-                m[0x3c + q] = 'move v1,A; addiu v0,A,%d; b %s; andi A,v0,255' % (step, name)
+                o = 'addiu A,A,%d; andi A,A,255; b %s; move v0,A' % (step, name)
+            elif r in 'bdh':
+                o = 'addiu %s,%s,%d; andi %s,%s,0xffff; b %s; srl v0,%s,8' % (p, p, step * 256, p, p, name, p)
             else:
-                m[8 * y + 4 + q] = swap_last('%s; addiu v0,v1,%d; andi at,v0,255; ' % (get(r, 'v1'), step) + put(r, 'at'), 'b ' + name)
+                o = 'addiu v0,%s,%d; andi v0,v0,255; andi %s,%s,0xff00; b %s; or %s,%s,v0' % (p, step, p, p, name, p, p)
+            m[8 * y + 4 + q] = o
         m[8 * y + 6] = end('lbu A,0(PC); addiu PC,PC,1' if r == 'a' else 'lbu v0,0(PC); addiu PC,PC,1; ' + put(r, 'v0'), 7, 1)
     for p in range(4):                                  # 16 bits
         r = P16[p]
@@ -521,8 +526,8 @@ def shared():
         addiu T,T,@ED
         jr T
         addiu PC,PC,1
-        # ---- sums.  v0: the result with its carry; a0: the two numbers, xor; a1: the flags X, Y, N.  Then H is bit 4 of a0 ^ v0, C is
-        # bit 8, and V is bit 7 against bit 8: a table of 32 bytes
+        # ---- sums.  v0: the result with its carry; a0: the two numbers, xor.  Then H is bit 4 of a0 ^ v0, C is bit 8, and V is
+        # bit 7 against bit 8: a table of 32 bytes, and once more with N
         alu_adc:
         andi at,F,1
         xor a0,A,v1
@@ -533,76 +538,78 @@ def shared():
         xor a0,A,v1
         addu v0,A,v1
         add:
+        move a1,TAB
+        flags:
+        xor a0,a0,v0
+        srl a0,a0,4
+        andi a0,a0,31
+        addu a0,a0,a1
+        lbu a0,@HVC(a0)
         andi A,v0,255
-        b flags
-        andi a1,A,0x28
+        addu at,A,TAB
+        lbu F,@SZP(at)
+        andi F,F,0xe8                           # without P
+        b next_f
+        or F,F,a0
         alu_sbc:
         andi at,F,1
         xor a0,A,v1
         subu v0,A,v1
         b sub
         subu v0,v0,at
-        alu_cp:
-        xor a0,A,v1
-        subu v0,A,v1
-        andi a1,v1,0x28
-        b flags
-        ori a1,a1,2
         alu_sub:
         xor a0,A,v1
         subu v0,A,v1
         sub:
-        andi A,v0,255
-        andi a1,A,0x28
-        ori a1,a1,2
-        flags:
+        b flags
+        addiu a1,TAB,32
+        alu_cp:                                 # X and Y are those of v1
+        xor a0,A,v1
+        subu v0,A,v1
         xor a0,a0,v0
         srl a0,a0,4
         andi a0,a0,31
         addu a0,a0,TAB
-        flags2:
-        lbu a0,@HVC(a0)
+        lbu a0,@HVCN(a0)
         andi v0,v0,255
-        andi F,v0,0x80
-        sltiu at,v0,1
-        sll at,at,6
-        or F,F,at
-        or F,F,a1
+        addu at,v0,TAB
+        lbu F,@SZP(at)
+        andi v1,v1,0x28
+        andi F,F,0xc0
+        or F,F,v1
         b next_f
         or F,F,a0
-        # INC and DEC: v1 before, v0 behind it; the carry stays: the second half of the table has no C
-        dec:
-        andi a1,F,1
-        b incdec
-        ori a1,a1,2
+        # INC and DEC: v0 is the new value; the carry stays
         incm:                                   # INC (a0), without the last 4 clocks and the fetch
         sltu at,a0,LW
         beqz at,incm_far
         addu a2,a0,ZR
-        lbu v1,0(a2)
-        addiu v0,v1,1
+        lbu v0,0(a2)
+        addiu v0,v0,1
         sb v0,0(a2)
+        andi v0,v0,255
         inc:
-        andi a1,F,1
-        incdec:
-        andi at,v0,0x28
-        or a1,a1,at
-        xori a0,v1,1
-        xor a0,a0,v0
-        srl a0,a0,4
-        andi a0,a0,31
-        addiu a0,a0,32
+        andi F,F,1
+        addu at,TAB,v0
+        lbu at,@INCS(at)
         clk 4,1
-        b flags2
-        addu a0,a0,TAB
+        b next_f
+        or F,F,at
         decm:
         sltu at,a0,LW
         beqz at,decm_far
         addu a2,a0,ZR
-        lbu v1,0(a2)
-        addiu v0,v1,-1
-        b dec
+        lbu v0,0(a2)
+        addiu v0,v0,-1
         sb v0,0(a2)
+        andi v0,v0,255
+        dec:
+        andi F,F,1
+        addu at,TAB,v0
+        lbu at,@DECS(at)
+        clk 4,1
+        b next_f
+        or F,F,at
         # ---- bits without a sum
         alu_and:
         and A,A,v1
@@ -1000,14 +1007,32 @@ def rare():
         b next_f
         or F,F,at
         # ---- LDI LDD LDIR LDDR, one round; a0: HL.  Bits 7 and 8 of T are bits 3 (down) and 4 (again) of the operation byte
-        ldx:
-        bal rd8
+        ldx_rd:
+        bal rdfar
         clk 3,0
-        sw v0,@S_V(sp)
+        clk -3,0
+        b 1f
         move a1,v0
+        ldx_wr:
+        sw T,@S_W(sp)
+        sw a1,@S_V(sp)
+        bal wrfar
         move a0,DE
-        bal wrany
-        clk 3,0
+        lw T,@S_W(sp)
+        b 2f
+        lw a1,@S_V(sp)
+        ldx:
+        sltiu at,a0,0x2000
+        beqz at,ldx_rd
+        addu a2,a0,ZR
+        lbu a1,0(a2)
+        1:
+        sltu at,DE,LW
+        clk 6,0
+        beqz at,ldx_wr
+        addu a2,DE,ZR
+        sb a1,0(a2)
+        2:
         clk 2,0
         andi at,T,0x80
         srl v1,at,6
@@ -1019,9 +1044,8 @@ def rare():
         andi DE,DE,0xffff
         addiu BC,BC,-1
         andi BC,BC,0xffff
-        lw v0,@S_V(sp)
         andi F,F,0xc1
-        addu v0,v0,A
+        addu v0,a1,A
         andi at,v0,8
         or F,F,at
         sll v0,v0,4
@@ -1058,10 +1082,11 @@ def rare():
         bal wrany
         clk 4,0
         clk -4,0
-        lw v1,@S_V(sp)
+        lw v0,@S_V(sp)
         lw at,@S_W(sp)
+        addu v0,v0,at
         bltz at,dec
-        addu v0,v1,at
+        andi v0,v0,255
         b inc
         nop
         rdany:                                  # a byte as a function: also when it is near
@@ -1093,12 +1118,19 @@ def genesis():
         srl at,a0,13
         addiu at,at,-2
         bnez at,rd_other
-        lw v0,@FMC(sp)
-        slt at,CLK,v0
-        beqz at,rd_fm
-        lw v0,@FMV(sp)
-        jr ra
+        lw v0,@WIN(sp)
+        now v1,v0                               # do we know the status?
+        lw at,@FMU(sp)
         sw CLK,@PFM(sp)
+        subu at,v1,at
+        bgez at,rd_fm
+        lw at,@FMB(sp)                          # and is the chip still busy?
+        lw v0,@FMV(sp)
+        subu v1,v1,at
+        srl v1,v1,24
+        andi v1,v1,128
+        jr ra
+        or v0,v0,v1
         rd_other:                               # at: -1 the memory again, 1 what does not answer, and from 7F00 on the window
         bltz at,rd_again
         addiu at,at,-2
@@ -1108,26 +1140,12 @@ def genesis():
         nop
         jr ra
         li v0,255
-        rd_window:
-        look
-        lw t1,@FASTP(sp)
-        lw at,@DMA(t1)
-        bnez at,rd_dma
-        lhu v0,@BANK(ZR)
-        rd_plain:                               # plain program?
+        rd_window:                              # WIN: where the plain program in the window begins, or 0
+        beqz v0,rd_slow
         andi v1,a0,0x7fff
-        sll v0,v0,15
-        or v0,v0,v1
-        lw at,%got(cart)(gp)
-        lw v1,@PLAIN(at)
-        sltu v1,v0,v1
-        beqz v1,rd_far
-        lw at,@ROM(at)
-        xori v0,v0,1
-        addu v0,v0,at
+        xori v1,v1,1
+        addu v0,v0,v1
         lbu v0,0(v0)
-        ori at,zero,0xffff
-        sh at,@OPEN(ZR)
         detour:                                 # the time of the other bus, 50 master clocks; keeps v0 and a0
         lhu at,@DETOURS(ZR)
         lw v1,@BASE(sp)
@@ -1142,14 +1160,35 @@ def genesis():
         addiu v1,v1,-15
         clk 1,0
         1:
-        sw v1,@BASE(sp)
-        lw at,@FMC(sp)                          # it does not fit into the same grid: one clock less is sure
-        lw v1,@FMR(sp)
-        addiu at,at,-1024
-        addiu v1,v1,-1024
-        sw at,@FMC(sp)
         jr ra
-        sw v1,@FMR(sp)
+        sw v1,@BASE(sp)
+        rd_slow:
+        look
+        lw t1,@FASTP(sp)
+        lw t2,@DMA(t1)
+        bnez t2,rd_dma
+        lhu v0,@BANK(ZR)
+        rd_plain:                               # plain program?  t2: 0 if DMA did not have the bus
+        andi v1,a0,0x7fff
+        sll v0,v0,15
+        or t0,v0,v1
+        lw at,%got(cart)(gp)
+        lw v1,@PLAIN(at)
+        sltu a2,t0,v1
+        beqz a2,rd_far
+        lw at,@ROM(at)
+        ori a2,v0,0x7fff
+        addu v0,v0,at
+        sltu a2,a2,v1                           # all that the window shows?
+        movz v0,zero,a2
+        movn v0,zero,t2
+        sw v0,@WIN(sp)
+        xori t0,t0,1
+        addu t0,t0,at
+        lbu v0,0(t0)
+        ori at,zero,0xffff
+        b detour
+        sh at,@OPEN(ZR)
         rd_again:
         andi v0,a0,0x1fff
         addu v0,v0,ZR
@@ -1157,7 +1196,7 @@ def genesis():
         lbu v0,0(v0)
         # DMA had the bus since the Z80 was here last: did it already, or not yet?
         rd_dma:
-        now v1,t2
+        now v1,t0
         addiu v1,v1,-45
         lw at,@FROM(t1)
         subu at,v1,at
@@ -1170,40 +1209,19 @@ def genesis():
         lw t9,%call16(z80_far_read)(gp)
         b farcall
         li t0,45
-        rd_fm:                                  # the status: ask the chip, and how long it stays so
-        now a1,v1
-        sw a1,@S_V(sp)
+        rd_fm:                                  # ask the chip; v1: the clock
         lw t9,%call16(z80_fm_look)(gp)
+        sltiu at,LW,1
+        sll at,at,2
+        andi a0,a0,3
+        or a0,a0,at
+        move a1,v1
         sw ra,@S_RA2(sp)
         bal cc
-        andi a0,a0,3
-        lw t1,@FASTP(sp)
-        lw v1,@S_V(sp)
-        lw at,@UNTIL(t1)
+        addiu a2,sp,@TARGET
         lw ra,@S_RA2(sp)
-        sw v0,@FMV(sp)
-        subu v1,at,v1
-        slt at,zero,v1
-        movz v1,zero,at
-        li at,@PIECE
-        sltu t2,at,v1
-        movn v1,at,t2
-        addiu v1,v1,14
-        ori at,zero,0x8889                      # a 15th
-        mul v1,v1,at
-        srl v1,v1,19
-        sll v1,v1,10
-        addu v1,v1,CLK
-        andi at,CLK,1023
-        subu v1,v1,at
-        sw v1,@FMR(sp)
-        lui at,@FAR16
-        movn at,zero,LW
-        slt t2,at,v1
-        movn v1,at,t2
-        sw v1,@FMC(sp)
-        sw CLK,@PFM(sp)
         bnez LW,1f
+        lw t1,@FASTP(sp)
         lw at,@LEVEL(t1)
         sw zero,@STEPS(t1)                      # a round begins behind it, not before it
         addiu at,at,-1
@@ -1214,22 +1232,38 @@ def genesis():
 
         # ---- writes: a1 to a0
         wr8_far:
-        bal wrfar
-        nop
-        b next_n
-        nop
-        wrfar:
+        addiu ra,TAB,next_n-z80_table
+        wrfar:                                  # keeps no free register, and not T
         srl at,a0,13
         addiu at,at,-2
         bnez at,wr_other
-        nop
+        andi t0,a0,1
         look
-        sw CLK,@FMC(sp)                         # the status is another one now
-        sw CLK,@FMR(sp)
         now a2,v1
+        beqz t0,wr_address
         lw t9,%call16(sound_fm)(gp)
-        b cc
+        lw at,@FMA(sp)                          # it is busy now, and the flags stay as they are, if it is no register of a timer
         andi a0,a0,3
+        addiu v1,a2,@BUSY_TIME
+        andi at,at,0xfc
+        xori at,at,0x24
+        bnez at,chip
+        sw v1,@FMB(sp)
+        sw a2,@FMU(sp)
+        chip:                                   # a write to a chip: t9; S_RA2: where it comes back to
+        jalr t9
+        sw WZ,@S_WZ(sp)
+        lw gp,@S_GP(sp)
+        lw TAB,@S_TAB(sp)
+        lw ra,@S_RA2(sp)
+        lw WZ,@S_WZ(sp)
+        move T,TAB
+        jr ra
+        li LW,0x1fff
+        wr_address:
+        andi a0,a0,3
+        b chip
+        sw a1,@FMA(sp)
         wr_other:
         bltz at,wr_memory
         sltiu at,a0,0x6100
@@ -1246,6 +1280,7 @@ def genesis():
         sll v1,v1,8
         srl v0,v0,1
         or v0,v0,v1
+        sw zero,@WIN(sp)
         jr ra
         sh v0,@BANK(ZR)
         wr_window:
@@ -1260,9 +1295,8 @@ def genesis():
         bal detour
         move a0,a1
         now a1,v1
+        b chip
         lw t9,%call16(sound_psg)(gp)
-        b cc
-        lw ra,@S_RA2(sp)
         wr_far:
         lw t9,%call16(z80_far_write)(gp)
         b farcall
@@ -1359,9 +1393,11 @@ def genesis():
         andi CLK,CLK,1023
         sw at,@BASE(sp)
         sw at,@END(sp)
-        sw zero,@FMC(sp)
+        sw at,@FMU(sp)
+        li at,0x24                              # it can have been a word for the FM chip
+        sw zero,@WIN(sp)
         jr ra
-        sw zero,@FMR(sp)
+        sw at,@FMA(sp)
         cc:                                     # calls t9, and keeps what C may change
         sw ra,@S_RA(sp)
         sw WZ,@S_WZ(sp)
@@ -1426,23 +1462,14 @@ def planner():
         addiu v0,a1,14
         ori v1,zero,0x8889                      # a 15th
         mul v0,v0,v1
-        lw a2,@FMR(sp)
         srl v0,v0,19
         sll v1,v0,4
         subu v1,v1,v0
         addu v1,a0,v1
         sw v1,@BASE(sp)
-        subu a2,a2,CLK                          # so long the status stays as it is
-        slt at,zero,a2
-        movz a2,zero,at
         sll v0,v0,10
-        subu CLK,zero,v0
-        subu a2,a2,v0
-        sw a2,@FMR(sp)
-        slt at,zero,a2
-        movn a2,zero,at
         beqz LW,probe_arm
-        sw a2,@FMC(sp)
+        subu CLK,zero,v0
         go:                                     # as next_..., but from QV
         lbu at,0(PC)
         sltiu ra,QV,1
@@ -1623,9 +1650,12 @@ def entry():
         movn T,at,v1
         li LW,0x1fff
         move CLK,zero
-        sw zero,@FMR(sp)
+        lw a0,@CLOCK(ZR)
+        li at,0x24
+        sw at,@FMA(sp)                          # nobody knows
+        sw zero,@WIN(sp)
         b plan
-        lw a0,@CLOCK(ZR)''')
+        sw a0,@FMU(sp)''')
     raw('\t.end z80_mips')
 
 def probe():
@@ -1640,14 +1670,16 @@ def probe():
         b plan3
         move LW,zero
         probe_arm:                              # behind plan: CLK gets so large that each instruction comes to "probe"
+        lw v0,@FMB(sp)                          # if the FM chip is busy, it has to be asked: until when is it all the same?
+        lw v1,@FMU(sp)
+        subu v0,a0,v0
+        slt v0,v0,zero
+        movn v1,a0,v0
+        sw v1,@FMU(sp)
         lui at,@FAR16
         addu CLK,CLK,at
-        addu a2,a2,at
-        sw a2,@FMC(sp)
-        lw v1,@FMR(sp)
         lw v0,@BASE(sp)
-        addu v1,v1,at
-        sw v1,@FMR(sp)
+        sw zero,@WIN(sp)
         lui at,@FARB16
         subu v0,v0,at
         sw v0,@BASE(sp)
@@ -1747,7 +1779,7 @@ def probe():
         movn a1,v0,at
         1:
         bnez t0,2f
-        lw v0,@UNTIL(t1)
+        lw v0,@FMU(sp)
         subu v0,v0,a0
         slt at,v0,a1
         movn a1,v0,at
@@ -1774,15 +1806,9 @@ def probe():
         sw a0,@NEXT(t1)
         cancel:                                 # no more looking for now; changes at, v0, v1, t1
         lw t1,@FASTP(sp)
-        lw v0,@FMC(sp)
+        lw v1,@BASE(sp)
         lui at,@FAR16
         subu CLK,CLK,at
-        subu v0,v0,at
-        sw v0,@FMC(sp)
-        lw v0,@FMR(sp)
-        lw v1,@BASE(sp)
-        subu v0,v0,at
-        sw v0,@FMR(sp)
         lui at,@FARB16
         addu v1,v1,at
         sw v1,@BASE(sp)
@@ -1815,10 +1841,12 @@ def table(name, ops, size, at, first=0):
         code('; '.join(['nop'] * (size - n)))
 
 def numbers():
-    raw('\t/* S, Z, X, Y, P of a byte; H, V, C of a sum: see "sums"; the same without C */')
+    raw('\t/* S, Z, X, Y, P of a byte; H, V, C of a sum: see "sums"; the same with N; the flags of INC and of DEC by what comes out */')
     szp = [(v & 0xa8) | (0 if v else 0x40) | (0 if bin(v).count('1') & 1 else 4) for v in range(256)]
     hvc = [(i & 1) << 4 | ((i >> 3 ^ i >> 4) & 1) << 2 | i >> 4 for i in range(32)]
-    both = szp + hvc + [v & ~1 for v in hvc]
+    incs = [(szp[v] & 0xe8) | (0 if v & 15 else 0x10) | (4 if v == 0x80 else 0) for v in range(256)]
+    decs = [(szp[v] & 0xe8) | (0x10 if v & 15 == 15 else 0) | (4 if v == 0x7f else 0) | 2 for v in range(256)]
+    both = szp + hvc + [v | 2 for v in hvc] + incs + decs
     for i in range(0, len(both), 16):
         raw('\t.byte ' + ','.join(map(str, both[i:i + 16])))
 

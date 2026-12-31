@@ -277,7 +277,9 @@ void sound_power(void);
 void sound_fm(unsigned port, uint8_t v, uint32_t now);	/* the FM chip: 0 address, 1 data, 2 address of the upper half, 3 data */
 uint8_t sound_fm_read(unsigned port, uint32_t now);
 uint32_t sound_fm_same(uint32_t now);		/* reads give the same as now until this clock (which is not one of them), if
-						 * nobody writes; behind sound_fm_read(..., now) */
+						 * nobody writes; behind sound_fm_read(..., now).  With the clock that came out it
+						 * can be asked once more: if that was only the end of "busy", it says until when
+						 * the flags of the timers stay, else the same again */
 void sound_psg(uint8_t v, uint32_t now);
 void sound_fm_reset(uint32_t now);
 void sound_to(uint32_t clock);			/* md_sound is there up to a clock */
