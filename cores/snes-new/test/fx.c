@@ -1240,6 +1240,9 @@ static const struct { const char *what, *code; uint8_t n, colours; } endless[] =
 	P("OR for R15 into a line that is there", LINE_2_FIRST "\x1f\xb9\xc4\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
 	P("a branch with a prefix into it", LINE_2_FIRST "\x23\x05\x03\x01\x01\x01\xff\x00\x92\x01\x01\x01\x01\x01\x05\xe2\x01"),
 	P("a prefix for nothing into it", LINE_2_FIRST "\x01\x10\xd3\xff\x00\x92\xde\x01\x01\x01\x01\x01\x01\x01\x05\xe2\x01"),
+	/* as in Star Fox, where it draws the map: the prefix behind the branch means nothing to LOOP, the one behind LOOP does to ADD */
+	P("a branch to LOOP with a prefix behind it", "\xfc\x05\x00\xfd\x06\x80\x53\x05\x02\x24\x01\x3c\x23\x05\xf1\x01"),
+	P("a branch to LOOP with a prefix behind it, in the cache", "\x02\xfc\x05\x00\xfd\x07\x80\x53\x05\x02\x24\x01\x3c\x23\x05\xf0\x01"),
 	P("dots, each one read, 500 bytes in the cache", "\x02\xa0\x35\x4e"), P("IBT everywhere", ""),
 };
 static int every_length(void)
