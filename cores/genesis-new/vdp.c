@@ -124,8 +124,9 @@ static const char *const accesses[2] = {
 
 /* places in a line of the picture; in one without; to fetch a word for DMA (14.16) */
 enum { SHOWN, BLANK, FETCH };
+enum { NEVER = 0xffff, ROOM = 211 };
 typedef struct {
-	uint16_t at[211];		/* when each of them is, and 0xffff behind the last one */
+	uint16_t at[ROOM];		/* when each of them is, and NEVER behind the last one */
 	uint16_t count;
 	uint8_t before[216];		/* how many there are before every 16th clock; until the next one comes one more at most */
 } places_t;
@@ -133,7 +134,7 @@ static places_t places[2][3] __attribute__((aligned(16)));
 
 /* What follows from registers, line and cartridge, so that it need not be worked out each time.  It fits into one line of
  * the cache.  follow() makes it when a state was loaded */
-enum { NO_PICTURE = 1, WIDE = 2, FREE = NO_PICTURE | WIDE };
+enum { NO_PICTURE = 1, WIDE = 2 };
 static struct {
 	uint32_t stop;			/* what vdp_stop() answers, while vdp_news is 0 */
 	const places_t *places;		/* those of the width as it is now */
@@ -176,8 +177,9 @@ static RARE void tables(void)
 				    (kind == SHOWN ? here == '~' : here != 'r' && (kind == BLANK || before != 'r')))
 					p->at[count++] = (uint16_t)(w ? CLOCK40(dot) : CLOCK32(dot));
 			}
-			p->at[count] = 0xffff;
 			p->count = (uint16_t)count;
+			while (count < ROOM)
+				p->at[count++] = NEVER;
 			for (unsigned i = 0, n = 0; i < sizeof(p->before); i++) {
 				while (p->at[n] < 16 * i)
 					n++;
@@ -223,24 +225,20 @@ static void follow(void)
 	look();
 }
 
-/* the clock of the n-th place (1 is the first) after a clock, which is not before the present line */
-static APART uint32_t place(uint32_t clock, unsigned n, unsigned fetch)
+/* the clock of the n-th place (1 is the first) after a clock, which is not before the present line: in any line */
+static RARE uint32_t far_place(uint32_t clock, unsigned n, unsigned fetch)
 {
 	uint32_t line = v->line_at;
 	unsigned y = v->line, at = clock - line;
-	const places_t *p = now.places + (fetch ? FETCH : now.here & NO_PICTURE);
+	const places_t *p;
 
-	if (SELDOM(at >= MCLK_LINE)) {
-		do {
-			y = line_after(y);
-			line += MCLK_LINE;
-			at -= MCLK_LINE;
-		} while (at >= MCLK_LINE);
-		if (!fetch)
-			p = now.places + blank(y);
+	for (; at >= MCLK_LINE; at -= MCLK_LINE) {
+		y = line_after(y);
+		line += MCLK_LINE;
 	}
+	p = now.places + (fetch ? FETCH : blank(y));
 	n += places_until(p, at);
-	while (SELDOM(n > p->count)) {			/* all lines of this kind that it skips at once */
+	while (n > p->count) {				/* all lines of this kind that it skips at once */
 		unsigned k = (n - 1) / p->count;
 
 		if (!fetch && v->reg[1] & 0x40) {
@@ -256,6 +254,24 @@ static APART uint32_t place(uint32_t clock, unsigned n, unsigned fetch)
 			p = now.places + blank(y);
 	}
 	return line + p->at[n - 1];
+}
+/* the same, short if it is in the present line */
+static APART uint32_t place(uint32_t clock, unsigned n, unsigned fetch)
+{
+	const uint32_t line = v->line_at;
+	const places_t *p = now.places + (fetch ? FETCH : now.here & NO_PICTURE);
+
+	if (!SELDOM(clock - line >= MCLK_LINE)) {
+		unsigned i = n - 1 + places_until(p, clock - line);
+
+		if (!SELDOM(i >= ROOM)) {
+			unsigned at = p->at[i];
+
+			if (!SELDOM(at == NEVER))
+				return line + at;
+		}
+	}
+	return far_place(clock, n, fetch);
 }
 
 /* ---------------------------------------------------------------- the queue of 4 words before the memories (13.8) */
@@ -286,14 +302,17 @@ static APART void queue_to(uint32_t clock)
 /* a word needs 2 accesses until it can be written (13.8) */
 static inline uint32_t way_in(uint32_t clock) { return clock + 4 * (wide() ? 8 : 10); }
 
-/* Where most words of the 68000 are written: in a line of H40 without a picture, with nothing in the queue.  Behind its sync an
- * access begins every 16 clocks, and one of 32 is for the memory itself.  This is place(way_in(clock), n, 0) then, for n
- * 1 or 2, from clock SOON of the line on, for SOON_LONG clocks */
+/* Where most words of the 68000 are written: in a line without a picture, with nothing in the queue.  Behind the sync the
+ * accesses follow each other without a gap, and one of 32 is for the memory itself.  This is place(way_in(clock), n, 0)
+ * then, for n 1 or 2, from clock SOON of the line on, for SOON_LONG clocks */
 enum { SOON = 676, SOON_LONG = 3328 - SOON };
-static inline unsigned soon(unsigned at, unsigned n)
+static inline unsigned soon(unsigned at, unsigned n, unsigned h40)
 {
-	at -= 20;				/* a round number, where an access begins that is just missed */
-	return (at & ~15u) + 16 * n + 52 + (((at + 16 * n - 144) & 511) < 16 * n) * 16;
+	unsigned i = h40 ? (at - 20) / 16 : (at - 10) / 20;	/* accesses that are just missed */
+
+	i += n;
+	i += (i - (h40 ? 9 : 30)) % 32 < n;
+	return h40 ? 16 * i + 52 : 20 * i + 50;
 }
 
 /* when all of them are written */
@@ -365,6 +384,12 @@ static APART void vram_write(unsigned a, uint16_t w, uint16_t mask)
 		*to = (uint16_t)((*to & ~mask) | (w & mask));
 	}
 }
+/* the two rare cases of a word for the data port: an odd address turns its bytes over (3.2) */
+static inline int not_plain(unsigned a) { return (a & 1) | (a - table_at() < 80 * 8); }
+static APART void vram_word(unsigned a, uint16_t w)
+{
+	vram_write(a, a & 1 ? (uint16_t)(w << 8 | w >> 8) : w, 0xffff);
+}
 static void vram_byte(unsigned a, uint8_t b) { vram_write(a, (uint16_t)(b << 8 | b), a & 1 ? 0x00ff : 0xff00); }
 
 /* a word for one of the two small memories, or for none, if the command is not one that writes */
@@ -405,17 +430,14 @@ static APART void store(uint16_t w)
 	f->at = (uint16_t)(a >> 1);
 	f->old = *to;
 	*(half_t *)(void *)&f->places = code == VRAM_WRITE ? 2 : 1;	/* accesses that it takes */
-	if (code == VRAM_WRITE) {
-		if (a & 1)
-			w = (uint16_t)(w << 8 | w >> 8);
-		if (a - table_at() < 80 * 8)
-			vram_write(a, w, 0xffff);
-		else if (*to != w) {
-			PICTURE(painter_vram(a >> 1, 1));
-			*to = w;
-		}
-	} else
+	if (code != VRAM_WRITE) {
 		small_write(code, a >> 1 & 63, w);
+	} else if (not_plain(a)) {
+		vram_word(a, w);
+	} else if (*to != w) {
+		PICTURE(painter_vram(a >> 1, 1));
+		*to = w;
+	}
 }
 
 /* fetches the word that the 68000 will read next (13.9).  Bits that CRAM and VSRAM do not have are those of the word
@@ -699,10 +721,10 @@ static RARE void data_late(unsigned port, uint16_t w)
 	dma_fill(w);
 }
 
-/* V and H counter (6.7, 6.11, 6.14, 6.15) */
-static uint16_t counters(void)
+/* V and H counter (6.7, 6.11, 6.14, 6.15) at a clock of line y */
+static APART uint16_t counters(unsigned at, unsigned y)
 {
-	unsigned w = wide(), dot = dot_of(w, md.clock - v->line_at), y = v->line;
+	unsigned w = wide(), dot = dot_of(w, at);
 	/* 9 bits.  H40: from 14A to 16C and from 1C9 on; H32: from 10A to 127 and from 1D2 on */
 	unsigned h = w ? dot + (dot < 35 ? 0x14a : 0x1c9 - 35) : dot + (dot < 30 ? 0x10a : 0x1d2 - 30);
 
@@ -713,18 +735,18 @@ static uint16_t counters(void)
 	return (uint16_t)(y << 8 | (h >> 1 & 0xff));
 }
 
-static inline uint16_t status(void)		/* 5.1 and what follows it */
+/* 5.1 and what follows it, at a clock of the line */
+static APART uint16_t status(unsigned at)
 {
 	vdp_t *const v = chip();
-	const uint32_t clock = MD(v)->clock;
-	const unsigned at = clock - v->line_at, n = v->fifo_n, w = now.here & WIDE;
+	const unsigned n = v->fifo_n, w = now.here & WIDE;
 	unsigned s = (MD(v)->open_bus & 0xfc00) | (now.last == 312);	/* the chip does not drive the upper bits (5.7) */
 
 	s |= !n << 9 | (n == 4) << 8;
 	s |= v->vint << 7 | v->over << 6 | v->hit << 5 | v->field << 4;
 	s |= (now.here & NO_PICTURE) << 3;
 	s |= (at - hb_set(w) < hb_clear(w) - hb_set(w)) << 2;
-	s |= (v->fill || !md_past(clock, v->busy)) << 1;
+	s |= (v->fill || !md_past(MD(v)->clock, v->busy)) << 1;
 	v->over = v->hit = 0;
 	v->half = 0;				/* 2.11 */
 	return (uint16_t)s;
@@ -745,7 +767,7 @@ static RARE void important_register(unsigned r, uint8_t value)
 
 	if (r < 2) {
 		if (r == 0 && value & other & 2)
-			v->hv = counters();	/* 6.16 */
+			v->hv = counters(md.clock - v->line_at, v->line);	/* 6.16 */
 		if (!md_past(md.clock, v->switched_at))
 			vdp_news = 1;
 		v->switches = switches();
@@ -805,15 +827,46 @@ static RARE void control(uint16_t w)
 		read_ahead();
 }
 
-/* something is due before the port is reached */
-static RARE uint16_t read_late(unsigned port)
+/* A program that waits reads the counters or the status again and again while the lines go by.  So what is due waits
+ * until somebody needs it.  The counters go on without it, but the frame interrupt has to come at its time */
+static APART uint16_t counters_read(void)
 {
+	const uint32_t clock = md.clock;
+	unsigned at = clock - v->line_at, y = v->line;
+
+	if (md_past(clock, v->next)) {
+		unsigned k = at / MCLK_LINE;
+
+		at -= k * MCLK_LINE;
+		y += k;
+		if (y >= now.lines) {
+			vdp_to(clock);
+			at = md.clock - v->line_at;	/* the Z80 can have done something that takes time */
+			y = v->line;
+		}
+	}
+	return v->reg[0] & 2 ? v->hv : counters(at, y);
+}
+static RARE uint16_t read_other(unsigned port)
+{
+	unsigned at = md.clock - v->line_at, k = at >= MCLK_LINE;
+
+	/* nothing in the status changes when a line of the picture begins and its scroll is read */
+	if (port == 4 && !v->fifo_n && !now.drawn && k + v->event == LINE + 1 && v->line + k < now.lines) {
+		at -= k * MCLK_LINE;
+		if (at < left_edge(wide()))
+			return status(at);
+	}
 	vdp_to(md.clock);
-	if (port == 4 && now.drawn) {
+	if (!port)
+		return data_read();
+	if (port != 4)
+		return md.open_bus;
+	if (now.drawn) {
 		now.drawn = 0;
 		PICTURE(painter_flags());
 	}
-	return vdp_read(port);
+	return status(md.clock - v->line_at);
 }
 uint16_t vdp_read(unsigned port)
 {
@@ -821,15 +874,11 @@ uint16_t vdp_read(unsigned port)
 	const uint32_t clock = MD(v)->clock;
 
 	port &= 0x1c;
-	if (md_past(clock, v->next) || (v->fifo_n && md_past(clock, v->fifo_next)) || (port == 4 && now.drawn))
-		return read_late(port);
-	if (port == 4)
-		return status();
-	if (!port)
-		return data_read();
-	if (port < 0x10)
-		return v->reg[0] & 2 ? v->hv : counters();
-	return md.open_bus;
+	if ((port & 0x18) == 8)
+		return counters_read();
+	if (port != 4 || now.drawn || md_past(clock, v->next) || (v->fifo_n && md_past(clock, v->fifo_next)))
+		return read_other(port);
+	return status(clock - v->line_at);
 }
 static RARE void write_late(unsigned port, uint16_t w)
 {
@@ -871,7 +920,8 @@ void vdp_write(unsigned port, uint16_t w)
 	if (!n) {
 		unsigned at = clock - v->line_at, places_of_word = code == VRAM_WRITE ? 2 : 1;
 
-		v->fifo_next = now.here == FREE && at - SOON < SOON_LONG ? v->line_at + soon(at, places_of_word) :
+		v->fifo_next = now.here & NO_PICTURE && at - SOON < SOON_LONG ?
+			       v->line_at + soon(at, places_of_word, now.here & WIDE) :
 			       place(way_in(clock), places_of_word, 0);
 	}
 	a = v->addr;
@@ -890,10 +940,8 @@ void vdp_write(unsigned port, uint16_t w)
 		small_write(code, a >> 1 & 63, w);
 		return;
 	}
-	if (SELDOM(a & 1))
-		w = (uint16_t)(w << 8 | w >> 8);
-	if (SELDOM(a - table_at() < 80 * 8)) {
-		vram_write(a, w, 0xffff);
+	if (SELDOM(not_plain(a))) {
+		vram_word(a, w);
 		return;
 	}
 	if (*to != w) {
