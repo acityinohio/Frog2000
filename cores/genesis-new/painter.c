@@ -61,7 +61,7 @@ typedef struct {
 	uint8_t reg[12];		/* the last two as the names below say */
 	uint16_t cram[64], vsram[64];
 } __attribute__((aligned(4))) state_t;
-enum { STATE_COLUMNS = 10, STATE_FIELD };
+enum { STATE_BACK = 5, STATE_COLUMNS = 10, STATE_FIELD };
 
 static struct {
 	uint16_t first;			/* the first line of this picture that was noted */
@@ -75,6 +75,7 @@ static struct {
 	uint8_t all_changed;		/* nothing that is known of VRAM counts */
 	uint8_t any_cut, shown_any_cut;	/* cut[] says something */
 	uint8_t any_slow;		/* slow[] is in use */
+	uint8_t any_other_colour;	/* other_colour[] is in use */
 	uint8_t breaks;			/* all of break_at[] */
 	uint16_t checks;
 	/* for the lines that are painted */
@@ -102,6 +103,7 @@ static struct {
 	uint16_t cut[LINES_MOST];	/* the first one that is not all there, times 8, and how many of its cells are */
 	uint16_t shown_cut[LINES_MOST];
 	cells_t need[LINES_MOST];	/* what has to be painted, by 8 dots */
+	uint8_t other_colour[LINES_MOST];	/* a bit for each palette that has other colours than in the last picture */
 	cells_t slow[LINES_MOST];	/* what has to be painted dot by dot, if there is something */
 	cells_t high[LINES_MOST / 8 + 1];	/* by 8 lines: where there are cells with priority */
 	cells_t touched[LINES_MOST / 8 + 1];	/* where there are sprites under them */
@@ -653,17 +655,31 @@ static void look_at(unsigned c)
 	looks[c] = (look_t){ some, full, flat, high };
 	uses[c] = all;
 }
-/* those of them that are new since the last picture: the names, by 16, or their patterns */
-static uint32_t fresh(unsigned c)
+/* Those of them that look other than in the last picture, by what is new in VRAM and by the palettes with other colours.  Lines that
+ * are scrolled one by one ask for the same ones many times */
+static uint32_t fresh(unsigned c, unsigned palettes)
 {
+	static struct { uint32_t turn, what, cells; } known[8];
 	const uint16_t *names = &md.vram[c << 5];
-	uint32_t m = (is_new(2 * c) ? 0xffff0000 : 0) | (is_new(2 * c + 1) ? 0xffff : 0);
+	const uint32_t what = c << 4 | palettes;
+	uint32_t m;
 
+	if (known[c & 7].turn == p.turn && known[c & 7].what == what)
+		return known[c & 7].cells;
+	m = (is_new(2 * c) ? 0xffff0000 : 0) | (is_new(2 * c + 1) ? 0xffff : 0);
 	if (uses[c] & p.news)
 		for (unsigned i = 0; i < 32; i++)
 			if (p.tall ? is_new((names[i] & 0x3ffu) << 1) | is_new((names[i] & 0x3ffu) << 1 | 1) : is_new(names[i] & 0x7ffu))
 				m |= 0x80000000u >> i;
-	return m;
+	if (palettes) {
+		uint32_t of = 0;
+
+		for (unsigned i = 0; i < 32; i++)
+			of = of << 1 | (palettes >> (names[i] >> 13 & 3) & 1);
+		m |= of & looks[c].some;
+	}
+	known[c & 7].turn = p.turn, known[c & 7].what = what;
+	return known[c & 7].cells = m;
 }
 static inline cells_t view(uint32_t a, uint32_t b, uint32_t c, unsigned left)
 {
@@ -735,11 +751,21 @@ static void look(strip_t *s)
 		if (left > 23)
 			wait(wait_of(cc), s->y, s->y + s->rows);
 	}
-	if (!p.whole && p.news) {			/* what is new in them */
-		const uint32_t fa = fresh(ca), fb = fresh(cb), fc = left > 23 ? fresh(cc) : 0;
+	if (!p.whole && (p.news | p.any_other_colour)) {	/* what is new in them */
+		cells_t known = ALL;
+		unsigned other = 0;
 
-		if (fa | fb | fc)
-			add(p.need, s->y, s->rows, to_groups(view(fa, fb, fc, left) & s->cells, s->f));
+		for (unsigned y = s->y; y < s->y + s->rows; y++) {
+			known &= p.need[y];
+			if (p.any_other_colour)
+				other |= p.other_colour[y];
+		}
+		if (known != ALL && (p.news | other)) {
+			const uint32_t fa = fresh(ca, other), fb = fresh(cb, other), fc = left > 23 ? fresh(cc, other) : 0;
+
+			if (fa | fb | fc)
+				add(p.need, s->y, s->rows, to_groups(view(fa, fb, fc, left) & s->cells, s->f));
+		}
 	}
 }
 
@@ -1810,10 +1836,20 @@ static void compare_items(unsigned to)
 			if (cut_of(y) != (p.shown_any_cut ? p.shown_cut[y] : 0xffff))
 				p.need[y] = ALL;
 }
-static int same_state(const state_t *a, const state_t *b)
+/* what differs: a bit for each palette that has another colour, or ALL_OTHER */
+enum { ALL_OTHER = 16 };
+static unsigned other_state(const state_t *a, const state_t *b)
 {
-	return same_words(a->reg, b->reg, 3) && same_words(a->cram, b->cram, 32) &&
-		same_words(a->vsram, b->vsram, a->reg[STATE_COLUMNS] & 4 ? 32 : 1);
+	const unsigned back = a->reg[STATE_BACK] & 0x3f;
+	unsigned other = 0;
+
+	if (!same_words(a->reg, b->reg, 3) || !same_words(a->vsram, b->vsram, a->reg[STATE_COLUMNS] & 4 ? 32 : 1) ||
+	    a->cram[back] != b->cram[back])
+		return ALL_OTHER;
+	for (unsigned k = 0; k < 4; k++)
+		if (!same_words(&a->cram[16 * k], &b->cram[16 * k], 8))
+			other |= 1u << k;
+	return other;
 }
 /* p.need for these lines, from what is known before their cells are looked at */
 static void begin_need(unsigned y, unsigned end)
@@ -1823,6 +1859,7 @@ static void begin_need(unsigned y, unsigned end)
 	uint32_t all[LINES_MOST / 32 + 1];			/* a bit for each line that has to be painted from side to side */
 	unsigned i = 0;
 
+	p.any_other_colour = 0;
 	if (p.states == STATES) {			/* that many are not kept: what comes now is not known in the next one */
 		p.whole = 1;
 		return;
@@ -1833,13 +1870,14 @@ static void begin_need(unsigned y, unsigned end)
 	now->reg[STATE_FIELD] = p.tall ? p.field : 0;
 	memcpy(now->cram, md.vdp.cram, sizeof(now->cram));
 	memcpy(now->vsram, md.vdp.vsram, sizeof(now->vsram));
-	if (p.states && same_state(now - 1, now))
+	if (p.states && !other_state(now - 1, now))
 		now--;
 	else
 		p.states++;
 	memcpy(all, painter_due.moved, sizeof(all));
 	for (unsigned from = y, n; from < end; from = n) {	/* the lines from <= y < n had one state */
 		const state_t *old = &p.state[p.shown_state][i];
+		unsigned other = ALL_OTHER;
 
 		n = end;
 		if (from < p.shown_to) {
@@ -1847,16 +1885,29 @@ static void begin_need(unsigned y, unsigned end)
 				old++, i++;
 			if (n > old->end)
 				n = old->end;
-			if (same_state(now, old))
+			other = other_state(now, old);
+			if (!other)
 				continue;
 		}
-		mark(all, from, n);
+		if (other & ALL_OTHER) {
+			mark(all, from, n);
+			continue;
+		}
+		if (!p.any_other_colour)
+			memset(p.other_colour, 0, sizeof(p.other_colour));
+		p.any_other_colour = 1;
+		memset(&p.other_colour[from], (int)other, n - from);
 	}
 	p.whole = !some_stay(all, y, end);
 	if (!p.whole)
 		for (unsigned k = y; k < end; k++)
 			if (all[k >> 5] >> (k & 31) & 1)
 				p.need[k] = ALL;
+	if (!p.whole && p.any_other_colour)
+		for (const item_t *t = items; t < &items[p.items]; t++)
+			for (unsigned k = t->y > y ? t->y : y; k < t->end && k < end; k++)
+				if (p.other_colour[k] >> (t->entry >> 13 & 3) & 1)
+					p.need[k] |= t->groups;
 }
 
 /* ---------------------------------------------------------------- the picture */
