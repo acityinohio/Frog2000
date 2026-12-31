@@ -116,6 +116,7 @@ static struct {
 	item_t item[ITEMS], shown_item[ITEMS];
 	uint8_t under[ITEMS];		/* a sprite without priority under cells with it */
 	state_t state[2][STATES];
+	uint32_t other[64];		/* a bit for each pattern that names have and that is of another kind since the last picture */
 	uint32_t new_part[64];		/* a bit for each 32 bytes of VRAM that has changed since the last picture was painted */
 	uint8_t wait[0x800], wait_after[0x800];	/* while some wait: the next line at which these 32 bytes change, or NEVER */
 	change_t change[CHANGES];
@@ -187,7 +188,10 @@ static inline const uint32_t *rows_of(unsigned id)
 /* a pattern that names have is another now: who changes something begins a new turn */
 static void other_kind(unsigned id)
 {
-	p.news_planes |= 1u << ((p.tall ? (id & 0x3ff) << 1 : id & 0x7ff) >> 6);
+	const unsigned n = id & (p.tall ? 0x3ff : 0x7ff);
+
+	p.other[n >> 5] |= 1u << (n & 31);
+	p.news_planes |= 1u << (n << p.tall >> 6);
 	p.valid_turn = p.turn + 1;
 }
 /* These 32 bytes of VRAM have changed.  When all have been told, say checked() */
@@ -673,13 +677,23 @@ static unsigned wait_of(unsigned c)
 		}
 	return first;
 }
+static unsigned has_other(unsigned c)
+{
+	const uint16_t *names = &md.vram[c << 5];
+	const unsigned mask = p.tall ? 0x3ff : 0x7ff;
+	unsigned some = 0;
+
+	for (unsigned i = 0; i < 32; i++)
+		some |= p.other[(names[i] & mask) >> 5] >> (names[i] & 31);
+	return some & 1;
+}
 static inline void see(unsigned c)
 {
 	const uint32_t t = looked[c];
 
 	if (t >= p.valid_turn && t)
 		return;
-	if (!t || t < p.planes_turn || (uses[c] & p.news_planes))
+	if (!t || t < p.planes_turn || ((uses[c] & p.news_planes) && has_other(c)))
 		look_at(c);
 	looked[c] = p.turn;
 }
@@ -938,16 +952,15 @@ static void painter_row(uint16_t *to, const place_t *place, unsigned n, unsigned
 static void painter_split(uint16_t *to, const uint32_t *from, const uint32_t *a, const uint32_t *b, unsigned d_rows)
 {
 	const unsigned d = d_rows >> 8;
+	const uint32_t *const t0 = d > 1 ? a : b, *const t1 = d > 3 ? a : b, *const t2 = d > 5 ? a : b;
 
 	for (unsigned rows = d_rows & 15; rows--; from++, to += WIDE) {
-		uint32_t w = *from >> 16 | *from << 16;
+		const uint32_t w = *from;
+		const uint32_t dots[4] = { t0[w >> 8 & 255], t1[w & 255], t2[w >> 24], b[w >> 16 & 255] };
 
-		for (unsigned i = 0; i < 8; i += 2, w <<= 8) {
-			const uint32_t left = a[w >> 24], right = b[w >> 24];
-
-			to[i] = (uint16_t)(i < d ? left : right);
-			to[i + 1] = (uint16_t)((i + 1 < d ? left : right) >> 16);
-		}
+		memcpy(to, dots, 16);
+		if (d & 1)
+			to[d - 1] = (uint16_t)a[d == 1 ? w >> 8 & 255 : d == 3 ? w & 255 : d == 5 ? w >> 24 : w >> 16 & 255];
 	}
 }
 
@@ -1678,8 +1691,16 @@ static int find_under(unsigned y, unsigned end)
 		if (t->entry & 0x8000) {	/* priority behind one without: the first counts (10.10) */
 			for (unsigned i = from >> 3; i <= (to - 1) >> 3; i++)
 				near |= p.touched[i];
-			if (near & t->groups)
-				add_slow(from, to - from, near & t->groups);
+			for (unsigned i = 0; (near & t->groups) && i < k; i++) {
+				const item_t *o = &p.item[i];
+
+				if (p.under[i] && boxes_meet(t, o)) {
+					const unsigned a = from > o->y ? from : o->y, b = to < o->end ? to : o->end;
+
+					if (a < b)
+						add_slow(a, b - a, t->groups & o->groups);
+				}
+			}
 			continue;
 		}
 		for (unsigned i = from >> 3; i <= (to - 1) >> 3; i++)	/* behind one of them it is one, too */
@@ -2108,8 +2129,10 @@ static void paint(void)
 	p.turn++;
 	if (p.news)
 		memset(p.new_part, 0, sizeof(p.new_part));
-	if (p.news_planes)
+	if (p.news_planes) {
+		memset(p.other, 0, sizeof(p.other));
 		p.planes_turn = p.valid_turn;
+	}
 	p.news = p.news_planes = 0;
 	if (p.breaks & 1)			/* what was another at the top is new for it */
 		for (i = 0; i < p.changes; i++)
