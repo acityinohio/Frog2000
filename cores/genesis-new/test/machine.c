@@ -648,6 +648,24 @@ static void z80_side(void)
 	bus_taken(t, t + 700);
 	(void)z80_read(0x8000, 3);
 	check("the next one is the only one", md.z80_clock - t, 700 + 95);
+	/* a state is loaded between two pictures: what there was in the time that it goes back does not count any more */
+	start();
+	cart.plain = 0xa00000;			/* so the Z80 comes up only when the picture is over */
+	P(0x23fc, 0x0000, 0x0000, 0x00c0, 0x0004, 0x60fe);		/* move.l #0,c00004: two DMAs; bra to itself */
+	Z(0x18, 0xfe);
+	{
+		static md_t state;
+
+		memcpy(&state, &md, sizeof md);
+		vdp_dma = 3000;
+		md_frame();
+		check("there was a DMA", md_past(md.bus_end, state.clock + 3000), 1);
+		memcpy(&md, &state, sizeof md);
+	}
+	md.z80_clock += 1000;
+	t = md.z80_clock;
+	(void)z80_read(0x8000, 3);
+	check("no DMA of a time that is not any more", md.z80_clock - t, 95);
 	group("the Z80's own view");
 }
 

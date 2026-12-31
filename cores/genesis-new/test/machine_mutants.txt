@@ -23,6 +23,7 @@ try window-closed-before-dma machine.c 's/if (md_past(md.z80_clock, dma\[i\].fro
 try only-the-last-dma-counts machine.c 's/for (unsigned i = 0; i < dmas; i++)/for (unsigned i = dmas ? dmas - 1 : 0; i < dmas; i++)/'
 try many-dmas-run-over machine.c 's/^\t\tz80_to(from);/\t\t;/'
 try old-dmas-stay machine.c '/^static .*void dma_over(void)$/,/^}/s/dmas = 0;/;/'
+try old-dmas-stay-for-an-older-state machine.c '/^void genesis_frame/,/^}/s/^\t\tdma_over();/\t\t;/'
 try no-dma-left-is-one-too-many machine.c '/^static .*void dma_over(void)$/,/^}/s/dmas && md_past/md_past/'
 try own-memory-waits-for-dma machine.c '/^static void z80_takes/,/^}/s/a >= 0x7f00/a >= 0x4000/'
 try window-reads-the-work-memory machine.c '/^static uint8_t z80_read/,/^}/s/^\tif (at < 0xa00000) {/\tif (at >= 0xe00000)\n\t\tv = md.ram[(at \& 0xffff) >> 1];\n\telse if (at < 0xa00000) {/'

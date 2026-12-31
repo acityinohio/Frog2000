@@ -13,12 +13,12 @@ z80_mips(clock) runs the Z80 up to a clock.  How it works:
   does what is its own, and branches into pieces that many share.  The end is there twice, next_n and next_f, and
   fetches the next instruction.
 - Clocks and R in one register.  CLK is (clocks until the end of this piece, below 0) * 1024 + fetches, so one
-  addition counts both, and its sign says that the piece is over.  A piece is 4092 clocks at most, or the fetches
+  addition counts both, and its sign says that the piece is over.  A piece is 4088 clocks at most, or the fetches
   would run over.
 - BASE is the master clock that belongs to CLK = 0.  A piece ends at the clock END, and BASE is END or up to 14 behind
   it: the first clock from END on at which an instruction can end.
 - plan: what comes next?  A piece goes up to the first of these: the clock that the caller wants, the start of the
-  line in which the interrupt is asked for, the next look for a waiting loop, 4092 clocks.  So nothing of this is
+  line in which the interrupt is asked for, the next look for a waiting loop, 4088 clocks.  So nothing of this is
   asked for in between.
 - PC is an address of the console.  Behind the end of the Z80's memory it would read something else.  So a jump must
   stay below LIMIT; from there a piece is too short to reach the end, because an instruction takes 10 clocks for 3
@@ -61,7 +61,7 @@ import sys
 MCLK = 15                       # master clocks for one clock
 LINE = 3420                     # of a line of the picture: so long the interrupt is asked for
 LIMIT = 0x1b00                  # jumps to here and above are looked at
-PIECE = 4092 * MCLK             # 1023 fetches
+PIECE = 4088 * MCLK             # 1021 fetches at most in front of the last instruction, which can have two
 BUSY = 32 * 6 * 7               # the FM chip is busy so long after a write
 LOGS = 48                       # bytes and words that a round may write
 PROBE, LEVELS = 16, 4           # a look takes 16 instructions, then 32, 64, 128, each from where the one before ended
@@ -99,7 +99,7 @@ def K(clocks, fetches=0):
     return clocks * 1024 + fetches
 MORE = dict(SZP=SZP, HVC=HVC, HVCN=HVC + 32, INCS=INCS, DECS=DECS, DD=DD, ED=ED, OP_EI=OP_EI, OP_57=OP_57, OP_5F=OP_5F,
             LIMIT=LIMIT, PIECE=PIECE, LINE=LINE, BUSY_TIME=BUSY, LOGS=LOGS, LEAST=LEAST, WAIT_LEAST=WAIT_LEAST,
-            MOST16=WAIT_MOST >> 16, PROBE=PROBE, PROBE2=2 * PROBE, LEVELS1=LEVELS - 1,
+            MOST16=WAIT_MOST >> 16, PROBE=PROBE, LEVELS=LEVELS,
             FAR16=FAR >> 16, FARB16=(FAR >> 10) * MCLK >> 16, ZRAM16=ZRAM >> 16, DJ12=K(12, 1), DJ13=K(13, 1))
 for group in (MD, CART, FO, SO, MORE):
     assert not OFF.keys() & group.keys()
@@ -1270,7 +1270,8 @@ def genesis():
         bnez LW,1f
         lw t1,@FASTP(sp)
         lw at,@LEVEL(t1)
-        sw zero,@STEPS(t1)                      # a round begins behind it, not before it
+        sw zero,@STEPS(t1)                      # a round begins behind it, not before it, and none ends with it
+        sw zero,@P_PC(t1)
         addiu at,at,-1
         sw at,@LEVEL(t1)
         1:
@@ -1789,12 +1790,12 @@ def probe():
         bgez v1,go
         sw v1,@STEPS(t1)
         lw v0,@LEVEL(t1)                        # so far nothing: now from here, and longer
-        li v1,@PROBE2
+        li v1,@PROBE
+        addiu v0,v0,1
         sllv v1,v1,v0
-        slti at,v0,@LEVELS1
+        slti at,v0,@LEVELS
         beqz at,probe_stop
         sw v1,@STEPS(t1)
-        addiu v0,v0,1
         b snap
         sw v0,@LEVEL(t1)
         probe_stop:
@@ -1867,23 +1868,23 @@ def probe():
         blez a1,harvest
         srl v0,a3,10
         sll v1,v0,4
-        subu v1,v1,v0
+        subu v1,v1,v0                           # its time
         divu zero,a1,v1
-        andi a3,a3,1023
-        lw v1,@RC(sp)
-        mflo a2                                 # rounds
-        mul a3,a3,a2
-        mul v0,v0,a2
-        addu v1,v1,a3
-        sw v1,@RC(sp)
-        sll v0,v0,10
-        addu CLK,CLK,v0
-        now a0,v0
+        andi a3,a3,1023                         # and its fetches
         li at,@WAIT_LEAST
         sw at,@WAIT(t1)
-        addu a0,a0,at
-        b harvest
-        sw a0,@NEXT(t1)
+        lw v0,@RC(sp)
+        andi a1,CLK,1023
+        mflo a2                                 # rounds
+        addu v0,v0,a1
+        mul a3,a3,a2
+        mul v1,v1,a2
+        addu v0,v0,a3
+        sw v0,@RC(sp)
+        addu a0,a0,v1                           # it can be more than fits in CLK
+        addu at,a0,at
+        b plan
+        sw at,@NEXT(t1)
         cancel:                                 # no more looking for now; changes at, v0, v1, t1
         lw t1,@FASTP(sp)
         lw v1,@BASE(sp)

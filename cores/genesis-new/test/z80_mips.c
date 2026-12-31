@@ -11,8 +11,11 @@
  *
  * - instructions: each operation byte behind each prefix, with random registers that often point to where something
  *   ends or begins, for one to some instructions
+ * - rows: a thousand instructions of one byte and 4 clocks, and then one of two bytes and 8 clocks: so many fetches as
+ *   the assembly can count at most
  * - programs: random ones, with waiting loops of all kinds, for up to a picture at a time.  In between the test does
  *   what the 68000 could do: another value in the memory, an interrupt, DMA, another bank
+ * - long: some of them for up to a second at once, as a state could ask for
  * - lists: those of SingleStepTests/z80 as z80.py converts them (z80.c compares z80.h with them).  Their addresses go
  *   over 64 KiB of memory, which this machine does not have.  Cases that stay in the first 8 KiB and read no port are
  *   compared with the list itself, the others are only starting points for both.
@@ -208,7 +211,7 @@ static int slice(uint32_t clock)
 	calls[0] = calls[1] = 0;
 	who = 0;
 	md_trace_z80 = NULL;
-	if (slices % 256 == 0)
+	if (slices % 256 == 0 || clock - md.z80_clock > 1000000)
 		alarm(20);
 	z80_to(clock);
 	keep(&fast);
@@ -474,6 +477,26 @@ static void waiting(void)
 {
 	unsigned loop = at, n = below(one_in(3) ? 30 : 5), quiet = !one_in(5);
 
+	if (one_in(12)) {		/* two timers: it goes on with the one, and counts the other */
+		unsigned bit = 8 * below(2);
+
+		put(0x21), put2(0x4000 + below(4));
+		loop = at;
+		put(0xcb), put(0x46 | bit);
+		n = one_in(3) ? 0 : 1 + below(6);
+		put(0x20 + 8 * below(2)), put(n);
+		while (n--)
+			put(one_in(2) ? 0x00 : 0x04);
+		if (one_in(2)) {
+			put(0xcb), put(0x46 | (bit ^ 8));
+			put(0x28), put(loop - (at + 1));
+		} else {
+			put(0x3a), put2(0x4000);
+			put(0xe6), put(bit ? 1 : 2);
+			put(0x28), put(loop - (at + 1));
+		}
+		return;
+	}
 	if (one_in(6)) {		/* it asks for the status twice, but looks at the first one only */
 		put(0x3a), put2(0x4000 + below(4));
 		put(0xe6), put(1 << below(2) | below(2) << 7);
@@ -657,7 +680,36 @@ static void program(void)
 			md.zram[i] = easy[below(sizeof easy)];
 	}
 }
-static void programs(unsigned rounds)
+static void rows(unsigned rounds)
+{
+	static const uint8_t one[] = {
+		0x00, 0x3c, 0x04, 0x0d, 0x47, 0x78, 0x80, 0xa9, 0xb7, 0x2f, 0x37, 0x3f, 0x07, 0x1f, 0xeb, 0xd9, 0x08, 0x27
+	};
+	static const uint8_t two[][2] = {
+		{ 0xcb, 0x00 }, { 0xcb, 0x7f }, { 0xcb, 0xc1 }, { 0xed, 0x44 }, { 0xed, 0x56 }, { 0xdd, 0x7c }, { 0xfd, 0x24 }
+	};
+
+	for (unsigned r = 0; r < rounds; r++) {
+		unsigned pc = below(0x1b20), plain = one_in(2);
+
+		snprintf(doing, sizeof doing, "row %u", r);
+		for (unsigned i = 0; i < 0x2000; i++)
+			md.zram[i] = plain ? 0 : one[below(sizeof one)];
+		at = pc + (one_in(4) ? below(1100) : 1016 + below(10));
+		for (unsigned i = 1 + below(3); i--;) {
+			unsigned k = below(sizeof two / 2);
+
+			put(two[k][0]), put(two[k][1]);
+		}
+		registers();
+		md.z80.pc = (uint16_t)pc;
+		md.z80_int = 0;
+		dmas = 0;
+		z80_fast.next = md.z80_clock + 0x18000;
+		slice(md.z80_clock + (one_in(4) ? 1 + below(70000) : 61280 + below(200)));
+	}
+}
+static void programs(unsigned rounds, uint32_t most)
 {
 	for (unsigned r = 0; r < rounds; r++) {
 		uint32_t from = seed;
@@ -678,6 +730,8 @@ static void programs(unsigned rounds)
 			if (md.z80.sp < 0x1000 && !one_in(4))
 				md.z80.sp = (uint16_t)(0x1f00 + below(0x100));
 			to = md.z80_clock + 1 + below(far == 0 ? 900000 : far < 6 ? 150000 : 1u << below(16));
+			if (most && one_in(3))
+				to = md.z80_clock + 1 + below(most);
 			if (one_in(5) && chip.timer[0] - md.z80_clock - 1 < 900000)
 				to = chip.timer[0];		/* up to just where a flag comes */
 			if (!slice(to))
@@ -819,8 +873,16 @@ int main(int n, char **arg)
 	printf("instructions: %lu slices, %lu steps, %lu wrong\n", slices, steps, wrong);
 	s = slices;
 	if (wrong < 8)
-		programs(rounds * 100);
+		rows(rounds * 100);
+	printf("rows: %lu slices, %lu wrong so far\n", slices - s, wrong);
+	s = slices;
+	if (wrong < 8)
+		programs(rounds * 100, 0);
 	printf("programs: %lu slices, %lu wrong so far\n", slices - s, wrong);
+	s = slices;
+	if (wrong < 8)
+		programs(1 + rounds / 4, 60000000);
+	printf("long: %lu slices, %lu wrong so far\n", slices - s, wrong);
 	for (int i = 3; i < n && wrong < 20; i++)
 		list(arg[i]);
 	if (n > 3)

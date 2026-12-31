@@ -473,6 +473,8 @@ void genesis_frame(void)
 	} while (!md.vdp.frame_done);
 	md.vdp.frame_done = 0;
 	z80_to(md.clock);
+	if (dmas)				/* an older state may be loaded now, for which they would lie ahead */
+		dma_over();
 	sound_to(md.clock);
 	PICTURE(painter_finish());
 	/* what the Z80 took from the 68000 (3.16), a part for each line of the next picture */
