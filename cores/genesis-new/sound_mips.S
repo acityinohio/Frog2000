@@ -67,13 +67,14 @@
 #define SINES	88
 #define CODE	92
 #define WHEN	96			/* one word for each operator */
-#define ENV	112			/* 24 bytes for each */
+#define ENV	112			/* 28 bytes for each */
 #define E_TURN	0
 #define E_GAPS	4
 #define E_TWICE	8
 #define E_INC	12
 #define E_LIMIT	16
 #define E_UNIT	20
+#define E_BASE	24
 
 /* The loop for an algorithm and the operators that are silent (bit 0: S1).  by2, by3, by4: what changes the phase of
  * S2, S3, S4; heard: what is heard; both without the silent ones.  S3 takes what S1 and S2 gave in the sample before,
@@ -291,9 +292,10 @@
 .endm
 
 /* Operator i, whose envelope makes a step in the sample at TO: its power[] moves on, and it gets the sample of its
- * next step.  Both are left as they are, and the whole function ends, if the step comes to the limit. */
+ * next step.  Both are left as they are, and the whole function ends, if the step comes to the limit.  rises: an
+ * attack, which has 0 as the limit; it ends when the level comes to 0, or if there is no base. */
 .macro due i, power
-	.set	env, ENV + 24 * \i
+	.set	env, ENV + 28 * \i
 	lw	T, env+E_TURN(W)
 	lw	U, env+E_TWICE(W)
 	lw	X, env+E_INC(W)
@@ -303,8 +305,9 @@
 	lw	U, env+E_LIMIT(W)
 	addu	X, X, \power
 	sltu	U, X, U
-	beqz	U, sound_end
+	beqz	U, .Lrises\i
 	lw	U, env+E_GAPS(W)
+.Lstep\i:
 	move	\power, X
 	addiu	T, T, 1
 	srlv	U, U, T
@@ -319,6 +322,25 @@
 	lw	U, CODE(W)
 	b	5b + \i * 16
 	sltu	X, T, END
+.endm
+
+.macro rises i, power
+	.set	env, ENV + 28 * \i
+.Lrises\i:
+	lw	U, env+E_BASE(W)
+	subu	X, X, \power			/* n times 8 */
+	beqz	U, sound_end
+	subu	T, \power, U			/* the level + 1, times 8 */
+	mul	X, X, T
+	addiu	X, X, 1023			/* n / 16 of it, not cut but made larger */
+	srl	X, X, 10
+	sll	X, X, 3
+	subu	X, \power, X
+	addiu	U, U, 8
+	beq	X, U, sound_end
+	lw	T, env+E_TURN(W)
+	b	.Lstep\i
+	lw	U, env+E_GAPS(W)
 .endm
 
 /* sound_run(work): from .to to .stop, or to a step of an envelope that is not for here.  sound_fast.c has it in C */
@@ -391,6 +413,10 @@ sound_event:
 2:	due	1, A2
 3:	due	2, A3
 4:	due	3, A4
+	rises	0, A1
+	rises	1, A2
+	rises	2, A3
+	rises	3, A4
 
 sound_end:
 	sw	P1, PHASE(W)

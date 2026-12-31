@@ -61,7 +61,7 @@ static uint32_t any(void)
 static unsigned upto(unsigned n) { return (any() >> 7) % n; }
 static int one_in(unsigned n) { return !upto(n); }
 
-static unsigned long wrong, reads, writes, samples, pictures;
+static unsigned long wrong, reads, asked, writes, samples, pictures;
 static unsigned long the_case;
 static const char *doing = "";
 
@@ -96,6 +96,39 @@ static void psg_byte(uint8_t v)
 	sound_psg(v, now);
 	simple_psg(v, now);
 }
+/* can fm.c say how long the status stays?  Not with a counter that is over its end, which only a state can bring */
+static int counts(void)
+{
+	return simple_md.fm.a_count < 0x400 && simple_md.fm.b_count < 0x100 && simple_md.fm.sixteenth < 16;
+}
+/* if no timer runs, both say "long": the fast one may count from the clock and not from the sample */
+static int apart(uint32_t fast, uint32_t simple)
+{
+	return fast != simple && !(simple - simple_md.sound_clock == 0x8000u * MCLK_FM && fast - simple < MCLK_FM);
+}
+/* sound_fm_ask() beside what z80_mips.h makes of the other two */
+static void ask(unsigned port)
+{
+	fm_ask_t a = { .most = now + upto(one_in(2) ? 3000 : 3000000) }, b = a;
+	unsigned more = upto(2) * 4;
+	uint8_t v = sound_fm_ask(port | more, now, &a), was = simple_fm_read(port, now);
+	uint32_t until = simple_fm_same(now);
+
+	b.busy = now;
+	if (was & 0x80) {
+		b.busy = until;
+		if (!more)
+			until = simple_fm_same(until);
+	}
+	b.until = md_past(until, b.most) ? b.most : until;
+	if (v != was || a.flags != (was & 0x7fu))
+		bad("the status, asked for with all about it", v, was);
+	if (a.busy != b.busy)
+		bad("the end of \"busy\"", (long)(a.busy - now), (long)(b.busy - now));
+	if (apart(a.until, b.until))
+		bad("so long the flags stay the same", (long)(a.until - now), (long)(b.until - now));
+	asked++;
+}
 static void read_status(void)
 {
 	unsigned port = upto(4);
@@ -103,6 +136,8 @@ static void read_status(void)
 
 	if (cart.machine != GENESIS)
 		return;
+	if (one_in(4) && counts() && simple_md.fm.flags < 4)
+		ask(port);
 	if (!one_in(8)) {
 		a = sound_fm_read(port, now);
 		b = simple_fm_read(port, now);
@@ -110,11 +145,10 @@ static void read_status(void)
 		if (a != b)
 			bad("the status", a, b);
 	}
-	if (one_in(2) && simple_md.fm.a_count < 0x400 && simple_md.fm.b_count < 0x100 && simple_md.fm.sixteenth < 16) {
+	if (one_in(2) && counts()) {
 		uint32_t c = sound_fm_same(now), d = simple_fm_same(now);
 
-		/* if no timer runs, both say "long": the fast one may count from the clock and not from the sample */
-		if (c != d && !(d - simple_md.sound_clock == 0x8000u * MCLK_FM && c - d < MCLK_FM))
+		if (apart(c, d))
 			bad("so long the status stays the same", (long)(c - now), (long)(d - now));
 	}
 }
@@ -568,8 +602,8 @@ int main(int count, char **arg)
 			alone += taken[i];
 		}
 	}
-	printf("%lu cases, %lu pictures, %lu writes, %lu reads, %lu samples: %lu wrong\n", cases, pictures, writes,
-	       reads, samples, wrong);
+	printf("%lu cases, %lu pictures, %lu writes, %lu reads, %lu questions, %lu samples: %lu wrong\n", cases, pictures,
+	       writes, reads, asked, samples, wrong);
 	printf("loops: %u taken, %lu never, the rarest %lu times (algorithm %u, silent %x), %lu that do not exist; "
 	       "nothing %lu, S1 %lu\n",
 	       ways, nothing, taken[least], least >> 4, least & 15, alone, taken[SKIP], taken[FIRST]);
