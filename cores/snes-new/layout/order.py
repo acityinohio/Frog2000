@@ -39,13 +39,13 @@ for l in open(sys.argv[1]):
         name, at = l.split()
         want[name] = int(at) % 512
 print(".text : {\n  . = ALIGN(8192);\n  frog_order = .;")
-end = placed = total = 0                # in units of 16 bytes
+end = placed = total = crowded = 0      # in units of 16 bytes; crowded: at whose place too many others lie already
 own = {o: [] for o in ("machine", "cart", "ppu_ports", "round", "painter", "sound")}      # the chips come behind these
 for o in sys.argv[3:]:
     obj = o.split("/")[-1].removesuffix(".o")
     out = subprocess.run([sys.argv[2], "-SW", o], capture_output=True, text=True, check=True).stdout
     size = {m[1]: (int(m[2], 16) + 15) // 16 for m in re.finditer(r"\] (\.text\S*)\s+PROGBITS\s+\w+ \w+ (\w+)", out) if int(m[2], 16)}
-    own[obj] = [(obj not in own, int(z, 16) > MOST, f"  *{obj}.o({n})") for n, z in re.findall(r"\] (\.bss\.\S+)\s+NOBITS\s+\w+ \w+ (\w+)", out) if 0 < int(z, 16) < 20000]
+    own[obj] = [(obj not in own, int(z, 16) > MOST, f"  *{obj}.o({n})") for n, z in re.findall(r"\] (\.s?bss\.\S+)\s+NOBITS\s+\w+ \w+ (\w+)", out) if 0 < int(z, 16) < 20000]
     if ".text.cpu_mips" in size:        # it is one block, and cpu_mips.py puts its pieces in order
         continue
     if bad := list(runs_on(o)):
@@ -65,12 +65,16 @@ for o in sys.argv[3:]:
         at[n] = 0
         used.update(range(size[n] + 8))
     put(hot, lambda n: range(end + (want[f"{obj}:{n}"] - end) % 512, end + FAR - size[n], 512))
+    crowded += len(hot - at.keys())
     put(size.keys() - at.keys(), lambda n: range(end, 1 << 30))
     for n in sorted(at, key=at.get):
         print(f"  . = frog_order + {at[n] * 16};\n  *{obj}.o({n})")      # also if the linker left out the one before
         end = at[n] + size[n]
     placed, total = placed + sum(f"{obj}:{n}" in want and (at[n] - want[f"{obj}:{n}"]) % 512 == 0 for n in at), total + sum(size.values())
 own = [v for vs in own.values() for v in vs]
-print("}\n.bss : {\n  . = ALIGN(8192);\n  . = . + %d;" % SMALL, *(v[2] for v in sorted(own, key=lambda v: v[:2])), "}", sep="\n")
-print(f"order of the functions: {placed} pieces have a place, {len(want) - placed} are not there or belong to the 65816; "
+print("}")
+for kind in ("sbss", "bss"):            # the ones that near.py put beside the table of addresses, and the others
+    print(f".{kind} : {{\n  . = ALIGN(8192);\n  . = . + {SMALL};", *(v[2] for v in sorted(own, key=lambda v: v[:2]) if f"(.{kind}." in v[2]), "}", sep="\n")
+print(f"order of the functions: {placed} pieces have a place, {crowded} found no room at theirs, "
+      f"{len(want) - placed - crowded} are not there or belong to the 65816; "
       f"{total * 16} bytes, {(end - total) * 16} between them", file=sys.stderr)
