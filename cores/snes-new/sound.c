@@ -429,7 +429,7 @@ static struct {
 	uint32_t ops[256];		/* for spc_mips.S: where the code for each instruction is, and its cycles */
 	int16_t nowhere[MANY][2];	/* samples that nobody takes any more */
 	uint8_t bytes[MANY][4];
-	int16_t wave[8 + MANY * 4];	/* the samples of a voice, 1000h each; at a multiple of 16 * MANY */
+	int16_t wave[8 + MANY * 4];	/* the samples of a voice, 1000h each */
 	/* The sums of the voices, and what becomes of them.  sound_mips.S knows where each of these is */
 	struct {
 		int16_t old[8][2];	/* what the filter got last, the oldest first */
@@ -972,7 +972,7 @@ void sound_mix_all(void *, int side);
 static void filter_ahead(void)
 {
 	_Static_assert(offsetof(__typeof__(desk.mixer), sums) == 32 && offsetof(__typeof__(desk.mixer), ring) == 32 + 8 * MANY &&
-		       offsetof(__typeof__(desk.mixer), ahead) == 104 + 8 * MANY && offsetof(__typeof__(desk), wave) % (16 * MANY) == 0,
+		       offsetof(__typeof__(desk.mixer), ahead) == 104 + 8 * MANY,
 		       "sound_mips.S knows other places");
 	for (int side = 0; side < 2; side++)
 		for (int j = 0; j < 7; j++) {

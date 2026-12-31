@@ -116,7 +116,7 @@ These are comparisons on a computer. None of them was checked on a console.
 | The 34 tiles of sprites in a line | only tiles that begin between dot -7 and 255 count | one that begins at exactly dot 256 counts, too | our own test programs `c-run2`, `c-field1` |
 | Main volume after a reset of the sound chip | stays | the same now; before, it became 127 (issue 67) | `Donkey Kong Country` 2 and 3, 6.5 dB louder there before |
 | GAIN, exponential decrease | as in the table of rates | about twice as fast | `Final Fantasy II`, `Mega Man X` |
-| High sounds | were rounded by the curve of the description; now straight lines as well, on purpose (see "Heard on a console") | straight lines between two samples | a guess for the 1 to 2 dB in `Gradius III`, `Dracula X`, `Super R-Type`, `Contra III` |
+| High sounds | were rounded by the curve of the description; now straight lines as well, on purpose (see "Heard on a console") | straight lines between two samples | here `Gradius III` was 2.0 dB quieter and is 0.9 now, `Dracula X` 2.1 and 1.0, `Super R-Type` 1.7 and 1.0, `Contra III` 1.7 and 0.6 (600 pictures from power on); where the rest comes from is not known |
 
 Not explained: in `Killer Instinct` the first dot of some lines in 10 pictures, and 1 dB in `X-Men`.
 
@@ -152,30 +152,30 @@ All earlier numbers here come from the first minutes of the games, with buttons 
 
 | | before | now | present core |
 |---|--:|--:|--:|
-| A Link to the Past, rain | 7.2 | 5.8 | 12.4 |
-| Return of the Jedi, the speeder | 10.6 | 7.3 | 15.4 |
-| Mortal Kombat 3, a fight | 9.9 | 7.0 | 14.2 |
+| A Link to the Past, rain | 7.2 | 5.7 | 12.4 |
+| Return of the Jedi, the speeder | 10.6 | 7.2 | 15.4 |
+| Mortal Kombat 3, a fight | 9.9 | 6.9 | 14.2 |
 | Final Fantasy III, a walk and 3 fights | 12.0 | 7.0 | 14.3 |
-| Chrono Trigger, 3 scenes | 8.4 | 6.1 | 11.5 |
+| Chrono Trigger, 3 scenes | 8.4 | 6.0 | 11.5 |
 | Street Fighter II Turbo, a fight | 7.2 | 5.7 | 10.2 |
 | Super Metroid, 7 scenes | 13.0 | 6.4 | 12.0 |
 | Mega Man X | 7.2 | 5.8 | 9.9 |
-| Mega Man X2, 3 scenes | 15.1 | 5.9 | 12.8 |
+| Mega Man X2, 3 scenes | 15.1 | 5.8 | 12.8 |
 | Dracula X, 2 scenes | 9.3 | 7.1 | 11.5 |
 | Donkey Kong Country 1 and 2, 3 levels | 9.3 | 6.7 | 11.2 |
-| Super Mario RPG, 2 fights | 14.6 | 6.4 | 13.6 |
-| Super Mario RPG, Bowser's Keep, 2 scenes | 19.4 | 9.8 | 15.9 |
-| Killer Instinct, a fight | 11.6 | 7.9 | 13.3 |
+| Super Mario RPG, 2 fights | 14.6 | 6.3 | 13.6 |
+| Super Mario RPG, Bowser's Keep, 2 scenes | 19.4 | 9.7 | 15.9 |
+| Killer Instinct, a fight | 11.6 | 7.8 | 13.3 |
 | Earthworm Jim 2 | 9.1 | 6.2 | 9.6 |
 | Super Mario World | 8.1 | 5.8 | 8.4 |
-| F-Zero, 2 scenes of a race | 12.6 | 9.1 | 12.1 |
+| F-Zero, 2 scenes of a race | 12.6 | 8.9 | 12.1 |
 | Super Mario Kart, a race | 16.6 | 10.4 | 13.2 |
-| Star Fox, 5 scenes, with a quicker chip now | 16.4 | 9.3 | 11.8 |
-| Yoshi's Island, 3 scenes | 23.7 | 11.3 | 12.8 |
-| **mean of the 45 scenes** | **13.1** | **7.5** | **12.4** |
+| Star Fox, 5 scenes, with a quicker chip now | 16.4 | 9.2 | 11.8 |
+| Yoshi's Island, 3 scenes | 23.7 | 11.4 | 12.8 |
+| **mean of the 45 scenes** | **13.1** | **7.4** | **12.4** |
 | scenes above the mark of 14 ms | 15 | 0 | 8 |
 
-In all 45 this core is faster than the present one now. It is closest between the tall buildings of Star Fox, where it needs 96 % of the time, and in the three scenes of Yoshi's Island, 86 to 91 %. Star Fox took 7.9 with the chip as fast as in the original (see "Super FX"). What the misses of the instruction cache cost depends on where the code lies; without that part 44 of the 45 are faster, 7.4 ms in the mean and 11.0 in the present core. The tables further down are older, where they do not say something else.
+In all 45 this core is faster than the present one now. It is closest between the tall buildings of Star Fox, where it needs 95 % of the time, and in the three scenes of Yoshi's Island, 86 to 92 %. Star Fox took 7.9 with the chip as fast as in the original (see "Super FX"). What the misses of the instruction cache cost depends on where the code lies; without that part 44 of the 45 are faster, 7.3 ms in the mean and 11.0 in the present core. The tables further down are older, where they do not say something else.
 
 **Measured on a console**, both cores in turn, each scene from the same place with the same buttons; ms, mean of 600 pictures; in brackets the time that one picture in a hundred goes over:
 
@@ -224,7 +224,7 @@ Any other loop runs one round on a copy of the registers with `cpu.h` itself (`r
 
 The data cache has the same size. The core puts its tables, the map of the memory and the state of the machine at round addresses, so they always take the same places in it. The small variables did not: each new version had them somewhere else, and by chance on the same places. That cost up to 1.2 ms in a heavy scene, and one version was slower than the one before without a reason in the code. Now `order.py` puts them all together where the others are not (from the model: 39 instead of 44 of 1,000 pictures above 16.7 ms).
 
-`places.txt` was made first from many games: two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository. Then it was made several times more, each time beginning with the places before, from the scenes that are played and the moments in which a game loads its sounds or was slow; the last time from 46 and 33 of them, four pictures each. The core needs 7.41 ms a picture in these 46 scenes with it; with a cache of the same size that could keep any line anywhere it would be 7.33 (from the model; 1.4 ms of both are a copy of the picture that only the tool makes). How much a moment gains that it was not made from: `Contra III` needed 20 ms a picture while it loads its sounds with the echo on, and 9 since it is one of the 33. It holds only names and numbers. What places bring to a game that they were not made from, in misses of the instruction cache a picture, from the model; counted for issue 120, with an earlier core:
+`places.txt` was made first from many games: two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository. Then it was made several times more, each time beginning with the places before, from the scenes that are played and the moments in which a game loads its sounds or was slow; the last time from 46 and 33 of them, four pictures each. The core needs 7.48 ms a picture in these 46 scenes with it; with a cache of the same size that could keep any line anywhere it would be 7.39 (from the model; 1.4 ms of both are a copy of the picture that only the tool makes). After the change of the sound and the quicker chip for Star Fox it was made once more, and gained 0.02 ms, so the places stayed. How much a moment gains that it was not made from: `Contra III` needed 20 ms a picture while it loads its sounds with the echo on, and 9 since it is one of the 33. It holds only names and numbers. What places bring to a game that they were not made from, in misses of the instruction cache a picture, from the model; counted for issue 120, with an earlier core:
 
 | | without places | in order |
 |---|--:|--:|
@@ -297,7 +297,7 @@ These numbers are older than the things above. In 26 scenes from the middle of g
 
 **How it was checked**
 
-- `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the version of issue 97, more than 150,000 with the one of issue 120, and more than 300,000 with the present one. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often. It also looks whether everything the sound chip reads was marked before, so that a write there would have been noticed: that found a third mistake, which no sound had shown.
+- `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the version of issue 97, more than 150,000 with the one of issue 120, more than 300,000 with the one before the straight lines between samples, and 88,000 with the present one. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often. It also looks whether everything the sound chip reads was marked before, so that a write there would have been noticed: that found a third mistake, which no sound had shown.
 - `test/mutants.sh snd-`: 224 planted mistakes, 46 of them in the assembly, are all found.
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, as above: 1,500 pictures on a computer, 100 in qemu with all fast parts: the same.
@@ -306,9 +306,9 @@ These numbers are older than the things above. In 26 scenes from the middle of g
 
 Two games were far slower than that for a moment, because their programs fill the memory of the echo while it is on, and each byte woke the sound chip. Ten pictures of `Killer Instinct` needed 38 ms each for that reason, and now 5.5; eight of `Final Fantasy Mystic Quest` 12, and now 5 (all from the model). Of 46 games, 2,400 pictures each from power on, no other one did this.
 
-**Heard on a console** in ten games: no clicks, voices and music right, but duller than the present core. In games that are too slow the sound has holes.
+**Heard on a console** in ten games: no clicks, voices and music right, but duller than the present core, because of the curve that this core had at that time. In games that are too slow the sound has holes.
 
-**Between two samples this core draws a straight line, on purpose unlike the original chip.** A voice rarely plays its samples as fast as they were recorded, so most of what is heard lies between two of them. The chip of the console mixes four samples there by a curve that takes away high tones, and up to December 2026 this core did the same, number by number as in the description. The present core draws straight lines. In six scenes most tones from 2 to 11 kHz were 0.5 to 8 dB weaker with the curve (worked out on a computer). On 31 December 2026 the owner compared four versions of the sound on a console, switching between them for 90 seconds in each of `Super Metroid`, `Donkey Kong Country 2` and `Chrono Trigger`, and in all three chose the one with the straight lines (and with a player that keeps the high tones when it changes 32 kHz to the rate of the console). So it is a choice by ear, not a mistake: whoever wants the sound of the original finds the curve in `dsp.c` before this change. A line also needs two products and not four, cannot go beyond the samples and needs no table of 2 KiB: the sound takes about 0.1 ms less a picture (from the model). The rest of the chip is as described.
+**Between two samples this core draws a straight line, on purpose unlike the original chip.** A voice rarely plays its samples as fast as they were recorded, so most of what is heard lies between two of them. The chip of the console mixes four samples there by a curve that takes away high tones, and up to December 2026 this core did the same, number by number as in the description. The present core draws straight lines. In six scenes most tones from 2 to 11 kHz were 0.5 to 8 dB weaker with the curve (worked out on a computer). On 31 December 2026 four versions of the sound were compared by ear on a console, switching between them for 90 seconds in each of `Super Metroid`, `Donkey Kong Country 2` and `Chrono Trigger`. In all three the one with the straight lines won. It was heard together with a better change from 32 kHz to the rate of the console, which is the player's work and not in this folder. So it is a choice by ear, not a mistake: whoever wants the sound of the original finds the curve in `dsp.c` before this change. A line also needs two products and not four, never leaves the 15 bits of the samples and needs no table of 2 KiB: the sound takes about 0.1 ms less a picture (from the model). The rest of the chip is as described.
 
 ## Special chips
 
@@ -412,7 +412,7 @@ The Super FX is a processor of its own that also draws dots. Its programs are in
 
 **Time.** A job of the chip takes as long as in the descriptions, while the 65816 goes on beside it. To the core this is work in one piece: the chip runs ahead of the 65816, for about 64 lines (at most 112, in a program that hardly ever jumps), and then waits until the machine has come to the same clock. In between nobody can see what it did: the 65816 has neither memory while the chip runs, and only asks whether it is done. If the 65816 takes a memory away in the middle of the work, which Star Fox does in every picture, the chip begins as much later again as it was ahead.
 
-**Star Fox is quicker than on a Super NES, and on purpose.** Its chip works eight times as fast as the real one. In the present core a job of the chip takes no time, and that is the pace the game has had here. Beside it the original's speed felt slow on a console, so the owner of this project decided for the pace of the present core. So `begin()` in `chips/fx.c` looks at the name in the cartridge (Star Fox, and Starwing, as it is called in Europe); there is nothing to choose. All other games have the chip as it is described, Star Fox 2 and Yoshi's Island, too. A quicker chip does not make the game run faster by itself: it shows more new pictures in a second, and with them everything in it moves on faster. The game's own count of new pictures, in 300 pictures of the console:
+**Star Fox is quicker than on a Super NES, and on purpose.** Its chip works eight times as fast as the real one. In the present core a job of the chip takes no time, and that is the pace the game has had here. Beside it the original's speed felt slow on a console, so the owner of this project decided for the pace of the present core. So `begin()` in `chips/fx.c` looks at the name in the cartridge (Star Fox, and Starwing, as it is called in Europe); there is nothing to choose. All other games have the chip as it is described, Star Fox 2 and Yoshi's Island, too; only an early version of Star Fox 2 (June 1995) says `STAR FOX` in its header like the first game, and nobody tried it. A quicker chip does not make the game run faster by itself: it shows more new pictures in a second, and with them everything in it moves on faster. The game's own count of new pictures, in 300 pictures of the console:
 
 | | chip as in the original | eight times as fast | present core |
 |---|--:|--:|--:|
@@ -421,24 +421,24 @@ The Super FX is a processor of its own that also draws dots. Its programs are in
 | between its tall buildings | 52 | 96 | 100 |
 | the end of the first level | 56 | 99 | 100 |
 | ships in space | 69 | 98 | not tried |
-| ms a picture, mean | 7.0 | 8.7 | 10.9 |
+| ms a picture, mean | 7.0 | 8.6 | 10.8 |
 | 95 of 100 pictures are done in, ms | 11.6 | 14.4 | 15.2 |
-| pictures above 14 ms | 2 of 600 | 39 of 600 | 38 of 160 |
+| pictures above 14 ms | 2 of 600 | 38 of 600 | 38 of 160 |
 
-Eight times is enough: with 16 and 32 times the game shows no more new pictures. With twice it shows 77 to 96 in 300, with four times 92 to 100. The milliseconds are from the model, not measured on a console, for 120 pictures in each place, 40 in the present core. With the quick chip the work comes in lumps: of three pictures one has most of it, because the game gives the chip its longest job right after the beginning of a picture, and loses a whole one if that is not done before the next. Between the tall buildings 25 of 120 pictures take longer than 14 ms, and one right after a state was loaded 24, because all code is made anew then. From power on, with buttons pressed, 68 of 2,400 pictures take longer than 14 ms and 6 longer than 16.7, the slowest 17.7; in the present core 353, 90 and 27. The hardest there is the map between the levels: the chip unpacks for five pictures, and now does it in one, in up to 17 ms. This speed has not been on a console yet.
+Eight times is enough: with 16 and 32 times the game shows no more new pictures. With twice it shows 77 to 96 in 300, with four times 92 to 100. The milliseconds are from the model, not measured on a console, for 120 pictures in each place, in the present core 40 and not the ships in space. The 1.4 ms for a copy of the picture that only the tool makes, which the other tables here have in them, are taken off. The five scenes of the first table have the loading of a level (5.8) in place of the ships in space. With the quick chip the work comes in lumps: of three pictures one has most of it, because the game gives the chip its longest job right after the beginning of a picture, and loses a whole one if that is not done before the next. Between the tall buildings 25 of 120 pictures take longer than 14 ms, and one right after a state was loaded 25, because all code is made anew then. From power on, with buttons pressed, 72 of 2,400 pictures take longer than 14 ms and 9 longer than 16.7, the slowest 18; in the present core 352, 89 and 27. Most of them are where the ships take off through the gates, every third picture. Before the map between the levels the chip unpacks for five pictures, and now does it in one, in 17 ms. This speed has not been on a console yet.
 
 **The fast version** makes code of the console's processor out of the programs of the chip, while they run. `chips/fx_mips.h` does that, and says how; `chips/fx_mips.S` has what this code needs again and again: a line for the cache of the chip, memory, dots. Code is made for a place when somebody comes there for the first time, and stays: up to 240 KiB, then all of it is thrown away and made anew. The registers of the chip stay in registers of the console, flags are worked out only when somebody asks for them, and clocks are added in one sum for several instructions. Two loops of two and four instructions are known, because games run them ten thousand times in a picture: the one that clears memory, and the one that fills a surface with dots; many rounds of them are done at once. It takes 0.3 MiB of memory, and with such a cartridge up to 1 MiB more; if that is not there, the simple version does everything. Nothing of this is in a state. What is rare is left to the simple version, which stays the judge.
 
 The 65816 has less to do with the chip, too: it writes the registers of a chip that rests without stopping for it (`at_rest()` in `chip.h`), and Yoshi's Island does that more than a hundred times in a picture.
 
-What it costs, from the model, not measured on a console; ms a picture, mean of 40 pictures in places of real play, with buttons pressed. "All" is the whole core, with what the place of the code in memory costs:
+What it costs, from the model, not measured on a console; ms a picture, mean of 40 pictures in places of real play, with buttons pressed. "All" is the whole core, with what the place of the code in memory costs and with the 1.4 ms of the first table. Counted before the straight lines of the sound, which took off 0.1 ms:
 
 | | the chip | all |
 |---|--:|--:|
 | Star Fox, its chip as in the original: flight in the first level | 2.2 | 8.3 |
 | between its tall buildings | 2.7 | 8.8 |
-| the end of the first level | 2.4 | 8.4 |
-| ships in space | 2.6 | 7.8 |
+| the end of the first level | 2.4 | 8.3 |
+| ships in space | 2.6 | 9.2 |
 | Yoshi's Island, first level | 2.1 | 10.4 |
 | its cave, two places | 2.3, 2.4 | 11.1, 12.5 |
 | levels 2-1 and 5-1, a fort | 1.2 to 1.5 | 8.9 to 9.7 |
@@ -446,13 +446,13 @@ What it costs, from the model, not measured on a console; ms a picture, mean of 
 | level 4-1 and one in a jungle | 2.1, 1.9 | 10.3, 10.6 |
 | choice of the level, story | 0.6 to 0.7 | 5.0 to 7.0 |
 
-So all of these places are below 14 ms in the mean now, Star Fox with the quick chip as well (above). Single pictures of Star Fox take more, up to 24. In both games the chip is the smaller part of the time.
+So all of these places are below 14 ms in the mean now, Star Fox with the quick chip as well (above). Single pictures of Star Fox take more, up to 25. In both games the chip is the smaller part of the time.
 
 New code costs time once. The model counts the work of making it, about 2 ms in the first picture of a new place and less soon after, but not the calls to the system that tell the instruction cache of it: 700 to 1,000 in such a first picture, about 5 in one after that. Nobody has measured them on a console.
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
-- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written, states loaded and memories taken away in between: all registers, flags, memories and clocks are the same. An eighth more of the programs run with the quick chip of Star Fox. A part of it runs with little room for the made code and with short slices, so that this code is thrown away again and again. The last runs had 24,000 programs on the console's processor, half of them in that way, and 3,000 on a computer. The same test asks both versions 394 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. Then there are 32 small programs without an end, 30 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle, and states in which one byte is wrong. And no instruction may be made that the console lacks, or run before the instruction cache was told of it.
+- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written, states loaded and memories taken away in between: all registers, flags, memories and clocks are the same. An eighth more of the programs run with the quick chip of Star Fox. A part of it runs with little room for the made code and with short slices, so that this code is thrown away again and again. The last runs had 24,000 programs on the console's processor, half of them in that way, and 3,000 on a computer. The same test asks both versions 394 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. Then there are 36 small programs without an end, 34 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle, and states in which one byte is wrong. And no instruction may be made that the console lacks, or run before the instruction cache was told of it.
 - The 58 programs for this chip in [PeterLemon/SNES](https://github.com/PeterLemon/SNES), in the simple version on a computer and in the fast one on the console's processor. 54 draw the picture that comes with them, as they are; for the other four `test/fx.py` says what it changes, and why.
 - `test/rows.sh`: the eight of our own programs for the chip that every core must show. The chip draws the same as in the present core in all of them, also in 1,000 pictures; in `c-poly1`, `c-poly2` and `c-spin2` nine pictures differ, only in dots of sprites (issue 144).
 - `test/fx_mutants.sh`: 274 planted mistakes are found but for one, `fxf-merge-zero`, which 300 programs did not show. The 14 for the quick chip and for a branch to LOOP were tried last, the other 260 before these were written.

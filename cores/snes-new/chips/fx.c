@@ -998,7 +998,7 @@ static int begin(void)
 	cart.sram_size = h[0x1a] == 0x33 && h[-3] > 2 && h[-3] < 8 ? 1024u << h[-3] : memcmp(h, "STAR FOX 2", 10) ? 0x8000 : 0x10000;
 	/* Only Star Fox, called Starwing in Europe, is not as on a Super NES, and on purpose: its chip is eight times as fast.  In
 	 * the present core the chip takes no time, and the owner of this project decided for that pace.  README.md has the numbers.
-	 * The two spaces keep out Star Fox 2, which is another game */
+	 * The two spaces keep out Star Fox 2, which is another game (but an early version of it is called STAR FOX, too) */
 	brisk = memcmp(h, "STAR FOX  ", 10) && memcmp(h, "STARWING  ", 10) && memcmp(h, "STAR WING ", 10) ? 0 : 3;
 	fast_begin();
 	return 1;
