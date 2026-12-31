@@ -247,7 +247,14 @@ void vdp4_loaded(void);
  * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
 void picture_line(unsigned y);
 void picture4_line(unsigned y);
-extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight) */
+/* md_picture: 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight).  The painter's lines are 16 dots longer:
+ * there and in front of the first line is room for cells that stick out.  They are never shown */
+#ifdef FAST_PICTURE
+extern struct md_shown { uint16_t before[8], dots[LINES_MOST][336]; } md_shown;
+#define md_picture (md_shown.dots)
+#else
+extern uint16_t md_picture[LINES_MOST][320];
+#endif
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
 extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on the screen: whoever shows it */
