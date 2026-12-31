@@ -1,0 +1,21 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/flags.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0013: RRX with an ins, as before: the V flag of ADDS and CMN with r14 is wrong
+by the rule in tools/extins.py and in the hc15xx model, right on every other processor.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -346,9 +346,8 @@
+   /* Not with an ins: behind it the console's processor can take the result for
+      r14, or for $31, if that one was written just before (0013). */
+   #define rotate_right_carry(rdest, rsrc)                                     \
+-    mips_emit_sll(reg_temp, reg_c_cache, 31);                                 \
+     mips_emit_srl(rdest, rsrc, 1);                                            \
+-    mips_emit_or(rdest, rdest, reg_temp)
++    mips_emit_ins(rdest, reg_c_cache, 31, 1)
+ #else
+   #define rotate_right_carry(rdest, rsrc)                                     \
+     mips_emit_srl(rdest, rsrc, 1);                                            \

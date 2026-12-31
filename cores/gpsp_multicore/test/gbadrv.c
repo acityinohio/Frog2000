@@ -32,7 +32,8 @@
  *   --tc-scan       after every frame, scans the code gpSP emitted into its
  *                   ROM and RAM translation caches for instructions the
  *                   HC15xx lacks (seb, seh, wsbh, rotr, rotrv, rdhwr, synci,
- *                   other SPECIAL3, jr.hb/jalr.hb, COP1) and prints
+ *                   other SPECIAL3, jr.hb/jalr.hb, COP1) and for ext and ins
+ *                   behind which it can go wrong (kind "mixup"), and prints
  *                   "tc_scan forbidden=N live_words= ext= ins= [kind=n...]":
  *                   N distinct (address, word) sightings over the run (G3(d)
  *                   wants 0), the first 16 as "tc_forbidden KIND addr= word=";
@@ -44,8 +45,8 @@
  *                   (a flush and regrowth within one frame), every 64
  *                   frames and after the last frame.  The RAM cache is
  *                   rescanned whole every frame.  Code that exists only
- *                   between two scans is not seen here (the icoh plugin
- *                   scans every cacheflushed range).
+ *                   between two scans is not seen here; the icoh plugin
+ *                   scans every cacheflushed range for the same.
  *
  * Prints core=, rom=, warmup=, "hash=v2 video_hash= audio_hash=" (frames
  * >= K), "final_frame WxH hash=" (the last presented frame alone),
@@ -64,6 +65,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "../../../tools/qemu-hc15xx/plugins/extins.h"
 #include "libretro.h"
 
 /* Optional per-core counters (docs/design.md §7). */
@@ -244,9 +246,9 @@ extern uint8_t *ram_translation_cache __attribute__((weak));
 extern uint8_t *ram_translation_ptr __attribute__((weak));
 extern uint32_t rom_cache_watermark __attribute__((weak));
 
-enum { K_SEB, K_SEH, K_WSBH, K_ROTR, K_ROTRV, K_RDHWR, K_SYNCI, K_SPECIAL3, K_HB, K_COP1, K_N };
+enum { K_SEB, K_SEH, K_WSBH, K_ROTR, K_ROTRV, K_RDHWR, K_SYNCI, K_SPECIAL3, K_HB, K_COP1, K_MIXUP, K_N };
 static const char *const k_names[K_N] = {
-	"seb", "seh", "wsbh", "rotr", "rotrv", "rdhwr", "synci", "special3", "hb", "cop1"
+	"seb", "seh", "wsbh", "rotr", "rotrv", "rdhwr", "synci", "special3", "hb", "cop1", "mixup"
 };
 static struct { uint32_t addr, word; int kind; } g_bad[16];
 static unsigned g_nbad, g_bad_total, g_bad_kind[K_N];
@@ -293,7 +295,9 @@ static int tc_kind(uint32_t w)
 			return K_ROTR;
 		if (fn == 0x06 && sa == 1)
 			return K_ROTRV;
-		if ((fn == 0x08 || fn == 0x09) && (w & (1u << 10)))
+		/* with something in the fields that jr.hb and jalr.hb leave empty, or a jump
+		 * to $0, it is no code: the link to another block that stands before each */
+		if ((fn == 0x08 || fn == 0x09) && (w & (1u << 10)) && rs && !(w & (fn == 8 ? 0x1ff800 : 0x1f0000)))
 			return K_HB;
 	}
 	if (op == 0x11 || op == 0x31 || op == 0x35 || op == 0x39 || op == 0x3d)
@@ -301,12 +305,41 @@ static int tc_kind(uint32_t w)
 	return -1;
 }
 
-static void tc_scan_range(const uint8_t *lo, const uint8_t *hi)
+/* Can the console's processor go wrong behind the ext or ins at p?  The
+ * instruction right behind can get its result in place of another register, if
+ * that one was written just before; the rule is in tools/extins.py, which reads
+ * finished programs.  Here it does not matter what was before: jumps lead into
+ * this code from everywhere, and gpSP needs no such pair.  Behind a jump that
+ * leaves the cache, or goes through a register, any instruction can come. */
+static bool tc_mixup(const uint8_t *base, const uint8_t *p, const uint8_t *hi)
+{
+	uint32_t w, before = 0, next, to[2], at = (uint32_t)(uintptr_t)p;
+
+	memcpy(&w, p, 4);
+	if (!extins_x(w))
+		return false;
+	if (p > base)
+		memcpy(&before, p - 4, 4);
+	extins_behind(at, before, to);
+	for (int i = 0; i < 2; i++) {
+		const uint8_t *q = (const uint8_t *)(uintptr_t)to[i];
+		if (to[i] == at + 4 && p + 8 > hi)	/* not made yet: tc_scan_step() comes again */
+			continue;
+		if (q < base || q + 4 > hi)
+			return true;
+		memcpy(&next, q, 4);
+		if (extins_hits(w, next))
+			return true;
+	}
+	return false;
+}
+
+static void tc_scan_range(const uint8_t *base, const uint8_t *lo, const uint8_t *hi)
 {
 	for (const uint8_t *p = lo; p + 4 <= hi; p += 4) {
 		uint32_t w;
 		memcpy(&w, p, 4);
-		int k = tc_kind(w);
+		int k = tc_mixup(base, p, hi) ? K_MIXUP : tc_kind(w);
 		if (k < 0)
 			continue;
 		if (tc_seen((uint32_t)(uintptr_t)p, w))
@@ -355,13 +388,13 @@ static int tc_scan_step(bool final)
 		if (final || g_frame_no % 64 == 0 || !g_rom_done || g_rom_done < rb ||
 		    g_rom_done > rp || fp_changed(0, rp) || fp_changed(1, rp))
 			g_rom_done = rb;	/* rescan the whole cache */
-		tc_scan_range(g_rom_done, rp);
+		tc_scan_range(rb, g_rom_done > rb ? g_rom_done - 4 : rb, rp);	/* the last word may have been cut off from the next */
 		g_rom_done = rp;
 		fp_take(0, wm, rb, rp);
 		fp_take(1, rp - 4 * FP_WORDS, rb, rp);
 	}
 	if (ram_translation_cache && ram_translation_ptr)
-		tc_scan_range(ram_translation_cache, ram_translation_ptr);
+		tc_scan_range(ram_translation_cache, ram_translation_cache, ram_translation_ptr);
 	return 0;
 }
 

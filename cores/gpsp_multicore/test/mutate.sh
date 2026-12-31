@@ -11,7 +11,7 @@
 #   the default FROG2000_DEFS it would route a base-core mutant through the
 #   G9/no-splash comparisons, which every such build fails whether or not
 #   the mutation does anything; mutate.sh checks the .flags before gating);
-#   g5-*, g6-*, g8-*, g9-*: a bug
+#   g3-*, g5-*, g6-*, g8-*, g9-*: a bug
 #   in a Frog2000 feature (the Frog2000 series with the default FROG2000_DEFS,
 #   which hold -DFROGOS_SMC_BLOCKS (G8) , + the mutation;
 #   before that g5/g6/g9 mutants were built without G8; gated
@@ -20,7 +20,7 @@
 #   every one.  Prints per mutation which gate steps caught it:
 #     rows      rows (ROMs, splash-aware) differing from the baseline (step 3)
 #     cpus      ROMs whose hc15xx and 24Kc rows differ (step 4)
-#     forbid    rows with forbidden opcodes (step 5)
+#     forbid    rows with forbidden opcodes or a "mixup" behind ext, ins (step 5)
 #     icoh      rows with new unflushed-code writers (step 6)
 #     r2audit   static check (step 7)
 #   and exits 0 iff the gate failed on all of them.  The name "control" is
@@ -46,6 +46,9 @@
 #     m7-noioflush     write_io_epilogue ignores the SMC alert
 #     m8-halfflush     only the first half of new ROM-cache code is
 #                      cacheflushed
+#     g3-palette       the code that turns a colour, with an ext where the
+#                      console's processor gives it a wrong register (steps
+#                      4 and 5: right on every other processor)
 #     g5-noclearram-flush    G5: a full RAM flush keeps them
 #     g5-dual-tbit     G5: a BX hit on a Thumb target leaves the T bit clear
 #     g5-thumbkey      G5: Thumb blocks cached under the ARM key

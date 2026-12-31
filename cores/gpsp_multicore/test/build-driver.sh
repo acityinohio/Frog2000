@@ -14,7 +14,8 @@ A=${2:-$OUT/cores/$NAME.a}
 [ -f "$A" ] || { echo "no $A: run cores/gpsp_multicore/build.sh first" >&2; exit 1; }
 D=$OUT/gba/drv; mkdir -p "$D"
 B=$D/gbadrv-$NAME
-if [ -x "$B" ] && [ "$B" -nt "$A" ] && [ "$B" -nt "$HERE/test/gbadrv.c" ]; then
+if [ -x "$B" ] && [ "$B" -nt "$A" ] && [ "$B" -nt "$HERE/test/gbadrv.c" ] &&
+   [ "$B" -nt "$HERE/../../tools/qemu-hc15xx/plugins/extins.h" ]; then
 	echo "$B"; exit 0
 fi
 LOCK=$OUT/cores/.gpsp_multicore-link.lock

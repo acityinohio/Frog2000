@@ -23,7 +23,14 @@
  * words the HC15xx cannot execute (seb, seh, wsbh, rotr, rotrv, rdhwr,
  * synci, other SPECIAL3 except ext/ins, jr.hb/jalr.hb, COP1), deduplicated
  * by (address, word): unlike a frame-end scan of a translation cache, this
- * sees code that lives only between two frame ends.
+ * sees code that lives only between two frame ends.  And it counts each ext
+ * and ins there behind which the processor could give the next instruction a
+ * wrong register (kind mixup, extins.h), without asking when that one was
+ * written: jumps can lead to it from everywhere.  An ext or ins right before
+ * or right behind the range counts too, because its neighbour is new.  Not in
+ * the program's own code: tools/extins.py reads that.  Made code that nobody
+ * flushes is not seen.  (A range that ends where a mapped file ends, in the
+ * middle of the mapping, stops qemu with SIGBUS; made code is in no file.)
  *
  * And it counts executions of given addresses (function entry points, so
  * a gate can count calls such as gpSP's full RAM-cache flushes without
@@ -49,6 +56,8 @@
 #include <string.h>
 
 #include <qemu-plugin.h>
+
+#include "extins.h"
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
@@ -140,9 +149,57 @@ static const char *hc15xx_forbidden(uint32_t w)
 	return NULL;
 }
 
+static bool word_at(uint32_t a, uint32_t *w)
+{
+	static GByteArray *buf;
+	if (!buf)
+		buf = g_byte_array_new();
+	g_byte_array_set_size(buf, 0);
+	if ((a & 3) || !qemu_plugin_read_memory_vaddr(a, buf, 4) || buf->len < 4)
+		return false;
+	memcpy(w, buf->data, 4);
+	return true;
+}
+
+/* Can the instruction behind the word at a get a wrong register? */
+static bool mixup(uint32_t a, uint32_t w)
+{
+	uint32_t before = 0, next, to[2];
+	if (!extins_x(w) || (a >= qemu_plugin_start_code() && a < qemu_plugin_end_code()))
+		return false;
+	word_at(a - 4, &before);
+	extins_behind(a, before, to);
+	for (int i = 0; i < 2; i++)
+		if (!word_at(to[i], &next) || extins_hits(w, next))
+			return true;
+	return false;
+}
+
+static void forbidden(const char *k, uint32_t a, uint32_t w)
+{
+	uint64_t key = ((uint64_t)a << 32) | w;
+	if (g_hash_table_contains(forb_seen, &key))
+		return;
+	uint64_t *kp = g_new(uint64_t, 1);
+	*kp = key;
+	g_hash_table_add(forb_seen, kp);
+	n_forb++;
+	if (n_forb_lines < max_lines) {
+		n_forb_lines++;
+		g_string_append_printf(forb_lines,
+			"icoh_forbidden %s addr=%08" PRIx32 " word=%08" PRIx32 "\n",
+			k, a, w);
+	}
+}
+
 static void scan_flushed(uint32_t lo, uint32_t hi)
 {
 	GByteArray *buf = g_byte_array_new();
+	uint32_t v;
+	if (word_at(lo - 4, &v) && mixup(lo - 4, v))
+		forbidden("mixup", lo - 4, v);
+	if (word_at(hi, &v) && mixup(hi, v))
+		forbidden("mixup", hi, v);
 	for (uint32_t a = lo; a < hi; a += 4096 - (a & 4095)) {
 		uint32_t n = MIN(hi - a, 4096 - (a & 4095));
 		g_byte_array_set_size(buf, 0);
@@ -151,22 +208,9 @@ static void scan_flushed(uint32_t lo, uint32_t hi)
 		for (uint32_t i = 0; i + 4 <= buf->len; i += 4) {
 			uint32_t w;
 			memcpy(&w, buf->data + i, 4);
-			const char *k = hc15xx_forbidden(w);
-			if (!k)
-				continue;
-			uint64_t key = ((uint64_t)(a + i) << 32) | w;
-			if (g_hash_table_contains(forb_seen, &key))
-				continue;
-			uint64_t *kp = g_new(uint64_t, 1);
-			*kp = key;
-			g_hash_table_add(forb_seen, kp);
-			n_forb++;
-			if (n_forb_lines < max_lines) {
-				n_forb_lines++;
-				g_string_append_printf(forb_lines,
-					"icoh_forbidden %s addr=%08" PRIx32 " word=%08" PRIx32 "\n",
-					k, a + i, w);
-			}
+			const char *k = mixup(a + i, w) ? "mixup" : hc15xx_forbidden(w);
+			if (k)
+				forbidden(k, a + i, w);
 		}
 	}
 	g_byte_array_free(buf, true);

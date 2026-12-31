@@ -1,0 +1,19 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Gate self-test mutation for test/mutate.sh: a deliberate bug
+that test/gate.sh must catch.  Not part of any build.
+
+The code that turns a colour round, in an order that is right on every processor
+but the console's: there the second ext can get the first one's result for $a1.
+
+--- a/mips/mips_emit.h
++++ b/mips/mips_emit.h
+@@ -2786,8 +2786,8 @@
+   #ifdef MIPS_HAS_EXT_INS
+     #define palette_convert()                       \
+       mips_emit_ext(reg_temp, reg_a1, 10, 5);       \
+-      mips_emit_ins(reg_temp, reg_a1, 11, 5);       \
+       mips_emit_ext(reg_a0, reg_a1, 5, 5);          \
++      mips_emit_ins(reg_temp, reg_a1, 11, 5);       \
+       mips_emit_ins(reg_temp, reg_a0, 6, 5);
+   #else
+     #define palette_convert()                       \

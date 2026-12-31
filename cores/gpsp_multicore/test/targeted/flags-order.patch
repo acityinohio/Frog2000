@@ -1,0 +1,20 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+(gpSP is GPL-2.0-or-later.)  Mutation for test/targeted.sh: a deliberate bug that
+test/targeted/flags.S must expose.  Applied on top of the Frog2000 series
+(patches/), built with the default FROG2000_DEFS.  Not part of any build.
+
+Patch 0013: the order from before.  Zero comes second, and the console gives the
+carry its result: right on every other processor.
+
+--- a/mips/mips_stub.S
++++ b/mips/mips_stub.S
+@@ -172,8 +172,8 @@
+   /* The console's processor can give the instruction behind an ext of one bit
+      into an odd register the result of that one for $1, if $1 was written up
+      to two instructions before the ext.  So the even ones come first (0013). */
+-  extract_flag 29, 22
+   extract_flag 30, 21
++  extract_flag 29, 22
+ #else
+   extract_flag 30, 21
+   extract_flag 29, 22

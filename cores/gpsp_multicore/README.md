@@ -12,7 +12,7 @@ frog2k's two patches only, byte-identical to frog2k's own archive): the
 same video on every frame of every ROM we have and the same audio, except
 where a change is meant to alter output (G1 drops the splash, so frames
 come 360 earlier; G9 adds the silence the base failed to produce) or repairs a
-fault of the base (0009, 0011, 0012).  No ROM
+fault of the base (0009, 0011, 0012) or of our own patches (0013).  No ROM
 or firmware is in this directory; the Frog2000 gate ROMs are assembled from
 `test/roms/*.S` into `$OUT/gba/roms`.
 
@@ -24,8 +24,8 @@ or firmware is in this directory; the Frog2000 gate ROMs are assembled from
 | | |
 |---|---|
 | Archive | `$OUT/cores/gpsp_multicore.a` (+ `.info`, `.flags`) |
-| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0012` in name order |
-| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
+| Patches | frog2k's `gpsp-mips-validate`, `gpsp-mips-pic`, then `patches/0001`..`0013` in name order |
+| Defines (`FROG2000_DEFS`) | `-DFROGOS_NO_SPLASH -DMIPS_HAS_EXT_INS -DFROGOS_IBCACHE -DFROGOS_INLINE_MEM -DFROGOS_SOUND_RING -DFROGOS_SMC_BLOCKS -DFROGOS_MERGE_RUNS -DFROGOS_BIOS_READ -DFROGOS_FADE_LINE -DFROGOS_CART_END -DFROGOS_DIRECT_SOUND -DFROGOS_EXTINS_SAFE` (G8 on , `G8=0` builds without it; `FROGOS_MERGE_RUNS` on since round 4 perf pass 4) |
 | Base flags | frog2k's make line: core Makefile, `platform=unix STATIC_LINKING=1 HAVE_DYNAREC=1 CPU_ARCH=mips MMAP_JIT_CACHE=1 SF2000=1`, frog2k's `MUFROG_CORE_CFLAGS` + gpSP extra flags (`-DSF2000 ... -DSF2000_OPTIMIZATION_LEVEL=2`); the Makefile appends `-O3` to every file, but `video.o` gets `VIDEO_OPT` ("Slow scenes") |
 | State ABI | `0x00010004` (`GBA_STATE_VERSION`, unchanged) |
 | Sample rate | 22050 Hz |
@@ -69,6 +69,7 @@ identical to the build without the patch).
 | `0010-frog2000-fade-line` | | `FROGOS_FADE_LINE` (**on**) | A fade (the picture gets brighter or darker) wrote the palette numbers of each line into the picture and read them back from there. The console brings no line into the data cache when it is written, so they came back from memory. Now they are in a line of their own that stays in the cache. Same pixels. |
 | `0011-frog2000-cart-end` | | `FROGOS_CART_END` (**on**) | A read behind the end of the cartridge gives the address that is still on the bus, as on a GBA, not the start of the ROM again.  A 1 MiB ROM is still repeated (the NES Classics look for that).  Not bit-exact for a program that reads there; see "Behind the end of the cartridge". |
 | `0012-frog2000-direct-sound` | | `FROGOS_DIRECT_SOUND` (**on**) | Sampled sound at its full level (a missing pair of brackets in the handheld fork shifted the sample itself away), and square and noise channels that start with volume 0 run.  Only sound changes; see "The level of the sound". |
+| `0013-frog2000-extins-safe` | | `FROGOS_EXTINS_SAFE` (**on**) | Two places in which the console's processor could mix up a register behind an `ext` or `ins` of 0003: MSR CPSR could lose the carry, ADDS and CMN with RRX could give a wrong V flag.  See "Flags that the console's processor mixed up". |
 
 Not done: **G4** (translator at `-O2 -fno-jump-tables`): bit-exact but not
 faster under qemu (instructions up on every ROM, modelled cycles within
@@ -132,7 +133,9 @@ to the instruction on any host and day.
    says that dsref has every picture of g9ref and as much sound.
 4. hc15xx rows equal 24Kc rows.
 5. No forbidden opcode in the translation caches (`--tc-scan`, every
-   frame) or in any cacheflushed range (icoh plugin).
+   frame) or in any cacheflushed range (icoh plugin), and in neither an
+   `ext` or `ins` behind which the console's processor could mix up a register
+   ("mixup"; it counts as forbidden).
 6. No new class of JIT code executed without a cacheflush (icoh) compared
    with the base's known classes (init stubs, the in-place jal patcher).
 7. `test/r2audit.sh` on the archive and the device frogbench (knows
@@ -141,11 +144,12 @@ to the instruction on any host and day.
 Plus: `test/selftest.sh` (the tooling: baseline reproducible from an empty
 cwd under another TZ/locale/environment, qemu hashes equal the SF2000's
 hashes for the base core (device run 4 jobs 15 and 17), r2audit positive
-control, qcost reproducible); `test/mutate.sh` (37 deliberate bugs in
+control, qcost reproducible); `test/mutate.sh` (38 deliberate bugs in
 `test/mutations/`, each must fail the gate, plus a no-op `control` build
 that must pass it); `test/targeted.sh` (RTC GPIO
 literal fold; nine reads of the BIOS, with five mutants; reads behind the
-end of the cartridge, with four; the level of the sound, with six); `tools/audit.sh` on the device binary.
+end of the cartridge, with four; the level of the sound, with six; the flags
+that the console's processor mixed up, with five); `tools/audit.sh` on the device binary.
 
 ### Results (G8 default)
 
@@ -385,6 +389,57 @@ and 1 right with the old code; mutants `ds-brackets`, `ds-step`, `ds-right`,
   0 are drawn now.
 - `TIMEOUT=3600 JOBS=4 test/gate.sh gpsp_multicore`: **GATE PASS**
   (3b' and 3b: 0 of 22 ROMs differ).
+
+## Flags that the console's processor mixed up (0013)
+
+`-DFROGOS_EXTINS_SAFE` (patch 0013, issue 158) is in the default
+`FROG2000_DEFS`.  The console's processor can give the instruction right behind
+an `ext` or `ins` the result of that one in place of another register (issue
+128; the rule is at the top of `tools/extins.py`).  The base has neither
+instruction.  Patch 0003 brought them in, and in two places a flag of a program
+could go wrong.  A GBA has no such fault, so both are repaired:
+
+- **MSR CPSR** (`execute_store_cpsr`): a carry that was set came out clear.
+  Measured on a console with these instructions alone: wrong in 187 of 240 runs.
+  Two instructions change places, 16 bytes at four places.
+- **ADDS and CMN with a second operand shifted by RRX** (code made while a game
+  runs): with r14 as the first operand, written just before, V could be set by
+  mistake when the two operands have different signs.  From the rule and the model,
+  not measured on a console.  RRX is now made with `sll`, `srl`, `or` in place of
+  `srl`, `ins`: one instruction more.
+
+No game is known in which either shows: 45 commercial games, 3,000 frames each
+with buttons, give the same pictures and sound in the model with the fault and
+without it, also with the core as it was before.  (The model makes the fault only
+where no jump stands between, `tools/qemu-hc15xx/README.md`.)
+
+One more pair looks like these and is safe: the `ext` and `ins` that turn a colour
+of the palette round.  The `ins` also reads what the `ext` wrote, and then nothing
+goes wrong: 0 of 240 runs on a console.
+
+Three searches find no other place.  What each cannot see is in its header:
+
+- `tools/extins.py`: the finished programs, all six players and the launcher.
+  `tools/audit.sh` asks it about every program.
+- Step 5 of the gate, kind "mixup": the code that gpSP makes while a ROM runs, also
+  what never ran.  The icoh plugin reads what is flushed, at that moment;
+  `--tc-scan` reads all that is there after each frame, also the stubs in front of
+  the ROM cache, which are never flushed.  Both are stricter than the rule: they do
+  not ask when the register was written.
+- `tools/qemu-hc15xx/plugins/mixup.c`: what runs, in the order in which it runs, over
+  jumps too; tried on `flags.S`.
+
+Tests: the hc15xx model has the fault.  `test/targeted.sh`: `flags.S`, 29 blocks:
+all 16 values with MSR CPSR, then MRS, a change of the mode, a return with SPSR,
+an ADC, and CMN and ADDS with RRX.  Mutants, with the number of blocks that are
+still right: `flags-order` (the old order, 16), `flags-odd` (16), `flags-swap`
+(14), `flags-rrx` (the old RRX, 27), `flags-rrxbit` (27).  The gate's step 4 also
+sees the old order (drcfuzz-arm), and the mutation `g3-palette`, an `ext` too
+early in the code that turns a colour.
+`TIMEOUT=3600 JOBS=4 test/gate.sh gpsp_multicore`: **GATE PASS**, 0 forbidden in the
+made code of all its ROMs.  The repaired core itself has not run on a console yet; at the distances of the new order the console was right in every one
+of the measurements of issue 128.
+
 ## A fade does not read the picture back (0010)
 
 `-DFROGOS_FADE_LINE` (patch 0010) is in the default `FROG2000_DEFS`.  Without
@@ -484,8 +539,9 @@ tools/audit.sh $OUT/bench/device/frogbench-gpsp_multicore-frog2000
 test/selftest.sh                            # gate tooling (~12 min); "all" adds mutate.sh
 ```
 
-Other modes: `VARIANT=name [DEFS=...] [PATCHES="0001 0003"] [BASE_PATCHES=1]
-[XPATCHES=...]` for experiments, `G8=0` for the build without G8 (`gpsp_multicore-nog8`), `TRANSLATOR_OPT=`
+Other modes: `VARIANT=name [DEFS=...] [PATCHES="0001 0003 0013"] [BASE_PATCHES=1]
+[XPATCHES=...]` for experiments (0003 without 0013 needs `NOBENCH=1`, because
+`tools/audit.sh` refuses the program), `G8=0` for the build without G8 (`gpsp_multicore-nog8`), `TRANSLATOR_OPT=`
 for the G4 A/B, `NOBENCH=1` to skip the frogbench links; see the header of
 `build.sh`.  Each `test/*.sh` documents itself in its header.
 
@@ -497,14 +553,18 @@ seb, seh, wsbh, rdhwr (user mode), synci and every other R2-only encoding
 raise SIGILL; rotr/rotrv execute as srl/srlv.  Neither stock model can
 validate HC15xx code (4Km traps ext/ins, 24Kc runs seb and real rotr), so
 every gate runs on hc15xx and compares with 24Kc (a difference means code
-that depends on an instruction the HC15xx lacks or decodes differently).
+that depends on an instruction the HC15xx lacks or decodes differently, or on
+its fault behind `ext` and `ins`, which the model has too).
 It also adds `-fixed-realtime` and `-step-clock` (determinism; the
 `qemu-mipsel-gate` wrapper) and the `icoh` TCG plugin, which checks the
 device's cache rule that JIT code must be cacheflushed after it is written
-(qemu itself is coherent) and scans flushed ranges for forbidden opcodes.
-`build.sh test` runs its probes (18 checks).  Limits: only the instruction
-set is modelled; jr.hb/jalr.hb execute on it (r2audit flags them
-statically; none are emitted).
+(qemu itself is coherent) and scans flushed ranges for forbidden opcodes and
+for `ext` and `ins` with a mix-up behind them.
+The `mixup` plugin names the places where that fault can happen, over jumps too.
+`build.sh test` runs its probes (23 checks).  Limits: only the instruction
+set and that fault are modelled, and the fault only where no jump stands
+between; jr.hb/jalr.hb execute on it (r2audit flags them statically; none are
+emitted).
 
 ## Open risks
 

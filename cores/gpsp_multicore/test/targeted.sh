@@ -25,6 +25,11 @@
 #               volume 0 (mutations ds-*).  Green blocks, and
 #               test/soundlevel.py on what it plays; the baseline core
 #               fails both.
+#     flags     0013: the flags are right where gpSP makes them with ext or
+#               made them with ins, also with the fault of the console's
+#               processor behind these, which the hc15xx model has (mutations
+#               flags-*).  Green blocks.  The baseline core has no ext and no
+#               ins and is right too, behind its splash (N=540).
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -44,7 +49,8 @@ rom() { # NAME: test/targeted/NAME.S -> $D/NAME.gba
 mutant() { # NAME: the core with test/targeted/NAME.patch, unless REUSE=1 and it is there
 	a=$OUT/cores/gpsp_multicore-tmut-$1.a
 	if [ "${REUSE:-0}" = 1 ] && [ "$a" -nt "$HERE/targeted/$1.patch" ]; then return 0; fi
-	VARIANT=tmut-$1 XPATCHES="$HERE/targeted/$1.patch" "$HERE/../build.sh" > "$D/$1.build.log" 2>&1
+	# no frogbench: tools/audit.sh would refuse the ones that have the processor's fault
+	NOBENCH=1 VARIANT=tmut-$1 XPATCHES="$HERE/targeted/$1.patch" "$HERE/../build.sh" > "$D/$1.build.log" 2>&1
 }
 equal() { # ROM NAME: as the baseline core; the log is $D/ROM.NAME.log
 	ROMS="$D/$1.gba" "$HERE/compare-splash.sh" gpsp_multicore-base "$2" "$W" "$N" > "$D/$1.$2.log" 2>&1
@@ -66,7 +72,8 @@ heard() { # ROM NAME: as green, and test/soundlevel.py finds nothing wrong in it
 }
 for t in rtcfold:equal:g6-foldrtc biosread:green:bios-irq,bios-swi,bios-handler,bios-div,bios-start \
 	cartend:green:cart-mirror,cart-page,cart-view cart1mib:green:cart-1mib \
-	dsound:heard:ds-brackets,ds-step,ds-right,ds-square1,ds-square2,ds-noise; do
+	dsound:heard:ds-brackets,ds-step,ds-right,ds-square1,ds-square2,ds-noise \
+	flags:green:flags-order,flags-odd,flags-swap,flags-rrx,flags-rrxbit; do
 	rom=${t%%:*}; how=${t#*:}; muts=${how#*:}; how=${how%%:*}
 	case ${ONLY:-$rom} in "$rom") ;; *) continue ;; esac
 	rom "$rom"

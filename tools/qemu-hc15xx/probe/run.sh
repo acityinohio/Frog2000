@@ -10,17 +10,24 @@
 #   3. seqs_test.c + seqs_asm.S: the HC15xx idioms
 #      (ext/ins sequences replacing wsbh/rotr/seb) run on hc15xx with no
 #      mismatch; 4Km cannot run them (SIGILL on ext/ins).
-#   4. clock.c: -fixed-realtime 0 and QEMU_FIXED_REALTIME=N pin time(),
+#   4. mixup.c: what the console's processor does behind ext and ins: hc15xx
+#      does it in the cases in which the rule of the console says so (+), but
+#      for those with a jump between (*); 24Kc never.  The plugin
+#      plugins/mixup.c names all of them and four that nobody has measured (?),
+#      with the register and how long before it was written, and no other.
+#   5. clock.c: -fixed-realtime 0 and QEMU_FIXED_REALTIME=N pin time(),
 #      gettimeofday and CLOCK_REALTIME(_COARSE) and leave CLOCK_MONOTONIC
 #      running; without them the host clock is seen; -step-clock NS and
 #      QEMU_STEP_CLOCK=NS make CLOCK_MONOTONIC start at 1 s and advance NS
 #      per read (a 2 ms wait takes 2 ms / NS reads); qemu-mipsel-gate pins
 #      0 and steps 1000 ns.
-#   5. jit.c under plugins/icoh.c: flushed JIT code gives no violation;
+#   6. jit.c under plugins/icoh.c: flushed JIT code gives no violation;
 #      unflushed or patched-in-place code gives violations attributed to the
 #      writing store (in emit()); a flushed, never executed seb is counted
-#      as forbidden_flushed=1; count=emit:ADDR counts emit()'s calls
-#      (3 stores of code, 4 with the patch or the seb).
+#      as forbidden_flushed=1, and so is an ext with an instruction behind it
+#      that could get a wrong register, also if that one is made and
+#      flushed later; count=emit:ADDR counts emit()'s calls
+#      (3 stores of code, 4 with the patch or the seb, 5 with the ext).
 # Exit status 0 iff every check passes.
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../../.." && pwd)}
@@ -36,6 +43,7 @@ LF="-static -no-pie"
 ${X}gcc $CF $LF -o "$B/probe" "$HERE/probe.c" "$HERE/insns.S"
 ${X}gcc $CF $LF -o "$B/rotr_t" "$EXP/rotr_m.c" "$EXP/rotr_t.S"
 ${X}gcc $CF $LF -o "$B/seqs_test" "$EXP/seqs_test.c" "$EXP/seqs_asm.S"
+${X}gcc $CF $LF -o "$B/mixup" "$HERE/mixup.c"
 ${X}gcc $CF $LF -o "$B/clock" "$HERE/clock.c"
 ${X}gcc $CF $LF -o "$B/jit" "$HERE/jit.c"
 
@@ -58,7 +66,21 @@ check "seqs_test hc15xx: $r" [ "$r" = "sequence mismatches: 0" ]
 "$Q" -cpu 4Km "$B/seqs_test" >/dev/null 2>&1 && r=ran || r=trapped
 check "seqs_test 4Km traps (ext/ins absent): $r" [ "$r" = trapped ]
 
-# 4. fixed guest wall clock, stepped monotonic clock
+# 4. the instruction behind an ext or ins
+r=$("$Q" -cpu hc15xx "$B/mixup") || r="$r $?"
+n=$(grep -c '^[[:space:]]*TRY("+' "$HERE/mixup.c")
+check "mixup hc15xx:$r" [ "$(echo "$r" | tr ' ' '\n' | grep -c '^+')$(echo "$r" | sed 's/ +[^ ]*//g')" = "$n ." ]
+r=$("$Q" -cpu 24Kc "$B/mixup") || r="$r $?"
+check "mixup 24Kc:$r" [ "$r" = " ." ]
+"$Q" -cpu 24Kc -plugin "$OUT/qemu-hc15xx/inst/lib/libmixup.so" -d plugin -D "$B/mixup.log" "$B/mixup" >/dev/null || true
+sed -n 's/^mixup_at .* reg=\([0-9]*\) since=\([0-9]*\) load=\(.\)$/\1 \2 \3/p' "$B/mixup.log" > "$B/mixup.got"
+sed -n 's/^.*);[[:space:]]*\/\/ \([0-9]* [0-9]* [01]\)$/\1/p' "$HERE/mixup.c" > "$B/mixup.want"
+r=$(sed -n 's/^mixup .*places=//p' "$B/mixup.log")
+n=$(grep -c '^[[:space:]]*TRY("[+*?]' "$HERE/mixup.c")
+check "mixup plugin: ${r:-no} places of $n, each the right one" \
+	[ "$r $(cksum < "$B/mixup.got")" = "$n $(cksum < "$B/mixup.want")" ]
+
+# 5. fixed guest wall clock, stepped monotonic clock
 W0="time=0 gettimeofday=0.000000 realtime=0 coarse=0 monotonic_ok=1"
 r=$("$Q" -cpu hc15xx -fixed-realtime 0 "$B/clock" | head -1)
 check "clock -fixed-realtime 0: $r" [ "$r" = "$W0" ]
@@ -80,10 +102,10 @@ r=$("$OUT/qemu-hc15xx/inst/bin/qemu-mipsel-gate" -cpu hc15xx "$B/clock" | tr '\n
 check "clock via qemu-mipsel-gate: $r" \
 	[ "$r" = "$W0 mono0=1.000000000 mono1=1.002000000 reads=2000 " ]
 
-# 5. icoh plugin
+# 6. icoh plugin
 P=$OUT/qemu-hc15xx/inst/lib/libicoh.so
 emit=$(${X}nm "$B/jit" | awk '$3 == "emit" { print $1 }')
-for mode in flush noflush patch forbidden; do
+for mode in flush noflush patch forbidden mixup mixuplate; do
 	"$Q" -cpu hc15xx -plugin "$P,count=emit:0x$emit" -d plugin -D "$B/jit-$mode.icoh" \
 		"$B/jit" "$mode" > "$B/jit-$mode.out"
 	sum=$(sed -n 's/^icoh //p' "$B/jit-$mode.icoh")
@@ -102,6 +124,8 @@ for mode in flush noflush patch forbidden; do
 		[ "$ne" = 4 ] && ok=1 ;;
 	forbidden) [ "$v" = 0 ] && [ "$f" = 1 ] && grep -q '^icoh_forbidden seb ' "$B/jit-$mode.icoh" &&
 		[ "$ne" = 4 ] && ok=1 ;;
+	mixup|mixuplate) [ "$v" = 0 ] && [ "$f" = 1 ] && grep -q '^icoh_forbidden mixup ' "$B/jit-$mode.icoh" &&
+		[ "$ne" = 5 ] && ok=1 ;;
 	esac
 	check "icoh $mode: $ret; $sum; emit calls=$ne; writers outside emit()=$wbad" [ $ok = 1 ]
 done
