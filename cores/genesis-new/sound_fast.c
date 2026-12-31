@@ -143,10 +143,10 @@ static struct {
 
 static void render(unsigned n);
 
-/* The functions that others call while the picture runs lie side by side, and are small: often they are no longer in
- * the cache when they are called again */
-#define FRONT __attribute__((section(".text.sound_front")))
-#define BEHIND __attribute__((section(".text.sound_front"), noinline))
+/* The functions that others call while the picture runs lie side by side, are small and begin with a line of the cache:
+ * often they are no longer in there when they are called again */
+#define FRONT __attribute__((section(".text.sound_front"), aligned(16)))
+#define BEHIND __attribute__((section(".text.sound_front"), aligned(16), noinline))
 
 /* a timer that has run over at clock at: the next time that it does so is behind clock now */
 static inline uint32_t again(uint32_t at, uint32_t turn, uint32_t now)
@@ -249,7 +249,14 @@ static inline void push(unsigned channel, unsigned what, unsigned v, unsigned at
 		render(at);
 }
 
-/* $27 when something in it changes that is more than to look at the flags or to take them back */
+/* $27: the flags are taken back, and may come or not */
+static inline void take_mode(unsigned v)
+{
+	N.flags &= (uint8_t)~(v >> 4 & 3);
+	N.mode = (uint8_t)v;
+	calm();
+}
+/* and something else in it changes, or a timer has run over before */
 static BEHIND void change_mode(unsigned v, uint32_t now)
 {
 	unsigned at = now / MCLK_FM;
@@ -283,18 +290,15 @@ static BEHIND void change_mode(unsigned v, uint32_t now)
 			N.b_at = NEVER_AT;
 		}
 	}
-	N.mode = (uint8_t)v;
+	take_mode(v);
 }
-/* games do that 180 times a picture, to know when timer A has run over again */
+/* games do that 400 times a picture, to know when timer A has run over again */
 static BEHIND void write_mode(unsigned v, uint32_t now)
 {
-	if (unlikely((v ^ N.mode) & 0xc3 || v >> 6 == 2))
+	if (unlikely((v ^ N.mode) & 0xc3 || v >> 6 == 2 || N.a_at <= now || N.b_at <= now))
 		change_mode(v, now);
-	else if (unlikely(N.a_at <= now || N.b_at <= now))
-		timers(now);
-	N.flags &= (uint8_t)~(v >> 4 & 3);
-	N.mode = (uint8_t)v;
-	calm();
+	else
+		take_mode(v);
 }
 
 /* the numbers of the timers: they count when one starts again */
