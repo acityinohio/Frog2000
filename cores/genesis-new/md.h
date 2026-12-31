@@ -269,17 +269,18 @@ extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on
 void painter_register(unsigned r, uint8_t value);
 void painter_colour(unsigned i, uint16_t value);	/* a word of CRAM */
 void painter_vscroll(unsigned i, uint16_t value);	/* a word of VSRAM */
-void painter_vram(unsigned at, unsigned n);	/* n words from this one on, over the end of the memory if they reach it */
 void painter_finish(void);			/* md_picture is there, for all lines so far, and md.vdp.over, hit, masked */
 void painter_loaded(void);			/* all may be another: power on, or a state was loaded */
 /* what is only for painter.c, but quicker from here */
 extern struct painter_due {
 	uint32_t scroll[LINES_MOST];		/* md.vdp.scroll of each line */
-	uint16_t to;				/* the line that comes next */
+	uint32_t written[64];			/* a bit for each 32 bytes of VRAM that were written since the painter looked */
+	uint16_t from, to;			/* the lines from <= y < to wait */
 	uint16_t flags_to;			/* the lines before this one are in md.vdp.over and hit */
 } painter_due;
 void painter_begin(unsigned y);
 void painter_flags_to(void);
+void painter_vram_waits(unsigned at, unsigned n);
 static inline void picture_line(unsigned y)
 {
 	if (y != painter_due.to)
@@ -292,6 +293,14 @@ static inline void painter_flags(void)
 {
 	if (painter_due.flags_to != painter_due.to)
 		painter_flags_to();
+}
+/* n words of VRAM from this one on, over the end of the memory if they reach it */
+static inline void painter_vram(unsigned at, unsigned n)
+{
+	if (painter_due.from != painter_due.to)
+		painter_vram_waits(at, n);
+	for (unsigned i = at >> 4; i <= (at + n - 1) >> 4; i++)
+		painter_due.written[i >> 5 & 63] |= 1u << (i & 31);
 }
 #else
 #define PICTURE(call) ((void)0)
