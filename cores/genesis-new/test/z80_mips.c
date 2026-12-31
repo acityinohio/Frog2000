@@ -322,8 +322,16 @@ static void events(void)
 		md.z80_bank = (uint16_t)(one_in(3) ? below(0x200) : one_in(3) ? 0x1f : below(0x21));
 	if (one_in(3))
 		chip.timer[below(2)] = now + below(one_in(2) ? 400 : 200000);
-	if (one_in(2) && apart && apart < 20000)	/* a loop asks again and again: just when it asks, or a clock off */
-		chip.timer[below(2)] = asked + apart * (1 + below(one_in(2) ? 30 : 400)) + (one_in(3) ? 15 * (below(3) - 1) : 0);
+	if (one_in(2) && apart && apart < 20000) {	/* a loop asks again and again: just when it asks, or a clock off */
+		uint32_t t = asked + apart * (1 + below(one_in(2) ? 30 : 400)) + (one_in(3) ? 15 * (below(3) - 1) : 0);
+
+		if (one_in(4)) {
+			md.z80_int = 1;
+			md.z80_int_end = t + MCLK_LINE;
+		} else {
+			chip.timer[below(2)] = t;
+		}
+	}
 	if (one_in(4))
 		chip.busy = now + below(1400);
 	if (one_in(4))
