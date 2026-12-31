@@ -250,7 +250,9 @@ void picture4_line(unsigned y);
 extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight) */
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
-/* With FAST_PICTURE painter.c takes the place of picture.c.  Then picture_line() only notes that a line is due, and vdp.c says
+extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on the screen: whoever shows it */
+/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen: the
+ * sum of its md_rgb[0][red], [1][green] and [2][blue], as they were when the game was loaded.  Then picture_line() only notes that a line is due, and vdp.c says
  * what changes, before it does: the picture is drawn when it is over, or when something changes that the lines before need */
 #ifdef FAST_PICTURE
 #define PICTURE(call) call

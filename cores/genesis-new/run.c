@@ -92,6 +92,8 @@ static unsigned machine_of(const char *name)		/* what the name of the file says 
 	return dot && !strcasecmp(dot, ".gg") ? GAME_GEAR : GENESIS;
 }
 
+uint16_t md_rgb[3][16];			/* md_picture keeps its plain steps */
+
 enum { BUTTONS_MOST = 4096, OUTS_MOST = 4096 };
 int main(int n, char **v)
 {
@@ -108,6 +110,8 @@ int main(int n, char **v)
 		fprintf(stderr, "run GAME [options], see the top of run.c\n");
 		return 2;
 	}
+	for (unsigned i = 0; i < 48; i++)
+		md_rgb[i / 16][i % 16] = (uint16_t)(i % 16 << i / 16 * 4);
 	for (int i = 2; i + 1 < n; i += 2) {
 		const char *a = v[i + 1];
 

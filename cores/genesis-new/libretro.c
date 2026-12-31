@@ -39,7 +39,7 @@ static retro_input_state_t pressed;
 static uint8_t *room;
 static uint32_t game;
 static uint16_t screen[LINES_MOST * 320];
-static uint16_t red[16], green[16], blue[16];
+uint16_t md_rgb[3][16];			/* the steps in RGB565 */
 
 void retro_set_environment(retro_environment_t f) { environment = f; }
 void retro_set_video_refresh(retro_video_refresh_t f) { video = f; }
@@ -125,9 +125,9 @@ bool retro_load_game(const struct retro_game_info *g)
 	for (uint32_t i = 0; i < cart.size / 2; i++)
 		game = (game ^ cart.rom[i]) * 16777619u;
 	for (unsigned i = 0; i < 16; i++) {
-		red[i] = (uint16_t)(part(i, 31) << 11);
-		green[i] = (uint16_t)(part(i, 63) << 5);
-		blue[i] = part(i, 31);
+		md_rgb[0][i] = (uint16_t)(part(i, 31) << 11);
+		md_rgb[1][i] = (uint16_t)(part(i, 63) << 5);
+		md_rgb[2][i] = part(i, 31);
 	}
 	md_power();
 	md_sounds = 0;
@@ -149,11 +149,17 @@ static void show(void)
 {
 	uint16_t *to = screen;
 
+#ifdef FAST_PICTURE
+	if (cart.machine == GENESIS) {
+		video(md_picture, md_width, md_lines, sizeof(*md_picture));
+		return;
+	}
+#endif
 	for (unsigned y = 0; y < md_lines; y++)
 		for (unsigned x = 0; x < md_width; x++) {
 			unsigned c = md_picture[y][x];
 
-			*to++ = red[c & 15] | green[c >> 4 & 15] | blue[c >> 8 & 15];
+			*to++ = md_rgb[0][c & 15] | md_rgb[1][c >> 4 & 15] | md_rgb[2][c >> 8 & 15];
 		}
 	video(screen, md_width, md_lines, md_width * sizeof(*screen));
 }
