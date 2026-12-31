@@ -23,7 +23,7 @@ typedef struct { int what; uint32_t a, v; uint32_t clock, z80; } call_t;
 #define CALLS 4096
 static call_t call[CALLS];
 static unsigned calls;
-static uint32_t heard;			/* how far sound_to() was asked for */
+static uint32_t heard;			/* the clock that the sound was told last */
 
 static void note(int what, uint32_t a, uint32_t v)
 {
@@ -98,9 +98,8 @@ void vdp_write(unsigned port, uint16_t v)
 	note(VDP_W, port, v);
 	md.clock += vdp_wait;
 	if (port == 4 && vdp_dma) {
-		z80_to(md.clock);
+		bus_taken(md.clock, md.clock + vdp_dma);
 		md.clock += vdp_dma;
-		md.bus_end = md.clock;
 	}
 }
 unsigned vdp_level(void) { return flag6 && md.vdp.reg[1] & 0x20 ? 6 : flag4 && md.vdp.reg[0] & 0x10 ? 4 : 0; }
@@ -113,11 +112,10 @@ void vdp_taken(unsigned level)
 		flag4 = 0;
 }
 
-void psg_write(uint8_t v) { note(PSG_W, heard, v); }
-void fm_power(void) { note(FM_POWER, heard, 0); }
-/* heard is 0 afterwards if the sound was brought up to the same clock before */
-void fm_write(unsigned port, uint8_t v, uint32_t now) { note(FM_W, port, v); heard -= now; }
-uint8_t fm_read(unsigned port, uint32_t now) { note(FM_R, port, 0); heard -= now; return (uint8_t)(0xf0 | port); }
+void sound_psg(uint8_t v, uint32_t now) { note(PSG_W, now, v); }
+void sound_fm_reset(uint32_t now) { note(FM_POWER, now, 0); }
+void sound_fm(unsigned port, uint8_t v, uint32_t now) { note(FM_W, port, v); heard = now; }
+uint8_t sound_fm_read(unsigned port, uint32_t now) { note(FM_R, port, 0); heard = now; return (uint8_t)(0xf0 | port); }
 void sound_power(void) { note(SOUND_POWER, 0, 0); }
 void sound_to(uint32_t clock) { heard = clock; }
 void sms_power(void) { note(SMS, 1, 0); }
@@ -393,10 +391,10 @@ static void side(void)
 		calls = 0;
 		cpu_write8(0xa00000 + a, (uint8_t)a, 5);
 		check("the FM chip", only().what == FM_W && only().a == (a & 3) && only().v == (a & 0xff), 1);
-		check("the sound was brought up before", heard, 0);
+		check("at the clock of the 68000", heard, md.clock);
 		calls = 0;
 		check("its status", cpu_read8(0xa00000 + a, 5), 0xf0 | (a & 3));
-		check("the sound was brought up before", heard, 0);
+		check("at the clock of the 68000", heard, md.clock);
 	}
 	calls = 0;
 	cpu_write8(0xa07f11, 0x99, 5);			/* section 3: the 68000 has C00011 for this */
@@ -516,9 +514,9 @@ static void z80_side(void)
 	calls = 0;
 	z80_write(0x4002, 0x44);
 	check("the FM chip", only().what == FM_W && only().a == 2 && only().v == 0x44, 1);
-	check("at the clock of the Z80", heard, 0);
+	check("at the clock of the Z80", heard, md.z80_clock);
 	check("its status", z80_read(0x5ffd, 3), 0xf1);
-	check("at the clock of the Z80", heard, 0);
+	check("at the clock of the Z80", heard, md.z80_clock);
 	calls = 0;
 	t = md.z80_clock;
 	z80_write(0x7f11, 0x9f);						/* section 3 */
@@ -587,16 +585,32 @@ static void z80_side(void)
 
 	/* 3.17 */
 	md.z80_bank = 0;
-	md.bus_end = md.z80_clock + 5000;
 	t = md.z80_clock;
+	bus_taken(t, t + 5000);
+	bus_taken(t + 5010, t + 6000);
+	bus_taken(t + 9000, t + 9500);
 	(void)z80_read(0x1000, 3);
 	(void)z80_read(0x4000, 3);
 	check("a DMA does not stop it", md.z80_clock - t, 2 * 45);
 	(void)z80_read(0x8000, 3);
-	check("but at the window it waits", md.z80_clock - md.bus_end, 95);
-	t = md.z80_clock;
+	check("but at the window it waits", md.z80_clock - t, 5095);
 	(void)z80_read(0x8000, 3);
-	check("only as long as it lasts", md.z80_clock - t, 95);
+	check("for the next one, too", md.z80_clock - t, 6095);
+	(void)z80_read(0x8000, 3);
+	check("only as long as it lasts", md.z80_clock - t, 6190);
+	md.z80_clock = t + 8995;
+	(void)z80_read(0x8000, 3);
+	check("not before it begins", md.z80_clock - t, 9090);
+	(void)z80_read(0x8000, 3);
+	check("the last one", md.z80_clock - t, 9595);
+	check("the 68000 is told of the last one", md.bus_end - t, 9500);
+	/* the list is full: the Z80 comes up first */
+	start();
+	Z(0x18, 0xfe);
+	for (unsigned i = 0; i < 40; i++)
+		bus_taken(md.clock + i * 100, md.clock + i * 100 + 50);
+	check("many of them: the Z80 is brought up", md_past(md.z80_clock, md.clock + 3200), 1);
+	check("not further", md_past(md.clock + 3600, md.z80_clock), 1);
 	group("the Z80's own view");
 }
 
@@ -758,19 +772,24 @@ static void time(void)
 	check("before it", traced[0], 0x200);
 	check("and for the Z80", traced_z80 >= 224 * 19 - 2 && traced_z80 <= 224 * 19 + 2, 1);
 
-	/* not md_fine: only once in a line.  The loop writes the clock down in the stand-in of the FM chip */
-	for (unsigned fine = 0; fine < 2; fine++) {
-		unsigned far = 0;
+	/* not md_fine: only when the picture is over.  The loop writes the clock down in the stand-in of the FM chip.  In
+	 * each line if the window shows more than the program (cart.plain) */
+	for (unsigned fine = 0; fine < 4; fine++) {
+		uint32_t most = 0;
 
 		start();
 		P(0x60fe);
 		Z(0x32, 0x00, 0x40, 0x18, 0xfb);				/* ld (4000),a; jr: 25 clocks */
-		md_fine = (uint8_t)fine;
+		md_fine = fine == 1;
+		cart.plain = 0x108000;
+		md.z80_bank = fine == 2 ? 0x20 : fine == 3 ? 0x21 : 0;
 		calls = 0;
 		md_frame();
 		for (unsigned i = 0; i < calls && i < CALLS; i++)
-			far += call[i].clock - call[i].z80 > 500 && call[i].clock - call[i].z80 < 0x80000000;
-		check(fine ? "md_fine: never far behind" : "else up to a line behind", !!far, !fine);
+			if (call[i].clock - call[i].z80 < 0x80000000 && call[i].clock - call[i].z80 > most)
+				most = call[i].clock - call[i].z80;
+		check("how far it may be behind", fine == 1 ? most < 500 : fine == 3 ? most > 3000 && most < MCLK_LINE + 200 :
+			most > 220 * MCLK_LINE, 1);
 	}
 	md_fine = 0;
 
@@ -808,6 +827,7 @@ static void trace_jump(void)
 	untold += vdp_last != md.clock;
 	if (took > 10 * 7 + 56) {				/* the longest instruction here, and 1.9 */
 		jumps++;
+		from = from < MCLK_LINE / 2 ? from + MCLK_LINE : from;
 		jump_from[0] = from < jump_from[0] ? from : jump_from[0];
 		jump_from[1] = from > jump_from[1] ? from : jump_from[1];
 	}
@@ -820,7 +840,7 @@ static void stolen(void)
 		{ 0x4000, FM_W, 0 },
 	};
 	static md_t slices;
-	uint32_t before, rest;
+	uint32_t before, rest, asked;
 
 	for (unsigned i = 0; i < 5; i++) {
 		start();
@@ -830,21 +850,22 @@ static void stolen(void)
 		/* ld (to),a: 13; jr: 12 */
 		Z(0x32, (uint8_t)place[i].to, (uint8_t)(place[i].to >> 8), 0x18, 0xfb);
 		md_frame();
+		calls = 0;
+		md_frame();
+		asked = calls;							/* in one picture, which the next one pays */
 		md.cpu.d[7] = 0;
 		md_trace = trace_jump;
 		last_trace = before = md.clock;
 		calls = jumps = untold = jump_from[1] = 0;
-		jump_from[0] = MCLK_LINE;
+		jump_from[0] = 2 * MCLK_LINE;
 		md_frame();
 		md_trace = NULL;
 		check("the Z80 did that", calls > 2000 && calls < CALLS && call[9].what == place[i].what, 1);
-		/* a picture less 1.9 and the work.  The last accesses may be paid later, so 700 to both sides */
-		rest = md.clock - before - 262 * 56 - md.cpu.d[7] * 18 * 7;
-		check("11 clocks for each access", rest + 700 - calls * place[i].price < 1400, 1);
+		rest = md.clock - before - 262 * 56 - md.cpu.d[7] * 18 * 7;	/* a picture less 1.9 and the work */
+		check("11 clocks for each access of the picture before", rest + 131 + 126 - asked * place[i].price < 2 * (131 + 126), 1);
 		check("once in a line", place[i].price ? jumps >= 260 && jumps <= 262 : !jumps, 1);
-		if (place[i].price)			/* behind the first instruction that ends at 1000 or later */
-			check("when the picture of the line has begun",
-			      jump_from[0] >= 1000 - 70 && jump_from[1] < 1000, 1);
+		if (place[i].price)			/* behind the first instruction that ends in it */
+			check("at its start", jump_from[0] >= MCLK_LINE - 70 && jump_from[1] < MCLK_LINE, 1);
 		check("the picture chip hears of it at once", untold, 0);
 	}
 	/* md_fine changes when the Z80 runs, not what comes out: md.h */
@@ -909,7 +930,7 @@ static void order(void)
 	z80_to(md.clock + 2000);
 	check("z80_to() out of the Z80 itself does nothing", md.z80.pc, 3);
 	vdp_dma = 0;
-	/* a DMA in the middle of a line: the Z80 comes up to its begin first, so it does not wait too early */
+	/* a DMA in the middle of a line: the Z80 is behind, and does not wait too early */
 	start();
 	P(0x33fc, 0, 0x00c0, 0x0004);
 	Z(0x3a, 0x00, 0x80, 0x34, 0x18, 0xfd);						/* ld a,(8000); inc (hl); jr */
@@ -917,6 +938,7 @@ static void order(void)
 	vdp_dma = 10000;
 	md.clock += 2000;
 	m68k_step(&md.cpu);
+	z80_to(md.clock - 5000);
 	check("it was over the window before the DMA", md.zram[0x100] >= 1 && !md_past(md.z80_clock, md.bus_end), 1);
 	group("who comes first");
 }
@@ -1204,10 +1226,10 @@ static void fits(void)
 	BAD(psg.volume[1], 16);
 	BAD(psg.volume[2], 16);
 	BAD(psg.volume[3], 16);
-	BAD(psg.now[0], -1);
-	BAD(psg.now[1], 0x10000);
-	BAD(psg.steady[0], -0x20000000);
-	BAD(psg.steady[1], 0x20000000);
+	BAD(psg.now, -1);
+	BAD(psg.now, 0x10000);
+	BAD(psg.steady, -0x20000000);
+	BAD(psg.steady, 0x20000000);
 	BAD(fm.channel[0].pitch, 0x4000);
 	BAD(fm.channel[5].pitch, 0x4000);
 	BAD(fm.channel[0].op[3].state, FM_RELEASE + 1);

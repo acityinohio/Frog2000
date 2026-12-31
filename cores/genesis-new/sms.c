@@ -119,8 +119,7 @@ static void port_write(unsigned port, uint8_t v)
 		}
 		break;
 	case 1:
-		sound_to(md.clock);
-		psg_write(v);
+		sound_psg(v, md.clock);
 		break;
 	case 2: vdp4_write(port & 1, v); break;
 	}

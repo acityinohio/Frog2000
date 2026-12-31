@@ -22,9 +22,10 @@
  * that clock when it is touched, or when something can happen: vdp_to(), sound_to(), and for the Z80 of the Genesis
  * z80_to().
  * The machine brings the Z80 up before each access of the 68000 to A00000-A1FFFF and to the sound chip in the picture
- * chip, before each DMA, and once in each line, when its picture has begun.  So the Z80 runs in slices of up to a line,
- * and a fast version can reach the same result exactly.  md_fine brings it up behind each instruction of the 68000,
- * too.  That is an aid for tests: if something comes out differently with it, a place is missing in the list above.
+ * chip, and when the picture is over.  So the Z80 runs in slices of up to a picture, and a fast version can reach the
+ * same result exactly.  Only while its window shows something else than the plain program of the cartridge, it comes up
+ * at the start of each line, too.  md_fine brings it up behind each instruction of the 68000.  That is an aid for
+ * tests: if something comes out differently with it, a place is missing in the list above.
  *
  * Sources: facts/machine.md, facts/vdp.md, facts/sms.md, facts/fm.md, which name theirs.
  * No source of an emulator was read for it.
@@ -98,8 +99,8 @@ typedef struct {
 	uint8_t chosen;			/* the register that the next data byte goes to */
 	uint8_t stereo;			/* Game Gear port 06 */
 	uint8_t pad[3];
-	int32_t now[2];			/* sound.c: what the last step gave, left and right */
-	int32_t steady[2];		/* sound.c: the part of the whole sound that does not move, times 1024 */
+	int32_t now;			/* sound.c: what the last step gave, left and right together */
+	int32_t steady;			/* sound.c: the part of the whole sound that does not move, times 1024 */
 } psg_t;
 
 /* the FM chip: fm.c alone knows what is in it, and defines it in fm.h */
@@ -142,17 +143,18 @@ typedef struct {
 	uint32_t z80_clock;		/* Genesis: how far the Z80 is */
 	uint32_t sound_clock;		/* how far the sound is: always a multiple of MCLK_FM since power on */
 	uint32_t psg_clock;		/* and the PSG, a multiple of MCLK_PSG */
-	uint32_t unused;
+	uint16_t detours;		/* how often the Z80 went over the bus of the 68000 in this picture */
+	uint16_t stolen;		/* what the 68000 loses in each line for those in the picture before, in md.clock */
 
 	uint8_t z80_bus;		/* A11100: the 68000 has the bus of the Z80 */
 	uint8_t z80_reset;		/* A11200: the Z80 is held in reset */
 	uint8_t z80_int;		/* its interrupt line: vdp.c sets it and z80_int_end with the frame interrupt */
 					/* and it counts for the MCLK_LINE clocks before z80_int_end */
-	uint8_t detours;		/* how often the Z80 went over the bus of the 68000 since that paid for it */
+	uint8_t unused;
 	uint16_t z80_bank;		/* the upper 9 bits of the window */
 	uint16_t open_bus;		/* bits that nobody drives: machine.c sets it before vdp_read(), cart_read() */
 	uint32_t z80_int_end;
-	uint32_t bus_end;		/* a DMA has the bus of the 68000 until then: the Z80 waits at its window */
+	uint32_t bus_end;		/* when the last DMA gives the bus of the 68000 back */
 	pad_t pad[3];
 	uint16_t pressed[2];		/* PAD_... of the picture under way */
 	uint8_t ports[8];		/* [0] 3E, [7] 3F; Game Gear: [1]-[6] are 01-06 */
@@ -219,6 +221,7 @@ void sms_power(void), sms_reset(void), sms_frame(void);
 
 uint16_t md_word(uint32_t a);			/* Genesis: what a DMA finds at an address, without time */
 void z80_to(uint32_t clock);			/* Genesis: the Z80 up to this clock, unless it is stopped */
+void bus_taken(uint32_t from, uint32_t to);	/* vdp.c: DMA has the bus of the 68000: the Z80 waits at its window */
 
 /* ---------------------------------------------------------------- the picture chip (vdp.c: Genesis) */
 
@@ -228,6 +231,7 @@ uint16_t vdp_read(unsigned port);		/* Genesis: 0-1E, words */
 void vdp_write(unsigned port, uint16_t v);	/* moves md.clock on when the 68000 has to wait; not for the PSG */
 unsigned vdp_level(void);			/* the interrupt for the 68000: 0, 4, 6 */
 void vdp_taken(unsigned level);
+uint32_t vdp_stop(void);			/* for a fast version: when the 68000 can next notice something */
 void vdp_loaded(void);				/* after a state was loaded */
 
 /* the same chip in the small machines (vdp4.c); it uses the same block, md.vdp */
@@ -246,21 +250,42 @@ void picture4_line(unsigned y);
 extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight) */
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
+/* With FAST_PICTURE painter.c takes the place of picture.c.  Then picture_line() only notes that a line is due, and vdp.c says
+ * what changes, before it does: the picture is drawn when it is over, or when something changes that the lines before need */
+#ifdef FAST_PICTURE
+#define PICTURE(call) call
+void painter_register(unsigned r, uint8_t value);
+void painter_colour(unsigned i, uint16_t value);	/* a word of CRAM */
+void painter_vscroll(unsigned i, uint16_t value);	/* a word of VSRAM */
+void painter_vram(unsigned at, unsigned n);	/* n words from this one on, over the end of the memory if they reach it */
+void painter_flags(void);			/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
+void painter_finish(void);			/* md_picture is there, for all lines so far, and md.vdp.over, hit, masked */
+void painter_loaded(void);			/* all may be another: power on, or a state was loaded */
+#else
+#define PICTURE(call) ((void)0)
+#endif
 
 /* ---------------------------------------------------------------- the sound */
 
+/* What the machine uses.  now is the clock of the processor that asks.  The Z80 ends its instruction before the 68000
+ * goes on, so it can be some clocks earlier than the one before */
+void sound_power(void);
+void sound_fm(unsigned port, uint8_t v, uint32_t now);	/* the FM chip: 0 address, 1 data, 2 address of the upper half, 3 data */
+uint8_t sound_fm_read(unsigned port, uint32_t now);
+void sound_psg(uint8_t v, uint32_t now);
+void sound_fm_reset(uint32_t now);
+void sound_to(uint32_t clock);			/* md_sound is there up to a clock */
+/* What is behind it.  sound.c calls these, one sample after the other */
 void psg_power(void);
 void psg_write(uint8_t v);
 void psg_steps(unsigned n, int32_t sum[2]);	/* n steps of MCLK_PSG; adds what they give, left and right */
 void fm_power(void);
 /* the FM chip counts samples; now is the exact clock (busy).  Before both sound_to(now) was called */
-void fm_write(unsigned port, uint8_t v, uint32_t now);	/* 0 address, 1 data, 2 address of the upper half, 3 data */
+void fm_write(unsigned port, uint8_t v, uint32_t now);
 uint8_t fm_read(unsigned port, uint32_t now);
 void fm_sample(int32_t out[2]);			/* one sample: MCLK_FM.  Full: one channel gives -8192 to 8191 */
-void sound_power(void);				/* sound.c: calls the two others */
-void sound_to(uint32_t clock);			/* both, up to a clock */
 #define SOUND_MOST 1200
-extern int16_t md_sound[SOUND_MOST][2];		/* left and right; one for each MCLK_FM */
+extern int16_t md_sound[SOUND_MOST][2];		/* the sum of left and right, twice; one for each MCLK_FM */
 extern unsigned md_sounds;			/* whoever takes them sets it to 0 */
 
 /* ---------------------------------------------------------------- the controllers (pads.c) */

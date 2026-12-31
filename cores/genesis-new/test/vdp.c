@@ -42,6 +42,8 @@ void picture_line(unsigned y)
 
 static uint32_t z80_calls[100];
 static unsigned z80_n, z80_line_then;
+static uint32_t taken_from;
+void bus_taken(uint32_t from, uint32_t to) { taken_from = from; md.bus_end = to; }
 void z80_to(uint32_t clock)
 {
 	if (z80_n < 100)
@@ -1153,7 +1155,7 @@ static void dma_memory(void)
 				command(code[kind] | START, 0);
 				check("whole clocks", (md.clock - t) % 7, 0);
 				check("the bus until then", md.clock - md.bus_end < 7, 1);
-				check("the Z80 was brought up before", z80_calls[z80_n - 1] - t, 0);
+				check("from the command on", taken_from - t, 0);
 				sum += (md.clock - t) / 7.0;
 			}
 			if (!kind && slow > fast)
@@ -1265,8 +1267,8 @@ static void dma_on_the_way(void)
 		check("the last two lines", draws, 2);
 		check("the picture is done", md.vdp.frame_done, 1);
 		check("F", !!(status_word() & F), 1);
-		check("Z80: the start and the interrupt", z80_n, 2);
-		check("its clock", z80_calls[1] - f_at, 0);
+		check("Z80: only the interrupt", z80_n, 1);
+		check("its clock", z80_calls[0] - f_at, 0);
 		check("its end", md.z80_int_end - f_at, 3420);
 		check("all words", md.vram[999], word_at(1998));
 	}
@@ -1608,6 +1610,49 @@ static void programs(unsigned many)
 	group("random programs");
 }
 
+/* vdp_stop(): nothing that the 68000 can notice comes before it, and something does come then */
+static void stops(void)
+{
+	for (unsigned i = 0; i < 20000; i++) {
+		unsigned pal = rnd() & 1, all = pal ? 313 : 262, level;
+		uint32_t stop;
+
+		begin(pal, rnd() & 1 ? H40 : H32, rnd() & 1 ? ON : OFF);
+		reg(1, 0x14 | (rnd() & 0x68));
+		reg(0, 4 | (rnd() & 0x10));
+		reg(10, rnd() & 1 ? rnd() & 15 : rnd() & 255);
+		go(rnd() % all, 1 + rnd() % 3419);
+		if (rnd() & 1)
+			reg(1, 0x14 | (rnd() & 0x68));
+		if (rnd() & 1)
+			reg(0, 4 | (rnd() & 0x10));
+		if (rnd() & 1)
+			reg(10, rnd() & 15);
+		pass(SOON + rnd() % 3000);
+		if (rnd() & 1)
+			vdp_taken(0);
+		md.vdp.frame_done = 0;
+		for (unsigned k = 0; k < 5; k++) {
+			unsigned hint = md.vdp.hint, vint = md.vdp.vint;
+
+			level = vdp_level();
+			stop = vdp_stop();
+			check("it is still to come", stop - md.clock - 1 < 2 * 313 * 3420, 1);
+			md.clock = stop - 1;
+			vdp_to(md.clock);
+			check("nothing before it", vdp_level() == level && !md.vdp.frame_done, 1);
+			md.clock = stop;
+			vdp_to(md.clock);
+			check("and something then", vdp_level() != level || md.vdp.frame_done ||
+			      (vint && level == 6 && md.vdp.hint != hint), 1);
+			md.vdp.frame_done = 0;
+			if (rnd() & 1)
+				vdp_taken(0);
+		}
+	}
+	group("when the 68000 has to look again");
+}
+
 int main(int n, char **v)
 {
 	counters_of_a_line();
@@ -1627,6 +1672,7 @@ int main(int n, char **v)
 	dma_on_the_way();
 	fill_and_copy();
 	small_things();
+	stops();
 	programs(n > 1 ? (unsigned)atoi(v[1]) : 400);
 	printf("%u checks, %u wrong\n", checks, failed);
 	return failed != 0;

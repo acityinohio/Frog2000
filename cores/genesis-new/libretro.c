@@ -8,8 +8,8 @@
  * A state is the block md, with as much battery memory as the cartridge has, behind a short head.  The player's file
  * around it knows game and core and has a checksum; the head is for a state that is not from this version.
  *
- * Sound: 53,267 samples a second (50 Hz: 52,781), one for each of the FM chip.  The player takes any rate: it adds left
- * and right, and draws straight lines from sample to sample to its own 44,100 (lib/include/frog_resample.h).  It would
+ * Sound: 53,267 samples a second (50 Hz: 52,781), one for each of the FM chip, the same on both sides (sound.c).  The
+ * player takes any rate: it adds both sides and draws straight lines from sample to sample to its own 44,100 (lib/include/frog_resample.h).  It would
  * like 32,000 (GET_TARGET_SAMPLE_RATE), but a fast version should give 53,267 as well: these lines lose 1 dB at 10 kHz
  * then, and 2.9 from 32,000; a filter down to 32,000 would be work for the core; and a sample more costs the player
  * some twenty instructions (counted in its source, not measured).  Nobody hears it if both sides are (l + r) >> 1.
@@ -22,7 +22,7 @@
 #include "md.h"
 
 #define STATE_MAGIC 0x444d5246u		/* "FRMD" */
-#define STATE_VERSION 2u		/* one more whenever md_t changes: also "abi" in build.sh */
+#define STATE_VERSION 3u		/* one more whenever md_t changes: also "abi" in build.sh */
 #define ROUND 0x10000u
 #define ROOM_MORE 0x80000u		/* cart_load() may fill up behind the program */
 

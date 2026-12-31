@@ -219,6 +219,7 @@ static void vram_write(unsigned a, uint16_t w, uint16_t mask)
 	unsigned in = a - ((v->reg[5] & (wide() ? 0x7eu : 0x7fu)) << 9);
 	uint16_t *to = &md.vram[a >> 1];
 
+	PICTURE(painter_vram(a >> 1, 1));
 	*to = (uint16_t)((*to & ~mask) | (w & mask));
 	if (in < (wide() ? 80 * 8 : 64 * 8) && !(in & 4)) {
 		to = &v->sat[in >> 3][in >> 1 & 1];
@@ -234,8 +235,14 @@ static void store(uint16_t w)
 
 	switch (v->code & 15) {
 	case VRAM_WRITE: vram_write(a, a & 1 ? (uint16_t)(w << 8 | w >> 8) : w, 0xffff); break;
-	case CRAM_WRITE: v->cram[a >> 1 & 63] = w & 0x0eee; break;
-	case VSRAM_WRITE: v->vsram[a >> 1 & 63] = w & 0x07ff; break;
+	case CRAM_WRITE:
+		PICTURE(painter_colour(a >> 1 & 63, w & 0x0eee));
+		v->cram[a >> 1 & 63] = w & 0x0eee;
+		break;
+	case VSRAM_WRITE:
+		PICTURE(painter_vscroll(a >> 1 & 63, w & 0x07ff));
+		v->vsram[a >> 1 & 63] = w & 0x07ff;
+		break;
 	}
 	v->addr = (uint16_t)(a + v->reg[15]);
 }
@@ -302,9 +309,8 @@ static void dma_words(unsigned from, unsigned to)	/* the words with these number
 static void dma_from_68000(void)
 {
 	unsigned n = dma_length(), last = n < 4 ? n : 4, each = places_of_word(), done = 0, count = 0;
-	uint32_t start, at, end, next;		/* next: when the first of the last words is written; they still wait */
+	uint32_t asked = md.clock, start, at, end, next;		/* next: when the first of the last words is written; they still wait */
 
-	z80_to(md.clock);
 	wait_until(queue_end());
 	start = md.clock + DMA_START;
 	at = way_in(place(start, 1, 1));
@@ -316,7 +322,7 @@ static void dma_from_68000(void)
 		if (md_past(room, end))
 			end = room;
 	}
-	md.bus_end = end;
+	bus_taken(asked, end);
 	while (!md_past(v->next, end)) {	/* up to each event on the way: a line sees what is there by then */
 		uint32_t stop = v->next;
 
@@ -406,6 +412,7 @@ static uint16_t status(void)			/* 5.1 and what follows it */
 	unsigned dot = dot_of(wide(), md.clock - v->line_at);
 	unsigned s = md.open_bus & 0xfc00;	/* the chip does not drive these (5.7) */
 
+	PICTURE(painter_flags());
 	s |= !v->fifo_n << 9;
 	s |= (v->fifo_n == 4) << 8;
 	s |= v->vint << 7;
@@ -434,6 +441,7 @@ static void set_register(unsigned r, uint8_t value)
 		v->switches = switches();
 		v->switched_at = md.clock + SWITCH_LATE;
 	}
+	PICTURE(painter_register(r, value));
 	v->reg[r] = value;
 }
 
@@ -613,11 +621,42 @@ void vdp_to(uint32_t clock)
 	queue_to(clock);
 }
 
+/* For a fast version, after vdp_to(md.clock): the next clock at which the 68000 can notice something without asking: an
+ * interrupt that is switched on begins to wait, or the picture ends.  Whoever writes to the chip has to ask again.  An
+ * interrupt that waits already is not counted: vdp_level() tells of it. */
+uint32_t vdp_stop(void)
+{
+	const unsigned w = wide(), all = lines_in_all(), y = v->line;
+	const unsigned after = y + 1 == all ? v->lines : v->reg[1] & 8 ? 240 : 224;	/* the height of the next picture */
+	unsigned k = v->lines - 1 - y;			/* so many lines from here */
+	uint32_t stop, next;
+
+	if (y >= v->lines || (!k && v->event == LINE))	/* its last line is drawn */
+		k = all - y + after - 1;
+	stop = v->line_at + k * MCLK_LINE + clock_of[w][shape[w].edge];
+	if (v->reg[1] & 0x20 && !v->vint && y <= v->lines && (y < v->lines || v->event == FRAME)) {
+		next = v->line_at + (v->lines - y) * MCLK_LINE + clock_of[w][shape[w].frame];
+		if (!md_past(next, stop))
+			stop = next;
+	}
+	if (v->reg[0] & 0x10 && !v->hint) {
+		/* the counter goes down with each step, up to the line below the picture; it begins anew in all lines below */
+		k = v->lines_left + 1u;
+		if (y + 1 < all && y + k > v->lines)
+			k = all - y + v->reg[10];	/* too late if that is not in a picture: that one ends before */
+		next = v->line_at + k * MCLK_LINE;
+		if (!md_past(next, stop))
+			stop = next;
+	}
+	return stop;
+}
+
 /* ---------------------------------------------------------------- power, states */
 
 /* registers are 0 (16.1).  The memories hold anything on the console (16.3) */
 void vdp_power(void)
 {
+	PICTURE(painter_loaded());
 	tables();
 	memset(v, 0, sizeof(*v));
 	memset(md.vram, 0, sizeof(md.vram));
@@ -629,6 +668,7 @@ void vdp_power(void)
 /* a state may come from a damaged file: nothing in it may lead out of a table */
 void vdp_loaded(void)
 {
+	PICTURE(painter_loaded());
 	tables();
 	if (v->lines != 240)
 		v->lines = 224;

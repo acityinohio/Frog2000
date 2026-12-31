@@ -40,8 +40,9 @@ void cart_sms_write(uint16_t a, uint8_t v)
 }
 void sound_power(void) { sound_at = 0; powered += 16; }
 void sound_to(uint32_t clock) { sound_at = clock; }
-void psg_write(uint8_t v)
+void sound_psg(uint8_t v, uint32_t now)
 {
+	sound_at = now;
 	psg.n++;
 	psg.value = v;
 	psg.clock = md.clock;

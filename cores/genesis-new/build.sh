@@ -8,7 +8,9 @@
 #
 #   PLAYER_OUT=DIR PLAYER_QEMU_ONLY=1 sh player/build.sh picodrive build/out/cores/genesis-new.a
 #
-# DEFS="-D..." adds defines, NAME=... gives the archive another name.
+# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the yardstick, and
+# a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h), PICTURE=fast painter.c for
+# picture.c, SOUND=fast sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -17,18 +19,44 @@ NAME=${NAME:-genesis-new}
 	9e2af2c23ff2595f096e2f591ea49a9bcb65401d
 T=$(mktemp -d "$TREES/$NAME.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-F="$(core_flags O2) ${DEFS:-}"
-for f in "$HERE"/*.c; do
-	f=$(basename "$f" .c)
-	[ "$f" != run ] || continue
+CPU=${CPU:-c} Z80=${Z80:-c} PICTURE=${PICTURE:-c} SOUND=${SOUND:-c}
+files="cart libretro machine pads picture4 sms vdp vdp4"
+defs=${DEFS:-}
+asm() { # shellcheck disable=SC2046
+	"${X}gcc" $(core_flags O2) -c "$1" -o "$T/$(basename "$1" .S)_S.o"; }
+case $CPU in
+asm) defs="$defs -DCPU_ASM"; python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"; asm "$T/cpu_mips.S" ;;
+c) ;;
+*) echo "CPU=$CPU: asm or c"; exit 1 ;;
+esac
+case $Z80 in
+asm) defs="$defs -DZ80_ASM"; python3 "$HERE/z80_mips.py" "$T/z80_mips_regs.h" > "$T/z80_mips.S"; asm "$T/z80_mips.S" ;;
+c) ;;
+*) echo "Z80=$Z80: asm or c"; exit 1 ;;
+esac
+case $PICTURE in
+fast) defs="$defs -DFAST_PICTURE -DPAINTER_ASM"; files="$files painter"; asm "$HERE/painter_mips.S" ;;
+c) files="$files picture" ;;
+*) echo "PICTURE=$PICTURE: fast or c"; exit 1 ;;
+esac
+case $SOUND in
+fast) defs="$defs -DFAST_SOUND -DSOUND_ASM"; files="$files sound_fast"; asm "$HERE/sound_mips.S" ;;
+c) files="$files fm psg sound" ;;
+*) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
+esac
+F="$(core_flags O2) $defs"
+for f in $files; do
 	# shellcheck disable=SC2086
-	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -I"$HERE" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
+	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
 done
+# the console's processor does "ins" and "ext" wrong at times (docs/hardware.md, "Processor")
+python3 "$HERE/../snes-new/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
 "${X}ar" rcs "$T/core.a" "$T"/*.o
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")
 # 1000 and up: a state of the core on the card is never taken for one of this core
-printf 'core=genesis-new abi=%s rate=53267 opt=-O2 patches=none defs=%s\n' "$((1000 + ABI))" "$(echo "${DEFS:-}" | tr ' ' ',')" \
+printf 'core=genesis-new abi=%s rate=53267 opt=-O2 patches=none cpu=%s z80=%s picture=%s sound=%s defs=%s\n' "$((1000 + ABI))" "$CPU" "$Z80" "$PICTURE" "$SOUND" \
+	"$(echo "${DEFS:-}" | tr ' ' ',')" \
 	> "$OUT/cores/$NAME.info"
 printf '%s\n' "$F" > "$OUT/cores/$NAME.flags"
 echo "$NAME: $(stat -c %s "$OUT/cores/$NAME.a") bytes; $(cat "$OUT/cores/$NAME.info")"
