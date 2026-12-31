@@ -3,6 +3,10 @@
  * spc_mips.S: whole() of sound.c for the console's processor: the SPC700, whole instructions.  It does the same, and
  * test/both.c compares both with the simple one of spc.h.  What it does not know goes to exact(), too.
  *
+ * Before it are apu_read(), apu_write() and apu_silent().  While a game loads its sounds, the 65816 and the SPC700 answer each
+ * other more than a thousand times in a picture, and each time the code of both has to be in the cache.  So a turn stays in
+ * here: C is only called for what is rare.
+ *
  * It is small, so that it stays in the cache beside the sound chip: 16 bytes are a line, and each instruction begins with one.
  * A table (spc.ops) says where, with the cycles of the instruction in the lower four bits.
  */
@@ -70,25 +74,374 @@
 #define NOTED_AT	152
 #define WROTE		156
 #define NOTED		160
+#define QUIET		164
+#define ASKS		168
+#define LISTENING	172
+#define TOLD_END	176
+#define SAID_FIRST	244
+#define SAID_END	248
+#define NEWEST		252
+#define SAID		256		/* cycle, port, byte */
+#define WANTED		512
+#define STILL		516
+#define CLOCKS		520
+#define FAR		524
+#define LIVE		528
+#define BACK		532
+#define BACK_TOO	536
+#define WHERE		540
+#define NOW		544
+#define END		548
+#define RUN_AHEAD	552
+#define ALL_TIME	556
+#define WRITTEN		560
+#define RAW		564
+#define NEXT		568
+#define TOLD_FIRST	572
+#define SEE_FAR		576
+#define TABLE_		580		/* $28 as C has it: it is the same in the whole core, and all leave it so (layout/near.py) */
+#define BY_CLOCKS	584
+#define TOLD		180		/* cycle, port, byte */
+#define TOLD_SIZE	64
+#define SAID_SIZE	256
 /* what lies before the memory in apu_t */
 #define IN_F4		(-21 - 0xf4)
 #define DSP_AT		-12
+#define IN		-21
+#define OUT		-17
+#define CLOCK		-42
+#define REST		-46
+#define SEEN		-50
+#define SN_CLOCK	-382		/* in sn */
 
 /* see place[] */
-#define NOT_WRITTEN	0x2f
-#define NOT_NOTED	0x0d		/* what more than note() has to be done for: PORTS, ECHO, TABLE */
+#define NOT_WRITTEN	0x6f
+#define NOT_NOTED	0x4d		/* what more than note() has to be done for: PORTS, ECHO, TABLE, LAST */
+#define ONLY_NOTED	0x22		/* and what it is enough for: HEARD, RING */
 
 #define FRAME		112
 
+/* The code of the ports comes first, beside the one it needs most: while a game loads its sounds, a byte takes two times
+ * apu_write(), two or three apu_read(), one apu_silent() and some ten instructions of the SPC700, a thousand times a picture,
+ * and each time in between the rest of the machine pushes a part of it out of the cache.  In sound.c is the same in C. */
 	.section .text.sound_spc, "ax", @progbits
+
+.macro begins name block		/* \block: the block; $8: the memory of the SPC700 */
+	.globl	\name
+	.p2align 4
+	.ent	\name
+\name:
+	lw	\block, %got(spc)($28)
+	lw	$8, RAM_(\block)
+.endm
+
+/* uint8_t apu_read(unsigned port) */
+	begins	apu_read, $3
+	lw	$9, SN_CLOCK($8)
+	lw	$1, STILL($3)
+	addu	$10, $8, $4
+	subu	$1, $9, $1
+	bgez	$1, anew
+	sw	$9, WANTED($3)
+	jr	$31
+	lbu	$2, OUT($10)
+anew:	sw	$28, TABLE_($3)
+	move	SPC, $3
+	sw	$31, BACK(SPC)
+	bal	time
+	sw	$10, WHERE(SPC)
+	lw	$1, ASKS(SPC)		/* so far it says nothing; or so far: */
+	lw	$3, QUIET(SPC)
+	subu	$1, $2, $1
+	blez	$1, hear
+	subu	$3, $2, $3
+	blez	$3, hear
+	nop
+	bal	run_on
+	nop
+	lw	$2, TARGET(SPC)
+/* what was said before target */
+hear:	lw	$3, SAID_FIRST(SPC)
+	lw	$4, SAID_END(SPC)
+1:	beq	$3, $4, 3f
+	andi	$5, $3, SAID_SIZE - 1
+	addu	$5, $5, SPC
+	lw	$6, SAID($5)
+	subu	$7, $6, $2
+	bgez	$7, 2f
+	lbu	$1, SAID+4($5)
+	lbu	$9, SAID+5($5)
+	addu	$1, $1, $8
+	sb	$9, OUT($1)
+	b	1b
+	addiu	$3, $3, 8
+3:	lw	$6, ASKS(SPC)
+	lw	$7, QUIET(SPC)
+	subu	$1, $7, $6
+	bgtzl	$1, 2f
+	move	$6, $7
+2:	sw	$3, SAID_FIRST(SPC)
+/* So many cycles nothing changes: clocks_until(), but quicker, for no less than 20 clocks are a cycle */
+	subu	$6, $6, $2
+	sll	$7, $6, 2
+	addu	$7, $7, $6
+	lw	$9, WANTED(SPC)
+	sll	$7, $7, 2
+	addu	$9, $9, $7
+	sw	$9, STILL(SPC)
+	lw	$31, BACK(SPC)
+	lw	$10, WHERE(SPC)
+	lw	$28, TABLE_(SPC)
+	jr	$31
+	lbu	$2, OUT($10)
+	.end	apu_read
+
+/* void apu_write(unsigned port, uint8_t v): the SPC700 gets to know of it when it asks a port after this cycle */
+	begins	apu_write, $7
+	lw	$9, SN_CLOCK($8)
+	lw	$3, TOLD_END($7)
+	lw	$6, TOLD_FIRST($7)
+	sw	$9, WANTED($7)
+	subu	$6, $3, $6
+	xori	$6, $6, TOLD_SIZE
+	beqz	$6, 2f
+	andi	$6, $3, TOLD_SIZE - 1
+	addu	$6, $6, $7
+	addiu	$3, $3, 8
+	sw	$3, TOLD_END($7)
+	sw	$9, TOLD($6)		/* which cycle that is, time will say */
+	lw	$1, QUIET($7)
+	lw	$3, ASKS($7)
+	sb	$4, TOLD+4($6)
+	subu	$1, $1, $3
+	bgtz	$1, 1f			/* what is known goes on longer than until it asks: that is not so any more */
+	sb	$5, TOLD+5($6)
+	jr	$31
+1:	sw	$3, QUIET($7)		/* (if it is not longer, this changes nothing) */
+	jr	$31
+	sw	$9, STILL($7)
+2:	lw	$25, WRITTEN($7)
+	jr	$25
+	nop
+	.end	apu_write
+
+/* time_passes(): up to $9, which is wanted; $2: target.  $4, $5 and $8 to $11 stay.  A division takes some 30 cycles, and here
+ * would be up to five for each byte that is loaded: so all of them are multiplications with 2^n / x, rounded up; they give the
+ * same for all numbers that fit into 32 bits, or for those that can come */
+	.p2align 4
+time:	lw	$12, SEEN($8)
+	lw	$6, RAW(SPC)
+	lw	$7, TOLD_END(SPC)
+	subu	$1, $9, $12
+	srl	$13, $1, 15		/* what follows must fit into 32 bits */
+	bnez	$13, all_time
+	lw	$2, TARGET(SPC)
+	lw	$3, REST($8)
+	lui	$14, 1
+	lw	$13, BY_CLOCKS(SPC)
+	bne	$6, $7, 5f
+	ori	$14, $14, 0x9000	/* 102400 */
+1:	beqz	$1, 2f
+	mul	$1, $1, $14
+	addu	$1, $1, $3
+	multu	$1, $13
+	lw	$3, CLOCKS(SPC)
+	sw	$9, SEEN($8)
+	mfhi	$14
+	srl	$14, $14, 21
+	mul	$3, $14, $3
+	addu	$2, $2, $14
+	subu	$3, $1, $3
+	sw	$3, REST($8)
+2:	jr	$31
+	sw	$2, TARGET(SPC)
+/* It has written something: in which cycle? */
+5:	andi	$15, $6, TOLD_SIZE - 1
+	addu	$15, $15, SPC
+	lw	$24, TOLD($15)
+	addiu	$6, $6, 8
+	subu	$24, $24, $12
+	mul	$24, $24, $14
+	addu	$24, $24, $3
+	multu	$24, $13
+	mfhi	$24
+	srl	$24, $24, 21
+	addu	$24, $24, $2
+	bne	$6, $7, 5b
+	sw	$24, TOLD($15)
+	lw	$15, NEXT(SPC)		/* does the SPC700 ask no port before it can see all of it? */
+	sw	$7, RAW(SPC)
+	subu	$15, $15, $24
+	blez	$15, 1b			/* else tell() */
+	lw	$6, TOLD_FIRST(SPC)
+	sw	$7, TOLD_FIRST(SPC)
+7:	andi	$15, $6, TOLD_SIZE - 1
+	addu	$15, $15, SPC
+	lbu	$24, TOLD+4($15)
+	addiu	$6, $6, 8
+	lbu	$15, TOLD+5($15)
+	addu	$24, $24, $8
+	bne	$6, $7, 7b
+	sb	$15, IN($24)
+	li	$24, 1
+	b	1b
+	sw	$24, CHANGED(SPC)
+
+/* uint32_t apu_silent(uint32_t clocks) */
+	begins	apu_silent, $3
+	sw	$28, TABLE_($3)
+	move	SPC, $3
+	sw	$31, BACK(SPC)
+	bal	time
+	lw	$9, WANTED(SPC)
+	lui	$1, 0xc30c
+	ori	$1, $1, 0x30c4		/* 2^36 / 21 */
+	multu	$4, $1
+	lw	$3, SAID_FIRST(SPC)
+	lw	$4, SAID_END(SPC)
+	mfhi	$10
+	lw	$1, FAR(SPC)
+	srl	$10, $10, 4
+	bne	$3, $4, said
+	addu	$10, $2, $10		/* up to there */
+	subu	$5, $10, $1
+	bgtz	$5, too_far
+ends:	lw	$1, ASKS(SPC)
+	lw	$5, QUIET(SPC)
+	subu	$1, $10, $1
+	blez	$1, silent
+	subu	$5, $10, $5
+	blez	$5, silent
+	sw	$2, NOW(SPC)
+	sw	$10, END(SPC)
+	li	$1, 1
+	sw	$1, LISTENING(SPC)
+	bal	run_on
+	sw	$10, TARGET(SPC)
+	lw	$2, NOW(SPC)
+	lw	$10, END(SPC)
+	lw	$3, SAID_FIRST(SPC)
+	lw	$4, SAID_END(SPC)
+	sw	$0, LISTENING(SPC)
+	beq	$3, $4, silent
+	sw	$2, TARGET(SPC)
+said:	andi	$5, $3, SAID_SIZE - 1
+	addu	$5, $5, SPC
+	lw	$6, SAID($5)
+	subu	$1, $6, $10
+	bltzl	$1, silent
+	move	$10, $6
+/* clocks_until() */
+silent:	subu	$10, $10, $2
+	bltz	$10, 2f
+	sltiu	$1, $10, 1998		/* then it fits into 32 bits.  More than that hardly ever is, and less is not wrong */
+	bnez	$1, 1f
+	lw	$3, CLOCKS(SPC)
+	li	$10, 1997
+1:	addiu	$10, $10, 1
+	mul	$10, $10, $3
+	lw	$1, REST($8)
+	lui	$3, 0x0a3d
+	ori	$3, $3, 0x70a4		/* 2^32 / 25, and 102400 is 25 * 4096 */
+	subu	$10, $10, $1
+	addiu	$10, $10, -1
+	srl	$10, $10, 12
+	multu	$10, $3
+	lw	$9, WANTED(SPC)
+	lw	$31, BACK(SPC)
+	mfhi	$2
+	addu	$9, $9, $2
+	sw	$9, STILL(SPC)
+	jr	$31
+	lw	$28, TABLE_(SPC)
+2:	lw	$31, BACK(SPC)
+	move	$2, $0
+	jr	$31
+	lw	$28, TABLE_(SPC)
+too_far:				/* the picture may be over before that */
+	subu	$5, $1, $2
+	slti	$5, $5, 100
+	sw	$10, END(SPC)
+	beqz	$5, ends
+	move	$10, $1
+	sw	$2, NOW(SPC)
+	bal	to_c			/* how long does it go on, seen from here? */
+	lw	$25, SEE_FAR(SPC)
+	lw	$2, NOW(SPC)
+	lw	$10, END(SPC)
+	lw	$1, FAR(SPC)
+	subu	$5, $10, $1
+	blez	$5, ends
+	nop
+	b	ends
+	move	$10, $1
+	.end	apu_silent
+
+/* run_ahead(), and $8 is there again.  If nothing is in the way, the SPC700 goes on from here, and needs nothing of sound.c */
+	.p2align 4
+run_on:	lw	$1, LIVE(SPC)
+	lw	$3, FAR(SPC)
+	beqz	$1, slow
+	sw	$31, BACK_TOO(SPC)
+	bal	enter
+	sw	$3, LIMIT(SPC)
+	lw	$31, BACK_TOO(SPC)
+	li	$1, 2
+	bne	$2, $1, 1f
+	lw	$8, RAM_(SPC)
+	jr	$31
+	nop
+1:	lw	$1, CLOCK($8)		/* it does not wait for the 65816: is it there, all the same?  FAR may be before that */
+	lw	$2, TARGET(SPC)
+	subu	$2, $2, $1
+	bgtz	$2, slow
+	nop
+	sw	$1, ASKS(SPC)
+	jr	$31
+	sw	$1, NEXT(SPC)
+slow:	lw	$25, RUN_AHEAD(SPC)
+to_c:	addiu	$29, $29, -32
+	sw	$31, 24($29)
+	jalr	$25
+	sw	SPC, 28($29)
+	lw	$31, 24($29)
+	lw	SPC, 28($29)
+	addiu	$29, $29, 32
+	jr	$31
+	lw	$8, RAM_(SPC)
+all_time:
+	addiu	$29, $29, -48
+	lw	$25, ALL_TIME(SPC)
+	sw	$4, 16($29)
+	sw	$5, 20($29)
+	sw	$9, 24($29)
+	sw	$10, 28($29)
+	sw	$11, 32($29)
+	sw	$31, 36($29)
+	jalr	$25
+	sw	SPC, 40($29)
+	lw	SPC, 40($29)
+	lw	$31, 36($29)
+	lw	$11, 32($29)
+	lw	$10, 28($29)
+	lw	$9, 24($29)
+	lw	$5, 20($29)
+	lw	$4, 16($29)
+	lw	$8, RAM_(SPC)
+	jr	$31
+	addiu	$29, $29, 48
+
 	.globl	sound_spc
 	.p2align 4
 	.ent	sound_spc
 /* int sound_spc(struct spc *): from O on, as whole().  0: the next instruction ends after the limit; 1: it is rare; 2: it waits */
 sound_spc:
-	addiu	$29, $29, -FRAME
-	sw	$28, 96($29)
+	move	$1, $28
+	b	1f
 	move	SPC, $4
+enter:	move	$1, SPC
+1:	addiu	$29, $29, -FRAME
+	sw	$1, 96($29)		/* what $28 is behind it */
 	sw	$31, 92($29)
 	sw	$30, 88($29)
 	sw	$23, 84($29)
@@ -101,13 +454,15 @@ sound_spc:
 	sw	$16, 56($29)
 	sw	SPC, 52($29)
 	lw	RAM, RAM_(SPC)
+	lw	LEFT, LIMIT(SPC)
+	lw	$1, CLOCK(RAM)
 	lw	O, REGS(SPC)
 	lw	A, REGS+4(SPC)
 	lw	X, REGS+8(SPC)
 	lw	Y, REGS+12(SPC)
 	lw	NZ, REGS+16(SPC)
 	lw	C, REGS+20(SPC)
-	lw	LEFT, REGS+24(SPC)
+	subu	LEFT, LEFT, $1
 	lw	DP, REGS+28(SPC)
 	lw	HV, REGS+32(SPC)
 	lw	S, REGS+36(SPC)
@@ -115,12 +470,12 @@ sound_spc:
 	lw	OPS, OPS_(SPC)
 	lw	HIGH, HIGH_(SPC)
 	lw	PLAIN, PLAIN_(SPC)
-	lw	TO_PLAIN, TO_PLAIN_(SPC)
 	lw	$1, LOW(SPC)
+	lw	TO_PLAIN, TO_PLAIN_(SPC)
 	sltu	$1, O, $1
-	bnez	$1, unsafe
+	beqz	$1, next
 	move	DIRTY, $0
-	b	next
+	b	unsafe
 	nop
 
 /* V to the byte AT, which is ARG in the page, or in the memory; then the next instruction.  O is behind this one already */
@@ -268,25 +623,48 @@ get:	subu	$3, AT, RAM
 	srl	$24, $3, 4
 	addu	$24, $24, PLACE
 	lb	$24, 0($24)
-	bgez	$24, 1f
+	bgez	$24, get_it
 	addiu	$3, $3, -0xf4
 	sltiu	$24, $3, 4
 	beqz	$24, 2f
-	lw	$25, GET(SPC)
 	lw	$24, LIMIT(SPC)		/* a port: may the 65816 still write to it? */
 	lw	$25, TARGET(SPC)
 	subu	$24, $24, LEFT
 	subu	$24, $24, $1
-	subu	$24, $24, $25
-	bgtz	$24, leave
-	li	V, 2
+	subu	$25, $24, $25
+	bgtz	$25, wait
+seen:	lw	$3, TOLD_FIRST(SPC)
+	lw	$25, TOLD_END(SPC)
+	bne	$3, $25, 1f		/* it has written something */
 	li	$1, 1
+got_port:
 	sw	$1, ASKED(SPC)
 	jr	$31
 	lbu	V, IN_F4(AT)
-1:	jr	$31
+/* What can this one see already?  $24: the cycle after the one that reads */
+1:	andi	$1, $3, TOLD_SIZE - 1
+	addu	$1, $1, SPC
+	lw	V, TOLD($1)
+	subu	V, $24, V
+	blez	V, got_port
+	li	$1, 1
+	andi	$1, $3, TOLD_SIZE - 1
+	addu	$1, $1, SPC
+	lbu	V, TOLD+4($1)
+	lbu	$1, TOLD+5($1)
+	addu	V, V, RAM
+	sb	$1, IN(V)
+	addiu	$3, $3, 8
+	sw	$3, TOLD_FIRST(SPC)
+	li	$1, 1
+	bne	$3, $25, 1b
+	sw	$1, CHANGED(SPC)
+	b	got_port
+	nop
+get_it:	jr	$31
 	lbu	V, 0(AT)
-2:	sw	$31, 16($29)
+2:	lw	$25, GET(SPC)
+	sw	$31, 16($29)
 	bal	call
 	nop
 get_end:
@@ -298,6 +676,15 @@ get_end:
 refused:
 	b	leave
 	subu	V, $0, V
+wait:	andi	$1, $1, 2		/* only fa and the likes of 09 write 2 or 3 cycles after they have read */
+	bnez	$1, 1f
+	sw	$24, NEXT(SPC)
+	addiu	$24, $24, 3		/* see only_reads() */
+1:
+wait_exactly:
+	sw	$24, ASKS(SPC)
+	b	leave
+	li	V, 2
 /* the same, if the instruction will write there, too: after this it can */
 get1_to_change:
 	b	get_to_change
@@ -311,8 +698,25 @@ get_to_change:
 	srl	$24, $3, 4
 	addu	$24, $24, PLACE
 	lb	$24, 0($24)
-	bgez	$24, 1b
-	lw	$25, GET_TO_CHANGE(SPC)
+	bgez	$24, get_it
+	addiu	$3, $3, -0xf4
+	sltiu	$24, $3, 4
+	beqz	$24, 1f
+	lw	$24, SAID_END(SPC)
+	lw	$25, SAID_FIRST(SPC)
+	subu	$24, $24, $25
+	xori	$24, $24, SAID_SIZE	/* no room */
+	beqz	$24, 1f
+	lw	$24, LIMIT(SPC)
+	lw	$25, TARGET(SPC)
+	subu	$24, $24, LEFT
+	subu	$24, $24, $1
+	subu	$25, $24, $25
+	blez	$25, seen
+	nop
+	b	wait_exactly
+	sw	$24, NEXT(SPC)
+1:	lw	$25, GET_TO_CHANGE(SPC)
 	sw	$31, 16($29)
 	bal	call
 	nop
@@ -329,29 +733,55 @@ pointer:
 	sll	$3, $3, 8
 	jr	$31
 	or	ARG, ARG, $3
-1:	lw	$25, GET_PAIR(SPC)
+1:	andi	$1, V, 15
 	sw	$31, 16($29)
-	bal	call
-	andi	$1, V, 15
-	lw	$31, 16($29)
-	bltz	V, refused
+	bal	two
 	nop
+	lw	$31, 16($29)
+	sll	$3, $3, 8
 	jr	$31
-	move	ARG, V
+	or	ARG, V, $3
 /* two bytes of the page -> V and $3; it comes back one instruction later */
 pair1:	b	pair
 	li	V, 1
 pair2:	li	V, 2
-pair:	lw	$25, GET_PAIR(SPC)
-	sw	$31, 16($29)
-	bal	call
+pair:	sw	$31, 16($29)
+	bal	two
 	move	$1, V
 	lw	$31, 16($29)
-	bltz	V, refused
 	addiu	$31, $31, 4
+	jr	$31
+	nop
+/* the two bytes, $1 cycles from the end of the instruction */
+two:	subu	$3, AT, RAM
+	addiu	$3, $3, -0xf4
+	sltiu	$3, $3, 3
+	beqz	$3, 1f
+	lw	$24, LIMIT(SPC)		/* two ports */
+	lw	$25, TARGET(SPC)
+	subu	$24, $24, LEFT
+	subu	$25, $24, $25
+	bgtz	$25, 2f
+	lw	$25, TOLD_END(SPC)
+	lw	$3, TOLD_FIRST(SPC)
+	bne	$3, $25, 1f
+	li	$3, 1
+	sw	$3, ASKED(SPC)
+	lbu	V, IN_F4(AT)
+	jr	$31
+	lbu	$3, IN_F4+1(AT)
+1:	lw	$25, GET_PAIR(SPC)
+	sw	$31, 104($29)
+	bal	call
+	nop
+	lw	$31, 104($29)
+	bltz	V, refused
 	srl	$3, V, 8
 	jr	$31
 	andi	V, V, 255
+2:	subu	$24, $24, $1
+	b	wait_exactly
+	sw	$24, NEXT(SPC)
 
 /* V to the byte AT.  Only the last thing that an instruction does can fail */
 to_warned:
@@ -377,6 +807,9 @@ put:	subu	$3, AT, RAM
 	sb	V, 0(AT)
 2:	andi	$24, $24, NOT_NOTED - 1
 	bnez	$24, 3f
+	addiu	$24, $3, -0xf4
+	sltiu	$24, $24, 4
+	bnez	$24, say
 	li	$24, 0xf2		/* which register of the sound chip */
 	bne	$3, $24, 5f
 	li	$24, 0xf3
@@ -387,13 +820,55 @@ put:	subu	$3, AT, RAM
 /* and the memory behind these two */
 6:	lbu	$24, 0xf(PLACE)
 	beqz	$25, 1b
-	andi	$24, $24, NOT_WRITTEN - NOT_NOTED
+	andi	$24, $24, ONLY_NOTED
 	bnez	$24, 7f
 	nop
 	b	1b
 	nop
+/* A port: say(), as in sound.c */
+say:	addu	$24, SPC, $3
+	lbu	$24, NEWEST-0xf4($24)
+	beq	$24, V, 6b
+	lw	$24, SAID_END(SPC)
+	lw	$25, SAID_FIRST(SPC)
+	subu	$25, $24, $25
+	addiu	$25, $25, -SAID_SIZE
+	beqz	$25, 3f			/* there is no room */
+	addu	$25, SPC, $3
+	sb	V, NEWEST-0xf4($25)
+	addiu	$25, $24, 8
+	sw	$25, SAID_END(SPC)
+	andi	$24, $24, SAID_SIZE - 1
+	addu	$24, $24, SPC
+	addiu	$3, $3, -0xf4
+	sb	$3, SAID+4($24)
+	sb	V, SAID+5($24)
+	lw	$25, LIMIT(SPC)
+	subu	$25, $25, LEFT
+	subu	$25, $25, $1
+	addiu	$25, $25, -1		/* the cycle */
+	sw	$25, SAID($24)
+	lw	$24, LISTENING(SPC)
+	li	DIRTY, 1		/* to be sure: if a round says something else, the memory there tells, too */
+	beqz	$24, 9f
+	lw	$24, TARGET(SPC)
+	subu	$24, $25, $24
+	bgez	$24, 9f
+	subu	$3, AT, RAM
+	sw	$25, TARGET(SPC)	/* from then on it may write */
+9:	lbu	$25, 0(AT)
+	subu	$3, AT, RAM
+	b	6b
+	xor	$25, $25, V
 /* A voice may still read what is there: note(), as in sound.c */
-4:	bnez	$24, 3f
+4:	beqz	$24, 7f
+	xori	$24, $24, 64		/* only LAST: it matters if that bit goes */
+	bnez	$24, 3f
+	andi	$25, $25, 1
+	beqz	$25, 7f
+	andi	$25, V, 1
+	beqz	$25, 3f
+	nop
 7:	lw	$25, NOTED(SPC)
 	sltiu	$24, $25, 1024
 	beqz	$24, 3f
@@ -527,7 +1002,10 @@ leave:	sll	$1, OP, 2
 	lw	$1, 0($1)
 	andi	$1, $1, 15
 	addu	LEFT, LEFT, $1
-out:	lw	$1, CHANGED(SPC)
+out:	lw	$1, LIMIT(SPC)
+	subu	$1, $1, LEFT
+	sw	$1, CLOCK(RAM)
+	lw	$1, CHANGED(SPC)
 	sw	O, REGS(SPC)
 	sw	A, REGS+4(SPC)
 	or	$1, $1, DIRTY
@@ -535,7 +1013,6 @@ out:	lw	$1, CHANGED(SPC)
 	sw	Y, REGS+12(SPC)
 	sw	NZ, REGS+16(SPC)
 	sw	C, REGS+20(SPC)
-	sw	LEFT, REGS+24(SPC)
 	sw	DP, REGS+28(SPC)
 	sw	HV, REGS+32(SPC)
 	sw	S, REGS+36(SPC)
@@ -1317,7 +1794,7 @@ bit:	lbu	$1, 2(O)		/* -> $3, W: its number, V: the byte */
 1:	sltiu	$1, ARG, 0xef
 	beqz	$1, 2f
 	move	V, A
-	bal	put
+4:	bal	put
 	li	$1, 1
 	addiu	AT, AT, 1
 	move	V, Y
@@ -1325,7 +1802,16 @@ bit:	lbu	$1, 2(O)		/* -> $3, W: its number, V: the byte */
 	move	$1, $0
 	b	next
 	addiu	O, O, 2
-2:	sll	V, Y, 8
+2:	addiu	$1, ARG, -0xf4
+	sltiu	$1, $1, 3
+	beqz	$1, 3f
+	lw	$1, SAID_END(SPC)
+	lw	$3, SAID_FIRST(SPC)
+	subu	$1, $1, $3
+	slti	$1, $1, SAID_SIZE - 8	/* there is room for two */
+	bnez	$1, 4b
+	move	V, A
+3:	sll	V, Y, 8
 	or	V, V, A
 	lw	$25, PUT_PAIR(SPC)
 	bal	call

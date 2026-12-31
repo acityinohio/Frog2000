@@ -260,7 +260,9 @@ static void test_ports(void)
 	is("and again", chip->read(dr), 0x80);
 	is("which starts nothing", chip->read(sr), 0x84);
 	byte(0x04);					/* who does not wait gets the answer all the same */
-	word(0x4000);
+	byte(0x00);
+	is("not asked, so it is not busy any more", chip->read(sr), 0x90);
+	byte(0x40);
 	word(0x7fff);
 	is("without a look at the status", get(), 0x7ffe);
 	get();
@@ -441,6 +443,7 @@ static void test_places(void)
 	place("LoROM with a battery", 0x3fc000, 2);
 	place("LoROM with a battery", 0x1f8000, 3);
 	place("LoROM with a battery", 0x700000, 3);
+	place("LoROM with a battery, work memory", 0x200000, 3);
 	is("its memory", (long)cart.sram_size, 8192);
 	is("LoROM of 2 MB", begin("FROG", 0, 0x200000, 5, 3), 1);
 	sr = 0x604000;

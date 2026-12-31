@@ -17,12 +17,14 @@ enum {
 	CODE = 16		/* a program can run on to the end of this half of the bank */
 };
 
+RAW uint8_t raw_flags(const struct cpu_mips *st)
+{
+	return (uint8_t)((st->t >> CPU_STRIDE & 3) << 4 | st->ifl | st->cf | st->nz >> 31 << 7 | st->vf >> 31 << 6 | (!st->nz || st->nz & 1) << 1);
+}
 RAW void raw_get(const struct cpu_mips *st, ref_t *c)
 {
-	unsigned m = st->t >> CPU_STRIDE & 3;
-
-	c->p = (uint8_t)(m << 4 | st->ifl | st->cf | st->nz >> 31 << 7 | st->vf >> 31 << 6 | (!st->nz || st->nz & 1) << 1);
-	c->a = (uint16_t)(m & 2 ? st->a | st->b : st->a);
+	c->p = raw_flags(st);
+	c->a = (uint16_t)(c->p & FM ? st->a | st->b : st->a);
 	c->x = (uint16_t)st->x;
 	c->y = (uint16_t)st->y;
 	c->s = (uint16_t)st->sp;

@@ -2,18 +2,19 @@
 # SPDX-License-Identifier: MIT
 #
 # layout/train.sh PLACES GAME...: looks for places of the core's functions in memory, for these games, and writes them
-# to PLACES (layout/places.txt is what build.sh takes).  If PLACES is there, it goes on from it.  Two pictures of each game
+# to PLACES (layout/places.txt is what build.sh takes).  If PLACES is there, it goes on from it.  Some pictures of each game
 # count for each number in AT ("1300 2400"): so many others come before, with the buttons of SCRIPT (see tools/pr-run.c).
+# PICTURES=N: so many (4), each the 7th after the one before.
 #
-# SECONDS_=N: how long it looks (120), in as many processes as this computer has processors, each with other random
-# numbers; the best one counts.  MORE=FILE: more scenes, a line "AT SCRIPT GAME" for each (SCRIPT: a file, or -), for
-# what the pictures of AT do not show: a game that loads its sounds, for example.  PART=N: it looks at every Nth piece
-# of what the games did (128), up to eight times as often for a slow game.  CHECK="GAME..." (one a line): games that
+# SECONDS_=N: how long it looks (120), with all processors of this computer; ten times as long is worth it for many
+# games.  MORE=FILE: more scenes, a line "AT SCRIPT GAME" for each (SCRIPT: a file, or -), for what the pictures of AT
+# do not show: a game that loads its sounds, for example.  PART=N: it looks at every Nth piece of what the games did
+# (8); what a slow game did counts more.  HEAT=N: see place.c.  CHECK="GAME..." (one a line): games that
 # only are counted at the end, to see what the places are worth for games they were not made for.  Needs the toolchain
 # and qemu with plugins (tools/pr-qemu.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(dirname "$HERE"); TOP=$(cd "$SRC/../.." && pwd)
-[ $# -ge 2 ] || { sed -n '4,15s/^# *//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '4,16s/^# *//p' "$0"; exit 2; }
 PLACES=$1; shift
 T=${OUT:-$TOP/build/snes-new}/layout; mkdir -p "$T"		# common.sh has its own OUT
 . "$TOP/cores/common.sh"
@@ -32,7 +33,7 @@ for f in $C "$SRC/round.c"; do X=$X sh "$HERE/cc.sh" "$T/o/$(basename "$f" .c).o
 for f in "$SRC"/chips/*.S; do [ ! -f "$f" ] || "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" .S)_S.o" & done
 for f in "$SRC/painter_mips.S" "$SRC/sound_mips.S" "$SRC/spc_mips.S" "$T/cpu_mips.S" $RUN; do "${X}gcc" $F -c "$f" -o "$T/o/$(basename "$f" | sed 's/\.[cS]$//').o" & done
 gcc -O2 -w '-DPR_CORE="snes-new"' -DPAINTER -DFAST_SOUND $I $W -o "$T/fast-forward" $RUN $C -lm &
-gcc -O2 -o "$T/place" "$HERE/place.c" -lm &
+gcc -O2 -pthread -o "$T/place" "$HERE/place.c" -lm &
 # shellcheck disable=SC2046
 gcc -O2 -shared -fPIC -w -I"$Q/include" $(pkg-config --cflags glib-2.0) -o "$T/lines.so" "$HERE/lines.c" &
 wait
@@ -71,7 +72,7 @@ while i + 16 <= len(p):
     if k == ord('S'): open(sys.argv[1], 'wb').write(p[i + 16:i + 16 + n])
     i += 16 + n" "$T/t/$n-$AT.state"
 [ -f "$T/t/$n-$AT.state" ] || { echo "$(basename "$2"): does not run"; exit 0; }
-setarch -R "$Q/bin/qemu-mipsel" -cpu 24Kc -plugin "$T/lines.so,frame=$FRAME,$TABLES,out=$T/t/$1-$n-$AT.lines" "$T/core" "$2" --quiet --frames=13 --load="$T/t/$n-$AT.state" > /dev/null
+setarch -R "$Q/bin/qemu-mipsel" -cpu 24Kc -plugin "$T/lines.so,frame=$FRAME,$TABLES,pictures=$PICTURES,out=$T/t/$1-$n-$AT.lines" "$T/core" "$2" --quiet --frames=$((PICTURES * 7 - 1)) --load="$T/t/$n-$AT.state" > /dev/null
 rm "$T/t/$n-$AT.state"
 done
 S
@@ -82,24 +83,18 @@ L
 [ "$SCRIPT" != - ] || SCRIPT=
 export AT SCRIPT; exec sh "$T/one.sh" train "$GAME"
 S
-FRAME=$(awk '$NF == "pr_frame" { print $1 }' "$T/nm"); TABLES=$(awk '$NF == "cpu_mips_tables" { a = $1 } $NF == "_end" { print "tables=" a ",end=" $1 }' "$T/nm"); export T Q AT FRAME TABLES SCRIPT="${SCRIPT:-}"
+FRAME=$(awk '$NF == "pr_frame" { print $1 }' "$T/nm"); TABLES=$(awk '$NF == "cpu_mips_tables" { a = $1 } $NF == "_end" { print "tables=" a ",end=" $1 }' "$T/nm"); export T Q AT FRAME TABLES SCRIPT="${SCRIPT:-}" PICTURES="${PICTURES:-4}"
 P=$(nproc)
 printf '%s\n' "$@" | tr '\n' '\0' | xargs -0 -P "$P" -I{} sh "$T/one.sh" train {}
 [ -z "${MORE:-}" ] || tr '\n' '\0' < "$MORE" | xargs -0 -P "$P" -I{} sh "$T/more.sh" {}
 [ -z "${CHECK:-}" ] || printf '%s\n' "$CHECK" | tr '\n' '\0' | xargs -0 -P "$P" -I{} sh "$T/one.sh" check {}
 rm -f "$T/begin"; [ ! -f "$PLACES" ] || grep -v '^#' "$PLACES" > "$T/begin"
-for i in $(seq "$P"); do
-	(PART=${PART:-128} BEGIN=$T/begin "$T/place" "$T/sections" "${SECONDS_:-120}" "$i" "$T/places.$i" "$T"/t/train-*.lines 2> "$T/log.$i"
-	 BEGIN=$T/places.$i "$T/place" "$T/sections" 0 1 /dev/null "$T"/t/train-*.lines 2> "$T/all.$i") &
-done
-wait
-best=$(for i in $(seq "$P"); do echo "$(sed -n 's/^.*square: //p' "$T/all.$i") $i"; done | sort -n | head -1 | cut -d' ' -f2)
-cat "$T/log.$best"
+PART=${PART:-8} HEAT=${HEAT:-2} THREADS=$P BEGIN=$T/begin "$T/place" "$T/sections" "${SECONDS_:-120}" 1 "$T/found" "$T"/t/train-*.lines
 echo "with all of the traces:"
-for i in $(seq "$P"); do cat "$T/all.$i"; done
-{ grep '^#' "$PLACES" 2> /dev/null || true; sort "$T/places.$best"; } > "$T/places"
+BEGIN=$T/found "$T/place" "$T/sections" 0 1 /dev/null "$T"/t/train-*.lines
+{ grep '^#' "$PLACES" 2> /dev/null || true; sort "$T/found"; } > "$T/places"
 if [ -n "${CHECK:-}" ]; then
 	echo "games that were not trained:"
-	BEGIN=$T/places.$best "$T/place" "$T/sections" 0 1 /dev/null "$T"/t/check-*.lines
+	BEGIN=$T/found "$T/place" "$T/sections" 0 1 /dev/null "$T"/t/check-*.lines
 fi
 mv "$T/places" "$PLACES"

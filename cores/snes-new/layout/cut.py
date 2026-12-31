@@ -12,7 +12,7 @@ import sys
 LEAST = 16      # instructions in a piece, but for the last one of a function
 
 text = sys.stdin.read()
-halves = set(re.findall(r"%lo\((\S+?)\)", text))
+halves = set(re.findall(r"%lo\((\S+?)\)", text)) | set(re.findall(r"^(\w+):", text, re.M)) - set(re.findall(r"^\t\.globl\t(\S+)", text, re.M))
 out, name, piece, count, jump = [], None, 0, 0, False
 alone = {}      # an address in two halves: the assembler wants to see the second one in the same section
 

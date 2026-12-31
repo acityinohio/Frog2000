@@ -22,6 +22,7 @@ $CC -O2 -flto -o "$OUT/run" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &
 $CC -O2 -flto -DNO_PICTURE -o "$OUT/run-dark" "$HERE/run.c" "$HERE/machine.c" $SRC -lm &	# draws nothing
 $CC $F -o "$OUT/picture-test" "$HERE/test/picture.c" $SRC -lm &
 $CC $F -fno-strict-aliasing -DPAINTER -I"$HERE" -o "$OUT/painter-test" "$HERE/test/painter.c" "$HERE/painter.c" "$HERE/ppu_ports.c" &
+$CC $F -fno-strict-aliasing -DPAINTER -I"$HERE" -o "$OUT/pictures-test" "$HERE/test/pictures.c" "$HERE/painter.c" "$HERE/ppu_ports.c" &
 $CC $F -o "$OUT/sound-test" "$HERE/test/sound.c" -lm &
 { $CC $F -fno-sanitize=shift -DSIMPLE -c "$HERE/test/both.c" -o "$OUT/both-simple.o" &&
 	$CC $F -DFAST_SOUND -o "$OUT/both-test" "$HERE/test/both.c" "$OUT/both-simple.o" -lm; } &
@@ -41,6 +42,7 @@ bad=0
 "$OUT/sound-test" || bad=1
 "$OUT/picture-test" || bad=1
 "$OUT/painter-test" 300 || bad=1
+"$OUT/pictures-test" 60 || bad=1
 "$OUT/both-test" 1000 || bad=1
 OUT=$OUT sh "$HERE/test/dsp1.sh" 8000 || bad=1
 if [ -d "$HERE/../../build/in/toolchain" ]; then sh "$HERE/test/ins.sh" || bad=1; else echo "check_ins.py: skipped, no toolchain"; fi

@@ -261,6 +261,15 @@ static void plain(void)
 		poke(0x30, 0xc0 | (rnd() >> 8 & 3));
 		poke(0x31, 0x10 | (one_in(3) ? rnd() >> 8 & 0x7f : 0));
 	}
+	if (one_in(6)) {			/* nothing takes part in the math but the colour behind all, or hardly anything */
+		poke(0x05, 1 + 2 * upto(2));
+		poke(0x06, one_in(2) ? 0x1f + 16 * upto(15) : 0);
+		poke(0x2c, one_in(2) ? 1 + upto(3) : rnd() >> 8 & 0x1f);
+		poke(0x2d, 2 + upto(6));
+		poke(0x30, 2);
+		poke(0x31, 0x20 | upto(8) | (one_in(2) ? 0x40 : 0));
+		poke(0x33, 0);
+	}
 	if (one_in(6)) {			/* mode 7 alone, and its map has an end */
 		poke(0x05, 7);
 		poke(0x1a, 0x80 | (rnd() >> 8 & 0x43));

@@ -45,6 +45,7 @@
 #ifndef FX_SLICE
 #define FX_SLICE (64 * 1364)		/* clocks: 64 lines */
 #endif
+#define FAR __attribute__((noinline))	/* rare, or large: not in the middle of what is done for every job */
 
 typedef struct {
 	uint16_t r[16];			/* R15: the address of the byte that is fetched next */
@@ -79,6 +80,14 @@ _Static_assert(sizeof(fx_t) <= CHIP_MOST && offsetof(snes_t, chip) % 4 == 0, "th
 
 #define fx (*(fx_t *)(void *)sn.chip)
 #define RAM_MASK (cart.sram_size - 1)
+/* the same address, but the compiler keeps it, and does not put it together for each access */
+static inline fx_t *the_state(void)
+{
+	fx_t *f = &fx;
+
+	__asm__("" : "+r"(f));
+	return f;
+}
 
 enum { DEPTH = 3, HEIGHT = 0x24, RAN = 8, RON = 16 };			/* 303A */
 enum { CLEAR = 1, DITHER = 2, HIGH = 4, FREEZE = 8, OBJ = 16 };	/* CMODE */
@@ -614,45 +623,52 @@ static int stop_here(void) { return jumped || (inside(fx.at) ? !fx.lines : !(fx.
  * a jump take 23,784 cycles at most (PLOT, RPIX and so on, with 256 colours and in new lines), and 24,437 with the 15 bytes
  * before the cache and a RAM that is still busy */
 enum { ANYWHERE = 32768 };
+enum { LONG_AGO = 1 << 20 };		/* so long is a memory free at most: no more is known of it */
 
 #ifdef CPU_ASM
 #define FX_MIPS
 #endif
-#if defined(FX_MIPS) || defined(FX_FAST)
-#include "fx_fast.h"
+#ifdef FX_MIPS
+#include "fx_mips.h"
 #else
-#define FAST(cycles) 0
-#define AHEAD(cycles)
+#define FAST(left) 0			/* 1: the slice is over; 0: the next instruction is for one() */
+static void starts(void) { fx.pipe = there(fx.at); }
 static void line_new(void) { }
 static void lines_gone(void) { }
 static void all_new(void) { }
 static void fast_begin(void) { }
 static void strange(void) { }
+static void bank_new(unsigned v) { (void)v; }
 #endif
 
-enum { LONG_AGO = 1 << 20 };
-
-/* Runs for so many cycles, and gives how many it were */
-static int32_t work(int32_t cycles)
+/* One instruction.  *left: so many cycles there are; 1: the work may be interrupted now, and it has to be */
+static FAR int one(int32_t *left)
 {
+	int over = 1;
+
 	now = early();
 	rom_free = fx.rom_busy;
 	ram_free = fx.ram_busy;
-	if (!FAST(cycles))
-		while (!fx.ended) {
-			if ((fx.scmr & (RON | RAN)) != (RON | RAN) && blocked()) {
-				fx.waiting = 1;
-				break;
-			}
-			AHEAD(cycles);
-			step();
-			if (now >= cycles && (stop_here() || now >= cycles + ANYWHERE))
-				break;
-		}
+	if ((fx.scmr & (RON | RAN)) != (RON | RAN) && blocked())
+		fx.waiting = 1;
+	else {
+		step();
+		over = now >= *left && (stop_here() || now >= *left + ANYWHERE);
+	}
 	now -= early();
 	fx.rom_busy = later(rom_free - now, -LONG_AGO);
 	fx.ram_busy = later(ram_free - now, -LONG_AGO);
-	return now;
+	*left -= now;
+	return over;
+}
+/* Runs for so many cycles, and gives how many it were */
+static int32_t work(int32_t cycles)
+{
+	int32_t left = cycles;
+
+	while (!fx.ended && !FAST(&left) && !one(&left))
+		;
+	return cycles - left;
 }
 
 /* ---------------------------------------------------------------- beside the main processor */
@@ -661,22 +677,21 @@ static int32_t work(int32_t cycles)
 static unsigned closed(void) { return fx.go ? fx.scmr & (RON | RAN) : 0; }
 static void go(unsigned run, uint8_t scmr)
 {
-	unsigned was = closed();
+	fx_t *f = the_state();
+	unsigned was = f->go ? f->scmr & (RON | RAN) : 0, is = run ? scmr & (RON | RAN) : 0;
 
-	fx.go = (uint8_t)run;
-	fx.scmr = scmr;
-	if (closed() != was)
-		snes_map_view(closed() / RAN);
+	f->go = (uint8_t)run;
+	f->scmr = scmr;
+	if (is != was)
+		snes_map_view(is / RAN);
 }
 static void irq(void) { sn.chip_irq = fx.irq && !(fx.cfgr & 0x80); }
 
-/* so many clocks may the chip run ahead from fx.clock on */
-static int32_t room(void)
+/* So many clocks may the chip run ahead from fx.clock on, if it had waited for a memory */
+static FAR int32_t room(void)
 {
 	int32_t picture = (cart.pal ? 312 : 262) * 1364, there;
 
-	if (!fx.taken)
-		return FX_SLICE;
 	/* the beginning of that line is so far away; or it was, and the memory is not taken yet */
 	there = (fx.taken - 1 - sn.v) * 1364 - sn.h - (int32_t)(fx.clock - sn.clock);
 	there = (there % picture + picture) % picture;
@@ -685,23 +700,26 @@ static int32_t room(void)
 /* ahead for another slice */
 static void slice(void)
 {
-	int slow = !(fx.clsr & 1);
+	fx_t *f = the_state();
+	int slow = !(f->clsr & 1);
 
-	fx.clock += (uint32_t)work(room() >> slow) << slow;
-	fx.ahead = 0;
-	if (fx.waiting)
+	f->clock += (uint32_t)work((f->taken ? room() : FX_SLICE) >> slow) << slow;
+	f->ahead = 0;
+	if (f->waiting)
 		snes_chip_never();
 	else
-		snes_chip_at(fx.clock);
+		snes_chip_at(f->clock);
 }
 static void start(void)
 {
-	go(1, fx.scmr);
-	fx.clock = sn.clock;
-	fx.waiting = fx.paid = fx.late = 0;
-	fx.rom_busy = fx.ram_busy = 0;
-	look_ahead();
-	fx.r[15]++;
+	fx_t *f = the_state();
+
+	go(1, f->scmr);
+	f->clock = sn.clock;
+	f->waiting = f->paid = f->late = 0;
+	f->rom_busy = f->ram_busy = 0;
+	f->at = f->r[15]++;
+	starts();
 	slice();
 }
 /* The memories that it has used in what it has done in advance */
@@ -738,20 +756,28 @@ static void give(uint8_t scmr)
 	else
 		snes_chip_at(fx.clock);
 }
+static int asks(void) { return !(fx.cfgr & 0x80); }	/* may STOP interrupt the main processor? */
 /* the main processor has come to where the chip is */
 static void run(uint32_t until)
 {
-	while (fx.go && !fx.waiting && (int32_t)(until - fx.clock) >= 0) {
-		if (fx.ended) {
-			fx.ended = 0;
-			fx.irq = 1;
+	fx_t *f = the_state();
+
+	if (!f->go)
+		return;
+	while (!f->waiting) {
+		if ((int32_t)(until - f->clock) < 0)
+			return;
+		if (f->ended) {
+			f->ended = 0;
+			f->irq = 1;
 			irq();
-			go(0, fx.scmr);
-		} else
-			slice();
+			go(0, f->scmr);
+			return;
+		}
+		slice();
 	}
-	if (fx.go && fx.waiting && (int32_t)(until - fx.clock) > 0)
-		fx.clock = until;		/* or it would seem to be in the future after 100 seconds */
+	if ((int32_t)(until - f->clock) > 0)
+		f->clock = until;		/* or it would seem to be in the future after 100 seconds */
 }
 
 /* ---------------------------------------------------------------- ports and memory map */
@@ -802,11 +828,15 @@ static int status(unsigned high)
 }
 static int read(uint32_t a)
 {
+	fx_t *f = the_state();
 	int o;
 
-	run(sn.clock);				/* STOP may be at this very clock */
-	if ((a & 0x40fffe) == 0x3030)		/* the games wait for it all the time */
-		return status(a & 1);
+	if (f->go) {
+		/* the games ask for STOP all the time, and before the chip is there nobody has to run it for that */
+		if ((a & 0x40fffe) == 0x3030 && !f->irq && (int32_t)(sn.clock - f->clock) < 0)
+			return a & 1 ? 0 : 0x20;
+		run(sn.clock);				/* STOP may be at this very clock */
+	}
 	o = port(a);
 	if (o < 0) {
 		/* STOP came in this cycle, and gave the memory back */
@@ -822,7 +852,7 @@ static int read(uint32_t a)
 	if (o >= 0x200)
 		return fx.cache[o - 0x200];
 	if (o < 0x20)
-		return fx.r[o >> 1] >> (o & 1 ? 8 : 0) & 255;
+		return f->r[o >> 1] >> (o & 1 ? 8 : 0) & 255;
 	switch (o) {
 	case 0x30:
 	case 0x31: return status(o & 1);
@@ -839,7 +869,8 @@ static void write(uint32_t a, uint8_t v)
 {
 	int o = port(a);
 
-	run(sn.clock);					/* as in read() */
+	if (fx.go)
+		run(sn.clock);				/* as in read() */
 	if (o < 0) {
 		uint8_t *p = place(a & ~0x1fffu, 1);
 
@@ -886,16 +917,12 @@ static void write(uint32_t a, uint8_t v)
 		fx.from = fx.to = fx.alt = fx.with = 0;
 		cache_at(0);
 		go(0, fx.scmr);
-		snes_chip_never();
+		if (sn.chip_waits)
+			snes_chip_never();
 		break;
 	case 0x33: break;				/* BRAMR: for a memory that no game has */
 	case 0x34:
-		if ((fx.pbr ^ v) & 0x7f) {
-			if (fx.lines)
-				strange();
-			else
-				lines_gone();
-		}
+		bank_new(v);
 		fx.pbr = v;
 		break;
 	case 0x37:
@@ -907,22 +934,53 @@ static void write(uint32_t a, uint8_t v)
 	case 0x3a: give(v); break;
 	}
 }
+/* Before a job the games write some of the registers.  While the chip rests it does not matter when that is, but for what
+ * makes it go, and for the interrupt */
+static int at_rest(uint32_t a, uint32_t v, unsigned n)
+{
+	fx_t *f = the_state();
+	unsigned o = a & 0xffff, end = o + n;
+
+	if (f->go || sn.chip_waits || end > 0x3040 || (o < 0x3020 && end > 0x301f) || (o <= 0x3037 && end > 0x3037) || (o == 0x3030 && v & 0x20))
+		return 0;
+	/* what comes for each job, as in write() */
+	if (end <= 0x301c && n == 2 && !(o & 1)) {	/* R0 to R13 */
+		f->latch = (uint8_t)v;
+		f->r[(o & 31) >> 1] = (uint16_t)v;
+		f->paid = 0;
+	} else if (o == 0x3034 && n == 1) {
+		bank_new(v);
+		f->pbr = (uint8_t)v;
+	} else if (o == 0x3038 && n == 1)
+		f->scbr = (uint8_t)v;
+	else if (o == 0x303a) {
+		f->scmr = (uint8_t)v;
+		depth_new();
+	} else
+		for (; n--; a++, v >>= 8)
+			write(a, (uint8_t)v);
+	return 1;
+}
+/* Is it this byte now?  And 3031 forgets the interrupt */
+static FAR int stays(const chip_byte_t *it)
+{
+	int o = port(it->a);
+
+	return o >= 0x30 && o < 0x200 && !(o == 0x31 && fx.irq) && read(it->a) == it->is;
+}
 /* Loops that wait for STOP: nothing changes until the chip goes on, or stops.  Slices are never done from here: at the end
  * of a picture the chip would be further than beside a processor that does not ask */
 static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 {
-	int32_t until = (int32_t)(fx.clock - sn.clock);
-	int still = !fx.go || fx.waiting;
+	const fx_t *f = the_state();
+	int32_t until = (int32_t)(f->clock - sn.clock);
+	int still = !f->go || f->waiting;
 
 	if (!still && until <= 0)
 		return 0;
-	for (; n; n--, these++) {
-		int o = port(these->a);
-
-		/* what was read may be another byte by now, and 3031 forgets the interrupt */
-		if (o < 0x30 || o >= 0x200 || (o == 0x31 && fx.irq) || read(these->a) != these->is)
+	for (; n; n--, these++)
+		if (still || (these->a & 0x40fffe) != 0x3030 || f->irq ? !stays(these) : these->is != (these->a & 1 ? 0 : 0x20))
 			return 0;
-	}
 	return still || until > (int32_t)clocks ? clocks : (uint32_t)until;
 }
 
@@ -964,5 +1022,5 @@ static int fits(const void *state)
 
 const chip_t chip_fx = {
 	.name = "Super FX", .state = sizeof(fx_t), .begin = begin, .power = power, .read = read, .write = write, .run = run,
-	.place = place, .silent = silent, .fits = fits, .loaded = loaded,
+	.place = place, .at_rest = at_rest, .silent = silent, .firm = 1, .asks = asks, .fits = fits, .loaded = loaded,
 };

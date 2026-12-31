@@ -29,7 +29,7 @@ Step 2 was the simple version in plain C. It is meant to be right and easy to re
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/snes-new.a`. Nothing calls it yet |
 | `run.c` | runs a game file on a computer: trace, text on the screen, sums of the memories, the sound as a WAV file, the last picture as a PPM file |
 | `test/` | `run.sh` tests the core, `cpu_mips.sh` runs the assembly beside the C version, `painter.sh` the fast painter and `both.sh` the fast sound beside the simple ones, `programs.sh` small random programs in the whole core, fast and simple, `fx.sh` the Super FX, `rare.sh` the chips OBC1, S-RTC, S-DD1 and SPC7110, `gate.sh` runs games in the core beside the present one, `rows.sh` compares our own test programs in both cores, however fast each one is, `dsp1.sh` tests the chip DSP-1 by itself and beside the present core, `sa1.sh` the SA-1 by itself and with random programs, `ins.sh` tries `check_ins.py`, `mutants.sh` shows that they find mistakes (`rows.sh` does that by itself), `cost.py` says what a picture costs |
-| `layout/` | the order of the code in memory: `cc.sh` compiles a file and has `cut.py` cut its functions into pieces, `places.txt` says where the pieces lie, `order.py` tells the linker, `train.sh` looks for better places with `place.c` |
+| `layout/` | the order of the code in memory: `cc.sh` compiles a file, has `near.py` make the ways between its functions shorter and `cut.py` cut them into pieces, `places.txt` says where the pieces lie, `order.py` tells the linker, `train.sh` looks for better places with `place.c` |
 | `step1/` | the test pieces for the speed: a 65816 loop in assembly and a painter |
 
     bash test/run.sh PETERLEMON SINGLESTEP SINGLESTEP-SPC   # optional clones, see the top of the file
@@ -122,11 +122,15 @@ Not explained: in `Killer Instinct` the first dot of some lines in 10 pictures, 
 
 ## The 65816 in assembly
 
-Each instruction has its place in a table, and there is a table for each width of the registers, so nothing is looked up. The assembly does what needs only plain memory, and stops one instruction before anything happens that must not fall into an instruction: an interrupt, the end of the picture. That instruction, DMA, decimal mode, BRK, RTI and other rare things are done by the C version, cycle by cycle. So every clock is the same.
+Each instruction has its place in a table, and there is a table for each width of the registers, so nothing is looked up. The assembly does what needs only plain memory, and knows how long that may go on: until something happens that must not fall into an instruction, an interrupt or the end of the picture. The instruction in which it comes is done alone (`once()` in `cpu_mips.h`): the assembly does it, and the look at the interrupts, which comes before its last cycle, is taken after it as of that clock. Decimal mode, BRK and other rare things are done by the C version, cycle by cycle. So every clock is the same.
 
 **DMA and HDMA come between two instructions.** On the console they take the bus between two cycles of the processor, so also in the middle of an instruction. No game can count on which cycle that is, but to follow it, both versions had to look for HDMA in every cycle, and in play nearly every game has HDMA in every line. Now both do it when the instruction is over during which it became due. The time it takes is the same, and what it writes comes at most one instruction later: some of the 340 dots of a line.
 
-**A line in which nothing else can happen** is most of them: no interrupt, no DMA, no chip that wants the time, not the first or last of the picture. In such a line (`calm` in `machine.c`) all that the machine does by itself, the pause for the memory, the end of the line, HDMA and the note for the painter, is done in one piece each, and the assembly goes on without taking its registers out. HDMA itself writes scrolling, mode 7, windows and colours without going through the registers one by one. A program that writes to a register whose moment does not matter (multiplication, division, the tables of DMA, 2180 to 2183) does not end the assembly's run either. The simple version has none of these ways, so the comparisons below test them all.
+**A line in which nothing else can happen** is most of them: no interrupt, no DMA, no chip that wants the time, not the first or last of the picture. In such lines (`calm` in `machine.c`) nobody sees at once that a line is drawn, and that HDMA has brought its bytes: only who asks or tells the picture chip something, and who changes what HDMA takes. So that comes then (`pay()`), or behind the last one, for many lines in one go.
+
+**HDMA that is known in advance.** A line of HDMA stops the processor for a time that its tables tell. So `foresee()` follows the tables of all channels at once, up to the end of the picture, and leaves a list: the pause of each line. The assembly takes these pauses by itself, some forty instructions each, and does not leave its registers for the rest of the picture if nothing else comes. For that nobody may change the tables and the bytes before their time. What lies in the ROM is safe. The work RAM from 2000 on is guarded: its map sends each write into these pages through C, which looks whether it is one of the places that are still needed. The same value again changes nothing. If it is a byte that is only on its way to a port, HDMA of the lines until now is done first, and the list stays; only another entry of a table makes a new list. The same with the registers of HDMA: many games write all of them in each picture, while HDMA is at work, with what is there already, and where the table for the next picture begins (`hdma_minds()`). Below 2000 the assembly writes without a map. There the bytes are copied at the clock of their line, four at a time, and the entry of a table is looked at again before the line that it counts for; if it says something else now, the list is thrown away and made anew. `hdma_lanes()` gives the bytes to the picture chip: for each channel it has noted where they are and what the port does with them. A channel can also write to 2133, which says how many lines the picture has: Chrono Trigger does it because the port is a neighbour of the one it wants. That is followed as long as it writes what is there already.
+
+A program that writes to a register whose moment does not matter (multiplication, division, the tables of DMA, 2180 to 2183) does not end the assembly's run either. The simple version has none of these ways, so the comparisons below test them all.
 
 **How it was checked**, on the console's processor in qemu, not on a console:
 
@@ -138,60 +142,67 @@ This comparison found two mistakes in the C version, both repaired. When a DMA w
 
 **What it costs** is in the table under "Scenes that are played".
 
-One known difference: a program that runs on over the end of one memory into another without a jump, at 1FFF, 7FFF or FFFF. The assembly reads on in the first one. No game is known that does it.
+**What it costs to leave the assembly.** Not the work, but the way: between two events the program itself needs more than the 16 KiB of the cache, so what an event needs has to come from the memory again, some hundred lines of code. So each of the usual events has one short way, and all that is rare is a function of its own far from it: a multiplication or division whose result nobody asks for too early is over at once, also when a jump, a branch or an index comes before the question (`math_time()`); a write beside what HDMA needs; a block that is moved; RTI and CLI; an interrupt. And what nobody can notice waits: the clock at which a chip wants to run counts only when the chip can interrupt the program then (`asks()` in `chip.h`).
+
+Three known differences, and no game is known that has one of them. A program can run on over the end of one memory into another without a jump, at 1FFF, 7FFF or FFFF: the assembly reads on in the first one. The stack of a `JSR (a,X)` can lie over the last byte of that instruction: the assembly has read this byte before it writes there. And a program that has gone wild can jump to where no memory answers: the two versions find another first instruction there.
 
 ## Scenes that are played
 
-All earlier numbers here come from the first minutes of the games, with buttons pressed at random: titles, menus, demos. The first try on a console showed that this says little about playing. So there are now 30 scenes from the middle of 19 games, which are not in the repository: fights, levels, races, each with its own buttons. Time for a picture in them, ms, mean of 40 pictures; from the model, not measured on a console:
+All earlier numbers here come from the first minutes of the games, with buttons pressed at random: titles, menus, demos. The first try on a console showed that this says little about playing. So there are now 46 scenes from the middle of 20 games, which are not in the repository: fights, levels, races, some where a game loads its sounds, and 14 where somebody saw trouble on a console, each with its own buttons. Time for a picture in them, ms, mean of 40 pictures; from the model, not measured on a console, and about 1.4 ms of each number are a copy of the picture that only the measuring program makes. "Before" is the version before the last round of work. One scene is missing here, because there is no saved state of it for the present core:
 
 | | before | now | present core |
 |---|--:|--:|--:|
-| A Link to the Past, rain | 12.2 | 5.7 | 11.0 |
-| Return of the Jedi, the speeder | 19.1 | 9.0 | 14.0 |
-| Mortal Kombat 3, a fight | 18.0 | 8.4 | 12.8 |
-| Final Fantasy III, a walk and 2 fights | 16.1 | 7.2 | 10.7 |
-| Chrono Trigger, 3 scenes | 13.4 | 6.8 | 10.1 |
-| Street Fighter II Turbo, a fight | 9.9 | 5.6 | 8.8 |
-| Super Metroid, 4 scenes | 15.2 | 8.1 | 11.2 |
-| Mega Man X | 8.4 | 5.5 | 8.5 |
-| Dracula X, 2 scenes | 11.8 | 7.6 | 10.1 |
-| Donkey Kong Country 1 and 2, 3 levels | 9.9 | 7.6 | 9.8 |
-| Super Mario RPG, a fight | 13.4 | 9.3 | 11.5 |
-| Killer Instinct, a fight | 12.9 | 9.8 | 11.9 |
-| Earthworm Jim 2 | 13.1 | 7.4 | 8.2 |
-| Super Mario World | 8.3 | 6.4 | 7.0 |
-| F-Zero, 2 scenes of a race | 16.1 | 10.9 | 10.7 |
-| Star Fox, first level | 20.4 | 12.5 | 11.3 |
-| Super Mario Kart, a race | 20.8 | 14.8 | 11.8 |
-| Super Mario RPG, Bowser's Keep | 20.9 | 16.8 | 13.6 |
-| Yoshi's Island, first level | 26.2 | 20.6 | 10.3 |
-| **mean of the 30 scenes** | **14.6** | **8.9** | **10.6** |
-| scenes above the mark of 14 ms | 17 | 3 | 0 |
+| A Link to the Past, rain | 7.2 | 5.8 | 12.4 |
+| Return of the Jedi, the speeder | 10.6 | 7.3 | 15.4 |
+| Mortal Kombat 3, a fight | 9.9 | 7.0 | 14.2 |
+| Final Fantasy III, a walk and 3 fights | 12.0 | 7.0 | 14.3 |
+| Chrono Trigger, 3 scenes | 8.4 | 6.1 | 11.5 |
+| Street Fighter II Turbo, a fight | 7.2 | 5.7 | 10.2 |
+| Super Metroid, 7 scenes | 13.0 | 6.4 | 12.0 |
+| Mega Man X | 7.2 | 5.8 | 9.9 |
+| Mega Man X2, 3 scenes | 15.1 | 5.9 | 12.8 |
+| Dracula X, 2 scenes | 9.3 | 7.1 | 11.5 |
+| Donkey Kong Country 1 and 2, 3 levels | 9.3 | 6.7 | 11.2 |
+| Super Mario RPG, 2 fights | 14.6 | 6.4 | 13.6 |
+| Super Mario RPG, Bowser's Keep, 2 scenes | 19.4 | 9.8 | 15.9 |
+| Killer Instinct, a fight | 11.6 | 7.9 | 13.3 |
+| Earthworm Jim 2 | 9.1 | 6.2 | 9.6 |
+| Super Mario World | 8.1 | 5.8 | 8.4 |
+| F-Zero, 2 scenes of a race | 12.6 | 9.1 | 12.1 |
+| Super Mario Kart, a race | 16.6 | 10.4 | 13.2 |
+| Star Fox, 5 scenes | 16.4 | 7.9 | 11.8 |
+| Yoshi's Island, 3 scenes | 23.7 | 11.3 | 12.8 |
+| **mean of the 45 scenes** | **13.1** | **7.3** | **12.4** |
+| scenes above the mark of 14 ms | 15 | 0 | 8 |
 
-The work went into what these scenes have and menus do not: HDMA in every line, layers over layers, many sprites, voices that change all the time. In 25 of the 30 this core is faster than the present one now. It is still slower in three scenes with a chip in the cartridge (Bowser's Keep, Star Fox, the race of Super Mario Kart), a little in one of F-Zero, and by far in Yoshi's Island. The tables further down are older, where they do not say something else.
+In all 45 this core is faster than the present one now. It is closest in the three scenes of Yoshi's Island, where it needs 86 to 91 % of the time. What the misses of the instruction cache cost depends on where the code lies; without that part 44 of the 45 are faster, 7.3 ms in the mean and 11.0 in the present core. The tables further down are older, where they do not say something else.
 
-**Measured on a console**, both cores in turn, ms, mean of 600 pictures; in brackets the time that one picture in a hundred goes over. In six scenes the console also compared 1,800 pictures each, the sound and the state with what a computer had worked out: no difference.
+**Measured on a console**, both cores in turn, each scene from the same place with the same buttons; ms, mean of 600 pictures; in brackets the time that one picture in a hundred goes over:
 
 | | this core | present core |
 |---|--:|--:|
-| Final Fantasy III, a walk | 7.8 (11.1) | 11.2 (12.9) |
-| Final Fantasy III, a fight | 6.8 (11.1) | 10.1 (12.6) |
-| Super Metroid, Crateria | 8.2 (10.1) | 10.5 (12.5) |
-| Super Metroid, Ridley | 7.6 (9.7) | 9.6 (11.6) |
-| Chrono Trigger, a field | 6.1 (9.2) | 8.7 (10.5) |
-| Donkey Kong Country 2, a level | 8.6 (10.9) | 10.1 (12.1) |
-| Mortal Kombat 3, a fight | 10.5 (16.8) | 12.6 (15.5) |
-| Super Mario RPG, a fight | 10.2 (17.0) | 11.9 (14.1) |
-| F-Zero, a race | 11.6 (13.6) | 10.7 (12.7) |
-| F-Zero, the start | 11.5 (13.6) | 10.7 (13.0) |
-| Star Fox, first level | 13.1 (20.3) | 10.4 (16.1) |
-| Super Mario Kart, a race | 14.9 (17.3) | 11.5 (13.3) |
-| Super Mario RPG, Bowser's Keep | 15.9 (21.7) | 12.4 (14.5) |
-| Yoshi's Island, first level | 17.0 (19.6) | 9.5 (11.4) |
+| Final Fantasy III, a fight | 4.6 (8.3) | 9.5 (11.7) |
+| Mega Man X2, a boss | 5.8 (7.4) | 10.0 (12.1) |
+| Super Metroid, while it loads sounds | 5.9 (8.0) | 9.5 (12.1) |
+| Super Metroid, the landing | 6.3 (7.2) | 10.3 (12.3) |
+| Earthworm Jim 2, a level | 6.8 (9.7) | 9.0 (10.9) |
+| Star Fox, a level over a city | 6.8 (13.6) | 11.1 (18.2) |
+| Star Fox, the training | 6.8 (12.6) | 10.4 (15.8) |
+| Mortal Kombat 3, a fight | 7.2 (10.4) | 12.6 (15.5) |
+| Super Mario RPG, Bowser's Keep, a jump | 7.4 (10.7) | 12.4 (15.4) |
+| Super Mario RPG, Bowser's Keep | 8.2 (10.9) | 12.4 (14.7) |
+| Yoshi's Island, first level | 8.4 (10.2) | 9.5 (11.1) |
+| F-Zero, a race | 8.7 (10.3) | 10.8 (12.8) |
+| Super Mario Kart, a race | 9.6 (11.5) | 11.5 (13.4) |
+| Yoshi's Island, a cave, second scene | 10.1 (13.3) | 11.8 (14.0) |
+| Yoshi's Island, a cave | 10.6 (13.2) | 12.0 (14.2) |
+| **mean** | **7.5** | **10.9** |
 
-How the model fits: on the console these scenes took 0.80 to 1.25 times what the model says for this core, 1.01 in the mean, and 0.88 to 1.05 times for the present one.
+So this core is faster in all 15. In 8 of the scenes the console also played 1,800 pictures and compared each one and its sound with what a computer had worked out before: no difference.
 
-**Played on a console** for 37 minutes, ten games: nothing stopped, and the pictures were right as far as an eye can see. Too slow were Star Fox, Yoshi's Island and Bowser's Keep, a little a boss in Mega Man X2. When pictures come late, the slanted line of the screen can be seen (docs/design.md 6.11). And a game that loads sounds slows down for that time: in Super Metroid a picture takes 27 ms there (measured on a console and in the model), in the present core 13 at most (from the model).
+How the model fits: on the console these scenes took 0.51 to 1.28 times what the model says for this core, 0.87 in the mean, and 0.46 to 0.95 times for the present one, 0.83 in the mean. The model looks at 40 pictures of a scene and the console at 600, so a busy moment counts for more in the model.
+
+**Played on a console** for 17 minutes, nine games, 58,929 pictures: 75 came late, 30 of them in Yoshi's Island and 24 in Star Fox. In ten more live runs of 40 or 90 seconds with this core it was 2 to 4 of 2,400 or 5,400. The pictures were right as far as an eye can see, and no game slows down while it loads sounds any more. **One start of Super Mario RPG stayed on the "Loading" page for good**; after the console had been off, the game started. The cause is not known (issue 164).
 
 ## Two instructions that the console does wrong
 
@@ -199,46 +210,44 @@ The first card with this core stopped in three games and drew wrong dots in othe
 
 How it was found, on a console: a program that runs a game and compares the picture, the sound and the state again and again with what a computer had worked out before; and one that makes up random pieces of code out of the instructions the core uses. Issue 128 has more about both. With the repaired core the first one found no difference in 19 runs with nine games, 38,000 pictures, while the old one went wrong again in the same hour (measured on a console).
 
-**No part of the core has an `ins` now**, and no `ext` with an instruction behind it that could be hit. Two or three other instructions do the work of an `ins`. `check_ins.py` looks for both, also behind jumps, and `build.sh` stops if it finds one. It cannot see the code that the Cx4 makes while a game runs; `test/cx4.c` looks at that. `test/ins.sh` tries `check_ins.py` with known pieces of code.
+**No part of the core has an `ins` now**, and no `ext` with an instruction behind it that could be hit. Two or three other instructions do the work of an `ins`. `check_ins.py` looks for both, also behind jumps, and `build.sh` stops if it finds one. It cannot see the code that the Cx4 makes while a game runs; `test/cx4.c` looks at that. `test/ins.sh` tries `check_ins.py` with known pieces of code. 79 scenes of commercial games, 60 pictures each, also ran on the model of the console's own processor (`tools/qemu-hc15xx`), with its two plugins looking at each instruction, also at the code that the Cx4 and the Super FX make: no place where the fault could show, no code that runs before the instruction cache knows it, and the same pictures, sound and states as on the other model.
 
 ## Loops that wait, and the order in memory
 
-**Loops that wait.** Most of the 40 games spend more than a third of the time in a loop of two or three instructions: they wait for the end of the picture, or for an answer of the sound processor. When it is certain that the next rounds will be like this one until something happens, `cpu_mips.h` takes their time off at once and goes on behind them. It knows a loop that asks one place in memory, one that asks a port of the sound processor (which runs ahead and says when it will speak next), one that waits for the blank or the controllers (4212), and WAI. Any other short loop runs one round on a copy of the registers with `cpu.h` itself, and counts as waiting only if every register is as before and nothing new was written. In the same way a multiplication or division is over at once when nobody can look at it before its time.
+**Loops that wait.** Most of the 40 games spend more than a third of the time in a loop of two or three instructions: they wait for the end of the picture, or for an answer of the sound processor or a chip. `learn()` in `cpu_mips.h` reads such a loop once, at one of its questions or at the jump back: up to 8 instructions, the places that it asks, what the answers have to be so that it goes on, and where in the round each instruction begins. It is kept, and the next time only the answers are looked at. When it is certain that they stay as they are for some time, `wait()` goes over all these rounds at once, also over HDMA in each line, whose pause comes between two instructions of the round as it does in the assembly. The places can be memory, a port of the sound processor (which runs ahead and says when it will speak next), one of the chip in the cartridge (which says the same: `silent()`), 4210, and 4212, which says something else in the blank of each line. The last round is always done by the assembly, so the program finds the answer that ends the loop by itself, and at the right clock.
 
-Many games have HDMA in every line, and wait while it goes on, most of all for a chip in the cartridge. It comes between two instructions, so `hdma_waits()` notes how long the instructions of one round of the loop take, and then does all lines up to the next event in one place: HDMA, what the machine does by itself, and one by one only the instructions of the round that HDMA comes into. It takes 1 to 4 ms a picture off the 65816's part in Star Fox and Yoshi's Island (when it was made: 13.3 to 9.9 ms in a flight, 11.7 to 10.4 in a level; from the model).
+Any other loop runs one round on a copy of the registers with `cpu.h` itself (`round.c`), and counts as waiting only if every register is as before and nothing new was written; WAI with an interrupt that is not allowed goes the same way. When a chip runs ahead of a program that waits for it, `snes_hdma_apart()` first follows the tables of HDMA to the end of the picture: only what they really lead to counts, not where they could lead. And while the controllers are read, a copy to the picture memory still goes in pieces: Super Mario RPG copies at that moment in nearly every picture.
 
-It ends at a clock, not after so many lines, so it also helps where a wait is over after one or two lines. It knows loops that ask 4212, which says something else in the blank of each line. And when a chip runs ahead of a program that waits for it, `snes_hdma_apart()` first follows the tables of HDMA to the end of the picture: only what they really lead to counts, not where they could lead. A block that is moved into a chip goes there byte by byte, but without leaving this way. Super Mario RPG needs all four.
+**Shorter ways.** The programs on the console can lie anywhere in memory, so the compiler writes each call and each variable as if it could lie anywhere, too: with an address from a table, and a register for that table which each function works out anew. But the core is one piece. `layout/near.py` changes what the compiler wrote: functions of one file call each other with one instruction, small variables lie beside the table, and what nobody needs any more goes. Not a value changes. The code of `machine.c` and `sound.c` is a tenth shorter with it, that of `painter.c` 3 % (counted).
 
-**The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often pieces of code push each other out depends only on where they lie, modulo 8 KiB. A function is not all needed or all not, so `layout/cc.sh` has the compiler write assembly, and `layout/cut.py` cuts it into pieces of 64 bytes or more, each of which ends with a jump that is always taken, so that it can lie anywhere. `build.sh` writes `snes-new.order`, which puts the pieces where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code some pictures of each game need, counts the misses for each set of the cache, and tries other places. A game that misses more counts more. A piece that was changed or is new only costs time. After larger changes it is worth to run it again.
+**The order in memory.** The instruction cache has 16 KiB, and what the core needs for a picture is several times that. How often pieces of code push each other out depends only on where they lie, modulo 8 KiB. A function is not all needed or all not, so `layout/cc.sh` has the compiler write assembly, and `layout/cut.py` cuts it into pieces of 64 bytes or more, each of which ends with a jump that is always taken, so that it can lie anywhere. `build.sh` writes `snes-new.order`, which puts the pieces where `layout/places.txt` wants them; `player/build.sh` takes that file by itself. `layout/train.sh` makes `layout/places.txt`: it notes which lines of code some pictures of each game need, counts the misses for each set of the cache, and takes out one piece after the other to ask what each of the 512 places would cost for it. A game that misses more counts more. The pieces of one object have to stay within 120 KiB, so only 12 of them can have the same place, and `build.sh` says how many found no room at theirs. A piece that was changed or is new only costs time. After larger changes it is worth to run it again.
 
 The data cache has the same size. The core puts its tables, the map of the memory and the state of the machine at round addresses, so they always take the same places in it. The small variables did not: each new version had them somewhere else, and by chance on the same places. That cost up to 1.2 ms in a heavy scene, and one version was slower than the one before without a reason in the code. Now `order.py` puts them all together where the others are not (from the model: 39 instead of 44 of 1,000 pictures above 16.7 ms).
 
-`places.txt` was made first from many games and then once more, beginning with those places, from the 30 scenes that are played. In these the misses of the instruction cache went from 29,800 to 21,100 a picture with the new places (from the model). What it was made from the first time: two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository, from 66 more scenes of these 40, most of them where a game loads its sounds, and from 14 scenes with the chips. It holds only names and numbers. How well it does, in misses of the instruction cache a picture, from the model; counted for issue 120, before these scenes were added:
+`places.txt` was made first from many games: two pictures at two places (from picture 1300 and from picture 2400 on) of 27 free games and of 40 commercial ones, which are not in the repository. Then it was made several times more, each time beginning with the places before, from the scenes that are played and the moments in which a game loads its sounds or was slow; the last time from 46 and 33 of them, four pictures each. The core needs 7.41 ms a picture in these 46 scenes with it; with a cache of the same size that could keep any line anywhere it would be 7.33 (from the model; 1.4 ms of both are a copy of the picture that only the tool makes). How much a moment gains that it was not made from: `Contra III` needed 20 ms a picture while it loads its sounds with the echo on, and 9 since it is one of the 33. It holds only names and numbers. What places bring to a game that they were not made from, in misses of the instruction cache a picture, from the model; counted for issue 120, with an earlier core:
 
 | | without places | in order |
 |---|--:|--:|
 | the 67 games it was made from | 24,900 | 8,000 |
 | 20 games that a trial with the other 47 had not seen | 27,000 | 10,500 |
 
-**The whole core beside the present one.** Both cores in the same 40 commercial games without an extra chip, from power-on, 3,000 pictures each with buttons pressed, 120,000 in all; the scene is not always the same in both. The model of `docs/hardware.md`, not measured on a console:
+**The whole core beside the present one.** Both cores in the same 46 commercial games, all that we have, with and without extra chips, from power-on, 2,400 pictures each with buttons pressed, 110,400 in all; the scene is not always the same in both. The model of `docs/hardware.md`, not measured on a console; on the card tried on 2026-12-30 a scene needed 0.97 to 0.98 of the model's time on the average of 14 scenes, for both cores, single ones 0.77 to 1.22:
 
-| | after issue 120 | new core | present core |
+| | tried 2026-12-30 | now | present core |
 |---|--:|--:|--:|
-| ms a picture, mean | 8.0 | 8.0 | 7.5 |
-| 99 of 100 pictures are done in, ms | 29.8 | 20.6 | 16.0 |
-| the slowest picture, ms | 64 | 51 | 25 |
-| pictures above 16.7 ms, of 1,000 | 35 | 39 | 7 |
-| half seconds that need more than half a second, of 3,960 | 130 | 137 | 14 |
+| ms a picture, mean | 6.0 | 3.2 | 6.9 |
+| 99 of 100 pictures are done in, ms | 33.8 | 8.9 | 14.7 |
+| the slowest picture, ms | 107 | 128 | 37 |
+| pictures above 16.7 ms, of 1,000 | 63 | 0.14 | 2.5 |
+| half seconds that need more than half a second, of 3,680 | 183 | 0 | 0 |
 
-A picture has 16.7 ms, and the player needs some of them. The mark of issue 37 is 14 ms. So most scenes are fast enough, and the heaviest are not. Two thirds of the pictures above 16.7 ms are in five games: `Mortal Kombat 3`, `Return of the Jedi`, `Contra III`, `F-Zero` and `Breath of Fire II`. Why:
+A picture has 16.7 ms, and the player needs some of them. The mark of issue 37 is 14 ms: 39 of the 110,400 pictures are above it now, 1,896 in the present core. No game needs more time on average than in the present core. The slowest picture is a single one before the title of `Yoshi's Island`, where the Super FX runs what the fast version leaves to the simple one.
 
-- They have HDMA in every line, and beside it the program works or sends its sounds. Then nearly all parts of the core run in every line, and a third to a half of the time are misses of the instruction cache. A cache of the same size that could keep any line anywhere would still miss 76 to 89 % as often (counted for a scene each of `F-Zero`, `Mortal Kombat 3` and `Return of the Jedi`), so other places cannot help much. Only less code would.
-- `Earthworm Jim 2` and `Donkey Kong Country` need about 30 ms for a second or two while they load their sounds. That is the same, with 512 dots a line on top in the second one.
-- `Final Fantasy III` has full screens on top of each other, with colour math. That is work with dots, not misses.
+The same games once more with 9,000 pictures each, 414,000 in all, had only two stretches in which more than a few pictures in a row took too long: `Contra III` while it loads its sounds with the echo on (20 ms), and `Secret of Mana` for two seconds (14 ms). Both came from places, and `places.txt` knows them now: 9 ms in both.
 
 **How it was checked**, on the console's processor in qemu, not on a console:
 
-- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, also in loops that allow interrupts only for a moment, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line. After each piece they note the registers and the place of the beam, so one clock too many is seen. The programs from 5001 on wait for the picture's end, those from 7001 on do that in long loops that ask 4212. The programs from 9001 on have everything at once, also what games do not do: tables of HDMA anywhere, copies to and from odd places, interlace, 50 Hz. 1,600 programs, and 1,100 with the chip of `test/chip.c`, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. The planted mistakes are all found.
+- `test/programs.sh`: small random programs for the whole core. They wait in all these loops, with and without interrupts, also in loops that allow interrupts only for a moment, multiply, divide, move blocks, change the registers that say when something happens, and have HDMA in every line, also with tables in the work RAM into which they write. After each piece they note the registers and the place of the beam, so one clock too many is seen. The programs from 5001 on wait for the picture's end, those from 7001 on do that in long loops that ask 4212. The programs from 9001 on have everything at once, also what games do not do: tables of HDMA anywhere, also in the work RAM and at the end of a memory, copies to and from odd places, ports that nobody uses, copies while the controllers are read, interlace, 50 Hz. Those from 41001 on write into the tables of HDMA while it is at work there. 1,000 programs, and 600 with the chip of `test/chip.c`, 100 pictures each: every picture, the sound, the memories and a state are the same with the fast core and the simple one. `test/mutants.sh prg-` puts 164 mistakes into the shortcuts, one at a time. 135 of them were found; 29 were not, 20 of these in 200 programs and 9 in the first 25. They show seldom, so these places are tested less well than the others.
 - `test/gate.sh`, `test/cpu_mips.sh` and `test/both.sh`, as above and below.
 - 40 commercial games, which are not in the repository, and 28 free ones ran for 1,500 pictures with buttons pressed on a computer, where the simple version before this work, the simple one now and the fast painter and sound gave the same. The fast core with the assembly, in the order of `places.txt`, ran the 40 for 100 pictures in qemu: the same. After issue 120 and after issue 140 all of this was done again.
 
@@ -246,17 +255,21 @@ They found a mistake that both versions had from the start: when a program chang
 
 ## The fast painter
 
-`ppu.c` works out each dot for itself. `painter.c` only notes that a line is due and what changes between the lines, and draws the picture in one go when it is over, or before a program changes the picture memory or the sprites. It draws tile by tile in blocks of up to 8 lines, with colours that are finished already. Many games change the scrolling, the rotation of mode 7 or the colour behind everything in each line. These have a value for each line, so the lines still are one block. With an offset for each column (modes 2 and 4) the columns are drawn by tiles, too, and with 512 dots (mode 5) each screen gets its half of the dots as tiles of their own. What else is seldom (mode 6, too many sprites) goes line by line; so does a mosaic, but lines that are the same are drawn once. The head of the file says more.
+`ppu.c` works out each dot for itself. `painter.c` only notes that a line is due and what changes between the lines, and draws the picture in one go when it is over, or before a program changes the picture memory or the sprites under lines that can be seen. It cuts the picture into blocks of up to 8 lines and draws them tile by tile, with colours that are finished already. That goes in two steps: first all blocks are planned, which gives a list of pieces for each, then the lists are drawn. So the code of each step comes into the instruction cache once for a picture and not once for a block.
 
-Three things keep it from drawing what is not needed:
+Many games change the scrolling, a window, the rotation of mode 7 or the colour behind everything in each line. These have a value for each line, so the lines still are one block. A register that nothing asks for at the moment does not end a block either: many tables of HDMA go on writing to registers of layers that are off. With an offset for each column (modes 2 and 4) the columns are drawn by tiles, too, and with 512 dots (mode 5) each screen gets its half of the dots as tiles of their own. What else is seldom (mode 6) goes line by line; so does a mosaic, but lines that are the same are drawn once. Where a line has more sprites than the console can show, only the sprites are worked out line by line. The head of the file says more.
 
-- **What is as it was is not drawn again.** Each block notes which parts of the picture memory it read (512 bytes of tiles, 64 bytes of a map), which colours it used and how many lines it had. In the next picture it stays if nothing of that changed, no sprite came or went there, and the registers that count are the same at its first line and change in the same way until its last. If only sprites moved, only the columns between the first and the last of them are drawn. In 30 scenes from the middle of 19 games a quarter of the lines stays, in a quiet fight three quarters. A picture in which all moves gains nothing and pays about 0.04 ms.
-- **What is behind something is not drawn.** The layers are looked at from front to back before the first dot is drawn. A tile behind full tiles gets no entry in the list, and a layer behind a full layer is left out. The second screen is only drawn in the columns where the colour math uses it.
+These things keep it from doing what is not needed:
+
+- **What is as it was is not drawn again.** Each block notes which parts of the picture memory it read (512 bytes of tiles, 64 bytes of a map), which colours it used and how many lines it had. In the next picture it stays if nothing of that changed, no sprite came or went there, and the registers that count are the same at its first line and change in the same way until its last. What the layers of the block do not use may change, like a window for a layer that is off, or a colour that only other tiles have. If only sprites moved, only the columns with them are drawn, in mode 7 as well. For that the sprites of up to three parts of a picture are kept, because a game with two halves of the screen has others in each. Lines with 512 dots stay, too, and one with 256 dots is made wider only once. In 30 scenes from the middle of 19 games a quarter of the lines stays, in a quiet fight three quarters. A picture in which all moves gains nothing and pays about 0.04 ms.
+- **What was read from a map stays.** For each row of tiles of a layer the painter keeps where its tiles lie, which of them are empty and which have no hole. A layer that only moves uses them again; what comes into view is added, and a row is read anew when something changed in its part of the map or in its tiles.
+- **What is behind something is not drawn.** The layers are looked at from front to back before the first dot is drawn. A tile behind full tiles is left out, and so is a layer behind a full layer. The second screen is only drawn in the columns where the colour math uses it. Edges that a window makes black, as many games have them, are not drawn at all, only filled.
+- **Two screens are only mixed where they have to be.** Both are drawn into buffers then, and the sum goes into the picture. Where only the colour behind everything takes part in the math, the second screen is drawn first, with that colour already in its own colours, and the main screen over it. Columns in which nothing is mixed are only copied. While a picture is darker than full brightness, each two dots cost three times as much as else; so two that are like the two before them are not worked out again.
 - **What is needed for each block stays in the data cache.** All of that is one structure at a round address. What is needed again and again lies where the lines that are being drawn do not push it out.
 
 **How it was checked**
 
-- `test/painter.sh`: random memory, registers and sprites, and changes between the lines, in both painters: every dot, the size of the picture and the two flags of the sprites. Four of five pictures are nearly the one before, with a few small changes, because of what is not drawn again; in many of them only sprites move. On a computer, and on the console's processor in qemu with the loops in assembly. `test/mutants.sh pnt-` puts some 140 mistakes into it, one at a time; all are found.
+- `test/painter.sh`: random memory, registers and sprites, and changes between the lines, in both painters: every dot, the size of the picture and the two flags of the sprites. Four of five pictures are nearly the one before, with a few small changes, because of what is not drawn again; in many of them only sprites move. On a computer, and on the console's processor in qemu with the loops in assembly. Before them come a few pictures made for what chance seldom shows, like one sprite too many on a line. Some of the programs do what the heaviest scenes of games do: several ports get values in every line or every few lines, mostly the same ones again, while the layers move and their maps are written at the edges. `test/mutants.sh pnt-` puts 275 mistakes into it, one at a time; all are found. Some mistakes show only once in 6,000 pictures, so after a larger change it is worth to try many, with other seeds: `test/painter.sh 300 41`.
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, ran for 1,500 pictures with buttons pressed on a computer: every picture, sound, the memories and a state are the same with both painters. For 100 pictures also in qemu, with the 65816 in assembly.
 
@@ -268,27 +281,30 @@ Three things keep it from drawing what is not needed:
 | processor, time, DMA, HDMA and registers | 8.9 | 1.1 | 14.5 | 2.1 |
 | sound (see below) | 7.0 | 1.0 | 12.7 | 2.1 |
 
-These numbers are older than the three things above. In 26 scenes from the middle of games, 20 pictures each, the painter needs 2.3 ms a picture with them and needed 4.4 before (both without the misses of the instruction cache, which depend on the order in memory). A plain picture needs 1 to 3 ms, one that mixes two screens 5 to 7. The slowest free one is `smalltext` (512 dots and interlace in every line): 15.5 ms a picture for the whole core, 25 before 512 dots were drawn by tiles.
+These numbers are older than the things above. In 26 scenes from the middle of games, 20 pictures each, the painter needed 4.4 ms a picture before them, and 2.3 when it left out what is as it was and what is behind something and had its data at round addresses. Since it plans the whole picture first, keeps the rows of the maps, gives lines values of their own in more cases and mixes less, the whole core needs 9.8 ms a picture in 46 scenes, 40 pictures each, and 10.3 before that (all of this without the misses of the instruction cache that come from the order in memory). Most of it was won where HDMA writes several registers in every line: 16.9 ms before, 9.2 now, in the heaviest scene of that kind. Where three layers shine through each other it is little, 0.8 of 23 ms: there the dots themselves are the work. A plain picture needs 1 to 3 ms, one that mixes two screens up to 5. The slowest free one is `smalltext` (512 dots and interlace in every line): 15.5 ms a picture for the whole core, 25 before 512 dots were drawn by tiles.
 
 ## The fast sound
 
 `apu.c` does one cycle after the other, and stops in the middle of an instruction each time the 65816 looks at a port. `sound.c` does as much as it can in one go, mostly once a picture. The head of the file says more.
 
-- **The SPC700** runs ahead of the 65816 in whole instructions, up to the end of the picture, until it wants to know what the 65816 has written to a port. What it writes itself carries the cycle in which the 65816 may see it. A loop that only waits is skipped. While a port surely stays the same, the 65816 gets its answer at once.
-- **The sound chip** comes behind, mostly when the picture is over, and does up to 128 samples at once, one voice after the other. What the SPC700 writes to its registers waits until the chip is there, with the cycle from which on it counts: there is a list for each voice, one for the notes that begin and end, and one for the rest, so that a new note of one voice does not stop the others. When the SPC700 writes over a sample that was not played yet, the old byte is noted with its cycle. Only when it reads what the echo has written, or changes where the echo lies, the chip has to come at once.
-- **Asking the chip.** Some programs ask in a loop whether a voice has ended. For this the chip does whole samples, and what the voices would do in the one that has begun is worked out only to see it.
+- **The SPC700** runs ahead of the 65816 in whole instructions, up to the end of the picture, until it wants to know what the 65816 has written to a port. What it writes itself carries the cycle in which the 65816 may see it, and what the 65816 writes the one from which on the SPC700 can read it: so a write does not wake anybody. A loop that only waits is skipped. While a port surely stays the same, the 65816 gets its answer at once.
+- **While sounds are loaded** the two answer each other more than a thousand times in a picture. Then not the work counts, but how much code a turn needs, because the 65816 pushes it out of the cache in between. So what the 65816 asks and tells the SPC700 is in assembly beside it, and a turn of both hardly needs any C. For each byte it has to say in which cycle of the SPC700 it was written; for that it multiplies, because a division takes this processor some thirty cycles.
+- **The sound chip** comes behind, mostly when the picture is over, and does up to 128 samples at once, one voice after the other. What the SPC700 writes to its registers waits until the chip is there, with the cycle from which on it counts: there is a list for each voice, one for the notes that begin and end, and one for the rest, so that a new note of one voice does not stop the others. When the SPC700 writes over a sample that was not played yet, the old byte is noted with its cycle. Only when it changes where the echo lies, or reads or writes a place that the echo gets to in this time, the chip has to come at once; a program that clears the whole buffer is mostly somewhere else. What a voice may still read is marked, block by block up to the end of its sample and not further. So a game that keeps the memory of the echo right behind its samples does not lose the 128 samples at once; and where the echo does write into a sample, the chip stops only right before the voice needs that block.
+- **Asking the chip.** Most programs ask whether a voice has ended, or how loud it is, some of them in a loop. The chip need not come for that: where the voices will be by then, and their envelopes, is soon worked out without a sample, from the place where the chip still is and from what waits in the lists. The answer also says how long it stays the same, so that a loop gets it at once. The chip comes only when a note begins or ends in between, or when one voice shakes another. What a voice gave last (OUTX) does need its samples: then the chip does the whole ones, and in the one that has begun the voice goes on only to see it.
 - **Timers** are counted when one of them is due.
-- **In assembly** are the SPC700 (`spc_mips.S`: small, because each line of code has to come into the cache again in each picture; what is rare in it goes through `spc.h`), the loop that adds a voice to the sum, both sides at once, and echo and volume. In a voice no sum of four samples and in the sum no voice can turn over most of the time; where they could, another loop looks at each sample. The echo filter keeps the sums for the next samples in registers, so it needs none of the old ones.
+- **In assembly** are the SPC700 and its ports (`spc_mips.S`: small, because each line of code has to come into the cache again in each picture; what is rare in it goes through `spc.h`), the loop that adds a voice to the sum, both sides at once, and echo and volume. An echo that nothing goes into and that is empty costs next to nothing: many games leave it on and never use it. In a voice no sum of four samples and in the sum no voice can turn over most of the time; where they could, another loop looks at each sample. The echo filter keeps the sums for the next samples in registers, so it needs none of the old ones.
 - What these loops work with is one block of 8 KiB, one way of the data cache.
 
 **How it was checked**
 
-- `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the version of issue 97, and more than 150,000 with the one of issue 120. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often. It also looks whether everything the sound chip reads was marked before, so that a write there would have been noticed: that found a third mistake, which no sound had shown.
-- `test/mutants.sh snd-`: 129 planted mistakes, 22 of them in the assembly, are all found.
+- `test/both.sh`: programs, samples and settings of the chip made up at random, and a 65816 that reads and writes the ports at any time: what it reads, every sample, all memory and registers. On a computer and on the console's processor in qemu. More than 700,000 such programs gave the same with the version of issue 97, more than 150,000 with the one of issue 120, and more than 300,000 with the present one. Before that, the long runs had found two mistakes that only one program in 15,000 and one in 200,000 showed; the test now makes such cases more often. It also looks whether everything the sound chip reads was marked before, so that a write there would have been noticed: that found a third mistake, which no sound had shown.
+- `test/mutants.sh snd-`: 222 planted mistakes, 44 of them in the assembly, are all found.
 - `test/gate.sh`, as above.
 - 40 commercial games without an extra chip, which are not in the repository, as above: 1,500 pictures on a computer, 100 in qemu with all fast parts: the same.
 
 **What it costs** is in the table above, but from before the last changes. In 26 scenes of play of 16 games the sound needed 2.4 ms a picture then and 1.2 now (0.5 to 2.1): 340,000 instructions instead of 680,000, and 2,100 misses of the instruction cache instead of 5,300. A quarter of it is the SPC700, about 29 instructions for each of its own, and nearly a half the voices.
+
+Two games were far slower than that for a moment, because their programs fill the memory of the echo while it is on, and each byte woke the sound chip. Ten pictures of `Killer Instinct` needed 38 ms each for that reason, and now 5.5; eight of `Final Fantasy Mystic Quest` 12, and now 5 (all from the model). Of 46 games, 2,400 pictures each from power on, no other one did this.
 
 **Heard on a console** in ten games: no clicks, voices and music right, but duller than the present core. Between two samples the description rounds with a curve, as the real chip does; the present core draws straight lines. In six scenes most tones from 2 to 11 kHz come out 0.5 to 8 dB weaker because of that (worked out on a computer). In games that are too slow the sound has holes.
 
@@ -297,10 +313,11 @@ These numbers are older than the three things above. In 26 scenes from the middl
 A chip in the cartridge is one file in `chips/`, connected only through `chip.h`, which says what it has to keep to. In short:
 
 - **On the bus:** for every 8 KiB the chip says whether there is plain memory (`place()`), or whether it wants to be asked for each byte (`read()`, `write()`). Processor, DMA and HDMA all go the same way. What the processor finds at an address can change at any time, also under the running program.
-- **Time:** the chip is behind most of the time, and catches up when somebody looks at it, at the end of a picture, and at one clock that it can name in advance (`snes_chip_at()`). How often it is asked must make no difference. So the 65816 in assembly keeps running in long stretches, and the chip runs in long stretches, too. When a program only waits for the chip, the chip says for how long it will answer the same (`silent()`), and those rounds are left out.
+- **Time:** the chip is behind most of the time, and catches up when somebody looks at it, at the end of a picture, and at one clock that it can name in advance (`snes_chip_at()`). How often it is asked must make no difference. So the 65816 in assembly keeps running in long stretches, and the chip runs in long stretches, too. When a program only waits for the chip, the chip says for how long it will answer the same (`silent()`), and those rounds are left out. A chip that does nothing at the moment can take what is written to it at once, without a stop of the machine (`at_rest()`).
 - **Taking the program away:** a chip that does this many times in a picture has up to four ready maps (`snes_map_view()`); a change is then only another pointer.
-- **Interrupts:** a line that the chip holds (`sn.chip_irq`), and vectors of its own.
-- **DMA:** a chip can give other bytes for a copy than those in the memory.
+- **Interrupts:** a line that the chip holds (`sn.chip_irq`), and vectors of its own. A chip can say that its next moment brings no interrupt (`asks()`): then the program is not stopped for it.
+- **DMA:** a chip can give other bytes for a copy than those in the memory (`dma()`). One that never does so where `place()` gave memory says that (`as_placed`), and copies from the ROM go as without a chip.
+- **At rest:** while a chip waits for the program, it can say that its memory stays as it is until somebody writes (`still()`). Then a block that the program moves from there goes at once, and so do copies while the controllers are read. And it can take what the program writes to its registers without a clock (`at_rest()`), if it makes no difference when that comes.
 - **States and saves:** one struct in `sn.chip`, memory with a battery in `sn.sram`, a clock with a battery behind it in the save file.
 
 A game without a chip pays for this only where the core is slow already. A second 65816 can use the assembly with a block of registers and a map of its own: `cpu_raw.h`.
@@ -312,23 +329,23 @@ A game without a chip pays for this only where the core is slow already. A secon
 The SA-1 is a second 65816 in the cartridge, up to four times as fast as the one of the console, with 2 KiB of memory of its own, arithmetic, a timer, a reader of bits and two ways to turn pictures into tiles while they are copied. About 35 games have it. `chips/sa1.c` runs it with the same C version of the processor as the console's, `chips/sa1_mips.h` with the same assembly. The head of `sa1.c` says what the descriptions leave open.
 
 - **Time.** What the chip does can be seen by the console only every 512 clocks, about three times in a line, and for a while after the console has written to it every 64 clocks. Super Mario RPG needs that: it gives the chip a command and looks 18 cycles later whether it is done. With 512 clocks it mostly still found the answer to the command before, and the room behind a battle came back as a heap of wrong tiles. The chip's interrupt for the console comes only every 2048 clocks, a line and a half, or when the console writes to the chip. So it does not matter who asks how often, and both can run in long stretches.
-- **Waiting.** In most games one of the two waits for the other. When the console waits, the chip runs ahead until something changes that the console looks at. When the chip waits, its rounds are counted, not done.
+- **Waiting.** In most games one of the two waits for the other. When the console waits, the chip runs ahead until something changes that the console looks at; it does not even leave the assembly in between. When the chip waits, its rounds are counted, not done, and only when somebody asks how far it is: until the console writes to the one place that the chip looks at, or to a register, the console uses the memory as if there were no chip.
 
-**What it costs**, the first 3,000 pictures of Super Mario RPG from power on, without buttons; from the model, not measured on a console; ms a picture:
+**What it costs**, the first 3,000 pictures of Super Mario RPG from power on, without buttons; from the model, not measured on a console, with about 1.4 ms of the test program itself; ms a picture:
 
 | | mean | median | above 16.7 |
 |---|--:|--:|--:|
-| this core | 11.1 | 10.2 | 17% of the pictures |
-| this core before the waits with HDMA in every line were made shorter (issue 151) | 12.7 | 9.6 | 22% |
-| present core | 11.2 | 11.7 | 9% |
+| this core | 8.3 | 7.6 | 4% of the pictures |
+| this core before the chip's part was made shorter | 9.9 | 9.0 | 13% |
+| present core | 11.8 | 12.3 | 7% |
 
-The slow pictures are one long scene of the story, 15 to 23 ms here and 10 to 18 in the present core: the console does HDMA in every line there and asks the chip in between. So this game is not fast enough yet. And the model is too kind to this core: on a console the first 1,800 pictures took 10.0 ms here, before issue 151, and 8.2 in the present core (issue 128).
+The slow pictures are one long scene of the story, 11 to 22 ms here and up to 24 in the present core: the console does HDMA in every line there and asks the chip in between. The model is too kind to this core, though: on a console the first 1,800 pictures took 10.0 ms here, before issue 151, and 8.2 in the present core (issue 128).
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
-- `test/sa1.c`: 2,537 checks. 1,806 of them ask whether running ahead gives the same as not running ahead; the others are what the descriptions say, among them the speeds that they name, 10.74 MHz in the ROM and 5.37 in the battery memory, with 7% to spare.
+- `test/sa1.c`: 2,541 checks. 1,806 of them ask whether running ahead gives the same as not running ahead; the others are what the descriptions say, among them the speeds that they name, 10.74 MHz in the ROM and 5.37 in the battery memory, with 7% to spare.
 - `test/sa1.sh`: random programs for both processors at once, which wait for each other, send interrupts, copy, calculate, move ROM and memory around, and ask the chip and the sound processor in turn: 600 of them, 100 pictures each, with a state that is loaded in the middle, and 20 more from another one, are the same in the fast core and the simple one. They found three mistakes. Reading the chip against the descriptions two more times found nine others, among them an interrupt that came one instruction too early, with which a game could have waited for ever; the tests reach all of them now. None of this found the steps that were too long, as both versions had them: a fight in Super Mario RPG did.
-- `test/sa1_mutants.sh`: 232 planted mistakes are all found.
+- `test/sa1_mutants.sh`: 255 of 262 planted mistakes are found. The other 7 are in what only the fast core does (`fast-chip-wait-for-one-byte`, `fast-window-only-below` and the like); 60 to 300 random programs each did not show them.
 - Our own programs for the SA-1 (issue 126) beside the present core, 300 pictures with `test/rows.sh` and 1,000 before that: `c-sa1-1` and the four `sa1lock` show the same row of pictures. In `sa1idle` the colours go on changing, as they should. In `c-sa1b-1` some dots of sprites differ where a line has about 34 tiles of sprites or more; the same scene without the chip, `c-battle1`, differs there, too, so that is not the chip.
 - Super Mario RPG, which is not in the repository: 3,000 pictures from power on, 2,500 with buttons pressed and 900 from each of three states in and after fights are the same with the fast core and the simple one, with the sound, the memories and a state.
 
@@ -393,30 +410,37 @@ The Super FX is a processor of its own that also draws dots. Its programs are in
 
 **Time.** A job of the chip takes as long as in the descriptions, while the 65816 goes on beside it. To the core this is work in one piece: the chip runs ahead of the 65816, for about 64 lines (at most 112, in a program that hardly ever jumps), and then waits until the machine has come to the same clock. In between nobody can see what it did: the 65816 has neither memory while the chip runs, and only asks whether it is done. If the 65816 takes a memory away in the middle of the work, which Star Fox does in every picture, the chip begins as much later again as it was ahead.
 
-**The fast version.** `chips/fx_fast.h` makes 16 bytes of the program ready at a time and keeps that, up to 64 KiB of programs. For that it takes 1.5 MiB of memory, only when the cartridge has the chip; if there is no room, the simple version does everything. It is not in a state. `chips/fx_mips.S` is the loop over it, in assembly. No code is made at run time. What is rare is left to the simple version, which stays the judge.
+**The fast version** makes code of the console's processor out of the programs of the chip, while they run. `chips/fx_mips.h` does that, and says how; `chips/fx_mips.S` has what this code needs again and again: a line for the cache of the chip, memory, dots. Code is made for a place when somebody comes there for the first time, and stays: up to 240 KiB, then all of it is thrown away and made anew. The registers of the chip stay in registers of the console, flags are worked out only when somebody asks for them, and clocks are added in one sum for several instructions. Two loops of two and four instructions are known, because games run them ten thousand times in a picture: the one that clears memory, and the one that fills a surface with dots; many rounds of them are done at once. It takes 0.3 MiB of memory, and with such a cartridge up to 1 MiB more; if that is not there, the simple version does everything. Nothing of this is in a state. What is rare is left to the simple version, which stays the judge.
 
-What it costs, from the model, not measured on a console; ms a picture, mean of 30 pictures, with buttons pressed (`test/cost.py --frames 60`):
+The 65816 has less to do with the chip, too: it writes the registers of a chip that rests without stopping for it (`at_rest()` in `chip.h`), and Yoshi's Island does that more than a hundred times in a picture.
 
-| | the chip | all fast parts together |
+What it costs, from the model, not measured on a console; ms a picture, mean of 40 pictures in places of real play, with buttons pressed. "All" is the whole core, with what the place of the code in memory costs:
+
+| | the chip | all |
 |---|--:|--:|
-| Star Fox, first flight (from picture 4500) | 4.5, 19.6 with the simple version | 19.8 |
-| Star Fox, the tunnel at the start (from 2500) | 5.9 | 18.9 |
-| Star Fox, black screen while a level loads (from 3500) | 2.7 | 19.7 |
-| Star Fox, the map (from 1500) | 4.2 | 11.6 |
-| Star Fox, choice of the buttons (from 800) | 2.1 | 13.8 |
-| Yoshi's Island, first level (from 4500) | 4.8, 11.4 with the simple version | 21.1 |
-| Yoshi's Island, a sign in the first level (from 3500) | 2.2 | 16.7 |
-| Yoshi's Island, story, 3 places (from 800, 1500, 2500) | 4.2 to 6.0 | 19.7 to 23.1 |
+| Star Fox, flight in the first level | 2.2 | 8.3 |
+| between its tall buildings | 2.7 | 8.8 |
+| the end of the first level | 2.4 | 8.4 |
+| ships in space | 2.6 | 7.8 |
+| Yoshi's Island, first level | 2.1 | 10.4 |
+| its cave, two places | 2.3, 2.4 | 11.1, 12.5 |
+| levels 2-1 and 5-1, a fort | 1.2 to 1.5 | 8.9 to 9.7 |
+| level 1-7 | 2.2 | 12.3 |
+| level 4-1 and one in a jungle | 2.1, 1.9 | 10.3, 10.6 |
+| choice of the level, story | 0.6 to 0.7 | 5.0 to 7.0 |
 
-**So both games are too slow still**: eight of the ten are above the mark of 14 ms, and seven of them above the 16.7 ms that a picture has. The present core needs about 10 ms in the flight and 8 to 9 in the level ([docs/snes-lessons.md](../../docs/snes-lessons.md)). The chip is the smaller part of it. In Yoshi's Island the 65816 takes 6 to 10 ms, with HDMA in every line.
+So all of these places are below 14 ms in the mean now. Single pictures of Star Fox still take more, up to 23. In both games the chip is the smaller part of the time.
+
+New code costs time once. The model counts the work of making it, about 2 ms in the first picture of a new place and less soon after, but not the calls to the system that tell the instruction cache of it: 700 to 1,000 in such a first picture, about 5 in one after that. Nobody has measured them on a console.
 
 **How it was checked**, on a computer and on the console's processor in qemu, not on a console:
 
-- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written and memories taken away in between: all registers, flags, memories and clocks are the same. The last runs had 16,000 programs on a computer and 16,000 on the console's processor. The same test asks both versions nearly 300 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. And 27 small programs without an end, 25 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle.
-- The 58 programs for this chip in [PeterLemon/SNES](https://github.com/PeterLemon/SNES), only on a computer, in both C versions. 54 draw the picture that comes with them, as they are; for the other four `test/fx.py` says what it changes, and why.
+- `test/fx.sh`: random programs for the chip in the simple and the fast version, in pieces of any length, with ports read and written, states loaded and memories taken away in between: all registers, flags, memories and clocks are the same. A part of it runs with little room for the made code and with short slices, so that this code is thrown away again and again. The last runs had 24,000 programs on the console's processor, half of them in that way, and 3,000 on a computer. The same test asks both versions 322 questions, with answers that were worked out by hand from the descriptions: how long instructions take at both speeds, what the ports say, where the memories lie, the moment of an interrupt. Then there are 30 small programs without an end, 28 of them cut into pieces of every length between two and three lines, for what happens only at one certain cycle, and states in which one byte is wrong. And no instruction may be made that the console lacks, or run before the instruction cache was told of it.
+- The 58 programs for this chip in [PeterLemon/SNES](https://github.com/PeterLemon/SNES), in the simple version on a computer and in the fast one on the console's processor. 54 draw the picture that comes with them, as they are; for the other four `test/fx.py` says what it changes, and why.
 - `test/rows.sh`: the eight of our own programs for the chip that every core must show. The chip draws the same as in the present core in all of them, also in 1,000 pictures; in `c-poly1`, `c-poly2` and `c-spin2` nine pictures differ, only in dots of sprites (issue 144).
-- `test/fx_mutants.sh`: 164 planted mistakes are all found.
-- Both games, which are not in the repository, with buttons pressed: 4,600 pictures with the fast core on the console's processor and with the simple one on a computer. Every picture, the sound, the memories and a state are the same.
+- `test/fx_mutants.sh`: 260 planted mistakes are found but for one, `fxf-merge-zero`, which 300 programs did not show.
+- Both games, which are not in the repository, with buttons pressed: 28,900 pictures from power on, in four runs, with the fast core on the console's processor and with the simple one on a computer. Every picture, the sound, the memories and a state are the same.
+- Beside an earlier version, whose clock could be some cycles off when it called the chip: in Star Fox a state that is saved while the chip works can differ in how far the chip has run ahead (75 of 10,680 pictures from power on). No picture and no sound differs, and after one or two pictures the state is the same again. Each version loads the states of the other.
 
 **Beside the present core**, from power on, 300 pictures: in Star Fox 105 pictures differ, in Yoshi's Island 14, because scenes begin at other moments: in the present core a job of the chip takes no time. The music of Star Fox begins later for the same reason, and is as loud as there (within 1 dB); over all 300 pictures `test/gate.sh` calls it 5.3 dB quieter. At the end 2,127 bytes of the picture memory differ in Star Fox, and in both games some of the memory that the chip works in. The battery memory is as big as there.
 
@@ -445,7 +469,7 @@ The top of each file lists what the descriptions leave open or say in two ways, 
 
 - Each chip over the bus, as a program would use it: about 18,900 checks. The packed pictures come from `sdd1_pack.py` and `spc7110_pack.py`. Those two were written from the descriptions alone, without a look at the C code, so a mistake in reading a description would have to be made twice. The packer for the SPC7110 also gives, byte for byte, the example that Fullsnes prints in all three modes; the example itself is not in this repository. The dates come from Python's calendar.
 - Four small programs that use the chips in every picture: 200 pictures, the sound, the memories and a state are the same on a computer and with the fast core on the console's processor in qemu.
-- `test/rare_mutants.sh`: 144 small mistakes in the four chips; the checks find each of them.
+- `test/rare_mutants.sh`: 145 small mistakes in the four chips; the checks find each of them.
 
 **What it costs**, from the model in `docs/hardware.md`, not measured on a console, with made-up tiles: for each KiB 0.35 to 0.45 ms with the S-DD1 and 0.5 to 0.75 ms with the SPC7110; data that hardly packs take up to twice as long. A DMA moves 6.0 KiB at most in a normal pause between two pictures at 60 Hz, so that is 2 to 4.5 ms a picture, 7 at worst. At 50 Hz, or while a game loads with a dark screen, more can be moved. If a game has the SPC7110 leave out many bytes at the beginning, they are unpacked at once when it starts: 30 to 70 ms for 64 KiB. No game is known to do that.
 

@@ -792,6 +792,37 @@ static void test_timer(void)
 	}
 }
 
+/* the chip counts the time that has passed for its timer now and then only: what is not counted yet belongs to the time before
+   2211, and before a state that is loaded */
+static void test_timer_late(void)
+{
+	static const uint8_t code[] = {		/* 222a = ff, 2210 = 0, wait for 30 lines, 2211, 0710 = line, 0711 = 5a, forever */
+		0xa9, 0xff, 0x8d, 0x2a, 0x22, 0x9c, 0x10, 0x22, 0xa0, 0x10, 0xca, 0xd0, 0xfd, 0x88, 0xd0, 0xfa, 0x9c, 0x11, 0x22,
+		0xad, 0x02, 0x23, 0xad, 0x04, 0x23, 0x8d, 0x10, 0x07, 0xa9, 0x5a, 0x8d, 0x11, 0x07, 0x80, 0xfe
+	};
+	static uint8_t was[CHIP_MOST];
+	unsigned line;
+
+	begin_program(code, sizeof(code));
+	bus_write(0x2200, 0);
+	sn.clock += 1364 * 40;			/* the console looks at nothing until then */
+	line = bus_read(0x3710);
+	is("2211 after 30 lines: they are over", bus_read(0x3711), 0x5a);
+	is("2211 after 30 lines: the timer begins with line 0", line, 0);
+
+	begin();
+	cw8(0x2210, 0);
+	cw8(0x2211, 0);
+	chip->run(sn.clock);
+	memcpy(was, sn.chip, sizeof(was));
+	sn.clock += 1364 * 30;
+	bus_read(0x3710);
+	memcpy(sn.chip, was, sizeof(was));
+	sn.clock -= 1364 * 30;
+	chip->loaded();
+	c16(0x2302);
+	is("a state: the timer does not count the lines after it", c16(0x2304) <= 2, 1);
+}
 /* clocks from the beginning of the timer to its first interrupt, and from there to the nth one after it */
 static uint32_t first, later;
 static int pal;
@@ -1080,6 +1111,12 @@ static void test_foreign(void)
 	is("or from the future", chip->fits(sn.chip), 1);
 }
 
+/* the machine as it is now; the chip may have put off some of its own time, but run() settles that */
+static void keep(uint8_t *to)
+{
+	chip->run(sn.clock);
+	memcpy(to, &sn, sizeof(sn));
+}
 /* it must make no difference how often it is told to run, and a state must hold everything */
 static void test_often(void)
 {
@@ -1097,7 +1134,7 @@ static void test_often(void)
 	bus_write(0x2200, 0x20);
 	w16(0x2203, 0x8380);
 	bus_write(0x2200, 0);
-	memcpy(before, &sn, sizeof(sn));
+	keep(before);
 	until = sn.clock + 300000;
 	chip->run(until);
 	memcpy(once, sn.chip, sizeof(once));
@@ -1164,14 +1201,20 @@ static const uint8_t slowly[] = {	/* 8400: it counts and writes, then says so in
 	0x80, 0xd9,			/* bra 8407 */
 };
 static uint32_t seen;			/* what HDMA wrote, each time */
-static unsigned longer;		/* answers that were more than what was asked */
-static void watched_cycle(void)
+static unsigned longer, broken;	/* answers that were more than what was asked; and it was over before that */
+static void one_cycle(void)
 {
 	cycle(6);
+	while (bus_wanted())		/* HDMA comes between two instructions */
+		others(6);
+}
+static void watched_cycle(void)
+{
+	one_cycle();
 	sn.frame_done = 0;		/* as if the next picture began */
 	seen = seen * 31 + sn.reg[0x26];
 }
-static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
+static uint32_t lesser(uint32_t a, uint32_t b) { return a < b ? a : b; }
 /* so long nothing but the chip does something: until HDMA, the blank, or the end of the picture */
 static uint32_t nothing_else(void)
 {
@@ -1186,23 +1229,34 @@ static uint32_t nothing_else(void)
 /* waits until one of these bytes is another one (2), the interrupt comes (1), or for so long (0) */
 static int waited(uint32_t clocks, unsigned by, const chip_byte_t *these, unsigned n)
 {
-	uint32_t until = sn.clock + clocks;
+	uint32_t until = sn.clock + clocks, end = 0;
+	int said = 0;
 
 	while ((int32_t)(until - sn.clock) > 0) {
-		uint32_t from = sn.clock, most = least(least(by, until - from), nothing_else()), left = 0;
+		uint32_t from = sn.clock, most = lesser(lesser(by, until - from), nothing_else()), left = 0;
 
 		if (most) {
 			left = chip->silent(these, n, most);
-			longer += left > most;
+			if (left > most) {		/* not before that, if nothing else happens */
+				longer++;
+				broken += said && (int32_t)(from + left - end) < 0;
+				said = 1;
+				end = from + left;
+				left = most;
+			}
 		}
 		do {
 			watched_cycle();
-			if (sn.chip_irq)
+			if (sn.chip_irq) {
+				broken += said && (int32_t)(sn.clock - end) < 0;
 				return 1;
+			}
 		} while (sn.clock - from < left);
 		for (unsigned i = 0; i < n; i++)
-			if (chip->read(these[i].a) != these[i].is)
+			if (chip->read(these[i].a) != these[i].is) {
+				broken += said && (int32_t)(sn.clock - end) < 0;
 				return 2;
+			}
 	}
 	return 0;
 }
@@ -1241,10 +1295,10 @@ static void test_silent(void)
 			bus_write(0x420c, 4);
 		}
 		while (sn.v != line[k & 3])
-			cycle(6);
+			one_cycle();
 		bus_write(0x2200, 0);
 		sn.frame_done = 0;
-		memcpy(before, &sn, sizeof(sn));
+		keep(before);
 		for (unsigned i = 0; i < 5; i++) {
 			memcpy(&sn, before, sizeof(sn));
 			if (chip->loaded)
@@ -1274,7 +1328,8 @@ static void test_silent(void)
 			}
 		}
 	}
-	is("answers that were too long", longer, 0);
+	is("answers for longer than was asked", longer != 0, 1);
+	is("and it was over before", broken, 0);
 	is("waits that go on, that end with an interrupt, or with a byte", ends[0] && ends[1] && ends[2], 1);
 	/* HDMA that changes what else a program looks at: the chip may not go further than it was asked for */
 	for (unsigned k = 0; k < 4; k++) {
@@ -1294,12 +1349,13 @@ static void test_silent(void)
 		bus_write(0x420c, 4);
 		sn.frame_done = 0;
 		until = sn.clock + 3000;
-		memcpy(before, &sn, sizeof(sn));
+		keep(before);
 		chip->run(until);
 		memcpy(once, sn.chip, CHIP_MOST);
 		memcpy(&sn, before, sizeof(sn));
 		chip->loaded();
 		is("an answer", chip->silent(&at, 1, 3000), 3000);
+		chip->run(sn.clock);
 		is(k ? "not further than asked for" : "further than asked for", memcmp(once, sn.chip, CHIP_MOST) != 0, !k);
 	}
 	begin();
@@ -1897,13 +1953,14 @@ static void test_not_further(void)
 		sn.hdmaen = 4;
 		sn.frame_done = 0;
 		until = sn.clock + 3000;
-		memcpy(before, &sn, sizeof(sn));
+		keep(before);
 		chip->run(until);
 		memcpy(once, sn.chip, CHIP_MOST);
 		memcpy(&sn, before, sizeof(sn));
 		chip->loaded();
 		got = chip->silent(&at, 1, 3000);
 		is("nothing changes for so long", got, 3000);
+		chip->run(sn.clock);
 		is(t[k].what, memcmp(once, sn.chip, CHIP_MOST) != 0, k >= 6);
 		sn.hdmaen = 0;
 	}
@@ -1920,7 +1977,7 @@ static void test_not_further(void)
 			cycle(6);
 		bus_write(0x2200, 0);
 		sn.frame_done = 0;
-		memcpy(before, &sn, sizeof(sn));
+		keep(before);
 		got = chip->silent(&at, 1, 20000);
 		memcpy(&sn, before, sizeof(sn));
 		chip->loaded();
@@ -1968,12 +2025,13 @@ static void test_not_further(void)
 		sn.hdmaen = 4;
 		sn.frame_done = 0;
 		until = sn.clock + 3000;
-		memcpy(before, &sn, sizeof(sn));
+		keep(before);
 		chip->run(until);
 		memcpy(once, sn.chip, CHIP_MOST);
 		memcpy(&sn, before, sizeof(sn));
 		chip->loaded();
 		is("nothing changes for 3000 clocks", chip->silent(&at, 1, 3000), 3000);
+		chip->run(sn.clock);
 		is(t[k].what, memcmp(once, sn.chip, CHIP_MOST) != 0, t[k].further);
 		sn.hdmaen = 0;
 	}
@@ -1997,7 +2055,7 @@ static void test_not_further(void)
 			cycle(6);
 		sn.frame_done = 0;
 		is("two bytes that stay", chip->silent(t[0].these, 2, 3000), 3000);
-		is(t[k].what, chip->silent(t[k].these, t[k].n, 2000) == 2000, t[k].may);
+		is(t[k].what, chip->silent(t[k].these, t[k].n, 2000) >= 2000, t[k].may);
 	}
 	begin();
 	cw8(0x2230, 0xb0);
@@ -2238,6 +2296,7 @@ int main(void)
 	test_math();
 	test_bits();
 	test_timer();
+	test_timer_late();
 	test_periods();
 	test_dma();
 	test_tiles();

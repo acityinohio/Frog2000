@@ -63,7 +63,8 @@ static int irq_waits(void) { return sn.irq_flag | sn.chip_irq; }
 
 static uint8_t chip_asked;		/* the chip has asked for an interrupt or for time, or has changed the map */
 
-static void cpu_map(uint32_t first, uint32_t last), cpu_clocks(void), cpu_view(unsigned n);
+static void cpu_map(uint32_t first, uint32_t last), cpu_clocks(void), cpu_view(unsigned n), cpu_new(void), cpu_writes(uint32_t a, uint8_t v);
+static void hdma_moved(void);
 static void clocks_of_pages(void)
 {
 	/* the upper half of the banks from 80 on, and the banks from C0 on, can be fast */
@@ -85,6 +86,7 @@ static void map_pages(uint32_t first, uint32_t last)
 void snes_map(void)
 {
 	memset(view_made, 0, sizeof(view_made));
+	cpu_new();
 	map_pages(0, 2047);
 	clocks_of_pages();
 	cpu_map(0, 2047);
@@ -92,6 +94,7 @@ void snes_map(void)
 void snes_map_view(unsigned n)
 {
 	chip_asked = 1;
+	hdma_moved();
 	view = &views[n];
 	cpu_view(n);
 	if (!view_made[n]) {
@@ -103,6 +106,7 @@ void snes_map_view(unsigned n)
 void snes_map_part(uint32_t first, uint32_t last)
 {
 	chip_asked = 1;
+	hdma_moved();
 	memset(view_made, 0, sizeof(view_made));
 	map_pages(first >> 13, last >> 13);
 	cpu_map(first >> 13, last >> 13);
@@ -152,8 +156,9 @@ unsigned snes_dot(void)		/* two dots of a line take 6 clocks, all others 4 */
 
 static unsigned hdma_active(void) { return sn.hdmaen & ~sn.hdma_over; }	/* a bit for each channel that is not over for this picture */
 
-/* Up to the end of line "calm", and from line 1 on, nothing happens but what happens in every line: the pause for the memory,
- * the line is drawn, HDMA.  0: not known.  Whatever changes it calls changed(): a new picture, 2133, 4200, 4207-A, a chip */
+/* Up to the end of line "calm", and from line 1 or the second one of the blank on, nothing happens but what happens in every
+ * line: the pause for the memory, the line is drawn, HDMA.  And what a chip has asked for, which pass_calm() knows, too.
+ * 0: not known.  Whatever changes it calls changed(): a new picture, 2133, 4200, 4207-A */
 static int calm;
 static int32_t behind;			/* while something happens: sn.h has still to go so far until it is where sn.clock is */
 static inline int calm_now(void) { return sn.v && sn.v <= calm; }
@@ -162,53 +167,58 @@ static FAR void calm_lines(void)
 	int last = (int)vblank_line() - 1;
 
 	calm = 0;
-	if (!FAST || sn.vblank | sn.joy_busy | sn.frame_done)	/* it can be done, and a long DMA goes on */
+	if (!FAST || sn.joy_busy | sn.frame_done)	/* it can be done, and a long DMA goes on */
 		return;
+	if (sn.vblank) {
+		if (sn.v <= last + 1 || sn.v == 240)	/* that line can be a shorter one */
+			return;
+		last = sn.v < 240 ? 239 : (int)last_line() - 1;
+	}
 	if (sn.irq_h >= 0) {
 		if (!(sn.nmitimen & 0x20))
 			return;
 		if (sn.vtime + (sn.irq_h > 1350) >= sn.v && sn.vtime <= last)	/* so late in a line it can be the next one: see happens() */
 			last = sn.vtime - 1;
 	}
-	if (sn.chip_waits) {
-		int32_t in = (int32_t)(sn.chip_at - sn.clock) + behind + sn.h;
-
-		if (in < 2 * 1364)
-			return;
-		if (in < 256 * 1364 && in / 1364 - 1 + sn.v < last)
-			last = in / 1364 - 1 + sn.v;
-	}
 	calm = last;
 }
 
 /* The next clock of this line at which something happens.  Whatever changes what is asked here calls it again, or changed():
- * a new line, 420C. */
+ * a new line, 420C.  The fast version can find an earlier one here, and then nothing happens at it; at the end of a picture it
+ * is the right one */
 static inline int32_t sooner(int32_t t, int32_t at) { return at > sn.h && at < t ? at : t; }
-static void plan_calm(void) { sn.next = sn.h < H_DRAW ? H_DRAW : sn.h < sn.refresh ? sn.refresh : sn.h < H_HDMA && sn.hdmaen ? H_HDMA : 1364; }
+/* of a calm line, behind clock h, without the chip, and without what can come later: owe() */
+static inline int32_t usual(int32_t h)
+{
+	return h < sn.refresh ? sn.refresh : h < H_HDMA && !sn.vblank && hdma_active() ? H_HDMA : 1364;
+}
+static void plan_chip(void)
+{
+	int32_t in = (int32_t)(sn.chip_at - sn.clock) + behind;
+
+	sn.next = sooner(sn.next, sn.h + (in < 1 ? 1 : in > 4000 ? 4000 : in));
+}
 static FAR void plan(void)
 {
 	int32_t t;
 
-	if (calm_now()) {
-		plan_calm();
-		return;
+	if (calm_now())
+		t = usual(sn.h);
+	else {
+		t = sooner(line_clocks(), sn.refresh);
+		if (sn.irq_h >= 0)
+			t = sooner(sooner(t, sn.irq_h), sn.irq_h - line_clocks());
+		if (!sn.vblank) {
+			t = sooner(t, sn.v ? H_DRAW : H_HDMA_INIT);
+			if (sn.hdmaen)
+				t = sooner(t, H_HDMA);
+		}
+		if (sn.v == vblank_line())
+			t = sooner(sooner(sooner(t, H_NMI), H_OAM), H_JOY);
 	}
-	t = sooner(line_clocks(), sn.refresh);
-	if (sn.chip_waits) {
-		int32_t in = (int32_t)(sn.chip_at - sn.clock) + behind;
-
-		t = sooner(t, sn.h + (in < 1 ? 1 : in > 4000 ? 4000 : in));
-	}
-	if (sn.irq_h >= 0)
-		t = sooner(sooner(t, sn.irq_h), sn.irq_h - line_clocks());
-	if (!sn.vblank) {
-		t = sooner(t, sn.v ? H_DRAW : H_HDMA_INIT);
-		if (sn.hdmaen)
-			t = sooner(t, H_HDMA);
-	}
-	if (sn.v == vblank_line())
-		t = sooner(sooner(sooner(t, H_NMI), H_OAM), H_JOY);
 	sn.next = t;
+	if (sn.chip_waits)
+		plan_chip();
 }
 static void changed(void)
 {
@@ -220,12 +230,16 @@ void snes_chip_at(uint32_t clock)
 {
 	sn.chip_at = clock;
 	sn.chip_waits = chip_asked = 1;
-	changed();
+	if (FAST)
+		plan_chip();
+	else
+		plan();
 }
 void snes_chip_never(void)
 {
 	sn.chip_waits = 0;
-	changed();
+	if (!FAST)
+		plan();
 }
 
 static void irq_plan(void)
@@ -330,13 +344,23 @@ static void happens(int32_t t)
 			sn.irq_flag = 1;
 	}
 }
+static void chip_runs(void)		/* it sees the clock that it has asked for, and sn.h and sn.v are those of this clock */
+{
+	int32_t over = behind;
+
+	sn.chip_waits = 0;
+	if (!chip || !chip->run)
+		return;
+	sn.clock -= (uint32_t)over;
+	behind = 0;
+	chip->run(sn.clock);
+	sn.clock += (uint32_t)over;
+	behind = over;
+}
 static void chip_happens(void)		/* also at the very clock at which a line ends */
 {
-	if (sn.chip_waits && (int32_t)(sn.clock - (uint32_t)behind - sn.chip_at) >= 0) {
-		sn.chip_waits = 0;
-		if (chip && chip->run)
-			chip->run(sn.clock - (uint32_t)behind);
-	}
+	if (sn.chip_waits && (int32_t)(sn.clock - (uint32_t)behind - sn.chip_at) >= 0)
+		chip_runs();
 }
 
 static FAR void pass_far(int32_t n);
@@ -348,43 +372,94 @@ static inline void pass(int32_t n)
 	} else
 		pass_far(n);
 }
+/* Nobody sees at once that a line is drawn, and that HDMA has brought its bytes: only who asks or tells the picture chip something,
+ * and who changes what HDMA takes.  So in calm lines they come when somebody calls pay(), or behind the last one: many lines in one
+ * go, which costs much less than to come here in each of them. */
+static int paid;			/* up to here all is done: 2 * line, or 1 more if it is drawn, or 2 with its HDMA */
+static inline void hdma_only_bytes(void), hdma_foreseen(void);
+static inline int owe(void) { return 2 * sn.v + (sn.h >= H_DRAW) + (sn.h >= H_HDMA); }
+static FAR void pay_up_to(int to)
+{
+	int v = sn.v;
+
+	while (paid < to) {
+		int at = paid++;
+
+		sn.v = (uint16_t)(at >> 1);
+		if (!(at & 1)) {
+			if (at)				/* line 0 is not seen */
+				ppu_line();
+		} else if (hdma_active())
+			hdma_only_bytes();
+	}
+	sn.v = (uint16_t)v;
+}
+static inline void pay(void)
+{
+	if (FAST && !sn.vblank && paid < owe())
+		pay_up_to(owe());
+}
+
+/* here something happens that a copy to the picture chip must not go past */
+static inline int32_t next_seen(void) { return sn.h < H_DRAW && !sn.vblank && sn.next > H_DRAW ? H_DRAW : sn.next; }
+
+static int32_t hdma_counted;		/* the pauses for HDMA in so many of the next lines are over already: cpu_mips.h */
 /* n clocks of calm lines; sn.clock has them already.  Gives back those that are left when the lines are not calm any more */
 static FAR int32_t pass_calm(int32_t n)
 {
-	int32_t from = sn.h, to = from + n;
+	enum { FAR_OFF = 1 << 30 };
+	int32_t from = sn.h, to = from + n, chip_is = FAR_OFF;	/* the last one: where the chip wants to run */
+	int stops = !sn.vblank && hdma_active();
 
+	/* a clock is as far from the end as in sn.clock, also in the pause for the memory and in another line */
+	if (sn.chip_waits && (chip_is = to + (int32_t)(sn.chip_at - sn.clock)) <= from)
+		chip_is = from + 1;
 	for (;;) {
-		if (from < H_DRAW) {
-			if (to < H_DRAW)
+		int32_t at = from < sn.refresh ? sn.refresh : stops && from < H_HDMA ? H_HDMA : 1364;
+
+		if (chip_is < at) {			/* what happens at the same clock comes first */
+			if (to < chip_is)
 				break;
-			ppu_line();
-		}
-		if (from < sn.refresh) {
-			if (to < sn.refresh)
-				break;
-			sn.clock += 40;
-			to += 40;
-		}
-		if (from < H_HDMA) {
-			if (to < H_HDMA)
-				break;
-			sn.hdma_due = (uint8_t)hdma_active();
-		}
-		if (to < 1364)
-			break;
-		from = 0;
-		to -= 1364;
-		if (sn.v & 15 && sn.v < calm) {		/* new_line() for nearly all of them */
-			sn.refresh = 532 + ((sn.refresh - 1364 - 532) & 7);
-			sn.v++;
+			from = sn.h = chip_is;
+			behind = to - from;
+			chip_runs();
+			behind = 0;
+			chip_is = FAR_OFF;
+			if (sn.chip_waits && (chip_is = to + (int32_t)(sn.chip_at - sn.clock)) <= from)
+				chip_is = from + 1;
 			continue;
 		}
-		sn.h = 1364;
-		behind = to;
-		new_line();
-		behind = 0;
-		if (sn.v > calm)
-			return to;
+		if (to < at)
+			break;
+		from = at;
+		if (at == sn.refresh) {
+			sn.clock += 40;
+			to += 40;
+		} else if (at == H_HDMA) {
+			if (hdma_counted) {
+				hdma_counted--;
+				hdma_foreseen();
+			} else {				/* it comes now, or behind this instruction */
+				pay_up_to(2 * sn.v + 1);
+				paid = 2 * sn.v + 2;
+				sn.hdma_due = (uint8_t)hdma_active();
+			}
+		} else {
+			from = 0;
+			to -= 1364;
+			chip_is -= 1364;
+			if (sn.v >= calm) {
+				sn.h = 1364;
+				if (!sn.vblank)
+					pay_up_to(2 * sn.v + 2);
+				behind = to;
+				new_line();
+				behind = 0;
+				return to;
+			}
+			sn.refresh = 532 + ((sn.refresh - 1364 - 532) & 7);	/* new_line() for all of them but the last one */
+			sn.v++;
+		}
 	}
 	sn.h = to;
 	return 0;
@@ -392,40 +467,55 @@ static FAR int32_t pass_calm(int32_t n)
 static FAR void pass_far(int32_t n)
 {
 	sn.clock += (uint32_t)n;
-	if (calm_now()) {
-		behind = n = pass_calm(n);
-		if (calm_now()) {
-			plan_calm();
-			return;
-		}
-		chip_happens();
-		changed();
-	} else if (sn.joy_busy && (sn.joy_end -= n) <= 0)
+	if (sn.joy_busy && (sn.joy_end -= n) <= 0)	/* no calm line then */
 		joypads_read();
-	while (n) {
-		int32_t step = sn.next - sn.h;
+	for (;;) {
+		if (calm_now()) {
+			behind = n = pass_calm(n);
+			if (calm_now()) {
+				sn.next = usual(sn.h);
+				if (sn.chip_waits)
+					plan_chip();
+				return;
+			}
+		} else {
+			int32_t step = sn.next - sn.h;
 
-		if (step > n)
-			step = n;
-		sn.h += step;
-		n -= step;
-		if (sn.h != sn.next)
-			break;
-		if (sn.h == sn.refresh) {
-			sn.clock += 40;
-			n += 40;
-			if (sn.joy_busy)
-				sn.joy_end -= 40;
+			if (!n)
+				break;
+			pay();
+			if (step > n)
+				step = n;
+			sn.h += step;
+			n -= step;
+			if (sn.h != sn.next)
+				break;
+			if (sn.h == sn.refresh) {
+				sn.clock += 40;
+				n += 40;
+				if (sn.joy_busy)
+					sn.joy_end -= 40;
+			}
+			behind = n;
+			if (sn.h == line_clocks())
+				new_line();
+			else
+				happens(sn.h);
 		}
-		behind = n;
-		if (sn.h == line_clocks())
-			new_line();
-		else
-			happens(sn.h);
+		paid = owe();
 		chip_happens();
 		changed();
 	}
 	behind = 0;
+}
+
+static void pass_long(int32_t n)
+{
+	if (calm_now())
+		pass(n);
+	else
+		for (; n > 0; n -= 1200)
+			pass(n < 1200 ? n : 1200);
 }
 
 /* ---------------------------------------------------------------- DMA */
@@ -525,8 +615,10 @@ static void next_entry(dma_t *d, int last)
 		sn.hdma_over |= (uint8_t)(1 << (d - sn.dma));
 	d->transfer = 1;
 }
+static FAR void hdma_forget(void);
 static FAR void hdma_init(void)
 {
+	hdma_forget();
 	sn.hdma_init_due = 0;
 	sn.hdma_over = 0;
 	for (int i = 0; i < 8; i++)	/* a channel that is switched on later begins with a transfer if others were on already */
@@ -553,20 +645,26 @@ static const uint8_t *plain(uint32_t a)		/* memory that holds the next 8 bytes, 
 static inline void hdma_bytes(unsigned port, unsigned mode, const uint8_t *p)
 {
 	int n = mode & 2 ? 1 + (mode & 1) : unit[mode];
+	unsigned new;				/* not 0: the port has another value now */
 
 	do {
 		if (mode & 2) {
 			unsigned both = p[0] | (unsigned)p[1] << 8, scroll = port - 0x0d, m7 = port < 0x21 ? port - 0x1b : 8;
 
+			new = 0;
 			if (scroll < 8) {		/* these ports take two bytes, one after the other: here they come together */
+				new = sn.scroll[scroll] ^ both;
 				sn.scroll[scroll] = (uint16_t)both;
 				sn.scroll_old = p[1];
 				if (scroll < 2)
 					m7 = scroll + 6;
 			}
 			if (m7 < 8) {
+				int was = sn.m7[m7];
+
 				sn.m7[m7] = m7 < 4 ? (int16_t)both : (int16_t)((int16_t)(uint16_t)(both << 3) >> 3);
 				sn.m7_old = p[1];
+				new |= (unsigned)(was ^ sn.m7[m7]);
 			} else if (scroll >= 8) {
 				ppu_write(port, p[0]);
 				ppu_write(port, p[1]);
@@ -578,10 +676,13 @@ static inline void hdma_bytes(unsigned port, unsigned mode, const uint8_t *p)
 		} else if (port - 0x05 >= 8 && port - 0x23 >= 15) {	/* the others of 00-32 only keep what was written */
 			ppu_write(port++, *p++);
 			continue;
-		}
+		} else
+			new = sn.reg[port] ^ *p;
 #ifdef PAINTER
-		if (mode & 2 || sn.reg[port] != *p)
+		if (new)			/* many tables say the same for line after line */
 			painter_touched[port >> 5] |= 1u << (port & 31);
+#else
+		(void)new;
 #endif
 		sn.reg[port++] = *p++;
 	} while (--n);
@@ -611,7 +712,7 @@ static FAR int32_t hdma_simple(unsigned on, int32_t before)
 			return 0;
 		time += 8 * unit[d->param & 7];
 	}
-	if (sn.h + time + before + 8 >= (sn.h >= H_DRAW && calm_now() && sn.v < calm ? 1364 + H_DRAW : sn.next))
+	if (sn.h + time + before + 8 >= (sn.h >= H_DRAW && calm_now() && sn.v < calm ? 1364 + H_DRAW : next_seen()))
 		return 0;
 	sn.mdr = 0;
 	d = sn.dma;
@@ -658,6 +759,405 @@ static FAR int32_t hdma_simple(unsigned on, int32_t before)
 	}
 	return time;
 }
+/* Nearly always a channel finds its table and its bytes in plain memory, in one piece.  Then the fast version has it here, ready
+ * to go on: where the next bytes are, and what the picture chip does with each of them.  sn.dma does not know of the lines
+ * since then before hdma_settle() */
+enum { KEPT, SCROLL, MODE7, OTHER };
+struct piece { uint8_t what, port, place, at; };	/* a byte, or two for the same port */
+struct lane {
+	const uint8_t *table, *end;	/* the next entry, or bytes that stand in the table; the end of this memory */
+	const uint8_t *data;		/* the next bytes, if the entries only say where they are */
+	uint32_t table_is, data_is;	/* so much more is an address of the console than one of ours */
+	uint32_t bank;			/* of the data; STANDS: they stand in the table */
+	uint8_t lines, transfer;	/* as in sn.dma */
+	uint8_t bytes, pieces;		/* in a line */
+	struct piece piece[4];
+	uint8_t channel, slot, from;	/* slot: where in a line of seen[] its bytes are, from that line of the list on; NEVER: nowhere */
+	uint8_t sets;			/* so many bytes, and the last one of them goes to 2133; 0: none does */
+	struct head *head, *look;	/* foresee(): what the next entry says, for hdma_lanes(), and for hdma_as_read() */
+};
+struct head {				/* of an entry in memory that nobody guards */
+	const uint8_t *p;		/* where it is, NULL: there are no more */
+	uint8_t line, is[3];
+};
+enum { STANDS = 1, LINES = 224, NEVER = 255, SLOTS = 4, HEADS = 72, LOOK = 0x80 };
+static struct {
+	int32_t n;			/* lanes; 0: it is not ready */
+	int32_t rests, passed;		/* in so many of the next lines it only counts; and so many are over, but not in lane[] yet */
+	int32_t known, skip;		/* foresee() in cpu_mips.h: so many of the next pauses are known; so many lines until it tries again */
+	int32_t all, at, slots;		/* they were so many; the bytes of so many of these have come; so many columns of seen[] are used */
+	const uint32_t *log;		/* the line of seen[] when they come behind their time, or NULL */
+	int32_t longest;		/* clocks for a line, at most */
+	uint8_t on;			/* the channels, a bit for each */
+	uint8_t moves;			/* not all of it is in the work RAM */
+	uint8_t waits;			/* they are only known as long as the program does nothing but wait */
+	uint8_t sets;			/* a lane writes to 2133, which says how many lines there are.  Here it writes what is there already */
+	uint8_t fails;			/* so many lines until hdma_make() is worth another try */
+	uint8_t apart;			/* nothing of it can be in a chip or in the RAM of the cartridge: snes_hdma_apart() */
+} hdma;
+/* apart from it, so that it is small: layout/near.py */
+static struct lane hdma_lane[8];
+static uint8_t hdma_takes[LINES];	/* the pauses of these lines, 8 clocks each; LOOK: at first hdma_as_read() */
+static uint32_t hdma_seen[LINES][SLOTS];	/* where some of the bytes are, or 0; behind the time of a line the four bytes from there on */
+#ifdef CPU_ASM
+static struct head hdma_heads[HEADS];
+#endif
+static void hdma_even(void)
+{
+	for (struct lane *l = hdma_lane, *end = l + hdma.n; l < end; l++)
+		l->lines = (uint8_t)(l->lines - hdma.passed);
+	hdma.passed = 0;
+}
+static FAR void hdma_settled(void)
+{
+	hdma_even();
+	for (const struct lane *l = hdma_lane, *end = l + hdma.n; l < end; l++) {
+		dma_t *d = &sn.dma[l->channel];
+
+		d->table = (uint16_t)((uint32_t)(uintptr_t)l->table + l->table_is);
+		if (l->bank != STANDS)
+			d->count = (uint16_t)((uint32_t)(uintptr_t)l->data + l->data_is);
+		d->lines = l->lines;
+		d->transfer = l->transfer;
+	}
+}
+static void hdma_settle(void)
+{
+	pay();
+	hdma_settled();
+}
+/* Does HDMA that is at work find something else if this goes to 43xx?  Not if it is there already, nor where the table for the
+ * next picture begins: many games write all that in each picture */
+static FAR int hdma_minds(unsigned o, uint8_t v)
+{
+	const dma_t *d = &sn.dma[o >> 4 & 7];
+
+	if (!(sn.hdmaen >> (o >> 4 & 7) & 1))
+		return 0;
+	switch (o & 15) {
+	case 0: return d->param != v;
+	case 1: return d->port != v;
+	case 2: case 3: case 11: case 15: return 0;
+	case 4: return d->bank != v;
+	case 7: return d->ibank != v;
+	default: return 1;
+	}
+}
+static FAR void hdma_forget(void)	/* somebody writes to sn.dma, or 420C */
+{
+	hdma_settle();
+	hdma.n = hdma.rests = hdma.known = 0;
+}
+/* So many bytes from a on, in one piece; or NULL.  A chip can take away what is not work RAM, see hdma_moved(), and one that
+ * gives a piece as it was when the piece began does that there, too */
+static const uint8_t *in_one(uint32_t a, uint32_t bytes)
+{
+	const uint8_t *p = rd_page[a >> 13];
+
+	if (!p || page_mask[a >> 13] != 0x1fff)
+		return NULL;
+	if (chip && (a & 0xfe0000) != 0x7e0000 && (a & 0x40ffff) >= 0x2000) {
+		if (chip->dma)
+			return NULL;
+		hdma.moves = 1;
+		hdma.apart = 0;
+	}
+	if ((a & 0x1fff) + bytes > 0x2000 &&
+	    ((a & 0xffff) + bytes > 0x10000 || rd_page[(a >> 13) + 1] != p + 0x2000 || page_mask[(a >> 13) + 1] != 0x1fff))
+		return NULL;
+	return p + (a & 0x1fff);
+}
+static void hdma_moved(void)		/* the map is another one */
+{
+	if (hdma.moves && (hdma.n || paid < owe()))
+		hdma_forget();
+}
+/* An entry of so many lines: the bytes that it needs */
+static unsigned hdma_need(unsigned lines, unsigned bytes) { return lines > 0x80 ? (lines & 0x7f) * bytes : bytes; }
+static FAR int hdma_make(void)
+{
+	unsigned on = hdma_active();
+	struct lane *l = hdma_lane;
+	dma_t *d = sn.dma;
+
+	hdma.on = (uint8_t)on;
+	hdma.moves = hdma.sets = 0;
+	hdma.apart = 1;
+	hdma.fails = 16;			/* if it ends too soon */
+	hdma.rests = hdma.passed = hdma.known = hdma.all = hdma.slots = 0;
+	hdma.longest = 8;
+	for (unsigned c = 0; on; on >>= 1, c++, d++) {
+		unsigned mode = d->param & 7, bytes = unit[mode], need = d->transfer || d->lines > 0x80 ? hdma_need(d->lines, bytes) : 0, n = 0;
+		uint32_t a = (uint32_t)d->bank << 16 | d->table;
+
+		if (!(on & 1))
+			continue;
+		if (d->param & 0x80 || d->port + offset[mode][3] > 0x3f || !d->lines)	/* none left: 255 more come after this one */
+			return 0;
+		l->channel = (uint8_t)c;
+		l->from = NEVER;
+		l->head = NULL;
+		l->bank = STANDS;
+		if (d->param & 0x40) {
+			l->bank = (uint32_t)d->ibank << 16;
+			if (!(l->data = in_one(l->bank | d->count, need)))
+				return 0;
+			l->data_is = d->count - (uint32_t)(uintptr_t)l->data;
+			hdma.apart &= (d->ibank | 1) == 0x7f;
+			need = 0;
+			hdma.longest += 16;
+		}
+		if (!(l->table = in_one(a, need + 3)))
+			return 0;
+		l->table_is = d->table - (uint32_t)(uintptr_t)l->table;
+		l->end = l->table + (0x2000 - (a & 0x1fff));
+		if ((a & 0xffff) < 0xe000 && rd_page[(a >> 13) + 1] == l->end && page_mask[(a >> 13) + 1] == 0x1fff)
+			l->end += 0x2000;
+		l->lines = d->lines;
+		l->transfer = d->transfer;
+		l->bytes = (uint8_t)bytes;
+		l->sets = 0;
+		for (unsigned i = 0; i < bytes; i++) {
+			unsigned port = d->port + offset[mode][i];
+			struct piece *is = &l->piece[n];
+
+			if (port == 0x33) {
+				if (l->sets)
+					return 0;
+				l->sets = (uint8_t)(i + 1);
+				hdma.sets = 1;
+				hdma.apart = 0;
+				continue;
+			}
+			n++;
+			*is = (struct piece){ OTHER, (uint8_t)port, 0, (uint8_t)i };
+			if (i + 1 < bytes && offset[mode][i + 1] == offset[mode][i] && port - 0x0d < 0x14 && (port < 0x15 || port > 0x1a)) {
+				is->what = port < 0x15 ? SCROLL : MODE7;	/* both bytes for the same port */
+				is->place = (uint8_t)(port < 0x15 ? port - 0x0d : port - 0x1b);
+				i++;
+			} else if (port - 0x05 < 8 || port - 0x23 < 15)
+				is->what = KEPT;
+		}
+		l->pieces = (uint8_t)n;
+		hdma.longest += (int32_t)(8 + 8 * bytes);
+		l++;
+	}
+	hdma.fails = 0;
+	return hdma.n = (int32_t)(l - hdma_lane);
+}
+/* the same, but not in each line if it is not that simple */
+static inline int hdma_ready(void)
+{
+	if (hdma.n)
+		return 1;
+	return hdma.fails ? hdma.fails--, 0 : hdma_make();
+}
+/* Will the next line write something else to 2133? */
+static FAR int hdma_turns(void)
+{
+	for (const struct lane *l = hdma_lane, *end = l + hdma.n; l < end; l++)
+		if (l->sets && l->transfer && (l->bank == STANDS ? l->table : l->data)[l->sets - 1] != sn.reg[0x33])
+			return 1;
+	return 0;
+}
+/* as ppu_write() */
+static inline void hdma_piece(const struct piece *is, const uint8_t *p)
+{
+	unsigned port = is->port, v = p[0], both, was = 0, m7;
+
+	if (is->what == OTHER) {
+		ppu_write(port, (uint8_t)v);
+		return;
+	}
+	if (is->what == KEPT) {
+		if (sn.reg[port] == v)
+			return;
+		sn.reg[port] = (uint8_t)v;
+	} else {
+		both = v | (unsigned)p[1] << 8;
+		m7 = is->place;
+		sn.reg[port] = p[1];
+		if (is->what == SCROLL) {
+			sn.scroll_old = p[1];
+			was = sn.scroll[m7] ^ both;
+			sn.scroll[m7] = (uint16_t)both;
+			m7 += 6;
+		}
+		if (m7 < 8) {
+			int16_t v7 = m7 < 4 ? (int16_t)both : (int16_t)((int16_t)(uint16_t)(both << 3) >> 3);
+
+			sn.m7_old = p[1];
+			was |= (unsigned)(sn.m7[m7] ^ v7);
+			sn.m7[m7] = v7;
+		}
+		if (!was)
+			return;
+	}
+#ifdef PAINTER
+	painter_touched[port >> 5] |= 1u << (port & 31);
+#endif
+}
+/* The table of this lane is at its end, and is: the 0, and two bytes behind it, which are for nothing.  The last channel saves
+ * itself one of them */
+static FAR int32_t hdma_ends(struct lane *l, const uint8_t *is, int last)
+{
+	sn.hdma_over |= (uint8_t)(1 << l->channel);
+	if (l->bank == STANDS)
+		return 0;
+	l->data = NULL;
+	l->data_is = last ? (uint32_t)is[1] << 8 : is[1] | (uint32_t)is[2] << 8;
+	return last ? 8 : 16;
+}
+static FAR void hdma_fewer(void)	/* without the lanes that are at the end of their tables */
+{
+	struct lane *to = hdma_lane;
+
+	hdma_settled();
+	for (const struct lane *l = hdma_lane, *end = l + hdma.n; l < end; l++)
+		if (!(sn.hdma_over >> l->channel & 1))
+			*to++ = *l;
+	hdma.n = (int32_t)(to - hdma_lane);
+	hdma.on = (uint8_t)hdma_active();
+}
+static FAR void hdma_rests(void)	/* for how many lines, after one without a byte, will there be none? */
+{
+	int32_t n = 127;
+
+	for (const struct lane *l = hdma_lane, *end = l + hdma.n; l < end; l++)
+		if (((l->lines - 1) & 0x7f) < n)
+			n = (l->lines - 1) & 0x7f;
+	hdma.rests = n;
+}
+/* one line of all lanes: gives its clocks */
+static FAR int32_t hdma_lanes(void)
+{
+	int32_t time = 8;
+	unsigned any = 0, forget = 0, ends = 0;
+
+	if (hdma.passed)
+		hdma_even();
+	for (struct lane *l = hdma_lane, *end = l + hdma.n; l < end; l++) {
+		unsigned lines = l->lines - 1u, transfer = lines >> 7 & 1;
+		const uint8_t *p = l->table;
+
+		time += 8;
+		if (l->transfer) {
+			const uint8_t *from = p;
+			const struct piece *is = l->piece, *last = is + l->pieces;
+
+			if (l->bank == STANDS)
+				p += l->bytes;
+			else {
+				from = l->data;
+				l->data = from + l->bytes;
+			}
+			if (hdma.log && hdma.at > l->from)
+				from = (const uint8_t *)&hdma.log[l->slot];
+			time += 8 * l->bytes;
+			for (; is < last; is++)
+				hdma_piece(is, from + is->at);
+		}
+		if (!(lines & 0x7f)) {			/* the next entry, as in next_entry() */
+			const uint8_t *is = p;
+
+			if (l->head && hdma.at <= hdma.all && l->head->p == p)
+				is = l->head++->is;	/* behind its time: something else may be there now */
+			p++;
+			lines = is[0];
+			transfer = 1;
+			if (!lines) {
+				int32_t more = hdma_ends(l, is, l + 1 == end);
+
+				time += more;
+				p += more >> 3;
+				ends = 1;
+			} else if (l->bank == STANDS)
+				forget |= (unsigned)(l->end - p) < hdma_need(lines, l->bytes) + 3;
+			else {
+				unsigned a = is[1] | (unsigned)is[2] << 8;
+
+				p += 2;
+				time += 16;
+				l->data = in_one(l->bank | a, hdma_need(lines, l->bytes));
+				l->data_is = a - (uint32_t)(uintptr_t)l->data;
+				forget |= !l->data | (l->end - p < 3);
+			}
+		}
+		any |= l->transfer = (uint8_t)transfer;
+		l->lines = (uint8_t)lines;
+		l->table = p;
+	}
+	if (forget) {
+		hdma_settled();
+		hdma.n = hdma.rests = hdma.known = 0;
+	} else if (ends)
+		hdma_fewer();
+	else if (!any)
+		hdma_rests();
+	return time;
+}
+static inline int32_t hdma_next(void)
+{
+	hdma.at++;
+	if (!hdma.rests)
+		return hdma_lanes();
+	hdma.rests--;
+	hdma.passed++;
+	return 8 + 8 * hdma.n;
+}
+static inline void hdma_foreseen(void) { if (hdma.known) hdma.known--; }
+static inline void hdma_only_bytes(void)
+{
+	if (hdma.n || hdma_make()) {
+		hdma.log = hdma.slots ? hdma_seen[hdma.at] : NULL;
+		hdma_next();
+		hdma.log = NULL;
+	}
+}
+/* A line of the list comes in which entries begin that nobody guards.  Do they still say what they said when the list was made? */
+static FAR int hdma_as_read(uint8_t *takes)
+{
+	unsigned line = (unsigned)(takes - hdma_takes);
+
+	for (struct lane *l = hdma_lane, *end = l + hdma.n; l < end; l++) {
+		const struct head *h = l->look;
+
+		if (!h || h->line != line || !h->p)
+			continue;
+		if (h->p[0] != h->is[0] || (l->bank != STANDS && (h->p[1] != h->is[1] || h->p[2] != h->is[2])))
+			return 0;
+		l->look++;
+	}
+	*takes &= (uint8_t)~LOOK;
+	return 1;
+}
+/* The HDMA that is due, if it is a usual one: gives the clocks until the processor goes on, whose next cycle takes so many.
+ * They are not over yet, but all bytes are there: nobody looks at them before the pause behind the last line, or before the
+ * next line is drawn.  0: it is not that simple, and nothing was done */
+static FAR int32_t hdma_now(unsigned cycle)
+{
+	int32_t wait = (int32_t)(8 - (sn.clock & 7)), time = 1364;
+
+	if (hdma_ready() && hdma.on == sn.hdma_due && sn.h >= H_HDMA) {
+		uint8_t *takes = hdma_takes + (hdma.all - hdma.known);
+
+		if (hdma.known && *takes & LOOK && !hdma_as_read(takes))
+			hdma.known = hdma.all = hdma.slots = 0;		/* all lines before this one are paid */
+		time = hdma.known ? 8 * *takes : hdma.longest;
+	}
+	if (sn.h + wait + time + 8 < 1364 + H_OAM && !(hdma.sets && hdma_turns())) {
+		hdma_foreseen();
+		time = hdma_next();
+	} else {
+		hdma_forget();
+		if ((time = hdma_simple(sn.hdma_due, wait)) == 0)
+			return 0;
+	}
+	sn.mdr = 0;
+	sn.hdma_due = 0;
+	time += wait;
+	return time + (int32_t)(cycle - (unsigned)time % cycle);
+}
 /* A chip that has memory for DMA gives a whole piece as it is when the piece begins (dma in chip.h), and changes that memory while
  * it is copied.  So with such a chip the simple version takes the same pieces */
 static inline int pieces(void) { return FAST || (chip && chip->dma); }
@@ -666,6 +1166,7 @@ static FAR void hdma_line(void)
 	unsigned on = sn.hdma_due;
 	int32_t time;
 
+	pay();
 	sn.hdma_due = 0;
 	sn.dma_on &= (uint8_t)~on;		/* before a chip is asked: so it knows that it is not DMA */
 	if (pieces() && (time = hdma_simple(on, 0)) != 0) {
@@ -717,6 +1218,9 @@ int snes_hdma_apart(int lines)
 {
 	unsigned on = hdma_active();
 
+	if (hdma.n && (hdma.apart || lines <= hdma.known))
+		return 1;
+	hdma_settle();
 	for (const dma_t *d = sn.dma; on; on >>= 1, d++) {
 		uint32_t bank = (uint32_t)d->bank << 16, ibank = (uint32_t)d->ibank << 16;
 		unsigned table = d->table, from = d->count, entry = d->lines, transfer = d->transfer, size = d->param & 0x40 ? 3 : 1;
@@ -726,6 +1230,8 @@ int snes_hdma_apart(int lines)
 			continue;
 		if (d->param & 0x80 || d->port + offset[d->param & 7][3] > 0x32)
 			return 0;
+		if (hdma_from(bank | table, 225 * 5, 1) && (size == 1 || (ibank & 0xfe0000) == 0x7e0000))	/* whatever it takes */
+			continue;
 		for (;;) {
 			unsigned n = ((entry - 1) & 0x7f) + 1, bytes = (transfer + ((entry - 1) & 0x80 ? n - 1 : 0)) * unit[d->param & 7];
 
@@ -749,20 +1255,43 @@ static void hdma_if_due(void)
 	if (sn.hdma_due)
 		hdma_line();
 }
-/* the bytes of a copy from plain memory to the picture chip up to the next thing that happens, in one go; k: how many came
- * before.  Gives back how many */
+/* While nothing is drawn and no HDMA comes, all that happens in a line is without meaning for a copy: many lines at once.  Gives
+ * the clocks for them, rather some too few; 0: not so */
+static inline int32_t least(int32_t a, int32_t b) { return a < b ? a : b; }
+static int32_t dma_lines(void)
+{
+	int32_t room, chip_in = (int32_t)(sn.chip_at - sn.clock) - 8;
+
+	if (!FAST || (sn.vblank ? sn.v == vblank_line() && sn.h < H_OAM : !(sn.reg[0] & 0x80 && calm_now()) || hdma_active()))
+		return 0;
+	room = 1300 * ((sn.vblank ? (int)last_line() : calm) - sn.v);
+	if (sn.chip_waits && chip_in < room)
+		room = chip_in;
+	return room > 0 ? room : 0;
+}
+/* the bytes of a copy from plain memory to the picture chip, or from its memories to the work RAM, up to the next thing that
+ * happens, in one go; k: how many came before.  Gives back how many */
 static unsigned dma_simple(dma_t *d, unsigned k)
 {
 	uint32_t a = (uint32_t)d->bank << 16 | d->a, in = a & 0x1fff;
-	const uint8_t *p = rd_page[a >> 13], *o = offset[d->param & 7];
-	int step = d->param & 8 ? 0 : d->param & 0x10 ? -1 : 1, room = (int)(sn.next - sn.h - 1) / 8, by;
-	const uint8_t *other;
+	int back = d->param >> 7, step = d->param & 8 ? 0 : d->param & 0x10 ? -1 : 1, by, room, wram = (a & 0xfe0000) == 0x7e0000 || (!(a & 0x400000) && (a & 0xffff) < 0x2000), asks;
+	const uint8_t *p = back ? wr_page[a >> 13] : rd_page[a >> 13], *o = offset[d->param & 7], *other;
 	unsigned n = d->count ? d->count : 0x10000, i = 0;
+	int32_t lines;			/* clocks until something happens that a copy can notice, also some lines away */
 
-	if (d->param & 0x80 || (d->port + o[3] > 0x32 && (d->port != 0x80 || o[3] || (a & 0xfe0000) == 0x7e0000 || (!(a & 0x400000) && (a & 0xffff) < 0x2000))) ||
-	    sn.joy_busy || room <= 0)
+	pay();
+	if (back ? !FAST || step <= 0 || !wram || d->port < 0x39 || d->port + o[3] > 0x3b : d->port + o[3] > 0x32 && (d->port != 0x80 || o[3] || wram))
 		return 0;
 	if (p ? page_mask[a >> 13] != 0x1fff : !chip || !chip->dma || no_a_bus(a) || cpu_register(a))
+		return 0;
+	asks = !back && chip && chip->dma && !(p && chip->as_placed);
+	/* a chip takes no memory away in this time, nor writes to it.  2100 would end the time without a picture, and which 2106 the
+	 * mosaic goes by is a matter of the line */
+	lines = asks || (d->port < 7 && (d->port != 4 || o[3])) ? 0 : dma_lines();
+	room = (int)(lines ? lines : next_seen() - sn.h - 1) / 8;
+	if (!lines && sn.joy_busy)		/* the automatic reading must not be over before that.  The simple version takes byte after byte */
+		room = FAST && !(asks && !chip->still) ? (int)least(room, (sn.joy_end - 1) / 8) : 0;
+	if (room <= 0)
 		return 0;
 	if (n > (unsigned)room)
 		n = (unsigned)room;
@@ -771,15 +1300,24 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	if (step < 0 && n > in + 1)
 		n = in + 1;
 	by = step;
-	if (chip && chip->dma && (other = chip->dma((unsigned)(d - sn.dma), a, n)) != NULL) {
+	other = NULL;
+	if (asks)
+		other = !sn.joy_busy ? chip->dma((unsigned)(d - sn.dma), a, n) : step > 0 ? chip->still(a, n) : NULL;
+	if (other) {
 		p = other;
 		by = 1;
-	} else if (p)
+	} else if (p && !(asks && sn.joy_busy))	/* there nobody has asked whether the chip gives others */
 		p += in;
 	else
 		return 0;
-	if (d->port == 0x18 && (d->param & 7) == 1 && by > 0 && !(k & 1))
-		i = ppu_words(p, n);
+	if (back)
+		for (; i < n; i++)
+			((uint8_t *)(uintptr_t)p)[i] = (uint8_t)ppu_read((unsigned)d->port + o[(k + i) & 3]);
+	else if (FAST && by > 0 && d->port != 0x80 && !o[2] && (!o[1] || d->port == 0x18)) {
+		if (k & 1)			/* the piece before this one has ended in the middle of a word */
+			ppu_write((unsigned)d->port + o[1], p[i++]);
+		i += o[1] ? ppu_words(p + i, n - i) : ppu_bytes(d->port, p + i, n - i);
+	}
 	p += i * by;
 	if (d->port == 0x80)
 		for (; i < n; i++, p += by) {
@@ -789,8 +1327,14 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	for (; i < n; i++, p += by)
 		ppu_write((unsigned)d->port + o[(k + i) & 3], *p);
 	sn.mdr = p[-by];
-	sn.clock += 8 * n;
-	sn.h += (int32_t)(8 * n);
+	if (lines)
+		pass_long((int32_t)(8 * n));
+	else {
+		sn.clock += 8 * n;
+		sn.h += (int32_t)(8 * n);
+		if (sn.joy_busy)
+			sn.joy_end -= (int32_t)(8 * n);
+	}
 	d->a = (uint16_t)(d->a + step * (int)n);
 	d->count = (uint16_t)(d->count - n);
 	return n;
@@ -830,11 +1374,17 @@ static FAR void others(unsigned cycle)
 	uint32_t from = sn.clock;
 	int32_t time, wait = (int32_t)(8 - (from & 7));
 
+	pay();
+	if (FAST && sn.hdma_due && !(sn.dma_on | sn.hdma_init_due) && (time = hdma_now(cycle)) != 0) {	/* the usual one */
+		pass(time);
+		return;
+	}
+	hdma_forget();
 	if (sn.hdma_init_due && !sn.hdmaen)
 		hdma_init();			/* that takes no time */
 	if (!bus_wanted())
 		return;
-	if (pieces() && !(sn.dma_on | sn.hdma_init_due) && (time = hdma_simple(sn.hdma_due, wait)) != 0) {	/* the usual one */
+	if (!FAST && pieces() && !(sn.dma_on | sn.hdma_init_due) && (time = hdma_simple(sn.hdma_due, wait)) != 0) {
 		sn.hdma_due = 0;
 		time += wait;
 		pass(time + (int32_t)(cycle - (unsigned)time % cycle));
@@ -886,6 +1436,7 @@ static uint8_t cpu_reg_read(unsigned o)
 	if (o >= 0x4300 && o < 0x4380) {
 		const dma_t *d = &sn.dma[o >> 4 & 7];
 
+		hdma_settle();
 		switch (o & 15) {
 		case 0: return d->param;
 		case 1: return d->port;
@@ -933,6 +1484,8 @@ static void cpu_reg_write(unsigned o, uint8_t v)
 	if (o >= 0x4300 && o < 0x4380) {
 		dma_t *d = &sn.dma[o >> 4 & 7];
 
+		if (hdma_minds(o, v))
+			hdma_forget();
 		switch (o & 15) {
 		case 0: d->param = v; break;
 		case 1: d->port = v; break;
@@ -992,6 +1545,7 @@ static void cpu_reg_write(unsigned o, uint8_t v)
 	case 0x420a: sn.vtime = (uint16_t)((sn.vtime & 0xff) | (v & 1) << 8); changed(); break;
 	case 0x420b: sn.dma_on = v; break;
 	case 0x420c:			/* who is on when a line comes to clock 1112 has HDMA in it */
+		hdma_forget();
 		sn.hdmaen = v;
 		plan();
 		break;
@@ -1012,8 +1566,10 @@ static uint8_t b_read(unsigned port)
 {
 	int v = -1;
 
-	if (port < 0x40)
+	if (port < 0x40) {
+		pay();
 		v = ppu_read(port);
+	}
 	else if (port < 0x80)
 		v = apu_read(port & 3);
 	else if (port == 0x80) {
@@ -1025,9 +1581,13 @@ static uint8_t b_read(unsigned port)
 static void b_write(unsigned port, uint8_t v)
 {
 	if (port < 0x40) {
+		pay();
 		ppu_write(port, v);
-		if (port == 0x33)
+		if (port == 0x33) {
+			if (hdma.sets)
+				hdma_forget();
 			changed();
+		}
 	} else if (port < 0x80)
 		apu_write(port & 3, v);
 	else if (port == 0x80) {
@@ -1078,10 +1638,14 @@ static void bus_write(uint32_t a, uint8_t v)
 
 	cycle(p ? page_clocks[a >> 13] : clocks(a));
 	sn.mdr = v;
-	if (p)
+	if (p) {
+		cpu_writes(a, v);
 		p[a & page_mask[a >> 13]] = v;
-	else if (!(a & 0x400000) && o >= 0x2100 && o < 0x2200)
+	} else if (!(a & 0x400000) && o >= 0x2100 && o < 0x2200) {
+		if (o == 0x2180)
+			cpu_writes(0x7e0000 | sn.wmadd, v);
 		b_write(o & 0xff, v);
+	}
 	else if (!(a & 0x400000) && o >= 0x4000 && o < 0x4400)
 		cpu_reg_write(o, v);
 	else
@@ -1141,13 +1705,16 @@ static FAR void step(void)
 static void cpu_map(uint32_t first, uint32_t last) { (void)first; (void)last; }
 static void cpu_clocks(void) { }
 static void cpu_view(unsigned n) { (void)n; }
+static void cpu_new(void) { }
+static void cpu_writes(uint32_t a, uint8_t v) { (void)a; (void)v; }
 static void cpu_frame(void) { }
 #endif
 
 void snes_frame(void)
 {
 	sn.frame_done = 0;
-	changed();			/* a state may have been loaded */
+	paid = owe();			/* a state may have been loaded */
+	changed();
 	if (!snes_trace)
 		cpu_frame();		/* the fast processor, if there is one */
 	while (!sn.frame_done)
@@ -1156,6 +1723,10 @@ void snes_frame(void)
 	apu_finish();
 	if (chip && chip->run)
 		chip->run(sn.clock);
+	if (FAST) {				/* the state is as the simple version leaves it */
+		hdma_forget();
+		plan();
+	}
 }
 
 /* everything but the memories; those of the sound side begin anew, too */
@@ -1163,6 +1734,7 @@ static void start(int reset)
 {
 	ref_t *c = &sn.cpu;
 
+	hdma.n = hdma.known = 0;
 	memset(&sn, 0, offsetof(snes_t, oam));
 	sn.wrio = 0xff;
 	sn.wrmpya = 0xff;
@@ -1233,6 +1805,7 @@ int snes_fits(const void *state, const void *chip_state)
 	IN(refresh, 0, 1368);
 	IN(irq_h, -1, 2800);
 	IN(joy_end, -4300, 4300);
+	IN(chip_waits, 0, chip != NULL);	/* the fast processor asks the chip then */
 	IN(math_left, 0, 16);
 	IN(wmadd, 0, 0x1ffff);
 	IN(cg_addr, 0, 0x1ff);

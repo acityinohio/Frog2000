@@ -3,13 +3,15 @@
  * test/chip.c: a chip that no cartridge ever had, for the tests of chip.h.  It does in a small way what the real ones do:
  *
  *   00-3F,80-BF:6000-7FFF   its own: 6000 busy (7) and interrupt (6), 6001 a number that changes every 12 clocks, 6007 is 27, 6002 the same
- *                           as 6000 and takes the interrupt back, 6800-6FFF memory of its own, 7000-73FF a table for HDMA,
+ *                           as 6000 and takes the interrupt back, 6004 the lower half of a byte, 6800-6FFF memory of its own, 7000-73FF a table for HDMA,
  *                           7400-7BFF nobody
  *                writes:    6001 a task for so many times 97 clocks, or until the end of a line, 6002 takes the interrupt back, 6003 what it does
  *                           (0 interrupt at the end of a task, 1 a vector of its own, 2 other bytes for DMA, 3 it takes the
  *                           memory of the cartridge, 4 it takes the program at 08, 5 6001 in banks 40-41, 6 how it says so when 3 or 4 change, 7 it does
  *                           not ask for time, so a task is only over when somebody looks), 6004 which 32 KiB
  *                           lie at 08, 6005 and 6006 where the result of a task goes
+ *   00-3F,80-BF:3000-37FF   the memory of its own once more; it does not matter when something is written there, if it is not
+ *                           busy.  A lower byte waits for the upper one, as in the registers of a real chip
  *   04,84:6000-7FFF         the memory of the cartridge; 05,85: to write, the chip is asked
  *   08,88:8000-FFFF         32 KiB of the program
  */
@@ -23,7 +25,7 @@ typedef struct {
 	uint32_t bytes;			/* given to DMA */
 	uint16_t number, where;
 	uint8_t busy, does, bank, asked, clock[4];
-	uint8_t ram[2048];
+	uint8_t ram[2048], low;
 } test_t;
 #define T ((test_t *)(void *)sn.chip)
 static uint32_t ahead;			/* silent() has said that nobody asks for something else before this clock */
@@ -106,6 +108,8 @@ static int read(uint32_t a)
 		return a & 1 ? T->number >> 8 : T->number & 0xff;
 	if (o >= 0x8000)
 		return bank == 8 ? cart_rom(T->bank * 0x8000u + o - 0x8000)[0] : -1;
+	if (bank < 0x40 && o >= 0x3000 && o < 0x3800)
+		return T->ram[o & 0x7ff];
 	if (bank == 4 || bank == 5 || bank > 0x3f || o < 0x6000)
 		return -1;
 	if (o >= 0x6800 && o < 0x7000)
@@ -116,10 +120,20 @@ static int read(uint32_t a)
 		return 0x27;
 	if (o >= 0x7000 || (o & 7) > 4)
 		return -1;
+	if ((o & 7) == 4)			/* only the lower half is its own, as with a clock */
+		return (sn.mdr & 0xf0) | 4;
 	o = (o & 7) == 1 ? T->number & 0xff : (uint32_t)(T->busy << 7 | sn.chip_irq << 6) | (o & 7);
 	if ((a & 0xffff) == 0x6002)
 		sn.chip_irq = 0;
 	return (int)o;
+}
+static void half(uint32_t a, uint8_t v)		/* 3000-37FF */
+{
+	if (a & 1) {
+		T->ram[(a & 0x7ff) - 1] = T->low;
+		T->ram[a & 0x7ff] = v;
+	} else
+		T->low = v;
 }
 static void write(uint32_t a, uint8_t v)
 {
@@ -128,6 +142,8 @@ static void write(uint32_t a, uint8_t v)
 	run(sn.clock);
 	if (bank == 5 && o >= 0x6000 && o < 0x8000)
 		sn.sram[o & 0x1fff] = v ^ 0x55;
+	if (bank < 0x40 && o >= 0x3000 && o < 0x3800)
+		half(o, v);
 	if (bank == 4 || bank == 5 || bank > 0x3f || o < 0x6000 || o >= 0x7000)
 		return;
 	if (o >= 0x6800)
@@ -167,13 +183,21 @@ static void write(uint32_t a, uint8_t v)
 	case 6: T->where = (uint16_t)((T->where & 0xff) | v << 8); break;
 	}
 }
+static int at_rest(uint32_t a, uint32_t v, unsigned n)
+{
+	if (T->busy || (a & 0xffff) + n > 0x3800)
+		return 0;
+	for (; n--; v >>= 8)
+		half(a++, (uint8_t)v);
+	return 1;
+}
 /* the place for it stands at 00FFE0 of the cartridge, where the 65816 has no vector */
 static int vector(uint32_t a) { return T->does & 2 && (a & ~1u) == 0xffee ? cart_rom(0x7fe0)[a & 1] : -1; }
 static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
 {
 	static uint8_t made[0x10000];
 
-	if (!(T->does & 4) || (a >> 22 & 1) != (channel & 1))
+	if (!(T->does & 4) || (a >> 22 & 1) != (channel & 1) || (a & 0xfe0000) == 0x7e0000 || !(a & 0x40e000))	/* not the work RAM */
 		return NULL;
 	for (unsigned i = 0; i < n; i++)
 		made[i] = (uint8_t)(T->bytes++ * 7 + channel + (sn.dma_on >> channel & 1 ? 0 : 64));	/* and HDMA is known */
@@ -204,10 +228,20 @@ static uint32_t silent(const chip_byte_t *these, unsigned n, uint32_t clocks)
 	}
 	return clocks;
 }
+/* only its own memory, and not while a task is at work: then it could change that */
+static const uint8_t *still(uint32_t a, unsigned n)
+{
+	uint32_t bank = a >> 16 & 0x7f;
+
+	if (T->does & 4)			/* dma() gives others */
+		return NULL;
+	return !T->busy && bank < 0x40 && bank != 4 && bank != 5 && (a & 0xf800) == 0x6800 && (a & 0x7ff) + n <= sizeof(T->ram) ? T->ram + (a & 0x7ff) : NULL;
+}
 static int fits(const void *state) { return ((const test_t *)state)->bank < 8; }
 static void loaded(void) { chip_test_loaded++; }
 
 const chip_t chip_test = {
 	.name = "test", .state = sizeof(test_t), .clock_at = offsetof(test_t, clock), .clock_size = 4, .begin = begin, .power = power,
-	.read = read, .write = write, .run = run, .place = place, .vector = vector, .dma = dma, .silent = silent, .fits = fits, .loaded = loaded,
+	.read = read, .write = write, .run = run, .place = place, .at_rest = at_rest, .vector = vector, .dma = dma, .silent = silent, .still = still,
+	.fits = fits, .loaded = loaded,
 };

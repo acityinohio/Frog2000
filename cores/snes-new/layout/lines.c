@@ -7,8 +7,9 @@
  *   out=FILE    where to
  *   tables=HEX,end=HEX   the 65816 runs from a copy behind the end of the program, 256 KiB at a round address: this is where
  *               it was copied from, and the end
- *   skip=N      pictures before; then this one and the 7th after it are written, with 0xffffffff before each (some games
+ *   skip=N      pictures before (4); then this one and the 7th after it are written, with 0xffffffff before each (some games
  *               do other work in every second picture)
+ *   pictures=N  so many are written, each the 7th after the one before (2)
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -19,11 +20,11 @@
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
 static uint32_t frame_at, tables, program_end = 0xffffffff, last, buf[65536];
-static long frames, skip = 4;
+static long frames, skip = 4, pictures = 2;
 static size_t n;
 static FILE *out;
 
-static int on(void) { return frames == skip + 1 || frames == skip + 8; }
+static int on(void) { return frames > skip && (frames - skip) % 7 == 1 && frames < skip + 7 * pictures; }
 static void put(uint32_t v)
 {
 	buf[n++] = v;
@@ -80,6 +81,7 @@ QEMU_PLUGIN_EXPORT int qemu_plugin_install(qemu_plugin_id_t id, const qemu_info_
 		if (!strncmp(argv[i], "end=", 4)) program_end = (uint32_t)strtoul(argv[i] + 4, NULL, 16);
 		if (!strncmp(argv[i], "out=", 4)) out = fopen(argv[i] + 4, "wb");
 		if (!strncmp(argv[i], "skip=", 5)) skip = atol(argv[i] + 5);
+		if (!strncmp(argv[i], "pictures=", 9)) pictures = atol(argv[i] + 9);
 	}
 	if (!out)
 		return 1;

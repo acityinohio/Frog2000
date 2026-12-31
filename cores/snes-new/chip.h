@@ -47,37 +47,56 @@ typedef struct {
 	void (*power)(int reset);
 
 	/* A byte that is no plain memory, for the 65816, DMA and HDMA: a page where place() gave NULL, but not 2100-21FF,
-	 * 4000-43FF and WRAM.  All 24 bits of the address.  read(): the byte, or -1: nobody answers.  write(): what is not
-	 * the chip's is left alone. */
+	 * 4000-43FF and WRAM.  All 24 bits of the address.  read(): the byte, or -1: nobody answers; in sn.mdr is
+	 * the one that was on the bus before.  write(): what is not the chip's is left alone. */
 	int (*read)(uint32_t a);
 	void (*write)(uint32_t a, uint8_t v);
 
 	/* The rest may be NULL. */
 
-	/* Up to this clock.  sn.clock can be a little later already */
+	/* Up to this clock, which is also in sn.clock.  May give memory back that place() did not show, but take none away */
 	void (*run)(uint32_t until);
 	/* What the 65816 finds at the 8 KiB from a on (a multiple of 2000h): memory that holds them in one piece, NULL for
 	 * read() and write(), or AS_USUAL.  cart_rom() and sn.sram give such places.  Memory that is given here is read and
 	 * written without asking the chip.  When an answer changes: snes_map_part(). */
 	uint8_t *(*place)(uint32_t a, int write);
+	/* n bytes (1 or 2, the lowest first) for 3000-3FFF, from a on.  If it makes no difference for anybody at which clock they
+	 * come: as write(), and 1.  Else 0, and nothing was done.  sn is not up to date here.  Only the fast processor asks: it
+	 * has much less to do then. */
+	int (*at_rest)(uint32_t a, uint32_t v, unsigned n);
 	/* The byte of an interrupt vector (00FFE4-00FFFF), or -1: that of the cartridge. */
 	int (*vector)(uint32_t a);
+	/* Can the next run(), at the clock that the chip has asked for, set sn.chip_irq?  0: no, as long as nobody writes to the chip.
+	 * Then the fast processor need not be there at that clock; run() still comes with it, but when sn.clock is asked for the next time */
+	int (*asks)(void);
 	/* DMA or HDMA of this channel (0-7) is about to copy the next n bytes from a on to the picture chip or another port.
 	 * The bytes to copy instead, or NULL: what is there.  They count as copied when they were given.  sn.dma[channel] is as
 	 * it was before them: with DMA (its bit is set in sn.dma_on), these are the last ones if n is its count (0: 65536).
 	 * A picture never ends within a DMA, so no state is saved there.  Also asked where place() gave NULL: NULL means there
-	 * that read() gives them one by one. */
+	 * that read() gives them one by one.  For the work RAM the answer has to be NULL, and for HDMA from there the fast core does
+	 * not ask. */
 	const uint8_t *(*dma)(unsigned channel, uint32_t a, unsigned n);
+	/* 1: where place() gave memory, and that is so for the work RAM, dma() gives nothing else, and does not care that it is asked.
+	 * Then DMA from there, mostly from the ROM, does not ask it */
+	int as_placed;
+	/* The next n bytes from a on, where read() would find them now, or NULL: not known.  Until the 65816 writes something,
+	 * nothing changes them, and it makes no difference whether read() is asked.  sn.clock may be behind.  Only the fast
+	 * processor and its DMA ask.  That asks here and not dma() while the controllers are read, so the answer has to be NULL
+	 * where dma() would give other bytes. */
+	const uint8_t *(*still)(uint32_t a, unsigned n);
 	/* The 65816 does nothing but read these 1 to 4 places again and again, where read() gave these bytes the last time
 	 * (a round ago or a little more: is it still so?), and nothing else happens in so many clocks but HDMA, which takes
 	 * nothing from the chip or the RAM of the cartridge.  For how many of them, from sn.clock on, will it surely get the same
 	 * bytes, and will it make no difference whether it asks?  0: not at all, or not known.  Those reads are then left out.
 	 * Before that is over the loop may still ask for these bytes, but for nothing else.  Only the fast processor asks.
+	 * An answer above "clocks" is for as long as nothing else happens; mostly the wait is over then.
 	 * What this chip has asked for with snes_chip_at() is not looked at for "clocks".  If it stays before the end of the
 	 * answer, the 65816 stops there all the same; the chip may put it off, but not name an earlier one.  But that moment
 	 * is in a state, too, and the simple processor never asks: so run() at the end of a picture sets it to what it would be
 	 * without all this */
 	uint32_t (*silent)(const chip_byte_t *these, unsigned n, uint32_t clocks);
+	/* 1: silent() never puts off its moment.  Then nobody has to ask it when that is too near for a round to be left out */
+	int firm;
 	/* May these bytes be copied to sn.chip?  Only what would lead outside of a table or into a loop without an end. */
 	int (*fits)(const void *state);
 	/* A state was loaded; what was worked out from the old one is void. */

@@ -327,29 +327,29 @@ static void test_copies(void)
 		wrong += sn.reg[0x26] != (v % 8 < 3 ? 0x11 : v % 8 == 3 ? 0x22 : v % 8 - 3);
 	}
 	is("HDMA asks the chip for its table", wrong, 0);
-	begin();					/* and the bytes, with a table in WRAM */
+	begin();					/* and the bytes, with a table in the memory of the cartridge */
 	bus_write(0x6003, 4);
-	sn.wram[0] = 0xff;
-	sn.wram[1 + 127 * 2] = 0xff;
-	bus_write(0x4310, 1);
-	bus_write(0x4311, 0x26);
-	w16(0x4312, 0);
-	bus_write(0x4314, 0x7e);
+	sn.sram[0] = 0xff;
+	sn.sram[1 + 127 * 2] = 0xff;
+	bus_write(0x4300, 1);
+	bus_write(0x4301, 0x26);
+	w16(0x4302, 0x6000);
+	bus_write(0x4304, 4);
 	while (sn.v != 230)
 		clock6();
-	bus_write(0x420c, 2);
+	bus_write(0x420c, 1);
 	while (sn.v != 0)
 		clock6();
 	for (int v = 0; v < 224; v++) {
 		if (v == 50) {				/* a DMA of the same channel is lost, and the chip knows that it is not that */
-			sn.dma[1].count = 0x4000;
-			bus_write(0x420b, 2);
+			sn.dma[0].count = 0x4000;
+			bus_write(0x420b, 1);
 		}
 		while (sn.h < 1300 || sn.v != v)
 			clock6();
 		bytes = ((uint32_t *)(void *)sn.chip)[2];
-		wrong += v == 50 && !sn.dma[1].count;	/* lost: it did not go on to its end */
-		wrong += sn.reg[0x26] != (uint8_t)(bytes * 7 + 51) || sn.reg[0x27] != (uint8_t)(bytes * 7 + 58);
+		wrong += v == 50 && !sn.dma[0].count;	/* lost: it did not go on to its end */
+		wrong += sn.reg[0x26] != (uint8_t)(bytes * 7 + 50) || sn.reg[0x27] != (uint8_t)(bytes * 7 + 57);
 	}
 	is("HDMA gets the bytes of the chip", wrong, 0);
 }

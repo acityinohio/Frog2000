@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """programs.py SEED FILE [chip]: writes a small random program for the Super NES, for test/programs.sh.
+programs.py nowhere FILE: always the same one, whose interrupts go to where no memory is.
 
 It does what the shortcuts of cpu_mips.h look for, in random order, for ever: loops that ask a port or a place in memory
 until the sound processor or an interrupt changes it, WAI with and without interrupts, multiplications and divisions
@@ -9,19 +10,43 @@ writes to the registers that change when things happen.  After each piece it not
 where the beam was, so one clock too many or too few is seen.  With "chip" the cartridge has the chip of test/chip.c, and
 the program uses it in all ways: its registers, its tasks and interrupts, memory and program that go away and come back.
 From SEED 9001 on there are also loops with a subroutine in memory of another speed, 16-bit writes and read-modify-writes to
-registers, several DMA at once, HDMA to all kinds of ports, interlace, and cartridges for 50 Hz.
+registers, several DMA at once, DMA while the controllers are read, HDMA to all kinds of ports, and with another bank or in
+another way in the middle of a picture, interlace, and cartridges for 50 Hz.  From 41001 on they also write into the tables of HDMA
+while it is at work there: table_changes().
 
 Written from the instruction tables of the W65C816S data sheet and of the SPC700 (SNESdev Wiki), and the register list
 of the same wiki.  No source of an emulator was read for it.
 """
 import random, sys
 
+if sys.argv[1] == "nowhere":
+    # Its interrupts, at the end of a picture and in each line, go to 4000, where no memory is.  There the processor finds
+    # what was on the bus last, the 40 of that address: RTI.  So it counts for ever
+    rom = bytearray(0x8000); rom[0x7fc0:0x7fd5] = b'NOWHERE              '; rom[0x7fd5:0x7fdc] = bytes([0x20, 0, 5, 0, 1, 0, 0])
+    code = [0x78, 0x18, 0xfb, 0xa9, 0x90, 0x8d, 0x00, 0x42, 0x9c, 0x07, 0x42, 0x9c, 0x08, 0x42, 0x58]
+    count = [0xe6, 0x10, 0xad, 0x11, 0x42]                  # INC, and 4211 allows the next one
+    rom[:len(code)] = bytes(code); rom[len(code):len(code) + 9] = bytes(count + [0xe6, 0x12, 0x80, 0xf7])
+    for at in 0x7fea, 0x7fee: rom[at:at + 2] = b'\x00\x40'
+    rom[0x7ffc:0x7ffe] = b'\x00\x80'
+    open(sys.argv[2], 'wb').write(rom); sys.exit()
+
 rnd = random.Random(int(sys.argv[1]))
 more = random.Random("more " + sys.argv[1]) # so that the rest of a program stays as it was
+path = random.Random("path " + sys.argv[1]) # and this
 far = random.Random("rv " + sys.argv[1])    # for what the programs from 9001 on have
+joy = random.Random("joy " + sys.argv[1])
+same = random.Random("same " + sys.argv[1])
+lines = random.Random("2133 " + sys.argv[1])
+regs = random.Random("43xx " + sys.argv[1])
+dark = random.Random("dark " + sys.argv[1])
+turns = random.Random("turns " + sys.argv[1])
+hand = random.Random("hand " + sys.argv[1])
+ways = random.Random("ways " + sys.argv[1])
+late = random.Random("late " + sys.argv[1]) if int(sys.argv[1]) > 41000 else None
 later_far = []
 chip = "chip" in sys.argv[3:]
 
+beam = [0]                              # what was written to 4207
 class Code:
     def __init__(self, base):
         self.b, self.base, self.labels, self.fix = bytearray(), base, {}, []
@@ -78,7 +103,7 @@ def sound():
     c(0xfc, 0xcb, 0xf7); c.rel(0x2f, 'loop')
     return c.done()
 
-NOTES, SEEN_NMI, SEEN_IRQ, WHERE, LATER, SHOWN, TURNED = 0x4000, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1e
+NOTES, SEEN_NMI, SEEN_IRQ, WHERE, LATER, SHOWN, TURNED, PASS = 0x4000, 0x10, 0x12, 0x14, 0x16, 0x18, 0x1e, 0x34
 wide = int(sys.argv[1]) > 9000
 blanks = int(sys.argv[1]) > 7000 and not wide       # these ask 4212 in long loops, and their interrupts note what A was
 ends = int(sys.argv[1]) > 5000 and not blanks and not wide       # these programs wait for the picture's end, which HDMA moves from line 240 to 225, just before it
@@ -177,6 +202,8 @@ def talk():                             # many questions and answers in a row, a
 def ask_picture():
     l = c.new(); c.width(1, c.x)
     k = rnd.randint(0, 7)
+    if not has_nmi and path.random() < .15:     # as long as the flag of the blank is set: the question takes it back
+        c.label('v%d' % l); c.a16(0x2c, 0x4212); c.rel(0x10, 'v%d' % l); c.label(l); c.a16(path.choice([0xad, 0x2c]), 0x4210); c.rel(0x30, l); return
     if not has_nmi and rnd.random() < .6: return rnd.choice([ask_flag, ask_flag, ask_both, ask_bus, ask_bus])(l)
     if has_irq and rnd.random() < .3:   # the flag of the timer, with 16 bits, while no interrupt may come; and what was there before is forgotten
         c.width(0, c.x); c(0x78); c.a16(0xad, 0x4210); c.label(l); read(c, 0xad, 0x4210); c.rel(0x10, l); c(0x58); return
@@ -243,6 +270,9 @@ def edge():                             # 2133 goes off in the last clocks of li
     c.label(l); c.a16(0x2c, 0x4212); c.rel(0x50, l); t = rnd.randint(130, 220)
     while t > 0: op, n = rnd.choice([((0xea,), 14), ((0xeb,), 20), ((0xa9, 0), 16)]); c(*op); t -= n
     c.a16(0x9c, 0x2133); c(*[0x1a] * 40)
+def last_field_line():                  # interlace goes off in line 262, which there is only with it
+    l = c.new(); c.width(1, c.x); put(0x2133, 1); c.label('g%d' % l); c.a16(0xad, 0x213f); c.a16(0xad, 0x2137); c.a16(0xad, 0x213d); c(0xc9, 6); c.rel(0xd0, 'g%d' % l)
+    c.a16(0xad, 0x213d); c(0x29, 1); c.rel(0xf0, 'g%d' % l); c(*[0xea] * path.randint(0, 50)); c.a16(0x9c, 0x2133); c(*[0xe8] * path.randint(0, 9))
 def ask_bus(l):                         # or until the bits that the bus fills are others: after a byte of HDMA, also in a cycle without one
     if rnd.random() < .7: c.width(1, 1); c(0xa2, 0x20); c.label(l); c.a16(0x3c, 0x41f0)
     else: c.label(l); c.a16(0x2c, 0x4210)
@@ -327,15 +357,29 @@ def math():
         need, ports = 8, (0x4216, 0x4217, 0x4214)
     else:
         w = c.m; c.width(0, c.x); c(0xa9, rnd.randint(0, 255), rnd.randint(0, 255)); c.a16(0x8d, 0x4204)
-        c.width(1, c.x); c(0xa9, rnd.choice([0, 1, 3, 10, rnd.randint(0, 255)]))
-        c.a24(0x8f, 0x4206) if rnd.random() < .3 else c.a16(0x8d, 0x4206)
+        c.width(1, c.x); by = rnd.choice([0, 1, 3, 10, rnd.randint(0, 255)]); how = rnd.random() < .3
+        if regs.random() < .25:         # with 16 bits: the other byte goes to 4207, and mostly it is what is there
+            if regs.random() < .1: beam[0] = regs.randint(0, 80)
+            c.width(0, c.x); c(0xa9, by, beam[0])
+        else: c(0xa9, by)
+        c.a24(0x8f, 0x4206) if how else c.a16(0x8d, 0x4206)
         need, ports = 16, (0x4214, 0x4215, 0x4216, 0x4217)
     n = need - 4 + rnd.randint(-4, 3)
     if n > 4 and rnd.random() < .3:     # a port of the sound processor in between
         c.a16(rnd.choice([0xad, 0x8d, 0x2c]), 0x2141 if c.m else 0x2142); n -= 5 - c.m
-    while n > 0: n -= simple(True)
+    while n > 0: n -= other_way() if path.random() < .25 else simple(True)
     p = rnd.choice(ports)
     c.a24(0xaf, p) if rnd.random() < .2 else c.a16(rnd.choice([0xad, 0xad, 0xad, 0x6d, 0xcd]), p)
+def other_way():                        # with an index, or on another way; gives how many cycles, about
+    k, l = path.randint(0, 7), 'o%d' % len(c.b)
+    if k == 0: c.abs(0x4c, l); c(*[0x1a] * path.randint(0, 5)); c.label(l); return 3
+    if k == 1: c.rel(0x80, l); c(*[0x1a] * path.randint(0, 5)); c.label(l); return 3
+    if k == 2: c.rel(path.choice(list(BRANCH.values())), l); c(*[path.choice([0xea, 0xeb, 0x1a])] * path.randint(1, 5)); c.label(l); return 2
+    if k == 3: c.a16(path.choice([0x8d, 0x9c, 0x8e, 0x8c]), 0x4202); return 4
+    if k == 4: c.a16(path.choice([0x8d, 0x9c]), path.choice([0x4203, 0x4204, 0x4205, 0x4206])); return 4
+    if k == 5: c(path.choice([0xe8, 0xca, 0xc8, 0x88, 0xaa, 0xa8])); return 2
+    a = path.randint(0, 0x1f00) if path.random() < .8 else path.choice([0x1ff0, 0x4110, 0x4200, 0x2130, 0x7ff0, 0xff80])
+    c.a16(path.choice([0x1d, 0x3d, 0x7d, 0xbd, 0xdd, 0x19, 0x59, 0xb9, 0xf9, 0xbc, 0xbe]), a); return 4
 def simple(short=False):                # one simple instruction; gives how many cycles, about
     k = 5 if short and rnd.random() < .2 else rnd.randint(0, 12)
     if k < 4: c(0xea); return 2
@@ -388,7 +432,7 @@ def switch():                           # when something happens changes
     c.width(1, c.x)
     if mode & 0x30 == 0x30 and rnd.random() < .3: return last_line()
     k = rnd.randint(0, 6)
-    if k == 0: x = dot(); c(0xa9, x); c.a16(0x8d, 0x4207); c(0xa9, x >> 8); c.a16(0x8d, 0x4208)
+    if k == 0: x = dot(); beam[0] = x & 255; c(0xa9, x); c.a16(0x8d, 0x4207); c(0xa9, x >> 8); c.a16(0x8d, 0x4208)
     elif k == 1: v = rnd.randint(0, 220) if rnd.random() < .7 else rnd.randint(257, 261); c(0xa9, v); c.a16(0x8d, 0x4209); c(0xa9, v >> 8); c.a16(0x8d, 0x420a)
     elif k == 2: c(0xa9, hdma if rnd.random() < .7 else rnd.randint(0, 127)); c.a16(0x8d, 0x420c)
     elif k == 3: c(0xa9, rnd.choice([0, 0, 4]) | (far.randint(0, 1) if wide else 0)); c.a16(0x8d, 0x2133)
@@ -396,6 +440,64 @@ def switch():                           # when something happens changes
     elif k == 5: c.a16(0x9c, 0x420c); [simple() for _ in range(rnd.randint(0, 20))]; c.width(1, c.x); c(0xa9, hdma); c.a16(0x8d, 0x420c)
     else: c(0xa9, mode); c.a16(0x8d, 0x4200)
 
+def poke():                             # into the tables of HDMA in the work RAM, or just beside them, or into its registers
+    if regs.random() < .4: own_registers()
+    for _ in range(path.randint(1, 3)):
+        a, n = path.choice(ram) if ram and path.random() < .8 else (path.choice([0x7e0800, 0x7ea000, 0x7eb000]), 0xc00)
+        a += path.randint(-2, n + 1) if path.random() < .5 else path.randint(0, min(n, 12))
+        v, k = path.choice([path.randint(0, 255), path.randint(1, 20), path.randint(0x81, 0x90), 0]), path.randint(0, 8)
+        if k in (0, 1): c.width(1 - k, c.x); c.ia(0xa9, v | v << 9); c.a24(0x8f, a)
+        elif k == 2:
+            for port, b in ((0x2181, a), (0x2182, a >> 8), (0x2183, a >> 16 & 1), (0x2180, v), (0x2180, v >> 1)): put(port, b & 255)
+        elif k == 3 and a < 0x7e2000: c.width(path.randint(0, 1), c.x); c.a16(path.choice([0xee, 0xce, 0x0e, 0x9c, 0x8c]), a)
+        elif k in (3, 4): c.width(1, c.x); c(0x8b, 0xa9, a >> 16, 0x48, 0xab); c.a16(path.choice([0xee, 0xce, 0x0e, 0x9c, 0x8d, 0x8e]), a); c(0xab)
+        elif k == 5:
+            n = path.choice([path.randint(0, 9), path.randint(10, 90)]); c.width(0, 0); up = path.random() < .7; a += path.randint(-n, 0) if up else path.randint(0, n)
+            c(0x8b, 0xa2, path.randint(0, 255), path.randint(0x81, 0xf0), 0xa0, a, a >> 8, 0xa9, n, 0, 0x54 if up else 0x44, a >> 16, 0x80, 0xab)
+        elif k == 6: c.width(path.randint(0, 1), 0); c(0xa2, v, 0); c.a24(0x9f, a - v)
+        elif k == 7: put(0x4300 + path.randint(0, 7) * 16 + path.choice([2, 5, 8, 8, 9, 0xa, 0xa]), v)
+        else: c.width(0, c.x); c.ia(0xa9, v | v << 8); c.a24(0x8f, a); c.a24(0xaf, a); simple(); c.a24(0x8f, a + 2)
+def own_registers():                    # the same again into the registers of HDMA that is at work, or something else, or where the next table begins
+    i = regs.choice(sorted(channels)); r = 0x4300 + i * 16
+    for k in regs.sample([0, 1, 2, 3, 4, 7, 11], regs.randint(1, 6)):
+        if k in channels[i] and regs.random() < .15: channels[i][k] = regs.choice({0: [0, 1, 2, 0x41, 0x42], 1: [0x0d, 0x0f, 0x21, 0x26, 0x32], 4: [0x80, 0x7e, 0]}.get(k, [0x7e, 0x80]))
+        put(r + k, channels[i].get(k, regs.randint(0, 255)))
+def elsewhere():                        # in the middle of a picture HDMA gets another bank, or another way to the port, and some lines later the old one
+    i = ways.choice([i for i in channels if hdma >> i & 1] or [0]); r = 0x4300 + i * 16; l = 'o%d' % c.new()
+    now = {0: channels[i][0], 1: channels[i][1], 4: 0x80, 7: channels[i][7]}
+    k = ways.choice([0, 4, 7, 7] if now[0] & 0x40 else [0, 4])
+    c.width(1, 0); c.label(l + 'a'); c.a16(0x2c, 0x4212); c.rel(0x10, l + 'a')
+    for o in now: put(r + o, now[o])
+    c.abs(0xa2, 't%d' % i); c.a16(0x8e, r + 2); put(0x420c, hdma | 1 << i)
+    c.label(l + 'b'); c.a16(0x2c, 0x4212); c.rel(0x30, l + 'b')
+    for part, v in (('c', ways.choice([now[0] ^ 0x40] + [now[0] & 0x40 | o for o in range(5)]) if k == 0 else ways.choice([0x81, 0x01, 0x7e])), ('d', now[k])):
+        c(0xa2, ways.randint(1, 60), 0); c.label(l + part)
+        begin_line(l + part); c(0xca); c.rel(0xd0, l + part); put(r + k, v)
+def table_changes():                    # and the program writes into its table in the work RAM while HDMA is at work there
+    i = late.choice([i for i in channels if hdma >> i & 1] or [0]); r = 0x4300 + i * 16; l = 'moved%d_' % c.new()
+    k = late.randint(0, 4); unit, to = [1, 2, 2, 4, 4][k], 0x7ed000 + late.randint(0, 40); t, begins = bytearray(), []
+    while len(t) < 200:
+        n = late.choice([1, 2, 3, late.randint(1, 12)]); every = late.random() < .4; begins.append(len(t))
+        t.append(n | every << 7); t += bytes(late.randint(0, 255) for _ in range(unit * (n if every else 1)))
+    t.append(0); tables.append(t)
+    c.width(1, 0); c.label(l + 'a'); c.a16(0x2c, 0x4212); c.rel(0x10, l + 'a')
+    c.width(0, 0); c(0x8b); c.abs(0xa2, 't%d' % (len(tables) - 1)); c(0xa0, to, to >> 8, 0xa9, len(t) - 1, len(t) - 1 >> 8, 0x54, 0x7e, 0x00, 0xab)
+    for o, v in ((0, k), (1, late.choice([0x0d, 0x0f, 0x11, 0x21, 0x26, 0x32])), (4, 0x7e)): put(r + o, v)
+    c.width(1, 0); c(0xa2, to, to >> 8); c.a16(0x8e, r + 2); put(0x420c, hdma | 1 << i)
+    c.label(l + 'b'); c.a16(0x2c, 0x4212); c.rel(0x30, l + 'b')
+    for part in range(late.randint(1, 4)):
+        c.width(1, 0); c(0xa2, late.randint(1, 40), 0); c.label(l + str(part))
+        begin_line(l + str(part)); c(0xca); c.rel(0xd0, l + str(part))
+        a, v = to + (late.choice(begins) if late.random() < .8 else late.randint(0, len(t) - 1)), late.choice([late.randint(1, 12), 0x80 | late.randint(1, 12)])
+        way = late.randint(0, 3)
+        if way < 2: c(0xa9, v); c.a24(0x8f, a)
+        elif way == 2:
+            for port, b in ((0x2181, a), (0x2182, a >> 8), (0x2183, a >> 16 & 1), (0x2180, v)): put(port, b & 255)
+        else:                           # 16 bits, up to or from there on
+            a -= late.randint(0, 1); c.width(0, 0); c(0xa9, v, v); c.a24(0x8f, a)
+    c.width(1, 0); c.label(l + 'c'); c.a16(0x2c, 0x4212); c.rel(0x10, l + 'c')
+    for o, v in channels[i].items(): put(r + o, 0x80 if o == 4 else v)
+    c.abs(0xa2, 't%d' % i); c.a16(0x8e, r + 2)
 def begin_line(l):
     c.label('v' + l); c.a16(0x2c, 0x4212); c.rel(0x50, 'v' + l); c.label('w' + l); c.a16(0x2c, 0x4212); c.rel(0x70, 'w' + l)
 def aim():                              # HDMA goes on near its place in the line
@@ -460,9 +562,65 @@ def dmas():                             # one to three at once, in all ways, als
             a, bank = far.choice([(0x8000 + far.randint(0, 0x7000), 0), (0x8000 + far.randint(0, 0x7000), 0x80), (0x1ff0 + far.randint(0, 99), 0x7e if port != 0x80 else 0x81), (0xff00 + far.randint(0, 255), 1)])
         c(0xa2, how, port); c.a16(0x8e, r); c(0xa2, a, a >> 8); c.a16(0x8e, r + 2); c(0xa9, bank); c.a16(0x8d, r + 4)
         k = far.choice([1, 2, 7, 100, 700, 3000]); k = min(k, 0x700) if back else k; c(0xa2, k, k >> 8); c.a16(0x8e, r + 5)
+    black = dark.random() < .3          # a copy over many lines without a picture, which turns it on, or changes the mosaic
+    if black:
+        r = 0x4300 + dark.choice([i for i in range(8) if on >> i & 1]) * 16
+        c(0xa9, dark.choice([0x80, 0x8f])); c.a16(0x8d, 0x2100); c(0xa9, 0); c.a16(0x8d, r); c(0xa9, dark.choice([0, 0, 6])); c.a16(0x8d, r + 1)
     if far.random() < .3: c.width(0, 0); c(0xa9, on, hdma)
     else: c(0xa9, on)
     c.a16(0x8d, 0x420b)
+    if black: put(0x2106, 0); put(0x2100, 15)
+
+def while_read():                       # a copy while the controllers are read, and then until that is over
+    c.width(1, 0); l = 'j%d' % c.new(); n = joy.choice([5, 100, 300, 517, 700]); a = joy.choice([0x8000, 0x9000, 0xa000, 0x1f00]) + joy.randint(0, 255); back = joy.random() < .2
+    c.a16(0x9c, 0x2181); c.a16(0x9c, 0x2182); put(0x2183, 1); put(0x4200, mode | 1)
+    how, port = joy.choice([(0, 0x18), (1, 0x18), (1, 0x18), (2, 0x22), (0, 0x22), (0, 0x80), (8, 0x22)])
+    c(0xa2, how | 0x10 * back, port); c.a16(0x8e, 0x4370); c(0xa2, a, a >> 8); c.a16(0x8e, 0x4372); put(0x4374, 0 if port == 0x80 or a >= 0x8000 else 0x7e); c(0xa2, n, n >> 8); c.a16(0x8e, 0x4375)
+    for again, start in ((0x90, 1), (0xb0, 0)):
+        c.label(l + str(start)); c.a16(0xad, 0x4212); c(0x4a); c.rel(again, l + str(start))
+        if start: put(0x420b, 0x80)
+    put(0x4200, mode)
+
+def ask_two():                          # two questions in a round: the first one that is asked may be the second one, and that is so again and again
+    l = c.new(); out = 'k%d' % l; narrow = turns.choice([1, 1, 1, 0])
+    if chip and turns.random() < .8:    # is it over, and a byte in its memory
+        a = 0x6800 + turns.randint(0, 0x3fe) * 2; busy = 0x6000 if narrow else 0x6007
+        def ask(a): c.a16(0xad, a) if turns.random() < .6 else c.a24(0xaf, a)
+        put(a, 0); put(a + 1, 0); put(0x6003, turns.randint(0, 31) | 64 if views else turns.randint(0, 127)); put(0x6001, turns.randint(20, 255))
+        c.width(narrow, c.x); first = turns.random() < .5
+        if first: c.rel(0x80, 'm%d' % l)
+        c.label(l)
+        if turns.random() < .5: ask(busy); c.rel(0x10, out); c.label('m%d' % l); ask(a); c.rel(0xf0, l)
+        else: ask(a); c.rel(0xd0, out); c.label('m%d' % l); ask(busy); c.rel(0x30, l)
+    else:                               # a place that an interrupt changes, and a port
+        c.width(1, c.x); bits = [0x80, 0x80, 0x40, 1]
+        if turns.random() < .5: c.rel(0x80, 'm%d' % l)
+        c.label(l); c.a16(0xad, TURNED); c(0x29, turns.choice([1, 2, 0x40, 0x80])); c.rel(turns.choice([0xd0, 0xf0]), out); c.label('m%d' % l)
+        port = turns.choice([0x2140, 0x2140, 0x4212]); c.a16(0xad, port); c(0x29, turns.choice(bits[:4 if port == 0x2140 else 3])); c.rel(turns.choice([0xd0, 0xf0]), l)
+    c.label(out)
+def twice():                            # a loop that waits for the end of a task, and at once again, where only one thing is not as it was
+    k, l = same.randint(0, 6 if views else 7), c.new(); c.width(1, 1); put(0x6003, 64 if views else 32 if k == 7 else 0); put(PASS, 1); c.label('two%d' % l); put(0x6001, same.randint(20, 255))
+    ask, port, back = 0xad, 0x6000, 0x30
+    c.a16(0xad, PASS)                                               # 1, then 0
+    if k == 0: c(0x4a, 0x6a, 0x38); ask, back = 0xcd, 0xf0          # A is 80, then 0, and the flags are as in the loop
+    elif k == 1: c(0x4a, 0xb8, 0xa9, 0x80)                          # the carry says how long a round is
+    elif k == 2: c.rel(0xf0, l); c(0xc2, 0x20); port = 0x6007       # 16 bits, then 8
+    elif k == 3: c(0x0b); c.rel(0xf0, 'dp%d' % l); c(0xf4, 0, 0x60, 0x2b, 0x80, 4); c.label('dp%d' % l); c(0xf4, 7, 0x60, 0x2b)     # the direct page
+    elif k == 4: c(0xa2, 0, 0xc9, 0, 0xd0, 2, 0xa2, 7, 0x18, 0xb8, 0xa9, 0x80); ask = 0xbd      # the index
+    elif k == 5: c(0x4a, 0x6a); c.a16(0x8d, 0x1c)                   # memory
+    elif k == 6: c.a16(0x8d, 0x420d)                                # the speed of the program
+    else: c(0x8b, 0x49, 1, *[0x0a] * 6, 0x48, 0xab)                 # the bank: 0, then 40
+    c.label(l)
+    if k == 1: n = same.randint(1, 9); c(0x90, n, *[0xea] * n); ask = 0x2c
+    if k == 3: c(0xa5, 0)
+    else: c.a16(ask, port)
+    if k == 5: c.a16(0x2d, 0x1c)
+    c.rel(back, l)
+    if k == 2: c(0xe2, 0x20)
+    if k == 3: c(0x2b)
+    if k == 6: put(0x420d, int(fast))
+    if k == 7: c(0xab)
+    c.a16(0xce, PASS); c.rel(0x10, 'two%d' % l)
 
 def chip_does():
     v = rnd.randint(0, 127) | (128 if rnd.random() < .3 else 0)
@@ -497,7 +655,7 @@ def chip_task():
         for _ in range(rnd.randint(0, 40)): simple()
         c.a24(0xaf, 0x6000)
 def chip_look():
-    c.width(rnd.randint(0, 1), c.x); read(c, 0xad, rnd.choice([0x6000, 0x6001, 0x6001, 0x6002, 0x6005]))
+    c.width(rnd.randint(0, 1), c.x); read(c, 0xad, rnd.choice([0x6000, 0x6001, 0x6001, 0x6002, 0x6004, 0x6005]))
 def chip_code():                        # the program there changes below its own feet
     if not views or rnd.random() < .1: put(0x6004, rnd.randint(2, 7))
     c.width(1, c.x); c.a24(0x22, rnd.choice([0x088100, 0x888100]))
@@ -511,10 +669,23 @@ def chip_memory():
     elif k == 3: c.a16(rnd.choice([0xee, 0xce, 0x4e]), rnd.choice([0x6001, 0x6001 if views else 0x6004, 0x6005]))
     elif k == 4: c.a16(rnd.choice([0x8d, 0x9c]), rnd.choice([0x6001, 0x6005] if views else [0x6003, 0x6004, 0x6001]))
     else: c.ix(0xa2, rnd.randint(0, 100)); c(0xbf, rnd.randint(0, 255), 0x7f, rnd.choice([4, 5, 0x84, 8, 7, 0x40, 0x41]))
+    if wide and far.random() < .5:                              # what it takes at any time, and then the byte that was on the bus last
+        for _ in range(far.randint(1, 5)): c.a16(far.choice([0x8d, 0x8d, 0x9c, 0x8e, 0xee, 0x0c]), far.choice([0x3000, 0x3013, 0x36fe, 0x37ff, 0x37fe, 0x3801]))
+        if far.random() < .5: c.a16(0xad, far.choice([0x5ffe, 0x3000, 0x37fe])); c.a24(0x8f, 0x1e)
 def chip_move():                        # MVN and MVP to the chip, and from it
     c.width(0, 0); c(0x8b); to, y, n = rnd.choice([(0, 0x6880, 40), (0x80, 0x6fe0, 40), (5, 0x6100, 90), (0x84, 0x7fd0, 60), (0x40, 0x0180, 90), (0, 0x6001, 0), (0x80, 0x6001, 0), (0, 0x5ffc, 5), (0, 0x2122, 1)])
     src, x = rnd.choice([(0, 0x9000), (0x80, 0xa000), (0x7e, 0x4000), (0x7e, 0x5f80), (0x7f, 0x1000), (0, 0x6900), (8, 0x8100)])
     n = rnd.randint(0, n); x += rnd.randint(50, 200); c(0xa9, n, 0, 0xa2, x, x >> 8, 0xa0, y, y >> 8, rnd.choice([0x54, 0x54, 0x44]), to, src, 0xab)
+def chip_give():                        # and to the work RAM, from memory that only the chip answers for, or from its registers
+    bank, first, end = path.choice([(0, 0x6800, 0x6fff), (0, 0x6800, 0x6fff), (0, 0x6fd0, 0x7010), (0, 0x6000, 0x6007), (4, 0x6f00, 0x70ff), (0x40, 0, 0x40)])
+    n = path.randint(0, min(end - first, 200)); x = path.randint(first, end - n); up = path.random() < .7
+    a = path.choice([0x7e0900, 0x7e3f80, 0x7eb000, 0x7f1ff0] + [a for a, _ in ram] * 3) + path.randint(-n, 40)
+    x, a = (x, a) if up else (x + n, a + n); c.width(0, 0)
+    c(0x8b, 0xa9, n, 0, 0xa2, x, x >> 8, 0xa0, a, a >> 8, 0x54 if up else 0x44, a >> 16, bank | path.choice([0, 0x80]) * (bank < 0x40), 0xab)
+names = []                              # bytes for the same place in each part of the program that 6004 can name
+def chip_away():                        # a move out of the part of the program that its bytes for 6003 and 6004 take away or change
+    x = path.randint(0x8200, 0xff00); names.append((x - 0x8000, path.randint(0, 31))); names.append((x - 0x7fff, path.randint(2, 7))); c.width(0, 0)
+    c(0x8b, 0xa9, 3, 0, 0xa2, x, x >> 8, 0xa0, 3, 0x60, 0x54, path.choice([0, 0x80]), path.choice([8, 0x88]), 0xab); put(0x6003, path.randint(0, 7))
 def chip_copy():
     c.width(1, 0); i = rnd.choice([4, 5]) << 4
     how, port = rnd.choice([(0, 0x22), (8, 0x22), (0x10, 0x80), (0, 0x80), (1, 0x18), (1, 0x18), (0x80, 0x80), (0x81, 0x39), (0x88, 0x3b)])
@@ -524,6 +695,24 @@ def chip_copy():
     put(0x4300 + i, how); put(0x4301 + i, port); c(0xa2, a, a >> 8); c.a16(0x8e, 0x4302 + i); put(0x4304 + i, bank)
     n = rnd.choice([1, 2, 5, 200, 900, 5000]); n = min(n, 0x700) if how & 0x80 else n
     c(0xa2, n, n >> 8); c.a16(0x8e, 0x4305 + i); put(0x420b, 1 << (i >> 4))
+def by_chip(r):                         # a channel of HDMA in the registers of a chip that rests, which get other bytes again and again just when it reads them
+    a, wide = 0x3000 + hand.randint(0, 0x300) * 2, hand.random() < .4; put(0x6003, 0); c.a16(0x9c, r); c.width(1, 0); c(0xa2, a, a >> 8); c.a16(0x8e, r + 8); put(r + 4, 0); put(r + 0xa, 0xff)
+    c.width(not wide, 0); c.ia(0xa9, 0)
+    for i in range(6):
+        c(0xa0, hand.randint(12, 18), 0); l = c.new(); c.label(l); c.ia(0x69, 0x2143); c.a16(0x8d, a + 2 * i)
+        if not wide: c.a16(0x8d, a + 2 * i + 1)
+        c(0x88); c.rel(0xd0, l)
+def by_chip_too():                      # an interrupt of the chip that comes, and perhaps goes, between the two bytes of an instruction: where it came stands behind the stack
+    put(0x6003, hand.choice([1, 0x81, 0x81])); c(0x58)
+    for _ in range(8):
+        if hand.random() < .3: c.width(0, c.x); c(0xa9, hand.randint(0, 2), 0); c.a16(0x8d, 0x6001)
+        else: put(0x6001, hand.randint(0, 20)); c.width(0, c.x); l = c.new(); c.label(l); c.a16(0xad, 0x6000); c(0x29, 0x80, 0); c.rel(0xd0, l)
+        c(0x78, 0x3b, 0x3a, 0x3a, 0x3a, 0x3a, 0x1b, 0x68); c.a24(0x4f, 0x1e); c.a24(0x8f, 0x1e); c(0x68, 0x0a); c.a24(0x4f, 0x1e); c.a24(0x8f, 0x1e); c(0x58)
+def by_hand():                          # the program itself says where a channel of HDMA goes on, near the end of a memory, and for how many lines
+    r = 0x4300 + hand.choice([i for i in range(8) if hdma >> i & 1] or [0]) * 16
+    if chip and hand.random() < .6: by_chip(r) if hand.random() < .5 else by_chip_too(); return
+    a = hand.choice([0x1f00, 0x7f00, 0x9f00, 0xdf00, 0xff00]) + hand.randint(0, 255)
+    c.width(1, 0); c(0xa2, a, a >> 8); c.a16(0x8e, r + 8); put(r + 4, hand.choice([0, 1, 0x80, 0x7e, 0x7f])); put(r + 0xa, hand.randint(0x81, 0xff))
 
 # ---- the beginning
 c(0x78, 0x18, 0xfb); c.width(0, 0); c(0xa2, 0xff, 0x1f, 0x9a); c(0xa9, 0, 0, 0x5b)
@@ -539,15 +728,27 @@ c.label('got'); c.a16(0xcd, 0x2140); c.rel(0xd0, 'got')
 c(0xe8, 0xe0, len(spc), 0); c.rel(0xd0, 'send')
 c.a16(0x9c, 0x2141); c.a16(0x9c, 0x2142); c(0xa9, 2); c.a16(0x8d, 0x2143); c(0x8a, 0x1a); c(0xd0, 1, 0x1a); c.a16(0x8d, 0x2140)
 
-first = dot()
+first = dot(); beam[0] = first & 255
 hdma = rnd.choice([0, 1, 3, 0x0f, 0x7f, rnd.randint(0, 127)])
 eight = rnd.random() < (.4 if blanks else .15)              # so much HDMA that it goes on over the end of the line
 if ends: eight = True
 if eight: hdma = 0xff
 tables = []
+def says_how_many_lines(t, port, k):    # 2133 mostly gets what is there already, as in games whose HDMA writes to its neighbours
+    which = [j for j, o in enumerate([[0], [0, 1], [0, 0], [0, 0, 1, 1], [0, 1, 2, 3]][k]) if port + o == 0x33]
+    unit, at, v, other = [1, 2, 2, 4, 4][k], 0, lines.choice([0, 0, 0, 4, 8, 1, 0x40]), lines.choice([0, 0, 0.01, .05, .3])
+    while t[at]:
+        for _ in range(t[at] & 127 if t[at] & 128 else 1):
+            for j in which: t[at + 1 + j] = lines.choice([0, 4, 1, 8]) if lines.random() < other else v
+            at += unit
+        at += 1
+channels = {}                           # what is in their registers 0, 1, 4 and 7
+in_ram = not ends and path.random() < .5 # some tables lie in the work RAM, or what they point to, and the program writes there: poke()
+ram, free = [], {0x7e0800: 0x7e14f0, 0x7ea000: 0x7ec800, 0x7f3e00: 0x7f8000}
 for i in range(7 + eight):
     port = rnd.choice([0x0d, 0x0f, 0x11, 0x21, 0x22, 0x26, 0x32, 0x05, 0x40, 0x31, 0x33][:8 if blanks else 11])
     k = 0 if port == 0x40 else rnd.randint(3 * eight, 4); indirect = rnd.random() < .3
+    if k == 4 and not blanks and lines.random() < .2: port = 0x30
     unit = [1, 2, 2, 4, 4][k]
     t = bytearray(); left = 230
     if rnd.random() < .2: left = rnd.randint(1, 60)
@@ -556,13 +757,25 @@ for i in range(7 + eight):
         t.append(n | (128 if every else 0)); left -= n
         t += bytes([rnd.randint(0, 255), 0x80 | rnd.randint(0, 0x7e)]) if indirect else bytes(rnd.randint(0, 255) for _ in range(unit * (n if every else 1)))
     t.append(0)
+    if not indirect and lines.random() < .8: says_how_many_lines(t, port, k)
+    bank = 0x80
+    if in_ram and indirect and path.random() < .7:      # low, among the notes, or beside the other tables
+        bank, high = path.choice([0x7e, 0x7e, 0x00]), path.choice([(0x08, 0x19), (0x08, 0x19), (0x40, 0x7e), (0xa0, 0xc7), (0x1e, 0x20)])
+        t = b''.join(t[j:j + 2] + bytes([path.randint(*high) if bank else path.randint(0x08, 0x19)]) for j in range(0, len(t) - 1, 3)) + b'\0'
     if ends and i:                      # each line asks for new addresses, so that HDMA is not over before line 225
         k, indirect, t = 4, 1, b''.join(bytes([1, rnd.randint(0, 255), 0x80 | rnd.randint(0, 0x7e)]) for _ in range(226)) + b'\0'
     elif ends: port, k, indirect, t = 0x33, 0, 0, [100, 4, 100, 4, 24, 4, 1, 0, 0]
     tables.append(t)
     c(0xa9, k | (0x40 if indirect else 0)); c.a16(0x8d, 0x4300 + i * 16)
     c(0xa9, port); c.a16(0x8d, 0x4301 + i * 16)
-    c.abs(0xa2, 't%d' % i); c.a16(0x8e, 0x4302 + i * 16); c(0xa9, 0x80); c.a16(0x8d, 0x4304 + i * 16); c.a16(0x8d, 0x4307 + i * 16)
+    c.abs(0xa2, 't%d' % i); c.a16(0x8e, 0x4302 + i * 16); c(0xa9, 0x80); c.a16(0x8d, 0x4304 + i * 16); c(0xa9, bank); c.a16(0x8d, 0x4307 + i * 16)
+    channels[i] = {0: k | (0x40 if indirect else 0), 1: port, 4: 0x80, 7: bank}
+    places = [a for a in free if a + len(t) + 40 < free[a]]
+    if in_ram and path.random() < .7 and places:
+        a = path.choice(places); to = a + path.randint(0, 30); free[to + len(t)] = free.pop(a)
+        c.width(0, 0); c.abs(0xa2, 't%d' % i); c(0xa0, to, to >> 8, 0xa9, len(t) - 1, len(t) - 1 >> 8, 0x54, to >> 16, 0x00, 0x4b, 0xab); c.width(1, 0)
+        c(0xa2, to, to >> 8); c.a16(0x8e, 0x4302 + i * 16); channels[i][4] = 0 if to < 0x7e2000 and path.random() < .5 else to >> 16; put(0x4304 + i * 16, channels[i][4])
+        ram.append((to, len(t)))
 if chip and not eight and not blanks:   # a table in the chip
     put(0x4360, rnd.choice([0, 0x10, 1])); put(0x4361, rnd.choice([0x21, 0x26, 0x32])); c(0xa2, 0, 0x70); c.a16(0x8e, 0x4362); put(0x4364, rnd.choice([0, 0x80]))
 if chip: put(0x6003, rnd.randint(0, 7)); put(0x6001, 200)
@@ -578,14 +791,26 @@ if fast: c(0x5c, len(c.b) + 4, (0x8000 + len(c.b) + 4) >> 8, 0x80)
 c.label('again')
 if fast: c(0x4b, 0xab)
 pieces = [talk] * 5 + [ask_once] * 5 + [ask_round] * 4 + [ask_picture] * 4 + [ask_memory] * 5 + [shut] * 2 + [moment] * 2 + [wai] * 4 + [math] * 6 + [many] * 5 + [move, many if eight else dma] + [switch] * 5 + [aim] * 2 + [across] * 4
+if in_ram: pieces += [poke] * 12
 if ends: pieces += [ask_memory] * 60
 if blanks: pieces += [ask_blank] * 90 + [edge] * 6
 if chip: pieces += [chip_does] * 7 + [chip_task] * 15 + [chip_look] * 5 + [chip_code] * 4 + [chip_own_code] * 2 + [chip_memory] * 9 + [chip_move] * 5 + [chip_copy] * 4
 if wide: pieces += [ask_far] * 14 + [odd] * 10 + [dmas] * 5 * (not eight)
+often = .3 if wide and ways.random() < .25 else 0
 for _ in range(rnd.randint(30, 90)):
     if rnd.random() < .5: c.width(rnd.randint(0, 1), rnd.randint(0, 1))
     if rnd.random() < .2: c(0xea, 0xea)
     rnd.choice(pieces)(); note(c)
+    if turns.random() < .12: ask_two(); note(c)
+    if wide and not eight and joy.random() < .08: while_read(); note(c)
+    if wide and chip and same.random() < .15: twice(); note(c)
+    if wide and joy.random() < .08: c.width(0, c.x); c.a16(joy.choice([0xad, 0x8d]), joy.choice([0x20ff, 0x21ff, 0x3fff, 0x43ff])); note(c)     # half of it a port
+    if chip and path.random() < .15: chip_give()
+    if chip and not views and path.random() < .05: chip_away()
+    if wide and path.random() < .04: last_field_line(); note(c)
+    if wide and hand.random() < .06: by_hand(); note(c)
+    if ways.random() < often: elsewhere(); note(c)
+    if late and len(tables) < 20 and late.random() < .3: table_changes(); note(c)
 c.width(1, 1); c.abs(0x4c, 'again')
 for s, port in later:
     c.label(s); c.a16(0xad, port); c(0x60)
@@ -615,7 +840,11 @@ if chip:                                # the header names a chip; the part of t
     rom += rnd.randbytes(0x30000)
     rom[0x7fd6:0x7fd8] = bytes([0x35, 8])
     for i in range(1, 8):               # at the same place of each: name another one, go on there, come back
-        rom[i * 0x8000 + 0x100:i * 0x8000 + 0x10b] = bytes([0xa9, rnd.randint(1, 7), 0x8f, 0x04, 0x60, 0x00, rnd.choice([0xe8, 0xca, 0x1a, 0xc8]), rnd.choice([0xea, 0x1a, 0xeb]), 0x0a, 0x6b, 0x6b])
+        v = rnd.randint(1, 7); n = v, 4
+        if wide and views and i != 3: n = 64 | v << 3 & 24, 3   # or the chip takes the program away here, or gives it back
+        rom[i * 0x8000 + 0x100:i * 0x8000 + 0x10b] = bytes([0xa9, n[0], 0x8f, n[1], 0x60, 0x00, rnd.choice([0xe8, 0xca, 0x1a, 0xc8]), rnd.choice([0xea, 0x1a, 0xeb]), 0x0a, 0x6b, 0x6b])
+    for at, v in names:
+        for i in range(1, 8): rom[i * 0x8000 + at] = v
     vector(0x7fe0, 'own')
 vector(0x7fea, 'nmi'); vector(0x7fee, 'irq'); vector(0x7ffa, 'nmi'); vector(0x7ffe, 'irq')
 rom[0x7ffc:0x7ffe] = b'\x00\x80'

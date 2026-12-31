@@ -517,15 +517,19 @@ static uint8_t *place(uint32_t a, int write)
 	(void)write;
 	return is_its_own(a) || is_no_ram(a) ? NULL : AS_USUAL;
 }
-/* Bytes of its memory for DMA, as read() would give them one by one.  Nothing changes there before the copy is over */
-static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)
+/* Bytes of its memory, as read() would give them one by one.  Nothing changes there before the program or the copy is over */
+static const uint8_t *still(uint32_t a, unsigned n)
 {
 	unsigned o = a & 0xfff;
 
-	if (!is_its_own(a) || (a & 0x1fff) >= 0x1f40 || o + n > sizeof(me.mem) || sn.dma[channel].param & 0x18)
-		return NULL;			/* the last: not upwards */
+	if (!is_its_own(a) || (a & 0x1fff) >= 0x1f40 || o + n > sizeof(me.mem))
+		return NULL;
 	run(sn.clock);
 	return me.busy ? NULL : me.mem + o;
+}
+static const uint8_t *dma(unsigned channel, uint32_t a, unsigned n)	/* only upwards */
+{
+	return sn.dma[channel].param & 0x18 ? NULL : still(a, n);
 }
 static int vector(uint32_t a)
 {
@@ -560,5 +564,5 @@ static int fits(const void *state)
 
 const chip_t chip_cx4 = {
 	.name = "Cx4", .state = sizeof(cx4_t), .begin = ready, .power = power, .read = from_bus, .write = to_bus, .run = run,
-	.place = place, .vector = vector, .dma = dma, .silent = silent, .fits = fits
+	.place = place, .vector = vector, .dma = dma, .as_placed = 1, .still = still, .silent = silent, .fits = fits
 };

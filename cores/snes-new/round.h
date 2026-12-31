@@ -20,9 +20,10 @@ struct dry_chip {		/* the last bytes that the chip in the cartridge gave: the ne
 	unsigned n;
 };
 struct round {			/* the last round that cpu_round() has found to be one that only waits */
-	uint8_t step[ROUND_MOST];	/* the clocks of each of its instructions, without the pause for the memory */
+	uint8_t step[ROUND_MOST];	/* the clocks of each of its instructions, without the pause for the memory; what ends WAI
+					 * belongs to the one after it: DMA comes before that */
 	uint8_t begins[ROUND_MOST];	/* and of the first cycle of each */
-	unsigned n;		/* so many; 0: it has WAI in it */
+	unsigned n;		/* so many */
 	int blank, sound;	/* it asks 4212, or the sound processor */
 };
 extern struct round cpu_rounds;

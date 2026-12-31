@@ -60,7 +60,8 @@ the console works. No code, text, table or picture of the original system was co
   pieces of code, 13 million runs, of which 32,000 went wrong. Eighty-one wrong pieces were
   written down with their registers, and the rule explains each. So do not use `ins` in new
   code, and `ext` only where the next instruction does not read X;
-  `cores/snes-new/check_ins.py FILE...` finds the places in objects and programs.
+  `tools/extins.py FILE...` finds the places in finished programs, and
+  `cores/snes-new/check_ins.py FILE...` in the objects of that core.
 - No MMU for programs: Linux is built without one. No `fork`, only
   `vfork` + `execve`; one large block of memory needs that much contiguous
   memory; a wild pointer can hit anything. Programs are static position
