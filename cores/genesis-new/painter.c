@@ -981,8 +981,8 @@ static void paint_a(unsigned which, unsigned edge, unsigned left)
 
 			draw(b, again, y, end - y, NORMAL);
 			painted(again, b->f, y, end - y);
-			if (~a->cells & p.cells)	/* it may reach over the edge of the window */
-				add(p.slow, y, end - y, to_groups(again, b->f));
+			if (p.edge && b->f && (again & BIT(p.edge)))	/* it reaches over the edge of the window */
+				add(p.slow, y, end - y, to_groups(BIT(p.edge), b->f));
 		}
 		c = needed(a) & a->some & a->high & ~(edge && a->f ? BIT(edge) : 0);
 		draw(a, c, a->y, a->rows, NORMAL);
@@ -1146,14 +1146,17 @@ static void paint_sprites(unsigned y, unsigned end)
 				for (unsigned i = s->y; i < s->y + s->rows; i++)
 					g |= p.touched[i];
 				c = of_groups(g, s->f) & s->some & s->high;
+				if (p.edge && s->f && (c & BIT(p.edge))) {	/* it reaches over the edge of the window */
+					add(p.slow, s->y, s->rows, to_groups(BIT(p.edge), s->f));
+					if (j == 3)
+						c &= ~BIT(p.edge);
+				}
 				if (!c)
 					continue;
 				draw(s, c, s->y, s->rows, NORMAL);
 				painted(c, s->f, s->y, s->rows);
 				g = to_groups(c, s->f);
 				add(p.touched, s->y, s->rows, g);
-				if (~s->cells & p.cells)
-					add(p.slow, s->y, s->rows, g);
 			}
 	}
 	paint_items(y, end, 0);
