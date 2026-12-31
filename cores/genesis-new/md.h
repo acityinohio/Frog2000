@@ -232,6 +232,7 @@ void vdp_write(unsigned port, uint16_t v);	/* moves md.clock on when the 68000 h
 unsigned vdp_level(void);			/* the interrupt for the 68000: 0, 4, 6 */
 void vdp_taken(unsigned level);
 uint32_t vdp_stop(void);			/* for a fast version: when the 68000 can next notice something */
+extern uint8_t vdp_news;			/* for a fast version: not 0 when vdp_level() or vdp_stop() may have another answer */
 void vdp_loaded(void);				/* after a state was loaded */
 
 /* the same chip in the small machines (vdp4.c); it uses the same block, md.vdp */
