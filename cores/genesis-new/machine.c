@@ -191,6 +191,19 @@ static int z80_asked(void)
 #define BUS_INT() z80_asked()
 #include "z80.h"
 
+#ifdef Z80_ASM
+#include "z80_mips.h"			/* z80_run() in assembly */
+#else
+static void z80_run(uint32_t clock)
+{
+	while (!md_past(md.z80_clock, clock)) {
+		if (md_trace_z80)
+			md_trace_z80();
+		z80_step(&md.z80);
+	}
+}
+#endif
+
 void z80_to(uint32_t clock)
 {
 	static uint8_t inside;			/* a write of the Z80 to the picture chip may come back here */
@@ -202,11 +215,8 @@ void z80_to(uint32_t clock)
 		if (!md_past(md.z80_clock, clock))
 			md.z80_clock = clock;
 	} else {
-		while (!md_past(md.z80_clock, clock)) {
-			if (md_trace_z80)
-				md_trace_z80();
-			z80_step(&md.z80);
-		}
+		z80_run(clock);
+		md.z80.lastq = 0;		/* each step begins with a new one, or with 0 behind a prefix */
 	}
 	if (md.z80_int && md_past(md.z80_clock, md.z80_int_end))
 		md.z80_int = 0;
