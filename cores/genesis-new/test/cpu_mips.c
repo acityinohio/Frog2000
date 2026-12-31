@@ -9,7 +9,7 @@
  *   words [GROUPS [SEED]]          each operation word by itself (1024 groups: once each of the 65536), with random
  *                                  registers, memories and flags, the program in the cartridge or in the work memory,
  *                                  addresses that are odd or lead to a chip or to the next words of the program
- *   programs [N [SEED]]            random programs with loops, waiting for a flag or a chip, interrupts, DMA, both
+ *   programs [N [SEED [FIRST]]]    random programs with loops, waiting for a flag or a chip, interrupts, DMA, both
  *                                  processors, programs in the work memory that change themselves; whole pictures
  *   lists FILE...                  lists of SingleStepTests, as test/m68k.py makes them, as far as this machine has
  *                                  memory at the addresses
@@ -301,8 +301,18 @@ static void case_new(unsigned op)
 		md.vdp.reg[0] ^= 0x10;
 	if (once_in(8))
 		md.z80_bus ^= 1;
+	if ((op & 0xfffc) == 0x4e74 && !once_in(4)) {		/* RTE, RTS, RTR: a place on the stack to go to */
+		uint32_t sp = c->a[7] & 0xfffe;
+
+		if (op != 0x4e75)
+			md.ram[sp >> 1] = (uint16_t)((once_in(6) ? any() & 0xa000 : 0x2000) | (any() & 0x71f));
+		sp += op == 0x4e75 ? 0 : 2;
+		a = once_in(3) ? address(0) : in_ram ? a + 2 * below(100) : 2 * below(cart.plain / 2);
+		md.ram[(sp & 0xffff) >> 1] = (uint16_t)(a >> 16);
+		md.ram[((sp + 2) & 0xffff) >> 1] = (uint16_t)a;
+	}
 	memcpy(&sm.cpu, &md.cpu, offsetof(md_t, sram) - offsetof(md_t, cpu));
-	memcpy(sm.ram, md.ram, in_ram ? sizeof(md.ram) : 0);
+	memcpy(sm.ram, md.ram, in_ram || (op & 0xfffc) == 0x4e74 ? sizeof(md.ram) : 0);
 }
 static unsigned long done, by_asm;
 static int case_run(int small)
@@ -361,9 +371,14 @@ static int test_words(unsigned groups, uint64_t seed)
 		from = chance;
 		for (int again = 0; again < 2; again++) {
 			for (unsigned i = 0; i < GROUP; i++) {
+				/* those that are only one word come more often */
+				static const uint16_t seldom[] = { 0x4e75, 0x4e75, 0x4e73, 0x4e73, 0x4e77, 0x4e76, 0x4e72,
+					0x003c, 0x007c, 0x023c, 0x027c, 0x0a3c, 0x0a7c, 0x46fc, 0x44fc, 0x4eb9 };
 				unsigned op = (g * GROUP + i) * 0x9e35u & 0xffff;
 
-				if ((op & 0xffff) == 0x4e72 && !once_in(8))
+				if (once_in(64))
+					op = seldom[below(sizeof(seldom) / sizeof(*seldom))];
+				else if (op == 0x4e72 && !once_in(8))
 					op = 0x4e71;
 				case_new(op);
 				if (case_run(!again)) {
@@ -1220,7 +1235,7 @@ static void block_status(void)
 static void block_itself(void)
 {
 	static const uint16_t harmless[] = { 0x4e71, 0x7001, 0x5240, 0x4a41, 0x4640, 0x4842 };
-	const int d = 2 * (int)below(8) - 4;
+	const int d = once_in(2) ? 4 : 2 * (int)below(8) - 4;		/* 4: the word behind the one that writes */
 
 	words2(0x41fa, (uint32_t)d + 4);			/* LEA d(PC),A0 */
 	words2(0x303c, harmless[below(6)]);
@@ -1414,21 +1429,24 @@ static void find_words(void)
 		exists[op] = c->pc != 0x300;
 	}
 }
-static int test_programs(unsigned programs, uint64_t seed)
+static int test_programs(unsigned programs, uint64_t seed, unsigned first)
 {
 	enum { PICTURES = 12 };
 	static md_t old;
 	unsigned long pictures = 0;
 
-	for (unsigned k = 0; k < programs; k++) {
+	for (unsigned k = first; k < first + programs; k++) {
 		int kept = 0;
 
-		if (k % 32 == 0) {
-			chance = seed * 0x9e3779b97f4a7c15u + k + 1;
+		if (k == first || k % 32 == 0) {
+			chance = (seed * 0x9e3779b97f4a7c15u + k / 32) | 1;
 			cartridge((int)(k / 32 % BOARDS));
-			if (!k)
+			if (k == first)
 				find_words();
 		}
+		chance = (seed * 0xd1342543de82ef95u + k * 0x9e3779b97f4a7c15u) | 1;
+		for (unsigned i = 0; i < 8; i++)
+			any();
 		program();
 		power();
 		for (unsigned i = 0; i < 0x6000; i++)
@@ -1467,7 +1485,8 @@ int main(int n, char **arg)
 	if (!strcmp(what, "words"))
 		return test_words(n > 2 ? (unsigned)atoi(arg[2]) : 4096, n > 3 ? strtoull(arg[3], NULL, 0) : 1);
 	if (!strcmp(what, "programs"))
-		return test_programs(n > 2 ? (unsigned)atoi(arg[2]) : 200, n > 3 ? strtoull(arg[3], NULL, 0) : 1);
+		return test_programs(n > 2 ? (unsigned)atoi(arg[2]) : 200, n > 3 ? strtoull(arg[3], NULL, 0) : 1,
+				     n > 4 ? (unsigned)atoi(arg[4]) : 0);
 	if (!strcmp(what, "lists"))
 		return test_lists(arg + 2, n - 2);
 	if (!strcmp(what, "game") && n > 2)

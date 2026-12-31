@@ -886,21 +886,22 @@ piece('nop_', 'b next', '+' + clk(4))
 # ---------------------------------------------------------------- the file
 
 HOT = '''
-mvw_dr rw_ai rw_dr takenw dbf bEQ rw_di nt_b rl_dr readc addw_d mvb_dr wT bNE rw_al rb_di #rw_dr #rw_dn rb_x rw_pi rw_dn nt_w mv_ar mvw_pi rw_x adda4 rts
-step cpu_mips_run rb_aw mvl_dr rw_im rb_dr event jsr12 cmpw_d rb_ai addw_n wEQ moveq vl_x quickw_a mvb_pi btst_n nop_ lea_di mvw_ai #rb_di lea2 cmpw_m2
-moveml_pd rl_di andw_n quick_aa a_al subw_d rl_ar mvl_pi addl_d4 #rb_aw rb_pi rw_ar quickw_s rl_pi subw_n bT rb_ix rb_al #rw_ai extw mvw_di bsr_w bCC
-#rw_pd #rl_dr wNE swap #rb_ai rl_im a_ai rw_px rl_x mvw_al ilsrw mvl_ai #rb_dr rw_aw btst_rn bMI moveml_ld #rb_pd cmpl_d extl clrw_m ilsll #r_bit #rb_ix
-wLT #a_al cmpb_m2 orb_d rts_x mvb_di ilslw bPL #a_ai #rw_pi rb_y rw_y rw_ix mvl_pd cmpa quickb_a mvw_pd rl_ai #rw_di jmp4 quickl_rs iaslw uw_x rte_there
-rb_im rb_dn a_pc subl_d4 mw_x wPL a_aw clrb_m #rb_al orw_d rl_aw quick_as #rb_dn a_ix andw_d wLE bGE addb_n wCC negw_m mvl_di clrl_r rl_al bLT cmpb_d bsr_b
-bits #rw_al ml_x #a_ix #rb_pd7 wMI mvb_ai bCS quickb_s mul_2 mvw_ix wCS mvb_al #rl_pd iasrw mvl_aw #rl_di movemw_pd mvb_pd7 rl_ix eorw_n a_px bHI bLE iasrl
-rl_px #rw_ix addxl_r rlsrw mvl_al rw_pd notb_m cmpl_m2 ilsrl subb_n andb_n andb_d ilsrb mvw_aw #a_aw orw_n #a_pc mulu addl_n andl_r muls addb_d bGT bclr_n
-call_x iasll #rl_ai divu mb_x suba4 pea2 wGT rl_y addl_r undo clrl_m subl_r orl_d4 event_last dbNE rlslw movemw_ld a_di mvl_ix sr_new ub_x div_0 mvb_ix
-#rb_pi mvb_aw eorb_n rts_there wHI roxr1l moveml_st #a_px bset_n wGE dbCS irolw eorl_rn andl_d4 ilslb bLS eorl_r rlsll subb_d rasrw rlsrb #rw_aw notw_m
-orb_n irorw mv_sr #rl_aw bchg_n raslw rte #a_di rasrl quickl_ra mvb_pd quickl_s rasrb subxb_r bclr_rn orl_r iroll dbEQ from_sr2 rts_far divs call_there
-rlsrl exg032 unlk quickl_a negl_r negb_m exg00 rlslb link andi_sr rb_px sT_m addxb_r cmpml wLS iaslb subl_n ori_sr rl_pd bset_rn #rl_ix roxr1b rasll eorl_n
-movemw_st sT_r sMI_r mv_ccr mvb_pi7 exg3232 addxw_r subxl_r sEQ_m sLS_r irorb #rl_al rb_pd rte_far irolb rrolw rl_pc #rl_pi raslb ori_ccr bVS jmp_there
-rs0w jmp_far sNE_m notl_r #rb_pc dbMI rrolb dbT sF_m sLT_m andi_ccr sF_r andl_n roxl1b rroll wVS eori_sr sEQ_r dbLE rb_pi7 irorl roxl1w dbCC bchg_rn sPL_m
-wVC sNE_r dbPL rrorb roxr1w sHI_m subxw_r sCS_m dbHI
+irorw mulu rb_pd bHI #rw_aw a_al rb_dn quickw_a mvl_aw mvl_ai a_ix negl_r #rb_ix quickw_s readc mvb_al addb_n ml_x
+link a_aw from_sr2 bMI bPL rl_px orl_d4 ub_x extl call_x ilslw exg00 event_last addxb_r #rl_al iasll eorl_rn wHI ilsrl
+wT rb_dr #rw_di #rl_dr andl_r wCC notb_m bEQ lea_di andl_n notw_m nt_w adda4 bchg_n ilsrw #rw_ai rl_ai cmpl_d muls
+mul_2 bits a_di rb_pi7 rb_px lea2 rw_x rb_pi rlslw rb_ix rw_ai mvw_di #rw_dr sr_new subb_d #rl_aw sF_m rw_px sEQ_m
+iaslb cmpw_d rl_aw addl_d4 #rb_di irolw addl_r rw_ix quickl_rs rl_x bclr_n quick_aa eorb_n a_px addb_d andb_d #rb_al
+rl_pi iasrw divs jmp_far #a_di wCS subl_n mvb_ai cmpb_d clrw_m bLE bGT mv_ccr movemw_ld movemw_pd bset_n dbf_self
+#a_ai moveml_ld ori_sr orb_n divu btst_rn cpu_mips_run rw_dr jsr12 bsr_w rb_ai #rl_ai roxr1b subb_n addl_n nop_ swap
+addw_d mvw_al mvb_ix uw_x bVS orl_r mvl_pi wMI clrl_r nt_b mw_x subw_n mb_x mvl_di mvb_di dbNE mvw_ix negw_m #rw_al
+orb_d mvl_dr rb_di #rl_pi cmpb_m2 iroll mvw_aw bsr_b extw wNE rw_y mvb_pi bT rl_di mv_sr bGE wLE wGT #r_bit orw_d
+#rb_dn quickb_s sT_r sNE_m rw_al btst_n a_ai rb_im mvl_al wPL #rl_di suba4 rl_dr mvw_dr mvb_dr rw_im mvw_pi mvl_pd
+cmpl_m2 cmpa irolb rw_pd ilslb bset_rn cmpw_m2 iaslw mvw_ai mvw_pd quickl_ra step mv_ar negb_m jmp4 rl_al clrb_m rts_x
+#a_aw bCS #rb_dr wGE rasrw bLS rw_aw #rb_aw wLT bNE #rb_ai rl_y dbT mvb_aw rb_aw rw_dn sT_m andi_ccr a_pc subl_d4
+movem_top ilsll moveq mvl_ix unlk rl_ix pea2 clrl_m wEQ dbf rasll iasrl bLT moveml_st quick_as andb_n rb_al rw_pi
+orw_n quickl_a andw_n rte eorl_r mvb_pd7 bclr_rn rlsrw jmp_there wLS ilsrb subl_r rw_ar bCC subw_d eorw_n andw_d
+moveml_pd rl_im #rw_dn rb_x quickb_a rts_far rl_pd addw_n event rl_ar takenw call_there rw_di rb_y rts andl_d4 sEQ_r
+andi_sr rts_there
 '''.split()
 def main():
     pairs = [handler(o) for o in range(65536)]

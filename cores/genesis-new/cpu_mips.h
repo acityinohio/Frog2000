@@ -125,7 +125,7 @@ FAR int cpu_region(cpu_mips_t *p, uint32_t pc)
 	p->base = host;
 	p->size = to - from - MARGIN;
 	p->in_ram = a >= WORK;
-	p->m2 = a >= WORK ? NEVER : WORK;
+	p->m2 = a >= WORK || p->alone ? NEVER : WORK;
 	return 1;
 }
 
@@ -616,7 +616,7 @@ FAR uint32_t cpu_out_far(uint32_t a, unsigned size, uint32_t v, cpu_mips_t *p, u
 /* a write to the ports of the picture chip.  late: the clocks of the late words.  0: a new plan was made */
 NEAR int cpu_port(cpu_mips_t *p, md_t *m, uint32_t a, unsigned size, uint32_t v, uint32_t late)
 {
-	const uint32_t at = cpu_now(p) - late;
+	const uint32_t at = cpu_now(p) - late, control = (a | (a + size - 1)) & 4;	/* one of its two halves */
 
 	CPU_SEEN("port write");
 	m->clock = at;
@@ -631,7 +631,7 @@ NEAR int cpu_port(cpu_mips_t *p, md_t *m, uint32_t a, unsigned size, uint32_t v,
 	}
 	vdp_write(a, (uint16_t)v);
 	p->cy -= m->clock - at;
-	if (a & 4 ? (int32_t)p->cy > 0 && !cpu_changed(p, m) : (int32_t)p->cy >= -1000)
+	if (control ? (int32_t)p->cy > 0 && !cpu_changed(p, m) : (int32_t)p->cy >= -1000)
 		return 1;
 	cpu_again(p);
 	return 0;
@@ -766,9 +766,8 @@ FAR int cpu_wait(cpu_mips_t *p, md_t *m, uint32_t stop)
 	enum { MOST = 12 };
 	m68k_t *c = &m->cpu;
 	uint32_t d[8], a[8];
-	const uint32_t from = m->clock, wrote = p->wrote, pc = c->pc, here = p->pcb + pc, m2 = p->m2,
-	line = p->line_at + MCLK_LINE;
-	const uint32_t first = md_past(line, stop) ? stop : line;
+	const uint32_t from = m->clock, wrote = p->wrote, pc = c->pc, here = p->pcb + pc;
+	const uint32_t line = p->line_at + MCLK_LINE, first = md_past(line, stop) ? stop : line;
 	const uint16_t sr = c->sr;
 	uint32_t n = 1;
 	unsigned todo = 0;
@@ -795,14 +794,14 @@ FAR int cpu_wait(cpu_mips_t *p, md_t *m, uint32_t stop)
 		    (c->sr & 0x700u) < p->pend)
 			break;
 	}
-	p->m2 = m2;
+	p->m2 = p->in_ram ? NEVER : WORK;
 	p->alone = 0;
 	if (todo) {
 		cpu_finish(p, todo);
 		return 0;
 	}
-	/* no room: at another time; or an interrupt may come now */
-	if (md_past(m->clock, first) || (c->sr & 0x700u) < p->pend)
+	/* no room: at another time.  Or an interrupt may come now, or the next words are not the ones in the memory */
+	if (md_past(m->clock, first) || (c->sr & 0x700u) < p->pend || p->stale)
 		return 0;
 	if (p->wrote == wrote && !p->touched && i < MOST && c->sr == sr) {
 		for (i = 0; i < 8 && d[i] == c->d[i] && a[i] == c->a[i]; i++)
