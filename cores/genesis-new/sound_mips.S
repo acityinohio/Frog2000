@@ -460,49 +460,148 @@ sound_loops:
 	.half	.Lskip - sound_code, .Lfirst - sound_code
 	.size	sound_loops, . - sound_loops
 
-/* sound_mix(mix, n, psg): n samples of the sum with one value of the PSG.  v = 16 x the FM channels + psg - steady / 1024;
- * steady += v; and v, cut to 16 bits, twice */
+/* The sum of both chips, one sample after the other.  v = 16 x the FM channels + psg - steady / 1024; steady += v; and v, cut
+ * to 16 bits, twice */
 #define FROM	$8
 #define MIXED	$9
 #define STEADY	$10
-#define PSG	$6
 #define V	$11
 #define HALF	$12
+#define M_FROM	0
+#define M_TO	4
+#define M_STEADY 8
+#define M_HALF	12
+#define M_PIECES 16
+#define M_SHIFT	20
+#define M_TAP	24
+#define M_PART	28
+
+/* v is too large for 16 bits: 0x7fff or -0x8000, in both halves of U and T */
+.macro	most
+	sra	U, V, 31
+	xori	U, U, 0x7fff
+	sll	U, U, 16
+	b	3b
+	srl	T, U, 16
+.endm
+
+/* sound_mix(mix, n, psg, first): n samples with one value of the PSG, but another one for the first of them */
+#define PSG	$6
+#define FIRST	$7
 	.section .text.sound_mix, "ax", @progbits
 	.globl	sound_mix
 	.align	4
 	.type	sound_mix, @function
 	.ent	sound_mix
 sound_mix:
-	lw	FROM, 0($4)
-	lw	MIXED, 4($4)
-	lw	STEADY, 8($4)
+	lw	FROM, M_FROM($4)
+	lw	HALF, M_HALF($4)
+	lw	MIXED, M_TO($4)
+	lh	V, 0(FROM)
+	lw	STEADY, M_STEADY($4)
 	sll	$5, $5, 1
+	sll	V, V, 4
+	srav	FIRST, FIRST, HALF
 	addu	$5, $5, FROM
-	ori	HALF, $0, 0x8000
+	srav	PSG, PSG, HALF
+	b	2f
+	addu	V, V, FIRST
 1:	lh	V, 0(FROM)
-	addiu	FROM, FROM, 2
+	addiu	MIXED, MIXED, 4
 	sll	V, V, 4
 	addu	V, V, PSG
+2:	sra	T, STEADY, 10
+	subu	V, V, T
+	sll	U, V, 16
+	sra	T, U, 16
+	addu	STEADY, STEADY, V
+	addiu	FROM, FROM, 2
+	bne	T, V, 4f
+	srl	T, U, 16
+3:	or	U, U, T
+	bne	FROM, $5, 1b
+	sw	U, 0(MIXED)
+	addiu	MIXED, MIXED, 4
+	sw	FROM, M_FROM($4)
+	sw	MIXED, M_TO($4)
+	jr	$31
+	sw	STEADY, M_STEADY($4)
+4:	most
+	.end	sound_mix
+	.size	sound_mix, . - sound_mix
+
+/* sound_noise(mix, n, tones, pieces): n samples with the noise, when it shifts each 10 units, 2 or 3 times in a sample.
+ * pieces[left][the lowest bits of the register] says how much of the sample is up */
+#define TONES	$6
+#define PIECES	$7
+#define AT	$13			/* in pieces[] */
+#define NOISE	$14			/* the register */
+#define TAP	$15
+#define LAST	$24
+	.section .text.sound_noise, "ax", @progbits
+	.globl	sound_noise
+	.align	4
+	.type	sound_noise, @function
+	.ent	sound_noise
+sound_noise:
+	lw	FROM, M_FROM($4)
+	lw	MIXED, M_TO($4)
+	lw	STEADY, M_STEADY($4)
+	lw	HALF, M_HALF($4)
+	lw	AT, M_PIECES($4)
+	lw	NOISE, M_SHIFT($4)
+	lw	TAP, M_TAP($4)
+	sll	$5, $5, 1
+	addu	$5, $5, FROM
+	beq	AT, PIECES, 6f			/* in the first of them a shift is due */
+	addiu	LAST, PIECES, 80
+1:	andi	T, NOISE, 7
+2:	addu	T, T, AT
+	lbu	T, 0(T)
+	lh	V, 0(FROM)
+	addu	T, T, $4
+	lw	T, M_PART(T)
+	sll	V, V, 4
+	addiu	FROM, FROM, 2
+	addu	T, T, TONES
+	srav	T, T, HALF
+	addu	V, V, T
 	sra	T, STEADY, 10
 	subu	V, V, T
 	addu	STEADY, STEADY, V
-	addu	T, V, HALF
-	srl	T, T, 16
-	bnez	T, 3f
+	srlv	T, NOISE, TAP			/* two shifts at once */
+	xor	T, T, NOISE
+	andi	T, T, 3
+	sll	T, T, 14
+	srl	NOISE, NOISE, 2
+	or	NOISE, NOISE, T
 	sll	U, V, 16
-2:	srl	V, U, 16
-	or	U, U, V
+	sra	T, U, 16
+	addiu	AT, AT, 8
+	bne	T, V, 4f
+	srl	T, U, 16
+3:	or	U, U, T
+	beq	AT, LAST, 5f
 	addiu	MIXED, MIXED, 4
 	bne	FROM, $5, 1b
 	sw	U, -4(MIXED)
-	sw	FROM, 0($4)
-	sw	MIXED, 4($4)
+7:	sw	FROM, M_FROM($4)
+	sw	MIXED, M_TO($4)
+	sw	STEADY, M_STEADY($4)
+	sw	AT, M_PIECES($4)
 	jr	$31
-	sw	STEADY, 8($4)
-3:	sra	U, V, 31			/* 0x7fff or 0x8000 */
-	xori	U, U, 0x7fff
+	sw	NOISE, M_SHIFT($4)
+4:	most
+5:	sw	U, -4(MIXED)
+	beq	FROM, $5, 7b
+	move	AT, PIECES
+6:	srlv	T, NOISE, TAP			/* and the third */
+	xor	T, T, NOISE
+	andi	T, T, 1
+	sll	T, T, 15
+	srl	NOISE, NOISE, 1
+	or	NOISE, NOISE, T
 	b	2b
-	sll	U, U, 16
-	.end	sound_mix
-	.size	sound_mix, . - sound_mix
+	andi	T, NOISE, 7
+	.end	sound_noise
+	.size	sound_noise, . - sound_noise

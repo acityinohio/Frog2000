@@ -57,6 +57,7 @@ static struct {
 	uint16_t sine[1024];
 	int16_t sum[BLOCK];			/* of the FM channels, left and right together */
 	int16_t power[LOSS_MOST + 1 + MOST * 4][2];
+	uint8_t pieces[10][8];			/* sound_noise() */
 } t __attribute__((aligned(16)));
 static uint8_t detune[4][32];
 static uint8_t vibrato[8][8];
@@ -92,6 +93,12 @@ static RARE void tables(void)
 	for (unsigned n = 0; n < 8; n++)
 		for (unsigned i = 0; i < 8; i++)
 			vibrato[n][i] = (uint8_t)lround(most[n] * sin(i / 7.0 * turn / 4));
+	/* A sample that begins 0 and 9 to 1 units before the next shift of the noise, by the lowest bits of its register (0: after
+	 * that shift): 4 x the units in which the bit that is heard is 1 */
+	for (unsigned left = 10; left; left--)
+		for (unsigned bits = 0; bits < 8; bits++)
+			t.pieces[10 - left][bits] =
+				(uint8_t)(4 * ((bits & 1) * left + (bits >> 1 & 1) * 10 + (bits >> 2) * (11 - left)));
 	for (unsigned i = 0; i < 15; i++) {
 		loudness[i] = (uint16_t)((v + (1u << 31)) >> 32);
 		v = v / 1000000 * 794328;
@@ -463,7 +470,7 @@ static struct work {
 	unsigned heard;			/* those that are heard */
 	unsigned idle;			/* those that SSG-EG has ended, and whose key is off */
 	unsigned am;			/* the volume change of the LFO, as it is now */
-	int bend_at;			/* its place in the table of vibrato, 0 to 31 */
+	unsigned bend;			/* 32 x how much it changes the pitch + its place there, 0 to 31; 0: not at all */
 	int lfo_when;			/* the sample of its next change */
 	int csm_when;
 	int tick;			/* the first sample in which envelopes move, and the counter then */
@@ -472,11 +479,13 @@ static struct work {
 	uint8_t mode, dac;		/* bits 6 and 7 of $27; the sample channel has the place of this one */
 	uint8_t kc[4];
 	uint16_t pitch[4];
+	int8_t detune[4];
+	uint8_t twice_mul[4];		/* 1 is one half */
 } w;
 #define AT(s) (w.zero + (uintptr_t)(s) * sizeof(*t.sum))
 
 /* what has to be worked out again: a bit for each operator */
-enum { PLACE = 1, STEPS = 16, LOOK = 256, KEYS = 4096, PITCHES = 8192, LFO = 16384, WAYS = 32768, ALL = 65535 };
+enum { PLACE = 1, STEPS = 16, LOOK = 256, KEYS = 4096, PITCHES = 8192, LFO = 16384, WAYS = 32768, ALL = 65535, BENDS = 65536 };
 
 /* The loops.  From 0 on: 16 x the algorithm and the operators that are silent.  They have given 0 before, too, and are left
  * alone.  Then one that calculates nothing, and one for S1 alone */
@@ -577,26 +586,20 @@ static unsigned key_code(unsigned pitch)
 	return pitch >> 11 << 2 | (f >= 8) << 1 | (f > 8 || f == 7);
 }
 
-static int bend(unsigned f, unsigned pms)
+/* a pitch as a step of the phase, with the LFO, but without detune and multiple */
+static uint32_t pitch_step(unsigned pitch)
 {
-	unsigned at = (unsigned)w.bend_at, most = vibrato[pms][(at & 8 ? 7 - at : at) & 7], sum = 0;
+	unsigned f = (pitch & 0x7ff) * 2, at = w.bend, sum = 0;
 
-	if (!most)
-		return 0;
-	for (unsigned bit = 4; bit <= 10; bit++)
-		if (f >> bit & 1)
-			sum += most * 4 >> (10 - bit);
-	return at & 16 ? -(int)sum : (int)sum;
-}
+	if (at) {
+		unsigned most = vibrato[at >> 5][(at & 8 ? 7 - at : at) & 7] * 4u;
 
-static uint32_t phase_step(const fm_op_t *o, unsigned pitch, unsigned kc, int bent)
-{
-	unsigned dt = o->reg[FM_MUL] >> 4, mul = o->reg[FM_MUL] & 15;
-	uint32_t step = ((((pitch & 0x7ff) * 2 + (unsigned)bent) & 0xfff) << (pitch >> 11)) >> 2;
-	unsigned by = detune[dt & 3][kc];
-
-	step = (dt & 4 ? step - by : step + by) & 0x1ffff;
-	return (mul ? step * mul : step >> 1) & 0xfffff;
+		for (unsigned bits = f >> 5 & 0x7f; bits; bits >>= 1, most <<= 1)
+			if (bits & 1)
+				sum += most >> 6;
+		f = (at & 16 ? f - sum : f + sum) & 0xfff;
+	}
+	return f << (pitch >> 11) >> 2;
 }
 
 /* ------------------------------------------------ envelopes, as in fm.c */
@@ -802,13 +805,16 @@ static void levels(void)
 
 /* ------------------------------------------------ the LFO */
 
-/* the volume change and the place in the vibrato at sample s, and the sample of the next change that this channel notices */
-static void lfo(int s)
+/* The volume change and the change of the pitch at sample s, and the sample of the next one that this channel notices.  Gives
+ * what has to be worked out again */
+static unsigned lfo(int s)
 {
 	static const uint8_t samples[8] = { 109, 78, 72, 68, 63, 45, 9, 6 };
 	static const uint8_t depth[4] = { 7, 3, 1, 0 };
-	unsigned sides = w.c->sides, turn = samples[FM.lfo & 7], step = FM.lfo_step;
+	unsigned sides = w.c->sides, turn = samples[FM.lfo & 7], step = FM.lfo_step, am, bend, need = 0;
 	int first = 1, again = NEVER;
+
+	am = sides & 0x30 ? (w.c->op[0].reg[FM_DR] | w.c->op[1].reg[FM_DR] | w.c->op[2].reg[FM_DR] | w.c->op[3].reg[FM_DR]) & 0x80 : 0;
 
 	if (!(FM.lfo & 8)) {
 		if (s)
@@ -825,14 +831,24 @@ static void lfo(int s)
 			step = (step + (unsigned)n) & 127;
 			again += n * (int)turn;
 		}
-		if (!(sides & 0x20))			/* only each fourth one counts */
+		if (!am || !(sides & 0x20))		/* only each fourth one counts */
 			again += (int)((3 - (step & 3)) * turn);
-		if (!(sides & 0x37))
+		if (!am && !(sides & 7))
 			again = NEVER;
 	}
 	w.lfo_when = again;
-	w.am = (step < 64 ? 63 - step : step - 64) * 2 >> depth[sides >> 4 & 3];
-	w.bend_at = (int)(step >> 2);
+	am = am ? (step < 64 ? 63 - step : step - 64) * 2 >> depth[sides >> 4 & 3] : 0;
+	if (am != w.am) {
+		w.am = am;
+		for (unsigned i = 0; i < 4; i++)
+			need |= (w.c->op[i].reg[FM_DR] >> 7) * PLACE << i;
+	}
+	bend = sides & 7 ? (sides & 7) << 5 | step >> 2 : 0;
+	if (bend != w.bend) {
+		w.bend = bend;
+		need |= BENDS;
+	}
+	return need;
 }
 
 /* ------------------------------------------------ CSM: timer A gives the key to channel 3 for one sample */
@@ -874,7 +890,7 @@ static int same(uint32_t e)
 static unsigned apply(uint32_t e)
 {
 	static const uint16_t bytes[14] = {
-		[FM_MUL] = STEPS, [FM_TL] = PLACE, [FM_AR] = LOOK, [FM_DR] = LOOK | PLACE, [FM_SR] = LOOK, [FM_RR] = LOOK,
+		[FM_MUL] = STEPS, [FM_TL] = PLACE, [FM_AR] = LOOK, [FM_DR] = LOOK | PLACE | LFO, [FM_SR] = LOOK, [FM_RR] = LOOK,
 		[FM_SSG] = LOOK | PLACE, [12] = WAYS, [13] = LFO | WAYS
 	};
 	unsigned what = e >> 14 & 63, v = e & 0x3fff;
@@ -898,7 +914,7 @@ static unsigned apply(uint32_t e)
 		return PITCHES;
 	}
 	*BYTE(w.c, what) = (uint8_t)v;
-	return (unsigned)bytes[what & 15] << (what < W_CONNECT ? what >> 4 : 0);
+	return what < W_CONNECT ? (bytes[what & 15] & 0xfffu) << (what >> 4) | (bytes[what & 15] & ~0xfffu) : bytes[what & 15];
 }
 
 /* works out again what has changed at sample s */
@@ -924,17 +940,28 @@ static void work_out(unsigned need, int s)
 				need |= LOOK << i;
 			}
 	}
-	if (need & LFO) {
-		lfo(s);
-		need |= (STEPS | PLACE) * 15;
+	if (need & LFO)
+		need |= lfo(s);
+	if (need & (BENDS | STEPS * 15)) {
+		unsigned was = ~0u, step = 0;
+
+		for (unsigned i = 0; i < 4; i++) {
+			if (need & STEPS << i) {
+				unsigned r = c->op[i].reg[FM_MUL], by = detune[r >> 4 & 3][w.kc[i]];
+
+				w.detune[i] = (int8_t)(r & 0x40 ? -by : by);
+				w.twice_mul[i] = (uint8_t)(r & 15 ? (r & 15) * 2 : 1);
+			}
+			if (w.pitch[i] != was)
+				step = pitch_step(was = w.pitch[i]);
+			w.step[i] = ((step + (unsigned)w.detune[i]) & 0x1ffff) * w.twice_mul[i] >> 1 & 0xfffff;
+		}
 	}
 	for (unsigned i = 0; i < 4; i++, need >>= 1) {
 		if (need & LOOK || w.when[i] == AT(s)) {
 			look(i, s);
 			need |= PLACE;
 		}
-		if (need & STEPS)
-			w.step[i] = phase_step(&c->op[i], w.pitch[i], w.kc[i], bend(w.pitch[i], c->sides & 7));
 		if (need & PLACE)
 			place(i);
 	}
@@ -1106,68 +1133,86 @@ static void channel(unsigned n, int from, int to)
 
 /* ---------------------------------------------------------------- the sum of both chips */
 
+/* sound_mips.S knows where each of these is, too */
 static struct mix {
 	const int16_t *from;		/* the FM channels, left and right together, 9 bits each */
 	int16_t (*to)[2];
 	int32_t steady;			/* sound.c */
+	uint32_t half;			/* 1: the PSG is one half of the sum.  In the small machines it is alone, and twice as loud */
+	/* only for sound_noise() */
+	const uint8_t *pieces;		/* where in t.pieces[] the next sample is */
+	uint32_t shift, tap;		/* the register of the noise; 3: white, 31: not */
+	int32_t part[22];		/* what the noise gives when it is up in 0 to 21 units of a sample */
 } mix;
 
-/* n samples with the same value of the PSG */
 #ifdef SOUND_ASM
-void sound_mix(struct mix *mix, unsigned n, int32_t psg);
+void sound_mix(struct mix *m, unsigned n, int32_t psg, int32_t first);
+void sound_noise(struct mix *m, unsigned n, int32_t tones, const uint8_t *pieces);
+_Static_assert(offsetof(struct mix, half) == 12 && offsetof(struct mix, pieces) == 16 && offsetof(struct mix, shift) == 20 &&
+	       offsetof(struct mix, tap) == 24 && offsetof(struct mix, part) == 28, "sound_mips.S knows other places");
 #else
-static void sound_mix(struct mix *m, unsigned n, int32_t psg)
+static void mix_one(struct mix *m, int32_t psg)
+{
+	int32_t v = *m->from++ * 16 + (psg >> m->half) - (m->steady >> 10);
+
+	m->steady += v;
+	v = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
+	(*m->to)[0] = (*m->to)[1] = (int16_t)v;
+	m->to++;
+}
+/* n samples with the same value of the PSG, but for the first one */
+static void sound_mix(struct mix *m, unsigned n, int32_t psg, int32_t first)
+{
+	for (; n--; first = psg)
+		mix_one(m, first);
+}
+/* n samples with the noise, when it shifts each 10 units.  In the first of t.pieces[] a shift is due */
+static void sound_noise(struct mix *m, unsigned n, int32_t tones, const uint8_t *pieces)
 {
 	while (n--) {
-		int32_t v = *m->from++ * 16 + psg - (m->steady >> 10);
+		unsigned s = m->shift;
 
-		m->steady += v;
-		v = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
-		(*m->to)[0] = (*m->to)[1] = (int16_t)v;
-		m->to++;
+		if (m->pieces == pieces)
+			s = s >> 1 | ((s ^ s >> m->tap) & 1) << 15;
+		mix_one(m, tones + *(const int32_t *)((const uint8_t *)m->part + m->pieces[s & 7]));
+		m->shift = s >> 2 | ((s ^ s >> m->tap) & 3) << 14;
+		m->pieces += 8;
+		if (m->pieces == pieces + 80)
+			m->pieces = pieces;
 	}
 }
 #endif
 
-/* the PSG of n samples, left and right together */
-static void out(unsigned n, int32_t psg)
-{
-	unsigned room = SOUND_MOST - md_sounds;
-
-	if (cart.machine == GENESIS)
-		psg >>= 1;		/* it is one half of the sum there; in the small machines it is twice as loud */
-	room = n < room ? n : room;
-	md_sounds += room;
-	if (likely(room))
-		sound_mix(&mix, room, psg);
-	for (; unlikely(room < n); room++)	/* nobody took them, and the new ones are lost */
-		mix.steady += *mix.from++ * 16 + psg - (mix.steady >> 10);
-}
-
 /* ---------------------------------------------------------------- PSG */
 
 /* The edges of an output come when its counter is through: at step edge[i], counted from the first one of the block.  Outputs
- * that nobody hears are left behind, until something about them changes: follow(). */
+ * that nobody hears are left behind, until something about them changes: follow().
+ * The noise is up and down like the others, but what is heard of it is the lowest bit of its register, which moves on at each
+ * second edge.  So it is not cut at each of them: noise(). */
 static struct {
 	int edge[4];
 	uint8_t zero[4];		/* the counter itself is 0, and not 1, before that step */
 	int32_t loud[4];		/* both sides together, 0: not heard */
-	int32_t value;			/* of all that are up */
+	int32_t tones;			/* of all three that are up */
 	int32_t part;			/* of the sample that has begun: value x units */
 	int filled;			/* so many units */
 } p;
 
-static void shift_noise(unsigned n)
+static unsigned shifted(unsigned s, unsigned n)
 {
-	unsigned s = PSG.shift;
-
 	while (n) {			/* 13 at once: until then no new bit comes to where one is taken */
 		unsigned k = n < 13 ? n : 13, in = (PSG.tone[3] & 4 ? s ^ s >> 3 : s) & ((1u << k) - 1);
 
 		s = s >> k | in << (16 - k);
 		n -= k;
 	}
-	PSG.shift = (uint16_t)s;
+	return s;
+}
+static int noise_turn(void)			/* from edge to edge; 0 is as 1 */
+{
+	unsigned n = PSG.tone[3] & 3;
+
+	return n < 3 ? 16 << n : PSG.tone[2];
 }
 
 /* output i has its edges up to step k, without that one */
@@ -1178,7 +1223,7 @@ static void follow(unsigned i, int k)
 	if (late < 0)
 		return;
 	if (i == 3)
-		n = (n & 3) < 3 ? 16 << (n & 3) : PSG.tone[2];
+		n = noise_turn();
 	p.zero[i] = !n;
 	if (i < 3 && n < 2) {			/* it stays up */
 		PSG.high |= (uint8_t)(1 << i);
@@ -1189,21 +1234,24 @@ static void follow(unsigned i, int k)
 	edges = late < n ? 1 : late / n + 1;
 	p.edge[i] += edges * n;
 	if (i == 3)
-		shift_noise((unsigned)(edges + !(PSG.high & 8)) >> 1);
+		PSG.shift = (uint16_t)shifted(PSG.shift, (unsigned)(edges + !(PSG.high & 8)) >> 1);
 	if (edges & 1)
 		PSG.high ^= (uint8_t)(1 << i);
 }
 
-static void psg_value(void)
+static void psg_tones(void)
 {
-	p.value = PSG.shift & 1 ? p.loud[3] : 0;
+	p.tones = 0;
 	for (unsigned i = 0; i < 3; i++)
 		if (PSG.high >> i & 1)
-			p.value += p.loud[i];
+			p.tones += p.loud[i];
 }
 static void psg_loud(unsigned i)
 {
 	p.loud[i] = loudness[PSG.volume[i]] * ((PSG.stereo >> i & 1) + (PSG.stereo >> (4 + i) & 1));
+	if (i == 3 && p.loud[3])
+		for (int k = 0; k <= SAMPLE; k++)
+			mix.part[k] = p.loud[3] * k / SAMPLE;
 }
 
 static void psg_takes(uint8_t v, int k)
@@ -1223,6 +1271,7 @@ static void psg_takes(uint8_t v, int k)
 		follow(3, k);
 		PSG.tone[3] = v & 7;
 		PSG.shift = 0x8000;
+		return;
 	} else {
 		follow(n, k);
 		if (n == 2)
@@ -1234,25 +1283,91 @@ static void psg_takes(uint8_t v, int k)
 		else
 			PSG.tone[n] = (uint16_t)((PSG.tone[n] & 15) | (v & 63) << 4);
 	}
-	psg_value();
+	psg_tones();
 }
 
-/* n steps with the same value */
-static void psg_goes(int n)
+/* the same value for some units */
+static void goes(int units, int32_t value)
 {
-	int units = n * STEP, room = SAMPLE - p.filled;
+	unsigned end = (unsigned)(p.filled + units);
 
-	if (units >= room) {
-		out(1, (p.part + room * p.value) / SAMPLE);
-		units -= room;
-		p.part = p.filled = 0;
-		if (units >= SAMPLE) {
-			out((unsigned)units / SAMPLE, p.value);
-			units %= SAMPLE;
-		}
+	if (end >= SAMPLE) {
+		sound_mix(&mix, end / SAMPLE, value, (p.part + (SAMPLE - p.filled) * value) / SAMPLE);
+		end %= SAMPLE;
+		p.part = 0;
+		units = (int)end;
 	}
-	p.part += units * p.value;
-	p.filled += units;
+	p.part += units * value;
+	p.filled = (int)end;
+}
+
+/* some units with the noise that shifts each 10 units, but no more than the sample has.  left: until the next shift */
+static int pieces(int left, int units)
+{
+	while (units) {
+		int n = left < units ? left : units;
+
+		if (!left) {
+			mix.shift = shifted(mix.shift, 1);
+			left = 10;
+			continue;
+		}
+		goes(n, p.tones + (mix.shift & 1 ? p.loud[3] : 0));
+		units -= n;
+		left -= n;
+	}
+	return left;
+}
+
+/* from step k to step to, without an edge of the tones, but with the noise */
+static void noise(int k, int to)
+{
+	int n = noise_turn(), up = PSG.high & 8, next, begun = k;
+	unsigned s = PSG.shift;
+
+	n += !n;
+	next = p.edge[3] + (up ? n : 0);		/* the next shift */
+	if (p.edge[3] < to)
+		p.zero[3] = !noise_turn();
+	if (n == 1 && next == k + !!up) {		/* a sample is longer than from shift to shift */
+		int units = (to - k) * STEP, left = up ? STEP : 0, first = SAMPLE - p.filled, whole;
+
+		mix.shift = s;
+		first = first < units ? first : units;
+		left = pieces(left, first);
+		units -= first;
+		whole = units / SAMPLE;
+		if (whole) {
+			mix.tap = PSG.tone[3] & 4 ? 3 : 31;
+			mix.pieces = t.pieces[left ? 10 - left : 0];
+			sound_noise(&mix, (unsigned)whole, p.tones, t.pieces[0]);
+			left = 10 - (int)(mix.pieces - t.pieces[0]) / 8;
+			left = left < 10 ? left : 0;
+			units -= whole * SAMPLE;
+		}
+		left = pieces(left, units);
+		PSG.shift = (uint16_t)mix.shift;
+		PSG.high = (uint8_t)((PSG.high & 7) | (left == STEP ? 8 : 0));
+		p.edge[3] = to;
+		return;
+	}
+	for (; next < to; next += 2 * n) {
+		unsigned was = s;
+
+		s = shifted(s, 1);
+		if ((s ^ was) & 1) {
+			goes((next - begun) * STEP, p.tones + (was & 1 ? p.loud[3] : 0));
+			begun = next;
+		}
+		PSG.high |= 8;
+		p.edge[3] = next + n;
+	}
+	PSG.shift = (uint16_t)s;
+	if (p.edge[3] < to) {
+		PSG.high ^= 8;
+		p.edge[3] += n;
+	}
+	goes((to - begun) * STEP, p.tones + (s & 1 ? p.loud[3] : 0));
 }
 
 /* the PSG of n samples, and with it the sum of both chips; what is written to it comes from *next on */
@@ -1270,7 +1385,7 @@ static void psg(int from, int n)
 		p.edge[i] = PSG.count[i] - !p.zero[i];
 		psg_loud(i);
 	}
-	psg_value();
+	psg_tones();
 	p.part = PSG.now * begun;
 	p.filled = begun;
 	for (;;) {
@@ -1284,19 +1399,22 @@ static void psg(int from, int n)
 		while (k < until) {
 			int next = until;
 
-			for (unsigned i = 0; i < 4; i++)
-				if (p.loud[i] && p.edge[i] <= k) {
-					follow(i, k + 1);
-					psg_value();
+			for (unsigned i = 0; i < 3; i++)
+				if (p.loud[i]) {
+					if (p.edge[i] <= k) {
+						follow(i, k + 1);
+						psg_tones();
+					}
+					next = p.edge[i] < next ? p.edge[i] : next;
 				}
-			for (unsigned i = 0; i < 4; i++)
-				if (p.loud[i] && p.edge[i] < next)
-					next = p.edge[i];
-			psg_goes(next - k);
+			if (p.loud[3])
+				noise(k, next);
+			else
+				goes((next - k) * STEP, p.tones);
 			k = next;
 		}
 		if (k == stop) {
-			PSG.now = p.value;
+			PSG.now = p.tones + (PSG.shift & 1 ? p.loud[3] : 0);
 			stop = NEVER;
 		}
 		if (k < due)
@@ -1346,6 +1464,7 @@ static void fm_goes_on(int n)
 /* n samples, and what was written for the one behind them */
 static void render(unsigned n)
 {
+	static int16_t lost[BLOCK][2];
 	const uint32_t *next[6];
 	int from = 0;
 
@@ -1363,9 +1482,16 @@ static void render(unsigned n)
 	w.tick = FM.third ? (FM.third < 3 ? 3 : 256) - FM.third : 0;
 	w.ticks = FM.ticks + (FM.third == 1 || FM.third == 2);
 	mix.steady = PSG.steady;
+	mix.half = cart.machine == GENESIS;
 	do {
-		int to = (int)n - from < BLOCK ? (int)n : from + BLOCK;
+		int room = (int)(SOUND_MOST - md_sounds), to = from + BLOCK;
 
+		to = to < (int)n ? to : (int)n;
+		mix.to = md_sound + md_sounds;
+		if (likely(room))
+			to = to - from < room ? to : from + room;
+		else
+			mix.to = lost;		/* nobody took them */
 		if (cart.machine == GENESIS) {
 			for (unsigned i = 0; i < 6; i++) {
 				unsigned c = i ? i - 1 : 5;
@@ -1380,8 +1506,8 @@ static void render(unsigned n)
 			memset(t.sum, 0, (size_t)(to - from) * sizeof(*t.sum));
 		}
 		mix.from = t.sum;
-		mix.to = md_sound + md_sounds;
 		psg(from, to - from);
+		md_sounds += room ? (unsigned)(to - from) : 0;
 		from = to;
 	} while (from < (int)n);
 	PSG.steady = mix.steady;
