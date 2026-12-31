@@ -13,7 +13,7 @@ typedef uint64_t cells_t;		/* a bit for each cell or 8 dots of a line, the left 
 
 enum { WIDE = sizeof(*md_picture) / 2 };
 enum { CHANGES = 1024, ITEMS = 512, STRIPS = LINES_MOST + 32, STATES = 40 };
-enum { NORMAL, SHADOW, SPRITE_SHADOW, HIGHLIGHT };	/* SPRITE_SHADOW: colour 14 of a palette does not become dark */
+enum { NORMAL, SHADOW, HIGHLIGHT, SPRITE_SHADOW, LIGHTS };	/* SPRITE_SHADOW: colour 14 of a palette does not become dark */
 enum { USED_UP = 1, DARK = 2 };		/* md.vdp.masked */
 
 /* ---------------------------------------------------------------- what is noted */
@@ -116,8 +116,8 @@ static struct {
 
 struct painter_due painter_due;
 struct md_shown md_shown __attribute__((aligned(16)));
-static uint32_t pairs[3][4][256] __attribute__((aligned(1024)));	/* two dots for each byte of a pattern */
-static uint16_t colours[4][64];
+static uint32_t pairs[LIGHTS][4][256] __attribute__((aligned(1024)));	/* two dots for each byte of a pattern; not for HIGHLIGHT */
+static uint16_t colours[LIGHTS][64];
 static uint8_t kind[0x2000];		/* of a pattern: see make() */
 static uint32_t made[0x2000][8] __attribute__((aligned(16)));	/* patterns that are turned */
 static look_t looks[0x400] __attribute__((aligned(16)));
@@ -1279,36 +1279,96 @@ static void window_line(line_t *l, unsigned y)
 	l->column = l->wrap;
 	l->f = 0;
 }
-/* the dots of cell n of plane or window l, moved to the left (left > 0) or to the right, where mask says */
-static inline void put_cell(layer_t *to, const line_t *l, unsigned n, unsigned left, unsigned right, uint32_t mask)
+/* cell n of plane or window l: the dots, the left one on top, and its name */
+static inline uint32_t cell_of(const line_t *l, unsigned n, uint32_t *name)
 {
 	const unsigned e = l->names[(l->column + n) & l->wrap];
 
-	to->dots |= row_in_order((e & p.names_mask) | l->odd, l->row) << left >> right;
-	if (e & 0x8000)
-		to->high |= mask;
-	if (e & 0x2000)
-		to->pal0 |= mask;
-	if (e & 0x4000)
-		to->pal1 |= mask;
+	*name = e;
+	return row_in_order((e & p.names_mask) | l->odd, l->row);
+}
+/* 8 dots of a plane, l: what is seen in this line.  They are from two cells, unless it lies at a round place */
+static inline void layer_of(layer_t *to, const line_t *l, unsigned g)
+{
+	uint32_t e, w = cell_of(l, g + 1, &e), high = 0u - (e >> 15), pal0 = 0u - (e >> 13 & 1), pal1 = 0u - (e >> 14 & 1);
+
+	if (l->f) {
+		const unsigned right = 4 * l->f, left = 32 - right;
+		const uint32_t mask = ~0u << left;
+
+		w = w >> right | cell_of(l, g, &e) << left;
+		high = (high & ~mask) | ((0u - (e >> 15)) & mask);
+		pal0 = (pal0 & ~mask) | ((0u - (e >> 13 & 1)) & mask);
+		pal1 = (pal1 & ~mask) | ((0u - (e >> 14 & 1)) & mask);
+	}
+	*to = (layer_t){ w, high, pal0, pal1 };
 }
 /* the same for a plane whose pairs of cells are scrolled by themselves */
-static void put_column_cell(layer_t *to, unsigned which, unsigned y, unsigned n, unsigned left, unsigned right, uint32_t mask)
+static void layer_of_columns(layer_t *to, unsigned which, unsigned y, unsigned g)
 {
-	const unsigned x = scroll_of[y] >> (which ? 16 : 0);
+	const unsigned x = scroll_of[y] >> (which ? 16 : 0), half = x >> 3 & 1;
 	line_t l;
 
-	line_of(&l, which, y, ((int)n - 1 - (int)(x >> 3 & 1)) >> 1);
-	put_cell(to, &l, n, left, right, mask);
+	line_of(&l, which, y, ((int)g - (int)half) >> 1);		/* cell g + 1: its pair is (g + 1 - 1 - half) / 2 */
+	layer_of(to, &l, g);
+	if (l.f && (((int)g - (int)half) & 1) == 0) {			/* cell g is of the pair before */
+		const uint32_t mask = ~0u << (32 - 4 * l.f);
+		layer_t before;
+
+		line_of(&l, which, y, ((int)g - 1 - (int)half) >> 1);
+		layer_of(&before, &l, g);
+		to->dots = (to->dots & ~mask) | (before.dots & mask);
+		to->high = (to->high & ~mask) | (before.high & mask);
+		to->pal0 = (to->pal0 & ~mask) | (before.pal0 & mask);
+		to->pal1 = (to->pal1 & ~mask) | (before.pal1 & mask);
+	}
+}
+/* what of a cell of a sprite is in one group, if nothing is there yet */
+static inline void put_dots(layer_t *to, uint32_t w, unsigned entry)
+{
+	const uint32_t set = set_dots(w) & ~set_dots(to->dots);
+
+	to->dots |= w & set;
+	to->high |= set & (0u - (entry >> 15));
+	to->pal0 |= set & (0u - (entry >> 13 & 1));
+	to->pal1 |= set & (0u - (entry >> 14 & 1));
+}
+/* The sprites of a line.  to: a place for each group, and one more at each side */
+static void sprites_of_line(layer_t *to, unsigned y, cells_t groups)
+{
+	const unsigned cut = cut_of(y), most = cut >> 3;
+
+	for (unsigned k = 0; k < p.items && k <= most; k++) {
+		const item_t *t = &p.item[k];
+		const unsigned w = k == most ? cut & 7 : t->w, right = 4 * (t->x & 7);
+
+		if (y < t->y || y >= t->end || !(t->groups & groups))
+			continue;
+		for (unsigned c = 0; c < w; c++) {
+			const int g = (t->x >> 3) + (int)c;
+			unsigned id;
+			uint32_t v;
+
+			if (g < -1 || g > 39)
+				continue;
+			id = item_id(t, c, y);
+			if ((kind_of(id) & ~(unsigned)IN_USE) == FILLED)
+				continue;
+			v = row_in_order(id, (unsigned)((int)y - t->top) & 7);
+			if (!v)
+				continue;
+			put_dots(&to[g + 1], v >> right, t->entry);
+			if (right)
+				put_dots(&to[g + 2], v << (32 - right), t->entry);
+		}
+	}
 }
 static void slow(unsigned y, cells_t groups)
 {
-	const unsigned shading = md.vdp.reg[12] & 8, columns = md.vdp.reg[11] & 4, cut = cut_of(y), most = cut >> 3;
-	const unsigned across = md.vdp.reg[17], down = md.vdp.reg[18];
+	const unsigned across = md.vdp.reg[17], down = md.vdp.reg[18], with_sprites = (p.line[y] & 0x3fc00) != (NO_SPRITES(0, p.h40 ? 20 : 16) & 0x3fc00);
 	cells_t beside = FROM((across & 31) * 2 > 40 ? 40 : (across & 31) * 2);
+	layer_t sprites[42];
 	line_t line[3];
-	uint16_t here[20];		/* the sprites of this line */
-	unsigned heres = 0;
 
 	if (!(across & 0x80))
 		beside = ~beside;
@@ -1317,79 +1377,56 @@ static void slow(unsigned y, cells_t groups)
 	window_line(&line[2], y);
 	line_of(&line[0], 0, y, 0);
 	line_of(&line[1], 1, y, 0);
-	for (unsigned k = 0, end = cut & 7 ? most + 1 : most; k < p.items && k < end; k++)
-		if (y >= p.item[k].y && y < p.item[k].end && (p.item[k].groups & groups))
-			here[heres++] = (uint16_t)k;
+	if (with_sprites) {
+		memset(sprites, 0, sizeof(sprites));
+		sprites_of_line(sprites, y, groups);
+	}
 	EACH(g, groups) {
-		layer_t layer[2] = { { 0 } }, s = { 0 };
-		uint32_t a_wins, s_wins, high, dots, pal0, pal1, dark, bright = 0, set, op = 0;
+		layer_t a, b;
+		uint32_t a_wins, high, dots, look, even, odd;
 		uint16_t *to = dot(y, 8 * (int)g);
 
-		for (unsigned k = 0; k < 2; k++) {
-			const line_t *l = !k && (beside & BIT(g)) ? &line[2] : &line[k];
-			const unsigned f = l->f;
-			const uint32_t mask = f ? ~0u << (32 - 4 * f) : 0;
+		if (beside & BIT(g))
+			layer_of(&a, &line[2], g);
+		else if (md.vdp.reg[11] & 4)
+			layer_of_columns(&a, 0, y, g);
+		else
+			layer_of(&a, &line[0], g);
+		if (md.vdp.reg[11] & 4)
+			layer_of_columns(&b, 1, y, g);
+		else
+			layer_of(&b, &line[1], g);
+		high = b.high & set_dots(b.dots);
+		a_wins = set_dots(a.dots) & (a.high | ~high);
+		/* look: 1 and 2 are the palette, 4 shadow, 8 highlight */
+		dots = b.dots ^ ((b.dots ^ a.dots) & a_wins);
+		look = ((b.pal0 ^ ((b.pal0 ^ a.pal0) & a_wins)) & 0x11111111) | ((b.pal1 ^ ((b.pal1 ^ a.pal1) & a_wins)) & 0x22222222);
+		if (p.shading)
+			look |= ~(a.high | b.high) & 0x44444444;
+		if (with_sprites && sprites[g + 1].dots) {
+			const layer_t *s = &sprites[g + 1];
+			uint32_t wins = set_dots(s->dots) & (s->high | ~(high | (a.high & a_wins)));
 
-			if (columns && l != &line[2]) {
-				if (f)
-					put_column_cell(&layer[k], k, y, g, 32 - 4 * f, 0, mask);
-				put_column_cell(&layer[k], k, y, g + 1, 0, 4 * f, ~mask);
-			} else {
-				if (f)
-					put_cell(&layer[k], l, g, 32 - 4 * f, 0, mask);
-				put_cell(&layer[k], l, g + 1, 0, 4 * f, ~mask);
+			if (p.shading) {
+				const uint32_t from_14 = set_dots(s->dots & s->dots << 1 & s->dots << 2 & 0x88888888) & wins;
+				const uint32_t is_15 = from_14 & set_dots(s->dots & 0x11111111), works = from_14 & s->pal0 & s->pal1;
+				const uint32_t lights = works & ~is_15;
+
+				look |= lights & ~look << 1 & 0x88888888;	/* what was not in the shadow is brighter */
+				look &= ~(lights & 0x44444444);
+				look |= works & is_15 & 0x44444444;
+				wins &= ~works;
+				look &= ~(wins & (s->high | (from_14 & ~is_15)) & 0x44444444);
 			}
+			dots ^= (dots ^ s->dots) & wins;
+			look ^= (look ^ ((s->pal0 & 0x11111111) | (s->pal1 & 0x22222222))) & wins & 0x33333333;
 		}
-		for (unsigned i = 0; i < heres; i++) {
-			const item_t *t = &p.item[here[i]];
-			const int x = 8 * (int)g - t->x;	/* this group begins so many dots right of it */
-			const unsigned w = here[i] == most ? cut & 7 : t->w, row = (unsigned)((int)y - t->top) & 7;
-			uint32_t v = 0;
-
-			for (int c = x >> 3; c <= (x + 7) >> 3; c++) {
-				unsigned id;
-
-				if (c < 0 || c >= (int)w)
-					continue;
-				id = item_id(t, (unsigned)c, y);
-				if (kind_of(id) == FILLED)
-					continue;
-				if (8 * c <= x)
-					v |= row_in_order(id, row) << 4 * (x - 8 * c);
-				else
-					v |= row_in_order(id, row) >> 4 * (8 * c - x);
-			}
-			set = set_dots(v) & ~set_dots(s.dots);
-			s.dots |= v & set;
-			if (t->entry & 0x8000)
-				s.high |= set;
-			if (t->entry & 0x2000)
-				s.pal0 |= set;
-			if (t->entry & 0x4000)
-				s.pal1 |= set;
+		even = (look & 0xf0f0f0f0) | (dots >> 4 & 0x0f0f0f0f);
+		odd = (look << 4 & 0xf0f0f0f0) | (dots & 0x0f0f0f0f);
+		for (unsigned i = 0; i < 8; i += 2, even <<= 8, odd <<= 8) {
+			to[i] = colours[0][even >> 24];
+			to[i + 1] = colours[0][odd >> 24];
 		}
-		set = set_dots(layer[1].dots);
-		high = layer[1].high & set;
-		a_wins = set_dots(layer[0].dots) & (layer[0].high | ~high);
-		high = (high & ~a_wins) | (layer[0].high & a_wins);
-		s_wins = set_dots(s.dots) & (s.high | ~high);
-		dark = shading ? ~(layer[0].high | layer[1].high) : 0;
-		if (shading) {
-			const uint32_t to_14 = set_dots(s.dots & s.dots << 1 & s.dots << 2 & 0x88888888) & s_wins;
-			const uint32_t is_15 = to_14 & set_dots(s.dots & 0x11111111);
-
-			op = to_14 & s.pal0 & s.pal1;
-			bright = op & ~is_15 & ~dark;		/* highlight */
-			dark = (dark & ~(op & ~is_15)) | (op & is_15);
-			s_wins &= ~op;
-			dark &= ~(s_wins & (s.high | (to_14 & ~is_15)));
-		}
-		dots = (((layer[1].dots & ~a_wins) | (layer[0].dots & a_wins)) & ~s_wins) | (s.dots & s_wins);
-		pal0 = (((layer[1].pal0 & ~a_wins) | (layer[0].pal0 & a_wins)) & ~s_wins) | (s.pal0 & s_wins);
-		pal1 = (((layer[1].pal1 & ~a_wins) | (layer[0].pal1 & a_wins)) & ~s_wins) | (s.pal1 & s_wins);
-		for (unsigned i = 0; i < 8; i++, dots <<= 4, pal0 <<= 4, pal1 <<= 4, dark <<= 4, bright <<= 4)
-			to[i] = colours[bright >> 31 ? HIGHLIGHT : dark >> 31 ? SHADOW : NORMAL]
-				[dots >> 28 ? dots >> 28 | (pal0 >> 31) << 4 | (pal1 >> 31) << 5 : 0];
 	}
 }
 
@@ -1564,7 +1601,7 @@ static void segment(unsigned y, unsigned end)
 	if (!some)
 		return;
 	if (p.shading)
-		for (unsigned light = SHADOW; light <= HIGHLIGHT; light++)
+		for (unsigned light = SHADOW; light < LIGHTS; light++)
 			set_colours(light);
 	set_colours(NORMAL);
 	if (!(r[1] & 0x40)) {
