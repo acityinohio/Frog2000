@@ -26,8 +26,10 @@
  * sees code that lives only between two frame ends.  And it counts each ext
  * and ins there behind which the processor could give the next instruction a
  * wrong register (kind mixup, extins.h), without asking when that one was
- * written: jumps can lead to it from everywhere.  Not in the program's own
- * code: tools/extins.py reads that.
+ * written: jumps can lead to it from everywhere.  An ext or ins right before
+ * or right behind the range counts too, because its neighbour is new.  Not in
+ * the program's own code: tools/extins.py reads that.  Made code that nobody
+ * flushes is not seen.
  *
  * And it counts executions of given addresses (function entry points, so
  * a gate can count calls such as gpSP's full RAM-cache flushes without
@@ -172,9 +174,31 @@ static bool mixup(uint32_t a, uint32_t w)
 	return false;
 }
 
+static void forbidden(const char *k, uint32_t a, uint32_t w)
+{
+	uint64_t key = ((uint64_t)a << 32) | w;
+	if (g_hash_table_contains(forb_seen, &key))
+		return;
+	uint64_t *kp = g_new(uint64_t, 1);
+	*kp = key;
+	g_hash_table_add(forb_seen, kp);
+	n_forb++;
+	if (n_forb_lines < max_lines) {
+		n_forb_lines++;
+		g_string_append_printf(forb_lines,
+			"icoh_forbidden %s addr=%08" PRIx32 " word=%08" PRIx32 "\n",
+			k, a, w);
+	}
+}
+
 static void scan_flushed(uint32_t lo, uint32_t hi)
 {
 	GByteArray *buf = g_byte_array_new();
+	uint32_t v;
+	if (word_at(lo - 4, &v) && mixup(lo - 4, v))
+		forbidden("mixup", lo - 4, v);
+	if (word_at(hi, &v) && mixup(hi, v))
+		forbidden("mixup", hi, v);
 	for (uint32_t a = lo; a < hi; a += 4096 - (a & 4095)) {
 		uint32_t n = MIN(hi - a, 4096 - (a & 4095));
 		g_byte_array_set_size(buf, 0);
@@ -184,21 +208,8 @@ static void scan_flushed(uint32_t lo, uint32_t hi)
 			uint32_t w;
 			memcpy(&w, buf->data + i, 4);
 			const char *k = mixup(a + i, w) ? "mixup" : hc15xx_forbidden(w);
-			if (!k)
-				continue;
-			uint64_t key = ((uint64_t)(a + i) << 32) | w;
-			if (g_hash_table_contains(forb_seen, &key))
-				continue;
-			uint64_t *kp = g_new(uint64_t, 1);
-			*kp = key;
-			g_hash_table_add(forb_seen, kp);
-			n_forb++;
-			if (n_forb_lines < max_lines) {
-				n_forb_lines++;
-				g_string_append_printf(forb_lines,
-					"icoh_forbidden %s addr=%08" PRIx32 " word=%08" PRIx32 "\n",
-					k, a + i, w);
-			}
+			if (k)
+				forbidden(k, a + i, w);
 		}
 	}
 	g_byte_array_free(buf, true);

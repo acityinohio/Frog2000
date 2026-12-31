@@ -13,14 +13,18 @@ console (issue 128: 25,920 combinations, and random pieces of code).  QEMU does 
 This follows the code backwards from each ins and ext, over the jumps that lead there, and forwards over the one it stands
 behind.  Where it cannot know, or where nothing was measured, it says "wrong":
   - behind a jump through a register any instruction can come;
-  - behind a call, and at a place that a table of jumps or a pointer in the data leads to, every register can be on its way;
+  - behind a call, behind syscall (the kernel loads the registers again), and at a place that a table of addresses or a pointer
+    in the data leads to, every register can be on its way;
   - that the ins or ext itself reads X does not count as waiting;
-  - movz, movn, lwl and lwr keep or mix in what stood in the register that they write: that goes wrong if it is X, and does
-    not help if it is T.
-But for two cases, in which it says "right" and that is not certain:
-  - where nobody is seen to come from, as at the start of a function, only $1 to $7 (arguments) and $31 (the call has just
-    written it) can be on their way.  The others count as written long ago;
-  - a load counts for 64 instructions, longer than a miss of the cache takes.
+  - movz, movn, lwl and lwr keep or mix in what stood in the register that they write: that goes wrong if it is X, does not
+    help if it is T, and leaves a load on its way.
+But in these cases it says "right" and that is not certain:
+  - where nobody is seen to come from, as at the start of a function, $16 to $23 and $30 count as written long ago, because
+    they belong to the caller.  The others can be on their way;
+  - a place whose address the code works out itself, or takes from a table of distances, is not known to have a jump there:
+    only the ways that are seen count, or else it is like the start of a function;
+  - a load counts for 128 instructions, longer than a miss of the cache takes (132 ns, 121 cycles: docs/hardware.md);
+  - behind an interrupt, which can come anywhere, the kernel has loaded the registers again, too.
 Made for finished programs.  In an object (.o) jumps and tables are not filled in yet, so there it sees less.
 
 One line for each place; with -v a line for each file.  Exit 0: none.  1: some.  2: a file that is no MIPS program, or has no
@@ -32,7 +36,8 @@ import sys
 
 LOADS = (0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x30)
 LIKELY = (20, 21, 22, 23)
-FAR = 64                # so many instructions back a load is looked for: the time of a data miss, 53 cycles, and some more
+FAR = 128               # so many instructions back a load is looked for
+CALLER = (*range(16, 24), 26, 27, 28, 29, 30)   # a function finds the caller's values in them, the kernel's, or an address
 
 
 def fields(w):
@@ -54,7 +59,7 @@ def value(w):
         return {rs, rt}
     if op == 0x1f:
         return {rt} if fn == 0x20 else set()
-    return {rt} if 0x28 <= op < 0x2f or op == 0x38 else set()
+    return {rt} if 0x28 <= op < 0x2f or op == 0x38 or op == 16 and rs == 4 else set()          # 16: mtc0
 
 
 def reads(w):
@@ -175,8 +180,10 @@ class Code:
             seen.add((q, waited))
             w = self.word[q]
             if far:
-                if writes(w) == x:
-                    load = fields(w)[0] in LOADS
+                if w & 0xfc00003f == 12 and not waited:
+                    return "behind a system call"
+                load = fields(w)[0] in LOADS
+                if writes(w) == x and (load or far <= 2 or x not in keeps(w)):
                     if not waited if load else far <= 2:
                         return "%x %d before" % (q[1], far)
                     continue
@@ -188,7 +195,7 @@ class Code:
                 return "behind a call"
             if q in self.entry:
                 return "a table or pointer leads to %x" % q[1]
-            if (x < 8 or x == 31) and (not before or any(writes(self.word[n, a - 4]) == 31 for n, a in self.back.get(q, ()) if (n, a - 4) in self.word)):
+            if x not in CALLER and (not before or any(writes(self.word[n, a - 4]) == 31 for n, a in self.back.get(q, ()) if (n, a - 4) in self.word)):
                 return "from outside"
             todo += [(r, far + 1, waited) for r in before]
         return ""

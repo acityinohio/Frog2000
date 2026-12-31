@@ -5,13 +5,13 @@
 #   Default ELF: the shipped device frogbench,
 #   $OUT/bench/device/frogbench-snes9x2005-frog2000.  Exits 2 (checks nothing)
 #   if an ELF does not exist, so a missing build cannot pass.
-#   HC15xx instruction audit, stricter than tools/audit.sh: also rdhwr and
-#   words that are no instruction.  gsu_core.S (patch 0002) assembles regions under
+#   HC15xx instruction audit beside tools/audit.sh: also rdhwr and words
+#   that are no instruction.  gsu_core.S (patch 0002) assembles regions under
 #   ".set mips32r2" for ext/ins, so a generator change could put a trapping
 #   instruction there unseen.  This script disassembles with
 #   -m mips:isa32r2 and fails on seb, seh, wsbh, rotr/rotrv (printed ror/rorv),
-#   synci and rdhwr, and on any ".word" left in executable code; ext/ins (fine
-#   on HC15xx) are counted.
+#   synci and rdhwr, and on any ".word" left in executable code; ext/ins are
+#   only counted: tools/audit.sh looks whether one stands in a bad place.
 set -eu
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../../.." && pwd)}
 HERE=$(cd "$(dirname "$0")/.." && pwd)

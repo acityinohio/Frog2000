@@ -32,6 +32,8 @@ static inline extins_regs extins_reads(uint32_t w)
 	} else if (op == 0x1f) {
 		r.value = fn == 0 || fn == 4 ? s : fn == 0x20 ? t : 0;
 		r.other = fn == 4 ? t : 0;
+	} else if (op == 0x10) {
+		r.value = (w >> 21 & 31) == 4 ? t : 0;			/* mtc0 */
 	} else if (op == 4 || op == 5 || op == 20 || op == 21) {
 		r.value = s | t;
 	} else if (op == 1 || op == 6 || op == 7 || op == 22 || op == 23 || (op >= 8 && op < 15)) {

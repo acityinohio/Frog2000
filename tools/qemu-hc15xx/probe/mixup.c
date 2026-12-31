@@ -25,7 +25,7 @@ static const unsigned word[2] = { 0x1111, 0x2222 };
 	register unsigned r __asm__("$9") = 0; \
 	__asm__ volatile(".set push; .set noreorder; .set noat; .set mips32r2; .align 5; li $2, 1; li $8, 0x3333; " \
 		N4 code "nop; .set pop" : "+r"(r) : "r"(a), "r"(p) \
-		: "$1", "$2", "$3", "$8", "$10", "hi", "lo", "memory"); \
+		: "$1", "$2", "$3", "$7", "$8", "$10", "hi", "lo", "memory"); \
 	if (r == (wrong)) printf(" %s", name); else if (r != (right)) { printf(" %s=%x?", name, r); bad = 1; } \
 } while (0)
 
@@ -69,6 +69,8 @@ int main(void)
 	TRY("*written-in-a-likely-slot", 0x1111, 0x55, "beql $4, $4, 1f; li $8, 0x1111; nop; 1: " EXT SEE);	// 8 1 0
 	TRY("?kept-by-movn", 0x1111, 0x55, "li $8, 0x1111; " EXT "movn $8, $4, $0; move $9, $8; ");	// 8 1 0
 	TRY("?mixed-in-by-lwr", 0x1111, 0x55, "lwl $8, 3($5); " EXT "lwr $8, 0($5); move $9, $8; ");	// 8 1 1
+	TRY("?behind-a-system-call", 0x1111, 0x55, "li $2, 4020; li $8, 0x1111; syscall; nop; nop; nop; " EXT SEE);	// 8 4 1
+	TRY("?loaded-and-movn-did-nothing", 0x1111, 0x55, "lw $8, 0($5); movn $8, $4, $0; nop; nop; " EXT SEE);	// 8 4 1
 	TRY("written-in-a-slot-that-did-not-run", 0x3333, 0x55, "beql $4, $0, 1f; li $8, 0x1111; " EXT SEE "1: ");
 	TRY("used-before-a-jump", 0x1111, 0x55, "lw $8, 0($5); move $3, $8; b 1f; nop; nop; 1: " EXT SEE);
 	puts(" .");

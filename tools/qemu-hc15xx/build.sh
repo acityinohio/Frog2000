@@ -31,8 +31,9 @@
 #       arguments give the same output and instruction count on any host
 #       and any day (single-threaded guests)
 #   $D/inst/lib/libicoh.so         TCG plugin plugins/icoh.c: JIT code
-#       executed without a cacheflush after its last write, and forbidden
-#       HC15xx opcodes in cacheflushed ranges
+#       executed without a cacheflush after its last write, and in
+#       cacheflushed ranges forbidden HC15xx opcodes and EXT, INS behind
+#       which the device could mix up a register
 #   $D/inst/lib/libmixup.so        TCG plugin plugins/mixup.c: the places in
 #       what runs where the device could mix up a register behind EXT, INS
 #

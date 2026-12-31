@@ -6,7 +6,7 @@ can go wrong, and only them?
   - a list of small pieces of code, in some of which it can, and one finished program with tables and pointers;
   - N random functions (1000 if not given).  explore() below goes every way through each of them and does what the rule at the
     top of extins.py says; extins.py must name every place that it finds.  It may name more: it does not know what a caller
-    has in $1 to $7;
+    has just done;
   - with --mutants, extins.py with a planted mistake, one after the other: the list has to notice each.
 
 Needs the compiler of tools/fetch.sh ($TCB, else the one in build/in).  tools/audit-test.sh calls this.
@@ -23,6 +23,7 @@ GCC = os.environ.get("TCB", HERE + "/../build/in/toolchain/mipsel-unknown-linux-
 W = "or $8, $6, $7; "           # writes $8
 E = "ext $2, $3, 0, 9; "        # can give its result for $8
 R = "addu $3, $8, $0; "         # reads $8
+WS, ES, RS = "or $16, $6, $7; ", "ext $2, $4, 0, 17; ", "addu $3, $16, $0; "        # the same for $16, which a function finds at rest
 NOP5 = "nop; " * 5
 
 # (name, the register that can be wrong or 0, code)
@@ -43,7 +44,7 @@ CASES = [
     ("loaded", 8, "lw $8, 0($3); " + E + R),
     ("loaded 50 before", 8, "lw $8, 0($3); " + NOP5 * 10 + E + R),
     ("loaded and used", 0, "lw $8, 0($3); addu $9, $8, $0; nop; " + E + R),
-    ("loaded, movn puts something into it", 0, "lw $8, 0($3); movn $8, $9, $10; nop; nop; " + E + R),
+    ("loaded, movn puts something into it", 8, "lw $8, 0($3); movn $8, $9, $10; nop; nop; " + E + R),
     ("multiplied", 8, "mul $8, $6, $7; " + E + R),
     ("read by sll", 8, W + E + "sll $3, $8, 1"),
     ("read by addiu", 8, W + E + "addiu $3, $8, 1"),
@@ -53,6 +54,9 @@ CASES = [
     ("read by movn", 8, W + E + "movn $2, $8, $7"),
     ("kept by movn", 8, W + E + "movn $8, $6, $7"),
     ("mixed in by lwr", 8, "lwl $8, 3($5); " + E + "lwr $8, 0($5)"),
+    ("loaded, then written", 0, "lw $8, 0($3); or $8, $9, $10; nop; nop; " + E + R),
+    ("read by mtc0", 8, W + E + "mtc0 $8, $12"),
+    ("read by mfc0, no", 0, W + E + "mfc0 $8, $12"),
     ("rdhwr reads nothing", 0, W + E + "rdhwr $8, $29"),
     ("read by bne", 8, W + E + "bne $8, $0, 1f; nop; 1: nop"),
     ("read by blez", 8, W + E + "blez $8, 1f; nop; 1: nop"),
@@ -78,17 +82,22 @@ CASES = [
     ("two ways there, both used it", 0, "lw $8, 0($3); addu $9, $8, $0; beq $4, $5, 1f; nop; nop; 1: " + E + R),
     ("written at the end of a loop", 8, "nop; 1: " + E + R + "bne $4, $0, 1b; " + W),
     ("loaded at the end of a loop", 8, "nop; 1: " + E + R + NOP5 + "lw $8, 0($4); bne $4, $0, 1b; nop"),
+    ("loaded at the end of a loop, $16", 16, "nop; 1: " + ES + RS + NOP5 + "lw $16, 0($4); bne $4, $0, 1b; nop"),
     ("a slot that did not run", 8, "lw $8, 0($3); nop; nop; beql $4, $5, 1f; addu $9, $8, $0; " + E + R + "1: nop"),
     ("behind a call", 16, "bal 1f; nop; ext $2, $4, 0, 17; addu $3, $16, $0; 1: jr $31; nop"),
     ("behind a call, used", 0, "bal 1f; nop; addu $9, $16, $0; nop; nop; ext $2, $4, 0, 17; addu $3, $16, $0; 1: jr $31; nop"),
     ("an argument", 4, "ext $2, $6, 0, 5; addu $3, $4, $0"),
+    ("one that a function finds in any state", 8, E + R),
+    ("behind a system call", 16, "addu $9, $16, $0; syscall; nop; nop; nop; ext $2, $4, 0, 17; addu $3, $16, $0"),
+    ("behind a system call, used at once", 0, "syscall; addu $9, $16, $0; " + ES + RS),
+    ("behind a system call, used", 0, "syscall; addu $9, $16, $0; nop; nop; ext $2, $4, 0, 17; addu $3, $16, $0"),
     ("a register that belongs to the caller", 0, "ext $2, $4, 0, 17; addu $3, $16, $0"),
     ("the return address", 31, "ins $5, $5, 16, 16; jr $31; sw $5, 0($4)"),
-    ("behind a call that may be left out", 8, "bgezal $4, 1f; nop; " + E + R + "nop; 1: jr $31; nop"),
-    ("behind a call that puts $31 elsewhere", 8, "jalr $4, $25; nop; " + E + R),
-    ("in a slot that is the target of a jump", 8,
-     "beq $4, $0, 2f; nop; b 3f; 1: " + E + R + "jr $31; move $2, $3; 2: b 1b; " + W + "3: jr $31; nop"),
-    ("behind a slot that is the target of a jump", 8, "beq $4, $0, 2f; nop; b 3f; 1: " + W + E + R + "2: b 1b; nop; 3: jr $31; nop"),
+    ("behind a call that may be left out", 16, "bgezal $4, 1f; nop; " + ES + RS + "nop; 1: jr $31; nop"),
+    ("behind a call that puts $31 elsewhere", 16, "jalr $5, $25; nop; " + ES + RS),
+    ("in a slot that is the target of a jump", 16,
+     "beq $4, $0, 2f; nop; b 3f; 1: " + ES + RS + "jr $31; move $2, $3; 2: b 1b; " + WS + "3: jr $31; nop"),
+    ("behind a slot that is the target of a jump", 16, "beq $4, $0, 2f; nop; b 3f; 1: " + WS + ES + RS + "2: b 1b; nop; 3: jr $31; nop"),
 ]
 
 # a finished program: nobody is seen to come to t1, p1 and g1 from the places before t0, p0 and g0
@@ -124,19 +133,25 @@ MUTANTS = [
      '            if not before:\n                return ""\n'),
     ("a call leaves nothing", "if call:", "if False:"),
     ("only jal and bal are calls", "if j and writes(w):", "if j and not j[1] and writes(w) == 31:"),
-    ("no arguments", "if (x < 8 or x == 31) and", "if x == 31 and"),
-    ("no return address", "if (x < 8 or x == 31) and", "if x < 8 and"),
+    ("no arguments", "if x not in CALLER and", "if x not in CALLER and x > 7 and"),
+    ("no return address", "if x not in CALLER and", "if x not in CALLER and x != 31 and"),
+    ("functions find the others at rest", "if x not in CALLER and", "if x not in CALLER and (x < 8 or x == 31) and"),
+    ("a system call leaves nothing", "if w & 0xfc00003f == 12 and not waited:", "if False:"),
+    ("a used register waits behind a system call", "if w & 0xfc00003f == 12 and not waited:", "if w & 0xfc00003f == 12:"),
+    ("movn ends a load", "(load or far <= 2 or x not in keeps(w))", "True"),
+    ("no write ends a load", "(load or far <= 2 or x not in keeps(w))", "(load or far <= 2)"),
+    ("no mtc0", " or op == 16 and rs == 4 else set()", " else set()"),
     ("no way out of a slot but the jump", "if j and (slot in self.back or slot in self.entry) and slot not in r:", "if False:"),
     ("no way behind a slot but the jump", "also = j[1] or p in self.back or p in self.entry", "also = j[1]"),
-    ("loads only 8 back", "FAR = 64", "FAR = 8"),
+    ("loads only 8 back", "FAR = 128", "FAR = 8"),
     ("a load is like the others", "if not waited if load else far <= 2:", "if far <= 2:"),
     ("a used load counts", "waited = waited or x in reads(w)", "pass"),
     ("movn keeps nothing", "x not in value(v) | keeps(v)", "x not in value(v)"),
     ("rdhwr reads", "return {rt} if fn == 0x20 else set()", "return {rt}"),
     ("written 3 before", "else far <= 2:", "else far <= 3:"),
     ("written 1 before only", "else far <= 2:", "else far <= 1:"),
-    ("no stores", "return {rt} if 0x28 <= op < 0x2f or op == 0x38 else set()", "return set()"),
-    ("addresses go wrong", "return {rt} if 0x28 <= op < 0x2f or op == 0x38 else set()", "return {rs, rt}"),
+    ("no stores", "return {rt} if 0x28 <= op < 0x2f or op == 0x38 or", "return {rt} if"),
+    ("addresses go wrong", "return {rt} if 0x28 <= op < 0x2f or op == 0x38 or", "return {rs, rt} if 0x28 <= op or"),
     ("no bne, no mul", "if op in (4, 5, 20, 21, 0x1c):", "if op in (99,):"),
     ("ext and ins read nothing", "or op == 0x1f and fn in (0, 4):", ":"),
     ("jr leads to nothing", "v = self.word.get(q) if q else None", "v = self.word.get(q) if q else 0"),

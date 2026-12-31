@@ -133,9 +133,9 @@ to the instruction on any host and day.
    says that dsref has every picture of g9ref and as much sound.
 4. hc15xx rows equal 24Kc rows.
 5. No forbidden opcode in the translation caches (`--tc-scan`, every
-   frame) or in any cacheflushed range (icoh plugin), and in the caches no
+   frame) or in any cacheflushed range (icoh plugin), and in neither an
    `ext` or `ins` behind which the console's processor could mix up a register
-   ("mixup"; it counts as forbidden in both).
+   ("mixup"; it counts as forbidden).
 6. No new class of JIT code executed without a cacheflush (icoh) compared
    with the base's known classes (init stubs, the in-place jal patcher).
 7. `test/r2audit.sh` on the archive and the device frogbench (knows
@@ -408,7 +408,7 @@ could go wrong.  A GBA has no such fault, so both are repaired:
   not measured on a console.  RRX is now made with `sll`, `srl`, `or` in place of
   `srl`, `ins`: one instruction more.
 
-No game is known in which either shows: 45 games of the owner, 3,000 frames each
+No game is known in which either shows: 45 commercial games, 3,000 frames each
 with buttons, give the same pictures and sound in the model with the fault and
 without it, also with the core as it was before.  (The model makes the fault only
 where no jump stands between, `tools/qemu-hc15xx/README.md`.)
@@ -422,9 +422,10 @@ Three searches find no other place.  What each cannot see is in its header:
 - `tools/extins.py`: the finished programs, all six players and the launcher.
   `tools/audit.sh` asks it about every program.
 - Step 5 of the gate, kind "mixup": the code that gpSP makes while a ROM runs, also
-  what never ran.  The icoh plugin reads it when it is flushed, `--tc-scan` after
-  each frame.  Both are stricter than the rule: they do not ask when the register
-  was written.
+  what never ran.  The icoh plugin reads what is flushed, at that moment;
+  `--tc-scan` reads all that is there after each frame, also the stubs in front of
+  the ROM cache, which are never flushed.  Both are stricter than the rule: they do
+  not ask when the register was written.
 - `tools/qemu-hc15xx/plugins/mixup.c`: what runs, in the order in which it runs, over
   jumps too; tried on `flags.S`.
 
@@ -559,7 +560,7 @@ device's cache rule that JIT code must be cacheflushed after it is written
 (qemu itself is coherent) and scans flushed ranges for forbidden opcodes and
 for `ext` and `ins` with a mix-up behind them.
 The `mixup` plugin names the places where that fault can happen, over jumps too.
-`build.sh test` runs its probes (22 checks).  Limits: only the instruction
+`build.sh test` runs its probes (23 checks).  Limits: only the instruction
 set and that fault are modelled, and the fault only where no jump stands
 between; jr.hb/jalr.hb execute on it (r2audit flags them statically; none are
 emitted).

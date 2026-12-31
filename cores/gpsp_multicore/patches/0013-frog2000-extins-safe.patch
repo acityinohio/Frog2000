@@ -42,9 +42,9 @@ into gpSP, and in two places a flag of a game could go wrong:
    ins, as it is where it also gives a new carry: one instruction more, in an
    operation that games hardly use.
 
-No other place was found: the icoh plugin looks at all the code that is made
-when it is flushed and test/gbadrv.c --tc-scan after each frame (both in step 5
-of test/gate.sh), tools/extins.py at the finished program.
+No other place was found: the icoh plugin looks at made code when it is flushed,
+test/gbadrv.c --tc-scan at all that is there after each frame (both in step 5 of
+test/gate.sh), tools/extins.py at the finished program.
 The base core, which has no ext and no ins, computes the same.
 
 Gate: test/targeted.sh (flags), on the hc15xx model, which has the fault.

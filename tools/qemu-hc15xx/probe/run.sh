@@ -13,7 +13,7 @@
 #   4. mixup.c: what the console's processor does behind ext and ins: hc15xx
 #      does it in the cases in which the rule of the console says so (+), but
 #      for those with a jump between (*); 24Kc never.  The plugin
-#      plugins/mixup.c names all of them and two that nobody has measured (?),
+#      plugins/mixup.c names all of them and four that nobody has measured (?),
 #      with the register and how long before it was written, and no other.
 #   5. clock.c: -fixed-realtime 0 and QEMU_FIXED_REALTIME=N pin time(),
 #      gettimeofday and CLOCK_REALTIME(_COARSE) and leave CLOCK_MONOTONIC
@@ -25,7 +25,8 @@
 #      unflushed or patched-in-place code gives violations attributed to the
 #      writing store (in emit()); a flushed, never executed seb is counted
 #      as forbidden_flushed=1, and so is an ext with an instruction behind it
-#      that could get a wrong register; count=emit:ADDR counts emit()'s calls
+#      that could get a wrong register, also if that one is made and
+#      flushed later; count=emit:ADDR counts emit()'s calls
 #      (3 stores of code, 4 with the patch or the seb, 5 with the ext).
 # Exit status 0 iff every check passes.
 set -eu
@@ -104,7 +105,7 @@ check "clock via qemu-mipsel-gate: $r" \
 # 6. icoh plugin
 P=$OUT/qemu-hc15xx/inst/lib/libicoh.so
 emit=$(${X}nm "$B/jit" | awk '$3 == "emit" { print $1 }')
-for mode in flush noflush patch forbidden mixup; do
+for mode in flush noflush patch forbidden mixup mixuplate; do
 	"$Q" -cpu hc15xx -plugin "$P,count=emit:0x$emit" -d plugin -D "$B/jit-$mode.icoh" \
 		"$B/jit" "$mode" > "$B/jit-$mode.out"
 	sum=$(sed -n 's/^icoh //p' "$B/jit-$mode.icoh")
@@ -123,7 +124,7 @@ for mode in flush noflush patch forbidden mixup; do
 		[ "$ne" = 4 ] && ok=1 ;;
 	forbidden) [ "$v" = 0 ] && [ "$f" = 1 ] && grep -q '^icoh_forbidden seb ' "$B/jit-$mode.icoh" &&
 		[ "$ne" = 4 ] && ok=1 ;;
-	mixup) [ "$v" = 0 ] && [ "$f" = 1 ] && grep -q '^icoh_forbidden mixup ' "$B/jit-$mode.icoh" &&
+	mixup|mixuplate) [ "$v" = 0 ] && [ "$f" = 1 ] && grep -q '^icoh_forbidden mixup ' "$B/jit-$mode.icoh" &&
 		[ "$ne" = 5 ] && ok=1 ;;
 	esac
 	check "icoh $mode: $ret; $sum; emit calls=$ne; writers outside emit()=$wbad" [ $ok = 1 ]

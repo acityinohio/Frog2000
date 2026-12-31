@@ -13,8 +13,8 @@ classed as WRITER>EXEC:
           the ROM cache watermark), jit-rom / jit-ram (translated blocks)
   EXEC    where the stale word was executed: stub, rom, ram or other
 Prints "CLASSES FORBIDDEN": CLASSES = "class:count;..." sorted ("none" when
-there is no violation), FORBIDDEN = forbidden HC15xx opcodes found in
-cacheflushed ranges.  Prints "- -" when the report is missing.
+there is no violation), FORBIDDEN = forbidden HC15xx opcodes, and ext or ins
+behind which the HC15xx could mix up a register, found in cacheflushed ranges.  Prints "- -" when the report is missing.
 The RAM cache's size is $RAM_TC_SIZE (default 0x60000, the base's 384 KiB;
 test/hashes.sh sets 0x90000 for a build with -DFROGOS_SMC_BLOCKS, whose
 cache is 192 KiB larger: gpsp_config.h FROGOS_RAM_TC_SIZE).

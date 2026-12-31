@@ -123,8 +123,8 @@ jobs:
         run: bash tools/build-card.sh --no-fetch cores players layout images card
       - name: Programs the console can run
         # The first looks at the kind of program, for forbidden instructions and for an
-        # ext or ins behind which the console mixes up a register, the second also for
-        # rdhwr and for words that are no instruction at all.
+        # ext or ins behind which the console mixes up a register, the second for
+        # forbidden instructions with rdhwr and for words that are no instruction at all.
         run: |
           sh tools/audit-test.sh
           set -- build/out/launcher/frog2000-launcher

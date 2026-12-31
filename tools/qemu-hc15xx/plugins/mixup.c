@@ -15,7 +15,8 @@
  *       one line for each ext or ins that could do harm, the first time; since:
  *       so many instructions before it the register was written, load: by a load
  * A load counts for FAR instructions, as in extins.py.  The guest is assumed to
- * be single-threaded.  About 15 times slower than without.
+ * be single-threaded.  A system call loads all registers again, as the kernel
+ * does.  3 to 9 times slower than without (gpSP).
  */
 #include <glib.h>
 #include <inttypes.h>
@@ -27,7 +28,7 @@
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
-#define FAR 64
+#define FAR 128
 
 typedef struct {
 	uint32_t pc, word;
@@ -78,7 +79,12 @@ static void ran(const insn_t *i)
 	}
 	for (uint32_t r = i->reads.value | i->reads.other; r; r &= r - 1)
 		on_its_way[__builtin_ctz(r)] = false;
-	if (i->writes) {
+	if ((i->word & 0xfc00003f) == 12)
+		for (unsigned r = 1; r < 32; r++) {
+			written[r] = now;
+			by_load[r] = on_its_way[r] = true;
+		}
+	if (i->writes && !(on_its_way[i->writes] && (i->reads.keeps >> i->writes & 1) && !i->load)) {
 		written[i->writes] = now;
 		by_load[i->writes] = on_its_way[i->writes] = i->load;
 	}
