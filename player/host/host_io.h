@@ -69,7 +69,9 @@ void host_frame_log(uint64_t f, uint32_t phys, uint32_t core, uint32_t read, int
  * frame's video callback and audio samples).  With $FROG_HOST_SRC_PPM set,
  * the callback image of every frame selected by $FROG_HOST_PPM is also
  * written as src-<frame>.ppm (format: enum retro_pixel_format).
- * $FROG_HOST_COST (cost-model runs, test/qcost.sh) turns both off. */
+ * $FROG_HOST_COST (cost-model runs, test/qcost.sh) turns both off.
+ * $FROG_HOST_RAW=<file> gets the samples as the core gave them (stereo, 16
+ * bits); raw= in the frame log says how many frames of them there are. */
 void host_hash_video(const void *data, unsigned w, unsigned h, size_t pitch, size_t bpp,
 		     unsigned format);
 void host_hash_audio(const int16_t *samples, size_t frames);

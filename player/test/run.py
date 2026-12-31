@@ -11,7 +11,7 @@ the frame log, the markers, the PPM frames and the files on the fixture SD
 
 Tests (all by default): geometry roms pause input resume state preview slots previewslow sram workram import
 battery pausebatt autosave battedge badgepaths skip exits zip bench
-gepath pace benchstate live sega8.  Exit status 0 when every check
+gepath pace benchstate live tone sega8.  Exit status 0 when every check
 passes, 77 when there was nothing but skipped tests; a SKIP line says what is
 missing and how to get it.
 Results and artefacts: $OUT/player/test/results/<core>/<test>/.
@@ -19,6 +19,7 @@ Needs test/tools (host helper) and, for "bench", a headless frogbench linked
 against the same core archive (both built by test/gates.sh); for "benchstate"
 the benchmark programs (tools/build-card.sh --dev --no-fetch bench).
 """
+import array
 import os
 import re
 import shutil
@@ -482,7 +483,7 @@ def run_player(core, name, script=None, ppm=None, stop=None, env=None, args=None
                           "core": int(d["core"], 16), "read": int(d["read"], 16),
                           "phys": int(d["phys"], 16), "av": int(d["av"]),
                           "vcalls": int(d["vcalls"]), "vh": d["vh"], "ah": d["ah"],
-                          "ge": d["ge"], "t": int(d["t"]), "idx": len(r.events)}
+                          "ge": d["ge"], "t": int(d["t"]), "raw": int(d["raw"]), "idx": len(r.events)}
                     r.frames.append(fr)
                     r.events.append(("frame", fr))
                 elif line.startswith("frog2000: "):
@@ -2893,13 +2894,98 @@ def t_pce(core, ck):
     ck.ok(r.rc == 0 and not sd_files(), "a game that does not save leaves nothing on the card", sd_files())
 
 
+# ---------------------------------------------------------------- tone
+def s16(v):
+    return max(-32768, min(32767, v))
+
+
+def folded(raw, n0, n1, acc):
+    """The sound of the core from frame n0 to n1 as one channel behind the filter that takes a constant part away
+    (frog_resample.h, frog_rs_set_dc), which starts at the first frame; and what the filter holds at the end."""
+    out, x1 = [], None
+    for i in range(n0, n1):
+        x = (raw[2 * i] + raw[2 * i + 1]) >> 1
+        a = acc + (x - (x if x1 is None else x1)) * 256
+        a -= (a + (511 if a > 0 else 0)) >> 9
+        x1, acc = x, a
+        out.append(s16((a + 128) >> 8))
+    return out, acc
+
+
+def converted(x, rate, to, table):
+    """The samples x at another rate: with a table of weights eight inputs for each output, the newest the one that has just
+    come in, else straight lines from the first input on."""
+    step, out, pos = ((rate << 16) + to // 2) // to, [], 0
+    if table:
+        x = [0] * 7 + x
+        while (pos >> 16) + 8 <= len(x):
+            i, w = pos >> 16, table[(pos & 65535) >> 9]
+            out.append(s16((8192 + sum(a * b for a, b in zip(x[i:i + 8], w))) >> 14))
+            pos += step
+        return out
+    while (pos >> 16) + 1 < len(x):
+        i = pos >> 16
+        out.append(x[i] + (((x[i + 1] - x[i]) * ((pos & 65535) >> 1)) >> 15))
+        pos += step
+    return out
+
+
+def t_tone(core, ck):
+    """What reaches the driver is the sound of the core at the driver's rate, sample for sample: behind a pause and behind Load
+    State, computed again here.  32000 Hz goes through the table of weights (lib/src/frog_tone.c), every other rate
+    through straight lines.  With the table the wave goes on behind a pause, but the one from before Load State does not.
+    The free games of the other two cores are silent or too loud for this; their sound takes the way of Game Boy's."""
+    if core not in ("gambatte", "quicknes", "picodrive", "pce_fast"):
+        return
+    base = "%s/%s/tone" % (RES, core)
+    rom = ROMS + "/genesis/miniplanets_remix_rev04.bin" if core == "picodrive" else None    # the other one is silent
+    os.makedirs(os.path.dirname(base), exist_ok=True)
+    r = run_player(core, "tone", stop=760, env={"FROG_HOST_WAV": base + ".wav", "FROG_HOST_RAW": base + ".raw",
+                                                 "FROG_HOST_RATE_TRACE": "1"},
+                   script=script((200, "START"), (206, "0"), (300, "A"), (306, "0"), *saving(400), (550, "RIGHT"), (690, "0"),
+                                 (700, CHORD), (702, "0"), (705, "DOWN"), (706, "0"), (708, "A"), (709, "0")), rom=rom)
+    ck.ok(r.rc == 0 and len(marks_like(r, "state save ok")) == 1 and len(marks_like(r, "state load ok")) == 1,
+          "exit 0, one save, one load", (r.rc, marks_like(r, "state")))
+    got = []
+    for name, head in ((".raw", 0), (".wav", 44)):
+        with open(base + name, "rb") as f:
+            got.append(array.array("h", f.read()[head:]))
+        os.unlink(base + name)
+    raw, wav = got
+    with open(r.wd + "/kmsg") as f:
+        rate = int(re.search(r"stream ready .* rate=44100 core_rate=(\d+)", f.read()).group(1))
+    ck.ok(rate == {"gambatte": 32768, "quicknes": 32000, "picodrive": 32000, "pce_fast": 44100}[core],
+          "the core's rate is the one this test knows", rate)
+    with open(FROG2000 + "/lib/src/frog_tone.c") as f:
+        table = [[int(v) for v in row.split(",")] for row in re.findall(r"^\t\{ (.*) \},$", f.read(), re.M)]
+    table = table if rate == 32000 else None
+    # the stand-in's queue never changes, so the rate control stays at one rate
+    to = re.findall(r" rate=(\d+) ", r.stderr)
+    to = int(max(set(to), key=to.count))
+    ck.ok(not table or len(table) == 128 and all(len(w) == 8 for w in table), "the table has 128 places")
+    begin, acc = 0, 0
+    for nth, what in enumerate(("Save State", "Load State")):
+        after = frames_after(r, "pause resume", nth)
+        first = max([x["raw"] for x in r.frames if x["idx"] < after[0]["idx"]])
+        _, acc = folded(raw, begin, first, acc)
+        begin, held = first, acc
+        acc = held if table and nth == 0 else 0
+        want = converted(folded(raw, first, min(first + 6000, after[-1]["raw"]), acc)[0], rate, to, table)
+        # the first 64 samples come up from silence; past half of the full loudness the player's limiter begins
+        want = array.array("h", want[64:4064])
+        loud = max(abs(v) for v in want)
+        ck.ok(len(want) == 4000 and 100 < loud <= 16384, "%s: 4000 samples to compare, the loudest %d" % (what, loud), len(want))
+        ck.ok(wav.tobytes().find(want.tobytes()) >= 0, "%s: they reach the driver as computed here (%d to %d Hz, %s; "
+              "the filter held %d)" % (what, rate, to, "table of weights" if table else "straight lines", held))
+
+
 TESTS = {
     "geometry": t_geometry, "roms": t_roms, "pause": t_pause, "input": t_input, "resume": t_resume,
     "state": t_state, "preview": t_preview, "slots": t_slots, "previewslow": t_previewslow, "sram": t_sram, "workram": t_workram, "import": t_import, "battery": t_battery,
     "pausebatt": t_pausebatt, "autosave": t_autosave, "battedge": t_battedge,
     "badgepaths": t_badgepaths, "skip": t_skip, "exits": t_exits, "zip": t_zip,
     "bench": t_bench, "gepath": t_gepath, "pace": t_pace, "benchstate": t_benchstate,
-    "live": t_live, "pausetick": t_pausetick, "sega8": t_sega8, "pce": t_pce,
+    "live": t_live, "pausetick": t_pausetick, "tone": t_tone, "sega8": t_sega8, "pce": t_pce,
 }
 
 

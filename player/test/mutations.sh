@@ -71,6 +71,8 @@
 #                     see the comment there (diffcheck.py)
 #   m96..m98          PC Engine, see the comments at each (run.py pce,
 #                     pce_fast)
+#   m101..m105        the way of the sound to the driver, see the comments at
+#                     each (run.py tone, quicknes and gambatte)
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -658,6 +660,29 @@ for name in m99-ge-unlisted m100-ge-lost; do
 	python3 "$HERE/diffcheck.py" --player "$M/$name/src" > "$M/$name/test.log" 2>&1
 	verdict $name $? "diffcheck.py: $(grep '^FAIL' "$M/$name/test.log" | sed 's/.*\[//; s/\]$//' | tr '\n' ' ')"
 done
+
+# m101: 32 kHz goes through straight lines again.
+mutate m101-tone-lines player.c '	if (host.audio_rate == 32000u && !snd_safe)' '	if (host.audio_rate == 32001u && !snd_safe)'
+runq m101-tone-lines quicknes tone
+
+# m102: the table of 32 kHz for every rate.
+mutate m102-tone-all player.c '	if (host.audio_rate == 32000u && !snd_safe)' '	if (!snd_safe)'
+runq m102-tone-all gambatte tone
+
+# m103: only until the first pause.
+mutate m103-tone-pause player.c '		host.resampler.dc_acc = keep.dc_acc;
+		audio_tone();' '		host.resampler.dc_acc = keep.dc_acc;'
+runq m103-tone-pause quicknes tone
+
+# m104: behind a pause the wave does not go on where it was.
+mutate m104-tone-wave player.c '		host.resampler.dc_acc = keep.dc_acc;
+' ''
+runq m104-tone-wave quicknes tone
+
+# m105: the wave from before goes on behind Load State.
+mutate m105-tone-load player.c '		host.resampler.dc_acc = 0; /* the wave from before the load does not go on */
+' ''
+runq m105-tone-load quicknes tone
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]
