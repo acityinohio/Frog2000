@@ -3,7 +3,7 @@
 """pinlayout.py: keep the headless Frog2000 frogbench's memory layout fixed.
 
 The SF2000's L1 caches are 16 KiB 2-way (8 KiB per way, 16-byte lines,
-cores/snes9x2005/README.md "I-cache layout"), so where the core's
+docs/hardware.md), so where the core's
 code and data sit modulo 8 KiB, relative to libc, to the bench's own
 per-frame callbacks and to the heap and stack, decides which of them evict
 each other.  Any change to frogbench.c or libfrog moved all of it: the

@@ -10,7 +10,8 @@
 # OLD and NEW are two device links of one player with one core archive,
 # unstripped (player/frog2000-CORE.debug).  OLD may also be a reference that
 # -w wrote from a link: main()'s frame, the image end and the place of every
-# function and object of the core (test/layout/snes9x2005.ref).  Checked:
+# function and object of the core (test/layout/snes9x2005.ref, the
+# Super NES core before ours).  Checked:
 #   1  main()'s stack frame (its first `addiu sp,sp,-N`) is equal: the
 #      core's stack sits right below it
 #   2  every function and object of the core archive has the same address
@@ -19,7 +20,7 @@
 #      right after it (fs/binfmt_elf_nommu.c)
 #   -a FILE  the core archive (default $OUT/cores/CORE.a, CORE from the
 #            name of NEW)
-#   -m       only 1 (all five players; 2 and 3 are for SNES)
+#   -m       only 1 (layout-gate.sh, all six players; 2 and 3 are to compare two links)
 # Exit 0: all equal.  1: a difference, per section with how far it moved.
 # 2: the two cannot be compared (not two links of one core).
 set -eu

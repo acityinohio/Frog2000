@@ -291,7 +291,8 @@ static void settle(int wait)
 		frog_screen_follow_commit(&pend);
 }
 /* us of game work a frame: 0 even; 2 Star Fox play, 3 its power-on run run (the
- * console's quantiles, in random order) */
+ * console's quantiles, in random order; of the first Super NES core, which said
+ * 59.9227 pictures a second: the one of today is faster and says 60.0988) */
 static double work(int kind)
 {
 	static const double q[] = { 0, .1, .5, .9, .99, 1 };
@@ -580,7 +581,7 @@ int main(int argc, char **argv)
 {
 	/* the native sizes only set the rate: every page is 320 x 240 */
 	static const struct { const char *nm; double fps; } S[] = {
-		{ "GB 160x144", 59.7275 }, { "GBA 240x160", 59.7275 }, { "SNES 256x224", 59.9227 }, { "MD 320x224", 59.9227 }, { "NES 256x240", 60.0988 },
+		{ "GB 160x144", 59.7275 }, { "GBA 240x160", 59.7275 }, { "SNES 256x224", 60.0988 }, { "MD 320x224", 59.9227 }, { "NES 256x240", 60.0988 },
 		{ "PCE 256x240", 59.82 } };
 	/* its core rounds the PC Engine's rate: 21.477 MHz, 1365 x 263 */
 	const double pce = 315e6 / 88 * 6 / (1365 * 263);

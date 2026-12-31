@@ -41,10 +41,13 @@ How quickly it gets in depends on what it is:
   When they are green it is usually merged within a week or two, without anybody having to decide. You can run
   the same before: `python3 tools/pr-speed.py try CORE PATCH`. "NO, or a person has to look" does not mean that your
   patch is bad. The quick way is narrow on purpose: only the files for picture, sound and processor, no new tables, no
-  counters, no condition that the free games do not meet both ways. And the gain must be larger than chance: for the NES, the Game
-  Boy and the Super NES 0.3 % is enough, for the Mega Drive and the GBA it takes about 0.8 %, because there it depends more on
+  counters, no condition that the free games do not meet both ways. And the gain must be larger than chance: for the NES and the
+  Game Boy 0.3 % is enough, for the Mega Drive and the GBA it takes about 0.8 %, because there it depends more on
   where the code lies. Most of the GBA emulator writes machine code and always waits for the owner. A small honest gain is
   welcome all the same: the owner looks at it, best with numbers from a console.
+- **The Super NES got faster?** That emulator is our own (`cores/frog2000-snes`) and not a list of patches. Change its source; the
+  owner looks at it. The simple version and the fast one must still give the same, see its
+  [README](cores/frog2000-snes/README.md).
 - **A new test, or a change to one?** The owner looks at those in person, because the tests decide about everything else.
   Please open an issue with the idea first, and do not change tests in a pull request about something else.
 - **A repair or a feature?** The owner decides, and it can take a little. All tests must be green, also the one that looks
@@ -58,6 +61,11 @@ able to say why it is right.
 What you write for our own files comes under the [MIT licence](LICENSE). A patch to an emulator, to
 Linux or to QEMU has the licence of that project. Do not bring in code whose licence you do
 not know, and nothing that was taken out of the console's firmware.
+
+Our own emulators, `cores/frog2000-snes` and `cores/genesis-new`, can be under the MIT licence because they are written
+only from descriptions of the hardware and from tests. Whoever works on them does not open the source of another emulator for it,
+whatever its licence, and not `cores/snes9x2005` or `cores/picodrive` in this repository either
+([AGENTS.md](AGENTS.md), "Cores of our own"). You may run another emulator and compare.
 
 ## How we talk to each other
 

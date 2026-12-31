@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 #
 # machine_mutants.txt: small mistakes in a copy of ../machine.c and ../pads.c.  machine.c here has to find each of them: it
-# must return 1 with it.  One a line, try NAME FILE SED-COMMAND, as in cores/snes-new/test/mutants.sh: a shell script that
+# must return 1 with it.  One a line, try NAME FILE SED-COMMAND, as in cores/frog2000-snes/test/mutants.sh: a shell script that
 # has a function try() can read this file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a
 # fault of the list.
 

@@ -60,7 +60,7 @@ CORES = {
                      select=True),
     "picodrive": dict(sys="genesis", rom=ROMS + "/genesis/sgdk_cube3d.bin", pad=None,
                       sram=None, select=False),
-    "snes9x2005": dict(sys="snes", rom=ROMS + "/snes/gothicvania.sfc", pad=None,
+    "snes": dict(sys="snes", rom=ROMS + "/snes/gothicvania.sfc", pad=None,
                        sram=None, select=True),
     "gpsp_multicore": dict(sys="gba", rom=ROMS + "/gba/voxelburg_jam.gba",
                            pad=(240, 180, 0, 10), sram=("gba", GBAT + "/save/sram.gba"),
@@ -524,6 +524,12 @@ def tool(*a):
                           stdout=subprocess.PIPE).stdout.decode()
 
 
+def saved_as(core):
+    """The core's name in the headers of the saves: that of the core the system had on the first card, for ever
+    (frog_sys.h save_core)."""
+    return "snes9x2005" if core == "snes" else core
+
+
 def core_abi(core):
     with open("%s/qemu/frog2000-%s.build" % (PD, core)) as f:
         d = dict(kv.split("=", 1) for kv in f.read().split())
@@ -660,7 +666,7 @@ def pause_shots(r):
 
 # Every bundled ROM of the core's systems (docs/design.md 7: every ROM we have).
 CORE_SYSTEMS = {"gambatte": ("gb", "gbc"), "quicknes": ("nes",), "picodrive": ("genesis", "sms", "gg"),
-                "snes9x2005": ("snes",), "gpsp_multicore": ("gba",), "pce_fast": ("pce",)}
+                "snes": ("snes",), "gpsp_multicore": ("gba",), "pce_fast": ("pce",)}
 SYS_EXTS = {"gb": (".gb",), "gbc": (".gbc", ".gb", ".cgb"), "gba": (".gba",),
             "nes": (".nes",), "snes": (".sfc", ".smc"), "genesis": (".gen", ".md", ".bin", ".smd"),
             "sms": (".sms",), "gg": (".gg", ".sms"), "pce": (".pce",)}
@@ -739,11 +745,9 @@ def t_pause(core, ck):
              and not m.startswith("pause slot=")]
     ck.ok(order == ["pause open", "pause drawn", "pause resume"] * 3,
           "markers pause open/drawn/resume three times", order)
-    # render_log.h: one R line at every pause (and when a game is left), SNES only
     lp = r.wd + "/sd-after/system/frog2000-log.txt"
     rl = [ln.strip() for ln in open(lp) if ln.startswith("R ")] if os.path.exists(lp) else []
-    ck.ok([ln.split()[2] for ln in rl] == (["ev=pause"] * 3 if core == "snes9x2005" else []),
-          "render log: a line at each pause, SNES only", rl)
+    ck.ok(not rl, "render log: no line, no core on the card counts what its renderer did", rl)
     # host/host_io.c refuses data after DROP until PREPARE (as ALSA does):
     # resume must prepare, prime and start the stream again
     ck.ok(not marks_like(r, "host pcm write while stopped"),
@@ -861,7 +865,7 @@ def t_state(core, ck):
         abi, _ = core_abi(core)
         rs, rcrc = (int(x) for x in tool("romid", c["rom"]).split())
         ok = h is not None and h["kind"] == 2 and h["system"] == SYS_ID[c["sys"]] and \
-            h["core"] == core and h["core_abi"] == abi and h["rom_size"] == rs and \
+            h["core"] == saved_as(core) and h["core_abi"] == abi and h["rom_size"] == rs and \
             h["rom_crc"] == rcrc and h["name"] == "Test game"
         ck.ok(ok, "state container validates (magic, header and payload CRC, kind 2, system, "
               "core, core_abi=%#x, ROM size/CRC, name)" % abi,
@@ -1844,7 +1848,7 @@ def t_sram(core, ck):
             h = ab_parse(path)
             rs, rcrc = (int(x) for x in tool("romid", rom).split())
             ok = h is not None and h["kind"] == 1 and h["system"] == SYS_ID[sysn] and \
-                h["core"] == core and h["core_abi"] == 0 and h["len"] > 0 and \
+                h["core"] == saved_as(core) and h["core_abi"] == 0 and h["len"] > 0 and \
                 h["rom_size"] == rs and h["rom_crc"] == rcrc and h["len"] == want
             ck.ok(ok, "%s: SRAM container validates (kind 1, system %s, core, core_abi 0, "
                   "ROM id, %s bytes, expected %d)" % (tag, sysn, h and h["len"], want),
@@ -1906,7 +1910,7 @@ def t_workram(core, ck):
     """Star Fox and some others have no battery; what the core reports as one is the
     work memory of their chip (saves.c no_battery).  No save is written for the
     known cartridges, and one is for every other game with the same header."""
-    if core != "snes9x2005":
+    if core != "snes":
         ck.ok(True, "only the Super NES has the Super FX chip")
         return
     rom, sav = RES + "/workram.sfc", SD + "/save/snes/game.sav"
@@ -1947,6 +1951,86 @@ def t_workram(core, ck):
     ck.ok(r.rc == 0 and marks_like(r, "sram load ok bytes=32768") and marks_like(r, "state load ok"),
           "a save and a state that are there still load", (r.rc, marks_like(r, "s")))
     ck.ok(old and open(sav, "rb").read() == old, "and the save stays as it is, byte for byte")
+
+
+def ab_half(payload, cap, seq, **id):
+    """Half a container (lib/include/frog_ab.h), written here byte by byte, not by the code under test."""
+    h = bytearray(512)
+    h[:8] = b"FROGAB01"
+    for at, v in ((8, 1), (12, id["kind"]), (16, id["system"]), (20, id["core_abi"]), (48, len(payload)),
+                  (52, zlib.crc32(payload)), (56, cap), (60, id["rom_size"]), (64, id["rom_crc"])):
+        h[at:at + 4] = v.to_bytes(4, "little")
+    h[24:40] = id["core"].encode().ljust(16, b"\0")
+    h[40:48] = seq.to_bytes(8, "little")
+    h[68:132] = b"Test game".ljust(64, b"\0")
+    h[508:] = zlib.crc32(h[:508]).to_bytes(4, "little")
+    return (bytes(h) + payload).ljust((512 + cap + 4095) // 4096 * 4096, b"\0")
+
+
+def t_firstcard(core, ck):
+    """The saves of the card of release 1.0, whose Super NES core was another one.  Its battery save loads and is written
+    back under the name that both cards know.  Its save state means nothing to the core of today: the slot shows as
+    empty, the file stays as it is until somebody saves there, and then the new state is the one that loads."""
+    if core != "snes":
+        ck.ok(True, "only the Super NES has another core than on the first card")
+        return
+    sys.path.insert(0, FROG2000 + "/test/qemu")
+    import sramrom
+    # its first two bytes of battery memory are all that this game changes
+    data = sramrom.rom()
+    fill = b"\xe8\xe8\xe0\x00\x80"        # inx inx; cpx #$8000
+    assert data.count(fill) == 1
+    rom = RES + "/firstcard.sfc"
+    with open(rom, "wb") as f:
+        f.write(data.replace(fill, b"\xe8\xe8\xe0\x02\x00"))
+    rs, rcrc = (int(x) for x in tool("romid", rom).split())
+    who = dict(system=SYS_ID["snes"], core="snes9x2005", rom_size=rs, rom_crc=rcrc)
+    sav, sta = SD + "/save/snes/game.sav", SD + "/save/snes/game.sta"
+    older, newer = (bytes((i * m + (i >> 8)) & 0xff for i in range(32768)) for m in (7, 11))
+    cap = 256 << 10
+    halves = [ab_half(p, cap, n, kind=1, core_abi=0, **who) for p, n in ((older, 6), (newer, 7))]
+    reset_fixture()
+    os.makedirs(SD + "/save/snes")
+    with open(sav, "wb") as f:
+        f.write(b"".join(halves))
+    r = run_player(core, "firstcard-sav", script=quit_script(300), stop=2000, rom=rom, keep_sd=True)
+    ck.ok(r.rc == 0 and marks_like(r, "sram load ok bytes=32768") and marks_like(r, "sram flush"),
+          "a battery save of the first card loads, and the game's is written", (r.rc, marks_like(r, "sram")))
+    with open(sav, "rb") as f:
+        now = f.read()
+    a, size = ab_parse_half(now, 0), len(halves[0])
+    ck.ok(a and a["kind"] == 1 and a["core"] == "snes9x2005" and a["core_abi"] == 0 and a["cap"] == cap and a["seq"] > 7
+          and a["system"] == SYS_ID["snes"] and a["rom_size"] == rs and a["rom_crc"] == rcrc,
+          "over its older half, under the name that the first card reads",
+          {k: v for k, v in (a or {}).items() if k != "payload"})
+    ck.ok(a and a["payload"][2:] == newer[2:] and a["payload"][:2] != newer[:2],
+          "with what was in it, but for the two bytes that the game wrote", a and a["payload"][:8])
+    ck.ok(len(now) == 2 * size and now[size:] == halves[1], "the newer half is still there, byte for byte", len(now))
+
+    states = b"".join(ab_half(p * 13, 450000, n, kind=2, core_abi=3, **who) for p, n in ((older, 1), (newer, 2)))
+    with open(sta, "wb") as f:
+        f.write(states)
+    h = ab_parse(sta)
+    assert h and h["core_abi"] == 3 and h["seq"] == 2, "a sound file, so that only its version speaks against it"
+    r = run_player(core, "firstcard-sta", ppm="299,pause", rom=rom, stop=2000, keep_sd=True,
+                   script=script((300, CHORD), (302, "0"), (330, "DOWN"), (331, "0"), (340, "A"), (341, "0"),
+                                 (370, "B"), (371, "0"), (460, CHORD), (600, "0")))
+    shots = pause_shots(r)
+    with open(sta, "rb") as f:
+        ck.ok(r.rc == 0 and f.read() == states and not marks_like(r, "state load ok"),
+              "a save state of the first card does not load, and the file stays as it is", (r.rc, marks_like(r, "state")))
+    if shots and os.path.exists(r.fb + "/frame-000299.ppm"):
+        n = diff_count(ppm_read(r.fb + "/" + shots[0]), pause_expect(r, r.wd, "exp-old.ppm", 299, 0, 0, preview="empty"))
+        ck.ok(n == 0, "the menu shows the slot as empty, Load State in grey", "%d px differ" % n)
+    else:
+        ck.ok(False, "the menu's picture is there", shots)
+    abi, _ = core_abi(core)
+    r = run_player(core, "firstcard-new", rom=rom, stop=700, keep_sd=True,
+                   script=script(*saving(300), (500, CHORD), (502, "0"), (505, "DOWN"), (506, "0"), (508, "A"), (509, "0")))
+    h = ab_parse(sta)
+    ck.ok(r.rc == 0 and marks_like(r, "state save ok") and marks_like(r, "state load ok") and h and h["core_abi"] == abi
+          and h["seq"] == 3, "Save State writes one of today over its older half, and that one loads",
+          (r.rc, marks_like(r, "state"), h and (h["core_abi"], h["seq"])))
 
 
 def t_import(core, ck):
@@ -2416,7 +2500,7 @@ def t_skip(core, ck):
 def t_gepath(core, ck):
     """Every core is presented without a CPU copy of its frame: the GE
     stages the callback surface (or pad_stage blits it) before the stretch,
-    whatever the core's pitch (Snes9x 2005: 256 wide, 1024-byte pitch), and
+    whatever the core's pitch (Beetle PCE Fast: 256 wide, 1024-byte pitch), and
     the scanout is identical to the CPU-staged path's (core memory not
     GE-addressable, FROG_HOST_GE_NODIRECT)."""
     ppm = "60,120,180"
@@ -2817,7 +2901,7 @@ def t_sega8(core, ck):
         for ext, kind in ((".sta", 2), (".sav", 1)):
             path = SD + "/save/%s/game%s" % (sysn, ext)
             h = ab_parse(path) if os.path.exists(path) else None
-            ck.ok(h is not None and h["kind"] == kind and h["system"] == SYS_ID[sysn] and h["core"] == core and
+            ck.ok(h is not None and h["kind"] == kind and h["system"] == SYS_ID[sysn] and h["core"] == saved_as(core) and
                   h["rom_size"] == rs and h["rom_crc"] == rcrc,
                   "%s: %s is a sound save of system %d" % (sysn, ext, SYS_ID[sysn]),
                   {k: v for k, v in (h or {}).items() if k != "payload"})
@@ -2875,7 +2959,7 @@ def t_pce(core, ck):
         for ext, what in ((".sta", 2), (".sav", 1)):
             path = SD + "/save/pce/game" + ext
             h = ab_parse(path) if os.path.exists(path) else None
-            ck.ok(h is not None and h["kind"] == what and h["system"] == 8 and h["core"] == core and
+            ck.ok(h is not None and h["kind"] == what and h["system"] == 8 and h["core"] == saved_as(core) and
                   h["rom_size"] == rs and h["rom_crc"] == rcrc,
                   "%s: %s is a sound save of system 8" % (kind, ext), {k: v for k, v in (h or {}).items() if k != "payload"})
             if ext == ".sav" and h:
@@ -2934,7 +3018,14 @@ def t_tone(core, ck):
     """What reaches the driver is the sound of the core at the driver's rate, sample for sample: behind a pause and behind Load
     State, computed again here.  32000 Hz goes through the table of weights (lib/src/frog_tone.c), every other rate
     through straight lines.  With the table the wave goes on behind a pause, but the one from before Load State does not.
-    The free games of the other two cores are silent or too loud for this; their sound takes the way of Game Boy's."""
+    The free games of the other two cores are silent or too loud for this; the Super NES's sound takes the way of the
+    NES's, which is seen by its rate, and the Game Boy Advance's that of the Game Boy's."""
+    if core == "snes":
+        r = run_player(core, "tone", stop=5)
+        with open(r.wd + "/kmsg") as f:
+            rate = re.search(r"stream ready .* rate=44100 core_rate=(\d+)", f.read())
+        ck.ok(rate and rate.group(1) == "32000", "the core gives 32000 Hz, the rate of the table", rate and rate.group(1))
+        return
     if core not in ("gambatte", "quicknes", "picodrive", "pce_fast"):
         return
     base = "%s/%s/tone" % (RES, core)
@@ -2981,7 +3072,8 @@ def t_tone(core, ck):
 
 TESTS = {
     "geometry": t_geometry, "roms": t_roms, "pause": t_pause, "input": t_input, "resume": t_resume,
-    "state": t_state, "preview": t_preview, "slots": t_slots, "previewslow": t_previewslow, "sram": t_sram, "workram": t_workram, "import": t_import, "battery": t_battery,
+    "state": t_state, "preview": t_preview, "slots": t_slots, "previewslow": t_previewslow, "sram": t_sram, "workram": t_workram,
+    "firstcard": t_firstcard, "import": t_import, "battery": t_battery,
     "pausebatt": t_pausebatt, "autosave": t_autosave, "battedge": t_battedge,
     "badgepaths": t_badgepaths, "skip": t_skip, "exits": t_exits, "zip": t_zip,
     "bench": t_bench, "gepath": t_gepath, "pace": t_pace, "benchstate": t_benchstate,

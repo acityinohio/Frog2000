@@ -8,7 +8,7 @@ pause menu without the core ever seeing Start: after B (resume) the game
 must still be on the title.  Control: Start alone afterwards must leave
 the title (otherwise the check proves nothing and the scenario FAILs).
 Screens are compared by the fraction of changed pixels.
-Needs the real launcher and frog2000-snes9x2005.
+Needs the real launcher and frog2000-snes.
 Artefacts: $OUT/test/s07-chord/{title,after-chord,after-start}.png
 """
 import os
@@ -27,9 +27,9 @@ def changed(a, b):
 
 def body(sc):
     C.need_real_launcher()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     o = C.overlay("s07-players")
-    C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+    C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
     img = C.image("s07-chord", [C.sd_tree(), C.debug_overlay(), C.rom_overlay(["snes"]), o])
     m = sc.machine(img, C.ASD)
     C.boot_to_launcher(sc, m)

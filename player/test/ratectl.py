@@ -157,13 +157,13 @@ def fmt(s):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--player", default=OUT + "/player/qemu/frog2000-snes9x2005")
+    ap.add_argument("--player", default=OUT + "/player/qemu/frog2000-snes")
     ap.add_argument("--rom", default=ROM)
     ap.add_argument("--only")
     ap.add_argument("--keep")
     a = ap.parse_args()
     for path, how in ((QEMU, "tools/fetch.sh --qemu"), (a.rom, "tools/fetch.sh --tests"),
-                      (a.player, "sh player/build.sh snes9x2005")):
+                      (a.player, "sh player/build.sh snes")):
         if not os.path.exists(path):
             print("ratectl: SKIP no %s (get it with: %s)" % (path, how))
             return 77

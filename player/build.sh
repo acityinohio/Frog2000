@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # player/build.sh CORE [ARCHIVE]: build the Frog2000 player for one
-# core (docs/design.md §6).  CORE is gambatte, quicknes, picodrive, snes9x2005 or
-# gpsp_multicore.  ARCHIVE defaults to $OUT/cores/CORE.a, else
+# core (docs/design.md §6).  CORE is gambatte, quicknes, picodrive, snes (our own,
+# cores/frog2000-snes), gpsp_multicore or pce_fast, as in the table of lib/src/frog_sys.c.  ARCHIVE defaults to $OUT/cores/CORE.a, else
 # $OUT/cores/CORE-base.a, else a private baseline build (priv-core.sh,
 # $OUT/ui-priv).  The core's state ABI comes from the archive's .info
 # ("abi=") and is compiled in as -DFROG_CORE_ABI.
@@ -13,8 +13,8 @@
 #                                   nommu_new allocator via --wrap, mmap and
 #                                   mmap64 through content.c's failure
 #                                   record via --wrap, ioctl through player.c's
-#                                   short wait for the engine (snes9x2005 also
-#                                   syscall: superfx.c), libfrog.a,
+#                                   short wait for the engine (with the old
+#                                   Super NES core also syscall: superfx.c), libfrog.a,
 #                                   libhcge.a, the core archive, lrc.a),
 #                                   stripped and passed through audit.sh
 #   $OUT/player/frog2000-CORE.debug   the same link, unstripped
@@ -42,8 +42,8 @@
 #                      (-Wl,--section-ordering-file=FILE).  Unset: the
 #                      archive's own ordering file, ARCHIVE with .a replaced
 #                      by .order, when it exists (the core's I-cache layout,
-#                      e.g. $OUT/cores/snes9x2005.order; cores/
-#                      snes9x2005/README.md "I-cache layout").  Empty: none.
+#                      e.g. $OUT/cores/snes.order; cores/frog2000-snes/
+#                      README.md, "The order in memory").  Empty: none.
 #   EXTRA_LDFLAGS=...  further flags for both final links (g++ driver
 #                      syntax, split on blanks), after the ordering file.
 # $D/qemu/frog2000-CORE.build records the ordering file and extra flags used.
@@ -55,7 +55,7 @@ usage() { echo "usage: build.sh CORE [ARCHIVE]" >&2; exit 2; }
 CORE=$1
 ARCHIVE=${2:-}
 case $CORE in
-gambatte|quicknes|picodrive|snes9x2005|gpsp_multicore|pce_fast) ;;
+gambatte|quicknes|picodrive|snes|gpsp_multicore|pce_fast) ;;
 *) usage ;;
 esac
 
@@ -161,8 +161,9 @@ WARN="-std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra"
 INCS="-I$SRC -I$LRINC -I$F2L/ge -I$F2L/audio -I$F2L/include"
 DEFS="-DFROG_CORE_ABI=$ABI -DFROG_CORE_ID=\"$CORE\""
 SFX= SFXLD=
-# the crash latch of the SNES core's Super FX translator (superfx.h)
-if [ "$CORE" = snes9x2005 ]; then
+# The Super NES core that the first card had, only to compare with: player/build.sh snes $OUT/cores/snes9x2005.a.
+# It brings the crash latch of its Super FX translator (superfx.h).
+if grep -q '^core=snes9x2005 ' "$INFO"; then
 	DEFS="$DEFS -DFROG_SUPERFX"
 	SFX=$SRC/superfx.c SFXLD=-Wl,--wrap=syscall
 fi

@@ -102,8 +102,7 @@ def main(argv):
         if argv and not any(x in name for x in argv):
             continue
         t0 = time.time()
-        have = [int(f[:4]) for sub in ('patches', 'next') if os.path.isdir(f'{TOP}/cores/{core}/{sub}')
-                for f in os.listdir(f'{TOP}/cores/{core}/{sub}') if re.match(r'\d{4}-.*\.patch$', f)]
+        have = [int(f[:4]) for f in os.listdir(f'{TOP}/cores/{core}/patches') if re.match(r'\d{4}-.*\.patch$', f)]
         top = TOP
         if not step:
             top = OUT + '/repository'

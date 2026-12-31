@@ -118,6 +118,10 @@ A `.zip` with one game in it works everywhere, `.7z` and `.rar` do not. Longer f
 `Super Nintendo` or `Game Boy Advance` work too, and so does `roms` in place of `rom`.
 Only systems with games are shown. A system can have up to 4096 games.
 
+A few Super NES games have a chip in the cartridge that Frog2000 does not know (DSP-2, DSP-3, DSP-4, ST010,
+ST011, ST018): Dungeon Master, SD Gundam GX, Top Gear 3000, F1 ROC II and two games of shogi. They do not
+start; the menu says "Could not load this game".
+
 You can use games you own and free games made by fans. There are many good ones;
 [bench/homebrew-roms/LICENSES.txt](../bench/homebrew-roms/LICENSES.txt) names a few with their addresses.
 
@@ -127,13 +131,31 @@ Install the new version over the old one with the same steps as above; do not fo
 games, saves, states, art and the title cache stay, because the package holds none of these files.
 On a Mac the line with `unzip -o` is the safe way.
 
-An older version can be put back in the same way. Saves and states work in both directions. A
+**From release 1.0 or older: save states of Super NES games do not load any more,** because the Super NES has
+a new emulator. Save inside your games before you update: what a game saves by itself works as before. The
+menu shows an old state as an empty slot, and its file stays on the card until you save a state there.
+The states of all other systems still load.
+
+A few Super NES games that ran before may not start any more: those with one of the rare chips named under
+"Your games". Some very old copies of games, made by copiers with the halves of the file in another order,
+stay black. Use a normal copy of the game.
+
+These files of release 1.0 are not used any more, and you may delete them:
+
+- `/system/cores/frog2000-snes9x2005`
+- `/system/licenses/core-snes9x2005-copyright.txt`
+- `/system/frog2000-superfx-off`, if it is there
+- `/bench/bin/frogbench-snes9x2005-frog2000`, on a development card
+
+An older version can be put back in the same way. Saves work in both directions. So do states, but not for
+the Super NES: release 1.0 loads only its own there, and newer versions only theirs. A
 version without save slots shows only slot 1; the other three stay on the card.
 
 ## Coming from FrogOS
 
 FrogOS is the name this project had before. Update as above. Saves, save states, their pictures, box art
-and the title cache go on as they are: folders and file formats are the same.
+and the title cache go on as they are: folders and file formats are the same. Only save states of Super NES
+games do not load any more, see [Updating](#updating).
 
 What changes is the names of the project's own files. You may delete the old ones, they are not used any more:
 

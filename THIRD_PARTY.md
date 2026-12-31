@@ -16,15 +16,16 @@ SF2000 community for what is known about the hardware.
 
 ## The short version
 
-- **Do not sell a Frog2000 card, or a console with one in it.** The Super NES
-  emulator (Snes9x) and the Mega Drive emulator (PicoDrive) may not be sold or
-  used commercially. This holds for the card as a whole.
+- **Do not sell a Frog2000 card, or a console with one in it.** The emulator for
+  Mega Drive, Master System and Game Gear (PicoDrive) and several parts inside it may
+  not be sold or used commercially. This holds for the card as a whole.
 - Whoever passes on a built card must also pass on the complete source code
   of what is on it: the GPL asks for it (kernel, Gambatte, QuickNES, gpSP, Beetle PCE Fast),
   and so does PicoDrive's licence. `tools/source-bundle.sh` makes that archive;
   put it next to the card in every release.
-- Our own code is under the MIT licence ([LICENSE](LICENSE)). Files that change
-  or extend somebody else's work have the licence of that work, see below.
+- Our own code, the Super NES emulator too, is under the MIT licence
+  ([LICENSE](LICENSE)). Files that change or extend somebody else's work have the
+  licence of that work, see below.
 - No games, no save states, no maker's firmware and no BIOS files of a maker are in
   this repository or on the card.
 
@@ -40,7 +41,7 @@ The licence texts are on the card in `/system/licenses`.
 | Player | began as `src/main.c` of frog2k-linux-frontend | MIT | `/system/cores` |
 | uClibc-ng 1.0.59 | frog-toolchain v1.3.2 | LGPL-2.1 | in every program |
 | libgcc, libstdc++ (GCC 16.2.0) | frog-toolchain v1.3.2 | GPL-3.0-or-later with the GCC Runtime Library Exception | in every program |
-| Snes9x 2005 | libretro/snes9x2005, patched | **Snes9x licence: non-commercial** (2) | `frog2000-snes9x2005` |
+| Super NES emulator, frog2000-snes | our own, `cores/frog2000-snes`, written from descriptions of the console | MIT | `frog2000-snes` |
 | PicoDrive | libretro/picodrive, patched | **PicoDrive licence: non-commercial, source of the whole program with every changed copy** | `frog2000-picodrive` |
 | Parts inside PicoDrive | see below | several, some of them non-commercial too | `frog2000-picodrive` |
 | Gambatte | libretro/gambatte-libretro, patched | GPL-2.0; the two resamplers inside it: MIT (blipper) and GPLv3 (cc_resampler) (5) | `frog2000-gambatte` |
@@ -59,8 +60,9 @@ The licence texts are on the card in `/system/licenses`.
 the project as a whole, and some files we do not use have no note. We rely on
 the notes. The frontend has an MIT licence file.
 
-(2) The licence file of snes9x2005 also names parts under the GPL (from the port
-"ndssfc") and from ZSNES, and says that Snes9x is for personal, non-commercial use only. The two
+(2) Snes9x 2005 is not on the card, only in the table at the end of this page. Its
+licence file also names parts under the GPL (from the port "ndssfc") and from ZSNES, and
+says that Snes9x is for personal, non-commercial use only. The two
 do not fit together strictly. The file has been like that for years in the
 upstream project; we cannot solve it.
 
@@ -115,13 +117,18 @@ The parts for CD games are linked in too, although Frog2000 does not play those.
 | Patches to the kernel (`os/patches`) | GPL-2.0-only, as the kernel |
 | Patches to the cores (`cores/*/patches`) and test patches | the licence of the core each belongs to |
 | `cores/*/gen` generators | MIT; what they write into a core has parts of the core and so its licence |
+| `cores/snes9x2005`: how to build and test Snes9x 2005 with our patches, the Super NES emulator up to release 1.0; `tools/fetch.sh` gets its source | its patches: Snes9x licence, non-commercial (2) |
+| `cores/genesis-new`, our own emulator for Genesis, Master System and Game Gear, not finished | MIT |
 | Patches to QEMU's board and its user mode (`tools/qemu-*/*.patch`) | GPL-2.0-or-later |
 | `tools/plugins/allblocks.c`, `itrace.c` | GPL-2.0-or-later (from QEMU) |
+| `tools/pr-cost.c`, `cores/frog2000-snes/layout/lines.c`, `cores/frog2000-snes/step1/cost-by-function.c`: our own programs for QEMU's plugin interface | GPL-2.0-or-later, as that interface |
 | `bench/audiotest.c` | GPL-2.0 |
 | `tools/artpack/pictures.tsv` (names of games, from No-Intro) | CC BY-SA 4.0 |
 
 A file without a licence line is our own and under the MIT licence, except patches
-and generated core code: they follow the project they change.
+and generated core code: they follow the project they change. Our own emulators
+(`cores/frog2000-snes`, `cores/genesis-new`) are written without looking into the source of another
+emulator, so what their generators write is ours too.
 
 `tools/fetch.sh` downloads everything else. The free test programs it can get
 (`--tests`) have their own licences in their directories. The homebrew games that

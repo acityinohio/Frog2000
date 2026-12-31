@@ -691,9 +691,9 @@ def t_launch(args):
     r = Run(args, "launch", "mixed", s)
     r.sane("launch")
     exp = [
-        ("snes", "snes9x2005", "rom/SNES/Super Mango World (USA) (Rev 1) [!].sfc",
+        ("snes", "snes", "rom/SNES/Super Mango World (USA) (Rev 1) [!].sfc",
          "Super Mango World (USA) (Rev 1) [!]", "Super Mango World", 4),
-        ("snes", "snes9x2005", "rom/SNES/Super Meteors.smc", "Super Meteors", "Super Meteors", 6),
+        ("snes", "snes", "rom/SNES/Super Meteors.smc", "Super Meteors", "Super Meteors", 6),
         ("gbc", "gambatte", "rom/Gameboy Color/Legend of Zebra - Lynx's Awakening DX.zip",
          "Legend of Zebra - Lynx's Awakening DX", "Legend of Zebra - Lynx's Awakening DX", 0),
         ("gba", "gpsp_multicore",

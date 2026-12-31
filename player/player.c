@@ -1463,11 +1463,11 @@ static int ge_present(const void *data, unsigned width, unsigned height,
 	 *
 	 * RGB565 takes this path with a padded pitch too (the blit reads
 	 * src.pitch; pad_stage has staged Gambatte's 512-byte pitch this way on
-	 * the device since the first card).  Snes9x 2005 hands over 256x224
-	 * with a 1024-byte pitch (its buffer is 512 wide for hi-res): the CPU
-	 * row copy below cost it about 2.3 ms a frame on the device (bench
-	 * present_us 3.0 ms against QuickNES's 0.73 ms for the same 256x224
-	 * on this path; docs/design.md §6.9).
+	 * the device since the first card).  Beetle PCE Fast hands over 256x240
+	 * with a 1024-byte pitch.  The CPU row copy below cost Snes9x 2005,
+	 * which did the same with 256x224, about 2.3 ms a frame on the device
+	 * (bench present_us 3.0 ms against QuickNES's 0.73 ms for the same
+	 * picture on this path; docs/design.md §6.9).
 	 */
 	if (((host.format == RETRO_PIXEL_FORMAT_RGB565 &&
 			pitch >= (size_t)width * sizeof(uint16_t)) ||
@@ -5783,8 +5783,8 @@ int main(int argc, char **argv)
 		return FROG_EXIT_LOADFAIL;
 	}
 	loading_game = 0;
-	/* Gambatte, QuickNES and Snes9x 2005 copy the ROM in retro_load_game
-	 * (gambatte MemPtrs, Nes_Cart, Memory.ROM): our copy can go now. */
+	/* Gambatte, QuickNES and the Super NES core copy the ROM in
+	 * retro_load_game (MemPtrs, Nes_Cart, rom_room): our copy can go now. */
 	content_release(rom_map, rom_map_size);
 	rom_map = NULL;
 	game.data = NULL;
@@ -5806,7 +5806,7 @@ int main(int argc, char **argv)
 	state_id.kind = FROG_AB_KIND_STATE;
 	state_id.system = (uint32_t)sys_id;
 	state_id.core_abi = FROG_CORE_ABI;
-	snprintf(state_id.core, sizeof(state_id.core), "%s", FROG_CORE_ID);
+	snprintf(state_id.core, sizeof(state_id.core), "%s", sysinfo->save_core);
 	state_id.rom_size = rom_size;
 	state_id.rom_crc = rom_crc;
 	snprintf(state_id.name, sizeof(state_id.name), "%s", arg_name);

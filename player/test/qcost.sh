@@ -45,7 +45,7 @@ WARMUP=${WARMUP:-300}
 FRAMES=${FRAMES:-600}
 case $CORE in
 gambatte) SYS=gb ;; quicknes) SYS=nes ;; picodrive) SYS=genesis ;;
-snes9x2005) SYS=snes ;; gpsp_multicore) SYS=gba ;;
+snes) SYS=snes ;; gpsp_multicore) SYS=gba ;;
 *) echo "qcost.sh: unknown core $CORE" >&2; exit 2 ;;
 esac
 case $ROM in *.gbc) SYS=gbc ;; esac

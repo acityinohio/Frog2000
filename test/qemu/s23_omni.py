@@ -37,7 +37,7 @@ live:quicknes rom:nes/shades.nes --seconds=30
 #!timeout=120
 live:gambatte rom:gb/missing.gb --seconds=9
 live:quicknes rom:nes/shades.nes --seconds=8
-live:snes9x2005 rom:snes/s.sfc --seconds=8
+live:snes rom:snes/s.sfc --seconds=8
 live:gpsp_multicore rom:gba/g.gba --seconds=8
 player:gambatte rom:gb/saver.gb --warmup=10 --frames=60
 """
@@ -80,7 +80,7 @@ def card(img, dest):
 def body(sc):
     C.need_real_launcher()
     C.need_dev_image()
-    cores = ["gambatte", "quicknes", "snes9x2005", "gpsp_multicore"]
+    cores = ["gambatte", "quicknes", "snes", "gpsp_multicore"]
     C.need_players(cores)
     b = C.bench_overlay({"Omni-Bench.fbench": LIST, "Another.fbench": "# none\n"})
     for c in cores:
@@ -172,11 +172,11 @@ def body(sc):
              "## frog2000-boot.log" in log and text.rstrip().endswith("# frogbench-run done jobs=7"),
              "the log lines of this run and the boot log end the results file")
     # the play and quit of the first boot are not this run's
-    # (the render line says pause or quit, also for a live game: one, the Super NES job's)
-    snes = re.findall(r"^S v=1 ev=live .*core=snes9x2005 rom=(\w+)", log, re.M)
-    sc.check(not re.search(r"^(?!R )\S+ .*ev=quit", log, re.M) and len(snes) == 1 and
-             re.findall(r"^R v=1 ev=(\w+) .*?rom=(\w+)", log, re.M) == [("quit", snes[0])],
-             "nothing older than the run in it, and the Super NES game's render line")
+    # (no render line, R: our own Super NES core does not count what it draws)
+    snes = re.findall(r"^S v=1 ev=live .*core=snes rom=(\w+)", log, re.M)
+    sc.check(not re.search(r"^\S+ .*ev=quit", log, re.M) and len(snes) == 1 and
+             not re.search(r"^R v=", log, re.M),
+             "nothing older than the run in it, one Super NES game, no render line")
     return "5 live games and a bench job, no button"
 
 

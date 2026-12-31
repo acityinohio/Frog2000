@@ -10,7 +10,8 @@
  * /mnt/sd/saves/<stem>.srm, for GBA frog2k's raw /mnt/sd/saves/<rom stem>.sav,
  * and last a raw (non-container) file already at the .sav path.
  * A loaded container records the ROM identity but SRAM loading does not
- * require it to match (only kind, system and core are compared).
+ * require it to match (only kind, system and core are compared; core is the
+ * name that the saves of a system always carry, frog_sys.h save_core).
  *
  * Autosave (the console is switched off by its power switch, with no
  * warning, so a game's own save must reach the card soon after it is made):

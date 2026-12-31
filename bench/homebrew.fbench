@@ -33,14 +33,14 @@ frogbench-quicknes-frog2000 rom:nes/thwaite.nes --frog2000 --warmup=120 --frames
 player:quicknes rom:nes/thwaite.nes --warmup=120 --frames=480
 # ---- snes ----
 frogbench-snes9x2005-pic-O2 rom:snes/gothicvania.sfc --warmup=120 --frames=480
-frogbench-snes9x2005-frog2000 rom:snes/gothicvania.sfc --frog2000 --warmup=120 --frames=480
-player:snes9x2005 rom:snes/gothicvania.sfc --warmup=120 --frames=480
+frogbench-snes-frog2000 rom:snes/gothicvania.sfc --frog2000 --warmup=120 --frames=480
+player:snes rom:snes/gothicvania.sfc --warmup=120 --frames=480
 frogbench-snes9x2005-pic-O2 rom:snes/kannagi_mode7.smc --warmup=120 --frames=480
-frogbench-snes9x2005-frog2000 rom:snes/kannagi_mode7.smc --frog2000 --warmup=120 --frames=480
-player:snes9x2005 rom:snes/kannagi_mode7.smc --warmup=120 --frames=480
+frogbench-snes-frog2000 rom:snes/kannagi_mode7.smc --frog2000 --warmup=120 --frames=480
+player:snes rom:snes/kannagi_mode7.smc --warmup=120 --frames=480
 frogbench-snes9x2005-pic-O2 rom:snes/moonbase_m7test.smc --warmup=120 --frames=480
-frogbench-snes9x2005-frog2000 rom:snes/moonbase_m7test.smc --frog2000 --warmup=120 --frames=480
-player:snes9x2005 rom:snes/moonbase_m7test.smc --warmup=120 --frames=480
+frogbench-snes-frog2000 rom:snes/moonbase_m7test.smc --frog2000 --warmup=120 --frames=480
+player:snes rom:snes/moonbase_m7test.smc --warmup=120 --frames=480
 # ---- genesis ----
 frogbench-picodrive-pic-O3 rom:genesis/dragons_castle_witch.bin --warmup=120 --frames=480
 frogbench-picodrive-frog2000 rom:genesis/dragons_castle_witch.bin --frog2000 --warmup=120 --frames=480

@@ -10,7 +10,8 @@ TREE is an unpacked Frog2000 card (mksd.sh output: bios/BISRV.ASD, the
 players, bench/bin with frogbench-run, states.fbench); further --tree dirs are laid
 over it in order (newer binaries, another states.fbench).  DIR for --roms
 holds the four games under the names states.fbench uses ("Star Fox.smc",
-...), --states the four pause-menu states ("Star Fox.sta", ...); they are
+...), --states the four pause-menu states ("Star Fox.sta", ...), saved with
+the core that the card has (it refuses those of another core); they are
 copied into the image only (rom/snes/, save/snes/), never into a card tree.
 The image (RUNDIR/sd.img, it holds the games) is deleted at the end unless
 --keep-image.
@@ -20,8 +21,8 @@ one of the trees for the console markers; this script adds it), pulls
 /bench/results/play-*.txt and checks it with check_results.py (every job
 ok; a headless or reference job in another states.fbench must print the
 player's hash).  --expect=FILE: lines "<rom file> <video_hash> <audio_hash>"
-that every job of that game must print (e.g. the snes stream's
-qemu-user rows for the same states, cores/snes9x2005/test/states.sh).
+that every job of that game must print (e.g. what frogbench-snes-ref1
+--state= --pad= prints under qemu-user for the same states).
 Exit 0 when everything passes.  Uses the shared lock $OUT/qemu-system.lock
 (one QEMU system run at a time on this host).
 """
