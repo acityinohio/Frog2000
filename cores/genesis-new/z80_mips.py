@@ -61,7 +61,7 @@ FAR = 0x40000000                # is added to CLK while a loop is looked for
 Z = 8280                        # md.z80
 MD = dict(CLOCK=8324, DETOURS=8336, INT=8342, BANK=8344, OPEN=8346, INT_END=8348)
 MD.update({n: Z + o for n, o in dict(c=0, e=2, l=4, f=6, a=7, ix=8, iy=10, bc2=12, de2=14, hl2=16, f2=18, a2=19, sp=20, pc=22, wz=24, i=26, r=27,
-                                    iff1=28, iff2=29, im=30, ei=32, ldair=33, q=34).items()})
+                                    iff1=28, iff2=29, im=30, halted=31, ei=32, ldair=33, q=34, nmi=36).items()})
 ZRAM = 0x20000                  # md.zram in md
 CART = dict(ROM=0, PLAIN=12)
 # the block z80_fast of z80_mips.h: words
@@ -1449,7 +1449,8 @@ def planner():
         lw t1,@FASTP(sp)
         lw v0,@NEXT(t1)
         subu v0,v0,a0
-        blez v0,probe_begin
+        srl at,v0,17                            # it is over, or from another time (more than WAIT_MOST away)
+        bnez at,probe_begin
         slt at,v0,a1
         movn a1,v0,at
         plan3:
@@ -1603,7 +1604,8 @@ def planner():
         sh SP,@sp(ZR)
         subu PC,PC,ZR
         sh PC,@pc(ZR)
-        sh WZ,@wz(ZR)''')
+        sh WZ,@wz(ZR)
+        refuse:''')
     for i, r in enumerate(SAVED):
         code('lw %s,%d(sp)' % (r, SAVES + 4 * i))
     code('''
@@ -1648,6 +1650,16 @@ def entry():
         movn T,at,v0
         addiu at,TAB,@OP_57
         movn T,at,v1
+        and at,v0,v1                            # what only z80.h can go on with: halted, an NMI, behind a prefix, states that no program
+        lbu v0,@halted(ZR)                      # comes to
+        lhu v1,@nmi(ZR)
+        or at,at,v0
+        or at,at,v1
+        xor v0,QV,F
+        movz v0,zero,QV
+        or at,at,v0
+        bnez at,refuse
+        li v0,1
         li LW,0x1fff
         move CLK,zero
         lw a0,@CLOCK(ZR)
@@ -1867,7 +1879,8 @@ def main(header):
     raw(' * made by z80_mips.py, which says how it works.  No source of an emulator was read for it. */')
     for n, r, what in REGS:
         raw('#define %s $%d%s' % (n, r, '\t/* %s */' % what if what else ''))
-    raw('\t.set noreorder\n\t.set noat\n\t.set nomips16\n\t.section .text.z80_mips,"ax",@progbits\n\t.p2align 12\nz80_table:')
+    raw('\t.set noreorder\n\t.set noat\n\t.set nomips16\n\t.section .text.z80_mips,"ax",@progbits')
+    raw('\t.p2align 9\t/* "ldx" looks at bits 7 and 8 of the address of a handler */\nz80_table:')
     table('without a prefix', make_main(), 8, 0)
     table('CB', make_cb(), 4, CB)
     table('DD, FD', make_dd(), 4, DD)

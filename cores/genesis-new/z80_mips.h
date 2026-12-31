@@ -16,12 +16,12 @@ struct {
 	FAST_FIELDS(X)			/* z80_mips.py: FAST */
 #undef X
 	uint32_t log[FAST_LOGS];
-} z80_fast __attribute__((aligned(16)));
+} z80_fast __attribute__((aligned(16))) = { .wait = FAST_WAIT_LEAST };
 
 int z80_mips(uint32_t clock);		/* 0: it is there; 1: the next step is for z80_step() */
 
 /* the times at which DMA has the bus: the assembly asks only whether it is before all of them or behind */
-static void z80_tell(void)
+static __attribute__((noinline)) void z80_tell(void)
 {
 	z80_fast.dma = dmas;
 	z80_fast.from = dma[0].from;
@@ -111,21 +111,24 @@ static void z80_sleep(uint32_t clock)
 	md.z80.r = (uint8_t)((md.z80.r & 0x80) | ((md.z80.r + n) & 0x7f));
 }
 
+static __attribute__((noinline)) void z80_odd(uint32_t clock)
+{
+	if (md.z80.halted)
+		z80_sleep(clock);
+	else
+		z80_step(&md.z80);
+}
 static void z80_run(uint32_t clock)
 {
-	z80_t *c = &md.z80;
-
-	z80_tell();
-	if (md.z80_clock - z80_fast.next + FAST_WAIT_MOST > 2u * FAST_WAIT_MOST)	/* it is from another time */
-		z80_fast.next = md.z80_clock;
-	if (!z80_fast.wait)
-		z80_fast.wait = FAST_WAIT_LEAST;
-	while (!md_past(md.z80_clock, clock)) {
-		if (md_trace_z80)
+	z80_fast.dma = 0;
+	if (__builtin_expect(dmas != 0, 0))
+		z80_tell();
+	do {
+		if (__builtin_expect(md_trace_z80 != 0, 0)) {
 			md_trace_z80();
-		if (c->halted && !md_trace_z80)
-			z80_sleep(clock);
-		else if (md_trace_z80 || c->halted || c->nmi || c->prefix || (c->q && c->q != c->f) || (c->ei && c->ldair) || z80_mips(clock))
-			z80_step(c);
-	}
+			z80_step(&md.z80);
+		} else if (__builtin_expect(z80_mips(clock), 0)) {
+			z80_odd(clock);
+		}
+	} while (!md_past(md.z80_clock, clock));
 }

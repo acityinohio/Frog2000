@@ -208,64 +208,64 @@ static void z80_run(uint32_t clock)
 }
 #endif
 
-/* The Z80 up to a clock.  stands: the 68000 has its bus, or it is held in reset; then only its clock goes on */
-static void z80_turn(uint32_t clock, unsigned stands)
-{
-	if (!stands) {
-		z80_run(clock);
-		md.z80.lastq = 0;		/* each step begins with a new one, or with 0 behind a prefix */
-	} else if (!md_past(md.z80_clock, clock)) {
-		md.z80_clock = clock;
-	}
-	if (md.z80_int && md_past(md.z80_clock, md.z80_int_end))
-		md.z80_int = 0;
-	if (dmas && md_past(md.z80_clock, dma[dmas - 1].to))
-		dmas = 0;
-}
-
 /* What the 68000 writes to the side of the Z80 waits here with its clock, so that the Z80 does not have to be brought up for
  * each write.  z80_to() does it at its time.  When a state is taken the list is empty */
 enum { LATER = 64, LATER_BUS = 0x8000, LATER_RESET, LATER_PSG };	/* below LATER_BUS: an address of the Z80 */
-static struct { uint32_t clock; uint16_t to; uint8_t v; } later[LATER];
+static struct later {
+	uint32_t clock;
+	uint16_t to;
+	uint8_t v;
+	uint8_t held;			/* before it: 1: the 68000 has the bus, 2: the Z80 is held in reset */
+} later[LATER + 1];
 static unsigned laters;
-static uint8_t held;			/* bit 0: the bus, bit 1: the reset, as they are where the Z80 is; only if something waits */
 
-static void z80_now(unsigned to, uint8_t v, uint32_t now)
+static __attribute__((noinline)) void z80_now(const struct later *w)
 {
-	switch (to) {
-	case LATER_BUS:
-		held = (uint8_t)((held & 2) | v);
-		break;
-	case LATER_RESET:
-		if (v && !(held & 2)) {		/* 4.7, 4.8 */
-			z80_reset(&md.z80);
-			sound_fm_reset(now);
-		}
-		held = (uint8_t)((held & 1) | v << 1);
-		break;
-	case LATER_PSG:
-		sound_psg(v, now);
-		break;
-	default:
-		side_write(to, v, now);
+	if (w->to < LATER_BUS) {
+		side_write(w->to, w->v, w->clock);
+	} else if (w->to == LATER_PSG) {
+		sound_psg(w->v, w->clock);
+	} else if (w->v && !(w->held & 2)) {	/* the reset (4.7, 4.8) */
+		z80_reset(&md.z80);
+		sound_fm_reset(w->clock);
 	}
 }
+static void z80_wait(struct later *w, unsigned to, uint8_t v, uint32_t clock)
+{
+	w->clock = clock;
+	w->to = (uint16_t)to;
+	w->v = v;
+	w->held = (uint8_t)(md.z80_bus | md.z80_reset << 1);
+}
+/* the Z80 up to a clock */
 void z80_to(uint32_t clock)
 {
 	static uint8_t inside;			/* a write of the Z80 to the picture chip may come back here */
+	struct later *end = &later[laters];
 
 	if (inside)
 		return;
 	inside = 1;
-	if (!laters)
-		held = (uint8_t)(md.z80_bus | md.z80_reset << 1);
-	for (unsigned i = 0; i < laters; i++) {
-		z80_turn(later[i].clock, held);
-		z80_now(later[i].to, later[i].v, later[i].clock);
+	z80_wait(end, LATER_BUS, 0, clock);	/* where the list ends nothing is to do */
+	for (struct later *w = later;; w++) {
+		if (!md_past(md.z80_clock, w->clock)) {
+			if (w->held)		/* only the clock goes on */
+				md.z80_clock = w->clock;
+			else
+				z80_run(w->clock);
+		}
+		if (w == end)
+			break;
+		if (w->to != LATER_BUS)
+			z80_now(w);
 	}
 	laters = 0;
-	z80_turn(clock, held);
 	inside = 0;
+	md.z80.lastq = 0;			/* each step begins with a new one, or with 0 behind a prefix */
+	if (md.z80_int && md_past(md.z80_clock, md.z80_int_end))
+		md.z80_int = 0;
+	if (dmas && md_past(md.z80_clock, dma[dmas - 1].to))
+		dmas = 0;
 }
 /* The Z80 up to the 68000.  The picture chip first: its interrupt has to be there when the Z80 comes to that clock */
 static void z80_up(void)
@@ -276,11 +276,7 @@ static void z80_up(void)
 /* before md.z80_bus and md.z80_reset change */
 static void z80_later(unsigned to, uint8_t v)
 {
-	if (!laters)
-		held = (uint8_t)(md.z80_bus | md.z80_reset << 1);
-	later[laters].clock = md.clock;
-	later[laters].to = (uint16_t)to;
-	later[laters++].v = v;
+	z80_wait(&later[laters++], to, v, md.clock);
 	if (laters == LATER || md.z80_near)
 		z80_up();
 }
