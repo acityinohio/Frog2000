@@ -101,7 +101,7 @@ try game-gear-with-fixed-colours picture4.c 's/^\t\tif (cart.machine == GAME_GEA
 try work-memory-of-4-kb sms.c 's/zram\[a & 0x1fff\]/zram[a \& 0xfff]/'
 try work-memory-one-byte-late sms.c 's/a >= 0xc000/a > 0xc000/'
 try port-3e-by-address-3e-only sms.c '/^static void port_write/,/^}/s/} else {/} else if (port == 0x3e) {/'
-try sound-not-brought-up sms.c '/^\tcase 1:$/,/break/s/sound_to(md.clock);/;/'
+try sound-not-brought-up sms.c 's/^\t\tsound_psg(v, md.clock);/\t\tsound_psg(v, 0);/'
 try game-gear-pads-everywhere sms.c '/port >> 1 != 0xc0 >> 1/,/return 0xff/d'
 try game-gear-shows-3f sms.c 's/port < 6 ? gear_read/port < 8 ? gear_read/'
 try game-gear-second-pad sms.c 's/who == 1 && cart.machine == GAME_GEAR/0/'
