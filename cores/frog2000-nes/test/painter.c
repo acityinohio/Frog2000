@@ -939,13 +939,15 @@ static bool numbers_run_out(void)
 	return good;
 }
 
-/* A few rows of cells below tiles.  Nothing changes but what the board makes of the same maps and banks */
-static bool other_cells(void)
+/* Nothing changes but what the board makes of the same maps, banks and sprites: a few rows of cells below tiles, and
+ * then the patterns of sprites */
+static bool other_answers(void)
 {
 	bool good = true;
 
 	memset(&f, 0, sizeof(f));
 	f.tile_kinds = 8;
+	f.sprites_n = 40;
 	new_memory(true);
 	regions_n = 2;
 	new_region(&regions[0]);
@@ -959,8 +961,16 @@ static bool other_cells(void)
 		good &= picture();
 		regions[1].turn = i & 2;
 	}
+	regions_n = 1;
+	regions[0].end = 240;
+	regions[0].function = 1;
+	regions[0].mask = 0x1e;
+	for (unsigned i = 0; i < 6; i++) {
+		good &= picture();
+		answer = 10 + (i & 2);
+	}
 	if (!good)
-		puts("other cells are taken for the same picture");
+		puts("the board says something else, and it is taken for the same picture");
 	return good;
 }
 
@@ -983,7 +993,7 @@ int main(int argc, char **argv)
 		for (unsigned i = 0; i < 4; i++)
 			rnd();
 		if (n == from && cases > 1)
-			wrong += !numbers_run_out() + !other_cells();
+			wrong += !numbers_run_out() + !other_answers();
 		if (n % 4 == 0 && !thrifty()) {
 			printf("case %u: too much is drawn\n", n);
 			wrong++;
