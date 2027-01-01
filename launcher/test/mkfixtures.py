@@ -44,7 +44,7 @@ import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
-CORES = ["gambatte", "quicknes", "snes", "gpsp_multicore", "picodrive", "pce_fast"]
+CORES = ["gambatte", "quicknes", "snes", "gpsp_multicore", "genesis", "pce_fast"]
 
 # mygames-setup.sh SELECTION (folder, file)
 MIXED = [
@@ -267,7 +267,7 @@ def t_nav(root, standin):
 
 
 def t_toast(root, standin):
-    base(root, standin, skip=("picodrive",))
+    base(root, standin, skip=("genesis",))
     for k in ["exit1", "exit2", "exit3", "exit4", "exit5", "exit127", "exit129", "exit139",
               "kill9", "kill11", "kill15", "ok0", "segv"]:
         put(root, "rom/gb/%s.gb" % k, rom_bytes(k, 256))

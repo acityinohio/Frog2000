@@ -113,6 +113,9 @@ extern int cacheflush(void *address, int bytes, int cache);
 #ifndef FROG_CORE_ID
 #error "build with -DFROG_CORE_ID=\"<core>\""
 #endif
+#ifndef FROG_CORE_OPTS /* whose fixed options (build.sh: only for a core that is no card's any more) */
+#define FROG_CORE_OPTS FROG_CORE_ID
+#endif
 #ifndef RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE
 #define RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE (81 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #endif
@@ -824,7 +827,7 @@ static bool environment(unsigned command, void *data)
 		if (!variable)
 			return false;
 		variable->value = variable->key ?
-			frog_core_option(FROG_CORE_ID, variable->key) : NULL;
+			frog_core_option(FROG_CORE_OPTS, variable->key) : NULL;
 		return variable->value != NULL;
 	}
 	case RETRO_ENVIRONMENT_SET_VARIABLES:
@@ -872,6 +875,16 @@ static bool environment(unsigned command, void *data)
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
 		((struct retro_log_callback *)data)->log = core_log;
 		return true;
+	case RETRO_ENVIRONMENT_SET_MESSAGE: {
+		/* Why the core does not take a game: an add-on or a chip that it does not have, a part of the file that is
+		 * missing.  The launcher goes by the exit status and has one short line for all of them; this is for the log. */
+		const struct retro_message *message = data;
+
+		if (!loading_game || !message || !message->msg)
+			return false;
+		frog_mark("player core says=\"%s\"", message->msg);
+		return true;
+	}
 	case RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE:
 		*(unsigned *)data = AUDIO_OUTPUT_RATE;
 		return true;
@@ -5783,15 +5796,15 @@ int main(int argc, char **argv)
 		return FROG_EXIT_LOADFAIL;
 	}
 	loading_game = 0;
-	/* Gambatte, QuickNES and the Super NES core copy the ROM in
-	 * retro_load_game (MemPtrs, Nes_Cart, rom_room): our copy can go now. */
+	/* Gambatte, QuickNES, the Genesis and the Super NES core copy the ROM in
+	 * retro_load_game (MemPtrs, Nes_Cart, room, rom_room): our copy can go now. */
 	content_release(rom_map, rom_map_size);
 	rom_map = NULL;
 	game.data = NULL;
-	/* A path core has read its RAM copy (PicoDrive closed it; gpSP keeps
-	 * it open and its pages go when it does): unlink it now rather than at
-	 * exit.  The SD fallback stays until exit: an unlinked open file on FAT
-	 * would leave lost clusters after a power cut. */
+	/* A path core has read its RAM copy (gpSP keeps it open and its pages
+	 * go when it closes it): unlink it now rather than at exit.  The SD
+	 * fallback stays until exit: an unlinked open file on FAT would leave
+	 * lost clusters after a power cut. */
 	if (tmp_rom_set && !tmp_rom_on_sd && info.need_fullpath) {
 		unlink_tmp_rom();
 		tmp_rom_set = 0;

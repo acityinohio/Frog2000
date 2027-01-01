@@ -1620,7 +1620,7 @@ static void launch_game(void)
 	host_before_spawn(&cv);
 #endif
 	/* docs/design.md §2 "Large ROMs and memory": execve needs one free block for
-	 * the player's whole image (8 MiB for PicoDrive's); without it the
+	 * the player's whole image (2 or 4 MiB); without it the
 	 * player would die before main ("The emulator crashed"). */
 	if (!frog_mem_exec_prepare(exe, &eo)) {
 		frog_mark("player exec skipped: no free block of order %d", eo);

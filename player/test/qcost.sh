@@ -44,7 +44,7 @@ PLUG=${PLUG:-$WORK/qemu-user/qemu-10.2.2/build/contrib/plugins/libcache.so}
 WARMUP=${WARMUP:-300}
 FRAMES=${FRAMES:-600}
 case $CORE in
-gambatte) SYS=gb ;; quicknes) SYS=nes ;; picodrive) SYS=genesis ;;
+gambatte) SYS=gb ;; quicknes) SYS=nes ;; genesis) SYS=genesis ;;
 snes) SYS=snes ;; gpsp_multicore) SYS=gba ;;
 *) echo "qcost.sh: unknown core $CORE" >&2; exit 2 ;;
 esac

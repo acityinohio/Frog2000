@@ -17,8 +17,8 @@ void t_sys_table(void)
 	static const char *const ids[] = { "gb", "gbc", "gba", "nes", "snes", "genesis",
 					   "sms", "gg", "pce" };
 	static const char *const cores[] = { "gambatte", "gambatte", "gpsp_multicore",
-					     "quicknes", "snes", "picodrive",
-					     "picodrive", "picodrive", "pce_fast" };
+					     "quicknes", "snes", "genesis",
+					     "genesis", "genesis", "pce_fast" };
 	/* in the headers of all saves that are out there: these never change */
 	static const char *const saves[] = { "gambatte", "gambatte", "gpsp_multicore",
 					     "quicknes", "snes9x2005", "picodrive",

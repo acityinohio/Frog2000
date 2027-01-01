@@ -6,7 +6,7 @@
 # (the frame log's av=2) and that skipped frames are not presented, but not
 # what RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE returned to the core: a
 # player that always answers 3 passes t_skip.  The cores that honour the
-# query (QuickNES, PicoDrive, frog2000-snes, Beetle PCE Fast) make no video
+# query (QuickNES, our own two, Beetle PCE Fast) make no video
 # callback on a frame they were told to skip, so vcalls=0 on every av=2 frame
 # proves the core saw the skip.  Gambatte and gpSP call video on every frame either way, so they
 # are not checked.
@@ -20,7 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run as R  # noqa: E402
 
-HONOURS = ("quicknes", "picodrive", "snes", "pce_fast")
+HONOURS = ("quicknes", "genesis", "snes", "pce_fast")
 
 
 def main():

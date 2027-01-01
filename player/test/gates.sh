@@ -11,7 +11,7 @@
 #   4. the host helper (test/tools.c) and the headless frogbench of every
 #      core (test/build-frogbench.sh)
 #   5. the qemu-user scenarios on all 6 cores (test/run.py), then
-#      render-skip reaching the core on the 3 cores that honour
+#      render-skip reaching the core on the 4 cores that honour
 #      GET_AUDIO_VIDEO_ENABLE (test/av_enable_test.py)
 #   6. the diff report against the frontend's main.c (test/diffcheck.py)
 #   7. with --mutants: the mutations (test/mutations.sh, superfx_test.py's)
@@ -28,7 +28,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 export OUT
 D=$OUT/player
 G=$D/gates
-CORES="gambatte quicknes picodrive snes gpsp_multicore pce_fast"
+CORES="gambatte quicknes genesis snes gpsp_multicore pce_fast"
 status=0 skipped=0
 
 gate() { # gate NAME RC (77: the test says SKIP and what is missing)
@@ -139,11 +139,11 @@ fi
 grep -E '^(FAIL|SKIP|info)|checks' "$G/run.log"
 gate "qemu-user scenarios, 6 cores" $rc
 
-# 5b. render-skip reaches the core (AUDIO_VIDEO_ENABLE answer), 3 cores
+# 5b. render-skip reaches the core (AUDIO_VIDEO_ENABLE answer), 4 cores
 python3 "$HERE/av_enable_test.py" > "$G/av_enable.log" 2>&1
 rc=$?
 cat "$G/av_enable.log"
-gate "AV_ENABLE: skipped frames make no video callback (quicknes, picodrive, snes, pce_fast)" $rc
+gate "AV_ENABLE: skipped frames make no video callback (quicknes, genesis, snes, pce_fast)" $rc
 
 # 5c. the crash latch of the core before ours: only when somebody built that core, no player of the card has it
 if [ -f "$OUT/cores/snes9x2005.a" ]; then

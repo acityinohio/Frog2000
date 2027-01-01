@@ -55,7 +55,7 @@ def fresh(name, base=None):
         shutil.copytree(os.path.join(TREES, base), root, symlinks=True)
     else:
         os.makedirs(root)
-        for c in ["gambatte", "quicknes", "snes", "gpsp_multicore", "picodrive", "pce_fast"]:
+        for c in ["gambatte", "quicknes", "snes", "gpsp_multicore", "genesis", "pce_fast"]:
             put(root, "system/cores/frog2000-" + c, open(RUN.STANDIN, "rb").read(), 0o755)
     return root
 

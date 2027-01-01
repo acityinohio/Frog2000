@@ -66,7 +66,7 @@
 #   m86..m92          cartridges without a battery, see the comments at each
 #                     (run.py workram, snes)
 #   m93..m95          Master System and Game Gear, see the comments at each
-#                     (run.py sega8, picodrive)
+#                     (run.py sega8, genesis)
 #   m99, m100         what the player may change in the frontend's code,
 #                     see the comment there (diffcheck.py)
 #   m96..m98          PC Engine, see the comments at each (run.py pce,
@@ -75,6 +75,9 @@
 #                     each (run.py tone, quicknes and gambatte)
 #   m106, m107        the saves of the first card's Super NES core, see the
 #                     comments at each (run.py firstcard, snes)
+#   m108, m109        the pad with six buttons and the core's reason for not
+#                     taking a game, see the comments at each (run.py pad6 and
+#                     refused, genesis)
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -625,15 +628,15 @@ runq m92-no-sa1 snes workram
 
 # m93: the two systems get the buttons of a Genesis pad.
 mutate m93-sega8-pad padmap.c '		return DPAD | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;' '		return DPAD | FROG_BTN_Y | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;'
-runq m93-sega8-pad picodrive sega8
+runq m93-sega8-pad genesis sega8
 
 # m94: the Game Gear is one more handheld with the Game Boy's border.
 mutate m94-gg-border player.c '	if (sys_id == FROG_SYS_GB || sys_id == FROG_SYS_GBC) {' '	if (sys_id == FROG_SYS_GB || sys_id == FROG_SYS_GBC || sys_id == FROG_SYS_GG) {'
-runq m94-gg-border picodrive sega8
+runq m94-gg-border genesis sega8
 
 # m95: a save of the Game Gear carries the number of the Master System.
 mutate m95-sega8-number player.c '	state_id.system = (uint32_t)sys_id;' '	state_id.system = sys_id == FROG_SYS_GG ? FROG_SYS_SMS : (uint32_t)sys_id;'
-runq m95-sega8-number picodrive sega8
+runq m95-sega8-number genesis sega8
 
 # m96: PC Engine gets no more buttons than the two it was sold with.
 mutate m96-pce-pad padmap.c '	case FROG_SYS_PCE:
@@ -693,6 +696,15 @@ runq m106-save-name snes firstcard
 # m107: a state of whatever version of the core is taken.
 mutate m107-any-abi player.c '	state_id.core_abi = FROG_CORE_ABI;' '	state_id.core_abi = 0;'
 runq m107-any-abi snes firstcard
+
+# m108: the Genesis gets the three buttons of its first pad: no punches in Street Fighter II.
+mutate m108-three-buttons padmap.c '		return DPAD | FROG_BTN_Y | FROG_BTN_B | FROG_BTN_A | FROG_BTN_L |
+			FROG_BTN_X | FROG_BTN_R | FROG_BTN_START;' '		return DPAD | FROG_BTN_Y | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;'
+runq m108-three-buttons genesis pad6
+
+# m109: nobody hears why the core does not take a game.
+mutate m109-no-reason player.c '		if (!loading_game || !message || !message->msg)' '		if (1 || !message || !message->msg)'
+runq m109-no-reason genesis refused
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]
