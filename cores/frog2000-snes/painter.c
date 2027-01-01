@@ -26,8 +26,8 @@
  *   screens, or where a window decides about it, needs a pass over the dots: both screens are drawn into buffers that
  *   stay in the cache, and only the sum goes into the picture.  Columns in which nothing takes part in it are only copied.
  *   Where only the colour behind all takes part, the second screen lies behind the main one instead: plan_behind().
- * - What is seldom (mosaic, 512 dots, the borders of mode 7, too many sprites) is worked out line by line: each layer into a line
- *   of numbers of colours, and those are drawn one over the other.
+ * - What is seldom (the borders of mode 7, too many sprites, some mosaics) is worked out line by line: each layer into a line of numbers
+ *   of colours, and those are drawn one over the other.  For a mosaic of 4 or 16 colours new tiles are made: make_blocks().
  * - What is needed for each block has places in memory where it does not push itself out of the cache: struct painter.
  */
 #include <stddef.h>
@@ -99,7 +99,16 @@ typedef struct { uint32_t tiles, pairs, pal; } look_t;		/* addresses */
 /* what draw_tiles() needs: which lines of a block are drawn, the looks without and with the math, and how many bytes the lines are apart.
  * Only tiles with holes can go anywhere, the others need the PITCH of the buffers. */
 typedef struct { int at, rows; const look_t *look[2]; uint32_t pitch; } lines_t;
-typedef struct { uint32_t gen, bg3x, bg3y, maps, rows, bent; uint16_t x[33], y[33]; } columns_t;	/* see columns_now() */
+/* see columns_now().  place: for the first two layers with the scroll values in of, where a column begins: 8 dots from the left edge in the
+ * high half, and the line, 0 to 1023 */
+typedef struct { uint32_t gen, bg3x, bg3y, maps, rows, bent, of[2], place[2][34]; uint16_t x[33], y[33]; } columns_t;
+/* For make_blocks().  The tiles of a column by priority (bit 0) and palette, and in each so many lines of the mosaic: */
+typedef struct { uint32_t n, look[16 + 1], dots[16][8]; } place_t;
+/* what the mosaic does in a column: where blocks begin, 4 bits for each dot; the first bit of the last one of them; and with what its dot
+ * is multiplied to fill what the block has in the next two columns; */
+typedef struct { uint32_t begin, last, over[2]; } grid_t;
+/* and what was made: how many strips, their palettes as in row_t, the columns without a hole, and where each strip has tiles of each priority */
+typedef struct { uint32_t strips, single, pairs, full, there[16][2]; } blocks_t;
 
 typedef struct { int16_t x, y; uint8_t w, h, pri, pal, flip; uint16_t tile; } sprite_t;	/* tile: in all of the picture memory */
 
@@ -130,7 +139,7 @@ typedef struct {
 	uint32_t uses[4];		/* the colours of a layer, as in made[] */
 	uint32_t hidden[2][8];		/* for each line the columns in which nothing further back is seen; [1]: of priority 1 of layers 3 and 4 */
 	strip_t *strip[4];
-	uint8_t strips[4];
+	uint16_t strips[4], spans[4];	/* how many; the second ones lie in W.spans */
 	uint8_t high;			/* mode 1 with priority 1 of the third layer in front of all */
 	strip_t few[4][8];		/* room for them, see W.many, too */
 } screen_t;
@@ -184,7 +193,7 @@ typedef struct {
  * have offsets, 34 tiles of sprites and 6 edges of windows in each layer in each line, and that on both screens. */
 #define ROOM 327680
 #define RESERVE 262144
-#define MADE (ROOM - 131072)		/* the tiles that look_half() makes lie behind this: there are 12 bits for a number */
+#define TILES 4096			/* room for those that look_half() and make_blocks() make: a cell has 12 bits for the number */
 
 /* What is needed for each block has to stay in the cache of the data.  That has 16 KiB, and only two places for lines whose
  * addresses are the same modulo 8 KiB.  So all of it lies at a round address, and what is always needed in the first 8 KiB. */
@@ -207,6 +216,8 @@ static struct painter {
 	int own_old;			/* a value changed since the first of them was made */
 	uint32_t layer_gen, gen;
 	uint32_t numbered;		/* layers that are drawn from numbers of colours */
+	/* layers with a mosaic that are not, and of these: those whose tiles are made already, and those that are on both screens */
+	uint32_t blocks, blocks_made, blocks_twice;
 	int whole7;			/* mode 7: there is nothing behind the first layer but the colour behind all */
 	int beyond;			/* a sprite of this block goes over the edge of the picture */
 	uint32_t blank;			/* columns of this block that get black in the end: a window of a layer need not cut anything there */
@@ -217,6 +228,7 @@ static struct painter {
 	int any_oddly, any_over;	/* there are such lines */
 	int sprites_to;			/* all that is known of the sprites is right for the lines before this one */
 	uint8_t *low, *high;		/* what is free of room */
+	uint32_t n_new;			/* so many of new_tiles are in use */
 	uint32_t regs[VALUES];		/* the values at the line that is planned */
 	uint32_t cut_table[7], cut_win[7];	/* the windows of the layers, of what has no math, and of what is black: table_of() */
 	own_t own[8];
@@ -254,7 +266,6 @@ static struct painter {
 	uint8_t kept[256];		/* a block begins with this line, has so many, and could stay as it is; or DARK */
 	uint32_t now[VALUES];		/* the values at the end of the list */
 	columns_t columns;
-	strip_t many[2][33 * 3];	/* room for those of bent columns */
 	uint16_t cg[256];		/* the colours at the line that is planned */
 
 	uint16_t cg_drawn[256];		/* and at the one that is drawn */
@@ -279,7 +290,7 @@ static struct painter {
 	/* the map and the dots of mode 7, separated.  m7_line_flat() puts the number of a column into the low bits of an address */
 	uint8_t m7map[16384] __attribute__((aligned(128))), m7pix[16384];
 	uint16_t m7has[512], m7colours;	/* which colours half a tile uses, a bit for each 16, and all tiles together */
-	uint32_t t2[4096 * 8], t4[2048 * 8], t8[1024 * 16];
+	uint32_t t2[4096 * 8], t4[2048 * 8], t8[1024 * 16], new_tiles[TILES * 8];
 	int8_t s2[4096], s4[2048], s8[1024];
 	row_t row[4][32];		/* the rows of tiles of the layers: row number r is in place r & 31 */
 	uint32_t cells[4][32][MOST];
@@ -287,6 +298,12 @@ static struct painter {
 	uint8_t room[ROOM] __attribute__((aligned(32)));
 	uint32_t waits[LOG + 256];	/* changes of colours: line << 24 | number << 16 | colour */
 	story_t story[2];
+	uint16_t for_both[256] __attribute__((aligned(512)));		/* the colours if the first layer of mode 7 shows the dots of the second one, too: see mode7_t */
+	strip_t many[4][33 * 8];	/* room for those of bent columns, and for the tiles that are made here */
+	piece_t spans[2][32 * 8];	/* see spans_of() */
+	place_t place[4];		/* those of 4 columns side by side */
+	grid_t grid[4];
+	blocks_t blocks_of[4];
 } *painter;
 #define W (*painter)
 #define R W.regs
@@ -1056,7 +1073,7 @@ static void look_at(int layer, unsigned depth, int line, int rows)
 		for (int i = r; full && i < r + n; i++)
 			hide(layer, i, full);
 	}
-	s->strips[layer] = (uint8_t)(p - s->few[layer]);
+	s->strips[layer] = (uint16_t)(p - s->few[layer]);
 	if (!(~covers & s->seen)) {
 		uint32_t some = s->some & 15u << 4 * layer;
 
@@ -1066,7 +1083,7 @@ static void look_at(int layer, unsigned depth, int line, int rows)
 
 /* Modes 2, 4 and 6: BG3 holds other scroll values for each column of 8 dots but the first.  Lines with the same scroll registers have
  * the same columns. */
-static const columns_t *columns_now(void)
+static columns_t *columns_now(void)
 {
 	columns_t *w = &W.columns;
 	const uint16_t *scroll = W.own[0].scroll;
@@ -1092,6 +1109,7 @@ static const columns_t *columns_now(void)
 			w->y[c] = (uint16_t)ey;
 		}
 		w->bent = any >> 13;			/* a bit for each layer that has some */
+		w->of[0] = w->of[1] = ~0u;		/* none is that: the lowest 3 bits of the horizontal value are 0 */
 		w->maps = W.uses.maps;
 		w->rows = W.uses.rows;
 	}
@@ -1099,40 +1117,218 @@ static const columns_t *columns_now(void)
 	W.uses.rows = before.rows | w->rows;
 	return w;
 }
-/* Columns side by side that have the same line of the layer are drawn in one go. */
-static __attribute__((noinline)) void look_bent(const columns_t *w, int layer, unsigned depth, int line, int rows)
+/* Columns side by side that have the same line of the layer are a span.  Where a layer sways there can be 32 of them, with parts of two
+ * tiles each in a block: so they have a way of their own, spans_of().  It does what strip_of() does, but for some tiles in one word of
+ * the cells, and what is the same for all spans is done before.  It makes the pieces, for each priority, and put_all() only copies them. */
+typedef struct { uint32_t hides, full, full33; } part_t;	/* tiles of which only priority 1 is seen, those without a hole, and the 33rd */
+typedef struct {
+	const uint32_t *place;			/* of the columns, see columns_t */
+	uint32_t line, rows, round, fine, depth;
+	uint32_t nobody;			/* tiles that are not seen */
+	piece_t *piece;				/* the next one */
+	strip_t *strip;
+	uint32_t has[2], single, pairs;		/* see screen_t and row_t; has: for each priority */
+	const row_t *known[2];			/* what these were made from was noted already, in the upper and the lower part of the block */
+	uint32_t mixed;				/* the lines do not all have the same lowest 3 bits: */
+	uint8_t left[8];
+	part_t part[2][9];			/* in the first n lines, and from line n on */
+} bent_t;
+/* so many lines from this one on have the same lowest 3 bits */
+static int same_left(const bent_t *b, int at, int rows)
 {
-	screen_t *s = &W.screen;
-	const uint16_t *scroll = W.own[0].scroll + 2 * layer;
-	strip_t *p = W.many[layer];
-	uint32_t valid = 0x2000u << layer, fine = scroll[0] & 7, full[8] = { 0 }, last[8] = { 0 };
+	int n = 1;
 
-	s->strip[layer] = p;
-	for (uint32_t c = 0, end; c <= 32; c = end) {
-		uint32_t x = w->x[c] & valid ? w->x[c] & 0x3f8 : scroll[0] & 0x3f8, y = w->y[c] & valid ? w->y[c] : scroll[1], tiles;
+	while (n < rows && b->left[at + n] == b->left[at])
+		n++;
+	return n;
+}
+/* The same for the 33rd column, for windows, and for tiles in two words: n lines from line at on in the columns from c to before end */
+static __attribute__((noinline)) void strip_from(bent_t *b, int layer, uint32_t c, uint32_t end, uint32_t at, uint32_t n)
+{
+	uint32_t l, tiles = c < 32 ? ~0u << c & (end < 32 ? ~(~0u << end) : ~0u) : 0;
+	strip_t *p = b->strip;
 
-		for (end = c + 1; end <= 32; end++)
-			if ((w->x[end] & valid ? w->x[end] & 0x3f8 : scroll[0] & 0x3f8) != x ||
-			    (((w->y[end] & valid ? w->y[end] : scroll[1]) ^ y) & 1023))
-				break;
-		tiles = c < 32 ? ~0u << c & (end < 32 ? ~(~0u << end) : ~0u) : 0;
-		y += (uint32_t)line;
-		for (int at = 0, n; at < rows; at += n, y += (uint32_t)n, p++) {
-			uint32_t f, l;
+	b->part[at != 0][at ? at : n].full |= strip_of(p, layer, b->depth, b->place[c] >> 16 << 3 | b->fine, ((b->place[c] & 1023) + b->line + at) & 1023,
+						       (int)at, (int)n, tiles, end == 33, &l) & tiles;
+	if (end == 33)
+		b->part[at != 0][at ? at : n].full33 |= l;
+	if (!(p->tiles[0] | p->tiles[1] | p->last))
+		return;
+	for (int i = (int)at, k; b->mixed; i += k, p++) {
+		k = same_left(b, i, (int)(at + n) - i);
+		p->left = b->left[i];
+		p->rows = (uint8_t)k;
+		if (i + k == (int)(at + n))
+			break;
+		p[1] = *p;
+		p[1].at = (uint8_t)(i + k);
+		p[1].from = (uint8_t)(p->from + k);
+	}
+	b->strip = p + 1;
+}
+/* a piece for each group of lines with the same lowest 3 bits, made from this one */
+static __attribute__((noinline)) piece_t *by_left(const bent_t *b, piece_t *p)
+{
+	for (int i = p->at, end = i + p->rows, x = p->x + 7, k; ; i += k, p++) {
+		k = same_left(b, i, end - i);
+		p->x = (int16_t)(x - b->left[i]);
+		p->rows = (uint8_t)k;
+		if (i + k == end)
+			return p;
+		p[1] = *p;
+		p[1].at = (uint8_t)(i + k);
+		p[1].from = (uint8_t)(p->from + k);
+	}
+}
+/* the spans of the first 32 columns */
+static __attribute__((noinline)) void spans_of(bent_t *b, int layer)
+{
+	const uint32_t gen = W.layer_gen, round = b->round;
+	row_t *all = W.row[layer];
+	piece_t *p = b->piece;
 
-			n = 8 - (int)(y & 7);
-			if (n > rows - at)
-				n = rows - at;
-			f = strip_of(p, layer, depth, x | fine, y & 1023, at, n, tiles, end == 33, &l) & tiles;
-			for (int i = at; i < at + n; i++) {
-				full[i] |= f;
-				last[i] |= end == 33 ? l : 0;
+	for (uint32_t c = 0, end; c < 32; c = end) {
+		const uint32_t *place = b->place + c;
+		uint32_t is = *place, y = (is & 1023) + b->line, at = 0, n = 8 - (y & 7), seen;
+
+		for (end = c + 1; *++place == is; )
+			end++;
+		end = end > 32 ? 32 : end;
+		seen = ~(~1u << (end - c - 1)) & ~(b->nobody >> c);	/* bit 0 is column c, here and below */
+		if (!seen)
+			continue;
+		if (n > b->rows)
+			n = b->rows;
+		for (; at < b->rows; at += n, y += n, n = b->rows - at) {
+			uint32_t number = y >> 3 & 127, x = is >> 16, a, s, back, want, front, tiles, *word;
+			part_t *part = at ? &b->part[1][at] : &b->part[0][n];
+			const row_t **known = &b->known[at != 0];
+			row_t *t = &all[number & 31];
+
+			if (t->row != number || t->gen != gen || ((x - t->col) & round) > MOST - 33)
+				t = row_of(layer, number, x, round);
+			a = ((x - t->col) & round) + c;
+			s = a & 31;
+			if (s + end - c > 32) {
+				strip_from(b, layer, c, end, at, n);
+				continue;
+			}
+			word = &t->have[a >> 5];
+			back = part->hides >> c & seen;
+			want = seen & ~(word[0] >> s);
+			if (want && (want &= ~(t->low[a >> 5] >> s & back)) != 0) {
+				make_cells(t, layer, b->depth, (int)(a >> 5), want << s, back << s);
+				*known = NULL;
+			}
+			if (*known != t) {
+				*known = t;
+				t->turn = W.turn;
+				b->single |= t->single;
+				b->pairs |= t->pairs;
+				W.uses.tiles |= t->tiles;
+				W.uses.fine |= t->fine;
+				W.uses.maps |= t->maps;
+				W.uses.rows |= t->rows;
+			}
+			tiles = t->there[a >> 5] >> s & seen;
+			front = t->front[a >> 5] >> s & tiles;
+			tiles &= ~(front | back);
+			part->full |= (t->full[a >> 5] >> s & seen) << c;
+			for (uint32_t pri = 0; tiles | front; tiles = front, front = 0, pri = 1) {
+				if (!tiles)
+					continue;
+				b->has[pri] |= tiles << c;
+				p->what = t->cells + a;
+				p->mask = tiles;
+				p->dots = ~0u;
+				p->x = (int16_t)(c * 8 - b->fine);
+				p->at = (uint8_t)at;
+				p->rows = (uint8_t)n;
+				p->from = y & 7;
+				p->last = 0;
+				p->pri = (uint8_t)pri;
+				if (b->mixed)
+					p = by_left(b, p);
+				p++;
 			}
 		}
 	}
-	s->strips[layer] = (uint8_t)(p - W.many[layer]);
-	for (int i = 0; i < rows && W.cut_table[layer] == 15; i++)
-		hide(layer, i, fine ? full[i] & (full[i] >> 1 | last[i] << 31) : full[i]);
+	b->piece = p;
+}
+/* The lines of a block have the same scroll values but for the lowest 3 bits of the horizontal one: see bent_moves().  Then they share
+ * the cells, and each has a piece for itself. */
+static __attribute__((noinline)) void look_bent(columns_t *w, int layer, unsigned depth, int line, int rows)
+{
+	screen_t *s = &W.screen;
+	const uint16_t *scroll = W.own[0].scroll + 2 * layer;
+	uint32_t valid = 0x2000u << layer, fine = scroll[0] & 7, of = (scroll[0] & ~7u) << 16 | scroll[1], *place = w->place[layer], has;
+	bent_t b;
+
+	memset(b.has, 0, sizeof(b) - offsetof(bent_t, has));
+	b.piece = W.spans[layer];
+	b.strip = s->strip[layer] = W.many[layer];
+	b.line = (uint32_t)line;
+	b.rows = (uint32_t)rows;
+	b.depth = depth;
+	b.round = (32u << (R[5] >> (4 + layer) & 1) << (R[7 + layer] & 1)) - 1;
+	for (int i = 0; i < rows; i++) {
+		b.left[i] = W.own[W.own_of[i]].scroll[2 * layer] & 7;
+		b.mixed |= b.left[i] ^ fine;
+	}
+	if (b.mixed)
+		fine = 7;			/* each tile lies in two columns in some of the lines */
+	b.fine = fine;
+	b.nobody = ~s->seen;
+	b.part[0][0].hides = b.part[1][rows].hides = ~0u;
+	for (int i = 0, j = rows; i < rows; i++) {
+		b.part[0][i + 1].hides = b.part[0][i].hides & s->hidden[0][i];
+		j--;
+		b.part[1][j].hides = b.part[1][j + 1].hides & s->hidden[0][j];
+	}
+	if (fine) {
+		b.nobody &= b.nobody << 1 | 1;
+		for (int i = 1; i <= rows; i++) {
+			b.part[0][i].hides &= b.part[0][i].hides << 1 | 1;
+			b.part[1][i].hides &= b.part[1][i].hides << 1 | 1;
+		}
+	}
+	if (w->of[layer] != of) {		/* mostly all of the picture has the same */
+		w->of[layer] = of;
+		for (int c = 0; c <= 32; c++)
+			place[c] = (w->x[c] & valid ? w->x[c] >> 3 & 127u : scroll[0] >> 3 & 127u) << 16 | ((w->y[c] & valid ? w->y[c] : scroll[1]) & 1023u);
+		place[33] = ~0u;		/* the end */
+	}
+	b.place = place;
+	if (W.cut_table[layer] == 15)
+		spans_of(&b, layer);
+	for (uint32_t c = W.cut_table[layer] == 15 ? 32 : 0, end; c < 32 + (fine != 0); c = end) {
+		for (end = c + 1; place[end] == place[c]; )
+			end++;
+		for (uint32_t at = 0, n = 8 - ((place[c] + b.line) & 7); at < b.rows; at += n, n = 8) {
+			if (n > b.rows - at)
+				n = b.rows - at;
+			strip_from(&b, layer, c, end, at, n);
+		}
+	}
+	s->strips[layer] = (uint16_t)(b.strip - W.many[layer]);
+	s->spans[layer] = (uint16_t)(b.piece - W.spans[layer]);
+	s->some |= ((uint32_t)(b.has[0] != 0) | (uint32_t)(b.has[1] != 0) << 1) << 4 * layer;
+	has = b.has[0] | b.has[1];
+	s->has[layer] |= fine ? has | has >> 1 : has;
+	s->uses[layer] |= uses_of(layer, depth, b.single, b.pairs);
+	if (W.cut_table[layer] != 15)
+		return;
+	for (int i = 1; i < rows; i++) {
+		b.part[0][rows - i].full |= b.part[0][rows - i + 1].full;
+		b.part[0][rows - i].full33 |= b.part[0][rows - i + 1].full33;
+		b.part[1][i].full |= b.part[1][i - 1].full;
+		b.part[1][i].full33 |= b.part[1][i - 1].full33;
+	}
+	for (int i = 0; i < rows; i++) {
+		uint32_t f = b.part[0][i + 1].full | b.part[1][i].full, l = b.part[0][i + 1].full33 | b.part[1][i].full33;
+
+		hide(layer, i, b.left[i] ? f & (f >> 1 | l << 31) : f);
+	}
 }
 /* Mode 5: each column has 16 dots of half the width, and the main screen shows every second one of them, the other
  * screen those between.  Here the 8 dots of a column that a screen shows are put side by side, so they are a tile. */
@@ -1158,9 +1354,8 @@ static __attribute__((noinline)) void look_half(int layer, unsigned depth, uint3
 		line = line * 2 + (uint32_t)field;
 	s->strip[layer] = p;
 	for (uint32_t at = 0, n; at < rows; at += n, p++) {
-		uint32_t y = line + (at << laced) + scroll[1], *cells = behind(33 * 4), *made;
+		uint32_t y = line + (at << laced) + scroll[1], *cells = behind(33 * 4), *made = W.new_tiles + W.n_new * 8;
 
-		made = behind(33 * 32 + ((uintptr_t)W.high & 31));	/* as t2 and t4 are */
 		for (n = 1; at + n < rows && (y + (n << laced)) >> 3 == y >> 3; )
 			n++;
 		*p = (strip_t){ .cells = cells, .left = hofs & 7, .at = (uint8_t)at, .rows = (uint8_t)n };
@@ -1187,17 +1382,219 @@ static __attribute__((noinline)) void look_half(int layer, unsigned depth, uint3
 				made[c * 8 + q] = every_second(tiles[t * 8 + z], tiles[t1 * 8 + z], odd);
 			s0 = s0 > 0 && s1 > 0 ? s0 & s1 & C_FULL : 0;
 			*(s0 ? &pairs : &single) |= bit;
-			cells[c] = ((uint32_t)((uint8_t *)(made + c * 8) - W.room - MADE) >> 5) << 20 | (e & 0x1c00) | (e >> 13 & C_HFLIP) | C_THERE | (uint32_t)s0;
+			cells[c] = (W.n_new + c) << 20 | (e & 0x1c00) | (e >> 13 & C_HFLIP) | C_THERE | (uint32_t)s0;
 			if (c < 32)
 				p->tiles[pri] |= 1u << c;
 			else
 				p->last = (uint8_t)(1u << pri);
 		}
+		W.n_new += 33;
 	}
-	s->strips[layer] = (uint8_t)(p - W.many[layer]);
+	s->strips[layer] = (uint16_t)(p - W.many[layer]);
 	s->uses[layer] = uses_of(layer, depth, single, pairs);
 	s->some |= 3u << 4 * layer;
 	s->has[layer] = ~0u;
+}
+/* A layer of 4 or 16 colours with a mosaic.  Of each block of the mosaic only the first dot is seen, and it is as large as the block.  The
+ * blocks begin at the left edge, and not where the tiles of the layer do.  So new tiles are made for the 32 columns of the screen, and it
+ * does not matter that the layer may lie somewhere else in each line.  Where dots with other colours or another priority come together in
+ * a column, they get tiles for themselves, in another strip.  There can be 16 in a column: 8 palettes, 2 priorities. */
+
+/* The dots of the tile with this priority and palette in a column, a word for each line */
+static __attribute__((noinline)) uint32_t *dots_with(place_t *p, uint32_t look, uint32_t lines)
+{
+	uint32_t i = 0;
+
+	p->look[p->n] = look;			/* so the search has an end */
+	while (p->look[i] != look)
+		i++;
+	if (i == p->n) {
+		p->n++;
+		for (uint32_t k = 0; k < lines; k++)
+			p->dots[i][k] = 0;
+	}
+	return p->dots[i];
+}
+/* Makes these tiles, but not those of priority 0 in the columns of h0, and none in those of h1.  w: see columns_now() */
+static __attribute__((noinline)) void make_blocks(int layer, unsigned depth, int line, int rows, const columns_t *w, uint32_t h0, uint32_t h1)
+{
+	blocks_t *b = &W.blocks_of[layer];
+	strip_t *p = W.many[layer];
+	uint32_t size = (R[6] >> 4) + 1, ones = 0x11111111u >> (size < 8 ? 32 - 4 * size : 0), lines = 0, k = 0;
+	uint32_t big = R[5] >> (4 + layer) & 1, sc = R[7 + layer], other = sc & 1 ? 0x800 : 0, valid = 0x2000u << layer;
+	uint32_t first = (R[0x0b + (layer >> 1)] >> (layer & 1) * 4 & 7) * (1024 / depth), many = 8192 / depth - 1;
+	uint32_t palettes = R[5] & 7 ? 0 : (uint32_t)layer << 13;	/* in mode 0 each layer has 8 of its own */
+	uint32_t want = ~h1 | ~h1 << 1 | ~h1 >> 1 | (size > 8 ? ~h1 >> 2 : 0);	/* these tiles of the layer have a part in what is made */
+	const int8_t *state = depth == 2 ? W.s2 : W.s4;
+	const uint32_t *tiles = depth == 2 ? W.t2 : W.t4;
+	struct { uint32_t y, x, down; } at[8];	/* the lines that are not like the one before: line of the picture, scroll values */
+	uint8_t from[9];
+
+	b->strips = b->single = b->pairs = b->full = 0;
+	for (int r = 0; r < rows; r++) {
+		const uint16_t *scroll = W.own[W.own_of[r]].scroll + 2 * layer;
+		uint32_t y = from_line(line + r);
+
+		if (lines && y == at[lines - 1].y && scroll[0] == at[lines - 1].x && scroll[1] == at[lines - 1].down)
+			continue;
+		at[lines].y = y;
+		at[lines].x = scroll[0];
+		at[lines].down = scroll[1];
+		from[lines++] = (uint8_t)r;
+	}
+	from[lines] = (uint8_t)rows;
+	W.place[0].n = W.place[1].n = W.place[2].n = W.place[3].n = 0;
+	W.grid[3].begin = 0;
+	for (uint32_t c = 0; c <= 32; c++) {		/* the tiles of the layer: each has dots in column c - 1 and in column c */
+		place_t *done = &W.place[(c - 1) & 3];
+		const grid_t *before = &W.grid[(c - 1) & 3];
+		grid_t *now = &W.grid[c & 3];
+
+		now->begin = now->over[0] = now->over[1] = 0;
+		if (c < 32 && k < 8) {			/* k: where the next block begins */
+			for (; k < 8; k += size) {
+				now->begin |= 15u << 4 * k;
+				now->last = 4 * k;
+			}
+			now->over[0] = k > 15 ? 0x11111111u : 0x1111111u >> (60 - 4 * k);
+			now->over[1] = k > 16 ? 0x1111111u >> (92 - 4 * k) : 0;
+		}
+		k -= 8;
+		if (c == 32 ? ~h1 >> 31 : want >> c & 1) {
+			uint32_t was = ~0u, look = 0, flip = 0, turn = 0, other_x = w && c ? w->x[c] & valid : 0, other_y = w && c ? w->y[c] & valid : 0;
+			uint32_t *to[4] = { NULL, NULL, NULL, NULL };	/* dots in column c - 1, in this one, and in the next two */
+			const uint32_t *tile = NULL;
+
+			for (uint32_t i = 0; i < lines; i++) {
+				uint32_t x = (((other_x ? w->x[c] : at[i].x) >> 3) + c) & 127, y = (at[i].y + (other_y ? w->y[c] : at[i].down)) & 1023;
+				uint32_t is = y >> 3 << 7 | x, fine = (at[i].x & 7) * 4, v;
+
+				if (is != was) {	/* another tile than in the line before */
+					uint32_t row = y >> (3 + big), e, t, mx = x >> big;
+
+					was = is;
+					e = *(const uint16_t *)(const void *)vram(((sc & 0xfc) << 9) + (row & 31) * 64 + (mx & 31) * 2 +
+						(sc & 2 && row & 32 ? other + 0x800 : 0) + (mx & 32 ? other : 0));
+					t = e & 1023;
+					if (big)
+						t = (t + ((x ^ e >> 14) & 1) + ((y >> 3 ^ e >> 15) & 1) * 16) & 1023;
+					t = (first + t) & many;
+					tile = (state[t] ? state[t] : unpack(t, depth)) == EMPTY ? NULL : tiles + t * 8;
+					flip = e & 0x8000 ? 7 : 0;
+					turn = e & 0x4000;
+					look = (e & 0x1c00) | palettes | (e >> 13 & 1);
+					to[0] = to[1] = to[2] = to[3] = NULL;
+				}
+				if (!tile || !(v = tile[(y & 7) ^ flip]))
+					continue;
+				if (turn)
+					v = turned(v);
+				is = v << (28 - fine) << 4 & before->begin;	/* the dots that are seen of those in column c - 1 */
+				if (is) {
+					uint32_t dot = is >> before->last;
+
+					if (!to[0])
+						to[0] = dots_with(done, look, lines);
+					to[0][i] |= is * ones;
+					if (before->over[0] && dot) {
+						if (!to[1])
+							to[1] = dots_with(&W.place[c & 3], look, lines);
+						to[1][i] |= dot * before->over[0];
+						if (before->over[1]) {
+							if (!to[2])
+								to[2] = dots_with(&W.place[(c + 1) & 3], look, lines);
+							to[2][i] |= dot * before->over[1];
+						}
+					}
+				}
+				is = v >> fine & now->begin;			/* and in column c */
+				if (is) {
+					uint32_t dot = is >> now->last;
+
+					if (!to[1])
+						to[1] = dots_with(&W.place[c & 3], look, lines);
+					to[1][i] |= is * ones;
+					if (now->over[0] && dot) {
+						if (!to[2])
+							to[2] = dots_with(&W.place[(c + 1) & 3], look, lines);
+						to[2][i] |= dot * now->over[0];
+						if (now->over[1]) {
+							if (!to[3])
+								to[3] = dots_with(&W.place[(c + 2) & 3], look, lines);
+							to[3][i] |= dot * now->over[1];
+						}
+					}
+				}
+			}
+		}
+		for (uint32_t i = 0; i < done->n; i++) {	/* column c - 1 is complete */
+			uint32_t pri = done->look[i] & 1, bit = 1u << (c - 1), whole = ~0u, differ = 0, one = done->dots[i][0], cell, *to;
+
+			if ((pri ? h1 : h0) & bit)
+				continue;
+			for (; b->strips <= i; b->strips++) {
+				p[b->strips] = (strip_t){ .cells = behind(32 * 4), .rows = (uint8_t)rows };
+				b->there[b->strips][0] = b->there[b->strips][1] = 0;
+			}
+			to = W.new_tiles + W.n_new * 8;
+			cell = W.n_new++ << 20 | (done->look[i] & ~1u) | C_THERE;
+			for (uint32_t j = 0; j < lines; j++) {
+				uint32_t v = done->dots[i][j];
+
+				whole &= v | v >> 1 | v >> 2 | v >> 3;
+				differ |= v ^ one;
+				for (uint32_t r = from[j]; r < from[j + 1]; r++)
+					*to++ = v;
+			}
+			if ((whole & 0x11111111) == 0x11111111) {
+				cell |= C_FULL | (!differ && one == (one & 15) * 0x11111111u ? C_ALIKE : 0);
+				b->pairs |= 1u << (done->look[i] >> 10 & 7);
+				b->full |= bit;
+			} else
+				b->single |= 1u << (done->look[i] >> 10 & 7);
+			((uint32_t *)(uintptr_t)p[i].cells)[c - 1] = cell;
+			b->there[i][pri] |= bit;
+		}
+		done->n = 0;
+	}
+}
+static __attribute__((noinline)) void look_blocks(int layer, unsigned depth, int line, int rows, const columns_t *w)
+{
+	screen_t *s = &W.screen;
+	blocks_t *b = &W.blocks_of[layer];
+	strip_t *p = s->strip[layer] = W.many[layer];
+	uint32_t h0 = ~0u, h1 = ~0u, seen, all, full;
+
+	for (int r = 0; r < rows; r++) {
+		h0 &= s->hidden[0][r];
+		h1 &= s->hidden[1][r];
+	}
+	if (layer < 2)
+		h1 = ~s->seen;
+	seen = cut_columns(layer, 0, rows, &all);
+	h0 |= ~seen;					/* as in strip_of() */
+	h1 |= ~seen;
+	if (!(W.blocks_made >> layer & 1)) {		/* of one that is on both screens more may be seen on the second one */
+		W.blocks_made |= 1u << layer;
+		make_blocks(layer, depth, line, rows, w, W.blocks_twice >> layer & 1 ? ~s->seen : h0, W.blocks_twice >> layer & 1 ? ~s->seen : h1);
+	}
+	s->strips[layer] = (uint16_t)b->strips;
+	s->uses[layer] = uses_of(layer, depth, b->single, b->pairs);
+	for (uint32_t i = 0; i < b->strips; i++, p++) {
+		p->tiles[0] = b->there[i][0] & ~h0;
+		p->tiles[1] = b->there[i][1] & ~h1;
+		s->some |= ((uint32_t)(p->tiles[0] != 0) | (uint32_t)(p->tiles[1] != 0) << 1) << 4 * layer;
+		s->has[layer] |= p->tiles[0] | p->tiles[1];
+	}
+	full = b->full & all & s->has[layer];
+	for (int r = 0; full && r < rows; r++)
+		hide(layer, r, full);
+	if (!(~full & s->seen)) {
+		uint32_t some = s->some & 15u << 4 * layer;
+
+		s->covers |= some & -some;
+	}
+	W.uses.tiles = W.uses.fine = W.uses.maps = W.uses.rows = ~0u;	/* hardly ever is a picture with a mosaic kept for the next one: see keep() */
 }
 /* ---------------------------------------------------------------- sprites */
 
@@ -1397,11 +1794,12 @@ static void sort_zone(int z)
 /* ---------------------------------------------------------------- line by line: numbers of colours
  * THERE | priority << 13 | number, or 0: nothing here */
 
-static const uint16_t *seen[4][2];	/* [layer][what the second screen sees, the main screen] */
-static uint32_t seen_in[4][2];		/* and in which columns of 8 dots it has some of this priority */
+/* dots: what the second screen sees, and the main screen.  in: in which columns of 8 dots it has some of this priority */
+typedef struct { const uint16_t *dots[2]; uint32_t in[2]; } numbers_t;
+static numbers_t seen[8][4];		/* [line of the block][layer] */
 /* The sprites: a block can have up to 8 such lines.  has: the columns of 8 dots in which there may be one of each priority */
 static struct { const uint16_t *dots; uint32_t has[4]; } sprites_seen[8];
-static struct { uint32_t y, hofs, vofs, gen, bg3x, bg3y, mosaic, tiles, fine; } same[4];	/* what they were made from */
+static struct { uint32_t y, hofs, vofs, gen, bent, mosaic, tiles, fine; numbers_t is; } same[4];	/* the last line of each layer, and what it was made from */
 static uint16_t *a_line(void) { return behind(256 * 2); }
 
 static __attribute__((noinline)) void number_sprites(int line, int row_of_block)	/* as ppu.c does it */
@@ -1455,21 +1853,24 @@ static __attribute__((noinline)) void number_sprites(int line, int row_of_block)
 		}
 	}
 }
-static __attribute__((noinline)) void number_bg(int layer, unsigned depth, int line)
+/* same[layer] gets a line with these scroll values, if it has not got it yet.  Only mode 6, and a mosaic of 256 colours or of 512 dots, go this
+ * way: see make_blocks() */
+static __attribute__((noinline)) void number_bg(int layer, unsigned depth, int line, const uint16_t *scroll)
 {
 	uint32_t mode = R[5] & 7, hires = mode == 5 || mode == 6, mosaic = R[6] >> layer & 1, size = (R[6] >> 4) + 1;
 	uint32_t w = hires || R[5] >> (4 + layer) & 1 ? 16 : 8, h = R[5] >> (4 + layer) & 1 ? 16 : 8;
-	uint32_t y = mosaic ? from_line(line) : (uint32_t)line, hofs = R[SCROLL + 2 * layer], vofs = R[SCROLL + 1 + 2 * layer];
+	uint32_t y = mosaic ? from_line(line) : (uint32_t)line, hofs = scroll[2 * layer], vofs = scroll[1 + 2 * layer];
 	uint32_t first = (R[0x0b + (layer >> 1)] >> (layer & 1) * 4 & 7) * (1024 / depth), many = 8192 / depth - 1;
 	uint32_t small = R[5] & 0x40 ? 16 : 8, is_direct = depth == 8 && R[0x30] & 1;
-	uint32_t tiles = 0, fine = 0, *in = seen_in[layer];
+	uint32_t tiles = 0, fine = 0, *in = same[layer].is.in;
 	uint32_t dot = 0;			/* of a mosaic: the next one that is seen */
+	uint32_t bent = mode && !(mode & 1) ? scroll[4] | (uint32_t)scroll[5] << 16 : 0;	/* the third layer holds other scroll values */
 	uint16_t *dots, *o;
 
 	if (hires && R[0x33] & 1)		/* the two pictures show every other line */
 		y = y * 2 + (mosaic ? 0u : (uint32_t)field);
 	if (same[layer].y == y && same[layer].hofs == hofs && same[layer].vofs == vofs && same[layer].gen == W.layer_gen &&
-	    same[layer].bg3x == R[SCROLL + 4] && same[layer].bg3y == R[SCROLL + 5] && same[layer].mosaic == R[6]) {
+	    same[layer].bent == bent && same[layer].mosaic == R[6]) {
 		W.uses.tiles |= same[layer].tiles;
 		W.uses.fine |= same[layer].fine;
 		W.uses.maps = W.uses.rows = ~0u;
@@ -1479,8 +1880,7 @@ static __attribute__((noinline)) void number_bg(int layer, unsigned depth, int l
 	same[layer].hofs = hofs;
 	same[layer].vofs = vofs;
 	same[layer].gen = W.layer_gen;
-	same[layer].bg3x = R[SCROLL + 4];
-	same[layer].bg3y = R[SCROLL + 5];
+	same[layer].bent = bent;
 	same[layer].mosaic = R[6];
 	if (mosaic)
 		dots = behind((256 + 16) * 2);		/* the last block may go over the edge */
@@ -1489,16 +1889,16 @@ static __attribute__((noinline)) void number_bg(int layer, unsigned depth, int l
 		memset(dots, 0, (16 + 512 + 16) * 2);
 		dots += 16;
 	}
-	seen[layer][0] = seen[layer][1] = dots;
-	o = dots - (hofs & 7) * (1 + hires);
+	same[layer].is.dots[0] = same[layer].is.dots[1] = dots;
 	in[0] = in[1] = 0;
+	o = dots - (hofs & 7) * (1 + hires);
 	for (uint32_t c = 0; c <= 32; c++) {
 		uint32_t x = c * 8 + (hofs & ~7u), ay = y + vofs, e, row, k;
 
 		if (mosaic && (dot >= c * 8 + 8 - (hofs & 7) || dot > 255))
 			continue;		/* no block of the mosaic begins in this column */
-		if (c && mode && !(mode & 1)) {	/* 2, 4 and 6: BG3 holds other scroll values for each column but the first */
-			uint32_t bx = (c - 1) * 8 + (R[SCROLL + 4] & ~7u), by = R[SCROLL + 5], valid = 0x2000u << layer;
+		if (c && !(mode & 1)) {		/* 4 and 6: BG3 holds other scroll values for each column but the first */
+			uint32_t bx = (c - 1) * 8 + (scroll[4] & ~7u), by = scroll[5], valid = 0x2000u << layer;
 			uint32_t ex = map_entry(2, bx, by, small, small), ey = mode == 4 ? 0 : map_entry(2, bx, by + 8, small, small);
 
 			if (mode == 4 && ex & 0x8000) {	/* one value; its highest bit says for which direction */
@@ -1518,7 +1918,7 @@ static __attribute__((noinline)) void number_bg(int layer, unsigned depth, int l
 		if (!mosaic)
 			in[e >> 13 & 1] |= (c < 32 ? 1u << c : 0) | (c && hofs & 7 ? 1u << (c - 1) : 0);
 		k = e >> 10 & 7;
-		k = THERE | (e & 0x2000) | (is_direct ? k << 8 : depth == 8 ? 0 : depth == 4 ? k << 4 : k * 4 + (mode ? 0 : (uint32_t)layer * 32));
+		k = THERE | (e & 0x2000) | (is_direct ? k << 8 : depth == 8 ? 0 : depth == 4 ? k << 4 : k * 4);
 		for (uint32_t part = 0; part <= hires; part++, x += 8, o += 8) {
 			uint32_t col = (x & (w - 1)) >> 3, t, a, b = 0;
 
@@ -1556,16 +1956,7 @@ static __attribute__((noinline)) void number_bg(int layer, unsigned depth, int l
 					in[e >> 13 & 1] |= ~0u << (begin >> 3) & ~0u >> (31 - ((dot > 256 ? 255 : dot - 1) >> 3));
 				continue;
 			}
-			if (depth == 8) {
-				for (int i = 0; i < 8; i++) {
-					uint32_t p = (i < 4 ? a : b) >> 8 * (i & 3) & 255;
-
-					if (p)
-						o[e & 0x4000 ? 7 - i : i] = (uint16_t)(k | p);
-				}
-				continue;
-			}
-			for (int i = 0; a; i++, a >>= 4)
+			for (int i = 0; a; i++, a >>= 4)	/* never 256 colours: only mode 6 has layers of numbers without a mosaic */
 				if (a & 15)
 					o[i] = (uint16_t)(k | (a & 15));
 		}
@@ -1574,11 +1965,11 @@ static __attribute__((noinline)) void number_bg(int layer, unsigned depth, int l
 	same[layer].fine = fine;
 	W.uses.tiles |= tiles;
 	W.uses.fine |= fine;
-	if (hires && !mosaic) {
+	if (!mosaic) {				/* mode 6: a screen gets every other dot */
 		uint16_t *left = a_line(), *right = a_line();
 
-		seen[layer][0] = left;
-		seen[layer][1] = right;
+		same[layer].is.dots[0] = left;
+		same[layer].is.dots[1] = right;
 		for (uint32_t i = 0; i < 256; i++) {
 			left[i] = dots[i * 2];
 			right[i] = dots[i * 2 + 1];
@@ -1739,8 +2130,8 @@ static __attribute__((noinline)) void number_mode7(int layer, int line)
 	turn_t t = mode7_start(R[6] & 1 ? (int)from_line(line) : line, W.own[0].m7, R[0x1a]);
 
 	same[layer].gen = 0;
-	seen_in[layer][0] = ~0u;
-	seen_in[layer][1] = layer ? ~0u : 0;
+	same[layer].is.in[0] = ~0u;
+	same[layer].is.in[1] = layer ? ~0u : 0;
 	mode7_draw(o, t, W.numbers, 0, R[0x1a], 0, 256);
 	if (layer)
 		for (int i = 0; i < 256; i++)
@@ -1753,7 +2144,7 @@ static __attribute__((noinline)) void number_mode7(int layer, int line)
 			}
 			o[i] = (uint16_t)last;
 		}
-	seen[layer][0] = seen[layer][1] = o;
+	same[layer].is.dots[0] = same[layer].is.dots[1] = o;
 }
 
 /* ---------------------------------------------------------------- one block: what there is to draw */
@@ -1785,11 +2176,11 @@ static void look(int sub, uint32_t on, uint32_t mode, int line, int rows, uint32
 	for (int r = 0; r < 8; r++)
 		s->hidden[0][r] = s->hidden[1][r] = ~seen;
 	for (int l = 0; l < 5; l++) {
-		const columns_t *bent;
+		columns_t *bent;
 
 		s->has[l] = 0;
 		if (l < 4)
-			s->uses[l] = 0;
+			s->uses[l] = s->spans[l] = 0;
 		if (!(on >> l & 1))
 			continue;
 		if (l == 4 && !(W.numbered & 16)) {
@@ -1804,9 +2195,13 @@ static void look(int sub, uint32_t on, uint32_t mode, int line, int rows, uint32
 				s->has[4] |= has;
 			}
 		} else if (W.numbered >> l & 1 || mode == 7) {
-			s->some |= (mode == 7 && !(W.numbered >> l & 1) ? 1u : 15u) << 4 * l;
+			if (!(W.numbered >> l & 1) && l && !(W.m7colours >> 8))
+				continue;		/* the second layer of mode 7 without a dot of priority 1: see mode7_t */
+			s->some |= (W.numbered >> l & 1 ? 15u : 1u + (uint32_t)l) << 4 * l;
 			s->has[l] = ~0u;
-		} else if (mode == 5)
+		} else if (W.blocks >> l & 1)
+			look_blocks(l, depths[mode][l], line, rows, mode == 2 || mode == 4 ? columns_now() : NULL);
+		else if (mode == 5)
 			look_half(l, depths[mode][l], (uint32_t)line, (uint32_t)rows, sub);
 		else if ((mode == 2 || mode == 4) && (bent = columns_now())->bent >> l & 1)
 			look_bent(bent, l, depths[mode][l], line, rows);
@@ -1868,8 +2263,45 @@ static void put_sprites(int line, int rows, int pri, uint32_t with, uint32_t nee
 		}
 	}
 }
-/* mode 7 in the lines of a block, which begins with this one.  cut: what a window leaves of each, or NULL */
-typedef struct { const cut_t **cut; uint16_t select, alone; int line; uint8_t of[8]; uint16_t own[8][8]; } mode7_t;
+/* Mode 7 in the lines of a block, which begins with this one.  cut: what a window leaves of each, or NULL.
+ * Mode 7 can have a second layer: the same dots once more, with colour 1 to 127 and a priority, their highest bit.  With priority 0 it lies
+ * right behind the first layer, which has the same dot there, so nobody sees it.  With priority 1 only the sprites with priority 1 lie
+ * between the two.  So the first layer gets the colours of the second one for these dots (both), and they are drawn once more only in
+ * the columns with such sprites (front).  That is right if both layers are on, with the same windows and the same math: see alike(). */
+typedef struct { const cut_t **cut; uint8_t select, alone, both, front; int line; uint8_t of[8]; uint16_t own[8][8]; } mode7_t;
+static int alike(uint32_t on, uint32_t on2)
+{
+	if (R[0x30] & 1 || (on & 2 && (R[0x31] >> 1 ^ R[0x31]) & 1))
+		return 0;
+	for (int sub = 0; sub < 2; sub++) {
+		uint32_t is = sub ? on2 : on;
+
+		if (!(is & 2))
+			continue;
+		visible(sub);
+		if (!(is & 1) || W.cut_table[0] != W.cut_table[1])	/* the table says, too, which windows count */
+			return 0;
+	}
+	return 1;
+}
+/* the columns with sprites that lie between the two: those of priority 1 */
+static uint32_t between(int line, int rows)
+{
+	uint32_t in = 0;
+
+	if (W.numbered & 16) {
+		for (int r = 0; r < rows; r++)
+			in |= sprites_seen[r].has[1];
+		return in;
+	}
+	for (int j = W.sorted_from[1]; j < W.sorted_from[2]; j++) {
+		const sprite_t *s = &W.spr[W.sorted[j]];
+
+		if (s->y < line - 1 + rows && s->y + s->h > line - 1 && s->x + s->w > 0)
+			in |= ~0u << (s->x < 0 ? 0 : s->x >> 3) & ~0u >> (s->x + s->w > 256 ? 0 : 31 - ((s->x + s->w - 1) >> 3));
+	}
+	return in;
+}
 /* a copy of a window that stays when the next block is planned; NULL: it does nothing */
 static const cut_t *cut_to_stay(int slot, int row, uint32_t nothing)
 {
@@ -1882,8 +2314,9 @@ static const cut_t *cut_to_stay(int slot, int row, uint32_t nothing)
 	*to = *c;
 	return to;
 }
-/* the piece for the dots of one priority in a line that was made from numbers of colours, in the columns of has */
-static void put_numbers(const uint16_t *dots, uint32_t has, int row, int pri, int last, int slot, int look)
+/* the piece for the dots of one priority in a line that was made from numbers of colours, in the columns of has.  rows: so many lines
+ * look like it */
+static void put_numbers(const uint16_t *dots, uint32_t has, int row, int rows, int pri, int last, int slot, int look)
 {
 	uint32_t left = 0;
 
@@ -1904,7 +2337,7 @@ static void put_numbers(const uint16_t *dots, uint32_t has, int row, int pri, in
 	}
 	if (!has)
 		return;
-	put(dots, has, last, 0, row, 1, 0, look, left);
+	put(dots, has, last, 0, row, rows, 0, look, left);
 	((piece_t *)(void *)W.low)[-1].pri = (uint8_t)pri;
 }
 /* the pieces of the screen that was looked at, from back to front; with: the layers with colour math; need: only these columns are of
@@ -1914,7 +2347,7 @@ static void put_all(plan_t *p, int sub, uint32_t mode, int line, int rows, uint3
 	const screen_t *s = &W.screen;
 	const uint8_t *o = mode == 0 ? order_0 : mode == 1 ? s->high ? order_1h : order_1 : order_2;
 	uint8_t *first = W.low;		/* without those that a layer hides */
-	uint32_t some = s->some, *uses = p->uses[sub];
+	uint32_t some = s->some, columns, *uses = p->uses[sub];
 
 	uses[0] = uses[1] = 0;
 	p->from[sub] = adr(first);
@@ -1941,12 +2374,17 @@ static void put_all(plan_t *p, int sub, uint32_t mode, int line, int rows, uint3
 			if (l == 4)
 				uses[0] |= 0xff00;
 			W.uses.colours |= 0xffff;
-			for (int r = 0; r < (l == 4 ? rows : 1); r++)
-				put_numbers(l == 4 ? sprites_seen[r].dots : seen[l][!sub], need & (l == 4 ? sprites_seen[r].has[pri] : seen_in[l][pri]), r, pri,
+			for (int r = 0, k; r < rows; r += k) {
+				k = 1;
+				while (l < 4 && r + k < rows && seen[r + k][l].dots[!sub] == seen[r][l].dots[!sub] &&
+				       (W.cut_table[l] == 15 || W.own[W.own_of[r + k]].win == W.own[W.own_of[r]].win))
+					k++;
+				put_numbers(l == 4 ? sprites_seen[r].dots : seen[r][l].dots[!sub], need & (l == 4 ? sprites_seen[r].has[pri] : seen[r][l].in[pri]), r, k, pri,
 					l == 4 && !(with & ALL_SPRITES) ? 2 : (int)is_direct, l, NUMBERS | set);
+			}
 		} else if (l == 4)
 			put_sprites(line, rows, pri, with, need, uses);
-		else if (mode == 7) {
+		else if (mode == 7 && (columns = l ? need & between(line, rows) : need) != 0) {
 			mode7_t *m = behind(offsetof(mode7_t, own) + (size_t)W.owns * 16 + ((uintptr_t)W.high & 7));
 			uint32_t colours = R[0x30] & 1 ? 0 : W.m7colours;
 
@@ -1960,13 +2398,16 @@ static void put_all(plan_t *p, int sub, uint32_t mode, int line, int rows, uint3
 					m->cut[r] = cut_to_stay(0, r, ~0u);
 			}
 			m->line = line;
-			m->select = (uint16_t)R[0x1a];
-			m->alone = (uint16_t)W.whole7;
+			m->select = (uint8_t)R[0x1a];
+			m->alone = (uint8_t)W.whole7;
+			m->both = !(W.numbered & 2) && s->has[1];
+			m->front = (uint8_t)l;
+			colours |= m->both ? colours >> 8 : 0;
 			uses[set != 0] |= colours;
 			W.uses.colours |= colours;
-			put(m, need, R[0x30] & 1, 0, 0, rows, 0, MODE7 | set, 0);
-		} else {
-			int look = set | (mode != 5 ? look_of(l, depths[mode][l]) : l ? HALF2 : HALF4);
+			put(m, columns, R[0x30] & 1, 0, 0, rows, 0, MODE7 | set, 0);
+		} else if (mode != 7) {
+			int look = set | (mode != 5 && !(W.blocks >> l & 1) ? look_of(l, depths[mode][l]) : depths[mode][l] == 2 ? HALF2 : HALF4);
 
 			for (const strip_t *t = s->strip[l], *end = t + s->strips[l]; t < end; t++) {
 				uint32_t tiles = t->tiles[pri] & (t->left ? need | need << 1 : need);
@@ -1974,6 +2415,13 @@ static void put_all(plan_t *p, int sub, uint32_t mode, int line, int rows, uint3
 
 				if (tiles || last)
 					put_cells(t->cells, tiles, last, -t->left, t->at, t->rows, t->from, look, l, &uses[set != 0]);
+			}
+			for (const piece_t *t = W.spans[l & 1], *end = t + s->spans[l]; t < end; t++) {	/* there can be hundreds in a picture */
+				uint32_t tiles = t->mask;
+
+				if (t->pri != pri || (need != ~0u && !(tiles &= (t->x & 7 ? need | need << 1 : need) >> ((t->x + 7) >> 3))))
+					continue;
+				put(t->what, tiles, 0, t->x, t->at, t->rows, t->from, look, ~0u);
 			}
 		}
 	}
@@ -2029,21 +2477,63 @@ static int same_lines(int line, int most)
 		n++;
 	return n;
 }
+/* Does one of these layers move between the first line of the block and line r? */
+static uint32_t moves(int r, uint32_t of)
+{
+	const uint16_t *a = W.own[0].scroll, *b = W.own[W.own_of[r]].scroll;
+	uint32_t is = 0;
+
+	for (; a != b && of; of >>= 1, a += 2, b += 2)
+		if (of & 1)
+			is |= (uint32_t)((a[0] ^ b[0]) | (a[1] ^ b[1]));
+	return is;
+}
+/* The same for layers whose columns have offsets: may line r not be in one block with the first one?  See look_bent(). */
+static uint32_t bent_moves(int r, uint32_t bent)
+{
+	const uint16_t *a = W.own[0].scroll, *b = W.own[W.own_of[r]].scroll;
+	uint32_t is = (uint32_t)((a[4] ^ b[4]) | (a[5] ^ b[5]));
+
+	for (int l = 0; l < 2; l++)
+		if (bent >> l & 1)
+			is |= (uint32_t)(((a[2 * l] ^ b[2 * l]) & ~7) | (a[2 * l + 1] ^ b[2 * l + 1]));
+	return is;
+}
+/* So many of the n lines of a block can be drawn at once if layers are drawn from numbers: mostly all, because each line has numbers of its
+ * own, or those of the line before.  In mode 7 they all have those of the first one: with a mosaic, as long as it does not turn.  All other
+ * things can change from line to line: often there are windows with text in front, and sprites. */
+static int lines_of_numbers(int line, int n, uint32_t mode)
+{
+	int r = 1;
+
+	if ((mode == 7 && !(R[6] & 1)) || same_lines(line, n) > 1)	/* or one line, and copies of it */
+		return 1;
+	while (r < n && (mode != 7 || (from_line(line + r) == from_line(line) && !memcmp(W.own[0].m7, W.own[W.own_of[r]].m7, sizeof(W.own[0].m7)))))
+		r++;
+	return r;
+}
 /* What does not go the usual way: mosaic, mode 7, 512 dots, columns with an offset.  n: so many lines the block could have, on: what is
  * on one of the screens.  Gives back how many it has, and says which layers are drawn from numbers of colours. */
 static __attribute__((noinline)) int plan_seldom(int line, int n, uint32_t mode, uint32_t here, uint32_t on, uint32_t on2, uint32_t hires)
 {
 	int z = (line - 1 + W.phase) >> 3;
 
-	if (mode >= 6)
-		W.numbered |= here & (mode == 7 ? 2 : 15);
-	if (R[6] & 15 && !(R[6] < 16 && from_line(line) == (uint32_t)line && mode != 5))	/* 1 dot is 2 of mode 5 */
-		W.numbered |= R[6] & 15;
+	if (mode == 6)
+		W.numbered |= here & 15;
+	if (R[6] & 15 && !(R[6] < 16 && from_line(line) == (uint32_t)line && mode != 5)) {	/* 1 dot is 2 of mode 5 */
+		W.blocks = R[6] & (on | on2) & (mode < 3 ? 15 : mode < 5 ? 2 : 0);
+		W.blocks_twice = on & on2;
+		W.blocks_made = 0;
+		W.numbered |= R[6] & 15 & ~W.blocks;
+	}
+	if (mode == 7 && (W.numbered & 3 || !alike(on, on2)))
+		W.numbered |= here & 2;
 	W.numbered &= on | on2;
 	if (hires || mode == 2 || mode == 4) {		/* see columns_now() and look_half() */
+		uint32_t bent = hires ? 0 : columns_now()->bent & (on | on2);
 		int same = 1;
 
-		while (same < n && W.own_of[same] == W.own_of[0])
+		while (same < n && !(hires ? moves(same, mode == 5 ? 3 : 7) : bent_moves(same, bent)))
 			same++;
 		n = same;
 	}
@@ -2052,7 +2542,7 @@ static __attribute__((noinline)) int plan_seldom(int line, int n, uint32_t mode,
 		W.uses.fine = ~0u;
 		mode7_memory();
 		if ((on | on2) & 1 && !(W.numbered & 1)) {
-			W.whole7 = !((on | on2) & 2) && !(W.numbered & 16);
+			W.whole7 = !(W.numbered & (2 | 16));
 			for (int i = 0; W.whole7 && (on | on2) & 16 && i < W.nzone[z]; i++)
 				W.whole7 = W.spr[W.zone[z][i]].pri != 0;
 			for (int sub = 0; !W.whole7 && sub < 2; sub++) {	/* a window cuts only what lies over one colour */
@@ -2061,22 +2551,24 @@ static __attribute__((noinline)) int plan_seldom(int line, int n, uint32_t mode,
 				visible(sub);
 				cut_columns(0, 0, n, &full);
 				if ((sub ? on2 : on) & 1 && full != ~0u)
-					W.numbered |= 1;
+					W.numbered |= 1 | (here & (on | on2) & 2);
 			}
 		}
 	}
-	if (W.numbered || hires || mode == 2 || mode == 4)	/* these always draw whole lines */
+	if (W.numbered || W.blocks || hires || mode == 2 || mode == 4)	/* these always draw whole lines */
 		W.cols = ~0u;
 	if (W.numbered) {
 		if (W.numbered & 15)
-			n = 1;
-		for (int l = 0; l < 4; l++)
-			if (W.numbered >> l & 1) {
-				if (mode == 7)
-					number_mode7(l, line);
-				else
-					number_bg(l, depths[mode][l], line);
-			}
+			n = lines_of_numbers(line, n, mode);
+		for (int r = 0; r < n; r++)
+			for (int l = 0; l < 4; l++)
+				if (W.numbered >> l & 1) {
+					if (mode != 7)
+						number_bg(l, depths[mode][l], line + r, W.own[W.own_of[r]].scroll);
+					else if (!r)
+						number_mode7(l, line);
+					seen[r][l] = same[l].is;
+				}
 		for (int r = 0; W.numbered & 16 && r < n; r++)
 			number_sprites(line, r);
 	}
@@ -2114,9 +2606,9 @@ static __attribute__((noinline)) int plan(int line, int most)
 	int n = most, y = line - 1, z = (y + W.phase) >> 3, to_zone = 8 - ((y + W.phase) & 7), copies;
 	plan_t *p, *q = NULL;
 
-	if (W.high - W.low < RESERVE)
+	if (W.high - W.low < RESERVE || W.n_new > TILES - 4 * 32 * 16)	/* so many can 4 layers need in make_blocks() */
 		draw_all();
-	W.numbered = 0;
+	W.numbered = W.blocks = 0;
 	W.whole7 = W.beyond = 0;
 	W.uses = (kept_t){ 0, 0, 0, 0, 0, 0, 0, 0 };
 	if ((on | on2) & 16) {
@@ -2502,6 +2994,24 @@ static void wipe(uint16_t *line, const cut_t *c, uint32_t columns, uint32_t keep
 	}
 }
 
+/* the dots of the second layer of mode 7 with priority 1, where sprites can lie behind them */
+static void draw_front(uint16_t *to, turn_t t, const uint16_t *pal, uint32_t select, uint32_t mask, const cut_t *cut)
+{
+	uint16_t dots[256] __attribute__((aligned(4)));		/* it is written by words */
+
+	for (uint32_t c = mask, n; c; ) {
+		int x = first_run(&c, &n) * 8, end = x + (int)n * 8;
+
+		mode7_draw(dots, t, W.numbers, 0, select, x, end);
+		for (uint32_t left = ~0u; x < end; x++, left >>= 4) {
+			if (cut && !(x & 7))
+				left = dots_of(cut, x);
+			if ((dots[x] & 255) > 128 && (!cut || left & 1))
+				to[x] = pal[dots[x] & 127];
+		}
+	}
+}
+
 /* what is not a row of cells: a line of numbers of colours, or mode 7.  set: the colours for what takes no part in the math,
  * and for this one */
 static __attribute__((noinline)) void draw_other(const piece_t *p, uint16_t *to, int pitch, int from, int rows, int plain, int set, const uint16_t *back)
@@ -2514,11 +3024,28 @@ static __attribute__((noinline)) void draw_other(const piece_t *p, uint16_t *to,
 		if (p->last != 2)
 			pal = pal2 = p->last ? W.set[set].direct : pal2;
 		uint32_t which = 4u | p->pri, last = 1, both = 0, there = 0;	/* 1 is no pair of dots */
+		const uint16_t *end_of = to + (rows - 1) * pitch + 256;		/* of the last line */
 
 		for (uint32_t m = p->mask; m; m &= m - 1) {
 			int x = __builtin_ctz(m) * 8, end = x + 8;
 			uint32_t left = p->dots ? at(uint32_t, p->dots)[x >> 3] : ~0u;
 
+			if (left == ~0u && rows == 1) {		/* mostly.  The same as below */
+				const uint32_t *four = (const uint32_t *)(const void *)(f + x);
+				uint32_t *t = (uint32_t *)(void *)(to + x);
+
+				for (; x < end && (*four == last || (*four & 0xffff) == *four >> 16); x += 2, four++, t++) {
+					if (*four != last) {
+						uint32_t c = *four & 0xffff;
+
+						last = *four;
+						there = c >> 13 == which;
+						both = there ? ((c & 0xc0) == 0xc0 ? pal2 : pal)[c & 0x7ff] * 0x10001u : 0;
+					}
+					if (there)
+						*t = both;
+				}
+			}
 			for (; x < end; x += 2, left >>= 8) {	/* most of these layers have a mosaic: the next two dots are the same again */
 				uint32_t two = *(const uint32_t *)(const void *)(f + x), c = two & 0xffff;
 
@@ -2528,13 +3055,17 @@ static __attribute__((noinline)) void draw_other(const piece_t *p, uint16_t *to,
 					both = there ? ((c & 0xc0) == 0xc0 ? pal2 : pal)[c & 0x7ff] * 0x10001u : 0;
 				}
 				if (two == last && (left & 0x11) == 0x11) {
-					if (there)
-						*(uint32_t *)(void *)(to + x) = both;
+					for (uint16_t *t = to + x; there && t < end_of; t += pitch)
+						*(uint32_t *)(void *)t = both;
 					continue;
 				}
 				for (int i = 0; i < 2; i++, c = two >> 16)
-					if (c >> 13 == which && left >> 4 * i & 1)
-						to[x + i] = ((c & 0xc0) == 0xc0 ? pal2 : pal)[c & 0x7ff];
+					if (c >> 13 == which && left >> 4 * i & 1) {
+						uint16_t dot = ((c & 0xc0) == 0xc0 ? pal2 : pal)[c & 0x7ff];
+
+						for (uint16_t *t = to + x + i; t < end_of; t += pitch)
+							*t = dot;
+					}
 			}
 		}
 	} else {
@@ -2543,6 +3074,16 @@ static __attribute__((noinline)) void draw_other(const piece_t *p, uint16_t *to,
 
 		if (p->last)
 			need_direct(set, 0);
+		if (m->front) {
+			for (int r = from; r < from + rows; r++, to += pitch)
+				draw_front(to, mode7_start(m->line + r, m->own[m->of[r]], m->select), pal, m->select, p->mask, m->cut ? m->cut[r] : NULL);
+			return;
+		}
+		if (m->both) {
+			memcpy(W.for_both, pal, 129 * 2);
+			memcpy(W.for_both + 129, pal + 1, 127 * 2);
+			pal = W.for_both;
+		}
 		was = pal[0];
 		for (int r = from; r < from + rows; r++, to += pitch) {
 			turn_t t = mode7_start(m->line + r, m->own[m->of[r]], m->select);
@@ -2718,6 +3259,7 @@ static __attribute__((noinline)) void draw_all(void)
 	W.applied = W.waiting = 0;
 	W.low = W.room;
 	W.high = W.room + ROOM;
+	W.n_new = 0;
 	W.turn++;
 	for (int l = 0; l < 4; l++)			/* what lay in there is gone */
 		same[l].gen = 0;
@@ -3418,8 +3960,8 @@ int painter_place(void)
 		l[SPRITES] = (look_t){ adr(W.t4), adr(s->pair), adr(s->pal + 128) };
 		l[EIGHT] = (look_t){ adr(W.t8), 0, adr(s->pal) };
 		l[DIRECT] = (look_t){ adr(W.t8), 0, adr(s->direct) };
-		l[HALF2] = (look_t){ adr(W.room + MADE), l[TWO].pairs, l[TWO].pal };
-		l[HALF4] = (look_t){ adr(W.room + MADE), l[FOUR].pairs, l[FOUR].pal };
+		l[HALF2] = (look_t){ adr(W.new_tiles), l[TWO].pairs, l[TWO].pal };
+		l[HALF4] = (look_t){ adr(W.new_tiles), l[FOUR].pairs, l[FOUR].pal };
 	}
 	W.low = W.room;
 	W.high = W.room + ROOM;

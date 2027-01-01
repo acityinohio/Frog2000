@@ -23,7 +23,8 @@ stay the one it is, on two card models:
          at 0 ms after the menu was drawn nothing happens or it saves; from
          500 ms on, and always while there is no state yet, it saves;
   slot   Right, A as above, meant as a save to the next slot: it goes there or
-         nowhere, and the slot before keeps its state;
+         nowhere, and the slot before keeps its state, also when the Right is
+         lost because the battery save is being written;
   read   the console is switched off and on, so that the menu has to read the
          state from the card before it shows its picture: it looks at the pad at
          least every LOOK_MS meanwhile, also for the other slot.
@@ -191,8 +192,12 @@ def body(sc):
             r = menu(d, d + 180, "Right %d ms after the menu, A at %d" % (d, d + 180), ("saved", "nothing"), "right")
             n = [int(x.group(1)) for x in m.find_all(C.M_SLOT, since=mark)]
             p = [int(x.group(1)) for x in m.find_all(r"state picture write seq=\d+ slot=(\d)", since=mark)]
-            check(len(n) == 2 and n[1] == n[0] % 4 + 1 and p == (n[1:] if r == "saved" else []),
-                  "%s, Right, A: slot %s, saved to %s" % (card, n, p))
+            # The menu writes the battery save in one piece; a short press that falls into it is lost.  Then the player
+            # must know that it may have missed one, and save nothing.
+            lost = (len(n) == 1 and r == "nothing" and m.find(r"sram flush sync bytes=\d+ why=pause", since=mark) and
+                    m.find(DOUBT, since=mark))
+            check(p == [] if lost else len(n) == 2 and n[1] == n[0] % 4 + 1 and p == (n[1:] if r == "saved" else []),
+                  "%s, Right, A: slot %s, saved to %s%s" % (card, n, p, " (Right fell into the battery save)" if lost else ""))
         sc.log("RESULT %s: %s" % (card, " ".join("%s=%d" % (k, seen.count(k)) for k in ("loaded", "nothing", "saved"))))
         read()
         os.unlink(img)

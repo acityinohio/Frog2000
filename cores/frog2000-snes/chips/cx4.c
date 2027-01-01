@@ -564,5 +564,5 @@ static int fits(const void *state)
 
 const chip_t chip_cx4 = {
 	.name = "Cx4", .state = sizeof(cx4_t), .begin = ready, .power = power, .read = from_bus, .write = to_bus, .run = run,
-	.place = place, .vector = vector, .dma = dma, .as_placed = 1, .still = still, .silent = silent, .fits = fits
+	.place = place, .vector = vector, .dma = dma, .as_placed = 1, .whole = 1, .still = still, .silent = silent, .fits = fits
 };
