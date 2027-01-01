@@ -52,6 +52,8 @@ uint8_t mmc5_sound_read(unsigned reg) { sound_line = 0; return (uint8_t)(reg | 0
 int32_t mmc5_sound(unsigned clocks) { return (int32_t)clocks * 5; }
 void mmc5_sound_seen(uint8_t v) { heard = v; listened[0]++; }
 bool mmc5_sound_irq(void) { return sound_line; }
+static bool sound_quiet;
+bool mmc5_sound_rests(void) { return sound_quiet; }
 void sunsoft5b_write(unsigned reg, uint8_t v) { sound_reg = (uint8_t)reg; sound_value = v; }
 int32_t sunsoft5b_sound(unsigned clocks) { return (int32_t)clocks * 7; }
 
@@ -1247,6 +1249,8 @@ static void test_mmc5_rest(void)
 	CHECK(rd(0x5113) == 0xa5 && rd(0x5800) == 0xa5, "open bus");
 	w(0x5003, 0x12);
 	CHECK(sound_reg == 3 && sound_value == 0x12 && apu_was_at == clk - 2 && cart_sound(2) == 10, "sound");
+	sound_quiet = false; CHECK(!cart_sound_rests(), "sound that does not rest");
+	sound_quiet = true; CHECK(cart_sound_rests(), "sound that rests");
 	CHECK(rd(0x5015) == (0x15 | 0x40) && apu_was_at == clk, "5015");
 	sound_line = 1, cart_to(clk), sound_line = 0;
 	CHECK(nes.board.irq, "the interrupt of the converter");

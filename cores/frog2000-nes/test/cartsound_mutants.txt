@@ -71,3 +71,5 @@ try 7-feedback cartsound.c 's/>> (8 - (tone\[3\] \& 7))/>> (7 - (tone[3] \& 7))/
 try 7-tremolo cartsound.c 's/if (tone\[k\] \& 0x80) loss\[k\] += tremolo;/if (tone[k] \& 0x80) loss[k] += tremolo \/ 2;/'	# S5.3
 try 7-vibrato cartsound.c 's/C->count >> 10 \& 3/C->count >> 11 \& 3/'					# S5.3
 try 7-loud cartsound.c 's/#define VRC7(v) ((v) \* 61/#define VRC7(v) ((v) * 50/'				# S5.11
+try 5-rests-with-a-level cartsound.c 's/!(C->length\[0\] | C->length\[1\] | C->dac)/!(C->length[0] | C->length[1])/'
+try 5-steps-while-silent cartsound.c 's/C->step\[i\] += over \/ period;/C->step[i] += n \/ period;/'

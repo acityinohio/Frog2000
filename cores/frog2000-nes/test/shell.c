@@ -90,6 +90,7 @@ void nes_power(void)
 	nes_sounds = 3;			/* whatever was left there has nothing to do with the new game */
 }
 void nes_reset(void) { call('R'); nes_sounds = 5; }
+void nes_saving(void) { nes.apu.phase = 4711; }		/* nes is as it should be only behind this */
 void nes_loaded(void) { call('l'); nes_sounds = 5; }
 bool nes_fits(const nes_t *n) { return fits && !((uintptr_t)n & 3); }
 static unsigned dot(unsigned x, unsigned y) { return (x * 7 + y * 131 + nes.ram[0] * 5u) & 511; }
@@ -353,7 +354,9 @@ static void test_states(void)
 	nes_more[0] = 77;
 	memset(a, 0xee, size + 1);
 	check(!retro_serialize(a, size - 1) && a[0] == 0xee, "no room");
+	nes.apu.phase = 0;
 	check(retro_serialize(a, size + 1) && a[size] == 0xee, "save");
+	check(((const nes_t *)(const void *)(a + sizeof(head_t)))->apu.phase == 4711, "behind nes_saving()");
 	run();
 	nes_more[0] = 1;
 	nes_sounds = 9;

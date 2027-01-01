@@ -62,6 +62,7 @@ uint8_t mmc5_sound_read(unsigned reg) { return (uint8_t)reg; }
 int32_t mmc5_sound(unsigned clocks) { return (int32_t)clocks; }
 void mmc5_sound_seen(uint8_t v) { (void)v; }
 bool mmc5_sound_irq(void) { return false; }
+bool mmc5_sound_rests(void) { return false; }
 void sunsoft5b_write(unsigned reg, uint8_t v) { hear("s", reg, v); }
 int32_t sunsoft5b_sound(unsigned clocks) { return (int32_t)clocks; }
 void namco163_write(unsigned reg, uint8_t v)		/* the real one has its address elsewhere */
