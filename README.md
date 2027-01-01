@@ -182,11 +182,13 @@ ST010, ST011 or ST018 do not start: Dungeon Master, SD Gundam GX, Top Gear 3000,
 two games of shogi.
 
 The emulator for Genesis, Master System and Game Gear has no original either and is written in the
-same way. It was compared with PicoDrive, which played these games before. Two kinds of Genesis games do not start, and the menu says "Could not load this game": Virtua Racing, which has a
-processor of its own in the cartridge, and games for the add-on 32X, like its After Burner. Games
-on CD never ran here. Games that know the pad with six buttons, like Street Fighter II, get one:
-L, X and R are its X, Y and Z, and Y, B and A are A, B and C as in every Genesis game. Master System games play without the extra FM sound that
-only Japanese consoles had, and that was so before. What else is left out is in
+same way. It was compared with PicoDrive, which played these games before. Two kinds of Genesis
+games do not start, and the menu says "Could not load this game": Virtua Racing, which has a
+processor of its own in the cartridge, and games for the add-on 32X, like its After Burner. Games on
+CD never ran here. Games that know the pad with six buttons, like Street Fighter II, get one: L, X
+and R are its X, Y and Z, and Y, B and A are A, B and C as in every Genesis game. Master System
+games play without the extra FM sound that only Japanese consoles had, and that was so before. What
+else is left out is in
 [facts/machine.md](cores/frog2000-genesis/facts/machine.md#what-the-core-leaves-out).
 
 ## Installing
@@ -245,11 +247,13 @@ or bad.
 
 - The heaviest scenes of a few Super NES games, like Star Fox, and of some GBA games can still
   drop frames. The game and its sound go on; up to two pictures in a row are left out.
-- The emulators for Super NES and for Genesis, Master System and Game Gear are new. **They cannot load
-  save states that the emulators before them made,** which release 1.0 had for all four systems: the slot shows as empty, and the old file
-  stays until you save there. What the games save by themselves works as before.
-- The one for Genesis, Master System and Game Gear has not run on a console yet, only on computers and in
-  the simulated console. Its sound is somewhat louder than before, on Master System and Game Gear the most.
+- The emulators for Super NES and for Genesis, Master System and Game Gear are new. **They cannot
+  load save states that the emulators before them made,** which release 1.0 had for all four
+  systems: the slot shows as empty, and the old file stays until you save there. What the games save
+  by themselves works as before.
+- The one for Genesis, Master System and Game Gear has not run on a console yet, only on computers
+  and in the simulated console. Its sound is somewhat louder than before, on Master System and Game
+  Gear the most.
 - Once a Super NES game stayed on the menu's "Loading" page until the console was switched off.
   Then the same game started. That was one of about 140 starts on a console; 100 of them were a
   test that starts games one after the other, and none of those stopped. We do not know the
@@ -335,14 +339,15 @@ what we learned about the console, [docs/testing.md](docs/testing.md) how it is 
 
 ## Licences
 
-Our own code, with the emulators for Super NES and for Genesis, Master System and Game Gear, is under the
-[MIT licence](LICENSE). The other emulators, Linux and the libraries keep their own;
+Our own code, with the emulators for Super NES and for Genesis, Master System and Game Gear, is
+under the [MIT licence](LICENSE). The other emulators, Linux and the libraries keep their own;
 [THIRD_PARTY.md](THIRD_PARTY.md) has the list.
 
 **Whoever passes a card on must also offer its complete source code:** the GPL asks for it.
-`tools/source-bundle.sh` makes the archive. **An older card may not be sold, and neither may a console with one in it,**
-if `frog2000-picodrive` or `frog2000-snes9x2005` is in its folder `/system/cores`, as in release 1.0: the licences of PicoDrive and Snes9x
-allow only non-commercial use. Nothing on a card that is built from here now has such a licence, as far as we know.
+`tools/source-bundle.sh` makes the archive. **An older card may not be sold, and neither may a
+console with one in it,** if `frog2000-picodrive` or `frog2000-snes9x2005` is in its folder
+`/system/cores`, as in release 1.0: the licences of PicoDrive and Snes9x allow only non-commercial
+use. Nothing on a card that is built from here now has such a licence, as far as we know.
 
 ## Thanks
 
@@ -352,14 +357,14 @@ allow only non-commercial use. Nothing on a card that is built from here now has
 - The authors of **Gambatte**, **gpSP** and gpSP multicore, **QuickNES** (and Nes_Emu),
   and **Mednafen** with Beetle PCE Fast, and
   [libretro](https://www.libretro.com), whose versions of them we use.
-- The authors of **Snes9x** and Snes9x 2005 and of **PicoDrive**, which played the games of Super NES and
-  of Genesis, Master System and Game Gear on the first cards. Our own
-  emulators are still compared with them.
-- Everybody who wrote down how the Super NES works or made tests for it: Fullsnes, the Super Famicom Development
-  Wiki, SnesLab, SingleStepTests and PeterLemon. The
-  [README of the emulator](cores/frog2000-snes/README.md#sources) has the list. And the same for Genesis, Master System and
-  Game Gear: Plutiedev, SMS Power, SpritesMind, SingleStepTests and many more, named at the top of each sheet in
-  [cores/frog2000-genesis/facts](cores/frog2000-genesis/facts/machine.md).
+- The authors of **Snes9x** and Snes9x 2005 and of **PicoDrive**, which played the games of Super
+  NES and of Genesis, Master System and Game Gear on the first cards. Our own emulators are still
+  compared with them.
+- Everybody who wrote down how the Super NES works or made tests for it: Fullsnes, the Super Famicom
+  Development Wiki, SnesLab, SingleStepTests and PeterLemon. The [README of the
+  emulator](cores/frog2000-snes/README.md#sources) has the list. And the same for Genesis, Master
+  System and Game Gear: Plutiedev, SMS Power, SpritesMind, SingleStepTests and many more, named at
+  the top of each sheet in [cores/frog2000-genesis/facts](cores/frog2000-genesis/facts/machine.md).
 - **No-Intro** and the libretro database for the game titles, and libretro-thumbnails
   for the pictures the art pack tool fetches.
 - **Linux**, **uClibc-ng**, **GCC** and **QEMU**.

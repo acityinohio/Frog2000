@@ -19,13 +19,13 @@ SF2000 community for what is known about the hardware.
 - Whoever passes on a built card must also pass on the complete source code
   of what is on it: the GPL asks for it (kernel, Gambatte, QuickNES, gpSP, Beetle PCE Fast).
   `tools/source-bundle.sh` makes that archive; put it next to the card in every release.
-- **Do not sell an older card that has `frog2000-picodrive` or `frog2000-snes9x2005` in `/system/cores`, or a
-  console with one in it.** Release 1.0 has both. PicoDrive and Snes9x may not be sold or used commercially.
-  They are not on a card that is built from this state of the repository, and we know of no other
-  part there whose licence forbids to sell it.
-- Our own code, with the emulators for Super NES and for Genesis, Master System and Game Gear, is under the MIT licence
-  ([LICENSE](LICENSE)). Files that change or extend somebody else's work have the
-  licence of that work, see below.
+- **Do not sell an older card that has `frog2000-picodrive` or `frog2000-snes9x2005` in
+  `/system/cores`, or a console with one in it.** Release 1.0 has both. PicoDrive and Snes9x may not
+  be sold or used commercially. They are not on a card that is built from this state of the
+  repository, and we know of no other part there whose licence forbids to sell it.
+- Our own code, with the emulators for Super NES and for Genesis, Master System and Game Gear, is
+  under the MIT licence ([LICENSE](LICENSE)). Files that change or extend somebody else's work have
+  the licence of that work, see below.
 - No games, no save states, no maker's firmware and no BIOS files of a maker are in
   this repository or on the card.
 
