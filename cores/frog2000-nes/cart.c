@@ -26,8 +26,9 @@
  * What nobody knows, or what the file does not say, and how it is done here:
  * - A file in the old form does not say how much memory there is at 6000.  Every board has 8 KiB then, the MMC1 32 (if
  *   the patterns are memory) and the MMC5 64, in the form that has room for all real ones (M5.5, mmc1_ram()).
- * - Which chip of an MMC3 it is: the new kind (M4.13), if the file does not say submapper 4.  An MMC6 in an old file
- *   shows itself by bit 5 of 8000, which no program for an MMC3 has a reason to set.
+ *   With an MMC3 it is there from the first write on (perhaps_no_ram()).
+ * - Which chip of an MMC3 it is: the new kind (M4.13), if the file does not say submapper 4, or 1 for an MMC6.  An MMC6
+ *   in an old file shows itself by bit 5 of 8000, which no program for an MMC3 has a reason to set.
  * - A file that is too short: the missing part reads as FF; if the first address of the program is in it, it is
  *   refused.
  * - Conflicts on the bus (2.12) when the file does not say it (O19): only for 3, 13, 34 (BNROM) and 66.
@@ -90,9 +91,17 @@ static void program_at(unsigned first, int bank)
 		nes_rd[i] = less, nes_wr[i] = 0;
 }
 
+/* 2.20: an old file does not say whether there is memory at 6000, and a game with an MMC3 wants that nobody answers
+ * there (M4.26).  So nobody does until something was written: before that, memory without a battery has no sense */
+static bool perhaps_no_ram(void)
+{
+	return cart.mapper == 4 && !ram_told && !cart.battery_size && !nes.board.ram_used;
+}
+
 /* 8 KiB of memory; less than that is repeated (2.18) */
 static void memory_at(unsigned first, int bank, int readable, int writable)
 {
+	readable = readable && !(first == 12 && perhaps_no_ram());
 	for (unsigned i = 0; i < 4; i++) {
 		uintptr_t less = 0;
 
@@ -453,7 +462,16 @@ static void mmc1_set(unsigned reg, uint8_t v, int32_t clock)
 		if (other & mmc1_others())
 			mmc1_prg();
 	} else if (reg == M1_PRG) {
-		mmc1_prg();
+		unsigned mode = R[M1_CONTROL] >> 2 & 3;
+
+		if (other & 0x10 || cart.mapper == 155 || mmc1_torn()) {
+			mmc1_prg();
+		} else {					/* the usual case, some hundred times a picture */
+			if (mode != 2)
+				prg16(0, mmc1_program(0, R[M1_CHR]));
+			if (mode != 3)
+				prg16(1, mmc1_program(1, R[M1_CHR]));
+		}
 	} else {
 		if (other & 3)
 			mmc1_mirror();
@@ -517,8 +535,8 @@ bool a12_rises(uint16_t a, int32_t dot)
 	return a & 0x1000 && now - fell >= 3;
 }
 
-/* The interrupt line changes in this dot: the first clock in which the processor sees it.  It looks behind the first dot
- * of its clock, as for the NMI (facts/ppu.md 6.2); mmc3_test_2 4 measures it to the dot */
+/* The interrupt line changes in this dot: the first clock in which the processor sees it.  It looks behind the first
+ * dot of its clock, as for the NMI (facts/ppu.md 6.2); mmc3_test_2 4 measures it to the dot */
 static int32_t seen_in(int32_t dot) { return ppu_clock_of(dot - 1) + 1; }
 
 /* An interrupt line that gets active at a time which is known: when[1] */
@@ -680,8 +698,9 @@ void mmc3_write(uint16_t a, uint8_t v, int32_t clock)
 	case 0x8000: mmc3_select(v, clock); break;
 	case 0x8001: mmc3_value(v, clock); break;
 	case 0xa000:
-		if ((v ^ R[M3_MIRROR]) & 1)
-			ppu_to(clock);
+		if (v == R[M3_MIRROR])
+			break;
+		ppu_to(clock);
 		R[M3_MIRROR] = v;
 		if (kind->maps == mmc3_maps)
 			mmc3_mirror();
@@ -689,6 +708,8 @@ void mmc3_write(uint16_t a, uint8_t v, int32_t clock)
 			cart_maps();
 		break;
 	case 0xa001:
+		if (v == R[M3_RAM])
+			break;
 		R[M3_RAM] = R[M3_IS6] && !(R[M3_SELECT] & 0x20) ? 0 : v;
 		if (kind->maps == mmc3_maps)
 			mmc3_ram();
@@ -723,7 +744,7 @@ uint8_t mmc3_look(uint16_t a, unsigned kind_of, int32_t dot)
 {
 	(void)kind_of;
 	if (a12_rises(a, dot)) {				/* M4.12 */
-		bool was = nes.board.count || R[M3_WISH];
+		bool was = nes.board.count || R[M3_WISH], old = cart.submapper == 4 || R[M3_IS6];	/* M4.23 */
 
 		if (nes.board.count == 0 || R[M3_WISH])
 			nes.board.count = nes.board.latch;
@@ -731,7 +752,7 @@ uint8_t mmc3_look(uint16_t a, unsigned kind_of, int32_t dot)
 			nes.board.count--;
 		R[M3_WISH] = 0;
 		/* M4.13: the old kind wants a change to 0 */
-		if (nes.board.count == 0 && nes.board.irq_on && (was || cart.submapper != 4) && !nes.board.irq &&
+		if (nes.board.count == 0 && nes.board.irq_on && (was || !old) && !nes.board.irq &&
 				nes.board.when[1] == NEVER)
 			nes.board.when[1] = seen_in(dot);
 	}
@@ -984,13 +1005,12 @@ static void fme7_write(uint16_t a, uint8_t v, int32_t clock)
 /* ---------------------------------------------------------------- 5: MMC5 */
 
 /* reg[0-7]: 5100-5107, reg[8-12]: 5113-5117, reg[13]: 5130, reg[16-22]: 5200-5206.  bank[0-11]: 5120-512B with the two
- * bits of 5130, reg[14]: 1 if the last of them was 5128-512B.
- * The lines: reg[24] in the picture, count: the number of
- * the line, reg[25] pending, bank[12]: the address that the picture chip read last, reg[26]: how often in a row,
- * when[0]: the clock before M2 rose behind its last read, when[1]: the clock in which the interrupt line gets active.
- * The tiles of a line: reg[27]: how many tile numbers were read, reg[28]: the line in the split part, reg[29]: what
- * the extended memory has for the tile under way, reg[30]: bits 1-0 its palette, bit 7: it is in the split part.
- * reg[31]: 5010 bit 0 */
+ * bits of 5130, reg[14]: 1 if the last of them was 5128-512B.  reg[31]: 5010 bit 0.
+ * The lines: reg[24] in the picture, count: the number of the line, reg[25] pending, bank[12]: the address that the
+ * picture chip read last, reg[26]: how often in a row, when[0]: the clock before M2 rose behind its last read, when[1]:
+ * the clock in which the interrupt line gets active.
+ * The tiles of a line: reg[27]: how many tile numbers were read, reg[28]: the line in the split part, reg[29]: what the
+ * extended memory has for the tile under way, reg[30]: bits 1-0 its palette, bit 7: it is in the split part */
 enum { M5_PRG_MODE, M5_CHR_MODE, M5_KEY1, M5_KEY2, M5_EXRAM, M5_NAMES, M5_FILL, M5_FILL_COLOUR,
 	M5_RAM, M5_PRG, M5_UPPER = 13, M5_SET_B, M5_SPLIT = 16, M5_SPLIT_Y, M5_SPLIT_BANK, M5_LINE, M5_IRQ, M5_A, M5_B,
 	M5_IN = 24, M5_PENDING, M5_SAME, M5_TILES, M5_Y, M5_EXTRA, M5_COLOUR, M5_LISTENS };
@@ -1130,7 +1150,7 @@ static void mmc5_line(int32_t dot)				/* M5.21 */
 	}
 }
 
-/* A tile number of the background is read: is it in the split part (M5.16)?  What does the extended memory say (M5.15)? */
+/* A tile number of the background is read: is it in the split part (M5.16)?  What has the extended memory (M5.15)? */
 static void mmc5_tile(uint16_t a)
 {
 	unsigned tile = R[M5_TILES]++, split = R[M5_SPLIT], mode = R[M5_EXRAM] & 3;
@@ -1438,7 +1458,7 @@ static void memories(const head_t *h)
 	cart.battery_size = 0;
 	if (h->new_form) {
 		cart.battery_size = h->kept_ram;
-		if (battery && !h->kept_ram && kind->prg_ram && kind->prg_ram < 0x800)	/* 1.17: a memory in a chip */
+		if (battery && !h->kept_ram && !h->ram && kind->prg_ram)	/* 1.17: a memory in a chip, or nobody said */
 			cart.battery_size = cart.prg_ram_size = kind->prg_ram;
 	} else if (battery) {
 		if (!h->ram_told && cart.mapper == 5)
@@ -1621,6 +1641,16 @@ uint8_t cart_read(uint16_t a, int32_t clock) { return (kind->read ? kind->read :
 
 void cart_write(uint16_t a, uint8_t v, int32_t clock)
 {
+	if (a >= 0x6000 && a < 0x8000 && perhaps_no_ram()) {
+		nes.board.ram_used = 1;
+		cart_maps();
+		if (nes_wr[a >> 11]) {
+			*(uint8_t *)(nes_wr[a >> 11] + a) = v;
+			return;
+		}
+		nes.board.ram_used = 0;			/* it is switched off now */
+		cart_maps();
+	}
 	if (cart.conflicts && a >= 0x8000)			/* 2.12 */
 		v &= nes_rd[a >> 11] ? *(const uint8_t *)(nes_rd[a >> 11] + a) : 0xff;
 	kind->write(a, v, clock);

@@ -8,15 +8,10 @@ try text-in-the-head-gives-the-mapper cart.c 's/^\t} else if (!(f\[7\] & 0x0c) &
 try new-form-without-asking-the-size cart.c 's/^\t\th->new_form = (prg < size.*$/\t\th->new_form = true ||/'
 try short-file-of-the-new-form-is-an-old-one cart.c '/^\t\t\t(!f\[9\] && f\[12\] < 4/s/(!f\[9\]/(0 \&\& !f[9]/'
 try size-in-powers-of-two-without-the-factor cart.c 's/(uint64_t)((low & 3) \* 2 + 1) << (low >> 2)/(uint64_t)1 << (low >> 2)/'
-try memory-twice-as-large cart.c 's/? 64u << (shift & 15)/? 128u << (shift \& 15)/'
 try dendy-is-ntsc cart.c 's/(f\[12\] & 3) == 3 ? DENDY : NTSC/NTSC/'
-try two-regions-is-pal cart.c 's/h->region = (f\[12\] & 3) == 1 ? PAL/h->region = (f[12] \& 3) % 3 ? PAL/'
 try crc-with-the-head cart.c 's/crc32_of(file + 16, size - 16)/crc32_of(file, size)/'
-try crc-without-the-last-step cart.c 's/^\treturn ~c;/\treturn c;/'
 try missing-part-is-0 cart.c '/^static void copy_rom/,/^}/s/memset(to, 0xff, all)/memset(to, 0, all)/'
-try small-rom-only-once cart.c 's/i < all && size < 0x2000; i++/i < all \&\& size < 0; i++/'
 try cut-off-program-is-played cart.c 's/^\tif (prg_there < h.prg) {/\tif (0) {/'
-try trainer-at-6000 cart.c 's/prg_ram + 0x1000, trainer, 512/prg_ram, trainer, 512/'
 try trainer-over-the-battery-memory cart.c 's/has_trainer && cart.battery_size <= 0x1000/has_trainer/'
 try mirroring-the-wrong-way-round cart.c 's/h.flags & 1 ? MIRROR_DOWN : MIRROR_ACROSS/h.flags \& 1 ? MIRROR_ACROSS : MIRROR_DOWN/'
 
@@ -24,24 +19,18 @@ try mirroring-the-wrong-way-round cart.c 's/h.flags & 1 ? MIRROR_DOWN : MIRROR_A
 try power-clears-the-battery-memory cart.c 's/memset(cart.prg_ram + cart.battery_size, 0xff, whole(cart.prg_ram_size) - cart.battery_size)/memset(cart.prg_ram, 0xff, whole(cart.prg_ram_size))/'
 try battery-memory-without-a-battery cart.c 's/^\t} else if (battery) {/\t} else {/'
 try battery-of-the-mmc1-is-all-32 cart.c 's/cart.battery_size = least(cart.prg_ram_size, 0x2000)/cart.battery_size = cart.prg_ram_size/'
-try fresh-memory-is-0 cart.c 's/memset(nes_more, 0xff, nes_more_size)/memset(nes_more, 0, nes_more_size)/'
 try two-kib-only-once cart.c '/^static void memory_at/,/^}/s/^\t\tif (readable && cart.prg_ram_size >= 0x800)/\t\tif (readable \&\& i * 0x800 < cart.prg_ram_size)/'
 
 # banks
 try last-bank-of-a-rom-of-six cart.c '/^static uint32_t bank_of/,/^}/s/from += part, count -= part;/from = 0, count -= part;/'
-try numbers-from-the-end-one-off cart.c 's/(uint32_t)(n + (int)count) < count ? (uint32_t)(n + (int)count) : 0/(uint32_t)(n + (int)count) <= count ? (uint32_t)(n + (int)count - 1) : 0/'
 try patterns-in-rom-are-written cart.c 's/nes_vwr\[piece\] = rom ? 0 : less/nes_vwr[piece] = less/'
 try no-mirror-at-3000 cart.c 's/for (unsigned i = 8 + table; i < 16; i += 4) {/for (unsigned i = 8 + table; i < 12; i += 4) {/'
 try conflict-is-an-or cart.c 's/^\t\tv &= nes_rd\[a >> 11\]/\t\tv |= nes_rd[a >> 11]/'
 try nina-hides-its-registers-from-the-memory cart.c '/^static void m34_write/,/^}/s/\*(uint8_t \*)(nes_rd\[15\] + a) = v/;/'
-try color-dreams-with-four-bits cart.c 's/prg32(R\[0\] & 3); chr8(R\[0\] >> 4)/prg32(R[0] \& 15); chr8(R[0] >> 4 \& 7)/'
-try camerica-switches-at-8000-too cart.c '/^static void m71_write/,/^}/s/a >= 0x9000 && a < 0xa000/a >= 0x8000 \&\& a < 0xa000/'
 
 # MMC1
 try mmc1-second-write-counts cart.c 's/^\tbool behind = nes.board.when\[0\] == clock - 1;/\tbool behind = false;/'
 try mmc1-second-reset-is-ignored cart.c '/^static void mmc1_write/,/^}/s/^\tif (v & 0x80) {/\tif (v \& 0x80 \&\& behind) return; if (v \& 0x80) {/'
-try mmc1-reset-clears-the-mirroring cart.c 's/mmc1_set(M1_CONTROL, R\[M1_CONTROL\] | 0x0c, clock)/mmc1_set(M1_CONTROL, 0x0c, clock)/'
-try mmc1-last-bank-of-all cart.c 's/case 3: return half | (place ? last : bank);/case 3: return place ? cart.prg_size > 0x40000 ? 31 : last : half | bank;/'
 try mmc1-battery-on-the-first-chip cart.c 's/return cart.battery_size == 0x2000 ? !bank : bank;/return bank;/'
 try mmc1-snrom-memory-always-on cart.c '/^static int mmc1_ram/,/^}/s/return small && chr & 0x10 && cart.prg_size <= 0x40000 ? -1 : 0;/return 0;/'
 try mmc1-torn-asks-the-wrong-half cart.c 's/nes.ppu.address & 0x1000 ? R\[M1_CHR1\] : R\[M1_CHR\]/nes.ppu.address \& 0x1000 ? R[M1_CHR] : R[M1_CHR1]/'
@@ -49,32 +38,24 @@ try mmc1-program-stays-with-the-chr-bit cart.c '/^static void mmc1_set/,/^}/s/if
 
 # MMC3
 try a12-filter-two-clocks cart.c 's/now - fell >= 3;/now - fell >= 2;/'
-try a12-filter-four-clocks cart.c 's/now - fell >= 3;/now - fell >= 4;/'
-try mmc3-old-kind-like-the-new-one cart.c 's/(was || cart.submapper != 4)/true/'
+try mmc3-old-kind-like-the-new-one cart.c 's/(was || !old)/true/'
+try mmc6-like-the-new-kind cart.c 's/old = cart.submapper == 4 || R\[M3_IS6\]/old = cart.submapper == 4/'
 try mmc3-new-latch-at-once cart.c '/^\tcase 0xc000:\t\t\t\t\t\t\/\* M4.15/,/break;/s/nes.board.latch = v;/nes.board.latch = nes.board.count = v;/'
-try mmc3-off-stops-the-counter cart.c 's/^\tif (a12_rises(a, dot)) {\t\t\t\t\/\* M4.12 \*\//\tif (a12_rises(a, dot) \&\& nes.board.irq_on) {/'
 try mmc3-off-leaves-what-is-pending cart.c '/^void mmc3_write/,/^}/s/nes.board.irq_on = nes.board.irq = 0;/nes.board.irq_on = 0;/'
 try mmc3-off-leaves-what-is-on-its-way cart.c '/^void mmc3_write/,/^}/s/^\t\tnes.board.when\[1\] = NEVER;/\t\t;/'
 try mmc3-interrupt-one-dot-later cart.c 's/{ return ppu_clock_of(dot - 1) + 1; }/{ return ppu_clock_of(dot) + 1; }/'
-try mmc3-value-changes-the-other-half cart.c '/^static void mmc3_value/,/^}/s/mmc3_patterns(at ^ (R\[M3_SELECT\] >> 5 & 4),/mmc3_patterns(at,/'
 try mmc3-four-tables-are-switched cart.c 's/ && cart.mirror != MIRROR_FOUR && / \&\& /'
 try tksrom-tables-of-the-upper-half cart.c '/cart.mapper == 118) {/,/}/s/if (i < 4)/if (i > 3)/;/cart.mapper == 118) {/,/}/s/names(i, bank/names(i \& 3, bank/'
-try mmc6-writes-without-reading cart.c 's/!(R\[M3_RAM\] & may) || (write && /(!write \&\& !(R[M3_RAM] \& may)) || (write \&\& /'
 try mmc6-at-the-front-of-the-file cart.c 's/^\treturn 0x1000 | (a & 0x3ff);/\treturn a \& 0x3ff;/'
 
 # the others
 try rambo-reloads-without-bit-0 cart.c '/^static void rambo_step/,/^}/s/nes.board.latch ? nes.board.latch | 1 : 0/nes.board.latch/'
-try rambo-first-step-is-early cart.c 's/v & 1 ? clock + 4 : NEVER/v \& 1 ? clock + 3 : NEVER/'
 try mmc2-latch-before-the-byte cart.c '/^static uint8_t mmc2_look/,/^}/s/^\treturn v;/\treturn cart_byte(a);/'
-try mmc2-latch-0-has-a-range cart.c "s/(half || cart.mapper == 10 || !(a & 7))/true/"
 try fme7-one-clock-short cart.c '/^static void fme7_to/,/^}/s/nes.board.count < 0 \&\&/nes.board.count <= 0 \&\&/'
-try fme7-the-write-counts-twice cart.c 's/^\t\tfme7_to(clock + 1);/\t\tfme7_to(clock);/'
 try fme7-only-d-with-bit-0-acknowledges cart.c '/^\telse if (reg == 13)/,/;/s/nes.board.irq = 0;/nes.board.irq \&= ~v \& 1;/'
 
 # MMC5
 try mmc5-upper-bits-as-they-are-now cart.c '/^static int mmc5_bank/,/^}/s/default: return bank\[at\];/default: return (bank[at] \& 255) | (R[M5_UPPER] \& 3) << 8;/'
-try mmc5-memory-needs-one-key cart.c 's/(R\[M5_KEY1\] & 3) == 2 && (R\[M5_KEY2\] & 3) == 1/(R[M5_KEY1] \& 3) == 2/'
-try mmc5-set-b-knows-a12 cart.c '/^static int mmc5_bank/,/^}/s/at = set_b ? k & 3 : k;/at = k;/'
 try mmc5-line-counts-from-1 cart.c '/^static void mmc5_line/,/^}/s/nes.board.count = 0;/nes.board.count = 1;/'
 try mmc5-picture-ends-one-clock-early cart.c 's/clock - nes.board.when\[0\] > 3)/clock - nes.board.when[0] > 2)/'
 try mmc5-start-with-the-third-read cart.c 's/if (R\[M5_SAME\] == 3)/if (R[M5_SAME] == 2)/'

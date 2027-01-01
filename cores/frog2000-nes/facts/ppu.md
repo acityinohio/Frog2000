@@ -177,8 +177,8 @@ Sprite memory is OAM (256 bytes); the small one for the next line is OAM2 (32 by
 | $2007, colours | 5-0 | 7-6 |
 | $2000, $2001, $2003, $2005, $2006 | none | 7-0 |
 - 4.2. A bit loses its value after a time and is then 0. Registers: at least one bit does so after 3 to 30 ms, faster
-  when the chip is warm. A test program of the community expects that a 1 fades to 0 after about 600 ms [from memory,
-  to check]. Each bit has its own time, begun by the last refresh [calc]. See O1. The memory side has no such latch:
+  when the chip is warm. A test program of the community expects that a 1 fades to 0 after about 600 ms (readme.txt of
+  ppu_open_bus). Each bit has its own time, begun by the last refresh [calc]. See O1. The memory side has no such latch:
   1.8.
 
 ## 5. The picture: lines and dots
@@ -265,7 +265,7 @@ Sprite memory is OAM (256 bytes); the small one for the next line is OAM2 (32 by
 
 | Dots | Byte | Address | Comes from |
 |---|---|---|---|
-| 0 | none | the address of dots 5-6, it seems (Rendering) | |
+| 0 | none | the address of dots 5-6 (Rendering); A12 shows it (O8) | tile number of 339-340 |
 | 8k+1, 8k+2 | tile number | M | v, column k + 2 |
 | 8k+3, 8k+4 | attributes | A | v, column k + 2 |
 | 8k+5, 8k+6 | pattern low | background, p = 0 | tile number just read |
@@ -474,8 +474,9 @@ Only while rendering is on, in lines 0-239 and the pre-render line. (Scrolling)
   then 256 times read and write. (OAM; the order of clocks: facts/cpu.md) With address 0 everything lands in its
   place.
 - 14.5. A write to $2004 while rendering (lines 0-239 and pre-render, either layer on) stores nothing. The address
-  goes up by 4: only its upper six bits count on. That is also true for the writes of $4014. (Registers) The page
-  advises emulators to forget even the step; we make it, as the chip does.
+  goes up by 4: only its upper six bits count on, and the lower two become 0 (AccuracyCoin, error A of "Address
+  $2004 behavior"). That is also true for the writes of $4014. (Registers) The page advises emulators to forget even
+  the step; we make it, as the chip does.
 - 14.6. Reads of $2004 while rendering show what the chip does inside. (Registers, Evaluation) Micro Machines needs
   it. (Games) For dots 1-256 of the pre-render line nothing is said: O10.
 
@@ -772,6 +773,7 @@ x (hue - 8) + T + D x row degrees: hue 2 at 0 (blue), 6 at 120 (red), 8 at 180 (
 | vertical blank in clocks | 2273 | 7459 | 2273 |
 | dot left out in odd pictures | yes | no | no |
 | bits 5, 6 of $2001 | red, green | green, red | green, red |
+| a write of grey shows from (O3) | pixel N - 3 | pixel N - 1 | not said |
 | border | backdrop | black, covers line 0 and 2 + 2 pixels | not said |
 | OAM in the vertical blank | fades | refreshed from line 265 on (23.3) | not said |
 | 14.8, 14.9 | yes | no | 14.9 is needed by programs for the 2C02 (Registers) |
@@ -824,7 +826,7 @@ x (hue - 8) + T + D x row degrees: hue 2 at 0 (blue), 6 at 120 (red), 8 at 180 (
 | 25.10 | Chart: 1069/16 and 1132/3 clocks in a line | 1705/16 and 341/3 from its own numbers | the latter [calc] |
 | 25.11 | Evaluation: search in dots 65-256 | Priority: 65-240 | both: 10.6 |
 | 25.12 | Registers: 8 bytes of OAM copied when rendering begins | Evaluation: when the search begins | O11 |
-| 25.13 | Registers: a latch bit fades in 3-30 ms | a test expects 600 ms [from memory, to check] | O1 |
+| 25.13 | Registers: a latch bit fades in 3-30 ms | a test expects 600 ms (ppu_open_bus) | O1 |
 | 25.14 | NTSC: the picture begins in dot 1, one dot late | Rendering: the first pixel leaves in dot 4 | O3 |
 
 E counts lines from the NMI on: its line 0 is our 241, its 20 the pre-render line, its 21-260 our 0-239, its 261
@@ -832,51 +834,58 @@ our 240. [calc] Its 60.0991 pictures in a second are wrong, 60.0988 follows from
 parts of a PAL line do not add up in our copy of page PAL; as all are blank, it does not matter.
 
 ## 26. Open questions, and what we do until somebody knows
-"Test" names programs in `build/ext/nes-test-roms` that can settle it by running. Nobody has opened their source for
-this sheet.
+"Test" names programs in `build/ext/nes-test-roms` that can settle it by running. **Settled** means: a program that was
+made and checked on real consoles passes only if it is done as written here. AC is AccuracyCoin (github.com/100thCoin,
+MIT); its source and its texts were read for `ppu.c`, but only for this section. "N" is the dot that comes next when
+an access begins; a write works before it, what is read is taken behind it (head of `ppu.c`).
 
-- O1. How fast do the bits of the latch fade? (4.2) Until then: a bit is 0 when no access has refreshed it for about
-  0.6 s, 36 pictures (PAL 30). Test: ppu_open_bus.
-- O2. At which dot does v take t after $2006 (3.5), and when does v move after $2007 (15.1)? Until then: write at dot
-  d, the dots up to d + 1 use the old v, d + 2 the new one; $2007 moves v with the access. Test: scanline,
-  mmc3_test_2.
-- O3. From which pixel on does a write to $2001 or a new colour show? (2.5, 9.5) Until then: bits 3 and 4 from 3 dots
-  after the write on; everything else from the pixel on that is chosen in the next dot. Test: full_palette, by eye.
-- O4. At which dot is $2001 looked at for the dot that is left out? (5.4) Until then: what counts is rendering as it
-  works at dot 339 of pre-render, with the delay of O3. Test: ppu_vbl_nmi 10.
-- O5. NMI switched off just after the flag rises, or on just before it falls. (6.7) Until then: the rule of 6.8, for
-  $2000 as for $2002. Test: ppu_vbl_nmi 07 and 08, vbl_nmi_timing 6 and 7.
-- O6. The exact dot from which on bits 5 and 6 of $2002 can be read. (10.9, 13.5) Until then: bit 6 from dot X + 2,
-  bit 5 from the even dot of the comparison on. Test: sprite_hit_tests 09 and 10, sprite_overflow_tests 3.
-- O7. Why are the sprites left from line 239 not seen in line 0? (11.5) Until then: line 0 shows no sprite, whatever
-  was fetched. Test: none.
-- O8. Does A12 rise in the dots of 7.9 (261, 325) or one earlier (260, 324, as in facts/cartridges.md, M4.9)? Until
-  then: as in 7.9, and both sheets mean the same fetches. Test: mmc3_test_2 4.
-- O9. Writes at dot 257 (2.11), and the wrong x for one pixel (2.12). Until then: left out; t and x have only the old
-  or the new value. Test: none.
-- O10. $2004 in dots 1-256 of the pre-render line. (14.6) Until then: OAM at the OAM address. Test: none; oam_read and
-  oam_stress for the rest of $2004.
-- O11. Damage to OAM by $2003 (14.8), at the start of rendering (14.9), by switching (17.2). Until then: only 14.9, at
-  dot 1 of pre-render or where rendering is switched on, and not on PAL. Test: none; Huge Insect needs some of it.
-- O12. What is read and written by $2007 while rendering? (15.7, 15.8) Until then: a read gives the old buffer, which
-  then gets the byte that the chip is fetching [from memory, to check]; a write makes only the two steps; if two equal
-  steps meet, one is made. Test: none.
-- O13. $2007 in neighbouring clocks. (15.9) Until then: each access counts by itself. Test: dmc_dma_during_read4,
-  there double_2007_read.
-- O14. Damage to colours. (16.8) Until then: left out. Test: none.
-- O15. The search and the output units when rendering goes on or off in the line. (17.3, 17.5) Until then: both stand
-  still while it is off and go on from there; a search that did not begin at dot 65 finds nothing. Test: none;
-  Battletoads.
-- O16. The border of the Dendy (22.5), and its OAM in the vertical blank. Until then: a border like NTSC, no refresh.
-  Test: none.
-- O17. PAL: the OAM address after the refresh, and writes during it. (23.3) Until then: the address runs as said,
-  writes are as in 14.5. Test: none.
-- O18. Which colours are right (20.6), and which way do the degrees of 19.8 turn in our count? Until then: 20.7, for
-  PAL 21.5, with D = 0. Test: by eye, next to a console.
-- O19. The alignment at power on. (5.6, 18.2) Until then: always the same; the program begins 30 dots after line 0,
-  dot 0, and each access comes at the last dot of its clock (facts/cpu.md, 19.1). Test: ppu_vbl_nmi 02 and 05.
-- O20. Fading of OAM. (14.10) Until then: left out. Test: none.
-- O21. The dots in which the shift registers move. (9.3) Until then: as in 9.3. Test: sprite_hit_tests 02 and 11.
+- O1. How fast do the bits of the latch fade? (4.2) We do: a bit is 0 when no access has refreshed it for about
+  0.6 s, 36 pictures (PAL 30): the readme.txt of ppu_open_bus says about 600 ms, some sooner. The test itself wants
+  it there after 10 ms and gone after a second.
+- O2. **Settled** (AC; scanline, mmc3_test_2 4). v takes t in N + 2 after $2006. $2007 is slow: the address in N + 2,
+  the byte behind N + 4, then v moves. So two accesses in neighbouring clocks overlap.
+- O3. From which pixel on does a write to $2001 or a new colour show? (2.5, 9.5) Bits 3 and 4 in N + 2, **settled** by
+  AC (with 3 dots two of its tests fail). Grey, bit 0, from pixel N - 3 on, two pixels before the one that is chosen in
+  dot N; on PAL from pixel N - 1 on. **Settled** by the pictures of nmi_sync (demo_ntsc, demo_pal), whose line begins
+  only then where the readme.txt shows it. That fits 9.5 (a pixel leaves 3 dots after it was chosen) and the two dots
+  more that a latch of the 2C07 takes (PAL). Not known: emphasis (we: with grey), Dendy (we: as NTSC), bits 1 and 2
+  (we: with the choice), and from which pixel on a new colour or a new v shows with rendering off (16.6; we: N + 1).
+- O4. **Settled** (ppu_vbl_nmi 10, AC). What counts is rendering as it works at the beginning of dot 340 of pre-render:
+  a write with N + 2 = 340 or less.
+- O5. **Settled** (ppu_vbl_nmi 07 and 08, vbl_nmi_timing 6 and 7): the rule of 6.8, for $2000 as for $2002.
+- O6. **Settled** (AC). Bit 6 can be read with N = X + 2 or later. Bit 5 one dot after the even dot of the comparison.
+- O7. **Settled** (AC). The comparison has only 8 bits of the line, and 261 AND 255 is 5: what OAM2 has with a Y from 0
+  to 5 is fetched in the pre-render line and seen in line 0. After a usual picture the sprites in it have Y from 224
+  to 239, so nothing is seen. On PAL 311 AND 255 is 55 [calc].
+- O8. **Settled** (mmc3_test_2 4). A12 rises in dots 261 and 325, if the flag of $2002 goes up in dot 1 and the
+  processor looks at /IRQ behind the first dot of a clock. Dot 0 shows the address of a pattern: without it lines are
+  counted twice when the background is at $1000. If dot 340 is left out, dot 0 still has the address of the map [calc
+  from 5.4]; that fits M4.10 in facts/cartridges.md.
+- O9. Writes at dot 257 (2.11), and the wrong x for one pixel (2.12). We leave them out; t and x have only the old or
+  the new value. Test: none.
+- O10. $2004 in dots 1-256 of the pre-render line. (14.6) We give OAM at the OAM address. The other lines are
+  **settled** by AC dot by dot: 14.6 is right, and when the search is over an even dot also gives a byte of OAM2.
+- O11. Damage to OAM. By the start of rendering (14.9) it is **settled** by AC: the row of 8 bytes that the OAM address
+  names goes over the row whose number is the address in OAM2 at that moment, and one byte of OAM2 with it. At the
+  usual start that is row 0. By $2003 (14.8): left out. Not on PAL. Huge Insect needs some of it.
+- O12. **Settled** in part (AC). While rendering a read of $2007 takes what the chip has on the bus, the address is
+  that of the chip; the two steps are made behind N + 4, and if the chip makes one of them in this dot, it is made
+  once. A write stores nothing here; what it spoils on a console differs from one to the next.
+- O13. $2007 in neighbouring clocks. (15.9) Each access counts by itself. AC and dmc_dma_during_read4 pass.
+- O14. Damage to colours. (16.8) Left out. Test: none.
+- O15. **Settled** (AC). While rendering is off the shift registers and the search stand still; the counters of the
+  output units of the sprites go on to their X, but give no pixel. A unit counts anew only if rendering was on at dot
+  339. The search goes on where it was; one that did not begin at dot 65 finds nothing.
+- O16. The border of the Dendy (22.5), and its OAM in the vertical blank. A border like NTSC, no refresh. Test: none.
+- O17. PAL: the OAM address after the refresh, and writes during it. (23.3) The address runs as said, writes are as in
+  14.5. Test: none.
+- O18. Which colours are right (20.6), and which way do the degrees of 19.8 turn in our count? We do: 20.7 with S = 0.8
+  and T = -12 degrees (PAL 21.5: -15), D = 0; see `colours.c`. Test: by eye, next to a console.
+- O19. The alignment at power on. (5.6, 18.2) Always the same: the program begins 30 dots after line 0, dot 0, and each
+  access begins with the first dot of its clock. ppu_vbl_nmi 02 and 05 and AC pass with it.
+- O20. Fading of OAM. (14.10) Left out. Test: none.
+- O21. **Settled** (AC, sprite_hit_tests 02 and 11): the shift registers move at the end of dots 1-256 and 321-336, and
+  the bytes of a tile come in at the end of its 8th dot. Behind the low plane comes a 0, behind the high one a 1.
 
 ## 27. Games that show a fault (Games; Scrolling for 15.6)
 - 27.1. Super Mario Bros.: $3F10 is $3F00 (or the sky is black), sprite 0 hit, read buffer. Super Mario Bros. 3: 12.3.

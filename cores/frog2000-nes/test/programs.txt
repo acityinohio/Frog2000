@@ -157,6 +157,9 @@ ppu | ppu_open_bus/ppu_open_bus.nes | 900 | - | status 0
 ppu | ppu_read_buffer/test_ppu_read_buffer.nes | 1800 | - | status 0
 ppu | oam_read/oam_read.nes | 300 | - | status 0 | his console passes in one of four relations of both clocks
 ppu | oam_stress/oam_stress.nes | 2400 | - | status 0 | passes "only for one of the four random PPU-CPU synchronizations"
+ppu | other/oc.nes | 120 | - | picture 1a6bc68d | it measures 113.6 clocks in a line, 262 lines, 60.10 pictures, 1.789 MHz (it is a little off by itself); facts/ppu.md 5
+ppu | other/oc.nes | 120 | pal | picture a2ec19ad | it measures 106.6, 312, 50.01, 1.664 (it is a little off by itself); facts/ppu.md 5
+ppu | other/oc.nes | 120 | dendy | picture 8b342502 | it measures 113.6, 312, 50.01, 1.775 (it is a little off by itself); facts/ppu.md 5
 
 # the sound
 apu | apu_test/apu_test.nes | 1500 | - | status 0
@@ -223,112 +226,111 @@ cart | mmc3_irq_tests/3.A12_clocking.nes | 300 | - | screen PASSED
 cart | mmc3_irq_tests/4.Scanline_timing.nes | 300 | - | screen PASSED
 cart | mmc3_irq_tests/5.MMC3_rev_A.nes | 300 | - | screen FAILED #3 | the same
 cart | mmc3_irq_tests/6.MMC3_rev_B.nes | 300 | - | screen PASSED
-cart | m22chrbankingtest/0-127.nes | 300 | - | look
+cart | m22chrbankingtest/0-127.nes | 100 | - | picture 8b1f5b18 | 005: its source counts up every eighth picture, and this board leaves out the last bit
 cart | mmc5test/mmc5test.nes | 300 | - | look
 cart | mmc5test_v2/mmc5test.nes | 300 | - | look
 cart | exram/mmc5exram.nes | 300 | - | look
 cart | MMC1_A12/mmc1_a12.nes | 300 | - | look
 cart | nrom368/fail368.nes | 60 | - | look
-cart | nrom368/test1.nes | 60 | - | look
+cart | nrom368/test1.nes | 60 | letters:32 | screen AND A CONVERSION TABLE
 
 # FDS: what they test is in the disk system, which needs a program of Nintendo
 cart | fdsirqtests/fdsirqtests.fds | 1 | - | refused
 cart | fdsirqtests/fdsirqtestsV7_patched.fds | 1 | - | refused
 
 # AccuracyCoin: each single result
-coin | AccuracyCoin.nes | 6000 | 60:8 66:0 | coin | made for an NTSC console with 2A03G and 2C02G
+coin | AccuracyCoin.nes | 4600 | 60:8 66:0 | coin | made for an NTSC console with 2A03G and 2C02G; it is through after 4263
 
 # to look at
-look | 240pee/240pee-bnrom.nes | 300 | - | look
-look | 240pee/240pee.nes | 300 | - | look
-look | PaddleTest3/PaddleTest.nes | 300 | - | look
+look | 240pee/240pee-bnrom.nes | 120 | - | look
+look | 240pee/240pee.nes | 120 | - | look
+look | PaddleTest3/PaddleTest.nes | 120 | - | look
 look | blargg_litewall/blargg_litewall-10c.nes | 120 | 60:40 66:0 | look | the same
 look | blargg_litewall/blargg_litewall-9.nes | 120 | 60:40 66:0 | look | dark until the cross turns it on
-look | blargg_litewall/litewall2.nes | 300 | - | look
-look | blargg_litewall/litewall3.nes | 300 | - | look
-look | blargg_litewall/litewall5.nes | 300 | - | look
-look | dpcmletterbox/dpcmletterbox.nes | 300 | - | look
-look | full_palette/flowing_palette.nes | 300 | - | look
-look | full_palette/full_palette.nes | 300 | - | look
-look | full_palette/full_palette_smooth.nes | 300 | - | look
-look | nes15-1.0.0/nes15-NTSC.nes | 300 | - | look
-look | nes15-1.0.0/nes15-PAL.nes | 300 | pal | look
-look | nmi_sync/demo_ntsc.nes | 300 | - | look
-look | nmi_sync/demo_pal.nes | 300 | pal | look
-look | ny2011/ny2011.nes | 300 | - | look
-look | other/2003-test.nes | 300 | - | look
-look | other/8bitpeoples_-_deadline_console_invitro.nes | 300 | - | look
-look | other/BLOCKS.NES | 300 | - | look
-look | other/BladeBuster.nes | 300 | - | look
-look | other/CMC80s.NES | 300 | - | look
-look | other/DROPOFF7.NES | 300 | - | look
+look | blargg_litewall/litewall2.nes | 120 | - | look
+look | blargg_litewall/litewall3.nes | 120 | - | look
+look | blargg_litewall/litewall5.nes | 120 | - | look
+look | dpcmletterbox/dpcmletterbox.nes | 120 | - | look
+look | full_palette/flowing_palette.nes | 120 | - | look
+look | full_palette/full_palette.nes | 120 | - | look
+look | full_palette/full_palette_smooth.nes | 120 | - | look
+look | nes15-1.0.0/nes15-NTSC.nes | 120 | - | look
+look | nes15-1.0.0/nes15-PAL.nes | 120 | pal | look
+look | nmi_sync/demo_ntsc.nes | 120 | - | look | its readme draws how it has to be: the line in the middle begins where those above and below do, or one dot behind
+look | nmi_sync/demo_pal.nes | 120 | pal | look | the same: between the one above and the one below
+look | ny2011/ny2011.nes | 120 | - | look
+look | other/2003-test.nes | 120 | - | look
+look | other/8bitpeoples_-_deadline_console_invitro.nes | 120 | - | look
+look | other/BLOCKS.NES | 60 | - | look | it writes to 2000, 2001, 2005, 2006 in the first picture: an NES with the flap would not listen (facts/ppu.md 18.3)
+look | other/BladeBuster.nes | 120 | - | look
+look | other/CMC80s.NES | 120 | - | look
+look | other/DROPOFF7.NES | 120 | - | look
 look | other/Duelito.nes | 60 | - | blank | it writes patterns and colours while the picture is drawn: they are lost on a console
-look | other/FLAME.NES | 300 | - | look
-look | other/GENIE.NES | 300 | - | look
-look | other/GREYS.NES | 300 | - | look
+look | other/FLAME.NES | 120 | - | look
+look | other/GENIE.NES | 120 | - | look
+look | other/GREYS.NES | 120 | - | look
 look | other/LINUSMUS.NES | 1 | - | refused | its first four bytes are not those of such a file
-look | other/MOTION.NES | 300 | - | look
-look | other/PCM.demo.wgraphics.nes | 300 | - | look
-look | other/RasterChromaLuma.NES | 300 | - | look
-look | other/RasterDemo.NES | 60 | - | blank | it writes to the picture chip before that listens (facts/ppu.md 18): the letters go elsewhere, and it waits for sprite 0 for ever
-look | other/RasterTest1.NES | 300 | - | look
-look | other/RasterTest2.NES | 300 | - | look
-look | other/RasterTest3.NES | 300 | - | look
-look | other/RasterTest3a.NES | 300 | - | look
-look | other/RasterTest3b.NES | 300 | - | look
-look | other/RasterTest3c.NES | 300 | - | look
-look | other/RasterTest3d.NES | 300 | - | look
-look | other/RasterTest3e.NES | 300 | - | look
-look | other/Retrocoders - Years behind.NES | 300 | - | look
-look | other/S0.NES | 300 | - | look
-look | other/SPRITE.NES | 300 | - | look
-look | other/Sayoonara!.NES | 300 | - | look
-look | other/SimpleParallaxDemo.nes | 300 | - | look
-look | other/Streemerz_bundle.nes | 300 | - | look
-look | other/TANESPOT.NES | 300 | - | look
-look | other/TEST.NES | 300 | - | look
-look | other/apocalypse.nes | 300 | - | look
-look | other/blargg_litewall-2.nes | 300 | - | look
+look | other/MOTION.NES | 120 | - | look
+look | other/PCM.demo.wgraphics.nes | 120 | - | look
+look | other/RasterChromaLuma.NES | 120 | - | look
+look | other/RasterDemo.NES | 60 | - | look | it writes to 2000, 2001, 2005, 2006 in the first picture: an NES with the flap would not listen (facts/ppu.md 18.3)
+look | other/RasterTest1.NES | 120 | - | look
+look | other/RasterTest2.NES | 120 | - | look
+look | other/RasterTest3.NES | 120 | - | look
+look | other/RasterTest3a.NES | 120 | - | look
+look | other/RasterTest3b.NES | 120 | - | look
+look | other/RasterTest3c.NES | 120 | - | look
+look | other/RasterTest3d.NES | 120 | - | look
+look | other/RasterTest3e.NES | 120 | - | look
+look | other/Retrocoders - Years behind.NES | 200 | pal | look | with NTSC it says THIS DEMO CANNOT RUN ON NTSC
+look | other/S0.NES | 120 | - | look
+look | other/SPRITE.NES | 120 | - | look
+look | other/Sayoonara!.NES | 120 | - | look
+look | other/SimpleParallaxDemo.nes | 120 | - | look
+look | other/Streemerz_bundle.nes | 120 | - | look
+look | other/TANESPOT.NES | 120 | - | look
+look | other/TEST.NES | 120 | - | look
+look | other/apocalypse.nes | 120 | - | look
+look | other/blargg_litewall-2.nes | 120 | - | look
 look | other/blargg_litewall-9.nes | 120 | 60:40 66:0 | look | the same
-look | other/demo jitter.nes | 300 | - | look
-look | other/demo.nes | 300 | - | look
-look | other/fceuxd.nes | 300 | - | look
-look | other/firefly.nes | 300 | - | look
-look | other/high-hopes.nes | 300 | - | look
-look | other/logo (E).nes | 300 | pal | look
-look | other/manhole.nes | 300 | - | look
-look | other/max-300.nes | 300 | - | look
-look | other/midscanline.nes | 300 | - | look
-look | other/minipack.nes | 300 | - | look
-look | other/nescafe.nes | 300 | - | look
-look | other/nestopia.nes | 300 | - | look
-look | other/new-game.nes | 300 | - | look
-look | other/nintendulator.nes | 300 | - | look
-look | other/oam3.nes | 300 | - | look
-look | other/oc.nes | 300 | - | look
-look | other/physics.0.1.nes | 300 | - | look
-look | other/pulsar.nes | 300 | - | look
-look | other/quantum_disco_brothers_by_wAMMA.nes | 300 | - | look
-look | other/rastesam4.nes | 300 | - | look
-look | other/read2004.nes | 300 | - | look
-look | other/snow.nes | 300 | - | look
-look | other/test001.nes | 300 | - | look
-look | other/test28.nes | 300 | - | look
-look | other/window2_ntsc.nes | 300 | - | look
-look | other/window2_pal.nes | 300 | pal | look
-look | other/window_old_ntsc.nes | 300 | - | look
-look | other/window_old_pal.nes | 300 | pal | look
-look | scanline/scanline.nes | 300 | - | look
-look | scanline-a1/scanline.nes | 300 | - | look
-look | scrolltest/scroll.nes | 300 | - | look
-look | soundtest/SNDTEST.NES | 300 | - | look
-look | spritecans-2011/spritecans.nes | 300 | - | look
-look | stars_se/StarsSE.NES | 300 | - | look
-look | stomper/smwstomp.nes | 300 | - | look
-look | stress/NEStress.NES | 300 | - | look
-look | tutor/tutor.nes | 300 | - | look
-look | tvpassfail/tv.nes | 300 | - | look
-look | vaus-test/vaus-test.nes | 300 | - | look
-look | volume_tests/volumes.nes | 300 | - | look
-look | window5/colorwin_ntsc.nes | 300 | - | look
-look | window5/colorwin_pal.nes | 300 | pal | look
+look | other/demo jitter.nes | 120 | - | look
+look | other/demo.nes | 120 | - | look
+look | other/fceuxd.nes | 120 | - | look
+look | other/firefly.nes | 120 | - | look
+look | other/high-hopes.nes | 200 | pal | look | made for PAL
+look | other/logo (E).nes | 120 | pal | look
+look | other/manhole.nes | 120 | - | look
+look | other/max-300.nes | 120 | - | look
+look | other/midscanline.nes | 120 | - | look
+look | other/minipack.nes | 120 | - | look
+look | other/nescafe.nes | 120 | - | look
+look | other/nestopia.nes | 120 | - | look
+look | other/new-game.nes | 120 | - | look
+look | other/nintendulator.nes | 120 | - | look
+look | other/oam3.nes | 120 | - | look
+look | other/physics.0.1.nes | 120 | - | look
+look | other/pulsar.nes | 120 | - | look
+look | other/quantum_disco_brothers_by_wAMMA.nes | 120 | - | look
+look | other/rastesam4.nes | 120 | - | look
+look | other/read2004.nes | 120 | - | look
+look | other/snow.nes | 60 | - | look | it writes to 2000, 2001, 2005, 2006 in the first picture: an NES with the flap would not listen (facts/ppu.md 18.3)
+look | other/test001.nes | 120 | - | look
+look | other/test28.nes | 120 | - | look | says Fail 2 and that there is a bus conflict: that check wants bank 0 at 8000 where the documents have the one before the last (facts/cartridges.md M28)
+look | other/window2_ntsc.nes | 120 | - | look
+look | other/window2_pal.nes | 120 | pal | look
+look | other/window_old_ntsc.nes | 120 | - | look
+look | other/window_old_pal.nes | 120 | pal | look
+look | scanline/scanline.nes | 120 | - | look | "Stars Below Denote Errors"
+look | scanline-a1/scanline.nes | 120 | - | look | the same
+look | scrolltest/scroll.nes | 60 | - | look | it writes to 2000, 2001, 2005, 2006 in the first picture: an NES with the flap would not listen (facts/ppu.md 18.3)
+look | soundtest/SNDTEST.NES | 60 | - | look | it writes to 2000, 2001, 2005, 2006 in the first picture: an NES with the flap would not listen (facts/ppu.md 18.3)
+look | spritecans-2011/spritecans.nes | 120 | - | look
+look | stars_se/StarsSE.NES | 60 | - | blank | it allows interrupts and never answers that of the frame counter, which is on after power on (facts/apu.md)
+look | stomper/smwstomp.nes | 120 | - | look
+look | stress/NEStress.NES | 120 | - | look
+look | tutor/tutor.nes | 120 | - | look
+look | tvpassfail/tv.nes | 120 | - | look
+look | vaus-test/vaus-test.nes | 120 | - | look
+look | volume_tests/volumes.nes | 300 | 60:100 66:0 | hear | a black screen; A begins
+look | window5/colorwin_ntsc.nes | 120 | - | look
+look | window5/colorwin_pal.nes | 120 | pal | look

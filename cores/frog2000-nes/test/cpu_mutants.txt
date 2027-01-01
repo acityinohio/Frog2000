@@ -58,7 +58,7 @@ try axs-borrows cpu.h 's/X = (uint8_t)(both - m);/X = (uint8_t)(both - m - !(P \
 try isc-without-the-carry-of-before cpu.h 's/CHANGE_AND(0xe0, inc, sbc)/CHANGE_AND(0xe0, inc, cmp)/'
 try las-leaves-s cpu.h 's/A = X = S = zn(m & S)/A = X = zn(m \& S)/'
 try ane-with-ff cpu.h 's/#define ANE_K 0xee/#define ANE_K 0xff/'
-try lxa-with-ff cpu.h 's/#define LXA_K 0xee/#define LXA_K 0xff/'
+try lxa-with-ee cpu.h 's/#define LXA_K 0xff/#define LXA_K 0xee/'
 try odd-store-without-the-one cpu.h '/^static void store_high/,/^}/s/((base >> 8) + 1)/(base >> 8)/'
 try odd-store-keeps-its-page cpu.h '/^static void store_high/,/^}/s/^\t\tto = (uint16_t)(high << 8.*/\t\t;/'
 try odd-store-does-not-see-a-dma cpu.h 's/nes.clk - before > 1 ? v : high/high/'

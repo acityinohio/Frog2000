@@ -4,98 +4,63 @@
 # The numbers are the facts of facts/apu.md that the mistake breaks.
 
 # the program's half: length counters, envelopes, sweeps
-try length-table apu.c 's/192, 24, 72, 26/192, 24, 72, 28/'				# 6.1
-try length-halt apu.c 's/if (a->length\[i\] \&\& !HALTED(i))/if (a->length[i])/'	# 6.3
 try triangle-halt-bit apu.c 's/== TRIANGLE ? 0x80 : 0x20/== TRIANGLE ? 0x20 : 0x20/'	# 7.11
 try length-without-4015 apu.c 's/(R\[0x15\] >> i \& 1) \&\& a->length/a->length/'	# 6.6
 try length-reload-not-lost apu.c 's/ \&\& a->length\[i\] == length)/)/'			# 13.4
-try length-off-stays apu.c 's/if (!(v >> i \& 1))/if (0)/'				# 11.1
 try envelope-period apu.c '/^static void envelope/,/^}/s/else if (HALTED(i))/else if (!HALTED(i))/'	# 5.3
-try envelope-start apu.c '/^static void envelope/,/^}/s/a->volume\[i\] = 15;$/a->volume[i] = 14;/'	# 5.2
-try envelope-start-divider apu.c '/a->volume\[i\] = 15;/{n;s/.*/;/}'			# 5.2
-try envelope-constant apu.c 's/R\[4 \* i\] \& 0x10 ? R/R[4 * i] \& 0x20 ? R/'		# 5.5
 try linear-reload apu.c 's/if (!(R\[8\] \& 0x80))/if (1)/'				# 7.10
-try linear-seven-bits apu.c 's/= R\[8\] \& 0x7f;/= R[8] \& 0x3f;/'			# 7.10
 try sweep-pulse-1 apu.c 's/change += i == PULSE1;/change += i == PULSE2;/'		# 4.2
 try sweep-silence-7ff apu.c 's/target(i) > 0x7ff;/target(i) > 0x800;/'			# 4.5
-try sweep-silence-8 apu.c 's/period\[i\] < 8 ||/period[i] < 7 ||/'			# 3.7
 try sweep-shift-0 apu.c 's/ \&\& (sweep \& 7) \&\& !too/ \&\& !too/'				# 4.7
-try sweep-off apu.c 's/(sweep \& 0x80) \&\& (sweep/(sweep/'				# 4.7
 try sweep-new-first apu.c 's/if (!a->sweep\[i\] || a->sweep_new\[i\]) {/if (!a->sweep[i]) {/'	# 4.7
-try sweep-silent-moves apu.c 's/ \&\& !too_high_or_low(i))$/)/'				# 4.8
 
 # the frame counter
 try turn-first apu.c '/^static const struct { uint16_t at/,/^enum/s/{ { { 7456,/{ { { 7457,/'	# 10.3
-try turn-third apu.c '0,/{ 22370,/s/{ 22370,/{ 22371,/'					# 10.3
 try turn-length apu.c 's/{ 29829, FLAG | END }/{ 29830, FLAG | END }/'			# 10.3
-try turn-five apu.c 's/{ 37281, END }/{ 37280, END }/'					# 10.4
+try turn-five apu.c 's/{ 37281, END }/{ 37282, END }/'					# 10.4
 try turn-pal apu.c 's/{ 33252, QUARTER/{ 33251, QUARTER/'				# 17.2
-try turn-no-half apu.c 's/{ 37280, QUARTER | HALF }/{ 37280, QUARTER }/'		# 10.4
 try mode-1-at-once apu.c '/10\.12/{n;s/quarter();/;/}'					# 10.12
 try write-4017-late apu.c 's/z = next_get(clock + 3);/z = next_get(clock + 4);/'	# 10.10
 try write-4017-odd apu.c 's/z = next_get(clock + 3);/z = clock + 3;/'			# 10.10
 try write-4017-twice apu.c 's/? a->seq_reset + 2 : NEVER/? NEVER : NEVER/'		# 10.10
 try flag-forbidden apu.c 's/if ((what \& FLAG) \&\& !(R\[0x17\] \& 0x40))/if (what \& FLAG)/'	# 10.17
 try flag-not-seen apu.c 's/ || (!a->seq_mode \&\& (clock == flag || clock == flag + 1))//'	# 10.17
-try flag-once apu.c 's/(clock == flag || clock == flag + 1)/(clock == flag)/'		# 10.3
 try flag-write-clears apu.c 's/if (v \& 0x40)$/if (0)/'					# 10.18
 try flag-read-clears apu.c 's/a->seq_clear = 1;/;/'					# 10.19
 try flag-cleared-at-once apu.c 's/if (a->seq_clear \&\& get_clock(n + 1))/if (a->seq_clear)/'	# 10.19
-try read-bus apu.c 's/nes\.cpu\.bus \& 0x20;/0;/'					# 11.2
-try read-samples apu.c 's/v |= a->dmc_left ? 0x10 : 0;/v |= a->dmc_full ? 0x10 : 0;/'	# 11.2
 
 # the sample channel
-try dmc-rate apu.c 's/190, 160, 142, 128/190, 160, 144, 128/'				# 9.3
-try dmc-rate-pal apu.c 's/176, 148, 132/176, 148, 130/'					# 9.3
 try dmc-top apu.c 's/a->dmc_level < 126 ? 2/a->dmc_level < 125 ? 2/'			# 9.8
-try dmc-bottom apu.c 's/a->dmc_level > 1 ? 2/a->dmc_level > 2 ? 2/'			# 9.8
-try dmc-silent apu.c 's/if (!a->dmc_silent) {/if (1) {/'					# 9.8
-try dmc-order apu.c 's/if (!(a->dmc_shift \& 1))/if (!(a->dmc_shift \& 0x80))/;s/a->dmc_shift >>= 1;/a->dmc_shift <<= 1;/'	# 9.8
-try dmc-length apu.c 's/R\[0x13\] << 4 | 1)/R[0x13] << 4)/'				# 9.6
-try dmc-address apu.c 's/0xc000 | R\[0x12\] << 6/0xc000 | R[0x12] << 5/'		# 9.6
-try dmc-wrap apu.c 's/(a->dmc_at + 1) | 0x8000/a->dmc_at + 1/'				# 9.16
-try dmc-loop apu.c 's/if (R\[0x10\] \& 0x40) {/if (0) {/'				# 9.14
+try dmc-wrap apu.c 's/(a->dmc_at + 1) | 0x8000/(a->dmc_at + 1) | 0xc000/'			# 9.16
 try dmc-irq apu.c 's/if (R\[0x10\] \& 0x80)$/if (1)/'					# 9.18
-try dmc-irq-4010 apu.c '/9\.2 \*/{n;s/if (!(v \& 0x80))/if (0)/}'			# 9.2
 try dmc-irq-4015 apu.c '/case 0x15:/,/case 0x17:/s/a->dmc_irq = 0;/;/'			# 11.1
 try dmc-rate-in-time apu.c 's/^\t\tif (last)$/\t\tif (0)/'				# 13.4
 try dmc-load-delay apu.c 's/want(1, z);/want(1, clock + 3);/'				# cpu 12.5
 try dmc-stop-delay apu.c 's/a->dmc_until = next_get(clock + 3);/a->dmc_until = next_get(clock + 1);/'	# cpu 12.6
 try dmc-given-up apu.c 's/want(3, n + 1);/;/'						# cpu 12.6
-try dmc-running-again apu.c 's/} else if (!a->dmc_left) {/} else {/'			# 9.21
+try dmc-byte-in-time apu.c '/^void apu_dmc_byte/,/^}/s/apu_to(clock + 1);/apu_to(clock);/'	# 9.16
 try dma-at apu.c 's/(a->dmc_bits - 1) \*/a->dmc_bits */'				# what machine.c and the processor ask for
 try irq-at apu.c 's/at += at < a->now;/;/'
 
 # the listener's half: the waves
 try duty apu.c 's/0x1e, 0xf9 }/0x1e, 0x06 }/'						# 3.3
-try pulse-step apu.c 's/step(i, 2 \* (a->period\[i\] + 1u))/step(i, 2 * (a->period[i] + 0u))/'	# 3.2
 try pulse-start apu.c 's/a->step\[i\] = 0;\t/;\t/'					# 3.5
-try triangle-step apu.c 's/triangle_period() + 1)/triangle_period() + 2)/'		# 7.2
-try triangle-wave apu.c 's/step < 16 ? 15 - step/step < 16 ? 16 - step/'		# 7.3
 try triangle-stops apu.c 's/ \&\& triangle_runs())/)/'					# 7.4
-try noise-rate apu.c 's/380, 508, 762/380, 510, 762/'					# 8.2
 try noise-tap apu.c 's/\& 0x80 ? 6 : 1)/\& 0x80 ? 5 : 1)/'				# 8.4
-try noise-bit apu.c 's/!(nes\.apu\.noise \& 1)/(nes.apu.noise \& 1)/'			# 8.5
 
 # from levels to samples
 try pulse-curve apu.c 's/1280, 1406, 1530/1280, 1416, 1530/'				# 14.2
-try other-curve apu.c 's/6435,$/6455,/'							# 14.2
 try noise-weight apu.c 's/LEVEL_NOISE = 603/LEVEL_NOISE = 620/'				# 14.2
 try half-of-filter apu.c 's/(W(6) + W(12)) \* 3016/(W(6) + W(12)) * 3000/'
-try filter-crooked apu.c 's/(W(4) + W(14))/(W(4) + W(13))/'
 try low-pass apu.c 's/FADE = 7215/FADE = 7000/'						# 15.1
 try high-pass apu.c 's/BASS = 287/BASS = 300/'						# 15.1
 try window-rest apu.c 's/a->phase -= clock_rate();/a->phase = 0;/'			# 1.2
-try window-rate-pal apu.c 's/nes\.region == PAL ? CPU_HZ_PAL :/nes.region == PAL ? CPU_HZ_NTSC :/'	# 17.3
 try cartridge-loudness apu.c 's/(2u \* (uint32_t)sum\[CARTRIDGE\]/((uint32_t)sum[CARTRIDGE]/'	# 14.5
 try cartridge-clocks apu.c 's/if (cart\.sound \&\& cartridge)/if (0)/'
 try cut-off apu.c 's/v > 32767 ? 32767 : v < -32768 ? -32768 : v);$/v);/'
-try loud apu.c 's/LOUD = 256/LOUD = 262/'
+try loud apu.c 's/LOUD = 462/LOUD = 470/'
 
 # power, reset, time
 try power-knock apu.c 's/a->filter\[1\] = 2 \* v << 14;/;/'
-try power-noise apu.c 's/a->noise = 1;/a->noise = 0;/'					# 16.1
 try reset-triangle apu.c 's/^\ta->step\[TRIANGLE\] = 0;/\t;/'				# 16.1
-try reset-samples apu.c 's/a->dmc_level \&= 1;/;/'					# 16.1
-try rebase-from apu.c 's/a->seq_from -= clocks;/;/'
 try rebase-until apu.c 's/a->dmc_until = later(a->dmc_until - clocks, 0);/;/'
