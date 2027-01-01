@@ -1,16 +1,38 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/sound_fast.sh DIR: builds and runs test/sound_fast.c: the fast sound part and the simple one side by side.
+# test/sound_fast.sh DIR [CASES [SEED]]: builds and runs test/sound_fast.c: the fast sound part and the simple one side by
+# side.  First sound_fast.c alone, for this computer, with the compiler's checks; then with sound_mips.S, for the processor
+# of the console, if there is a compiler for it (CROSS, the beginning of the names of its programs) and a program that runs
+# what it makes (QEMU).  If they are not in build/in and not given, the last line says that this was left out.
+# ONLY=c or ONLY=asm: one of the two.  CHECK: what the compiler checks, nothing if it is empty.
 set -eu
 D=$1; shift
+IN=${HERE:-$D}/../../build/in
+CROSS=${CROSS:-$IN/toolchain/mipsel-unknown-linux-uclibc/bin/mipsel-unknown-linux-uclibc-}
+QEMU=${QEMU:-$IN/qemu-pr/inst/bin/qemu-mipsel}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-CC=${CC:-gcc}; F="-std=gnu11 -g -O1 -Wall -Wextra -Werror ${CHECK--fsanitize=address,undefined -fno-sanitize-recover=all}"
+CC=${CC:-gcc}; F="-std=gnu11 -g -Wall -Wextra -Werror"; C="-O1 ${CHECK--fsanitize=address,undefined -fno-sanitize-recover=all}"
+# as the core is built: cores/common.sh, but without what only gcc's middle part wants to know
+M="-O2 -EL -march=mips32 -mtune=mips32 -mabi=32 -msoft-float -fPIC -mabicalls -fno-strict-aliasing -DSOUND_ASM -I$D"
 names=""
 for n in nes nes_sound nes_sounds cart_sound apu_power apu_reset apu_to apu_read apu_write apu_dmc_byte apu_irq_at apu_dma_at \
 	apu_rebase apu_fits; do names="$names -D$n=simple_$n"; done
 # shellcheck disable=SC2086
-$CC $F $names -c -o "$T/simple.o" "$D/apu.c"
+if [ "${ONLY:-c}" = c ]; then
+	$CC $F $C $names -c -o "$T/simple.o" "$D/apu.c"
+	$CC $F $C -o "$T/t" "$D/test/sound_fast.c" "$T/simple.o"
+	"$T/t" "$@"
+fi
 # shellcheck disable=SC2086
-$CC $F -o "$T/t" "$D/test/sound_fast.c" "$T/simple.o"
-"$T/t" "$@"
+if [ "${ONLY:-asm}" = asm ]; then
+	if [ -x "${CROSS}gcc" ] && [ -x "$QEMU" ]; then
+		"${CROSS}gcc" $F $M $names -c -o "$T/simple.o" "$D/apu.c"
+		"${CROSS}gcc" $F $M -c -o "$T/fast.o" "$D/test/sound_fast.c"
+		"${CROSS}gcc" $M -c -o "$T/mips.o" "$D/sound_mips.S"
+		"${CROSS}gcc" -static -no-pie -Wl,-Ttext-segment=0x81000000 -o "$T/m" "$T/fast.o" "$T/mips.o" "$T/simple.o"
+		"$QEMU" -cpu 24Kc "$T/m" "$@"
+	else
+		echo "sound_mips.S was NOT tested: no compiler or no qemu for it"
+	fi
+fi

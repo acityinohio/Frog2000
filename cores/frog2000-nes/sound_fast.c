@@ -1049,12 +1049,12 @@ void apu_loaded(void)
 	/* the last windows, and the filter once more over those that it still needs */
 	h.start = h.v[0];
 	h.out = h.dry = h.start + 32;
-	h.limit = h.start + FULL;
 	for (unsigned i = 1; i <= 32; i++)
 		h.out[-(int)i] = a->window[(a->window_at - i) & 31];
 	h.from = h.out - odd - 18;
 	h.to = nowhere;
 	sound_filter(&h, h.out - odd);
+	sound_flush();
 	memcpy(h.filter, a->filter, sizeof(h.filter));
 	h.end = x = (uint32_t)a->phase;
 	h.rest = (h.last - x) / WINDOWS + 1;

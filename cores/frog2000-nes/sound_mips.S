@@ -80,7 +80,6 @@
 #define ENDS		24		/* not 0: this walk goes there */
 #define BEFORE		28		/* the four lengths before this clock */
 #define DIRTY		32
-#define NEXT		36
 #define SAVED_AT	40		/* 3 words */
 #define SAVED		52		/* 10 words */
 #define FRAME		96
@@ -180,6 +179,7 @@ others:	multu	sum, share
 	addiu	out, out, 2
 	/* and so are others, in which nothing happens: v0 + 1 */
 	lw	v1, E_WINDOWS(ears)
+	bnez	flags, runs
 	addiu	v0, v0, -1
 	addu	last, last, rate
 	multu	v0, v1
@@ -381,7 +381,7 @@ end_of_slope:
 split:	andi	v0, flags, E_TRIANGLE_RUNS
 	bnez	v0, in_c
 	andi	v0, flags, E_SPLIT_PULSES
-	beqz	v0, runs
+	beqz	v0, 1f
 	lw	v1, E_PULSES(ears)
 	lw	v0, E_PULSE_SUM(ears)
 	sll	v1, v1, 1
@@ -391,12 +391,55 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 	lh	other, E_PULSE_CURVE(v1)
 	mfhi	v0
 	curve	pulses, v0, E_PULSE_CURVE, v1, ra
-	andi	v0, flags, E_NOISE_RUNS
-	beqz	v0, others
-	move	flags, $0
+1:	andi	flags, flags, E_NOISE_RUNS
+	beqz	flags, others
+	lw	rest, E_NOISE(ears)
+	/* The noise runs: noise_runs_for() for the clocks of this window that it has not done yet.  rest: the noise, clocks:
+	 * how old its step is then, v1: so many steps end before, v0: what the window before had of the first one */
+	lw	v0, E_DONE + 4(ears)
+	lw	at, E_GONE(ears)
+	lw	v1, E_BY + 4(ears)
+	addu	clocks, clocks, v0
+	subu	clocks, clocks, at
+	mul	v1, clocks, v1
+	andi	at, rest, 1
+	movn	v0, $0, at
+	li	ra, 1
+	slt	at, clocks, $0
+	srl	v1, v1, 16
+	movn	v1, $0, at
+	lw	at, E_TAP(ears)
+	sllv	ra, ra, v1
+	addiu	ra, ra, -1
+	srlv	at, rest, at
+	xor	at, at, rest
+	and	at, at, ra
+	and	ra, ra, rest
+	sll	at, at, 15
+	srlv	rest, rest, v1
+	srlv	at, at, v1
+	addu	ra, ra, ears
+	or	rest, rest, at
+	lbu	ra, E_ONES(ra)
+	lw	at, E_RUNS + 4(ears)
+	sw	rest, E_NOISE(ears)
+	subu	ra, v1, ra			/* so many of these steps are heard */
+	mul	ra, ra, at
+	mul	v1, v1, at
+	subu	clocks, clocks, v1
+	sw	clocks, E_DONE + 4(ears)
+	subu	ra, ra, v0
+	andi	v1, rest, 1
+	lw	at, E_NOISE_WEIGHT(ears)
+	movn	clocks, $0, v1
+	addu	ra, ra, clocks			/* and the beginning of the one that goes on */
+	mul	ra, ra, at
+	sw	$0, E_GONE(ears)
+	b	others
+	addu	sum, sum, ra
 
-	/* ---- The noise runs: it has steps in every window, and nothing else happens there.  Of the following registers the
-	 * walk gets those back that it wants to keep.
+	/* ---- The noise runs, and nothing else happens in v0 / rate + 1 windows.  Of the following registers the walk gets
+	 * those back that it wants to keep.
 	 * done: clocks of the step under way	part: the same if it is heard, else 0	bits: the noise
 	 * period, by, weight, tap: as in struct ears, those of the noise		most: clocks of most windows
 	 * to_next: where the next window has its first clock, less E_CLOCK		less: what a window adds to it
@@ -414,47 +457,41 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 #define less	$17
 #define whole	$21
 #define usual	$22
-runs:	subu	v0, x, last
-	addiu	v0, v0, -1			/* a whole number of clocks, and so much is left over: */
-	lui	at, 0x1062
-	ori	at, at, 0x4dd3			/* 2^35 / 125 */
-	srl	v1, v0, 9
-	multu	v1, at
-	ori	ra, $0, E_CLOCK
-	lw	at, E_WINDOWS(ears)
-	mfhi	v1
-	srl	v1, v1, 3
-	mul	v1, v1, ra
-	subu	to_next, v0, v1
-	subu	to_next, to_next, ra
-	/* v1 + 1 windows, no more than there is room for */
-more:	multu	v0, at
+	/* x lies a whole number of clocks behind that place, and it is less than one behind the beginning of this window */
+runs:	addu	at, v0, rate
+	srl	ra, at, 9
+	lui	v1, 0x1062
+	ori	v1, v1, 0x4dd3			/* 2^35 / 125 */
+	multu	ra, v1
+	ori	v1, $0, E_CLOCK
 	sw	x, SAVED_X(sp)
-	subu	ra, limit, out
-	srl	ra, ra, 1
-	mfhi	v1
 	sw	at0, SAVED_AT(sp)
+	mfhi	ra
+	srl	ra, ra, 3
+	mul	ra, ra, v1
+	subu	to_next, at, ra
+	subu	to_next, to_next, v1
+	/* no more windows than there is room for: v1 + 1 */
+	lw	at, E_WINDOWS(ears)
+	subu	ra, limit, out
+	multu	v0, at
+	srl	ra, ra, 1
+	sw	at1, SAVED_AT + 4(sp)
+	sw	stop, SAVED_AT + 8(sp)
+	mfhi	v1
 	srl	v1, v1, 20
 	sltu	at, ra, v1
 	movn	v1, ra, at
 	mul	at, v1, rate
-	addu	last, last, rate
 	sll	v1, v1, 1
 	addu	final, out, v1
 	addu	last, last, at
 	sw	last, E_LAST(ears)
-	sw	at1, SAVED_AT + 4(sp)
-	sw	stop, SAVED_AT + 8(sp)
-	lw	at, E_GONE(ears)
-	lw	v0, E_DONE + 4(ears)
-	subu	v1, clocks, at
-	lw	most, E_MOST(ears)
-	sw	$0, E_GONE(ears)
 	lw	bits, E_NOISE(ears)
-	subu	v1, v1, most			/* the first window may have fewer clocks: as if the step was younger */
-	addu	done, v0, v1
+	lw	done, E_DONE + 4(ears)
+	lw	most, E_MOST(ears)
 	andi	at, bits, 1
-	move	part, v0
+	move	part, done
 	movn	part, $0, at
 	lw	period, E_RUNS + 4(ears)
 	lw	by, E_BY + 4(ears)
@@ -462,10 +499,9 @@ more:	multu	v0, at
 	lw	tap, E_TAP(ears)
 	lw	less, E_LESS(ears)
 	lw	usual, E_OVER(ears)
-	b	steps
 	mul	whole, level, most
 
-	.align	4
+	/* as in noise_runs_for() and window_begins() */
 fresh:	addu	to_next, to_next, less
 	bgez	to_next, shorter
 	move	sum, whole
@@ -503,42 +539,28 @@ counted:
 	mfhi	v0
 	curve	at, v0, E_OTHER_CURVE, v1, ra
 	addu	at, at, pulses
-	move	pulses, other
 	sh	at, 0(out)
 	bne	out, final, fresh
 	addiu	out, out, 2
 
+	lw	last, E_LAST(ears)
+	sw	done, E_DONE + 4(ears)
+	lw	rate, E_RATE(ears)			/* where done was */
+	lw	x, SAVED_X(sp)
 	lw	at0, SAVED_AT(sp)
+	addu	last, last, rate
 	lw	at1, SAVED_AT + 4(sp)
 	lw	stop, SAVED_AT + 8(sp)
-	lw	x, SAVED_X(sp)
-	lw	last, E_LAST(ears)
-	lw	limit, E_LIMIT(ears)
-	sw	done, E_DONE + 4(ears)
 	sw	bits, E_NOISE(ears)
 	sltu	v0, last, x
-	bnez	v0, 1f
-	sltu	v0, out, limit
-	beqz	v0, full
-	nop
-	b	back
-	sw	out, E_OUT(ears)
-	/* there was no room for more: the filter, and then the next window, as if it was under way */
-1:	sw	to_next, NEXT(sp)
+	beqz	v0, 1f
+	lw	limit, E_LIMIT(ears)
+	/* there was no room for more: the filter, and then on */
+	sw	last, E_LAST(ears)
 	lw	$25, E_FLUSH(ears)
 	jalr	$25
 	sw	out, E_OUT(ears)
-	lw	to_next, NEXT(sp)
-	lw	v0, E_LESS(ears)
-	lw	clocks, E_MOST(ears)
-	lw	share, E_OVER(ears)
-	addu	to_next, to_next, v0
-	bltz	to_next, 1f
-	ori	v0, $0, E_CLOCK
-	lw	share, E_OVER + 4(ears)
-	subu	to_next, to_next, v0
-	addiu	clocks, clocks, -1
-1:	lw	v0, E_PULSES(ears)
+	lw	v0, E_PULSES(ears)
 	lw	out, E_OUT(ears)
 	lw	limit, E_LIMIT(ears)
 	sll	v0, v0, 1
@@ -546,12 +568,15 @@ counted:
 	lh	pulses, E_PULSE_CURVE(v0)
 	lw	x, SAVED_X(sp)
 	lw	rate, E_RATE(ears)
-	mul	sum, level, clocks
-	lw	at, E_WINDOWS(ears)
-	move	other, pulses
 	subu	v0, x, last
-	b	more
+	b	runs
 	addiu	v0, v0, -1
+1:	sltu	v0, out, limit
+	beqz	v0, full
+	nop
+	sw	last, E_LAST(ears)
+	b	back
+	sw	out, E_OUT(ears)
 
 shorter:
 	lw	share, E_OVER + 4(ears)		/* a clock less than most: as if the step was younger by it */
