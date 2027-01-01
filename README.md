@@ -144,11 +144,12 @@ measured: milliseconds for one picture of the emulator alone, in 81 scenes of pl
 | Genesis, Master System, Game Gear, by the model | PicoDrive | Now |
 |---|--:|--:|
 | Mean of all scenes | 8.3 | 3.3 |
-| Slowest scene | 11.9 | 5.5 |
-| Slowest single picture | 16.0 | 7.9 |
+| Slowest scene | 11.9 | 5.4 |
+| Slowest single picture | 16.0 | 7.8 |
 
-For our Super NES emulator the console needed 0.87 of what this model says in the mean, and 0.51 to
-1.28 in single scenes.
+The same games from power on, with logos, titles and loading, 2,400 pictures of each: 6.6 with
+PicoDrive and 2.4 now in the mean, and the slowest picture now takes 9.0. For our Super NES emulator
+the console needed 0.87 of what this model says in the mean, and 0.51 to 1.28 in single scenes.
 
 ## Emulators
 
