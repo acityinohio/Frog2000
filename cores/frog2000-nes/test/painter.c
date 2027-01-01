@@ -150,14 +150,14 @@ static void plain_draw(void)				/* all runs; leaves them as they are */
 enum { ROM = 0x10000, RAM = 0x4000, REGIONS = 6 };
 static uint8_t rom[ROM], ram[RAM], tiles[(ROM + RAM) / 16 * 17];
 static struct {						/* how often, in percent, and how much */
-	unsigned scroll, far, jump, other_regions, split, map, maps_all, tile, tiles_many, colour, bank, sprite;
+	unsigned scroll, down, far, jump, other_regions, split, map, maps_all, tile, tiles_many, colour, bank, sprite;
 	unsigned sprites_all, sprites_n, tall, behind, cells, drawn, off, parts, calls, rest, blind, again, mask, still;
-	unsigned only_sprites, function, edge, pieces, tile_kinds, crowd, riot, again_v, none;
+	unsigned only_sprites, function, edge, pieces, tile_kinds, crowd, riot, again_v, none, leave, swap, answer, pairs;
 } f;
 typedef struct {
 	unsigned end, x, y;				/* y: 0-511, the lower map from 256 on */
 	int dx, dy;
-	unsigned kind, mask, ctrl, sprite_ctrl;
+	unsigned kind, other_kind, mask, ctrl, sprite_ctrl;
 	uint8_t chr[8], map[4];				/* numbers of pieces of 1 KiB */
 	uint8_t sprite_chr[8];
 	uint8_t pal[32];
@@ -174,8 +174,12 @@ static uint8_t *map_at(unsigned k)
 {
 	return k < 4 ? nes.vram + 1024 * k : k < 8 ? ram + 1024 * (k - 4) : rom + 1024 * (k - 8);
 }
-static const uint8_t *function_a(unsigned i) { return rom + 16 * (i * 7 % 64 * 2 + nes.ppu.oam[4 * i + 1] * 2); }
-static const uint8_t *function_b(unsigned i) { return ram + 16 * (i * 5 % 64 + nes.ppu.oam[4 * i + 1]); }
+static unsigned answer;					/* the board can change its mind */
+static const uint8_t *function_a(unsigned i)
+{
+	return rom + 16 * (i * 7 % 64 * 2 + nes.ppu.oam[4 * i + 1] * 2 + answer);
+}
+static const uint8_t *function_b(unsigned i) { return ram + 16 * (i * 5 % 64 + nes.ppu.oam[4 * i + 1] + answer); }
 
 static void a_tile(uint8_t *t)
 {
@@ -199,7 +203,9 @@ static void write_tile(unsigned at, uint8_t v)		/* as lines.c does it */
 		return;
 	ram[at] = v;
 	tiles_changed(ram + at);
-	lines_maps_written = 1;				/* a map may lie there */
+	for (unsigned i = 0; i < 4 * REGIONS; i++)		/* a map lies there */
+		if (regions[i / 4].map[i & 3] - 4u < 4)
+			lines_maps_written = 1;
 }
 static void write_map(unsigned at, uint8_t v)
 {
@@ -247,8 +253,9 @@ static void new_region(region_t *r)
 	r->x = below(512);
 	r->y = chance(90) ? below(240) + (chance(30) ? 256 : 0) : below(512);
 	r->dx = chance(f.scroll) ? (int)below(2 * f.far + 1) - (int)f.far : 0;
-	r->dy = chance(f.scroll / 3) ? (int)below(2 * f.far + 1) - (int)f.far : 0;
+	r->dy = chance(f.down) ? (int)below(2 * f.far + 1) - (int)f.far : 0;
 	r->kind = chance(f.cells) ? RUN_CELLS : chance(f.drawn) ? RUN_DRAWN : chance(f.off) ? RUN_COLOUR : RUN_TILES;
+	r->other_kind = RUN_DRAWN;
 	r->ctrl = rnd() & 0x10;
 	r->sprite_ctrl = (rnd() & 8) | (chance(f.tall) ? 0x20 : 0);
 	r->backdrop = rnd() & 63;
@@ -304,7 +311,7 @@ static void some_sprites(void)
 {
 	if (chance(f.sprite))
 		for (unsigned k = 1 + below(5); k; k--) {
-			uint8_t *o = nes.ppu.oam + 4 * below(64);
+			uint8_t *o = nes.ppu.oam + 4 * (chance(50) ? below(64) : below(f.sprites_n + 1) & 63);
 
 			if (chance(50))
 				new_sprite((unsigned)(o - nes.ppu.oam) / 4);
@@ -335,7 +342,7 @@ static void changes(bool middle)
 			}
 			if (chance(10)) {
 				r->dx = chance(f.scroll) ? (int)below(2 * f.far + 1) - (int)f.far : 0;
-				r->dy = chance(f.scroll / 3) ? (int)below(2 * f.far + 1) - (int)f.far : 0;
+				r->dy = chance(f.down) ? (int)below(2 * f.far + 1) - (int)f.far : 0;
 			}
 		}
 		if (chance(f.mask))
@@ -353,6 +360,8 @@ static void changes(bool middle)
 			new_banks(&other);
 			if (chance(50))
 				r->chr[below(8)] = other.chr[0];
+			else if (chance(40))
+				memcpy(r->sprite_chr, other.sprite_chr, 8);
 			else if (chance(50))
 				memcpy(r->chr, other.chr, 8), memcpy(r->sprite_chr, other.sprite_chr, 8);
 			else
@@ -360,7 +369,18 @@ static void changes(bool middle)
 		}
 		if (chance(f.bank) && chance(20))
 			r->sprite_ctrl = (rnd() & 8) | (chance(f.tall) ? 0x20 : 0);
+		if (chance(f.swap)) {
+			unsigned kind = r->kind;
+
+			r->kind = r->other_kind;
+			r->other_kind = kind;
+		}
 	}
+	if (chance(f.colour) && chance(20))		/* all with the same colours */
+		for (unsigned i = 1; i < regions_n; i++)
+			memcpy(regions[i].pal, regions->pal, 32);
+	if (chance(f.answer))
+		answer = below(500);
 	if (!middle && chance(f.other_regions))
 		new_regions();
 	if (chance(f.map))
@@ -418,7 +438,7 @@ static void fill_cells(run_t *r, const region_t *g)
 	const banks_t *b = &lines_banks[r->banks];
 
 	r->cells = c;
-	for (unsigned k = 0; k < (r->fine ? 34 : 33); k++) {	/* the tiles of the maps with banks of their own, or anything */
+	for (unsigned k = 0; k < (r->fine ? 34 : 33); k++) {	/* as the maps say, but each with its banks, or anything */
 		unsigned column = (r->v & 31) + k, y = r->v >> 5 & 31, t;
 		const uint8_t *map = b->map[(r->v >> 10 & 3) ^ (column >> 5 & 1)];
 
@@ -543,7 +563,7 @@ static bool picture(void)
 			r->colours = (uint8_t)note_colours(g->pal);
 			r->sprite_ctrl = (uint8_t)g->sprite_ctrl;
 			r->sprite_banks = (uint8_t)note_banks(g->sprite_chr, g->map);
-			r->sprites = line > 0 && !chance(f.none);
+			r->sprites = !chance(f.none);		/* there are none in line 0, but that is not to be seen */
 			r->backdrop = g->backdrop;
 			if (g->function)
 				r->sprite_pattern = f.function > 50 ? function_a : function_b;
@@ -564,6 +584,8 @@ static bool picture(void)
 				v = plain_down(v);
 			if (lines_n > RUNS - 20 || banks_n_ > BANK_SETS - 4 || colours_n_ > COLOUR_SETS - 2 || chance(f.calls)) {
 				good &= draw();
+				if (chance(f.leave))		/* all sprites go, below the lines where they were */
+					memset(nes.ppu.oam, 255, 256);
 				if (chance(70))
 					changes(true);
 			}
@@ -597,7 +619,7 @@ static void new_film(void)
 	static const uint8_t far[] = { 1, 2, 3, 4, 8, 9, 17, 60, 255 };
 
 	memset(&f, 0, sizeof(f));
-	f.scroll = often(100), f.far = far[below(sizeof(far))], f.jump = chance(20) ? often(30) : 0;
+	f.scroll = often(100), f.down = f.scroll / 3, f.far = far[below(sizeof(far))], f.jump = chance(20) ? often(30) : 0;
 	f.other_regions = often(15), f.split = often(70), f.pieces = often(20);
 	f.map = often(80), f.maps_all = often(10), f.tile = often(50), f.tiles_many = often(50);
 	f.colour = often(30), f.bank = often(20), f.mask = often(20), f.edge = often(60);
@@ -610,10 +632,21 @@ static void new_film(void)
 	if (chance(5)) {				/* more colours and banks than the painter has numbers */
 		f.riot = 10 + below(91), f.pieces = 30 + below(71), f.calls = chance(50) ? 0 : below(60);
 		f.tile = below(101);
-		f.still = f.cells = f.again = 0;
+		f.still = f.cells = f.again = 0, f.pairs = chance(50);
 	} else if (chance(4)) {				/* other tiles after every few lines */
 		f.calls = f.tile = 100, f.pieces = 80, f.riot = 1;
 		f.still = f.cells = f.again = f.bank = f.jump = f.scroll = 0;
+	} else if (chance(6)) {				/* sprites change below their lines, and the next picture goes up or down */
+		f.calls = f.rest = f.pieces = 50, f.sprite = 100, f.sprites_n = 1 + below(9), f.scroll = f.down = 100;
+		f.far = 1 + below(20), f.split = below(50);
+		f.jump = f.again = f.crowd = f.sprites_all = 0, f.leave = below(20);
+	} else if (chance(12)) {			/* only one thing changes, now and then */
+		unsigned *one[] = { &f.tile, &f.colour, &f.bank, &f.map, &f.sprite, &f.mask, &f.answer, &f.swap };
+
+		f.scroll = f.down = f.jump = f.other_regions = f.map = f.maps_all = f.tile = f.colour = f.bank = 0;
+		f.mask = f.sprite = f.sprites_all = f.still = f.blind = f.again = f.again_v = f.none = f.pieces = 0;
+		f.calls = f.rest = f.parts = 0, f.cells = chance(30) ? 30 : 0, f.function = chance(40) ? 1 + below(100) : 0;
+		*one[below(sizeof(one) / sizeof(*one))] = 40;
 	}
 }
 static void new_memory(bool game)
@@ -672,7 +705,7 @@ static bool at_most(unsigned long most, const char *what)
 static bool thrifty(void)
 {
 	region_t *r = regions;
-	unsigned split = 9 + below(200), low = split / 8 * 8 + 8;
+	unsigned split = 9 + below(200), low = split / 8 * 8 + 8, before;
 	bool good = true;
 
 	memset(&f, 0, sizeof(f));
@@ -700,11 +733,16 @@ static bool thrifty(void)
 	painter_loaded();
 	for (unsigned i = 0; i < 3; i++)
 		good &= picture();
+	before = P.picture;
 	good &= at_most(0, "the same picture");
+	if (P.picture != before && r->kind == RUN_TILES) {
+		puts("nobody saw that it is the same picture");		/* it costs time, but no dot tells it */
+		good = false;
+	}
 	r->pal[2] = 40, r->pal[15] = 41;
 	good &= at_most(0, "a colour that no tile has");
 	r->pal[5] = 42;
-	good &= at_most(224 * 256, "a colour");
+	good &= at_most(264 * 240, "a colour");
 	good &= at_most(0, "the same picture again");
 	write_map(below(960), (uint8_t)rnd());
 	good &= at_most(4 * 64, "another tile");			/* two maps may show it */
@@ -740,23 +778,95 @@ static bool thrifty(void)
 	regions_n = 1;
 	regions[0].end = 240;
 	good &= at_most(264 * 8, "it is gone");
+	/* the same in lines that stay while others below go on, so that nobody looks at them */
+	split = 9 + below(150);
+	regions_n = 2;
+	regions[1] = regions[0];
+	regions[0].end = 168;
+	step_y(&regions[1], 168);
+	for (unsigned i = 0; i < 3; i++) {
+		regions[1].x += 8;
+		good &= picture();
+	}
+	regions[3] = regions[1];
+	regions[1] = regions[2] = regions[0];
+	regions[0].end = split;
+	regions[1].end = split + 1;
+	regions[1].kind = RUN_DRAWN;
+	step_y(&regions[2], (int)split + 1);
+	regions_n = 4;
+	good &= at_most(264 * 8, "a line that is drawn already among lines that stay");
+	regions_n = 1;
+	regions[0].end = 240;
+	good &= picture();
+	/* two parts with the same colours get others, each some of its own, which were there before */
+	regions_n = 2;
+	regions[1] = regions[0];
+	regions[0].end = 120;
+	step_y(&regions[1], 120);
+	for (unsigned i = 0; i < 5; i++) {
+		regions[0].pal[1] = regions[0].pal[5] = regions[1].pal[1] = regions[1].pal[5] = 20;
+		if (i & 1)
+			regions[0].pal[1] = regions[1].pal[5] = 30;
+		good &= picture();
+	}
+	/* cells in the last lines get another colour, and nothing else changes */
+	regions_n = 2;
+	regions[1] = regions[0];
+	regions[0].kind = RUN_TILES;
+	regions[0].end = 200;
+	regions[1].kind = RUN_CELLS;
+	step_y(&regions[1], 200);
+	good &= picture() && picture();
+	for (unsigned i = 1; i < 16; i += 4)
+		regions[1].pal[i] ^= 1;
+	good &= picture();
+	regions_n = 1;
+	regions[0].end = 240;
+	good &= picture();
+	/* a sprite goes below its lines, and the next picture goes up or down */
+	for (unsigned i = 0; i < 4; i++) {
+		regions_n = 2;
+		regions[1] = regions[0];
+		regions[0].end = 60;
+		step_y(&regions[1], 60);
+		nes.ppu.oam[0] = (uint8_t)(24 + below(20)), nes.ppu.oam[3] = (uint8_t)below(248);
+		f.calls = f.leave = 100;
+		good &= picture();
+		f.calls = f.leave = 0;
+		regions_n = 1;
+		regions[0].end = 240;
+		step_y(regions, (int)below(61) - 30);
+		good &= picture();
+	}
 	/* the last lines are drawn already, and then they come with calls of their own */
 	regions_n = 2;
+	regions[1] = regions[0];
 	regions[0].end = split;
 	regions[1].end = 240;
+	regions[1].kind = RUN_DRAWN;
 	good &= picture() && picture();
 	f.calls = f.pieces = 100;
 	good &= picture() && picture();
+	/* now they are not, go another way, and come with a call of their own */
 	f.calls = f.pieces = 0;
+	good &= picture() && picture();
+	regions[1].kind = RUN_TILES;
+	regions[1].x += 1 + below(7);
+	f.calls = 100;
+	good &= picture();
+	f.calls = 0;
 	/* the last line that is to be seen is in parts, and then one of them comes with a call of its own */
 	regions[1] = regions[0];
 	regions[0].end = SHOWN_END - 1;
+	regions[1].end = 240;
 	step_y(&regions[1], SHOWN_END - 1);
 	regions[1].parts = true;
 	good &= picture() && picture();
 	f.rest = 100;
 	good &= picture() && picture();
 	f.rest = 0;
+	good &= at_most(264 * 8, "the last line in parts");
 	regions_n = 1;
 	regions[0].end = 240;
 	good &= picture();
@@ -774,9 +884,57 @@ static bool thrifty(void)
 	return good;
 }
 
+/* Banks have numbers, and these begin again at some time */
+static bool numbers_run_out(void)
+{
+	region_t *up = &regions[0], *low = &regions[1];
+	bool good = true;
+
+	memset(&f, 0, sizeof(f));
+	f.tile_kinds = 8;
+	new_memory(true);
+	regions_n = 2;
+	new_region(up);
+	new_region(low);
+	up->end = 100;
+	low->end = 240;
+	up->mask = low->mask = 0x1e;
+	painter_loaded();
+	/* the lower part stays until then, and when it gets a number that is its old one, it has changed, too */
+	for (unsigned i = 0; i < 40; i++) {
+		up->chr[0] = up->chr[4] = (uint8_t)(i + 1);
+		for (unsigned k = 0; P.banks_n == BANKS && k < 8; k++)
+			low->chr[k] ^= 1;
+		good &= picture();
+	}
+	/* One part now.  After a second picture with bank 0 it goes to bank 1, and what is known of that is wrong when
+	 * these are others.  Else the whole picture is another one, so that nobody asks what has changed */
+	regions_n = 1;
+	up->end = 240;
+	painter_loaded();
+	for (unsigned i = 0; i < 40; i++) {
+		bool first = P.banks_n == 1;
+
+		if (first) {				/* with another colour, so that it is not the same picture again */
+			up->pal[0] = up->pal[16] ^= 1;
+			good &= picture();
+		} else
+			up->x ^= 256;
+		for (unsigned k = 0; k < 8; k++)
+			if (!first || k % 4 != (i > 1))
+				up->chr[k] = (uint8_t)below(64);
+		good &= picture();
+	}
+	if (!good)
+		puts("numbers begin again, and something is taken for what had them before");
+	return good;
+}
+
 int main(int argc, char **argv)
 {
-	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 1000, from = argc > 2 ? (unsigned)atoi(argv[2]) : 0, wrong = 0;
+	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 1000, from = argc > 2 ? (unsigned)atoi(argv[2]) : 0;
+	unsigned wrong = 0;
+	unsigned most = getenv("LIMIT") ? 1 : 5;		/* test/mutants.sh: one is enough */
 
 	say = argc > 3;
 	for (unsigned i = 0; i < 512; i++)
@@ -784,12 +942,14 @@ int main(int argc, char **argv)
 	for (unsigned i = 0; i < 512 * 512; i++)		/* no colour may become another one by it */
 		if ((nes_rgb[i & 511] ^ nes_rgb[i >> 9]) == mark)
 			mark++, i = 0;
-	for (unsigned n = from; n < from + cases && wrong < 5; n++) {
+	for (unsigned n = from; n < from + cases && wrong < most; n++) {
 		unsigned pictures, p;
 
 		seed = (n + 1) * 2654435761u | 1;
 		for (unsigned i = 0; i < 4; i++)
 			rnd();
+		if (n == from && cases > 1 && !numbers_run_out())
+			wrong++;
 		if (n % 4 == 0 && !thrifty()) {
 			printf("case %u: too much is drawn\n", n);
 			wrong++;
@@ -798,6 +958,12 @@ int main(int argc, char **argv)
 		pictures = f.riot > 1 ? 60 + below(60) : 2 + below(39);
 		new_memory(true);
 		new_regions();
+		for (unsigned i = 0; f.pairs && i < 64; i += 2) {	/* one in front of the other, but behind the background */
+			uint8_t *o = nes.ppu.oam + 4 * i;
+
+			o[2] |= 0x20;
+			o[4] = o[0], o[6] = o[2] & 0xdf, o[7] = (uint8_t)(o[3] + below(4));
+		}
 		lines_maps_written = chance(50);
 		painter_loaded();
 		for (p = 0; p < pictures; p++) {

@@ -27,7 +27,7 @@
  * are left: those that lines.c has drawn, and those in several parts: draw_alone().
  *
  * Colours, banks and sets of sprites that are in use have numbers (look_of(), bank_of(), set_of()), so that one
- * comparison says whether they are the same.  If the numbers run out, everything is forgotten and drawn once.
+ * comparison says whether they are the same.  If those of banks run out, everything is forgotten and drawn once.
  *
  * Patterns are kept a second time (tiles_of()), with the two bits of each dot side by side: a row is 16 bits, dot 0 in
  * bits 14-15.  Four bits, two dots, are looked up at once.  lines.c says which bytes of patterns in RAM change; the
@@ -139,7 +139,6 @@ static struct {
 	uint32_t valid;			/* strips with this picture or a later one are still as they say.  NONE: no strip */
 	uint32_t kept_n;		/* runs of the last picture, those that are in kept[] from `runs' on */
 	uint32_t spoiled, call;
-	uint32_t made;			/* looks, banks and sets so far */
 	uint32_t was, is, other;	/* other_colours(): the last answer */
 	bool settled;			/* settle() was there in this picture */
 	int dx, dy, groups;		/* how the window moved since the last picture, in dots, lines and groups */
@@ -147,7 +146,8 @@ static struct {
 	bool compare;
 	uint32_t runs;			/* of this picture that are done: kept[] */
 	uint32_t next_line;
-	uint32_t looks_n, banks_n, sets_n, memos_n;	/* how many were made */
+	uint32_t looks_n, sets_n;	/* the last number that was given: next_number() */
+	uint32_t banks_n, memos_n;	/* how many were made */
 	uint32_t set;			/* the last one that was used */
 	uint32_t listed, list_of;		/* find_sprites(): how many, and with which call of painter_draw() */
 	uint32_t tall_until, mixed_until;	/* pictures: there may be sprites of 16 lines, of more than one set */
@@ -276,7 +276,6 @@ void painter_loaded(void)
 	P.changed_to = 0;
 	if (!P.line0)
 		P.line0 = area + SPARE / 2 * PITCH;
-	P.picture++;
 	forget();
 	last_n = 0;
 	P.next_line = 255;
@@ -306,6 +305,10 @@ static FAR void make_look(look_t *l, const uint32_t *key, uint32_t mask, uint32_
 		for (unsigned p = 0; p < 4; p++)
 			l->pairs[0][i][p] = l->colours[p << 2 | i >> 2] | (uint32_t)l->colours[p << 2 | (i & 3)] << 16;
 }
+/* Numbers of looks and sets: 1-255, and then they begin again.  Nothing that was drawn with the same number long ago is
+ * taken for the new one: each run asks for its number in each picture and gets one new number at most, and there are
+ * fewer than 255 runs from a run to the same one in the next picture */
+static inline uint32_t next_number(uint32_t n) { return n % 255 + 1; }
 static FAR look_t *other_look(const uint32_t *key, uint32_t mask)
 {
 	look_t *l;
@@ -313,18 +316,11 @@ static FAR look_t *other_look(const uint32_t *key, uint32_t mask)
 	for (l = looks; l < looks + LOOKS; l++)
 		if (l->serial && l->mask == mask && same(l->key, key, 4))
 			return l;
-	if (P.looks_n == 255) {
-		all_sprites();
-		for (l = looks; l < looks + LOOKS; l++)
-			l->serial = 0;
-		P.looks_n = 0;
-		forget();
-	}
-	l = &looks[++P.looks_n % LOOKS];
+	P.looks_n = next_number(P.looks_n);
+	l = &looks[P.looks_n % LOOKS];
 	if (l->call == P.call)				/* sprites that are not drawn yet need it */
 		all_sprites();
 	make_look(l, key, mask, P.looks_n);
-	P.made++;
 	P.was = 0;
 	return l;
 }
@@ -394,7 +390,6 @@ static FAR unsigned other_bank(const uint8_t *const *raw, const uint8_t *const *
 		forget();
 	}
 	b = &banks[P.banks_n++];
-	P.made++;
 	for (unsigned i = 0; i < 4; i++) {
 		b->raw[i] = raw[i];
 		b->map[i] = map[i];
@@ -1156,21 +1151,14 @@ static FAR set_t *other_set(const uint32_t *key, const uint8_t *const *chr, uint
 		if (s->serial && s->mode == mode && s->pattern == r->sprite_pattern && same(s->key, key, 4) &&
 				same_chr(s, chr, mode))
 			return s;
-	if (P.sets_n == 255) {
-		all_sprites();
-		for (s = sets; s < sets + SETS; s++)
-			s->serial = 0;
-		P.sets_n = 0;
-		forget();
-	}
-	s = &sets[++P.sets_n % SETS];
+	P.sets_n = next_number(P.sets_n);
+	s = &sets[P.sets_n % SETS];
 	if (s->used)
 		sprites_of(s);
 	memcpy(s->key, key, 16);
 	s->mode = mode;
 	s->pattern = r->sprite_pattern;
 	s->serial = P.sets_n;
-	P.made++;
 	for (i = 0; i < 16; i++)
 		s->colours[i] = rgb_of(((const uint8_t *)key)[i], r->mask);
 	for (i = 0; i < 8; i++) {
@@ -1243,6 +1231,22 @@ static FAR void new_tiles(void)
 
 static inline int down(unsigned y) { return (int)(y - (y >> 8) * 16); }	/* kept_t.y, but the maps have 240 lines */
 
+/* Notes of lines whose sprites have changed and that nobody drew again go with the window, too: a program can change
+ * sprites below the lines where they are, and above and below of the screen nothing is drawn, but a strip that is half
+ * to be seen can have an old sprite there */
+static APART void move_redo(int dy)
+{
+	uint32_t was[9];
+
+	memcpy(was, P.redo, sizeof(was));
+	memset(P.redo, 0, sizeof(P.redo));
+	for (unsigned line = 0; line < 256; line++) {
+		if (!was[line >> 5])
+			line |= 31;
+		else if (was[line >> 5] >> (line & 31) & 1 && line - (unsigned)dy < 256)
+			lines_set(P.redo, line - (unsigned)dy, 1);
+	}
+}
 static void move(int dx, int dy)
 {
 	int s = (int)P.shift + dx;
@@ -1255,6 +1259,8 @@ static void move(int dx, int dy)
 	P.column0 += (unsigned)s;
 	P.row0 += (unsigned)dy;
 	P.line0 += s * 8 + dy * PITCH;
+	if (dy)
+		move_redo(dy);
 	if (RARE(s <= -32 || s >= 32))
 		P.valid = NONE;
 	if (RARE(P.line0 < area || P.line0 > area + SPARE * PITCH)) {
@@ -1480,7 +1486,8 @@ static inline bool goes_on(const run_t *a, const run_t *b)
 		(a->banks == b->banks || same(&lines_banks[a->banks], &lines_banks[b->banks], sizeof(banks_t) / 4)) &&
 		(a->sprite_banks == b->sprite_banks ||
 			same(&lines_banks[a->sprite_banks], &lines_banks[b->sprite_banks], sizeof(banks_t) / 4)) &&
-		(a->colours == b->colours || same(&lines_colours[a->colours], &lines_colours[b->colours], sizeof(colours_t) / 4)));
+		(a->colours == b->colours ||
+			same(&lines_colours[a->colours], &lines_colours[b->colours], sizeof(colours_t) / 4)));
 }
 /* r is the first part of a line.  Has the line one colour all over?  Then the last part becomes the whole line, and is
  * the answer; else it is r.  A program that fills the maps while the picture is off makes many such lines: lines.c
@@ -1610,16 +1617,13 @@ static inline void only_sprites(void)
 	all_sprites();
 	memset(P.redo, 0, sizeof(P.redo));
 }
-/* Notes what same_picture() needs.  made: P.made when this picture began; if something was made, something may be
- * missing now */
-static inline void note_picture(uint32_t made)
+/* Notes what same_picture() needs */
+static inline void note_picture(void)
 {
 	last_t *l = last;
 	const kept_t *k = kept;
 
 	last_n = 0;
-	if (made != P.made)
-		return;
 	for (const run_t *r = lines_runs; r < lines_runs + lines_n; r++) {
 		if (RARE(alone(r)))
 			continue;
@@ -1639,7 +1643,6 @@ static inline void note_picture(uint32_t made)
 void painter_draw(void)
 {
 	unsigned first, end;
-	uint32_t made = P.made;
 	int dx = 0, dy = 0;
 
 	if (nes_blind)
@@ -1689,6 +1692,6 @@ void painter_draw(void)
 			m &= ~0u >> (31 - ((end - 1) & 31));
 		P.redo[w] &= ~m;
 	}
-	note_picture(made);
+	note_picture();
 	lines_n = 0;
 }
