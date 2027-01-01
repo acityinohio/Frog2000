@@ -27,9 +27,10 @@ try write-over-the-next-word-but-one cpu_mips.py "s/'sltiu at,at,%d' % (6 if sz 
 try write-by-the-long-way-is-not-counted cpu_mips.py "/^for sz in 'wbl':/,/^def back/s/'addiu t1,t1,1'/'addiu t1,t1,0'/"
 try branch-not-taken-is-quick cpu_mips.py "s/^piece('nt_w', 'addiu PC,PC,2', 'b next', '+' + clk(12))/piece('nt_w', 'addiu PC,PC,2', 'b next', '+' + clk(8))/"
 try bhi-looks-only-at-c cpu_mips.py "s/'HI': \['andi at,CF,1', 'bnez at,' + to, 'beqz NZ,' + to\]/'HI': ['andi at,CF,1', 'bnez at,' + to]/"
-try dbf-to-itself-one-round-more cpu_mips.py "s/^piece('dbf_self', 'addiu at,CY,69'/piece('dbf_self', 'addiu at,CY,70'/"
+try dbf-to-itself-one-round-more cpu_mips.py "s/^piece('dbf_self', 'addiu at,CY,139'/piece('dbf_self', 'addiu at,CY,140'/"
 try dbf-to-itself-over-the-end-of-the-counter cpu_mips.py "s/'sltu t0,t1,at', 'movn at,t1,t0',/'sltu t0,t1,at', 'movn at,at,t0',/"
-try dbf-ends-without-minus-1 cpu_mips.py "s/l + ':', 'sh t2,0(HA)', 'addiu PC,PC,2'/l + ':', 'addiu PC,PC,2'/"
+try dbf-ends-without-minus-1 cpu_mips.py "s/'beqz t1,' + l, '+sh t2,0(HA)'/'beqz t1,' + l, '+nop', 'sh t2,0(HA)'/"
+try dbf-at-its-end-does-not-read-the-target cpu_mips.py "s/'sltu at,at,SIZE', 'beqz at,step', '+li at,-2', 'beqz t1,'/'sltu at,at,SIZE', 'movz at,PC,t1', 'beqz at,step', '+li at,-2', 'beqz t1,'/"
 try call-over-the-next-words cpu_mips.py "s/'sltiu at,at,8', 'bnez at,undo', 'lw at,@WROTE/'sltiu at,at,0', 'bnez at,undo', 'lw at,@WROTE/"
 try rts-to-an-odd-address cpu_mips.py "/^piece('rts',/,/^piece/s/'andi at,t1,1', 'bnez at,step'/'andi at,t1,0', 'bnez at,step'/"
 try interrupts-on-and-one-waits cpu_mips.py "s/'andi t1,t0,0x700', 'sltu at,t1,t2'/'andi t1,t0,0', 'sltu at,zero,zero'/"
@@ -52,8 +53,9 @@ try next-words-are-not-given-back cpu_mips.py "s/      'sh t2,%d(REG)' % (NEXT +
 try step-one-word-further cpu_mips.py "s/^piece('step', 'addiu PC,PC,-2'/piece('step', 'addiu PC,PC,0'/"
 
 # the glue
-try stop-without-the-frame-interrupt-of-the-z80 cpu_mips.h '/^static uint32_t cpu_stop/,/^}/s/stop = md_past(t, stop) ? stop : t;/(void)t;/'
-try stop-without-an-interrupt-just-switched-on cpu_mips.h '/^static uint32_t cpu_stop/,/^}/s/if (!md_past(v->switched_at, stop))/if (0)/'
+try stop-without-an-interrupt-just-switched-on vdp.c '/^static SMALL uint32_t next_stop/,/^}/s/return v->switched_at;/return stop;/'
+try stop-with-more-stolen-than-a-line-has cpu_mips.h 's/(int32_t)p->net < MCLK_LINE/p->net < MCLK_LINE/'
+try interrupt-leaves-what-a-state-had-in-busy cpu_mips.h 's/^\tc->busy = M_NORMAL;/\t;/'
 try stop-without-the-end-of-a-dma cpu_mips.h 's/if ((p->near || !md_past(next, m->bus_end) || /if ((p->near || /'
 try stop-with-a-window-to-the-68000 cpu_mips.h 's/if ((p->near || !md_past(next, m->bus_end) || /if ((!md_past(next, m->bus_end) || /'
 try switched-interrupts-change-nothing cpu_mips.h 's/return ((v->reg\[1\] ^ p->reg1) & 0x28) | /return ((v->reg[1] ^ p->reg1) \& 0x08) | /'
@@ -94,5 +96,5 @@ try division-by-0-keeps-n cpu_mips.h '/^FAR void cpu_div0/,/^}/s/~(M_N | M_Z | M
 try next-words-are-not-compared cpu_mips.h 's/^\tif (next\[0\] != c->next\[0\] || next\[1\] != c->next\[1\]).*/\tif (0)/'
 
 # what helps it in the simple version
-try hb-stays-to-the-end-of-the-line vdp.c '/^uint32_t vdp_same/,/^}/s/at < set ? set : at < clear ? clear : MCLK_LINE/MCLK_LINE/'
-try other-bits-of-the-status-stay-too vdp.c '/^uint32_t vdp_same/,/^}/s/bits & ~0x8cu/bits \& ~0xffu/'
+try other-bits-of-the-status-stay-too vdp.c '/^SMALL uint32_t vdp_same/,/^}/s/bits & ~0x8cu/bits \& ~0xffu/'
+try hb-stays-to-the-end-of-the-line vdp.c '/^SMALL uint32_t vdp_same/,/^}/s/at < hb_set(w) ? hb_set(w) : at < hb_clear(w) ? hb_clear(w) : MCLK_LINE/MCLK_LINE/'

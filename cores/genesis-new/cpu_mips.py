@@ -71,7 +71,7 @@ VARS = ('lines net last due  stop seen known cy  pcb base size m2  plain rom ram
 OFF = {v.upper(): 4 * i for i, v in enumerate(VARS)}
 OFF['MAP'] = 4 * len(VARS)
 OFF['BAD'] = OFF['MAP'] + 4 * 32
-TABLE = OFF['BAD'] + 4 * 32
+TABLE = OFF['BAD'] + 4 * 128
 SR, NEXT, PCO = 72, 74, 68              # places in m68k_t: cpu_mips.h checks them
 CLK = 7
 
@@ -416,13 +416,14 @@ for c in COND[2:] + ['T']:
     piece('b' + c, branch(c, 'nt_b', ['sll t0,OP,22', 'b taken', '+sra t0,t0,24']))
     piece('w' + c, branch(c, 'nt_w', ['lh t0,0(PC)', 'b takenw', '+nop']))
 l = label()
-piece('dbf', HAA, 'lhu t1,0(HA)', 'lh t0,0(PC)', 'addiu t2,t1,-1', 'andi at,t0,1', 'bnez at,step', 'beqz t1,' + l,
-      '+li at,-2', 'beq t0,at,dbf_self', 'addu EA,PC,t0', 'subu at,EA,BASE', 'sltu at,at,SIZE', 'beqz at,step', '+nop',
-      'sh t2,0(HA)', clk(10), 'b next', '+move PC,EA',
-      l + ':', 'sh t2,0(HA)', 'addiu PC,PC,2', 'b next', '+' + clk(14))
-# it goes to itself: as many rounds as the counter has and as begin before something is due
-piece('dbf_self', 'addiu at,CY,69', 'li t2,70', 'divu zero,at,t2', 'mflo at', 'sltu t0,t1,at', 'movn at,t1,t0',
-      'subu t1,t1,at', 'sh t1,0(HA)',
+# when the counter runs out, the word there is read all the same, and that can be a chip: then C does it
+piece('dbf', HAA, 'lhu t1,0(HA)', 'lh t0,0(PC)', 'addiu t2,t1,-1', 'andi at,t0,1', 'bnez at,step', 'addu EA,PC,t0',
+      'subu at,EA,BASE', 'sltu at,at,SIZE', 'beqz at,step', '+li at,-2', 'beqz t1,' + l, '+sh t2,0(HA)',
+      'beq t0,at,dbf_self', '+' + clk(10), 'b next', '+move PC,EA',
+      l + ':', 'addiu PC,PC,2', 'b next', '+' + clk(14))
+# it goes to itself: as many rounds as the counter has and as begin before something is due.  One is off CY already
+piece('dbf_self', 'addiu at,CY,139', 'li t2,70', 'divu zero,at,t2', 'mflo at', 'sltu t0,t1,at', 'movn at,t1,t0',
+      'subu t1,t1,at', 'sh t1,0(HA)', 'addiu at,at,-1',
       'mul t2,at,t2', 'subu CY,CY,t2', 'b next', '+addiu PC,PC,-2')
 piece('dbT', 'addiu PC,PC,2', 'b next', '+' + clk(12))
 for c in COND[2:]:
@@ -715,7 +716,7 @@ piece('event', 'lw t0,@LINES(TAB)', 'lw t2,@DUE(TAB)', 'blez t0,leave', '+addiu 
       '+addu CY,CY,t1',
       'lw t1,@SEEN(TAB)', 'lw t2,@KNOWN(TAB)', 'subu t1,PC,t1', 'addiu t1,t1,16', 'sltiu t1,t1,33', 'bnez t1,again',
       '+sw PC,@SEEN(TAB)', 'subu t2,PC,t2', 'addiu t2,t2,16', 'sltiu t2,t2,33', 'beqz t2,next2', '+nop',
-      'again:', 'srl t1,PC,2', 'andi t1,t1,0x7c', 'addu t1,t1,TAB', 'lw t1,@BAD(t1)', 'srl t2,PC,4', 'beq t1,t2,next2',
+      'again:', 'srl t1,PC,2', 'andi t1,t1,0x1fc', 'addu t1,t1,TAB', 'lw t1,@BAD(t1)', 'srl t2,PC,4', 'beq t1,t2,next2',
       '+li t0,2', 'b leave', '+sw t0,@TODO(TAB)')
 piece('event_last', 'lw t1,@LAST(TAB)', 'lw t2,@STOP(TAB)', 'addu at,CY,t1', 'bgtz at,event_2', '+nop', 'b leave',
       '+nop')
@@ -928,7 +929,7 @@ def main():
     print('\n'.join(out))
     with open(sys.argv[1], 'w') as f:
         f.write('/* made by cpu_mips.py */\nstruct cpu_mips {\n\tuint32_t %s;\n' % ', '.join(VARS))
-        f.write('\tuint32_t map[32], bad[32];\n\tuint16_t table[65536][2];\n};\n')
+        f.write('\tuint32_t map[32], bad[128];\n\tuint16_t table[65536][2];\n};\n')
         f.write('enum { CPU_MIPS_SR = %d, CPU_MIPS_NEXT = %d, CPU_MIPS_PC = %d };\n' % (SR, NEXT, PCO))
     print('%d pieces, %d bytes' % (len(names_), 4 * sum(not s.endswith(':') for n in names_ for s in text_[n])),
           file=sys.stderr)
