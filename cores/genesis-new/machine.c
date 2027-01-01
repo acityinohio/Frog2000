@@ -507,7 +507,7 @@ static void genesis_turn(uint32_t *line_at)
 }
 void genesis_frame(void)
 {
-	uint32_t line_at = md.vdp.line_at;
+	uint32_t line_at = md.vdp.line_at, lines;
 
 	if (md_past(md.z80_clock, md.bus_end))	/* md.h: a clock that has passed must not get too old */
 		md.bus_end = md.z80_clock;
@@ -525,7 +525,8 @@ void genesis_frame(void)
 	sound_to(md.clock);
 	PICTURE(painter_finish());
 	/* what the Z80 took from the 68000 (3.16), a part for each line of the next picture */
-	md.stolen = (uint16_t)((md.detours * STOLEN + 131) / 262);
+	lines = cart.pal ? 313 : 262;
+	md.stolen = (uint16_t)((md.detours * STOLEN + lines / 2) / lines);
 	md.detours = 0;
 	/* what nobody asks for again: each instruction begins with new ones */
 	md.open_bus = md.cpu.ir = md.cpu.level = 0;

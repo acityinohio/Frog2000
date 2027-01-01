@@ -55,7 +55,7 @@ const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
 	return a >> 19 == in_banks >> 19 ? rom : NULL;
 }
 
-/* the picture chip: 262 lines, 224 shown.  The frame interrupt comes 40 clocks after line 224 begins */
+/* the picture chip: 262 lines (50 pictures a second: 313), 224 shown.  The frame interrupt comes 40 clocks after line 224 begins */
 static uint16_t vdp_word;		/* what it reads */
 static uint32_t vdp_wait;		/* so much an access takes longer */
 static uint32_t vdp_dma;		/* a write to port 4 is a DMA of so many clocks */
@@ -76,7 +76,7 @@ void vdp_to(uint32_t clock)
 	vdp_last = clock;
 	while (md_past(clock, md.vdp.line_at + MCLK_LINE)) {
 		md.vdp.line_at += MCLK_LINE;
-		md.vdp.line = (uint16_t)((md.vdp.line + 1) % 262);
+		md.vdp.line = (uint16_t)((md.vdp.line + 1) % (cart.pal ? 313 : 262));
 		md.vdp.event = 0;
 		if (md.vdp.line == 224)
 			md.vdp.frame_done = 1;
@@ -901,13 +901,17 @@ static void stolen(void)
 {
 	static const struct { uint16_t to; int what; unsigned price; } place[] = {
 		{ 0x8000, CART_W, 77 }, { 0xffff, CART_W, 77 }, { 0x7f11, PSG_W, 77 }, { 0x7f00, VDP_W, 77 },
-		{ 0x4000, FM_W, 0 },
+		{ 0x4000, FM_W, 0 }, { 0x8000, CART_W, 77 },			/* the last with 50 pictures a second */
 	};
 	static md_t slices;
 	uint32_t before, rest, asked;
 
-	for (unsigned i = 0; i < 5; i++) {
+	for (unsigned i = 0; i < 6; i++) {
+		const unsigned lines = i == 5 ? 313 : 262;
+
 		start();
+		cart.pal = i == 5;
+		md_power();
 		org(0x500);
 		W(0x5287, 0x60fc);						/* addq.l #1,d7: 8; bra.s: 10 */
 		P(0x4ef9, 0, 0x0500);						/* jmp 500.l */
@@ -925,13 +929,15 @@ static void stolen(void)
 		md_frame();
 		md_trace = NULL;
 		check("the Z80 did that", calls > 2000 && calls < CALLS && call[9].what == place[i].what, 1);
-		rest = md.clock - before - 262 * 56 - md.cpu.d[7] * 18 * 7;	/* a picture less 1.9 and the work */
-		check("11 clocks for each access of the picture before", rest + 131 + 126 - asked * place[i].price < 2 * (131 + 126), 1);
-		check("once in a line", place[i].price ? jumps >= 260 && jumps <= 262 : !jumps, 1);
+		rest = md.clock - before - lines * 56 - md.cpu.d[7] * 18 * 7;	/* a picture less 1.9 and the work */
+		check("11 clocks for each access of the picture before",
+			rest + lines / 2 + 126 - asked * place[i].price < 2 * (lines / 2 + 126), 1);
+		check("once in a line", place[i].price ? jumps >= lines - 2 && jumps <= lines : !jumps, 1);
 		if (place[i].price)			/* behind the first instruction that ends in it */
 			check("at its start", jump_from[0] >= MCLK_LINE - 70 && jump_from[1] < MCLK_LINE, 1);
 		check("the picture chip hears of it at once", untold, 0);
 	}
+	cart.pal = 0;
 	/* md_fine changes when the Z80 runs, not what comes out: md.h */
 	for (unsigned fine = 0; fine < 2; fine++) {
 		start();

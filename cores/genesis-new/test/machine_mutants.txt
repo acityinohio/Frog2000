@@ -101,6 +101,7 @@ try z80-not-in-each-line-behind-a-bank machine.c '/^static int near_window/,/^}/
 try z80-in-each-line-with-a-bank machine.c '/^static int near_window/,/^}/s/return a >= cart.plain .*/return a >= cart.plain;/'
 try near-window-one-bank-late machine.c 's/return a >= cart.plain &&/return a > cart.plain \&\&/'
 try fine-is-not-fine machine.c 's/if (md_fine)/if (0)/'
+try z80-steals-more-at-50-pictures machine.c 's/lines = cart.pal ? 313 : 262;/lines = 262;/'
 try z80-steals-nothing machine.c 's/STOLEN = 11 \* MCLK_68K/STOLEN = 0/'
 try z80-steals-eight-clocks machine.c 's/STOLEN = 11 \* MCLK_68K/STOLEN = 8 * MCLK_68K/'
 try z80-steals-in-half-of-the-lines machine.c 's/md.clock += LOST + md.stolen;/md.clock += LOST + (md.vdp.line \& 1 ? md.stolen : 0);/'
