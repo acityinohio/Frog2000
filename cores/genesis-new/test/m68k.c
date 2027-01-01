@@ -827,6 +827,16 @@ static void direct(void)
 	     "w5:003fee=0000 "
 	     "r5:00000c=0000 r5:00000e=2030 r6:002030=4e71 n2 r6:002032=4e71", 34 + 50);
 
+	BEGIN(0x2000, 0x7001, 0x4e71);			/* and no operation word, also not that of the instruction before */
+	level = 0;
+	step("MOVEQ before it", "r6:001004=4e71", 4);
+	level = 4;
+	step("the same behind an instruction",
+	     "n6 w5:003ffe=1002 n4 a4 n4 w5:003ffa=2000 w5:003ffc=0000 r5:000070=0000 r5:000072=21c1 "
+	     "n4 w5:003ff8=0070 w5:003ff4=2400 w5:003ff6=0000 w5:003ff2=0000 w5:003ff0=21c1 w5:003fec=001e "
+	     "w5:003fee=0000 "
+	     "r5:00000c=0000 r5:00000e=2030 r6:002030=4e71 n2 r6:002032=4e71", 34 + 50);
+
 	/* A trace is group 1 (UM table 6-3), so I/N = 1 as well. */
 	BEGIN(0xa000, 0x4e71);
 	poke16(0x26, 0x2091);

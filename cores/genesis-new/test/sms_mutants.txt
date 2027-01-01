@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 #
-# sms_mutants.txt: small mistakes in copies of ../sms.c, ../vdp4.c and ../picture4.c.  sms.c has to find each of them: it
-# must return 1 with it.  One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  A command that changes nothing
-# is a fault of the list.
+# sms_mutants.txt: small mistakes in copies of ../sms.c, ../vdp4.c and ../picture4.c.  sms.c has to find each of them:
+# it must return 1 with it, with painter4.c or with picture4.c.  Those in painter4.c are in painter4_mutants.txt.  One a
+# line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  A command that changes nothing is a fault of the list.
 
 # the ports of the picture chip
 try first-byte-waits-for-the-second vdp4.c '/^static void command/,/^}/s/^\t\tmd.vdp.addr = (md.vdp.addr & 0x3f00) | v;/\t\tmd.vdp.latch = v;/'
@@ -18,7 +18,7 @@ try registers-up-to-15 vdp4.c 's/(v & 15) <= 10/(v \& 15) <= 15/'
 try registers-with-bits-5-and-4 vdp4.c 's/code == REGISTER && (v & 15) <= 10/code == REGISTER \&\& (v \& 63) <= 10/'
 try game-gear-colour-at-once vdp4.c '/^static void data/,/^}/{s/^\t\tmd.vdp.latch = v;/\t\t{ md.vdp.latch = v; md.vdp.cram[at >> 1 \& 31] = v; }/}'
 try game-gear-bytes-swapped vdp4.c 's/else if (at & 1)/else if (!(at \& 1))/'
-try colour-address-of-6-bits vdp4.c 's/cram\[at & 31\]/cram[at \& 63]/'
+try colour-address-of-6-bits vdp4.c 's/colour(at & 31, v & 0x3f)/colour(at \& 63, v \& 0x3f)/'
 
 # counters
 try jump-one-line-late-60 vdp4.c 's/0xda/0xdb/'
@@ -58,9 +58,12 @@ try first-line-at-once vdp4.c '/^static void line_0/,/^}/s/clock + LEFT_EDGE/clo
 try clocks-as-numbers vdp4.c 's/while (md_past(clock, v->next))/while (clock >= v->next)/'
 try height-with-the-size-of-the-sprites vdp4.c 's/(reg\[1\] & 0x18) == 0x10/(reg[1] \& 0x1a) == 0x10/'
 try state-loses-240-lines vdp4.c 's/ && v->lines != 240)/)/'
-try state-with-one-line-too-many vdp4.c 's/v->line >= all_lines()/v->line > all_lines()/'
-try state-with-a-line-in-an-hour vdp4.c 's/ || v->next - v->line_at > MCLK_LINE//'
-try state-with-another-clock vdp4.c 's/ || md.clock - v->line_at > 1u << 24//'
+try state-with-one-line-too-many vdp4.c 's/v->line >= (start ? all_lines()/v->line > (start ? all_lines()/'
+try state-with-a-line-below-the-picture vdp4.c 's/v->line >= (start ? all_lines() : v->lines)/v->line >= all_lines()/'
+try state-with-an-event-that-is-none vdp4.c 's/v->event > AT_LEFT_EDGE || //'
+try state-with-a-line-in-an-hour vdp4.c 's/ || v->next - v->line_at != next//'
+try state-with-another-clock vdp4.c 's/md.clock - v->line_at >= next)/0)/'
+try state-with-something-that-should-have-been vdp4.c 's/md.clock - v->line_at >= next)/md.clock - v->line_at > next)/'
 try spoiled-state-believed vdp4.c '/^void vdp4_loaded/,/^}/s/md.vdp.lines = 192;/;/'
 
 # mode 4
@@ -101,7 +104,7 @@ try game-gear-with-fixed-colours picture4.c 's/^\t\tif (cart.machine == GAME_GEA
 try work-memory-of-4-kb sms.c 's/zram\[a & 0x1fff\]/zram[a \& 0xfff]/'
 try work-memory-one-byte-late sms.c 's/a >= 0xc000/a > 0xc000/'
 try port-3e-by-address-3e-only sms.c '/^static void port_write/,/^}/s/} else {/} else if (port == 0x3e) {/'
-try sound-not-brought-up sms.c '/^\tcase 1:$/,/break/s/sound_to(md.clock);/;/'
+try sound-not-brought-up sms.c 's/^\t\tsound_psg(v, md.clock);/\t\tsound_psg(v, 0);/'
 try game-gear-pads-everywhere sms.c '/port >> 1 != 0xc0 >> 1/,/return 0xff/d'
 try game-gear-shows-3f sms.c 's/port < 6 ? gear_read/port < 8 ? gear_read/'
 try game-gear-second-pad sms.c 's/who == 1 && cart.machine == GAME_GEAR/0/'

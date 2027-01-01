@@ -99,6 +99,7 @@ try sum-cut-behind-the-adding fm.c 's/v = sum(c, wire\[3\], 5);/v = sum(c, wire[
 try dac-without-the-middle fm.c 's/(FM.dac - 0x80) \* 2/FM.dac/'
 try left-and-right-exchanged fm.c 's/sides & 0x80)/sides \& 0x04)/;s/sides & 0x40)/sides \& 0x80)/;s/sides & 0x04)/sides \& 0x40)/'
 try off-after-a-reset fm.c 's/\.sides = 0xc0;/.sides = 0;/'
+try sample-at-the-bottom-after-a-reset fm.c 's/^\tFM.dac = 0x80;.*//'
 
 # found only by the second chip of the test, in the middle of any program
 try lfo-volume-before-the-turning-over fm.c 's/^\tunsigned a = is_turned(o) ? (SSG_END - o->level) & SILENT : o->level;/\tunsigned a = is_turned(o) ? (SSG_END - o->level - (o->reg[FM_DR] \& 0x80 ? am : 0)) \& SILENT : o->level + (o->reg[FM_DR] \& 0x80 ? am : 0);/;s/^\tif (o->reg\[FM_DR\] & 0x80)$/\tif (0)/'
@@ -109,3 +110,17 @@ try lfo-speed-waits-for-the-next-turn fm.c 's/++FM.lfo_count >= samples\[FM.lfo 
 try csm-in-channel-6-too fm.c 's/(n == 2 && FM.csm/(n % 3 == 2 \&\& FM.csm/'
 try timer-b-start-sets-the-sixteenth fm.c 's/^\t\tFM.b_count = FM.b;$/\t\tFM.b_count = FM.b, FM.sixteenth = 0;/'
 try step-of-the-sample-before fm.c 's/^\t\tc->op\[i\].phase = (c->op\[i\].phase + step\[i\]) & 0xfffff;//;s/^\t\tstep\[i\] = phase_step(o, pitch, c->sides & 7);/&\n\t\to->phase = (o->phase + step[i]) \& 0xfffff;/'
+
+# how long reads stay the same
+try same-forgets-timer-a fm.c 's/if ((FM.mode & 5) == 5 && !(FM.flags & 1))/if (0)/'
+try same-forgets-timer-b fm.c 's/if ((FM.mode & 10) == 10 && !(FM.flags & 2) && k < n)/if (0)/'
+try same-one-sample-late fm.c 's/n = 0x400u - FM.a_count;/n = 0x401u - FM.a_count;/'
+try same-b-without-its-sixteenths fm.c 's/k = 16u - FM.sixteenth +/k = 16u +/'
+try same-forgets-busy fm.c 's/return !md_past(now, FM.busy) \&\& md_past(until, FM.busy) ? FM.busy : until;/return until;/'
+try same-stops-for-a-flag-that-is-up fm.c 's/(FM.mode & 5) == 5 \&\& !(FM.flags & 1)/(FM.mode \& 5) == 5/'
+
+# what the fast Z80 knows of the status without asking
+try known-a-number-clears-a-flag fm.c 's/^\t\tFM.address = \(.*\);$/&\n\t\tFM.flags \&= v == 0x2a ? 2 : 3;/'
+try known-another-register-moves-timer-a fm.c 's/^\t\tc->sides = v;$/&\n\t\tFM.a_count ^= 1;/'
+try known-timers-in-both-halves fm.c 's/^\t\tif (!half)$/\t\tif (!half || r - 0x24 < 4)/'
+try known-busy-from-the-sample fm.c 's/^\tFM.busy = now + BUSY;/\tFM.busy = now - (now - md.sound_clock) % 7 + BUSY;/'

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 #
-# m68k_mutants.txt: small mistakes in a copy of ../m68k.h, one in a line, in the form of cores/frog2000-snes/test/mutants.sh:
-# try NAME FILE SED-COMMAND.  A shell script that defines try() can read this file with ".": it copies m68k.h and
-# test/m68k.c, runs sed -i on the copy, sees that the file has changed, builds test/m68k.c and runs it.  It must return
-# something else than 0 (one mistake makes it recurse until it crashes, which counts as found as well).
+# m68k_mutants.txt: small mistakes in a copy of ../m68k.h, one in a line, in the form of
+# cores/frog2000-snes/test/mutants.sh: try NAME FILE SED-COMMAND.  A shell script that defines try() can read this file
+# with ".": it copies m68k.h and test/m68k.c, runs sed -i on the copy, sees that the file has changed, builds
+# test/m68k.c and runs it.  It must return something else than 0 (one mistake makes it recurse until it crashes, which
+# counts as found as well).
 #
 # int trace stop reset: what comes between two instructions.  exc fault: frames, vectors, privilege, address errors.
 # op: which operation words exist.  bus: order of the cycles and the queue.  clk: clocks.  flag val: results.
@@ -24,6 +25,7 @@ try int-before-a-trace m68k.h 's/^\tif (c->trace) {$/\tif (c->trace \&\& BUS_LEV
 try int-counts-as-an-instruction m68k.h '/BUS_LEVEL();$/,/^}/s/c->busy = M_GROUP1;/;/'
 try int-within-a-refused-instruction m68k.h 's/level > (c->sr >> 8 \& 7) || fresh/(level > (c->sr >> 8 \& 7) || fresh) \&\& c->next[0] != 0x4afc/'
 try int-level-remembered-only-when-taken m68k.h 's/^\tc->level = (uint8_t)level;$/\tif (level)\n&/'
+try int-with-the-operation-word-before-it m68k.h 's/^\t\tc->ir = 0;$/\t\t;/'
 try int-changes-the-carry m68k.h 's/(c->sr \& ~0x700) | level << 8/(c->sr \& ~0x701) | level << 8/'
 try trace-by-the-t-bit-after-the-instruction m68k.h 's/^\tif (c->trace) {$/\tif (c->sr \& M_T) {/'
 try trace-of-what-was-refused m68k.h '/^static void m_refuse/,/^}/s/c->trace = 0;/;/'

@@ -1159,6 +1159,51 @@ static void status(void)
 	done("busy and status (99)");
 }
 
+/* what the fast Z80 (z80_mips.py) knows of the status without asking: a write of an address changes nothing; one of
+ * data makes it busy for exactly 1344 clocks from its own clock; only the registers 24-27 touch the flags or the time
+ * until which they stay (fm_same, asked once more with the clock that came out if that is only the end of busy) */
+static void known_reads(void)
+{
+	static const uint8_t timers[4] = { 0x5a, 0x02, 0xc4, 0x3f };
+	unsigned r = 7, address = 0x100, all = 1, later = 1;
+
+	start();
+	for (unsigned i = 0; i < 4; i++)
+		w(0, 0x24 + i, timers[i]);
+	for (unsigned i = 0; i < 60000; i++) {
+		uint32_t now = md.sound_clock + i % MCLK_FM, free = md.fm.busy, until = fm_same(now), end;
+		unsigned port, v, was = fm_read(0, now) & 3;
+
+		if (!md_past(now, free) && until == free)
+			until = fm_same(until);
+		r = r * 1103515245 + 12345;
+		port = r >> 16 & 3;
+		v = r >> 18 & 0xff;
+		if (!(port & 1)) {
+			v = r >> 26 & 3 ? v : 0x20 | (v & 15);
+			address = port << 7 | v;
+		} else if (address - 0x24 < 4) {
+			v = address == 0x27 ? v | 5 : v;	/* timer A goes on */
+		}
+		fm_write(port, (uint8_t)v, now);
+		if (port & 1)
+			free = now + 1344;
+		all &= md.fm.busy == free || (md_past(now, md.fm.busy) && md_past(now, free));
+		if (!(port & 1) || address - 0x24 >= 4) {
+			all &= fm_read(0, now) == ((md_past(now, free) ? 0 : 0x80) | was);
+			end = fm_same(now);
+			if (!md_past(now, free) && end == free)
+				end = fm_same(end);
+			later &= end == until;
+		}
+		if (r >> 28 == 0)
+			run(1 + (r >> 8 & 7));
+	}
+	check("the status after any write", all, 1);
+	check("until when the flags stay", later, 1);
+	done("what the fast Z80 knows of the status");
+}
+
 static void way_out(void)
 {
 	start();
@@ -1242,6 +1287,10 @@ static void way_out(void)
 	pitch(0, 4, 1000);
 	run(20);
 	check("L and R are on after a reset", out[0] && out[0] == out[1], 1);
+	start();
+	w(0, 0x2b, 0x80);
+	run(1);
+	check("no click when samples begin after a reset", out[0], 0);
 	done("way out, sample channel (80-83, 126, 129)");
 }
 
@@ -1473,6 +1522,7 @@ static void two_write(unsigned port, uint8_t v)
 static void two_power(void)
 {
 	memset(&two, 0, sizeof(two));
+	two.reg[0][0x2a] = 0x80;						/* (O13) */
 	for (unsigned c = 0; c < 24; c++) {
 		two.reg[c / 12][0xb4 + c / 4 % 3] = 0xc0;			/* open (O13) */
 		TWO(c / 4, c % 4)->level = 0x3ff;
@@ -1609,6 +1659,45 @@ static void any_program(void)
 	done("any program: bounds, states");
 }
 
+/* fm_same(): until then each read gives the same, and then another one */
+static void same_reads(void)
+{
+	unsigned r = 1;
+
+	start();
+	for (unsigned i = 0; i < 3000; i++) {
+		uint32_t now, until, far;
+		unsigned was, all = 1;
+
+		r = r * 1103515245 + 12345;
+		w(0, 0x24, 0xe0 | (r >> 16 & 31));
+		w(0, 0x26, 0xfc | (r >> 21 & 3));
+		w(0, 0x27, r >> 24 & 63);
+		run(r >> 8 & 63);
+		if (r >> 14 & 1)
+			w(0, 0x40, 0);
+		now = md.sound_clock + (r >> 4) % MCLK_FM;
+		was = fm_read(0, now);
+		until = fm_same(now);
+		far = until - now;
+		check("it is still to come", far - 1 < 0x8000 * MCLK_FM, 1);
+		if (far > 200 * MCLK_FM)
+			far = 200 * MCLK_FM;
+		while (md.sound_clock + MCLK_FM - now < far) {
+			all &= fm_read(0, md.sound_clock + MCLK_FM - 1) == was;
+			run(1);
+		}
+		all &= fm_read(0, now + far - 1) == was;
+		check("the same until then", all, 1);
+		if (now + far != until)
+			continue;
+		if (md.sound_clock + MCLK_FM == until)
+			run(1);
+		check("and another one then", fm_read(0, until) != was, 1);
+	}
+	done("how long reads stay the same");
+}
+
 int main(void)
 {
 	formulas();
@@ -1623,6 +1712,8 @@ int main(void)
 	third_channel();
 	timer_rules();
 	status();
+	same_reads();
+	known_reads();
 	way_out();
 	second_chip();
 	any_program();

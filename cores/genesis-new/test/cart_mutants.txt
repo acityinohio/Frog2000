@@ -95,6 +95,7 @@ try lock-on-extra-rom-never cart.c 's/cart.size == 0x340000 \&\& i >= 2 ? 6/0 ? 
 
 # Master System and Game Gear
 try small-registers-with-48-kb cart.c 's/if (cart.size <= 0xc000)/if (cart.size <= 0x8000)/'
+try small-never-a-battery cart.c 's/^\t\t\tif (p\[i\] == 0x32 \&\& p\[i + 1\] == 0xfc \&\& p\[i + 2\] == 0xff).*/\t\t\tif (0)/'
 try small-digit-5-is-overseas cart.c 's/ \&\& head\[15\] >> 4 != 5//'
 try small-without-a-head-overseas cart.c 's/: cart.machine == GAME_GEAR;/: 1;/'
 try first-chip-in-the-game-gear cart.c 's/first_chip = cart.machine == MASTER_SYSTEM \&\& /first_chip = /'
@@ -112,11 +113,21 @@ try msx-windows-in-order cart.c 's/show(a < 2 ? a + 4 : a, v);/show(a + 2, v);/'
 try janggun-8-kib-reverses cart.c 's/^\t\t\tshow(a >> 13, v \& 0x3f);/&\n\t\tif (a == 0xa000) b->mirrored = 0;/'
 try janggun-three-addresses-do cart.c 's/if (at4000 \&\& at6000 \&\& at8000 \&\& ata000)/if (at8000 \&\& at6000)/'
 
+# cart_piece()
+try piece-with-the-battery-memory cart.c '/^const uint16_t \*cart_piece/,/^}/s/ && memory_on())$/ \&\& 0)/'
+try piece-beside-the-battery-memory cart.c '/^const uint16_t \*cart_piece/,/^}/s/cart.sram_from < a + PIECE && //'
+try piece-without-its-hole cart.c '/^const uint16_t \*cart_piece/,/^}/s/\*hole = wires\[cart.wires\].read;/;/'
+try piece-with-a-hole-that-is-off cart.c '/^const uint16_t \*cart_piece/,/^}/s/ == piece && memory_on())/ == piece)/'
+try piece-with-the-pads cart.c '/^const uint16_t \*cart_piece/,/^}/s/ || (cart.jcart && piece == 7)//'
+try piece-smaller-than-512-kib cart.c '/^const uint16_t \*cart_piece/,/^}/s/ || (cart.mask & (PIECE - 1)) != PIECE - 1//'
+try piece-where-nobody-is cart.c '/^const uint16_t \*cart_piece/,/^}/s/at == NOTHING ? NULL : //'
+
 # the interface
 try colours-even libretro.c 's/cart.machine != GENESIS ? step \* 17/1 ? step * 17/'
 try colours-of-the-genesis-for-all libretro.c 's/cart.machine != GENESIS ? step \* 17/0 ? step * 17/'
 try colours-rounded-down libretro.c 's/(v \* full + 127) \/ 255/v * full \/ 255/'
-try colours-red-is-blue libretro.c 's/red\[c \& 15\] | green\[c >> 4 \& 15\] | blue\[c >> 8 \& 15\]/red[c >> 8 \& 15] | green[c >> 4 \& 15] | blue[c \& 15]/'
+try colours-red-is-blue libretro.c 's/\[0\]\[c \& 15\] | md_rgb\[1\]\[c >> 4 \& 15\] | md_rgb\[2\]\[c >> 8 \& 15\]/[0][c >> 8 \& 15] | md_rgb[1][c >> 4 \& 15] | md_rgb[2][c \& 15]/'
+try picture-without-its-last-dots libretro.c 's/x < md_width; x++/x < md_width - 1u; x++/'
 try interface-always-60-pictures libretro.c 's/cart.pal ? 313.0 : 262.0/262.0/'
 try interface-sound-one-rate libretro.c 's/i->timing.sample_rate = clock/i->timing.sample_rate = MCLK_NTSC/'
 try interface-a-dot-in-a-folder libretro.c 's/strrchr(g->path/strchr(g->path/'
@@ -127,6 +138,7 @@ try interface-says-nothing libretro.c 's/^\t\tenvironment(RETRO_ENVIRONMENT_SET_
 try interface-memory-for-all libretro.c 's/return cart.battery ? md.sram : NULL;/return md.sram;/'
 try state-without-the-save-memory libretro.c 's/offsetof(md_t, sram) + cart.sram_size/offsetof(md_t, sram)/'
 try state-of-any-version libretro.c 's/ || h.version != STATE_VERSION//'
+try picture-of-the-game-before libretro.c 's/^\tmemset(md_picture, 0, sizeof(md_picture));/\t;/'
 try state-of-any-game libretro.c 's/ || h.game != game//'
 try state-of-any-length libretro.c 's/ || n < h.size || / || /'
 try state-not-looked-at libretro.c 's/ || !md_fits((const uint8_t \*)from + sizeof(h))//'

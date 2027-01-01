@@ -8,7 +8,7 @@
  *   -t   a line for each instruction of the first processor in these frames: address, registers, line and clock in it
  *   -z   the same for the Z80 of the Genesis
  *   -m   writes a sum of each memory for each frame: frame, work memory, picture memory, memory of the Z80, colours,
- *        VSRAM, registers of the picture chip, sound
+ *        VSRAM, registers of the picture chip, sound, picture
  *   -w   writes the sound to a file: a WAV with two channels
  *   -p   writes the last picture as a PPM file
  *   -v   writes all pictures: width and height as 16 bits, then the dots as in md_picture
@@ -47,13 +47,21 @@ static void line_68k(void)
 		printf(" %08x", c->a[i]);
 	printf(" sr%04x v%03u h%04u\n", c->sr, md.vdp.line, clock_in_line(md.clock));
 }
-static uint32_t sum(const void *from, size_t n)		/* FNV-1a */
+static uint32_t sum_on(uint32_t h, const void *from, size_t n)		/* FNV-1a */
 {
 	const uint8_t *p = from;
-	uint32_t h = 2166136261u;
 
 	while (n--)
 		h = (h ^ *p++) * 16777619u;
+	return h;
+}
+static uint32_t sum(const void *from, size_t n) { return sum_on(2166136261u, from, n); }
+static uint32_t sum_of_picture(void)			/* what is beside it counts for nobody */
+{
+	uint32_t h = 2166136261u;
+
+	for (unsigned y = 0; y < md_lines; y++)
+		h = sum_on(h, md_picture[y], md_width * sizeof(**md_picture));
 	return h;
 }
 static void word(FILE *f, unsigned v, int n)
@@ -92,6 +100,8 @@ static unsigned machine_of(const char *name)		/* what the name of the file says 
 	return dot && !strcasecmp(dot, ".gg") ? GAME_GEAR : GENESIS;
 }
 
+uint16_t md_rgb[3][16];			/* md_picture keeps its plain steps */
+
 enum { BUTTONS_MOST = 4096, OUTS_MOST = 4096 };
 int main(int n, char **v)
 {
@@ -108,6 +118,8 @@ int main(int n, char **v)
 		fprintf(stderr, "run GAME [options], see the top of run.c\n");
 		return 2;
 	}
+	for (unsigned i = 0; i < 48; i++)
+		md_rgb[i / 16][i % 16] = (uint16_t)(i % 16 << i / 16 * 4);
 	for (int i = 2; i + 1 < n; i += 2) {
 		const char *a = v[i + 1];
 
@@ -167,7 +179,7 @@ int main(int n, char **v)
 		}
 		fclose(f);
 		memcpy(&md, copy, k);
-		cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
+		md_loaded();
 		free(copy);
 	}
 	if (wav)
@@ -192,7 +204,7 @@ int main(int n, char **v)
 				return 1;
 			}
 			memcpy(&md, copy, k);
-			cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
+			md_loaded();
 			free(copy);
 		}
 		for (unsigned k = 0; k < outs; k++)
@@ -206,7 +218,7 @@ int main(int n, char **v)
 				sum(md.vram, sizeof(md.vram)), sum(md.zram, sizeof(md.zram)),
 				sum(md.vdp.cram, sizeof(md.vdp.cram)), sum(md.vdp.vsram, sizeof(md.vdp.vsram)),
 				sum(md.vdp.reg, sizeof(md.vdp.reg)), sum(md_sound, md_sounds * sizeof(*md_sound)),
-				sum(md_picture, sizeof(md_picture)));
+				sum_of_picture());
 		if (wav)
 			fwrite(md_sound, sizeof(*md_sound), md_sounds, wav);
 		samples += md_sounds;

@@ -15,6 +15,9 @@
  * knock whenever the sound stops for a menu.  What is taken away follows the sound with 1/1024 for each sample: that
  * cuts below 8 Hz, which nobody hears.
  *
+ * One side.  The console that this core is for has one loudspeaker, so both sides are added here, where the sum costs
+ * one instruction and not two of everything behind it.  md_sound has it twice, as the player asks for it.
+ *
  * What the descriptions leave open, and how it is done here:
  * - Writes take effect at the start of the sample in which they come, or for the PSG up to one step later.
  * - The filters of the consoles (they differ from one to the next) are left out.
@@ -30,51 +33,76 @@ enum { UNIT = 48, STEP = MCLK_PSG / UNIT, SAMPLE = MCLK_FM / UNIT, SMALL = 2, FO
 int16_t md_sound[SOUND_MOST][2];
 unsigned md_sounds;
 
-/* the PSG for the sample that starts at md.sound_clock.  md.psg_clock is where the last step ends: here or up to 192
- * clocks behind it */
-static void psg_sample(int32_t out[2])
+/* the PSG for the sample that starts at md.sound_clock, both sides together.  md.psg_clock is where the last step ends:
+ * here or up to 192 clocks behind it */
+static int32_t steps_of_psg(unsigned n)
+{
+	int32_t sum[2] = { 0, 0 };
+
+	psg_steps(n, sum);
+	return sum[0] + sum[1];
+}
+static int32_t psg_sample(void)
 {
 	int32_t begun = (int32_t)(md.psg_clock - md.sound_clock) / UNIT;
 	int32_t steps = (SAMPLE - begun) / STEP, rest = (SAMPLE - begun) % STEP;
-	int32_t whole[2] = { 0, 0 };
+	int32_t sum = md.psg.now * begun;	/* the rest of the one that has begun in the sample before */
 
-	out[0] = md.psg.now[0] * begun;		/* the rest of the one that has begun in the sample before */
-	out[1] = md.psg.now[1] * begun;
-	psg_steps((unsigned)steps, whole);
+	sum += steps_of_psg((unsigned)steps) * STEP;
 	md.psg_clock += (uint32_t)steps * MCLK_PSG;
 	if (rest) {				/* and one that goes on into the next */
-		md.psg.now[0] = md.psg.now[1] = 0;
-		psg_steps(1, md.psg.now);
+		md.psg.now = steps_of_psg(1);
 		md.psg_clock += MCLK_PSG;
 	}
-	for (unsigned s = 0; s < 2; s++)
-		out[s] = (out[s] + whole[s] * STEP + md.psg.now[s] * rest) / SAMPLE;
+	return (sum + md.psg.now * rest) / SAMPLE;
 }
 
 static void sample(void)
 {
-	int32_t fm[2] = { 0, 0 }, psg[2];
+	int32_t fm[2] = { 0, 0 }, v = psg_sample();
 
-	psg_sample(psg);
 	if (cart.machine == GENESIS)
 		fm_sample(fm);
+	else
+		v *= SMALL;
 	md.sound_clock += MCLK_FM;
-	for (unsigned s = 0; s < 2; s++) {
-		int32_t v = fm[s] + psg[s] * (cart.machine == GENESIS ? 1 : SMALL);
-
-		v -= md.psg.steady[s] >> FOLLOW;
-		md.psg.steady[s] += v;
-		if (md_sounds < SOUND_MOST)	/* nobody took them: the new ones are lost */
-			md_sound[md_sounds][s] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
-	}
-	if (md_sounds < SOUND_MOST)
+	v = (v + fm[0] + fm[1]) >> 1;
+	v -= md.psg.steady >> FOLLOW;
+	md.psg.steady += v;
+	if (md_sounds < SOUND_MOST) {		/* else nobody took them, and the new ones are lost */
+		v = v < -32768 ? -32768 : v > 32767 ? 32767 : v;
+		md_sound[md_sounds][0] = md_sound[md_sounds][1] = (int16_t)v;
 		md_sounds++;
+	}
 }
 
 void sound_to(uint32_t clock)
 {
 	while ((int32_t)(clock - md.sound_clock) >= MCLK_FM)
 		sample();
+}
+
+/* what is written counts from the sample that has begun, and the FM chip is read as it was at its start */
+void sound_fm(unsigned port, uint8_t v, uint32_t now)
+{
+	sound_to(now);
+	fm_write(port, v, now);
+}
+uint8_t sound_fm_read(unsigned port, uint32_t now)
+{
+	sound_to(now);
+	return fm_read(port, now);
+}
+uint32_t sound_fm_same(uint32_t now) { return fm_same(now); }
+void sound_fm_reset(uint32_t now)
+{
+	sound_to(now);
+	fm_power();
+}
+void sound_psg(uint8_t v, uint32_t now)
+{
+	sound_to(now);
+	psg_write(v);
 }
 
 void sound_power(void)

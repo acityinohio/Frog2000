@@ -1,9 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/present.sh [PART ...]: this core beside the present one, part by part: sound, vdp, picture, machine, cart, sms; all of
-# them if none is given.  The present core is only run, as a black box, and is no judge: each script says which differences
-# are known and which fact speaks for this core.  Some minutes.  Returns 1 if there is a difference that nobody explained.
+# test/present.sh [PART ...]: this core beside the present one, part by part: sound, vdp, picture, machine, cart, sms;
+# all of them if none is given.  The present core is only run, as a black box, and is no judge: each script says which
+# differences are known and which fact speaks for this core.  Some minutes.  Returns 1 if there is a difference that
+# nobody explained.
 #
 #   WORK=DIR      where the programs lie that are built here; build/genesis-new if it is not given
 #   PRESENT=FILE  tools/pr-run.c with the present core.  If it is not given: $WORK/present, which is built from
