@@ -132,6 +132,7 @@ static struct {
 	uint32_t next_line;
 	uint32_t looks_n, banks_n, sets_n, memos_n;	/* how many were made */
 	uint32_t set;			/* the last one that was used */
+	uint32_t listed, list_of;		/* find_sprites(): how many, and with which call of painter_draw() */
 	uint32_t tall_until, mixed_until;	/* pictures: there may be sprites of 16 lines, of more than one set */
 	uint32_t epoch;
 	uint32_t changed_from, changed_to;	/* words of changed[] */
@@ -606,7 +607,7 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 	s = &strips[slot];
 
 	shape = R.shape | y << 16 | end << 20;
-	fresh = s->picture < R.valid || (s->shape ^ shape) & 0xfffff || s->shape < shape || (s->place ^ place) & 0xc0;
+	fresh = s->picture < R.valid || (s->shape ^ shape) & 0xfffff || (s->shape >> 20 & 15) < end || (s->place ^ place) & 0xc0;
 	g = R.news;
 	if (RARE(fresh)) {
 		g = R.groups;
@@ -635,7 +636,7 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 			g |= R.edge;
 	}
 	if (fresh || s->place >> 24 != R.set || R.always || g & s->over.all || lines_get(P.redo, line) & ((1u << n) - 1)) {
-		g |= s->over.all & R.groups;
+		g |= s->over.all & R.groups;		/* the background where sprites were */
 		s->over.all = 0;
 		if (R.set) {
 			((any_t *)(strip_of + line))->w = ((any_t *)(strip_of + line + 4))->w = slot * 0x01010101u;
@@ -769,6 +770,35 @@ static void other_sprites(uint32_t rows, int dx, int dy)
 
 static inline uint32_t there(uint32_t w) { w = (w | w >> 1) & 0x5555; return w | w << 1; }	/* dots that are not 0 */
 
+/* The two tiles of the background behind 8 dots from x on, and their palettes.  The answer: the first of these dots is this one of the
+ * first tile */
+static APART unsigned behind(const strip_t *s, unsigned x, const half_t *tile[2], unsigned palette[2])
+{
+	unsigned fine = (P.shift - SHIFT(s)) & 7, at = x + fine, place = (COLUMN(s) - (P.shift < fine) + (at >> 3)) & 63;
+
+	job.strip = s;
+	job.banks = KIND(s) == K_CELLS ? (const uint8_t *const *)cart.tiles : banks[s->how >> 16 & 255].tiles;
+	job.cells = KIND(s) == K_CELLS ? cells_then[s - strips] : NULL;
+	tile[0] = tile[1] = tile_at(&job, place, &palette[0]);
+	palette[1] = palette[0];
+	if (at & 7 && at >> 3 < 32)				/* else the other one is not to be seen */
+		tile[1] = tile_at(&job, (place + 1) & 63, &palette[1]);
+	return at & 7;
+}
+/* Has the background any dot there that is not 0?  Mostly not, and then a sprite behind it is as good as one before it */
+static APART bool hides(const strip_t *s, unsigned x)
+{
+	const half_t *tile[2];
+	unsigned palette[2];
+	const word_t *a, *b;
+
+	if (KIND(s) == K_PLAIN)
+		return false;
+	behind(s, x, tile, palette);
+	a = (const word_t *)tile[0];
+	b = (const word_t *)tile[1];
+	return a[0] | a[1] | a[2] | a[3] | b[0] | b[1] | b[2] | b[3];
+}
 /* Eight rows of a sprite that lies behind the background: it is seen where the background has dots of value 0.  Where the background
  * has others, they come back (under), because this sprite hides those that come after it and are drawn already */
 static APART void paint_behind(unsigned line, unsigned x, const half_t *tile, const uint16_t *colours, uint32_t rows, uint32_t keep,
@@ -784,11 +814,12 @@ static APART void paint_behind(unsigned line, unsigned x, const half_t *tile, co
 		front[r] = (uint16_t)(way & 0x40 && w ? turned(w) : w);
 	}
 	while (left) {
-		unsigned r = (unsigned)__builtin_ctz(left), end, fine, at, place, p, q, turn;
+		unsigned r = (unsigned)__builtin_ctz(left), end, p[2], turn;
 		const strip_t *s = &strips[strip_of[line + r]];
 		const uint16_t *c = looks[(s->how >> 24) % LOOKS].colours;
-		const half_t *a, *b;
+		const half_t *t[2];
 		uint32_t seen = 0xffff, mine, any = 0;
+		int first = (int)line - (int)TOP(s);		/* the row of the strip that has row 0 of the sprite */
 
 		end = BOTTOM(s) - line;
 		if (end > 8)
@@ -797,23 +828,11 @@ static APART void paint_behind(unsigned line, unsigned x, const half_t *tile, co
 		left &= ~0u << end;
 		if (KIND(s) == K_PLAIN)
 			continue;
-		fine = (P.shift - SHIFT(s)) & 7;
-		at = x + fine;
-		place = (COLUMN(s) - (P.shift < fine) + (at >> 3)) & 63;
-		job.strip = s;
-		job.banks = KIND(s) == K_CELLS ? (const uint8_t *const *)cart.tiles : banks[s->how >> 16 & 255].tiles;
-		job.cells = KIND(s) == K_CELLS ? cells_then[s - strips] : NULL;
-		a = b = tile_at(&job, place, &p);
-		q = p;
-		turn = 2 * (at & 7);
-		if (turn && at >> 3 < 32)			/* else the other one is not to be seen */
-			b = tile_at(&job, (place + 1) & 63, &q);
+		turn = 2 * behind(s, x, t, p);
 		if (CLIP(s) && x < 8)
 			seen >>= 2 * (8 - x);
-		a += (int)line - (int)TOP(s);
-		b += (int)line - (int)TOP(s);
 		for (; r < end; r++) {
-			uint32_t w = ((uint32_t)a[r] << turn | b[r] >> (16 - turn)) & seen, f = front[r];
+			uint32_t w = ((uint32_t)t[0][first + (int)r] << turn | t[1][first + (int)r] >> (16 - turn)) & seen, f = front[r];
 
 			back[r] = (uint16_t)(w & there(f));
 			any |= back[r];
@@ -821,27 +840,28 @@ static APART void paint_behind(unsigned line, unsigned x, const half_t *tile, co
 		}
 		if (!under || !any)
 			continue;
-		if (p == q) {
-			paint_sprite(to, back, c + 4 * p, mine, 0xffff, 0);
+		if (p[0] == p[1]) {
+			paint_sprite(to, back, c + 4 * p[0], mine, 0xffff, 0);
 		} else {
-			paint_sprite(to, back, c + 4 * p, mine, 0xffffu << turn & 0xffff, 0);
-			paint_sprite(to, back, c + 4 * q, mine, 0xffffu >> (16 - turn), 0);
+			paint_sprite(to, back, c + 4 * p[0], mine, 0xffffu << turn & 0xffff, 0);
+			paint_sprite(to, back, c + 4 * p[1], mine, 0xffffu >> (16 - turn), 0);
 		}
 	}
 	paint_sprite(to, front, colours, rows, 0xffff, 0);
 }
 
-static void sprites_of(set_t *set)
+/* All sprites that have a line on the screen: which of their lines are among the first eight of a line?  height: 8 or 16 */
+static struct { uint16_t rows; uint8_t i, spare; } list[64];
+static APART void find_sprites(unsigned height)
 {
 	static uint32_t count[68];		/* a byte for each line: 78 and so many sprites.  80: there are eight already */
-	static struct { uint16_t rows; uint8_t i; } list[64];
-	unsigned n = 0, tall = set->mode & 0x20, height = tall ? 16 : 8;
+	unsigned n = 0;
 
 	for (unsigned i = 0; i < 68; i += 4)
 		count[i] = count[i + 1] = count[i + 2] = count[i + 3] = 0x78787878;
 	for (unsigned i = 0; i < 64; i++) {
 		unsigned y = nes.ppu.oam[4 * i] + 1u;
-		uint32_t rows, full = 0;
+		uint32_t full = 0;
 
 		if (y >= SHOWN_END)
 			continue;
@@ -853,19 +873,30 @@ static void sprites_of(set_t *set)
 			if (RARE(h))
 				full |= ((h >> 7) * 0x10204080u >> 28) << k;
 		}
-		rows = lines_get(set->lines, y) & ~(~0u << height) & ~full;
-		if (rows) {
-			list[n].i = (uint8_t)i;
-			list[n++].rows = (uint16_t)rows;
-		}
+		list[n].i = (uint8_t)i;
+		list[n++].rows = (uint16_t)(~(~0u << height) & ~full);
 	}
+	P.listed = n;
+	P.list_of = P.call << 5 | height;
+}
+
+static void sprites_of(set_t *set)
+{
+	unsigned tall = set->mode & 0x20, height = tall ? 16 : 8, n;
+
+	if (P.list_of != (P.call << 5 | height))
+		find_sprites(height);
+	n = P.listed;
 	while (n--) {
 		const uint8_t *o = nes.ppu.oam + 4 * list[n].i;
 		unsigned y = o[0] + 1u, x = o[3], tile = o[1], way = o[2], table = set->mode >> 1 & 4, a, b;
-		uint32_t rows = list[n].rows, keep = 0xffff, r = rows, under = 0;
+		uint32_t rows = list[n].rows & lines_get(set->lines, y), keep = 0xffff, r = rows, under = 0;
+		bool hidden = false;			/* some of it may be behind the background */
 		const uint16_t *colours = set->colours + (way & 3) * 4;
 		const uint8_t *t;
 
+		if (!rows)
+			continue;
 		if (tall) {
 			table = tile << 2 & 4;
 			tile &= 0xfe;
@@ -886,6 +917,8 @@ static void sprites_of(set_t *set)
 			strip_t *s = &strips[strip_of[y + (unsigned)__builtin_ctz(r)]];
 			unsigned i = (a + COLUMN(s)) & 63, j = (b + COLUMN(s)) & 63;
 
+			if (way & 0x20)
+				hidden |= hides(s, x);
 			under |= (s->over.half[i >> 5] >> (i & 31) | s->over.half[j >> 5] >> (j & 31)) & 1;
 			s->over.half[i >> 5] |= 1u << (i & 31);
 			s->over.half[j >> 5] |= 1u << (j & 31);
@@ -898,7 +931,7 @@ static void sprites_of(set_t *set)
 
 			if (!(rows & 255))
 				;
-			else if (way & 0x20)
+			else if (hidden)
 				paint_behind(y, x, from, colours, rows & 255, keep, way, under);
 			else
 				paint_sprite(P.line0 + y * PITCH + P.shift + x, from, colours, rows & 255, keep, way);
