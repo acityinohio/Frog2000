@@ -449,6 +449,9 @@ int md_fits(const void *state)
 			return 0;
 	if (fm.lfo_step > 127 || fm.address > 0x1ff)
 		return 0;
+	/* sound_fast.c: it divides by the turns of the timers */
+	if (fm.a > 0x3ff || fm.b > 0xff)
+		return 0;
 	if (cart.machine == GENESIS && !(near(z80_clock, clock) && near(bus_end, clock)))
 		return 0;
 	/* sound.c: the PSG is less than a step ahead of the sound */

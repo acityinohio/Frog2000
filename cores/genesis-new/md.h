@@ -295,7 +295,20 @@ void sound_power(void);
 void sound_fm(unsigned port, uint8_t v, uint32_t now);	/* the FM chip: 0 address, 1 data, 2 address of the upper half, 3 data */
 uint8_t sound_fm_read(unsigned port, uint32_t now);
 uint32_t sound_fm_same(uint32_t now);		/* reads give the same as now until this clock (which is not one of them), if
-						 * nobody writes; behind sound_fm_read(..., now) */
+						 * nobody writes; behind sound_fm_read(..., now).  With the clock that came out it
+						 * can be asked once more: if that was only the end of "busy", it says until when
+						 * the flags of the timers stay, else the same again */
+/* Both at once, for the Z80 in assembly, which keeps what comes out.  A sound side can leave it out: z80_mips.h has
+ * one that asks the two above.  What it builds on: a write of data makes the chip busy for 32 * 6 clocks of the 68000
+ * from its own clock on, and leaves the flags alone if it is not to $24-$27; a write of an address does nothing to
+ * the status */
+typedef struct {
+	uint32_t most;				/* the caller sets it: "until" is not to be later */
+	uint32_t until;				/* so long the flags stay; with 4 added to port also "busy" */
+	uint32_t busy;				/* the chip is busy before this clock */
+	uint32_t flags;				/* the status without "busy" */
+} fm_ask_t;
+uint8_t sound_fm_ask(unsigned port, uint32_t now, fm_ask_t *k);	/* the status */
 void sound_psg(uint8_t v, uint32_t now);
 void sound_fm_reset(uint32_t now);
 void sound_to(uint32_t clock);			/* md_sound is there up to a clock */

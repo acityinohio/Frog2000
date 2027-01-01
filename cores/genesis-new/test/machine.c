@@ -1240,6 +1240,8 @@ static void fits(void)
 	BAD(fm.pitch3[2], 0x4000);
 	BAD(fm.lfo_step, 128);
 	BAD(fm.address, 0x200);
+	BAD(fm.a, 0x400);
+	BAD(fm.b, 0x100);
 	BAD(z80_clock, md.clock - 0x40000000);
 	BAD(bus_end, md.clock + 0x40000000);
 	BAD(sound_clock, md.clock + 0x40000000);

@@ -93,6 +93,7 @@ try picture-does-not-end machine.c 's/^\tmd.vdp.frame_done = 0;/\t;/'
 try sound-is-left-behind machine.c '/^void genesis_frame/,/^}/s/sound_to(md.clock);/;/'
 try end-of-dma-gets-old machine.c 's/md.bus_end = md.z80_clock;/;/'
 try states-of-any-bank machine.c 's/if (z80_bank > 0x1ff)/if (z80_bank > 0x3ff)/'
+try states-of-any-timer machine.c 's/ || fm.b > 0xff)/)/'
 try states-of-any-pitch machine.c 's/channel\[i\].pitch > 0x3fff/channel[i].pitch > 0xffff/'
 
 # the ports
