@@ -1036,11 +1036,12 @@ static void poll(void)
 		0xc0000c, 0xa04000, 0xa04000, 0xa04002, 0xa11100, 0xa10003, 0xc00010,
 	};
 	static const uint8_t bits[] = { 0, 1, 1, 2, 2, 2, 3, 3, 3, 5, 6, 7, 7, 7, 8, 9 },
-	compare[] = { 2, 3, 4, 5, 6, 6, 7, 7, 12, 13, 14, 15 }, signs[] = { 0xff, 0, 0x7f, 0x80 };
-	const unsigned kinds = below(9), kind = kinds > 6 ? 2 : kinds;		/* CMP has many conditions */
-	const uint32_t a = kind == 2 && once_in(2) ? 0xc00008 : chips[below(sizeof(chips) / sizeof(*chips))];
+	compare[] = { 2, 3, 4, 5, 6, 6, 7, 7, 12, 13, 14, 15 };
+	const unsigned kinds = below(11), kind = kinds > 6 ? 2 : kinds;		/* CMP has many conditions */
+	const int sign = kinds > 8;			/* until the sign of the V counter changes */
+	const uint32_t a = sign || (kind == 2 && once_in(2)) ? 0xc00008 : chips[below(sizeof(chips) / sizeof(*chips))];
 	const unsigned n = below(6), m = (n + many(1, 5)) % 6, r = below(6), way = below(3),
-	size = a & 1 || once_in(3) ? 1 : 2;
+	size = a & 1 || (!sign && once_in(3)) ? 1 : 2;
 	const unsigned ea = way == 0 ? 0x10 | r : way == 1 ? 0x28 | r : 0x39, d = (once_in(2) ? 0 : 8) + 2 * below(4);
 	unsigned bit = bits[below(sizeof(bits))], condition = once_in(2) ? NE : EQ;
 	uint32_t top, over = 0;
@@ -1050,9 +1051,7 @@ static void poll(void)
 		word(0x1100);
 	}
 	lea(r, (once_in(3) ? 0xff000000 : 0) | (way == 1 ? a - d : a));
-	/* for CMP often a line where the V counter changes its sign */
-	word_long(0x203c | n << 9, kind != 2 ? once_in(2) ? below(256) : any() : once_in(3) ? below(0x10000) :
-		  (uint32_t)signs[below(4)] << 8 | below(256));
+	word_long(0x203c | n << 9, sign ? 0 - below(2) : once_in(2) ? below(256) : kind == 2 ? below(0x10000) : any());
 	moveq(m, (int)bit + (once_in(4) ? 32 : 0));
 	if (once_in(3))
 		over = jump_on(once_in(2) ? T : many(2, 15));
@@ -1069,7 +1068,7 @@ static void poll(void)
 		word((size == 2 ? 0x4a40 : 0x4a00) | ea);
 	} else if (kind == 2) {				/* CMP */
 		word((size == 2 ? 0xb040 : 0xb000) | n << 9 | ea);
-		condition = compare[below(sizeof(compare))];
+		condition = sign ? many(12, 15) : compare[below(sizeof(compare))];
 	} else {					/* MOVE */
 		word((size == 2 ? 0x3000 : 0x1000) | n << 9 | ea);
 	}
