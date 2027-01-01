@@ -10,7 +10,7 @@
 # test/cpu_mips.sh build OUT [DIR]    only builds the test as the program OUT, with the fast one of DIR
 #
 # Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.  JOBS=N: so many
-# processes.  SEED=N: other programs.
+# processes.  SEED=N: other programs.  SHORT=1: an eighth of it, as test/run.sh wants it.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
@@ -77,12 +77,14 @@ if [ "${1:-}" = mutants ]; then
 fi
 others "$HERE"; mkdir "$T/d"; fast "$HERE" "$T/d" "$T/test"
 bad=0 s=${SEED:-1} log=$T/log
+if [ "${SHORT:-}" ]; then four=0 eight=0 loops=4096 edges=2048 soups=160
+else four="0 1 2 3" eight="0 1 2 3 4 5 6 7" loops=8192 edges=4096 soups=320; fi
 {
-	for i in 0 1 2 3; do echo "words 1024 $((s + i))"; done
-	for i in 0 1 2 3; do echo "loops 8192 $((s + i))"; done
-	for i in 0 1 2 3 4 5 6 7; do echo "programs 160 $((s + i))"; done
-	for i in 0 1 2 3; do echo "edges 4096 $((s + i))"; done
-	for i in 0 1 2 3; do echo "soups 320 $((s + i))"; done
+	for i in $four; do echo "words 1024 $((s + i))"; done
+	for i in $four; do echo "loops $loops $((s + i))"; done
+	for i in $eight; do echo "programs 160 $((s + i))"; done
+	for i in $four; do echo "edges $edges $((s + i))"; done
+	for i in $four; do echo "soups $soups $((s + i))"; done
 	if [ -n "${1:-}" ]; then
 		mkdir "$T/m68000"; python3 "$HERE/test/m68k.py" "$1" "$T/m68000" > /dev/null
 		find "$T/m68000" -type f | sort | xargs -n 16 echo lists
