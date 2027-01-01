@@ -36,7 +36,7 @@ Phases (--phase, default all but "old"):
   ui      launcher -> player for the zipped big ROM of every system (first
           frame screenshot, pause menu, quit), then ten launcher <-> player
           cycles alternating the 32 MiB GBA and 8 MiB GBC zips, and the SD
-          fallback of a path core (the debug-only file
+          fallback of the path core, gpSP (the debug-only file
           /system/frog2000-test-rom-sd): extracted to /system/cache/rom,
           removed at exit.
   tap     a 60 ms tap on a button while the launcher inflates a zipped .smd
@@ -50,17 +50,17 @@ Phases (--phase, default all but "old"):
           Then every other core behind the same wrapper (memhog leaves one
           free block of the order the real player's execve needs):
           Frog2000's Super NES core with a 2 MiB ROM (its own copy fails)
-          and with a 4 MiB ROM (the player's ROM buffer fails), gpSP (its
-          JIT cache fails), PicoDrive (its 4 MiB ROM buffer fails): exit 5
+          and with a 4 MiB ROM (the player's ROM buffer fails), the Genesis
+          core with the same two, gpSP (its JIT cache fails): exit 5
           and the toast, never "The emulator crashed"; the Super NES core
           with a 512 KiB ROM needs no block of 4 MiB and must run; QuickNES
           with a 1 MiB ROM runs or ends with exit 5, never crashes.
   exec    a background hog (memhog "bg") holds every free block of order
-          >= 11 (8 MiB): the launcher does not start PicoDrive's player,
+          >= 10 (4 MiB): the launcher does not start the Genesis player,
           whose image needs one (frog_mem_exec_prepare), and shows the
           toast instead of "The emulator crashed"; once the hog is gone the
           game starts.  The same in the bench: the player job and the
-          headless PicoDrive job are status=nomem, a QuickNES job (1 MiB
+          headless Genesis job are status=nomem, a QuickNES job (1 MiB
           ROM) still runs.
   hold    memhog "hold12" leaves exactly one free 16 MiB block (and the
           smaller ones): the 8 MiB GBC ROM, plain and zipped, loads only if
@@ -137,8 +137,9 @@ GAME_OF = {"gbc/big4m": "ucity", "gbc/big8m": "ucity", "snes/big4m": "gothicvani
            "genesis/big5m": "miniplanets", "genesis/big4ms": "miniplanets"}
 # the cores that take a copy of the ROM, and what each asks for beside it while a game loads, in KiB.  Frog2000's
 # Super NES core: the block of the processor with the console's memory (1,060,864 bytes), the painter's (1,765,376)
-# and what brings the ROM to a round address (28,672).  The others ask for next to nothing.
-LOAD_KB = {"gambatte": 0, "quicknes": 0, "snes": 2788}
+# and what brings the ROM to a round address (28,672).  The Genesis core: 576 KiB behind the ROM for what a cartridge has
+# beside it.  The others ask for next to nothing.
+LOAD_KB = {"gambatte": 0, "quicknes": 0, "snes": 2788, "genesis": 576}
 
 
 def card_name(rel):
@@ -601,7 +602,7 @@ def phase_ui(sc):
 
 
 def phase_sdfallback(sc):
-    """Path core with the SD fallback forced: extraction to
+    """The path core (gpSP) with the SD fallback forced: extraction to
     /system/cache/rom, the game runs, the file is gone at exit."""
     asd = boot_asd(sc, C.LAUNCHER)
     t = C.overlay("sdflag")
@@ -611,14 +612,14 @@ def phase_sdfallback(sc):
     C.boot_to_launcher(sc, m)
     C.wait_or_fail(m, C.M_SYSTEMS, 120)
     out = []
-    for rel in ["genesis/big4ms.zip", "gba/big32m.zip"]:
+    for rel in ["gba/big32m.zip"]:
         p, mem, ext = launch_and_quit(sc, m, rel, "sd-" + rel.replace("/", "-"))
         sc.check(any("to=sd" in e for e in ext), "%s extracted to the card: %s" % (rel, ext))
         out.append(p)
     m.close()
     left = fq.ls(img, "/system/cache/rom") or []
     sc.check(not left, "SD fallback file removed at exit (%s)" % left)
-    return "SD fallback: genesis 4 MiB smd and GBA 32 MiB extracted to the card, removed at exit"
+    return "SD fallback: GBA 32 MiB extracted to the card, removed at exit"
 
 
 def phase_tap(sc):
@@ -718,13 +719,15 @@ def phase_nomem(sc):
 # 4 MiB while the ROM is: gothicvania.sfc (512 KiB, FROG2000_TEST_ROMS) runs;
 # big2m.sfc: the player's buffer of 2 MiB fits, the core's copy (2 MiB +
 # 28 KiB) needs a block of 4 MiB; big4m.sfc: the player's buffer fails.
+# The Genesis core likewise (2 MiB + 576 KiB).
 CORE_FAILED = "player core allocations failed="
 ROM_FAILED = "mem stage=rom-failed"
 NOMEM_CORES = [("snes", "snes", "snes/gothicvania.sfc", "runs", None),
                ("snes", "snes", "snes/big2m.sfc", "exit 5", CORE_FAILED),
                ("snes", "snes", "snes/big4m.sfc", "exit 5", ROM_FAILED),
                ("gba", "gpsp_multicore", "gba/big32m.gba", "exit 5", CORE_FAILED),
-               ("genesis", "picodrive", "genesis/big4m.bin", "exit 5", CORE_FAILED),
+               ("genesis", "genesis", "genesis/big2m.bin", "exit 5", CORE_FAILED),
+               ("genesis", "genesis", "genesis/big4m.bin", "exit 5", ROM_FAILED),
                ("nes", "quicknes", "nes/big1m.nes", "either", None)]
 
 
@@ -735,6 +738,9 @@ def nomem_cores(sc, asd, hog):
     have["snes/big2m.sfc"] = os.path.join(sc.dir, "big2m.sfc")
     with open(have["snes/big2m.sfc"], "wb") as f:
         f.write(bigroms.snes(4))
+    have["genesis/big2m.bin"] = os.path.join(sc.dir, "big2m.bin")
+    with open(have["genesis/big2m.bin"], "wb") as f:
+        f.write(bigroms.genesis(4))
     d = C.overlay("nomem-cores")
     for sys_id, core, rel, _, _ in NOMEM_CORES:
         C.put(d, "system/cores/frog2000-" + core, src=hog, mode=0o755)
@@ -792,18 +798,18 @@ def phase_exec(sc):
     d = C.overlay("exec")
     C.put(d, "system/memhog-mode", data="bg 25\n")
     C.put(d, "system/cores/frog2000-quicknes", src=hog, mode=0o755)
-    C.put(d, "system/cores/frog2000-picodrive", src=os.path.join(C.PLAYER_DIR, "frog2000-picodrive"), mode=0o755)
+    C.put(d, "system/cores/frog2000-genesis", src=os.path.join(C.PLAYER_DIR, "frog2000-genesis"), mode=0o755)
     C.put(d, "system/cores/frog2000-gambatte", src=os.path.join(C.PLAYER_DIR, "frog2000-gambatte"), mode=0o755)
     for rel in ("nes/big1m.nes", "genesis/big4m.bin", "gbc/big4m.gbc"):
         link_or_copy(have[rel], os.path.join(d, "rom", rel))
     b = C.overlay("exec-bench")
     C.put(b, "bench/bin/frogbench-run", src=os.path.join(C.BENCH_DIR, "frogbench-run"), mode=0o755)
     C.put(b, "bench/bin/frogbench-memhogbg-x", src=hog, mode=0o755)
-    for n in ("frogbench-picodrive-frog2000", "frogbench-quicknes-frog2000"):
+    for n in ("frogbench-genesis-frog2000", "frogbench-quicknes-frog2000"):
         C.put(b, "bench/bin/" + n, src=os.path.join(C.BENCH_DIR, n), mode=0o755)
     os.makedirs(os.path.join(b, "bench/results"), exist_ok=True)
-    jobs = ['frogbench-memhogbg-x "rom:nes/big1m.nes"\n', job("player:picodrive", "genesis/big4m.bin"),
-            job("frogbench-picodrive-frog2000", "genesis/big4m.bin", True),
+    jobs = ['frogbench-memhogbg-x "rom:nes/big1m.nes"\n', job("player:genesis", "genesis/big4m.bin"),
+            job("frogbench-genesis-frog2000", "genesis/big4m.bin", True),
             job("frogbench-quicknes-frog2000", "nes/big1m.nes", True)]
     C.put(b, "bench/exec.fbench", data="".join(jobs))
     img = C.image("s14-exec", [C.sd_tree(), C.debug_overlay(), d, b], size="256M")
@@ -821,7 +827,7 @@ def phase_exec(sc):
     mark = m.mark()
     m.press("b")
     C.wait_or_fail(m, C.M_SYSTEMS, C.STEP_TIMEOUT, since=mark)
-    # 2. PicoDrive cannot be exec'd: the toast, no player start
+    # 2. the Genesis player cannot be exec'd: the toast, no player start
     since = m.cursor
     C.launch(sc, m, "genesis", "big4m")
     ex = C.wait_or_fail(m, C.M_EXIT, 120, since=since)
@@ -865,7 +871,7 @@ def phase_exec(sc):
     st = [(j["line"].split()[0], j["status"]) for j in jl]
     sc.log("exec bench: %s" % st)
     sc.check([x[1] for x in st[1:]] == ["nomem", "nomem", "ok"],
-             "bench: picodrive player and headless nomem, quicknes ok (%s)" % st)
+             "bench: genesis player and headless nomem, quicknes ok (%s)" % st)
     return "launcher: toast, no execve, starts after; bench: %s" % ", ".join("%s=%s" % x for x in st[1:])
 
 

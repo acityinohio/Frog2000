@@ -57,7 +57,7 @@ TEST_ROMS = os.environ.get("FROG2000_TEST_ROMS",
                            FROG2000 + "/build/roms")
 GUEST_BIN = os.path.join(TEST_OUT, "bin")
 CORES = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes": "quicknes",
-         "snes": "snes", "genesis": "picodrive", "sms": "picodrive", "gg": "picodrive",
+         "snes": "snes", "genesis": "genesis", "sms": "genesis", "gg": "genesis",
          "pce": "pce_fast"}
 SYSTEMS = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg", "pce"]
 # One homebrew ROM per system (relative to TEST_ROMS); for the last three a
@@ -269,7 +269,7 @@ def need_guest_bins():
 
 # Parts of the mksd card left out of the scenarios' base tree: each
 # scenario adds exactly the players and /bench it needs (s09's missing-player
-# case needs /system/cores/frog2000-picodrive to be absent, s11/s08 make their
+# case needs /system/cores/frog2000-genesis to be absent, s11/s08 make their
 # own /bench), so what $OUT/sd happens to hold cannot change a result.
 SD_BASE_EXCLUDE = ("system/cores/", "bench/")
 # The card tree the base comes from (FROG2000_SD_BASE, default $OUT/sd): the

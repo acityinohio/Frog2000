@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Scenario 3 (docs/design.md §9.4): each of the 6 cores through the player,
-picodrive with each of its three systems.
+genesis with each of its three systems.
 
-For gambatte (gb), quicknes (nes), snes (snes), picodrive (genesis,
+For gambatte (gb), quicknes (nes), snes (snes), genesis (genesis,
 sms, gg), gpsp_multicore (gba) and pce_fast (pce): launch -> first frame -> pause (screenshot) ->
 Save State ("frog2000: state save ok bytes= seq=") -> Load State ("state load
 ok") -> resume -> Quit Game ("quit", "player exit status=0") -> back on the

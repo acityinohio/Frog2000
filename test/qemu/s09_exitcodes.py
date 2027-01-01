@@ -51,12 +51,12 @@ CASES = [
     ("gb", "gambatte", "exit139.gb", "exit139", 139),
     ("gb", "gambatte", "kill9.gb", "kill9", ("signal", 9)),
     ("gb", "gambatte", "ok0.gb", "ok0", 0),
-    ("genesis", "picodrive", "missing.bin", "missing", 127),
+    ("genesis", "genesis", "missing.bin", "missing", 127),
 ]
 # --crash: a player that stores to address 0 (beyond docs/design.md's list; the
 # kernel's fault path for a user program).
 CRASH_CASES = [("gb", "gambatte", "segv.gb", "segv", ("crash", 11))]
-STANDIN_CORES = ["gambatte", "quicknes", "snes", "gpsp_multicore"]   # no picodrive
+STANDIN_CORES = ["gambatte", "quicknes", "snes", "gpsp_multicore"]   # no genesis
 
 
 def case_overlay(cases):
@@ -69,10 +69,10 @@ def case_overlay(cases):
     return o
 
 
-def no_picodrive(sc, img):
+def no_genesis(sc, img):
     """The missing-player case (127) needs the card without a Genesis player."""
-    sc.check(not fq.exists(img, "/system/cores/frog2000-picodrive"),
-             "no /system/cores/frog2000-picodrive on the card (missing-player case)")
+    sc.check(not fq.exists(img, "/system/cores/frog2000-genesis"),
+             "no /system/cores/frog2000-genesis on the card (missing-player case)")
 
 
 def expect_of(table, want):
@@ -131,7 +131,7 @@ def run_placeholder(sc, table, mutant, cases=CASES):
         "%s %s /mnt/sd/rom/%s/%s %s\n" % (s, c, s, r, k) for s, c, r, k, _ in cases)
     C.put(o, "system/test-plan.txt", data=plan)
     img = C.image("s09-exitcodes", [C.sd_tree(), C.debug_overlay(), o])
-    no_picodrive(sc, img)
+    no_genesis(sc, img)
     m = sc.machine(img, asd)
     m.start()
     C.wait_or_fail(m, r"frog2000-test: exitcode-driver start", C.BOOT_TIMEOUT)
@@ -197,7 +197,7 @@ def run_real(sc, table):
     C.need_real_launcher()
     o = case_overlay(CASES)
     img = C.image("s09-exitcodes", [C.sd_tree(), C.debug_overlay(), o])
-    no_picodrive(sc, img)
+    no_genesis(sc, img)
     m = sc.machine(img, C.ASD)
     C.boot_to_launcher(sc, m)
     C.wait_or_fail(m, C.M_SYSTEMS, 60)

@@ -15,7 +15,8 @@ Then every file of the card is compared:
   - nothing new is there except the files on a short list;
   - a game of the long lists, which is only random bytes, may have saved by itself: then its file holds just that;
   - every old state and battery save still loads;
-  - a state of the Super NES core before this one is not loaded, and its file stays as it is.
+  - a state of the core before this one (Super NES, Genesis, Master System, Game Gear) is not loaded, and its file
+    stays as it is.
 Which games, buttons, times and names it takes comes from --seed; without it from the clock.  Exit status 0: all saved.
 """
 import concurrent.futures
@@ -42,13 +43,13 @@ MENU = 'START+SELECT'
 # id, folder on the card, ending, core, layout of its states (a change makes old states useless: that is the owner's)
 SYSTEMS = (('gb', 'Gameboy', 'gb', 'gambatte', 1), ('gbc', 'Gameboy Color', 'gbc', 'gambatte', 1),
            ('gba', 'Gameboy Advance', 'gba', 'gpsp_multicore', 0x10004), ('nes', 'NES', 'nes', 'quicknes', 1),
-           ('snes', 'SNES', 'sfc', 'snes', 1002), ('genesis', 'Sega Genesis', 'bin', 'picodrive', 1),
-           ('sms', 'Master System', 'sms', 'picodrive', 1), ('gg', 'Game Gear', 'gg', 'picodrive', 1),
+           ('snes', 'SNES', 'sfc', 'snes', 1002), ('genesis', 'Sega Genesis', 'bin', 'genesis', 1003),
+           ('sms', 'Master System', 'sms', 'genesis', 1003), ('gg', 'Game Gear', 'gg', 'genesis', 1003),
            ('pce', 'PC Engine', 'pce', 'pce_fast', 1))
 # The name in the head of every save is that of the core that a system had first.  Battery saves go from core to core;
-# states do not: OLD_STATE is the layout of those that release 1.0 wrote for the Super NES.
-FIRST = {'snes': 'snes9x2005'}
-OLD_STATE = 3
+# states do not: OLD_STATE is the layout of those that release 1.0 wrote for the systems that have another core since.
+FIRST = {'snes': 'snes9x2005', 'genesis': 'picodrive'}
+OLD_STATE = {'snes': 3, 'genesis': 1, 'sms': 1, 'gg': 1}
 # The free programs (tools/pr-roms.tsv) that are really played: two for each system.  CART: one of the cartridges of
 # tools/pr-carts.py, another kind with each seed; the program on it knows its save and says when something is wrong with it.
 CART = 'a cartridge of our own'
@@ -555,25 +556,26 @@ def test(seed, quiet=False):
             if g['battery'] and not marks(log, 'sram load ok'):
                 bad(f'the battery save of {key} does not load any more ({log})')
     # a state of the core before this one: the slot is empty for the player, and the file stays
-    key = next(k for k in played if k.startswith('snes/'))
-    g, name = played[key], key.split('/')[1]
-    slt = halves(open(f'{CARD}/save/{key}.slt', 'rb').read()) if os.path.isfile(f'{CARD}/save/{key}.slt') else []
-    slot = slt[0]['payload'][4] % 4 + 1 if slt else 1
-    rel = f'save/{key}.' + ('sta' if slot == 1 else f'st{slot}')
-    now = open(f'{CARD}/{rel}', 'rb').read() if os.path.isfile(f'{CARD}/{rel}') else b''
-    h = halves(now)
-    if slt and h:                       # else it has been said above
-        then = container({**h[0], 'abi': OLD_STATE}, [x['payload'] for x in h], h[0]['seq'])
-        put(rel, then)
-        m, at = menu(100, 'RIGHT', 'DOWN', 'A', 'B')
-        log = f'{WORK}/load/snes-{name}-old'
-        rc = play(g['core'], ['--system=snes', f'--rom={PSD}/rom/{g["folder"]}/{g["rom"]}', f'--key={name}', f'--name={name}'],
-                  log, m, {'FROG_HOST_STOP_FRAME': str(at + 60)})
-        if rc or marks(log, 'state load') != [f'state load nothing slot={slot}']:
-            bad(f'{key}: a state of the core before this one is not left alone (status {rc}, {marks(log, "state load")}, {log})')
-        if not os.path.isfile(f'{CARD}/{rel}') or open(f'{CARD}/{rel}', 'rb').read() != then:
-            bad(f'the state of the core before this one is another file now: {rel}')
-        put(rel, now)
+    for sid, abi in OLD_STATE.items():
+        key = next(k for k in played if k.startswith(sid + '/'))
+        g, name = played[key], key.split('/')[1]
+        slt = halves(open(f'{CARD}/save/{key}.slt', 'rb').read()) if os.path.isfile(f'{CARD}/save/{key}.slt') else []
+        slot = slt[0]['payload'][4] % 4 + 1 if slt else 1
+        rel = f'save/{key}.' + ('sta' if slot == 1 else f'st{slot}')
+        now = open(f'{CARD}/{rel}', 'rb').read() if os.path.isfile(f'{CARD}/{rel}') else b''
+        h = halves(now)
+        if slt and h:                       # else it has been said above
+            then = container({**h[0], 'abi': abi}, [x['payload'] for x in h], h[0]['seq'])
+            put(rel, then)
+            m, at = menu(100, 'RIGHT', 'DOWN', 'A', 'B')
+            log = f'{WORK}/load/{sid}-{name}-old'
+            rc = play(g['core'], [f'--system={sid}', f'--rom={PSD}/rom/{g["folder"]}/{g["rom"]}', f'--key={name}', f'--name={name}'],
+                      log, m, {'FROG_HOST_STOP_FRAME': str(at + 60)})
+            if rc or marks(log, 'state load') != [f'state load nothing slot={slot}']:
+                bad(f'{key}: a state of the core before this one is not left alone (status {rc}, {marks(log, "state load")}, {log})')
+            if not os.path.isfile(f'{CARD}/{rel}') or open(f'{CARD}/{rel}', 'rb').read() != then:
+                bad(f'the state of the core before this one is another file now: {rel}')
+            put(rel, now)
     end = look()
     for k in sorted(set(after) ^ set(end)):
         bad(f'loading makes or takes away a file: {k}')
