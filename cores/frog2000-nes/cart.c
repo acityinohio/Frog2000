@@ -48,7 +48,7 @@ uintptr_t nes_rd[32], nes_wr[32], nes_vrd[16], nes_vwr[16];
 uint8_t nes_vrd_new;
 
 static const board_kind_t *kind;
-static void *blocks[3];			/* what malloc() gave for program, patterns and memory */
+static void *blocks[4];			/* what malloc() gave for program, patterns, memory and the painter's patterns */
 static uint8_t trainer[512];		/* 1.6 */
 static bool has_trainer;
 static bool ram_told;			/* the file says how much memory there is */
@@ -1690,6 +1690,13 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	cart.prg = block(0, cart.prg_size);
 	cart.chr = cart.chr_size ? block(1, cart.chr_size) : NULL;
 	nes_more = nes_more_size ? block(2, nes_more_size) : NULL;
+#ifdef FAST_PICTURE
+	cart.tiles = block(3, (cart.chr_size + cart.chr_ram_size) / 16 * 17);
+	if (!cart.tiles) {
+		cart_unload();
+		return "There is not enough memory for this game";
+	}
+#endif
 	if (!cart.prg || (cart.chr_size && !cart.chr) || (nes_more_size && !nes_more)) {
 		cart_unload();
 		return "There is not enough memory for this game";
@@ -1722,7 +1729,7 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 
 void cart_unload(void)
 {
-	for (unsigned i = 0; i < 3; i++)
+	for (unsigned i = 0; i < 4; i++)
 		free(blocks[i]), blocks[i] = NULL;
 	memset(&cart, 0, sizeof cart);
 	memset(nes_rd, 0, sizeof nes_rd);

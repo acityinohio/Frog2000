@@ -224,6 +224,9 @@ typedef struct {
 	uint8_t steps;				/* WATCH_A12: cart_steps() can do many steps at once */
 	uint8_t sound;				/* it has a sound chip: cart_sound() */
 	uint8_t conflicts;			/* a write to the program is joined with what lies there (AND) */
+	uint8_t *tiles;				/* FAST_PICTURE: room for the patterns of chr and behind them those of chr_ram, as the
+						 * painter wants them, and a byte more for each of them: painter_loaded() */
+	uint8_t tiles_made;
 	uint8_t wires;				/* byte 6 of the file, bits 3 and 0, for boards that have another use for them: 30,
 						 * 70, 78, 218 */
 } cart_t;
@@ -306,6 +309,12 @@ bool ppu_fits(const ppu_t *p);
 /* The picture: 256 x 240.  Simple version: the number of the colour (bits 0-5) and the three bits of 2001 that make it
  * stronger (bits 6-8: red, green, blue as they are in bits 5-7 of 2001).  Fast version: the colour of the screen */
 extern uint16_t nes_picture[240][256];
+#ifdef FAST_PICTURE
+/* What is shown: the first dot of line 8, and how many bytes one line lies behind the other (painter.c).  nes_picture then has only
+ * the lines that lines.c draws itself */
+extern const uint16_t *nes_shown;
+#define NES_PITCH 528
+#endif
 extern uint16_t nes_rgb[512];			/* colours.c: RGB565 for each of these numbers */
 void colours_make(void);
 extern uint8_t nes_blind;			/* nobody will see this picture: it need not be drawn; the machine does not notice */

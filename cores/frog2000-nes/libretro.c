@@ -116,7 +116,7 @@ void retro_reset(void)
 static void show(void)
 {
 #ifdef FAST_PICTURE		/* the dots are in the colours of the screen already (painter.c) */
-	video(nes_picture[FIRST], WIDTH, LINES, sizeof(*nes_picture));
+	video(nes_shown, WIDTH, LINES, NES_PITCH);
 #else
 	static uint16_t screen[LINES][WIDTH];
 
