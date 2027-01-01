@@ -59,6 +59,9 @@ PLAYED = {'gb': ('shock-lobster.gb', CART), 'gbc': ('crossconnect.gbc', CART),
           'sms': ('gravitybeam.sms', CART), 'gg': (CART, CART),          # (no free Game Gear game has a home we can fetch it from)
           'pce': ('sample3.pce', CART)}
 SAVING = set(PLAYED)       # in every system at least one of them has a battery
+# The games of the long lists are random bytes, and now and then such a program runs and writes its battery memory.  With
+# this seed somebody starts one that does so for certain: the game of this number is a cartridge of our own, too.
+BY_ITSELF = {'menu11': ('gg', 434)}
 # files that the software may write on its own
 OWN = re.compile(r'system/(ui/ui\.dat|cache/(gb|gbc|gba|nes|snes|genesis|sms|gg|pce)\.ids|frog2000-log\.txt)')
 PIC = 24608
@@ -241,7 +244,8 @@ def driver(argv):
         env['FROG_HOST_STOP_FRAME'] = str(at + 1500)
     else:
         s = [(100, 'A'), (105, '0')]
-        env['FROG_HOST_STOP_FRAME'] = '200'
+        sid, i = BY_ITSELF.get(plan['seed'], ('', 0))
+        env['FROG_HOST_STOP_FRAME'] = '600' if mine.startswith(sid + '/') and mine.endswith(f' {i:04d}') else '200'   # until it has saved
     log = f'{LOGS}/{n:03d}'
     did['log'] = log
     did['status'] = play(core, argv, log, s, env)
@@ -288,7 +292,7 @@ def programs(r):
     return out
 
 
-def make_card(r):
+def make_card(r, seed):
     """the card and {key: what is known of a game that is played}; the states in it are from real runs of the players"""
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(LOGS)
@@ -331,7 +335,8 @@ def make_card(r):
             name = f'{w} {i:04d}'
             if i % 97 == 0:
                 name += ' - a name that is a good deal longer than one line of the list (Europe) (Rev 2)'
-            put(f'rom/{folder}/{name}.{ext}', r.randbytes(r.randint(300, 1500)))
+            data = r.randbytes(r.randint(300, 1500))
+            put(f'rom/{folder}/{name}.{ext}', tool('pr-carts').carts()[f'battery-sega.{ext}'][1] if (sid, i) == BY_ITSELF.get(seed) else data)
             count += 1
             if i % 3 == 0:
                 put(f'save/{sid}/{name}.sav', container({'kind': 1, 'system': n, 'abi': 1, 'core': first_name(core), 'cap': 8192,
@@ -451,7 +456,7 @@ def test(seed, quiet=False):
     for f in [OUT + '/launcher/host/frog2000-launcher'] + [f'{OUT}/player/qemu/frog2000-{s[3]}' for s in SYSTEMS]:
         if not os.path.exists(f):
             raise SystemExit(f'pr-saves.py: no {f}; tools/build-card.sh lib cores launcher players comes first')
-    played, count = make_card(r)
+    played, count = make_card(r, seed)
     before = look()
     old = {k: open(f'{CARD}/{k}', 'rb').read() for k in before
            if k.startswith('save/') and k.endswith('.sav') or any(k.startswith(f'save/{g}.') for g in played)}
@@ -470,6 +475,8 @@ def test(seed, quiet=False):
     for d in did:
         if d['key'] not in played and said(d):
             chance.setdefault(f'save/{d["key"]}.sav', []).extend(said(d))
+    if seed in BY_ITSELF and not any(k.startswith(f'save/{BY_ITSELF[seed][0]}/') for k in chance):
+        bad('the game of the lists that saves by itself did not do it, or was not started')
     for d in real:
         if d['status']:
             bad(f'{d["key"]}: the player ends with status {d["status"]} ({d["log"]})')
@@ -587,7 +594,7 @@ def test(seed, quiet=False):
 
 # ---- changes that lose saves ---------------------------------------------------------------------------------------------
 # name: (what is built again, file, the line before which it goes, or a (from, to), the new line[, the seed])
-# With the seed menu11 a game of the lists saves by itself ("... 0434" for the Game Gear).
+# With the seed menu11 a game of the lists saves by itself (BY_ITSELF: "... 0434" for the Game Gear).
 SAVE = '\trc = frog_ab_write_async(S.path, &S.id, S.buf, len, S.cap);\n'
 MUTANTS = {
     'nothing': ('none', 'launcher/ui.c', '\tif (l->n == 0) {\n', '\t(void)i;\n'),
