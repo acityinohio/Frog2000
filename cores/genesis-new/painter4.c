@@ -115,7 +115,8 @@ static struct {
 	uint32_t later[16];		/* changed in the middle of this picture: that counts for the next one, too */
 	uint32_t any_news, any_later;	/* a bit for each 16 of theirs: not all are 0 */
 	uint32_t under[2][LINES_MOST / 8];	/* a bit for each 8 by 8 dots with a sprite: this picture, and the last */
-	uint8_t now;			/* which of them is this one's */
+	uint16_t to;			/* the line behind those that were painted last */
+	uint8_t now;			/* which of under[] is this picture's */
 	uint8_t ready;			/* news[] is right for the lines that are painted now */
 	uint8_t looks;			/* and these, which have the same colours, are compared and noted */
 } last;
@@ -1007,6 +1008,9 @@ static __attribute__((noinline)) void paint(void)
 
 		if (first)
 			new_picture();
+		else if (FROM_LINE != last.to)	/* nobody wanted to see the lines in front of it */
+			other_colours(1);
+		last.to = TO;
 		last.ready = TO - FROM_LINE >= LEAST && md.vdp.reg[0] & 4 && md.vdp.reg[1] & 0x40;
 		if (last.ready)
 			take_news(first);

@@ -65,6 +65,7 @@ static const char *wrong;
 static uint32_t quiet;				/* what vdp4_quiet() said, as long as it counts */
 static unsigned is_quiet;
 static unsigned pictures, unseen, loads, reads, quiet_reads, looks;
+static unsigned hidden, lost;		/* some lines of this picture are not drawn; of one before only one side has them */
 
 static void put(unsigned port, unsigned v)
 {
@@ -97,10 +98,17 @@ static void status(void)
 
 static void compare(int whole)
 {
+	unsigned n;
+
 	vdp4_to(md.clock);
 	plain_vdp4_to(plain_md.clock);
 	painter4_finish();
-	for (unsigned y = 0; !md_blind && !wrong && y < (whole ? plain_md_lines : plain_md.vdp.line); y++) {
+	if (whole && !md_blind && !hidden)
+		lost = 0;
+	/* all lines so far; if there are lost ones only those that came behind them */
+	n = md_blind || (lost && (hidden || plain_md.vdp.line >= plain_md.vdp.lines)) ? 0 :
+	    whole ? plain_md_lines : plain_md.vdp.line;
+	for (unsigned y = 0; !wrong && y < n; y++) {
 		const unsigned gear = cart.machine == GAME_GEAR, height = gear ? 144 : plain_md.vdp.lines;
 
 		if (!whole && y >= height)
@@ -415,6 +423,15 @@ static void calm_work(void)
 	default: status(); break;
 	}
 }
+/* from here on somebody looks, or nobody any more */
+static void look_away(void)
+{
+	vdp4_to(md.clock);
+	plain_vdp4_to(plain_md.clock);
+	painter4_finish();
+	md_blind = plain_md_blind = !md_blind;
+	hidden = 1;
+}
 static void calm_picture(const unsigned split[3])
 {
 	const unsigned work = below(3), pause = 1 + below(one_in(3) ? 40 : 400);
@@ -438,6 +455,8 @@ static void calm_picture(const unsigned split[3])
 			calm_work();
 		if (one_in(40))
 			looks++, compare(0);
+		if (one_in(md_blind ? 4 : 40))
+			look_away();
 	}
 }
 
@@ -476,7 +495,7 @@ static void first_picture(void)
 	beside = 8 + below(150);
 	some_memory();
 	memcpy(&plain_md, &md, sizeof(md));
-	md_blind = plain_md_blind = 0;
+	md_blind = plain_md_blind = hidden = 0, lost = 1;
 	is_quiet = 0;
 	vdp4_loaded();
 	plain_vdp4_loaded();
@@ -515,6 +534,7 @@ static void ten_pictures(void)
 		if (one_in(8)) {				/* nobody wants to see it */
 			vdp4_to(md.clock);
 			md.vdp.frame_done = plain_md.vdp.frame_done = 0;
+			lost = 1;
 			continue;
 		}
 		compare(1);
@@ -532,6 +552,7 @@ static void ten_pictures(void)
 			is_quiet = 0;
 		}
 		md_blind = plain_md_blind = one_in(6), unseen += md_blind;
+		hidden = md_blind;
 	}
 }
 int main(int n, char **v)

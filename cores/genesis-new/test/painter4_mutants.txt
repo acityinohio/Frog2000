@@ -110,6 +110,7 @@ try changes-in-the-middle-count-once painter4.c '/^static void take_news/,/^}/s/
 try changes-in-the-middle-half-taken-over painter4.c '/^static void new_picture/,/^}/s/^\t\tlast.any_news = last.any_later;/\t\tlast.any_news = last.any_later \& 0xffff;/'
 try change-noted-in-the-wrong-place painter4.c '/^static void take_news/,/^}/s/0x10204080 >> 28/0x10204010 >> 28/'
 try picture-without-the-lines-between painter4.c '/^void painter4_begin/,/^}/s/^\t\tother_colours(1);.*/\t\t;/'
+try picture-seen-from-its-middle-on painter4.c '/^static __attribute__((noinline)) void paint(void)/,/^}/s/else if (FROM_LINE != last.to)/else if (0)/'
 unset NEW BACK COVER
 
 # many lines at once
