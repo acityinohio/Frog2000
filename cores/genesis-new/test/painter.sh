@@ -1,13 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/painter.sh [STORIES [FIRST]]: painter.c beside picture.c, on random machines that change (painter.c in this folder
-# says how), in as many processes as this computer has processors: first the loops in C, built for this computer with the
-# compiler's checks for memory and undefined behaviour; then the same with a count for each line of painter.c, all of them
-# must have run; then the one with painter_mips.S for the console's processor.  STORIES is for each process, 1000 if not
-# given (200 in qemu): some 40 seconds.
+# test/painter.sh [STORIES [FIRST]]: painter.c beside picture.c, on random machines that change (painter.c in this
+# folder says how), in as many processes as this computer has processors: first the loops in C, built for this computer
+# with the compiler's checks for memory and undefined behaviour; then the same with a count for each line of painter.c,
+# all of them must have run (and with few TURNS, so that they begin anew); then the one with painter_mips.S for the
+# console's processor.  STORIES is for each process, 1000 if not given (200 in qemu): some 40 seconds.
 # Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu the last part is skipped.
-# JOBS=N: so many processes.  PART=host, lines or mips: only that one.  NEWCORE=DIR: another folder (painter_mutants.sh).
+# JOBS=N: so many processes.  PART=host, lines or mips: only that one.  NEWCORE=DIR: another folder
+# (painter_mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
 T=${OUT:-$HERE/../../build/genesis-new}/painter; mkdir -p "$T"		# common.sh has its own OUT
@@ -37,7 +38,7 @@ if [ "${PART:-lines}" = lines ]; then
 	# shellcheck disable=SC2086
 	${CC:-gcc} $F -O1 -c -o test.o "$SRC/test/painter.c"
 	# shellcheck disable=SC2086
-	${CC:-gcc} $F -O0 --coverage -c -o tested.o "$SRC/painter.c"
+	${CC:-gcc} $F -O0 -DTURNS=1000 --coverage -c -o tested.o "$SRC/painter.c"
 	${CC:-gcc} --coverage -o lines test.o tested.o)
 	(cd "$T"; ./lines 2000 "$FIRST" > log.lines) || { cat "$T/log.lines"; bad=1; }
 	(cd "$T"; ${GCOV:-gcov} tested.o > /dev/null)

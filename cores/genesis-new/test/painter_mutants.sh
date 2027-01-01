@@ -18,7 +18,7 @@ name=$1 file=$2 change=$3 d=$T/$1
 mkdir -p "$d/test"; cp "$HERE"/*.c "$HERE"/*.h "$HERE"/*.S "$d"; cp "$HERE/test/painter.c" "$d/test"
 sed -i "$change" "$d/$file"
 if cmp -s "$d/$file" "$HERE/$file"; then echo "$name: THE MISTAKE WAS NOT MADE"; exit; fi
-F="-std=gnu11 -w -DFAST_PICTURE -I$d"
+F="-std=gnu11 -w -DFAST_PICTURE -DTURNS=200 -I$d"
 case $file in
 *.S)	if [ ! -x "$QEMU" ]; then echo "$name: skipped, no qemu"; exit; fi
 	$MIPS $F -DPAINTER_ASM -static -no-pie -o "$d/t" "$d/test/painter.c" "$d/painter.c" "$d/$file" 2> "$d/log" ||
