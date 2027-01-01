@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""block.py NAME PLACES < IN.S > OUT.S: puts the pieces of a processor's assembly (cpu_mips.py, z80_mips.py) where PLACES
-wants them, modulo 8 KiB, one way of the instruction cache.  What a processor needs is one block: its tables hold the
-distances from one place in it, the middle, so no piece may be further than 32 KiB away from there.
+"""block.py NAME PLACES < IN.S > OUT.S: puts the pieces of a processor's assembly (cpu_mips.py, z80_mips.py) where
+PLACES wants them, modulo 8 KiB, one way of the instruction cache.  What a processor needs is one block: its tables
+hold the distances from one place in it, the middle, so no piece may be further than 32 KiB away from there.
 
-A piece begins at a label behind a jump that is always taken, for nothing runs on into it.  Tables with a place for each
-operation byte stay whole.  PLACES has lines "NAME:PIECE PLACE", PLACE in units of 16 bytes; "PIECE+PIECE" are two or more
-that lie one behind the other without a gap, because they are needed together.  The table is "NAME.table:z80_table".  What
-is not there fills the gaps.
-Not one instruction changes.
+A piece begins at a label behind a jump that is always taken, for nothing runs on into it.  Tables with a place for
+each operation byte stay whole.  PLACES has lines "NAME:PIECE PLACE", PLACE in units of 16 bytes; "PIECE+PIECE" are
+two or more that lie one behind the other without a gap, because they are needed together.  The table is
+"NAME.table:z80_table".  What is not there fills the gaps.  Not one instruction changes.
 """
 import re
 import sys
 
 WAY, HALF = 512, 2048                   # in units of 16 bytes: 8 KiB, 32 KiB
 LEAST = 8                               # instructions in a piece that has no name of its own
-# first: where the pieces begin; middle: the label that the distances count from; table: what stays whole there; most: so
-# many pieces find room at one place; step: what wants to lie at a round address; keep: labels that stay behind what is in
-# front of them
-Z80 = dict(first="\t.p2align 6", middle="z80_table", table="z80_table", most=3, step={"z80_table": 32, "jr_taken": 4}, keep=("next_f",))
+# first: where the pieces begin; middle: the label that the distances count from; table: what stays whole there;
+# most: so many pieces find room at one place; step: what wants to lie at a round address; keep: labels that stay
+# behind what is in front of them
+Z80 = dict(first="\t.p2align 6", middle="z80_table", table="z80_table", most=3, step={"z80_table": 32, "jr_taken": 4},
+           keep=("next_f",))
 BLOCKS = {
     "cpu_mips": dict(first="cpu_mips_code:", middle="cpu_mips_code", table=None, most=6, step={}, keep=()),
     "z80_mips": Z80,
@@ -121,13 +121,15 @@ def main():
         put(n, room, p)
     start = min(at.values()) // WAY * WAY
     base = at[how["table"]] if table else HALF
-    out = [l for l in head if not l.startswith("\t.ent")] + [f'\t.section .text.{name},"ax",@progbits', "\t.p2align 13", f"{name}_begin:"]
+    out = [l for l in head if not l.startswith("\t.ent")]
+    out += [f'\t.section .text.{name},"ax",@progbits', "\t.p2align 13", f"{name}_begin:"]
     if not table:
         out += [f"{how['middle']} = {name}_begin + {16 * (base - start)}"]
     for n in sorted(at, key=at.get):
         out.append(f"\t.org {name}_begin + {16 * (at[n] - start)}")
         for one in [n] if n == how["table"] else n.split("+"):
-            out += [f"\t.type {name}.{one}, @function", f"{name}.{one}:"] + (table if n == how["table"] else pieces[one])
+            out += [f"\t.type {name}.{one}, @function", f"{name}.{one}:"]
+            out += table if n == how["table"] else pieces[one]
             out += [f"\t.size {name}.{one}, . - {name}.{one}"]
     print("\n".join(out + tail))
     used = [p + n for p, n in ((at[n], len(free)) for n in at)]

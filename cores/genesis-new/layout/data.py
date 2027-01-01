@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""data.py PLACES READELF OBJECT...: the other half of what order.py writes: where the tables, buffers and variables of the
-core lie, modulo 8 KiB, one way of the data cache, which is as large as that for code.
+"""data.py PLACES READELF OBJECT...: the other half of what order.py writes: where the tables, buffers and variables of
+the core lie, modulo 8 KiB, one way of the data cache, which is as large as that for code.
 
-PLACES has lines "OBJECT:SECTION PLACE", PLACE in units of 16 bytes, for each large block.  The small variables, which near.py
-put beside the table of addresses, lie together and have one place, "small:.sbss".  What is not in PLACES comes behind, where
-the linker likes it.  Where the stack lies depends on the length of the game's name, so it has no part in this.
+PLACES has lines "OBJECT:SECTION PLACE", PLACE in units of 16 bytes, for each large block.  The small variables,
+which near.py put beside the table of addresses, lie together and have one place, "small:.sbss".  What is not in
+PLACES comes behind, where the linker likes it.  Where the stack lies depends on the length of the game's name, so
+it has no part in this.
 """
 import re
 import subprocess
@@ -21,12 +22,14 @@ for o in sys.argv[3:]:
         name, kind, size, align = m[1], m[2], int(m[3], 16), int(m[4])
         if kind == ".sbss":
             small += [f"  *{obj}.o({name})"] if size else []
-        elif (key := re.sub(r"\.\d+$", "", f"{obj}:{name}")) in want:       # the compiler numbers what is static in a function
+        # the compiler puts a number behind the names of what is static in a function
+        elif (key := re.sub(r"\.\d+$", "", f"{obj}:{name}")) in want:
             place = int(want[key]) % WAY
             place -= place % max(1, align // 16)
             blocks[kind].append((-size, place, f"  *{obj}.o({name})"))
 if small:
-    print(f".sbss : {{\n  . = ALIGN(8192);\n  . = . + {int(want.get('small:.sbss', 0)) % WAY * 16};", *small, "}", sep="\n")
+    place = int(want.get("small:.sbss", 0)) % WAY * 16
+    print(f".sbss : {{\n  . = ALIGN(8192);\n  . = . + {place};", *small, "}", sep="\n")
 for kind, parts in blocks.items():
     free, at = [True] * (1 << 17), []
     for size, place, text in sorted(parts):

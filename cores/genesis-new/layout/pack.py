@@ -2,17 +2,17 @@
 # SPDX-License-Identifier: MIT
 """pack.py pack MAP NM READELF BEGIN DIR: for train.sh, between trace.c and place.c of cores/frog2000-snes.
 
-It takes the pieces of the core out of a finished program (the map that the linker wrote, "nm -n -S", and "readelf -SW" of the
-archive) and what ran of them in
-DIR/train-*.code and DIR/outside-*.code, and finds pieces that are better put together: a piece ends in the middle of a line of 16
-bytes as a rule, and if another one goes on there that is needed at the same time, a line less has to come into the cache.
-Then it writes for place.c
+It takes the pieces of the core out of a finished program (the map that the linker wrote, "nm -n -S", and "readelf -SW"
+of the archive) and what ran of them in DIR/train-*.code and DIR/outside-*.code, and finds pieces that are better put
+together: a piece ends in the middle of a line of 16 bytes as a rule, and if another one goes on there that is needed at
+the same time, a line less has to come into the cache.  Then it writes for place.c
 
-  DIR/code.sections, DIR/data.sections   a line "ADDRESS SIZE NAME STEP MOST" for each piece and each block of data, see shared.py;
-                           NAME is OBJECT:NUMBER, and "other" stays where it is
-  DIR/*.lines              which lines of code were needed, as if the pieces that go together did lie together already
-  DIR/names                the number of each and its name in places.txt, "OBJECT:PIECE" or "OBJECT:PIECE+PIECE"
-  DIR/begin.names          where they are to begin, out of BEGIN, a places.txt
+  DIR/code.sections, DIR/data.sections
+                       a line "ADDRESS SIZE NAME STEP MOST" for each piece and each block of data, see shared.py;
+                       NAME is OBJECT:NUMBER, and "other" stays where it is
+  DIR/*.lines          which lines of code were needed, as if the pieces that go together did lie together already
+  DIR/names            the number of each and its name in places.txt, "OBJECT:PIECE" or "OBJECT:PIECE+PIECE"
+  DIR/begin.names      where they are to begin, out of BEGIN, a places.txt
 
 pack.py names DIR PLACES...: what place.c found, with the names, as lines for places.txt
 """
@@ -24,10 +24,10 @@ import sys
 import numpy as np
 
 from block import BLOCKS                        # their pieces have names in the program
-MANY = 12                                       # so many of an object in C can lie at one place: order.py keeps them within 120 KiB
-FAR = 0x10000000                                # here the pieces lie for place.c
-TURN = 12000                                    # straight pieces of code: in such a time the cache is filled about twice
-TOGETHER = 8                                    # pieces, at most
+MANY = 12                       # so many of an object in C can lie at one place: order.py keeps them within 120 KiB
+FAR = 0x10000000                # here the pieces lie for place.c
+TURN = 12000                    # straight pieces of code: in such a time the cache is filled about twice
+TOGETHER = 8                    # pieces, at most
 
 
 def sections(map_, nm, elf):
@@ -97,7 +97,7 @@ class Pieces:
         ran, piece = np.unique(self.piece[kind], return_inverse=True)
         size = np.array([self.code[p][1] for p in ran])
         count = len(ran)
-        lines, first, last = [], [], []         # for each begin of a piece in a line, 0, 4, 8 and 12 bytes behind its begin
+        lines, first, last = [], [], []         # if a piece begins 0, 4, 8 and 12 bytes behind the beginning of a line
         for r in range(0, 16, 4):
             a, b = (self.off[kind] + r) // 16, (self.off[kind] + self.size[kind] + r - 4) // 16
             key = np.unique(np.concatenate([(turn * count + piece)[b - a >= k] * 4096 + (a + k)[b - a >= k]
@@ -109,7 +109,8 @@ class Pieces:
                 l.append(m)
         names = [self.code[p][2] for p in ran]
         objects = np.array([n.split(":")[0] for n in names])
-        alone = np.array([self.code[p][3] > 1 or ".text.retro_" in n for p, n in zip(ran, names)])      # see order.py in shared.py
+        # what wants a round address; and see order.py in shared.py
+        alone = np.array([self.code[p][3] > 1 or ".text.retro_" in n for p, n in zip(ran, names)])
         bundle, end, tail = [[i] for i in range(count)], size.copy(), last[0].copy()
         gain = np.zeros((count, count), np.float32)
 
@@ -142,8 +143,8 @@ class Pieces:
             if len(bundle[a]) < TOGETHER:
                 look(np.array([a]))
                 gain[a, [i for i, x in enumerate(bundle) if x is None or len(x) > 1]] = 0
-        print(f"{sum(len(x) > 1 for x in bundle if x)} times two or more pieces go together, {100 * won / before:.1f} of 100 lines less",
-              file=sys.stderr)
+        n = sum(len(x) > 1 for x in bundle if x)
+        print(f"{n} times two or more pieces go together, {100 * won / before:.1f} of 100 lines less", file=sys.stderr)
         out = [[int(ran[i]) for i in x] for x in bundle if x]
         ran = set(ran.tolist())
         return out + [[p] for p, r in enumerate(self.code) if p not in ran and not r[2].startswith("other:")]
@@ -161,7 +162,8 @@ class Pieces:
 def main():
     map_, nm, elf, begin, folder = sys.argv[2:]
     code, data = sections(map_, nm, elf)
-    traces = {f.split("/")[-1].removesuffix(".code"): np.fromfile(f, np.uint32) for f in sorted(glob.glob(folder + "/*.code"))}
+    files = sorted(glob.glob(folder + "/*.code"))
+    traces = {f.split("/")[-1].removesuffix(".code"): np.fromfile(f, np.uint32) for f in files}
     pieces = Pieces(code, traces)
     new, at = np.array([r[0] for r in code]), FAR
     rows, names, number = [r for r in code if r[2].startswith("other:")], {}, collections.Counter()

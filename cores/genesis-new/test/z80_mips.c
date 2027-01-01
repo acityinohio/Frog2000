@@ -118,6 +118,7 @@ uint16_t cart_read(uint32_t a)
 }
 void cart_write(uint32_t a, uint16_t v, unsigned lanes) { note(CART_W, a | (uint32_t)lanes << 24, v, md.z80_clock); }
 void cart_power(void) {}
+const uint16_t *cart_piece(uint32_t a, uint32_t *hole) { (void)a, *hole = 0; return NULL; }	/* nothing plain behind it */
 void cart_port(uint32_t a, uint8_t v) { (void)a, (void)v; }
 
 /* the picture chip: an access can take longer, and can begin a DMA */

@@ -4,12 +4,12 @@
  * numbers.  Only a tool for train.sh; no part of the core.
  *
  *   frame=HEX   the address of pr_frame(), which is called before each picture
- *   code=FILE   which code runs, one straight piece after the other: its address / 4 in the lower 23 bits, and behind them how
- *               many instructions, up to 511
- *   data=FILE   which 16 bytes are read (address / 16).  Not those of the stack: where it lies nobody knows before, and not
- *               what is written, for a store brings nothing into the cache
- *   skip=N      pictures before (4); then this one and every 7th after it are written, with FFFFFFFF before each (some games
- *               do other work in every second picture)
+ *   code=FILE   which code runs, one straight piece after the other: its address / 4 in the lower 23 bits, and
+ *               behind them how many instructions, up to 511
+ *   data=FILE   which 16 bytes are read (address / 16).  Not those of the stack: where it lies nobody knows before,
+ *               and not what is written, for a store brings nothing into the cache
+ *   skip=N      pictures before (4); then this one and every 7th after it are written, with FFFFFFFF before each
+ *               (some games do other work in every second picture)
  *   pictures=N  so many are written (4)
  */
 #include <inttypes.h>

@@ -147,7 +147,7 @@ void retro_reset(void)
 
 static void show(void)
 {
-#ifdef FAST_PICTURE		/* the dots are in the colours of the screen already (painter.c, picture4.c) */
+#ifdef FAST_PICTURE		/* the dots are in the colours of the screen already (painter.c, painter4.c) */
 	video(md_picture, md_width, md_lines, sizeof(*md_picture));
 #else
 	static uint16_t screen[LINES_MOST * 320];

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""placed.py ARCHIVE PREFIX PROGRAM...: do the functions and the data of the core lie in these finished programs (with their
-symbols) where the order beside ARCHIVE (NAME.order, which order.py and data.py wrote for the linker) wants them, modulo
-8 KiB, one way of each cache?  PREFIX: that of the tools, ${X} of cores/common.sh.
+"""placed.py ARCHIVE PREFIX PROGRAM...: do the functions and the data of the core lie in these finished programs (with
+their symbols) where the order beside ARCHIVE (NAME.order, which order.py and data.py wrote for the linker) wants
+them, modulo 8 KiB, one way of each cache?  PREFIX: that of the tools, ${X} of cores/common.sh.
 
-A program that was linked without the order, or with another one, gives the same pictures and is slower: nothing else
-shows it.  Of the pieces that order.py puts at one place together only the first is looked at, if it has a name; the blocks
-of the two processors (block.py) have their places inside, and only have to begin at a multiple of 8 KiB.
+A program that was linked with another order gives the same pictures and is slower: nothing else shows it.  Of the
+pieces that order.py puts at one place together only the first is looked at, if it has a name; the blocks of the
+processors in assembly (block.py) have their places inside, and only have to begin at a multiple of 8 KiB.
 """
 import re
 import subprocess

@@ -55,9 +55,9 @@ one)					# NAME FILE SED-COMMAND: from below
 	how="NOT FOUND" n=0
 	for what in "words 1024 1" "loops 4096 1" "programs 160 1" "words 4096 2" "loops 8192 2" "programs 320 2"; do
 		# shellcheck disable=SC2086
-		timeout 900 sh "$0" run "$d/t" $what > "$d/log" 2>&1 || { n=$?; how="found, $what"; break; }
+		sh "$0" run "$d/t" $what > "$d/log" 2>&1 || { n=$?; how="found, $what"; break; }
 	done
-	[ $n != 124 ] || how="$how, never ends"
+	[ $n != 142 ] || how="$how, never ends"	# the alarm
 	echo "$2: $how"; rm -r "$d"; exit ;;
 run) shift; run "$@"; exit ;;
 esac
