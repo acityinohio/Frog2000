@@ -10,10 +10,12 @@
  * Time.  An access takes 4 clocks of the 68000, or 3 or 4 of the Z80; they are counted first, and the access happens at
  * their end.  If a chip lets the 68000 wait, or does DMA, it moves md.clock on itself.
  *
- * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to it.
- * The Z80 is brought up before the 68000 touches something that the Z80 can change, and when the picture is over (md.h).
- * It ends the instruction that it has begun, so it can be a few clocks ahead of the 68000 afterwards.  Only while its
- * window shows anything else than plain program, it comes up at the start of each line, too: near_window().
+ * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to
+ * it.  The Z80 is brought up before the 68000 reads something that the Z80 can change or exchanges pieces of the
+ * cartridge, and when the picture is over (md.h).  What the 68000 writes to its side waits in a list until then:
+ * z80_later().  It ends the instruction that it has begun, so it can be a few clocks ahead of the 68000 afterwards.
+ * While its window shows anything else than plain program, it comes up at the start of each line, too: near_window();
+ * and once it has reached anything else there, nothing waits any more: md.z80_near.
  *
  * What the descriptions leave open, and how it is done here:
  * - The bus of the Z80 is granted at once (4.15: 0 or 1 instructions later), and between two instructions (4.21).  It
@@ -105,11 +107,14 @@ static void picture_write(unsigned a, uint16_t v, unsigned lanes, uint32_t now)
  * so this is not in it */
 static struct { uint32_t from, to; } dma[DMAS];
 static unsigned dmas;
+static void dma_over(void);
 
 void bus_taken(uint32_t from, uint32_t to)
 {
-	if (dmas == DMAS)
+	if (dmas == DMAS) {
 		z80_to(from);
+		dma_over();
+	}
 	dmas -= dmas == DMAS;			/* the Z80 itself asked for it, and cannot be brought up */
 	dma[dmas].from = from;
 	dma[dmas++].to = to;
@@ -146,8 +151,10 @@ static uint8_t z80_read(uint16_t a, unsigned clocks)
 	at = z80_window(a);
 	md.open_bus = 0xffff;
 	if (at < 0xa00000) {
+		md.z80_near |= at >= cart.plain;
 		v = cart_read(at & ~1u);
 	} else if (at >= 0xc00000 && at < 0xe00000) {
+		md.z80_near = 1;
 		v = picture_read(at & 0x1f);
 		md.z80_clock += md.clock - before;	/* the picture chip lets both wait */
 	}
@@ -166,6 +173,7 @@ static void z80_write(uint16_t a, uint8_t v)
 	}
 	at = z80_window(a);
 	lanes = at & 1 ? 1 : 2;
+	md.z80_near |= (at & 0xe00019) != 0xc00011;	/* the PSG */
 	if (at < 0xa00000) {
 		cart_write(at & ~1u, both, lanes);
 	} else if (at >= 0xe00000) {
@@ -191,28 +199,101 @@ static int z80_asked(void)
 #define BUS_INT() z80_asked()
 #include "z80.h"
 
-void z80_to(uint32_t clock)
+#ifdef Z80_ASM
+#include "z80_mips.h"			/* z80_run() in assembly */
+#else
+static void z80_tell(void) {}
+static void z80_run(uint32_t clock)
 {
-	static uint8_t inside;			/* a write of the Z80 to the picture chip may come back here */
-
-	if (inside)
-		return;
-	inside = 1;
-	if (md.z80_bus || md.z80_reset) {	/* it stands, and its clock goes on */
-		if (!md_past(md.z80_clock, clock))
-			md.z80_clock = clock;
-	} else {
-		while (!md_past(md.z80_clock, clock)) {
-			if (md_trace_z80)
-				md_trace_z80();
-			z80_step(&md.z80);
-		}
+	while (!md_past(md.z80_clock, clock)) {
+		if (md_trace_z80)
+			md_trace_z80();
+		z80_step(&md.z80);
 	}
-	if (md.z80_int && md_past(md.z80_clock, md.z80_int_end))
-		md.z80_int = 0;
+}
+#endif
+
+/* is the Z80 behind the last DMA?  Then it needs to know nothing of them */
+static __attribute__((noinline)) void dma_over(void)
+{
 	if (dmas && md_past(md.z80_clock, dma[dmas - 1].to))
 		dmas = 0;
-	inside = 0;
+	z80_tell();
+}
+
+/* What the 68000 writes to the side of the Z80 waits here with its clock, so that the Z80 does not have to be brought
+ * up for each write.  z80_to() does it at its time.  When a state is taken the list is empty */
+enum { LATER = 64, LATER_BUS = 0x8000, LATER_RESET, LATER_PSG };	/* below LATER_BUS: an address of the Z80 */
+typedef struct {
+	uint32_t clock;
+	uint16_t to;
+	uint8_t v;
+	uint8_t held;			/* before it: 1: the 68000 has the bus, 2: the Z80 is held in reset */
+} later_t;
+static struct {
+	unsigned n;
+	unsigned inside;		/* z80_to() runs.  A write of the Z80 to the picture chip may come back there */
+	later_t at[LATER + 1];
+} later;
+
+static __attribute__((noinline)) void z80_now(const later_t *w)
+{
+	if (w->to < LATER_BUS) {
+		side_write(w->to, w->v, w->clock);
+	} else if (w->to == LATER_PSG) {
+		sound_psg(w->v, w->clock);
+	} else if (w->v && !(w->held & 2)) {	/* the reset (4.7, 4.8) */
+		z80_reset(&md.z80);
+		sound_fm_reset(w->clock);
+	}
+}
+static void z80_wait(later_t *w, unsigned to, uint8_t v, uint32_t clock)
+{
+	w->clock = clock;
+	w->to = (uint16_t)to;
+	w->v = v;
+	w->held = (uint8_t)(md.z80_bus | md.z80_reset << 1);
+}
+/* the Z80 up to a clock */
+void z80_to(uint32_t clock)
+{
+	later_t *w = later.at, *end = w + later.n;
+
+	if (later.inside)
+		return;
+	if (__builtin_expect(dmas != 0, 0))
+		dma_over();
+	later.inside = 1;
+	z80_wait(end, LATER_BUS, 0, clock);	/* where the list ends nothing is to do */
+	for (;; w++) {
+		if (!md_past(md.z80_clock, w->clock)) {
+			if (w->held)		/* only the clock goes on */
+				md.z80_clock = w->clock;
+			else
+				z80_run(w->clock);
+		}
+		if (w == end)
+			break;
+		if (w->to != LATER_BUS)
+			z80_now(w);
+	}
+	later.n = later.inside = 0;
+	md.z80.lastq = 0;			/* each step begins with a new one, or with 0 behind a prefix */
+	if (md.z80_int && md_past(md.z80_clock, md.z80_int_end))
+		md.z80_int = 0;
+}
+/* The Z80 up to the 68000.  The picture chip first: its interrupt has to be there when the Z80 comes to that clock */
+static void z80_up(void)
+{
+	vdp_to(md.clock);
+	z80_to(md.clock);
+}
+/* before md.z80_bus and md.z80_reset change */
+static void z80_later(unsigned to, uint8_t v)
+{
+	z80_wait(&later.at[later.n++], to, v, md.clock);
+	if (later.n == LATER || md.z80_near)
+		z80_up();
 }
 /* does the window show something that the 68000 can change, or that can change something for it? */
 static int near_window(void) { return (uint32_t)md.z80_bank << 15 >= cart.plain; }
@@ -226,10 +307,13 @@ static uint16_t chips_read(uint32_t a)
 
 	if (a >= 0xc00000)
 		return picture_read(a & 0x1f);
-	if (a < 0xa20000)
-		z80_to(md.clock);
-	if (a < 0xa10000)			/* a word is the byte of the even address twice (3.14) */
-		return md.z80_bus ? (uint16_t)(side_read(a & 0x7fff, md.clock) * 0x101) : open;
+	if (a < 0xa10000) {			/* a word is the byte of the even address twice (3.14) */
+		if (!md.z80_bus)
+			return open;
+		if (later.n)			/* else it stands since it was brought up last */
+			z80_up();
+		return (uint16_t)(side_read(a & 0x7fff, md.clock) * 0x101);
+	}
 	switch (a >> 8) {
 	case 0xa100: return (uint16_t)(pads_read(a >> 1 & 15) * 0x101);
 	case 0xa111: return (uint16_t)((open & ~0x100) | (md.z80_bus ? 0 : 0x100));	/* 4.1, 4.17 */
@@ -241,16 +325,15 @@ static uint16_t chips_read(uint32_t a)
 static void chips_write(uint32_t a, uint16_t v, unsigned lanes)
 {
 	if (a >= 0xc00000) {
-		if ((a & 0x18) == 0x10)		/* first what the Z80 has to say to the PSG */
-			z80_to(md.clock);
-		picture_write(a & 0x1f, v, lanes, md.clock);
+		if ((a & 0x18) != 0x10)
+			picture_write(a & 0x1f, v, lanes, md.clock);
+		else if (lanes & 1)		/* the Z80 can have something to say to the PSG before */
+			z80_later(LATER_PSG, (uint8_t)v);
 		return;
 	}
-	if (a < 0xa20000)
-		z80_to(md.clock);
 	if (a < 0xa10000) {			/* of a word only the upper byte arrives (3.13) */
 		if (md.z80_bus)
-			side_write(a & 0x7fff, (uint8_t)(v >> 8), md.clock);
+			z80_later(a & 0x7fff, (uint8_t)(v >> 8));
 		return;
 	}
 	switch (a >> 8) {
@@ -259,19 +342,19 @@ static void chips_write(uint32_t a, uint16_t v, unsigned lanes)
 			pads_write(a >> 1 & 15, (uint8_t)v);
 		break;
 	case 0xa111:				/* 4.19 */
-		if (lanes & 2)
+		if (lanes & 2) {
+			z80_later(LATER_BUS, v >> 8 & 1);
 			md.z80_bus = v >> 8 & 1;
+		}
 		break;
 	case 0xa112:
-		if (!(lanes & 2))
-			break;
-		if (!(v & 0x100) && !md.z80_reset) {	/* 4.7, 4.8 */
-			z80_reset(&md.z80);
-			sound_fm_reset(md.clock);
+		if (lanes & 2) {
+			z80_later(LATER_RESET, !(v & 0x100));
+			md.z80_reset = !(v & 0x100);
 		}
-		md.z80_reset = !(v & 0x100);
 		break;
-	case 0xa130:
+	case 0xa130:				/* the Z80 may still have to read what was there */
+		z80_up();
 		cart_port(lanes == 3 ? a | 1 : a, (uint8_t)v);
 		break;
 	}
@@ -347,7 +430,7 @@ void genesis_power(void)
 {
 	memset(&md, 0, offsetof(md_t, sram));	/* the battery memory is the cartridge's own */
 	md.z80_reset = 1;			/* 4.6 */
-	dmas = 0;
+	dmas = later.n = 0;
 	z80_reset(&md.z80);
 	cart_power();
 	vdp_power();
@@ -391,6 +474,8 @@ void genesis_frame(void)
 	} while (!md.vdp.frame_done);
 	md.vdp.frame_done = 0;
 	z80_to(md.clock);
+	if (dmas)				/* an older state may be loaded now, for which they would lie ahead */
+		dma_over();
 	sound_to(md.clock);
 	PICTURE(painter_finish());
 	/* what the Z80 took from the 68000 (3.16), a part for each line of the next picture */
