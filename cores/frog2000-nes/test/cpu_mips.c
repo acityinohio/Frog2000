@@ -186,7 +186,7 @@ int main(int argc, char **argv)
 			pc = rnd() & 0xffff;
 			if (!(rnd() & 7))
 				pc = (pc & 0xff00) | 0xfc | (rnd() & 3);
-		} while (!(plain[pc >> 8] & 1) || !(plain[(uint8_t)(pc >> 8) + 1 & 255] & 1) || pc > 0xff00 || (pc & 0xff00) == 0x0700 || (pc & 0xff00) == 0x0100);
+		} while (!(plain[pc >> 8] & 1) || !(plain[((pc >> 8) + 1) & 255] & 1) || pc > 0xff00 || (pc & 0xff00) == 0x0700 || (pc & 0xff00) == 0x0100);
 		for (unsigned i = 0; i < 16; i++) {
 			uint8_t v = (uint8_t)rnd();
 
