@@ -30,7 +30,7 @@ Each one stands beside the simple version and is chosen with a word for `build.s
 
 | Word | Instead of | Fast | Its test (the mistakes: `*_mutants.sh`) |
 |---|---|---|---|
-| `CPU=asm` | `m68k.h` | `cpu_mips.py`, `cpu_mips.h` | `test/cpu_mips.sh` |
+| `CPU=asm` | `m68k.h` | `cpu_mips.py`, `cpu_mips.h` | `test/cpu_mips.sh` (`test/cpu_mips.sh mutants`) |
 | `Z80=asm` | `z80.h` | Genesis: `z80_mips.py`, `z80_mips.h`; small machines: `z80_small.py`, `z80_small.h` | `test/z80_mips.sh`, `test/z80_small.sh` |
 | `PICTURE=fast` | `picture.c`, `picture4.c` | `painter.c`, `painter_mips.S`; `painter4.c`, `painter4_mips.S` | `test/painter.sh`, `test/vdp_painter.sh`; `test/painter4.sh` |
 | `SOUND=fast` | `fm.c`, `psg.c`, `sound.c` | `sound_fast.c`, `sound_mips.S` | `test/sound_fast.sh` |

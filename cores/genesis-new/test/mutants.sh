@@ -4,8 +4,8 @@
 # test/mutants.sh [PART [WORD]]: small mistakes in a copy of the source; the test of the part must find each of them.
 # The mistakes stand in test/PART_mutants.txt.  PART: m68k, z80, fm, psg, vdp, picture, machine, cart or sms; all of them if
 # it is not given.  WORD: only mistakes with this in their name.  Those in libretro.c (cart) need libretro.h: see run.sh.
-# The fast parts have their own: painter_mutants.sh, painter4_mutants.sh, sound_fast_mutants.sh, z80_mips_mutants.sh and
-# z80_small_mutants.sh.
+# The fast parts have their own: cpu_mips.sh mutants, painter_mutants.sh, painter4_mutants.sh, sound_fast_mutants.sh,
+# z80_mips_mutants.sh and z80_small_mutants.sh.
 #
 # The mistakes in the two processors that only the lists of SingleStepTests can find need the lists as test/run.sh converts
 # them: M68000=DIR, X680X0=DIR and Z80=DIR.  Without them those are counted as "need the lists", not as found.

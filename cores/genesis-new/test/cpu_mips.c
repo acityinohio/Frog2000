@@ -12,8 +12,8 @@
  *   loops [N [SEED]]               loops by themselves, those that wait and others, from random moments on
  *   programs [N [SEED [FIRST]]]    random programs with loops, waiting for a flag or a chip, interrupts, DMA, both
  *                                  processors, programs in the work memory that change themselves; whole pictures
- *   soups [N [SEED [FIRST]]]       cartridge, work memory and vectors full of operation words by chance, and before each
- *                                  picture all that a state can hold becomes something else here and there
+ *   soups [N [SEED [FIRST]]]       cartridge, work memory and vectors full of operation words by chance, and before
+ *                                  each picture all that a state can hold becomes something else here and there
  *   edges [N [SEED]]               short programs that write to the registers of the picture chip, begun some clocks
  *                                  beside the start of a line where something happens
  *   lists FILE...                  lists of SingleStepTests, as test/m68k.py makes them, as far as this machine has
@@ -325,6 +325,11 @@ static void case_new(unsigned op)
 		c->d[op >> 9 & 7] = (op & 0x4000 ? ~c->d[op & 7] : c->d[op & 7]) + below(3) - 1;
 	if ((op & 0xffb8) == 0x48a0 && once_in(2))	/* MOVEM to -(An) at the lower end of the work memory */
 		c->a[op & 7] = 0xff000000 | (0xe00000 + 0x10000 * below(32) + 2 * below(40));
+	if ((op & 0xfb80) == 0x4880 && (op >> 3 & 7) < 4 && once_in(2))		/* and to the upper end, with (An) */
+		c->a[op & 7] = 0xff000000 | (0xe10000 + 0x10000 * below(32) + 2 * below(4) - 2 -
+				(op & 0x40 ? 4u : 2u) * (uint32_t)__builtin_popcount(words[1]));
+	if ((op & 0xfff8) == 0x46d0 && once_in(2))	/* MOVE to SR from a port: it can fail behind the read */
+		c->a[op & 7] = 0xc00000 + 2 * below(8);
 	if ((op & 0xf0c0) == 0x80c0 && once_in(2)) {	/* a division by a register or #: a quotient that just fits, or not */
 		static const int32_t quotients[] = { 0, 1, -1, 0x7fff, 0x8000, -0x7fff, -0x8000, -0x8001, 0xffff, 0x10000 };
 		const uint32_t by = op & 0x100 ? any() | 1 : any() & 0xffff;
@@ -471,7 +476,8 @@ static int test_words(unsigned groups, uint64_t seed)
 			for (unsigned i = 0; i < GROUP; i++) {
 				/* those that are only one word come more often */
 				static const uint16_t seldom[] = { 0x4e75, 0x4e75, 0x4e73, 0x4e73, 0x4e77, 0x4e76, 0x4e72,
-					0x003c, 0x007c, 0x023c, 0x027c, 0x0a3c, 0x0a7c, 0x46fc, 0x44fc, 0x4eb9, 0x4e90 };
+					0x003c, 0x007c, 0x023c, 0x027c, 0x0a3c, 0x0a7c, 0x46fc, 0x44fc, 0x46d0, 0x46d1,
+					0x4eb9, 0x4e90 };
 				unsigned op = (g * GROUP + i) * 0x9e35u & 0xffff;
 
 				if (once_in(64))
@@ -725,7 +731,7 @@ static void shake(void)
 		c->sr &= 0xdfff;
 	}
 	if (once_in(4))
-		md.stolen = (uint16_t)(once_in(8) ? any() : below(2800));
+		md.stolen = (uint16_t)(once_in(8) ? any() : once_in(4) ? 3200 + below(600) : below(2800));
 	if (once_in(6))
 		md.z80_bank = (uint16_t)(once_in(2) ? 0x1c0 + below(64) : below(512));
 	if (once_in(10)) {
@@ -1878,7 +1884,8 @@ static int test_programs(unsigned programs, uint64_t seed, unsigned first)
 	return seen_all();
 }
 
-/* operation words by chance, everywhere.  Most of them exist, and the vectors lead to them too, some to odd addresses */
+/* Operation words by chance, everywhere.  Most of them exist, and the vectors lead to them too, some to odd
+ * addresses */
 static uint16_t some_word(void)
 {
 	uint16_t op = (uint16_t)any();
@@ -1935,7 +1942,8 @@ static int test_soups(unsigned soups, uint64_t seed, unsigned first)
 			shake();
 			md_blind = s_md_blind = !once_in(3);
 			if (picture(once_in(12))) {
-				printf("soup %u of seed %llu, %u pictures before its end\n", k, (unsigned long long)seed, i);
+				printf("soup %u of seed %llu, %u pictures before its end\n", k,
+				       (unsigned long long)seed, i);
 				return 1;
 			}
 		}
@@ -2026,7 +2034,7 @@ static int test_edges(unsigned n, uint64_t seed)
 		v->lines = once_in(4) ? 240 : 224;
 		v->lines_left = (uint8_t)below(once_in(2) ? 4 : 256);
 		v->frame_done = 0;
-		md.stolen = (uint16_t)(once_in(2) ? 0 : below(3300));
+		md.stolen = (uint16_t)(once_in(2) ? 0 : below(4000));
 		/* the last line of the picture, the one below it, the last one of all, or any */
 		last = cart.pal ? 312 : 261;
 		line = below(5) < 3 ? v->lines - 1u : once_in(2) ? v->lines : once_in(2) ? last : below(last + 1);
@@ -2050,8 +2058,8 @@ static int test_edges(unsigned n, uint64_t seed)
 			most = once_in(4) ? many(1, 3000) : 0;
 			if (!turn(&line_at, &s_line_at, 1)) {
 				differ(0);
-				printf("edge %u of seed %llu, line %u, turn %u, %u clocks\n", k, (unsigned long long)seed,
-				       line, t, most);
+				printf("edge %u of seed %llu, line %u, turn %u, %u clocks\n", k,
+				       (unsigned long long)seed, line, t, most);
 				show("before", &was, clock);
 				show("is", &md.cpu, md.clock);
 				show("simple", &sm.cpu, sm.clock);

@@ -11,7 +11,8 @@
 # The lists need python3 and, while they are converted, about 300 MB.  What is not given is skipped, and said so.  The test
 # of the cartridges also looks at libretro.c if it finds libretro.h: build.sh gets it, or LRINC names its folder.
 # Beside the present core: test/present.sh.  Mistakes that the tests must find: test/mutants.sh.
-# The Z80 in assembly beside the one in C, with qemu: test/z80_mips.sh, and for the small machines test/z80_small.sh.
+# The processors in assembly beside those in C, with qemu: test/cpu_mips.sh, test/z80_mips.sh, and for the small machines
+# test/z80_small.sh.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$HERE/../../build/genesis-new}; mkdir -p "$OUT/test"
