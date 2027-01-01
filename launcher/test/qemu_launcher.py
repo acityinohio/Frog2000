@@ -113,7 +113,7 @@ def sd_tree(root):
               "system/licenses"):
         os.makedirs(os.path.join(root, d))
     put(root, "system/frog2000-debug", "frog2000: markers on\n")
-    for core in ("gambatte", "quicknes", "snes", "gpsp_multicore"):   # no picodrive: 127
+    for core in ("gambatte", "quicknes", "snes", "gpsp_multicore"):   # no genesis: 127
         put(root, "system/cores/frog2000-" + core, src=STANDIN, mode=0o755)
     for k in GB_KEYS:
         put(root, "rom/Gameboy/%s.gb" % k, ("Frog2000 test ROM %s\n" % k) * 64)
@@ -378,7 +378,7 @@ def body(m, table, crash, run):
        "loading card (240x72 PANEL at (40,84), DIM outline) on screen while the player runs (%s %s)"
        % (im.getpixel((160, 86)), im.getpixel((160, 84))))
 
-    # missing player (Genesis: no frog2000-picodrive)
+    # missing player (Genesis: no frog2000-genesis)
     press(m, "b")
     m.wait(r"frog2000: screen=systems sel=gb", 10)
     for want in ("gbc", "gba", "nes", "snes", "genesis"):

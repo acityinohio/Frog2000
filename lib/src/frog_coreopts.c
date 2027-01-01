@@ -7,11 +7,12 @@
  *   quicknes:  horizontal overscan kept, vertical overscan cropped by the
  *              core (256x224, pitch 512: the player's direct GE path),
  *              default palette;
- *   picodrive: 32 kHz audio, 3-button pad, region auto-detected; Master
- *              System without the FM unit, which only some Japanese
- *              consoles had and with which some other games do not start;
- *              Game Gear without the imitated smear of its screen;
- *   snes:      none, the core asks for none;
+ *   snes, genesis: none, these cores ask for none;
+ *   picodrive: no card has this core any more, it is only there to compare
+ *              the new one with (player/build.sh, bench/build.sh): 32 kHz
+ *              audio, 3-button pad, region auto-detected, Master System
+ *              without the FM unit, Game Gear without the imitated smear
+ *              of its screen;
  *   pce_fast:  the 240 lines from 3 on, as the core offers them (it would
  *              give 243, which does not fit the lines of the screen); X and Y do not
  *              switch rapid fire on and off;

@@ -99,12 +99,14 @@
 #   m50 player-nodoubt   A saves over a state also when a press before it may
 #                        have been missed -> s29: a quick "Right, A" or
 #                        "Down, A" saves over the state
-# The Super NES player, linked with another order of its core's functions (no
-# source changed, the pictures are the same):
+# The Super NES and the Genesis player, linked with another order of the core's
+# functions (no source changed, the pictures are the same):
 #   m47 order-none       linked without the order file -> layout-gate.sh: the
 #                        core does not begin at a multiple of 8 KiB
 #   m48 order-moved      the last function with a name lies 32 bytes further
 #                        on -> layout-gate.sh: one function elsewhere
+#   m51 order-genesis    the same in the Genesis player, which does not link
+#                        without its order
 # Kernel mutants (os/build.sh --without-patch=NNNN --placeholder: the
 # same sources minus one Frog2000 patch, in their own kernel directories, so
 # the production kernels are never touched; ccache keeps them short):
@@ -496,35 +498,41 @@ pmut m46-player-bigpiece 's/^#define PIC_CHECK_BYTES 32768u$/#define PIC_CHECK_B
 pmut m50-player-nodoubt 's/^\t\t\t\tfrog_pausepad_doubt(&watch, monotonic_us())) {$/\t\t\t\t0) { \/* MUTANT *\//' \
 	keys 'FAILED: slow, .*saved'
 
-omut() { # name awk-program ("" for no order at all) reason: layout-gate.sh with a Super NES player linked so
+omut() { # name core awk-program ("" for no order at all) reason: layout-gate.sh with the player of a core linked so
 	want "$1" || return 0
 	d=$MUT/$1
 	rm -rf "$d"
 	mkdir -p "$d/out"
 	why= order=
-	if [ -n "$2" ]; then
-		order=$d/snes.order
-		awk "$2" "$OUT/cores/snes.order" "$OUT/cores/snes.order" >"$order" || why="no order of the core to change"
-		[ -n "$why" ] || ! cmp -s "$OUT/cores/snes.order" "$order" || why="awk did not change snes.order"
+	if [ -n "$3" ]; then
+		order=$d/$2.order
+		awk "$3" "$OUT/cores/$2.order" "$OUT/cores/$2.order" >"$order" || why="no order of the core to change"
+		[ -n "$why" ] || ! cmp -s "$OUT/cores/$2.order" "$order" || why="awk did not change $2.order"
 	fi
 	[ -n "$why" ] || ORDER_FILE=$order PLAYER_OUT=$d/out PLAYER_DEVICE_ONLY=1 OUT=$OUT \
-		sh "$FROG2000/player/build.sh" snes >"$d/build.log" 2>&1 || why="does not link: $d/build.log"
-	for c in gambatte quicknes picodrive gpsp_multicore pce_fast; do
-		ln -s "$OUT/player/frog2000-$c.debug" "$d/out/"
+		sh "$FROG2000/player/build.sh" "$2" >"$d/build.log" 2>&1 || why="does not link: $d/build.log"
+	for c in gambatte quicknes genesis snes gpsp_multicore pce_fast; do
+		[ "$c" = "$2" ] || ln -s "$OUT/player/frog2000-$c.debug" "$d/out/"
 	done
 	if [ -n "$why" ]; then
 		printf 'MUTATION %-18s %-8s %s\n' "$1" NOT-RUN "$why" | tee -a "$SUMMARY"
 		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
 		return 0
 	fi
-	mut "$1" 1 "$3" env -u FROG2000_PLAYER_DIR PLAYERS="$d/out" sh "$HERE/layout-gate.sh"
+	mut "$1" 1 "$4" env -u FROG2000_PLAYER_DIR PLAYERS="$d/out" sh "$HERE/layout-gate.sh"
 }
-omut m47-order-none '' 'FAIL the code of the core does not begin at a multiple of 8 KiB'
-omut m48-order-moved 'NR == FNR { if (/^  \. = frog_order \+ /) at = FNR
+omut m47-order-none snes '' 'FAIL the code of the core does not begin at a multiple of 8 KiB'
+omut m48-order-moved snes 'NR == FNR { if (/^  \. = frog_order \+ /) at = FNR
 		else if (at == FNR - 1 && /\(\.text\.[A-Za-z0-9_]+\)$/) last = at
 		next }
 	FNR >= last && /^  \. = frog_order \+ / { $0 = "  . = frog_order + " ($5 + 32) ";" }
 	{ print }' 'FAIL 1 of [0-9]+ functions lie elsewhere'
+# the last function of the core with a name and a place of its own, one line of the cache further on
+omut m51-order-genesis genesis 'NR == FNR { if (/^  \. = frog_order \+ /) at = FNR
+		else if (at == FNR - 1 && /\(\.text\.[A-Za-z0-9_]+\)$/) last = at
+		next }
+	FNR >= last && /^  \. = frog_order \+ / { $0 = "  . = frog_order + " ($5 + 32) ";" }
+	{ print }' 'FAIL .*frog2000-genesis.debug: 1 of [0-9]+ names lie elsewhere'
 
 # ---- kernel mutations -------------------------------------------------------
 kmut() { # name patch-number reason check-args...

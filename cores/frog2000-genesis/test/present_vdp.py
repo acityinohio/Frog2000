@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present_vdp.py [PROGRAMS [SEED]]: compares vdp.c with the present core: counters, status, interrupts, ports, memories, DMA and their times.
+"""present_vdp.py [PROGRAMS [SEED]]: compares vdp.c with PicoDrive: counters, status, interrupts, ports, memories, DMA and their times.
 
 Cartridges of our own write down what the 68000 sees.  PROGRAMS (400) is how many short programs of random accesses run for each kind; of each one
 the sum of all that is in the three memories afterwards is compared.  What it takes for this is in present.py.  Returns 1 if there is a difference
 that nobody has explained.  About half a minute.
 
-The present core is no judge: facts/vdp.md is.  KNOWN has the differences that are explained, each with the fact that we go by.
+PicoDrive is no judge: facts/vdp.md is.  KNOWN has the differences that are explained, each with the fact that we go by.
 
-Written from: facts/vdp.md; what the present core does was seen from outside.  No source of an emulator was read for it.
+Written from: facts/vdp.md; what PicoDrive does was seen from outside.  No source of an emulator was read for it.
 """
 import random
 import sys
@@ -445,7 +445,7 @@ def clocks(wide):
 
 def times():
     """the counter before and after, at 12 places of a line; means, in clocks of the 68000.  They may differ by as much as 12 places are too few, and
-    by what no document tells: how long the way to a place is (18.11).  The present core is a little slower with it"""
+    by what no document tells: how long the way to a place is (18.11).  PicoDrive is a little slower with it"""
     group = Group("times")
     delays = range(0, 36, 3)
     poll = "3: move.w (a5), d0\n btst #1, d0\n bne.s 3b\n"

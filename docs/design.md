@@ -63,7 +63,7 @@ game.
 `/rom`, no `/save`, nothing that the launcher, a player or the art pack writes, and no entries for folders. A file
 manager that replaces folders would otherwise delete what is in them. `tools/bundlecheck.py` has the list of
 allowed files. Programs make the folders they need. An update deletes nothing: a card that had release 1.0 keeps
-`/system/cores/frog2000-snes9x2005` and, if a Super FX game ever crashed on it, `/system/frog2000-superfx-off`. Nothing reads them any more.
+`/system/cores/frog2000-snes9x2005`, `/system/cores/frog2000-picodrive` and, if a Super FX game ever crashed on it, `/system/frog2000-superfx-off`. Nothing reads them any more.
 
 **Systems.** Folder names are compared without case, spaces, `-` and `_`.
 
@@ -74,14 +74,14 @@ allowed files. Programs make the folders they need. An update deletes nothing: a
 | gba | gba, gameboyadvance | .gba | gpsp_multicore |
 | nes | nes, famicom, fc, nintendo | .nes | quicknes |
 | snes | snes, supernintendo, sfc, superfamicom | .sfc .smc | snes |
-| genesis | genesis, segagenesis, md, megadrive | .gen .md .bin .smd | picodrive |
-| sms | sms, mastersystem, segamastersystem, markiii, segamarkiii | .sms | picodrive |
-| gg | gg, gamegear, segagamegear | .gg .sms | picodrive |
+| genesis | genesis, segagenesis, md, megadrive | .gen .md .bin .smd | genesis |
+| sms | sms, mastersystem, segamastersystem, markiii, segamarkiii | .sms | genesis |
+| gg | gg, gamegear, segagamegear | .gg .sms | genesis |
 | pce | pce, pcengine, tg16, turbografx16, turbografx | .pce | pce_fast |
 
-The core `snes` is our own, frog2000-snes: a core that we wrote is called frog2000-ID, and here stands its ID ([AGENTS.md](../AGENTS.md), "Cores of our own").
+The cores `snes` and `genesis` are our own, frog2000-snes and frog2000-genesis: a core that we wrote is called frog2000-ID, and here stands its ID ([AGENTS.md](../AGENTS.md), "Cores of our own").
 
-A `.zip` works in every folder; one for Game Boy may hold any of the three Game Boy types. PicoDrive chooses between Master System and
+A `.zip` works in every folder; one for Game Boy may hold any of the three Game Boy types. The core `genesis` chooses between Master System and
 Game Gear by the ending: the few Game Gear cartridges that hold a Master System game are called `.sms`, so the folder `gg` takes them too.
 
 The numbers of the systems (`frog_sys_t`, in this order from 0) are written in saves and must never change. A new system goes to the end.
@@ -91,14 +91,14 @@ block of memory in one piece, rounded up to a power of two, and nothing moves pa
 8 MiB copy can fail while 60 MiB are free. The rules:
 
 - One copy of the game in memory. A zip is unpacked straight into a buffer of the exact size, from small reads.
-  Cores that copy the game themselves get the buffer, and it is freed right after. PicoDrive and gpSP read a file: in RAM when
+  Cores that copy the game themselves get the buffer, and it is freed right after. gpSP reads a file: in RAM when
   there is room for two copies and 16 MiB more, else on the card.
 - What was read from the card is dropped from the page cache as it goes (`POSIX_FADV_DONTNEED`), because cached pages break up
   the large free blocks.
 - Before a core starts, the player drops the page cache if no large block is free.
 - A game that does not fit ends with exit code 5 and a message, also when an allocation inside a core fails before the first
   frame.
-- A program itself needs one block for its image (4 MiB, PicoDrive 8 MiB). The launcher checks for it before it starts
+- A program itself needs one block for its image (4 MiB, QuickNES 2 MiB). The launcher checks for it before it starts
   one.
 - The kernel's exception return used to write into memory that was not reserved; kernel patch 0006 moves that. Its
   system calls could do the same when an interrupt came at the wrong moment; patch 0015 removes that.
@@ -174,8 +174,8 @@ names what is inside: kind (1 battery save, 2 state, 3 cursor memory, 4 identity
 state format, and size and checksum of the game. A state of another game or core is refused.
 
 The core's name in these headers is `save_core` of the table in `lib/src/frog_sys.c`, not the core that runs. It never changes: for the
-Super NES it is `snes9x2005`, which was on the first cards. So a battery save, whose bytes do not depend on the core, loads on older and
-newer cards alike. The states of the two cores have the same name and other versions, 3 and 1000 + the version of frog2000-snes.
+Super NES it is `snes9x2005`, for Genesis, Master System and Game Gear `picodrive`, which were on the first cards. So a battery save, whose bytes do not depend on the core, loads on older and
+newer cards alike. The states of an old and a new core have the same name and other versions: 3 and 1 for those two, and 1000 + the version of our own core.
 So each core refuses the states of the other: the slot shows as empty, and the file stays until somebody saves there.
 
 ## 5. Launcher
@@ -302,9 +302,9 @@ for 400 ms; arrows pressed in quick succession right after it carry that on, bec
 - *One set-up.* The settings of the sound hardware were found by listening on a console. They are in the driver, nothing can change them from
   outside; only `safe=1` (L and R held at power-on) chooses an older, simpler behaviour.
 - *Signal.* The core's sound is folded to mono, `(L + R) / 2`, freed of its constant part, resampled to 44.1 kHz, held at -6 dBFS by a
-  limiter with look-ahead, and queued. A core that gives 32 kHz (NES, Super NES, Genesis, Master System, Game Gear) is resampled with a table of weights, eight
+  limiter with look-ahead, and queued. A core that gives 32 kHz (NES, Super NES) is resampled with a table of weights, eight
   inputs for each output (`frog_tone.c`, made by `lib/tools/tone.py`): all tones up to 10 kHz stay as loud as they are. The other rates are joined by straight
-  lines, which take 3 dB from a tone of 10 kHz at 32 kHz. The core's own samples are never changed, so tests can compare them.
+  lines, which take 3 dB from a tone of 10 kHz at 32 kHz, and 1 dB at the 53,267 Hz of our Genesis core. The core's own samples are never changed, so tests can compare them.
 - *The player queue.* The stream is written once a frame. Its target is 176 ms. A slow controller keeps it there: within 15 ms of the target the pitch is
   exact; beyond, it moves by at most half a percent; only a core that cannot keep up makes it use up to 5 %. When sound runs out in spite of that, the last
   samples fade out and the next ones fade in.
@@ -323,6 +323,7 @@ checksum only (`rom=`). Over 256 KiB the file becomes `frog2000-log.old.txt` at 
 | `S`, `H`, `H2` | pause, quit | sound: `repairs`, `gaps50` (gaps over 50 ms), `gap_ms`, `sv=` (automatic saves), driver counters |
 | `display` | pause, quit | screen mode, period, `commits`, `late`, `skips`, `over`, `work_p50/95/99_us`, `ge=` (engine faults), `follow=` and its counters |
 | `V` | when state pictures were written | written and failed, time |
+| `N` | a core does not take a game | its reason (`says=`); the menu only shows its own short message |
 
 Lines of one game count upwards: take the last one, never the sum. Logs of release 1.0 and before have two more for Super NES games:
 `R`, how many frames were slow and why, and `superfx`. Only the core of that time (7.1) wrote them.
@@ -362,7 +363,7 @@ two in a row. A pacer that is late starts a new count; it does not run after the
 | Game Boy Advance | 240 x 160 | 320 x 213, black above and below |
 | NES | 256 x 224 | full |
 | Super NES, Genesis | as the game sets it | full |
-| Master System | 256 x 192, 224 or 240; 248 wide when the game hides the left column | full |
+| Master System | 256 x 192, 224 or 240 | full |
 | Game Gear | 160 x 144 | full |
 | PC Engine | 256, 352 or 512 wide as the game sets it, always 240 high | full |
 
@@ -428,8 +429,8 @@ and no core on the card does: only a player with `cores/snes9x2005` writes the l
 
 **Cache layout.** The caches repeat every 8 KiB, and a Super NES picture needs several times that. So its speed depends on where the pieces of the core lie.
 `cores/frog2000-snes/layout/places.txt` has a place for each piece of code; the core's `build.sh` writes the linker's order from it, and every link takes it. The state of the machine and
-the tables lie at round addresses. The size of `main()`'s stack frame is fixed at 1072 bytes in all players, because the core's stack follows it. `test/layout-gate.sh` checks
-the stack of all players and the order of this core.
+the tables lie at round addresses. The Genesis core does the same with its code and its data (`cores/frog2000-genesis/layout/`). The size of `main()`'s stack frame is fixed at 1072 bytes in all players, because the core's stack follows it. `test/layout-gate.sh` checks
+the stack of all players and the order of these two cores.
 
 ## 7. Cores
 
@@ -466,11 +467,9 @@ translator of that core off.
 A recompiler. Our changes: `ext` and `ins` in the made code; a small table for jump targets; memory accesses made in line; code that a game writes over is checked block by block in place of throwing everything away; no
 splash; the sound clock runs on in silence; sampled sound at its full level; the open bus behind the end of the cartridge. A processor model without the forbidden instructions checks what the recompiler makes.
 
-### 7.3 Gambatte, QuickNES, PicoDrive
+### 7.3 Gambatte, QuickNES
 
-PicoDrive runs Genesis, Master System and Game Gear games.
-
-Mono sound (Gambatte, PicoDrive), 32 kHz (QuickNES), cheaper conversion of pixels, no drawing of frames that are not shown, skipped waiting loops (QuickNES).
+Mono sound (Gambatte), 32 kHz (QuickNES), cheaper conversion of pixels, no drawing of frames that are not shown, skipped waiting loops (QuickNES).
 
 ### 7.4 Beetle PCE Fast
 
@@ -481,6 +480,23 @@ PC Engine games on cards. The core has the code for CD games too, but the launch
 - Frames that are not shown are not drawn.
 - The two buttons of the console are A and B. The core has turbo fire on X and Y; it is off. The card of Street Fighter II gets the pad with six buttons, which no other game expects.
 - Every game has the 2 KiB of a memory unit, in a file of its own; Populous has the 32 KiB of its card. A game that writes nothing there leaves no file.
+
+### 7.5 Genesis, Master System, Game Gear: frog2000-genesis
+
+Our own core, MIT, written only from descriptions of the hardware and from tests, in the same way as 7.1.
+[Its README](../cores/frog2000-genesis/README.md) has the sources, the tests and the numbers, and says how a picture runs.
+
+- A simple version in plain C is the judge. The fast version must give the same pictures, sound, memories and states; random programs and games compare the two.
+- The state of the machine is one block without pointers: a save state is a copy of it.
+- The 68000 and the Z80 are MIPS assembly written by scripts. One processor leads for as long as nobody else can notice; what concerns the others waits, each thing with its clock.
+- The painters note what changes between the lines and draw the whole picture at its end, and only what is different from the last one. Sound is made for a whole picture at once, at the chip's own 53,267 Hz.
+- Loops that only wait are passed over in one step.
+- The pad: Y, B and A are A, B and C. A game that knows the pad with six buttons (its header says so, or is from 1993 or later) gets one, with X, Y and Z on L, X and R.
+- Not there: the processor of Virtua Racing and the 32X (such a file is refused, exit code 2), CD, the FM unit of the Master System, pads 3 and 4, mouse, light guns, paddles. The whole list is in
+  [facts/machine.md](../cores/frog2000-genesis/facts/machine.md#what-the-core-leaves-out).
+
+The core before was PicoDrive with our patches. `cores/picodrive` is still there to compare with; it is on no card and is built only by name.
+`player/build.sh genesis ARCHIVE` makes a player with it, with the core options that it needs.
 
 ## 8. Benchmark
 

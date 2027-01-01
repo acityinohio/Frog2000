@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present_cart.py [GROUP ...]: compares cartridges and save files with the present core.
+"""present_cart.py [GROUP ...]: compares cartridges and save files with PicoDrive.
 
 Small cartridges of our own, one for each case; no game is needed.  For the save files a small front end is built with both cores: it loads a
 cartridge, puts a save file into the memory that the core gives, as the player does, runs some pictures and writes the memory out again.  So a file
 goes from one core through the other and back.  Groups, all if none is given:
 save, small, eeprom, countries, chips, banks, small_banks, lockon, files.
 
-What it takes: see present.py; for the front end also the cross compiler and the present core built by cores/build.sh ($OUT/cores).  Without them
+What it takes: see present.py; for the front end also the cross compiler and PicoDrive built by cores/picodrive/build.sh ($OUT/cores).  Without them
 the groups that need it are skipped, and it says so.  Returns 1 if there is a difference that nobody has explained.
 
-The present core is no judge: facts/cartridges.md is.  These differences are known, the list KNOWN below names each with the fact
+PicoDrive is no judge: facts/cartridges.md is.  These differences are known, the list KNOWN below names each with the fact
 that we go by.  If one of them is not met any more, it says so.
 
-Written from: facts/cartridges.md; what the present core does was seen from outside.  No source of an emulator was read for it.
+Written from: facts/cartridges.md; what PicoDrive does was seen from outside.  No source of an emulator was read for it.
 """
 import os
 import random
@@ -147,7 +147,7 @@ explained, wrong = {}, []
 
 
 def build():
-    """the front end with each core; False: there is no cross compiler or no present core"""
+    """the front end with each core; False: there is no cross compiler or no PicoDrive"""
     os.makedirs(P.WORK, exist_ok=True)
     with tempfile.TemporaryDirectory() as d:
         with open(d + "/front.c", "w") as f:

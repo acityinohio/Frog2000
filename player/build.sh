@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 #
 # player/build.sh CORE [ARCHIVE]: build the Frog2000 player for one
-# core (docs/design.md §6).  CORE is gambatte, quicknes, picodrive, snes (our own,
-# cores/frog2000-snes), gpsp_multicore or pce_fast, as in the table of lib/src/frog_sys.c.  ARCHIVE defaults to $OUT/cores/CORE.a, else
+# core (docs/design.md §6).  CORE is gambatte, quicknes, genesis and snes (our own,
+# cores/frog2000-genesis and cores/frog2000-snes), gpsp_multicore or pce_fast, as in
+# the table of lib/src/frog_sys.c.  ARCHIVE defaults to $OUT/cores/CORE.a, else
 # $OUT/cores/CORE-base.a, else a private baseline build (priv-core.sh,
 # $OUT/ui-priv).  The core's state ABI comes from the archive's .info
 # ("abi=") and is compiled in as -DFROG_CORE_ABI.
@@ -55,7 +56,7 @@ usage() { echo "usage: build.sh CORE [ARCHIVE]" >&2; exit 2; }
 CORE=$1
 ARCHIVE=${2:-}
 case $CORE in
-gambatte|quicknes|picodrive|snes|gpsp_multicore|pce_fast) ;;
+gambatte|quicknes|genesis|snes|gpsp_multicore|pce_fast) ;;
 *) usage ;;
 esac
 
@@ -167,6 +168,9 @@ if grep -q '^core=snes9x2005 ' "$INFO"; then
 	DEFS="$DEFS -DFROG_SUPERFX"
 	SFX=$SRC/superfx.c SFXLD=-Wl,--wrap=syscall
 fi
+# PicoDrive, which the first card had for Genesis, Master System and Game Gear, likewise: player/build.sh genesis
+# $OUT/cores/picodrive.a.  It gets its own fixed options (lib/src/frog_coreopts.c).
+if grep -q '^core=picodrive ' "$INFO"; then DEFS="$DEFS -DFROG_CORE_OPTS=\"picodrive\""; fi
 SRCS="$SRC/player.c $SRC/chord.c $SRC/padmap.c $SRC/badge.c $SRC/pausemenu.c \
 $SRC/saves.c $SRC/statepic.c $SRC/content.c $SRC/sf2000_pacer.c $SRC/tearcheck.c $SFX"
 # The frontend's audio and platform modules, built with the frontend's flags.

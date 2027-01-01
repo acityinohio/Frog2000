@@ -9,7 +9,7 @@
 # JOBS=N: so many processes.  PART=host or mips: only that one.  NEWCORE=DIR: another folder (sound_fast_mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
-T=${OUT:-$HERE/../../build/genesis-new}/sound-fast; mkdir -p "$T"	# common.sh has its own OUT
+T=${OUT:-$HERE/../../build/frog2000-genesis}/sound-fast; mkdir -p "$T"	# common.sh has its own OUT
 . "$HERE/../common.sh"
 HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}

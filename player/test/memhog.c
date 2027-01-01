@@ -22,7 +22,7 @@
  *                        order-10 block until MemFree >= HOG_FREE_KB, then
  *                        frees exactly one block of the order the real
  *                        player's execve needs (its ELF image + 128 KiB
- *                        stack: order 10, PicoDrive's 11), runs the real
+ *                        stack: order 10, QuickNES's 9), runs the real
  *                        player (vfork + execv, same arguments) and exits
  *                        with its status.  A memory-loaded 4 MiB ROM then
  *                        cannot be had however the player tries: the
@@ -49,9 +49,10 @@
  *                        lists run dry; s14 ui cycle failure, order:12).
  *   "bg SECONDS"         starts a background hog (execs itself as
  *                        "memhog-daemon"): it takes every free block of
- *                        order >= 11 (8 MiB), so no program whose image
- *                        needs one (PicoDrive's player) can be exec'd,
- *                        holds them for SECONDS and exits; the wrapper
+ *                        order >= 10 (4 MiB), so no program whose image
+ *                        needs one (every player but QuickNES's) can be
+ *                        exec'd, gives back HOG_FREE_KB in blocks of 2 MiB,
+ *                        holds the rest for SECONDS and exits; the wrapper
  *                        exits 0 as soon as the hog holds its memory (the
  *                        launcher then shows no toast).
  * frogbench-crcprobe-*,  diagnosis (below).
@@ -376,17 +377,29 @@ static int crcprobe(const char *path, const char *list)
 	return 0;
 }
 
-/* "memhog-daemon SECONDS FD": every free block of order >= 11, held for
- * SECONDS; one byte on FD once they are held. */
+/* "memhog-daemon SECONDS FD": every free block of order >= 10, held for
+ * SECONDS but for HOG_FREE_KB in single blocks of order 9; one byte on FD once
+ * they are held. */
 static int daemon_main(long secs, int fd)
 {
 	static void *held[HOG_MAX];
-	size_t n = 0;
+	static size_t held_len[HOG_MAX];
+	size_t n = 0, last;
 	struct timespec ts;
 
-	for (size_t len = 16 * MiB; len >= 8 * MiB; len /= 2)
+	for (size_t len = 16 * MiB; len >= 4 * MiB; len /= 2)
 		while (n < HOG_MAX && (held[n] = grab(len)) != NULL)
-			n++;
+			held_len[n++] = len;
+	/* from the last one: give it back and take its first half, a quarter, ... so that 2 MiB of it stay free, whose
+	 * neighbour is ours (the only free block of that order is the one just given back) */
+	for (last = n; last > 0 && mem_free_kb() < HOG_FREE_KB; ) {
+		size_t len = held_len[--last];
+
+		munmap(held[last], len);
+		held[last] = NULL;
+		while ((len /= 2) >= 2 * MiB && n < HOG_MAX && (held[n] = grab(len)) != NULL)
+			held_len[n++] = len;
+	}
 	state("bg holding");
 	types("bg holding");
 	(void)!write(fd, "1", 1);
@@ -630,7 +643,7 @@ int main(int argc, char **argv)
 		nk++;
 	}
 	/* one free block for the player's own execve (its image and stack are
-	 * one mapping: order 10 for most players, 11 for PicoDrive's); the
+	 * one mapping: order 10 for most players); the
 	 * ROM buffer then finds none */
 	if (eo >= 11) {
 		size_t i;

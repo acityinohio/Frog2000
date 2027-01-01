@@ -37,7 +37,9 @@ uint32_t frog_padmap_used(int sys)
 		return DPAD | FROG_BTN_A | FROG_BTN_B | FROG_BTN_L | FROG_BTN_R |
 			FROG_BTN_START | FROG_BTN_SELECT;
 	case FROG_SYS_GENESIS:
-		return DPAD | FROG_BTN_Y | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;
+		/* L, X, R are X, Y, Z of the pad with six buttons; a game for three does not hear them */
+		return DPAD | FROG_BTN_Y | FROG_BTN_B | FROG_BTN_A | FROG_BTN_L |
+			FROG_BTN_X | FROG_BTN_R | FROG_BTN_START;
 	case FROG_SYS_SMS:
 	case FROG_SYS_GG:
 		return DPAD | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;

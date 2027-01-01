@@ -47,7 +47,7 @@ def t_alias():
     R.wfile(SD + "/roms/Sega-Genesis/Grapes _N Gravel.gen", R.rom_bytes("gng"))
     R.wfile(SD + "/roms/GAME BOY COLOR/Shandra.gbc", R.rom_bytes("sh"))
     R.standin(SD + "/bench/bin/frogbench-a", "headless")
-    for c in ("gpsp_multicore", "snes", "picodrive", "gambatte"):
+    for c in ("gpsp_multicore", "snes", "genesis", "gambatte"):
         R.standin(SD + "/system/cores/frog2000-" + c, "player")
     job = SD + "/bench/alias.fbench"
     R.wfile(job, "\n".join([
@@ -56,7 +56,7 @@ def t_alias():
         'player:gpsp_multicore "rom:GBA/Golden Sea.gba" --frames=5 --warmup=1',
         'frogbench-a "rom:SNES/Star Fog.smc"',
         'player:snes "rom:Super Nintendo/Star Fog.smc"',
-        'player:picodrive "rom:Sega Genesis/Grapes _N Gravel.gen"',
+        'player:genesis "rom:Sega Genesis/Grapes _N Gravel.gen"',
         'player:gambatte "rom:Gameboy Color/shandra.GBC"',
         'frogbench-a "rom:Game_Boy-Color/Shandra.gbc"',
     ]) + "\n")

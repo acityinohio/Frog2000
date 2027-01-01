@@ -81,7 +81,7 @@ void perfctr_sim_mtc0(int reg, int sel, uint32_t v);
  * (link-frogbench.sh, layout/pinlayout.py) keep every anchor in place only
  * when what this object adds after the core's .bss anchor is a whole number
  * of 4 KiB pages; otherwise ld's DATA_SEGMENT_ALIGN can choose its other
- * form and move the data segment (seen on PicoDrive). */
+ * form and move the data segment (seen on PicoDrive, an earlier core). */
 struct pcstate {
 	volatile int ok;            /* CP0 readable */
 	int nctr;                   /* performance counters (0, 1 or 2 used) */

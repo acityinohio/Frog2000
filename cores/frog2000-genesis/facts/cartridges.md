@@ -19,7 +19,7 @@ came later, and what follows from all of it together.
 | C | computed or concluded here, from the facts named |
 | D | our decision for the simple version; not a fact about a console |
 | O | our own look into the file of a game: its head, or what its program does. True for that game |
-| B | how the present core (`cores/picodrive`) behaves, seen from outside with cartridges of our own (`test/present_cart.py`). No proof for a console; it matters where both have to understand the same files |
+| B | how PicoDrive behaves, seen from outside with cartridges of our own (`test/present_cart.py`). No proof for a console; it matters where both have to understand the same files |
 
 Nothing in this sheet was read from a photograph of a chip.
 
@@ -54,12 +54,12 @@ Addresses are hexadecimal. "Lane": the upper (even addresses) or the lower half 
 | 1.1 | C | `.bin`, `.gen`, `.md`: the bytes as the 68000 sees them from 000000 on. The three free games are so: stack, start address, `SEGA` at 100 | MF 8, files |
 | 1.2 | G | Some old files have 512 bytes from a copier in front; the size is then a multiple of 1024 and 512 more | |
 | 1.3 | G, O | `.smd`: 512 bytes in front, then blocks of 16 KB; in each block first the 8 KB of the odd addresses, then the 8 KB of the even ones. In the 512 bytes: byte 0 the number of blocks, byte 8 is AA, byte 9 BB. (O: a file of Sonic 3 is so, with 80, 3, AA, BB, 6 at 0, 1, 8, 9, 10; put in this order its checksum is the one in its head) | PP names the format, not its order |
-| 1.4 | D | (B: the present core knows interleaved files, but not 512 bytes in front of a plain one.) How `cart.c` tells: with `SEGA` at 100 (or 101, some heads begin with a space: G) the file is as it is, whatever its size. Otherwise the same is looked for behind 512 bytes, plain and interleaved. If it is nowhere: a size as in 1.2 means a copier, with AA BB an interleaved one, all others are as they are | |
+| 1.4 | D | (B: PicoDrive knows interleaved files, but not 512 bytes in front of a plain one.) How `cart.c` tells: with `SEGA` at 100 (or 101, some heads begin with a space: G) the file is as it is, whatever its size. Otherwise the same is looked for behind 512 bytes, plain and interleaved. If it is nowhere: a size as in 1.2 means a copier, with AA BB an interleaved one, all others are as they are | |
 | 1.5 | W | Files that are not padded to a round size are mistaken for `.smd` by some programs, because their size fits 1.2 by chance. (C: so 1.4 looks at the head first) | PP |
 | 1.6 | C | A start address that is odd, or not in 000000-3FFFFF, stops the 68000 at once: such a file is refused | MF 11.1 |
 | 1.7 | D | Refused, too: less than 512 bytes (there is no head), more than 16 MB (Genesis) or 4 MB (the small machines) | |
 | 1.8 | O, D | **Files with a part missing.** Some are shorter than their head says and show a black picture, without a word. That the head names more than there is proves nothing: some new games have a head that was never filled in, and run. So a file is refused as cut only if the program itself looks for things in the missing part: the head's last address (1A4) is behind the file, and LEA or MOVEA.L # names an address between the end of the file and that one at least 16 times. Of some 40 files that were tried this is so for one: Road Rash, 512 KB, the head says 768 KB, more than 40 such places, all of them behind 512 KB (two new games with a wrong head have none). Addresses from 200000 on do not count: they may mean battery memory | |
-| 1.9 | O | What the head cannot tell: a cut file whose head was corrected to its length. The Ninja Gaiden that was tried has 256 KB and says so; its checksum is wrong, but that is true for good files, too (Earthworm Jim 2), and only 5 places name something behind the end. It is loaded and shows nothing, as in the present core | |
+| 1.9 | O | What the head cannot tell: a cut file whose head was corrected to its length. The Ninja Gaiden that was tried has 256 KB and says so; its checksum is wrong, but that is true for good files, too (Earthworm Jim 2), and only 5 places name something behind the end. It is loaded and shows nothing, as in PicoDrive | |
 
 ## 2. The program on the bus
 
@@ -88,7 +88,7 @@ The table of its fields is in `machine.md` 8. New:
 | 3.7 | D | The machine for a game: America if it may run there, else Japan, else Europe (50 Hz). No sign that we know, or no head: America. Never a machine that the head does not name, even if that one would be faster or speak English: Golden Axe III (Japan) looks at A10001 and stops with a message on an American machine (O) | |
 | 3.8 | S, C | Sega defined the letter 6 on January 31, 1994, so games before that cannot have it, though the pad was there in 1993 (G) and games for it too. (O: but Street Fighter II' Special Champion Edition, head of August 1993, has it: the bulletin wrote down what was done already.) (D: a pad with six buttons if the letter is there or the year at 118 is 1993 or later. Older games cannot use the buttons, and a few read the pad so often that they break with it, as PP "Backwards compatibility" says) | T28, PP |
 
-**3.7 in full**: what `countries()` makes of the three places. 60 means 60 pictures a second. Beside it the present core
+**3.7 in full**: what `countries()` makes of the three places. 60 means 60 pictures a second. Beside it PicoDrive
 (B), where it differs.
 
 | Head | Machine | A10001, upper two bits | There |
@@ -115,9 +115,9 @@ The table of its fields is in `machine.md` 8. New:
 | 4.3 | C | A memory on one lane has (last - first) / 2 + 1 bytes; it does not matter if the first address is given one too low (200000 with F8, as the SGDK sample has it) | MF 9.4 |
 | 4.4 | W | An EEPROM has kind E8, then 40, and the addresses where it is reached. Known heads have 200001-200001 or 200000-200001. (D: an entry that covers a single word is an EEPROM, whatever its kind) | PH, EE |
 | 4.5 | D | Entries that cannot be right. Addresses outside 200000-3FFFFF, or the first behind the last: 200000-20FFFF is taken, the range that PS gives as usual. A kind that is none of 4.2: odd bytes if the first address is odd, else both, with a battery. More than 64 KB: the first 64 KB (no game is known; 10.5) | |
-| 4.6 | D, O | No entry at all. The program is searched for the address of the switch, A130F1 (or F0), as a long word; and in ROMs up to 2 MB, where 200000-20FFFF belongs to nobody else, for instructions that go there: LEA or MOVEA.L # once, or MOVE.B from or to it three times. If they are found, there are 64 KB at 200000-20FFFF, both lanes. The numbers come from games: eight with an entry were tried without it, each has at least 4 LEA or MOVEA; four that have no memory (After Burner II, Battletoads, Golden Axe II, Road Rash 3) have MOVE.B once or twice, by chance, in pictures and sound, and no LEA. (B: the present core gives 16 KB at 200000-203FFF to every game without an entry.) Why at loading and not at the first write: whoever keeps the save files asks for the size once, before the first instruction | PS |
-| 4.7 | W, S | The switch A130F1: bit 0 = 1 shows the memory, 0 the program in the same place. It covers "the upper 2 MB of the cartridge". Bit 1 protects against writing: that is Sega's development board (MF 9.6), for games that were sold nobody says it. The address is the odd one: "byte accesses" to A130F1. (B: in the present core it does not protect. A game that was sold and sets it is not known.) (D: the memory lies over the program only within the addresses of the entry; beside them the program stays. At the start it is off. Bit 1 protects) | PS, PL, MF 9.6 |
-| 4.8 | W | Games up to 2 MB do not need the switch. (D: so where the program does not reach, the memory is always there and the register does nothing. This is right for cartridges that have no register, and for games that switch before each use. B: the present core hides the memory of small games, too, when they write 0) | PS |
+| 4.6 | D, O | No entry at all. The program is searched for the address of the switch, A130F1 (or F0), as a long word; and in ROMs up to 2 MB, where 200000-20FFFF belongs to nobody else, for instructions that go there: LEA or MOVEA.L # once, or MOVE.B from or to it three times. If they are found, there are 64 KB at 200000-20FFFF, both lanes. The numbers come from games: eight with an entry were tried without it, each has at least 4 LEA or MOVEA; four that have no memory (After Burner II, Battletoads, Golden Axe II, Road Rash 3) have MOVE.B once or twice, by chance, in pictures and sound, and no LEA. (B: PicoDrive gives 16 KB at 200000-203FFF to every game without an entry.) Why at loading and not at the first write: whoever keeps the save files asks for the size once, before the first instruction | PS |
+| 4.7 | W, S | The switch A130F1: bit 0 = 1 shows the memory, 0 the program in the same place. It covers "the upper 2 MB of the cartridge". Bit 1 protects against writing: that is Sega's development board (MF 9.6), for games that were sold nobody says it. The address is the odd one: "byte accesses" to A130F1. (B: in PicoDrive it does not protect. A game that was sold and sets it is not known.) (D: the memory lies over the program only within the addresses of the entry; beside them the program stays. At the start it is off. Bit 1 protects) | PS, PL, MF 9.6 |
+| 4.8 | W | Games up to 2 MB do not need the switch. (D: so where the program does not reach, the memory is always there and the register does nothing. This is right for cartridges that have no register, and for games that switch before each use. B: PicoDrive hides the memory of small games, too, when they write 0) | PS |
 | 4.9 | S | A new one holds mostly FF. (D: all FF. It is filled when the first power on follows a loading, not at the reset button: later it holds the player's save) | MF 9.2 |
 | 4.10 | D | The lane without a chip gives what was last on the bus, `md.open_bus`. No source; a program that reads bytes cannot tell | |
 | 4.11 | W | First and last byte of the memory are lost most easily, as Sega says, too | PS, MF 9.3 |
@@ -191,7 +191,7 @@ the wires of Acclaim, a chip of mode 2 with pages of 4 and the device 1010 are r
 all this it looks 256 times whether the line goes down and up, and stops for good if not: against copies. With a new
 memory it writes all of it, and here is the fault: it divides a number of 32 bits whose upper half it has not set, so
 its last write goes on for 27,200 bytes, round and round, some 4 seconds of black picture. Then the game goes on. On a
-console it must be the same (C). In the present core these wires do not work (B), and it never comes to that.
+console it must be the same (C). In PicoDrive these wires do not work (B), and it never comes to that.
 
 ## 6. Odd cartridges of the Genesis
 
@@ -223,13 +223,13 @@ console it must be the same (C). In the present core these wires do not work (B)
 
 | No. | | Fact | Source |
 |---|---|---|---|
-| 8.1 | W | Small games (32 KB) have no registers. (D: up to 48 KB, they fill 0000-BFFF. Such a program uses FFFC-FFFF as ordinary memory; but see 9.1. B: the present core has registers and memory for these, too) | SMM, SF 2.9 |
+| 8.1 | W | Small games (32 KB) have no registers. (D: up to 48 KB, they fill 0000-BFFF. Such a program uses FFFC-FFFF as ordinary memory; but see 9.1. B: PicoDrive has registers and memory for these, too) | SMM, SF 2.9 |
 | 8.2 | S, W | Sega: 0000-03FF is always the start of the ROM, 0400-3FFF the rest of the chosen bank | SF 2, SMM |
 | 8.3 | S, W | FFFD, FFFE, FFFF choose the bank of 16 KB at 0000, 4000, 8000. At the start 0, 1, 2 for one of Sega's chips (315-5235); undefined for others, whose games set them. Bits for which the ROM has no address line do nothing. Writing the same memory at DFFC-DFFF does not reach the registers (settles SF 2.3) | SMM, SMC |
-| 8.4 | S | FFFC bits 1-0 add 0, 8, 16, 24 to a bank when it is written the next time (SF 2.6, 2.7). SMM has +18, +10, +8 (hexadecimal) for 1, 2, 3, seen on one chip of 512 KB; for 2 that is the same, for 1 and 3 the other way round. No known game uses it. (D: Sega's manuals, two against one, one of them with a drawing. B: the present core ignores these bits) | SF, SMM |
+| 8.4 | S | FFFC bits 1-0 add 0, 8, 16, 24 to a bank when it is written the next time (SF 2.6, 2.7). SMM has +18, +10, +8 (hexadecimal) for 1, 2, 3, seen on one chip of 512 KB; for 2 that is the same, for 1 and 3 the other way round. No known game uses it. (D: Sega's manuals, two against one, one of them with a drawing. B: PicoDrive ignores these bits) | SF, SMM |
 | 8.5 | S, W | FFFC bit 3 shows memory of the cartridge at 8000-BFFF, over the ROM; bit 2 chooses one of two banks of 16 KB. Most games with memory have 8 KB, seen four times in the two. (D: 32 KB, each address has its own byte: a program that fits in 8 KB cannot tell) | SMM |
 | 8.6 | D | Which games have memory, and which of them a battery, is in no document. So all have 32 KB whose program contains the address FFFC somewhere (bytes FC FF); a game that never writes there leaves no save file | |
-| 8.7 | W | Codemasters: a write to 0000-3FFF, 4000-7FFF, 8000-BFFF chooses the bank there. Start 0, 1, 0. No fixed first KB, and nothing at FFFC-FFFF. CM knows only the last of the three; SMM is newer and says more: taken. (B: the present core begins with bank 2 at 8000, and only writes to 0000, 4000 and 8000 themselves count) | SMM, CM |
+| 8.7 | W | Codemasters: a write to 0000-3FFF, 4000-7FFF, 8000-BFFF chooses the bank there. Start 0, 1, 0. No fixed first KB, and nothing at FFFC-FFFF. CM knows only the last of the three; SMM is newer and says more: taken. (B: PicoDrive begins with bank 2 at 8000, and only writes to 0000, 4000 and 8000 themselves count) | SMM, CM |
 | 8.8 | W | Ernie Els Golf has 8 KB of memory: bit 7 of a write to 4000 shows it at A000-BFFF. (D: each game on this board has it. While it is shown, writes there go to it and not to the register. Whether it has a battery is not said) | SMM |
 | 8.9 | W | "Korean": banks 0 and 1 fixed; a write to A000 chooses the bank at 8000. Run! Dodgeball King. (D: that address alone; bank 2 at the start) | SMM |
 | 8.10 | W | "MSX": banks of 8 KB. Write to 0000: at 8000; 0001: at A000; 0002: at 4000; 0003: at 6000. 0000-3FFF is fixed: the first 16 KB, but in Nemesis the last 8 KB of the ROM at 0000 and the 8 KB before them at 2000. (D: at the start bank n of 8 KB at n x 2000) | SMM |
@@ -262,18 +262,18 @@ counts for Sega.
 
 **The format of the files.** A save file is the memory of the cartridge as `retro_get_memory_data(RETRO_MEMORY_SAVE_RAM)`
 gives it, byte after byte, without a head. (The player puts it into a container of its own, `docs/design.md` 6.6.) People
-have files that the present core has written, so its layout is taken wherever it is only a question of packing.
+have files that PicoDrive has written, so its layout is taken wherever it is only a question of packing.
 `test/present_cart.py` sends files from one core through the other and back; `test/cart.c` looks at each byte.
 
 | No. | | Fact |
 |---|---|---|
 | 10.1 | B, D | **Genesis: one byte for every address**, from the first address of the entry, made even, to the last one, made odd. So 200001-203FFF with F8 gives 16,384 bytes, not 8,192: byte n is address 200000 + n. On the lane without a chip the bytes mean nothing; they stay as they were in the file (new: FF here, 00 there) and nobody should compare them |
-| 10.2 | B, D | **Lengths**, table below. They do not change while a game runs. (B: the present core says 0 after the first picture until the game has written something) |
-| 10.3 | D | All memory counts as if it had a battery, also with the kinds A0, B0, B8 (4.2): a needless file is better than a lost save (`docs/design.md` 6.6), heads are often wrong, and the present core does the same. The file is only written if the game has changed something. `cart.battery` is 0 only if there is no memory |
-| 10.4 | B, D | **EEPROM: the bytes of the chip**, byte n is its address n. With the wires of Sega (X24C01) the first 128 bytes are the same in both. The other wires of 5.8 do not work in the present core: its files for these games hold nothing, or what the program sent to the two lines |
-| 10.5 | O | **A file of another length** is no harm: the player (`player/saves.c`) copies as many bytes as both have and leaves the rest new. But its container takes at most 64 KB for the Genesis (32 KB for the small machines), or what the core offers if that is more: a file of more than 64 KB, which the present core writes for a head that names more, would not be read here. No game with such a head is known |
+| 10.2 | B, D | **Lengths**, table below. They do not change while a game runs. (B: PicoDrive says 0 after the first picture until the game has written something) |
+| 10.3 | D | All memory counts as if it had a battery, also with the kinds A0, B0, B8 (4.2): a needless file is better than a lost save (`docs/design.md` 6.6), heads are often wrong, and PicoDrive does the same. The file is only written if the game has changed something. `cart.battery` is 0 only if there is no memory |
+| 10.4 | B, D | **EEPROM: the bytes of the chip**, byte n is its address n. With the wires of Sega (X24C01) the first 128 bytes are the same in both. The other wires of 5.8 do not work in PicoDrive: its files for these games hold nothing, or what the program sent to the two lines |
+| 10.5 | O | **A file of another length** is no harm: the player (`player/saves.c`) copies as many bytes as both have and leaves the rest new. But its container takes at most 64 KB for the Genesis (32 KB for the small machines), or what the core offers if that is more: a file of more than 64 KB, which PicoDrive writes for a head that names more, would not be read here. No game with such a head is known |
 
-| Cartridge | Here | Present core |
+| Cartridge | Here | PicoDrive |
 |---|---|---|
 | Genesis, entry in the head | as the entry says, at most 65,536 | as the entry says |
 | Genesis, no entry, the program speaks of memory (4.6); an entry that cannot be right (4.5) | 65,536, from 200000 | 16,384, from 200000 |
@@ -290,7 +290,7 @@ have files that the present core has written, so its layout is taken wherever it
 
 Sorted by how many games need it. Kind of source as in `machine.md`.
 
-1. **The save file**: settled, 10. Left: files of games for which the present core has other memory than the cartridge
+1. **The save file**: settled, 10. Left: files of games for which PicoDrive has other memory than the cartridge
    (EEPROM of Acclaim, Electronic Arts, Codemasters); they hold no save in it, so nothing is lost.
 2. **Wrong and missing heads** (4.5, 4.6). Our documents name no game except those with EEPROM; the
    rule of 4.6 was tried with eight games. Also the contrary: games

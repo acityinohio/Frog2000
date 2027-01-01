@@ -13,7 +13,7 @@ set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 . "$HERE/../common.sh"
 HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
-FAST="CPU=asm Z80=asm PICTURE=fast SOUND=fast" bad=0
+SIMPLE="CPU=c Z80=c PICTURE=c SOUND=c" bad=0
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 build_lrc; L=$OUT/cores/lrc.a
 S=$TC/mipsel-unknown-linux-uclibc/sysroot/usr/lib
@@ -29,23 +29,22 @@ link() { # OUT ARCHIVE fixed|anywhere [ORDER]
 		"$S/rcrt1.o" "$S/crti.o" "$(crt crtbeginS.o)" "$T"/run/*.o "$2" "$L" -lm "$(crt crtendS.o)" "$S/crtn.o" ;;
 	esac
 }
-core() { # TREE NAME [VARIABLE=VALUE...]: builds a core beside the others of this test
+core() { # TREE NAME [VARIABLE=VALUE...]: builds the core as genesis-NAME beside the others of this test
 	t=$1 n=$2; shift 2
-	env FROG2000="$FROG2000" FROG2000_OUT="$T/out" NAME="$n" "$@" \
-		sh "$t/cores/genesis-new/build.sh" > "$T/$n.log" 2>&1
+	env FROG2000="$FROG2000" FROG2000_OUT="$T/out" VARIANT="$n" NOBENCH=1 "$@" \
+		sh "$t/cores/frog2000-genesis/build.sh" > "$T/$n.log" 2>&1
 }
 placed() { python3 "$HERE/layout/placed.py" "$@"; }
 
 mkdir "$T/run"
 for f in tools/pr-run.c lib/src/frog_coreopts.c; do
 	# shellcheck disable=SC2046
-	"${X}gcc" $(core_flags O2) -w '-DPR_CORE="genesis-new"' -I"$LRINC" -I"$FROG2000/lib/include" \
+	"${X}gcc" $(core_flags O2) -w '-DPR_CORE="genesis"' -I"$LRINC" -I"$FROG2000/lib/include" \
 		-c "$FROG2000/$f" -o "$T/run/$(basename "$f" .c).o"
 done
 TOP=$HERE/../..
-# shellcheck disable=SC2086
 mkdir "$T/kept"
-KEEP="$T/kept" core "$TOP" fast $FAST || { cat "$T/fast.log"; exit 1; }
+KEEP="$T/kept" core "$TOP" fast || { cat "$T/fast.log"; exit 1; }
 grep ' have a place' "$T/fast.log"
 for f in "$T"/kept/*.1.s; do python3 "$HERE/test/same_code.py" "$f" "${f%.1.s}.2.s" || bad=1; done
 [ -f "$T/kept/machine.o.1.s" ] || { echo "WRONG: nothing to compare"; bad=1; }
@@ -64,24 +63,25 @@ for o in O2 O1 Os O3; do
 	if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "ok   layout_odd.c, $o: $a"
 	else echo "WRONG: layout_odd.c, $o: $a without the scripts, with them $b"; bad=1; fi
 done
-A=$T/out/cores/fast
+A=$T/out/cores/genesis-fast
 link "$T/fixed" "$A.a" fixed "$A.order"
 link "$T/anywhere" "$A.a" anywhere "$A.order"
 placed "$A.a" "$X" "$T/fixed" "$T/anywhere" || bad=1
 player() { # ORDER: the player with the core of this test, as $T/player/...
 	env ORDER_FILE="$1" PLAYER_OUT="$T/player" FROG2000_OUT="$OUT" \
-		sh "$FROG2000/player/build.sh" picodrive "$A.a" > "$T/player.log" 2>&1
+		sh "$FROG2000/player/build.sh" genesis "$A.a" > "$T/player.log" 2>&1
 }
 PLAYER=
 if player "$A.order"; then
 	PLAYER=1
-	placed "$A.a" "$X" "$T/player/frog2000-picodrive.debug" "$T/player/qemu/frog2000-picodrive" || bad=1
+	placed "$A.a" "$X" "$T/player/frog2000-genesis.debug" "$T/player/qemu/frog2000-genesis" || bad=1
 else echo "player: skipped, it does not build here: $(tail -n 1 "$T/player.log")"; fi
 
 if [ -x "$QEMU" ]; then
-	core "$TOP" simple || { cat "$T/simple.log"; exit 1; }
-	[ ! -f "$T/out/cores/simple.order" ] || { echo "WRONG: the simple version has an order"; bad=1; }
-	link "$T/simple" "$T/out/cores/simple.a" fixed
+	# shellcheck disable=SC2086
+	core "$TOP" simple $SIMPLE || { cat "$T/simple.log"; exit 1; }
+	[ ! -f "$T/out/cores/genesis-simple.order" ] || { echo "WRONG: the simple version has an order"; bad=1; }
+	link "$T/simple" "$T/out/cores/genesis-simple.a" fixed
 	[ $# != 0 ] || set -- "$FROG2000"/build/roms/genesis/*
 	N=${PICTURES:-300}
 	for g; do
@@ -104,21 +104,20 @@ plant() {
 	cp -r "$HERE/../common.sh" "$HERE/../frog2000-snes" "$HERE" "$T/tree/cores/"
 	sed -i "$2" "$T/tree/cores/$1"
 	if cmp -s "$T/tree/cores/$1" "$HERE/../$1"; then echo "WRONG: nothing planted in $1: $2"; bad=1; return; fi
-	# shellcheck disable=SC2086
-	if core "$T/tree" planted $FAST; then
-		link "$T/planted" "$T/out/cores/planted.a" fixed "$T/out/cores/planted.order" 2>> "$T/planted.log" &&
-		placed "$T/out/cores/planted.a" "$X" "$T/planted" >> "$T/planted.log" 2>&1 || true
+	if core "$T/tree" planted; then
+		link "$T/planted" "$T/out/cores/genesis-planted.a" fixed "$T/out/cores/genesis-planted.order" 2>> "$T/planted.log" &&
+		placed "$T/out/cores/genesis-planted.a" "$X" "$T/planted" >> "$T/planted.log" 2>&1 || true
 	fi
 	if grep "$3" "$T/planted.log" > "$T/said"; then echo "ok   found: $(head -n 1 "$T/said" | cut -c 1-100)"
 	else echo "WRONG: not found: $1, $2"; tail -n 3 "$T/planted.log"; bad=1; fi
 }
 # a piece ends at a jump that is not always taken, so the program runs on into whatever lies there
 plant frog2000-snes/layout/cut.py 's/jump = word\[0\] in ("b", /&"beq", "bne", /' 'order.py: runs on into'
-plant genesis-new/layout/block.py 's/jump = 2 if jump == 1 else 1 if re.match(r"\\t(b|/&beq|/' 'block.py: .* runs on into'
+plant frog2000-genesis/layout/block.py 's/jump = 2 if jump == 1 else 1 if re.match(r"\\t(b|/&beq|/' 'block.py: .* runs on into'
 # the functions in C count on $28: here the sound's assembly has something else in it at its end
-plant genesis-new/sound_mips.S '/lw.*\$28, 40(\$29)/d' 'order.py: sound_mips_S.o changes \$28'
+plant frog2000-genesis/sound_mips.S '/lw.*\$28, 40(\$29)/d' 'order.py: sound_mips_S.o changes \$28'
 # the blocks of the processors begin anywhere
-plant genesis-new/layout/block.py 's/p2align 13/p2align 6/' 'FAIL .* not all of'
+plant frog2000-genesis/layout/block.py 's/p2align 13/p2align 6/' 'FAIL .* not all of'
 # what near.py does not know of without the changes in shared.py, and mistakes in the scripts themselves: FILE of cores,
 # sed's command, and the file and the function in which test/same_code.py has to find something
 spoil() {
@@ -126,13 +125,13 @@ spoil() {
 	cp -r "$HERE/../frog2000-snes" "$HERE" "$T/tree/"
 	sed -i "$2" "$T/tree/$1"
 	if cmp -s "$T/tree/$1" "$HERE/../$1"; then echo "WRONG: nothing planted in $1: $2"; bad=1; return; fi
-	s=$T/tree/genesis-new/layout/shared.py
+	s=$T/tree/frog2000-genesis/layout/shared.py
 	python3 "$s" near.py < "$T/kept/$3.o.1.s" 2> /dev/null > "$T/3.s" && python3 "$s" cut.py < "$T/3.s" > "$T/$3.s"
 	python3 "$HERE/test/same_code.py" "$T/kept/$3.o.1.s" "$T/$3.s" > "$T/said" 2>&1 || true
 	if grep -F "$4: " "$T/said" | grep '^DIFFERENT' > "$T/line"; then echo "ok   found: $(cut -c 1-100 "$T/line")"
 	else echo "WRONG: not found: $1, $2"; tail -n 3 "$T/said"; bad=1; fi
 }
-S1=genesis-new/layout/shared.py S2=frog2000-snes/layout/near.py S3=frog2000-snes/layout/cut.py
+S1=frog2000-genesis/layout/shared.py S2=frog2000-snes/layout/near.py S3=frog2000-snes/layout/cut.py
 spoil $S1 '/if f.odd or/s/weak/none/' odd asks_weak
 spoil $S1 's/< 99 and not any(/< 99 or any(/' odd gives_on
 spoil $S1 's/len({str(x.args) for x in mine}) == 1 and //' odd carries
@@ -155,7 +154,7 @@ else echo "ok   found: $(cut -c 1-100 "$T/said")"; fi
 # the same in the player
 if [ "$PLAYER" ]; then
 	player "$T/other.order"
-	for p in frog2000-picodrive.debug qemu/frog2000-picodrive; do
+	for p in frog2000-genesis.debug qemu/frog2000-genesis; do
 		if placed "$A.a" "$X" "$T/player/$p" > "$T/said" 2>&1; then echo "WRONG: placed.py found nothing in $p"; bad=1
 		else echo "ok   found: $(sed "s,$T/,," "$T/said" | cut -c 1-100)"; fi
 	done

@@ -222,8 +222,8 @@ int content_extract(const char *zip, const char *const *exts, char *out, size_t 
 /* ---- the core's allocations (content.h, docs/design.md §2) ----
  * build.sh links the player with --wrap=mmap,--wrap=mmap64: every mmap of
  * the process comes here first, the allocator's (nommu_new.cpp maps each
- * malloc and operator new), gpSP's JIT cache and PicoDrive's ROM buffer
- * included.  Only failures are recorded, nothing is changed. */
+ * malloc and operator new), gpSP's JIT cache included.  Only failures are
+ * recorded, nothing is changed. */
 static volatile sig_atomic_t watch_on, watch_closed, watch_failures;
 static volatile size_t watch_first_len;
 

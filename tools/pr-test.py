@@ -332,6 +332,7 @@ CASES = [
     ("speed: executable", fast(mode="100755"), "owner", "an emulator", True),
     ("speed: a link", fast(mode="120000"), "owner", "symbolic link", False),
     ("speed: the Super NES core before ours", fast(path="cores/snes9x2005/patches/0002-less.patch"), "owner", "an emulator", True),
+    ("speed: the Genesis core before ours", fast(job("speed: g", name="speed: picodrive on " + MERGED), path="cores/picodrive/patches/0099-less.patch"), "owner", "an emulator", True),
     ("speed: a number that is left out", fast(path="cores/gambatte/patches/0003-less.patch"), "owner", "has the number 0002", True),
     ("speed: a number that is taken", fast(path="cores/gambatte/patches/0001-less.patch"), "owner", "has the number 0002", True),
     ("speed: another place", fast(path="cores/gambatte/patches/x/0002-less.patch"), "owner", "an emulator", True),
@@ -849,7 +850,9 @@ FREE_CASES = [
     ("our own core", {"cores/frog2000-snes/painter.c": "x"}, False),
     ("a test of our own core", {"cores/frog2000-snes/test/run.sh": "x"}, False),
     ("the pages of our own core", {"cores/frog2000-snes/README.md": "x", "cores/frog2000-snes/chips/dsp1.md": "x"}, True),
-    ("the new Genesis core", {"cores/genesis-new/vdp.c": "x", "cores/genesis-new/facts/vdp.txt": "x"}, True),
+    ("our own Genesis core", {"cores/frog2000-genesis/vdp.c": "x"}, False),
+    ("its pages", {"cores/frog2000-genesis/README.md": "x", "cores/frog2000-genesis/facts/vdp.md": "x"}, True),
+    ("its order in memory", {"cores/frog2000-genesis/layout/places.txt": "x"}, False),
     ("a page and code", {"README.md": "x", "launcher/ui.c": "x"}, False),
     ("code and a page", {"launcher/ui.c": "x", "test/README.md": "x"}, False),
     ("the page on the card", {"README-Frog2000.txt": "x"}, False),
@@ -859,8 +862,7 @@ FREE_CASES = [
     ("a page among the checks", {".github/workflows/x.md": "x"}, False),
     ("this tool", {"tools/pr-text.py": "x"}, False),
     ("a test", {"launcher/test/run.py": "x"}, False),
-    ("another core", {"cores/genesis-newer/run.c": "x"}, False),
-    ("the present Genesis core", {"cores/picodrive/build.sh": "x"}, False),
+    ("the Genesis core before ours", {"cores/picodrive/build.sh": "x"}, False),
     ("a picture elsewhere", {"launcher/start.png": "x"}, False),
     ("code becomes a page", {"launcher/ui.c": None, "docs/ui.md": "the same words " * 30}, False),
     ("a page becomes code", {"docs/design.md": None, "launcher/new.c": "before"}, False),
@@ -875,8 +877,8 @@ FREE_NEW = ("docs/new.md", "docs/ui.md", "launcher/new.c")      # not there befo
 FREE_MUTANTS = [
     ('"--no-renames", ', '"--find-renames", '), ("if not free(path) or", "if"), ("or not set(modes) <=", "or set() and not set(modes) <="),
     ("re.fullmatch(rx, path)", "re.match(rx, path)"), ('else ["(no file at all)"]', "else []"), ("return 1 if rest else 0", "return 0"),
-    ("for rx in FREE)", "for rx in FREE[1:])"), ("for rx in FREE)", "for rx in FREE[:3])"), ('"100755", "000000"', '"100755", "000000", "120000"'),
-    (r'_-]+\.md"', r'_-]+\.(md|txt)"'), (r"docs/images/", r"[a-z/]+/"), ("cores/genesis-new/", "cores/"), ("cores/genesis-new/", "cores/genesis-old/"),
+    ("for rx in FREE)", "for rx in FREE[1:])"), ("for rx in FREE)", "for rx in FREE[:2])"), ('"100755", "000000"', '"100755", "000000", "120000"'),
+    (r'_-]+\.md"', r'_-]+\.(md|txt)"'), (r"docs/images/", r"[a-z/]+/"),
     (r"\.github/(ISSUE", r"\.github/(workflows/[a-z]+|ISSUE"), ('!= "true"', '== "never"'), ("if free(p)]", "if p]"),
 ]
 free_repo = {}      # made once: folder, the commit before, name -> the commit after
@@ -1009,8 +1011,7 @@ TEXTS = [
 # the same rules in the other cores: (core, file, may it be merged by itself?)
 FILES = [
     ("quicknes", "nes_emu/Nes_Ppu_Bg.h", True), ("quicknes", "nes_emu/Nes_Cpu.cpp", True), ("quicknes", "nes_emu/mappers/mapper010.hpp", False), ("quicknes", "nes_emu/Nes_Emu.cpp", False),
-    ("quicknes", "nes_emu/Nes_Core.cpp", False), ("picodrive", "pico/draw.c", True), ("picodrive", "pico/sound/ym2612.c", True), ("picodrive", "pico/cart.c", False), ("picodrive", "pico/memory.c", False),
-    ("picodrive", "pico/carthw/eeprom_spi.c", False), ("picodrive", "cpu/drc/emit_mips.c", False), ("gpsp_multicore", "video.cc", True), ("gpsp_multicore", "gba_memory.c", False),
+    ("quicknes", "nes_emu/Nes_Core.cpp", False), ("gpsp_multicore", "video.cc", True), ("gpsp_multicore", "gba_memory.c", False),
     ("gpsp_multicore", "gba_over.h", False), ("gpsp_multicore", "cpu_threaded.c", False), ("gpsp_multicore", "mips/mips_emit.h", False),
 ]
 TEXT_MUTANTS = [
@@ -1028,7 +1029,7 @@ TEXT_MUTANTS = [
     ("(?<!sprite)(?<!sprite_)mapper", "mapper"), ("if not re.fullmatch(CORES[core][2], path):", "if False:"), ("why += [f'{path}: takes away what {r}'", "[f'{path}: takes away what {r}'"),
     ("if m[1] in ('if', 'ifdef'", "if m[1] in ('ifdef'"), ("elif m[1] != 'define' or", "elif"), ("if|else|for|while|do|switch", "else|for|while|do|switch"), ("t in '\"\\'\\\\$@`#'", "t in '\"\\'\\\\$@`'"),
     ("(re.sub(r'\\\\\\n', '', x) for x in", "(x for x in"), ("collections.Counter(code_reasons(whole, False))", "collections.Counter()"),
-    ("    if re.search(r'\\* (?:const ", "    if False and re.search(r'\\* (?:const "), ("pico/(draw|draw2|mode4)", "pico/(draw|draw2|mode4|memory|cart)"), ("r'(video|cpu)\\.(cc|h)", "r'(video|cpu|gba_memory)\\.(cc|c|h)"),
+    ("    if re.search(r'\\* (?:const ", "    if False and re.search(r'\\* (?:const "), ("Nes_(Ppu\\w*|Cpu|", "Nes_(Ppu\\w*|Cpu|Core|"), ("r'(video|cpu)\\.(cc|h)", "r'(video|cpu|gba_memory)\\.(cc|c|h)"),
 ]
 
 

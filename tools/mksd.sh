@@ -20,7 +20,7 @@
 #             fallback image   --fallback  ASD_FALLBACK  $OUT/os/fallback/bisrv.asd
 #             players          --players   PLAYER_DIR    $OUT/player
 #                              frog2000-<core> for CORES (default: gambatte
-#                              gpsp_multicore quicknes snes picodrive pce_fast)
+#                              gpsp_multicore quicknes snes genesis pce_fast)
 #             (the launcher lives inside the boot image)
 #   --dev     benchmark        --bench-bin BENCH_BIN_DIR $OUT/bench/device
 #                              frogbench-run and frogbench-<core>-frog2000 from there,
@@ -113,7 +113,7 @@ fi
 ASD_MAIN=${ASD_MAIN:-$ASDS/bisrv.asd}
 ASD_FALLBACK=${ASD_FALLBACK:-}
 PLAYER_DIR=${PLAYER_DIR:-$OUT/player}
-CORES=${CORES:-gambatte gpsp_multicore quicknes snes picodrive pce_fast}
+CORES=${CORES:-gambatte gpsp_multicore quicknes snes genesis pce_fast}
 BENCH_BIN_DIR=${BENCH_BIN_DIR:-$OUT/bench/device}
 BENCH_BASELINE_DIR=${BENCH_BASELINE_DIR:-$FROG2000/build/baseline}
 BENCH_BASELINES=${BENCH_BASELINES-frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2}
@@ -334,7 +334,7 @@ for comp in launcher player bench lib init os; do
 	done
 done
 # Frog2000 itself (launcher, players' host code, libfrog, init, bench): MIT.
-lic "$REPO/LICENSE" "frog2000-LICENSE.txt" "Frog2000 (MIT): launcher, players, libfrog, frog2000-init, frogbench-run, the Super NES emulator" ||
+lic "$REPO/LICENSE" "frog2000-LICENSE.txt" "Frog2000 (MIT): launcher, players, libfrog, frog2000-init, frogbench-run, the emulators of Super NES and Genesis" ||
 	missing_required "Frog2000 licence" "$REPO/LICENSE"
 # The title databases are CC-BY-SA 4.0 (No-Intro data via libretro-database).
 if [ -d "$T/system/titles" ]; then
@@ -351,8 +351,8 @@ core_licence() { # core -> "file|dest|description" lines
 	case $1 in
 	gambatte) echo "$DEPS/gambatte/COPYING|core-gambatte-COPYING.txt|Gambatte (GPL-2.0), frog2000-gambatte" ;;
 	quicknes) echo "$DEPS/quicknes/LICENSE|core-quicknes-LICENSE.txt|QuickNES_Core (GPL-2.0 for the libretro port; blargg's Nes_Emu files LGPL-2.1-or-later, core-quicknes-LGPL-2.1.txt), frog2000-quicknes" ;;
-	picodrive) echo "$DEPS/picodrive/COPYING|core-picodrive-COPYING.txt|PicoDrive (non-commercial licence: may not be sold or used commercially), frog2000-picodrive" ;;
 	snes) echo "$REPO/LICENSE|core-snes-LICENSE.txt|frog2000-snes, Frog2000's own Super NES emulator (MIT)" ;;
+	genesis) echo "$REPO/LICENSE|core-genesis-LICENSE.txt|frog2000-genesis, Frog2000's own emulator of Genesis, Master System and Game Gear (MIT)" ;;
 	gpsp_multicore) echo "$DEPS/gpsp_multicore/COPYING|core-gpsp_multicore-COPYING.txt|gpSP multicore (GPL-2.0), frog2000-gpsp_multicore" ;;
 	pce_fast) echo "$DEPS/pce_fast/COPYING|core-pce_fast-COPYING.txt|Beetle PCE Fast, from Mednafen (GPL-2.0-or-later), frog2000-pce_fast" ;;
 	esac
@@ -375,8 +375,9 @@ EOT
 		missing_required "licence for core $core" "no licence text found (cores/$core/LICENSE*, \$OUT/cores/$core.license*, or the pinned source tree)"
 	fi
 done
-# frog2k's own benchmark program for the Super NES has another emulator than the card.
-if ls "$T"/bench/bin/frogbench-snes9x2005-* > /dev/null 2>&1; then
+# frog2k's own benchmark programs for the Super NES and the Genesis have other emulators than the card.
+compared() { ls "$T"/bench/bin/frogbench-"$1"-* > /dev/null 2>&1; }
+if compared snes9x2005; then
 	lic "$DEPS/snes9x2005/copyright" "core-snes9x2005-copyright.txt" "Snes9x 2005 (Snes9x licence: personal non-commercial use; libretro port notices), bench/bin/frogbench-snes9x2005-*" ||
 		missing_required "Snes9x licence" "$DEPS/snes9x2005/copyright"
 fi
@@ -391,10 +392,12 @@ comments() {
 		LC_ALL=C tr -d '\r' | iconv -c -t ASCII//TRANSLIT 2>/dev/null
 }
 P=$DEPS/picodrive Q=$DEPS/quicknes/nes_emu G=$DEPS/gambatte/libgambatte/libretro M=$DEPS/pce_fast/mednafen
-if [ -f "$T/system/cores/frog2000-picodrive" ]; then
-	lic "$P/platform/common/tremor/COPYING" "core-picodrive-tremor-COPYING.txt" "Tremor (Xiph.Org, BSD), inside frog2000-picodrive" ||
+if compared picodrive; then
+	lic "$P/COPYING" "core-picodrive-COPYING.txt" "PicoDrive (non-commercial licence: may not be sold or used commercially), bench/bin/frogbench-picodrive-*" ||
+		missing_required "PicoDrive licence" "$P/COPYING"
+	lic "$P/platform/common/tremor/COPYING" "core-picodrive-tremor-COPYING.txt" "Tremor (Xiph.Org, BSD), inside bench/bin/frogbench-picodrive-*" ||
 		missing_required "Tremor licence" "$P/platform/common/tremor/COPYING"
-	lic "$P/pico/sound/emu2413/LICENSE" "core-picodrive-emu2413-LICENSE.txt" "emu2413 (Mitsutaka Okazaki, MIT), inside frog2000-picodrive" ||
+	lic "$P/pico/sound/emu2413/LICENSE" "core-picodrive-emu2413-LICENSE.txt" "emu2413 (Mitsutaka Okazaki, MIT), inside bench/bin/frogbench-picodrive-*" ||
 		missing_required "emu2413 licence" "$P/pico/sound/emu2413/LICENSE"
 fi
 if [ -f "$T/system/cores/frog2000-pce_fast" ]; then
@@ -413,9 +416,9 @@ fi
 		"pce_fast 1 $M/sound/Blip_Buffer.c" "pce_fast 1 $M/pce_fast/pcecd.c" "pce_fast 1 $M/cdrom/lec.c" \
 		"pce_fast 1 $M/cdrom/l-ec.c" "pce_fast 1 $M/cdrom/CDUtility.c"; do
 		set -- $x
-		[ -f "$T/system/cores/frog2000-$1" ] || continue
+		[ -f "$T/system/cores/frog2000-$1" ] || { [ "$1" = picodrive ] && compared "$1"; } || continue
 		if [ -f "$3" ]; then
-			printf '\n==== frog2000-%s: %s\n\n' "$1" "${3#"$DEPS"/}"
+			printf '\n==== %s: %s\n\n' "$1" "${3#"$DEPS"/}"
 			comments "$2" "$3"
 		else
 			missing_required "notice of a part of $1" "$3" >&2

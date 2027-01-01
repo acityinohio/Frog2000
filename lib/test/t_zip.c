@@ -446,7 +446,7 @@ void t_zip(void)
 			elf[42] = 32;                     /* e_phentsize */
 			elf[44] = 3;                      /* e_phnum */
 			/* PT_LOAD text 0..0x1c58e0, PT_LOAD data 0x1d6000 + 0x59b770
-			 * (PicoDrive's player), a PT_GNU_STACK */
+			 * (a player with 5.6 MiB of .bss, PicoDrive's), a PT_GNU_STACK */
 			elf[52] = 1;
 			elf[52 + 20] = 0xe0; elf[52 + 21] = 0x58; elf[52 + 22] = 0x1c;
 			elf[84] = 1;

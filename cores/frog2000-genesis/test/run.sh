@@ -19,10 +19,10 @@
 # SIMPLE=1: without the fast parts, about a minute.  JOBS=N: so many processes for a fast part.
 #
 # Not run here: test/layout.sh, the order of the code and the data in memory (it builds the whole core for the console);
-# test/present.sh, beside the present core; test/mutants.sh and the *_mutants.sh, mistakes that the tests must find.
+# test/present.sh, beside PicoDrive; test/mutants.sh and the *_mutants.sh, mistakes that the tests must find.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-OUT=${OUT:-$HERE/../../build/genesis-new}; mkdir -p "$OUT/test"
+OUT=${OUT:-$HERE/../../build/frog2000-genesis}; mkdir -p "$OUT/test"
 LRINC=${LRINC:-$HERE/../../build/in/deps/libretro-common/include}
 CC=${CC:-gcc}; F="-std=gnu11 -g -Wall -Wextra -Werror -I$HERE -I$LRINC"
 CHECK="-O1 -fsanitize=address,undefined -fno-sanitize-recover=all"
@@ -64,15 +64,15 @@ lists() {	# TEST LABEL FILES...
 }
 if [ -n "${1:-}" ]; then
 	mkdir -p "$OUT/m68000"; python3 "$HERE/test/m68k.py" "$1" "$OUT/m68000"; lists m68k "SingleStepTests/m68000" "$OUT"/m68000/*.bin; rm -r "$OUT/m68000"
-else echo "SingleStepTests/m68000: skipped"; fi
+else echo "SingleStepTests/m68000: skipped, not given"; fi
 if [ -n "${2:-}" ]; then
 	mkdir -p "$OUT/680x0"; python3 "$HERE/test/m68k.py" "$2" "$OUT/680x0"
 	[ ! -d "$2/../../map" ] || python3 "$HERE/test/m68k.py" "$2/../../map" "$OUT/680x0"
 	lists m68k "SingleStepTests/680x0" "$OUT"/680x0/*.bin; rm -r "$OUT/680x0"
-else echo "SingleStepTests/680x0: skipped"; fi
+else echo "SingleStepTests/680x0: skipped, not given"; fi
 if [ -n "${3:-}" ]; then
 	mkdir -p "$OUT/z80"; python3 "$HERE/test/z80.py" "$3" "$OUT/z80"; lists z80 "SingleStepTests/z80" "$OUT"/z80/*; rm -r "$OUT/z80"
-else echo "SingleStepTests/z80: skipped"; fi
+else echo "SingleStepTests/z80: skipped, not given"; fi
 echo "not run here: all of test/cpu_mips.sh, test/layout.sh, test/present.sh, test/mutants.sh and the other lists of mistakes"
 [ "$bad" = 0 ] && echo "all right" || echo "SOMETHING IS WRONG"
 exit "$bad"

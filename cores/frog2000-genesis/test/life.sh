@@ -12,12 +12,12 @@
 # LIVES: 12 if not given, STEPS in each: 100, SEED of the first: 1.  Without a GAME every second life has five programs
 # that life.c makes up, and the others the games in build/roms/genesis, sms and gg and three made up ones; if there are
 # none, all have the made up ones.
-# PART=host or qemu: only these.  JOBS=N: so many lives at a time.  NEWCORE=DIR: another folder than cores/genesis-new
+# PART=host or qemu: only these.  JOBS=N: so many lives at a time.  NEWCORE=DIR: another folder than cores/frog2000-genesis
 # (life_mutants.sh).  STOP=255: no further lives behind one that is wrong.  OUT=DIR: where it is built.  SHORT=1: 4 lives
 # with 60 steps, as test/run.sh wants it.  One to three minutes.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
-T=${OUT:-$HERE/../../build/genesis-new}/life; mkdir -p "$T"		# common.sh has its own OUT
+T=${OUT:-$HERE/../../build/frog2000-genesis}/life; mkdir -p "$T"		# common.sh has its own OUT
 LIVES=12 STEPS=100; [ -z "${SHORT:-}" ] || LIVES=4 STEPS=60
 LIVES=${1:-$LIVES} STEPS=${2:-$STEPS} SEED=${3:-1} PART=${PART:-host qemu}
 [ $# -lt 4 ] && set -- || shift 3
@@ -42,12 +42,12 @@ case $PART in *qemu*)
 	if [ ! -x "$QEMU" ] || [ ! -x "${X}gcc" ]; then
 		echo "the parts in assembly: skipped, no qemu ($QEMU) or no toolchain"
 	else
-		FROG2000="$FROG2000" FROG2000_OUT="$T/out" NAME=life CPU=asm Z80=asm PICTURE=fast SOUND=fast \
+		FROG2000="$FROG2000" FROG2000_OUT="$T/out" VARIANT=life NOBENCH=1 \
 			sh "$SRC/build.sh" > "$T/build.log" 2>&1 || { tail -n 20 "$T/build.log"; exit 1; }
 		# shellcheck disable=SC2046
 		"${X}gcc" $(core_flags O2) -std=gnu11 -Wall -Wextra -Werror -I"$SRC" -I"$LRINC" -static -no-pie \
-			-Wl,--gc-sections,--section-ordering-file="$T/out/cores/life.order" -o "$T/asm" "$SRC/test/life.c" \
-			"$T/out/cores/life.a" -lm
+			-Wl,--gc-sections,--section-ordering-file="$T/out/cores/genesis-life.order" -o "$T/asm" "$SRC/test/life.c" \
+			"$T/out/cores/genesis-life.a" -lm
 	fi ;;
 esac
 

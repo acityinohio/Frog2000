@@ -32,16 +32,16 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 PLACES=$1; shift
 . "$HERE/../common.sh"
 Q=${QEMU_PREFIX:-$FROG2000/build/in/qemu-pr/inst}
-T=$(mktemp -d "$TREES/genesis-new-train.XXXXXX"); trap 'rm -rf "$T" "$OUT"/cores/genesis-new-train.*' EXIT
+T=$(mktemp -d "$TREES/genesis-train.XXXXXX"); trap 'rm -rf "$T" "$OUT"/cores/genesis-train.*' EXIT
 P=${JOBS:-$(nproc)}
 touch "$PLACES"; grep -v '^#' "$PLACES" > "$T/begin" || true
-NAME=genesis-new-train PLACES=$T/begin CPU=asm Z80=asm PICTURE=fast SOUND=fast \
+VARIANT=train NOBENCH=1 PLACES=$T/begin \
 	sh "$HERE/build.sh" > "$T/log" 2>&1 || { cat "$T/log"; exit 1; }
-A=$OUT/cores/genesis-new-train
+A=$OUT/cores/genesis-train
 build_lrc
 for f in tools/pr-run.c lib/src/frog_coreopts.c; do
 	# shellcheck disable=SC2046
-	"${X}gcc" $(core_flags O2) -w '-DPR_CORE="genesis-new"' -I"$LRINC" -I"$FROG2000/lib/include" \
+	"${X}gcc" $(core_flags O2) -w '-DPR_CORE="genesis"' -I"$LRINC" -I"$FROG2000/lib/include" \
 		-c "$FROG2000/$f" -o "$T/$(basename "$f" .c).o"
 done
 "${X}gcc" -static -no-pie -Wl,--gc-sections,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime \

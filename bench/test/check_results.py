@@ -42,7 +42,7 @@ A results file passes when:
     has a Frog2000 headless twin (same ROM, state, script and frames) and
     prints the same hash=v2 line (not skipped by --allow-unpaired or
     --video-only; skipped by --no-pairs);
-  - no job of our own Super NES core, snes, says "allocations failed":
+  - no job of our own two cores, snes and genesis, says "allocations failed":
     without the tables of its translators the hash is the same, and the time
     is not that of the core;
   - Super FX translator (round 5; only results of earlier cards have it): a
@@ -252,7 +252,7 @@ def check(text, jobs=None, pairs=True, video_only=False, require_twin=True,
         if k and k[0] in ("player", "headless") and k[1] == "snes9x2005" and j["n"] not in nostate:
             gsu[j["n"]] = (j, next((dict(re.findall(r"(\w+)=(\S+)", x)) for x in j["body"]
                                     if x.startswith("core_stats gsujit ")), None))
-        if k and k[0] in ("player", "headless") and k[1] == "snes":
+        if k and k[0] in ("player", "headless") and k[1] in ("snes", "genesis"):
             bad = [x for x in j["body"] if "allocations failed" in x]
             ok(not bad, "job %d: the core had all the memory that it asked for %s" % (j["n"], bad[:1]))
     if any(d for _, d in gsu.values()):

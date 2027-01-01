@@ -56,13 +56,15 @@ comment, "#!timeout=SECONDS" sets the longest time of the jobs after it.
   frogbench-CORE-frog2000 rom:PATH [--state=...] --frog2000 --warmup=N --frames=N
       the core alone, without the player
 
-CORE is gambatte, quicknes, snes, picodrive, gpsp_multicore or pce_fast. PATH
+CORE is gambatte, quicknes, snes, genesis, gpsp_multicore or pce_fast. PATH
 is below /rom (rom:) or /save (state:); put a name with spaces in quotes with
 its prefix: "rom:snes/My Game.sfc" "state:snes/My Game.sta". A button script
 is BUTTON:PERIOD[:ON[:PHASE]] in frames, several with commas.
 
-A list made for release 1.0 or older says snes9x2005: write snes there. It
-also needs new save states of the Super NES games, the old ones do not load.
+A list made for release 1.0 or older says snes9x2005: write snes there. Where
+it says picodrive, write genesis. It also needs new save states of the games
+for the Super NES, the Genesis, the Master System and the Game Gear, the old
+ones do not load.
 
 A list with your own games and save states (call it states.fbench) says the
 most about real play. Do not publish such games or states.
@@ -86,6 +88,8 @@ did not answer. At the end there is a table with one line per job:
   mean_ms      average time to run one frame, in milliseconds
   speed_%      100 means full speed, 200 twice as fast as needed
   video_hash,  fingerprints of picture and sound: if they are the same on
-  audio_hash   two cards, the game ran identically. Super NES games have
-               others than with release 1.0 or older, because the emulator
-               is another one; there only the times can be compared
+  audio_hash   two cards, the game ran identically. Super NES, Genesis, Master
+               System and Game Gear games have others than on a card with
+               the emulators before ours (frog2000-snes9x2005 and
+               frog2000-picodrive in /system/cores); there only the times
+               can be compared

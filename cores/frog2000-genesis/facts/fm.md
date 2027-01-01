@@ -784,6 +784,6 @@ the start of the sample in which it comes.
 
 **O23. How deep an operator changes the pitch of the next one** (fact 104): 4 turns each way at full volume, on the
 word of one person who wrote it about his own program. Until then: that. It decides the colour of nearly every
-instrument, so a mistake would be heard at once: with half or double the depth all games sound wrong. The present core
+instrument, so a mistake would be heard at once: with half or double the depth all games sound wrong. PicoDrive
 gives the same waves (`test/present_sound.py`), which is no proof. A recording of one instrument with a single
 modulator from a console would settle it.

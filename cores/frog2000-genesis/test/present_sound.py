@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present_sound.py: plays the same lists of register writes in this core and in the present one, and compares what is heard.
+"""present_sound.py: plays the same lists of register writes in this core and in PicoDrive, and compares what is heard.
 
   PRESENT=... WORK=... python3 present_sound.py [GROUP ...]      see present.py; half a minute for all groups
 
@@ -8,7 +8,7 @@ A program of ours for the 68000 writes to the FM chip and to the PSG by a list i
 both cores is then compared where the ear is: pitch, level in the course of time, shape of the wave.  One line for each group; it ends
 with "N compared, M different" and returns 1 if M is not 0.
 
-The present core is a black box and no judge.  Differences that the fact sheets settle in our favour, or that they leave open, are
+PicoDrive is a black box and no judge.  Differences that the fact sheets settle in our favour, or that they leave open, are
 known by name (function known()): they must be as large as they were when they were looked at, so that a new one stands out.
 "fm" is ../facts/fm.md, "machine" is ../facts/machine.md.
 
@@ -29,7 +29,7 @@ import present
 
 CLOCK = present.MCLK_NTSC / 7           # of the 68000, and of the FM chip
 NEW, OLD = present.MCLK_NTSC / 1008, 32000.
-PLACE = 31954.3         # samples of the present core in a second of the console's time: where in its sound something is
+PLACE = 31954.3         # samples of PicoDrive in a second of the console's time: where in its sound something is
 SKEW = 1.00032          # so much lower it plays every tone
 FM_LOUDER, PSG_LOUDER = 1.17, .15       # dB, this core
 

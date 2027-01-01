@@ -322,9 +322,9 @@ void frog_sram_divert(const char *path)
 
 static int is_dirty(void)
 {
-	/* Never create a container for an empty payload: PicoDrive reports
-	 * SAVE_RAM as 0 bytes once the frame count is non-zero while the game
-	 * has written nothing to it. */
+	/* Never create a container for an empty payload: a core may report
+	 * SAVE_RAM as 0 bytes as long as the game has written nothing to it
+	 * (PicoDrive did). */
 	if (!S.container && !S.seen_len)
 		return 0;
 	return !S.saved_valid || S.seen_hash != S.saved_hash || S.seen_len != S.saved_len;

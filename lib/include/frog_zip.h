@@ -42,7 +42,7 @@ int frog_zip_extract(const char *zip_path, const char *const *exts, void **data_
 int frog_zip_extract_rombuf(const char *zip_path, const char *const *exts, void **data_out,
 			    size_t *size_out, char *inner_name, size_t n);
 /* Extract it to out_path (written with O_TRUNC; used for cores that need a
- * file path: PicoDrive, gpSP), streaming through a 128 KiB window: no
+ * file path: gpSP), streaming through a 128 KiB window: no
  * buffer of the ROM's size.  out_path's directory must exist.  The file is
  * removed again on any error. */
 int frog_zip_extract_to(const char *zip_path, const char *const *exts, const char *out_path,
@@ -99,11 +99,10 @@ int frog_mem_order_for(size_t size);
 /* Free blocks of 2^order pages; a larger free block counts as several. */
 long frog_mem_units(const frog_meminfo_t *m, int order);
 /* Room to load a ROM of rom_size bytes in one go: a free 16 MiB block
- * (Gambatte's copy of an 8 MiB GBC ROM is 8 MiB + up to 64 KiB; PicoDrive
- * rounds a Genesis ROM over 4 MiB up to 8 MiB + 4 bytes; the Super NES core
- * takes the size of the file and 24 KiB, 8 MiB for a game of 4, so for that
- * and for small ROMs this is conservative: a page-cache drop more than
- * needed, never a refusal) and FROG_MEM_ROM_COPIES blocks of the
+ * (Gambatte's copy of an 8 MiB GBC ROM is 8 MiB + up to 64 KiB; the Super NES
+ * core takes the size of the file and 24 KiB, the Genesis core the size and
+ * 576 KiB, 8 MiB for a game of 4, so for those and for small ROMs this is
+ * conservative: a page-cache drop more than needed, never a refusal) and FROG_MEM_ROM_COPIES blocks of the
  * ROM's order (with FROG_MEM_ROM_SLACK), for the loader's copy and the
  * core's own.  Two, not one: an unmovable allocation the kernel cannot
  * serve from its own free list steals the largest free block of another
@@ -131,7 +130,8 @@ int frog_mem_hold_order(const frog_meminfo_t *m, size_t len);
  * (fs/binfmt_elf_nommu.c: a static PIE is one mapping of its PT_LOAD span
  * plus a 128 KiB stack, taken after the point of no return; without a free
  * block of that order the new program dies with SIGSEGV before main).
- * PicoDrive's player (5.6 MiB of .bss) needs order 11, an 8 MiB block.
+ * The players need order 10 (a 4 MiB block), QuickNES's order 9; the one
+ * of PicoDrive, which the card had first, needed order 11.
  * 0 for a fixed-address ELF (no allocation), -errno or -ENOEXEC. */
 int frog_mem_exec_order(const char *exe);
 /* Before execve(exe): 1 when a free block of frog_mem_exec_order(exe)

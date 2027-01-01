@@ -381,8 +381,8 @@ def carts():
     """{file: (core, bytes)}"""
     out = {f'battery-{b}.nes': ('quicknes', nes(b)) for b in BOARDS}
     out.update({f'battery-{c}': ('gambatte', gb(c)) for c in CARTS})
-    out['battery-sram.bin'] = ('picodrive', md())
-    out.update({f'battery-sega.{k}': ('picodrive', sms(k == 'gg')) for k in ('sms', 'gg')})
+    out['battery-sram.bin'] = ('genesis', md())
+    out.update({f'battery-sega.{k}': ('genesis', sms(k == 'gg')) for k in ('sms', 'gg')})
     out.update({f'battery-{k}.pce': ('pce_fast', pce(k == '32k')) for k in ('2k', '32k')})
     return out
 

@@ -14,9 +14,9 @@ binaries go to `/bench/bin/` on the card unchanged:
 | `frogbench-snes9x2005-pic-O2` | Snes9x 2005, frog2k patches, `-O2` | `buildcore.sh snes9x2005 pic-O2` with an earlier frogbench.c (below) |
 | `frogbench-gpsp-multicore-shipped` | frog2k's shipped `gpsp-multicore.a`, unchanged | `buildcore.sh gambatte pic-Os` (for its `lrc.a`), then `linkshipped.sh gpsp-multicore` |
 
-The Super NES one is not the old state of the core on the card, which is our own
-(`cores/frog2000-snes`), but another emulator. It shows where the speed began. Its times can be
-compared with ours, its hashes cannot.
+The ones for the Super NES and for Genesis, Master System and Game Gear are not the old state of the cores on
+the card, which are our own (`cores/frog2000-snes`, `cores/frog2000-genesis`), but other emulators. They show where
+the speed began. Their times can be compared with ours, their hashes cannot.
 
 `bench/build.sh` and `tools/mksd.sh` copy them from
 `BASELINE_DIR` / `BENCH_BASELINE_DIR` (default: `build/baseline/`). If one is missing,

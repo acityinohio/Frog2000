@@ -5,10 +5,10 @@
 # processes as this computer has processors, each with its own seed.  ROUNDS: so often each instruction, and a hundred
 # times as many programs; 20 if not given.  LISTS: a folder of SingleStepTests/z80 as z80.py converts it.  Needs the
 # toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.  JOBS=N: so many
-# processes.  NEWCORE=DIR: another folder than cores/genesis-new (z80_mips_mutants.sh).  OUT=DIR: where it is built.
+# processes.  NEWCORE=DIR: another folder than cores/frog2000-genesis (z80_mips_mutants.sh).  OUT=DIR: where it is built.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
-T=${OUT:-$HERE/../../build/genesis-new}/z80-mips; mkdir -p "$T"		# common.sh has its own OUT
+T=${OUT:-$HERE/../../build/frog2000-genesis}/z80-mips; mkdir -p "$T"		# common.sh has its own OUT
 . "$HERE/../common.sh"
 HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}

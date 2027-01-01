@@ -5,9 +5,9 @@
 #
 # The complete source code that belongs to a built card, in one archive:
 # default build/out/Frog2000-source.tar.xz.  The GPL (kernel, Gambatte,
-# QuickNES, gpSP), the LGPL (uClibc-ng, the GE library, Nes_Emu) and
-# PicoDrive's licence ask for it: put it next to the card in every release,
-# built from the same state of this repository.  Contents:
+# QuickNES, gpSP, Beetle PCE Fast) and the LGPL (uClibc-ng, the GE library,
+# Nes_Emu) ask for it: put it next to the card in every release, built from
+# the same state of this repository.  Contents:
 #
 #   frog2000/               this repository, as committed (as it stands, with
 #                           a warning, when there are changes or no git)

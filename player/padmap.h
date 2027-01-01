@@ -6,8 +6,9 @@
  *   GB, GBC, NES  D-pad, A, B, Start, Select
  *   GBA           D-pad, A, B, L, R, Start, Select
  *   Genesis       D-pad, Y, B, A, Start (straight through as libretro Y, B,
- *                 A; PicoDrive's default maps them to MD A, B, C).  Select
- *                 never reaches the core.
+ *                 A: A, B, C of the Genesis) and L, X, R: X, Y, Z of the pad
+ *                 with six buttons, which a game for three does not hear.
+ *                 Select never reaches the core.
  *   Master System, Game Gear
  *                 D-pad, B (button 1), A (button 2), Start (the Pause button
  *                 of the Master System, Start of the Game Gear)

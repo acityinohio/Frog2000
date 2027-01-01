@@ -15,14 +15,15 @@
 #              must be present, audit.sh must pass on every device binary,
 #              every Frog2000 device binary must meet its layout pins, if it
 #              has any (layout/<core>-frog2000.pins, pinlayout.py check; our
-#              own Super NES core has none), and the
+#              own two cores have none), and the
 #              baselines must be identical to $BASELINE_DIR.  A third run has one
 #              baseline missing from BASELINE_DIR (the rebuild path).
 #   static     run.py static: homebrew.fbench's 42 jobs, every headless binary one
 #              the card carries.
 #   qemu       run.py with every test, against $OUT/bench (bench/build.sh is
-#              run on $OUT first, and before it the simple version of our
-#              Super NES core is built, snes-ref1, which judges the fast one).
+#              run on $OUT first, and before it the simple versions of our
+#              two cores are built, snes-ref1 and genesis-ref1, which judge
+#              the fast ones).
 #              Evidence: GET_VARIABLE replies, the
 #              player argv, the results numbering, the summary table, the
 #              BIOS dir after --save=, the G8 checks (g8: the GBA Frog2000
@@ -69,7 +70,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 FROG2000_OUT=$OUT
 export OUT FROG2000_OUT
 BASELINE_DIR=${BASELINE_DIR:-$FROG2000/build/baseline}
-CORES="gambatte quicknes picodrive snes gpsp_multicore pce_fast"
+CORES="gambatte quicknes genesis snes gpsp_multicore pce_fast"
 BASELINES="frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 \
 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2"
 QEMU=${FROG2000_QEMU_USER:-$FROG2000/build/in/qemu-user/inst/bin/qemu-mipsel}
@@ -90,7 +91,7 @@ summary() {
 }
 lock_for() {
 	case $1 in
-	picodrive|quicknes|pce_fast) echo "$OUT/cores/.lrc-link.lock" ;;
+	quicknes|pce_fast) echo "$OUT/cores/.lrc-link.lock" ;;
 	*) echo "$OUT/cores/.$1-link.lock" ;;
 	esac
 }
@@ -227,11 +228,12 @@ gate_build() {
 
 # ---------------------------------------------------------------- main build
 main_build() {
-	if ! VARIANT=ref1 CPU=c PICTURE=c SOUND=c NOBENCH=1 sh "$FROG2000/cores/frog2000-snes/build.sh" > "$G/snes-ref1.log" 2>&1; then
-		tail -n 20 "$G/snes-ref1.log"
-		verdict main-build FAIL "cores/frog2000-snes/build.sh, the simple version (log $G/snes-ref1.log)"
+	for c in snes genesis; do	# the Super NES has no Z80: that core takes no notice of Z80=c
+		VARIANT=ref1 CPU=c Z80=c PICTURE=c SOUND=c NOBENCH=1 sh "$FROG2000/cores/frog2000-$c/build.sh" > "$G/$c-ref1.log" 2>&1 && continue
+		tail -n 20 "$G/$c-ref1.log"
+		verdict main-build FAIL "cores/frog2000-$c/build.sh, the simple version (log $G/$c-ref1.log)"
 		return 1
-	fi
+	done
 	if ! sh "$BENCH/build.sh" > "$G/main-build.log" 2>&1; then
 		tail -n 20 "$G/main-build.log"
 		verdict main-build FAIL "bench/build.sh on $OUT (log $G/main-build.log)"

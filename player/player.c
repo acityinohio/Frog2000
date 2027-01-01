@@ -113,6 +113,9 @@ extern int cacheflush(void *address, int bytes, int cache);
 #ifndef FROG_CORE_ID
 #error "build with -DFROG_CORE_ID=\"<core>\""
 #endif
+#ifndef FROG_CORE_OPTS /* whose fixed options (build.sh: only for a core that is no card's any more) */
+#define FROG_CORE_OPTS FROG_CORE_ID
+#endif
 #ifndef RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE
 #define RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE (81 | RETRO_ENVIRONMENT_EXPERIMENTAL)
 #endif
@@ -264,6 +267,7 @@ static int audio_last_sample;
 #endif
 
 static unsigned loading_game;
+static char core_said[96]; /* why the core does not take the game, while it loads */
 static int core_watchdog_kmsg_fd = -1;
 static volatile sig_atomic_t core_watchdog_stage;
 static uint16_t pause_pixels[PAUSE_WIDTH * PAUSE_HEIGHT];
@@ -824,7 +828,7 @@ static bool environment(unsigned command, void *data)
 		if (!variable)
 			return false;
 		variable->value = variable->key ?
-			frog_core_option(FROG_CORE_ID, variable->key) : NULL;
+			frog_core_option(FROG_CORE_OPTS, variable->key) : NULL;
 		return variable->value != NULL;
 	}
 	case RETRO_ENVIRONMENT_SET_VARIABLES:
@@ -872,6 +876,18 @@ static bool environment(unsigned command, void *data)
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
 		((struct retro_log_callback *)data)->log = core_log;
 		return true;
+	case RETRO_ENVIRONMENT_SET_MESSAGE: {
+		/* Why the core does not take a game: an add-on or a chip that it does not have, a part of the file that is
+		 * missing.  The launcher goes by the exit status and has one short line for all of them; this is for the
+		 * log (log_refused). */
+		const struct retro_message *message = data;
+
+		if (!loading_game || !message || !message->msg)
+			return false;
+		snprintf(core_said, sizeof(core_said), "%s", message->msg);
+		frog_mark("player core says=\"%s\"", core_said);
+		return true;
+	}
 	case RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE:
 		*(unsigned *)data = AUDIO_OUTPUT_RATE;
 		return true;
@@ -3008,6 +3024,19 @@ static void snd_log_game(void)
 		 frog_snd_key(snd_cfg), snd_level, host.audio_sink_rate, host.audio_rate, snd_floor,
 		 snd_health.valid ? snd_health.dac0_dirty : -1, snd_sel_rc,
 		 host.pcm.fd >= 0 ? "ok" : host.pcm.stage ? host.pcm.stage : "-");
+	(void)frog_log_append(line);
+}
+
+/* N line: the core did not take the game and said why (docs/design.md §6.5
+ * "Health log").  Not inlined: main()'s stack frame. */
+static __attribute__((noinline)) void log_refused(uint32_t rom_crc)
+{
+	char line[FROG_LOG_LINE_MAX];
+
+	if (!core_said[0] || bench_mode)
+		return;
+	snprintf(line, sizeof(line), "N v=1 up=%u core=%s rom=%08x says=\"%s\"",
+		 uptime_s(), FROG_CORE_ID, (unsigned)rom_crc, core_said);
 	(void)frog_log_append(line);
 }
 
@@ -5775,6 +5804,7 @@ int main(int argc, char **argv)
 		loading_game = 0;
 		log_kmsg("core rejected game\n");
 		fprintf(stderr, "frog2000-player: core rejected %s\n", arg_rom);
+		log_refused(rom_crc);
 		frog_mark("player exit status=%d reason=load", FROG_EXIT_LOADFAIL);
 		retro_deinit();
 		close_platform();
@@ -5783,15 +5813,15 @@ int main(int argc, char **argv)
 		return FROG_EXIT_LOADFAIL;
 	}
 	loading_game = 0;
-	/* Gambatte, QuickNES and the Super NES core copy the ROM in
-	 * retro_load_game (MemPtrs, Nes_Cart, rom_room): our copy can go now. */
+	/* Gambatte, QuickNES, the Genesis and the Super NES core copy the ROM in
+	 * retro_load_game (MemPtrs, Nes_Cart, room, rom_room): our copy can go now. */
 	content_release(rom_map, rom_map_size);
 	rom_map = NULL;
 	game.data = NULL;
-	/* A path core has read its RAM copy (PicoDrive closed it; gpSP keeps
-	 * it open and its pages go when it does): unlink it now rather than at
-	 * exit.  The SD fallback stays until exit: an unlinked open file on FAT
-	 * would leave lost clusters after a power cut. */
+	/* A path core has read its RAM copy (gpSP keeps it open and its pages
+	 * go when it closes it): unlink it now rather than at exit.  The SD
+	 * fallback stays until exit: an unlinked open file on FAT would leave
+	 * lost clusters after a power cut. */
 	if (tmp_rom_set && !tmp_rom_on_sd && info.need_fullpath) {
 		unlink_tmp_rom();
 		tmp_rom_set = 0;
