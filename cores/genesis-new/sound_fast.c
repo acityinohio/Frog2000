@@ -137,17 +137,16 @@ static RARE void tables(void)
 {
 	static const uint8_t most[8] = { 0, 1, 2, 3, 4, 6, 12, 24 };	/* fact 77 */
 	const double turn = 2 * 3.14159265358979323846;
-	uint16_t power[256];
 	uint64_t v = (uint64_t)4096 << 32;
 
 	for (unsigned i = 0; i < 256; i++) {
 		unsigned l = (unsigned)lround(-log2(sin((i + 0.5) * turn / 1024)) * 256);
 
 		t.sine[i] = t.sine[511 - i] = (uint16_t)(l * 2);
-		power[i] = (uint16_t)lround((exp2(i / 256.0) - 1) * 1024);
+		t.power[255 - i] = (int16_t)((1024 + lround((exp2(i / 256.0) - 1) * 1024)) * 4);
 	}
-	for (unsigned loss = 0; loss < OFF * 4; loss++)		/* the rest is 0 */
-		t.power[loss] = (int16_t)((1024u + power[~loss & 0xff]) * 4 >> (loss >> 8));
+	for (unsigned loss = 256; loss < OFF * 4; loss++)	/* the rest is 0 */
+		t.power[loss] = (int16_t)(t.power[loss & 0xff] >> (loss >> 8));
 	for (int i = 0; i < 32; i++) {
 		int k = i < 28 ? i : 28;
 
