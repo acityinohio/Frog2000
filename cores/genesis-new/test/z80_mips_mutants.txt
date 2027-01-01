@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 #
-# z80_mips_mutants.txt: small mistakes in a copy of ../z80_mips.py and ../z80_mips.h.  z80_mips.c has to find each of them.
-# One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  How to run them: test/z80_mips_mutants.sh [WORD].
-# Not here: mistakes that only cost time, such as a loop that is not found.
+# z80_mips_mutants.txt: small mistakes in a copy of ../z80_mips.py and ../z80_mips.h.  z80_mips.c has to find each of
+# them.  One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  How to run them: test/z80_mips_mutants.sh
+# [WORD].  Not here: mistakes that only cost time, such as a loop that is not found.
 
 # the instructions
 try ld-pair-keeps-the-upper-half z80_mips.py "s/addiu PC,PC,2; andi %s,%s,0xffff' % (r, r), 10, 1)/addiu PC,PC,2; nop', 10, 1)/"
@@ -67,9 +67,9 @@ try same-without-the-memory z80_mips.py '/^        beq a2,t2,found/s/beq a2,t2,f
 try log-has-the-new-byte z80_mips.py '/^        wr_memory: /,/log: /s/lbu v1,0(a2)/move v1,a1/'
 try log-runs-over z80_mips.py '/^        log: /,/words/s/beqz at,cancel/nop/'
 try loop-with-a-bank-write z80_mips.py '/^        wr_bank: /,/wr_window:/s/^        look$/        nop/'
-try loop-goes-behind-the-status z80_mips.py '/^        found: /,/cancel: /s/lw v0,@FMU(sp)/lw v0,@TARGET(sp)/'
-try loop-with-the-read-that-sees-the-flag z80_mips.py '/^        found: /,/cancel: /s/addiu v0,v0,-1  .*/nop/'
-try loop-goes-behind-the-interrupt z80_mips.py '/^        found: /,/cancel: /s/beqz at,1f/b 1f/'
+try loop-goes-behind-the-status z80_mips.py '/^PROBE_KNOWN = /,/^$/s/lw v0,@FMU(sp)/lw v0,@TARGET(sp)/'
+try loop-with-the-read-that-sees-the-flag z80_mips.py '/^PROBE_KNOWN = /,/^$/s/addiu v0,v0,-1  .*/nop/'
+try loop-goes-behind-the-interrupt z80_mips.py '/^PROBE_KNOWN = /,/^$/s/beqz at,1f/b 1f/'
 try loop-with-a-round-more z80_mips.py '/^        found: /,/cancel: /s/mflo a2 /mflo a2; addiu a2,a2,1 /'
 try loop-does-not-count-fetches z80_mips.py '/^        found: /,/cancel: /s/addu v0,v0,a3/nop/'
 try loop-with-a-flag-that-came z80_mips.py '/^        rd_fm: /,/writes: a1/{s/sw zero,@STEPS(t1) /nop/;s/sw zero,@P_PC(t1)/nop/}'
