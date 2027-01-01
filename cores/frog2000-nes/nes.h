@@ -147,7 +147,8 @@ typedef struct {
 	int32_t dmc_until;			/* the clock at which the DMA unit learns that the channel was switched on or off */
 	/* making samples: apu.c */
 	int32_t phase;				/* towards the end of the window under way, in 1/clock rate */
-	int32_t sum[6];				/* of the levels in it: pulses, triangle, noise, sample channel, cartridge */
+	int32_t sum[6];				/* of the levels in it: [0] both pulses, [1] triangle, noise and sample channel,
+						 * each with its weight in the curve (apu.c), [5] cartridge; the others are 0 */
 	int32_t filter[2];			/* low pass, high pass */
 	int16_t window[32];			/* the last windows, for the filter that makes one sample of two */
 	uint8_t window_at;			/* where the next one goes; an even one ends a sample */
@@ -255,6 +256,7 @@ void cart_look_write(uint16_t a, uint8_t v, int32_t dot);	/* 2007 writes, if car
 /* Its sound chip runs for so many clocks; the answer is the sum of its level in each of them.  One pulse channel of the
  * console at full volume has the level 1000, see apu.c */
 int32_t cart_sound(unsigned clocks);
+bool cart_sound_rests(void);			/* it will give 0 until the next write, for any number of clocks at once and quickly */
 
 /* ---------------------------------------------------------------- the picture chip (ppu.c) */
 
@@ -290,20 +292,41 @@ extern uint8_t nes_blind;			/* nobody will see this picture: it need not be draw
 /* ---------------------------------------------------------------- the sound (apu.c) */
 
 void apu_power(void), apu_reset(void);
+#ifndef FAST_SOUND
 void apu_to(int32_t clock);			/* does all clocks before this one */
+#endif
 uint8_t apu_read(int32_t clock);		/* 4015 */
 void apu_write(unsigned reg, uint8_t v, int32_t clock);	/* 0-23: 4000-4013, 4015, 4017 */
 /* nes.apu.seq_irq and dmc_irq are its interrupt lines, right for the access before the clock of apu_to().
  * When nes.apu.dmc_want is not 0, the DMA unit brings the byte at 8000 | nes.apu.dmc_at: */
 void apu_dmc_byte(uint8_t v, int32_t clock);	/* here it is; clock: of the access that read it */
+#ifndef FAST_SOUND
 int32_t apu_irq_at(void);			/* for a fast version, behind apu_to(): the clock in which seq_irq becomes active if
 						 * nobody writes, or NEVER.  dmc_irq becomes so only in apu_dmc_byte() */
 int32_t apu_dma_at(void);			/* the same: the clock in which dmc_when will be, for the next byte, or NEVER */
+#else
+/* Asked very often, and mostly nothing is to be done: so the answers lie ready.  next: up to this clock nothing happens
+ * that the program could notice, -1: nobody knows.  irq: apu_irq_at().  dma: apu_dma_at() while dmc_want is 0 */
+extern struct apu_soon { int32_t next, irq, dma; } apu_soon;
+void apu_happens(int32_t clock);
+static inline void apu_to(int32_t clock) { if (clock > apu_soon.next) apu_happens(clock); }
+static inline int32_t apu_irq_at(void) { return apu_soon.irq; }
+static inline int32_t apu_dma_at(void) { return nes.apu.dmc_want ? nes.apu.dmc_when : apu_soon.dma; }
+#endif
 void apu_rebase(int32_t clocks);
 bool apu_fits(const apu_t *a);			/* may these bytes become nes.apu?  Behind nes.region, which says how long a window is */
 #define SOUND_RATE 32000
 #define SOUND_MOST 1400
+#ifdef FAST_SOUND					/* there both sides are in it, and they come with apu_rebase() */
+extern int16_t nes_sound[][2];
+void apu_loaded(void);				/* a state was loaded: what is outside of nes has to be made anew */
+void apu_saving(void);				/* nes.apu is wanted as it is between two pictures: until then the fast version
+						 * keeps outside of it what only the listener can notice */
+#else
 extern int16_t nes_sound[SOUND_MOST];		/* the samples of the picture */
+static inline void apu_loaded(void) { }		/* the simple version has nothing outside of nes */
+static inline void apu_saving(void) { }
+#endif
 extern unsigned nes_sounds;			/* whoever takes them sets it to 0 */
 
 /* ---------------------------------------------------------------- the machine (machine.c) */
@@ -312,6 +335,8 @@ void nes_power(void);
 void nes_reset(void);				/* the button */
 void nes_frame(void);				/* one picture */
 void nes_loaded(void);				/* a state was loaded: everything outside of it is made anew */
+void nes_saving(void);				/* before nes and nes_more are copied or compared, between two pictures: fast
+						 * parts may keep something outside of them until then */
 bool nes_fits(const nes_t *n);			/* may these bytes become nes? */
 extern void (*nes_trace)(void);			/* called before each instruction, if set */
 /* one access to the bus: takes one clock, and the clocks of a DMA that comes in front of it */

@@ -10,11 +10,10 @@
 # is no original.  DEFS="-D..." adds defines.  Each part has a simple version in C, the yardstick, and a fast one:
 #
 #   CPU=asm        cpu_mips.py writes the processor in assembly, cpu_mips.h puts it into machine.c     CPU=c      cpu.h
-#   PICTURE=fast   lines.c, painter.c and painter_mips.S on top of ppu.c (-DFAST_PICTURE)               PICTURE=c  ppu.c
-#   SOUND=fast     sound_fast.c and sound_mips.S on top of apu.c (-DFAST_SOUND)                         SOUND=c    apu.c
+#   PICTURE=fast   lines.c with ppu.c in it, painter.c and painter_mips.S (-DFAST_PICTURE)              PICTURE=c  ppu.c
+#   SOUND=fast     sound_fast.c with apu.c in it, and sound_mips.S (-DFAST_SOUND)                       SOUND=c    apu.c
 #
-# Pictures, sound and states are the same in each mixture, to the byte.  The fast ones are not written yet, so c is what
-# you get if you say nothing.
+# Pictures, sound and states are the same in each mixture, to the byte.  c is what you get if you say nothing.
 #
 # With all three fast parts it also writes $OUT/cores/nes.order: where each piece of the code and each block of data lies
 # in the finished program, so that they push each other out of the caches least (layout/).  player/build.sh takes that
@@ -30,7 +29,7 @@ CPU=${CPU:-c} PICTURE=${PICTURE:-c} SOUND=${SOUND:-c}
 	9e2af2c23ff2595f096e2f591ea49a9bcb65401d
 T=$(mktemp -d "$TREES/$NAME.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-files="libretro machine cart boards cartsound colours ppu apu"
+files="libretro machine cart boards cartsound colours"
 defs=${DEFS:-}
 there() { for f; do [ -f "$HERE/$f" ] || { echo "$NAME: $f is not written yet"; exit 1; }; done; }
 ORDER=; [ "$CPU$PICTURE$SOUND" != asmfastfast ] || ORDER=1
@@ -46,13 +45,13 @@ esac
 case $PICTURE in
 fast) there lines.c painter.c painter_mips.S; defs="$defs -DFAST_PICTURE -DPAINTER_ASM"
 	files="$files lines painter"; asm "$HERE/painter_mips.S" ;;
-c) ;;
+c) files="$files ppu" ;;
 *) echo "PICTURE=$PICTURE: fast or c"; exit 1 ;;
 esac
 case $SOUND in
 fast) there sound_fast.c sound_mips.S; defs="$defs -DFAST_SOUND -DSOUND_ASM"
 	files="$files sound_fast"; asm "$HERE/sound_mips.S" ;;
-c) ;;
+c) files="$files apu" ;;
 *) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
 esac
 F="$(core_flags O2) $defs"

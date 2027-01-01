@@ -20,7 +20,7 @@
 #include "pads.h"
 
 #define STATE_MAGIC 0x534e5246u		/* "FRNS" */
-#define STATE_VERSION 1u		/* one more whenever nes_t changes: also "abi" in build.sh */
+#define STATE_VERSION 2u		/* one more whenever nes_t changes: also "abi" in build.sh */
 #define FILE_MOST 0x1000000u		/* no board in facts/cartridges.md has more */
 enum { WIDTH = 256, LINES = 224, FIRST = 8 };
 
@@ -129,10 +129,14 @@ static void show(void)
 
 static void play(void)
 {
+#ifdef FAST_SOUND			/* both sides are there (sound_fast.c) */
+	const int16_t (*both)[2] = (const int16_t (*)[2])nes_sound;
+#else
 	static int16_t both[SOUND_MOST][2];
 
 	for (unsigned i = 0; i < nes_sounds; i++)
 		both[i][0] = both[i][1] = nes_sound[i];
+#endif
 	for (unsigned at = 0; at < nes_sounds; ) {
 		size_t n = audio(both[at], nes_sounds - at);
 
@@ -183,6 +187,7 @@ bool retro_serialize(void *to, size_t n)
 
 	if (!loaded || n < h.size)
 		return false;
+	nes_saving();
 	memcpy(to, &h, sizeof(h));
 	memcpy((uint8_t *)to + sizeof(h), &nes, sizeof(nes));
 	if (nes_more_size)

@@ -66,3 +66,4 @@ try checked-at-an-odd-address libretro.c 's/^\tif (!nes_fits(&other))$/\tif (!ne
 try save-memory-without-battery libretro.c 's/cart.battery_size ? cart.prg_ram : NULL/cart.prg_ram/'
 try save-memory-all-of-it libretro.c 's/^\tcase RETRO_MEMORY_SAVE_RAM: return cart.battery_size;/\tcase RETRO_MEMORY_SAVE_RAM: return cart.prg_ram_size;/'
 try work-memory-too-short libretro.c 's/return sizeof(nes.ram)/return 0x400/'
+try state-without-saving libretro.c 's/^\tnes_saving();/\t;/'

@@ -202,6 +202,9 @@ static int32_t slow5_clock(void)
 }
 static void test_mmc5(void)
 {
+	unsigned resting = 0;
+	bool rests;
+
 	power();
 	memset(&s5, 0, sizeof s5);
 	mmc5_sound_write(0x15, 3);
@@ -222,6 +225,13 @@ static void test_mmc5(void)
 			if (s5.mode & 1)
 				slow5_dac(v);
 		}
+		if (chance(60) == 0) {				/* as most games leave it: the converter never comes back to 0 */
+			power();
+			memset(&s5, 0, sizeof s5);
+		}
+		rests = mmc5_sound_rests();
+		equal("MMC5: does it rest?", rests, !s5.length[0] && !s5.length[1] && !s5.dac);
+		resting += rests;
 		for (unsigned k = 0; k < n; k++)
 			sum += slow5_clock();
 		equal("MMC5 against the slow one", mmc5_sound(n), sum);
@@ -233,6 +243,7 @@ static void test_mmc5(void)
 			equal("MMC5: reading withdraws", mmc5_sound_irq(), 0);
 		}
 	}
+	equal("MMC5: it rested often enough to say so", resting > 100, 1);
 	nes.cpu.bus = 0x77;
 	equal("MMC5: nobody answers at 5011", mmc5_sound_read(0x11), 0x77);
 	power();

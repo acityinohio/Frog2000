@@ -177,6 +177,10 @@ static void mmc5_quarter(void)			/* facts/apu.md 5.2, 5.3, 6.3 */
 	}
 }
 
+/* Most games with this chip do not use its sound.  A channel without a length has the level 0, and only quarters count
+ * lengths: then no step of its timer has to be looked at, and if both are so and the converter has 0, all is 0 */
+bool mmc5_sound_rests(void) { return !(C->length[0] | C->length[1] | C->dac); }
+
 int32_t mmc5_sound(unsigned clocks)
 {
 	int32_t sum = 0;
@@ -185,16 +189,26 @@ int32_t mmc5_sound(unsigned clocks)
 		unsigned n = least(clocks, MMC5_QUARTER - C->quarter % MMC5_QUARTER);
 
 		sum -= (int32_t)n * C->dac * MMC5_DAC;
-		for (unsigned i = 0; i < 2; i++)
+		for (unsigned i = 0; i < 2; i++) {
+			unsigned period = 2 * ((C->reg[4 * i + 3] & 7) << 8 | C->reg[4 * i + 2]) + 2;	/* facts/apu.md 3.2 */
+
+			if (!C->length[i]) {
+				unsigned over = n + period - 1 - C->timer[i];	/* clocks since it began anew before these n */
+
+				if (n <= C->timer[i]) C->timer[i] -= n;
+				else {
+					C->timer[i] = period - 1 - over % period;
+					C->step[i] += over / period;
+				}
+				continue;
+			}
 			for (unsigned left = n, run; left; left -= run) {
 				run = least(left, C->timer[i] + 1u);
 				sum -= (int32_t)(run * PULSE(mmc5_level(i)));
 				if (C->timer[i] + 1u > run) C->timer[i] -= run;
-				else {		/* facts/apu.md 3.2 */
-					C->timer[i] = 2 * ((C->reg[4 * i + 3] & 7) << 8 | C->reg[4 * i + 2]) + 1;
-					C->step[i]++;
-				}
+				else C->timer[i] = period - 1, C->step[i]++;
 			}
+		}
 		clocks -= n;
 		C->quarter = C->quarter % MMC5_QUARTER + n;
 		if (C->quarter == MMC5_QUARTER) C->quarter = 0, mmc5_quarter();

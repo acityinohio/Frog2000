@@ -1269,7 +1269,11 @@ static void test_cuts(void)
 #define NOT(what) do { apu_t a = nes.apu; a.what; check("apu_fits(" #what ")", apu_fits(&a), 0); } while (0)
 	NOT(now = 5); NOT(phase = -1); NOT(phase = 1789773); NOT(window_at = 32); NOT(step[1] = 8); NOT(step[2] = 32);
 	NOT(period[1] = 0x800); NOT(volume[3] = 16); NOT(noise = 0); NOT(dmc_level = 128); NOT(dmc_bits = 0);
-	NOT(dmc_timer = 0); NOT(timer[3] = 0); NOT(sum[0] = 1); NOT(sum[4] = -1); NOT(filter[1] = 0x7fffffff);
+	NOT(dmc_timer = 0); NOT(timer[3] = 0); NOT(sum[SUM_PULSES] = 1); NOT(sum[SUM_OTHERS] = -1); NOT(sum[4] = 1);
+	NOT(filter[1] = 0x7fffffff);
+	/* timers longer than any period, and a frame counter that is not where it says */
+	NOT(timer[0] = 4097); NOT(timer[1] = 4097); NOT(timer[2] = 2049); NOT(timer[3] = 4069); NOT(dmc_timer = 430);
+	NOT(seq_from = -7458); NOT(seq_step = 1);
 	NOT(seq_step = 5); NOT(seq_mode = 1); NOT(dmc_want = 4); NOT(dmc_when = 3); NOT(seq_reset = 0);
 	done("nothing depends on how the time is cut");
 }
@@ -1313,6 +1317,13 @@ static double formula(const double m[5])	/* 14.2 */
 	return (p > 0 ? 95.88 / (8128 / p + 100) : 0) + (x > 0 ? 159.79 / (1 / x + 100) : 0);
 }
 
+/* five channels, in the order of their registers, as the sums of a window hold them */
+static void sums_of(const int32_t *five, int32_t *sum)
+{
+	sum[SUM_PULSES] = five[0] + five[1];
+	sum[SUM_OTHERS] = five[2] * LEVEL_TRIANGLE + five[3] * LEVEL_NOISE + five[4] * LEVEL_SAMPLES;
+}
+
 #define RANGE 48326.			/* of the samples for the whole range of the console, as the head of ../apu.c says */
 
 static void test_exact(void)
@@ -1323,7 +1334,7 @@ static void test_exact(void)
 	fir_make();
 	/* the curves alone: all combinations of levels that stand still, and means in between */
 	for (unsigned n = 0; n < 200000; n++) {
-		int32_t s[6] = { 0 }, c = 25 + (int32_t)roll(4);
+		int32_t s[5], shared[6] = { 0 }, c = 25 + (int32_t)roll(4), v;
 		double m[5];
 
 		for (unsigned i = 0; i < 5; i++) {
@@ -1333,13 +1344,16 @@ static void test_exact(void)
 			if (roll(4) == 0) s[i] = roll(2) ? top * c : 0;
 			m[i] = s[i] / (double)c;
 		}
-		worst_mix = fmax(worst_mix, fabs(mix(s, c) / 13388.958 - formula(m)));
+		sums_of(s, shared);
+		v = mix(shared, c);
+		worst_mix = fmax(worst_mix, fabs(v / 13388.958 - formula(m)));
 		if (n & 1)				/* the same for every length */
 			for (int32_t k = 25; k < 29; k++) {
-				int32_t z[6];
+				int32_t z[5];
 
-				for (unsigned i = 0; i < 6; i++) z[i] = s[i] / c * k;
-				check("a level that stands still, windows of all lengths", mix(z, k), mix(s, c));
+				for (unsigned i = 0; i < 5; i++) z[i] = s[i] / c * k;
+				sums_of(z, shared);
+				check("a level that stands still, windows of all lengths", mix(shared, k), v);
 			}
 	}
 	printf("  the curves of the converters: at most %.6f of the whole range off\n", worst_mix);
@@ -1550,10 +1564,11 @@ static void test_loudness(void)
 
 		start(NTSC);
 		for (unsigned i = 0; i < 2 * 64000; i++) {
-			for (unsigned k = 0; k < 5; k++) {
-				v[k] = i >= 32000 && i < 96000 && (who & (k == 4 ? 1 : 2)) ? m[k] : 0;
-				nes.apu.sum[k] = (int32_t)v[k] * 28;
-			}
+			int32_t five[5];
+
+			for (unsigned k = 0; k < 5; k++)
+				five[k] = i >= 32000 && i < 96000 && (who & (k == 4 ? 1 : 2)) ? (int32_t)m[k] * 28 : 0;
+			sums_of(five, nes.apu.sum);
 			nes.apu.phase = 28 * 64000;
 			window_ends();
 			if (nes_sounds && i >= 31000) {
