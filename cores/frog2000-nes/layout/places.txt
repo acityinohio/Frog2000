@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+#
+# Where the pieces of the core lie in memory, modulo 8 KiB, in units of 16 bytes: made by layout/train.sh, which says
+# how to make it anew.  "OBJECT:SECTION PLACE" for functions in C (order.py) and for data (data.py), "cpu_mips:PIECE
+# PLACE" for the processor in assembly (cpu_mips.py); "A+B" are pieces that lie one behind the other.  A piece that is
+# not here fills a gap, and a line for one that is not there any more does nothing: after a change of the core it is
+# still right, only slower.

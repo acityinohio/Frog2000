@@ -19,6 +19,8 @@ The design, made for a cache of 16 KiB in 2 ways where a miss costs as much as 1
 - A page that is not plain memory goes to C, but only for the access (io_...).
 - What does not fit into 64 bytes goes on in a piece somewhere else: in the places of the instructions that no program uses,
   or behind the table.  Those that go on in the same way share it.
+- Where those pieces lie is free: PLACES (layout/places.txt) has lines "cpu_mips:PIECE PLACE", PLACE in units of 16 bytes modulo
+  8 KiB, one way of the cache.  "PIECE+PIECE" are two that are needed together and lie one behind the other.
 - What is rare goes to C as a whole (cstep): BRK, RTI, CLI, SEI, the unofficial instructions, and what would leave page 0 or the
   stack at their ends.  Such an instruction has changed nothing yet when it finds out.
 """
@@ -319,7 +321,7 @@ def main():
     want = {}
     if len(sys.argv) > 2:
         with open(sys.argv[2]) as f:
-            want = {l.split()[0][9:]: int(l.split()[1]) for l in f if l.startswith('cpu_mips:')}
+            want = {tuple(l.split()[0][9:].split('+')): int(l.split()[1]) for l in f if l.startswith('cpu_mips:')}
     # chains of pieces that lie together
     chains, after = [], dict(RUNS_ON)
     body = dict(out.pieces)
@@ -331,9 +333,15 @@ def main():
         while ch[-1] in after:
             ch.append(after[ch[-1]])
         chains.append(ch)
+    first = {ch[0]: ch for ch in chains}
+    place = {}                  # first of the first chain -> where to
+    for names, p in want.items():
+        if group := [first.pop(n) for n in names if n in first]:
+            place[group[0][0]] = p
+            chains = [ch for ch in chains if ch not in group] + [sum(group, [])]
     length = lambda ch: sum(len(body[n]) for n in ch)
-    # the table as lines of 16 bytes: what is free, and then 8 KiB behind it
-    lines = (1 << 8 + SLOT) // 16 + 512
+    # the table as lines of 16 bytes: what is free, and then two ways of the cache behind it
+    lines = (1 << 8 + SLOT) // 16 + 1024
     free = [True] * lines
     for op, ls in out.slots.items():
         for k in range((len(ls) + 3) // 4):
@@ -346,10 +354,21 @@ def main():
             free[p:p + k] = [False] * k
             return True
         return False
-    for ch in [c for c in chains if c[0] in want] + sorted((c for c in chains if c[0] not in want), key=lambda c: -length(c)):
-        places = [want[ch[0]] % 512 + k * 512 for k in range(lines // 512)] if ch[0] in want else []
-        if not any(put(ch, p) for p in places) and not any(put(ch, p) for p in range(lines)):
+    lost = 0
+    for ch in sorted(chains, key=lambda c: (c[0] not in place, -length(c))):
+        if ch[0] in place and not any(put(ch, place[ch[0]] % 512 + k * 512) for k in range(lines // 512)):
+            lost += 1
+        if ch[0] not in at and not any(put(ch, p) for p in range(lines)):
             raise SystemExit('no room for ' + ch[0])
+    if want:
+        print('cpu_mips: %d of %d pieces have a place, %d found no room at theirs' % (len(place), len(chains), lost), file=sys.stderr)
+    starts = {n for n in body if n not in follows}
+    ends = {}
+    for n in starts:
+        k = n
+        while k in after:
+            k = after[k]
+        ends[k] = n
     o = ['/* made by cpu_mips.py */\n\t.set noreorder\n\t.set noat\n\t.set nomacro\n\t.set mips32r2\n\t.section .text.cpu_mips,"ax",@progbits',
          '\t.p2align %d\n\t.globl cpu_mips_tables\ncpu_mips_tables:' % (8 + SLOT)]
     todo = [(op << SLOT, 'i%02x' % op, [(None, ls)]) for op, ls in out.slots.items()] + \
@@ -360,11 +379,15 @@ def main():
             if n in ('cpu_mips_run',):
                 o.append('\t.globl ' + n)
             o.append('%s:' % (n or name))
+            if n in starts:     # layout/pack.py knows a piece by this name
+                o.append('\t.type cpu_mips.%s, @function\ncpu_mips.%s:' % (n, n))
             for s in ls:
                 lab = ''
                 if s[:2] == '1:':
                     lab, s = '1: ', s[2:]
                 o.append('\t' + lab + I(s))
+            if n in ends:
+                o.append('\t.size cpu_mips.%s, . - cpu_mips.%s' % (ends[n], ends[n]))
     o.append('\t.p2align 4\n\t.globl cpu_mips_end\ncpu_mips_end:')
     print('\n'.join(o))
     with open(sys.argv[1], 'w') as f:

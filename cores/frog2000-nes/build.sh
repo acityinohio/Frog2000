@@ -15,6 +15,10 @@
 #
 # Pictures, sound and states are the same in each mixture, to the byte.  The fast ones are not written yet, so c is what
 # you get if you say nothing.
+#
+# With all three fast parts it also writes $OUT/cores/nes.order: where each piece of the code and each block of data lies
+# in the finished program, so that they push each other out of the caches least (layout/).  player/build.sh takes that
+# file by itself; without it the program does not link.  PLACES=FILE: another list than layout/places.txt.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -29,11 +33,13 @@ trap 'rm -rf "$T"' EXIT
 files="libretro machine cart boards cartsound colours ppu apu"
 defs=${DEFS:-}
 there() { for f; do [ -f "$HERE/$f" ] || { echo "$NAME: $f is not written yet"; exit 1; }; done; }
+ORDER=; [ "$CPU$PICTURE$SOUND" != asmfastfast ] || ORDER=1
+export X PLACES="${PLACES:-$HERE/layout/places.txt}"
 asm() { # shellcheck disable=SC2046
 	"${X}gcc" $(core_flags O2) -I"$HERE" -I"$T" -c "$1" -o "$T/$(basename "$1" .S)_S.o"; }
 case $CPU in
 asm) there cpu_mips.py cpu_mips.h; defs="$defs -DCPU_ASM"
-	python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"; asm "$T/cpu_mips.S" ;;
+	python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" ${ORDER:+"$PLACES"} > "$T/cpu_mips.S"; asm "$T/cpu_mips.S" ;;
 c) ;;
 *) echo "CPU=$CPU: asm or c"; exit 1 ;;
 esac
@@ -51,12 +57,21 @@ c) ;;
 esac
 F="$(core_flags O2) $defs"
 for f in $files; do
+	set -- -std=gnu11 -Wall -Wextra -Werror -I"$HERE" -I"$T" -I"$LRINC"
 	# shellcheck disable=SC2086
-	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
+	if [ "$ORDER" ]; then sh "$HERE/layout/cc.sh" "$T/$f.o" "$HERE/$f.c" $F "$@"
+	else "${X}gcc" $F "$@" -c "$HERE/$f.c" -o "$T/$f.o"; fi
 done
 # the console's processor does "ins" and "ext" wrong at times (docs/hardware.md, "Processor")
 python3 "$HERE/../frog2000-snes/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
 "${X}ar" rcs "$T/core.a" "$T"/*.o
+if [ "$ORDER" ]; then
+	python3 "$HERE/layout/shared.py" order.py "$PLACES" "${X}readelf" "$T"/*.o > "$T/order"
+	python3 "$HERE/layout/data.py" "$PLACES" "${X}readelf" "$T"/*.o >> "$T/order"
+	mv -f "$T/order" "$OUT/cores/$NAME.order"
+else
+	rm -f "$OUT/cores/$NAME.order"
+fi
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")
 # 1000 and up: a state of the core before this one is never taken for one of this core
