@@ -142,7 +142,7 @@ static uint8_t levels[64];
 
 /* ================================================================ what a program can notice: at once */
 
-static uint32_t finish(int32_t clock, int32_t off);
+static SELDOM void no_more_room(int32_t clock);
 static void chip_to(int32_t clock);
 
 static void plan(void)
@@ -317,27 +317,22 @@ void apu_to(int32_t clock)
 
 int32_t apu_irq_at(void) { return h.e.flag; }
 
-static SELDOM void no_more_room(int32_t clock)
-{
-	apu_to(clock);
-	finish(clock, 0);
-}
-
-static OFTEN void note(unsigned reg, uint8_t v, int32_t clock)
+static OFTEN bool note(unsigned reg, uint8_t v, int32_t clock)	/* the answer: this was the last place in the list */
 {
 	uint32_t *to = h.e.end;
 
 	*to = (uint32_t)clock << 13 | reg << 8 | v;
 	h.e.end = to + 1;
-	if (to == h.e.full)
-		no_more_room(clock + 1);
+	return to == h.e.full;
 }
 
-static SELDOM void noticed(unsigned reg, uint8_t v, int32_t clock)	/* 4010 and up */
+static SELDOM void noticed(unsigned reg, uint8_t v, int32_t clock)	/* 4010 and up, or the list is full */
 {
 	bool last;
 
-	if (reg == 0x11)
+	if (h.e.end > h.e.full)
+		no_more_room(clock + 1);
+	if (reg < 0x10 || reg == 0x11)
 		return;
 	if (reg < 0x14)
 		h.e.reg[reg] = v;
@@ -371,15 +366,15 @@ static SELDOM void noticed(unsigned reg, uint8_t v, int32_t clock)	/* 4010 and u
 
 void apu_write(unsigned reg, uint8_t v, int32_t clock)
 {
-	note(reg, v, clock);
-	if (reg > 0x0f)
+	if (note(reg, v, clock) || reg > 0x0f)
 		noticed(reg, v, clock);
 }
 
 void apu_dmc_byte(uint8_t v, int32_t clock)
 {
 	apu_to(clock + 1);
-	note(BYTE, v, clock);
+	if (note(BYTE, v, clock))
+		no_more_room(clock + 1);
 	byte_came(v, clock, h.e.reg);
 	bits_to(clock + 1);
 	plan();
@@ -1068,12 +1063,18 @@ static SELDOM uint32_t finish_otherwise(int32_t clock, int32_t off)
 	return era;
 }
 
-static uint32_t finish(int32_t clock, int32_t off)
+static OFTEN uint32_t finish(int32_t clock, int32_t off)
 {
 	*h.e.end = ~0u;
 	if (h.e.chip || clock > MOST_AT_ONCE)
 		return finish_otherwise(clock, off);
 	return sound_late(&h, clock, off);
+}
+
+static SELDOM void no_more_room(int32_t clock)	/* in the list */
+{
+	apu_to(clock);
+	finish(clock, 0);
 }
 
 static SELDOM void era_ends(void);
