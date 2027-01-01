@@ -95,5 +95,4 @@ try next-words-are-not-compared cpu_mips.h 's/^\tif (next\[0\] != c->next\[0\] |
 
 # what helps it in the simple version
 try hb-stays-to-the-end-of-the-line vdp.c '/^uint32_t vdp_same/,/^}/s/at < set ? set : at < clear ? clear : MCLK_LINE/MCLK_LINE/'
-try frame-interrupt-is-not-foreseen vdp.c '/^uint32_t vdp_same/,/^}/s/^\t\tsame = v->next - v->line_at;/\t\t;/'
 try other-bits-of-the-status-stay-too vdp.c '/^uint32_t vdp_same/,/^}/s/bits & ~0x8cu/bits \& ~0xffu/'

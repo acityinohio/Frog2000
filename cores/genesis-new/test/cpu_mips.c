@@ -306,6 +306,8 @@ static void case_new(unsigned op)
 		if (once_in(2))
 			c->d[op & 7] = (c->d[op & 7] & 0xffff0000) | below(8);
 	}
+	if ((op & 0xb130) == 0x9100 && once_in(2))	/* ADDX, SUBX: all depends on X */
+		c->d[op >> 9 & 7] = (op & 0x4000 ? ~c->d[op & 7] : c->d[op & 7]) + below(3) - 1;
 	if ((op & 0xffb8) == 0x48a0 && once_in(2))	/* MOVEM to -(An) at the lower end of the work memory */
 		c->a[op & 7] = 0xff000000 | (0xe00000 + 0x10000 * below(32) + 2 * below(40));
 	if ((op & 0xf0c0) == 0x80c0 && once_in(2)) {	/* a division by a register or #: a quotient that just fits, or not */
@@ -407,6 +409,8 @@ static int case_run(int small)
 	       md.vdp.line_at);
 	return 1;
 }
+/* LD A,93  LD (7F04),A and so on, all over again */
+#define DMA_OF_Z80 "\x3e\x93\x32\x04\x7f\x3e\x41\x32\x04\x7f\x3e\x80\x32\x04\x7f\x18\xef"
 static int test_words(unsigned groups, uint64_t seed)
 {
 	enum { GROUP = 64 };
@@ -431,15 +435,13 @@ static int test_words(unsigned groups, uint64_t seed)
 		}
 		at_ports = g % 8 == 7;
 		if (at_ports || !(g % 8)) {		/* one group: the Z80 starts a DMA of 147 words whenever it runs */
-			static const char dma[] = "\x3e\x93\x32\x04\x7f\x3e\x41\x32\x04\x7f\x3e\x80\x32\x04\x7f\x18\xef";
-
-			memcpy(md.zram, dma, sizeof(dma));
+			memcpy(md.zram, DMA_OF_Z80, sizeof(DMA_OF_Z80));
 			md.z80.pc = md.z80_bus = md.z80_reset = md.vdp.reg[20] = md.vdp.reg[23] = 0;
 			md.z80_bank = 0x1c0;		/* the window shows the work memory */
 			md.vdp.reg[1] |= 0x10;
 			if (!at_ports) {		/* and then something else again */
 				md.z80_bank = (uint16_t)below(512);
-				for (unsigned i = 0; i < sizeof(dma); i++)
+				for (unsigned i = 0; i < sizeof(DMA_OF_Z80); i++)
 					md.zram[i] = (uint8_t)any();
 			}
 			equal();
@@ -1034,7 +1036,7 @@ static void poll(void)
 		0xc0000c, 0xa04000, 0xa04000, 0xa04002, 0xa11100, 0xa10003, 0xc00010,
 	};
 	static const uint8_t bits[] = { 0, 1, 1, 2, 2, 2, 3, 3, 3, 5, 6, 7, 7, 7, 8, 9 },
-	compare[] = { 2, 3, 4, 5, 6, 6, 7, 7, 12, 13, 14, 15 };
+	compare[] = { 2, 3, 4, 5, 6, 6, 7, 7, 12, 13, 14, 15 }, signs[] = { 0xff, 0, 0x7f, 0x80 };
 	const unsigned kinds = below(9), kind = kinds > 6 ? 2 : kinds;		/* CMP has many conditions */
 	const uint32_t a = kind == 2 && once_in(2) ? 0xc00008 : chips[below(sizeof(chips) / sizeof(*chips))];
 	const unsigned n = below(6), m = (n + many(1, 5)) % 6, r = below(6), way = below(3),
@@ -1048,7 +1050,9 @@ static void poll(void)
 		word(0x1100);
 	}
 	lea(r, (once_in(3) ? 0xff000000 : 0) | (way == 1 ? a - d : a));
-	word_long(0x203c | n << 9, once_in(2) ? below(256) : kind == 2 ? below(0x10000) : any());
+	/* for CMP often a line where the V counter changes its sign */
+	word_long(0x203c | n << 9, kind != 2 ? once_in(2) ? below(256) : any() : once_in(3) ? below(0x10000) :
+		  (uint32_t)signs[below(4)] << 8 | below(256));
 	moveq(m, (int)bit + (once_in(4) ? 32 : 0));
 	if (once_in(3))
 		over = jump_on(once_in(2) ? T : many(2, 15));
@@ -1101,7 +1105,7 @@ static void set(unsigned r, unsigned v)		/* a register of the picture chip */
 	if (once_in(3)) {
 		words3(0x33fc, 0x8000 | r << 8 | (v & 0xff), 0x00c0);
 		word(0x0004);
-	} else if (once_in(6)) {				/* MOVE.L #,$C00002: the second word goes there */
+	} else if (once_in(2)) {				/* MOVE.L #,$C00002: the second word goes there */
 		words3(0x23fc, any(), 0x8000 | r << 8 | (v & 0xff));
 		words2(0x00c0, 0x0002);
 	} else {
@@ -1116,10 +1120,11 @@ static void ports(void)				/* A4: control, A5: data */
 	lea(5, high | (DATA + (once_in(8) ? 2 : 0)));
 }
 /* the address of the next access: VRAM, CRAM or VSRAM, to write or to read */
+static int calm;				/* they start no DMA */
 static void aim(unsigned kinds)
 {
 	static const uint8_t what[] = { 1, 1, 1, 3, 5, 0, 8, 4 };
-	const unsigned cd = what[below(kinds)] | (kinds == 5 && once_in(4) ? 0x20 : 0),
+	const unsigned cd = what[below(kinds)] | (kinds == 5 && once_in(4) && !calm ? 0x20 : 0),
 	a = cd & 7 && (cd & 7) != 1 ? 2 * below(64) : any() & 0xffff;
 
 	/* MOVE.L #,(A4) */
@@ -1200,24 +1205,30 @@ static void block_dma(void)
 	}
 	set(23, 0);
 }
+/* LD SP  IM 1  EI  HALT, and LD B  DJNZ until almost a picture is over, LD A,93  LD (7F04),A and so on: a DMA */
+#define DMA_IN_TIME "\x31\x00\x20\xed\x56\xfb\x76\x0e\x11\x06\x00\x10\xfe\x0d\x20\xf9\x06\xc8\x10\xfe" \
+		    "\x3e\x93\x32\x04\x7f\x3e\x41\x32\x04\x7f\x3e\x80\x32\x04\x7f\x18\xe0"
+enum { DMA_WHEN = 17 };
 static void block_z80(void)
 {
 	/* it reads and writes its window; waits for its interrupt; plays the FM chip; the PSG; counts; asks the
-	 * picture chip; writes to the work memory; starts DMAs of 147 words */
+	 * picture chip; writes to the work memory; starts DMAs of 147 words; starts one just before its next interrupt */
 	static const char *const programs[] = {
 		"\x21\x00\x80\x7e\x32\x00\x1f\x23\xcb\xfc\x18\xf7", "\xed\x56\xfb\x76\x21\x00\x1f\x34\x18\xf9",
 		"\x3a\x00\x40\x07\x38\xfa\x3e\x28\x32\x00\x40\x3e\xf0\x32\x01\x40\x18\xee",
 		"\x3e\x91\x32\x11\x7f\xc6\x13\x18\xf9",
 		"\x21\x00\x1f\x34\x18\xfd", "\x3a\x04\x7f\x32\x00\x1f\x18\xf8", "\x21\x00\x90\x34\x2c\x18\xfc",
 		"\x3e\x93\x32\x04\x7f\x3e\x41\x32\x04\x7f\x3e\x80\x32\x04\x7f\x10\xfe\x18\xed",
+		DMA_IN_TIME,
 	};
-	static const uint8_t length[] = { 12, 10, 18, 9, 6, 8, 7, 19 };
-	const unsigned which = once_in(3) ? 7 : below(7),
-	bank = once_in(3) ? below(512) : once_in(2) ? 0x1c0 + below(64) : below(cart.plain >> 15);
+	static const uint8_t length[] = { 12, 10, 18, 9, 6, 8, 7, 19, 37 };
+	const unsigned which = once_in(3) ? 7 + below(2) : below(7),
+	bank = which > 6 && once_in(2) ? 0 : once_in(3) ? below(512) : once_in(2) ? 0x1c0 + below(64) :
+	below(cart.plain >> 15);
 
-	if (which == 7) {
+	if (which > 6) {
 		ports();
-		set(1, 0x74);
+		set(1, once_in(2) ? 0x54 : 0x74);	/* the frame interrupt is not for the 68000 */
 		set(20, 0);
 		set(21, any());
 		set(23, once_in(2) ? 0x7f : 0);
@@ -1231,7 +1242,8 @@ static void block_z80(void)
 	word(0x66f6);
 	lea(0, 0xa00000);
 	for (unsigned i = 0; i < length[which]; i++)
-		words2(0x10fc, (uint8_t)programs[which][i]);	/* MOVE.B #,(A0)+ */
+		/* MOVE.B #,(A0)+ */
+		words2(0x10fc, which == 8 && i == DMA_WHEN ? 180 + below(40) : (uint8_t)programs[which][i]);
 	words3(0x13fc, 0xfb, 0x00a0);
 	word(0x0038);
 	words3(0x13fc, 0xc9, 0x00a0);
@@ -1398,7 +1410,7 @@ static void block(void)
 	static void (*const blocks[])(void) = {
 		block_straight, block_loop, block_loop, block_delay, block_wait, block_wait, block_wait, block_poll,
 		block_poll, block_poll, block_ports, block_ports, block_ports,
-		block_set, block_set, block_dma, block_z80, block_chips, block_calls, block_exceptions, block_status,
+		block_set, block_set, block_dma, block_z80, block_z80, block_chips, block_calls, block_exceptions, block_status,
 		block_itself, block_banks, block_in_ram, block_in_ram, block_in_ram,
 	};
 
@@ -1575,8 +1587,9 @@ static int test_loops(unsigned n, uint64_t seed)
 	unsigned long turns = 0;
 	uint32_t top = 0;
 
-	md_blind = s_md_blind = 1;
+	md_blind = s_md_blind = calm = 1;
 	for (unsigned k = 0; k < n; k++) {
+		const int z80_dma = k / 512 % 4 == 2;		/* but the Z80 does: see block_z80() */
 		m68k_t *c = &md.cpu;
 		uint32_t line_at, s_line_at, end, wide = 1u << many(6, 17), t;
 
@@ -1601,6 +1614,12 @@ static int test_loops(unsigned n, uint64_t seed)
 			md.vdp.reg[1] = 0x64;
 			md.vdp.reg[12] = once_in(2) ? 0x81 : 0;
 			md.z80_reset = md.z80_bus = 0;
+			if (z80_dma) {
+				memcpy(md.zram, DMA_IN_TIME, sizeof(DMA_IN_TIME));
+				md.zram[DMA_WHEN] = (uint8_t)(180 + below(40));
+				md.zram[0x38] = 0xfb;
+				md.zram[0x39] = 0xc9;
+			}
 			again(&md);
 		}
 		code = top;
@@ -1629,7 +1648,9 @@ static int test_loops(unsigned n, uint64_t seed)
 			md.vdp.reg[0] ^= 0x10;
 		if (once_in(4))
 			md.vdp.reg[1] ^= 0x20;
-		md.vdp.reg[1] &= (uint8_t)~0x10;		/* no DMA, it can take long */
+		md.vdp.reg[1] = (uint8_t)((md.vdp.reg[1] & ~0x10) | (z80_dma ? 0x10 : 0));
+		if (z80_dma)
+			md.z80_bus = 0;			/* the loop before may have taken it */
 		if (once_in(4))
 			md.vdp.reg[10] = (uint8_t)(once_in(2) ? below(8) : any());
 		memcpy(&sm.cpu, &md.cpu, offsetof(md_t, sram) - offsetof(md_t, cpu));
@@ -1640,6 +1661,9 @@ static int test_loops(unsigned n, uint64_t seed)
 		for (t = 0; t < 100 && c->pc != end; t++) {
 			const m68k_t was = *c;
 			const uint32_t clock = md.clock;
+
+			if (z80_dma)				/* never 65536 words, if something came between */
+				md.vdp.reg[19] = sm.vdp.reg[19] |= 1;
 
 			most = many(1, wide);
 			if (!turn(&line_at, &s_line_at, 1) || (!(t & 63) && differ(0))) {
