@@ -8,7 +8,7 @@
 # piece must lie where the order wants it (layout/placed.py).  GAME (without one: what is in build/roms/genesis) must give
 # the same pictures, sound, memory and state as with the simple version, PICTURES=N of each (300).  Last it plants
 # mistakes: each must be found.  Needs the toolchain, for what runs qemu ($QEMU, else the one of tools/pr-qemu.sh), and
-# for the player what player/build.sh of $FROG2000 needs.  Two minutes.
+# for the player what player/build.sh of $FROG2000 needs.  Three minutes.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 . "$HERE/../common.sh"
