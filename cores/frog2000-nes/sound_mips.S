@@ -1404,19 +1404,25 @@ finished:
 	movn	t3, $0, at
 	sw	t2, A_DMC_WHEN(apu)
 	sw	t3, A_DMC_UNTIL(apu)
-	lw	t2, E_NEXT(ears)
-	lw	t3, E_EARLY_FLAG(ears)
+	lw	v1, E_SOON(ears)
 	lw	t4, E_CLEAR(ears)
+	lw	t2, 0(v1)
+	lw	t3, 4(v1)
 	subu	t2, t2, off
+	sw	t2, 0(v1)			/* next, irq */
 	subu	v0, t3, off
 	srl	at, t3, 28
 	movz	t3, v0, at
+	sw	t3, 4(v1)
+	lw	t2, 8(v1)
 	subu	v0, t4, off
 	srl	at, t4, 28
 	movz	t4, v0, at
-	sw	t2, E_NEXT(ears)
-	sw	t3, E_EARLY_FLAG(ears)
 	sw	t4, E_CLEAR(ears)
+	subu	v0, t2, off
+	srl	at, t2, 28
+	movz	t2, v0, at
+	sw	t2, 8(v1)			/* dma */
 	lw	t2, E_TAKE(ears)
 	lw	t3, E_BIT(ears)
 	lw	v0, E_ERA(ears)

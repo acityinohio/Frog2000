@@ -8,11 +8,13 @@
  *
  * TWO HALVES.  While the picture runs only that is done which a program can notice at once; what is heard waits.
  *   EARLY (struct early): a write goes into a list, with its clock.  The interrupt of the frame counter is known long
- *     before, and so is the clock in which the sample channel takes its next byte.  "next" is the first clock in which
- *     anything of that happens, so apu_to() mostly is one comparison.  Nothing else of nes.apu is right in the
- *     meantime.  4015 wants to know the lengths: if nothing has been written since the picture began and the frame
- *     counter has not counted, they are right in nes.apu; else a copy of nes.apu gets the list as far as it is, and is
- *     kept for the next read (ahead_to()).
+ *     before, and so is the clock in which the sample channel takes its next byte.  What the processor asks for all
+ *     the time lies ready in apu_soon (nes.h): apu_to() is one comparison until something happens, apu_irq_at() and
+ *     apu_dma_at() are a load.  Nothing else of nes.apu is right in the meantime.  A byte of a sample comes up to 70
+ *     times in a picture, and mostly finds the cache full of other code: in the usual case it only goes through
+ *     apu_happens() and apu_dmc_byte(), which are short for that reason.  4015 wants to know the lengths: if nothing
+ *     has been written since the picture began and the frame counter has not counted, they are right in nes.apu; else
+ *     a copy of nes.apu gets the list as far as it is, and is kept for the next read (ahead_to()).
  *   LATE (sound_late()): at the end of the picture, or if the list is full, the whole list is done at once.
  * So the sound uses the caches once in a picture and not a hundred times.
  *
@@ -69,11 +71,9 @@ static inline int32_t least(int32_t a, int32_t b) { return a < b ? a : b; }
  * not in here: nes.apu has them as they were when the list was empty */
 enum { BYTE = 24, LIST = 128 };			/* BYTE is no register: a byte for the sample channel came */
 struct early {
-	int32_t next;				/* apu_to() has nothing to do up to this clock */
 	uint32_t *end, *full;			/* the next place in the list, and its last one */
-	int32_t flag;				/* when the frame counter sets its interrupt: apu_irq_at() */
-	int32_t clear;				/* when 4015, which was read, takes it away; NEVER: it was not */
-	int32_t take;				/* when the output unit takes the byte that waits; only right if there is one */
+	int32_t clear;				/* when the flag of the frame counter goes off: 4015 was read; or NEVER */
+	int32_t take;				/* when the output unit takes the next byte; if it is over: nobody knows */
 	int32_t bit;				/* a step of the output unit, */
 	uint16_t period;			/* from there to the next one, */
 	uint8_t bits;				/* and dmc_bits before it */
@@ -135,6 +135,7 @@ static struct ears {
 	uint32_t key[4];			/* what the walk was told about the channels */
 	void (*mixed)(void), (*over_c)(uint32_t), (*rare)(uint32_t), (*tell)(void);	/* what C does for assembly */
 	unsigned *sounds;			/* nes_sounds, nes_sound */
+	struct apu_soon *soon;			/* apu_soon */
 	int16_t (*first)[2];
 	uint32_t even;				/* window_at of from, times 2; only the last 6 bits count */
 	int16_t *start;				/* of the buffer */
@@ -150,7 +151,7 @@ static struct ears {
 	int16_t v[ROOM];			/* the buffer */
 } h;
 
-#ifdef SOUND_ASM			/* what assembly knows from sound_mips.h.  sound_mips.py writes it: with PLACES it gets these numbers */
+#ifdef SOUND_ASM			/* sound_mips.h is right?  With PLACES: the numbers for sound_mips.py, which writes it */
 #ifdef PLACES
 #define SAME(name, what) const int name = (int)(what)
 #else
@@ -170,7 +171,7 @@ PLACE(turn, E_TURN); PLACE(turns, E_TURNS); PLACE(lengths, E_LENGTHS); PLACE(era
 PLACE(period, E_PERIOD); PLACE(key, E_KEY); PLACE(mixed, E_MIXED); PLACE(over_c, E_OVER_C); PLACE(rare, E_RARE);
 PLACE(tell, E_TELL); PLACE(sounds, E_SOUNDS); PLACE(first, E_FIRST); PLACE(even, E_EVEN); PLACE(start, E_START);
 PLACE(before, E_BEFORE); PLACE(old, E_OLD); PLACE(heard, E_HEARD); PLACE(dry, E_DRY); PLACE(noise_log, E_NOISE_LOG);
-PLACE(noise_clocks, E_NOISE_CLOCKS); PLACE(e.next, E_NEXT); PLACE(e.flag, E_EARLY_FLAG); PLACE(e.clear, E_CLEAR);
+PLACE(noise_clocks, E_NOISE_CLOCKS); PLACE(soon, E_SOON); PLACE(e.clear, E_CLEAR);
 PLACE(e.take, E_TAKE); PLACE(e.bit, E_BIT); PLACE(e.list, E_THE_LIST); PLACE(e.end, E_LIST_END);
 PLACE(e.frame_right, E_RIGHT); PLACE(pulse_curve, E_PULSE_CURVE); PLACE(other_curve, E_OTHER_CURVE);
 PLACE(ones, E_ONES);
@@ -200,13 +201,22 @@ static uint8_t levels[64];
 static SELDOM void no_more_room(int32_t clock);
 static void chip_to(int32_t clock);
 
-static void plan(void)
-{
-	int32_t next = least(h.e.clear, h.e.flag);
+struct apu_soon apu_soon;
 
-	if (nes.apu.dmc_full)
+static SELDOM void plan(void)			/* all of apu_soon but for irq */
+{
+	const apu_t *a = &nes.apu;
+	int32_t next = least(h.e.clear, apu_soon.irq);
+
+	apu_soon.dma = NEVER;
+	if (a->dmc_full) {
 		next = least(next, h.e.take);
-	h.e.next = h.e.chip ? -1 : next;
+		if (a->dmc_left)
+			apu_soon.dma = later(h.e.take + 1, a->dmc_until);
+		else if (h.e.take + 2 == a->dmc_until && nes.region != PAL)
+			apu_soon.dma = h.e.take + 1;
+	}
+	apu_soon.next = h.e.chip ? -1 : next;
 }
 
 /* ---------------------------------------------------------------- the frame counter, for its interrupt */
@@ -303,19 +313,7 @@ static SELDOM void ahead_to(int32_t clock)
 
 /* ---------------------------------------------------------------- the sample channel: when it takes a byte */
 
-static void take(void)
-{
-	apu_t *a = &nes.apu;
-	int32_t n = h.e.take;
-
-	a->dmc_full = 0;
-	if (a->dmc_left)
-		want(2, later(n + 1, a->dmc_until));
-	else if (a->dmc_until == n + 2 && nes.region != PAL)
-		want(3, n + 1);
-}
-
-static void bits_to(int32_t clock)		/* bit: the first step not before this clock */
+static SELDOM void bits_to(int32_t clock)		/* bit: the first step not before this clock */
 {
 	if (h.e.bit < clock) {
 		int32_t n = (clock - h.e.bit + h.e.period - 1) / h.e.period;
@@ -326,19 +324,6 @@ static void bits_to(int32_t clock)		/* bit: the first step not before this clock
 	h.e.take = h.e.bit + (h.e.bits - 1) * h.e.period;
 }
 
-int32_t apu_dma_at(void)
-{
-	const apu_t *a = &nes.apu;
-
-	if (a->dmc_want)
-		return a->dmc_when;
-	if (!a->dmc_full)
-		return NEVER;
-	if (a->dmc_left)
-		return later(h.e.take + 1, a->dmc_until);
-	return h.e.take + 2 == a->dmc_until && nes.region != PAL ? h.e.take + 1 : NEVER;
-}
-
 /* ---------------------------------------------------------------- what the processor asks, reads and writes */
 
 static SELDOM void seen_to(int32_t clock)
@@ -346,32 +331,47 @@ static SELDOM void seen_to(int32_t clock)
 	apu_t *a = &nes.apu;
 
 	for (;;) {
-		if (h.e.clear < clock && h.e.clear <= h.e.flag) {
+		if (h.e.clear < clock && h.e.clear <= apu_soon.irq) {
 			a->seq_clear = a->seq_irq = 0;
 			h.e.clear = NEVER;
-		} else if (h.e.flag < clock) {
+		} else if (apu_soon.irq < clock) {
 			a->seq_irq = 1;
-			h.e.flag = flag_from(h.e.flag + 1);
+			apu_soon.irq = flag_from(apu_soon.irq + 1);
 		} else {
 			break;
 		}
 	}
-	if (a->dmc_full && h.e.take < clock)
-		take();
+	if (a->dmc_full && h.e.take < clock) {
+		a->dmc_full = 0;
+		if (apu_soon.dma != NEVER)
+			want(a->dmc_left ? 2 : 3, apu_soon.dma);
+		h.e.take += 8 * h.e.period;
+	}
 	if (h.e.chip)
 		chip_to(clock);
 	plan();
 }
 
-void apu_to(int32_t clock)
+/* Samples bring this often, and each time the code has to come into the cache: so the usual case has a short way */
+void apu_happens(int32_t clock)
 {
-	if (clock > h.e.next)
+	apu_t *a = &nes.apu;
+	int32_t next = least(h.e.clear, apu_soon.irq);
+
+	if (clock > next || apu_soon.next < 0 || !a->dmc_left) {
 		seen_to(clock);
+		return;
+	}
+	a->dmc_full = 0;					/* the output unit takes the byte, and the next one is wanted */
+	a->dmc_want = 2;
+	a->dmc_when = apu_soon.dma;
+	apu_soon.dma = NEVER;
+	apu_soon.next = next;
+	h.e.take += 8 * h.e.period;
 }
 
-int32_t apu_irq_at(void) { return h.e.flag; }
-
-static OFTEN bool note(unsigned reg, uint8_t v, int32_t clock)	/* the answer: this was the last place in the list */
+/* the answer: this was the last place in the list */
+static OFTEN bool note(unsigned reg, uint8_t v, int32_t clock)
 {
 	uint32_t *to = h.e.end;
 
@@ -409,11 +409,11 @@ static SELDOM void noticed(unsigned reg, uint8_t v, int32_t clock)	/* 4010 and u
 		break;
 	case 0x17:
 		h.e.frame_right = false;
-		h.e.flag = NEVER;
+		apu_soon.irq = NEVER;
 		if (v & 0x40)
 			nes.apu.seq_irq = 0;
 		else
-			h.e.flag = flag_from(clock + 1);
+			apu_soon.irq = flag_from(clock + 1);
 		break;
 	}
 	plan();
@@ -427,7 +427,7 @@ void apu_write(unsigned reg, uint8_t v, int32_t clock)
 		no_more_room(clock + 1);
 }
 
-void apu_dmc_byte(uint8_t v, int32_t clock)
+static SELDOM void last_byte(uint8_t v, int32_t clock)	/* or anything else that is not as usual */
 {
 	apu_to(clock + 1);
 	if (note(BYTE, v, clock))
@@ -435,6 +435,26 @@ void apu_dmc_byte(uint8_t v, int32_t clock)
 	byte_came(v, clock, h.e.reg);
 	bits_to(clock + 1);
 	plan();
+}
+void apu_dmc_byte(uint8_t v, int32_t clock)	/* here, too */
+{
+	apu_t *a = &nes.apu;
+	unsigned left = a->dmc_left - 1u;
+	int32_t take = h.e.take;
+
+	if (clock >= apu_soon.next || clock >= take || (int)left <= 0 || h.e.end == h.e.full) {
+		last_byte(v, clock);
+		return;
+	}
+	*h.e.end++ = (uint32_t)clock << 13 | BYTE << 8 | v;
+	a->dmc_want = 0;
+	a->dmc_when = NEVER;
+	a->dmc_buffer = v;
+	a->dmc_full = 1;
+	a->dmc_at = (uint16_t)((a->dmc_at + 1) | 0x8000);
+	a->dmc_left = (uint16_t)left;
+	apu_soon.dma = later(take + 1, a->dmc_until);
+	apu_soon.next = least(apu_soon.next, take);
 }
 
 uint8_t apu_read(int32_t clock)
@@ -1089,11 +1109,13 @@ static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 	if (nes_sounds > SOUND_MOST)			/* nobody took them: what does not fit any more is lost */
 		nes_sounds = SOUND_MOST;
 	rebase(off);
-	h.e.next -= off;
+	apu_soon.next -= off;
 	if (h.e.clear != NEVER)
 		h.e.clear -= off;
-	if (h.e.flag != NEVER)
-		h.e.flag -= off;
+	if (apu_soon.irq != NEVER)
+		apu_soon.irq -= off;
+	if (apu_soon.dma != NEVER)
+		apu_soon.dma -= off;
 	h.e.bit -= off;
 	h.e.take -= off;
 	h.list = h.e.end = h.e.list;
@@ -1144,8 +1166,7 @@ static SELDOM void era_ends(void);
 
 void apu_rebase(int32_t clocks)
 {
-	if (clocks > h.e.next)
-		seen_to(clocks);
+	apu_to(clocks);
 	if (finish(clocks, clocks) > ERA)
 		era_ends();
 }
@@ -1230,6 +1251,7 @@ void apu_loaded(void)
 	h.mixed = chip_mixed;
 	h.over_c = sound_over;
 	h.sounds = &nes_sounds;
+	h.soon = &apu_soon;
 	h.first = nes_sound;
 	h.rate = (uint32_t)clock_rate();
 	h.most = h.rate / WINDOWS + 1;
@@ -1290,7 +1312,7 @@ void apu_loaded(void)
 	h.e.bits = a->dmc_bits;
 	bits_to(a->now);
 	h.e.clear = !a->seq_clear ? NEVER : get_clock(a->now + 1) ? a->now : a->now + 1;
-	h.e.flag = irq_at(a);
+	apu_soon.irq = irq_at(a);
 	h.e.chip = cart.sound;
 	chip.now = a->now;
 	chip.sum = a->sum[SUM_CARTRIDGE];

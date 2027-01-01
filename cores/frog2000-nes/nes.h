@@ -292,15 +292,27 @@ extern uint8_t nes_blind;			/* nobody will see this picture: it need not be draw
 /* ---------------------------------------------------------------- the sound (apu.c) */
 
 void apu_power(void), apu_reset(void);
+#ifndef FAST_SOUND
 void apu_to(int32_t clock);			/* does all clocks before this one */
+#endif
 uint8_t apu_read(int32_t clock);		/* 4015 */
 void apu_write(unsigned reg, uint8_t v, int32_t clock);	/* 0-23: 4000-4013, 4015, 4017 */
 /* nes.apu.seq_irq and dmc_irq are its interrupt lines, right for the access before the clock of apu_to().
  * When nes.apu.dmc_want is not 0, the DMA unit brings the byte at 8000 | nes.apu.dmc_at: */
 void apu_dmc_byte(uint8_t v, int32_t clock);	/* here it is; clock: of the access that read it */
+#ifndef FAST_SOUND
 int32_t apu_irq_at(void);			/* for a fast version, behind apu_to(): the clock in which seq_irq becomes active if
 						 * nobody writes, or NEVER.  dmc_irq becomes so only in apu_dmc_byte() */
 int32_t apu_dma_at(void);			/* the same: the clock in which dmc_when will be, for the next byte, or NEVER */
+#else
+/* Asked very often, and mostly nothing is to be done: so the answers lie ready.  next: up to this clock nothing happens
+ * that the program could notice, -1: nobody knows.  irq: apu_irq_at().  dma: apu_dma_at() while dmc_want is 0 */
+extern struct apu_soon { int32_t next, irq, dma; } apu_soon;
+void apu_happens(int32_t clock);
+static inline void apu_to(int32_t clock) { if (clock > apu_soon.next) apu_happens(clock); }
+static inline int32_t apu_irq_at(void) { return apu_soon.irq; }
+static inline int32_t apu_dma_at(void) { return nes.apu.dmc_want ? nes.apu.dmc_when : apu_soon.dma; }
+#endif
 void apu_rebase(int32_t clocks);
 bool apu_fits(const apu_t *a);			/* may these bytes become nes.apu?  Behind nes.region, which says how long a window is */
 #define SOUND_RATE 32000
