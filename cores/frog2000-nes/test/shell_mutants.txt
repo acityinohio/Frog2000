@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: MIT
+#
+# shell_mutants.txt: small mistakes in copies of ../libretro.c and ../pads.h.  shell.c has to find each of them.
+# One a line, try NAME FILE SED-COMMAND; test/mutants.sh reads it.  A command that changes nothing is a fault of the list.
+
+# the buttons
+try a-and-b-exchanged pads.h 's/(keys >> 8 \& 1) \* PAD_A | (keys \& 1) \* PAD_B/(keys >> 8 \& 1) * PAD_B | (keys \& 1) * PAD_A/'
+try x-is-a-too pads.h 's/(keys >> 8 \& 1) \* PAD_A/!!(keys >> 8) * PAD_A/'
+try y-gets-through pads.h 's/(keys & 0xfc) |/(keys \& 0xfe) |/'
+try up-and-down-at-once pads.h 's/== (PAD_UP | PAD_DOWN))$/== 0)/'
+try left-and-right-at-once pads.h 's/p &= ~(unsigned)(PAD_LEFT | PAD_RIGHT)/p \&= ~0u/'
+try left-wins pads.h 's/p &= ~(unsigned)(PAD_LEFT | PAD_RIGHT)/p \&= ~(unsigned)PAD_RIGHT/'
+try second-pad-like-the-first libretro.c 's/pressed(port, RETRO/pressed(0, RETRO/'
+try one-pad libretro.c 's/port < 2; port++/port < 1; port++/'
+try pressed-is-one libretro.c 's/(unsigned)!!pressed(/(unsigned)pressed(/'
+try asked-before-polled libretro.c '/^\tpoll();$/d'
+try a-is-not-asked-for libretro.c 's/i <= RETRO_DEVICE_ID_JOYPAD_A/i < RETRO_DEVICE_ID_JOYPAD_A/'
+
+# picture and sound
+try picture-from-the-first-line libretro.c 's/FIRST = 8/FIRST = 0/'
+try picture-without-emphasis libretro.c 's/\[x\] & 511\]/[x] \& 63]/'
+try pitch-in-dots libretro.c 's/video(screen, WIDTH, LINES, sizeof(\*screen))/video(screen, WIDTH, LINES, WIDTH)/'
+try hidden-pictures-are-shown libretro.c 's/^\tif (!nes_blind)$/\tif (1)/'
+try hidden-pictures-are-drawn libretro.c 's/nes_blind = !(seen & 1)/nes_blind = 0/'
+try sound-bit-hides-the-picture libretro.c 's/nes_blind = !(seen & 1)/nes_blind = !(seen \& 2)/'
+try no-answer-is-believed libretro.c '/^\t\tseen = 3;$/s/3/seen/'
+try one-side-only libretro.c 's/both\[i\]\[0\] = both\[i\]\[1\] = nes_sound\[i\]/both[i][0] = nes_sound[i]/'
+try sound-not-taken-off libretro.c '/^static void play/,/^}/s/^\tnes_sounds = 0;/\t;/'
+try sound-from-the-start-again libretro.c 's/audio(both\[at\], nes_sounds - at)/audio(both[0], nes_sounds - at)/'
+try sound-too-long libretro.c 's/audio(both\[at\], nes_sounds - at)/audio(both[at], nes_sounds)/'
+try pal-at-60 libretro.c 's/341 \* 262 - 0.5 : 341 \* 312/341 * 262 - 0.5 : 341 * 262/'
+try ntsc-without-the-short-picture libretro.c 's/341 \* 262 - 0.5/341 * 262/'
+try pal-with-3-dots libretro.c 's/CPU_HZ_PAL \* 3.2/CPU_HZ_PAL * 3.0/'
+try dendy-with-the-dots-of-pal libretro.c 's/CPU_HZ_DENDY \* 3.0/CPU_HZ_DENDY * 3.2/'
+try dendy-is-60-hz libretro.c 's/cart.region == NTSC ? RETRO_REGION_NTSC/cart.region != PAL ? RETRO_REGION_NTSC/'
+
+# loading
+try reason-not-told libretro.c '/RETRO_ENVIRONMENT_SET_MESSAGE/d'
+try refused-and-not-given-back libretro.c '/RETRO_ENVIRONMENT_SET_MESSAGE/,/^\t}/s/^\t\tcart_unload();/\t\t;/'
+try refused-is-loaded libretro.c '/RETRO_ENVIRONMENT_SET_MESSAGE/,/^\t}/s/^\t\treturn false;/\t\t;/'
+try too-large-is-read libretro.c 's/g->size > FILE_MOST/0/'
+try largest-is-refused libretro.c 's/g->size > FILE_MOST/g->size >= FILE_MOST/'
+try format-not-asked libretro.c 's/ || !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)//'
+try old-game-not-unloaded libretro.c '/^bool retro_load_game(const/,/^}/s/^\tretro_unload_game();/\t;/'
+try unloaded-twice libretro.c 's/^\tif (loaded)$/\tif (1)/'
+try no-colours libretro.c '/^\tcolours_make();/d'
+try no-power libretro.c '/^\tnes_power();/d'
+try old-sound-in-a-new-game libretro.c '/^\tnes_power();/,/^}/s/^\tnes_sounds = 0;/\t;/'
+try old-sound-behind-a-reset libretro.c '/^\tnes_reset();/,/^}/s/^\tnes_sounds = 0;/\t;/'
+try reset-is-power libretro.c 's/^\tnes_reset();/\tnes_power();/'
+try runs-without-a-game libretro.c '/^void retro_run/,/^}/s/^\tif (!loaded)/\tif (0)/'
+
+# states and memory
+try state-without-the-cartridge libretro.c 's/sizeof(head_t) + sizeof(nes) + nes_more_size : 0/sizeof(head_t) + sizeof(nes) : 0/'
+try cartridge-not-saved libretro.c '/^bool retro_serialize/,/^}/s/^\tif (nes_more_size)/\tif (0)/'
+try cartridge-not-loaded libretro.c '/^bool retro_unserialize/,/^}/s/^\tif (nes_more_size)/\tif (0)/'
+try saved-into-too-little-room libretro.c 's/^\tif (!loaded || n < h.size)$/\tif (!loaded)/'
+try head-not-compared libretro.c 's/ || memcmp(from, &h, sizeof(h)))/)/'
+try board-not-in-the-head libretro.c 's/(uint32_t)cart.mapper << 16 | //'
+try region-not-in-the-head libretro.c 's/ | (uint32_t)cart.region << 4//'
+try damaged-state-is-taken libretro.c 's/^\tif (!nes_fits(&other))$/\tif (0)/'
+try damaged-state-half-taken libretro.c 's/^\tif (!nes_fits(&other))$/\tif (nes = other, !nes_fits(\&other))/'
+try loaded-and-not-told libretro.c '/^\tnes_loaded();/d'
+try old-sound-behind-a-state libretro.c '/^\tnes_loaded();/,/^}/s/^\tnes_sounds = 0;/\t;/'
+try checked-at-an-odd-address libretro.c 's/^\tif (!nes_fits(&other))$/\tif (!nes_fits((const void *)((const uint8_t *)from + sizeof(h))))/'
+try save-memory-without-battery libretro.c 's/cart.battery_size ? cart.prg_ram : NULL/cart.prg_ram/'
+try save-memory-all-of-it libretro.c 's/^\tcase RETRO_MEMORY_SAVE_RAM: return cart.battery_size;/\tcase RETRO_MEMORY_SAVE_RAM: return cart.prg_ram_size;/'
+try work-memory-too-short libretro.c 's/return sizeof(nes.ram)/return 0x400/'

@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT
+#
+# cpu_mutants.txt: small mistakes in a copy of ../cpu.h.  cpu.c has to find each of them without the lists of
+# SingleStepTests: it must return 1 with it.
+# One a line, try NAME FILE SED-COMMAND: test/mutants.sh has the function try() and reads this file with ".".  FILE is
+# changed with GNU sed.  A command that changes nothing is a fault of the list.
+
+# when it looks at the interrupt lines
+try look-sees-the-last-clock cpu.h '/^static inline void cpu_look/,/^}/{s/nmi_waited/nmi_waits/;s/irq_was/irq_is/}'
+try look-sees-the-last-clock-of-the-nmi cpu.h '/^static inline void cpu_look/,/^}/s/nmi_waited/nmi_waits/'
+try irq-is-kept-like-an-edge cpu.h 's/^\tirq_is = irq;/\tirq_is |= irq;/'
+try nmi-is-seen-only-in-its-clock cpu.h 's/^\tnmi_waits |= nmi_edge;/\tnmi_waits = nmi_edge;/'
+try irq-with-i-on cpu.h 's/irq_was && !(nes.cpu.p & FLAG_I)/irq_was/'
+try irq-before-nmi cpu.h '/^static inline void cpu_look/,/^}/{s/if (nmi_waited)/if (nmi_waited \&\& !(irq_was \&\& !(nes.cpu.p \& FLAG_I)))/}'
+try cli-with-the-new-i cpu.h 's/case 0x58: idle(); cpu_look(); flag(FLAG_I, false);/case 0x58: idle(); flag(FLAG_I, false); cpu_look();/'
+try sei-with-the-new-i cpu.h 's/case 0x78: idle(); cpu_look(); flag(FLAG_I, true);/case 0x78: idle(); flag(FLAG_I, true); cpu_look();/'
+try plp-with-the-new-i cpu.h '/case 0x28: {/,/^\t}/{s/^\t\tcpu_look();//;s/^\t\treturn;/\t\tcpu_look(); return;/}'
+try branch-looks-at-its-end-too cpu.h '/^static void branch/,/^}/s/^\tPC = to;/\tPC = to; cpu_look();/'
+try branch-looks-only-at-its-end cpu.h '/^static void branch/,/^}/{0,/^\tcpu_look();/s/^\tcpu_look();//}'
+try branch-over-a-page-looks-once cpu.h '/^static void branch/,/^}/s/^\t\tcpu_look();//'
+try brk-looks cpu.h 's/case 0x00: brk(); return;/case 0x00: brk(); break;/'
+try late-nmi-is-lost cpu.h 's/nes.cpu.nmi_late = nmi_waits && .*/nes.cpu.nmi_late = 0;/'
+try late-nmi-stays cpu.h 's/take == TAKE_NMI || nes.cpu.nmi_late;/take == TAKE_NMI || nes.cpu.nmi_late; nmi_waited = nmi_waits;/;s/nes.cpu.nmi_late = nmi_waits && nes.cpu.take != TAKE_NMI/nes.cpu.nmi_late = nmi_waits/'
+
+# the sequences
+try vector-is-chosen-at-the-beginning cpu.h '/^static void sequence/,/^}/{s/^\tpush((uint8_t)(PC >> 8));/\tbool taken = nmi_waits;\n&/;s/if (nmi_waits)/if (taken)/}'
+try vector-is-chosen-behind-the-flags cpu.h '/^static void sequence/,/^}/{/^\tpush(P | FLAG_U | b);/d;s/^\tif (nmi_waits) {/\tpush(P | FLAG_U | b);\n&/}'
+try nmi-is-not-answered cpu.h '/^static void sequence/,/^}/s/^\t\tnmi_waits = false;//'
+try interrupt-pushes-b cpu.h '/^static void interrupt/,/^}/s/sequence(0)/sequence(FLAG_B)/'
+try pushed-i-is-the-new-one cpu.h '/^static void sequence/,/^}/{/^\tP |= FLAG_I;/d;s/^\tpush(P | FLAG_U | b);/\tP |= FLAG_I;\n&/}'
+try brk-returns-to-the-next-byte cpu.h '/^static void brk/,/^}/s/operand();/idle();/'
+try interrupt-moves-pc cpu.h '/^static void interrupt/,/^}/{0,/idle();/s/idle();/operand();/}'
+try reset-writes cpu.h '/^static void reset/,/^}/s/bus_read(0x100 | S--);/bus_write(0x100 | S--, 0);/'
+try reset-leaves-i cpu.h '/^static void reset/,/^}/s/^\tP |= FLAG_I;//'
+try reset-keeps-an-nmi cpu.h '/^static void reset/,/^}/s/^\tnmi_waits = false;//'
+try reset-does-not-wake-it cpu.h 's/^\t\tnes.cpu.jammed = 0;/\t\t;/'
+try stops-at-once-at-ffff cpu.h '/^static void jam/,/^}/{0,/^\tbus_read(0xfffe);/s/^\tbus_read(0xfffe);//}'
+
+# accesses
+try store-without-the-dummy-read cpu.h 's/case 0x9d: bus_write(abx(CHANGES), A)/case 0x9d: bus_write(abx(READS), A)/'
+try dummy-read-at-the-right-address cpu.h '/^static uint16_t indexed/,/^}/s/^\t\tbus_read(early);/\t\tbus_read(to);/'
+try change-writes-once cpu.h '/^static uint8_t change/,/^}/{0,/^\tbus_write(a, m);/s/^\tbus_write(a, m);/\tbus_read(a);/}'
+try change-writes-the-new-byte-twice cpu.h '/^static uint8_t change/,/^}/{s/^\tm = how(m);//;0,/^\tbus_write(a, m);/s/^\tbus_write(a, m);/\tm = how(m);\n&/}'
+try jsr-reads-both-bytes-first cpu.h '/^static void jsr/,/^}/{s/uint8_t low = operand();/uint8_t low = operand(), high = bus_read(PC);/;s/low | bus_read(PC) << 8/low | high << 8/}'
+try rts-without-its-last-read cpu.h '/^static void rts/,/^}/s/bus_read(PC++);/PC++;/'
+try pull-without-the-dummy-read cpu.h 's/case 0x68: idle(); bus_read(0x100 | S);/case 0x68: idle();/'
+try indirect-jump-leaves-the-page cpu.h 's/(a & 0xff00) | ((a + 1) & 0xff)/a + 1/'
+try zero-page-index-leaves-page-0 cpu.h '/^static uint16_t zpi/,/^}/s/return (uint8_t)(d + index)/return (uint16_t)(d + index)/'
+try pointer-leaves-page-0 cpu.h '/^static uint16_t pointer/,/^}/s/bus_read((uint8_t)(d + 1))/bus_read((uint16_t)(d + 1))/'
+
+# arithmetic
+try adc-v-without-the-operand cpu.h 's/~(A ^ m) & (A ^ sum) & 0x80/(A ^ sum) \& 0x80/'
+try compare-equal-is-less cpu.h 's/flag(FLAG_C, r >= m)/flag(FLAG_C, r > m)/'
+try pulled-flags-keep-b cpu.h '/^static void rti/,/^}/s/pull() & ~(FLAG_B | FLAG_U)/pull()/'
+try txs-sets-flags cpu.h 's/case 0x9a: idle(); S = X;/case 0x9a: idle(); S = zn(X);/'
+try arr-takes-v-from-one-bit cpu.h 's/(A >> 6 ^ A >> 5) & 1/A \& 0x20/'
+try axs-borrows cpu.h 's/X = (uint8_t)(both - m);/X = (uint8_t)(both - m - !(P \& FLAG_C));/'
+try isc-without-the-carry-of-before cpu.h 's/CHANGE_AND(0xe0, inc, sbc)/CHANGE_AND(0xe0, inc, cmp)/'
+try las-leaves-s cpu.h 's/A = X = S = zn(m & S)/A = X = zn(m \& S)/'
+try ane-with-ff cpu.h 's/#define ANE_K 0xee/#define ANE_K 0xff/'
+try lxa-with-ff cpu.h 's/#define LXA_K 0xee/#define LXA_K 0xff/'
+try odd-store-without-the-one cpu.h '/^static void store_high/,/^}/s/((base >> 8) + 1)/(base >> 8)/'
+try odd-store-keeps-its-page cpu.h '/^static void store_high/,/^}/s/^\t\tto = (uint16_t)(high << 8.*/\t\t;/'
+try odd-store-does-not-see-a-dma cpu.h 's/nes.clk - before > 1 ? v : high/high/'
+try odd-store-with-a-dma-and-another-page cpu.h '/^static void store_high/,/^}/s/^\tif ((to ^ base) & 0xff00)/\tif (nes.clk - before == 1 \&\& ((to ^ base) \& 0xff00))/'

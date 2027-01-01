@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT
+#
+# machine_mutants.txt: small mistakes in a copy of ../machine.c.  test/machine.c has to find each of them: it must
+# return 1 with it.
+# One a line, try NAME FILE SED-COMMAND: test/mutants.sh has the function try() and reads this file with ".".  FILE is
+# changed with GNU sed.  A command that changes nothing is a fault of the list.
+
+# the map and the two data buses
+try ram-only-twice machine.c '/^static uint8_t read_at/,/^}/s/nes.ram\[a & 0x7ff\]/nes.ram[a \& 0xfff]/'
+try the-chips-registers-once machine.c '/^static uint8_t read_at/,/^}/s/ppu_read(a & 7, clock)/ppu_read(a \& 15, clock)/'
+try cartridge-from-4018 machine.c '/^static void write_at/,/^}/s/a >= 0x4020/a >= 0x4018/'
+try 4018-goes-to-the-sound machine.c '/^static void write_at/,/^}/s/a < 0x4018/a < 0x4020/'
+try writes-are-not-on-the-bus machine.c 's/^\tnes.cpu.bus = nes.cpu.inner = v;/\tnes.cpu.inner = v;/'
+try 4015-is-on-the-outer-bus machine.c '/^static uint8_t read_at/,/^}/s/^\tnes.cpu.bus = v;/\tnes.cpu.bus = inside;/'
+try bit-5-of-4015-is-the-chips-own machine.c 's/(apu_read(clock) & ~0x20) | (nes.cpu.inner & 0x20)/apu_read(clock)/'
+try bit-5-of-4015-from-the-outer-bus machine.c 's/(nes.cpu.inner & 0x20)/(nes.cpu.bus \& 0x20)/'
+try samples-are-on-the-inner-bus machine.c 's/^\t\treturn outside;.*/\t\treturn nes.cpu.inner = outside;/'
+try pads-drive-all-bits machine.c 's/(v & 0xe0) | pad_read/0x40 | pad_read/'
+try pads-drive-one-bit machine.c 's/(v & 0xe0) | pad_read/(v \& 0xfe) | pad_read/'
+
+# the DMA units
+try sprites-in-the-clock-behind-the-halt machine.c 's/get && sprites < 512 && clock > first/get \&\& sprites < 512/'
+try sprites-from-the-first-page machine.c '/^static void write_at/,/^}/s/^\t\tnes.cpu.sprite_page = v;/\t\tif (!nes.cpu.sprite_dma)\n&/'
+try sprites-write-past-the-bus machine.c 's/^\t\t\twrite_at(0x2004, byte, clock);/\t\t\tppu_write(4, byte, clock);/'
+try samples-without-the-dummy-clock machine.c 's/clock >= samples + 2/clock >= samples + 1/'
+try samples-one-clock-more machine.c 's/clock >= samples + 2/clock >= samples + 3/'
+try samples-two-with-one-halt machine.c 's/^\t\t\tsamples = NEVER;\t\t\t\t.*//'
+try samples-without-alignment machine.c 's/if (get && clock >= samples + 2)/if (clock >= samples + 2)/'
+try samples-wait-for-the-sprites machine.c 's/if (get && clock >= samples + 2)/if (get \&\& clock >= samples + 2 \&\& sprites == 512)/'
+try samples-begin-to-count-behind-the-sprites machine.c 's/} else if (samples == NEVER) {/} else if (samples == NEVER \&\& sprites == 512) {/'
+try samples-stop-a-write machine.c '/^void bus_write/,/^}/s/^\twrite_at(a, v, nes.clk);/\tif (nes.apu.dmc_want != 3 \&\& dma_wants(nes.clk)) dma(a);\n&/'
+try samples-one-clock-too-early machine.c 's/clock >= nes.apu.dmc_when;/clock + 1 >= nes.apu.dmc_when;/'
+try samples-at-c000 machine.c 's/0x8000 | nes.apu.dmc_at/0xc000 | nes.apu.dmc_at/'
+try given-up-takes-three-clocks machine.c '/^static void dma/,/^}/s/nes.apu.dmc_want == 3/false/'
+try given-up-waits-for-a-read machine.c '/^void bus_write/,/^}/s/nes.apu.dmc_want == 3/false/'
+try given-up-by-any-write machine.c '/^void bus_write/,/^}/s/nes.apu.dmc_want == 3 && samples_want(nes.clk)/nes.apu.dmc_want == 3/'
+try a-stopped-processor-does-not-read machine.c 's/nes.region != PAL || is_memory(a)) {/is_memory(a)) {/'
+try pal-repeats-its-reads machine.c 's/} else if (nes.region != PAL || is_memory(a)) {/} else {/'
+try pal-hits-the-pads machine.c 's/ && (who == BY_PROCESSOR || nes.region != PAL)//'
+try a-dma-does-not-hit-registers machine.c 's/who == BY_PROCESSOR || nes.region != PAL/who == BY_PROCESSOR/'
+try a-dma-hits-registers-by-its-own-address machine.c 's/(held & 0xffe0) == 0x4000/(a \& 0xffe0) == 0x4000/'
+
+# the pads
+try each-read-moves-a-pad machine.c 's/!(pads_were_low >> port & 1)/true/'
+try a-pulse-never-ends machine.c '/^static inline void pads_end_of_clock/,/^}/s/^\tpads_low = 0;//'
+try a-pad-gives-the-next-bit-in-the-same-pulse machine.c 's/^\treturn pad_bit\[port\];/\treturn pads_were_low >> port \& 1 ? nes.cpu.shift[port] \& 1 : pad_bit[port];/'
+try zeros-behind-the-buttons machine.c 's/nes.cpu.shift\[port\] >> 1 | 0x80/nes.cpu.shift[port] >> 1/'
+try buttons-from-the-other-end machine.c 's/pad_bit\[port\] = nes.cpu.shift\[port\] & 1;/pad_bit[port] = nes.cpu.shift[port] >> 7;/'
+try strobe-works-at-once machine.c 's/^\tif (!is_get(clock))/\tif (0)/'
+try strobe-in-the-other-clock machine.c 's/^\tif (!is_get(clock))/\tif (is_get(clock))/'
+try strobe-on-moves-the-pad machine.c 's/^\t\tif (nes.cpu.strobe_line) {/\t\tif (0) {/'
+try strobe-takes-the-buttons-when-it-begins machine.c 's/nes.cpu.strobe_line | nes.cpu.strobe)/!nes.cpu.strobe_line \&\& nes.cpu.strobe)/'
+try any-bit-strobes machine.c 's/nes.cpu.strobe = v & 1;/nes.cpu.strobe = v != 0;/'
+
+# lines, pictures, power
+try nmi-is-a-level machine.c 's/level && !nmi_level/level/'
+try nmi-of-the-clock-before machine.c 's/level = ppu_nmi(clock);/level = ppu_nmi(clock - 1);/'
+try the-cartridge-has-no-irq machine.c 's/ || nes.board.irq//'
+try a-picture-forgets-the-level machine.c 's/^\tnmi_level = ppu_nmi(nes.clk - 1);/\tnmi_level = false;/'
+try a-picture-forgets-get-and-put machine.c 's/(nes.cpu.odd + clocks) & 1/nes.cpu.odd/'
+try a-pulse-goes-on-in-the-next-picture machine.c 's/^\tpads_low = pads_were_low = 0;//'
+try the-sound-is-not-rebased machine.c 's/^\tapu_rebase(clocks);//'
+try reset-keeps-the-sprites machine.c '/^void nes_reset/,/^}/s/^\tnes.cpu.sprite_dma = 0;//'
+try any-state-fits machine.c 's/ && c->take <= TAKE_RESET//'
+try peek-asks-registers machine.c '/^uint8_t nes_peek/,/^}/s/^\treturn is_memory(a).*/\treturn is_memory(a) ? *(const uint8_t *)(nes_rd[a >> 11] + a) : read_at(a, a, BY_PROCESSOR, nes.clk);/'

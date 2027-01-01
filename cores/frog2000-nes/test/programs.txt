@@ -1,0 +1,334 @@
+# SPDX-License-Identifier: MIT
+#
+# programs.txt: every test program of nes-test-roms (github.com/christopherpow/nes-test-roms) and AccuracyCoin
+# (github.com/100thCoin/AccuracyCoin), and what a real console gives.  test/programs.py runs them.
+#
+#   PART | FILE | PICTURES | BUTTONS | HOW [| NOTE]
+#
+# PART      cpu, ppu, apu, cart: where to look first when it fails; coin; look
+# PICTURES  how long it may run.  One that writes its result to 6000 ends before that
+# BUTTONS   - or words: PICTURE:BUTTONS (hex, the numbers of libretro: 1 B, 4 Select, 8 Start, 10 up, 20 down, 40 left,
+#           80 right, 100 A), reset:PICTURE, pal or dendy (the head of the file does not say it), letters:N (tile 0 is the
+#           letter N of ASCII)
+# HOW       status N        this is in 6000 at the end; 0 is good (see run.c)
+#           screen TEXT     this stands on the screen at the end; "or" between several
+#           picture SUM     the last picture has this sum (run.c --text).  Only if somebody has looked at the picture and
+#                           knows from the source or readme that it is right; the note says what it shows
+#           look            nobody has looked at it yet, or nobody knows how it has to be: fails only if nothing is shown
+#           blank           a console shows one colour and nothing else; the note says why
+#           hear            nobody has heard it yet: fails only if there is no sound
+#           quiet N         status 0, and between the first loud sound and the next one nothing is louder than N percent of it
+#           refused         the core does not take this file
+#           coin            each result of AccuracyCoin
+#
+# What is right is from the readme or the source of each program, or from the page status.txt of the collection.
+
+# the processor
+cpu | instr_test-v5/all_instrs.nes | 4000 | - | status 0
+cpu | instr_test-v5/official_only.nes | 4000 | - | status 0
+cpu | instr_test-v5/rom_singles/01-basics.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/02-implied.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/03-immediate.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/04-zero_page.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/05-zp_xy.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/06-absolute.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/07-abs_xy.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/08-ind_x.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/09-ind_y.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/10-branches.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/11-stack.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/12-jmp_jsr.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/13-rts.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/14-rti.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/15-brk.nes | 1500 | - | status 0
+cpu | instr_test-v5/rom_singles/16-special.nes | 1500 | - | status 0
+cpu | instr_test-v3/all_instrs.nes | 4000 | - | status 0
+cpu | instr_test-v3/official_only.nes | 4000 | - | status 0
+cpu | instr_test-v3/rom_singles/01-implied.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/02-immediate.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/03-zero_page.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/04-zp_xy.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/05-absolute.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/06-abs_xy.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/07-ind_x.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/08-ind_y.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/09-branches.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/10-stack.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/11-jmp_jsr.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/12-rts.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/13-rti.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/14-brk.nes | 1500 | - | status 0
+cpu | instr_test-v3/rom_singles/15-special.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/01-implied.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/02-immediate.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/03-zero_page.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/04-zp_xy.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/05-absolute.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/06-abs_xy.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/07-ind_x.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/08-ind_y.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/09-branches.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/10-stack.nes | 1500 | - | status 0
+cpu | nes_instr_test/rom_singles/11-special.nes | 1500 | - | status 0
+cpu | blargg_nes_cpu_test5/cpu.nes | 2500 | - | screen All tests complete
+cpu | blargg_nes_cpu_test5/official.nes | 2500 | - | screen All tests complete
+cpu | other/nestest.nes | 200 | 30:8 36:0 | screen * OK Run all tests | its first page; "If the entire page of tests succeeds, OK will be displayed"
+cpu | other/nestest.nes | 260 | 30:4 36:0 60:8 66:0 | screen * OK Run all tests | the second page: the instructions that nobody documented
+cpu | instr_misc/instr_misc.nes | 1500 | - | status 0
+cpu | instr_misc/rom_singles/01-abs_x_wrap.nes | 900 | - | status 0
+cpu | instr_misc/rom_singles/02-branch_wrap.nes | 900 | - | status 0
+cpu | instr_misc/rom_singles/03-dummy_reads.nes | 900 | - | status 0
+cpu | instr_misc/rom_singles/04-dummy_reads_apu.nes | 900 | - | status 0
+cpu | instr_timing/instr_timing.nes | 2500 | - | status 0
+cpu | instr_timing/rom_singles/1-instr_timing.nes | 2500 | - | status 0
+cpu | instr_timing/rom_singles/2-branch_timing.nes | 2500 | - | status 0
+cpu | cpu_timing_test6/cpu_timing_test.nes | 1100 | - | screen PASSED | official instructions; "takes up to 16 seconds"
+cpu | cpu_timing_test6/cpu_timing_test.nes | 1100 | 0:100 | screen PASSED | with A: and those that do nothing
+cpu | cpu_timing_test6/cpu_timing_test.nes | 1100 | 0:1 | screen PASSED | with B: all but those that stop the processor
+cpu | branch_timing_tests/1.Branch_Basics.nes | 300 | - | screen PASSED
+cpu | branch_timing_tests/2.Backward_Branch.nes | 300 | - | screen PASSED
+cpu | branch_timing_tests/3.Forward_Branch.nes | 300 | - | screen PASSED
+cpu | cpu_dummy_reads/cpu_dummy_reads.nes | 300 | - | screen Passed
+cpu | cpu_dummy_writes/cpu_dummy_writes_oam.nes | 600 | - | status 0 | needs 2004 to read well, which not all consoles do
+cpu | cpu_dummy_writes/cpu_dummy_writes_ppumem.nes | 600 | - | status 0
+cpu | cpu_exec_space/test_cpu_exec_space_apu.nes | 600 | - | status 0
+cpu | cpu_exec_space/test_cpu_exec_space_ppuio.nes | 600 | - | status 0
+cpu | cpu_interrupts_v2/cpu_interrupts.nes | 1500 | - | status 0
+cpu | cpu_interrupts_v2/rom_singles/1-cli_latency.nes | 900 | - | status 0
+cpu | cpu_interrupts_v2/rom_singles/2-nmi_and_brk.nes | 900 | - | status 0
+cpu | cpu_interrupts_v2/rom_singles/3-nmi_and_irq.nes | 900 | - | status 0
+cpu | cpu_interrupts_v2/rom_singles/4-irq_and_dma.nes | 900 | - | status 0
+cpu | cpu_interrupts_v2/rom_singles/5-branch_delays_irq.nes | 900 | - | status 0
+cpu | cpu_reset/ram_after_reset.nes | 600 | - | status 0
+cpu | cpu_reset/registers.nes | 600 | - | status 0
+cpu | sprdma_and_dmc_dma/sprdma_and_dmc_dma.nes | 900 | - | status 0
+cpu | sprdma_and_dmc_dma/sprdma_and_dmc_dma_512.nes | 900 | - | status 0
+cpu | dmc_dma_during_read4/dma_2007_read.nes | 300 | - | screen 159A7A8F or 5E3DF9C4 | these sums are in its source: which one depends on how both clocks lie to each other
+cpu | dmc_dma_during_read4/dma_2007_write.nes | 300 | - | screen Passed
+cpu | dmc_dma_during_read4/dma_4016_read.nes | 300 | - | screen Passed
+cpu | dmc_dma_during_read4/double_2007_read.nes | 300 | - | screen 85CFD627 or F018C287 or 440EF923 or E52F41A5 | these sums are in its source: which one depends on how both clocks lie to each other
+cpu | dmc_dma_during_read4/read_write_2007.nes | 300 | - | screen Passed
+cpu | read_joy3/count_errors.nes | 1500 | - | screen Conflicts: | it only counts how many readings of the pad went wrong: on a console some do
+cpu | read_joy3/count_errors_fast.nes | 1500 | - | screen Errors: | the same
+cpu | read_joy3/test_buttons.nes | 600 | 60:100 75:0 100:1 115:0 140:4 155:0 180:8 195:0 220:10 235:0 260:20 275:0 300:40 315:0 340:80 355:0 | screen Passed | A B Select Start up down left right
+cpu | read_joy3/thorough_test.nes | 1500 | - | screen Passed
+
+# the picture chip
+ppu | blargg_ppu_tests_2005.09.15b/palette_ram.nes | 300 | - | screen $01
+ppu | blargg_ppu_tests_2005.09.15b/power_up_palette.nes | 300 | - | screen $01 or $02 | $01: the colours are those of one console of its author; "probably unique to my NES"
+ppu | blargg_ppu_tests_2005.09.15b/sprite_ram.nes | 300 | - | screen $01
+ppu | blargg_ppu_tests_2005.09.15b/vbl_clear_time.nes | 300 | - | screen $01
+ppu | blargg_ppu_tests_2005.09.15b/vram_access.nes | 300 | - | screen $01
+ppu | vbl_nmi_timing/1.frame_basics.nes | 400 | - | screen PASSED | "Sometimes the NES starts up with a different PPU timing that causes some of the tests to fail"
+ppu | vbl_nmi_timing/2.vbl_timing.nes | 400 | - | screen PASSED | "Sometimes the NES starts up with a different PPU timing that causes some of the tests to fail"
+ppu | vbl_nmi_timing/3.even_odd_frames.nes | 400 | - | screen PASSED | "Sometimes the NES starts up with a different PPU timing that causes some of the tests to fail"
+ppu | vbl_nmi_timing/4.vbl_clear_timing.nes | 400 | - | screen PASSED | "Sometimes the NES starts up with a different PPU timing that causes some of the tests to fail"
+ppu | vbl_nmi_timing/5.nmi_suppression.nes | 400 | - | screen PASSED | "Sometimes the NES starts up with a different PPU timing that causes some of the tests to fail"
+ppu | vbl_nmi_timing/6.nmi_disable.nes | 400 | - | screen PASSED | "Sometimes the NES starts up with a different PPU timing that causes some of the tests to fail"
+ppu | vbl_nmi_timing/7.nmi_timing.nes | 400 | - | screen PASSED | "Sometimes the NES starts up with a different PPU timing that causes some of the tests to fail"
+ppu | ppu_vbl_nmi/ppu_vbl_nmi.nes | 2000 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/01-vbl_basics.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/02-vbl_set_time.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/03-vbl_clear_time.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/04-nmi_control.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/05-nmi_timing.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/06-suppression.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/07-nmi_on_timing.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/08-nmi_off_timing.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/09-even_odd_frames.nes | 900 | - | status 0
+ppu | ppu_vbl_nmi/rom_singles/10-even_odd_timing.nes | 900 | - | status 0
+ppu | sprite_hit_tests_2005.10.05/01.basics.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/02.alignment.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/03.corners.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/04.flip.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/05.left_clip.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/06.right_edge.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/07.screen_bottom.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/08.double_height.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/09.timing_basics.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/10.timing_order.nes | 300 | - | screen PASSED
+ppu | sprite_hit_tests_2005.10.05/11.edge_timing.nes | 300 | - | screen PASSED
+ppu | sprite_overflow_tests/1.Basics.nes | 300 | - | screen PASSED
+ppu | sprite_overflow_tests/2.Details.nes | 300 | - | screen PASSED
+ppu | sprite_overflow_tests/3.Timing.nes | 300 | - | screen PASSED
+ppu | sprite_overflow_tests/4.Obscure.nes | 300 | - | screen PASSED
+ppu | sprite_overflow_tests/5.Emulator.nes | 300 | - | screen PASSED
+ppu | ppu_open_bus/ppu_open_bus.nes | 900 | - | status 0
+ppu | ppu_read_buffer/test_ppu_read_buffer.nes | 1800 | - | status 0
+ppu | oam_read/oam_read.nes | 300 | - | status 0 | his console passes in one of four relations of both clocks
+ppu | oam_stress/oam_stress.nes | 2400 | - | status 0 | passes "only for one of the four random PPU-CPU synchronizations"
+
+# the sound
+apu | apu_test/apu_test.nes | 1500 | - | status 0
+apu | apu_test/rom_singles/1-len_ctr.nes | 600 | - | status 0
+apu | apu_test/rom_singles/2-len_table.nes | 600 | - | status 0
+apu | apu_test/rom_singles/3-irq_flag.nes | 600 | - | status 0
+apu | apu_test/rom_singles/4-jitter.nes | 600 | - | status 0
+apu | apu_test/rom_singles/5-len_timing.nes | 600 | - | status 0
+apu | apu_test/rom_singles/6-irq_flag_timing.nes | 600 | - | status 0
+apu | apu_test/rom_singles/7-dmc_basics.nes | 600 | - | status 0
+apu | apu_test/rom_singles/8-dmc_rates.nes | 600 | - | status 0
+apu | apu_reset/4015_cleared.nes | 600 | - | status 0
+apu | apu_reset/4017_timing.nes | 600 | - | status 0
+apu | apu_reset/4017_written.nes | 600 | - | status 0
+apu | apu_reset/irq_flag_cleared.nes | 600 | - | status 0
+apu | apu_reset/len_ctrs_enabled.nes | 600 | - | status 0
+apu | apu_reset/works_immediately.nes | 600 | - | status 0
+apu | apu_mixer/dmc.nes | 1500 | - | quiet 5 | "there should be near silence between the beeps"
+apu | apu_mixer/noise.nes | 1500 | - | quiet 25 | "noise will fade in and out. There shouldn't be any noticeable tone"
+apu | apu_mixer/square.nes | 1500 | - | quiet 5 | "there should be near silence between the beeps"
+apu | apu_mixer/triangle.nes | 1500 | - | quiet 5 | "there should be near silence between the beeps"
+apu | blargg_apu_2005.07.30/01.len_ctr.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/02.len_table.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/03.irq_flag.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/04.clock_jitter.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/05.len_timing_mode0.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/06.len_timing_mode1.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/07.irq_flag_timing.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/08.irq_timing.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/09.reset_timing.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/10.len_halt_timing.nes | 300 | - | screen $01
+apu | blargg_apu_2005.07.30/11.len_reload_timing.nes | 300 | - | screen $01
+apu | pal_apu_tests/01.len_ctr.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/02.len_table.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/03.irq_flag.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/04.clock_jitter.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/05.len_timing_mode0.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/06.len_timing_mode1.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/07.irq_flag_timing.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/08.irq_timing.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/10.len_halt_timing.nes | 300 | pal | screen PASSED
+apu | pal_apu_tests/11.len_reload_timing.nes | 300 | pal | screen PASSED
+apu | dmc_tests/buffer_retained.nes | 300 | - | hear | no text, no source: it shows nothing and makes sounds
+apu | dmc_tests/latency.nes | 300 | - | hear | no text, no source: it shows nothing and makes sounds
+apu | dmc_tests/status.nes | 300 | - | hear | no text, no source: it shows nothing and makes sounds
+apu | dmc_tests/status_irq.nes | 300 | - | hear | no text, no source: it shows nothing and makes sounds
+
+# cartridges
+cart | mmc3_test_2/rom_singles/1-clocking.nes | 600 | - | status 0
+cart | mmc3_test_2/rom_singles/2-details.nes | 600 | - | status 0
+cart | mmc3_test_2/rom_singles/3-A12_clocking.nes | 600 | - | status 0
+cart | mmc3_test_2/rom_singles/4-scanline_timing.nes | 600 | - | status 0
+cart | mmc3_test_2/rom_singles/5-MMC3.nes | 600 | - | status 0
+cart | mmc3_test_2/rom_singles/6-MMC3_alt.nes | 600 | - | status 2 | made for the other kind of chip (Crystalis); with that of Super Mario Bros. 3 its first check fails
+cart | mmc3_test/1-clocking.nes | 600 | - | status 0
+cart | mmc3_test/2-details.nes | 600 | - | status 0
+cart | mmc3_test/3-A12_clocking.nes | 600 | - | status 0
+cart | mmc3_test/4-scanline_timing.nes | 600 | - | status 0
+cart | mmc3_test/5-MMC3.nes | 600 | - | status 0
+cart | mmc3_test/6-MMC6.nes | 600 | - | status 3 | the same
+cart | mmc3_irq_tests/1.Clocking.nes | 300 | - | screen PASSED
+cart | mmc3_irq_tests/2.Details.nes | 300 | - | screen PASSED
+cart | mmc3_irq_tests/3.A12_clocking.nes | 300 | - | screen PASSED
+cart | mmc3_irq_tests/4.Scanline_timing.nes | 300 | - | screen PASSED
+cart | mmc3_irq_tests/5.MMC3_rev_A.nes | 300 | - | screen FAILED #3 | the same
+cart | mmc3_irq_tests/6.MMC3_rev_B.nes | 300 | - | screen PASSED
+cart | m22chrbankingtest/0-127.nes | 300 | - | look
+cart | mmc5test/mmc5test.nes | 300 | - | look
+cart | mmc5test_v2/mmc5test.nes | 300 | - | look
+cart | exram/mmc5exram.nes | 300 | - | look
+cart | MMC1_A12/mmc1_a12.nes | 300 | - | look
+cart | nrom368/fail368.nes | 60 | - | look
+cart | nrom368/test1.nes | 60 | - | look
+
+# FDS: what they test is in the disk system, which needs a program of Nintendo
+cart | fdsirqtests/fdsirqtests.fds | 1 | - | refused
+cart | fdsirqtests/fdsirqtestsV7_patched.fds | 1 | - | refused
+
+# AccuracyCoin: each single result
+coin | AccuracyCoin.nes | 6000 | 60:8 66:0 | coin | made for an NTSC console with 2A03G and 2C02G
+
+# to look at
+look | 240pee/240pee-bnrom.nes | 300 | - | look
+look | 240pee/240pee.nes | 300 | - | look
+look | PaddleTest3/PaddleTest.nes | 300 | - | look
+look | blargg_litewall/blargg_litewall-10c.nes | 120 | 60:40 66:0 | look | the same
+look | blargg_litewall/blargg_litewall-9.nes | 120 | 60:40 66:0 | look | dark until the cross turns it on
+look | blargg_litewall/litewall2.nes | 300 | - | look
+look | blargg_litewall/litewall3.nes | 300 | - | look
+look | blargg_litewall/litewall5.nes | 300 | - | look
+look | dpcmletterbox/dpcmletterbox.nes | 300 | - | look
+look | full_palette/flowing_palette.nes | 300 | - | look
+look | full_palette/full_palette.nes | 300 | - | look
+look | full_palette/full_palette_smooth.nes | 300 | - | look
+look | nes15-1.0.0/nes15-NTSC.nes | 300 | - | look
+look | nes15-1.0.0/nes15-PAL.nes | 300 | pal | look
+look | nmi_sync/demo_ntsc.nes | 300 | - | look
+look | nmi_sync/demo_pal.nes | 300 | pal | look
+look | ny2011/ny2011.nes | 300 | - | look
+look | other/2003-test.nes | 300 | - | look
+look | other/8bitpeoples_-_deadline_console_invitro.nes | 300 | - | look
+look | other/BLOCKS.NES | 300 | - | look
+look | other/BladeBuster.nes | 300 | - | look
+look | other/CMC80s.NES | 300 | - | look
+look | other/DROPOFF7.NES | 300 | - | look
+look | other/Duelito.nes | 60 | - | blank | it writes patterns and colours while the picture is drawn: they are lost on a console
+look | other/FLAME.NES | 300 | - | look
+look | other/GENIE.NES | 300 | - | look
+look | other/GREYS.NES | 300 | - | look
+look | other/LINUSMUS.NES | 1 | - | refused | its first four bytes are not those of such a file
+look | other/MOTION.NES | 300 | - | look
+look | other/PCM.demo.wgraphics.nes | 300 | - | look
+look | other/RasterChromaLuma.NES | 300 | - | look
+look | other/RasterDemo.NES | 60 | - | blank | it writes to the picture chip before that listens (facts/ppu.md 18): the letters go elsewhere, and it waits for sprite 0 for ever
+look | other/RasterTest1.NES | 300 | - | look
+look | other/RasterTest2.NES | 300 | - | look
+look | other/RasterTest3.NES | 300 | - | look
+look | other/RasterTest3a.NES | 300 | - | look
+look | other/RasterTest3b.NES | 300 | - | look
+look | other/RasterTest3c.NES | 300 | - | look
+look | other/RasterTest3d.NES | 300 | - | look
+look | other/RasterTest3e.NES | 300 | - | look
+look | other/Retrocoders - Years behind.NES | 300 | - | look
+look | other/S0.NES | 300 | - | look
+look | other/SPRITE.NES | 300 | - | look
+look | other/Sayoonara!.NES | 300 | - | look
+look | other/SimpleParallaxDemo.nes | 300 | - | look
+look | other/Streemerz_bundle.nes | 300 | - | look
+look | other/TANESPOT.NES | 300 | - | look
+look | other/TEST.NES | 300 | - | look
+look | other/apocalypse.nes | 300 | - | look
+look | other/blargg_litewall-2.nes | 300 | - | look
+look | other/blargg_litewall-9.nes | 120 | 60:40 66:0 | look | the same
+look | other/demo jitter.nes | 300 | - | look
+look | other/demo.nes | 300 | - | look
+look | other/fceuxd.nes | 300 | - | look
+look | other/firefly.nes | 300 | - | look
+look | other/high-hopes.nes | 300 | - | look
+look | other/logo (E).nes | 300 | pal | look
+look | other/manhole.nes | 300 | - | look
+look | other/max-300.nes | 300 | - | look
+look | other/midscanline.nes | 300 | - | look
+look | other/minipack.nes | 300 | - | look
+look | other/nescafe.nes | 300 | - | look
+look | other/nestopia.nes | 300 | - | look
+look | other/new-game.nes | 300 | - | look
+look | other/nintendulator.nes | 300 | - | look
+look | other/oam3.nes | 300 | - | look
+look | other/oc.nes | 300 | - | look
+look | other/physics.0.1.nes | 300 | - | look
+look | other/pulsar.nes | 300 | - | look
+look | other/quantum_disco_brothers_by_wAMMA.nes | 300 | - | look
+look | other/rastesam4.nes | 300 | - | look
+look | other/read2004.nes | 300 | - | look
+look | other/snow.nes | 300 | - | look
+look | other/test001.nes | 300 | - | look
+look | other/test28.nes | 300 | - | look
+look | other/window2_ntsc.nes | 300 | - | look
+look | other/window2_pal.nes | 300 | pal | look
+look | other/window_old_ntsc.nes | 300 | - | look
+look | other/window_old_pal.nes | 300 | pal | look
+look | scanline/scanline.nes | 300 | - | look
+look | scanline-a1/scanline.nes | 300 | - | look
+look | scrolltest/scroll.nes | 300 | - | look
+look | soundtest/SNDTEST.NES | 300 | - | look
+look | spritecans-2011/spritecans.nes | 300 | - | look
+look | stars_se/StarsSE.NES | 300 | - | look
+look | stomper/smwstomp.nes | 300 | - | look
+look | stress/NEStress.NES | 300 | - | look
+look | tutor/tutor.nes | 300 | - | look
+look | tvpassfail/tv.nes | 300 | - | look
+look | vaus-test/vaus-test.nes | 300 | - | look
+look | volume_tests/volumes.nes | 300 | - | look
+look | window5/colorwin_ntsc.nes | 300 | - | look
+look | window5/colorwin_pal.nes | 300 | pal | look
