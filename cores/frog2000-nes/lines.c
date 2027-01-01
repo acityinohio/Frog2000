@@ -112,7 +112,10 @@ static struct {
 	uint8_t phase;
 	uint8_t hot;				/* clock from - 1 follows an access to 2007: 1 a write, 2 a read */
 	uint8_t was;				/* nes.ppu.ahead before this read, or the colour before this write */
+	/* ppu_irq_at(): the answer holds as long as the board waits for the same step */
 	uint8_t irq_known;
+	uint8_t irq_tail;			/* it hangs on the address at the end of the picture: on v or t */
+	unsigned irq_left;			/* cart_steps_left() */
 	int32_t irq_at;
 	/* what the board wants */
 	uint8_t a12;				/* it counts steps, and steps_to() does them */
@@ -414,7 +417,6 @@ static void window(void)
 {
 	L.end = -NEVER;
 	L.oam_end = NEVER;
-	L.irq_known = 0;
 	if (L.phase != IDLE || P->line < 240 || (P->line == last_line() && P->dot > 1) || P->warm || (L.idle && P->address != (P->v & 0x3fff)))
 		return;
 	L.end = clock_behind(P->dots + room() - 4);
@@ -513,6 +515,7 @@ static void idle_to(int32_t n)
 			if (all >= rest) {
 				fill_to(P->dots);
 				picture_done(P);
+				L.irq_known = 0;
 				if (lines_n)
 					draw();
 			}
@@ -595,6 +598,7 @@ static COLD void leave_exact(void)
 		return;
 	}
 	L.known = ppu_clock_of(P->dots - 1);
+	L.irq_known = 0;
 	window();
 }
 static COLD void dot_done(int line, int dot)
@@ -782,6 +786,7 @@ static COLD void level_now(int u, int o, bool high)		/* out of turn */
 	if (w.n)
 		cart_steps(1, w.last);
 	nes.board.when[0] = w.fell;
+	L.irq_known = 0;
 }
 
 /* a part of a unit: what comes before end */
@@ -878,7 +883,7 @@ static bool walk(walk_t *w, int u, int o)
 			w->o = 0;
 			continue;
 		}
-		if (P->ctrl & 0x20 && !slots_all)
+		if (P->ctrl & 0x20 && (!slots_all || !w->u))	/* unit 0 has what was found before */
 			units = 1;
 		if (walk_units(w, units, slots_of(w->u)))
 			return false;
@@ -897,8 +902,11 @@ static void steps_to(int u, int o)
 		w.most = cart_steps_left();
 		w.n = 0;
 		on = !walk(&w, u, o);
-		if (w.n)
+		if (w.n) {
 			cart_steps(w.n, w.last);
+			if (L.irq_left && !(L.irq_left -= w.n))
+				L.irq_known = 0;		/* it has come */
+		}
 	} while (on);
 	L.step_u = (int16_t)w.u;
 	L.step_o = (int16_t)w.o;
@@ -913,6 +921,7 @@ static COLD void count_lines(int u, int o)
 
 	cart_lines(L.lines_seen, to, dot_at(0, 87));
 	L.lines_seen = (int16_t)to;
+	L.irq_known = 0;
 	nes.board.when[0] = ppu_clock_of(dot_at(u, o));		/* it has just read something */
 }
 static void board_to(int u, int o)
@@ -1906,6 +1915,7 @@ static void end_lines(int32_t n)				/* line 240, dot 0 comes next, and dot n is 
 	if (L.idle && n > L.over)
 		address_is(v & 0x3fff, L.over);
 	L.phase = IDLE;
+	L.irq_known = 0;
 	if (lines_n)
 		draw();
 	window();
@@ -2065,6 +2075,7 @@ static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 			return;
 		}
 		open_unit(n, u, o);
+		L.irq_known &= reg == 1 || (reg && !L.irq_tail);
 	}
 	switch (reg) {
 	case 0:
@@ -2245,6 +2256,7 @@ static inline bool idle_write(unsigned reg, uint8_t v, int32_t clock, bool shown
 		L.hot = 1;
 		L.from = clock + 2;
 	} else if (reg == 6) {
+		L.irq_known &= !L.irq_tail;
 		if (!P->second) {
 			P->t = (uint16_t)((P->t & 0xff) | (v & 0x3f) << 8);
 		} else {
@@ -2258,6 +2270,7 @@ static inline bool idle_write(unsigned reg, uint8_t v, int32_t clock, bool shown
 		}
 		P->second ^= 1;
 	} else if (reg == 5) {
+		L.irq_known &= !L.irq_tail;
 		if (!P->second) {
 			P->t = (P->t & ~0x1f) | v >> 3;
 			P->fine = v & 7;
@@ -2395,6 +2408,7 @@ static COLD bool begins_late(uint8_t v)
 	quiet(LATE_2001);
 	P->mask = v;
 	P->shown = v & RENDERING;
+	L.irq_known = 0;
 	begin_lines();
 	return true;
 }
@@ -2510,7 +2524,6 @@ static COLD void far_to(int32_t clock)
 
 	if (L.phase == LINES) {
 		L.asked = n;
-		L.irq_known = 0;
 		if (L.a12 | L.mmc5) {
 			int o, u = place(n, &o);
 
@@ -2520,7 +2533,6 @@ static COLD void far_to(int32_t clock)
 }
 void ppu_to(int32_t clock)
 {
-	L.irq_known = 0;
 	if (SELDOM(clock < L.from || clock >= L.end))
 		far_to(clock);
 }
@@ -2554,6 +2566,7 @@ void ppu_rebase(int32_t clocks)
 	L.known -= clocks;
 	L.fill_from -= dots;
 	L.from = L.still = -NEVER;
+	L.irq_known = 0;
 	window();
 }
 
@@ -2659,26 +2672,20 @@ int32_t ppu_flags_at(int32_t clock)
 	return dot > clock ? dot : clock + 1;
 }
 
-int32_t ppu_irq_at(void)
+static COLD int32_t find_irq(unsigned left)
 {
-	walk_t w = { 0, -256, nes.board.when[0], 0, 0, 0 };
+	walk_t w = { 0, -256, nes.board.when[0], left, 0, 0 };
 	uint16_t v;
 
-	if (L.irq_known)
-		return L.irq_at;
 	if (L.latches)						/* they have none */
 		return NEVER;
 	if (!(L.a12 | L.mmc5) || L.phase == EXACT || L.simple)
 		return 0;
-	if (L.phase == LINES && nes_vrd_new) {
-		banks_changed();
-		if (L.phase != LINES)
-			return ppu_irq_at();
-	}
 	L.irq_known = 1;
+	L.irq_tail = 0;
+	L.irq_left = left;
 	L.irq_at = NEVER;
-	w.most = cart_steps_left();
-	if (!w.most)
+	if (!left)
 		return NEVER;
 	if (L.phase == LINES) {
 		w.u = L.step_u;
@@ -2690,12 +2697,9 @@ int32_t ppu_irq_at(void)
 	} else {
 		if (!P->shown || P->line < 240)
 			return NEVER;
-		if (L.mmc5 && cart_lines_on()) {		/* it will notice soon that the picture is over */
-			L.irq_known = 0;
-			return 0;
-		}
-		/* the sprites will be others then, or the line will not be done by arithmetic */
-		if (!L.mmc5 && ((P->ctrl & 0x20 && P->oam_at >> 3 != P->found_at) || !nothing_in_line_0())) {
+		/* The MMC5 will notice soon that the picture is over.  Or the sprites will be others then, or the line will not be done by
+		 * arithmetic */
+		if (L.mmc5 ? cart_lines_on() : (P->ctrl & 0x20 && P->oam_at >> 3 != P->found_at) || !nothing_in_line_0()) {
 			L.irq_known = 0;
 			return 0;
 		}
@@ -2706,19 +2710,31 @@ int32_t ppu_irq_at(void)
 		L.lines_seen = 0;
 	}
 	if (L.mmc5) {
-		int line = (L.lines_seen | 1) / 2 + (int)w.most - 1;
+		int line = (L.lines_seen | 1) / 2 + (int)left - 1;
 
 		return L.irq_at = line < 240 ? cart_step_seen(dot_at(line, 87) + 1) : NEVER;
 	}
 	if (!(slots_known & 1) && P->ctrl & 0x20)
 		find_slots();
 	if (walk(&w, 240, O_ZERO)) {
-		w.most = 1;
-		w.n = 0;
-		if (!level(&w, v >> 12 & 1, 240, O_ZERO) || cart_steps_left() != 1)
+		L.irq_tail = 1;
+		if (!level(&w, v >> 12 & 1, 240, O_ZERO))
 			return NEVER;
 	}
 	return L.irq_at = cart_step_seen(w.last);
+}
+int32_t ppu_irq_at(void)
+{
+	unsigned left;
+
+	left = cart_steps_left();
+	if (!left && L.a12)					/* not before somebody writes to the board */
+		return NEVER;
+	if (SELDOM(L.phase == LINES && nes_vrd_new)) {
+		banks_changed();
+		left = cart_steps_left();
+	}
+	return OFTEN(L.irq_known && L.irq_left == left) ? L.irq_at : find_irq(left);
 }
 
 void ppu_sprites(const uint8_t *from, int32_t clock)

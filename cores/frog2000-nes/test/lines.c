@@ -73,8 +73,8 @@ static bool loud, search;
 
 /* ---------------------------------------------------------------- what is done in a case */
 
-enum { WRITE, READ, TO, NMI, BOARD, BOARD_READ, DMA, NMI_AT, OVER_AT, FLAGS_AT, IRQ_AT, END, LOAD, RESET, BLIND };
-static const char *const names[] = { "write", "read", "to", "nmi", "board", "board read", "dma", "nmi at", "over at", "flags at", "irq at",
+enum { WRITE, READ, BOARD, BOARD_READ, DMA, LAST_ACCESS = DMA, TO, NMI, NMI_AT, OVER_AT, FLAGS_AT, IRQ_AT, END, LOAD, RESET, BLIND };
+static const char *const names[] = { "write", "read", "board", "board read", "dma", "to", "nmi", "nmi at", "over at", "flags at", "irq at",
 	"end", "load", "reset", "blind" };
 typedef struct {
 	uint8_t kind, v;
@@ -366,7 +366,8 @@ static void board_does(void)
 			static const uint16_t irq[] = { 0xc000, 0xc001, 0xe000, 0xe001, 0xe001 };
 			static const uint16_t irq48[] = { 0xc000, 0xc001, 0xe001, 0xe000, 0xc003, 0xc002 };
 
-			board_write(mapper == 48 ? irq48[any(6)] : irq[any(5)], one_in(3) ? v : (uint8_t)any(40));
+			board_write(mapper == 48 ? irq48[any(6)] : irq[any(5)],
+				one_in(3) ? v : (uint8_t)(one_in(6) ? 234 + any(10) : any(40)));
 		} else if (one_in(6)) {
 			board_write(0xa000, v & 1);
 		} else {
@@ -723,6 +724,12 @@ static bool second_time(void)
 
 		if (is != o->answer)
 			return wrong(i, "the answer", is);
+		if (case_no & 1 && cart.watch && o->kind <= LAST_ACCESS) {	/* as the processor does: cpu_mips.h */
+			if (cart.counts)
+				cart_to(o->clock + (o->kind == DMA ? 511 : 1));
+			if (!nes.board.irq)
+				ppu_irq_at();
+		}
 		if (o->kind == FLAGS_AT) {
 			is = ppu_flags_at(o->clock);
 			if (is > o->answer || is <= o->clock)

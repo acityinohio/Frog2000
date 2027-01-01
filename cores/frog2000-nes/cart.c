@@ -137,7 +137,7 @@ static void pattern_at(unsigned piece, unsigned address, int bank, bool rom)
 
 	if (!size)
 		less = 0;
-	nes_vrd_new = 1;
+	nes_vrd_new |= nes_vrd[piece] != less;
 	nes_vrd[piece] = less;
 	nes_vwr[piece] = rom ? 0 : less;
 }
@@ -164,10 +164,12 @@ void chr8(int bank)
 static void table_at(unsigned table, uint8_t *p, bool writable)		/* p: NULL, nobody answers */
 {
 	table &= 3;
-	nes_vrd_new = 1;
 	for (unsigned i = 8 + table; i < 16; i += 4) {			/* 2.10: 3000 is 2000 */
-		nes_vrd[i] = p ? (uintptr_t)p - (i << 10) : 0;
-		nes_vwr[i] = writable ? nes_vrd[i] : 0;
+		uintptr_t at = p ? (uintptr_t)p - (i << 10) : 0;
+
+		nes_vrd_new |= nes_vrd[i] != at;
+		nes_vrd[i] = at;
+		nes_vwr[i] = writable ? at : 0;
 	}
 }
 void chr1_as_names(unsigned table, int bank)
@@ -886,15 +888,24 @@ static uint8_t rambo_look(uint16_t a, unsigned kind_of, int32_t dot)
 }
 static void rambo_write(uint16_t a, uint8_t v, int32_t clock)
 {
+	static const uint8_t place[4] = { TENGEN_SELECT, 0, TENGEN_MIRROR, 0 };
+	unsigned reg;
+
 	if (a < 0x8000)
 		return;
+	if (a < 0xc000) {
+		reg = a & 1 ? R[TENGEN_SELECT] & 15u : place[a >> 12 & 2];
+		if (R[reg] == v || (a & 0xe001) == 0xa001)
+			return;
+		if (reg != 6 && reg != 7 && reg != 15)		/* not only the program */
+			ppu_to(clock);
+		R[reg] = v;
+		rambo_maps();
+		return;
+	}
 	ppu_to(clock);
 	rambo_to(clock + 1);					/* the clock of the write itself is an old one */
 	switch (a & 0xe001) {
-	case 0x8000: R[TENGEN_SELECT] = v; rambo_maps(); break;
-	case 0x8001: R[R[TENGEN_SELECT] & 15] = v; rambo_maps(); break;
-	case 0xa000: R[TENGEN_MIRROR] = v; rambo_maps(); break;
-	case 0xa001: break;
 	case 0xc000: nes.board.latch = v; break;
 	case 0xc001:
 		R[TENGEN_CLOCKS] = v & 1;
@@ -949,8 +960,10 @@ static void mmc2_write(uint16_t a, uint8_t v, int32_t clock)
 
 	if (a < 0xa000)
 		return;
-	if (reg)
+	if (reg) {
 		ppu_to(clock);
+		nes_vrd_new = 1;			/* the one for the other latch counts, too: mmc2_sets() */
+	}
 	R[reg] = v;
 	if (!reg)
 		mmc2_program();
@@ -1141,6 +1154,7 @@ static bool mmc5_sets(unsigned which, const uint8_t *chr[8])
 }
 static void mmc5_patterns(void)					/* set A is in the tables */
 {
+	nes_vrd_new = 1;					/* set B counts, too */
 	for (unsigned i = 0; i < 8; i++)
 		chr1(i, mmc5_bank(0, (uint16_t)(i << 10)));
 }
@@ -1152,6 +1166,7 @@ static void mmc5_fill(void)
 }
 static void mmc5_names(void)			/* M5.12, M5.14 */
 {
+	nes_vrd_new = 1;					/* and the mode of the exram: mmc5_sets() */
 	for (unsigned i = 0; i < 4; i++) {
 		unsigned from = R[M5_NAMES] >> i * 2 & 3;
 
@@ -1197,8 +1212,8 @@ static void mmc5_idle(int32_t clock)
 }
 static void mmc5_to(int32_t clock)
 {
-	if (R[M5_IN])
-		ppu_to(clock);						/* lines.c may be behind with the lines */
+	if (R[M5_IN] | R[M5_SAME] || nes.board.when[1] != NEVER)
+		ppu_to(clock);						/* it may be behind, and has read something since when[0] */
 	mmc5_idle(clock);
 	nes.board.irq = mmc5_sound_irq() ||				/* M5.23 */
 		(R[M5_PENDING] && R[M5_IRQ] & 0x80 && nes.board.when[1] < clock);
@@ -1721,6 +1736,10 @@ void cart_unload(void)
 
 void cart_maps(void)
 {
+	uintptr_t before[16];
+	uint8_t known = nes_vrd_new;
+
+	memcpy(before, nes_vrd, sizeof before);
 	memset(nes_rd, 0, sizeof nes_rd);
 	memset(nes_wr, 0, sizeof nes_wr);
 	memset(nes_vrd, 0, sizeof nes_vrd);
@@ -1733,6 +1752,7 @@ void cart_maps(void)
 	ram6000(0, 1, 1);
 	mirror(nes.board.mirror);
 	kind->maps();
+	nes_vrd_new = known || kind->sets || memcmp(before, nes_vrd, sizeof before);
 }
 
 void cart_power(void)
@@ -1787,7 +1807,7 @@ void cart_to(int32_t clock)
 		kind->to(clock);
 }
 void cart_steps(unsigned n, int32_t dot) { kind->steps(n, dot); }
-unsigned cart_steps_left(void) { return kind->left(); }
+unsigned cart_steps_left(void) { return kind->left ? kind->left() : 0; }
 int32_t cart_step_seen(int32_t dot) { return seen_in(dot) + kind->late; }
 bool cart_sets(unsigned which, const uint8_t *chr[8]) { return kind->sets(which, chr); }
 unsigned cart_latches(void) { return (R[6] & 1) | (R[7] & 1) << 1; }
