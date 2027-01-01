@@ -183,6 +183,13 @@ static uint8_t nobody[0x400];			/* what a program reads where nobody answers: th
 
 /* ---------------------------------------------------------------- where is a dot? */
 
+/* ppu_clock_of() and clock_behind() of ppu.c: the clock of the last access before this dot, and of the first one behind it */
+static inline int32_t clock_of(int32_t dot)
+{
+	return SELDOM(nes.region == PAL) ? ppu_clock_of(dot) : (int32_t)((uint32_t)(dot + 0x30000) / 3) - 0x10000;
+}
+static inline int32_t clock_at(int32_t dot) { return SELDOM(nes.region == PAL) ? clock_behind(dot) : clock_of(dot + 2); }
+
 static inline int place(int32_t dot, int *offset)	/* the answer is the unit */
 {
 	int32_t d = dot - L.u0;
@@ -393,7 +400,7 @@ static void begin_fill(void)
 static COLD void be_exact(void)
 {
 	WAY(0, "exact");
-	nmi_to(ppu_clock_of(P->dots - 1));
+	nmi_to(clock_of(P->dots - 1));
 	L.phase = EXACT;
 	L.from = L.end = L.still = -NEVER;
 	L.hot = 0;
@@ -432,9 +439,9 @@ static void window(void)
 	L.filling = P->line < 240;
 	if (L.phase != IDLE || (P->line == last_line() && P->dot > 1) || P->warm || (L.idle && P->address != (P->v & 0x3fff)))
 		return;
-	L.end = clock_behind(P->dots + room() - 4);
+	L.end = clock_at(P->dots + room() - 4);
 	if (nes.region == PAL)
-		L.oam_end = clock_behind(P->dots + (265 - P->line) * UNIT - P->dot);
+		L.oam_end = clock_at(P->dots + (265 - P->line) * UNIT - P->dot);
 }
 
 /* ---------------------------------------------------------------- IDLE */
@@ -542,12 +549,12 @@ static void idle_to(int32_t n)
 			begin_fill();
 		} else if (here + rest < down) {
 			quiet(1);
-			nmi_to(clock_behind(P->dots - 1) - 1);		/* the clocks before the flag */
+			nmi_to(clock_at(P->dots - 1) - 1);		/* the clocks before the flag */
 			if (!P->no_flag)
 				P->flags |= 0x80;
 			P->no_flag = 0;
 		} else {
-			nmi_to(clock_behind(P->dots) - 1);
+			nmi_to(clock_at(P->dots) - 1);
 			P->flags = P->warm = 0;
 			if (P->shown)
 				begin_lines();
@@ -600,7 +607,7 @@ static COLD void leave_exact(void)
 	} else {
 		return;
 	}
-	L.known = ppu_clock_of(P->dots - 1);
+	L.known = clock_of(P->dots - 1);
 	L.irq_known &= L.phase == LINES;
 	window();
 }
@@ -771,7 +778,7 @@ static inline bool level(walk_t *w, unsigned high, int u, int o)
 	if ((w->fell == NEVER) == high)
 		return false;
 	dot = dot_at(u, o);
-	clock = ppu_clock_of(dot);
+	clock = clock_of(dot);
 	if (!high) {
 		w->fell = clock;
 		return false;
@@ -875,7 +882,7 @@ static bool walk_units(walk_t *w, int units, unsigned m)
 	if (b)
 		w->fell = NEVER;
 	else if (m)
-		w->fell = ppu_clock_of(dot_at(w->u - 1, 8 + 8 * (31 - __builtin_clz(m))));
+		w->fell = clock_of(dot_at(w->u - 1, 8 + 8 * (31 - __builtin_clz(m))));
 	return false;
 }
 
@@ -888,7 +895,7 @@ static bool walk(walk_t *w, int u, int o)
 		int units = u - w->u;
 
 		/* the first rise of a whole unit comes 4 to 64 dots behind its beginning */
-		if (w->o || (!w->u && L.skip) || (w->fell != NEVER && ppu_clock_of(dot_at(w->u, O_SPRITE)) - w->fell < 3) ||
+		if (w->o || (!w->u && L.skip) || (w->fell != NEVER && clock_of(dot_at(w->u, O_SPRITE)) - w->fell < 3) ||
 				(w->fell == NEVER) != b) {
 			if (walk_part(w, UNIT))
 				return false;
@@ -935,7 +942,7 @@ static COLD void count_lines(int u, int o)
 	cart_lines(L.lines_seen, to, dot_at(0, 87));
 	L.lines_seen = (int16_t)to;
 	L.irq_known = 0;
-	nes.board.when[0] = ppu_clock_of(dot_at(u, o));		/* it has just read something */
+	nes.board.when[0] = clock_of(dot_at(u, o));		/* it has just read something */
 }
 static void board_to(int u, int o)
 {
@@ -1762,8 +1769,8 @@ static void zero_line(void)					/* what is under way in a line: as picture_done(
 static COLD void replay(int32_t n)
 {
 	int o, u = place(n, &o);
-	ppu_t now;
-	uintptr_t maps[16];
+	static ppu_t now;
+	static uintptr_t maps[16];
 	uint8_t watch = cart.watch;
 	const ppu_t *b = &L.back;
 
@@ -1791,7 +1798,7 @@ static COLD void replay(int32_t n)
 	banks_again(L.back_bank);
 
 	if (L.back_whole) {
-		uint8_t oam[256];
+		static uint8_t oam[256];
 
 		memcpy(oam, P->oam, 256);
 		*P = *b;
@@ -2110,7 +2117,7 @@ static COLD void banks_changed(void)
 		return;
 	}
 	open_unit(L.asked, u, o);
-	if (L.latches || L.next_simple || !keep(ppu_clock_of(L.asked), u, LOG_BANKS, 0)) {
+	if (L.latches || L.next_simple || !keep(clock_of(L.asked), u, LOG_BANKS, 0)) {
 		replay(L.asked);
 		return;
 	}
@@ -2696,7 +2703,7 @@ bool ppu_nmi(int32_t clock)
 		if (P->dots < n && L.phase != LINES)
 			upto(n);
 		if (L.phase == EXACT)
-			return P->nmi >> (ppu_clock_of(P->dots - 1) - clock) & 1;
+			return P->nmi >> (clock_of(P->dots - 1) - clock) & 1;
 	}
 	return clock > L.known ? (P->flags & P->ctrl) >> 7 : P->nmi >> (L.known - clock) & 1;
 }
@@ -2709,7 +2716,7 @@ void ppu_rebase(int32_t clocks)
 	if (L.phase == LINES)					/* never: the picture is over */
 		replay(dots);
 	if (L.phase == IDLE)
-		nmi_to(ppu_clock_of(P->dots - 1));
+		nmi_to(clock_of(P->dots - 1));
 	simple_rebase(clocks);
 	L.known -= clocks;
 	L.fill_from -= dots;
@@ -2727,7 +2734,7 @@ void lines_settle(int32_t clock)			/* for the test: everything in nes.ppu is rig
 	if (L.phase == LINES)
 		replay(n);
 	if (L.phase == IDLE)
-		nmi_to(ppu_clock_of(P->dots - 1));
+		nmi_to(clock_of(P->dots - 1));
 }
 #endif
 
@@ -2750,7 +2757,7 @@ static COLD void find_phase(void)
 	for (unsigned i = 0; i < sizeof(nobody); i++)
 		nobody[i] = (uint8_t)i;
 	L.fill_from = P->dots;
-	L.known = ppu_clock_of(P->dots - 1);
+	L.known = clock_of(P->dots - 1);
 	L.group = L.odds = L.simple = L.map_in_chr = 0;
 	memset(lines_banks, 0, sizeof(lines_banks));
 	be_exact();
@@ -2780,7 +2787,7 @@ void ppu_store(uint8_t *at, uint8_t v)
 /* The line of the interrupt is active, or was it not long ago: does it get active behind from? */
 static COLD int32_t nmi_seen(int32_t from)
 {
-	int32_t last = L.phase == EXACT ? ppu_clock_of(P->dots - 1) : L.known;
+	int32_t last = L.phase == EXACT ? clock_of(P->dots - 1) : L.known;
 
 	for (int32_t c = from > last - 7 ? from : last - 7; c <= last; c++)
 		if ((P->nmi >> (last - c) & 3) == 1)
@@ -2798,15 +2805,15 @@ int32_t ppu_nmi_at(int32_t from)
 	if (!(P->ctrl & 0x80))
 		return NEVER;
 	if (L.phase == LINES)				/* in the next picture; in the pre-render line not yet, as in ppu.c */
-		return dot_of(from + 1) < dot_at(0, O_ZERO) ? NEVER : clock_behind(L.over + flag - 240 * UNIT);
-	return here > flag || (here == flag && P->no_flag) ? NEVER : clock_behind(P->dots + flag - here);
+		return dot_of(from + 1) < dot_at(0, O_ZERO) ? NEVER : clock_at(L.over + flag - 240 * UNIT);
+	return here > flag || (here == flag && P->no_flag) ? NEVER : clock_at(P->dots + flag - here);
 }
 
 int32_t ppu_over_at(void)
 {
 	if (P->over)
 		return 0;
-	return clock_behind(L.phase == LINES ? L.over : dots_until_over());
+	return clock_at(L.phase == LINES ? L.over : dots_until_over());
 }
 
 int32_t ppu_flags_at(int32_t clock)
@@ -2824,7 +2831,7 @@ int32_t ppu_flags_at(int32_t clock)
 	} else {
 		return clock + 1;
 	}
-	dot = clock_behind(dot);
+	dot = clock_at(dot);
 	return dot > clock ? dot : clock + 1;
 }
 

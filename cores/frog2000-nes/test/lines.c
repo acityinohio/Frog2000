@@ -14,7 +14,7 @@
  *   - at the end of each picture the whole block nes, the memory of the cartridge and the lines of the picture that are shown
  *   - ppu_nmi_at(), ppu_over_at(): what ppu.c says.  ppu_irq_at(), ppu_flags_at(): what comes out if ppu.c goes on from there
  *     clock by clock and nobody touches anything.  ppu_flags_at() may be early, and ppu_irq_at() may say that it does not know
- * At the end the ways are counted that lines.c has taken (LINES_COUNT): each of them must have been taken.
+ * At the end the ways are counted that lines.c has taken (LINES_COUNT): each of them must have been taken, if there were 2000 cases.
  *
  * No source of an emulator was read for it.
  */
@@ -35,6 +35,7 @@
 SIDE(ref_)
 extern uint16_t ref_nes_picture[240][256];
 extern uint8_t ref_nes_blind;
+enum { WAYS = 17 };					/* WAY() in lines.c: 0 to 16 */
 extern unsigned lines_ways[64];
 extern const char *lines_way_names[64];
 void lines_settle(int32_t clock);
@@ -317,10 +318,7 @@ static int32_t true_flags(int32_t clock)
 		ref_ppu_to(++c);
 		now = nes.ppu.flags & 0x80;				/* as ppu_read(), but it takes nothing away */
 		for (int32_t n = nes.region == PAL ? (16 * c + nes.ppu.phase) / 5 : 3 * c; nes.ppu.dots <= n;)
-			if (nes.region != PAL)
-				ref_ppu_nmi(c);
-			else
-				ref_ppu_nmi(c);
+			ref_ppu_nmi(c);
 		now |= nes.ppu.flags & 0x60;
 	} while (now == was && c < clock + 120000);
 	back(blind);
@@ -330,6 +328,12 @@ static int32_t true_flags(int32_t clock)
 static bool counts;					/* the board has an interrupt that counts lines */
 static void board_write(uint16_t a, uint8_t v)
 {
+	if (one_in(8)) {					/* as INC does */
+		uint8_t old = (uint8_t)any(256);
+
+		cart_write(a, old, clk);
+		put(BOARD, a, old, clk++);
+	}
 	cart_write(a, v, clk);
 	put(BOARD, a, v, clk++);
 }
@@ -494,6 +498,10 @@ static void something(bool calm)
 {
 	bool blank = nes.ppu.line >= 240 || !nes.ppu.shown;
 
+	if (nes.ppu.line == last_line() && !nes.ppu.shown && one_in(3)) {	/* it begins in the pre-render line */
+		write(1, 0x1e);
+		return;
+	}
 	switch (any(blank ? 18 : 16)) {
 	case 0: case 1:
 		write(0, (uint8_t)(one_in(3) ? any(256) : (nes.ppu.ctrl & 0xfc) | any(4)));
@@ -609,8 +617,13 @@ static void first_time(unsigned pictures)
 			d = gap();
 			if (picture_style && nes.ppu.line < 240 && any(3))
 				d += (int32_t)any(5000);
-			if (clk + d > ref_ppu_over_at())
+			if (clk + d > ref_ppu_over_at()) {
 				d = ref_ppu_over_at() - clk + (one_in(4) ? (int32_t)any(5) : 0);
+				if (one_in(8)) {			/* as if sprites were copied just then */
+					put(NMI_AT, 0, 0, clk - 1)->answer = ref_ppu_nmi_at(clk - 1);
+					d += 520;
+				}
+			}
 			clk += d;
 			if (ref_ppu_over_at() > clk || one_in(5)) {
 				ref_ppu_to(clk);
@@ -868,9 +881,12 @@ int main(int argc, char **argv)
 		nes_rgb[i] = (uint16_t)i;
 	for (case_no = from; case_no < from + cases && faults < 8; case_no++)
 		faults += !one_case();
-	for (unsigned i = 0; i < 64; i++)
+	for (unsigned i = 0; i < 64; i++) {
 		if (lines_way_names[i])
 			printf("%-28s %u\n", lines_way_names[i], lines_ways[i]);
+		else if (i < WAYS && cases >= 2000)
+			faults += !!printf("way %u of lines.c was never taken\n", i);
+	}
 	printf("%u cases, %u faults; interrupts foreseen %u, not known %u; flags foreseen %u, too early %u\n", case_no - from, faults, irqs_known,
 		irqs_unknown, flags_exact, flags_early);
 	return faults != 0;
