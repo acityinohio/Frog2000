@@ -581,6 +581,7 @@ static unsigned stays;	/* and for each part in which it stays where it was in th
 static unsigned at_port = 0x33;
 static int at_again;	/* the port gets another value at this line */
 static unsigned again_v;
+static void (*at_each)(unsigned line);	/* what a program does at each line */
 static unsigned one_picture(const char *what, int at, unsigned v)	/* a port, 2133 mostly, gets v at a line */
 {
 	unsigned lines, laced, n;
@@ -594,6 +595,8 @@ static unsigned one_picture(const char *what, int at, unsigned v)	/* a port, 213
 			poke(at_port, v);
 		if (at_again && sn.v == at_again)
 			poke(at_port, again_v);
+		if (at_each)
+			at_each(sn.v);
 		if (parts >= 0 && sn.v % 40 == 20 && !(stays >> sn.v / 40 & 1))
 			sprite(parts >> sn.v / 40 & 1 ? 40 : 160, sn.v + 4u);
 		line();
@@ -937,6 +940,189 @@ static unsigned mosaics(void)
 	}
 	return wrong;
 }
+/* the second layer of mode 7: sprites of each priority before and behind it, windows, which mostly cut both layers in the same way,
+ * both screens, math */
+static unsigned two_layers_of_mode_7(void)
+{
+	unsigned wrong = 0;
+
+	poke(0x05, 7);
+	poke(0x33, 0x40);
+	for (unsigned i = 0; i < 0x4000; i++)
+		word(i, (byte() & 31) | (i & 64 ? byte() << 8 : (byte() & 0x8f) << 8));
+	for (unsigned i = 0; i < 512; i++)
+		poke(0x22, byte());
+	for (unsigned i = 0; i < 96; i++) {
+		unsigned window = byte() & 15, screens = i & 1 ? 3 : byte() & 3;
+
+		for (unsigned k = 0; i == 90 && k < 0x4000; k++)	/* at last the second layer has no dot of its own */
+			word(k, sn.vram[2 * k] | (sn.vram[2 * k + 1] & 0x7fu) << 8);
+
+		poke(0x00, 15);
+		poke(0x1a, byte() & 0xc3);
+		for (unsigned r = 0x0d; r < 0x21; r++)
+			if (r < 0x0f || r > 0x1a) {
+				poke(r, byte());
+				poke(r, r == 0x1b || r == 0x1e);
+			}
+		poke(0x23, i & 2 ? window * 17 : i & 4 ? byte() : 0);
+		poke(0x25, byte());
+		for (unsigned r = 0x26; r < 0x2c; r++)
+			poke(r, byte());
+		poke(0x2a, i & 8 ? 0 : byte());
+		poke(0x2c, 0x10 | screens);
+		poke(0x2d, i & 16 ? 0x10 | screens : byte() & 0x13);
+		poke(0x2e, i & 2 ? 3 : byte());
+		poke(0x2f, i & 2 ? 3 : byte());
+		poke(0x30, i & 32 ? byte() & 0xf2 : 0);
+		poke(0x31, i & 32 ? (byte() & 0xfc) | (i & 1 ? 3 : byte() & 3) : 0);
+		poke(0x01, 0);
+		poke(0x02, 0);
+		poke(0x03, 0);
+		for (unsigned k = 0; k < 544; k++)	/* some have only one priority, 1 to 3 */
+			poke(0x04, k >= 512 ? 0 : (k & 3) == 1 && k > 160 ? 240 : (k & 3) != 3 ? byte() : i & 64 ? byte() & 0xfe :
+			     (byte() & 0xce) | (1 + i / 2 % 3) << 4);
+		wrong += one_picture("the second layer of mode 7", 0, 0);
+	}
+	/* all dots have the same colour, 21 in the second layer, which lies in front, and only this one changes */
+	for (unsigned i = 0; i < 0x4000; i++)
+		word(i, 0x9500);
+	for (unsigned r = 0x1b; r < 0x21; r++) {
+		poke(r, 0);
+		poke(r, r == 0x1b || r == 0x1e);
+	}
+	poke(0x1a, 0);
+	poke(0x2c, 3);
+	for (unsigned r = 0x2d; r < 0x32; r++)
+		poke(r, 0);
+	for (unsigned i = 0; i < 6; i++) {
+		poke(0x21, 0x15);
+		poke(0x22, i * 40);
+		poke(0x22, i & 1 ? 0x7c : 3);
+		wrong += one_picture("a colour of the second layer of mode 7", 0, 0);
+	}
+	return wrong;
+}
+/* columns with offsets, while the layers move from line to line: in the way of a wave, or BG1 a few dots to and fro */
+static unsigned wave_kind;
+static void a_wave(unsigned line)
+{
+	unsigned v = wave_kind & 7, at = line * 5 & 63;
+
+	at = at < 32 ? at : 63 - at;
+	if (v == 7 && line % 24)		/* now and then */
+		return;
+	if (v == 0 || v == 6 || v == 7) {
+		poke(0x0d, wave_kind >> 3 & 1 ? line & 1 ? 6 : 0 : at);
+		poke(0x0d, 0);
+	}
+	if (v == 1) {
+		poke(0x0e, at >> 2);
+		poke(0x0e, 0);
+	}
+	if (v == 2 || v == 6 || v == 7) {
+		poke(0x0f, at);
+		poke(0x0f, 1);
+		poke(0x10, line & 32 ? at >> 1 : at);
+		poke(0x10, 0);
+	}
+	if (v == 3 || (v == 7 && line & 16)) {	/* the offsets themselves */
+		poke(0x11, line & 0x78);
+		poke(0x11, 0);
+		poke(0x12, line >> 4 << 3);
+		poke(0x12, 0);
+	}
+	if (v == 4)
+		poke(0x26 + (line & 3), at * 4);
+	if (v == 5)
+		poke(0x32, 0xe0 | at);
+}
+static unsigned waves(void)
+{
+	unsigned wrong = 0;
+
+	poke(0x07, 0x40);
+	poke(0x08, 0x44);
+	poke(0x09, 0x48);
+	poke(0x0b, 0x20);
+	for (unsigned i = 0; i < 512; i++)
+		poke(0x22, byte());
+	some_tiles(0, 0x4000);
+	at_each = a_wave;
+	for (unsigned i = 0; i < 128; i++) {
+		wave_kind = i;
+		if (!(i & 15)) {
+			some_map(0x4000, 0x800, i & 16 ? 0xffff : 0x3fff);
+			for (unsigned k = 0; k < 0x400; k++)	/* across and down; BG1, BG2, both or none of them */
+				word(0x4800 + k, i & 32 && k & 32 ? 0 : (i & 64 ? k * 6 & 0x3ff : byte()) | (byte() & 0x60) << 8);
+		}
+		poke(0x00, 15);
+		poke(0x05, (i & 8 ? 4 : 2) | (i % 11 ? 0 : byte() & 0x70));
+		poke(0x06, i % 13 ? 0 : 0x11 + (byte() & 2));
+		poke(0x33, i % 17 ? 0 : 8);
+		for (unsigned r = 0x0d; r < 0x13; r++) {
+			poke(r, byte());
+			poke(r, 0);
+		}
+		for (unsigned r = 0x23; r < 0x2c; r++)
+			poke(r, i % 3 ? 0 : byte());
+		poke(0x2c, i & 4 ? 0x13 : 1 + byte() % 3);
+		poke(0x2d, i & 2 ? 0x13 : 0);
+		poke(0x2e, byte() & 0x13);
+		poke(0x30, i & 2 ? 2 : 0);
+		poke(0x31, i & 2 ? byte() : 0);
+		poke(0x02, 0);
+		poke(0x03, 0);
+		for (unsigned k = 0; k < 544; k++)
+			poke(0x04, k < 512 ? (k & 3) == 1 && k > 40 ? 240 : byte() : 0);
+		wrong += one_picture("a wave", 0, 0);
+	}
+	at_each = NULL;
+	return wrong;
+}
+/* the same with a mosaic, in modes 0 to 4: each line of its blocks can lie a few dots beside the one before, or show other rows or columns */
+static unsigned a_mosaic_that_sways(void)
+{
+	unsigned wrong = 0;
+
+	poke(0x07, 0x41);
+	poke(0x08, 0x46);
+	poke(0x09, 0x48);
+	poke(0x0a, 0x4c);
+	poke(0x0b, 0x20);
+	poke(0x0c, 0);
+	some_map(0x4000, 0x1000, 0xffff);
+	poke(0x30, 0);
+	poke(0x31, 0);
+	poke(0x33, 0);
+	at_each = a_wave;
+	for (unsigned i = 0; i < 160; i++) {
+		unsigned mode = i % 5;
+
+		wave_kind = i / 5;
+		if (!(i & 7))				/* offsets for some columns, and for some of them only in one direction */
+			for (unsigned k = 0; k < 0x400; k++)
+				word(0x4800 + k, byte() & 1 ? 0 : byte() | (byte() & 0xe3) << 8);
+		poke(0x00, 15);
+		poke(0x05, mode | (i % 3 ? 0 : byte() & 0xf0) | (byte() & 8));
+		poke(0x06, (i < 80 ? 1 + i / 20 : byte() & 15) << 4 | (i & 1 ? 15 : byte() & 15));
+		for (unsigned r = 0x0d; r < 0x15; r++) {
+			poke(r, byte());
+			poke(r, byte() & 3);
+		}
+		for (unsigned r = 0x23; r < 0x2c; r++)
+			poke(r, i & 8 ? byte() : 0);
+		poke(0x2c, i & 2 ? 0x1f : byte() & 0x1f);
+		poke(0x2d, i & 4 ? byte() & 0x1f : 0);
+		poke(0x2e, byte() & 0x1f);
+		poke(0x30, i & 4 ? 2 : 0);
+		poke(0x31, i & 4 ? byte() : 0);
+		wrong += one_picture("a mosaic that sways", 0, 0);
+	}
+	at_each = NULL;
+	poke(0x06, 0);
+	return wrong;
+}
 /* a mosaic of 4 lines, and in the middle of one block of it BG3 scrolls, which says how far each column is off */
 static unsigned a_mosaic_and_offsets(void)
 {
@@ -978,6 +1164,35 @@ static unsigned a_mosaic_of_one_dot(void)
 	for (unsigned i = 0; i < 512; i++)
 		poke(0x22, i);
 	return one_picture("a mosaic of one dot", 0, 0);
+}
+/* a mosaic that begins with the last line of the picture, so it has only this one; the tiles change, and the map */
+static void at_the_end(unsigned line) { poke(0x06, line == 224 ? 0x31 : 0); }
+static unsigned a_mosaic_in_the_last_line(void)
+{
+	unsigned wrong = 0;
+
+	poke(0x00, 15);
+	poke(0x05, 1);
+	poke(0x07, 0x10);
+	poke(0x0b, 0);
+	poke(0x0d, 0);
+	poke(0x0d, 0);
+	poke(0x0e, 0);
+	poke(0x0e, 0);
+	poke(0x2c, 1);
+	for (unsigned i = 0; i < 0x400; i++)
+		word(0x1000 + i, i & 1);
+	for (unsigned i = 0; i < 512; i++)
+		poke(0x22, i * 37);
+	at_each = at_the_end;
+	for (unsigned i = 0; i < 8; i++) {
+		word(i & 1 ? 0x10 : 0, i * 0x0101u + 0x8080u);	/* the line of a tile that is seen there */
+		if (i > 4)
+			word(0x1000 + 28 * 32 + i, i & 3);
+		wrong += one_picture("a mosaic in the last line", 0, 0);
+	}
+	at_each = NULL;
+	return wrong;
 }
 /* mode 7: one dot of all has a colour that nothing else has, and only this colour changes; in the end a window makes one edge black */
 static unsigned a_colour_of_mode_7(void)
@@ -1119,6 +1334,14 @@ int main(int argc, char **argv)
 	wrong += mosaics();
 	again();
 	wrong += a_mosaic_of_one_dot();
+	again();
+	wrong += a_mosaic_in_the_last_line();
+	again();
+	wrong += two_layers_of_mode_7();
+	again();
+	wrong += waves();
+	again();
+	wrong += a_mosaic_that_sways();
 	again();
 	wrong += a_colour_of_mode_7();
 	again();

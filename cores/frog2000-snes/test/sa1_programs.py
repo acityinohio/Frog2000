@@ -17,6 +17,8 @@ rnd = random.Random(int(sys.argv[1]))
 last = random.Random("last " + sys.argv[1])
 more = random.Random("more " + sys.argv[1]) # apart from it: what came later leaves the rest of a program as it was
 joy = random.Random("joy " + sys.argv[1])
+torn = random.Random("torn " + sys.argv[1])
+tears = torn.random() < .2              # the chip hardly does anything but change four bytes, which HDMA or DMA takes as colours
 pick, some = rnd.choice, rnd.randint
 
 class Code:
@@ -74,6 +76,7 @@ high = rnd.random() < .5                # its program runs in bank C0
 c = Code(0x8000)
 subs = []
 ram = pick((3, 5, 7, 7, 7, 0))         # BW-RAM: 8, 32, 128 KiB, or none
+if tears: ram = ram or 7
 twin = rnd.random() < .3                # its program is in both megabytes, with other numbers, and the console moves them
 other = []                              # where those numbers are
 
@@ -306,7 +309,13 @@ kinds = [own_wait, own_loop, own_memory, own_math, own_rom, own_switch, own_mess
 pieces = often + kinds + [k for k in rnd.sample(kinds, 3) for _ in range(20)] + [own_twin] * 25 * twin       # three kinds come often in this one
 converts = more.random() < .25          # the chip waits for tiles, and the console copies them, most of the time
 pieces += [own_answer] * 30 * converts
-for _ in range(some(25, 60)):
+if tears:
+    c.width(1, 1); c.a24(0xaf, 0x6010)
+    for _ in range(40):
+        for i in range(4): c(0x1a); c.a24(0x8f, 0x6010 + i)
+        c(0x69, torn.randint(0, 255))
+        if torn.random() < .2: own_note(c)
+for _ in range(0 if tears else some(25, 60)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); own_note(c)
 c.width(1, 1); c.put(0x2209, 0x80 | way); c.put(0x222a, 0xff); c.put(0x2227, 0x80)
@@ -325,6 +334,14 @@ colours = more.random() < .5            # HDMA takes a colour in each line, some
 alone = colours and more.random() < .6  # and mostly no interrupt of the chip can end a wait
 talks = more.random() < .6              # the sound processor has a program, else its ports stay as they are
 bank = more.choice((0, 0, 0x7e))         # only WRAM, or all that is in bank 00
+crowd, at_end, calls, copies = (), False, False, False
+if tears:
+    colours, bank = torn.random() < .8, 0
+    crowd = torn.choice(((), (0, 2, 3, 5), (0, 2, 3, 5, 6, 7))) if colours else ()      # these channels have HDMA, too, so that a line of it takes long
+    at_end = torn.random() < .5         # and an interrupt comes in one line, here:
+    place = 285 if crowd or torn.random() < .3 else torn.randint(40, 335)
+    copies = not colours or torn.random() < .3          # and the console copies them all the time
+    calls = torn.random() < .4          # or it allows and forbids the chip's interrupts, which so has a next moment and then none
 def note(c):
     c(0x08); m, x = c.m, c.x
     c.width(0, 0); c(0xda, 0x48); c.a24(0xaf, WHERE); c(0xaa, 0x68); c.a24(0x9f, 0x7e0000 + NOTES)
@@ -444,14 +461,24 @@ if stripes:
     for i, v in enumerate((0, 0x80, 0, 0xfa, 0)): c.put(0x4330 + i, v)
 if colours:
     for i, v in ((0, 0x40), (1, 0x22), (2, 0), (3, 0xfc), (4, 0), (7, bank)): c.put(0x4340 + i, v)
-if stripes or colours: c.put(0x420c, 8 * stripes + 16 * colours)
+for ch in crowd:
+    for i, v in ((0, 0x44), (1, 0x26), (2, 0xe8), (3, 0xfb), (4, 0), (7, 0x7e)): c.put(0x4300 + ch * 16 + i, v)
+if at_end:
+    for i, v in ((0x4207, place & 255), (0x4208, place >> 8), (0x4209, 215), (0x420a, 0), (0x4200, reads := reads | 0x30)): c.put(i, v)
+if stripes or colours: c.put(0x420c, 8 * stripes | 16 * colours | sum(1 << ch for ch in crowd))
 c(0x58)
 if fast: c(0x5c, len(c.b) + 4, 0x80 + (len(c.b) + 4 >> 8), 0x80)
 c.label('again')
 pieces = [ask] * 9 + [hand] * 3 + [poke] * 7 + [many] * 4 + [tick] * 9 + [copy] * 2 + [tiles] * 3 + [shift] * 8 * twin
 pieces += [ask_both] * 5 + [ask_blank] * 3 + [move] * 3
 pieces += [k for k in rnd.sample([ask, hand, poke, many, tick, copy, tiles], 2) for _ in range(12)] + [tiles] * 25 * converts
-for _ in range(some(25, 70)):
+for _ in range(40 * (copies + calls)):
+    if calls: c.put(0x2201, 0xa0); c(*[0xea] * torn.randint(0, 3)); c.put(0x2201, 0); c(*[0xea] * torn.randint(0, 3))
+    if copies:
+        c.put(0x2201, 0)
+        for i, v in enumerate((0, 0x22, torn.randint(0, 16), 0x60, 0, 40, 0)): c.put(0x4310 + i, v)
+        c.put(0x2121, 0); c.put(0x420b, 2)
+for _ in range(0 if copies or calls else some(25, 70)):
     if rnd.random() < .5: c.width(some(0, 1), some(0, 1))
     pick(pieces)(c); note(c)
     if joy.random() < .08: while_read(c); note(c)
@@ -476,7 +503,7 @@ def nmi(k):
         for i, v in enumerate((0x50, 0, 0)): k(0xa9, v); k.a24(0x8f, 0x2181 + i)
     k(0xc2, 0x20, 0x68, 0x40)
 def irq(k):                             # it notes the line in which it came
-    k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x2300); k.a24(0x8f, SHOWN + 2); k(0xa9, 0xa0); k.a24(0x8f, 0x2202)
+    k(0xc2, 0x30, 0x48, 0xe2, 0x20); k.a24(0xaf, 0x4211) if at_end else None; k.a24(0xaf, 0x2300); k.a24(0x8f, SHOWN + 2); k(0xa9, 0xa0); k.a24(0x8f, 0x2202)
     for a in (0x213f, 0x2137, 0x213d): k.a24(0xaf, a)
     k.a24(0x6f, SHOWN + 3); k.a24(0x8f, SHOWN + 3); seen(k); k(0xc2, 0x20, 0x68, 0x40)
 
@@ -491,8 +518,10 @@ table, lines = b'', 0
 while lines < 240:
     n = more.randint(4, 40)
     where = more.choice((0x40, 0x40, 0x40, 0x3000 + PROGRESS, 0x3000 + HASH, 0x6010)) if lines else 0x40
+    if tears: n, where = 4, 0x6010
     table += bytes((0x80 | n, where & 255, where >> 8)); lines += n
 rom[0x7c00:0x7c01 + len(table)] = table + b'\0'
+if crowd: rom[0x7be8:0x7bf3] = bytes((0xff, 0, 0x20, 0xff, 0, 0x22, 0, 0, 0, 0, 0))
 rom[0x7fb0:0x8000] = bytes(0x50)
 rom[0x7fc0:0x7fd5] = b'RANDOM SA-1 PROGRAM  '
 rom[0x7fd5:0x7fe0] = bytes([0x23, 0x35, 11, ram, 1, 0, 0, 255, 255, 0, 0])
