@@ -323,10 +323,10 @@ checksum only (`rom=`). Over 256 KiB the file becomes `frog2000-log.old.txt` at 
 | `S`, `H`, `H2` | pause, quit | sound: `repairs`, `gaps50` (gaps over 50 ms), `gap_ms`, `sv=` (automatic saves), driver counters |
 | `display` | pause, quit | screen mode, period, `commits`, `late`, `skips`, `over`, `work_p50/95/99_us`, `ge=` (engine faults), `follow=` and its counters |
 | `V` | when state pictures were written | written and failed, time |
+| `N` | a core does not take a game | its reason (`says=`); the menu only shows its own short message |
 
 Lines of one game count upwards: take the last one, never the sum. Logs of release 1.0 and before have two more for Super NES games:
-`R`, how many frames were slow and why, and `superfx`. Only the core of that time (7.1) wrote them. When a core refuses a game and says why, its words are in a line
-`player core says="..."`; the menu only shows its own message.
+`R`, how many frames were slow and why, and `superfx`. Only the core of that time (7.1) wrote them.
 
 ### 6.6 Battery saves
 

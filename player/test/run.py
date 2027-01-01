@@ -2981,7 +2981,7 @@ def t_pad6(core, ck):
 
 def t_refused(core, ck):
     """A game that the core does not take: the player ends with the status for "Could not load this game", writes the core's
-    reason into the log and no file to the card."""
+    reason into the log on the card and no save."""
     if core != "genesis":
         return
     md = load_module("pr_carts", "tools/pr-carts.py").md()
@@ -2990,11 +2990,18 @@ def t_refused(core, ck):
         rom = RES + "/refused.bin"
         with open(rom, "wb") as f:
             f.write(md[:at] + text + md[at + len(text):])
-        r = run_player(core, "refused-" + name, rom=rom, stop=100)
+        reset_fixture()
+        os.makedirs(SD + "/system")     # the log's directory
+        r = run_player(core, "refused-" + name, rom=rom, stop=100, keep_sd=True)
         says = marks_like(r, "player core says=")
         ck.ok(r.rc == 2 and len(says) == 1 and why in says[0] and marks_like(r, "player exit status=2 reason=load"),
-              "%s: exits 2, the log has the core's reason" % name, (r.rc, says, r.marks[-2:]))
-        ck.ok(not os.path.exists(SD + "/save"), "%s: nothing is written" % name)
+              "%s: exits 2 after the core's reason" % name, (r.rc, says, r.marks[-2:]))
+        ck.ok(not os.path.exists(SD + "/save"), "%s: no save is written" % name)
+        log = SD + "/system/frog2000-log.txt"
+        said = [x for x in open(log).read().splitlines() if x.startswith("N v=1 ")] if os.path.exists(log) else []
+        ck.ok(len(said) == 1 and re.match(r'N v=1 up=\d+ core=genesis rom=%08x says="[^"]*%s[^"]*"$'
+                                          % (zlib.crc32(open(rom, "rb").read()), re.escape(why)), said[0]),
+              "%s: the log on the card has the reason" % name, said)
 
 
 def t_pce(core, ck):

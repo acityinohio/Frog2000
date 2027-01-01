@@ -75,7 +75,7 @@
 #                     each (run.py tone, quicknes and gambatte)
 #   m106, m107        the saves of the first card's Super NES core, see the
 #                     comments at each (run.py firstcard, snes)
-#   m108, m109        the pad with six buttons and the core's reason for not
+#   m108..m110        the pad with six buttons and the core's reason for not
 #                     taking a game, see the comments at each (run.py pad6 and
 #                     refused, genesis)
 set -u
@@ -705,6 +705,10 @@ runq m108-three-buttons genesis pad6
 # m109: nobody hears why the core does not take a game.
 mutate m109-no-reason player.c '		if (!loading_game || !message || !message->msg)' '		if (1 || !message || !message->msg)'
 runq m109-no-reason genesis refused
+
+# m110: the core's reason is a mark for the tests only, the log on the card does not have it.
+mutate m110-no-log player.c '		log_refused(rom_crc);' ''
+runq m110-no-log genesis refused
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]
