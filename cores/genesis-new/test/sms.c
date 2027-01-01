@@ -957,13 +957,24 @@ static void frames(void)
 	md.vdp.line = 5000;
 	vdp4_loaded();
 	check("a spoiled state", md.vdp.lines << 16 | md.vdp.line, 192 << 16);
-	md.vdp.lines = 240;
-	md.vdp.line = 312;
-	vdp4_loaded();
-	check("a good one", md.vdp.lines << 16 | md.vdp.line, 240 << 16 | 312);
-	md.vdp.line = 313;
-	vdp4_loaded();
-	check("one line too many", md.vdp.lines << 16 | md.vdp.line, 240 << 16);
+	for (unsigned i = 0; i < 9; i++) {
+		static const struct { uint16_t lines, line; uint8_t event; uint16_t next, now, good; } t[9] = {
+			{ 240, 312, 0, 3420, 3419, 1 }, { 240, 313, 0, 3420, 0, 0 },	/* one line too many */
+			{ 192, 191, 1, 240, 239, 1 }, { 192, 192, 1, 240, 0, 0 },	/* it is not shown */
+			{ 192, 20, 2, 240, 0, 0 },					/* nothing that can happen */
+			{ 192, 20, 1, 3420, 0, 0 }, { 192, 20, 0, 240, 0, 0 },		/* at another time than it can */
+			{ 192, 20, 1, 240, 240, 0 }, { 192, 20, 0, 3420, 3420, 0 }	/* or it should have been already */
+		};
+
+		md.vdp.lines = (uint8_t)t[i].lines;
+		md.vdp.line = t[i].line;
+		md.vdp.event = t[i].event;
+		md.vdp.line_at = md.clock - t[i].now;
+		md.vdp.next = md.vdp.line_at + t[i].next;
+		vdp4_loaded();
+		check("a good state, or one line too many, or a time that cannot be", md.vdp.line << 8 | md.vdp.event,
+		      t[i].good ? t[i].line << 8 | t[i].event : 1);
+	}
 	for (unsigned i = 0; i < 4; i++) {	/* a picture would end after many seconds */
 		*(i == 0 ? &md.vdp.next : i == 1 ? &md.vdp.line_at : &md.clock) += i == 3 ? 3u << 30 : 1u << 30;
 		vdp4_loaded();
@@ -1083,7 +1094,8 @@ static void same(unsigned machine)
 				set(chance(11), chance(256));
 			else if (what < 12)
 				control(chance(256), chance(256));
-			if (way == 3 && i % 100 == 0) {		/* a state is a copy */
+			if (way == 3 && i % 100 == 0) {		/* a state is a copy, taken when all are at one clock */
+				go(clock);
 				look();
 				memcpy(&away, &md, sizeof(md));
 				memset(&md, 0xaa, sizeof(md));

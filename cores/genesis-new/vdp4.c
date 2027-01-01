@@ -302,14 +302,16 @@ void vdp4_power(void)
 }
 
 /* nothing is kept outside of md but by the painter; but a state that somebody spoiled must not lead out of the picture,
- * nor to a next line that is minutes away */
+ * nor to a next line that is minutes away or lies behind us: then a picture begins */
 void vdp4_loaded(void)
 {
 	const vdp_t *v = &md.vdp;
+	const unsigned start = v->event == AT_START, next = start ? MCLK_LINE : LEFT_EDGE;
 
 	if (v->lines != 224 && v->lines != 240)
 		md.vdp.lines = 192;
-	if (v->line >= all_lines() || v->next - v->line_at > MCLK_LINE || md.clock - v->line_at > 1u << 24)
+	if (v->event > AT_LEFT_EDGE || v->line >= (start ? all_lines() : v->lines) || v->next - v->line_at != next ||
+	    md.clock - v->line_at >= next)
 		line_0();
 	PICTURE(painter4_loaded());
 }
