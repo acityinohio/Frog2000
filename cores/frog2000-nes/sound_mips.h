@@ -61,15 +61,22 @@
 #define E_FIRST			352
 #define E_EVEN			356
 #define E_START			360
-#define E_BOTH_STARTS		364
-#define E_BEFORE		368
-#define E_OLD			376
-#define E_HEARD			378
-#define E_DRY			372
+#define E_BEFORE		364
+#define E_OLD			372
+#define E_HEARD			374
+#define E_DRY			368
 #define E_NOISE_LOG		196
-#define E_PULSE_CURVE		380
-#define E_OTHER_CURVE		444
-#define E_ONES			572
+#define E_NEXT			696
+#define E_EARLY_FLAG		708
+#define E_CLEAR			712
+#define E_TAKE			716
+#define E_BIT			720
+#define E_THE_LIST		756
+#define E_LIST_END		700
+#define E_RIGHT			728
+#define E_PULSE_CURVE		376
+#define E_OTHER_CURVE		440
+#define E_ONES			568
 
 #define A_NOW			24
 #define A_PERIOD		36
@@ -85,6 +92,8 @@
 #define A_SEQ_MODE		73
 #define A_SEQ_RESET		76
 #define A_SEQ_AGAIN		80
+#define A_DMC_WHEN		100
+#define A_DMC_UNTIL		104
 #define A_ODD			-444
 
 #define E_LONG			32

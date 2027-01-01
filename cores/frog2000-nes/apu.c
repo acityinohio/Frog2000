@@ -156,7 +156,7 @@ static void lengths_count(apu_t *a)
 			a->length[i]--;
 }
 
-static __attribute__((unused)) void half(void)			/* and this one */
+static __attribute__((unused)) void half(void)			/* this one, too */
 {
 	apu_t *a = &nes.apu;
 
@@ -644,7 +644,7 @@ static int32_t irq_at(const apu_t *a)
 	return at;
 }
 
-static void rebase(int32_t clocks)
+static __attribute__((unused)) void rebase(int32_t clocks)	/* this one, too */
 {
 	apu_t *a = &nes.apu;
 

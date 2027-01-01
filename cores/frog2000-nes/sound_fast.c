@@ -89,9 +89,8 @@ static struct ears {
 	unsigned *sounds;			/* nes_sounds, nes_sound */
 	int16_t (*first)[2];
 	uint32_t even;				/* window_at of from, times 2; only the last 6 bits count */
-	int16_t *start;				/* of the buffer in use */
-	uintptr_t both_starts;			/* this one and that of the other, added up */
-	const int16_t *before;			/* the end of the one before it, or NULL: then all windows before start are */
+	int16_t *start;				/* of the buffer */
+	const int16_t *before;			/* the end of those that were in it before, or NULL: then all were */
 	int16_t *dry;				/* windows that do not have the chip yet */
 	int16_t old;				/* like this one */
 	uint8_t heard;				/* a chip in the cartridge gave something but 0 */
@@ -100,7 +99,7 @@ static struct ears {
 	uint8_t ones[128];			/* bits that are 1 */
 	struct early e;
 	/* not for assembly */
-	int16_t v[2][ROOM];
+	int16_t v[ROOM];			/* the buffer */
 } h;
 
 #ifdef SOUND_ASM
@@ -117,16 +116,19 @@ PLACE(filter, E_FILTER); PLACE(later, E_LATER); PLACE(from, E_FROM); PLACE(to, E
 PLACE(apu, E_APU); PLACE(list, E_LIST); PLACE(turn, E_TURN); PLACE(turns, E_TURNS); PLACE(lengths, E_LENGTHS);
 PLACE(era, E_ERA); PLACE(due, E_DUE); PLACE(period, E_PERIOD); PLACE(key, E_KEY); PLACE(mixed, E_MIXED);
 PLACE(over_c, E_OVER_C); PLACE(rare, E_RARE); PLACE(tell, E_TELL); PLACE(sounds, E_SOUNDS); PLACE(first, E_FIRST);
-PLACE(even, E_EVEN); PLACE(start, E_START); PLACE(both_starts, E_BOTH_STARTS); PLACE(before, E_BEFORE);
+PLACE(even, E_EVEN); PLACE(start, E_START); PLACE(before, E_BEFORE);
 PLACE(old, E_OLD); PLACE(heard, E_HEARD); PLACE(dry, E_DRY); PLACE(noise_log, E_NOISE_LOG);
+PLACE(e.next, E_NEXT); PLACE(e.flag, E_EARLY_FLAG); PLACE(e.clear, E_CLEAR); PLACE(e.take, E_TAKE); PLACE(e.bit, E_BIT);
+PLACE(e.list, E_THE_LIST); PLACE(e.end, E_LIST_END); PLACE(e.frame_right, E_RIGHT);
 PLACE(pulse_curve, E_PULSE_CURVE); PLACE(other_curve, E_OTHER_CURVE); PLACE(ones, E_ONES);
 #undef PLACE
 #define PLACE(name, n) _Static_assert(offsetof(apu_t, name) == (n), "sound_mips.h is wrong")
 PLACE(now, A_NOW); PLACE(period, A_PERIOD); PLACE(step, A_STEP); PLACE(length, A_LENGTH); PLACE(volume, A_VOLUME);
 PLACE(divider, A_DIVIDER); PLACE(start, A_START); PLACE(sweep, A_SWEEP); PLACE(sweep_new, A_SWEEP_NEW);
 PLACE(seq_from, A_SEQ_FROM); PLACE(seq_step, A_SEQ_STEP); PLACE(seq_mode, A_SEQ_MODE); PLACE(seq_reset, A_SEQ_RESET);
-PLACE(seq_again, A_SEQ_AGAIN);
+PLACE(seq_again, A_SEQ_AGAIN); PLACE(dmc_when, A_DMC_WHEN); PLACE(dmc_until, A_DMC_UNTIL);
 #undef PLACE
+_Static_assert(offsetof(struct ears, e.ahead_right) == E_RIGHT + 1 && E_RIGHT % 2 == 0, "one sh for both");
 _Static_assert((int)offsetof(nes_t, cpu.odd) - (int)offsetof(nes_t, apu) == A_ODD, "sound_mips.h is wrong");
 _Static_assert(E_LONG == LONG && E_CLOCK == WINDOWS && E_LEVEL_SAMPLES == LEVEL_SAMPLES && E_LEVEL_NOISE == LEVEL_NOISE &&
 	       E_LOUD == LOUD && E_FADE == FADE && E_BASS == BASS && E_SPLIT_PULSES == SPLIT_PULSES &&
@@ -140,7 +142,7 @@ static uint8_t levels[64];
 
 /* ================================================================ what a program can notice: at once */
 
-static void finish(int32_t clock);
+static uint32_t finish(int32_t clock, int32_t off);
 static void chip_to(int32_t clock);
 
 static void plan(void)
@@ -318,7 +320,7 @@ int32_t apu_irq_at(void) { return h.e.flag; }
 static SELDOM void no_more_room(int32_t clock)
 {
 	apu_to(clock);
-	finish(clock);
+	finish(clock, 0);
 }
 
 static OFTEN void note(unsigned reg, uint8_t v, int32_t clock)
@@ -487,11 +489,9 @@ static void sound_flush(void)			/* the buffer is full */
 {
 	pairs();
 	h.before = h.from;
-	h.start = (int16_t *)(h.both_starts - (uintptr_t)h.start);
 	h.start[0] = *h.from;
 	h.out = h.dry = h.start + (h.out - h.from);
 	h.from = h.start;
-	h.limit = h.start + FULL;
 }
 
 static void sound_still(int32_t v, uint32_t k)	/* the next k windows are all v, LONG of them or more, and there is no chip */
@@ -774,11 +774,15 @@ static void noise_now(void)
 		return;
 	}
 	k = timer_now(NOISE);
-	if (h.tap == 6)
+	if (h.tap == 6) {
 		k %= 93;
-	else
+	} else if (k >= 120) {			/* 15 steps give the same as none and one do together, so 120: none and eight, */
+		k %= 32767;
+		for (; k >= 3840; k -= 3840)	/* and these: none, one and four */
+			s ^= ring(s, 1, 1) ^ ring(s, 4, 1);
 		for (; k >= 120; k -= 120)
 			s ^= ring(s, 8, 1);
+	}
 	for (; k > 9; k -= 9)
 		s = ring(s, 9, h.tap);
 	h.noise = ring(s, k, h.tap);
@@ -927,12 +931,16 @@ static void samples_level(uint8_t v)		/* 4011 */
 	h.volume = v;
 }
 
+static void tell_others(void)			/* assembly does the pulses itself */
+{
+	triangle_set();
+	noise_set();
+}
 static void tell(void)
 {
 	pulse_set(PULSE1);
 	pulse_set(PULSE2);
-	triangle_set();
-	noise_set();
+	tell_others();
 }
 
 /* ---------------------------------------------------------------- through the picture */
@@ -965,7 +973,7 @@ static void rare(uint32_t what)			/* assembly does the others, and has done all 
 {
 	late_write(what, nes.apu.length, nes.apu.now - 1);
 }
-void sound_late(struct ears *, int32_t clock);
+uint32_t sound_late(struct ears *, int32_t clock, int32_t off);
 #else
 static void shift(void)				/* times count from the beginning of the window under way again */
 {
@@ -979,7 +987,8 @@ static void shift(void)				/* times count from the beginning of the window under
 	h.stepped = FAR;
 }
 
-static void sound_late(struct ears *unused, int32_t clock)
+/* All that is in the list, and the sound up to this clock; then all times count from the clock off on.  Gives era */
+static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 {
 	apu_t *a = &nes.apu;
 	int16_t (*begin)[2] = nes_sound + nes_sounds;
@@ -1014,32 +1023,48 @@ static void sound_late(struct ears *unused, int32_t clock)
 	nes_sounds = (unsigned)(h.to - nes_sound);
 	if (nes_sounds > SOUND_MOST)			/* nobody took them: what does not fit any more is lost */
 		nes_sounds = SOUND_MOST;
+	rebase(off);
+	h.e.next -= off;
+	if (h.e.clear != NEVER)
+		h.e.clear -= off;
+	if (h.e.flag != NEVER)
+		h.e.flag -= off;
+	h.e.bit -= off;
+	h.e.take -= off;
+	h.list = h.e.end = h.e.list;
+	h.e.frame_right = h.e.ahead_right = false;
+	return h.era += (uint32_t)off;
 }
 #endif
 
-static SELDOM void finish_otherwise(int32_t clock)
+static SELDOM uint32_t finish_otherwise(int32_t clock, int32_t off)
 {
+	const uint32_t *list = h.list;
+	uint32_t era;
+
 	if (h.e.chip) {
 		chip_to(clock);
+		chip.now -= off;
 		h.dry = h.out;
 	}
-	while (clock - nes.apu.now > MOST_AT_ONCE)
-		sound_late(&h, nes.apu.now + MOST_AT_ONCE);
-	sound_late(&h, clock);
+	while (clock - nes.apu.now > MOST_AT_ONCE) {
+		sound_late(&h, nes.apu.now + MOST_AT_ONCE, 0);
+		while ((int32_t)(*list >> 13) < nes.apu.now)
+			list++;
+		h.list = list;
+	}
+	era = sound_late(&h, clock, off);
 	chip.windows = chip.at = 0;
 	h.heard = false;
+	return era;
 }
 
-/* All that is in the list, and the sound up to this clock */
-static void finish(int32_t clock)
+static uint32_t finish(int32_t clock, int32_t off)
 {
 	*h.e.end = ~0u;
-	if (h.e.chip || clock - nes.apu.now > MOST_AT_ONCE)
-		finish_otherwise(clock);
-	else
-		sound_late(&h, clock);
-	h.list = h.e.end = h.e.list;
-	h.e.frame_right = h.e.ahead_right = false;
+	if (h.e.chip || clock > MOST_AT_ONCE)
+		return finish_otherwise(clock, off);
+	return sound_late(&h, clock, off);
 }
 
 static SELDOM void era_ends(void);
@@ -1048,18 +1073,7 @@ void apu_rebase(int32_t clocks)
 {
 	if (clocks > h.e.next)
 		seen_to(clocks);
-	finish(clocks);
-	rebase(clocks);
-	h.e.next -= clocks;
-	if (h.e.clear != NEVER)
-		h.e.clear -= clocks;
-	if (h.e.flag != NEVER)
-		h.e.flag -= clocks;
-	h.e.bit -= clocks;
-	h.e.take -= clocks;
-	chip.now -= clocks;
-	h.era += (uint32_t)clocks;
-	if (h.era > ERA)
+	if (finish(clocks, clocks) > ERA)
 		era_ends();
 }
 
@@ -1131,7 +1145,7 @@ void apu_loaded(void)
 	h.lengths = lengths;
 #ifdef SOUND_ASM
 	h.rare = rare;
-	h.tell = tell;
+	h.tell = tell_others;
 #endif
 	for (unsigned i = 0; i < 128; i++)
 		h.ones[i] = (uint8_t)__builtin_popcount(i);
@@ -1141,7 +1155,6 @@ void apu_loaded(void)
 	h.over_c = sound_over;
 	h.sounds = &nes_sounds;
 	h.first = nes_sound;
-	h.both_starts = (uintptr_t)h.v[0] + (uintptr_t)h.v[1];
 	h.rate = (uint32_t)clock_rate();
 	h.most = h.rate / WINDOWS + 1;
 	h.less = h.most * WINDOWS - h.rate;
@@ -1151,8 +1164,9 @@ void apu_loaded(void)
 	h.windows = (uint32_t)((1ull << 52) / h.rate + 1);
 	h.last = h.rate - 1;
 	/* the last windows, and the filter once more over those that it still needs */
-	h.start = h.v[0];
-	h.out = h.dry = h.start + 32;
+	h.start = h.v;
+	h.limit = h.start + FULL;
+	h.out = h.dry = h.limit;
 	for (unsigned i = 1; i <= 32; i++)
 		h.out[-(int)i] = a->window[(a->window_at - i) & 31];
 	h.from = h.out - odd - 18;

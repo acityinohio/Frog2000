@@ -86,7 +86,8 @@
 #define LINK		92		/* for filter */
 #define EARS		96
 #define LEFT		100		/* windows */
-#define FRAME		104
+#define OFF		104		/* clocks: the picture is so long, if it is over */
+#define FRAME		112
 
 /* to = the curve at from, with a straight line between two of its points; from is lost */
 .macro	curve	to, from, table, t1, t2
@@ -118,6 +119,7 @@ sound_late:
 	sw	$30, SAVED + 32(sp)
 	sw	$31, SAVED + 36(sp)
 	sw	$5, CLOCK(sp)
+	sw	$6, OFF(sp)
 	sw	$0, DIRTY(sp)
 	lw	v0, E_SOUNDS($4)
 	lw	v1, E_FIRST($4)
@@ -610,26 +612,21 @@ none:	move	done, v0			/* the timer still counts a longer period */
 #undef whole
 #undef usual
 
-	/* ---- the buffer is full: the filter, and then the other buffer */
+	/* ---- the buffer is full: the filter, and then from the beginning */
 full:	sw	x, SAVED_X(sp)
 	bal	keep
 	sw	out, E_OUT(ears)
 	bal	filter
 	nop
 	lw	v1, E_FROM(ears)
-	lw	v0, E_START(ears)
-	lw	at, E_BOTH_STARTS(ears)
 	lw	out, E_OUT(ears)
-	subu	at, at, v0
 	lhu	v0, 0(v1)			/* perhaps a window without a partner */
+	lw	at, E_START(ears)
 	sw	v1, E_BEFORE(ears)
 	subu	out, out, v1
 	sh	v0, 0(at)
 	addu	out, out, at
-	sw	at, E_START(ears)
 	sw	at, E_FROM(ears)
-	addiu	at, at, 2 * E_FULL_WINDOWS
-	sw	at, E_LIMIT(ears)
 	sw	out, E_DRY(ears)
 	b	back
 	sw	out, E_OUT(ears)
@@ -1215,6 +1212,7 @@ pulse_now:
 	nop
 
 #define to	$6
+#define off	$6
 	/* ---- all is done up to CLOCK.  Times count from the beginning of the window under way again: shift() */
 finished:
 	addiu	v0, last, 1
@@ -1254,6 +1252,58 @@ finished:
 	movz	at, v1, v0
 	lw	v0, E_SOUNDS(ears)
 	sw	at, 0(v0)
+	/* rebase(), and the same for the other half: all times count from the end of the picture.  The list is empty */
+	lw	off, OFF(sp)
+	lw	apu, E_APU(ears)
+	lw	t2, CLOCK(sp)
+	lw	t3, A_SEQ_FROM(apu)
+	lw	t4, A_SEQ_RESET(apu)
+	subu	t2, t2, off
+	subu	t3, t3, off
+	srl	at, t4, 28			/* NEVER? */
+	subu	v0, t4, off
+	movz	t4, v0, at
+	sw	t2, A_NOW(apu)
+	sw	t3, A_SEQ_FROM(apu)
+	sw	t4, A_SEQ_RESET(apu)
+	lw	t2, A_DMC_WHEN(apu)
+	lw	t3, A_DMC_UNTIL(apu)
+	subu	v0, t2, off
+	slt	at, v0, $0
+	movn	v0, $0, at
+	srl	at, t2, 28
+	movz	t2, v0, at
+	subu	t3, t3, off
+	slt	at, t3, $0
+	movn	t3, $0, at
+	sw	t2, A_DMC_WHEN(apu)
+	sw	t3, A_DMC_UNTIL(apu)
+	lw	t2, E_NEXT(ears)
+	lw	t3, E_EARLY_FLAG(ears)
+	lw	t4, E_CLEAR(ears)
+	subu	t2, t2, off
+	subu	v0, t3, off
+	srl	at, t3, 28
+	movz	t3, v0, at
+	subu	v0, t4, off
+	srl	at, t4, 28
+	movz	t4, v0, at
+	sw	t2, E_NEXT(ears)
+	sw	t3, E_EARLY_FLAG(ears)
+	sw	t4, E_CLEAR(ears)
+	lw	t2, E_TAKE(ears)
+	lw	t3, E_BIT(ears)
+	lw	v0, E_ERA(ears)
+	subu	t2, t2, off
+	subu	t3, t3, off
+	addu	v0, v0, off
+	sw	t2, E_TAKE(ears)
+	sw	t3, E_BIT(ears)
+	sw	v0, E_ERA(ears)
+	addiu	at, ears, E_THE_LIST
+	sw	at, E_LIST(ears)
+	sw	at, E_LIST_END(ears)
+	sh	$0, E_RIGHT(ears)
 leaves:	lw	$16, SAVED(sp)
 	lw	$17, SAVED + 4(sp)
 	lw	$18, SAVED + 8(sp)
