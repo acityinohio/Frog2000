@@ -1321,7 +1321,8 @@ const board_kind_t cart_common[] = {
 	{ .mapper = 119, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
 		.irq_at = mmc3_irq_at, .look = mmc3_look, .watch = WATCH_A12, .chr_ram = 0x2000 },
 	{ .mapper = 5, .power = mmc5_power, .maps = mmc5_maps, .write = mmc5_write, .read = mmc5_read, .to = mmc5_to,
-		.irq_at = mmc5_irq_at, .look = mmc5_look, .sound = mmc5_sound, .watch = WATCH_ALL, .prg_ram = 0x10000,
+		.irq_at = mmc5_irq_at, .look = mmc5_look, .sound = mmc5_sound, .sound_rests = mmc5_sound_rests,
+		.watch = WATCH_ALL, .prg_ram = 0x10000,
 		.reset = mmc5_reset },
 	{ .mapper = 7, .maps = axrom_maps, .write = axrom_write },
 	{ .mapper = 9, .power = mmc2_power, .maps = mmc2_maps, .write = mmc2_write, .look = mmc2_look,
@@ -1693,3 +1694,4 @@ uint8_t cart_look(uint16_t a, unsigned kind_of, int32_t dot)
 void cart_look_write(uint16_t a, uint8_t v, int32_t dot) { (void)a, (void)v, (void)dot; }	/* nobody is there */
 
 int32_t cart_sound(unsigned clocks) { return kind->sound ? kind->sound(clocks) : 0; }
+bool cart_sound_rests(void) { return kind->sound_rests && kind->sound_rests(); }

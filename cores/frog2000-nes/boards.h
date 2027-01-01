@@ -24,6 +24,7 @@ typedef struct {
 	int32_t (*irq_at)(void);		/* with to() */
 	uint8_t (*look)(uint16_t a, unsigned kind, int32_t dot);	/* with watch; the answer is the byte */
 	int32_t (*sound)(unsigned clocks);	/* or NULL */
+	bool (*sound_rests)(void);		/* cart_sound_rests(); or NULL: it never says so */
 	uint8_t watch;				/* WATCH_... */
 	uint8_t conflicts;			/* cart.conflicts, if the file (NES 2.0 submapper) does not say it */
 	uint32_t prg_ram;			/* how much of it there is if the file does not say it (old files): 0 for 8 KiB.
@@ -78,6 +79,7 @@ int32_t vrc6_sound(unsigned clocks);
 void mmc5_sound_write(unsigned reg, uint8_t v);	/* 5000 + reg, 0-21 */
 uint8_t mmc5_sound_read(unsigned reg);
 int32_t mmc5_sound(unsigned clocks);
+bool mmc5_sound_rests(void);
 void mmc5_sound_seen(uint8_t v);		/* the processor has read v from 8000-BFFF; called if 5010 bit 0 is set (S4) */
 bool mmc5_sound_irq(void);			/* is its /IRQ low?  cart.c joins it with that of the lines, in nes.board.irq */
 void sunsoft5b_write(unsigned reg, uint8_t v);	/* 0: C000, 1: E000 */

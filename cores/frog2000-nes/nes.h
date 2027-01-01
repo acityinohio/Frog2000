@@ -256,6 +256,7 @@ void cart_look_write(uint16_t a, uint8_t v, int32_t dot);	/* 2007 writes, if car
 /* Its sound chip runs for so many clocks; the answer is the sum of its level in each of them.  One pulse channel of the
  * console at full volume has the level 1000, see apu.c */
 int32_t cart_sound(unsigned clocks);
+bool cart_sound_rests(void);			/* it will give 0 until the next write, for any number of clocks at once and quickly */
 
 /* ---------------------------------------------------------------- the picture chip (ppu.c) */
 

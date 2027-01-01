@@ -1,6 +1,19 @@
 /* SPDX-License-Identifier: MIT
  *
  * sound_fast.c: the fast sound part (../sound_fast.c) and the simple one (../apu.c) side by side, on work that chance makes.
+ * sound_fast.sh builds it, for this computer and for the processor of the console, and says what of the code was run.
+ *
+ * A case is a life of up to 6 pictures, now and then of 90, in one of the three regions, with a chip in the cartridge or
+ * without, from power on or from any state that apu_fits() lets through.  Each picture is work of one style: music, all
+ * registers by chance, levels written one after the other, samples, writes just beside the signals of the frame counter
+ * and of the DMA unit, very short periods, or nothing.  The DMA unit and the processor are played here by the rules of
+ * nes.h.
+ * Compared are: whatever a program can see, at each clock at which it looks (4015, both interrupts, when and what the DMA
+ * unit is to bring, and when the next ones will come), all samples, and in two thirds of the pictures the whole nes.apu
+ * as it is saved, after which one in four goes on from the saved state.  In the others nobody saves, which must make no
+ * difference.
+ *
+ *   sound_fast [CASES [SEED]]	SEED: of the first case, hexadecimal; WRONG says which case it was
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +39,8 @@ static bool one_in(unsigned n) { return !roll(n); }
 
 /* a chip in the cartridge: each clock has another level */
 static uint32_t chip_at[2];
-static int chip_loud;
+static int chip_loud;				/* 0: it rests */
+bool cart_sound_rests(void) { return !chip_loud; }
 static int32_t chip_level(uint32_t c) { return chip_loud * (int32_t)((c * 2654435761u >> 16 & 1023) + (c >> 9 & 1 ? 1000 : -1000)); }
 static int32_t chip_sum(unsigned who, unsigned clocks)
 {
@@ -193,6 +207,10 @@ static void picture(unsigned style, int32_t length, bool quiet)
 	while (clk < length) {
 		unsigned n = 1 + roll(style == MUSIC ? 5 : 3);
 
+		if (cart.sound && one_in(10)) {		/* the program writes to the chip, which is right up to this clock */
+			both_to(clk);
+			chip_loud = one_in(2) ? 0 : 1 + (int)roll(30);
+		}
 		switch (style) {
 		case IDLE:
 			clk += 1 + (int32_t)roll((unsigned)length);
@@ -263,6 +281,7 @@ static void picture(unsigned style, int32_t length, bool quiet)
 	if (!one_in(3)) {				/* it must make no difference whether somebody saves */
 		apu_saving();
 		same_state(clk);
+		same("a state that fits", apu_fits(&nes.apu), 1, clk);
 		saved++;
 		if (one_in(4))
 			apu_loaded();
@@ -275,9 +294,71 @@ static void picture(unsigned style, int32_t length, bool quiet)
 			bad("sample", nes_sound[i][0], simple_nes_sound[i], (int32_t)i);
 			break;
 		}
-	if (!quiet || one_in(2))
+	if (!quiet || one_in(2))			/* else nobody takes them */
 		nes_sounds = simple_nes_sounds = 0;
 	pictures++;
+}
+
+/* any state that could be loaded: each byte by chance, but so that most of them fit */
+static int32_t near_to(int32_t most) { return one_in(4) ? most : one_in(4) ? 0 : (int32_t)roll((unsigned)most + 1); }
+static void any_state(void)
+{
+	apu_t *a = &nes.apu;
+	int32_t rate = clock_rate(), clocks;
+
+	do {
+		for (unsigned i = 0; i < sizeof(*a); i++)
+			((uint8_t *)a)[i] = (uint8_t)roll(256);
+		a->now = 0;
+		for (unsigned i = 0; i < 4; i++) {
+			a->timer[i] = (uint16_t)(1 + roll(one_in(2) ? 30 : i == TRIANGLE ? 2048 : 4096));
+			a->length[i] = (uint8_t)(one_in(3) ? 0 : roll(256));
+			a->volume[i] &= 15;
+			a->divider[i] &= 15;
+			a->start[i] = (uint8_t)roll(2);
+		}
+		if (one_in(3))
+			R[0x0a] = (uint8_t)roll(40), R[0x0b] = 0;
+		for (unsigned i = 0; i < 2; i++) {
+			a->period[i] = (uint16_t)(one_in(3) ? roll(20) : roll(0x800));
+			a->step[i] &= 7;
+			a->sweep[i] &= 7;
+			a->sweep_new[i] = (uint8_t)roll(2);
+		}
+		a->step[TRIANGLE] &= 31;
+		a->noise = (uint16_t)(1 + roll(0x7fff));
+		a->seq_mode &= 0x80;
+		a->seq_step = (uint8_t)roll(5);
+		a->seq_from = (a->seq_step ? -1 - turns[nes.region == PAL][a->seq_mode != 0][a->seq_step - 1].at : 1) - (int32_t)roll(
+			one_in(2) ? 7460 : 8);		/* behind its last turn, and not yet behind the next one */
+		a->seq_irq = (uint8_t)roll(2);
+		a->dmc_irq = (uint8_t)roll(2);
+		a->seq_reset = one_in(3) ? 1 + (int32_t)roll(7) : NEVER;
+		a->seq_again = a->seq_reset != NEVER && one_in(2);
+		a->seq_clear = one_in(4);
+		a->dmc_left &= 0xfff;
+		a->dmc_timer = (uint16_t)(1 + roll(429));
+		a->dmc_level &= 127;
+		a->dmc_bits = (uint8_t)(1 + roll(8));
+		a->dmc_silent = (uint8_t)roll(2);
+		a->dmc_want = (uint8_t)(one_in(2) ? 0 : roll(4));
+		a->dmc_full = (uint8_t)(a->dmc_want ? 0 : roll(2));
+		a->dmc_when = a->dmc_want ? (int32_t)roll(8) : NEVER;
+		a->dmc_until = (int32_t)roll(8);
+		a->phase = (int32_t)roll((unsigned)rate);
+		clocks = a->phase / WINDOWS;
+		memset(a->sum, 0, sizeof(a->sum));
+		a->sum[SUM_PULSES] = near_to(30 * clocks);
+		a->sum[SUM_OTHERS] = near_to(63902 * clocks);
+		if (cart.sound)
+			a->sum[SUM_CARTRIDGE] = (int32_t)roll(1 << 20) - (1 << 19);
+		a->filter[0] = ((int32_t)roll(190001) - 95000) * (1 << 13);
+		a->filter[1] = ((int32_t)roll(190001) - 95000) * (1 << 14);
+		a->window_at &= 31;
+		if (one_in(2))					/* as it is in most games */
+			for (unsigned i = 0; i < 32; i++)
+				a->window[i] = (int16_t)(a->window[i] & 0x3fff);
+	} while (!simple_apu_fits(a));
 }
 
 static void begin(unsigned region, unsigned odd)
@@ -290,27 +371,41 @@ static void begin(unsigned region, unsigned odd)
 	simple_nes = nes;
 	cart.sound = one_in(4);
 	chip_loud = one_in(3) ? 0 : 1 + (int)roll(30);
+	doing = "after power on";
 	apu_power();
 	simple_apu_power();
 	apu_saving();
 	same_state(0);
+	if (one_in(3)) {
+		doing = "after a state was loaded";
+		any_state();
+		simple_nes.apu = nes.apu;
+		apu_loaded();
+		if (one_in(2)) {
+			apu_saving();
+			same_state(0);
+		}
+		same_seen(0);
+	}
 }
 
 static void one_case(uint32_t seed)
 {
-	unsigned style, n = 1 + roll(6);
+	static const int32_t lengths_[3] = { 29780, 33247, 35464 };
+	bool is_long;
+	unsigned style, n;
 
 	dice = case_dice = seed;
 	roll(1);
+	is_long = one_in(100);
+	n = 1 + roll(is_long ? 90 : 6);
 	begin(one_in(3) ? 1 + roll(2) : 0, roll(2));
-	doing = "after power on";
 	while (n-- && !wrong) {
-		static const int32_t lengths_[3] = { 29780, 33247, 35464 };
-
-		style = roll(STYLES);
+		style = is_long && !one_in(4) ? IDLE : roll(STYLES);
 		doing = styles[style];
-		picture(style, one_in(6) ? 1 + (int32_t)roll(one_in(2) ? 60 : 30000) : lengths_[nes.region] + (int32_t)roll(3), one_in(8));
-		if (one_in(8)) {
+		picture(style, one_in(is_long ? 30 : 6) ? 1 + (int32_t)roll(one_in(2) ? 60 : one_in(4) ? 55000 : 30000) :
+			lengths_[nes.region] + (int32_t)roll(3), one_in(8));
+		if (one_in(is_long ? 30 : 8)) {
 			apu_reset();
 			simple_apu_reset();
 			if (one_in(2)) {

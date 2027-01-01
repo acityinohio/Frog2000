@@ -736,7 +736,7 @@ bool apu_fits(const apu_t *a)
 
 	fits = fits && a->step[0] < 8 && a->step[1] < 8 && a->step[2] < 32 && a->period[0] < 0x800 && a->period[1] < 0x800;
 	fits = fits && v[0] < 16 && v[1] < 16 && v[2] < 128 && v[3] < 16 && a->noise && a->noise < 0x8000;
-	fits = fits && a->dmc_level < 128 && a->dmc_bits >= 1 && a->dmc_bits <= 8 && a->dmc_timer;
+	fits = fits && a->dmc_level < 128 && a->dmc_bits >= 1 && a->dmc_bits <= 8 && a->dmc_timer && a->dmc_timer <= 429;
 	fits = fits && a->dmc_want < 4 && a->dmc_until >= 0 && a->dmc_until < 8 &&
 	       (a->dmc_want ? a->dmc_when >= 0 && a->dmc_when < 8 : a->dmc_when == NEVER);
 	fits = fits && (a->seq_mode & 0x7f) == 0 && a->seq_step < 5 && a->seq_from > -50000 && a->seq_from < 8 &&
@@ -744,8 +744,9 @@ bool apu_fits(const apu_t *a)
 	/* its last turn is over, and the next one is not */
 	fits = fits && -a->seq_from <= turns[nes.region == PAL][a->seq_mode != 0][a->seq_step].at &&
 	       (!a->seq_step || -a->seq_from > turns[nes.region == PAL][a->seq_mode != 0][a->seq_step - 1].at);
+	/* no timer counts longer than its longest period; power on gives the one of the samples a clock more */
 	for (unsigned i = 0; i < 4; i++)
-		fits = fits && a->timer[i];
+		fits = fits && a->timer[i] && a->timer[i] <= (i < 2 ? 2 * 0x800 : i == TRIANGLE ? 0x800 : 4068);
 	fits = fits && a->sum[SUM_PULSES] >= 0 && a->sum[SUM_PULSES] <= 2 * 15 * clocks && a->sum[SUM_OTHERS] >= 0 &&
 	       a->sum[SUM_OTHERS] <= (15 * LEVEL_TRIANGLE + 15 * LEVEL_NOISE + 127 * LEVEL_SAMPLES) * clocks;
 	fits = fits && !a->sum[2] && !a->sum[3] && !a->sum[4];

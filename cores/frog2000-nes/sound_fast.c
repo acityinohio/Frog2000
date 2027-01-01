@@ -409,11 +409,18 @@ static struct {
 	int32_t now, sum;
 	uint32_t phase;
 	unsigned windows, at;
-	int32_t level[2 * SOUND_MOST + 64];
+	int32_t level[2 * SOUND_MOST + 64];	/* of each window since the list was empty; 0 behind the last */
 } chip;
 
 static void chip_to(int32_t clock)
 {
+	if (!chip.sum && clock - chip.now > 100 && clock - chip.now < 60000 && cart_sound_rests()) {
+		cart_sound((unsigned)(clock - chip.now));
+		chip.phase += (uint32_t)(clock - chip.now) * WINDOWS;
+		chip.windows += chip.phase / h.rate;
+		chip.phase %= h.rate;
+		chip.now = clock;
+	}
 	while (chip.now < clock) {
 		uint32_t n = (h.rate - chip.phase + WINDOWS - 1) / WINDOWS;
 
@@ -1054,6 +1061,8 @@ static SELDOM uint32_t finish_otherwise(int32_t clock, int32_t off)
 		h.list = list;
 	}
 	era = sound_late(&h, clock, off);
+	if (h.heard)
+		memset(chip.level, 0, chip.windows * sizeof(*chip.level));
 	chip.windows = chip.at = 0;
 	h.heard = false;
 	return era;
@@ -1220,5 +1229,6 @@ void apu_loaded(void)
 	chip.sum = a->sum[SUM_CARTRIDGE];
 	chip.phase = (uint32_t)a->phase;
 	chip.windows = chip.at = 0;
+	memset(chip.level, 0, sizeof(chip.level));
 	plan();
 }
