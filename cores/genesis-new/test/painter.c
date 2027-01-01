@@ -5,11 +5,12 @@
  * changes, most stays as it is.  picture.c draws each line at once from a machine of its own (yard); the painter is
  * told of each line and, before it happens, of each change, as vdp.c does it.  When the picture is over both must show
  * the same, also where nothing was drawn now, and have found the same about the sprites, and nothing else of the
- * machine may have changed.  Between the lines somebody asks for the flags of the sprites, there are pictures that
- * nobody sees, some have another width or something else from a line on that goes up and down, states come in the
- * middle of one, and some go on over the end of the picture, as a long DMA does: the first lines of the next one are
- * there before anybody asks for this one.  2,000 stories if not given, from number FIRST (1) on.  Returns 1 if anything
- * is wrong.
+ * machine may have changed.  In some stories something changes in each line, always of the same kind or of all kinds in
+ * turn, or all colours are the same one for a while.  Between the lines somebody asks for the flags of the sprites,
+ * there are pictures that nobody sees, some have another width or something else from a line on that goes up and down,
+ * states come in the middle of one, and some go on over the end of the picture, as a long DMA does: the first lines of
+ * the next one are there before anybody asks for this one.  2,000 stories if not given, from number FIRST (1) on.
+ * Returns 1 if anything is wrong.
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -DFAST_PICTURE -o painter painter.c ../painter.c
  *
@@ -113,6 +114,10 @@ static struct {
 	unsigned split;				/* not 0: from this line on something is another, in each picture */
 	unsigned split_what, split_to[2];
 	unsigned still;				/* next to nothing happens between two pictures: 2: only to sprites */
+	unsigned each;				/* not 0: something of this kind changes in each line */
+	unsigned dma;				/* a DMA that goes on in each line has come so far */
+	unsigned one_colour;			/* in some pictures all colours are the same one, */
+	unsigned one_from, one_to;		/* from a line on, up to another one */
 } is;
 
 static unsigned pattern_word(unsigned way)
@@ -193,6 +198,9 @@ static void random_story(void)
 	is.still = below(3) ? 0 : 1 + below(2);
 	if (is.still)
 		is.scroll_way = ONE_OF(0, 1, 2, 4), is.changes = below(3) ? 0 : 1 + below(3);
+	is.each = below(5) ? 0 : 1 + below(10);
+	is.dma = word();
+	is.one_colour = !below(10);
 	is.narrow = !below(12);
 	is.split = below(5) ? 0 : 1 + below(220);
 	is.split_what = below(8);
@@ -356,6 +364,52 @@ static void split(unsigned part)
 	}
 }
 
+/* Something in each line.  What it touches is shown a little above, in this line or below it, or in all lines */
+static void change_each(unsigned y)
+{
+	const unsigned way = is.each < 9 ? is.each : 1 + below(8), near = y + below(40), which = below(2);
+	unsigned n = 1 + below(4), at = place_shown(which, near > 15 ? near - 15 : 0) & 0x7fff;
+	uint16_t to[40];
+
+	switch (way) {
+	case 1: set_word(((md.vram[at] & 0x7ffu) << 4) + below(16), word()); break;
+	case 2: set_word(at, below(2) ? random_name() : md.vram[at] ^ 1); break;
+	case 3: set_vscroll(below(8) ? which : below(40), below(3) ? md.vdp.vsram[which] + 1u : word()); break;
+	case 4:							/* a pattern of a sprite */
+		at = sprites_at() + 4 * below(80) + 2;
+		set_word(((md.vram[at & 0x7fff] & 0x7ffu) << 4) + below(256), word());
+		break;
+	case 5:
+		for (at = word(); n--; at++)
+			set_colour(at & 63, word());
+		break;
+	case 6: set_register(ONE_OF(0, 2, 3, 4, 5, 7, 16, 17), is.split_to[y & 1]); break;
+	case 7:							/* a DMA, often of what is there */
+		n = below(4) ? 9 : 1 + below(40);
+		for (unsigned i = 0; i < n; i++)
+			to[i] = (uint16_t)(below(2) ? md.vram[(is.dma + i) & 0x7fff] :
+					   is.each == 7 ? random_name() : word());
+		if (below(2))
+			set_words(is.dma, n, to);
+		else
+			for (unsigned i = 0; i < n; i++)
+				set_word(is.dma + i, to[i]);
+		is.dma += n;
+		if (!below(100))
+			is.dma = below(3) ? table_of(below(3)) + 64 * (y >> 3) : word();
+		break;
+	case 8: random_sprite(below(80), word()); break;
+	}
+}
+/* all colours are the same one, as far as register 0 lets their bits count */
+static void set_one_colour(void)
+{
+	const unsigned c = below(2) ? 0 : word(), more = md.vdp.reg[0] & 4 ? 0 : 0xccc;
+
+	for (unsigned i = 0; i < 64; i++)
+		set_colour(i, c ^ (word() & more));
+}
+
 static uint16_t drawn[LINES_MOST];	/* of each line: so many dots are the same in both pictures */
 
 /* what vdp.c does at the left edge of a line */
@@ -454,6 +508,13 @@ static int some_lines(uint32_t number, unsigned n, unsigned from, unsigned end, 
 			set_register(12, md.vdp.reg[12] | 1);
 		if (is.colour)
 			set_colour(is.colour, y << 4);
+		if (is.one_colour && y == is.one_from)
+			set_one_colour();
+		if (is.one_colour && y == is.one_to)
+			for (unsigned k = below(2) ? 1 : 16, i = word(); k--; i++)
+				set_colour(i & 63, word());
+		if (is.each)
+			change_each(y);
 		if (is.moving && y) {
 			is.line = y, is.near = 60;
 			random_sprite(y % 80, y % 80 + 1);
@@ -547,6 +608,8 @@ static int story(uint32_t number)
 	for (unsigned n = 0; n < pictures; n++) {
 		unsigned from = there, end = is.lines, wide = 0, changes = below(3) ? is.changes : 0;
 
+		is.one_from = below(4) ? 0 : below(400);
+		is.one_to = is.one_from + below(400);
 		there = 0;
 		if (!from && !below(16))
 			from = new_state();

@@ -7,9 +7,15 @@
  * When.  picture_line() only notes that a line is due, with its horizontal scroll.  vdp.c says what changes before it
  * does.  While lines wait this goes into a log: the line, what it is, what it was.  When the picture is over paint()
  * goes back in time to its first line, by swapping what is in the log with the machine, and comes forward again.  On
- * the way back it finds out in which lines something changes that is not VRAM, and for each 32 bytes of VRAM when they
- * change next.  So it paints many lines at once, segment(), up to the first one that needs something that has changed
- * by then.  Mostly this is the whole picture.
+ * the way back it finds out in which lines something changes that is not VRAM.  All lines between two of these are
+ * painted at once: segment().  Mostly this is the whole picture.
+ *
+ * VRAM that changes while lines wait is mostly for another picture, or for lines further below.  early() asks planes
+ * and sprites from which line on they need each 32 bytes of it, and lets all changes happen at once that come before
+ * somebody needs what was there.  The cells that do change while they are seen are left to slow().
+ *
+ * Lines without a display show one colour, and so do all if the 64 colours are the same, as when a game loads or is
+ * about to fade in.  What changes in VRAM meanwhile does not even go into the log.
  *
  * What the sprites do to each other, md.vdp.over, hit and masked, somebody may ask for at any time.  scan() goes
  * through the list once for all lines to come: it counts sprites and cells.  Only lines with too many, or with one that
@@ -25,9 +31,11 @@
  *
  * With shadow and highlight (11.6) p.bright and p.dark say for each line and 8 dots if they lie in the shadow.  Cells
  * are drawn with one of two tables, or in two parts.  So are sprites where all is alike; else put_column() finds out
- * what is below them.  Pairs of cells with a vertical scroll of their own (8.7) go another way, paint_all_pairs():
- * plane over plane, without a look at what is hidden.  What is too rare or too mixed for all this slow() paints at the
- * end, 8 dots at a time, from what lies over each other there.
+ * what is below them, or slow() if nearly each line has a scroll of its own.
+ *
+ * Pairs of cells with a vertical scroll of their own (8.7) go another way, paint_all_pairs(): plane over plane, without
+ * a look at what is hidden.  What is too rare or too mixed for all this slow() paints at the end, line by line and 8
+ * dots at a time, from what lies over each other there.
  *
  * What was shown last is not painted again.  p.need has a bit for each 8 dots of each line.  They are painted if the
  * line has another scroll or other registers than it had in the last picture, if a cell in them has another name,
@@ -46,22 +54,24 @@ typedef uint64_t cells_t;		/* a bit for each cell or 8 dots of a line, the left 
 #define ALL (~0ull)
 
 enum { WIDE = sizeof(*md_picture) / 2 };
-enum { CHECKS = 256, CHANGES = 1024, ITEMS = 512, STRIPS = LINES_MOST + 32, STATES = 40 };
+enum { CHECKS = 256, CHANGES = 1024, WORDS = 2048, ITEMS = 512, STRIPS = LINES_MOST + 32, STATES = 40 };
 enum { NORMAL, SHADOW, HIGHLIGHT, SPRITE_SHADOW, LIGHTS };	/* SPRITE_SHADOW: colour 14 does not become dark */
 enum { USED_UP = 1, DARK = 2 };		/* md.vdp.masked */
 
 /* ---------------------------------------------------------------- what is noted */
 
-/* something that changed while lines wait: from this line on.  Who goes back and forth in time swaps it */
+/* Something that changed while lines wait, from this line on: up to 16 words behind each other, if of VRAM then in the
+ * same 32 bytes.  Who goes back and forth in time swaps them */
 typedef struct {
 	uint8_t line, next;		/* VRAM: next is the next line at which these 32 bytes change, or NEVER */
-	uint16_t what, value;
+	uint8_t n, early;		/* so many words; VRAM has them already, before their line */
+	uint16_t what, at;		/* the first one, and where its value is in p.word[] */
 } change_t;
 enum { NEVER = 255 };
 #ifndef TURNS
 #define TURNS 0xf0000000u		/* p.turn begins anew after so many, which takes weeks.  The test does not wait */
 #endif
-enum { REG = 0x8000, CRAM = 0x8100, VSRAM = 0x8200 };	/* below: a word of VRAM */
+enum { REG = 0x8000, CRAM = 0x8100, VSRAM = 0x8200, NOTHING = 0x8300 };	/* below: a word of VRAM */
 
 /* a sprite of the list, in some lines */
 typedef struct {
@@ -86,6 +96,10 @@ enum {
 #define NO_SPRITES(cells, sprites) ((TOO_WIDE - 1 - (cells)) | (OVER / A_SPRITE - 1 - (sprites)) * A_SPRITE)
 
 enum { LEFT_PAIR = 1, ALL_PAIRS };	/* p.columns */
+
+/* The vertical scroll of A, and above it that of B, in the lines before end, from where the one before this ends.  The
+ * last one has no end */
+typedef struct { uint32_t scroll, end; } down_t;
 
 typedef struct {
 	uint8_t y, rows, row, f;	/* so many lines from y on: the cells from their row on, f dots to the right */
@@ -113,7 +127,12 @@ static struct {
 	uint16_t sprites_to;		/* the lines before it have their sprites */
 	uint16_t scan_from;		/* those from this one on have them from the last look at the list */
 	uint16_t ahead;			/* so many lines to come scan() looks at: few, if the list changes in between */
-	uint16_t changes;
+	uint16_t dark_to;		/* the lines from the first one that waits to this one show nothing of VRAM */
+	uint16_t same_from;		/* more than dark_to: it is too late to find out if it is more lines */
+	uint8_t unseen;			/* it is known that so nothing of VRAM is seen */
+	uint32_t goes_on;		/* the line << 16 | the word of VRAM that the last change goes on with, or 0 */
+	uint16_t changes, words;	/* so many are noted */
+	uint16_t gone;			/* go_on() has done the changes before this one */
 	uint16_t items, last_items;	/* and those that the last look at the list found */
 	uint16_t width;			/* of the picture at the first line noted */
 	uint8_t masked, field;		/* md.vdp.masked before the first line; md.vdp.field */
@@ -121,25 +140,30 @@ static struct {
 	uint8_t all_changed;		/* nothing that is known of VRAM counts */
 	uint8_t any_cut, shown_any_cut;	/* cut[] says something */
 	uint8_t any_slow;		/* slow[] is in use */
+	uint8_t many_slow;		/* so much that what lies below should not be painted in vain */
+	uint8_t near;			/* sprites_of_line() knows those of these 8 lines */
 	uint8_t any_other_colour;	/* other_colour[] is in use */
 	uint8_t breaks;			/* all of break_at[] */
 	uint16_t checks;
 	/* for the lines that are painted */
 	uint8_t shading;
 	uint8_t whole;			/* all of them are painted from side to side */
+	uint8_t empty;			/* they show nothing of VRAM, but one colour */
 	uint8_t h40;
 	uint8_t columns;		/* do pairs of cells have their own vertical scroll?  LEFT_PAIR or ALL_PAIRS */
 	uint8_t a_from, a_to;		/* ALL_PAIRS: plane A is in the lines from <= y < to, dots left <= x < right */
 	uint16_t a_left, a_right;
 	uint8_t some_high[3];		/* a strip has cells with priority */
 	uint8_t edge, edge_left;	/* the cell of A that the window covers in part, or 0; A is at the left of it */
-	uint8_t wait_at;		/* from this line on something in VRAM is used that has changed before it */
+	uint8_t looking;		/* planes() only finds out what is needed: early() */
+	uint8_t last_lines;		/* only slow() needs what changes now: changed() hears of it a picture later */
 	uint16_t names_mask;		/* of a name: what chooses the pattern */
 	uint32_t picture, turn;		/* the pictures, and the times that the memories were another, are counted */
 	uint32_t news, news_planes;	/* as uses[]: patterns that changed since the last picture; names have them */
 	uint32_t valid_turn;		/* since then no pattern that names have became one of another kind */
 	uint32_t planes_turn;		/* as it was after the last picture: what was looked at before is not known */
-	uint32_t waiting;		/* as uses[]: patterns that change in a line to come */
+	uint32_t waiting;		/* as uses[]: patterns that change in one of these lines */
+	uint32_t old_colours;		/* a bit for each palette and light whose tables may be of other colours */
 	uint32_t any_line;		/* all of line[] */
 	cells_t cells, groups;		/* a line has these */
 	cells_t part[3];		/* and a strip these of the groups */
@@ -161,18 +185,29 @@ static struct {
 	cells_t dark[LINES_MOST];	/* and those that are */
 	strip_t strip[3][STRIPS];
 	const strip_t *last[3];		/* where cells_at() has looked */
+	const down_t *down;		/* the vertical scroll of the lines that are painted begins with this one */
 	uint8_t under[ITEMS];		/* a sprite without priority under cells with it */
 	state_t state[2][STATES];
 	uint32_t other[64];		/* a bit for each pattern that names have and that became one of another kind */
 	uint32_t new_part[64];		/* a bit for each 32 bytes of VRAM that changed.  Both since the last picture */
 	uint8_t wait[0x800];		/* the next line at which these 32 bytes change, or NEVER */
 	uint8_t wait_after[0x800];	/* and the one after it */
+	uint8_t need_from[0x800];	/* early(): the first line that needs these 32 bytes, or NEVER */
+	uint32_t named[64];		/* a bit for each that are names */
+	uint32_t moves[32];		/* and for each 32 names if they or their patterns change */
 	change_t change[CHANGES];
+	uint16_t word[WORDS];
 	uint16_t check[CHECKS];		/* patterns that names have, and that have changed */
 } p;
 
 static item_t item_room[2][ITEMS];
 static item_t *items = item_room[0], *shown_items = item_room[1];	/* now, and in the last picture */
+
+/* Those of this picture, and of the last one.  If pairs of cells have their own scroll (8.7) p.state[] has all */
+static struct { down_t *first, room[LINES_MOST + 1]; } downs[2];
+#define DOWN downs[!p.shown_state]
+
+static inline uint32_t both_down(void) { return md.vdp.vsram[0] | (uint32_t)md.vdp.vsram[1] << 16; }
 
 struct painter_due painter_due;
 struct md_shown md_shown __attribute__((aligned(16)));
@@ -232,9 +267,19 @@ static unsigned make(unsigned id)
 {
 	uint32_t *to = made[id], first = 0, holes = 0, alike = 1, special = 0;
 	const uint16_t *from = &md.vram[(id & (p.tall ? 0x3ff : 0x7ff)) << (p.tall ? 5 : 4)];
+	const int plain = !p.tall && !(id & 0x1800);	/* it stays where it is */
 	unsigned k;
 
-	for (unsigned i = 0; i < 8; i++) {
+	if (plain) {
+		const uint32_t __attribute__((may_alias)) *w = (const void *)from;
+
+		first = *w;
+		for (unsigned i = 0; i < 8; i++, w++) {
+			alike &= *w == first;
+			holes |= (*w - 0x11111111) & ~*w & 0x88888888;
+			special |= *w & *w << 1 & *w << 2 & 0x88888888;
+		}
+	} else for (unsigned i = 0; i < 8; i++) {
 		unsigned r = p.tall ? 2 * i + (id >> 10 & 1) : i;
 		uint32_t w;
 
@@ -275,7 +320,7 @@ static void other_kind(unsigned id)
 	p.news_planes |= 1u << (n << p.tall >> 6);
 	p.valid_turn = p.turn + 1;
 }
-/* These 32 bytes of VRAM have changed.  When all have been told, say checked() */
+/* These 32 bytes of VRAM have changed, and a new turn will begin.  Who asks for a kind says checked() before */
 static void changed(unsigned part)
 {
 	const unsigned step = p.tall ? 0x400 : 0x800;
@@ -300,6 +345,8 @@ static void changed(unsigned part)
 /* names have these patterns: only if one is of another kind now, the names have to be looked at */
 static void checked(void)
 {
+	if (!p.checks)
+		return;
 	while (p.checks) {
 		const unsigned k = p.check[--p.checks], before = kind[k] & ~(unsigned)TO_CHECK;
 
@@ -308,6 +355,7 @@ static void checked(void)
 		else
 			kind[k] = (uint8_t)before;
 	}
+	p.turn++;
 }
 static inline unsigned is_new(unsigned part) { return p.new_part[part >> 5] >> (part & 31) & 1; }
 /* the patterns and names are as VRAM is now */
@@ -320,7 +368,7 @@ static void take_written(void)
 		memset(kind, 0, sizeof(kind));
 		memset(looked, 0, sizeof(looked));
 		memset(palettes_known, 0, sizeof(palettes_known));
-		p.all_changed = 0;
+		p.all_changed = p.checks = 0;
 		p.shown_to = 0;
 		p.turn++;
 	}
@@ -337,7 +385,6 @@ static void take_written(void)
 			if (w & 1)
 				changed(k);
 	}
-	checked();
 	if (++p.turn >= TURNS) {
 		memset(looked, 0, sizeof(looked));
 		p.valid_turn = p.planes_turn = 0;
@@ -622,8 +669,10 @@ void painter_flags_to(void)
 			if (l & OVER)
 				md.vdp.over = 1;
 			if ((l & MAY_HIT) && !md.vdp.hit) {
-				if (!taken)
+				if (!taken) {
 					take_written();
+					checked();
+				}
 				taken = 1;
 				if (hit(y, l & IS_H40 ? 320 : 256))
 					md.vdp.hit = 1;
@@ -647,18 +696,37 @@ static uint16_t colour(unsigned c, unsigned light, unsigned all)
 		r += 7, g += 7, b += 7;
 	return (uint16_t)(md_rgb[0][r] + md_rgb[1][g] + md_rgb[2][b]);
 }
+/* Nothing of VRAM is seen: the display is off, or all colours are the same one.  So it is in many games while they load
+ * and before they fade in */
+static int nothing_seen(void)
+{
+	const uint16_t *c = md.vdp.cram;
+	const unsigned bits = md.vdp.reg[0] & 4 ? 0xeee : 0x222;
+	unsigned i = md.vdp.reg[1] & 0x40 ? 63 : 0;
+
+	while (i && !((c[i] ^ c[0]) & bits))
+		i--;
+	return !i && !(md.vdp.reg[1] & 0x40 && md.vdp.reg[12] & 8);
+}
+/* words of this palette are others: which tables have to be looked at.  The backdrop is in all */
+static void old_palette(unsigned i)
+{
+	p.old_colours |= (i ^ md.vdp.reg[7]) & 0x30 ? 0x01010101u << (i >> 4) : ~0u;
+}
 /* brings the tables to the colours of this moment.  Dot 0 shows the backdrop */
 static void set_colours(unsigned light)
 {
 	enum { ALL_BITS = 0x1000, KNOWN = 0x2000 };	/* beside the word of CRAM: register 0 lets all bits count */
 	const unsigned more = md.vdp.reg[0] & 4 ? ALL_BITS | KNOWN : KNOWN, back = md.vdp.cram[md.vdp.reg[7] & 0x3f];
+	unsigned old = p.old_colours >> 8 * light & 15;
 
-	for (unsigned k = 0; k < 64; k += 16) {
+	p.old_colours &= ~(15u << 8 * light);
+	for (unsigned k = 0; old; k += 16, old >>= 1) {
 		uint16_t *have = &colours[64 * light + k];
 		uint32_t *to = pairs[light][k >> 4], right[16];
 		unsigned other = 0;
 
-		for (unsigned i = 0; i < 16; i++) {
+		for (unsigned i = 0; (old & 1) && i < 16; i++) {
 			const unsigned w = (i ? md.vdp.cram[k + i] : back) | more;
 
 			if (colours_from[light][k + i] == w)
@@ -688,6 +756,14 @@ static inline void add(cells_t *to, unsigned y, unsigned rows, cells_t groups)
 {
 	while (rows--)
 		to[y++] |= groups;
+}
+
+/* where the 8 dots from x on are */
+static inline cells_t two_groups(int x)
+{
+	const int g = x >> 3;
+
+	return (g >= 0 ? BIT(g) : 0) | ((x & 7) && g >= -1 ? BIT(g + 1) : 0);
 }
 
 /* slow() has to paint these at the end */
@@ -766,13 +842,16 @@ static uint32_t fresh(unsigned c, unsigned other)
 
 	if (p.news) {
 		m = (is_new(2 * c) ? 0xffff0000 : 0) | (is_new(2 * c + 1) ? 0xffff : 0);
-		if (uses[c] & p.news)
-			for (unsigned i = 0; i < 32; i++) {
-				const unsigned n = p.tall ? (names[i] & 0x3ffu) << 1 : names[i] & 0x7ffu;
+		if (uses[c] & p.news) {
+			const uint32_t *bits = p.new_part;
+			uint32_t own = 0;
 
-				if (is_new(n) | (p.tall && is_new(n + 1)))
-					m |= 0x80000000u >> i;
-			}
+			for (const uint16_t *n = names; n < names + 32 && !p.tall; n++)
+				own = own << 1 | (bits[(*n & 0x7ff) >> 5] >> (*n & 31) & 1);
+			for (const uint16_t *n = names; n < names + 32 && p.tall; n++)
+				own = own << 1 | (bits[(*n & 0x3ff) >> 4] >> (2 * *n & 30) & 3 ? 1 : 0);
+			m |= own;
+		}
 	}
 	return other ? m | (of_palettes(c, other) & looks[c].some) : m;
 }
@@ -782,27 +861,73 @@ static inline cells_t view(uint32_t a, uint32_t b, uint32_t c, unsigned left)
 
 	return (cells_t)hi << 32 | lo;
 }
-static unsigned wait_of(unsigned c)
+/* the next line at which the pattern of a name changes, or NEVER */
+static inline unsigned wait_of(unsigned e)
+{
+	const unsigned n = p.tall ? (e & 0x3ff) << 1 : e & 0x7ff, at = p.wait[n];
+
+	return p.tall && p.wait[n + 1] < at ? p.wait[n + 1] : at;
+}
+/* and one of 32 names or of their patterns */
+static unsigned wait_of_names(unsigned c)
 {
 	const uint16_t *names = &md.vram[c << 5];
 	unsigned first = p.wait[2 * c] < p.wait[2 * c + 1] ? p.wait[2 * c] : p.wait[2 * c + 1];
 
 	if (uses[c] & p.waiting)
 		for (unsigned i = 0; i < 32; i++) {
-			unsigned n = p.tall ? (names[i] & 0x3ffu) << 1 : names[i] & 0x7ffu;
+			const unsigned at = wait_of(names[i]);
 
-			if (p.wait[n] < first)
-				first = p.wait[n];
-			if (p.tall && p.wait[n + 1] < first)
-				first = p.wait[n + 1];
+			if (at < first)
+				first = at;
 		}
 	return first;
 }
-static __attribute__((noinline)) unsigned wait_of_these(unsigned a, unsigned b, unsigned c)
+/* those of them that change before the line end */
+static uint32_t changing(unsigned c, unsigned end)
 {
-	const unsigned first = wait_of(a), second = wait_of(b), third = wait_of(c), at = first < second ? first : second;
+	const uint16_t *names = &md.vram[c << 5];
+	uint32_t m = (p.wait[2 * c] < end ? 0xffff0000 : 0) | (p.wait[2 * c + 1] < end ? 0xffff : 0);
 
-	return at < third ? at : third;
+	if (uses[c] & p.waiting)
+		for (unsigned i = 0; i < 32; i++)
+			if (wait_of(names[i]) < end)
+				m |= 0x80000000u >> i;
+	return m;
+}
+/* early(): these 32 bytes, or the pattern of a name, are needed from line y on */
+static inline void need_part(unsigned k, unsigned y)
+{
+	if (y < p.need_from[k])
+		p.need_from[k] = (uint8_t)y;
+}
+static inline void need_pattern(unsigned e, unsigned y)
+{
+	const unsigned n = p.tall ? (e & 0x3ff) << 1 : e & 0x7ff;
+
+	need_part(n, y);
+	if (p.tall)
+		need_part(n + 1, y);
+}
+/* and 32 names with their patterns, if something of them changes */
+static inline void need_names(unsigned c, unsigned y)
+{
+	const uint16_t *names = &md.vram[c << 5];
+	const uint8_t *wait = p.wait;
+	unsigned first = p.wait[2 * c] & p.wait[2 * c + 1];
+
+	if (first == NEVER && !(uses[c] & p.waiting))
+		return;
+	need_part(2 * c, y);
+	need_part(2 * c + 1, y);
+	p.named[c >> 4] |= 3u << (2 * c & 31);
+	for (const uint16_t *n = names; n < names + 32; n++)
+		if (p.tall ? wait_of(*n) != NEVER : wait[*n & 0x7ff] != NEVER) {
+			need_pattern(*n, y);
+			first = 0;
+		}
+	if (first != NEVER)
+		p.moves[c >> 5] |= 1u << (c & 31);
 }
 static unsigned has_other(unsigned c)
 {
@@ -824,14 +949,6 @@ static inline void see(unsigned c)
 		look_at(c);
 	looked[c] = p.turn;
 }
-/* these lines use something that changes in line at */
-static inline void wait(unsigned at, unsigned y, unsigned end)
-{
-	if (at < y)
-		at = y;
-	if (at < end && at < p.wait_at)
-		p.wait_at = (uint8_t)at;
-}
 /* where they have priority it is bright (11.6) */
 static void shade(const strip_t *s, unsigned n)
 {
@@ -842,6 +959,32 @@ static void shade(const strip_t *s, unsigned n)
 		for (unsigned y = s->y; y < s->y + s->rows; y++)
 			p.bright[y] |= bright, p.dark[y] &= dark;
 	}
+}
+
+static unsigned seen[3];	/* which 32 names a strip shows.  Not on the stack: it has little room */
+
+/* the next line at which something in them changes, or NEVER */
+static __attribute__((noinline)) unsigned wait_of_seen(unsigned third)
+{
+	unsigned at = NEVER;
+
+	for (unsigned l = 0; l < 2 + third; l++)
+		if (p.moves[seen[l] >> 5] >> (seen[l] & 31) & 1) {
+			const unsigned first = wait_of_names(seen[l]);
+
+			at = first < at ? first : at;
+		}
+	return at;
+}
+/* Something that a strip shows changes at line at, before it ends.  slow() paints these cells when it is there */
+static __attribute__((noinline)) void mend(const strip_t *s, unsigned at, unsigned third)
+{
+	const unsigned end = s->y + s->rows, left = s->column & 31;
+	const uint32_t a = changing(seen[0], end), b = changing(seen[1], end), c = third ? changing(seen[2], end) : 0;
+
+	if (at < s->y)
+		at = s->y;
+	add_slow(at, end - at, to_groups(view(a, b, c, left) & of_groups(p.part[s->part], s->f), s->f));
 }
 
 static const uint8_t sizes[4] = { 32, 64, 32, 128 };	/* of a plane.  2 is forbidden (8.16) */
@@ -855,21 +998,74 @@ static unsigned scroll_y(unsigned which, int n)
 		return v[which];
 	return n >= 0 ? v[2 * (unsigned)n + which] : p.h40 ? v[38] & v[39] : 0;
 }
-/* The strips of plane A (0), B (1) or the window (2) in some lines, and what is new in them.  The window is a plane
- * that does not move */
-static void strips(unsigned which, unsigned y, unsigned end, unsigned part)
+/* so many lines, up to n, have the same scroll as this one.  which: the bits of it that count */
+static inline unsigned alike(const uint32_t *scroll, unsigned y, unsigned n, uint32_t which)
+{
+	const uint32_t first = scroll[y];
+	unsigned k = 1;
+
+	while (k < n && !((scroll[y + k] ^ first) & which))
+		k++;
+	return k;
+}
+/* where the names of plane A (0), B (1) or the window (2) are, in words, how many dots it is high, less 1, and how it
+ * moves: which bits of a scroll are its own, and the vertical one of the next lines */
+typedef struct { unsigned base, w, mask, shift; uint32_t moves; const down_t *down; } plane_t;
+static inline plane_t plane_of(unsigned which)
 {
 	const uint8_t *r = md.vdp.reg;
-	const unsigned base = which == 1 ? (r[4] & 7u) << 12 : !which ? (r[2] & 0x38u) << 9 :
-			      (r[3] & (p.h40 ? 0x3cu : 0x3eu)) << 9;			/* in words */
-	const unsigned w = which < 2 ? sizes[r[16] & 3] : p.h40 ? 64 : 32;
-	const unsigned down = ((which < 2 ? sizes[r[16] >> 4 & 3] : 32u) << (3 + p.tall)) - 1;
-	const unsigned scroll = (which < 2 ? scroll_y(which, 0) : 0) + (p.tall ? p.field : 0);
-	const unsigned shift = which == 1 ? 16 : 0, moves = which < 2 ? 0xffff : 0;
+
+	if (which == 2)				/* it does not move */
+		return (plane_t){ (r[3] & (p.h40 ? 0x3cu : 0x3eu)) << 9, p.h40 ? 64 : 32,
+				  (32u << (3 + p.tall)) - 1, 0, 0, p.down };
+	return (plane_t){ which ? (r[4] & 7u) << 12 : (r[2] & 0x38u) << 9, sizes[r[16] & 3],
+			  ((unsigned)sizes[r[16] >> 4 & 3] << (3 + p.tall)) - 1, which ? 16 : 0,
+			  which ? 0xffff0000 : 0xffff, p.down };
+}
+/* The row of a plane that is seen in line y.  In the next ones, up to *k of them, there are the rows below it in the
+ * same cells: *k becomes how many.  Who asks goes from the top to the bottom */
+static inline unsigned row_of(plane_t *q, unsigned y, unsigned *k)
+{
+	const down_t *d = q->down;
+	unsigned v;
+
+	while (d->end <= y || (d->end < y + *k && !((d[0].scroll ^ d[1].scroll) & q->moves)))
+		d++;
+	q->down = d;
+	v = ((y << p.tall) + ((d->scroll & q->moves) >> q->shift) + (p.tall ? p.field : 0)) & q->mask;
+	if (*k > d->end - y)
+		*k = d->end - y;
+	if (*k > 8 - (v >> p.tall & 7))
+		*k = 8 - (v >> p.tall & 7);
+	return v;
+}
+/* early(): all names that it may show in some lines, by whole rows of the table */
+static void need_rows(unsigned which, unsigned y, unsigned end)
+{
+	plane_t q = plane_of(which);
+	unsigned before = ~0u;
+
+	for (unsigned v, k; y < end; y += k) {
+		k = 8;
+		v = row_of(&q, y, &k) >> (3 + p.tall);
+		for (unsigned c = 0; v != before && c < q.w / 32; c++) {
+			const unsigned these = (q.base + (v * q.w & 0xfff)) / 32 + c;
+
+			see(these);
+			need_names(these, y);
+		}
+		before = v;
+	}
+}
+/* The strips of a plane or the window in some lines, and what is new in them */
+static void strips(unsigned which, unsigned y, unsigned end, unsigned part)
+{
+	plane_t q = plane_of(which);
+	const unsigned m = (q.w - 1) >> 5;
+	const uint32_t always = (q.w - 1) << 8 | which << 16 | part << 24;	/* in strip_t */
 	const unsigned news = !p.whole && (p.news | p.any_other_colour);
 	const cells_t groups = p.part[part];
 	const look_t *a = looks, *b = looks, *c = looks;
-	static unsigned ca, cb, cc;	/* which 32 names these are.  Not on the stack: it has little room */
 	unsigned key = ~0u;		/* the names that a, b and c are of */
 	unsigned at = NEVER;		/* something in them changes at this line */
 	unsigned fresh_for = ~0u;	/* fa, fb and fc are what is new in them, with these other palettes */
@@ -878,42 +1074,48 @@ static void strips(unsigned which, unsigned y, unsigned end, unsigned part)
 	strip_t *s = &p.strip[which][p.strips[which]];
 
 	while (y < end) {
-		const unsigned v = ((y << p.tall) + scroll) & down, row = v >> p.tall & 7;
-		const unsigned x = scroll_of[y] >> shift & moves, f = x & 7;
-		const unsigned column = (0u - 1 - (x >> 3)) & (w - 1), left = column & 31, i = column >> 5;
-		const unsigned names = base + ((v >> (3 + p.tall)) * w & 0xfff), m = (w - 1) >> 5;
+		const unsigned x = (scroll_of[y] & q.moves) >> q.shift, f = x & 7;
+		const unsigned column = (0u - 1 - (x >> 3)) & (q.w - 1), left = column & 31, i = column >> 5;
 		const cells_t cells = of_groups(groups, f);
-		unsigned n = 8u - row, k;
+		unsigned v, row, names, k = end - y < 8 ? end - y : 8;
 		cells_t some, high;
+		volatile cells_t __attribute__((may_alias)) *cell;
+		volatile uint32_t __attribute__((may_alias)) *to;
 
-		if (n > end - y)
-			n = end - y;
-		for (k = 1; k < n && (scroll_of[y + k] >> shift & moves) == x; k++)
-			;
+		v = row_of(&q, y, &k), row = v >> p.tall & 7;
+		names = q.base + ((v >> (3 + p.tall)) * q.w & 0xfff);
+		k = alike(scroll_of, y, k, q.moves);
 		/* lines that are scrolled one by one have the same names as the one before */
 		if (key >> 1 != (names << 2 | i) || (left > 23 && !(key & 1))) {
+			const unsigned first = (names >> 5) + i, second = (names >> 5) + ((i + 1) & m);
+			const unsigned third = (names >> 5) + ((i + 2) & m);
+
 			key = names << 3 | i << 1 | (left > 23);
-			ca = (names >> 5) + i, cb = (names >> 5) + ((i + 1) & m), cc = (names >> 5) + ((i + 2) & m);
-			a = &looks[ca], b = &looks[cb], c = &looks[cc];
-			see(ca);
-			see(cb);
-			if (left > 23)
-				see(cc);
-			if (p.breaks & 1)
-				at = wait_of_these(ca, cb, left > 23 ? cc : cb);
+			a = &looks[first], b = &looks[second], c = &looks[third];
+			see(first);
+			see(second);
+			if (key & 1)
+				see(third);
+			if (p.waiting) {
+				seen[0] = first, seen[1] = second, seen[2] = third;
+				at = wait_of_seen(key & 1);
+			}
 			fresh_for = ~0u;
 		}
-		if (at != NEVER)
-			wait(at, y, y + k);
 		some = view(a->some, b->some, c->some, left) & cells;
 		high = view(a->high, b->high, c->high, left) & cells;
 		any |= some & high;
-		*s++ = (strip_t){ .y = (uint8_t)y, .rows = (uint8_t)k, .row = (uint8_t)row, .f = (uint8_t)f,
-				  .names = (uint16_t)names, .odd = p.tall && (v & 1) ? 0x400 : 0,
-				  .column = (uint8_t)column, .wrap = (uint8_t)(w - 1), .which = (uint8_t)which,
-				  .part = (uint8_t)part, .some = some,
-				  .full = view(a->full, b->full, c->full, left) & cells,
-				  .flat = view(a->flat, b->flat, c->flat, left), .high = high };
+		to = (volatile void *)s, cell = &s->some;	/* front to back: no line of the cache twice */
+		to[0] = y | k << 8 | row << 16 | f << 24;
+		to[1] = names | (p.tall && (v & 1) ? 0x4000000 : 0);
+		to[2] = column | always;
+		cell[0] = some;
+		cell[1] = view(a->full, b->full, c->full, left) & cells;
+		cell[2] = view(a->flat, b->flat, c->flat, left);
+		cell[3] = high;
+		s++;
+		if (at < y + k)
+			mend(s - 1, at, key & 1);
 		if (news && (k > 1 || p.need[y] != ALL)) {
 			unsigned other = 0;
 
@@ -922,7 +1124,8 @@ static void strips(unsigned which, unsigned y, unsigned end, unsigned part)
 					other |= p.other_colour[l];
 			if (other != fresh_for) {
 				fresh_for = other;
-				fa = fresh(ca, other), fb = fresh(cb, other), fc = key & 1 ? fresh(cc, other) : 0;
+				fa = fresh((unsigned)(a - looks), other), fb = fresh((unsigned)(b - looks), other);
+				fc = key & 1 ? fresh((unsigned)(c - looks), other) : 0;
 			}
 			if (fa | fb | fc)
 				add(p.need, y, k, to_groups(view(fa, fb, fc, left) & cells, f));
@@ -1346,21 +1549,33 @@ static void paint_a(unsigned which, unsigned edge, unsigned left)
  * say how it looks.  Masks have the lowest bit of the 4, or all.
  */
 typedef struct {
-	const uint16_t *names;		/* a line of the table, and the rest as in strip_t */
-	unsigned column, wrap, odd, row, f;
+	const uint16_t *names;		/* a line of the table */
+	unsigned column, wrap, f;	/* as in strip_t */
+	unsigned row;			/* of the patterns: in interlace mode 2 they have 16 */
 	/* and of a plane whose pairs of cells have their own scroll */
 	unsigned pairs;			/* do they have? */
-	int pair, half;			/* the pair that names, odd and row are of now; 1: x is half a pair more */
+	int pair, half;			/* the pair that names and row are of now; 1: x is half a pair more */
 	unsigned which, base, down, mask;	/* the table; the line without the scroll; the height - 1 */
 } line_t;
 typedef struct { uint32_t dots, look; } layer_t;	/* look: 1 and 2 are the palette, 4: without priority */
 
 static inline uint32_t wide(uint32_t mask) { return (mask << 4) - mask; }
-static inline uint32_t row_in_order(unsigned id, unsigned row)
+/* a row of a pattern as it lies in VRAM */
+static inline uint32_t in_order(uint32_t w, unsigned mirrored)
 {
-	const uint32_t w = (kind_of(id), rows_of(id)[row]);
+	if (!mirrored)
+		return w >> 16 | w << 16;
+	w = (w >> 8 & 0x00ff00ff) | (w & 0x00ff00ff) << 8;
+	return (w >> 4 & 0x0f0f0f0f) | (w & 0x0f0f0f0f) << 4;
+}
+/* the same by the name, straight from VRAM: nobody has to know what kind of pattern it is */
+static inline uint32_t row_in_order(unsigned e, unsigned row)
+{
+	const uint16_t *from = &md.vram[p.tall ? (e & 0x3ff) << 5 : (e & 0x7ff) << 4];
 
-	return w >> 16 | w << 16;
+	if (e & 0x1000)
+		row = (p.tall ? 15 : 7) - row;
+	return in_order(*(const uint32_t *)(const void *)&from[2 * row], e & 0x800);
 }
 static inline uint32_t look_of(unsigned e) { return (e >> 13 ^ 4) * EACH_DOT; }
 
@@ -1370,8 +1585,7 @@ static void turn_to(line_t *l, int pair)
 
 	l->pair = pair;
 	l->names = &md.vram[l->base + ((v >> (3 + p.tall)) * (l->wrap + 1) & 0xfff)];
-	l->odd = p.tall && (v & 1) ? 0x400 : 0;
-	l->row = p.tall ? v >> 1 & 7 : v & 7;
+	l->row = v & (p.tall ? 15 : 7);
 }
 /* plane A (0) or B (1) in a line */
 static void line_of(line_t *l, unsigned which, unsigned y)
@@ -1392,44 +1606,53 @@ static void line_of(line_t *l, unsigned which, unsigned y)
 static void window_line(line_t *l, unsigned y)
 {
 	l->names = &md.vram[((md.vdp.reg[3] & (p.h40 ? 0x3cu : 0x3eu)) << 9) + (y >> 3) * (p.h40 ? 64 : 32)];
-	l->odd = p.tall && p.field ? 0x400 : 0;
-	l->row = y & 7;
+	l->row = p.tall ? 2 * (y & 7) + p.field : y & 7;
 	l->wrap = p.h40 ? 63 : 31;
 	l->column = l->wrap;
 	l->f = 0;
 	l->pairs = 0;
 }
-/* group g of a plane or the window: from the cells g and g + 1, unless it lies at a round place */
-static inline layer_t layer_of(line_t *l, unsigned g)
+/* n groups of a plane or the window from g on: each is from the cells g and g + 1 */
+static void layers_of(layer_t *to, line_t *l, unsigned g, unsigned n)
 {
-	const unsigned right = 4 * l->f;
-	const int n = ((int)g - l->half) >> 1;		/* the pair of cell g + 1: see paint_columns() */
-	layer_t r;
-	unsigned e;
+	const unsigned f = 4 * l->f, mask = p.tall ? 0x3ff : 0x7ff, size = p.tall ? 6 : 5, last = p.tall ? 15 : 7;
+	const unsigned column = l->column, wrap = l->wrap;
+	uint32_t dots = 0, look = 0;			/* what of the cell before reaches into the next group */
 
-	if (!right) {
-		if (l->pairs && n != l->pair)
-			turn_to(l, n);
-		e = l->names[(l->column + g + 1) & l->wrap];
-		return (layer_t){ row_in_order((e & p.names_mask) | l->odd, l->row), look_of(e) };
+	for (unsigned c = f ? g : g + 1, end; c <= g + n; c = end) {
+		const int pair = ((int)c - 1 - l->half) >> 1;		/* see paint_columns() */
+		const uint8_t *rows, *upside;
+		const uint16_t *names;
+
+		end = g + n + 1;
+		if (l->pairs) {
+			if (pair != l->pair)
+				turn_to(l, pair);
+			if ((unsigned)(2 * pair + 3 + l->half) < end)
+				end = (unsigned)(2 * pair + 3 + l->half);
+		}
+		rows = (const uint8_t *)md.vram + 4 * l->row;
+		upside = (const uint8_t *)md.vram + 4 * (last - l->row);
+		names = l->names;
+		for (unsigned k = c; k < end; k++) {
+			const unsigned e = names[(column + k) & wrap];
+			const uint8_t *from = (e & 0x1000 ? upside : rows) + ((e & mask) << size);
+			const uint32_t w = in_order(*(const uint32_t *)(const void *)from, e & 0x800), its = look_of(e);
+
+			if (k > g) {
+				to->dots = dots | w >> f;
+				to->look = look | its >> f;
+				to++;
+			}
+			dots = w << 1 << (31 - f);
+			look = its << 1 << (31 - f);
+		}
 	}
-	if (l->pairs && ((int)g - 1 - l->half) >> 1 != l->pair)
-		turn_to(l, ((int)g - 1 - l->half) >> 1);
-	e = l->names[(l->column + g) & l->wrap];
-	r.dots = row_in_order((e & p.names_mask) | l->odd, l->row) << (32 - right);
-	r.look = look_of(e) << (32 - right);
-	if (l->pairs && n != l->pair)
-		turn_to(l, n);
-	e = l->names[(l->column + g + 1) & l->wrap];
-	r.dots |= row_in_order((e & p.names_mask) | l->odd, l->row) >> right;
-	r.look |= look_of(e) >> right;
-	return r;
 }
-/* What A, B and the window give for a group.  The look is then that of what is seen, but 4 is the shadow, and sprites
+/* What A or the window and B give for a group.  The look is then that of what is seen, but 4 is the shadow, and sprites
  * without priority are not seen where high says so */
-static inline layer_t ground_of(line_t *of_a, line_t *of_b, unsigned g, uint32_t *high)
+static inline layer_t ground_of(layer_t a, layer_t b, uint32_t *high)
 {
-	const layer_t a = layer_of(of_a, g), b = layer_of(of_b, g);
 	const uint32_t b_high = set_dots(b.dots) & ~(b.look >> 2);
 	const uint32_t a_wins = set_dots(a.dots) & (~(a.look >> 2) | ~b_high), m = wide(a_wins);
 
@@ -1460,38 +1683,59 @@ static inline void put_sprites(layer_t *to, uint32_t high, uint32_t dots, uint32
 /* what of a cell of a sprite is in one group, if nothing is there yet */
 static inline void put_dots(layer_t *to, uint32_t w, uint32_t look)
 {
-	const uint32_t set = wide(set_dots(w) & ~set_dots(to->dots));
+	uint32_t m = ~0u;
 
-	to->dots |= w & set;
-	to->look |= look & set;
+	if (to->dots)
+		m = wide(set_dots(w) & ~set_dots(to->dots));
+	to->dots |= w & m;
+	to->look ^= (to->look ^ look) & m;
 }
 /* The sprites of a line.  to: a place for each group, and one more at each side */
 static void sprites_of_line(layer_t *to, unsigned y, cells_t groups)
 {
-	const unsigned cut = cut_of(y), most = cut >> 3;
+	const unsigned cut = cut_of(y), most = cut >> 3, size = p.tall ? 6 : 5;
+	static uint16_t near[ITEMS];			/* the sprites that count in some of 8 lines */
+	static unsigned n;
 
-	for (unsigned k = 0; k < p.items && k <= most; k++) {
-		const item_t *t = &items[k];
-		const unsigned w = k == most ? cut & 7 : t->w, right = 4 * (t->x & 7);
+	if (p.near != y >> 3) {
+		cells_t g = 0;
+
+		p.near = (uint8_t)(y >> 3);
+		for (unsigned i = y & ~7u; i <= (y | 7); i++)
+			g |= p.slow[i];
+		n = 0;
+		for (unsigned k = 0; k < p.items; k++)
+			if ((items[k].groups & g) && items[k].y <= (y | 7) && items[k].end > (y & ~7u))
+				near[n++] = (uint16_t)k;
+	}
+	for (unsigned i = 0; i < n && near[i] <= most; i++) {
+		const item_t *t = &items[near[i]];
+		const unsigned w = near[i] == most ? cut & 7 : t->w, right = 4 * (t->x & 7), e = t->entry;
+		unsigned row, at, step;			/* its patterns lie in VRAM column behind column */
 
 		if (y < t->y || y >= t->end || !(t->groups & groups))
 			continue;
-		for (unsigned c = 0; c < w; c++) {
-			const int g = (t->x >> 3) + (int)c;
-			unsigned id;
+		row = (unsigned)((int)y - t->top);
+		if (p.tall)
+			row = 2 * row + t->odd;
+		step = (unsigned)t->h << size;
+		if (e & 0x1000)
+			row = step / 4 - 1 - row;
+		at = ((e & (p.tall ? 0x3ff : 0x7ff)) << size) + 4 * row;
+		if (e & 0x800)
+			at += (t->w - 1u) * step, step = 0u - step;
+		for (unsigned c = 0, g = (unsigned)(t->x >> 3) + 1; c < w; c++, g++, at += step) {
+			const uint8_t *from = (const uint8_t *)md.vram + (at & 0xffff);
 			uint32_t v;
 
-			if (g < -1 || g > 39)
+			if (!(groups >> (59 - (t->x >> 3)) & ((right ? 24 : 16) >> c)))
 				continue;
-			id = item_id(t, c, y);
-			if ((kind_of(id) & ~(unsigned)IN_USE) == FILLED)
-				continue;
-			v = row_in_order(id, (unsigned)((int)y - t->top) & 7);
+			v = in_order(*(const uint32_t *)(const void *)from, e & 0x800);
 			if (!v)
 				continue;
-			put_dots(&to[g + 1], v >> right, look_of(t->entry));
+			put_dots(&to[g], v >> right, look_of(e));
 			if (right)
-				put_dots(&to[g + 2], v << (32 - right), look_of(t->entry));
+				put_dots(&to[g + 1], v << (32 - right), look_of(e));
 		}
 	}
 }
@@ -1500,8 +1744,9 @@ static void slow(unsigned y, cells_t groups)
 	const unsigned with_sprites = (p.line[y] & 0x3fc00) != (NO_SPRITES(0, p.h40 ? 20 : 16) & 0x3fc00);
 	const unsigned across = md.vdp.reg[17], down = md.vdp.reg[18], edge = (across & 31) * 2;
 	const unsigned window = down & 0x80 ? y >= (down & 31) * 8 : y < (down & 31) * 8;	/* from side to side */
+	const unsigned from = window || !(across & 0x80) ? 0 : edge, to = window || across & 0x80 ? 40 : edge;
 	static line_t a, b, w;			/* not on the stack: they are large */
-	static layer_t sprites[42];
+	static layer_t of_a[40], of_b[40], sprites[42];
 
 	if (with_sprites) {
 		memset(sprites, 0, sizeof(sprites));
@@ -1510,19 +1755,31 @@ static void slow(unsigned y, cells_t groups)
 	line_of(&a, 0, y);
 	line_of(&b, 1, y);
 	window_line(&w, y);
-	EACH(g, groups) {
-		uint16_t *d = dot(y, 8 * (int)g);
-		uint32_t even, odd, high;
-		const unsigned in_window = window || (across & 0x80 ? g >= edge : g < edge);
-		layer_t all = ground_of(in_window ? &w : &a, &b, g, &high);
+	while (groups) {				/* those that lie beside each other */
+		const unsigned first = (unsigned)__builtin_clzll(groups);
+		const unsigned end = first + (unsigned)__builtin_clzll(~(groups << first));
+		uint16_t *d = dot(y, 8 * (int)first);
 
-		if (with_sprites && sprites[g + 1].dots)
-			put_sprites(&all, high, sprites[g + 1].dots, sprites[g + 1].look);
-		even = (all.look & 0xf0f0f0f0) | (all.dots >> 4 & 0x0f0f0f0f);
-		odd = (all.look << 4 & 0xf0f0f0f0) | (all.dots & 0x0f0f0f0f);
-		for (unsigned i = 0; i < 8; i += 2, even <<= 8, odd <<= 8) {
-			d[i] = colours[even >> 24];
-			d[i + 1] = colours[odd >> 24];
+		groups &= FROM(end);
+		layers_of(of_b, &b, first, end - first);
+		for (unsigned g = first, next; g < end; g = next) {	/* A and the window, which has one part */
+			next = g < from ? from : g < to ? to : end;
+			if (next > end)
+				next = end;
+			layers_of(&of_a[g - first], g >= from && g < to ? &w : &a, g, next - g);
+		}
+		for (unsigned g = first; g < end; g++, d += 8) {
+			uint32_t high, even, odd;
+			layer_t all = ground_of(of_a[g - first], of_b[g - first], &high);
+
+			if (with_sprites && sprites[g + 1].dots)
+				put_sprites(&all, high, sprites[g + 1].dots, sprites[g + 1].look);
+			even = (all.look & 0xf0f0f0f0) | (all.dots >> 4 & 0x0f0f0f0f);
+			odd = (all.look << 4 & 0xf0f0f0f0) | (all.dots & 0x0f0f0f0f);
+			d[0] = colours[even >> 24], d[1] = colours[odd >> 24];
+			d[2] = colours[even >> 16 & 255], d[3] = colours[odd >> 16 & 255];
+			d[4] = colours[even >> 8 & 255], d[5] = colours[odd >> 8 & 255];
+			d[6] = colours[even & 255], d[7] = colours[odd & 255];
 		}
 	}
 }
@@ -1610,6 +1867,14 @@ static __attribute__((noinline)) void put_column(unsigned g, unsigned y, unsigne
 		m = wide(wins);
 		dots ^= (dots ^ s) & m;
 		in ^= (in ^ look) & m & 3 * EACH_DOT;
+		if (set == EACH_DOT && !((in ^ in << 4) >> 4) && !(in & 8)) {	/* all eight look alike */
+			const uint32_t *two = pairs[in >> 2 & 1][in & 3];
+			uint32_t *d = (uint32_t *)(void *)to;
+
+			d[0] = two[dots >> 24], d[1] = two[dots >> 16 & 255];
+			d[2] = two[dots >> 8 & 255], d[3] = two[dots & 255];
+			continue;
+		}
 		even = (in & 0xf0f0f0f0) | (dots >> 4 & 0x0f0f0f0f);
 		odd = (in << 4 & 0xf0f0f0f0) | (dots & 0x0f0f0f0f);
 		set <<= 3;
@@ -1704,6 +1969,35 @@ static void draw_shaded_row(const item_t *t, unsigned y, unsigned rows, unsigned
 
 		if (left != right && (c < w || (t->x & 7)) && g < 40 && (p.groups & BIT(g)))
 			put_column(g, y, rest, left, right, 4 * (t->x & 7), look_of(t->entry));
+	}
+}
+/* The groups where sprites work on what is below them are left to slow(), before that is painted in vain.  Else
+ * put_column() does them, for which each strip is a new beginning */
+static void working_items(unsigned y, unsigned end)
+{
+	for (const item_t *t = items; t < &items[p.items]; t++) {
+		const unsigned last = t->end < end ? t->end : end;
+
+		if ((t->entry & 0x6000) != 0x6000)
+			continue;
+		for (unsigned i = t->y > y ? t->y : y, next; i < last; i = next) {		/* by 8 lines */
+			const unsigned row = (unsigned)((int)i - t->top) & 7;
+
+			next = i + 8 - row < last ? i + 8 - row : last;
+			for (unsigned c = 0; c < t->w; c++) {
+				const unsigned id = item_id(t, c, i), k = kind_of(id);
+				const uint32_t *from = rows_of(id) + row;
+				const cells_t g = two_groups(t->x + 8 * (int)c);
+
+				if (!(k & FILLED ? (k & 15) >= 14 : k & HAS_14))
+					continue;
+				add_slow(i, 0, 0);
+				p.many_slow = 1;
+				for (unsigned l = i; l < next; l++, from++)
+					if (*from & *from << 1 & *from << 2 & 0x88888888)
+						p.slow[l] |= g;
+			}
+		}
 	}
 }
 /* some lines of a sprite, w cells of it */
@@ -1866,7 +2160,7 @@ static unsigned columns(void)
 {
 	const int most = p.h40 ? 20 : 16;
 
-	if (!(md.vdp.reg[11] & 4) || !(md.vdp.reg[1] & 0x40))
+	if (!(md.vdp.reg[11] & 4))
 		return 0;
 	for (int n = 1; n < most; n++)
 		if (scroll_y(0, n) != scroll_y(0, 0) || scroll_y(1, n) != scroll_y(1, 0))
@@ -1874,23 +2168,6 @@ static unsigned columns(void)
 	if (scroll_y(0, -1) == scroll_y(0, 0) && scroll_y(1, -1) == scroll_y(1, 0))
 		return 0;
 	return LEFT_PAIR;
-}
-/* does something change that this one shows in the line y? */
-static void wait_for_left_pair(unsigned which, unsigned y)
-{
-	line_t l;
-
-	line_of(&l, which, y);
-	turn_to(&l, -1);
-	for (unsigned c = 0; c < 2; c++) {
-		const uint16_t *name = &l.names[(l.column + c) & l.wrap];
-		const unsigned n = p.tall ? (*name & 0x3ffu) << 1 : *name & 0x7ffu;
-
-		wait(p.wait[(name - md.vram) >> 4], y, y + 1);
-		wait(p.wait[n], y, y + 1);
-		if (p.tall)
-			wait(p.wait[n + 1], y, y + 1);
-	}
 }
 /* Only the pair that looks in at the left is another: slow() paints it, that are up to two groups in a line */
 static void left_pair(unsigned y, unsigned end)
@@ -1901,17 +2178,31 @@ static void left_pair(unsigned y, unsigned end)
 
 		if (!g)
 			continue;
-		if (p.breaks & 1)
-			wait_for_left_pair(0, y), wait_for_left_pair(1, y);
+		for (unsigned which = 0; p.looking && which < 2; which++) {	/* early(): what it will need */
+			line_t l;
+
+			line_of(&l, which, y);
+			turn_to(&l, -1);
+			for (unsigned c = 0; c < 2; c++) {
+				const uint16_t *name = &l.names[(l.column + c) & l.wrap];
+				const unsigned k = (unsigned)(name - md.vram) >> 4;
+
+				need_part(k, y);
+				p.named[k >> 5] |= 1u << (k & 31);
+				need_pattern(*name, y);
+			}
+		}
+		if (p.looking)
+			continue;
 		if (p.news | p.any_other_colour)
 			p.need[y] |= g;
 		add_slow(y, 1, g);
 	}
 }
 /* Those of plane A (0) or B (1) in some lines, as far as they lie in the dots left <= x < right: all cells, those
- * without priority or those with it.  Pair n lies at 16 * n + (x & 15) (8.7).  Gives back if there are cells with
- * priority */
-enum { ALL_CELLS, LOW_CELLS, HIGH_CELLS };
+ * without priority or those with it.  What changes in these lines is left to slow().  Or no cells: then it only says
+ * what is needed, for early().  Pair n lies at 16 * n + (x & 15) (8.7).  Gives back if there are cells with priority */
+enum { ALL_CELLS, LOW_CELLS, HIGH_CELLS, NO_CELLS };
 static unsigned paint_columns(unsigned which, unsigned y, unsigned end, int left, int right, unsigned these)
 {
 	const unsigned base = which ? (md.vdp.reg[4] & 7u) << 12 : (md.vdp.reg[2] & 0x38u) << 9;
@@ -1946,6 +2237,23 @@ static unsigned paint_columns(unsigned which, unsigned y, unsigned end, int left
 				place[c].from = 0;
 				if (from <= left - 8 || from >= right)
 					continue;
+				if (p.waiting) {
+					const unsigned l = (unsigned)(&name[c] - md.vram) >> 4;
+					unsigned first = wait_of(e);
+
+					if (these == NO_CELLS) {
+						need_part(l, i);
+						p.named[l >> 5] |= 1u << (l & 31);
+						need_pattern(e, i);
+						continue;
+					}
+					if (p.wait[l] < first)
+						first = p.wait[l];
+					if (first < i)
+						first = i;
+					if (first < i + rows)
+						add_slow(first, i + rows - first, two_groups(from));
+				}
 				k = kind_of(id) & ~(unsigned)IN_USE;
 				if (k == FILLED && these != ALL_CELLS)
 					continue;
@@ -1965,7 +2273,7 @@ static unsigned paint_columns(unsigned which, unsigned y, unsigned end, int left
 				}
 				/* it reaches over the edge of the window */
 				if ((from < left && left) || (from > right - 8 && right < 16 * most))
-					add_slow(i, rows, BIT(from >> 3) | BIT((from >> 3) + 1));
+					add_slow(i, rows, two_groups(from));
 			}
 			put_places(dot(i, at), place, 2, ROWS(row, rows));
 		}
@@ -2065,8 +2373,8 @@ static unsigned other_state(const state_t *a, const state_t *b)
 	const unsigned back = a->reg[STATE_BACK] & 0x3f;
 	unsigned other = 0;
 
-	if (!same_words(a->reg, b->reg, 3) || !same_words(a->vsram, b->vsram, a->reg[STATE_COLUMNS] & 4 ? 32 : 1) ||
-	    a->cram[back] != b->cram[back])
+	if (!same_words(a->reg, b->reg, 3) || a->cram[back] != b->cram[back] ||
+	    ((a->reg[STATE_COLUMNS] & 4) && !same_words(a->vsram, b->vsram, 32)))
 		return ALL_OTHER;
 	for (unsigned k = 0; k < 4; k++)
 		if (!same_words(&a->cram[16 * k], &b->cram[16 * k], 8))
@@ -2091,7 +2399,8 @@ static void begin_need(unsigned y, unsigned end)
 		now->reg[k] = md.vdp.reg[kept[k]] & counts[kept[k]];
 	now->reg[STATE_FIELD] = p.tall ? p.field : 0;
 	memcpy(now->cram, md.vdp.cram, sizeof(now->cram));
-	memcpy(now->vsram, md.vdp.vsram, sizeof(now->vsram));
+	if (md.vdp.reg[11] & 4)
+		memcpy(now->vsram, md.vdp.vsram, sizeof(now->vsram));
 	if (p.states && !other_state(now - 1, now))
 		now--;
 	else
@@ -2146,40 +2455,24 @@ static void fill(unsigned y, unsigned end, unsigned x, unsigned to, uint16_t c)
 	}
 }
 
-/* the strips of some lines, and what has to be painted in them */
-static void prepare(unsigned y, unsigned end)
+static void plane(unsigned which, unsigned y, unsigned end, unsigned part)
+{
+	if (p.looking)
+		need_rows(which, y, end);
+	else
+		strips(which, y, end, part);
+}
+/* the strips of some lines, or what they need: early() */
+static void planes(unsigned y, unsigned end)
 {
 	const uint8_t *r = md.vdp.reg;
-	const unsigned width = r[12] & 1 ? 320 : 256;
-	unsigned edge = (r[17] & 31) * 16, from, to;
+	const int width = p.h40 ? 320 : 256;
+	int edge = (r[17] & 31) * 16;
+	unsigned from, to;
 	cells_t beside, under;
 
-	p.strips[0] = p.strips[1] = p.strips[2] = 0;
-	p.some_high[0] = p.some_high[1] = p.some_high[2] = 0;
-	p.edge = 0;
-	p.any_slow = 0;
-	p.wait_at = (uint8_t)end;
-	p.shading = 0;
-	if (!(r[1] & 0x40))
-		return;
-	if (r[12] & 8) {
-		p.shading = 1;
-		for (unsigned i = y; p.items && i < end; i++)
-			p.bright[i] = 0, p.dark[i] = ALL;
-	}
-	p.groups = p.part[ALL_PARTS] = p.h40 ? ~FROM(40) : ~FROM(32);
-	p.cells = p.h40 ? ~FROM(41) : ~FROM(33);
-	p.names_mask = p.tall ? 0x1bff : 0x1fff;
-	for (unsigned k = 0; k < 3; k++)
-		p.last[k] = p.strip[k];
-	if (p.columns == ALL_PAIRS && p.shading) {	/* nobody has asked for a quick way yet */
-		add_slow(y, end - y, ALL);
-		return;
-	}
-	if (p.columns == LEFT_PAIR)
-		left_pair(y, end);
 	if (p.columns != ALL_PAIRS)
-		strips(1, y, end, ALL_PARTS);
+		plane(1, y, end, ALL_PARTS);
 	/* the lines that the window has for itself (9.4), and beside it */
 	from = (r[18] & 31) * 8u;
 	from = from < y ? y : from > end ? end : from;
@@ -2194,50 +2487,201 @@ static void prepare(unsigned y, unsigned end)
 		to = from, from = y;
 	else {
 		to = end;
-		strips(2, y, from, ALL_PARTS);
+		plane(2, y, from, ALL_PARTS);
 	}
 	if (p.columns == ALL_PAIRS) {
 		p.a_from = (uint8_t)from, p.a_to = (uint8_t)(under ? to : from);
 		p.a_left = (uint16_t)(p.edge_left || !beside ? 0 : edge);
 		p.a_right = (uint16_t)(p.edge_left ? edge : width);
+		if (p.looking) {
+			paint_columns(1, y, end, 0, width, NO_CELLS);
+			if (p.a_from < p.a_to)
+				paint_columns(0, p.a_from, p.a_to, p.a_left, p.a_right, NO_CELLS);
+		}
 	} else if (under)
-		strips(0, from, to, BESIDE_WINDOW);
+		plane(0, from, to, BESIDE_WINDOW);
 	if (beside)
-		strips(2, from, to, WINDOW_PART);
+		plane(2, from, to, WINDOW_PART);
 	if (r[18] & 0x80)
-		strips(2, to, end, ALL_PARTS);
-	for (unsigned k = 0; k < 3 && p.shading && p.items; k++)
-		shade(p.strip[k], p.strips[k]);
-	if (p.breaks & 1)
-		for (const item_t *t = items; t < &items[p.items]; t++)
-			if (t->y < end && t->end > y && (t->uses & p.waiting))
-				for (unsigned i = 0; i < (unsigned)(t->w * t->h) << t->tall; i++)
-					wait(p.wait[pattern_of(t, i)], t->y > y ? t->y : y,
-					     t->end < end ? t->end : end);
+		plane(2, to, end, ALL_PARTS);
 }
-
-/* the strips were made for more lines than are painted now */
-static void end_strips(unsigned end)
+/* The same for sprites: early() asks from which line on it needs each of their patterns.  Else those that change before
+ * their last line are left to slow() */
+static void changing_items(unsigned y, unsigned end)
 {
-	for (unsigned k = 0; k < 3; k++) {
-		strip_t *to = p.strip[k];
+	for (const item_t *t = items; t < &items[p.items]; t++) {
+		const unsigned to = t->end < end ? t->end : end;
 
-		for (const strip_t *s = to; s < &p.strip[k][p.strips[k]]; s++)
-			if (s->y < end) {
-				*to = *s;
-				if (to->y + to->rows > end)
-					to->rows = (uint8_t)(end - to->y);
-				to++;
+		if (!(t->uses & p.waiting))
+			continue;
+		for (unsigned i = t->y > y ? t->y : y, next; i < to; i = next) {	/* by 8 lines */
+			next = i + 8 - ((unsigned)((int)i - t->top) & 7);
+			if (next > to)
+				next = to;
+			for (unsigned c = 0; c < t->w; c++) {
+				const unsigned id = item_id(t, c, i);
+				unsigned at;
+
+				if (p.looking) {
+					need_pattern(id, i);
+					continue;
+				}
+				at = wait_of(id);
+				if (at < i)
+					at = i;
+				if (at < next)
+					add_slow(at, next - at, two_groups(t->x + 8 * (int)c));
 			}
-		p.strips[k] = (unsigned)(to - p.strip[k]);
+		}
 	}
 }
-/* lines in which nothing changes but the horizontal scroll */
+
+/* so many words behind a change, and the other way round.  part: the 32 bytes of VRAM that changed() was told of the
+ * last time.  Gives back the same for the next one */
+static unsigned swap(const change_t *c, unsigned part)
+{
+	const unsigned i = c->what & 0xff;
+	uint16_t *v = &p.word[c->at], *to;
+
+	if (c->what >= REG && c->what < CRAM) {
+		for (unsigned k = i; k < i + c->n; k++, v++) {
+			const uint8_t was = md.vdp.reg[k];
+
+			md.vdp.reg[k] = (uint8_t)*v;
+			*v = was;
+		}
+		p.old_colours = ~0u;
+		return part;
+	}
+	to = c->what < REG ? &md.vram[c->what] : c->what < VSRAM ? &md.vdp.cram[i] : &md.vdp.vsram[i];
+	for (unsigned n = c->n; n; n--, v++, to++) {
+		const uint16_t was = *to;
+
+		*to = *v;
+		*v = was;
+	}
+	if (c->what < REG) {
+		if (part != c->what >> 4u && !p.last_lines)
+			changed(c->what >> 4);
+		return c->what >> 4;
+	}
+	if (c->what < VSRAM)
+		old_palette(i);
+	return part;
+}
+/* Words of VRAM that change between these lines change now, if no line before needs what was there.  Those are nearly
+ * all: most games write what they show in another picture, or further below.  The others are left to slow(), which
+ * comes last and goes line by line: it finds each as it was then.  So nobody has to stop for VRAM */
+static __attribute__((noinline)) void early(unsigned y, unsigned end)
+{
+	change_t *const first = &p.change[p.gone], *last = first, *c;
+	unsigned part = ~0u;
+
+	for (; last < &p.change[p.changes] && last->line < end; last++)
+		if (last->what < REG) {
+			p.need_from[last->what >> 4] = NEVER;
+			p.waiting |= 1u << (last->what >> 10);
+		}
+	if (!p.waiting)
+		return;
+	memset(p.named, 0, sizeof(p.named));
+	memset(p.moves, 0, sizeof(p.moves));
+	p.looking = 1;
+	if (p.columns == LEFT_PAIR)
+		left_pair(y, end);
+	planes(y, end);
+	changing_items(y, end);
+	p.looking = 0;
+	for (c = first; c < last; c++) {	/* names that are new need their patterns from then on */
+		const unsigned k = c->what >> 4;
+
+		if (c->what < REG && p.need_from[k] != NEVER && p.named[k >> 5] >> (k & 31) & 1)
+			for (unsigned i = 0; i < c->n; i++)
+				need_pattern(p.word[c->at + i], p.need_from[k] > c->line ? p.need_from[k] : c->line);
+	}
+	p.waiting = 0;
+	for (c = first; c < last; c++) {
+		const unsigned k = c->what >> 4;
+
+		if (c->what >= REG)
+			continue;
+		if (c->line <= p.need_from[k]) {
+			part = swap(c, part);
+			p.wait[k] = c->next;
+			c->early = 1;
+		} else
+			p.waiting |= 1u << (k >> 6);
+	}
+	p.turn++;
+}
+/* the strips of some lines, and what has to be painted in them */
+static void prepare(unsigned y, unsigned end)
+{
+	const uint8_t *r = md.vdp.reg;
+
+	p.strips[0] = p.strips[1] = p.strips[2] = 0;
+	p.some_high[0] = p.some_high[1] = p.some_high[2] = 0;
+	p.edge = 0;
+	p.any_slow = p.many_slow = 0;
+	p.near = NEVER;
+	p.shading = 0;
+	p.waiting = 0;
+	if (p.empty)
+		return;
+	if (r[12] & 8) {
+		p.shading = 1;
+		for (unsigned i = y; p.items && i < end; i++)
+			p.bright[i] = 0, p.dark[i] = ALL;
+	}
+	p.groups = p.part[ALL_PARTS] = p.h40 ? ~FROM(40) : ~FROM(32);
+	p.cells = p.h40 ? ~FROM(41) : ~FROM(33);
+	p.names_mask = p.tall ? 0x1bff : 0x1fff;
+	if (p.columns == ALL_PAIRS && p.shading) {	/* nobody has asked for a quick way yet */
+		add_slow(y, end - y, ALL);
+		return;
+	}
+	for (unsigned k = 0; k < 3; k++)
+		p.last[k] = p.strip[k];
+	if (p.gone < p.changes && p.change[p.gone].line < end)
+		early(y, end);
+	checked();
+	if (p.columns == LEFT_PAIR)
+		left_pair(y, end);
+	planes(y, end);
+	if (p.waiting)
+		changing_items(y, end);
+	for (unsigned k = 0; k < 3 && p.shading && p.items; k++)
+		shade(p.strip[k], p.strips[k]);
+	if (p.shading && p.strips[0] + p.strips[1] > end - y)	/* nearly all lines have a scroll of their own */
+		working_items(y, end);
+}
+
+/* forward in time: the changes that come before or at line y, but for those that are there already */
+static void go_on(unsigned y)
+{
+	unsigned part = ~0u;
+
+	if (p.gone == p.changes || p.change[p.gone].line > y)
+		return;
+	for (; p.gone < p.changes && p.change[p.gone].line <= y; p.gone++) {
+		const change_t *c = &p.change[p.gone];
+
+		if (c->early)
+			continue;
+		part = swap(c, part);
+		if (c->what < REG)
+			p.wait[c->what >> 4] = c->next;
+	}
+	p.turn++;
+}
+/* lines in which nothing changes but the scroll, and VRAM */
 static __attribute__((noinline)) void segment(unsigned y, unsigned end)
 {
 	const uint8_t *r = md.vdp.reg;
 	const unsigned width = r[12] & 1 ? 320 : 256;
+	static cells_t sure[LINES_MOST];		/* what is left to slow(), and nobody else has to paint it */
 	cells_t some = p.whole;
+	unsigned taken = p.any_slow;			/* something is */
 
 	for (unsigned i = y; i < end && !some; i++)
 		some = p.need[i];
@@ -2247,11 +2691,21 @@ static __attribute__((noinline)) void segment(unsigned y, unsigned end)
 		for (unsigned light = SHADOW; light < LIGHTS; light++)
 			set_colours(light);
 	set_colours(NORMAL);
-	if (!(r[1] & 0x40)) {
+	if (p.empty) {
 		fill(y, end, 0, p.width, colours[0]);
 		return;
 	}
 	forget_lists();
+	if (p.whole && !p.many_slow)
+		taken = 0;
+	for (unsigned i = y; i < end && taken; i++) {
+		const cells_t n = p.whole ? ALL : p.need[i];
+
+		sure[i] = n & p.slow[i];
+		p.need[i] = n & ~p.slow[i];
+	}
+	if (taken)
+		p.whole = 0;
 	if (p.columns != ALL_PAIRS) {
 		paint_b();
 		paint_a(0, p.edge, p.edge_left);
@@ -2261,10 +2715,15 @@ static __attribute__((noinline)) void segment(unsigned y, unsigned end)
 		paint_all_pairs(y, end);
 	if (p.any_slow)
 		for (unsigned i = y; i < end; i++) {
-			cells_t g = p.slow[i] & p.groups & (p.whole ? ALL : p.need[i]);
+			cells_t g;
 
-			if (g)
+			if (taken)
+				p.need[i] |= sure[i];
+			g = p.slow[i] & p.groups & (p.whole ? ALL : p.need[i]);
+			if (g) {
+				go_on(i);
 				slow(i, g);
+			}
 		}
 	if (r[0] & 0x20)						/* 11.9 */
 		fill(y, end, 0, 8, colours[0]);
@@ -2272,89 +2731,81 @@ static __attribute__((noinline)) void segment(unsigned y, unsigned end)
 		fill(y, end, width, p.width, colours[0]);
 }
 
-/* part: the 32 bytes of VRAM that changed() was told of the last time.  Gives back the same for the next one */
-static inline unsigned swap(change_t *c, unsigned part)
+/* the words of VRAM behind a change are others than those before it.  Games often write again what is there */
+static inline int differs(const change_t *c)
 {
-	const unsigned i = c->what & 0xff, v = c->value;
+	const uint16_t *a = &md.vram[c->what], *b = &p.word[c->at];
+	unsigned n = c->n;
 
-	if (c->what < REG) {
-		c->value = md.vram[c->what];
-		md.vram[c->what] = (uint16_t)v;
-		if (part != c->what >> 4u)
-			changed(c->what >> 4);
-		return c->what >> 4;
-	}
-	if (c->what < CRAM) {
-		c->value = md.vdp.reg[i];
-		md.vdp.reg[i] = (uint8_t)v;
-	} else if (c->what < VSRAM) {
-		c->value = md.vdp.cram[i];
-		md.vdp.cram[i] = (uint16_t)v;
-	} else {
-		c->value = md.vdp.vsram[i];
-		md.vdp.vsram[i] = (uint16_t)v;
-	}
-	return part;
+	while (n && *a == *b)
+		a++, b++, n--;
+	return n != 0;
 }
 /* back to the first line that waits, and what is found out on the way: when something changes */
 static void go_back(void)
 {
-	unsigned part = ~0u;
+	down_t *d = DOWN.first;
+	unsigned part = ~0u, below = TO;		/* the lines from there on have their vertical scroll */
 
 	memset(p.break_at, 0, sizeof(p.break_at));
-	p.waiting = 0;
 	for (unsigned i = p.changes; i--; ) {
 		change_t *c = &p.change[i];
-		const unsigned k = c->what >> 4;
+		const unsigned k = c->what >> 4, y = c->line;
 
-		part = swap(c, part);
 		if (c->what >= REG) {
-			if (c->line < LINES_MOST)
-				p.break_at[c->line] = p.breaks |= 2;
+			if ((c->what & ~1u) == VSRAM && y < below) {
+				d->scroll = both_down();
+				(--d)->end = below = y;
+			}
+			if (y < TO && (c->what < VSRAM || (md.vdp.reg[11] & 4)))
+				p.break_at[y] = p.breaks |= 2;
+			part = swap(c, part);
 			continue;
 		}
+		if (!differs(c)) {
+			c->what = NOTHING, c->n = 0;
+			continue;
+		}
+		part = swap(c, part);
 		p.breaks |= 1;
-		if (c->line >= TO) {			/* it does not count for these lines */
+		if (y >= TO) {				/* it does not count for these lines */
 			c->next = NEVER;
 			continue;
 		}
-		p.waiting |= 1u << (k >> 6);
-		if (p.wait[k] != c->line) {
+		if (p.wait[k] != y) {
 			p.wait_after[k] = p.wait[k];
-			p.wait[k] = c->line;
+			p.wait[k] = (uint8_t)y;
 		}
 		c->next = p.wait_after[k];
 	}
-	checked();
+	DOWN.first = d;
+	p.gone = 0;
 }
-/* and forward: the changes from number i on that come before or at line y.  Gives back the next one */
-static unsigned go_on(unsigned i, unsigned y)
+/* lines whose vertical scroll is another than in the last picture, as if it were the horizontal one */
+static void compare_down(unsigned to)
 {
-	unsigned part = ~0u;
+	const down_t *now = DOWN.first, *old = downs[p.shown_state].first;
 
-	for (; i < p.changes && p.change[i].line <= y; i++) {
-		change_t *c = &p.change[i];
-
-		part = swap(c, part);
-		if (c->what < REG)
-			p.wait[c->what >> 4] = c->next;
+	for (unsigned y = 0, end; y < to; y = end) {
+		end = now->end < old->end ? now->end : old->end;
+		if (now->scroll != old->scroll)
+			mark(painter_due.moved, y, end < to ? end : to);
+		now += now->end == end, old += old->end == end;
 	}
-	checked();
-	return i;
 }
 
 /* all noted lines are painted */
 static void nothing_waits(void)
 {
-	FROM_LINE = p.sprites_to = TO;
-	p.changes = p.items = p.last_items = p.any_cut = 0;
-	p.any_line = 0;
+	FROM_LINE = p.sprites_to = p.dark_to = p.same_from = TO;
+	p.changes = p.gone = p.words = p.items = p.last_items = p.any_cut = 0;
+	p.any_line = p.goes_on = p.unseen = 0;
 }
 /* all noted lines */
 static void paint(void)
 {
 	const unsigned from = FROM_LINE, to = TO;
-	unsigned y = from, i = 0;
+	unsigned y = from;
 
 	if (from == to)
 		return;
@@ -2369,6 +2820,8 @@ static void paint(void)
 	}
 	take_written();
 	p.breaks = 0;
+	DOWN.first = &DOWN.room[LINES_MOST];
+	DOWN.first->end = ~0u;
 	if (p.changes) {
 		go_back();
 		p.turn++;
@@ -2377,21 +2830,22 @@ static void paint(void)
 	if (from || p.width != p.shown_width)
 		p.shown_to = 0;
 	p.shown_width = p.width;
+	DOWN.first->scroll = both_down();
+	p.down = DOWN.first;
+	if (p.shown_to)
+		compare_down(to);
 	if (p.shown_to && some_stay(painter_due.moved, 0, to))
 		compare_items(to);
 	p.states = 0;
 	while (y < to) {
 		unsigned end = to;
 
-		if (i < p.changes && p.change[i].line <= y) {
-			i = go_on(i, y);
-			p.turn++;
-			if (p.breaks & 2)
-				take_written();			/* interlace may be another */
-		}
-		if (p.breaks & 2)
+		go_on(y);
+		if (p.breaks & 2) {
+			take_written();				/* interlace may be another */
 			for (end = y + 1; end < to && !p.break_at[end]; end++)
 				;
+		}
 		if ((md.vdp.reg[12] & 1) && p.width == 256) {	/* vdp.c made the lines above black at the right */
 			for (unsigned k = from; k < y; k++)
 				memset(dot(k, 256), 0, 64 * sizeof(uint16_t));
@@ -2400,10 +2854,13 @@ static void paint(void)
 		}
 		begin_need(y, end);
 		p.h40 = md.vdp.reg[12] & 1;
-		p.columns = (uint8_t)columns();
-		if (p.columns == ALL_PAIRS) {		/* all is painted, up to the next change of whatever it is */
-			if (i < p.changes && p.change[i].line < end)
-				end = p.change[i].line;
+		p.empty = (uint8_t)nothing_seen();
+		if (p.empty && p.any_other_colour && (md.vdp.reg[1] & 0x40))
+			p.whole = 1;			/* nobody looks which cells had it */
+		p.columns = p.empty ? 0 : (uint8_t)columns();
+		while (p.down->end <= y)
+			p.down++;
+		if (p.columns == ALL_PAIRS) {			/* all is painted */
 			for (; !(p.whole | p.news | p.any_other_colour) && y < end && !p.need[y]; y++)
 				;
 			p.whole = 1;
@@ -2413,15 +2870,13 @@ static void paint(void)
 			}
 		}
 		prepare(y, end);
-		if (p.wait_at < end) {
-			end = p.wait_at;
-			end_strips(end);
-		}
+		p.last_lines = end == to;
 		p.state[!p.shown_state][p.states - 1].end = (uint16_t)end;
 		segment(y, end);
 		y = end;
 	}
-	go_on(i, NEVER);
+	go_on(NEVER);
+	p.last_lines = 0;
 	/* for the next one */
 	p.shown_to = from || p.width != p.shown_width || p.states == STATES ? 0 : (uint16_t)to;
 	if (p.shown_to) {
@@ -2445,7 +2900,7 @@ static void paint(void)
 	p.news = p.news_planes = 0;
 	if (p.breaks & 1) {			/* what was another at the top is new for it */
 		painter_due.any_written = 1;
-		for (i = 0; i < p.changes; i++)
+		for (unsigned i = 0; i < p.changes; i++)
 			if (p.change[i].what < REG)
 				painter_due.written[p.change[i].what >> 9] |= 1u << (p.change[i].what >> 4 & 31);
 	}
@@ -2467,12 +2922,24 @@ void painter_begin(unsigned y)
 	p.ahead = LINES_MOST;
 }
 
-static void note(unsigned what, unsigned value)
+/* n words from this one on are about to change: no more than up to the next one whose number is a multiple of 16 */
+static void note(unsigned what, const uint16_t *was, unsigned n)
 {
-	if (p.changes == CHANGES)
+	const uint32_t here = (uint32_t)TO << 16 | what;
+	unsigned to = p.words;
+
+	if (p.goes_on == here)
+		p.change[p.changes - 1].n = (uint8_t)(p.change[p.changes - 1].n + n);
+	else if (p.changes < CHANGES && to <= WORDS - 16)
+		p.change[p.changes++] = (change_t){ (uint8_t)TO, NEVER, (uint8_t)n, 0, (uint16_t)what, (uint16_t)to };
+	else {
 		paint();
-	else if (!md_blind)
-		p.change[p.changes++] = (change_t){ (uint8_t)TO, NEVER, (uint16_t)what, (uint16_t)value };
+		return;
+	}
+	p.goes_on = (what + n) & 15 ? here + n : 0;
+	while (n--)
+		p.word[to++] = *was++;
+	p.words = (uint16_t)to;
 }
 /* before something changes that decides about the sprites of the lines to come: we have looked too far ahead */
 static void before_sprites(void)
@@ -2502,42 +2969,80 @@ static void before_sprites(void)
 	p.sprites_to = TO;
 }
 
+/* how far the noted lines show nothing of VRAM */
+static void look_for_dark(void)
+{
+	if (p.unseen || nothing_seen()) {
+		p.unseen = 1;
+		p.dark_to = TO;
+	} else
+		p.same_from = NEVER;
+}
 /* All of these ask first if lines wait */
 void painter_register(unsigned r, uint8_t value)
 {
 	const unsigned other = (value ^ md.vdp.reg[r]) & counts[r];
+	const uint16_t was = md.vdp.reg[r];
 
-	if (FROM_LINE == TO || !other)
+	if (!other)
 		return;
-	painter_flags();
-	if (r == 5 || (r == 1 && (other & 0x40)) || (r == 12 && (other & 7)))
-		before_sprites();
-	if (FROM_LINE != TO)
-		note(REG | r, md.vdp.reg[r]);
+	if (FROM_LINE != TO) {
+		painter_flags();
+		if (r == 5 || (r == 1 && (other & 0x40)) || (r == 12 && (other & 7)))
+			before_sprites();
+	}
+	if (FROM_LINE != TO) {
+		if (p.dark_to >= p.same_from)
+			look_for_dark();
+		p.unseen = 0;
+		note(REG | r, &was, 1);
+	}
+	p.old_colours = ~0u;
 }
 void painter_colour(unsigned i, uint16_t value)
 {
-	if (FROM_LINE != TO && value != md.vdp.cram[i])
-		note(CRAM | i, md.vdp.cram[i]);
+	if (value == md.vdp.cram[i])
+		return;
+	old_palette(i);
+	if (FROM_LINE == TO)
+		return;
+	if (md.vdp.reg[1] & 0x40) {
+		p.same_from = TO;
+		p.unseen = 0;
+	}
+	note(CRAM | i, &md.vdp.cram[i], 1);
 }
 void painter_vscroll(unsigned i, uint16_t value)
 {
 	if (FROM_LINE != TO && value != md.vdp.vsram[i])
-		note(VSRAM | i, md.vdp.vsram[i]);
+		note(VSRAM | i, &md.vdp.vsram[i], 1);
 }
 void painter_vram_waits(unsigned at, unsigned n)
 {
 	const unsigned h40 = md.vdp.reg[12] & 1, table = (md.vdp.reg[5] & (h40 ? 0x7eu : 0x7fu)) << 8;
+	const unsigned line = (unsigned)TO << 16;
 
+	if (p.dark_to == TO && !(md.vdp.reg[1] & 0x40))
+		return;
+	if (p.goes_on == (line | at) && n == 1) {	/* most often, if the 68000 writes */
+		p.change[p.changes - 1].n++;
+		p.word[p.words++] = md.vram[at];
+		p.goes_on = (at + 1) & 15 ? p.goes_on + 1 : 0;
+		return;
+	}
 	painter_flags();
 	if (at + n > 0x8000 || (at < table + (h40 ? 80 * 4 : 64 * 4) && at + n > table))
 		before_sprites();
-	if (p.changes + n > CHANGES)
-		paint();
-	if (FROM_LINE != TO && !md_blind)
-		for (; n--; at++)
-			p.change[p.changes++] = (change_t){ (uint8_t)TO, NEVER, (uint16_t)(at & 0x7fff),
-							    md.vram[at & 0x7fff] };
+	if (p.dark_to >= p.same_from)
+		look_for_dark();
+	if (p.dark_to == TO || md_blind)
+		return;
+	for (unsigned part; n && FROM_LINE != TO; at += part, n -= part) {
+		part = 16 - (at & 15);
+		if (part > n)
+			part = n;
+		note(at & 0x7fff, &md.vram[at & 0x7fff], part);
+	}
 }
 void painter_finish(void)
 {
@@ -2553,4 +3058,5 @@ void painter_loaded(void)
 	p.all_changed = 1;
 	memset(p.wait, NEVER, sizeof(p.wait));
 	memset(colours_from, 0, sizeof(colours_from));
+	p.old_colours = ~0u;
 }
