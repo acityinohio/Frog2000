@@ -267,24 +267,70 @@ void vdp4_loaded(void);
 
 /* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws
  * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
+#ifndef FAST_PICTURE
 void picture_line(unsigned y);
+#endif
 void picture4_line(unsigned y);
-extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight) */
+/* md_picture: 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight).  The painter's lines are 16 dots longer:
+ * there and in front of the first line is room for cells that stick out.  They are never shown */
+#ifdef FAST_PICTURE
+extern struct md_shown { uint16_t before[8], dots[LINES_MOST][336]; } md_shown;
+#define md_picture (md_shown.dots)
+#else
+extern uint16_t md_picture[LINES_MOST][320];
+#endif
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
 extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on the screen: whoever shows it */
-/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen: the
- * sum of its md_rgb[0][red], [1][green] and [2][blue], as they were when the game was loaded.  Then picture_line() only notes that a line is due, and vdp.c says
- * what changes, before it does: the picture is drawn when it is over, or when something changes that the lines before need */
+/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen:
+ * the sum of its md_rgb[0][red], [1][green] and [2][blue].  Set these before the first picture, and call
+ * painter_loaded() if they change later.  Then picture_line() only notes that a line is due, and vdp.c says what
+ * changes, before it does: the picture is drawn when it is over.  md_blind counts as it is when the first line of a
+ * picture comes */
 #ifdef FAST_PICTURE
 #define PICTURE(call) call
 void painter_register(unsigned r, uint8_t value);
 void painter_colour(unsigned i, uint16_t value);	/* a word of CRAM */
 void painter_vscroll(unsigned i, uint16_t value);	/* a word of VSRAM */
-void painter_vram(unsigned at, unsigned n);	/* n words from this one on, over the end of the memory if they reach it */
-void painter_flags(void);			/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
-void painter_finish(void);			/* md_picture is there, for all lines so far, and md.vdp.over, hit, masked */
+void painter_finish(void);			/* md_picture has all lines so far, and md.vdp.over, hit, masked are right */
 void painter_loaded(void);			/* all may be another: power on, or a state was loaded */
+/* what is only for painter.c, but quicker from here */
+extern struct painter_due {
+	uint32_t scroll[LINES_MOST];		/* md.vdp.scroll of each line */
+	uint32_t moved[LINES_MOST / 32 + 1];	/* a bit for each line that has another one than in the last picture */
+	uint32_t written[64];			/* a bit for each 32 bytes of VRAM: written since the painter looked */
+	uint16_t from, to;			/* the lines from <= y < to wait */
+	uint16_t flags_to;			/* the lines before this one are in md.vdp.over and hit */
+} painter_due;
+void painter_begin(unsigned y);
+void painter_flags_to(void);
+void painter_vram_waits(unsigned at, unsigned n);
+static inline void picture_line(unsigned y)
+{
+	const uint32_t scroll = md.vdp.scroll[0] | (uint32_t)md.vdp.scroll[1] << 16;
+
+	if (y != painter_due.to)
+		painter_begin(y);
+	if (painter_due.scroll[y] != scroll) {
+		painter_due.scroll[y] = scroll;
+		painter_due.moved[y >> 5] |= 1u << (y & 31);
+	}
+	painter_due.to = (uint16_t)(y + 1);
+}
+/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
+static inline void painter_flags(void)
+{
+	if (painter_due.flags_to != painter_due.to)
+		painter_flags_to();
+}
+/* n words of VRAM from this one on, over the end of the memory if they reach it */
+static inline void painter_vram(unsigned at, unsigned n)
+{
+	if (painter_due.from != painter_due.to)
+		painter_vram_waits(at, n);
+	for (unsigned i = at >> 4; i <= (at + n - 1) >> 4; i++)
+		painter_due.written[i >> 5 & 63] |= 1u << (i & 31);
+}
 #else
 #define PICTURE(call) ((void)0)
 #endif

@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: MIT
+#
+# painter_mutants.txt: small mistakes in a copy of ../painter.c, ../painter_mips.S and ../md.h.  painter.c here has to find
+# each of them: painter_mutants.sh does it.
+# One a line, try NAME FILE SED-COMMAND, as in picture_mutants.txt.  A command that changes nothing is a fault of the list.
+
+# what waits, and back and forth in time
+try last-change-not-taken-back painter.c '/^static void go_back/,/^}/s/for (unsigned i = p.changes; i--; ) {/for (unsigned i = p.changes - 1; i--; ) {/'
+try change-of-vram-ends-no-segment painter.c '/^static inline void wait(/,/^}/s/if (at < end \&\& at < p.wait_at)/if (at < end \&\& at < p.wait_at \&\& 0)/'
+try second-change-of-the-same-words-forgotten painter.c '/^static unsigned go_on/,/^}/s/= c->next;/= NEVER;/'
+try change-of-a-colour-ends-no-segment painter.c '/^static void go_back/,/^}/s/p.break_at\[c->line\] = p.breaks |= 2;/p.breaks |= c->what < CRAM || c->what >= VSRAM ? p.break_at[c->line] = 2 : 0;/'
+try segment-one-line-too-long painter.c '/^static void paint(void)/,/^}/s/if (p.wait_at < end) {/if (p.wait_at + 1u < end) {\n\t\t\tp.wait_at++;/'
+try what-changed-in-between-is-not-new-for-the-next painter.c '/^static void paint(void)/,/^}/s/if (p.breaks & 1)\t\t\t\/\* what was/if (0 \&\& p.breaks)\t\t\t\/* what was/'
+try full-log-loses-the-change painter.c '/^static void note/,/^}/s/^\t\tpaint();/\t\treturn;/'
+try register-1-always-as-it-was painter.c 's/^\t0x24, 0x40, 0x38,/\t0x24, 0x00, 0x38,/'
+try written-words-over-the-end-of-vram md.h 's/painter_due.written\[i >> 5 & 63\] |=/if (i < 0x800) painter_due.written[i >> 5] |=/'
+try written-only-the-first-32-bytes md.h '/^static inline void painter_vram(/,/^}/s/i <= (at + n - 1) >> 4/i <= at >> 4/'
+try interlace-taken-over-too-late painter.c '/^static void paint(void)/,/^}/s/^\t\ttake_written();\t\t\t\t\/\* interlace may have.*//'
+
+# the sprites of a line
+try look-ahead-not-taken-back painter.c '/^static void before_sprites/,/^}/s/t->end = t->y > TO ? t->y : (uint8_t)TO;/;/'
+try sprite-table-128-words-too-small painter.c '/^void painter_vram_waits/,/^}/s/h40 ? 80 \* 4 : 64 \* 4/h40 ? 80 * 4 - 128 : 64 * 4 - 128/'
+try line-with-20-sprites-has-too-many painter.c 's/NO_SPRITES(40, 20) : NO_SPRITES(32, 16);/NO_SPRITES(40, 19) : NO_SPRITES(32, 16);/'
+try too-many-cells-go-on painter.c '/^static void limits/,/^}/s/cut(y, n, q.seen ? l & CELLS : 0);/;/'
+try x-0-hides-also-as-the-first painter.c '/^static void limits/,/^}/s/if (l & BEFORE)$/if (1)/'
+try line-before-does-not-count-for-x-0 painter.c '/^static void limits/,/^}/s/(left\[y\] & FIRST_AT_0) && (before & USED_UP)/0/'
+try used-up-with-one-cell-left painter.c '/^static unsigned masked_after/,/^}/s/>= TOO_WIDE - 1/>= TOO_WIDE - 2/'
+try first-line-after-the-display-was-off-has-sprites painter.c '/^static void scan/,/^}/s/if (before & DARK) {/if (0) {/'
+try hit-of-the-dot-behind painter.c '/^static int hit(/,/^}/s/dots = v << 1 << (31 - right);/dots = v << (31 - right);/'
+try hit-beside-the-picture painter.c '/^static int hit(/,/^}/s/if (g + 1 < (int)width \/ 8 && (there/if ((there/'
+try meeting-only-with-the-sprite-before painter.c '/^static void find_meeting/,/^}/s/unsigned k = p.last_items;/unsigned k = n ? n - 1 : 0;/'
+try hit-with-patterns-of-later painter.c '/^void painter_vram_waits/,/^}/s/^\tpainter_flags();//'
+
+# patterns and colours
+try mirrored-pairs-as-they-were painter.c '/^static unsigned make/,/^}/s/w = (w >> 4 & 0x0f0f0f0f) | (w & 0x0f0f0f0f) << 4;/;/'
+try upside-down-in-interlace-from-8 painter.c '/^static unsigned make/,/^}/s/r = (p.tall ? 15 : 7) - r;/r = 7 - (r \& 7);/'
+try hole-in-the-last-row-not-seen painter.c '/^static unsigned make/,/^}/s/holes |= (w - 0x11111111)/holes |= i == 7 ? 0 : (w - 0x11111111)/'
+try 14-only-in-the-first-rows painter.c '/^static unsigned make/,/^}/s/special |= w &/special |= i > 3 ? 0 : w \&/'
+try turned-patterns-stay painter.c '/^static void changed/,/^}/s/k < 0x2000; k += step/k < 0x800; k += step/'
+try names-do-not-hear-of-another-kind painter.c '/^static void checked/,/^}/s/if ((make(k) | IN_USE) != before)/make(k);\n\t\tif (0)/'
+try names-with-other-patterns-stay-looked-at painter.c '/^static inline void see/,/^}/s/t < p.planes_turn/0/'
+try backdrop-stays painter.c '/^static void set_colours/,/^}/s/(i ? md.vdp.cram\[k + i\] : back)/(i ? md.vdp.cram[k + i] : colours_from[light][k] ? colours_from[light][k] : back)/'
+try register-0-bit-2-not-looked-at-again painter.c '/^static void set_colours/,/^}/s/if (colours_from\[light\]\[k + i\] == w)/if (!((colours_from[light][k + i] ^ w) \& 0xfff) \&\& colours_from[light][k + i])/'
+try colour-14-of-sprites-becomes-dark painter.c '/^static void set_colours/,/^}/s/i == 14 ? NORMAL : SHADOW/SHADOW/'
+
+# planes and window
+try strips-of-the-same-scroll-one-line-too-long painter.c '/^static void strips(/,/^}/s/s->rows = (uint8_t)k;/s->rows = (uint8_t)(k < n ? k + 1 : k);/'
+try odd-rows-in-interlace-lost painter.c '/^static void strips(/,/^}/s/s->odd = p.tall && (v & 1) ? 0x400 : 0;/s->odd = 0;/'
+try table-ends-at-32-names painter.c '/^static void look(strip_t/,/^}/s/((i + 1) & m)/((i + 1) \& m \& 1)/'
+try third-32-names-not-looked-at painter.c '/^static void look(strip_t/,/^}/s/^\tif (left > 23)$/\tif (left > 24)/'
+try a-hides-one-cell-too-much painter.c '/^static inline cells_t covered/,/^}/s/c & (c << 1 | 1)/c/'
+try low-a-hides-high-b painter.c '/^static void paint_b/,/^}/s/(high | (all & ~b->high))/(high | all)/'
+try high-b-not-over-low-a painter.c '/^static void paint_a/,/^}/s/cells_t again = b->high & b->some & touching(low, a->f, b->f);/cells_t again = 0;/'
+try high-a-not-again-over-high-b painter.c '/^static void paint_a/,/^}/s/^\t\tdraw(a, c, a->y, a->rows, NORMAL, 0);$/\t\tif (!a->f) draw(a, c, a->y, a->rows, NORMAL, 0);/'
+try whole-cell-at-the-edge-of-the-window painter.c '/^static void paint_a/,/^}/s/if (edge && a->f && (c & BIT(edge))) {/if (0) {/'
+try edge-needed-only-later painter.c '/^static void paint_a/,/^}/s/if (edge && a->f && (c & over & BIT(edge)))/if (0)/'
+try window-in-steps-of-8k painter.c '/^static void window_strips/,/^}/s/(md.vdp.reg\[3\] & 0x3cu) << 9 : /(md.vdp.reg[3] \& 0x38u) << 9 : /'
+try list-of-places-of-the-line-before painter.c '/^static const place_t \*places_of/,/^}/s/if (l->key != key || /if ((l->key ^ key) \& 0xffff || /'
+try list-of-places-not-made-at-the-left painter.c '/^static const place_t \*places_of/,/^}/s/^\t\ta = first;$/\t\ta = l->from;/'
+try left-8-dots-stay painter.c '/^static .*void segment/,/^}/s/if (r\[0\] & 0x20)/if (0)/'
+try narrow-lines-of-a-wide-picture-stay painter.c '/^static .*void segment/,/^}/s/if (width < p.width)/if (0)/'
+
+# shadow and highlight
+try half-bright-cells-all-bright painter.c '/^static void draw_shaded(/,/^}/s/here &= left ^ right;/draw(s, here \& (left ^ right), from, to - from, NORMAL, bottom), here = 0;/'
+try split-one-dot-too-far painter.c '/^static void painter_split/,/^}/s/if (d & 1)/if (0)/'
+try line-bright-only-where-b-has-priority painter.c '/^static void prepare/,/^}/s/for (unsigned k = 0; k < 3 && p.shading/for (unsigned k = 1; k < 3 \&\& p.shading/'
+try half-dark-group-taken-for-dark painter.c '/^static void shade(/,/^}/s/p.dark\[y\] &= dark;/p.dark[y] \&= ~bright;/'
+try cell-over-two-groups-looks-at-one painter.c '/^static void draw_shaded_row/,/^}/s/not_bright |= not_bright << 1, not_dark |= not_dark << 1;/not_bright = not_bright << 0;/'
+try highlight-over-shadow-is-highlight painter.c '/void put_column/,/^}/s/in |= (m & ~(in >> 2)) << 3;/in |= m << 3;/'
+try highlight-in-slow-over-shadow painter.c '/^static inline void put_sprites/,/^}/s/l |= (lights & ~(l >> 2)) << 3;/l |= lights << 3;/'
+
+# sprites over planes
+try low-sprites-over-high-cells painter.c '/^static int find_under/,/^}/s/near |= p.high\[i\] | p.touched\[i\];/near |= p.touched[i];/'
+try high-sprite-behind-a-low-one-in-front painter.c '/^static int find_under/,/^}/s/if (p.under\[i\] && boxes_meet(t, o)) {/if (0) {/'
+try cells-over-sprites-not-under-their-neighbours painter.c '/^static void paint_sprites/,/^}/s/p.next\[last\] |= g;/;/'
+try cut-sprites-are-whole painter.c '/^static void paint_items/,/^}/s/w = k < most ? w : k == most ? cut & 7 : 0;/w = k <= most ? w : 0;/'
+
+# what is as it was
+try scroll-that-moves-is-not-seen md.h 's/painter_due.moved\[y >> 5\] |= 1u << (y & 31);/;/'
+try sprite-that-goes-stays painter.c '/^static void compare_items/,/^}/s/if (k < old && o->y < to)/if (0)/'
+try new-pattern-of-a-sprite-not-seen painter.c '/^static void compare_items/,/^}/s/ && !item_is_new(t))/)/'
+try more-cells-of-a-cut-sprite-not-seen painter.c '/^static void compare_items/,/^}/s/if (now != before)$/if (now >> 3 != before >> 3)/'
+try new-pattern-of-a-cell-not-seen painter.c '/^static uint32_t fresh/,/^}/s/if (uses\[c\] & p.news)/if (0)/'
+try new-names-by-16-the-wrong-way painter.c '/^static uint32_t fresh/,/^}/s/is_new(2 \* c) ? 0xffff0000 : 0/is_new(2 * c) ? 0xffff : 0/'
+try another-colour-of-palette-2-not-seen painter.c '/^static uint32_t of_palettes/,/^}/s/m |= high & ~low;/m |= high \& low;/'
+try palettes-of-the-names-before painter.c '/^static void changed/,/^}/s/^\tpalettes_known\[part >> 1\] = 0;//'
+try another-backdrop-not-seen painter.c '/^static unsigned other_state/,/^}/s/^\t    a->cram\[back\] != b->cram\[back\])/\t    0)/'
+try another-vertical-scroll-not-seen painter.c '/^static unsigned other_state/,/^}/s/? 32 : 1)/? 32 : 0)/'
+try shown-before-the-last-picture painter.c '/^static void paint(void)/,/^}/s/^\t\tshown_items = items;$/\t\tshown_items = p.picture \& 1 ? items : shown_items;/'
+try colours-of-the-game-before painter.c '/^void painter_loaded/,/^}/s/^\tmemset(colours_from, 0, sizeof(colours_from));//'
+try patterns-of-the-game-before painter.c '/^void painter_loaded/,/^}/s/^\tp.all_changed = 1;//'
+
+# pairs of cells with their own scroll
+try pairs-of-a-differ-not-looked-at painter.c '/^static unsigned columns/,/^}/s/scroll_y(0, n) != scroll_y(0, 0) || //'
+try pair-at-the-left-as-the-first painter.c '/^static unsigned columns/,/^}/s/return LEFT_PAIR;/return 0;/'
+try left-pair-only-8-dots painter.c '/^static void left_pair/,/^}/s/BIT(0) | BIT(1)/BIT(0)/'
+try left-pair-changes-in-between painter.c '/^static void left_pair/,/^}/s/wait_for_left_pair(0, y), wait_for_left_pair(1, y);/wait_for_left_pair(0, y);/'
+try pairs-one-dot-late painter.c '/^static unsigned paint_columns/,/^}/s/at = 16 \* n + (int)(x & 15);/at = 16 * n + (int)((x - 1) \& 15) + 1;/'
+try pairs-half-a-pair-off painter.c '/^static void line_of/,/^}/s/l->half = x >> 3 & 1;/l->half = 0;/'
+try pairs-high-a-under-high-b painter.c '/^static void paint_all_pairs/,/^}/s/if (p.some_high\[0\])/if (0)/'
+try pairs-over-the-window painter.c '/^static unsigned paint_columns/,/^}/s/if ((from < left && left) || /if (0 || /'
+try pairs-all-changes-count painter.c '/^static void paint(void)/,/^}/s/if (i < p.changes && p.change\[i\].line < end)$/if (0)/'
+
+# the inner loops for the console
+try s-odd-place-half-a-word-off painter_mips.S '/^.macro store_odd/,/^.endm/s/swl\t\\c, 11(\\to)/swl\t\\c, 10(\\to)/'
+try s-dot-with-the-table-of-pairs painter_mips.S '/^.macro one/,/^.endm/s/lhu\t\\dot, 2(\\dot)/lhu\t\\dot, 0(\\dot)/'
+try s-hole-in-the-last-dot painter_mips.S 's/^\tone\tt1 t0 0 sll 2 14$/\tone\tt1 t0 0 sll 2 12/'
+try s-row-without-holes-tested-as-7-dots painter_mips.S 's/^\tsll\tt6, t8, 3$/\tsll\tt6, t8, 4/'
+try s-first-row-of-the-pattern painter_mips.S '/^begin painter_row/,/^finish/s/srl\tt5, a3, 8/li\tt5, 0/'
+try s-columns-go-round-at-64 painter_mips.S '/^.macro next_cell/,/^.endm/s/and\tt1, t1, v1/andi\tt1, t1, 63/'
+try s-turned-only-if-mirrored painter_mips.S 's/andi\tt2, t2, 0x1800/andi\tt2, t2, 0x800/'
+try s-second-32-cells-at-the-start painter_mips.S 's/addiu\ta0, a0, 32 \* 16/addiu\ta0, a0, 0/'
+try s-filled-cells-start-a-row-late painter_mips.S '/^begin painter_filled/,/^finish/s/sll\tt1, t0, 4\t/addiu\tt1, t0, 0\n\tsll\tt1, t1, 5\t/'
