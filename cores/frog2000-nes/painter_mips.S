@@ -15,15 +15,16 @@
 #define PITCH 528
 #define J_GROUPS 0		/* job_t */
 #define J_TO 8
-#define J_TILES 16
-#define J_ATTR 20
+#define J_STRIP 16
+#define J_CELLS 20
 #define J_BANKS 24
 #define J_PAIRS 28
-#define J_CELLS 32
-#define J_FROM 36
-#define J_ROWS 40
-#define J_SHIFT 44
-#define J_COLOUR 48
+#define J_FROM 32
+#define J_ROWS 36
+#define J_SHIFT 40
+#define J_COLOUR 44
+#define S_ATTR 24		/* strip_t */
+#define S_TILES 32
 
 #define T $1
 #define JOB $4
@@ -140,13 +141,12 @@
 	.ent	paint_groups
 paint_groups:
 	enter
-	lw	T, J_ATTR(JOB)
-	lw	TILES, J_TILES(JOB)
+	lw	P1, J_STRIP(JOB)		/* P1: not 0 in the first half of the ring */
 	lw	BANKS, J_BANKS(JOB)
 	lw	CELLS, J_CELLS(JOB)
-	lw	ATTR, 0(T)
+	lw	ATTR, S_ATTR(P1)
 	beqz	M, 8f
-	 move	P1, T				/* P1: not 0 in the first half of the ring */
+	 addiu	TILES, P1, S_TILES
 1:	lowest
 	bnez	CELLS, 6f
 	 sll	DST, I, 4
@@ -182,7 +182,7 @@ paint_groups:
 8:	beqz	P1, 9f				/* the other half of the ring */
 	 lw	M, J_GROUPS+4(JOB)
 	lw	TO, J_TO+4(JOB)
-	lw	ATTR, 4(P1)
+	lw	ATTR, S_ATTR+4(P1)
 	addiu	TILES, TILES, 32
 	beqz	CELLS, 7f
 	 move	P1, $0
@@ -310,14 +310,13 @@ look_up:					/* C0: a place in the ring.  Changes C0-C2 and T */
 	lw	C1, J_CELLS(JOB)
 	lw	C2, J_BANKS(JOB)
 	bnez	C1, 1f
-	 lw	T, J_TILES(JOB)
+	 lw	T, J_STRIP(JOB)
 	srl	C1, C0, 5
 	addu	NEXT, T, C0
-	lw	T, J_ATTR(JOB)
-	lbu	NEXT, 0(NEXT)
+	lbu	NEXT, S_TILES(NEXT)
 	sll	C1, C1, 2
 	addu	T, T, C1
-	lw	PALS, 0(T)
+	lw	PALS, S_ATTR(T)
 	andi	T, C0, 30
 	srlv	PALS, PALS, T
 	srl	T, NEXT, 4
