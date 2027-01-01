@@ -153,6 +153,7 @@ static struct {						/* how often, in percent, and how much */
 	unsigned scroll, down, far, jump, other_regions, split, map, maps_all, tile, tiles_many, colour, bank, sprite;
 	unsigned sprites_all, sprites_n, tall, behind, cells, drawn, off, parts, calls, rest, blind, again, mask, still;
 	unsigned only_sprites, function, edge, pieces, tile_kinds, crowd, riot, again_v, none, leave, swap, answer, pairs;
+	unsigned turn;
 } f;
 typedef struct {
 	unsigned end, x, y;				/* y: 0-511, the lower map from 256 on */
@@ -162,6 +163,7 @@ typedef struct {
 	uint8_t sprite_chr[8];
 	uint8_t pal[32];
 	uint8_t backdrop, function;
+	uint8_t turn;					/* of cells: 2 or 0, other tiles with the same maps and banks */
 	bool parts;					/* all of its lines are in parts */
 } region_t;
 static region_t regions[REGIONS];
@@ -369,6 +371,8 @@ static void changes(bool middle)
 		}
 		if (chance(f.bank) && chance(20))
 			r->sprite_ctrl = (rnd() & 8) | (chance(f.tall) ? 0x20 : 0);
+		if (chance(f.turn))
+			r->turn ^= 2;
 		if (chance(f.swap)) {
 			unsigned kind = r->kind;
 
@@ -444,7 +448,7 @@ static void fill_cells(run_t *r, const region_t *g)
 
 		column &= 31;
 		t = map[32 * y + column];
-		c[k].pattern = b->chr[((r->ctrl >> 2 & 4) | t >> 6) ^ (t & 1 ? g->function : 0)] + (t & 63) * 16;
+		c[k].pattern = b->chr[((r->ctrl >> 2 & 4) | t >> 6) ^ (t & 1 ? g->function : 0) ^ g->turn] + (t & 63) * 16;
 		c[k].colours = (uint8_t)(t >> 3 & 3);
 	}
 }
@@ -497,10 +501,13 @@ static bool picture(void)
 			memset(r, 0, sizeof(*r));
 			r->kind = (uint8_t)g->kind;
 			if (chance(f.riot)) {			/* other colours and banks than in the line before */
-				regions[i].pal[below(32)] = rnd() & 63;
+				unsigned pieces = f.function ? ROM / 1024 : (ROM + RAM) / 1024;
+
+				regions[i].pal[f.pairs ? 1 + below(15) : below(32)] = rnd() & 63;
 				regions[i].pal[16] = regions[i].pal[0];
-				regions[i].chr[below(8)] = (uint8_t)below(f.function ? ROM / 1024 : (ROM + RAM) / 1024);
-				regions[i].sprite_chr[below(8)] = (uint8_t)below(f.function ? ROM / 1024 : (ROM + RAM) / 1024);
+				if (!f.pairs)			/* else the sprites stay as they are, and wait */
+					regions[i].chr[below(8)] = (uint8_t)below(pieces),
+					regions[i].sprite_chr[below(8)] = (uint8_t)below(pieces);
 			}
 			if (r->kind != RUN_DRAWN && (g->parts || chance(f.parts))) {	/* a line in several parts */
 				bool plain = r->kind == RUN_COLOUR, odd = chance(20);	/* plain: of one colour, if not odd */
@@ -625,7 +632,7 @@ static void new_film(void)
 	f.colour = often(30), f.bank = often(20), f.mask = often(20), f.edge = often(60);
 	f.sprite = often(100), f.sprites_all = often(30), f.sprites_n = often(64), f.tall = often(100);
 	f.behind = often(100), f.crowd = often(60), f.none = 1;
-	f.cells = chance(20) ? often(100) : 0, f.drawn = often(20), f.off = often(20);
+	f.cells = chance(20) ? often(100) : 0, f.turn = often(30), f.drawn = often(20), f.off = often(20);
 	f.parts = chance(30) ? often(30) : 0, f.calls = f.rest = chance(30) ? often(40) : 0;
 	f.blind = often(20), f.again = often(5), f.again_v = 5, f.still = often(80), f.only_sprites = often(100);
 	f.function = chance(15) ? 1 + below(100) : 0, f.tile_kinds = 1 + below(12);
@@ -641,11 +648,13 @@ static void new_film(void)
 		f.far = 1 + below(20), f.split = below(50);
 		f.jump = f.again = f.crowd = f.sprites_all = 0, f.leave = below(20);
 	} else if (chance(12)) {			/* only one thing changes, now and then */
-		unsigned *one[] = { &f.tile, &f.colour, &f.bank, &f.map, &f.sprite, &f.mask, &f.answer, &f.swap };
+		unsigned *one[] = { &f.tile, &f.colour, &f.bank, &f.map, &f.sprite, &f.mask, &f.answer, &f.swap,
+			&f.turn };
 
 		f.scroll = f.down = f.jump = f.other_regions = f.map = f.maps_all = f.tile = f.colour = f.bank = 0;
 		f.mask = f.sprite = f.sprites_all = f.still = f.blind = f.again = f.again_v = f.none = f.pieces = 0;
-		f.calls = f.rest = f.parts = 0, f.cells = chance(30) ? 30 : 0, f.function = chance(40) ? 1 + below(100) : 0;
+		f.calls = f.rest = f.parts = f.turn = 0, f.cells = chance(30) ? 30 : 0;
+		f.function = chance(40) ? 1 + below(100) : 0;
 		*one[below(sizeof(one) / sizeof(*one))] = 40;
 	}
 }
@@ -930,6 +939,31 @@ static bool numbers_run_out(void)
 	return good;
 }
 
+/* A few rows of cells below tiles.  Nothing changes but what the board makes of the same maps and banks */
+static bool other_cells(void)
+{
+	bool good = true;
+
+	memset(&f, 0, sizeof(f));
+	f.tile_kinds = 8;
+	new_memory(true);
+	regions_n = 2;
+	new_region(&regions[0]);
+	new_region(&regions[1]);
+	regions[0].end = 200;
+	regions[1].end = 240;
+	regions[1].kind = RUN_CELLS;
+	regions[1].mask = 0x1e;
+	painter_loaded();
+	for (unsigned i = 0; i < 6; i++) {
+		good &= picture();
+		regions[1].turn = i & 2;
+	}
+	if (!good)
+		puts("other cells are taken for the same picture");
+	return good;
+}
+
 int main(int argc, char **argv)
 {
 	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 1000, from = argc > 2 ? (unsigned)atoi(argv[2]) : 0;
@@ -948,8 +982,8 @@ int main(int argc, char **argv)
 		seed = (n + 1) * 2654435761u | 1;
 		for (unsigned i = 0; i < 4; i++)
 			rnd();
-		if (n == from && cases > 1 && !numbers_run_out())
-			wrong++;
+		if (n == from && cases > 1)
+			wrong += !numbers_run_out() + !other_cells();
 		if (n % 4 == 0 && !thrifty()) {
 			printf("case %u: too much is drawn\n", n);
 			wrong++;
