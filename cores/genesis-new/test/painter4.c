@@ -6,7 +6,8 @@
  * through the ports, made for what a picture can show: sprites that meet and leave the picture, tables that lie in each
  * other, colours, scroll and registers that change on each line, all modes and heights, pictures that nobody sees, a
  * status that is read at any time, loaded states.  At the end of each picture, and sometimes in the middle, both must
- * show the same and be in the same state, to the byte.
+ * show the same and be in the same state, to the byte.  Each second round is a calm one: there little changes from one
+ * picture to the next, and the painter leaves standing what was there.
  * What vdp4_stop(), vdp4_quiet() and vdp4_draws() promise is looked at on the other one.
  * painter4.sh builds it.  What the dots of a line are in the first place is checked by sms.c.
  *
@@ -355,6 +356,80 @@ static void some_work(void)
 	}
 }
 
+/* What changes in a calm round: seldom more than one thing in a picture.  Some put it back in the next one */
+static unsigned back[2];			/* this register, and what it was; 0: none */
+static void other_register(unsigned r, unsigned v)
+{
+	if (one_in(2))
+		back[0] = r, back[1] = md.vdp.reg[r];
+	reg(r, v);
+}
+static void calm_work(void)
+{
+	const uint8_t *v = (const uint8_t *)md.vram, *r = md.vdp.reg;
+	unsigned n = 1 + below(4), a;
+
+	switch (below(20)) {
+	case 0: case 1: case 2: case 3:
+		while (n--)
+			sprite(below(one_in(4) ? 64 : 8));
+		break;
+	case 4:						/* one goes on a little */
+		a = list() + (one_in(2) ? below(8) : 0x80 + 2 * below(8));
+		n = v[a & 0x3fff];
+		address(1, a), put(0, n + below(17) - 8);
+		break;
+	case 5: colours(1); break;
+	case 6: address(3, 16 + (r[7] & 15)), put(0, rnd()); break;
+	case 7: case 8:					/* cells: another place, colours, priority or pattern */
+		a = names() + 2 * below(32 * 28);
+		n = v[a & 0x3fff] | (unsigned)v[(a + 1) & 0x3fff] << 8;
+		address(1, a);
+		n ^= one_in(2) ? 1u << below(13) : rnd() & 0x1fff;
+		put(0, n), put(0, n >> 8);
+		break;
+	case 9: case 10: case 11:			/* a row of a pattern that is there, or of any one */
+		a = one_in(4) ? below(512) : v[(names() + 2 * below(32 * 28)) & 0x3fff];
+		address(1, 32 * a + below(32));
+		while (n--)
+			put(0, rnd());
+		break;
+	case 12: other_register(8, r[8] + (one_in(2) ? 8 * below(32) : below(4))); break;
+	case 13: other_register(9, r[9] + (one_in(2) ? 8 * below(28) : below(4))); break;
+	case 14: other_register(7, rnd()); break;
+	case 15: other_register(0, r[0] ^ 0x20u << below(3)); break;
+	case 16: other_register(2, r[2] ^ 1u << below(4)); break;
+	case 17: other_register(1, r[1] ^ (one_in(2) ? 0x40 : 1u << below(5))); break;
+	case 18: a = one_in(3) ? 0 : 5 + below(2), other_register(a, some_register(a)); break;
+	default: status(); break;
+	}
+}
+static void calm_picture(const unsigned split[3])
+{
+	const unsigned work = below(3), pause = 1 + below(one_in(3) ? 40 : 400);
+
+	if (back[0] && below(4))
+		reg(back[0], back[1]);
+	back[0] = 0;
+	if (below(4))					/* in most of them there is something to see */
+		reg(0, md.vdp.reg[0] | 4), reg(1, (md.vdp.reg[1] | 0x40) & (one_in(8) ? 0xff : 0xe7));
+	for (unsigned k = 0; k < work && one_in(2); k++)
+		calm_work();
+	if (split[0]) {					/* two parts that scroll on their own */
+		reg(8, split[1]);
+		while (!plain_md.vdp.frame_done && !wrong && !(md.vdp.line < md.vdp.lines && md.vdp.line >= split[0]))
+			pass(LINE);
+		reg(8, split[2]);
+	}
+	for (unsigned k = 0; !plain_md.vdp.frame_done && !wrong; k++) {
+		pass(1 + below(pause * LINE));
+		if (k < work)
+			calm_work();
+		if (one_in(40))
+			looks++, compare(0);
+	}
+}
+
 /* ---------------------------------------------------------------- pictures */
 static void some_memory(void)
 {
@@ -406,13 +481,19 @@ static void first_picture(void)
 static void ten_pictures(void)
 {
 	static md_t away;
+	const unsigned calm = one_in(2), split[3] = { one_in(3) ? 1 + below(180) : 0, rnd(), rnd() };
 	unsigned kept = 0;
 
 	first_picture();
+	back[0] = 0;
+	if (calm && below(8))
+		reg(0, 4 | (rnd() & 0xa2)), reg(2, 0xff);
 	for (unsigned p = 0; p < 10 && !wrong; p++) {
 		static const unsigned most[] = { 150, 20, 4, 1 };
 		const unsigned pause = most[below(4)] * LINE;
 
+		if (calm)
+			calm_picture(split);
 		while (!plain_md.vdp.frame_done && !wrong) {
 			pass(1 + below(pause));
 			if (below(4))

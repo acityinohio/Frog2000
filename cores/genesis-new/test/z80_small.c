@@ -433,7 +433,7 @@ static void chip(void)
 	painter4_begin(v->line < v->lines ? v->line : v->lines);	/* lines wait, or not */
 	painter4_due.from = (uint16_t)(one_in(2) && painter4_due.to ? below(painter4_due.to) : painter4_due.to);
 	for (unsigned i = 0; i < 64; i++)
-		painter4_due.part[below(512)] = (uint8_t)below(4);
+		painter4_due.part[below(512)] = (uint8_t)(below(16) & (one_in(8) ? 15 : ~SEEN));
 }
 static void events(void)
 {

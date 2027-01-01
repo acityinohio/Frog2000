@@ -37,7 +37,7 @@ MD.update({n: z.MD[n] for n in z.MD if z.MD[n] >= z.Z and z.MD[n] < z.Z + 38})
 PIECES = 64
 VRAM = -0x10000                 # md.vram from there
 DUE = dict(FROM=0, TO=2, PART=248)      # struct painter4_due of md.h
-SEEN = 4
+SEEN, CHANGED = 4, 8
 # the block of z80_small.h: words
 FAST = ['KNOWN', 'LINE', 'LINE_V', 'DRAWS', 'DUE', 'IN', 'OUT', 'WRITE', 'WRITE16', 'PUSH', 'MEMORY',
         'NEXT', 'WAIT', 'STEPS', 'LEVEL', 'LOGGED',
@@ -51,7 +51,7 @@ STACK = ['RC', 'BASE', 'END', 'TARGET', 'PFM', 'FASTP',
          'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_PB', 'S_RA', 'S_RA2', 'S_RA3', 'S_V', 'S_W']
 SO = {n: 16 + 4 * i for i, n in enumerate(STACK)}
 MORE = {n: o for n, o in z.MORE.items() if n not in ('LIMIT', 'LINE', 'BUSY_TIME', 'ZRAM16', 'POLL', 'POLL_TIME')}
-MORE.update(ROUND=K(21, 2), THIRD21=3121, PART=DUE['PART'], SEEN=SEEN, VRAM16=VRAM >> 16 & 0xffff,
+MORE.update(ROUND=K(21, 2), THIRD21=3121, PART=DUE['PART'], SEEN=SEEN, CHANGED=CHANGED, VRAM16=VRAM >> 16 & 0xffff,
             AGAIN=(1 << 22) // (21 * MCLK), IN_A_ROW=(1 << 22) // (16 * MCLK), ROUND16=K(16, 2))
 assert all(x * 3121 >> 16 == x // 21 for x in range(5000))
 
@@ -275,8 +275,8 @@ def small():
         lbu v1,@PART(t1)
         andi v1,v1,@SEEN
         bnez v1,out_c
-        nop
-        sb zero,@PART(t1)
+        li v1,@CHANGED
+        sb v1,@PART(t1)
         sb a1,0(t0)
         1:
         addiu a2,a2,1
@@ -694,6 +694,7 @@ def blocks():
         lui t0,@VRAM16
         addu t0,t0,ZR
         addu t0,t0,a3
+        li QV,@CHANGED
         4:
         lbu v0,0(a0)
         lbu v1,0(t0)
@@ -701,7 +702,7 @@ def blocks():
         beq v0,v1,6f
         addu at,at,t1
         lbu v1,@PART(at)
-        bnez v1,7f
+        bne v1,QV,7f
         nop
         5:
         sb v0,0(t0)
@@ -712,12 +713,12 @@ def blocks():
         addiu a3,a3,1
         b 8f
         nop
-        7:                                      # the painter has it in its own form, or has seen sprites there
+        7:                                      # not marked as another yet, or the painter has seen sprites there
         andi v1,v1,@SEEN
         bnez v1,8f
         nop
         b 5b
-        sb zero,@PART(at)
+        sb QV,@PART(at)
         8:
         subu t2,a0,a2                           # so many were done
         beqz t2,outx1
@@ -942,7 +943,7 @@ def main(header):
                 f.write('_Static_assert(offsetof(md_t, %s) - offsetof(md_t, zram) == %d, "z80_small.py");\n' % (n, o))
         f.write('_Static_assert(offsetof(md_t, zram) - offsetof(md_t, vram) == %d, "z80_small.py");\n' % -VRAM)
         f.write('enum { SMALL_FROM = %(FROM)d, SMALL_TO = %(TO)d, SMALL_PART = %(PART)d };\n' % DUE)
-        f.write('#define SMALL_SEEN %d\n' % SEEN)
+        f.write('#define SMALL_SEEN %d\n#define SMALL_CHANGED %d\n' % (SEEN, CHANGED))
         f.write('#define SMALL_OFFSETS %s\n' % ' '.join(
             '_Static_assert(offsetof(struct small, %s) == %d, "z80_small.py");' % (n.lower(), FO[n])
             for n in ('LOG', 'MAP', 'CODE')))

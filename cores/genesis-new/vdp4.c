@@ -87,11 +87,48 @@ static void left_edge(void)
 	}
 }
 
+#ifdef FAST_PICTURE
+/* The next line begins n lines or more before the clock, and there is nothing to tell of the one before: as many as
+ * there are of the same kind in one go, without line 0, the last one that is shown and the two below it.  How many? */
+static unsigned many_lines(unsigned n)
+{
+	vdp_t *v = &md.vdp;
+	const unsigned line = v->line + 1u, above = line < v->lines, last = above ? v->lines - 1u : all_lines();
+	const unsigned every = v->reg[10] + 1u;
+
+	if (line == v->lines || line == v->lines + 1u || line >= last)
+		return 0;
+	if (n > last - line)
+		n = last - line;
+	v->scroll_x = v->reg[8];
+	if (!above) {
+		v->lines_left = v->reg[10];
+	} else {
+		painter4_lines(line, n);
+		if (n <= v->lines_left) {
+			v->lines_left = (uint8_t)(v->lines_left - n);
+		} else {
+			v->lines_left = (uint8_t)(every - 1 - (n - v->lines_left - 1) % every);
+			v->hint = 1;
+		}
+	}
+	v->line = (uint16_t)(v->line + n);
+	v->line_at += n * MCLK_LINE;
+	v->next = v->line_at + MCLK_LINE;
+	return n;
+}
+#endif
+
 void vdp4_to(uint32_t clock)
 {
 	vdp_t *v = &md.vdp;
 
 	while (md_past(clock, v->next)) {
+#ifdef FAST_PICTURE
+		if (v->event == AT_START && !v->flags && clock - v->next >= 2 * MCLK_LINE &&
+		    many_lines((clock - v->next) / MCLK_LINE))
+			continue;
+#endif
 		if (v->event == AT_START)
 			start_line();
 		else

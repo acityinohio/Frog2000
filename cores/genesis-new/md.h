@@ -357,7 +357,8 @@ extern struct painter4_due {
 	uint8_t part[512] __attribute__((aligned(4)));	/* for each 32 bytes of VRAM: */
 } painter4_due;
 enum { MADE = 1, MADE_TURNED = 2,		/* the painter has the pattern in its own form, and mirrored */
-	SEEN = 4 };				/* what it knows about the sprites is from here */
+	SEEN = 4,				/* what it knows about the sprites is from here */
+	CHANGED = 8 };				/* they were written since the painter looked last */
 void painter4_begin(unsigned y);
 void painter4_flags_to(void);
 void painter4_vram_waits(unsigned at);
@@ -367,6 +368,15 @@ static inline void picture4_line(unsigned y)
 		painter4_begin(y);
 	painter4_due.scroll[y] = md.vdp.scroll_x;
 	painter4_due.to = (uint16_t)(y + 1);
+}
+/* the same for n lines from y on */
+static inline void painter4_lines(unsigned y, unsigned n)
+{
+	if (y != painter4_due.to)
+		painter4_begin(y);
+	painter4_due.to = (uint16_t)(y + n);
+	for (; n--; y++)
+		painter4_due.scroll[y] = md.vdp.scroll_x;
 }
 /* md.vdp.over and hit are asked for: they have to be right for all lines so far */
 static inline void painter4_flags(void)
@@ -378,7 +388,7 @@ static inline void painter4_vram(unsigned at)	/* a byte of VRAM */
 {
 	if (painter4_due.from != painter4_due.to || painter4_due.part[at >> 5] & SEEN)
 		painter4_vram_waits(at);
-	painter4_due.part[at >> 5] = 0;
+	painter4_due.part[at >> 5] = CHANGED;
 }
 #else
 #define PICTURE(call) ((void)0)

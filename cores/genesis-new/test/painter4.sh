@@ -13,6 +13,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
 T=${OUT:-$HERE/../../build/genesis-new}/painter4; mkdir -p "$T"
 N=${1:-400} FIRST=${2:-1} n=${JOBS:-$(nproc)} bad=0
 F="-std=gnu11 -Wall -Wextra ${WERROR--Werror} -I$SRC"
+turns=-DTURNS=64						# its counter begins anew every few pictures
 names=""
 for i in md md_picture md_width md_lines md_blind vdp4_power vdp4_to vdp4_read vdp4_write vdp4_interrupt vdp4_latch \
 	vdp4_loaded vdp4_stop vdp4_quiet vdp4_draws picture4_line; do names="$names -D$i=plain_$i"; done
@@ -37,13 +38,13 @@ if [ "${PART:-host}" = host ]; then
 	check=${CHECK--g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all}
 	# shellcheck disable=SC2086
 	{ build host ${CC:-gcc} $check
-	${CC:-gcc} $check $F -DFAST_PICTURE -o "$T/host" "$T"/host.*.o "$SRC/painter4.c"; }
+	${CC:-gcc} $check $F $turns -DFAST_PICTURE -o "$T/host" "$T"/host.*.o "$SRC/painter4.c"; }
 	each "this computer" "$N" "$T/host"
 fi
 if [ "${PART:-lines}" = lines ]; then
 	# shellcheck disable=SC2086
 	(cd "$T"; rm -f tested.*; build lines ${CC:-gcc} -O1
-	${CC:-gcc} $F -DFAST_PICTURE -O0 --coverage -c -o tested.o "$SRC/painter4.c"
+	${CC:-gcc} $F $turns -DFAST_PICTURE -O0 --coverage -c -o tested.o "$SRC/painter4.c"
 	${CC:-gcc} --coverage -o lines lines.*.o tested.o)
 	(cd "$T"; ./lines 300 "$FIRST" > log.lines) || { cat "$T/log.lines"; bad=1; }
 	(cd "$T"; ${GCOV:-gcov} tested.o > /dev/null)
@@ -56,7 +57,7 @@ if [ "${PART:-mips}" = mips ]; then
 	if [ -x "$QEMU" ]; then
 		# shellcheck disable=SC2046,SC2086
 		{ build mips "${X}gcc" $(core_flags O2)
-		"${X}gcc" $(core_flags O2) $F -DFAST_PICTURE -DPAINTER_ASM -static -no-pie -o "$T/mips" "$T"/mips.*.o \
+		"${X}gcc" $(core_flags O2) $F $turns -DFAST_PICTURE -DPAINTER_ASM -static -no-pie -o "$T/mips" "$T"/mips.*.o \
 			"$SRC/painter4.c" "$SRC/painter4_mips.S"; }
 		each "the console's processor" $(((N + 4) / 5)) setarch -R "$QEMU" -cpu 24Kc "$T/mips"
 	else echo "the painter of the small machines on the console's processor: skipped, no qemu ($QEMU)"; fi
