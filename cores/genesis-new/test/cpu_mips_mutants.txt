@@ -63,6 +63,7 @@ try new-plan-with-an-interrupt-there cpu_mips.h 's/if (!m->vdp.frame_done && lev
 try lines-are-looked-at-twice cpu_mips.h 's/return (int)p->looked;/return 0;/'
 try picture-over-at-once cpu_mips.h 's/p->line_at != v->line_at || v->frame_done)/p->line_at != v->line_at)/'
 try window-changes-and-the-plan-stays cpu_mips.h 's/(m->z80_bank != p->bank && (uint32_t)near_window() != p->near))/0)/'
+try line-that-begins-in-a-dma cpu_mips.h 's/ || !md_past(p->due, m->bus_end) ||/ ||/'
 try taken-back-with-the-clocks-of-the-first-fetch cpu_mips.h '/^FAR void cpu_undo_to/,/^}/s/clocks += 4;\t*\/\* the last fetch.*/;/'
 try taken-back-without-the-address-register cpu_mips.h '/^static void operand/,/^}/s/^\t\tc->a\[r\] -= step;/\t\tc->a[r] -= 0;/'
 try a-chip-is-read-twice cpu_mips.h 's/^\t\t\tfor (told.n = 0, CPU_SEEN("told again").*/\t\t\tfor (; 0;)/'

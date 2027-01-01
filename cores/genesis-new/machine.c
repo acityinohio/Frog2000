@@ -11,10 +11,11 @@
  * their end.  If a chip lets the 68000 wait, or does DMA, it moves md.clock on itself.
  *
  * Who runs when.  The 68000 leads by an instruction at a time.  Behind each one the picture chip is brought up to it.
- * The Z80 is brought up before the 68000 touches something that the Z80 can change, and when the picture is over (md.h);
- * the picture chip before it, for its interrupt.  It ends the instruction that it has begun, so it can be a few clocks
- * ahead of the 68000 afterwards.  Only while its window shows anything else than program, it comes up at the start of
- * each line, too: near_window().
+ * The Z80 is brought up before the 68000 touches something that the Z80 can change, and when the picture is over
+ * (md.h); the picture chip before it, for its interrupt.  It ends the instruction that it has begun, so it can be a
+ * few clocks ahead of the 68000 afterwards.  Only while its window shows anything else than program, it comes up at
+ * the start of each line, too: near_window().  With CPU_ASM the 68000 leads by as many instructions as nobody has to
+ * look at (cpu_mips.h), and all comes out the same.
  *
  * What the descriptions leave open, and how it is done here:
  * - The bus of the Z80 is granted at once (4.15: 0 or 1 instructions later), and between two instructions (4.21).  It

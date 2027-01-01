@@ -1176,7 +1176,7 @@ static void block_set(void)
 }
 static void block_dma(void)
 {
-	const unsigned kind = below(4), n = once_in(5) ? many(1, 0x1200) : many(1, 200);
+	const unsigned kind = below(4), n = once_in(5) ? many(1, 0x1200) : many(1, once_in(2) ? 12 : 200);
 	const uint32_t from = (once_in(2) ? 0xff0000 + 2 * below(0x7000) : 2 * below(cart.plain / 2)) >> 1;
 
 	ports();
@@ -1415,7 +1415,7 @@ static void block_in_ram(void)
 	over = jump_on(T);
 	from = code;
 	for (n = many(1, 3); n--; )
-		once_in(4) ? block_itself() : block();
+		once_in(4) ? block_itself() : once_in(2) ? block_dma() : block();	/* games begin DMA here */
 	word(0x4e75);
 	inside = 0;
 	land(over);

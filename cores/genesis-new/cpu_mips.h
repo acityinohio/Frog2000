@@ -235,11 +235,13 @@ FAR void cpu_again(cpu_mips_t *p)
 	cpu_end(p);
 }
 QUICK
-/* behind another access to a chip: is the plan still right? */
+/* Behind another access to a chip: is the plan still right?  A line that begins while DMA has the bus takes no clocks
+ * from the 68000, and the assembly does not know that */
 static void cpu_check(cpu_mips_t *p, const md_t *m)
 {
 	p->touched = 1;
-	if ((int32_t)p->cy < -1000 || cpu_changed(p, m) || (m->z80_bank != p->bank && (uint32_t)near_window() != p->near))
+	if ((int32_t)p->cy < -1000 || cpu_changed(p, m) || !md_past(p->due, m->bus_end) ||
+	    (m->z80_bank != p->bank && (uint32_t)near_window() != p->near))
 		cpu_end(p);
 }
 

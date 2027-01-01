@@ -12,8 +12,8 @@ of code all of them need together:
 
 - A table has two places in the code for each of the 65536 operation words.  The first one reads the operand (r...: one
   for each size and mode) and goes on at the second one, the body, which does the work and goes to next, which fetches
-  the next word and jumps.  So everything that several instructions have in common is there once.  The pieces of code are
-  in an order that needs few lines of the cache at a time (HOT).
+  the next word and jumps.  So everything that several instructions have in common is there once.  The pieces of code
+  are in an order that needs few lines of the cache at a time (HOT).
 - The registers of the 68000 stay in memory, md.cpu; their numbers are taken out of the operation word when they are
   needed.
 - The program counter is the address of the next word in our own memory.  It stays in one piece of memory, from BASE on,

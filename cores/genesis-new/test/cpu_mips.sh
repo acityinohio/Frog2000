@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # test/cpu_mips.sh [M68000 [680X0]]   the fast 68000 beside the simple one (test/cpu_mips.c says how): the operation
-#                                     words, loops, random programs, and the lists of SingleStepTests if their folders are
-#                                     given as for test/run.sh.  Some minutes
+#                                     words, loops, random programs, and the lists of SingleStepTests if their folders
+#                                     are given as for test/run.sh.  Some minutes
 # test/cpu_mips.sh mutants [WORD]     small mistakes in a copy of the fast one (test/cpu_mips_mutants.txt, or those of
 #                                     them with WORD in the name): the test must find each.  Half an hour
 # test/cpu_mips.sh build OUT [DIR]    only builds the test as the program OUT, with the fast one of DIR
@@ -88,6 +88,7 @@ bad=0 s=${SEED:-1} log=$T/log
 	fi
 } | xargs -L 1 -P "${JOBS:-$(nproc)}" sh "$0" run "$T/test" > "$log" 2>&1 || bad=1
 grep 'all the same' "$log" | awk '{ n[$2] += $1 } END { for (i in n) print "the fast 68000: " n[i], i " all the same" }'
-awk '/tests of/ { n += $2; f += $6 } END { if (n) print "the fast 68000: " n " tests of the lists, " f " by it, all the same" }' "$log"
+awk '/tests of/ { n += $2; f += $6 }
+     END { if (n) print "the fast 68000: " n " tests of the lists, " f " by it, all the same" }' "$log"
 [ "$bad" = 0 ] || { echo "SOMETHING IS WRONG"; grep -v 'all the same\|tests of' "$log" | head -40; }
 exit $bad
