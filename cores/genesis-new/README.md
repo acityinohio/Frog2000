@@ -66,7 +66,7 @@ Meanwhile the others stay behind:
 
 | Who | What waits | Who ends the waiting |
 |---|---|---|
-| The Z80 | what the 68000 writes to its memory, its bus and its reset, the FM chip and the PSG, in a list of 64 (`z80_later()`) | `z80_up()`: the 68000 reads something on that side or exchanges pieces of the cartridge, the list is full, or the picture is over. A Z80 that reaches for the work memory or the picture chip may not stay behind that far: `facts/machine.md`, "What the core does in its own way" |
+| The Z80 | what the 68000 writes to its memory, its bus and its reset, the FM chip and the PSG, in a list of 64 (`z80_later()`). While the 68000 has the bus the Z80 stands: once the list is empty, a byte for its memory goes there at once, and a new program for it is soon copied | `z80_up()`: the 68000 reads something on that side or exchanges pieces of the cartridge, the list is full, or the picture is over. A Z80 that reaches for the work memory or the picture chip may not stay behind that far: `facts/machine.md`, "What the core does in its own way" |
 | The sound chips | all writes, in lists with their time. What a read gives (timers, busy) is known without a sample | the end of the picture: `sound_to()` makes all samples, one channel after the other |
 | The painter | the lines that are due, and a log of what changed between them: registers, colours, scroll, video memory | the end of the picture: `painter_finish()` paints it as a whole, and only what is different from the last one. If the status is read, the painter finds out about the sprites up to there and paints nothing |
 
@@ -91,12 +91,16 @@ These numbers come from a model, not from a console. qemu counts the instruction
 | For a picture | Core on the card | This core, all parts fast |
 |---|--:|--:|
 | Mean of all scenes | 8.3 ms | 3.3 ms |
-| Slowest scene | 11.9 ms | 5.5 ms |
-| Slowest single picture | 16.0 ms | 7.9 ms |
+| Slowest scene | 11.9 ms | 5.4 ms |
+| Slowest single picture | 16.0 ms | 7.8 ms |
 | Instructions | 2.9 million | 0.9 million |
-| Lines that come into the instruction cache | 9,100 | 4,300 |
+| Lines that come into the instruction cache | 9,100 | 4,400 |
 
-Each scene is faster: the best one takes 0.22 of the time of the core on the card, the worst one 0.59. Only these scenes were counted: a title, or a rare picture in which a game changes something in every line, can take longer than the slowest one here. The games cannot be in the repository, and the scripts that counted are not in it yet; `cores/frog2000-snes/test/cost.py` counts in the same way for the Super NES core.
+Each scene is faster: the best one takes 0.22 of the time of the core on the card, the worst one 0.59.
+
+The same 40 games from power on, 2,400 pictures of each, with logos, titles, demos and loading: 6.6 ms in the mean with the core on the card, 2.4 ms with this one, and in each game at most half of it. The slowest picture of all took 9.0 ms. Titles that change something in every line, and moments in which a game loads much at once, are the slow ones.
+
+The games cannot be in the repository, and the scripts that counted are not in it yet; `cores/frog2000-snes/test/cost.py` counts in the same way for the Super NES core.
 
 ## Tests
 
@@ -141,8 +145,7 @@ The scenes for `train.sh` decide what the order is worth. A game that changes co
 
 - A number in a comment, as (10.21), is a fact in the sheet that the head of the file names. A change of behaviour needs a fact; if there is none, it is written down as open.
 - What nobody knows, and how it is done here, stands in the head of each file and at the end of each sheet.
-- On the console each address has its topmost bit, so no code may take that bit for a mark of its own. The tests that run on
-  the console's processor are linked there, too (`HIGH` in the scripts).
+- On the console each address has its topmost bit, so no code may take that bit for a mark of its own. The tests that run on the console's processor are linked there, too (`HIGH` in the scripts).
 - The present core is no judge. Where the two differ, the `present_*.py` scripts name the fact that speaks for this one.
 - The lists of SingleStepTests were made by programs, not measured at a chip. The manuals count more.
 - What the console has and this core does not: `facts/machine.md`, "What the core leaves out".
