@@ -187,6 +187,7 @@ bool retro_serialize(void *to, size_t n)
 
 	if (!loaded || n < h.size)
 		return false;
+	nes_saving();
 	memcpy(to, &h, sizeof(h));
 	memcpy((uint8_t *)to + sizeof(h), &nes, sizeof(nes));
 	if (nes_more_size)

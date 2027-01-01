@@ -237,6 +237,7 @@ static uint8_t *state_now(void)
 
 	if (!to)
 		exit(2);
+	nes_saving();
 	memcpy(to, &nes, sizeof(nes));
 	if (nes_more_size)
 		memcpy(to + sizeof(nes), nes_more, nes_more_size);
@@ -415,6 +416,8 @@ int main(int n, char **v)
 		for (unsigned k = 0; k < shots; k++)
 			if (shot[k].at == i)
 				write_ppm(shot[k].name);
+		if (sums)
+			nes_saving();
 		if (sums)
 			fprintf(sums, "%u %08x %08x %08x %08x %08x %08x %08x %08x %08x\n", i, sum(nes.ram, sizeof(nes.ram)),
 				sum(nes.vram, sizeof(nes.vram)), sum(&nes.cpu, sizeof(nes.cpu)), sum(&nes.ppu, sizeof(nes.ppu)),

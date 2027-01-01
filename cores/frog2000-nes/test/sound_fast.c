@@ -39,7 +39,7 @@ static int32_t chip_sum(unsigned who, unsigned clocks)
 int32_t cart_sound(unsigned clocks) { return chip_sum(0, clocks); }
 int32_t simple_cart_sound(unsigned clocks) { return chip_sum(1, clocks); }
 
-static unsigned wrong, checks, pictures;
+static unsigned wrong, checks, pictures, saved;
 static const char *doing = "";
 static uint32_t case_dice;
 static void bad(const char *what, long got, long want, int32_t clock)
@@ -260,7 +260,13 @@ static void picture(unsigned style, int32_t length, bool quiet)
 	simple_apu_rebase(clk);
 	nes.cpu.odd = (nes.cpu.odd + clk) & 1;
 	simple_nes.cpu.odd = nes.cpu.odd;
-	same_state(clk);
+	if (!one_in(3)) {				/* it must make no difference whether somebody saves */
+		apu_saving();
+		same_state(clk);
+		saved++;
+		if (one_in(4))
+			apu_loaded();
+	}
 	same_seen(0);
 	same("samples", nes_sounds, simple_nes_sounds, clk);
 	checks += nes_sounds;
@@ -286,6 +292,7 @@ static void begin(unsigned region, unsigned odd)
 	chip_loud = one_in(3) ? 0 : 1 + (int)roll(30);
 	apu_power();
 	simple_apu_power();
+	apu_saving();
 	same_state(0);
 }
 
@@ -306,7 +313,10 @@ static void one_case(uint32_t seed)
 		if (one_in(8)) {
 			apu_reset();
 			simple_apu_reset();
-			same_state(0);
+			if (one_in(2)) {
+				apu_saving();
+				same_state(0);
+			}
 		}
 	}
 }
@@ -317,6 +327,6 @@ int main(int count, char **word)
 
 	for (unsigned i = 0; i < n && !wrong; i++)
 		one_case(from + i * 7919);
-	printf("sound_fast: %u cases, %u pictures, %u checks, %u wrong\n", n, pictures, checks, wrong);
+	printf("sound_fast: %u cases, %u pictures, %u states, %u checks, %u wrong\n", n, pictures, saved, checks, wrong);
 	return wrong != 0;
 }

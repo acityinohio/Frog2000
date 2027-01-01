@@ -76,7 +76,8 @@ int16_t nes_sound[SOUND_MOST];
 #endif
 unsigned nes_sounds;
 
-enum { PULSE1, PULSE2, TRIANGLE, NOISE, SAMPLES, CARTRIDGE };		/* in length[], timer[], sum[] and so on */
+enum { PULSE1, PULSE2, TRIANGLE, NOISE, SAMPLES };			/* in length[], timer[] and so on */
+enum { SUM_PULSES, SUM_OTHERS, SUM_CARTRIDGE = 5 };			/* in sum[]: what shares a curve is one sum */
 
 /* the registers by their last two digits */
 #define R nes.apu.reg
@@ -483,13 +484,11 @@ static unsigned triangle(void)						/* 7.3 */
 /* the sums of a window of so many clocks, as one number */
 static int32_t mix(const int32_t *sum, int32_t clocks)
 {
-	uint32_t pulses = (uint32_t)(sum[PULSE1] + sum[PULSE2]) * 1024;
-	uint32_t others = (uint32_t)(sum[TRIANGLE] * LEVEL_TRIANGLE + sum[NOISE] * LEVEL_NOISE +
-				     sum[SAMPLES] * LEVEL_SAMPLES);
+	uint32_t pulses = (uint32_t)sum[SUM_PULSES] * 1024, others = (uint32_t)sum[SUM_OTHERS];
 	uint32_t length = (uint32_t)clocks, lift = 1 << 20;	/* lift: a chip may go below 0, and is rounded down then, too */
 	int32_t v = curve(pulse_curve, pulses / length) + curve(other_curve, others / length);
 
-	v += (int32_t)((2u * (uint32_t)sum[CARTRIDGE] + lift * length) / length) - (int32_t)lift;
+	v += (int32_t)((2u * (uint32_t)sum[SUM_CARTRIDGE] + lift * length) / length) - (int32_t)lift;
 	return v > 32767 ? 32767 : v < -32768 ? -32768 : v;
 }
 
@@ -571,18 +570,18 @@ static void listen(void)
 	apu_t *a = &nes.apu;
 
 	for (unsigned i = PULSE1; i <= PULSE2; i++) {
-		a->sum[i] += (int32_t)pulse(i);
+		a->sum[SUM_PULSES] += (int32_t)pulse(i);
 		if (step(i, 2 * (a->period[i] + 1u)))			/* 3.2 */
 			a->step[i] = (a->step[i] + 1) & 7;
 	}
-	a->sum[TRIANGLE] += (int32_t)triangle();
+	a->sum[SUM_OTHERS] += (int32_t)triangle() * LEVEL_TRIANGLE;
 	if (step(TRIANGLE, triangle_period() + 1) && triangle_runs())	/* 7.2, 7.4 */
 		a->step[TRIANGLE] = (a->step[TRIANGLE] + 1) & 31;
-	a->sum[NOISE] += (int32_t)noise();
+	a->sum[SUM_OTHERS] += (int32_t)noise() * LEVEL_NOISE;
 	if (step(NOISE, noise_clocks[nes.region == PAL][R[0x0e] & 15]))	/* 8.4 */
 		a->noise = (uint16_t)(a->noise >> 1 |
 				      ((a->noise ^ a->noise >> (R[0x0e] & 0x80 ? 6 : 1)) & 1) << 14);
-	a->sum[SAMPLES] += a->dmc_level;
+	a->sum[SUM_OTHERS] += a->dmc_level * LEVEL_SAMPLES;
 }
 
 void apu_to(int32_t clock)
@@ -596,7 +595,7 @@ void apu_to(int32_t clock)
 		a->phase += WINDOWS;
 		if (a->phase >= clock_rate()) {
 			if (cart.sound)
-				a->sum[CARTRIDGE] += cart_sound(cartridge);
+				a->sum[SUM_CARTRIDGE] += cart_sound(cartridge);
 			cartridge = 0;
 			window_ends();
 		}
@@ -604,7 +603,7 @@ void apu_to(int32_t clock)
 		sample_channel(a->now);
 	}
 	if (cart.sound && cartridge)
-		a->sum[CARTRIDGE] += cart_sound(cartridge);
+		a->sum[SUM_CARTRIDGE] += cart_sound(cartridge);
 }
 #endif
 
@@ -681,7 +680,7 @@ void apu_power(void)
 	a->dmc_bits = 8;
 	a->dmc_silent = 1;
 	a->dmc_when = NEVER;
-	sum[TRIANGLE] = (int32_t)triangle();
+	sum[SUM_OTHERS] = (int32_t)triangle() * LEVEL_TRIANGLE;
 	v = mix(sum, 1);
 	for (unsigned i = 0; i < 32; i++)
 		a->window[i] = (int16_t)v;
@@ -695,6 +694,7 @@ void apu_reset(void)
 {
 	apu_t *a = &nes.apu;
 
+	apu_saving();
 	memset(a->length, 0, sizeof(a->length));			/* as 0 in 4015 */
 	R[0x15] = 0;
 	a->dmc_left = 0;
@@ -721,9 +721,11 @@ bool apu_fits(const apu_t *a)
 	fits = fits && (a->seq_mode & 0x7f) == 0 && a->seq_step < 5 && a->seq_from > -50000 && a->seq_from < 8 &&
 	       (a->seq_reset == NEVER || (a->seq_reset > 0 && a->seq_reset < 8));
 	for (unsigned i = 0; i < 4; i++)
-		fits = fits && a->timer[i] && a->sum[i] >= 0 && a->sum[i] <= 15 * clocks;
-	fits = fits && a->sum[SAMPLES] >= 0 && a->sum[SAMPLES] <= 127 * clocks;
-	fits = fits && a->sum[CARTRIDGE] > -(1 << 24) && a->sum[CARTRIDGE] < 1 << 24;
+		fits = fits && a->timer[i];
+	fits = fits && a->sum[SUM_PULSES] >= 0 && a->sum[SUM_PULSES] <= 2 * 15 * clocks && a->sum[SUM_OTHERS] >= 0 &&
+	       a->sum[SUM_OTHERS] <= (15 * LEVEL_TRIANGLE + 15 * LEVEL_NOISE + 127 * LEVEL_SAMPLES) * clocks;
+	fits = fits && !a->sum[2] && !a->sum[3] && !a->sum[4];
+	fits = fits && a->sum[SUM_CARTRIDGE] > -(1 << 24) && a->sum[SUM_CARTRIDGE] < 1 << 24;
 	for (unsigned i = 0; i < 2; i++)			/* no window can bring them further, see halved() */
 		fits = fits && a->filter[i] >> (13 + i) >= -95000 && a->filter[i] >> (13 + i) <= 95000;
 	return fits;

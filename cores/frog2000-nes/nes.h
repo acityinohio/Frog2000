@@ -146,7 +146,8 @@ typedef struct {
 	int32_t dmc_until;			/* the clock at which the DMA unit learns that the channel was switched on or off */
 	/* making samples: apu.c */
 	int32_t phase;				/* towards the end of the window under way, in 1/clock rate */
-	int32_t sum[6];				/* of the levels in it: pulses, triangle, noise, sample channel, cartridge */
+	int32_t sum[6];				/* of the levels in it: [0] both pulses, [1] triangle, noise and sample channel,
+						 * each with its weight in the curve (apu.c), [5] cartridge; the others are 0 */
 	int32_t filter[2];			/* low pass, high pass */
 	int16_t window[32];			/* the last windows, for the filter that makes one sample of two */
 	uint8_t window_at;			/* where the next one goes; an even one ends a sample */
@@ -304,9 +305,12 @@ bool apu_fits(const apu_t *a);			/* may these bytes become nes.apu?  Behind nes.
 #ifdef FAST_SOUND					/* there both sides are in it, and they come with apu_rebase() */
 extern int16_t nes_sound[][2];
 void apu_loaded(void);				/* a state was loaded: what is outside of nes has to be made anew */
+void apu_saving(void);				/* nes.apu is wanted as it is between two pictures: until then the fast version
+						 * keeps outside of it what only the listener can notice */
 #else
 extern int16_t nes_sound[SOUND_MOST];		/* the samples of the picture */
-static inline void apu_loaded(void) { }		/* the simple version has nothing else */
+static inline void apu_loaded(void) { }		/* the simple version has nothing outside of nes */
+static inline void apu_saving(void) { }
 #endif
 extern unsigned nes_sounds;			/* whoever takes them sets it to 0 */
 
@@ -316,6 +320,8 @@ void nes_power(void);
 void nes_reset(void);				/* the button */
 void nes_frame(void);				/* one picture */
 void nes_loaded(void);				/* a state was loaded: everything outside of it is made anew */
+void nes_saving(void);				/* before nes and nes_more are copied or compared, between two pictures: fast
+						 * parts may keep something outside of them until then */
 bool nes_fits(const nes_t *n);			/* may these bytes become nes? */
 extern void (*nes_trace)(void);			/* called before each instruction, if set */
 /* one access to the bus: takes one clock, and the clocks of a DMA that comes in front of it */

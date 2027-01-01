@@ -316,6 +316,8 @@ void nes_reset(void)
 	apu_reset();
 }
 
+void nes_saving(void) { apu_saving(); }
+
 void nes_loaded(void)
 {
 	cart_maps();
