@@ -289,7 +289,7 @@ static void case_new(unsigned op)
 {
 	m68k_t *c = &md.cpu;
 	uint32_t a;
-	const int at_low_end = (op & 0xf0f8) == 0x50c8 && once_in(4), in_ram = at_low_end || once_in(2);
+	const int at_low_end = (op & 0xf0f8) == 0x50c8 && once_in(2), in_ram = at_low_end || once_in(2);
 
 	a = in_ram ? 0xe00000 + below(0x200000) : once_in(8) ? 0x200000 + below(0x100000) : 0x200 +
 	below(cart.plain - 0x300);
@@ -317,9 +317,10 @@ static void case_new(unsigned op)
 		if (once_in(2))
 			c->d[op & 7] = (c->d[op & 7] & 0xffff0000) | below(8);
 	}
-	if (at_low_end) {				/* and to what is before the work memory */
-		words[1] = (uint16_t)(0 - 2 * many(8, 16));
-		c->d[op & 7] = (c->d[op & 7] & 0xffff0000) | below(2);
+	if (at_low_end) {				/* and to what is before the work memory: ports */
+		words[1] = (uint16_t)(once_in(2) ? 0xdfffe0 + 2 * below(4) - a - 2 : 0 - 2 * many(8, 16));
+		c->d[op & 7] = (c->d[op & 7] & 0xffff0000) | (once_in(3) ? 1 : 0);
+		md.vdp.half = 1;			/* to read one of them is seen in this */
 	}
 	if ((op & 0xb130) == 0x9100 && once_in(2))	/* ADDX, SUBX: all depends on X */
 		c->d[op >> 9 & 7] = (op & 0x4000 ? ~c->d[op & 7] : c->d[op & 7]) + below(3) - 1;
