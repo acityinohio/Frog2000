@@ -452,10 +452,10 @@ static void count(int32_t n, int32_t more)
 	st.counts = (uint32_t)(counts = n);
 	st.then = (uint32_t)(then = more);
 }
+enum { PAUSE = 600 };				/* of HDMA: rather more than eight channels with four bytes and a new entry each */
 /* The pauses of so many lines at most, and nothing hard comes in one of them */
 static FAR void count_lines(int32_t lines, int32_t soft, int32_t hard)
 {
-	enum { PAUSE = 600 };			/* rather more than eight channels with four bytes and a new entry each */
 	int32_t n, next;
 
 	if (!hdma.known) {
@@ -602,13 +602,13 @@ static uint8_t vector(uint32_t a)
 
 	return other < 0 ? rd_page[7][a & page_mask[7]] : (uint8_t)other;
 }
-/* the interrupt that was seen begins, as in ref_interrupt().  0: C goes on */
+/* the interrupt that was seen begins, as in ref_interrupt().  0: C goes on, cycle by cycle, if a multiplication or division does, too */
 static FAR int enter(void)
 {
 	uint8_t *s = (uint8_t *)(uintptr_t)st.sp;
 	uint32_t from = (uint16_t)st.sp, pc = st.pc - st.pcb, a = sn.nmi_seen ? 0xffea : 0xffee, at;
 
-	if (from < 8 || from > 0x1fff || !st.pcb || (new_map && !still_there()) || (!rd_page[7] && !(chip && chip->vector && chip->vector(a) >= 0)))
+	if (sn.math_left || from < 8 || from > 0x1fff || !st.pcb || (new_map && !still_there()) || (!rd_page[7] && !(chip && chip->vector && chip->vector(a) >= 0)))
 		return 0;
 	if (sn.nmi_seen)
 		sn.nmi_seen = sn.nmi_edge = 0;
@@ -1036,14 +1036,14 @@ static FAR void learn(struct loop *l, uint32_t key, int question)
 		l->bits |= (uint8_t)(l->places > 1 || l->cond[i].how == A_IS_VALUE ? 0xc1 : l->cond[i].how == A_IS_MASK ? BY_A : l->cond[i].mask);
 	l->n = (uint8_t)n;
 }
-static int changed_code(const struct loop *l)
+static inline int other_words(const uint32_t *was, const uint32_t *now, unsigned n)
 {
-	if (l->code)
-		for (unsigned i = 0; i < l->size >> 2; i++)
-			if (l->was[i] != l->code[i])
-				return 1;
+	for (; n; n--)
+		if (*was++ != *now++)
+			return 1;
 	return 0;
 }
+static int changed_code(const struct loop *l) { return l->code && other_words(l->was, l->code, l->size >> 2); }
 /* what the chip said there the last time; -1: not known */
 static int32_t chip_said_at(uint32_t a)
 {
@@ -1713,11 +1713,48 @@ static uint32_t cpu_in2(uint32_t a)
 	none[(a & 0x1fff) + 1] = (uint8_t)(v >> 8);
 	return (uint32_t)(uintptr_t)none;
 }
-/* How many cycles has the instruction at op, if it is a simple one that does not jump, only reads plain memory, and only
- * writes to the stack, the direct page and 4202; else 0.  Rather one too few, and rather too much time, which it adds to *time.
- * modes: the number of its table; MOVED: X or Y are no longer what they are in st */
 enum { MOVED = 8 };
-static uint8_t math_of_index;		/* it depends on X or Y whether this is so */
+/* What is known about the instructions behind one that begins a multiplication or a division: see math_path().  Games do that in
+ * the same few places again and again, so it is kept, and with it what it hangs on */
+struct path {
+	uint32_t pc, t, at;
+	int32_t time;			/* their clocks, or -1 */
+	const uint32_t *code;		/* the program, if it can change, and what it was */
+	uint32_t was[6];
+	struct { uint32_t low, size; } x, y;	/* the numbers in X and Y with which they stay in the same memory, or at the same port */
+};
+static struct path paths[16], *path_now;
+static const uint8_t *path_low, *path_high;	/* the bytes of the program that were looked at */
+static uint8_t path_pushes;			/* a PHA is among them */
+/* May an instruction write there while a product is not ready, and nobody can know it by that?  4202 to 4206, numbers for the next
+ * one, which begins from nothing; or plain memory, but not near the program, which would be another one then */
+static int harmless(uint32_t a, unsigned more)
+{
+	uint32_t e = map[(a >> 13 & 2047) + 2048];
+
+	if ((a & 0x40fff8) == 0x4200)
+		return (a & 7) >= 2 && (a & 7) + more <= 6;
+	if ((a & 0xfe0000) == 0x7e0000)			/* HDMA may have something there: see guard */
+		e = (uint32_t)(uintptr_t)sn.wram + (a & 0x1e000);
+	return e && (e ^ st.pc) & ~8191u && (a & 0x1fff) + more <= 0x1fff;
+}
+/* an address with an index, X or Y */
+static uint32_t with_index(uint32_t a, int is_y, unsigned more)
+{
+	uint32_t i = is_y ? st.y : st.x, low, high, *low_now = is_y ? &path_now->y.low : &path_now->x.low, *size = is_y ? &path_now->y.size : &path_now->x.size;
+
+	a += i;
+	low = i < (a & 0x1fff) ? 0 : i - (a & 0x1fff);
+	high = least((int32_t)(i + 0x1fff - more - (a & 0x1fff)), (int32_t)(*low_now + *size));
+	if ((a & 0x40e000) == 0x4000)			/* each port is something else */
+		low = high = i;
+	*low_now = low > *low_now ? low : *low_now;
+	*size = high - *low_now;
+	return a;
+}
+/* How many cycles has the instruction at op, if it is a simple one that does not jump, only reads plain memory, and only
+ * writes where that is harmless; else 0.  Rather one too few, and rather too much time, which it adds to *time.
+ * modes: the number of its table; MOVED: X or Y are no longer what they are in st */
 static int cycles(const uint8_t *op, unsigned modes, int *time)
 {
 	unsigned s = st.spd, wide, o = op[0], clocks;
@@ -1738,10 +1775,11 @@ static int cycles(const uint8_t *op, unsigned modes, int *time)
 	case 0x05: case 0x25: case 0x45: case 0x65: case 0xa5: case 0xc5: case 0xe5: case 0x24: case 0x85: case 0x64:
 	case 0x0d: case 0x2d: case 0x4d: case 0x6d: case 0xad: case 0xcd: case 0xed: case 0x2c: case 0x8d: case 0x9c:
 	case 0x1d: case 0x3d: case 0x5d: case 0x7d: case 0xbd: case 0xdd: case 0xfd:
-	case 0x19: case 0x39: case 0x59: case 0x79: case 0xb9: case 0xd9: case 0xf9:
+	case 0x19: case 0x39: case 0x59: case 0x79: case 0xb9: case 0xd9: case 0xf9: case 0x99: case 0x9d: case 0x9e:
 		wide = !(modes & 2);
 		break;
 	case 0x48: case 0x68:					/* PHA PLA */
+		path_pushes |= o == 0x48;
 		wide = !(modes & 2);
 		*time += (int)(s + (o & 0x20 ? 12 : 6) + (8u << wide));
 		return (int)((o & 0x20 ? 4 : 3) + wide);
@@ -1756,11 +1794,17 @@ static int cycles(const uint8_t *op, unsigned modes, int *time)
 		uint32_t a = st.db + op[1] + ((uint32_t)op[2] << 8), e = map[a >> 13 & 2047], more = 0;
 		int indexed = o & 0x10;
 
-		if (o == 0x8d || o == 0x8e || o == 0x8c || o == 0x9c) {		/* a number for the next multiplication */
-			if (wide || (a & 0x40ffff) != 0x4202)
+		if (o == 0x8d || o == 0x8e || o == 0x8c || o == 0x9c) {
+			if (!harmless(a, wide))
 				return 0;
-			*time += (int)(3 * s + 6);
-			return 4;
+			*time += (int)(3 * s + (8u << wide));
+			return (int)(4 + wide);
+		}
+		if (o == 0x99 || o == 0x9d || o == 0x9e) {
+			if (modes & MOVED || !harmless(with_index(a, o == 0x99, wide), wide))
+				return 0;
+			*time += (int)(3 * s + 6 + (8u << wide));
+			return (int)(5 + wide);
 		}
 		if (indexed) {
 			if (modes & 1)
@@ -1768,9 +1812,8 @@ static int cycles(const uint8_t *op, unsigned modes, int *time)
 			else if (modes & MOVED)
 				return 0;
 			else {
-				a += (o & 0x1f) == 0x19 || o == 0xbe ? st.y : st.x;
+				a = with_index(a, (o & 0x1f) == 0x19 || o == 0xbe, 1);
 				e = map[a >> 13 & 2047];
-				math_of_index = 1;
 			}
 			if (!map[(a + more) >> 13 & 2047])
 				return 0;
@@ -1783,8 +1826,8 @@ static int cycles(const uint8_t *op, unsigned modes, int *time)
 		*time += (int)clocks;
 		return (int)(4 + wide + (indexed && !(modes & 1)));
 	}
-	if (modes & 4)						/* the direct page */
-		return 0;
+	if (o == 0x85 || o == 0x86 || o == 0x84 || o == 0x64 ? !harmless((st.d + op[1]) & 0xffff, wide) : modes & 4)
+		return 0;					/* 4: the direct page lies somewhere else; some games put it over these ports */
 	*time += (int)(2 * s + st.pen + (8u << wide));
 	return (int)(3 + (st.pen != 0) + wide);
 }
@@ -1799,13 +1842,29 @@ static int32_t math_path(int left, int taken, int *branches)
 	unsigned o = op[0], modes = st.t >> CPU_STRIDE & 7, at = st.pc - st.pcb;
 	int count = 0, time = 0;
 
-	if (((o & 0xfc) != 0x8c && o != 0x9c) || (st.pc & 0x1fff) >= 0x1fc0)	/* STY STA STX STZ with 16 bits, STA with 24 */
+	if ((st.pc & 0x1fff) >= 0x1fc0)
 		return -1;
-	op += o == 0x8f ? 4 : 3;
+	if ((o & 0xfc) == 0x8c || o == 0x9c)			/* STY STA STX STZ with 16 bits, STA with 24 */
+		op += o == 0x8f ? 4 : 3;
+	else if (o == 0x84 || o == 0x85 || o == 0x86 || o == 0x64)	/* and in the direct page */
+		op += 2;
+	else
+		return -1;
 	while (count < left) {
 		int k;
 
 		o = op[0];
+		path_low = op < path_low ? op : path_low;
+		path_high = op + 4 > path_high ? op + 4 : path_high;
+		/* any instruction can ask, or write to somebody, in its third cycle, those with a longer address in the fourth or fifth */
+		if (count + ((o & 0xc) != 0xc ? 3 : (o & 3) != 3 ? 4 : 5) >= left)
+			break;
+		if (o == 0x6b || o == 0x60) {		/* RTL RTS: and then another one, which needs three, too */
+			if (count + 6 + 3 < left)
+				return -1;
+			time += (int)st.spd + 40;
+			break;
+		}
 		if (o == 0xc2 || o == 0xe2) {		/* REP SEP */
 			if (op[1] & 0x0c)
 				return -1;
@@ -1830,62 +1889,101 @@ static int32_t math_path(int left, int taken, int *branches)
 			count += 3;
 			time += (int)(3 * st.spd);
 			op = (const uint8_t *)(uintptr_t)(st.pcb + (op[1] | (uint32_t)op[2] << 8));
-		} else {				/* perhaps the one that asks: its fourth cycle does that, or the fifth */
-			if ((o & 0x1c) != 0x0c || o == 0x4c || o == 0x6c || count + 4 + ((o & 3) == 3) < left)
-				return -1;
-			break;
-		}
+		} else
+			return -1;
 		if (((uint32_t)(uintptr_t)op & 0x1fff) >= 0x1ff8 || (((uint32_t)(uintptr_t)op - st.pcb) ^ at) & 0x8000)
 			return -1;			/* perhaps the end of this memory */
 	}
 	return time;
 }
-static FAR int32_t math_time(int left)
+/* looks at them, and fills m; else its time is good */
+static FAR void new_path(struct path *m, int left)
 {
 	int branches = 0;
-	int32_t time, other;
+	int32_t other;
 
-	math_of_index = 0;
-	time = math_path(left, 0, &branches);
-	if (time >= 0 && branches) {
+	path_now = m;
+	path_low = path_high = (const uint8_t *)(uintptr_t)st.pc;
+	m->x.low = m->y.low = 0;
+	m->x.size = m->y.size = 0xffff;
+	path_pushes = 0;
+	m->time = math_path(left, 0, &branches);
+	if (m->time >= 0 && branches) {
 		branches = 0;
 		other = math_path(left, 1, &branches);
-		time = other < 0 || other > time ? other : time;
+		m->time = other < 0 || other > m->time ? other : m->time;
 	}
-	return time;
+	m->pc = st.pc;
+	m->t = st.t;
+	m->at = st.db | st.d | st.spd << 24;
+	m->code = NULL;
+	if (st.pc - (uint32_t)(uintptr_t)cart.rom >= cart.size) {
+		m->code = (const uint32_t *)(uintptr_t)(st.pc & ~3u);
+		memcpy(m->was, m->code, sizeof(m->was));
+		if (path_pushes || path_low < (const uint8_t *)(uintptr_t)st.pc || path_high > (const uint8_t *)m->code + sizeof(m->was))
+			m->time = -1;		/* PHA can write there, or not all of it would be compared */
+	}
+}
+static inline int is_path(const struct path *m)
+{
+	return m->pc == st.pc && m->t == st.t && m->at == (st.db | st.d | st.spd << 24) && st.x - m->x.low <= m->x.size && st.y - m->y.low <= m->y.size &&
+	       !(m->code && other_words(m->was, m->code, sizeof(m->was) / 4));
+}
+/* does HDMA copy the results, when it comes next? */
+static FAR int hdma_asks(void)
+{
+	for (unsigned c = 0, on = hdma.n ? 0 : sn.hdmaen; on; c++, on >>= 1) {	/* hdma.n: all its bytes lie in plain memory */
+		const dma_t *d = &sn.dma[c];
+		int there = d->param & 0x40;
+
+		if (on & 1 && !((there ? d->ibank : d->bank) & 0x40) && (uint16_t)(0x4217 - (there ? d->count : d->table)) < 8)
+			return 1;
+	}
+	return 0;
+}
+/* Nobody notices that a calculation is over at once if nothing happens in the time that it takes, or only HDMA, which pauses the processor */
+static FAR int unnoticed(int32_t time)
+{
+	if (!nothing_waits_but_math(allowed()))
+		return 0;
+	time += LONGEST;
+	if (sn.hdmaen && soft_in() <= time) {
+		if (hdma_asks())
+			return 0;
+		time += PAUSE;
+	}
+	return (calm_here() && !chip_asks()) || hard_in(1) > time;
 }
 static FAR void math_ahead(void)
 {
-	int32_t time = math_time(sn.math_left);
+	struct path m;
 
-	if (time >= 0 && !ONE_BY_ONE && nothing_waits_but_math(allowed()) &&
-	    ((calm_here() && !chip_asks()) || hard_in(1) > time + LONGEST))	/* HDMA does not look at it */
+	new_path(&m, sn.math_left);
+	if (m.time >= 0 && !ONE_BY_ONE && unnoticed(m.time))
 		while (sn.math_left)
 			math_cycle();
 }
-/* 4203 or 4206 is written, by an instruction that writes nothing after it.  Games do that in the same few places again and again,
- * so the time that they need is kept, for a program in the ROM.  0: put() has to do it */
-static struct { uint32_t pc, t, db; int32_t time; } math_was[16];
-static void math_forget(void) { memset(math_was, 0, sizeof(math_was)); }
+static void math_forget(void)
+{
+	for (unsigned i = 0; i < 16; i++)
+		paths[i].pc = 0;
+}
+/* 4203 or 4206 is written, by an instruction that writes nothing after it.  0: put() has to do it */
 static int math(unsigned o, uint8_t v)
 {
-	unsigned k = (st.pc ^ st.pc >> 4) & 15;
+	struct path *m = &paths[(st.pc ^ st.pc >> 4) & 15];
 	int32_t time;
 
 	if (sn.math_left || ONE_BY_ONE)
 		return 0;
-	if (math_was[k].pc != st.pc || math_was[k].t != st.t || math_was[k].db != (st.db | st.pen)) {
-		math_was[k].time = math_time(o == 0x4203 ? 8 : 16);
-		math_was[k].t = st.t;
-		math_was[k].db = st.db | st.pen;
-		math_was[k].pc = st.pc - (uint32_t)(uintptr_t)cart.rom < cart.size && !math_of_index ? st.pc : 0;
-	}
-	if ((time = math_was[k].time) < 0)
+	if (!is_path(m))
+		new_path(m, o == 0x4203 ? 8 : 16);
+	if ((time = m->time) < 0)
 		return 0;
-	/* look_ahead() has left that much room.  Else: HDMA does not look at it */
-	if ((int32_t)st.cy + ((int32_t)st.near < 0 ? 2 * LONGEST : NEAR) - 6 <= time + LONGEST) {
+	/* look_ahead() has left that much room.  More pauses than one that are known: then nothing comes but HDMA, from plain memory */
+	if ((int32_t)st.cy + ((int32_t)st.near < 0 ? 0 : NEAR) - 6 <= time + LONGEST && (int32_t)st.counts < 2) {
 		catch_up();
-		if (!calm_here() || chip_asks())
+		if (!unnoticed(time))
 			return 0;
 	}
 	st.cy -= 6;
@@ -1907,8 +2005,6 @@ static FAR int numbers(uint32_t a, uint32_t v, int wide)
 {
 	unsigned o = a & 0xffff;
 
-	if (sn.math_left)
-		return 0;
 	if (o == 0x4204 && wide) {
 		st.cy -= 12;
 		sn.dividend = (uint16_t)v;

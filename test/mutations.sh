@@ -96,6 +96,9 @@
 #                        -> s30 open: taps are lost
 #   m46 player-bigpiece  the player reads a state in pieces of 128 KiB ->
 #                        s29 read: too long without a look at the pad
+#   m50 player-nodoubt   A saves over a state also when a press before it may
+#                        have been missed -> s29: a quick "Right, A" or
+#                        "Down, A" saves over the state
 # The Super NES player, linked with another order of its core's functions (no
 # source changed, the pictures are the same):
 #   m47 order-none       linked without the order file -> layout-gate.sh: the
@@ -121,7 +124,7 @@
 #   m42 snd-earlier      the test set-up "earlier" sets SND0+0x58 bit 16
 #                        -> s19 equiv: not frog2k-linux's registers
 # Player mutants (sed copies of player/, built with player/build.sh for gambatte
-# and quicknes, m46 for snes, device links only; the image is the plain one):
+# and quicknes, m46 and m50 for snes, device links only; the image is the plain one):
 #   m31 player-nomissing  a piece that shows the newest frame instead of its own
 #                        is not counted -> s22 engine: no such point in strips2
 #   m32 player-hasty     the drawing changes after 4 points, not 32 -> s22
@@ -446,7 +449,7 @@ elif [ "$any_product" = 1 ]; then
 fi
 
 # ---- player mutations -------------------------------------------------------
-pmut() { # name sed-expression phase reason: this phase of s22 (read: of s29) on a mutant player
+pmut() { # name sed-expression phase reason: this phase of s22 (read, keys: of s29) on a mutant player
 	want "$1" || return 0
 	d=$MUT/$1
 	rm -rf "$d"
@@ -458,7 +461,7 @@ pmut() { # name sed-expression phase reason: this phase of s22 (read: of s29) on
 		why="sed did not change player.c"
 	else
 		cores="gambatte quicknes"
-		[ "$3" != read ] || cores=snes
+		case $3 in read | keys) cores=snes ;; esac
 		for c in $cores; do
 			PLAYER_SRC=$d/src PLAYER_OUT=$d/out PLAYER_DEVICE_ONLY=1 OUT=$OUT \
 				sh "$FROG2000/player/build.sh" "$c" >"$d/build-$c.log" 2>&1 ||
@@ -470,11 +473,12 @@ pmut() { # name sed-expression phase reason: this phase of s22 (read: of s29) on
 		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
 		return 0
 	fi
-	if [ "$3" = read ]; then
+	case $3 in read | keys)
+		only=; [ "$3" = keys ] || only=read
 		mut "$1" 1 "$4" env FROG2000_PLAYER_DIR="$d/out" FROG2000_NAME_SUFFIX="-mut-${1%%-*}" \
-			FROG2000_PAUSEKEYS_ONLY=read FROG2000_PAUSEKEYS_CARDS=slow python3 "$HERE/qemu/s29_pausekeys.py"
-		return 0
-	fi
+			FROG2000_PAUSEKEYS_ONLY=$only FROG2000_PAUSEKEYS_CARDS=slow python3 "$HERE/qemu/s29_pausekeys.py"
+		return 0 ;;
+	esac
 	mut "$1" 1 "$4" env FROG2000_PLAYER_DIR="$d/out" FROG2000_NAME_SUFFIX="-mut-${1%%-*}" \
 		S22_PHASES=$3 python3 "$HERE/qemu/s22_follow.py"
 }
@@ -489,6 +493,8 @@ pmut m36-player-sendson 's/^\t\tge = GE_STOPPED;$/\t\tge = GE_OK; \/* MUTANT *\/
 	submit 'FAILED: submit: three faults, no pause over 100 ms'
 pmut m46-player-bigpiece 's/^#define PIC_CHECK_BYTES 32768u$/#define PIC_CHECK_BYTES 131072u \/* MUTANT *\//' \
 	read 'FAILED: slow, [0-9]* bytes of slot [12] are read'
+pmut m50-player-nodoubt 's/^\t\t\t\tfrog_pausepad_doubt(&watch, monotonic_us())) {$/\t\t\t\t0) { \/* MUTANT *\//' \
+	keys 'FAILED: slow, .*saved'
 
 omut() { # name awk-program ("" for no order at all) reason: layout-gate.sh with a Super NES player linked so
 	want "$1" || return 0
