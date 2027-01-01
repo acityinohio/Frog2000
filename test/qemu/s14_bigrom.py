@@ -517,14 +517,17 @@ def phase_superfx(sc):
 def phase_old(sc, old, quick):
     asd = os.path.join(old, "bios", "BISRV.ASD")
     cores = os.path.join(old, "system", "cores")
-    snes = C.CORES["snes"]
-    if not os.path.isfile(os.path.join(cores, "frog2000-" + snes)):
-        C.CORES["snes"] = "snes9x2005"          # a card up to release 1.0
+    now = dict(C.CORES)
+    # the players of older cards: Super NES up to release 1.0, Sega up to our own Genesis core
+    for sys_id, before in (("snes", "snes9x2005"), ("genesis", "picodrive"), ("sms", "picodrive"),
+                           ("gg", "picodrive")):
+        if not os.path.isfile(os.path.join(cores, "frog2000-" + now[sys_id])):
+            C.CORES[sys_id] = before
     try:
         img, res, tmp_left = run_bench(sc, "old", asd, cores, os.path.join(old, "bench", "bin"), bench_jobs(quick))
         return check_bench(sc, "old", res, tmp_left, strict=False)
     finally:
-        C.CORES["snes"] = snes
+        C.CORES.update(now)
 
 
 # ---- ui ---------------------------------------------------------------------

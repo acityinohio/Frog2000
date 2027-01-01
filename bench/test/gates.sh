@@ -91,7 +91,7 @@ summary() {
 }
 lock_for() {
 	case $1 in
-	picodrive|quicknes|pce_fast) echo "$OUT/cores/.lrc-link.lock" ;;
+	quicknes|pce_fast) echo "$OUT/cores/.lrc-link.lock" ;;
 	*) echo "$OUT/cores/.$1-link.lock" ;;
 	esac
 }
