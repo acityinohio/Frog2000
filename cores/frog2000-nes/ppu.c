@@ -831,7 +831,7 @@ int32_t ppu_nmi_at(int32_t from)
 			return c;
 	if (on)
 		return p->nmi & 1 ? NEVER : last + 1;
-	if (!(p->ctrl & 0x80) || p->line < 240 || p->line > flag_line() || (p->line == flag_line() && (p->dot > 1 || p->no_flag)))
+	if (!(p->ctrl & 0x80) || p->line > flag_line() || (p->line == flag_line() && (p->dot > 1 || p->no_flag)))
 		return NEVER;
 	return clock_behind(p->dots + (flag_line() - p->line) * 341 + 1 - p->dot);
 }
