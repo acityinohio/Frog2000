@@ -3,20 +3,20 @@
  * colours.c: what a television makes of the 64 colours and the three bits of emphasis: nes_rgb[512] in RGB565.
  *
  * The chip knows no red, green and blue.  For each colour it switches its output between two voltages, in step with the
- * carrier of the colour signal: the mean of both is the brightness, their distance says how strong the colour is, and when it
- * switches which one it is.  A television takes that apart again.  Here the same is done once, for an area of one colour:
- * the twelve steps of a period are added up, by themselves for the brightness and with a cosine and a sine for the colour.
- * What neighbouring pixels do to each other on a television (19.7) is left out.
+ * carrier of the colour signal: the mean of both is the brightness, their distance says how strong the colour is, and
+ * when it switches which one it is.  A television takes that apart again.  Here the same is done once, for an area of
+ * one colour: the twelve steps of a period are added up, by themselves for the brightness and with a cosine and a sine
+ * for the colour.  What neighbouring pixels do to each other on a television (19.7) is left out.
  *
  * Sources: facts/ppu.md sections 19 to 21: the levels are measured ones from the NESdev wiki.  No source of an emulator
  * was read for it.
  *
- * Nobody can say "the" colours of the NES (20.6): each television has knobs for them, and reads the colour carrier in its own
- * way.  Chosen here, inside of what a set of that time could show, so that skies are blue, skin and ground are warm, and
- * games look as they did with the core before this one:
+ * Nobody can say "the" colours of the NES (20.6): each television has knobs for them, and reads the colour carrier in
+ * its own way.  Chosen here, inside of what a set of that time could show, so that skies are blue, skin and ground are
+ * warm, and games look as they did with the core before this one:
  * - STRENGTH 0.8: a set that takes the signal as it is has 1, one that levels it by the burst 0.6.
- * - TURN -12 degrees on NTSC.  The hues are 30 degrees apart, so this is a small turn of the knob "tint": blue goes away from
- *   violet, and brown from green.  A PAL set has no such knob: -15 is what its signal says (21.3).
+ * - -12 degrees on NTSC.  The hues are 30 degrees apart, so this is a small turn of the knob "tint": blue goes away
+ *   from violet, and brown from green.  A PAL set has no such knob: -15 is what its signal says (21.3).
  * - White is the level of $20, not the norm for white, which is a little lower: so that $20 is white and no more.
  * - The hue is the same in all four rows.  On a 2C02G it turns by some degrees from row to row (19.8).
  * - No gamma: a screen today expects what a television of that time did.
@@ -56,8 +56,10 @@ static unsigned part(double v, unsigned most)		/* 0 to 1 becomes 0 to most */
 void colours_make(void)
 {
 	/* cosines of 0, 30, ... 330 degrees; a sine is the cosine 90 degrees before it */
-	static const double cosine[12] = { 1, 0.8660254, 0.5, 0, -0.5, -0.8660254, -1, -0.8660254, -0.5, 0, 0.5, 0.8660254 };
-	/* cosine and sine of 45 + TURN degrees: 33 and, on PAL, 30 */
+	static const double cosine[12] = {
+		1, 0.8660254, 0.5, 0, -0.5, -0.8660254, -1, -0.8660254, -0.5, 0, 0.5, 0.8660254,
+	};
+	/* cosine and sine of 45 - 12 and, on PAL, 45 - 15 degrees */
 	const double c = cart.region == PAL ? 0.8660254 : 0.8386706, s = cart.region == PAL ? 0.5 : 0.5446390;
 	bool pal_bits = cart.region != NTSC;		/* 21.4: bits 5 and 6 of 2001 have changed places */
 
@@ -75,7 +77,7 @@ void colours_make(void)
 		y = (y - BLACK) / (WHITE - BLACK);				/* 20.5 */
 		u = (along * c - across * s) * STRENGTH / (WHITE - BLACK);
 		v = (across * c + along * s) * STRENGTH / (WHITE - BLACK);
-		nes_rgb[i] = (uint16_t)(part(y + 1.139883 * v, 31) << 11 | part(y - 0.394642 * u - 0.580622 * v, 63) << 5 |
-			part(y + 2.032062 * u, 31));
+		nes_rgb[i] = (uint16_t)(part(y + 1.139883 * v, 31) << 11 |
+			part(y - 0.394642 * u - 0.580622 * v, 63) << 5 | part(y + 2.032062 * u, 31));
 	}
 }

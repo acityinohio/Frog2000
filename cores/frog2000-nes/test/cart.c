@@ -2,15 +2,16 @@
  *
  * cart.c: checks ../cart.c against facts/cartridges.md; the numbers of the facts stand with the checks.
  *
- * The files are made here.  Each KiB of program, patterns and memory is full of its own number, so one look at an address
- * says which bank lies there.  The picture chip, the sound and the boards of boards.c are simple stand-ins: a line of the
- * picture is the list of accesses in facts/ppu.md 7.3.
+ * The files are made here.  Each KiB of program, patterns and memory is full of its own number, so one look at an
+ * address says which bank lies there.  The picture chip, the sound and the boards of boards.c are simple stand-ins: a
+ * line of the picture is the list of accesses in facts/ppu.md 7.3.
  * - heads of files: both forms, text in them, sizes, files that are too short, trainer, region, CRC, battery memory;
  * - each board: what its registers do, one by one, as the sheet says it;
  * - interrupts: in which step, and in which clock;
  * - behind EVERY write of every check: the tables that were changed in parts are those that cart_maps() makes anew;
- * - writes and accesses by chance to all boards: no table points beside the memory, cart_irq_at() says the clock in which
- *   the interrupt then comes, calls of cart_to() for each clock or seldom give the same, and so does a cart_rebase();
+ * - writes and accesses by chance to all boards: no table points beside the memory, cart_irq_at() says the clock in
+ *   which the interrupt then comes, calls of cart_to() for each clock or seldom give the same, and so does a
+ *   cart_rebase();
  * - states by chance: nothing is read or written beside the memory (with -fsanitize=address,undefined).
  * Returns 1 if anything is wrong.  cart_mutants.txt has mistakes that it must find.
  *
@@ -60,8 +61,10 @@ static void chip_reset(void) { buttons++; }
 static void outer_maps(void) { mmc3_maps_in(0x0f, 0x10, 0x7f, 0x80); }
 static void outer_write(uint16_t a, uint8_t v, int32_t clock) { if (a >= 0x8000) mmc3_write(a, v, clock); }
 const board_kind_t board_rare[] = {
-	{ .mapper = 250, .maps = chip_maps, .write = no_write, .prg_ram = 0x80, .reset = chip_reset },	/* a memory in a chip */
-	{ .mapper = 251, .maps = outer_maps, .write = outer_write, .power = mmc3_power, .look = mmc3_look, .to = mmc3_to,
+	/* a memory in a chip */
+	{ .mapper = 250, .maps = chip_maps, .write = no_write, .prg_ram = 0x80, .reset = chip_reset },
+	{ .mapper = 251, .maps = outer_maps, .write = outer_write, .power = mmc3_power, .look = mmc3_look,
+		.to = mmc3_to,
 		.irq_at = mmc3_irq_at, .watch = WATCH_A12 },
 	{ .maps = NULL }
 };
@@ -95,7 +98,8 @@ static void make(unsigned mapper, uint32_t prg, uint32_t chr, unsigned flags)		/
 	number(file + at + prg * 1024, chr * 1024, OF_CHR);
 	file_size = at + (prg + chr) * 1024;
 }
-static void make2(unsigned mapper, unsigned sub, uint32_t prg, uint32_t chr, unsigned flags, unsigned ram, unsigned chr_ram)
+static void make2(unsigned mapper, unsigned sub, uint32_t prg, uint32_t chr, unsigned flags, unsigned ram,
+	unsigned chr_ram)
 {
 	make(mapper, prg, chr, flags);
 	file[4] = (uint8_t)(prg / 16);
@@ -112,6 +116,8 @@ static void power(void)				/* and puts numbers into the memories */
 	memset(&nes, 0, sizeof nes);
 	nes.cpu.bus = 0xa5;
 	cart_power();
+	nes.board.ram_used = 1;				/* 2.20: test_no_ram() */
+	cart_maps();
 	if (cart.prg_ram)
 		number(cart.prg_ram, cart.prg_ram_size, OF_RAM);
 	if (cart.chr_ram)
@@ -127,8 +133,10 @@ static void start(void)				/* plays the file */
 		exit(1);
 	power();
 }
-static void ines(unsigned mapper, uint32_t prg, uint32_t chr, unsigned flags) { make(mapper, prg, chr, flags); start(); }
-static void nes2(unsigned mapper, unsigned sub, uint32_t prg, uint32_t chr, unsigned flags, unsigned ram, unsigned chr_ram)
+static void ines(unsigned mapper, uint32_t prg, uint32_t chr, unsigned flags) { make(mapper, prg, chr,
+	flags); start(); }
+static void nes2(unsigned mapper, unsigned sub, uint32_t prg, uint32_t chr, unsigned flags, unsigned ram,
+	unsigned chr_ram)
 {
 	make2(mapper, sub, prg, chr, flags, ram, chr_ram);
 	start();
@@ -175,7 +183,7 @@ static uint8_t rd(uint16_t a)
 }
 static unsigned kib(uint16_t a) { return (unsigned)(rd(a & 0xfc00) | rd((a & 0xfc00) | 1) << 8); }
 enum { NOTHING = 0xa5a5 };
-static bool lies(uint16_t a, unsigned size, unsigned first)		/* size KiB from a on are number first and so on */
+static bool lies(uint16_t a, unsigned size, unsigned first)	/* size KiB from a on are number first and so on */
 {
 	for (unsigned i = 0; i < size; i++)
 		if (kib((uint16_t)(a + i * 1024)) != (first == NOTHING ? NOTHING : first + i))
@@ -185,7 +193,8 @@ static bool lies(uint16_t a, unsigned size, unsigned first)		/* size KiB from a 
 #define PRG8(a, bank) CHECK(lies(a, 8, (bank) * 8u), "%04X has KiB %X, not bank %X", a, kib(a), (unsigned)(bank))
 #define PRG16(a, bank) CHECK(lies(a, 16, (bank) * 16u), "%04X has KiB %X, not bank %X", a, kib(a), (unsigned)(bank))
 #define PRG32(bank) CHECK(lies(0x8000, 32, (bank) * 32u), "8000 has KiB %X, not bank %X", kib(0x8000), (unsigned)(bank))
-#define RAM8(a, bank) CHECK(lies(a, 8, OF_RAM + (bank) * 8u), "%04X has KiB %X, not RAM %X", a, kib(a), (unsigned)(bank))
+#define RAM8(a, bank) CHECK(lies(a, 8, OF_RAM + (bank) * 8u), "%04X has KiB %X, not RAM %X", a, kib(a), \
+	(unsigned)(bank))
 #define OPEN(a) CHECK(lies(a, 8, NOTHING) && !nes_wr[(a) >> 11], "%04X has KiB %X, not nothing", a, kib(a))
 #define WRITABLE(a, yes) CHECK(!nes_wr[(a) >> 11] == !(yes) && !nes_wr[((a) >> 11) + 3] == !(yes), \
 	"%04X: writable is %d", a, !!nes_wr[(a) >> 11])
@@ -205,8 +214,8 @@ static bool patterns_lie(unsigned first, unsigned size, unsigned number_of_it, u
 }
 #define CHR(place, size, n) CHECK(patterns_lie(place, size, n, OF_CHR), "KiB %d of the patterns is %X, not %X", \
 	place, pattern(place), (unsigned)(n))
-#define CHR_RAM(place, size, n) CHECK(patterns_lie(place, size, n, OF_CHR_RAM), "KiB %d of the patterns is %X, not RAM %X", \
-	place, pattern(place), (unsigned)(n))
+#define CHR_RAM(place, size, n) CHECK(patterns_lie(place, size, n, OF_CHR_RAM), \
+	"KiB %d of the patterns is %X, not RAM %X", place, pattern(place), (unsigned)(n))
 
 static bool tables_are(unsigned a, unsigned b, unsigned c, unsigned d)
 {
@@ -256,7 +265,8 @@ static void line(uint16_t background, uint16_t sprites)
 		int32_t at = from + 1 + (int32_t)k * 8;
 		bool sprite = k >= 32 && k < 40;
 		unsigned tile = k < 32 ? k + 2 : k - 40;
-		uint16_t name = (uint16_t)(name_at + (tile & 31)), attr = (uint16_t)((name_at & 0x2c00) | 0x3c0 | (tile & 31) >> 2);
+		uint16_t name = (uint16_t)(name_at + (tile & 31)),
+			attr = (uint16_t)((name_at & 0x2c00) | 0x3c0 | (tile & 31) >> 2);
 		uint8_t v[4];
 
 		dots_to(at);
@@ -301,6 +311,10 @@ static void test_heads(void)
 		file[15] = kinds[i].b15;
 		CHECK(!cart_load(file, file_size) && cart.mapper == kinds[i].mapper, "head %u", i);
 	}
+	make(2, 32, 8, 0);
+	file[7] = 0x48, file[9] = 0x11;							/* NES 2.0, but it cannot be */
+	CHECK(!cart_load(file, file_size) && cart.mapper == 2 && cart.prg_size == 0x8000,
+		"sizes that are not in the file");
 	make(235, 32, 8, 0);
 	CHECK(refused("number 235") && !cart.prg && !nes_more && !cart_load(file, 0) == 0, "235 is played");
 	make2(1234, 0, 32, 8, 0, 0, 0);
@@ -329,19 +343,23 @@ static void test_heads(void)
 	/* sizes: 1.14, 1.15 */
 	make2(4, 0, 2048, 512, 2, 0x97, 0x80);
 	CHECK(!cart_load(file, file_size) && cart.prg_size == 0x200000 && cart.chr_size == 0x80000, "2 MiB");
-	CHECK(cart.prg_ram_size == 0x8000 + 0x2000 && cart.battery_size == 0x8000 && cart.chr_ram_size == 0x4000, "RAM");
+	CHECK(cart.prg_ram_size == 0x8000 + 0x2000 && cart.battery_size == 0x8000 && cart.chr_ram_size == 0x4000,
+		"RAM");
 	CHECK(cart.chr_ram == nes_more + 0xa000 && cart.prg_ram == nes_more && nes_more_size == 0xe000, "order");
 	make2(0, 0, 32, 8, 0, 0, 0);
 	file[4] = 12 << 2 | 1, file[9] = 0x0f;				/* 3 * 4 KiB; CHR: 8 KiB of what follows */
 	cart_load(file, file_size);
-	CHECK(cart.prg_size == 0x4000 && cart.chr[0] == 12 && cart.prg[0x2c00] == 11 && cart.prg[0x3000] == 0xff, "12 KiB");
+	CHECK(cart.prg_size == 0x4000 && cart.chr[0] == 12 && cart.prg[0x2c00] == 11 && cart.prg[0x3000] == 0xff,
+		"12 KiB");
 	file[4] = 12 << 2, file[5] = 10 << 2, file[9] = 0xff;		/* 4 KiB and 1 KiB: seen several times */
 	cart_load(file, file_size);
-	CHECK(cart.prg_size == 0x2000 && cart.prg[0x1400] == 1 && cart.chr_size == 0x2000 && cart.chr[0x1c00] == 4, "4 KiB");
+	CHECK(cart.prg_size == 0x2000 && cart.prg[0x1400] == 1 && cart.chr_size == 0x2000 && cart.chr[0x1c00] == 4,
+		"4 KiB");
 	file[4] = 60 << 2;
-	cart_load(file, file_size);					/* 2^60 bytes: no NES 2.0 then, and ROM sizes of iNES */
+	cart_load(file, file_size);				/* 2^60 bytes: no NES 2.0 then, and ROM sizes of iNES */
 	CHECK(cart.prg_size != 0 || !cart.prg, "2^60");
-	CHECK(!((uintptr_t)cart.prg & 0x1fff) && !((uintptr_t)cart.chr & 0x1fff) && !((uintptr_t)nes_more & 0x1fff), "round");
+	CHECK(!((uintptr_t)cart.prg & 0x1fff) && !((uintptr_t)cart.chr & 0x1fff) && !((uintptr_t)nes_more & 0x1fff),
+		"round");
 
 	/* region: 1.13, 1.2 */
 	for (unsigned i = 0; i < 4; i++) {
@@ -383,7 +401,8 @@ static void test_heads(void)
 	/* files that do not fit: 1.12, O10 */
 	make(0, 32, 8, 0);
 	file_size -= 0x1001;
-	CHECK(!cart_load(file, file_size) && cart.chr[0xffe] == 0x03 && cart.chr[0xfff] == 0xff && cart.chr[0x1fff] == 0xff,
+	CHECK(!cart_load(file, file_size) && cart.chr[0xffe] == 0x03 && cart.chr[0xfff] == 0xff &&
+		cart.chr[0x1fff] == 0xff,
 		"patterns cut off");
 	make(2, 32, 0, 0);
 	file_size -= 1;
@@ -438,7 +457,8 @@ static void test_batteries(void)
 	for (unsigned i = 0; i < sizeof boards; i++) {				/* as the former core has it */
 		ines(boards[i], 128, 32, 0); battery(0);
 		ines(boards[i], 128, 32, 2); battery(0x2000);
-		CHECK(cart_load(file, file_size) == NULL && cart.prg_ram[0] == 0xff && cart.prg_ram[0x1fff] == 0xff, "not FF");
+		CHECK(cart_load(file, file_size) == NULL && cart.prg_ram[0] == 0xff && cart.prg_ram[0x1fff] == 0xff,
+			"not FF");
 	}
 	ines(1, 128, 0, 2); battery(0x2000);
 	ines(1, 512, 0, 2); battery(0x2000);
@@ -471,12 +491,31 @@ static void test_batteries(void)
 	CHECK(buttons == 1, "the button");
 }
 
+/* 2.20: an old file without a battery does not say whether there is memory; M4.26 */
+static void test_no_ram(void)
+{
+	ines(4, 128, 32, 0);
+	for (unsigned i = 0; i < 2; i++) {
+		cart_power(); OPEN(0x6000);
+		w(0x6123, 0x42);
+		CHECK(rd(0x6123) == 0x42 && rd(0x6124) == 0xff && nes_wr[13], "memory, as soon as it is used");
+	}
+	ines(4, 128, 32, 0), cart_power(), w(0xa001, 0), w(0x6000, 1);
+	CHECK(!nes.board.ram_used, "it was off"); w(0xa001, 0x80); OPEN(0x6000); w(0x6000, 1);
+	CHECK(rd(0x6000) == 1, "on");
+	ines(4, 128, 32, 2), cart_power(); CHECK(rd(0x6000) == 0x00 && nes_rd[12], "with a battery: always");
+	nes2(4, 0, 128, 32, 0, 7, 0), cart_power(); CHECK(nes_rd[12], "NES 2.0: as it says");
+	make(4, 128, 32, 0), file[8] = 1, start(), cart_power(); CHECK(nes_rd[12], "byte 8: as it says");
+	ines(1, 128, 32, 0), cart_power(); CHECK(nes_rd[12], "only with an MMC3");
+}
+
 /* ---------------------------------------------------------------- banks: 2.6, O11 */
 
 static void test_banks(void)
 {
 	static const struct { int n; uint32_t count, is; } some[] = {
-		{ 0, 1, 0 }, { 5, 1, 0 }, { -1, 1, 0 }, { -2, 1, 0 }, { 7, 4, 3 }, { -1, 4, 3 }, { -3, 4, 1 }, { 255, 32, 31 },
+		{ 0, 1, 0 }, { 5, 1, 0 }, { -1, 1, 0 }, { -2, 1, 0 }, { 7, 4, 3 }, { -1, 4, 3 }, { -3, 4, 1 },
+		{ 255, 32, 31 },
 		{ 2, 3, 2 }, { 3, 3, 2 }, { 5, 3, 1 }, { 7, 3, 2 },			/* 2 + 1 */
 		{ 6, 6, 4 }, { 7, 6, 5 }, { 15, 6, 5 }, { -1, 6, 5 },			/* 4 + 2 */
 		{ 7, 7, 6 }, { 5, 7, 5 }, { 9, 7, 1 },					/* 4 + 2 + 1 */
@@ -513,22 +552,27 @@ static void test_simple(void)
 	nes2(2, 0, 4096, 0, 0, 0, 7); w(0x8000, 0xfe); PRG16(0x8000, 0xfe); PRG16(0xc000, 255);
 
 	/* 3: M3.1, M3.2, M3.7 */
-	ines(3, 32, 32, 0); no_conflicts(); PRG32(0); CHR(0, 8, 0); w(0x8000, 2); CHR(0, 8, 16); w(0xabcd, 0x31); CHR(0, 8, 8);
+	ines(3, 32, 32, 0); no_conflicts(); PRG32(0); CHR(0, 8, 0); w(0x8000, 2); CHR(0, 8, 16); w(0xabcd, 0x31);
+	CHR(0, 8, 8);
 	ines(3, 16, 128, 0); no_conflicts(); w(0x8000, 15); CHR(0, 8, 120); PRG16(0xc000, 0);
-	nes2(3, 3, 32, 32, 0, 0, 0); no_conflicts(); w(0x6000, 0x41); CHR(0, 8, 0); w(0x8000, 1); CHECK(ppu_was_at == clk - 2, "3: ppu_to");
+	nes2(3, 3, 32, 32, 0, 0, 0); no_conflicts(); w(0x6000, 0x41); CHR(0, 8, 0); w(0x8000, 1);
+	CHECK(ppu_was_at == clk - 2, "3: ppu_to");
 
 	/* 7: M7.1, M7.2 */
-	ines(7, 256, 0, 0); no_conflicts(); ONE(0); PRG32(0); w(0x8000, 0x13); ONE(1); PRG32(3); w(0x8000, 0x07); ONE(0); PRG32(7);
+	ines(7, 256, 0, 0); no_conflicts(); ONE(0); PRG32(0); w(0x8000, 0x13); ONE(1); PRG32(3); w(0x8000, 0x07);
+	ONE(0); PRG32(7);
 	ines(7, 512, 0, 0); no_conflicts(); w(0x8000, 0xe9); PRG32(9); ONE(0);
 
 	/* 11: M11.1; 66: M66.1, M66.2 */
 	ines(11, 128, 128, 1); no_conflicts(); w(0x8000, 0xb2); PRG32(2); CHR(0, 8, 88); VM; w(0x8000, 0xbe); PRG32(2);
-	ines(66, 128, 32, 1); no_conflicts(); w(0x8000, 0x21); PRG32(2); CHR(0, 8, 8); VM; w(0x8000, 0xdf); PRG32(1); CHR(0, 8, 24);
+	ines(66, 128, 32, 1); no_conflicts(); w(0x8000, 0x21); PRG32(2); CHR(0, 8, 8); VM; w(0x8000, 0xdf); PRG32(1);
+	CHR(0, 8, 24);
 	ines(66, 512, 128, 0); no_conflicts(); w(0x8000, 0xfe); PRG32(15); CHR(0, 8, 112);
 
 	/* 13: M13.1 */
 	ines(13, 32, 0, 1); no_conflicts(); CHECK(cart.chr_ram_size == 0x4000, "CPROM");
-	CHR_RAM(0, 4, 0); CHR_RAM(4, 4, 0); w(0x8000, 3); CHR_RAM(0, 4, 0); CHR_RAM(4, 4, 12); w(0x8000, 0xfd); CHR_RAM(4, 4, 4);
+	CHR_RAM(0, 4, 0); CHR_RAM(4, 4, 0); w(0x8000, 3); CHR_RAM(0, 4, 0); CHR_RAM(4, 4, 12); w(0x8000, 0xfd);
+	CHR_RAM(4, 4, 4);
 
 	/* 34: M34.1, M34.2 */
 	ines(34, 128, 0, 0); no_conflicts(); w(0x8000, 3); PRG32(3); CHR_RAM(0, 8, 0); w(0x7ffd, 1); PRG32(3);
@@ -537,16 +581,19 @@ static void test_simple(void)
 	CHECK(rd(0x7ffd) == 0xff && rd(0x7ffe) == 0xf3 && rd(0x7fff) == 0x1e, "the memory below the registers");
 	w(0x7ffc, 0x77), w(0x6001, 0x66);
 	CHECK(rd(0x7ffc) == 0x77 && rd(0x6001) == 0x66 && cart.conflicts == 0, "NINA: memory"); PRG32(1);
-	nes2(34, 1, 64, 8, 0, 0, 0); w(0x7ffd, 1); PRG32(1); nes2(34, 2, 64, 64, 0, 0, 0); no_conflicts(); w(0x7ffd, 1); PRG32(0);
+	nes2(34, 1, 64, 8, 0, 0, 0); w(0x7ffd, 1); PRG32(1); nes2(34, 2, 64, 64, 0, 0, 0); no_conflicts(); w(0x7ffd, 1);
+	PRG32(0);
 
 	/* 71: M71.1, M71.2 */
-	ines(71, 256, 0, 1); PRG16(0x8000, 0); PRG16(0xc000, 15); VM; w(0xc000, 0xf6); PRG16(0x8000, 6); w(0x8000, 0x10); VM;
+	ines(71, 256, 0, 1); PRG16(0x8000, 0); PRG16(0xc000, 15); VM; w(0xc000, 0xf6); PRG16(0x8000, 6);
+	w(0x8000, 0x10); VM;
 	w(0xbfff, 0x10); VM; PRG16(0x8000, 6); w(0x9000, 0x10); ONE(1); w(0x9fff, 0xef); ONE(0); PRG16(0xc000, 15);
 
 	/* 206: M206.1, M206.2 */
 	ines(206, 128, 64, 1); VM; PRG16(0xc000, 7);
 	for (unsigned i = 0; i < 8; i++)
-		w(0x8000, (uint8_t)(0xf8 | i)), w(0x8001, (uint8_t)(0xc0 | (0x25 + i)));	/* bits 7-6 are not there */
+		/* bits 7-6 are not there */
+		w(0x8000, (uint8_t)(0xf8 | i)), w(0x8001, (uint8_t)(0xc0 | (0x25 + i)));
 	CHR(0, 2, 0x24); CHR(2, 2, 0x26); CHR(4, 4, 0x27); PRG8(0x8000, 0xb); PRG8(0xa000, 0xc); PRG16(0xc000, 7); VM;
 	w(0xa000, 1); VM; w(0xc001, 0); w(0xe001, 0);
 	nes2(206, 1, 32, 32, 0, 0, 0); w(0x8000, 6); w(0x8001, 3); PRG32(0);
@@ -556,9 +603,12 @@ static void test_simple(void)
 /* 2.12 - 2.15, O19 */
 static void test_conflicts(void)
 {
-	static const struct { uint16_t mapper; uint8_t sub, yes; } some[] = { { 2, 0, 0 }, { 2, 1, 0 }, { 2, 2, 1 }, { 3, 0, 1 },
-		{ 3, 1, 0 }, { 3, 2, 1 }, { 7, 0, 0 }, { 7, 1, 0 }, { 7, 2, 1 }, { 11, 0, 0 }, { 11, 2, 1 }, { 13, 0, 1 }, { 34, 2, 1 },
-		{ 34, 1, 0 }, { 66, 0, 1 }, { 1, 0, 0 }, { 4, 0, 0 }, { 5, 0, 0 }, { 69, 0, 0 }, { 71, 0, 0 }, { 9, 0, 0 },
+	static const struct { uint16_t mapper; uint8_t sub, yes; } some[] = { { 2, 0, 0 }, { 2, 1, 0 }, { 2, 2, 1 },
+		{ 3, 0, 1 },
+		{ 3, 1, 0 }, { 3, 2, 1 }, { 7, 0, 0 }, { 7, 1, 0 }, { 7, 2, 1 }, { 11, 0, 0 }, { 11, 2, 1 },
+		{ 13, 0, 1 }, { 34, 2, 1 },
+		{ 34, 1, 0 }, { 66, 0, 1 }, { 1, 0, 0 }, { 4, 0, 0 }, { 5, 0, 0 }, { 69, 0, 0 }, { 71, 0, 0 },
+		{ 9, 0, 0 },
 		{ 206, 0, 0 } };
 
 	for (unsigned i = 0; i < sizeof some / sizeof *some; i++) {
@@ -577,7 +627,8 @@ static void test_conflicts(void)
 static void m1(uint16_t a, unsigned v)
 {
 	for (unsigned i = 0; i < 5; i++)
-		w(i == 4 ? a : (uint16_t)(0x8000 | i * 0x1e0f), (uint8_t)((v >> i & 1) | 0x7e * (i & 1)));	/* M1.4 */
+		/* M1.4 */
+		w(i == 4 ? a : (uint16_t)(0x8000 | i * 0x1e0f), (uint8_t)((v >> i & 1) | 0x7e * (i & 1)));
 }
 enum { M1C = 0x8000, M1A = 0xa000, M1B = 0xdfff, M1P = 0xffff };
 static void test_mmc1(void)
@@ -598,16 +649,19 @@ static void test_mmc1(void)
 	m1(M1P, 6); PRG16(0x8000, 6);
 
 	/* M1.5: two writes in two clocks */
-	static const uint8_t twice[4][3] = { { 0x80, 0x01, 0 }, { 0x01, 0x00, 1 }, { 0x01, 0x81, 0 }, { 0x80, 0x80, 0 } };
+	static const uint8_t twice[4][3] = { { 0x80, 0x01, 0 }, { 0x01, 0x00, 1 }, { 0x01, 0x81, 0 },
+		{ 0x80, 0x80, 0 } };
 	for (unsigned i = 0; i < 4; i++) {
 		w(0x8000, 0x80);
 		w(0x8000, 0);
 		write_at(0x8000, twice[i][0], clk), write_at(0x8000, twice[i][1], clk + 1), clk += 9;
-		CHECK(R[M1_N] == (twice[i][2] ? 2 : 0) && (!twice[i][2] || R[M1_BITS] == 2), "twice %u: %u bits, %X", i, R[M1_N],
+		CHECK(R[M1_N] == (twice[i][2] ? 2 : 0) && (!twice[i][2] || R[M1_BITS] == 2), "twice %u: %u bits, %X", i,
+			R[M1_N],
 			R[M1_BITS]);
 	}
 	w(0x8000, 0x80);
-	write_at(0x8000, 1, clk), cart_rebase(clk + 1), write_at(0x8000, 0, 0), clk = 10;	/* the picture ended between them */
+	/* the picture ended between them */
+	write_at(0x8000, 1, clk), cart_rebase(clk + 1), write_at(0x8000, 0, 0), clk = 10;
 	CHECK(R[M1_N] == 1, "twice, over the end of a picture");
 	write_at(0x8000, 1, clk), write_at(0x8000, 1, clk + 1), write_at(0x8000, 1, clk + 2), clk += 9;
 	CHECK(R[M1_N] == 2, "three in a row count once: each has one in front of it");
@@ -615,7 +669,7 @@ static void test_mmc1(void)
 	/* 512 KiB: M1.13.  Memory: M1.9, M1.11 */
 	ines(1, 512, 0, 0); PRG16(0xc000, 15); m1(M1A, 0x10); PRG16(0xc000, 31); PRG16(0x8000, 16); RAM8(0x6000, 0);
 	m1(M1P, 3); PRG16(0x8000, 19); m1(M1C, 0x08); PRG16(0x8000, 16); PRG16(0xc000, 19); m1(M1C, 0); PRG32(9);
-	m1(M1A, 1); PRG32(1); CHR_RAM(0, 8, 0); m1(M1C, 0x1c); CHR_RAM(0, 4, 4); CHR_RAM(4, 4, 0);		/* M1.8 */
+	m1(M1A, 1); PRG32(1); CHR_RAM(0, 8, 0); m1(M1C, 0x1c); CHR_RAM(0, 4, 4); CHR_RAM(4, 4, 0);	/* M1.8 */
 	/* both halves differ in bit 4: M1.12 */
 	m1(M1B, 0x10);
 	CHECK(!nes_rd[16] && !nes_rd[31] && !nes_rd[12], "asked");
@@ -630,13 +684,13 @@ static void test_mmc1(void)
 	m1(M1A, 1 << 2); RAM8(0x6000, 1); m1(M1A, 2 << 2); RAM8(0x6000, 2); m1(M1A, 0x10); RAM8(0x6000, 0);
 	nes2(1, 0, 256, 0, 0, 0x08, 7);							/* SOROM, no battery */
 	m1(M1A, 8); RAM8(0x6000, 1); m1(M1A, 4); RAM8(0x6000, 0); m1(M1A, 0x14); RAM8(0x6000, 0);
-	nes2(1, 0, 256, 0, 2, 0x77, 7);							/* SOROM: the second chip has the battery */
+	nes2(1, 0, 256, 0, 2, 0x77, 7);					/* SOROM: the second chip has the battery */
 	RAM8(0x6000, 1); m1(M1A, 8); RAM8(0x6000, 0);
 	nes2(1, 0, 256, 64, 2, 0x77, 0);						/* SZROM: M1.15 */
 	RAM8(0x6000, 1); m1(M1A, 0x18); RAM8(0x6000, 0); CHR(0, 8, 32); m1(M1A, 0x08); RAM8(0x6000, 1);
 	nes2(1, 0, 256, 0, 2, 0x70, 7);							/* SNROM: M1.14 */
 	m1(M1A, 0x10); OPEN(0x6000); m1(M1A, 0); RAM8(0x6000, 0); m1(M1P, 0x10); OPEN(0x6000);
-	nes2(1, 0, 256, 128, 2, 0x70, 0); m1(M1A, 0x10); RAM8(0x6000, 0);		/* SKROM: bit 4 is a bank of patterns */
+	nes2(1, 0, 256, 128, 2, 0x70, 0); m1(M1A, 0x10); RAM8(0x6000, 0);	/* SKROM: bit 4 is a bank of patterns */
 	nes2(1, 0, 256, 0, 0, 0, 7); OPEN(0x6000);
 
 	/* an old file with patterns in memory: SNROM until bits 3-2 are used */
@@ -691,14 +745,18 @@ static void test_mmc3(void)
 		m3(i, 0x41 + 0x10 * i);
 	m3(6, 0x46), m3(7, 0xc9);								/* M4.3: bits 7-6 */
 	PRG8(0x8000, 6); PRG8(0xa000, 9); PRG16(0xc000, 15);
-	CHR(0, 2, 0x40); CHR(2, 2, 0x50); CHR(4, 1, 0x61); CHR(5, 1, 0x71); CHR(6, 1, 0x81); CHR(7, 1, 0x91);	/* M4.4 */
+	/* M4.4 */
+	CHR(0, 2, 0x40); CHR(2, 2, 0x50); CHR(4, 1, 0x61); CHR(5, 1, 0x71); CHR(6, 1, 0x81); CHR(7, 1, 0x91);
 	w(0x8000, 0x40); PRG8(0x8000, 30); PRG8(0xa000, 9); PRG8(0xc000, 6); PRG8(0xe000, 31);	/* M4.5 */
 	m3(6, 3); PRG8(0xc000, 3); PRG8(0x8000, 30); m3(7, 4); PRG8(0xa000, 4);
-	w(0x9ffe, 0xc0); CHR(4, 2, 0x40); CHR(6, 2, 0x50); CHR(0, 1, 0x61); CHR(1, 1, 0x71); CHR(2, 1, 0x81); CHR(3, 1, 0x91);
+	w(0x9ffe, 0xc0); CHR(4, 2, 0x40); CHR(6, 2, 0x50); CHR(0, 1, 0x61); CHR(1, 1, 0x71); CHR(2, 1, 0x81);
+	CHR(3, 1, 0x91);
 	m3(1, 0x23); CHR(6, 2, 0x22); m3(4, 0x12); CHR(2, 1, 0x12);
 	w(0xa000, 0); VM; w(0xbffe, 0xff); HM;
-	w(0xa001, 0); OPEN(0x6000); w(0xbfff, 0xc0); RAM8(0x6000, 0); WRITABLE(0x6000, 0); w(0xa001, 0x80); WRITABLE(0x6000, 1);
-	CHECK(mmc3_ram_writable() && mmc3_prg(0) == -2 && mmc3_prg(2) == 3 && mmc3_chr(6) == 0x22, "what boards can ask");
+	w(0xa001, 0); OPEN(0x6000); w(0xbfff, 0xc0); RAM8(0x6000, 0); WRITABLE(0x6000, 0); w(0xa001, 0x80);
+	WRITABLE(0x6000, 1);
+	CHECK(mmc3_ram_writable() && mmc3_prg(0) == -2 && mmc3_prg(2) == 3 && mmc3_chr(6) == 0x22,
+		"what boards can ask");
 	ines(4, 256, 256, 8); FOUR; w(0xa000, 1); FOUR;						/* M4.25 */
 	nes2(4, 2, 256, 256, 1, 0, 0); w(0xa000, 1); VM;					/* M4.20 */
 
@@ -711,18 +769,19 @@ static void test_mmc3(void)
 			dots_to(dots + 30 + phase);
 			w(0xc001, 0), w(0xe000, 0), w(0xe001, 0), came = NEVER;
 			look(0x0000, LOOK_IDLE);
-			int32_t falls = 0;			/* of M2: it falls at the end of each access, in front of dot 3 * c */
+			int32_t falls = 0;	/* of M2: it falls at the end of each access, in front of dot 3 * c */
 			for (int32_t k = dots + 1; k <= dots + low; k++)
 				falls += k % 3 == 0;
 			dots_to(dots + low);
 			look(0x1000, LOOK_2007);
 			dots_to(dots + 9);
-			CHECK((came != NEVER) == (falls >= 3), "A12 low for %d dots, %d falls of M2: %d", low, falls, came);
+			CHECK((came != NEVER) == (falls >= 3), "A12 low for %d dots, %d falls of M2: %d", low, falls,
+				came);
 			clk += 2;
 		}
 
-	for (unsigned old = 0; old < 2; old++) {						/* M4.13, M4.14 */
-		nes2(4, old ? 4 : 0, 256, 256, 0, 0, 0);
+	for (unsigned old = 0; old < 3; old++) {				/* M4.13, M4.14; 2: an MMC6, M4.23 */
+		nes2(4, old == 2 ? 1 : old * 4, 256, 256, 0, 0, 0);
 		look(0x1000, LOOK_IDLE);
 		for (unsigned latch = 1; latch < 256; latch += 1 + latch / 3) {
 			mmc3_irq(latch);
@@ -746,14 +805,20 @@ static void test_mmc3(void)
 		mmc3_irq(5), a12_step(), a12_step(), w(0xc000, 1);
 		CHECK(steps_to_irq(9) == 4, "a new latch does not change what is running");
 
-		mmc3_irq(1), w(0xe000, 0);							/* M4.16 */
-		CHECK(steps_to_irq(2) == 0, "off");
+		mmc3_irq(2), w(0xe000, 0);							/* M4.16 */
+		CHECK(steps_to_irq(1) == 0, "off");
 		w(0xe001, 0);
 		dots_to(dots + 30);
 		CHECK(came == NEVER && !nes.board.irq, "turning it on brings nothing back");
 		CHECK(steps_to_irq(9) == 2, "the counter went on");
 		w(0xe000, 0);
 		CHECK(!nes.board.irq && mmc3_irq_at() == NEVER, "withdrawn");
+		mmc3_irq(0), look(0x0450, LOOK_IDLE);				/* a step in the dot before the write */
+		dots_to(dots / 3 * 3 + 32), look(0x1450, LOOK_IDLE);
+		CHECK(nes.board.when[1] == clk + 1, "a step in the last dot");
+		cart_write(0xe000, 0, clk + 1), cart_to(clk + 9);
+		CHECK(!nes.board.irq, "withdrawn before anybody saw it");
+		clk += 10;
 	}
 
 	/* lines: M4.9, ppu.md 7.9 */
@@ -772,7 +837,8 @@ static void test_mmc3(void)
 		if (dot[k] < 0)
 			CHECK(came == NEVER, "lines %u: %d", k, came);
 		else
-			CHECK(came == sees(from + 7 * 341 + dot[k]), "lines %u: clock %d, dot %d", k, came, came * 3 - from);
+			CHECK(came == sees(from + 7 * 341 + dot[k]), "lines %u: clock %d, dot %d", k, came,
+				came * 3 - from);
 	}
 
 	/* what a fast version knows in advance: the head of cart.c */
@@ -787,7 +853,7 @@ static void test_mmc3(void)
 		else
 			ines(4, 256, 128, 2);
 		if (!told) {
-			RAM8(0x6000, 0);							/* an MMC3 until it shows what it is */
+			RAM8(0x6000, 0);					/* an MMC3 until it shows what it is */
 			w(0xa001, 0xf0);
 		}
 		w(0x8000, 0x20);
@@ -797,10 +863,11 @@ static void test_mmc3(void)
 		w(0x7000, 0x12), w(0x71ff, 0x13), w(0x7200, 0x14), w(0x73ff, 0x15), w(0x6000, 0x16);
 		CHECK(cart.prg_ram[0x1000] == 0x12 && cart.prg_ram[0x11ff] == 0x13 && cart.prg_ram[0x1200] == 0x14 &&
 			cart.prg_ram[0x13ff] == 0x15, "MMC6: written");
-		CHECK(rd(0x7400) == 0x12 && rd(0x7e00) == 0x14 && rd(0x7fff) == 0x15 && rd(0x6000) == 0xa5, "MMC6: read");
-		w(0xa001, 0xb0), w(0x7200, 1), w(0x7000, 2);					/* the upper half only for reading */
+		CHECK(rd(0x7400) == 0x12 && rd(0x7e00) == 0x14 && rd(0x7fff) == 0x15 && rd(0x6000) == 0xa5,
+			"MMC6: read");
+		w(0xa001, 0xb0), w(0x7200, 1), w(0x7000, 2);			/* the upper half only for reading */
 		CHECK(rd(0x7200) == 0x14 && rd(0x7000) == 2, "MMC6: bit 6");
-		w(0xa001, 0xd0), w(0x7200, 1), w(0x7000, 3);					/* bit 5 is off: the lower one is not there */
+		w(0xa001, 0xd0), w(0x7200, 1), w(0x7000, 3);		/* bit 5 is off: the lower one is not there */
 		CHECK(rd(0x7200) == 1 && rd(0x7000) == 0 && cart.prg_ram[0x1000] == 2, "MMC6: bit 5");
 		w(0xa001, 0x50);
 		CHECK(rd(0x7200) == 0xa5 && rd(0x7000) == 0xa5, "MMC6: none");
@@ -809,13 +876,14 @@ static void test_mmc3(void)
 		w(0xa001, 0xf0), w(0x8000, 0x20);
 		CHECK(rd(0x7200) == 0xa5, "MMC6: A001 stays 0 while it is off");
 	}
-	ines(4, 256, 128, 0); w(0x8000, 0x20); RAM8(0x6000, 0);					/* no battery: no MMC6 */
+	ines(4, 256, 128, 0); w(0x8000, 0x20); RAM8(0x6000, 0);				/* no battery: no MMC6 */
 
 	/* M118, M119 */
 	ines(118, 128, 128, 1);
 	m3(0, 0x84), m3(1, 0x06), m3(2, 0x80), m3(3, 0), m3(4, 0), m3(5, 0x90);
 	CHECK(tables_are(1, 1, 0, 0), "118"); CHR(0, 2, 4); CHR(7, 1, 0x10);
-	w(0x8000, 0x80); CHECK(tables_are(1, 0, 0, 1), "118, the other way"); w(0xa000, 1); CHECK(tables_are(1, 0, 0, 1), "118: A000");
+	w(0x8000, 0x80); CHECK(tables_are(1, 0, 0, 1), "118, the other way"); w(0xa000, 1);
+	CHECK(tables_are(1, 0, 0, 1), "118: A000");
 	ines(119, 128, 64, 1);
 	m3(0, 0x42), m3(1, 0x3e), m3(2, 0x47), m3(3, 0x07);
 	CHR_RAM(0, 2, 2); CHR(2, 2, 0x3e); CHR_RAM(4, 1, 7); CHR(5, 1, 7); w(0xa000, 1); HM;
@@ -823,7 +891,8 @@ static void test_mmc3(void)
 
 	/* an MMC3 in a larger board */
 	ines(251, 512, 256, 1);
-	PRG8(0xe000, 0x1f); PRG8(0xc000, 0x1e); m3(6, 0x35); PRG8(0x8000, 0x15); m3(0, 0x84); CHR(0, 2, 0x84); m3(2, 1); CHR(4, 1, 0x81);
+	PRG8(0xe000, 0x1f); PRG8(0xc000, 0x1e); m3(6, 0x35); PRG8(0x8000, 0x15); m3(0, 0x84); CHR(0, 2, 0x84); m3(2, 1);
+	CHR(4, 1, 0x81);
 	w(0xa001, 0); OPEN(0x6000); w(0xa000, 1); HM;
 }
 
@@ -838,13 +907,15 @@ static void test_rambo(void)
 	for (unsigned i = 0; i < 16; i++)
 		w(0x8000, (uint8_t)i), w(0x8001, value[i]);
 	PRG8(0x8000, 6); PRG8(0xa000, 7); PRG8(0xc000, 5); PRG8(0xe000, 15);			/* M64.2 */
-	CHR(0, 2, 0x10); CHR(2, 2, 0x20); CHR(4, 1, 0x32); CHR(5, 1, 0x43); CHR(6, 1, 0x54); CHR(7, 1, 0x65);	/* M64.3 */
+	/* M64.3 */
+	CHR(0, 2, 0x10); CHR(2, 2, 0x20); CHR(4, 1, 0x32); CHR(5, 1, 0x43); CHR(6, 1, 0x54); CHR(7, 1, 0x65);
 	w(0x8000, 0x20); CHR(0, 1, 0x10); CHR(1, 1, 0x76); CHR(2, 1, 0x21); CHR(3, 1, 0x87); CHR(4, 1, 0x32);
-	w(0x8000, 0xe0); CHR(4, 1, 0x10); CHR(5, 1, 0x76); CHR(6, 1, 0x21); CHR(7, 1, 0x87); CHR(0, 1, 0x32); CHR(3, 1, 0x65);
+	w(0x8000, 0xe0); CHR(4, 1, 0x10); CHR(5, 1, 0x76); CHR(6, 1, 0x21); CHR(7, 1, 0x87); CHR(0, 1, 0x32);
+	CHR(3, 1, 0x65);
 	PRG8(0x8000, 5); PRG8(0xa000, 7); PRG8(0xc000, 6);
 	w(0xa000, 0); VM; w(0xa000, 1); HM; w(0xa001, 0); RAM8(0x6000, 0);
 
-	/* M64.6, M64.7: clocks.  The first step is 4 clocks behind the write to C001, the line one clock behind a step */
+	/* M64.6, M64.7: clocks.  The first step is 4 clocks behind the write to C001, the line one behind a step */
 	for (unsigned latch = 0; latch < 256; latch += 5) {
 		unsigned first = latch ? (latch | 1) + 1 : 1, next = latch + 1;
 		int32_t at;
@@ -859,7 +930,8 @@ static void test_rambo(void)
 		at += 4 * (int32_t)first;
 		while (at + 4 * (int32_t)next + 1 < clk - 1)
 			at += 4 * (int32_t)next;
-		CHECK(cart_irq_at() == at + 4 * (int32_t)next + 1, "latch %u, again: %d, not %d", latch, cart_irq_at(), at + 4 * (int32_t)next + 1);
+		CHECK(cart_irq_at() == at + 4 * (int32_t)next + 1, "latch %u, again: %d, not %d", latch, cart_irq_at(),
+			at + 4 * (int32_t)next + 1);
 		begin(), dots_to(dots + 3500);
 		CHECK(came == at + 4 * (int32_t)next + 1, "latch %u: the next comes after %d", latch, came - at);
 		clk++;
@@ -874,11 +946,13 @@ static void test_rambo(void)
 		w(0xc000, (uint8_t)latch), w(0xc001, 0), w(0xe000, 0), w(0xe001, 0), begin();
 		while (came == NEVER && n++ < 20)
 			dot = a12_step(), dots_to(dots + 30);
-		CHECK(n == (latch | 1) + 1 && came == sees(dot) + 2, "latch %u: step %u, %d clocks", latch, n, came - sees(dot));
+		CHECK(n == (latch | 1) + 1 && came == sees(dot) + 2, "latch %u: step %u, %d clocks", latch, n,
+			came - sees(dot));
 	}
 	ines(158, 128, 128, 0);									/* M64.9 */
 	w(0x8000, 0), w(0x8001, 0x82), w(0x8000, 1), w(0x8001, 2); CHECK(tables_are(1, 1, 0, 0), "158"); CHR(0, 2, 2);
-	w(0x8000, 0xa2), w(0x8001, 0x80); CHECK(tables_are(1, 0, 0, 0), "158, K"); w(0xa000, 1); CHECK(tables_are(1, 0, 0, 0), "158: A000");
+	w(0x8000, 0xa2), w(0x8001, 0x80); CHECK(tables_are(1, 0, 0, 0), "158, K"); w(0xa000, 1);
+	CHECK(tables_are(1, 0, 0, 0), "158: A000");
 }
 
 /* ---------------------------------------------------------------- 9, 10: M9, M10 */
@@ -887,7 +961,7 @@ static void test_mmc2(void)
 {
 	for (unsigned four = 0; four < 2; four++) {
 		ines(four ? 10 : 9, 128, 128, 0);
-		w(0xa000, 0xf5); 
+		w(0xa000, 0xf5);
 		if (four) {
 			PRG16(0x8000, 5); PRG16(0xc000, 7);
 		} else {
@@ -897,13 +971,16 @@ static void test_mmc2(void)
 		CHR(0, 4, 8); CHR(4, 4, 16);							/* M9.5: FE */
 		w(0xf000, 0); VM; w(0xffff, 1); HM; w(0x9fff, 9); CHR(0, 4, 8);
 		begin();
-		look(0x0fd0, LOOK_LOW), look(0x1fd0, LOOK_LOW), look(0x0fd8, LOOK_IDLE); CHR(0, 4, 8); CHR(4, 4, 16);	/* M9.2 */
-		CHECK(look(0x0fd8, LOOK_HIGH) == cart.chr[2 * 4096 + 0xfd8], "the byte comes from the old bank");	/* M9.3 */
+		/* M9.2 */
+		look(0x0fd0, LOOK_LOW), look(0x1fd0, LOOK_LOW), look(0x0fd8, LOOK_IDLE); CHR(0, 4, 8); CHR(4, 4, 16);
+		/* M9.3 */
+		CHECK(look(0x0fd8, LOOK_HIGH) == cart.chr[2 * 4096 + 0xfd8], "the byte comes from the old bank");
 		CHR(0, 4, 4); CHR(4, 4, 16); same_as_maps("look", 0xfd8);
 		look(0x0fef, LOOK_HIGH); CHR(0, 4, four ? 8 : 4);
 		look(0x0fe8, LOOK_2007); CHR(0, 4, 8);							/* M9.4 */
 		look(0x0fdf, LOOK_SPRITE_HIGH); CHR(0, 4, four ? 4 : 8);
-		look(0x1fdb, LOOK_SPRITE_HIGH); CHR(4, 4, 12); look(0x1fe0, LOOK_LOW), look(0x1fe7, LOOK_LOW); CHR(4, 4, 12);
+		look(0x1fdb, LOOK_SPRITE_HIGH); CHR(4, 4, 12); look(0x1fe0, LOOK_LOW), look(0x1fe7, LOOK_LOW);
+		CHR(4, 4, 12);
 		look(0x1fef, LOOK_HIGH); CHR(4, 4, 16); look(0x2fd8, LOOK_TILE), look(0x3fd8, LOOK_2007); CHR(4, 4, 16);
 		w(0xd000, 7); CHR(4, 4, 16); look(0x1fd8, LOOK_HIGH); CHR(4, 4, 28); w(0xd000, 0x18); CHR(4, 4, 96);
 	}
@@ -920,9 +997,10 @@ static void test_fme7(void)
 		f7(i, 0x80 + i * 9), CHR(i, 1, 0x80 + i * 9);
 	f7(9, 0xc5), f7(10, 6), f7(11, 7); PRG8(0x8000, 5); PRG8(0xa000, 6); PRG8(0xc000, 7); PRG8(0xe000, 31);
 	f7(12, 0); VM; f7(12, 1); HM; f7(12, 2); ONE(0); f7(12, 0xff); ONE(1);
-	f7(8, 0x07); PRG8(0x6000, 7); WRITABLE(0x6000, 0); f7(8, 0x40); OPEN(0x6000); f7(8, 0xc3); RAM8(0x6000, 0); WRITABLE(0x6000, 1);
+	f7(8, 0x07); PRG8(0x6000, 7); WRITABLE(0x6000, 0); f7(8, 0x40); OPEN(0x6000); f7(8, 0xc3); RAM8(0x6000, 0);
+	WRITABLE(0x6000, 1);
 	f7(8, 0x85); PRG8(0x6000, 5);
-	nes2(69, 0, 256, 256, 0, 0x09, 0); f7(8, 0x43); RAM8(0x6000, 3); WRITABLE(0x6000, 1);			/* M69.3 */
+	nes2(69, 0, 256, 256, 0, 0x09, 0); f7(8, 0x43); RAM8(0x6000, 3); WRITABLE(0x6000, 1);		/* M69.3 */
 	nes2(69, 0, 256, 256, 0, 0x05, 0); f7(8, 0x43); CHECK(lies(0x6000, 2, OF_RAM) && nes_wr[12], "2 KiB");
 	w(0xc000, 7); CHECK(sound_reg == 0 && sound_value == 7 && apu_was_at == clk - 2, "5B");
 	w(0xffff, 9); CHECK(sound_reg == 1 && sound_value == 9 && cart_sound(3) == 21 && cart.sound, "5B");
@@ -939,7 +1017,8 @@ static void test_fme7(void)
 		begin(), dots_to(dots + 9300);
 		CHECK(came == at + (int32_t)n + 1, "%u: interrupt after %d clocks", n, came - at);
 		clk++;
-		CHECK(nes.board.irq && (f7(14, 1), nes.board.irq) && (f7(13, 0x81), !nes.board.irq), "withdrawn by each write to D");
+		CHECK(nes.board.irq && (f7(14, 1), nes.board.irq) && (f7(13, n & 1 ? 0x81 : 0), !nes.board.irq),
+			"withdrawn by each write to D");
 	}
 	f7(13, 0x80), f7(14, 9), f7(15, 0), clk += 40, cart_to(clk), clk++;			/* M69.5, O6 */
 	CHECK(!nes.board.irq && nes.board.count > 0xff00, "it goes on, no interrupt");
@@ -959,15 +1038,18 @@ static void test_mmc5_banks(void)
 		{ 9, 0, 1, 2, 3, 9, 9, 9, 9 }, { 10, 0, 1, 2, 3, 4, 5, 6, 7 } };
 
 	ines(5, 512, 512, 0);
-	PRG8(0xe000, 63); CHR(0, 8, 0); RAM8(0x6000, 0); WRITABLE(0x6000, 0); CHECK(cart.prg_ram_size == 0x10000, "64 KiB");
+	PRG8(0xe000, 63); CHR(0, 8, 0); RAM8(0x6000, 0); WRITABLE(0x6000, 0);
+	CHECK(cart.prg_ram_size == 0x10000, "64 KiB");
 	w(0x5114, 0x85), w(0x5115, 0x86), w(0x5116, 0x8b), w(0x5117, 0x2d);			/* M5.3 */
 	PRG8(0x8000, 5); PRG8(0xa000, 6); PRG8(0xc000, 11); PRG8(0xe000, 0x2d);
 	w(0x5100, 0xfe); PRG8(0x8000, 6); PRG8(0xa000, 7); PRG8(0xc000, 11); PRG8(0xe000, 0x2d);
 	w(0x5100, 1); PRG16(0x8000, 3); PRG16(0xc000, 0x16); w(0x5100, 0); PRG32(0x2c / 4);
 	w(0x5100, 3), w(0x5114, 2), w(0x5115, 3), w(0x5116, 7);
 	RAM8(0x8000, 2); RAM8(0xa000, 3); RAM8(0xc000, 7); WRITABLE(0x8000, 0);
-	w(0x5102, 2); WRITABLE(0x8000, 0); w(0x5103, 1); WRITABLE(0x8000, 1); WRITABLE(0x6000, 1); WRITABLE(0xe000, 0);	/* M5.6 */
-	w(0x5100, 2); RAM8(0x8000, 2); RAM8(0xa000, 3); RAM8(0xc000, 7); w(0x5100, 1); RAM8(0x8000, 2); RAM8(0xa000, 3); PRG8(0xe000, 0x2d);
+	/* M5.6 */
+	w(0x5102, 2); WRITABLE(0x8000, 0); w(0x5103, 1); WRITABLE(0x8000, 1); WRITABLE(0x6000, 1); WRITABLE(0xe000, 0);
+	w(0x5100, 2); RAM8(0x8000, 2); RAM8(0xa000, 3); RAM8(0xc000, 7); w(0x5100, 1); RAM8(0x8000, 2); RAM8(0xa000, 3);
+	PRG8(0xe000, 0x2d);
 	w(0x5102, 1); WRITABLE(0x6000, 0); w(0x5102, 0xfe); WRITABLE(0x6000, 1); w(0x5103, 2); WRITABLE(0x6000, 0);
 	for (unsigned k = 0; k < 5; k++) {
 		nes2(5, 0, 256, 128, 0, ram_banks[k][0], 0);
@@ -990,7 +1072,8 @@ static void test_mmc5_banks(void)
 	for (unsigned i = 0; i < 8; i++)
 		CHR(i, 1, 0x21 + i * 3 + (i & 1) * 256);
 	w(0x5101, 2); CHR(0, 2, 0x124 * 2); CHR(2, 2, 0x12a * 2); CHR(6, 2, 0x136 * 2);
-	w(0x5101, 1); CHR(0, 4, 0x12a * 4 % 1024); CHR(4, 4, 0x136 * 4 % 1024); w(0x5101, 0); CHR(0, 8, 0x136 * 8 % 1024);
+	w(0x5101, 1); CHR(0, 4, 0x12a * 4 % 1024); CHR(4, 4, 0x136 * 4 % 1024); w(0x5101, 0);
+	CHR(0, 8, 0x136 * 8 % 1024);
 	/* set B: M5.9 */
 	begin();
 	nes.ppu.ctrl = 0x20, nes.ppu.mask = 0x18;
@@ -1001,7 +1084,8 @@ static void test_mmc5_banks(void)
 			uint16_t a = (uint16_t)(i << 10);
 
 			w(0x5101, (uint8_t)mode);
-			CHECK((v5(a, LOOK_LOW) | v5(a | 1, LOOK_HIGH) << 8) == (int)(want | OF_CHR), "set B, mode %u, %04X", mode, a);
+			CHECK((v5(a, LOOK_LOW) | v5(a | 1, LOOK_HIGH) << 8) == (int)(want | OF_CHR),
+				"set B, mode %u, %04X", mode, a);
 			CHECK(v5(a, LOOK_SPRITE_LOW) == (uint8_t)pattern(i), "sprites have set A");
 			CHECK(v5(a, LOOK_2007) == (uint8_t)want, "2007: the set that was written last");
 		}
@@ -1016,14 +1100,17 @@ static void test_mmc5_banks(void)
 static void test_mmc5_names(void)
 {
 	ines(5, 128, 256, 0);
-	w(0x5105, 0x44); VM; w(0x5105, 0x50); HM; w(0x5105, 0); ONE(0); w(0x5105, 0x55); ONE(1);			/* M5.12 */
-	w(0x5104, 0), w(0x5105, 0xe4);								/* CIRAM 0, 1, EXRAM, fill */
+	w(0x5105, 0x44); VM; w(0x5105, 0x50); HM; w(0x5105, 0); ONE(0); w(0x5105, 0x55); ONE(1);	/* M5.12 */
+	w(0x5104, 0), w(0x5105, 0xe4);							/* CIRAM 0, 1, EXRAM, fill */
 	w(0x5106, 0x77), w(0x5107, 0xfe);
 	begin();
 	for (unsigned i = 0; i < 1024; i++)
-		nes.board.exram[i] = (uint8_t)(i * 5), nes.vram[i] = (uint8_t)(i * 3), nes.vram[1024 + i] = (uint8_t)(i * 7);
-	CHECK(v5(0x2005, LOOK_TILE) == 15 && v5(0x2405, LOOK_TILE) == 35 && v5(0x2805, LOOK_TILE) == 25, "three tables");
-	CHECK(v5(0x2c05, LOOK_TILE) == 0x77 && v5(0x2fbf, LOOK_2007) == 0x77 && v5(0x2fc0, LOOK_ATTR) == 0xaa, "fill: M5.13");
+		nes.board.exram[i] = (uint8_t)(i * 5), nes.vram[i] = (uint8_t)(i * 3),
+			nes.vram[1024 + i] = (uint8_t)(i * 7);
+	CHECK(v5(0x2005, LOOK_TILE) == 15 && v5(0x2405, LOOK_TILE) == 35 && v5(0x2805, LOOK_TILE) == 25,
+		"three tables");
+	CHECK(v5(0x2c05, LOOK_TILE) == 0x77 && v5(0x2fbf, LOOK_2007) == 0x77 && v5(0x2fc0, LOOK_ATTR) == 0xaa,
+		"fill: M5.13");
 	CHECK(nes_vwr[10] && !nes_vwr[11] && v5(0x3805, LOOK_2007) == 25, "EXRAM can be written by 2007");
 	w(0x5104, 2); CHECK(v5(0x2805, LOOK_TILE) == 0 && !nes_vwr[10], "EXRAM reads as 0 in mode 2");
 	w(0x5104, 3); CHECK(v5(0x2805, LOOK_TILE) == 0, "and in mode 3");
@@ -1031,7 +1118,8 @@ static void test_mmc5_names(void)
 	/* the processor: M5.14 */
 	w(0x5c10, 0x99); CHECK(rd(0x5c10) == 0x50, "mode 3: read only, %X", rd(0x5c10));
 	w(0x5104, 2), w(0x5c10, 0x98); CHECK(rd(0x5c10) == 0x98, "mode 2");
-	w(0x5104, 1), w(0x5c10, 0x97); CHECK(rd(0x5c10) == 0xa5 && nes.board.exram[0x10] == 0, "mode 1, outside of the picture");
+	w(0x5104, 1), w(0x5c10, 0x97);
+	CHECK(rd(0x5c10) == 0xa5 && nes.board.exram[0x10] == 0, "mode 1, outside of the picture");
 	w(0x5104, 0); nes.ppu.mask = 0x18;
 	begin(), frame_lines(2);
 	CHECK(R[M5_IN], "in the picture");
@@ -1065,17 +1153,20 @@ static void test_mmc5_split(void)					/* M5.16 - M5.18 */
 	for (unsigned right = 0; right < 2; right++) {
 		w(0x5200, (uint8_t)(0x80 | right << 6 | 10));
 		begin(), quiet_lines(3);
-		for (unsigned n = 0; n < 40; n++) {				/* the first one is the one before the picture */
+		for (unsigned n = 0; n < 40; n++) {		/* the first one is the one before the picture */
 			unsigned y = (229 + n - 1) % 240, bad = 0;
 
 			memset(got, 0, sizeof got);
 			line(0, 0x1000);
 			if (n < 1)
 				continue;
-			for (unsigned k = 2; k < 32; k++) {			/* of this line: its first two came in the line before */
+			/* of this line: its first two came in the line before */
+			for (unsigned k = 2; k < 32; k++) {
 				bool in = right ? k >= 10 : k < 10;
 				unsigned t = nes.board.exram[y / 8 * 32 + k];
-				unsigned c = nes.board.exram[0x3c0 + y / 32 * 8 + k / 4] >> ((y / 16 & 1) * 4 + (k / 2 & 1) * 2) & 3;
+				unsigned c = nes.board.exram[0x3c0 + y / 32 * 8 + k / 4];
+
+				c = c >> ((y / 16 & 1) * 4 + (k / 2 & 1) * 2) & 3;
 
 				if (in)
 					bad += got[k][0] != t || got[k][1] >> 6 != c || (got[k][1] & 3) != c ||
@@ -1110,7 +1201,7 @@ static void test_mmc5_lines(void)					/* M5.20 - M5.26 */
 		CHECK(came == NEVER, "too early: %d", came);
 		line(0, 0x1000);
 		CHECK(came == sees(from + 20 * 341 + 4), "line 20, clock %d, dot %d", came, came * 3 - from - 20 * 341);
-		CHECK(rd(0x5204) == 0xc0 && !nes.board.irq && rd(0x5204) == 0x40, "5204 withdraws it");		/* M5.24 */
+		CHECK(rd(0x5204) == 0xc0 && !nes.board.irq && rd(0x5204) == 0x40, "5204 withdraws it");	/* M5.24 */
 		came = NEVER;
 		w(0x5203, 30), dots = clk * 3, line(0, 0x1000);					/* M5.26 */
 		frame_lines(12);
@@ -1154,19 +1245,23 @@ static void test_mmc5_rest(void)
 			CHECK((rd(0x5205) | rd(0x5206) << 8) == (int)(i * k), "%u * %u", i, k);
 		}
 	CHECK(rd(0x5113) == 0xa5 && rd(0x5800) == 0xa5, "open bus");
-	w(0x5003, 0x12); CHECK(sound_reg == 3 && sound_value == 0x12 && apu_was_at == clk - 2 && cart_sound(2) == 10, "sound");
+	w(0x5003, 0x12);
+	CHECK(sound_reg == 3 && sound_value == 0x12 && apu_was_at == clk - 2 && cart_sound(2) == 10, "sound");
 	CHECK(rd(0x5015) == (0x15 | 0x40) && apu_was_at == clk, "5015");
 	sound_line = 1, cart_to(clk), sound_line = 0;
 	CHECK(nes.board.irq, "the interrupt of the converter");
 	cart_to(clk), CHECK(!nes.board.irq, "and it goes");
 	w(0x5114, 0x83), w(0x5010, 1), listened[0] = 0;						/* S4.5 */
-	CHECK(rd(0x8400) == 25 && heard == 25 && listened[0] == 1 && rd(0xc000) == 120 && listened[0] == 1, "the converter listens");
+	CHECK(rd(0x8400) == 25 && heard == 25 && listened[0] == 1 && rd(0xc000) == 120 && listened[0] == 1,
+		"the converter listens");
 	w(0x5114, 2), CHECK(rd(0x8000) == 16 && heard == 16, "to memory, too");
 	w(0x5010, 0), rd(0x8000), CHECK(listened[0] == 2, "no more"); PRG8(0xe000, 15);
 
-	w(0x5100, 0), w(0x5101, 1), w(0x5104, 1), w(0x5117, 0x81), w(0x5203, 7), w(0x5204, 0x80), w(0x5200, 0xff), w(0x5130, 3);	/* M5.30 */
+	w(0x5100, 0), w(0x5101, 1), w(0x5104, 1), w(0x5117, 0x81), w(0x5203, 7), w(0x5204, 0x80), w(0x5200, 0xff),
+		w(0x5130, 3);	/* M5.30 */
 	cart_reset();
-	CHECK(R[M5_PRG_MODE] == 3 && R[M5_CHR_MODE] == 1 && R[M5_EXRAM] == 3 && R[M5_IRQ] == 0 && R[M5_LINE] == 7 && !R[M5_SPLIT] &&
+	CHECK(R[M5_PRG_MODE] == 3 && R[M5_CHR_MODE] == 1 && R[M5_EXRAM] == 3 && R[M5_IRQ] == 0 && R[M5_LINE] == 7 &&
+		!R[M5_SPLIT] &&
 		!R[M5_UPPER], "reset");
 	PRG8(0xe000, 15);
 }
@@ -1198,18 +1293,24 @@ static void nothing_beside(void)
 		uintptr_t e = i < 16 ? nes_vrd[i] : nes_vwr[i - 16], p = e + ((i & 15) << 10);
 
 		if (e && !inside(p, 0x400, nes.vram, 0x1000) && !inside(p, 0x400, cart.chr_ram, cart.chr_ram_size) &&
-				!inside(p, 0x400, nes.board.exram, 0x400) && (i >= 16 || !inside(p, 0x400, cart.chr, cart.chr_size)))
+				!inside(p, 0x400, nes.board.exram, 0x400) &&
+					(i >= 16 || !inside(p, 0x400, cart.chr, cart.chr_size)))
 			bad = i < 16 ? "nes_vrd" : "nes_vwr";
 	}
 	CHECK(!bad, "%s points beside the memory", bad);
 }
 
-static const uint16_t all_boards[][4] = {					/* mapper, program, patterns, memory (NES 2.0) */
-	{ 0, 32, 8, 7 }, { 1, 256, 128, 7 }, { 1, 512, 0, 9 }, { 1, 256, 0, 0x77 }, { 1, 256, 64, 0x77 }, { 1, 256, 0, 0 }, { 155, 256, 0, 7 },
-	{ 2, 256, 0, 0 }, { 3, 32, 32, 0 }, { 4, 512, 256, 7 }, { 4, 384, 160, 0 }, { 5, 1024, 512, 10 }, { 5, 128, 128, 0x77 },
-	{ 5, 128, 0, 5 }, { 5, 160, 128, 0 }, { 7, 256, 0, 0 }, { 9, 128, 128, 0 }, { 10, 256, 128, 7 }, { 11, 128, 128, 0 }, { 13, 32, 0, 0 },
-	{ 34, 128, 64, 7 }, { 34, 128, 0, 0 }, { 64, 128, 256, 0 }, { 158, 128, 128, 0 }, { 66, 128, 32, 0 }, { 69, 256, 256, 9 },
-	{ 69, 256, 256, 7 }, { 71, 256, 0, 0 }, { 118, 128, 128, 7 }, { 119, 128, 64, 0 }, { 206, 128, 64, 0 }, { 251, 512, 256, 7 } };
+static const uint16_t all_boards[][4] = {			/* mapper, program, patterns, memory (NES 2.0) */
+	{ 0, 32, 8, 7 }, { 1, 256, 128, 7 }, { 1, 512, 0, 9 }, { 1, 256, 0, 0x77 }, { 1, 256, 64, 0x77 },
+	{ 1, 256, 0, 0 }, { 155, 256, 0, 7 },
+	{ 2, 256, 0, 0 }, { 3, 32, 32, 0 }, { 4, 512, 256, 7 }, { 4, 384, 160, 0 }, { 5, 1024, 512, 10 },
+	{ 5, 128, 128, 0x77 },
+	{ 5, 128, 0, 5 }, { 5, 160, 128, 0 }, { 7, 256, 0, 0 }, { 9, 128, 128, 0 }, { 10, 256, 128, 7 },
+	{ 11, 128, 128, 0 }, { 13, 32, 0, 0 },
+	{ 34, 128, 64, 7 }, { 34, 128, 0, 0 }, { 64, 128, 256, 0 }, { 158, 128, 128, 0 }, { 66, 128, 32, 0 },
+	{ 69, 256, 256, 9 },
+	{ 69, 256, 256, 7 }, { 71, 256, 0, 0 }, { 118, 128, 128, 7 }, { 119, 128, 64, 0 }, { 206, 128, 64, 0 },
+	{ 251, 512, 256, 7 } };
 enum { BOARDS = sizeof all_boards / sizeof *all_boards };
 
 static uint16_t some_register(void)
@@ -1232,14 +1333,15 @@ static void something(bool seldom)
 	case 3:
 		for (unsigned i = dice(20); i--;) {
 			if (cart.watch)
-				cart_look((uint16_t)(dice(3) ? dice(0x3000) : dice(2) << 12 | (0xfd0 + dice(0x20))), dice(LOOK_IDLE + 1), clk * 3);
+				cart_look((uint16_t)(dice(3) ? dice(0x3000) : dice(2) << 12 | (0xfd0 + dice(0x20))),
+					dice(LOOK_IDLE + 1), clk * 3);
 			clk += (int32_t)dice(4);
 		}
 		break;
 	case 4:
 		if (!cart.watch)
 			break;
-		for (unsigned i = dice(6); i--;) {				/* one address several times, as at the end of a line */
+		for (unsigned i = dice(6); i--;) {		/* one address several times, as at the end of a line */
 			cart_look(0x2345, LOOK_END, clk * 3), clk += 1;
 		}
 		break;
@@ -1281,7 +1383,7 @@ static void test_chance(void)
 			uint32_t first = round * 1000 + b;
 
 			/* each clock */
-			power(), seed = first;
+			power(), seed = first, nes.board.ram_used = round & 1, cart_maps();
 			for (unsigned i = 0; i < things; i++)
 				something(false), nothing_beside();
 			cart_to(clk);
@@ -1289,8 +1391,8 @@ static void test_chance(void)
 			if (nes_more)
 				memcpy(memory, nes_more, nes_more_size);
 
-			/* seldom.  The MMC5 looks at the time without an access whenever it is asked, with the same result */
-			power(), seed = first;
+			/* seldom */
+			power(), seed = first, nes.board.ram_used = round & 1, cart_maps();
 			for (unsigned i = 0; i < things; i++)
 				something(true);
 			cart_to(clk);
@@ -1298,7 +1400,7 @@ static void test_chance(void)
 			CHECK(!nes_more || !memcmp(memory, nes_more, nes_more_size), "its memory is another one");
 
 			/* with pictures that end */
-			power(), seed = first;
+			power(), seed = first, nes.board.ram_used = round & 1, cart_maps();
 			for (unsigned i = 0; i < things; i++) {
 				something(false);
 				if (i % 5 == 4) {
@@ -1319,7 +1421,8 @@ static void test_chance(void)
 
 				while (!nes.board.irq && clk < until)
 					cart_to(++clk);
-				CHECK(nes.board.irq ? at == clk - 1 || at == NEVER : at == NEVER, "irq_at says %d, it comes %d", at, clk - 1);
+				CHECK(nes.board.irq ? at == clk - 1 || at == NEVER : at == NEVER,
+					"irq_at says %d, it comes %d", at, clk - 1);
 			}
 		}
 	}
@@ -1367,6 +1470,7 @@ int main(void)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	test_heads();
 	test_batteries();
+	test_no_ram();
 	test_banks();
 	test_simple();
 	test_conflicts();

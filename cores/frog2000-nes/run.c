@@ -4,7 +4,7 @@
  *
  *   run GAME [-n PICTURES] [-e 1] [-u TEXT]... [-t FROM-TO] [-m FILE] [-w FILE] [-p PICTURE:FILE]... [-v FILE]
  *       [-b PICTURE:BUTTONS]... [-k FILE] [-r PICTURE]... [-x REGION] [-s PICTURE] [-l STATE] [-o PICTURE:STATE]...
- *       [-d FILE] [--text] [-a NUMBER]
+ *       [-d FILE] [-f BYTES] [--text] [-a NUMBER]
  *
  *   -n   so many pictures; they are counted from 0
  *   -e   ends before that when the test program in the file says in 6000 that it is done
@@ -25,6 +25,8 @@
  *   -l   starts from a state (nes and nes_more, as -o writes them)
  *   -o   writes the state behind this picture, any number of times
  *   -d   writes the work memory (2 KiB) at the end
+ *   -f   the work memory is full of these bytes when the power comes (hex, again and again: ff, or 00000000ffffffff): nobody
+ *        knows what is in it, and some games do not clear it before they read it
  *   --text   at the end: what stands on the screen, as letters, and what a test program has written to 6000-7FFF
  *   -a   the letters of this program: tile 0 is the one with this number in ASCII (0)
  *
@@ -263,6 +265,19 @@ static void press(unsigned keys)
 	nes.cpu.pressed[0] = pad_of(keys & 0xffff);
 	nes.cpu.pressed[1] = pad_of(keys >> 16);
 }
+static void fill(const char *bytes)
+{
+	size_t n = strlen(bytes) / 2;
+	unsigned b;
+
+	for (size_t i = 0; i < sizeof(nes.ram); i++) {
+		if (!n || sscanf(bytes + i % n * 2, "%2x", &b) != 1) {
+			fprintf(stderr, "run: -f %s: BYTES in hex\n", bytes);
+			exit(2);
+		}
+		nes.ram[i] = (uint8_t)b;
+	}
+}
 static task_t task(const char *a)
 {
 	char *name;
@@ -294,7 +309,7 @@ int main(int n, char **v)
 	unsigned frames = 60, from = 1, to = 0, presses = 0, samples = 0, state = ~0u, outs = 0, shots = 0, resets = 0;
 	unsigned end_early = 0, answer = ~0u, asked = 0, done = ~0u, words = 0, keys = 0, letter = 0, untils = 0;
 	FILE *sums = NULL, *wav = NULL, *all = NULL, *f;
-	const char *start = NULL, *dump = NULL, *region = NULL, *why;
+	const char *start = NULL, *dump = NULL, *region = NULL, *full = NULL, *why;
 	uint8_t *file, *copy;
 	int loudest = 0;
 	size_t size;
@@ -326,6 +341,7 @@ int main(int n, char **v)
 		case 'l': start = a; break;
 		case 'd': dump = a; break;
 		case 'x': region = a; break;
+		case 'f': full = a; break;
 		case 'a': letter = (unsigned)strtoul(a, NULL, 0); break;
 		case 'p': shot[enough(shots)] = task(a); shots++; break;
 		case 'o': out[enough(outs)] = task(a); outs++; break;
@@ -366,6 +382,8 @@ int main(int n, char **v)
 	for (unsigned i = 0; i < 512; i++)
 		nes_rgb[i] = (uint16_t)i;
 	nes_power();
+	if (full)
+		fill(full);
 	nes_sounds = 0;
 	if (start) {
 		copy = all_of(start, &size);

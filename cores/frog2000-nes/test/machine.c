@@ -107,6 +107,8 @@ static bool ppu_likes = true;
 bool ppu_fits(const ppu_t *p) { return p != &nes.ppu && ppu_likes; }
 static bool apu_likes = true;
 bool apu_fits(const apu_t *a) { return a != &nes.apu && apu_likes; }
+static bool cart_likes = true;
+bool cart_fits(const board_t *b) { return b != &nes.board && cart_likes; }
 
 static int32_t irq_plan[3][2];			/* frame counter, samples, cartridge: active from, until */
 static uint8_t apu_gives;
@@ -849,7 +851,8 @@ static void power(void)
 	nes_power();
 	check(powers == 7 && maps >= 1, "power for everybody", 0, (int)powers);
 	same("the region", 0, nes.region, DENDY);
-	same("RAM", 0, nes.ram[5], 0);				/* open: 4.5 */
+	same("RAM", 0, nes.ram[3], 0);				/* 4.5 */
+	same("RAM", 0, nes.ram[0x7fc], 0xff);
 	check(is_get(0), "the first clock", 0, 0);		/* open: 19.13 */
 	cart_at = ppu_at = apu_at = 0;
 	steps(1);
@@ -896,6 +899,10 @@ static void power(void)
 	ppu_likes = true;
 	apu_likes = false;
 	check(!nes_fits(&n), "a bad state", 6, 0);
+	apu_likes = true;
+	cart_likes = false;
+	check(!nes_fits(&n), "a bad state", 7, 0);
+	cart_likes = true;
 }
 
 int main(void)

@@ -2,46 +2,49 @@
  *
  * cartsound.c: the sound chips in cartridges: VRC6, MMC5, Sunsoft 5B, Namco 163, VRC7.
  *
- * X_write() is a register as the board decodes it, X_sound(clocks) goes on by so many clocks of the processor and gives the
- * sum of the level in each of them.  Every level is a whole number, so two short calls give the same as one long call, and
- * a fast version can go on by other pieces.  One pulse channel of the console at full volume is 1000.  Nothing goes clock
- * by clock: a level that stays for n clocks is counted n times at once.
+ * X_write() is a register as the board decodes it, X_sound(clocks) goes on by so many clocks of the processor and
+ * gives the sum of the level in each of them.  Every level is a whole number, so two short calls give the same as one
+ * long call, and a fast version can go on by other pieces.  One pulse channel of the console at full volume is 1000.
+ * Nothing goes clock by clock: a level that stays for n clocks is counted n times at once.
  *
- * State: each chip has its own view of nes.board.sound; Namco 163 has its 128 bytes of memory in nes.board.exram, and the
- * VRC7 has everything there.  All 0 is the state after power on.  Any bytes are a state that cannot do harm.
+ * State: each chip has its own view of nes.board.sound; Namco 163 has its 128 bytes of memory in nes.board.exram, and
+ * the VRC7 has everything there.  All 0 is the state after power on.  Any bytes are a state that cannot do harm.
  *
- * Loudness, against one pulse of the console at full volume (facts/cartridges.md S0.2, S2.11): VRC6 and MMC5 pulses the
- * same; Sunsoft 5B at volume 12: -1.3 dB; VRC7 with an instrument that is nearly a square wave: +11 dB; Namco 163, a square
- * wave in one channel: +12, +16.5 or +18.6 dB by submapper.  VRC6 and MMC5 are upside down against the console.
+ * Loudness, against one pulse of the console at full volume (facts/cartridges.md S0.2, S2.11): VRC6 and MMC5 pulses
+ * the same; Sunsoft 5B at volume 12: -1.3 dB; VRC7 with an instrument that is nearly a square wave: +11 dB; Namco
+ * 163, a square wave in one channel: +12, +16.5 or +18.6 dB by submapper.  VRC6 and MMC5 are upside down against the
+ * console.
  *
- * Sources: facts/cartridges.md, S1 to S5, and facts/apu.md 3, 5, 6 for the pulses of the MMC5.  VRC7: also the measurements
- * of the YM2413, its sister, "YM2413 Reverse Engineering Notes" 2015-2017 on smspower.org, and the page "VRC7 audio" of the
- * NESdev wiki, which has the instruments as they were read out of the chip in its test mode.
+ * Sources: facts/cartridges.md, S1 to S5, and facts/apu.md 3, 5, 6 for the pulses of the MMC5.  VRC7: also the
+ * measurements of the YM2413, its sister, "YM2413 Reverse Engineering Notes" 2015-2017 on smspower.org, and the page
+ * "VRC7 audio" of the NESdev wiki, which has the instruments as they were read out of the chip in its test mode.
  * No source of an emulator was read for it.
  *
  * What nobody knows, and how it is here:
  * - The amplifiers of 5B and VRC7 bend loud sums.  Here they are straight.
  * - Namco 163 without a submapper: 15.3 dB, the middle between the two kinds of games.
- * - VRC7: whether the first operator goes through the damping before a new note like the second (here: yes, and the second
- *   says when both begin), and the phase of the tremolo at power on.  Its clock is a part of its own, 3.58 MHz; here a sample
- *   takes 36 clocks of the processor, which is exact on NTSC.  Waiting times between two writes do not matter.
- * - The value of the converter of the MMC5 at power on: $EF or $FF were seen; here 0, which makes no difference after the
- *   first sample.
+ * - VRC7: whether the first operator goes through the damping before a new note like the second (here: yes, and the
+ *   second says when both begin), and the phase of the tremolo at power on.  Its clock is a part of its own, 3.58
+ *   MHz; here a sample takes 36 clocks of the processor, which is exact on NTSC.  Waiting times between two writes do
+ *   not matter.
+ * - The value of the converter of the MMC5 at power on: $EF or $FF were seen; here 0, which makes no difference after
+ *   the first sample.
  */
 #include "boards.h"
 
 #define VIEW __attribute__((may_alias))
 #define HOLDS(type, place) _Static_assert(sizeof(type) <= sizeof(nes.board.place), "the state of a chip is too large")
-#define PULSE(v) ((v) * 1000 / 15)		/* the level of a volume from 0 to 15 that goes to a straight converter */
+#define PULSE(v) ((v) * 1000 / 15)		/* the level of a volume from 0 to 15, if the converter is straight */
 
 static inline unsigned least(unsigned a, unsigned b) { return a < b ? a : b; }
 
 /* ---------------------------------------------------------------- VRC6: S1 */
 
 typedef struct VIEW {
-	uint8_t reg[12];			/* 0-2 pulse 1, 4-6 pulse 2, 8-10 saw: volume or rate, period; 3: $9003 */
+	uint8_t reg[12];			/* 0-2, 4-6: pulses, 8-10: saw: volume or rate, period; 3: $9003 */
 	uint16_t timer[3];			/* clocks until the next step, less 1 */
-	uint8_t step[3];			/* pulses: 15 less the step of S1.2, so that 0 is the beginning; saw: 0-13 */
+	uint8_t step[3];			/* pulses: 15 less the step of S1.2: 0 is the beginning; saw: 0-13 */
+	uint8_t sum;				/* the accumulator of the saw */
 } vrc6_t;
 HOLDS(vrc6_t, sound);
 #define C ((vrc6_t *)nes.board.sound)
@@ -49,7 +52,9 @@ HOLDS(vrc6_t, sound);
 void vrc6_sound_write(unsigned reg, uint8_t v)
 {
 	C->reg[reg % 12] = v;
-	if ((reg & 3) == 2 && !(v & 0x80)) C->step[reg / 4 % 3] = 0;	/* S1.3, S1.5 */
+	if ((reg & 3) != 2 || v & 0x80) return;
+	C->step[reg / 4 % 3] = 0;		/* S1.3, S1.5 */
+	if (reg == 10) C->sum = 0;
 }
 
 static unsigned vrc6_level(unsigned i)
@@ -57,7 +62,7 @@ static unsigned vrc6_level(unsigned i)
 	const uint8_t *r = C->reg + 4 * i;
 
 	if (!(r[2] & 0x80)) return 0;
-	if (i == 2) return ((r[0] & 63) * (C->step[2] >> 1) & 0xff) >> 3;
+	if (i == 2) return C->sum >> 3;
 	return r[0] & 0x80 || 15 - (C->step[i] & 15) <= (r[0] >> 4) ? r[0] & 15 : 0;
 }
 
@@ -79,7 +84,9 @@ int32_t vrc6_sound(unsigned clocks)
 			if (C->timer[i] + 1u > n) { C->timer[i] -= n; continue; }
 			C->timer[i] = ((C->reg[4 * i + 2] & 15) << 8 | C->reg[4 * i + 1]) >> shift;
 			if (!(C->reg[4 * i + 2] & 0x80)) continue;
-			C->step[i] = i < 2 ? (C->step[i] + 1) & 15 : C->step[i] >= 13 ? 0 : C->step[i] + 1;
+			if (i < 2) C->step[i] = (C->step[i] + 1) & 15;
+			else if (C->step[2] >= 13) C->step[2] = C->sum = 0;	/* S1.4 */
+			else if (!(++C->step[2] & 1)) C->sum += C->reg[8] & 63;
 			level[i] = vrc6_level(i);
 		}
 	}
@@ -102,7 +109,7 @@ typedef struct VIEW {
 HOLDS(mmc5_t, sound);
 #define C ((mmc5_t *)nes.board.sound)
 enum { MMC5_QUARTER = 7424 };			/* S4.2 */
-#define MMC5_DAC 30				/* the level of 1 in the converter: S4.6, with facts/apu.md 15: 127 is 3.84 pulses */
+#define MMC5_DAC 30				/* 1 in the converter: S4.6, with facts/apu.md 15: 127 is 3.84 pulses */
 
 static void mmc5_dac(uint8_t v)			/* S4.5 */
 {
@@ -201,7 +208,7 @@ int32_t mmc5_sound(unsigned clocks)
 typedef struct VIEW {
 	uint8_t reg[16];
 	uint8_t at;				/* $C000 */
-	uint8_t done;				/* clocks since the last tick, 0-15: everything happens every 16 clocks */
+	uint8_t done;				/* clocks since the last tick, 0-15: all happens every 16 clocks */
 	uint8_t half;				/* the noise counts every second tick */
 	uint8_t high;				/* bits 0-2: the outputs of the three tones */
 	uint16_t count[3], noise_count, envelope_count;
@@ -223,8 +230,10 @@ static int32_t sunsoft5b_level(void)		/* S3.4 */
 {
 	/* 2435 x 2^((n - 31) / 4): 1.5 dB each, and 25, which is volume 12, is 1.3 dB below 1000 */
 #define L(n) (int16_t)(2435 * __builtin_exp2(((n) - 31) / 4.0) + 0.5)
-	static const int16_t levels[32] = { 0, 0, L(2), L(3), L(4), L(5), L(6), L(7), L(8), L(9), L(10), L(11), L(12), L(13), L(14),
-		L(15), L(16), L(17), L(18), L(19), L(20), L(21), L(22), L(23), L(24), L(25), L(26), L(27), L(28), L(29), L(30), L(31) };
+	static const int16_t levels[32] = {
+		0, 0, L(2), L(3), L(4), L(5), L(6), L(7), L(8), L(9), L(10), L(11), L(12), L(13), L(14), L(15),
+		L(16), L(17), L(18), L(19), L(20), L(21), L(22), L(23),
+		L(24), L(25), L(26), L(27), L(28), L(29), L(30), L(31) };
 #undef L
 	unsigned ramp = (C->held ? 31 : C->place & 31) ^ (C->up ? 0 : 31), off = C->reg[7];
 	int32_t sum = 0;
@@ -365,7 +374,7 @@ typedef struct VIEW {
 } vrc7_t;
 HOLDS(vrc7_t, exram);
 #define C ((vrc7_t *)nes.board.exram)
-#define VRC7(v) ((v) * 61 / 8)			/* the level of an output: S5.13 */
+#define VRC7(v) ((v) * 61 / 8)			/* the level of an output: S5.11 */
 
 static unsigned vrc7_rate(unsigned r, unsigned scale) { return r ? least(4 * r + scale, 63) : 0; }	/* S5.8 */
 
@@ -451,7 +460,8 @@ static void vrc7_envelope(unsigned i, unsigned k, const uint8_t *tone, unsigned 
 			o = &C->op[i][j];
 			o->phase = 0;
 			o->state = V_ATTACK;
-			if (vrc7_rate(tone[4 + j] >> 4, tone[j] & 0x10 ? own : own >> 2) >= 60) o->level = 0, o->state = V_DECAY;
+			if (vrc7_rate(tone[4 + j] >> 4, tone[j] & 0x10 ? own : own >> 2) >= 60)
+				o->level = 0, o->state = V_DECAY;
 		}
 }
 
@@ -459,12 +469,14 @@ static void vrc7_envelope(unsigned i, unsigned k, const uint8_t *tone, unsigned 
 static int vrc7_operator(unsigned place, unsigned level, bool half)
 {
 #define FOUR(f, n) f(n), f((n) + 1), f((n) + 2), f((n) + 3)
-#define MANY(f, n) FOUR(f, n), FOUR(f, (n) + 4), FOUR(f, (n) + 8), FOUR(f, (n) + 12), FOUR(f, (n) + 16), FOUR(f, (n) + 20), \
-	FOUR(f, (n) + 24), FOUR(f, (n) + 28)
-#define ALL(f) { MANY(f, 0), MANY(f, 32), MANY(f, 64), MANY(f, 96), MANY(f, 128), MANY(f, 160), MANY(f, 192), MANY(f, 224) }
+#define MANY(f, n) FOUR(f, n), FOUR(f, (n) + 4), FOUR(f, (n) + 8), FOUR(f, (n) + 12), \
+	FOUR(f, (n) + 16), FOUR(f, (n) + 20), FOUR(f, (n) + 24), FOUR(f, (n) + 28)
+#define ALL(f) { \
+	MANY(f, 0), MANY(f, 32), MANY(f, 64), MANY(f, 96), MANY(f, 128), MANY(f, 160), MANY(f, 192), MANY(f, 224) }
 #define SINE(n) (uint16_t)(-256 * __builtin_log2(__builtin_sin(((n) + 0.5) * 3.14159265358979323846 / 512)) + 0.5)
 #define POWER(n) (uint16_t)(1024 * __builtin_exp2((n) / 256.0) + 0.5)
-	static const uint16_t sine[256] = ALL(SINE), power[256] = ALL(POWER);	/* logarithm of a quarter of a sine; and back */
+	/* logarithm of a quarter of a sine; and back */
+	static const uint16_t sine[256] = ALL(SINE), power[256] = ALL(POWER);
 	unsigned x = sine[place & 0x100 ? ~place & 0xff : place & 0xff] + 16 * least(level, 127);
 	int v = power[~x & 0xff] * 2 >> (x >> 8);
 
@@ -483,19 +495,21 @@ static void vrc7_sample(void)
 		{ 0x17, 0xc1, 0x24, 0x07, 0xf8, 0xf8, 0x22, 0x12 }, { 0x71, 0x23, 0x11, 0x06, 0x65, 0x74, 0x18, 0x16 },
 		{ 0x01, 0x02, 0xd3, 0x05, 0xc9, 0x95, 0x03, 0x02 }, { 0x61, 0x63, 0x0c, 0x00, 0x94, 0xc0, 0x33, 0xf6 },
 		{ 0x21, 0x72, 0x0d, 0x00, 0xc1, 0xd5, 0x56, 0x06 } };
-	static const uint8_t times[16] = { 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 20, 24, 24, 30, 30 };	/* twice the multiplier */
+	/* twice the multiplier */
+	static const uint8_t times[16] = { 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 20, 24, 24, 30, 30 };
 	static const uint8_t high[16] = { 0, 48, 64, 74, 80, 86, 90, 94, 96, 100, 102, 104, 106, 108, 110, 112 };
 	unsigned tremolo = C->tremolo >> 6, vibrato;
 
 	/* 210 places of 64 samples: 0 to 26 and back, 4 places each, but 7 for the 0 and 3 for the 26; then halved */
-	tremolo = (tremolo < 7 ? 0 : tremolo < 107 ? (tremolo - 3) / 4 : tremolo < 110 ? 26 : 25 - (tremolo - 110) / 4) / 2;
+	tremolo = tremolo < 7 ? 0 : tremolo < 107 ? (tremolo - 3) / 4 : tremolo < 110 ? 26 : 25 - (tremolo - 110) / 4;
+	tremolo /= 2;
 	C->sum = 0;
 	for (unsigned i = 0; i < 6; i++) {
 		unsigned r = C->reg[0x20 + i], f = C->reg[0x10 + i] | (r & 1) << 8, octave = r >> 1 & 7;
 		const uint8_t *tone = C->reg[0x30 + i] >> 4 ? tones[(C->reg[0x30 + i] >> 4) - 1] : C->reg;
 		operator_t *first = &C->op[i][0], *second = &C->op[i][1];
 		int far = high[f >> 5] - 16 * (7 - (int)octave), bend, back;
-		unsigned loss[2] = { (tone[2] & 63) * 2, (C->reg[0x30 + i] & 15) * 8 };
+		unsigned loss[2] = { (tone[2] & 63) * 2, (C->reg[0x30 + i] & 15) * 8 }, place;
 
 		if (second->state == V_OFF) continue;
 		vibrato = C->count >> 10 & 3;
@@ -510,11 +524,13 @@ static void vrc7_sample(void)
 			loss[k] += o->level;
 		}
 		/* the second hears the first as it was one sample before */
+		place = (second->phase >> 9) + 2 * first->back[0];
 		if (second->level < 124)
-			C->sum += vrc7_operator((second->phase >> 9) + 2 * first->back[0], loss[1], tone[3] & 0x10) >> 4;
+			C->sum += vrc7_operator(place, loss[1], tone[3] & 0x10) >> 4;
 		back = tone[3] & 7 ? (first->back[0] + first->back[1]) >> (8 - (tone[3] & 7)) : 0;
 		first->back[1] = first->back[0];
-		first->back[0] = first->level < 124 ? vrc7_operator((first->phase >> 9) + back, loss[0], tone[3] & 8) >> 1 : 0;
+		place = (first->phase >> 9) + back;
+		first->back[0] = first->level < 124 ? vrc7_operator(place, loss[0], tone[3] & 8) >> 1 : 0;
 		for (unsigned k = 0; k < 2; k++) {
 			unsigned step = (2 * f + (tone[k] & 0x40 ? bend : 0)) * times[tone[k] & 15] << octave >> 2;
 			C->op[i][k].phase = (C->op[i][k].phase + step) & 0x7ffff;

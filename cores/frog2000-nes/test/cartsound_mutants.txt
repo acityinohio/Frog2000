@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: MIT
+#
+# cartsound_mutants.txt: small mistakes in cartsound.c.  test/mutants.sh makes each of them in a copy, and test/cartsound.c
+# must find it.  The numbers are the facts of facts/cartridges.md that the mistake breaks.
+
+# VRC6
+try 6-duty cartsound.c 's/- (C->step\[i\] \& 15) <= (r/- (C->step[i] \& 15) < (r/'			# S1.2
+try 6-always-on cartsound.c 's/return r\[0\] \& 0x80 || 15/return 15/'					# S1.2
+try 6-off-begins-again cartsound.c 's/C->step\[reg \/ 4 % 3\] = 0;/;/'					# S1.3
+try 6-saw-steps cartsound.c 's/C->step\[2\] >= 13/C->step[2] >= 14/'					# S1.4
+try 6-saw-every-clock cartsound.c 's/!(++C->step\[2\] \& 1)/(++C->step[2], 1)/'				# S1.4
+try 6-saw-bits cartsound.c 's/return C->sum >> 3;/return C->sum >> 2;/'					# S1.4
+try 6-halt cartsound.c 's/if (C->reg\[3\] \& 1) break;//; s/if (!(C->reg\[3\] \& 1))$/if (1)/'		# S1.6
+try 6-faster cartsound.c 's/C->reg\[3\] \& 4 ? 8 : C->reg\[3\] \& 2 ? 4/C->reg[3] \& 2 ? 4 : C->reg[3] \& 4 ? 8/'	# S1.6
+try 6-right-way-up cartsound.c '/PULSE(level\[0\]/s/sum -=/sum +=/'					# S0.2
+
+# MMC5
+try 5-step-begins cartsound.c 's/C->start\[i\] = 1, C->step\[i\] = 0;/C->start[i] = 1;/'			# S4.3
+try 5-length-when-off cartsound.c 's/if (C->on >> i \& 1) C->length/C->length/'				# S4.3
+try 5-off-clears-length cartsound.c 's/if (!(v >> i \& 1)) C->length\[i\] = 0;/;/'			# S4.3
+try 5-lengths cartsound.c 's/0x0c, 0x10, 0x18, 0x12/0x0c, 0x10, 0x18, 0x14/'				# S4.3
+try 5-quarter cartsound.c 's/MMC5_QUARTER = 7424/MMC5_QUARTER = 7425/'					# S4.2
+try 5-wave cartsound.c 's/{ 0x02, 0x06, 0x1e, 0xf9 }/{ 0x02, 0x06, 0x1e, 0x1e }/'			# S4.2
+try 5-period cartsound.c 's/\[4 \* i + 2\]) + 1;/[4 * i + 2]) + 2;/'					# S4.2
+try 5-envelope-loop cartsound.c 's/else if (r \& 0x20) C->decay\[i\] = 15;//'				# S4.2
+try 5-envelope-start cartsound.c 's/C->start\[i\] = 0, C->decay/C->decay/'				# S4.2
+try 5-length-halt cartsound.c 's/if (C->length\[i\] \&\& !(r \& 0x20))/if (C->length[i])/'			# S4.2
+try 5-dac-0 cartsound.c 's/if (v) C->dac = v;/if (1) C->dac = v;/'					# S4.5
+try 5-dac-mode cartsound.c 's/reg == 0x11 \&\& !(C->mode \& 1)/reg == 0x11/'				# S4.4
+try 5-dac-seen cartsound.c 's/{ if (C->mode \& 1) mmc5_dac(v); }/{ mmc5_dac(v); }/'			# S4.4
+try 5-flag-read cartsound.c '/MMC5A \*\//{n;s/C->flag = 0;/;/}'						# S4.5
+try 5-flag-line cartsound.c 's/C->flag \&\& C->mode \& 0x80/C->flag/'					# S4.5
+
+# Sunsoft 5B
+try b-closed cartsound.c 's/if (C->at > 15) return;/C->at \&= 15;/'					# S3.2
+try b-ticks cartsound.c 's/least(clocks, 16 - (C->done \& 15))/least(clocks, 8 - (C->done \& 7))/; s/(C->done + n) \& 15;/(C->done + n) \& 7;/'	# S3.3
+try b-noise-speed cartsound.c 's/if (!(C->half \& 1) \&\& sunsoft/if (sunsoft/'				# S3.3
+try b-noise-taps cartsound.c 's/C->noise >> 16 ^ C->noise >> 13/C->noise >> 16 ^ C->noise >> 14/'	# S3.3
+try b-mixer cartsound.c 's/~C->noise | off >> (3 + i)/~C->noise | off >> i/'				# S3.4
+try b-steps cartsound.c 's/(v \& 15) \* 2 + 1\]/(v \& 15) * 2]/'						# S3.4
+try b-hold cartsound.c 's/C->held = 1, C->up = 0;/C->held = 1;/'					# S3.5
+try b-alternate cartsound.c 's/if (shape \& 2) C->up ^= 1;//'						# S3.5
+try b-loud cartsound.c 's/2435 \* __builtin/2200 * __builtin/'						# S3.6
+
+# Namco 163
+try n-next cartsound.c '/^void namco163_write/,/^}/s/ \&\& C->at != 0xff//'				# S2.1
+try n-next-read cartsound.c '/^uint8_t namco163_read/,/^}/s/if (.*) C->at++;//'				# S2.1
+try n-clocks cartsound.c 's/15 - C->done % 15/16 - C->done % 16/; s/C->done = C->done % 15 + n;/C->done = C->done % 16 + n;/; s/C->done == 15/C->done == 16/'	# S2.4
+try n-channels cartsound.c 's/C->channel >= (RAM/C->channel > (RAM/'					# S2.4
+try n-length cartsound.c 's/(256u - (r\[4\] \& 0xfc))/(256u - (r[4] \& 0xf8))/'				# S2.5
+try n-place cartsound.c 's/at = (phase >> 16) + r\[6\];/at = (phase >> 16) ^ r[6];/'			# S2.6
+try n-middle cartsound.c 's/\& 15) - 8) \* (r\[7\]/\& 15)) * (r[7]/'					# S2.6
+try n-loud cartsound.c 's/{ 26, 26, 0, 18, 30, 38 }/{ 26, 26, 0, 30, 30, 38 }/'				# S2.11
+
+# VRC7
+try 7-silence cartsound.c 's/if (C->off) return;/;/'							# S5.1
+try 7-no-damping cartsound.c 's/o->state = V_DAMP;/o->state = V_ATTACK;/'				# S5.9
+try 7-first-hears-off cartsound.c 's/V_RELEASE;	\/\* only/C->op[i][0].state = V_RELEASE;	\/* only/'	# S5.9
+try 7-decay-rhythm cartsound.c 's/{ 0xaa, 0xba, 0xee, 0xfe }/{ 0xaa, 0xaa, 0xee, 0xfe }/'			# S5.8
+try 7-attack cartsound.c 's/shift = 13 - rate \/ 4, m = 4;/shift = 13 - rate \/ 4, m = 3;/'		# S5.8
+try 7-scaling cartsound.c 's/if (!(flags \& 0x10)) scale >>= 2;//'					# S5.8
+try 7-sustain-level cartsound.c 's/o->level >> 3 == tone\[6 + k\] >> 4/o->level >> 2 == tone[6 + k] >> 4/'	# S5.9
+try 7-percussive cartsound.c 's/if (!(flags \& 0x20)) fall/if (0) fall/'				# S5.9
+try 7-release cartsound.c 's/\& 0x20 ? 5 :/\& 0x20 ? 6 :/'						# S5.9
+try 7-half-wave cartsound.c 's/return half ? ~0 : ~v;/return ~v;/'					# S5.7
+try 7-multiplier cartsound.c 's/20, 20, 24, 24, 30, 30/20, 22, 24, 26, 28, 30/'				# S5.5
+try 7-instrument cartsound.c '/^static void vrc7_sample/,/^}/s/0x35, 0x11, 0x25, 0x00/0x35, 0x11, 0x24, 0x00/'	# S5.4
+try 7-volume cartsound.c 's/(C->reg\[0x30 + i\] \& 15) \* 8/(C->reg[0x30 + i] \& 15) * 4/'		# S5.1
+try 7-key-scale cartsound.c 's/{ 0, 48, 64, 74,/{ 0, 48, 64, 72,/'					# S5.10
+try 7-feedback cartsound.c 's/>> (8 - (tone\[3\] \& 7))/>> (7 - (tone[3] \& 7))/'				# S5.6
+try 7-tremolo cartsound.c 's/if (tone\[k\] \& 0x80) loss\[k\] += tremolo;/if (tone[k] \& 0x80) loss[k] += tremolo \/ 2;/'	# S5.3
+try 7-vibrato cartsound.c 's/C->count >> 10 \& 3/C->count >> 11 \& 3/'					# S5.3
+try 7-loud cartsound.c 's/#define VRC7(v) ((v) \* 61/#define VRC7(v) ((v) * 50/'				# S5.11

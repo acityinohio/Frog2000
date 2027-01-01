@@ -23,8 +23,10 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+PICTURES = []                           # how many each program has made
 
 
 def options(args):
@@ -129,6 +131,7 @@ def coin(run, line, file):
         if p.returncode:
             return "wrong", p.stderr.strip()[-300:] or f"ended with {p.returncode}", ""
         ram = ram.read()
+    PICTURES.append(line["pictures"])
     rom = open(file, "rb").read()[16:]
     codes = coin_codes(os.path.join(os.path.dirname(file), "README.md"))
     lines, bad, good = [], [], 0
@@ -162,11 +165,11 @@ def between(wav):
         part = s[i:i + n]
         mean = sum(part) / n
         loud.append(math.sqrt(sum((x - mean) ** 2 for x in part) / n))
-    half = max(loud) / 2
-    first = next(i for i, x in enumerate(loud) if x > half)
-    begin = next(i for i, x in enumerate(loud) if i > first and x <= half)
+    half = max(loud, default=0) / 2
+    first = next((i for i, x in enumerate(loud) if x > half), 0)
+    begin = next((i for i, x in enumerate(loud) if i > first and x <= half), 0)
     end = next((i for i, x in enumerate(loud) if i > begin and x > half), 0)
-    if end - begin < 20:                # two seconds: it has to play something there
+    if not half or end - begin < 20:    # two seconds: it has to play something there
         return 100.0
     return max(loud[begin + 1:end - 1]) * 100 / max(loud)
 
@@ -174,35 +177,34 @@ def between(wav):
 def one(run, line, file, shot):
     if line["how"] == "coin":
         return coin(run, line, file)
-    if line["how"] == "quiet" and not shot:
-        with tempfile.NamedTemporaryFile() as sound:
-            return one(run, line, file, sound.name)
-    more = ["-w" if line["how"] == "quiet" else "-p", (f"{line['pictures'] - 1}:" if line["how"] != "quiet" else "") + shot]
-    try:
-        p = subprocess.run([run, file, *arguments(line), *(more if shot else [])], capture_output=True, text=True,
-                           timeout=300, encoding="latin-1")
-    except subprocess.TimeoutExpired:
-        return "wrong", "it never ended", ""
+    more, percent = ["-p", f"{line['pictures'] - 1}:{shot}"] if shot else [], 0
+    with tempfile.NamedTemporaryFile() as sound:
+        if line["how"] == "quiet":
+            more += ["-w", sound.name]
+        try:
+            p = subprocess.run([run, file, *arguments(line), *more], capture_output=True, text=True, timeout=300,
+                               encoding="latin-1")
+        except subprocess.TimeoutExpired:
+            return "wrong", "it never ended", ""
+        if line["how"] == "quiet" and not p.returncode:
+            percent = between(sound.name)
     said = p.stdout
     if line["how"] == "refused":
         good = p.returncode == 1 and "refused" in p.stderr
         return "right" if good else "wrong", p.stderr.strip() or "it was taken", p.stderr.strip()
     if p.returncode:
         return "wrong", p.stderr.strip()[-600:] or f"ended with {p.returncode}", ""
-    picture = re.search(r"^PICTURE (\w+), (\d+) colours, the \d+th; loudest sample (\d+)", said, re.M)
-    loudest, last = int(picture[3]), last_words(said)
+    picture = re.search(r"^PICTURE (\w+), (\d+) colours, the (\d+)th; loudest sample (\d+)", said, re.M)
+    loudest, last = int(picture[4]), last_words(said)
+    PICTURES.append(int(picture[3]) + 1)
+    m = re.search(r"^STATUS (\w\w)", said, re.M)
+    status = int(m[1], 16) if m else None
     if line["how"] == "status":
-        m = re.search(r"^STATUS (\w\w)", said, re.M)
-        now = f"status {int(m[1], 16)}" if m else "no status"
-        good = m and int(m[1], 16) in [int(x) for x in line["want"].split()]
-        return "right" if good else "wrong", f"{now}: {last}", f"{now}: {last}"
+        now = f"status {status}: {last}"
+        return "right" if status is not None and str(status) in line["want"].split() else "wrong", now, now
     if line["how"] == "quiet":
-        m = re.search(r"^STATUS (\w\w)", said, re.M)
-        now = f"status {int(m[1], 16)}" if m else "no status"
-        percent = between(shot)
-        good = m and not int(m[1], 16) and percent <= int(line["want"])
-        now += f", {percent:.1f} percent between the sounds"
-        return "right" if good else "wrong", now, now
+        now = f"status {status}, {percent:.1f} percent between the sounds"
+        return "right" if status == 0 and percent <= int(line["want"]) else "wrong", now, now
     if line["how"] == "hear":
         return "look" if loudest else "wrong", "no sound", f"loudest sample {loudest}"
     if line["how"] == "blank":
@@ -235,6 +237,7 @@ def sheets(shots, to):
 
 
 def main():
+    begun = time.monotonic()
     o, words = options(sys.argv[1:])
     if not words or not os.access(words[0], os.X_OK):
         sys.exit(__doc__)
@@ -274,6 +277,7 @@ def main():
             sys.stdout.flush()
     if shots:
         sheets(shots, o["look"])
+    print(f"{sum(PICTURES)} pictures in {time.monotonic() - begun:.0f} seconds")
     for part, c in counts.items():
         print(f"{part}: {c['right']} right, {c['wrong']} wrong" + (f", {c['look']} to look at" if c["look"] else ""))
     return bad
