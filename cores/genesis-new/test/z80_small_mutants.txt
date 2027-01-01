@@ -61,7 +61,7 @@ try in-c-without-flags z80_small.py '/^        inr: /,/^        outr: /s/^      
 
 # OTIR and rows of OUTI
 try row-of-outi-is-any-other z80_small.py '/^        stream:/,/^        again_out:/s/^        xori t0,t0,0xa3$/        nop/;/^        stream:/,/^        again_out:/s/^        or at,at,t0$/        nop/'
-try row-of-outi-one-too-long z80_small.py "s/^        srl t2,t2,1\$/        srl t2,t2,1; addiu t2,t2,1/"
+try row-of-outi-one-too-long z80_small.py 's/^        subu t2,v1,PC$/        subu t2,v1,PC; addiu t2,t2,2/'
 try otir-one-too-many z80_small.py '/^        again_out:/,/^        3:/s/^        addiu v1,BC,-256$/        move v1,BC/'
 try otir-after-a-line-is-due z80_small.py '/^        stream:/,/^        again_out:/s/^        movn t2,v1,at$/        nop/'
 try otir-with-the-time-of-outi z80_small.py '/^        stream:/,/^        again_out:/s/^        li v1,@AGAIN$/        li v1,@IN_A_ROW/'
@@ -69,7 +69,6 @@ try otir-over-3fff z80_small.py '/^        3:/,/^        4:/s/^        li v1,0x4
 try otir-over-the-end-of-a-kib z80_small.py '/^        3:/,/^        4:/s/^        andi v1,v1,0x3ff  .*/        andi v1,v1,0xfff/'
 try otir-into-the-list-of-sprites z80_small.py '/^        7:  /,/^        8:/s/^        bnez v1,8f$/        nop/'
 try otir-leaves-the-old-pattern z80_small.py '/^        7:  /,/^        8:/s/^        sb zero,@PART(at)$/        nop/'
-try otir-the-byte-ahead-is-the-first z80_small.py '/^        8:/,/^def small_jumps/s/^        lbu v0,-1(t0)$/        lbu v0,0(t0)/'
 try otir-leaves-b z80_small.py '/^        8:/,/^def small_jumps/s/^        subu BC,BC,at$/        nop/'
 try outi-with-the-clocks-of-otir z80_small.py 's/ROUND16=K(16, 2)/ROUND16=K(21, 2)/'
 

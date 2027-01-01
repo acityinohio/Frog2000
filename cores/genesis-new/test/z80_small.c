@@ -898,7 +898,7 @@ static void ldir_up_to_an_interrupt(void)	/* or to the end of the picture: how m
 	md.vdp.lines_left = (uint8_t)below(3);
 	md.vdp.hint = md.vdp.vint = 0;
 	md.z80.iff1 = md.z80.iff2 = 1;
-	md.z80.hl = (uint16_t)(below(0xb0) * 256 + below(256));
+	md.z80.hl = (uint16_t)(one_in(3) ? 0x3e8 + below(0x18) : below(0xb000));	/* 400 can be another page */
 	md.z80.de = (uint16_t)(0xd000 + below(0x100));
 	md.z80.bc = (uint16_t)(300 + below(600));
 	vdp4_to(md.clock);
@@ -910,10 +910,10 @@ static void ldir_up_to_an_interrupt(void)	/* or to the end of the picture: how m
 static void sprites_come(void)			/* the status says nothing for a long time, but then sprites are written */
 {
 	vdp_t *v = &md.vdp;
+	const unsigned y = v->line = (uint16_t)below(150), many = one_in(2) ? 2 + below(30) : 0;
 	unsigned loop;
 
 	v->lines = 192;
-	v->line = (uint16_t)below(150);
 	v->event = AT_START;
 	v->next = v->line_at + MCLK_LINE;
 	v->hint = v->vint = v->hit = v->over = v->flags = v->half = 0;
@@ -923,11 +923,18 @@ static void sprites_come(void)			/* the status says nothing for a long time, but
 	for (unsigned i = 0; i < 64; i++)
 		((uint8_t *)md.vram)[TABLE + i] = 0xff;
 	md.z80.iff1 = 0;
-	put(0x21), put2(0xd100), put(0x06), put(200);		/* LD HL,D100; LD B,200 */
-	put(0xdb), put(0xbf), put(0xdb), put(0xbf);		/* the status, twice */
-	put(0x3e), put((v->line + 2 + below(20)) & 63), put(0xd3), put(0xbf);
+	for (unsigned i = 0; i < many; i++)
+		md.zram[0x1200 + i] = (uint8_t)below(16);
+	put(0x3e), put((y + 2 + below(20)) & 63), put(0xd3), put(0xbf);
 	put(0x3e), put(0x7f), put(0xd3), put(0xbf);
-	put(0x3e), put(below(10)), put(0xd3), put(0xbe);
+	put(0xdb), put(0xbf), put(0xdb), put(0xbf);		/* the status, twice */
+	if (many) {						/* LD HL,D200; LD BC,..BE; OTIR */
+		put(0x21), put2(0xd200), put(0x01), put2(many << 8 | 0xbe);
+		put(0xed), put(0xb3);
+	} else {
+		put(0x3e), put(below(10)), put(0xd3), put(0xbe);
+	}
+	put(0x21), put2(0xd100), put(0x06), put(200);		/* LD HL,D100; LD B,200 */
 	loop = at;
 	put(0xdb), put(0xbf), put(0x77), put(0x2c);		/* the status, LD (HL),A; INC L; DJNZ */
 	put(0x10), put(loop - (at + 1));
@@ -946,12 +953,29 @@ static void row_with_others(void)		/* OUTI, and in between something that looks 
 	md.vdp.code = 1;
 	slice(1 + below(20000));
 }
+static void over_an_end(void)			/* of the video memory, or of the first KiB, with OTIR or OUTI */
+{
+	const unsigned again = below(2);
+
+	for (unsigned i = again ? 1 : 2 + below(60); i--;)
+		put(0xed), put(again ? 0xb3 : 0xa3);
+	md.z80.b = (uint8_t)rnd(), md.z80.c = 0xbe;
+	md.z80.hl = (uint16_t)(one_in(2) ? 0x380 + below(0x80) : below(0xbf00));
+	md.z80.iff1 = md.vdp.half = 0;
+	md.vdp.code = 1;
+	md.vdp.addr = (uint16_t)(one_in(2) ? 0x3f80 + below(0x80) : below(0x4000));
+	painter4_begin(md.vdp.line < md.vdp.lines ? md.vdp.line : md.vdp.lines);	/* no line waits */
+	slice(1 + below(60000));
+}
 static void corners(unsigned rounds)
 {
-	static void (*const what[])(void) = { upper_half, ldir_up_to_an_interrupt, sprites_come, row_with_others };
+	static void (*const what[])(void) = {
+		upper_half, ldir_up_to_an_interrupt, sprites_come, row_with_others, over_an_end
+	};
+	enum { WHAT = sizeof(what) / sizeof(*what) };
 
 	for (unsigned r = 0; r < rounds; r++) {
-		snprintf(doing, sizeof doing, "corner %u (seed %u)", r & 3, (unsigned)seed);
+		snprintf(doing, sizeof doing, "corner %u (seed %u)", r % WHAT, (unsigned)seed);
 		if (one_in(4))
 			machine();
 		handler();
@@ -962,7 +986,7 @@ static void corners(unsigned rounds)
 		md.z80.sp = 0xdf80;
 		md.z80.halted = md.z80.nmi = md.z80.prefix = 0;
 		md.z80.im = 1;
-		what[r & 3]();
+		what[r % WHAT]();
 	}
 }
 

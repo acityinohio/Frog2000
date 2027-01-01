@@ -722,11 +722,8 @@ def blocks():
         subu t2,a0,a2                           # so many were done
         beqz t2,outx1
         move a0,HL
-        lbu v0,-1(t0)
-        andi a3,a3,0x3fff
+        andi a3,a3,0x3fff                       # the one that follows sets what else a byte sets
         sh a3,@ADDRESS(ZR)
-        sh v0,@AHEAD(ZR)
-        sb zero,@HALF(ZR)
         addu a0,HL,t2
         move HL,a0
         sll at,t2,8
