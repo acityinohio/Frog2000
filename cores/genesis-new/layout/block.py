@@ -132,7 +132,6 @@ def main():
             out += table if n == how["table"] else pieces[one]
             out += [f"\t.size {name}.{one}, . - {name}.{one}"]
     print("\n".join(out + tail))
-    used = [p + n for p, n in ((at[n], len(free)) for n in at)]
     print(f"{name}: {len(pieces)} pieces, {hot} of {len(groups)} have a place, {lost} found no room at theirs; "
           f"{16 * (max(i for i, f in enumerate(free) if not f) + 1 - start)} bytes", file=sys.stderr)
 

@@ -6,7 +6,9 @@ them, modulo 8 KiB, one way of each cache?  PREFIX: that of the tools, ${X} of c
 
 A program that was linked with another order gives the same pictures and is slower: nothing else shows it.  Of the
 pieces that order.py puts at one place together only the first is looked at, if it has a name; the blocks of the
-processors in assembly (block.py) have their places inside, and only have to begin at a multiple of 8 KiB.
+processors in assembly (block.py) have their places inside, and only have to begin at a multiple of 8 KiB.  What the
+order does not name lies anywhere: so it has to name every piece of the code, and nothing that is not there, or it is
+the order of another archive.
 """
 import re
 import subprocess
@@ -25,10 +27,18 @@ text = re.split(r"^(\w+)\.o: +file format .*$", run("objdump", "-t", archive), f
 for obj, symbols in zip(text[1::2], text[2::2]):
     for at, section, name in re.findall(r"^(\w+) .{7} (\.\S+)\t\w+ (?:.* )?(\w[\w.]*)$", symbols, re.M):
         within.setdefault((obj, section), {})[name] = int(at, 16)
-want = {}                               # name -> its place
-at = 0
 with open(archive.removesuffix(".a") + ".order") as f:
     order = f.read()
+text = re.split(r"^(\w+)\.o: +file format .*$", run("objdump", "-hw", archive), flags=re.M)
+there = {(obj, s) for obj, list_ in zip(text[1::2], text[2::2])
+         for s in re.findall(r"^ *\d+ (\.\S+) ", list_, re.M)}
+named = set(re.findall(r"^  \*(\w+)\.o\((\S+)\)", order, re.M))
+blocks = {k for k, names in within.items() if k[1].removeprefix(".text.") + "_begin" in names}
+if other := {k for k in there - named - blocks if k[1].startswith(".text.")} | (named - there):
+    sys.exit(f"FAIL {archive}: its order is that of another archive: {len(other)} pieces are only in one of them, as "
+             f"{'.o '.join(min(other))}")
+want = {}                               # name -> its place
+at = 0
 for l in order.split("\n"):
     if m := re.match(r"  \. = (\w+) \+ (\d+);|  \. = \. \+ (\d+);", l):
         at = int(m[2] or m[3])
@@ -36,10 +46,9 @@ for l in order.split("\n"):
         want |= {name: at + off for name, off in within.get((m[1], m[2]), {}).items()}
         at = None
 round_ = re.findall(r"^  (frog_order\w*) = \.;", order, re.M)
-for (obj, section), names in within.items():
-    if (block := section.removeprefix(".text.") + "_begin") in names:
-        want |= names
-        round_.append(block)
+for k in blocks:
+    want |= within[k]
+    round_.append(k[1].removeprefix(".text.") + "_begin")
 bad = False
 for program in programs:
     there = {}                          # two files can have a function of the same name
