@@ -27,7 +27,7 @@
 /* ---------------------------------------------------------------- both sides */
 
 #define SIDE(n) \
-	void n##ppu_power(void), n##ppu_reset(void), n##ppu_to(int32_t), n##ppu_write(unsigned, uint8_t, int32_t); \
+	void n##ppu_power(void), n##ppu_reset(void), n##ppu_to(int32_t), n##ppu_maps(int32_t), n##ppu_write(unsigned, uint8_t, int32_t); \
 	void n##ppu_rebase(int32_t), n##ppu_loaded(void), n##ppu_sprites(const uint8_t *, int32_t), n##ppu_store(uint8_t *, uint8_t); \
 	uint8_t n##ppu_read(unsigned, int32_t); \
 	bool n##ppu_nmi(int32_t), n##ppu_fits(const ppu_t *); \
@@ -42,13 +42,21 @@ void lines_settle(int32_t clock);
 nes_t nes;
 uint16_t nes_rgb[512];
 static bool fast;					/* lines.c has its turn */
-void side_to(int32_t clock), side_store(uint8_t *at, uint8_t v);	/* what cart.c and boards.c call */
+/* what cart.c and boards.c call */
+void side_to(int32_t clock), side_maps(int32_t clock), side_store(uint8_t *at, uint8_t v);
 void side_to(int32_t clock)
 {
 	if (fast)
 		ppu_to(clock);
 	else
 		ref_ppu_to(clock);
+}
+void side_maps(int32_t clock)
+{
+	if (fast)
+		ppu_maps(clock);
+	else
+		ref_ppu_maps(clock);
 }
 void side_store(uint8_t *at, uint8_t v)
 {
@@ -195,7 +203,7 @@ static void memories(void)
 	for (uint32_t i = 0; i + 16 <= cart.chr_ram_size; i += 16)
 		tile(cart.chr_ram + i);
 }
-static uint8_t usual_mask(void) { return (uint8_t)(one_in(6) ? any(256) : one_in(4) ? 0x18 | any(8) : 0x1e); }
+static uint8_t usual_mask(void) { return (uint8_t)(one_in(6) ? any(256) : one_in(4) ? 0x18 | any(8) : one_in(6) ? 0x0e : 0x1e); }
 
 static void state(void)
 {
@@ -449,6 +457,13 @@ static void stream(void)				/* as a program fills memory */
 		clk += (int32_t)step - 1;
 	}
 }
+static void ask_irq(void)
+{
+	ref_ppu_to(clk);
+	cart_to(clk);
+	if (!nes.board.irq)
+		put(IRQ_AT, 0, 0, clk)->answer = true_irq();
+}
 static void question(void)
 {
 	op_t *o;
@@ -468,12 +483,8 @@ static void question(void)
 		o->answer = true_flags(clk++);
 		break;
 	case 3: case 4:
-		if (!cart.watch)
-			break;
-		ref_ppu_to(clk);
-		cart_to(clk);
-		if (!nes.board.irq)
-			put(IRQ_AT, 0, 0, clk)->answer = true_irq();
+		if (cart.watch)
+			ask_irq();
 		break;
 	}
 }
@@ -505,7 +516,15 @@ static void something(bool calm)
 			clk += i > 1 ? 7 : 1;
 		}
 		break;
-	case 10: case 11: board_does(); break;
+	case 10: case 11:
+		board_does();
+		if (counts && one_in(4)) {
+			clk += (int32_t)any(one_in(2) ? 200 : 3);
+			ref_ppu_to(clk);
+			if (ref_ppu_over_at() > clk)
+				ask_irq();
+		}
+		break;
 	case 12:
 		if (!calm || one_in(10)) {
 			static const uint8_t regs[] = { 3, 4, 7, 7 };
@@ -699,7 +718,12 @@ static int32_t do_it(const op_t *o)			/* with the one whose turn it is; the answ
 	case DMA: WHO(sprites)(pages[o->a], c); break;
 	case NMI_AT: WHO(to)(c + 1); return WHO(nmi_at)(c);
 	case OVER_AT: WHO(to)(c); return WHO(over_at)();
-	case IRQ_AT: WHO(to)(c); cart_to(c); break;
+	case IRQ_AT:
+		if (fast && case_no % 4 == 3)				/* what was foreseen behind the last access still holds */
+			break;
+		WHO(to)(c);
+		cart_to(c);
+		break;
 	case END:
 		WHO(to)(c);
 		cart_to(c);

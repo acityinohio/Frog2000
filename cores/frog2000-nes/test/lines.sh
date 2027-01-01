@@ -11,14 +11,14 @@ F="-std=gnu11 -O2 -g -Wall -Wextra -I$H ${CFLAGS:-}"
 if [ "${SAN:-}" ]; then F="$F -O1 -fsanitize=address,undefined -fno-sanitize-recover=all"; fi
 # ppu.c with other names, so that both are in one program
 R=
-for n in ppu_power ppu_reset ppu_to ppu_read ppu_write ppu_nmi ppu_rebase ppu_loaded ppu_nmi_at ppu_over_at ppu_irq_at ppu_flags_at ppu_sprites \
+for n in ppu_power ppu_reset ppu_to ppu_maps ppu_read ppu_write ppu_nmi ppu_rebase ppu_loaded ppu_nmi_at ppu_over_at ppu_irq_at ppu_flags_at ppu_sprites \
 		ppu_fits ppu_store ppu_clock_of nes_picture nes_blind; do R="$R -D$n=ref_$n"; done
 # shellcheck disable=SC2086
 {
 	$CC $F $R -c -o "$T/ppu.o" "$H/ppu.c"
 	$CC $F -DLINES_COUNT -c -o "$T/lines.o" "$H/lines.c"
-	$CC $F -Dppu_to=side_to -Dppu_store=side_store -c -o "$T/cart.o" "$H/cart.c"
-	$CC $F -Dppu_to=side_to -Dppu_store=side_store -c -o "$T/boards.o" "$H/boards.c"
+	$CC $F -Dppu_to=side_to -Dppu_maps=side_maps -Dppu_store=side_store -c -o "$T/cart.o" "$H/cart.c"
+	$CC $F -Dppu_to=side_to -Dppu_maps=side_maps -Dppu_store=side_store -c -o "$T/boards.o" "$H/boards.c"
 	$CC $F -c -o "$T/sound.o" "$H/cartsound.c"
 	$CC $F -DPLAIN_CHECKS -c -o "$T/painter.o" "$H/test/painter_plain.c"
 	$CC $F -o "$T/lines" "$H/test/lines.c" "$T"/*.o -lm

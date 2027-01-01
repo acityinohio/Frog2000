@@ -635,6 +635,7 @@ static void run_to(int32_t dots)
 }
 
 void ppu_to(int32_t clock) { run_to(dot_of(clock)); }
+void ppu_maps(int32_t clock) { ppu_to(clock); }
 
 bool ppu_nmi(int32_t clock)
 {

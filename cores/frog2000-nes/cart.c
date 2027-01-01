@@ -636,7 +636,7 @@ static void mmc3_select(uint8_t v, int32_t clock)
 	uint8_t other = v ^ R[M3_SELECT];
 
 	if (other & 0x80)
-		ppu_to(clock);
+		ppu_maps(clock);
 	R[M3_SELECT] = v;
 	if (v & 0x20 && !R[M3_IS6] && cart.mapper == 4 && cart.battery_size && !ram_told) {
 		R[M3_IS6] = 1;
@@ -662,7 +662,7 @@ static void mmc3_value(uint8_t v, int32_t clock)
 	if (v == R[reg])
 		return;
 	if (reg < 6)
-		ppu_to(clock);
+		ppu_maps(clock);
 	R[reg] = v;
 	if (kind->maps != mmc3_maps)
 		cart_maps();
@@ -705,7 +705,7 @@ void mmc3_write(uint16_t a, uint8_t v, int32_t clock)
 	case 0xa000:
 		if (v == R[M3_MIRROR])
 			break;
-		ppu_to(clock);
+		ppu_maps(clock);
 		R[M3_MIRROR] = v;
 		if (kind->maps == mmc3_maps)
 			mmc3_mirror();
@@ -898,7 +898,7 @@ static void rambo_write(uint16_t a, uint8_t v, int32_t clock)
 		if (R[reg] == v || (a & 0xe001) == 0xa001)
 			return;
 		if (reg != 6 && reg != 7 && reg != 15)		/* not only the program */
-			ppu_to(clock);
+			ppu_maps(clock);
 		R[reg] = v;
 		rambo_maps();
 		return;

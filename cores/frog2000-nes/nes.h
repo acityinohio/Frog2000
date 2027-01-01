@@ -278,6 +278,8 @@ int32_t cart_sound(unsigned clocks);
 
 void ppu_power(void), ppu_reset(void);
 void ppu_to(int32_t clock);			/* does all dots before the access of this clock */
+void ppu_maps(int32_t clock);			/* the same for a board that changes only places of patterns and maps: its counter of
+						 * steps (cart_steps()) may stay behind */
 uint8_t ppu_read(unsigned reg, int32_t clock);	/* 0-7; calls ppu_to() by itself, and so does ppu_write() */
 void ppu_write(unsigned reg, uint8_t v, int32_t clock);
 bool ppu_nmi(int32_t clock);			/* is its interrupt line active when the processor looks at it in this clock?
