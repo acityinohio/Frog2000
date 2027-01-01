@@ -110,6 +110,7 @@ static struct {
 	int32_t still;				/* LINES: until this clock every read of 2002 gives what is in nes.ppu.flags */
 	int32_t known;				/* nes.ppu.nmi is right up to this clock, and did not change behind it */
 	uint8_t phase;
+	uint8_t filling;			/* from .. end lies in lines of the picture, and rendering is off */
 	uint8_t hot;				/* clock from - 1 follows an access to 2007: 1 a write, 2 a read */
 	uint8_t was;				/* nes.ppu.ahead before this read, or the colour before this write */
 	/* ppu_irq_at(): the answer holds as long as the board waits for the same step */
@@ -126,7 +127,7 @@ static struct {
 	uint8_t every;				/* each of them */
 	uint8_t sets;				/* so many sets of banks belong together */
 	uint8_t simple;				/* the places of patterns as they are now need the dots one by one */
-	uint8_t map_in_chr;			/* a map lies in the memory for patterns */
+	uint8_t map_in_chr;			/* a map lies in the memory for patterns, or once did */
 	uint8_t needs;				/* noted lines need the memory and the sprites as they are */
 	uint8_t dirty;				/* a state was loaded: there may be something under way in a line, though none is drawn */
 	uint8_t new_colours;			/* the colours have changed since the last set was made */
@@ -149,6 +150,7 @@ static struct {
 	int32_t asked;				/* the dot in which ppu_to() was called: banks change there */
 	int32_t hit, ninth;			/* the dots before which the bits 6 and 5 of 2002 go up, as far as is known now */
 	uint8_t hit_known, ninth_known;
+	uint8_t none_239;			/* 8 or 16: with this height no sprite is in line 239 */
 	int16_t hit_from, ninth_from;		/* lines before these are done */
 	int16_t step_u, step_o;			/* all accesses of the chip before this one have been seen by the board */
 	int16_t lines_seen;			/* MMC5: cart_lines() */
@@ -282,6 +284,9 @@ static bool banks_next(void)
 			L.next_simple = 1;
 		for (unsigned i = 0; i < 4; i++)
 			b[n].map[i] = nes_vrd[8 + i] ? (const uint8_t *)(nes_vrd[8 + i] + ((8 + i) << 10)) : nobody;
+		if (L.mmc5)				/* it was written while it was no map, and nobody said so */
+			for (unsigned i = 0; i < 4; i++)
+				lines_maps_written |= b[n].map[i] == nes.board.exram;
 	}
 	if (!memcmp(b, &lines_banks[L.group], L.sets * sizeof(*b)) && L.next_simple == L.simple)
 		return false;
@@ -304,7 +309,7 @@ static void banks_take(void)
 	L.banks_used += L.sets;
 	L.group = (L.group + L.sets) % BANK_SETS;
 	L.simple = L.next_simple;
-	L.map_in_chr = L.next_in_chr;
+	L.map_in_chr |= L.next_in_chr;
 	banks_of_now();
 }
 /* Before lines begin.  False: they have to be done dot by dot */
@@ -417,7 +422,8 @@ static void window(void)
 {
 	L.end = -NEVER;
 	L.oam_end = NEVER;
-	if (L.phase != IDLE || P->line < 240 || (P->line == last_line() && P->dot > 1) || P->warm || (L.idle && P->address != (P->v & 0x3fff)))
+	L.filling = P->line < 240;
+	if (L.phase != IDLE || (P->line == last_line() && P->dot > 1) || P->warm || (L.idle && P->address != (P->v & 0x3fff)))
 		return;
 	L.end = clock_behind(P->dots + room() - 4);
 	if (nes.region == PAL)
@@ -501,56 +507,43 @@ static inline void picture_over(void)
 		f[0] += 0x01010101, f[1] += 0x01010101;
 }
 
-/* To dot n, or until the phase is another one */
+/* To dot n, or until the phase is another one.  L.end is -NEVER if something has happened */
 static void idle_to(int32_t n)
 {
 	while (L.phase == IDLE && P->dots < n) {
-		int32_t here = P->line * UNIT + P->dot, all = n - P->dots;
-		int32_t up = flag_line() * UNIT + 1, down = last_line() * UNIT + 1;
+		int32_t here = P->line * UNIT + P->dot, all = n - P->dots, rest = room();
+		int32_t down = last_line() * UNIT + 1;
+		bool flags = here >= 240 * UNIT && here <= down;	/* they change behind this dot */
 
+		if (all < rest + flags) {
+			quiet(all);
+			return;
+		}
+		L.end = -NEVER;
+		quiet(rest);
 		if (here < 240 * UNIT) {
-			int32_t rest = 240 * UNIT - here;
-
-			quiet(all < rest ? all : rest);
-			if (all >= rest) {
-				fill_to(P->dots);
-				picture_done(P);
-				L.irq_known = 0;
-				if (lines_n)
-					draw();
-			}
-		} else if (here <= up) {
-			if (all <= up - here) {
-				quiet(all);
-				return;
-			}
-			quiet(up + 1 - here);
+			fill_to(P->dots);
+			picture_done(P);
+			L.irq_known = 0;
+			if (lines_n)
+				draw();
+		} else if (!flags) {
+			P->line = 0;
+			P->odd ^= 1;
+			begin_fill();
+		} else if (here + rest < down) {
+			quiet(1);
 			nmi_to(clock_behind(P->dots - 1) - 1);		/* the clocks before the flag */
 			if (!P->no_flag)
 				P->flags |= 0x80;
 			P->no_flag = 0;
-		} else if (here <= down) {
-			if (all <= down - here) {
-				quiet(all);
-				return;
-			}
-			quiet(down - here);
+		} else {
 			nmi_to(clock_behind(P->dots) - 1);
 			P->flags = P->warm = 0;
-			if (P->shown) {
+			if (P->shown)
 				begin_lines();
-				return;
-			}
-			quiet(1);
-		} else {
-			int32_t rest = (last_line() + 1) * UNIT - here;
-
-			quiet(all < rest ? all : rest);
-			if (all >= rest) {
-				P->line = 0;
-				P->odd ^= 1;
-				begin_fill();
-			}
+			else
+				quiet(1);
 		}
 	}
 }
@@ -1063,24 +1056,12 @@ static COLD bool solid_dot(int x)				/* in line L.first, which has parts; also: 
 		solid(columns_on(t->v, at >> 3), &lines_banks[L.latches ? L.group + latches_at(L.first, at >> 3) : t->banks], t->table) >> (7 - (at & 7)) & 1;
 }
 
-/* 13: the dot before which bit 6 goes up, or NEVER.  Lines before hit_from have been looked at */
-static COLD int32_t find_hit(void)
+/* find_hit() where line L.first is one of the lines, which may have parts, and for boards with latches.  next: v of line, or of the one
+ * behind L.first */
+static COLD int32_t find_hit_slow(int line, int end, uint16_t next)
 {
-	int y = P->oam[0], x = P->oam[3], line = y + 1, end = y + ((P->ctrl | (L.sprites_read ? L.sprite_ctrl : 0)) & 0x20 ? 16 : 8);
-	uint16_t next;
+	int y = P->oam[0], x = P->oam[3];
 
-	if (line < L.hit_from)
-		line = L.hit_from;
-	if (line < 1)
-		line = 1;
-	if (end > 239)
-		end = 239;
-	if (line > end || (P->shown != RENDERING && (L.first > end || L.first < line || L.nd == 1)))
-		return NEVER;
-	next = L.tiles[L.nt - 1].v;
-	if (!L.row)
-		next = (next & 0x41f) | (P->t & ~0x41f);
-	next = rows_on(next, line > L.first ? line - L.first : 1);	/* of line, or of the one behind first */
 	for (; line <= end; line++) {
 		bool first = line == L.first;
 		const banks_t *b = &lines_banks[L.latches ? L.group + latches_at(line, -1) : first && L.sprites_read ? L.sprite_banks : L.sbank];
@@ -1142,6 +1123,65 @@ static COLD int32_t find_hit(void)
 	}
 	return NEVER;
 }
+/* 13: the dot before which bit 6 goes up, or NEVER.  Lines before hit_from have been looked at */
+static COLD int32_t find_hit(void)
+{
+	int y = P->oam[0], x = P->oam[3], line = y + 1, tall = P->ctrl & 0x20 ? 16 : 8, end = y + tall;
+	unsigned tile = P->oam[1], attr = P->oam[2], sides = P->shown != RENDERING ? 0 : 0xff, at;
+	const banks_t *b = &lines_banks[L.sbank];
+	const uint8_t *pattern;
+	uint16_t v;
+
+	if (L.sprites_read && L.sprite_ctrl & 0x20)
+		end = y + 16;
+	if (line < L.hit_from)
+		line = L.hit_from;
+	if (line < 1)
+		line = 1;
+	if (end > 239)
+		end = 239;
+	if (line > end)
+		return NEVER;
+	v = L.tiles[L.nt - 1].v;
+	if (!L.row)
+		v = (v & 0x41f) | (P->t & ~0x41f);
+	v = rows_on(v, line > L.first ? line - L.first : 1);
+	if (L.first >= line || L.latches)
+		return !sides && (L.first > end || L.nd == 1) ? NEVER : find_hit_slow(line, end, v);
+
+	if (x > 247)
+		sides &= 0xff << (x - 247);			/* 255 gives none, and what is behind it does not exist */
+	if (x < 8 && (P->mask & 6) != 6)
+		sides &= (1u << x) - 1;
+	if (!sides)
+		return NEVER;
+	if (tall == 16)
+		pattern = b->chr[(tile & 1) << 2 | tile >> 6] + (tile & 62) * 16;
+	else
+		pattern = b->chr[(P->ctrl >> 1 & 4) | tile >> 6] + (tile & 63) * 16;
+	if (end > y + tall)					/* line L.first was another one */
+		end = y + tall;
+	at = (unsigned)x + P->fine;
+	v = columns_on(with_column(v, P->t), (int)(at >> 3));
+	b = &lines_banks[L.tiles[L.nt - 1].banks];
+	for (; line <= end; line++, v = rows_on(v, 1)) {
+		int row = attr & 0x80 ? y + tall - line : line - 1 - y;
+		const uint8_t *p = pattern + row + (row & 8);
+		unsigned bits = p[0] | p[8];
+
+		if (!bits)
+			continue;
+		if (attr & 0x40) {
+			bits = (bits << 4 | bits >> 4) & 0xff;
+			bits = (bits & 0x33) << 2 | (bits >> 2 & 0x33);
+			bits = (bits & 0x55) << 1 | (bits >> 1 & 0x55);
+		}
+		bits &= sides & (solid(v, b, P->ctrl & 0x10) << 8 | solid(columns_on(v, 1), b, P->ctrl & 0x10)) >> (8 - (at & 7));
+		if (bits)
+			return dot_at(line, O_PIXEL + x + __builtin_clz(bits) - 24 + 1);
+	}
+	return NEVER;
+}
 static inline int32_t hit_at(void)
 {
 	if (!L.hit_known) {
@@ -1155,24 +1195,27 @@ static inline int32_t hit_at(void)
 /* 10.9, 10.10: the dot before which bit 5 goes up */
 static COLD int32_t find_ninth(void)
 {
-	static uint8_t many[32 + 2];				/* sprites that begin in 8 lines */
-	int parts = P->ctrl & 0x20 ? 3 : 2;
+	static int8_t more[256 + 16] __attribute__((aligned(4)));	/* so many sprites more than the line before it has */
+	int tall = P->ctrl & 0x20 ? 16 : 8, sum = 0, dot;
 	uint8_t found[32], zero;
 
-	memset(many, 0, sizeof(many));
-	for (unsigned i = 0; i < 256; i += 4)
-		many[P->oam[i] >> 3]++;
-	for (int part = 0, sum = many[0]; part < 30; sum += many[++part]) {
-		int line = 8 * part, dot;
+	memset(more, 0, sizeof(more));
+	for (unsigned i = 0; i < 256; i += 4) {
+		int8_t *m = more + P->oam[i];
 
-		/* the sprites of the lines in this part begin in it or in the one or two before */
-		if (sum >= 8)
-			for (; line < 8 * part + 8; line++)
-				if (line >= L.ninth_from && found_on_line(line, P->ctrl) == 8 && (dot = search_all(line, P->ctrl, found, &zero)))
-					return dot_at(line, O_ZERO + dot + 1);
-		if (part + 1 >= parts)
-			sum -= many[part + 1 - parts];
+		m[0]++;
+		m[tall]--;
 	}
+	for (int line = 0; line < 240; line++) {
+		if (!(line & 3) && sum < 8 && !*(const word_t *)(more + line)) {
+			line += 3;
+			continue;
+		}
+		sum += more[line];
+		if (sum >= 8 && line >= L.ninth_from && (dot = search_all(line, P->ctrl, found, &zero)))
+			return dot_at(line, O_ZERO + dot + 1);
+	}
+	L.none_239 = sum ? 0 : (uint8_t)tall;
 	return NEVER;
 }
 static inline int32_t ninth_at(void)
@@ -1394,19 +1437,31 @@ static COLD void note_latched(int first, int n)
 	}
 }
 
-static void note_lines(int first, int n)
+static run_t *note_run(int first, int n, const tiles_t *tile, const dots_t *dot, unsigned colours)
 {
-	unsigned colours, sprite_ctrl = P->ctrl & 0x28, sprite_banks = L.sbank, t = 0, d = 0;
+	run_t *r = new_run(RUN_TILES, first, first + n);
+
+	L.needs = 1;
+	r->v = tile->v;
+	r->ctrl = tile->table;
+	r->banks = tile->banks;
+	r->fine = dot->fine;
+	r->mask = dot->mask;
+	r->colours = (uint8_t)colours;
+	r->sprite_ctrl = L.sprites_read ? L.sprite_ctrl : P->ctrl & 0x28;
+	r->sprite_banks = L.sprites_read ? L.sprite_banks : L.sbank;
+	r->sprites = 1;
+	return r;
+}
+static COLD void note_parts(int line)			/* line L.first, which has parts */
+{
+	unsigned colours, t = 0, d = 0;
 	int x = 0;
 
-	if (nes_blind || first >= SHOWN_END || first + n <= SHOWN_FIRST)
+	if (L.odds && draw_odd(line))
 		return;
-	if (L.odds && draw_odd(first))
-		return;
-	if (L.sprites_read)
-		sprite_ctrl = L.sprite_ctrl, sprite_banks = L.sprite_banks;
 	colours = colours_now();
-	if (L.nt + L.nd > 2 && lines_n + PIECES * 2 > RUNS)
+	if (lines_n + PIECES * 2 > RUNS)
 		draw();
 	do {
 		const tiles_t *tile = L.tiles + t;
@@ -1425,17 +1480,7 @@ static void note_lines(int first, int n)
 		}
 		if (end > end_d)
 			end = end_d;
-		r = new_run(RUN_TILES, first, first + n);
-		L.needs = 1;
-		r->v = tile->v;
-		r->ctrl = tile->table;
-		r->banks = tile->banks;
-		r->fine = dot->fine;
-		r->mask = dot->mask;
-		r->colours = (uint8_t)colours;
-		r->sprite_ctrl = (uint8_t)sprite_ctrl;
-		r->sprite_banks = (uint8_t)sprite_banks;
-		r->sprites = 1;
+		r = note_run(line, 1, tile, dot, colours);
 		r->from = (uint8_t)x;
 		r->to = (uint8_t)(256 - end);
 		x = end;
@@ -1447,25 +1492,33 @@ static void close_lines(int u)
 {
 	while (L.first < u) {
 		tiles_t *t = L.tiles;
-		int n = u - L.first;
+		int first = L.first, n = u - first;
+		bool parts = L.nt + L.nd > 2 || L.odds;
 
 		if (!L.column)
 			t->v = with_column(t->v, P->t);
 		if (!L.row)
 			t->v = (t->v & 0x41f) | (P->t & ~0x41f);
-		if (L.nt > 1 || L.nd > 1 || L.odds || ((t->v ^ P->t) & 0x41f) || !sprites_as_now())
+		if (parts || ((t->v ^ P->t) & 0x41f) || !sprites_as_now())
 			n = 1;					/* the next ones are others */
-		if (L.latches)
-			note_latched(L.first, n);
-		else
-			note_lines(L.first, n);
+		if (L.latches) {
+			note_latched(first, n);
+		} else if (!nes_blind && first < SHOWN_END && first + n > SHOWN_FIRST) {
+			if (parts) {
+				note_parts(first);
+			} else {
+				unsigned colours = colours_now();
+
+				note_run(first, n, t, L.dots, colours);
+			}
+		}
 		t += L.nt - 1;
 		L.back_v = rows_on(t->v, n - 1);
 		L.tiles[0] = (tiles_t){ rows_on(L.back_v, 1), 0, P->ctrl & 0x10, t->banks };
 		L.dots[0] = (dots_t){ 0, P->fine, P->mask };
 		L.nt = L.nd = L.row = 1;
 		L.column = L.sprites_read = L.odds = 0;
-		L.first = (int16_t)(L.first + n);
+		L.first = (int16_t)(first + n);
 	}
 	L.unit = (int16_t)u;
 }
@@ -1819,7 +1872,7 @@ static COLD void resume_lines(void)
 	L.row = unit != 0;
 	L.tiles[0] = (tiles_t){ P->v, 0, P->ctrl & 0x10, L.bank };
 	L.dots[0] = (dots_t){ 0, P->fine, P->mask };
-	L.hit_known = L.ninth_known = 0;
+	L.hit_known = L.ninth_known = L.none_239 = 0;
 	L.step_u = (int16_t)unit;
 	L.step_o = 0;
 }
@@ -1870,7 +1923,7 @@ static void begin_lines(void)
 	L.column = L.row = L.sprites_read = L.odds = 0;
 	L.tiles[0] = (tiles_t){ P->t, 0, P->ctrl & 0x10, L.bank };
 	L.dots[0] = (dots_t){ 0, P->fine, P->mask };
-	L.hit_known = L.ninth_known = 0;
+	L.hit_known = L.ninth_known = L.none_239 = 0;
 	L.step_u = 0;
 	L.step_o = P->dot - 257;
 	if (L.a12 && P->dot > 1)
@@ -1906,7 +1959,13 @@ static void end_lines(int32_t n)				/* line 240, dot 0 comes next, and dot n is 
 	P->waiting[0] = P->waiting[1] = 0;
 	P->oam_at = 0;
 	P->found_at = P->found_full = 0;
-	search_all(239, L.sprite_ctrl, P->found, &P->found_zero);
+	if (L.none_239 == (L.sprite_ctrl & 0x20 ? 16 : 8)) {	/* as search_all() */
+		memset(P->found, 0xff, 32);
+		P->found[0] = P->oam[252];
+		P->found_zero = 0;
+	} else {
+		search_all(239, L.sprite_ctrl, P->found, &P->found_zero);
+	}
 	slots_known = 0;
 	P->dots = L.over;
 	P->line = 240;
@@ -1941,7 +2000,7 @@ static void upto(int32_t n)
 			exact_to(n);
 		else
 			idle_to(n);
-		if (L.phase == IDLE)
+		if (L.phase == IDLE && L.end == -NEVER)
 			window();
 	}
 }
@@ -2228,34 +2287,41 @@ static inline void colour_is(unsigned a, uint8_t v)
 	}
 }
 
-/* All that the write of this clock does, at once.  False: no, it has to be done dot by dot */
-static inline bool idle_write(unsigned reg, uint8_t v, int32_t clock, bool shown)
+/* All that a write to 2007 in this clock does, at once.  False: no, it has to be done dot by dot */
+static inline bool idle_store(uint8_t v, int32_t clock)
+{
+	unsigned a = P->v & 0x3fff;
+	uint16_t next = next_v();
+	uintptr_t there;
+
+	refresh(v);
+	if (SELDOM(!goes_on(next)))
+		return false;
+	if (a >= 0x3f00) {
+		L.was = P->pal[a & 31];
+		colour_is(a, v & 0x3f);
+	} else if ((there = nes_vwr[a >> 10])) {
+		uint8_t *at = (uint8_t *)(there + a);
+
+		if (a < 0x2000 || L.needs || (uintptr_t)(at - nes.vram) >= sizeof(nes.vram)) {
+			stored(at, v);
+		} else if (*at != v) {
+			*at = v;
+			lines_maps_written = 1;
+		}
+	}
+	P->store = v;
+	P->latched = (uint8_t)a;
+	P->v = next;
+	L.hot = 1;
+	L.from = clock + 2;
+	return true;
+}
+/* The same for the other registers */
+static __attribute__((noinline)) bool idle_write(unsigned reg, uint8_t v, int32_t clock)
 {
 	refresh(v);
-	if (reg == 7) {
-		unsigned a = P->v & 0x3fff;
-		uint16_t next = next_v();
-		uintptr_t there;
-
-		if (SELDOM(!goes_on(next)))
-			return false;
-		if (a >= 0x3f00) {
-			L.was = P->pal[a & 31];
-			colour_is(a, v & 0x3f);
-		} else if ((there = nes_vwr[a >> 10])) {
-			uint8_t *at = (uint8_t *)(there + a);
-
-			if (a >= 0x2000 && !shown)
-				*at = v;
-			else
-				stored(at, v);
-		}
-		P->store = v;
-		P->latched = (uint8_t)a;
-		P->v = next;
-		L.hot = 1;
-		L.from = clock + 2;
-	} else if (reg == 6) {
+	if (reg == 6) {
 		L.irq_known &= !L.irq_tail;
 		if (!P->second) {
 			P->t = (uint16_t)((P->t & 0xff) | (v & 0x3f) << 8);
@@ -2301,6 +2367,14 @@ static inline bool idle_write(unsigned reg, uint8_t v, int32_t clock, bool shown
 		slots_known = L.irq_known = 0;
 	}
 	return true;
+}
+/* L.filling: does this access change the one colour of the picture?  Then fill_is() is needed */
+static bool colour_moves(unsigned reg, bool write)
+{
+	L.fill_store = L.fill_step = L.fill;
+	if (reg == 7)
+		return (P->v & 0x3fff) >= 0x3f00 - 32;
+	return write && (reg == 1 || (reg == 6 && P->second && ((P->v & 0x3f00) == 0x3f00 || (P->t & 0x3f00) == 0x3f00)));
 }
 
 static inline uint8_t from_some_bits(uint8_t v, unsigned driven)	/* 4.1 */
@@ -2422,21 +2496,21 @@ static COLD void far_write(unsigned reg, uint8_t v, int32_t clock)
 		return;
 	}
 	if (L.phase == IDLE && !P->warm && room() >= 5) {
-		bool starts = reg == 1 && v & RENDERING && (P->line < 240 || P->line == last_line());
-		unsigned old = P->v, next;
+		uint16_t old = P->v, next;
 
-		if (starts) {
+		if (reg == 1 && v & RENDERING && (P->line < 240 || P->line == last_line())) {
 			if (P->line == last_line() && begins_late(v))
 				return;
-		} else if (idle_write(reg, v, clock, true)) {
+		} else if (reg == 7 ? idle_store(v, clock) : idle_write(reg, v, clock)) {
 			if (P->line >= 240)
 				return;
 			if (reg == 7) {					/* first the colour, then v */
 				next = P->v;
-				P->v = (uint16_t)old;
+				P->v = old;
 				L.fill_store = (uint16_t)backdrop();
-				P->v = (uint16_t)next;
+				P->v = next;
 				L.fill_step = (uint16_t)backdrop();
+				L.end = -NEVER;				/* now_is() has to see them */
 			} else {
 				fill_is(backdrop(), n + (reg == 6 ? LATE_2006 : reg == 1 ? -late_grey() : 0));
 			}
@@ -2447,8 +2521,9 @@ static COLD void far_write(unsigned reg, uint8_t v, int32_t clock)
 }
 void ppu_write(unsigned reg, uint8_t v, int32_t clock)
 {
-	if (OFTEN(clock >= L.from && clock < L.end) && OFTEN(idle_write(reg, v, clock, false)))
-		return;
+	if (OFTEN(clock >= L.from && clock < L.end) && !(SELDOM(L.filling) && colour_moves(reg, true)))
+		if (OFTEN(reg == 7 ? idle_store(v, clock) : idle_write(reg, v, clock)))
+			return;
 	far_write(reg, v, clock);
 }
 
@@ -2495,6 +2570,7 @@ static COLD uint8_t far_read(unsigned reg, int32_t clock)
 			L.fill_store = (uint16_t)backdrop();
 			if (idle_read(reg, clock, &v)) {
 				L.fill_step = (uint16_t)backdrop();
+				L.end = -NEVER;
 				return v;
 			}
 		}
@@ -2513,8 +2589,9 @@ uint8_t ppu_read(unsigned reg, int32_t clock)
 		P->second = 0;
 		return from_some_bits(P->flags, 0xe0);
 	}
-	if (OFTEN(clock >= L.from && clock < L.end) && OFTEN(idle_read(reg, clock, &v)))
-		return v;
+	if (OFTEN(clock >= L.from && clock < L.end) && !(SELDOM(L.filling) && colour_moves(reg, false)))
+		if (OFTEN(idle_read(reg, clock, &v)))
+			return v;
 	return far_read(reg, clock);
 }
 
@@ -2603,7 +2680,7 @@ static COLD void find_phase(void)
 		nobody[i] = (uint8_t)i;
 	L.fill_from = P->dots;
 	L.known = ppu_clock_of(P->dots - 1);
-	L.group = L.odds = L.simple = 0;
+	L.group = L.odds = L.simple = L.map_in_chr = 0;
 	memset(lines_banks, 0, sizeof(lines_banks));
 	be_exact();
 	leave_exact();
@@ -2629,16 +2706,24 @@ void ppu_store(uint8_t *at, uint8_t v)
 	stored(at, v);
 }
 
-int32_t ppu_nmi_at(int32_t from)
+/* The line of the interrupt is active, or was it not long ago: does it get active behind from? */
+static COLD int32_t nmi_seen(int32_t from)
 {
 	int32_t last = L.phase == EXACT ? ppu_clock_of(P->dots - 1) : L.known;
-	int32_t flag = flag_line() * UNIT + 1, here = P->line * UNIT + P->dot;
 
 	for (int32_t c = from > last - 7 ? from : last - 7; c <= last; c++)
-		if ((P->nmi >> (last - c) & 3) == 1 && c >= from)
+		if ((P->nmi >> (last - c) & 3) == 1)
 			return c;
 	if (P->flags & P->ctrl & 0x80)
 		return P->nmi & 1 || last + 1 < from ? NEVER : last + 1;
+	return -NEVER;
+}
+int32_t ppu_nmi_at(int32_t from)
+{
+	int32_t flag = flag_line() * UNIT + 1, here = P->line * UNIT + P->dot, seen;
+
+	if ((P->nmi | (P->flags & P->ctrl & 0x80)) && (seen = nmi_seen(from)) != -NEVER)
+		return seen;
 	if (!(P->ctrl & 0x80))
 		return NEVER;
 	if (L.phase == LINES)				/* in the next picture; in the pre-render line not yet, as in ppu.c */
@@ -2746,6 +2831,8 @@ void ppu_sprites(const uint8_t *from, int32_t clock)
 			ppu_write(4, from[i], clock + 2 * (int32_t)i);
 		return;
 	}
+	if (SELDOM(L.needs))
+		draw();
 	for (unsigned i = 0; i < 64; i += 4) {
 		const word_t *a = (const word_t *)from + i;
 		word_t *b = (word_t *)P->oam + i;

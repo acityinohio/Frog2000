@@ -9,6 +9,7 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "../lines.h"
 
 uint8_t lines_maps_written;
@@ -135,9 +136,44 @@ static void draw_line(const run_t *r, int line, uint16_t v)
 	}
 }
 
+#ifdef PLAIN_CHECKS
+/* What the maps and the tiles were behind the last painter_draw(), and which tiles lines.c has named since */
+static uint8_t vram_was[sizeof(nes.vram)], exram_was[0x400], chr_was[0x8000], named[0x800];
+static bool remembers;
+static void remember(void)
+{
+	remembers = true;
+	memcpy(vram_was, nes.vram, sizeof(vram_was));
+	memcpy(exram_was, nes.board.exram, sizeof(exram_was));
+	if (cart.chr_ram_size <= sizeof(chr_was))
+		memcpy(chr_was, cart.chr_ram, cart.chr_ram_size);
+	memset(named, 0, sizeof(named));
+}
+static void was_told(void)
+{
+	wish(lines_maps_written || !memcmp(vram_was, nes.vram, sizeof(vram_was)), "a map has changed, and nobody said so");
+	for (unsigned i = 0; i < lines_n; i++)
+		for (unsigned k = 0; k < 4 && lines_runs[i].kind == RUN_TILES && !lines_maps_written; k++) {
+			const uint8_t *map = lines_banks[lines_runs[i].banks].map[k];
+
+			wish(map != nes.board.exram || !memcmp(exram_was, map, 0x400), "exram has changed, and nobody said so");
+			wish(!cart.chr_ram || (size_t)(map - cart.chr_ram) >= sizeof(chr_was) ||
+				!memcmp(chr_was + (map - cart.chr_ram), map, 0x400), "a map in chr_ram has changed, and nobody said so");
+		}
+	if (cart.chr_ram_size <= sizeof(chr_was) && memcmp(chr_was, cart.chr_ram, cart.chr_ram_size))
+		for (uint32_t i = 0; i < cart.chr_ram_size; i++)
+			wish(named[i >> 4] || chr_was[i] == cart.chr_ram[i], "a tile has changed, and nobody said so");
+}
+#endif
+
 static int next, part;				/* everything before this line, and before this dot in it, was there; -1: nobody knows */
 void painter_draw(void)
 {
+#ifdef PLAIN_CHECKS
+	if (remembers)						/* else it will look at everything anyhow */
+		was_told();
+	remember();
+#endif
 	for (unsigned i = 0; i < lines_n && !nes_blind; i++) {
 		const run_t *r = &lines_runs[i];
 		uint16_t v = r->v;
@@ -168,6 +204,19 @@ void painter_draw(void)
 	lines_n = 0;
 	lines_maps_written = 0;
 }
-void painter_loaded(void) { next = -1; }
+void painter_loaded(void)
+{
+	next = -1;
+#ifdef PLAIN_CHECKS
+	remembers = false;
+#endif
+}
 const uint8_t *tiles_of(const uint8_t *p) { return p; }
-void tiles_changed(const uint8_t *p) { wish(cart.chr_ram && p >= cart.chr_ram && p < cart.chr_ram + cart.chr_ram_size, "not a tile"); }
+void tiles_changed(const uint8_t *p)
+{
+	wish(cart.chr_ram && p >= cart.chr_ram && p < cart.chr_ram + cart.chr_ram_size, "not a tile");
+#ifdef PLAIN_CHECKS
+	if ((size_t)(p - cart.chr_ram) < sizeof(chr_was))
+		named[(p - cart.chr_ram) >> 4] = 1;
+#endif
+}
