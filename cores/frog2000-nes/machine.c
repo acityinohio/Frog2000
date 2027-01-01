@@ -180,7 +180,7 @@ static inline bool dma_wants(int32_t clock)
 
 /* The processor wants to read from a, and at least one unit stops it.  Each round is one clock.  Both units count for
  * themselves (13.1): the first clock of each is its halt; the one of the samples has another one in which it does
- * nothing.  Then each waits for its kind of clock.  In a clock that no unit uses the processor repeats its read: 10.3 */
+ * nothing.  Then each waits for its kind of clock.  In a clock that no unit uses, the processor repeats its read */
 static void dma(uint16_t a)
 {
 	unsigned sprites = nes.cpu.sprite_dma ? 0 : 512;	/* accesses that are done: read, write, read ... */
@@ -203,7 +203,7 @@ static void dma(uint16_t a)
 		if (get && clock >= samples + 2) {
 			apu_dmc_byte(read_at(0x8000 | nes.apu.dmc_at, a, BY_SAMPLES, clock), clock);
 			plan_apu(clock);
-			samples = NEVER;				/* if it wants another one at once: from the beginning */
+			samples = NEVER;				/* another one at once begins with its halt */
 		} else if (get && sprites < 512 && clock > first) {
 			byte = read_at((uint16_t)(nes.cpu.sprite_page << 8 | sprites / 2), a, BY_SPRITES, clock);
 			sprites++;
@@ -298,6 +298,8 @@ void nes_power(void)
 {
 	memset(&nes, 0, sizeof nes);
 	nes.region = cart.region;
+	for (unsigned i = 0; i < sizeof nes.ram; i++)
+		nes.ram[i] = i & 4 ? 0xff : 0;		/* facts/cpu.md 4.5 */
 	nes.cpu.take = TAKE_RESET;
 	nes.apu.dmc_when = NEVER;
 	cart_power();
@@ -332,7 +334,7 @@ bool nes_fits(const nes_t *n)
 
 	return n->region == nes.region && n->clk == 0 && !(c->p & (FLAG_B | FLAG_U)) && c->take <= TAKE_RESET &&
 		c->nmi_late <= 1 && c->jammed <= 1 && c->odd <= 1 && c->sprite_dma <= 1 && c->strobe <= 1 &&
-		c->strobe_line <= 1 && ppu_fits(&n->ppu) && apu_fits(&n->apu);
+		c->strobe_line <= 1 && ppu_fits(&n->ppu) && apu_fits(&n->apu) && cart_fits(&n->board);
 }
 
 uint8_t nes_peek(uint16_t a)

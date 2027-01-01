@@ -77,8 +77,8 @@ static void clocks_to(int32_t clock, int32_t until, void (*pass)(int32_t))
 
 	if (n <= 0)
 		return;
-	if (n > 1 << 28)				/* only from a state that is damaged */
-		n = 1 << 28;
+	if (n > 0x2a000000)				/* only from a state that is damaged */
+		n = 0x2a000000;
 	if (n >= until)
 		B.irq = 1;
 	pass(n);
@@ -375,7 +375,7 @@ static void latches_maps(void)
 			memset(nes_vwr, 0, 8 * sizeof nes_vwr[0]);
 		mirror(a >> 1 & 1);
 		break;
-	case 228:				/* L.1, L.4: the third of four chips is not there */
+	case 228:				/* L.4: the third of four chips is not there */
 		n = a >> 11 & 3;
 		one_or_two((int)((n == 3 ? 2 : n) * 32 + (a >> 6 & 31)), a & 0x20);
 		if (n == 2)
@@ -583,6 +583,7 @@ static void m150_maps(void)
 {
 	int low = cart.mapper == 150 ? (R[4] & 1) * 4 + (R[6] & 3) : (R[6] & 3) * 2 + (R[4] & 1);
 
+	no_memory();
 	prg32(R[5] & 7);
 	chr8((R[2] & 1) * 8 + low);
 	switch (R[7] >> 1 & 3) {
@@ -634,7 +635,7 @@ static uint8_t m96_look(uint16_t a, unsigned kind, int32_t dot)
 	return cart_byte(a);
 }
 
-/* 163 (M163).  reg[0-3]: 5000, 5100, 5200, 5300 */
+/* 163 (M163.1 - M163.3).  reg[0-3]: 5000, 5100, 5200, 5300 */
 static void m163_patterns(void)
 {
 	if (R[0] & 0x80)
@@ -653,7 +654,7 @@ static void m163_write(uint16_t a, uint8_t v, int32_t clock)
 {
 	unsigned reg = a >> 8 & 3;
 
-	if (a < 0x5000 || a >= 0x6000)
+	if ((a & 0xfc00) != 0x5000)
 		return;
 	if (reg != 3 && R[3] & 1)
 		v = (uint8_t)swapped(v, 0, 1);
@@ -1728,7 +1729,7 @@ static void m40_write(uint16_t a, uint8_t v, int32_t clock)
 
 /* ---------------------------------------------------------------- copies of known games: 91, 112, 117 */
 
-/* 91 (M91).  reg[0-3]: patterns, reg[4], reg[5]: the program.  count: lines since the last interrupt, which comes in
+/* 91 (M91.1).  reg[0-3]: patterns, reg[4], reg[5]: the program.  count: lines since the last interrupt, which comes in
  * clock when[1] */
 static void m91_maps(void)
 {
@@ -1767,7 +1768,7 @@ static uint8_t m91_look(uint16_t a, unsigned kind, int32_t dot)
 	return cart_byte(a);
 }
 
-/* 112 (M112).  reg[0-7]: the numbers, reg[8]: which comes next, reg[9]: E000 */
+/* 112 (M112.1).  reg[0-7]: the numbers, reg[8]: which comes next, reg[9]: E000 */
 static void m112_maps(void)
 {
 	prg8(0, R[0]);
@@ -1789,7 +1790,7 @@ static void m112_write(uint16_t a, uint8_t v, int32_t clock)
 	}
 }
 
-/* 117 (M117).  reg[16-18]: the program, reg[20]: D000, reg[24-31]: patterns.  The counter is that of an MMC3 */
+/* 117 (M117.1).  reg[16-18]: the program, reg[20]: D000, reg[24-31]: patterns.  The counter is that of an MMC3 */
 static void m117_maps(void)
 {
 	for (unsigned i = 0; i < 3; i++)
@@ -1844,7 +1845,7 @@ static void mmc3s_maps(void)
 	switch (cart.mapper) {
 	case 37:				/* M37.1 */
 		n = v & 7;
-		mmc3_maps_in(n < 4 || n == 7 ? 7 : 15, n < 3 ? 0 : n == 3 ? 8 : n == 7 ? 24 : 16, 0x7f, (v & 4) << 5);
+		mmc3_maps_in(n < 4 ? 7 : 15, n < 3 ? 0 : n == 3 ? 8 : n == 7 ? 24 : 16, 0x7f, (v & 4) << 5);
 		break;
 	case 44:
 		n = v & 7;
