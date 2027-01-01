@@ -719,15 +719,16 @@ def phase_nomem(sc):
 # 4 MiB while the ROM is: gothicvania.sfc (512 KiB, FROG2000_TEST_ROMS) runs;
 # big2m.sfc: the player's buffer of 2 MiB fits, the core's copy (2 MiB +
 # 28 KiB) needs a block of 4 MiB; big4m.sfc: the player's buffer fails.
-# The Genesis core likewise (2 MiB + 576 KiB).
+# The Genesis core likewise (2 MiB + 576 KiB).  Both come before gpSP: after that one the free memory is so torn that
+# pieces that memhog cannot hold join to a block of 4 MiB again while the next player starts.
 CORE_FAILED = "player core allocations failed="
 ROM_FAILED = "mem stage=rom-failed"
 NOMEM_CORES = [("snes", "snes", "snes/gothicvania.sfc", "runs", None),
                ("snes", "snes", "snes/big2m.sfc", "exit 5", CORE_FAILED),
                ("snes", "snes", "snes/big4m.sfc", "exit 5", ROM_FAILED),
-               ("gba", "gpsp_multicore", "gba/big32m.gba", "exit 5", CORE_FAILED),
                ("genesis", "genesis", "genesis/big2m.bin", "exit 5", CORE_FAILED),
                ("genesis", "genesis", "genesis/big4m.bin", "exit 5", ROM_FAILED),
+               ("gba", "gpsp_multicore", "gba/big32m.gba", "exit 5", CORE_FAILED),
                ("nes", "quicknes", "nes/big1m.nes", "either", None)]
 
 
