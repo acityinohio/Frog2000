@@ -1577,6 +1577,7 @@ static void interface(void)
 	static const char *const other[4] = { "something else", "another version", "another size", "another game" };
 	struct retro_system_info info;
 	struct retro_system_av_info av;
+	const struct retro_game_info large = { "a.md", file, 0x1000001, NULL };
 	uint8_t *state;
 	size_t n;
 
@@ -1685,6 +1686,8 @@ static void interface(void)
 	check(!start_core("a.md") && strstr(said, "32X"), "32X: \"%s\"", said);
 	is("and nothing is left", retro_serialize_size() + (unsigned)memory_there(), 0);
 	check(!retro_load_game(NULL), "no game at all was loaded");
+	said[0] = 0;
+	check(!retro_load_game(&large) && strstr(said, "larger"), "too large: \"%s\"", said);	/* nobody reads it */
 	group("the interface: libretro.c");
 }
 #endif

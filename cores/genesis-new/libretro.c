@@ -108,14 +108,17 @@ bool retro_load_game(const struct retro_game_info *g)
 	uint16_t *at;
 
 	retro_unload_game();
-	if (!g || !g->data || !g->size || g->size > 0x1000000 ||
-	    !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
+	if (!g || !g->data || !g->size || !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
 		return false;
+	if (g->size > 0x1000000) {
+		no.msg = "The file is larger than any cartridge";
 	/* the player gives its copy back, and the words have to be turned round anyway */
-	if (!(room = calloc(1, g->size + ROOM_MORE + ROUND)))
-		return false;
-	at = (uint16_t *)(void *)(((uintptr_t)room + ROUND - 1) & ~(uintptr_t)(ROUND - 1));
-	no.msg = cart_load(g->data, (uint32_t)g->size, at, machine_of(g));
+	} else if (!(room = calloc(1, g->size + ROOM_MORE + ROUND))) {
+		no.msg = "There is not enough memory for this game";
+	} else {
+		at = (uint16_t *)(void *)(((uintptr_t)room + ROUND - 1) & ~(uintptr_t)(ROUND - 1));
+		no.msg = cart_load(g->data, (uint32_t)g->size, at, machine_of(g));
+	}
 	if (no.msg) {
 		environment(RETRO_ENVIRONMENT_SET_MESSAGE, &no);	/* why: for a player that shows it */
 		retro_unload_game();
