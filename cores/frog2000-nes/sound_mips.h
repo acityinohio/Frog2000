@@ -83,7 +83,7 @@
 #define E_CLOCK			64000
 #define E_LEVEL_SAMPLES		326
 #define E_LEVEL_NOISE		603
-#define E_LOUD			256
+#define E_LOUD			462
 #define E_FADE			7215
 #define E_BASS			287
 #define E_SPLIT_PULSES		1
