@@ -18,7 +18,7 @@ name=$1 file=$2 change=$3 d=$T/$1
 mkdir -p "$d/test"; cp "$HERE"/*.c "$HERE"/*.h "$HERE"/*.S "$d"; cp "$HERE/test/painter.c" "$d/test"
 sed -i "$change" "$d/$file"
 if cmp -s "$d/$file" "$HERE/$file"; then echo "$name: THE MISTAKE WAS NOT MADE"; exit; fi
-F="-std=gnu11 -w -DFAST_PICTURE -I$d"
+F="-std=gnu11 -w -DFAST_PICTURE -DTURNS=200 -I$d"
 case $file in
 *.S)	if [ ! -x "$QEMU" ]; then echo "$name: skipped, no qemu"; exit; fi
 	$MIPS $F -DPAINTER_ASM -static -no-pie -o "$d/t" "$d/test/painter.c" "$d/painter.c" "$d/$file" 2> "$d/log" ||
@@ -27,13 +27,18 @@ case $file in
 *)	$CC $F -O1 -o "$d/t" "$d/test/painter.c" "$d/painter.c" 2> "$d/log" || { echo "$name: DOES NOT BUILD"; exit; }
 	run="$d/t $STORIES" ;;
 esac
-if timeout 300 $run > "$d/log" 2>&1; then echo "$name: NOT FOUND"
-else echo "$name: found ($(grep -m 1 -o '^story [0-9]*' "$d/log" || echo "it does not come to an end"))"; fi
+end=0; timeout 600 $run > "$d/log" 2>&1 || end=$?
+story=$(grep -m 1 -o '^story [0-9]*' "$d/log") || story="it breaks off"
+case $end in
+0)	echo "$name: NOT FOUND" ;;
+124)	echo "$name: NOT FOUND, 10 minutes were too short" ;;
+*)	echo "$name: found ($story)" ;;
+esac
 rm -r "$d"
 Y
 try() { case $1 in *"$ONLY"*) printf '%s\0%s\0%s\0' "$1" "$2" "$3" ;; esac; }
 # shellcheck disable=SC1091
 . "$HERE/test/painter_mutants.txt" > "$T/all"
-xargs -0 -n 3 -P "${JOBS:-$(nproc)}" sh "$T/one.sh" < "$T/all" | tee "$T/log"
+xargs -r -0 -n 3 -P "${JOBS:-$(nproc)}" sh "$T/one.sh" < "$T/all" | tee "$T/log"
 echo "$(grep -c ': found' "$T/log" || true) of $(wc -l < "$T/log") mistakes found"
 ! grep -qv ': found\|: skipped' "$T/log"

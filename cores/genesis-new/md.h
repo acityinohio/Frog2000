@@ -285,8 +285,8 @@ extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on
 /* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture has the colours of the screen:
  * the sum of its md_rgb[0][red], [1][green] and [2][blue].  Set these before the first picture, and call
  * painter_loaded() if they change later.  Then picture_line() only notes that a line is due, and vdp.c says what
- * changes, before it does: the picture is drawn when it is over.  md_blind counts as it is when the first line of a
- * picture comes */
+ * changes, before it does: the picture is drawn when it is over.  md_blind may only become another while no line
+ * waits: behind painter_finish(), or if no line has come since */
 #ifdef FAST_PICTURE
 #define PICTURE(call) call
 void painter_register(unsigned r, uint8_t value);
@@ -301,6 +301,7 @@ extern struct painter_due {
 	uint32_t written[64];			/* a bit for each 32 bytes of VRAM: written since the painter looked */
 	uint16_t from, to;			/* the lines from <= y < to wait */
 	uint16_t flags_to;			/* the lines before this one are in md.vdp.over and hit */
+	uint8_t any_written;			/* written[] says something */
 } painter_due;
 void painter_begin(unsigned y);
 void painter_flags_to(void);
@@ -328,6 +329,7 @@ static inline void painter_vram(unsigned at, unsigned n)
 {
 	if (painter_due.from != painter_due.to)
 		painter_vram_waits(at, n);
+	painter_due.any_written = 1;
 	for (unsigned i = at >> 4; i <= (at + n - 1) >> 4; i++)
 		painter_due.written[i >> 5 & 63] |= 1u << (i & 31);
 }

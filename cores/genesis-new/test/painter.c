@@ -6,9 +6,9 @@
  * told of each line and, before it happens, of each change, as vdp.c does it.  When the picture is over both must show
  * the same, also where nothing was drawn now, and have found the same about the sprites, and nothing else of the machine
  * may have changed.  Between the lines somebody asks for the flags of the sprites, there are pictures that nobody sees,
- * states come in the middle of one, and some go on over the end of the picture, as a long DMA does: the first lines of
- * the next one are there before anybody asks for this one.  2,000 stories if not given, from number FIRST (1) on.
- * Returns 1 if anything is wrong.
+ * some have another width or something else from a line on that goes up and down, states come in the middle of one, and
+ * some go on over the end of the picture, as a long DMA does: the first lines of the next one are there before anybody
+ * asks for this one.  2,000 stories if not given, from number FIRST (1) on.  Returns 1 if anything is wrong.
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -DFAST_PICTURE -o painter painter.c ../painter.c
  *
@@ -99,12 +99,17 @@ static struct {
 	unsigned high;				/* so many of 8 names have priority */
 	unsigned plain;				/* names: neither turned nor in another palette */
 	unsigned scroll_x[2];
-	unsigned scroll_way;			/* 0: all lines alike, 1: 8 lines, 2: each line another, 3: anything */
+	/* 0: all lines alike, 1: 8 lines, 2: each line another, 3: anything, 4: as waves, nearly as in the last picture */
+	unsigned scroll_way;
+	uint16_t wave[32];
 	unsigned lines;
 	unsigned near, line;			/* where the sprites are */
 	unsigned changes;			/* so many lines of a picture, about, come after one */
 	unsigned colour;			/* not 0: this one is another in each line */
 	unsigned moving;			/* in each line sprites are moved to the next ones */
+	unsigned narrow;			/* some pictures begin with 32 cells and go on with 40 */
+	unsigned split;				/* not 0: from this line on something is another, in each picture */
+	unsigned split_what, split_to[2];
 	unsigned still;				/* next to nothing happens between two pictures: 2: only to sprites */
 } is;
 
@@ -179,13 +184,17 @@ static void random_story(void)
 	is.patterns = below(3) ? 4u << below(8) : 2048;
 	is.high = below(3) ? below(3) : below(9);
 	is.plain = below(3);
-	is.scroll_way = below(4);
+	is.scroll_way = below(5);
 	is.changes = below(3) ? 0 : below(3) ? below(6) : below(6) ? below(100) : 1000;
 	is.colour = below(12) ? 0 : 1 + below(63);
 	is.moving = !below(16);
 	is.still = below(3) ? 0 : 1 + below(2);
 	if (is.still)
-		is.scroll_way = below(3), is.changes = 0;
+		is.scroll_way = ONE_OF(0, 1, 2, 4), is.changes = below(3) ? 0 : 1 + below(3);
+	is.narrow = !below(12);
+	is.split = below(5) ? 0 : 1 + below(220);
+	is.split_what = below(8);
+	is.split_to[0] = word(), is.split_to[1] = word();
 	is.near = is.still == 2 ? 20 + below(40) : below(3) ? 260 : 20 + below(100);
 	is.line = is.near > 200 ? 0 : below(200);
 	is.lines = below(8) ? 224 : 240;
@@ -193,6 +202,8 @@ static void random_story(void)
 	md.vdp.lines = yard.vdp.lines = below(16) ? (uint8_t)is.lines : below(2) ? 0 : 224;
 	for (unsigned i = 0; i < 2; i++)
 		is.scroll_x[i] = below(2) ? 8 * word() : word();
+	for (unsigned i = 0, much = below(3) ? 1 + below(40) : 0x10000; i < 32; i++)
+		is.wave[i] = (uint16_t)below(much);
 	for (unsigned i = 0; i < 24; i++)
 		set_register(i, wild ? word() : 0);
 	set_register(0, (below(16) ? 4 : 0) | (below(8) ? 0 : 0x20));
@@ -240,11 +251,15 @@ static void random_story(void)
 		random_sprite(n, way == 7 ? word() : n == last ? 0 : n + 1);
 }
 
-/* the place of a name that plane which shows near line y, often at the left; exact for planes of the usual sizes */
+static uint16_t scrolled[LINES_MOST][2];	/* the last scroll of each line */
+
+/* the place of a name that plane which shows near line y, or behind the picture anywhere in it, often at one side; exact
+ * for planes of the usual sizes */
 static unsigned place_shown(unsigned which, unsigned y)
 {
 	const uint16_t *v = md.vdp.vsram;
-	const unsigned dot = below(2) ? below(24) : below(320), x = md.vdp.scroll[which], size = md.vdp.reg[16];
+	const unsigned side = below(3), dot = !side ? below(24) : side == 1 ? md_width - 1 - below(24) : below(320);
+	const unsigned at = y < is.lines ? y : below(is.lines), x = scrolled[at][which], size = md.vdp.reg[16];
 	const unsigned wide = 32 * ((size & 3) + 1), high = 32 * ((size >> 4 & 3) + 1);
 	unsigned down = v[which];
 
@@ -252,7 +267,7 @@ static unsigned place_shown(unsigned which, unsigned y)
 		down = md.vdp.reg[12] & 1 ? v[38] & v[39] : 0;
 	else if (md.vdp.reg[11] & 4)
 		down = v[((dot - (x & 15)) >> 4) * 2 + which];
-	down += y + below(8) - 4;
+	down += at + below(8) - 4;
 	return table_of(which) + (down >> 3 & (high - 1)) * wide + ((dot - x) >> 3 & (wide - 1));
 }
 
@@ -262,7 +277,7 @@ static void change(unsigned y)
 	static uint16_t some[3000];
 	unsigned n, at;
 
-	switch (is.still == 2 ? 14 : below(17)) {
+	switch (is.still == 2 ? 14 : below(20)) {
 	case 0:
 		n = below(24);
 		if (n == 1)
@@ -309,7 +324,7 @@ static void change(unsigned y)
 		if (at < 0x7ffc)
 			set_word(at + n, n == 1 ? md.vram[at + 1] ^ 0x100u << below(4) : md.vram[at + n] + 1u);
 		break;
-	case 15:						/* a name that is seen, or its pattern */
+	case 15: case 16: case 17: case 18:			/* a name that is seen, or its pattern */
 		at = place_shown(below(2), y) & 0x7fff;
 		if (below(2))
 			set_word(at, random_name());
@@ -321,6 +336,21 @@ static void change(unsigned y)
 			set_word(word(), word());
 		else
 			is.scroll_x[below(2)] = word();
+	}
+}
+
+/* as a game that shows water: above the line (0) and below it (1) */
+static void split(unsigned part)
+{
+	const unsigned to = is.split_to[part], i = is.split_to[0];
+
+	switch (is.split_what) {
+	case 0: set_vscroll(below(2), to); break;
+	case 1: set_register(ONE_OF(2, 4, 7), to); break;
+	case 2: set_register(17 + (i & 1), to >> 8); break;
+	default:						/* colours of two palettes */
+		for (unsigned k = 0; k < 4; k++)
+			set_colour((i + 11 * k) & 63, to << k);
 	}
 }
 
@@ -338,9 +368,11 @@ static void line(unsigned y)
 		case 1: x += (y >> 3) * (y >> 3) * (3 + i); break;
 		case 2: x += y * (1 + i) >> 1; break;
 		case 3: x = below(3) ? md.vdp.scroll[i] : word(); break;
+		case 4: x += is.wave[(y >> i) & 31]; break;
 		}
 		if (md.vdp.reg[1] & 0x40)
 			md.vdp.scroll[i] = yard.vdp.scroll[i] = (uint16_t)x;
+		scrolled[y][i] = md.vdp.scroll[i];
 	}
 	if (!y) {
 		md_width = (uint16_t)width;
@@ -410,10 +442,14 @@ static unsigned new_state(void)
 	md.vdp.masked = yard.vdp.masked = (uint8_t)below(3);
 	return below(3) ? 0 : below(is.lines);
 }
-/* the lines from <= y < end.  Gives back if the flags were wrong in between */
-static int some_lines(uint32_t number, unsigned n, unsigned from, unsigned end, unsigned changes)
+/* The lines from <= y < end, in front of line wide with 32 cells.  Gives back if the flags were wrong in between */
+static int some_lines(uint32_t number, unsigned n, unsigned from, unsigned end, unsigned wide, unsigned changes)
 {
 	for (unsigned y = from; y < end; y++) {
+		if (is.split && (!y || y == is.split))
+			split(y != 0);
+		if (wide && y == wide)
+			set_register(12, md.vdp.reg[12] | 1);
 		if (is.colour)
 			set_colour(is.colour, y << 4);
 		if (is.moving && y) {
@@ -474,10 +510,14 @@ static void between_two_pictures(void)
 		set_colour(below(4) ? below(64) : md.vdp.reg[7] & 0x3f, word());
 	for (unsigned k = !below(3) ? 0 : is.still ? 1 : below(4) ? below(6) : below(60); k--; )
 		change(is.lines);
+	if (is.split && !below(3))
+		is.split = 1 + (is.split + below(7) - 3) % 220;
 	if (md.vdp.reg[12] & 2)
 		md.vdp.field = yard.vdp.field = (uint8_t)!md.vdp.field;
 	if (!is.still && below(4))		/* most things go on */
 		is.scroll_x[0] += below(3), is.scroll_x[1] += below(3);
+	for (unsigned k = is.scroll_way != 4 || below(3) ? 0 : 1 + below(6); k--; )
+		is.wave[below(32)] += (uint16_t)(1 + below(300));
 }
 
 static int story(uint32_t number)
@@ -503,7 +543,7 @@ static int story(uint32_t number)
 	random_story();
 	pictures = 1 + below(is.still ? 20 : 6);
 	for (unsigned n = 0; n < pictures; n++) {
-		unsigned from = there, end = is.lines, changes = below(3) ? is.changes : 0;
+		unsigned from = there, end = is.lines, wide = 0, changes = below(3) ? is.changes : 0;
 
 		there = 0;
 		if (!from && !below(16))
@@ -511,9 +551,13 @@ static int story(uint32_t number)
 		md_blind = !below(6);
 		if (!below(8))				/* a picture may end before all its lines are there */
 			end = from + below(is.lines - from) + 1;
+		if (is.narrow && !from) {
+			wide = below(3) ? 0 : 1 + below(100);
+			set_register(12, wide ? md.vdp.reg[12] & ~1u : md.vdp.reg[12] | 1u);
+		}
 		if (!from)
 			md_width = md.vdp.reg[12] & 1 ? 320 : 256;
-		if (some_lines(number, n, from, end, changes))
+		if (some_lines(number, n, from, end, wide, changes))
 			return 1;
 		if (!below(8))				/* a DMA may go on before anybody looks */
 			for (unsigned k = below(20); k--; )
@@ -521,7 +565,7 @@ static int story(uint32_t number)
 		if (!below(10) && end == is.lines) {	/* and even longer */
 			between_two_pictures();
 			there = 1 + below(below(2) ? 8 : 200);
-			if (some_lines(number, n, 0, there, changes))
+			if (some_lines(number, n, 0, there, 0, changes))
 				return 1;
 		}
 		painter_finish();
