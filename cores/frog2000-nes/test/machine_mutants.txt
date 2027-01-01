@@ -61,5 +61,6 @@ try a-picture-forgets-get-and-put machine.c 's/(nes.cpu.odd + clocks) & 1/nes.cp
 try a-pulse-goes-on-in-the-next-picture machine.c 's/^\tpads_low = pads_were_low = 0;//'
 try the-sound-is-not-rebased machine.c 's/^\tapu_rebase(clocks);//'
 try reset-keeps-the-sprites machine.c '/^void nes_reset/,/^}/s/^\tnes.cpu.sprite_dma = 0;//'
+try any-board-fits machine.c 's/ && cart_fits(&n->board)//'
 try any-state-fits machine.c 's/ && c->take <= TAKE_RESET//'
 try peek-asks-registers machine.c '/^uint8_t nes_peek/,/^}/s/^\treturn is_memory(a).*/\treturn is_memory(a) ? *(const uint8_t *)(nes_rd[a >> 11] + a) : read_at(a, a, BY_PROCESSOR, nes.clk);/'

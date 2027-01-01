@@ -30,12 +30,13 @@ parts=$*
 # shellcheck disable=SC2086
 if wanted programs; then
 	core=""; for f in run machine cart boards cartsound colours ppu apu; do core="$core $HERE/$f.c"; done
-	$CC $F -O2 -o "$OUT/run" $core -lm || { echo "run: DOES NOT BUILD"; bad=1; }
+	$CC $F -O3 -o "$OUT/run" $core -lm || { echo "run: DOES NOT BUILD"; bad=1; }
 	$CC $F $CHECK -o "$OUT/run-checked" $core -lm || { echo "run-checked: DOES NOT BUILD"; bad=1; }
 fi
 for f in "$HERE"/test/*.c; do
 	n=$(basename "$f" .c); wanted "$n" || continue
 	log=$OUT/test/$n.log
+	case $n in *_mips) [ -f "$HERE/test/$n.sh" ] || { skipped="$skipped $n (no $n.sh)"; continue; } ;; esac
 	if [ -f "$HERE/test/$n.sh" ]; then
 		sh "$HERE/test/$n.sh" "$HERE" > "$log" 2>&1 && good=1 || good=0
 	else

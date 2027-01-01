@@ -23,8 +23,11 @@ tables on the page basics were skipped.
 
 **Marks.** No mark: the named page says it of the chip. **[calc]**: calculated or concluded here from other facts.
 **[from memory, to check]**: none of the sources above says it; the writer of this sheet remembers it from the
-community's documents. It needs a look at a page or a test on a console before it counts as known. **Q7** and so on: the
-question with that number in section 19, with what we do until somebody knows.
+community's documents. It needs a look at a page or a test on a console before it counts as known. **[test]**: a test
+program that people ran on consoles wants it so, and our core passes the program: blargg's `apu_test`,
+`blargg_apu_2005.07.30` and `apu_reset` (nes-test-roms), or AccuracyCoin (AC). Where the calculation of this sheet was
+another one, the test counts. **Q7** and so on: the question with that number in section 19, with what we do until
+somebody knows.
 
 **Words.**
 
@@ -579,18 +582,23 @@ That is the first row with F, for a PUT clock.
 ### The frame interrupt flag
 
 - 10.17. It is set at the three clocks F of mode 0, if bit 6 of `$4017` is 0. In mode 1 it is never set. (Frame, ref)
-  Whether it can be seen for a moment with bit 6 = 1: Q9.
+  With bit 6 = 1 `$4015` shows it all the same in the first two of the three clocks, but it goes off by itself at the
+  third, and the interrupt line never sees it. [test: AC, "Frame Counter IRQ" I to M]
 - 10.18. It is cleared by reading `$4015`, and by writing `$4017` with bit 6 = 1. (Frame, APU) A write with bit 6 = 0
-  leaves it as it is, also when it changes to mode 1. [calc: the page names only the write with bit 6 = 1]
+  leaves it as it is, also when it changes to mode 1. [calc: the page names only the write with bit 6 = 1] A read clears
+  it only in the next GET clock behind the read: a second read one clock later can still give 1. [test: AC, "Frame
+  Counter IRQ" 6 and 7]
 - 10.19. When it is set in the same clock in which `$4015` is read, the read gives 1 and the flag is **not** cleared.
-  (APU) ref says that an interrupt may be lost there and calls it unreliable. The wiki counts: 18.12.
-- 10.20. So for reads around the end of a turn in mode 0, NTSC: [calc; on PAL add 3424]
+  (APU) ref says that an interrupt may be lost there and calls it unreliable. The wiki counts: 18.12. But this is so
+  only in the first two of the three clocks: 10.20.
+- 10.20. So for reads around the end of a turn in mode 0, NTSC: [test: apu_test 6, AC "Frame Counter IRQ" H; on PAL add
+  3424, calc]
 
 | `$4015` is read at | Bit 6 reads | The flag afterwards |
 |---|---|---|
 | Z + 29827, flag 0 before | 0 | 0, and 1 from the next clock on |
-| Z + 29828, Z + 29829, Z + 29830 | 1 | 1 |
-| Z + 29831 and later | 1 | 0 |
+| Z + 29828, Z + 29829 | 1 | 1 |
+| Z + 29830 and later | 1 | 0 |
 
 - 10.21. The interrupt line is active from the first F on, until the flag is cleared. When the CPU takes the interrupt
   is in cpu.md.
@@ -664,18 +672,20 @@ Every write clears the DMC interrupt flag. It does not touch the frame interrupt
 
 | In the same clock | What counts | How sure |
 |---|---|---|
-| half; write to a halt bit (2.3) | the **old** bit decides about this signal | memory, Q11 |
-| half; write to the fourth register, counter not 0 | the counter goes down, the new length is **lost** | memory, Q11 |
-| half; write to the fourth register, counter 0 | the new length is loaded, and not counted down | memory, Q11 |
+| half; write to a halt bit (2.3) | the **old** bit decides about this signal | test, Q11 |
+| half; write to the fourth register, counter not 0 | the counter goes down, the new length is **lost** | test, Q11 |
+| half; write to the fourth register, counter 0 | the new length is loaded, and not counted down | test, Q11 |
 | half; `$4015` switches the channel off | the counter is 0 | [calc]: in either order |
 | half; write to `$4001`, `$4002`, `$4003` | nobody says | Q12 |
 | quarter; write to `$4000`, `$4003`, `$4008`, `$400B` and so on | nobody says | Q12 |
 | count of a timer; write to its period | nobody says | Q12 |
-| F; read of `$4015` | reads 1, the flag stays (10.19) | APU |
+| timer of the DMC starts anew; write to `$4010` | the **new** period counts | AC, "DMC Reload Timing" |
+| the first two F; read of `$4015` | reads 1, the flag stays (10.19, 10.20) | APU, test |
 | F; write to `$4017` with bit 6 = 1 | nobody says | Q9 |
 | Z after a write; F of the old turn | nobody says | Q8 |
 | timer of the DMC; write to `$4011` | the write may have no effect, sometimes | ref, "unreliable"; Q13 |
 | last byte is read; write to `$4010` or `$4015` | cannot be: the CPU stands still | [calc] |
+| a byte comes; the output unit takes one (9.9) | it is too late: silence, and it waits | AC, "Implicit DMA Abort" 4 |
 | a byte is asked for; `$4015` with bit 4 = 0 | a DMA of one clock, no byte | cpu.md, section 12 |
 
 - 13.5. Two writes in neighbouring clocks, as an instruction of the kind `INC $4017` makes: each write works by itself.
@@ -739,8 +749,8 @@ The first is 14.2 times 0.9962. The second is near to it: the pages say within 4
 
 - 15.1. The NES, at its audio socket: a high-pass of first order at 90 Hz (time constant 1.768 ms), then a low-pass of
   first order at 14 kHz (11.37 us), then a low-pass of second order far above what can be heard, which the page says can
-  be left out. (Mixer; the times [calc]) Another high-pass of first order at 440 Hz belongs to the same list [from
-  memory, to check]. The notes do not have it. It would change the sound a lot: Q14.
+  be left out. (Mixer; the times [calc]) Another high-pass of first order at 440 Hz is in older lists [from memory]. The
+  console does not have it: Q14.
 - 15.2. The Famicom: a high-pass of first order at 37 Hz (4.301 ms), then the modulator for the antenna and the
   television, which nobody has described. (Mixer) A television takes away much of the heights. (APU)
 - 15.3. A filter of first order lets half of the power through at its corner (-3 dB) and goes down by 6 dB with each
@@ -767,12 +777,12 @@ The first is 14.2 times 0.9962. The second is near to it: the pages say within 4
 | length counters, number of DMC bytes | 0 | 0 | [calc] from `$4015` |
 | `$4000` - `$4013` without `$4011` | 0 | as before | cpu.md |
 | `$4017` | `$00`: mode 0, interrupt allowed | the last value counts again. E: `$00` | cpu.md; E |
-| frame counter | as if `$4017` was written 9 to 12 clocks before the program begins | the same | memory; Q15 |
+| frame counter | as if `$4017` was written 9 to 12 clocks before the program begins | the same | test; Q15 |
 | frame interrupt flag | 0 | 0 | nobody says; Q15 |
 | DMC interrupt flag | 0 | 0 | E, of the reset |
 | shift register of the noise | 1 | not changed. E: 1 | Noise, ref; E |
 | level of the DMC | 0 | only bit 0 stays. E: 0 | ref, cpu.md; E |
-| place of the triangle in 7.3 | the first, level 15. E: level 0 | the same | memory; E; Q17 |
+| place of the triangle in 7.3 | the first, level 15. E: level 0 | the same | blargg, apu_mixer; E; Q17 |
 | everything else | nobody has looked | | ref; Q20 |
 
 - 16.2. The interrupt of the frame counter is allowed after power-on, but the CPU begins with its own interrupt mask
@@ -835,46 +845,52 @@ What counts for us is printed bold.
   decides between W + 3 and W + 4, and how many clocks a DMA takes. Until then, as in cpu.md: the 7 clocks with which
   the CPU begins after power-on and after a reset start with a GET clock.
 - **Q2. In which clock of the APU clock do the timers of pulse, noise and DMC count?** Not said (1.5). For the sound it
-  is a shift by half a microsecond. For the DMC it decides the clock in which the CPU is stopped. Until then: pulse and
-  noise count in PUT clocks; the DMC in GET clocks, so that the CPU can be stopped in the PUT clock behind it, as 9.15
-  has it.
+  is a shift by half a microsecond. For the DMC it decides the clock in which the CPU is stopped: GET clocks, so that
+  the CPU can be stopped in the PUT clock behind it, as 9.15 has it. [test: AC needs it for all its DMA tests] For pulse
+  and noise nobody knows; until then PUT clocks.
 - **Q3. Does a write to `$4001` or `$4005` change the silence at once?** Until then: yes. The adder has no clock of its
   own. To check: the sweep section of APU_Pulse, the sentence about when the target changes.
 - **Q4. Does the sweep unit stop when the length counter is 0?** Only E says so (18.2). Until then: no. It can be heard
   only when a note is started again with `$4003` and the old `$4002`.
 - **Q5. The early 2A03 and its period for rate `$F`.** The notes give 2046 "M2 (APU) cycles"; M2 is the clock of the
   CPU, so the unit contradicts itself. Until then: we do not have this chip.
-- **Q6. The stops for the DMC.** The rule is known (9.15). Open are: how the 2A07 avoids the double reads (9.28); and
-  what ref means by a reader that looks at the buffer only every few clocks (probably just GET and PUT [calc]). Until
-  then: as in cpu.md, section 19: PAL takes the same number of clocks, and registers see only the read that counts.
+- **Q6. The stops for the DMC.** The rule is known (9.15). The unit that does them learns in the first GET clock at
+  least 3 clocks after a write to `$4015`, or after the last byte of a sample, that the channel is on or off; with this
+  one rule all answers of AC come out right ("Explicit DMA Abort", "Implicit DMA Abort", "Delta Modulation Channel" L to
+  N). [test] Open are: how the 2A07 avoids the double reads (9.28), and if it has the DMA of one clock; what ref means
+  by a reader that looks at the buffer only every few clocks (probably just GET and PUT [calc]). Until then: as in
+  cpu.md, section 19: PAL takes the same number of clocks but has no DMA of one clock, and registers see only the read
+  that counts.
 - **Q7. When do the extra signals of mode 1 come?** At Z (W + 3 or W + 4), or earlier? Until then: at Z.
 - **Q8. The old turn between W and Z.** Until then: it goes on, its signals at or before Z - 1 happen, at Z only what
   the write makes. Two writes with bit 7 = 1 give their signals twice when they have two different Z, and once when they
   have the same.
-- **Q9. Bit 6 of `$4017` and the flag.** When does a write with bit 6 = 1 clear it: at W or at Z? And is the flag set
-  for the first two of the three clocks F, and seen in `$4015`, even with bit 6 = 1 [from memory, to check; a newer test
-  program looks for it]? Until then: cleared at W; with bit 6 = 1 it is never set; the new bit 6 counts from W on, the
-  new mode from Z on.
+- **Q9. Bit 6 of `$4017` and the flag.** That the flag can be seen in the first two of its three clocks even with
+  bit 6 = 1 is settled: 10.17. Open: when does a write with bit 6 = 1 clear it, at W or at Z? Until then: at W; the new
+  bit 6 counts from W on, the new mode from Z on.
 - **Q10. The open bus and `$4015`.** Until then: bit 5 is the last value of the data bus, and the read does not change
   that value. cpu.md has the same question.
-- **Q11. Lengths in the clock of a half signal.** 13.4 is from memory; the facts are of blargg's tests of the length
-  counter (halt and reload). Until then: as in 13.4. To check: the descriptions that come with these tests, or the tests
-  themselves on the finished core.
+- **Q11. Lengths in the clock of a half signal.** Settled: our core passes 10.len_halt_timing and 11.len_reload_timing
+  of `blargg_apu_2005.07.30` and of `pal_apu_tests` with 13.4. The write that counts as "in the same clock" is the one
+  in the clock before that in which a read of `$4015` first sees the change. Open: a new length while the halt bit holds
+  the counter. Until then it is loaded, because the counter does not count.
 - **Q12. Other writes in the clock of a signal.** Nobody says. Until then: the signal comes first, with the old values;
   then the write works. So a start flag or reload flag that is set in the clock of a quarter signal waits for the next
-  one, and a sweep change is overwritten by a write to `$4002` in the same clock.
+  one, and a sweep change is overwritten by a write to `$4002` in the same clock. Only for `$4010` it is known: 13.4.
 - **Q13. `$4011` in the clock of the DMC's timer.** ref says that the write sometimes has no effect. Until then: the
   timer comes first, then the write sets the level.
-- **Q14. Is there a high-pass at 440 Hz in the NES?** The notes have 90 Hz and 14 kHz; memory has a third one at 440 Hz
-  from older versions of the page. Until then: 90 Hz and 14 kHz. To check: the page APU_Mixer and its history, and a
-  recording of a console: a pulse of 100 Hz is enough, see 15.3.
-- **Q15. Where does the frame counter begin after power-on and reset?** See 16.1. Until then: count 0 is the first of
-  the 7 clocks with which the CPU begins, a GET clock by Q1 (a write would have been 10 or 11 clocks before the first
-  instruction, which fits 16.1); both flags are 0.
+- **Q14. Is there a high-pass at 440 Hz in the NES?** No. Measured with `volume_tests/recordings/nes-001.ogg` of
+  nes-test-roms, which was made from the audio socket of an NES: the pulse of 999 Hz with half width and its 9 overtones
+  fit a high-pass at 90 Hz and a low-pass at 14 kHz within 5 % (root of squares); with another high-pass at 440 Hz they
+  are 40 % off, with 440 Hz alone 31 %. A single recording through a sound card: 60 Hz instead of 90 fits as well.
+- **Q15. Where does the frame counter begin after power-on and reset?** See 16.1; the time differs from console to
+  console and from start to start. For us: count 0 is the first of the 7 clocks with which the CPU begins, a GET clock
+  by Q1 (a write would have been 10 or 11 clocks before the first instruction); both flags are 0. apu_reset and
+  09.reset_timing take that.
 - **Q16. The DMC while a reset is held.** That the level keeps only bit 0 is known from cpu.md; what becomes of a byte
   in the buffer and in the shift register is not. Until then: the buffer is empty and the silence flag set.
-- **Q17. The triangle at power-on.** Level 15 (memory) or 0 (E). Until then: place 0 of 7.3, level 15, at power-on and
-  at reset. It can be heard only as a click when the sound begins.
+- **Q17. The triangle at power-on.** Level 15 (a comment in the source of blargg's apu_mixer) or 0 (E). Until then:
+  place 0 of 7.3, level 15, at power-on and at reset. It can be heard only as a click when the sound begins.
 - **Q18. The first 2048 clocks.** Until then: the sound can be used from the first clock. Games wait longer than that
   for the PPU.
 - **Q19. The clones.** Until then: Dendy takes all numbers from the NTSC columns, with its own clock.
@@ -888,7 +904,7 @@ With small scripts: 3.3 against 3.4; the limits of 4.6 and the examples of 4.3; 
 of E; the tables 8.2 and 9.3 against the hexadecimal lists of E and of ref; the rings of 8.6 by going through all
 states; 8.11 for all states and both kinds; all numbers of the page's table behind 9.25; 10.3 to 10.7 and 10.11 from
 10.2; 14.3 to 14.7; 15.3. That shows that the facts fit each other. It does not show that the chip does it: nothing in
-here was tried on a console by us.
+here was tried on a console by us. What is marked [test] was tried on consoles by others.
 
 Not used from the sources: the advice which sample is best for which waiting time, the formulas for notes, and the
 program examples.

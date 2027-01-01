@@ -140,7 +140,9 @@ S - 1 and S - 2 stay in page 1 (3.2). At power on these are `$0100`, `$01FF`, `$
 - 4.4. So the IRQ of the frame counter comes up without the game having done anything, and waits until I is 0.
   ([calc]; EN, APU Control) What get and put are then: 2.6, 19.13.
 - 4.5. The 2 KB of RAM and the RAM of a cartridge have no fixed contents at power on, and keep theirs over a reset.
-  (POW)
+  (POW) Ours begins with four bytes 00 and four bytes FF in turn. With 00 everywhere one game (Paperboy 2) takes the
+  first press of Start for a pause, because it reads `$01CE` before it writes there; with this pattern 145 games that
+  were tried begin as they should. [test]
 
 ## 5. Arithmetic and flags
 
@@ -866,7 +868,7 @@ Each with what we do until somebody knows. No source of an emulator may be read 
   and registers see only the read that counts. 12.6 and 12.7 do not happen. Dendy: as NTSC.
 - **19.6. K of ANE and LXA** (8.8). LIST has K = `$EE` for both. instr_test-v5 of nes-test-roms, whose sums come from a
   console, is only content with K = `$FF` for `AB`, as EN has it, and does not try `8B`. COIN takes every K. So consoles
-  differ. Until then: `$EE` for both in `cpu.h`, as the lists (`LXA_K`, `ANE_K`); with it that one test fails. The games
+  differ. Until then: `$FF` for `AB` (`LXA_K` in `cpu.h`), because that is from a console, and `$EE` for `8B` (`ANE_K`), as the lists. The games
   of mapper 242 would show what is right for `8B`.
 - **19.7. SHA and TAS over a page** (8.9): four ways were seen. Until then: as in 8.9, which LIST has too and COIN
   takes. Only test programs do it. With a DMA: answered in 8.9.

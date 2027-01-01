@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: MIT
+#
+# cpu_mips_mutants.txt: small mistakes in a copy of ../cpu_mips.py.  cpu_mips.sh has to find each of them: it must return 1
+# with it.  Those of cpu_mips.h, which joins it to the machine, are in life_mutants.txt.
+# One a line, try NAME FILE SED-COMMAND: test/mutants.sh has the function try() and reads this file with ".".  FILE is
+# changed with GNU sed.  A command that changes nothing is a fault of the list.
+
+# what is done with the byte
+try adc-without-the-carry cpu_mips.py "/^    'adc'/s/'addu r,r,CF', //"
+try adc-wrong-v cpu_mips.py "/^    'adc'/s/'xor c,M,r'/'xor c,A,M'/"
+try sbc-adds cpu_mips.py "/^    'sbc'/s/'xori M,M,255', //"
+try cmp-carry-the-wrong-way cpu_mips.py "/^    'cmp'/s/, 'xori CF,CF,1'//"
+try cpx-compares-a cpu_mips.py "/^    'cpx'/s/subu r,X,M/subu r,A,M/"
+try cpy-carry-of-x cpu_mips.py "/^    'cpy'/s/sltu CF,Y,M/sltu CF,X,M/"
+try bit-v-is-n cpu_mips.py "/^    'bit'/s/sll VF,M,1/move VF,M/"
+try bit-zero-with-n cpu_mips.py "s/('bltz NZ,bitnz', 'nop')/('nop', 'nop')/"
+try asl-of-a-with-nine-bits cpu_mips.py "s/if op in ('asl', 'rol') else \[\]/if op == 'rol' else []/"
+try rol-without-the-carry cpu_mips.py "/^    'rol'/s/'or r,r,CF'/'nop'/"
+try ror-carry-at-bit-6 cpu_mips.py "/'ror': /s/'sll CF,CF,8'/'sll CF,CF,7'/"
+try inx-without-end cpu_mips.py "s/'andi %s,%s,255' % (r, r)\]/'nop']/"
+try txs-sets-the-flags cpu_mips.py "s/nz(a) if a != 'S' else ''/nz(a)/"
+try pla-sets-no-flags cpu_mips.py "s/end(1, 4, nz('A'))/end(1, 4)/"
+try php-without-bit-4 cpu_mips.py "s/'ori r,r,0x30'/'ori r,r,0x20'/"
+try php-v-at-the-wrong-place cpu_mips.py "s/'andi c,VF,128', 'srl c,c,1'/'andi c,VF,128', 'srl c,c,2'/"
+try plp-changes-i cpu_mips.py "s/('bne w,t,cstep', 'andi w,c,12')/('nop', 'andi w,c,12')/"
+try plp-z-is-lost cpu_mips.py "s/'andi w,c,0x82', 'xori w,w,2'\]/'andi w,c,0x82', 'ori w,w,2']/"
+try pha-runs-out-of-page-1 cpu_mips.py "/op == 0x48/,/end(1, 3)/s/'andi S,S,255'/'nop'/"
+
+# addresses
+try zpx-leaves-page-0 cpu_mips.py "/'zpx', 'zpy'/,/2, 4/s/'andi z,z,255'/'nop'/"
+try zpy-is-zpx cpu_mips.py "/'zpx', 'zpy'/,/2, 4/s/mode\[2\].upper()/'X'/"
+try izx-leaves-page-0 cpu_mips.py "/mode == 'izx'/,/2, 6/s/'andi z,z,255'/'nop'/"
+try izx-pointer-at-ff cpu_mips.py "/mode == 'izx'/,/2, 6/s/('beqz at,cstep', 'addu z,z,BASE')/('nop', 'addu z,z,BASE')/"
+try izy-pointer-at-ff cpu_mips.py "/mode == 'izy'/,/2, 6/s/('beqz at,cstep', 'addu z,M,BASE')/('nop', 'addu z,M,BASE')/"
+try crossing-costs-nothing cpu_mips.py "/P('crossr'/s/'addiu CY,CY,-1'/'nop'/"
+try crossing-stays-in-the-page cpu_mips.py "/P('crossr'/s/@RD+4/@RD/"
+try writing-across-stays-in-the-page cpu_mips.py "/P('crossw'/s/@WR+4/@WR/"
+try the-page-before-is-not-looked-at cpu_mips.py "/P('crossr'/s/('bgez p,cstep', 'lw p,@RD+4(t)')/('nop', 'lw p,@RD+4(t)')/"
+try sta-abx-4-clocks cpu_mips.py "s/3, 5 if write else 4/3, 4/"
+try sta-izy-5-clocks cpu_mips.py "s/2, 6 if write else 5/2, 5/"
+try inc-writes-where-it-cannot-read cpu_mips.py "s/('bne c,p,cstep', 'addu z,p,M')/('nop', 'addu z,p,M')/"
+try inc-abx-6-clocks cpu_mips.py "s/7 if mode == 'abx' else 6/6/"
+try inc-zp-5-clocks-too-few cpu_mips.py "s/(clk + 2), JOIN/clk, JOIN/"
+
+# branches, jumps, the stack
+try branch-not-taken-3-clocks cpu_mips.py "s/P('notb', \*end(2, 2))/P('notb', *end(2, 3))/"
+try branch-far-3-clocks cpu_mips.py "/P('far'/s/'addiu CY,CY,-4'/'addiu CY,CY,-3'/"
+try branch-far-wrong-page cpu_mips.py "s/'subu r,PC,r', 'sw r,@PCB(BASE)'/'subu r,PC,r', 'nop'/"
+try branch-looks-at-the-interrupts-like-others cpu_mips.py "s/('blez CY,outb', 'addu op,op,TAB')/('blez CY,out', 'addu op,op,TAB')/"
+try jmp-keeps-the-old-place cpu_mips.py "/^def jump/,/go()/s/'sw at,@PCB(BASE)'/'nop'/"
+try jmp-indirect-at-the-end-of-a-page cpu_mips.py "/op == 0x6c/,/jump/s/('beqz at,cstep', 'lbu t,2(PC)')/('nop', 'lbu t,2(PC)')/"
+try jsr-pushes-the-next-one cpu_mips.py "s/'addiu r,PC,2', 'subu r,r,w'/'addiu r,PC,3', 'subu r,r,w'/"
+try jsr-at-the-end-of-the-stack cpu_mips.py "s/'sltiu c,S,2'/'sltiu c,S,1'/"
+try rts-goes-to-the-last-byte cpu_mips.py "/op == 0x60/,/jump/s/'addiu M,M,1'/'nop'/"
+try rts-at-the-end-of-the-stack cpu_mips.py "s/'sltiu c,S,254'/'sltiu c,S,255'/"
+try the-time-is-over-one-later cpu_mips.py "/^def go(/,/return/s/'blez CY,out'/'bltz CY,out'/"
+
+# what goes to C
+try a-read-at-the-wrong-page cpu_mips.py "/P('io_rd'/s/'subu a0,t,BASE'/'addiu a0,t,-4', 'subu a0,a0,BASE'/"
+try a-read-loses-v cpu_mips.py "/P('io_rd'/,/M,zero/s/'lw VF,@VF(BASE)'/'move VF,zero'/"
+try a-write-loses-its-clock cpu_mips.py "/P('io_wr'/,/M,zero/s/'lw CY,@CY(BASE)'/'addiu CY,CY,1'/"
+try a-write-of-x-is-a cpu_mips.py "s/'move a1,' + r/'move a1,A'/"
+try sta-abx-at-4015-reads-nothing cpu_mips.py "s/'sltiu at,a0,0x100'/'sltiu at,a0,0x80'/"

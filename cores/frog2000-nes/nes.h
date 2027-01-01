@@ -106,7 +106,8 @@ typedef struct {
 	uint8_t sprite_low[8], sprite_high[8], sprite_attr[8], sprite_x[8];	/* the units that put out sprites */
 	uint8_t begun;				/* which of them have come to their X */
 	uint8_t left_out;			/* the last dot of the line before was left out */
-	uint8_t spare[9];
+	uint8_t waiting[2];			/* the colours of two pixels that have not left the chip yet */
+	uint8_t spare[7];
 } ppu_t;
 
 typedef struct {
@@ -162,7 +163,7 @@ typedef struct {
 	int32_t when[4];			/* clocks that are kept, or NEVER: cart_rebase() */
 	uint8_t irq_on, irq;			/* irq: its line is active */
 	uint8_t mirror;				/* MIRROR_... */
-	uint8_t spare;
+	uint8_t ram_used;			/* MMC3: something was written to 6000-7FFF, see cart_write() */
 	uint8_t eeprom[8];
 	uint8_t sound[128];			/* registers and counters of the sound chips in it: cartsound.c */
 	uint8_t exram[1024];			/* MMC5; Namco 163: the first 128 bytes */
@@ -245,7 +246,8 @@ void cart_rebase(int32_t clocks);
 bool cart_fits(const board_t *b);		/* may these bytes become nes.board? */
 /* The picture chip has the address a on its lines; kind says what for.  Called for every access if cart.watch is set,
  * before the byte is read: the answer is the byte.  dot is nes.ppu.dots at the first of the two dots that an access
- * takes.  LOOK_IDLE: nobody reads, a program has set the address (2006, or 2007 has moved it) */
+ * takes.  LOOK_IDLE: nobody reads, a program has set the address (2006, or 2007 has moved it), or it is dot 0 of a
+ * line: the chip shows the address of the pattern of dot 5 */
 enum { LOOK_TILE, LOOK_ATTR, LOOK_LOW, LOOK_HIGH,	/* background */
 	LOOK_SPRITE_TILE, LOOK_SPRITE_ATTR,		/* the two reads between sprites that nobody needs */
 	LOOK_SPRITE_LOW, LOOK_SPRITE_HIGH,
@@ -303,8 +305,8 @@ void apu_write(unsigned reg, uint8_t v, int32_t clock);	/* 0-23: 4000-4013, 4015
 /* nes.apu.seq_irq and dmc_irq are its interrupt lines, right for the access before the clock of apu_to().
  * When nes.apu.dmc_want is not 0, the DMA unit brings the byte at 8000 | nes.apu.dmc_at: */
 void apu_dmc_byte(uint8_t v, int32_t clock);	/* here it is; clock: of the access that read it */
-int32_t apu_irq_at(void);			/* for a fast version, behind apu_to(): the clock in which one of the two lines
-						 * becomes active if nobody writes, or NEVER */
+int32_t apu_irq_at(void);			/* for a fast version, behind apu_to(): the clock in which seq_irq becomes active if
+						 * nobody writes, or NEVER.  dmc_irq becomes so only in apu_dmc_byte() */
 int32_t apu_dma_at(void);			/* the same: the clock in which dmc_when will be, for the next byte, or NEVER */
 void apu_rebase(int32_t clocks);
 bool apu_fits(const apu_t *a);			/* may these bytes become nes.apu?  Behind nes.region, which says how long a window is */
