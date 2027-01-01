@@ -6,10 +6,11 @@
  * told of each line and, before it happens, of each change, as vdp.c does it.  When the picture is over both must show
  * the same, also where nothing was drawn now, and have found the same about the sprites, and nothing else of the
  * machine may have changed.  In some stories something changes in each line, always of the same kind or of all kinds in
- * turn, or all colours are the same one for a while.  Between the lines somebody asks for the flags of the sprites,
- * there are pictures that nobody sees, some have another width or something else from a line on that goes up and down,
- * states come in the middle of one, and some go on over the end of the picture, as a long DMA does: the first lines of
- * the next one are there before anybody asks for this one.  2,000 stories if not given, from number FIRST (1) on.
+ * turn, or the same changes come again in each picture, or all colours are the same one for a while.  Between the lines
+ * somebody asks for the flags of the sprites, there are pictures that nobody sees, some have another width or something
+ * else from a line on that goes up and down, states come in the middle of one, and some go on over the end of the
+ * picture, as a long DMA does: the first lines of the next one are there before anybody asks for this one.  2,000
+ * stories if not given, from number FIRST (1) on.
  * Returns 1 if anything is wrong.
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -DFAST_PICTURE -o painter painter.c ../painter.c
@@ -117,7 +118,9 @@ static struct {
 	unsigned each;				/* not 0: something of this kind changes in each line */
 	unsigned dma;				/* a DMA that goes on in each line has come so far */
 	unsigned one_colour;			/* in some pictures all colours are the same one, */
-	unsigned one_from, one_to;		/* from a line on, up to another one */
+	unsigned one_from, one_to;		/* from a line on, up to another one; 2: with one that comes and goes */
+	unsigned named;				/* the last name that change_each() has set */
+	uint32_t again;				/* not 0: in each picture the same changes come in the same lines */
 } is;
 
 static unsigned pattern_word(unsigned way)
@@ -200,7 +203,8 @@ static void random_story(void)
 		is.scroll_way = ONE_OF(0, 1, 2, 4), is.changes = below(3) ? 0 : 1 + below(3);
 	is.each = below(5) ? 0 : 1 + below(10);
 	is.dma = word();
-	is.one_colour = !below(10);
+	is.one_colour = below(8) ? 0 : 1 + below(2);
+	is.again = below(5) ? 0 : rnd();
 	is.narrow = !below(12);
 	is.split = below(5) ? 0 : 1 + below(220);
 	is.split_what = below(8);
@@ -372,8 +376,8 @@ static void change_each(unsigned y)
 	uint16_t to[40];
 
 	switch (way) {
-	case 1: set_word(((md.vram[at] & 0x7ffu) << 4) + below(16), word()); break;
-	case 2: set_word(at, below(2) ? random_name() : md.vram[at] ^ 1); break;
+	case 1: set_word((((below(3) ? md.vram[at] : is.named) & 0x7ffu) << 4) + below(16), word()); break;
+	case 2: set_word(at, is.named = below(2) ? random_name() : md.vram[at] ^ 1u); break;
 	case 3: set_vscroll(below(8) ? which : below(40), below(3) ? md.vdp.vsram[which] + 1u : word()); break;
 	case 4:							/* a pattern of a sprite */
 		at = sprites_at() + 4 * below(80) + 2;
@@ -510,6 +514,13 @@ static int some_lines(uint32_t number, unsigned n, unsigned from, unsigned end, 
 			set_colour(is.colour, y << 4);
 		if (is.one_colour && y == is.one_from)
 			set_one_colour();
+		if (is.one_colour == 2 && y > is.one_from && y < is.one_to && !below(16)) {
+			if (below(3))
+				set_colour(below(2) ? below(64) : below(4) + 60, word());
+			else
+				set_one_colour();
+			set_word(word(), word());
+		}
 		if (is.one_colour && y == is.one_to)
 			for (unsigned k = below(2) ? 1 : 16, i = word(); k--; i++)
 				set_colour(i & 63, word());
@@ -607,6 +618,7 @@ static int story(uint32_t number)
 	pictures = 1 + below(is.still ? 20 : 6);
 	for (unsigned n = 0; n < pictures; n++) {
 		unsigned from = there, end = is.lines, wide = 0, changes = below(3) ? is.changes : 0;
+		uint32_t own;
 
 		is.one_from = below(4) ? 0 : below(400);
 		is.one_to = is.one_from + below(400);
@@ -622,8 +634,13 @@ static int story(uint32_t number)
 		}
 		if (!from)
 			md_width = md.vdp.reg[12] & 1 ? 320 : 256;
+		own = seed;
+		if (is.again)
+			seed = is.again;
 		if (some_lines(number, n, from, end, wide, changes))
 			return 1;
+		if (is.again)
+			seed = own;
 		if (!below(8))				/* a DMA may go on before anybody looks */
 			for (unsigned k = below(20); k--; )
 				change(is.lines);
