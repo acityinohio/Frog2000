@@ -13,8 +13,9 @@
 # libretro.c if it finds libretro.h: build.sh gets it, or LRINC names its folder.
 #
 # The fast parts: vdp_painter.sh, painter.sh, painter4.sh, sound_fast.sh, z80_mips.sh, z80_small.sh and a short form of
-# cpu_mips.sh (after a change of the fast 68000 run that one by itself).  What is assembly runs in qemu with the
-# toolchain of the console ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped, and said so.
+# cpu_mips.sh (after a change of the fast 68000 run that one by itself); then a short form of life.sh, the whole core as
+# the player uses it.  What is assembly runs in qemu with the toolchain of the console ($QEMU, else the one of
+# tools/pr-qemu.sh); without qemu it is skipped, and said so.
 # SIMPLE=1: without the fast parts, about a minute.  JOBS=N: so many processes for a fast part.
 #
 # Not run here: test/layout.sh, the order of the code and the data in memory (it builds the whole core for the console);
@@ -46,7 +47,7 @@ for t in m68k z80 fm psg vdp machine cart sms sms-simple "picture 20000"; do
 	if "$OUT/test/$n" $a > "$OUT/test/$n.log" 2>&1; then echo "$n: $(tail -n 1 "$OUT/test/$n.log")"
 	else echo "$n: WRONG"; tail -n 20 "$OUT/test/$n.log"; bad=1; fi
 done
-for n in vdp_painter painter painter4 sound_fast z80_mips z80_small cpu_mips; do
+for n in vdp_painter painter painter4 sound_fast z80_mips z80_small cpu_mips life; do
 	log=$OUT/test/$n.sh.log
 	if [ "${SIMPLE:-}" ]; then echo "$n.sh: skipped"; continue; fi
 	if SHORT=1 sh "$HERE/test/$n.sh" > "$log" 2>&1; then

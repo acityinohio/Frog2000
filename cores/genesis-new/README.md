@@ -76,7 +76,7 @@ At the end of the picture come in this order: the Z80, the sound, the painter. L
 
 **What the parts promise each other** is written down in `md.h`. In short:
 
-- Between two pictures everything is in `md`. What a fast part keeps beside it, such as patterns in another form or what the last picture showed, only saves time: after a state was loaded it is thrown away (`vdp_loaded()`, `painter_loaded()`).
+- Between two pictures everything is in `md`. What a fast part keeps beside it, such as patterns in another form or what the last picture showed, only saves time: after a state was loaded it is thrown away or made anew (`md_loaded()`, which calls `vdp_loaded()` and `painter_loaded()`), and with another game or the button, too.
 - Each access says its clock, and nobody asks for a time that is over.
 - `vdp.c` and `vdp4.c` tell the painter about each change before they make it. Nobody else may write to the picture memory, its colours or `md_picture`.
 - `vdp_stop()` stays true until `vdp_news` is set; `vdp_same()`, `vdp4_quiet()` and `sound_fm_same()` say how long an answer stays the same.
@@ -103,6 +103,7 @@ Each scene is faster: the best one takes 0.22 of the time of the core on the car
     sh test/run.sh [M68000 [680X0 [Z80]]]   # all parts, simple and fast; the clones of SingleStepTests are optional, see the top of the file
     sh test/cpu_mips.sh [M68000 [680X0]]    # all of the test of the fast 68000, of which run.sh does an eighth
     sh test/layout.sh [GAME...]             # the order in memory, and whole games in both versions
+    sh test/life.sh [LIVES [STEPS]]         # the whole core as the player uses it, both versions (run.sh does a few of them)
     sh test/mutants.sh [PART [WORD]]        # small mistakes in a copy of the simple version: each has to be found
     sh test/cpu_mips.sh mutants [WORD]      # the same for the fast 68000, and for the others: painter_mutants.sh,
                                             #   painter4_mutants.sh, sound_fast_mutants.sh, z80_mips_mutants.sh, z80_small_mutants.sh
@@ -110,6 +111,8 @@ Each scene is faster: the best one takes 0.22 of the time of the core on the car
     python3 test/present_games.py LIST --games DIR   # whole games of your own, see the top of the file
 
 Each part of the simple version has a test, `test/PART.c`, and a list of small mistakes that it must find, `test/PART_mutants.txt`. Each fast part has a program that runs it beside the simple one on random work and compares everything: registers, clocks, memory, pictures, samples. What is C runs on this computer, what is assembly in qemu with the toolchain of the console; without qemu it is skipped, and the test says so. `vdp.c` has a slow twin in `test/vdp_slow.h`.
+
+`test/life.sh` looks for what the fast parts forgot to throw away: long random lives in one process through the interface of the player, with states, the button, other games, hidden pictures and battery memory, in programs that it makes up itself and in free games if they are there (mistakes: `test/life_mutants.sh`). Whoever adds a table outside of `md` adds the mistake of not throwing it away to `test/life_mutants.txt`.
 
 GitHub runs none of these tests yet: run them here.
 
