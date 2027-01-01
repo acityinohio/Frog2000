@@ -209,6 +209,10 @@ void cart_port(uint32_t a, uint8_t v);		/* A13000-A130FF */
 const uint16_t *cart_piece(uint32_t a, uint32_t *hole);
 uint8_t cart_sms_read(uint16_t a);		/* Master System and Game Gear, 0000-BFFF */
 void cart_sms_write(uint16_t a, uint8_t v);	/* 0000-FFFF: the registers lie in the work memory, too */
+/* For a fast version: where the 8 KiB from window * 0x2000 on lie now, if they can be read as they are, else NULL.  The
+ * first 1 KiB can be something else, and has its own.  Only cart_sms_write() changes these */
+const uint8_t *cart_sms_window(unsigned window);
+const uint8_t *cart_sms_first(void);
 
 /* ---------------------------------------------------------------- the machines */
 
@@ -264,13 +268,22 @@ void vdp4_write(unsigned port, uint8_t v);	/* 0 data, 1 control */
 int vdp4_interrupt(void);
 void vdp4_latch(void);				/* the H counter is held (light gun, port 3F) */
 void vdp4_loaded(void);
+/* For a fast version, behind vdp4_to(md.clock): the next clock at which the Z80 can notice something without asking, an
+ * interrupt that is allowed or the end of the picture.  Nobody has to call vdp4_to() before, as long as registers 0 and
+ * 1 stay: vdp4_read() and vdp4_write() do it themselves */
+uint32_t vdp4_stop(void);
+/* behind vdp4_read(1): until this clock another one reads 1F, and does nothing, if nobody writes */
+uint32_t vdp4_quiet(void);
+/* also behind vdp4_to(md.clock): the clock at which the next line is drawn.  Before it somebody else can write a byte to
+ * the video memory as vdp4_write() does, if it says so as painter4_vram() does */
+uint32_t vdp4_draws(void);
 
 /* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws
  * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
 #ifndef FAST_PICTURE
 void picture_line(unsigned y);
-#endif
 void picture4_line(unsigned y);
+#endif
 /* md_picture: 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight).  The painter's lines are 16 dots longer:
  * there and in front of the first line is room for cells that stick out.  They are never shown */
 #ifdef FAST_PICTURE
@@ -332,6 +345,42 @@ static inline void painter_vram(unsigned at, unsigned n)
 	painter_due.any_written = 1;
 	for (unsigned i = at >> 4; i <= (at + n - 1) >> 4; i++)
 		painter_due.written[i >> 5 & 63] |= 1u << (i & 31);
+}
+/* painter4.c takes the place of picture4.c in the same way.  vdp4.c says what becomes another, before it does */
+void painter4_register(unsigned r, uint8_t value);
+void painter4_colour(unsigned i, uint16_t value);	/* a word of CRAM */
+void painter4_finish(void);			/* md_picture has all lines so far, and md.vdp.flags, over, hit are right */
+void painter4_loaded(void);			/* all may be another: power on, or a state was loaded */
+unsigned painter4_next(unsigned y);		/* the first line from y on whose sprites set a flag, or md.vdp.lines */
+extern struct painter4_due {
+	uint16_t from, to;			/* the lines from <= y < to are not painted */
+	uint16_t flags_to;			/* the lines before this one are in md.vdp.flags, over and hit */
+	uint8_t scroll[LINES_MOST];		/* md.vdp.scroll_x of each line */
+	uint8_t part[512] __attribute__((aligned(4)));	/* for each 32 bytes of VRAM: */
+} painter4_due;
+enum { MADE = 1, MADE_TURNED = 2,		/* the painter has the pattern in its own form, and mirrored */
+	SEEN = 4 };				/* what it knows about the sprites is from here */
+void painter4_begin(unsigned y);
+void painter4_flags_to(void);
+void painter4_vram_waits(unsigned at);
+static inline void picture4_line(unsigned y)
+{
+	if (y != painter4_due.to)
+		painter4_begin(y);
+	painter4_due.scroll[y] = md.vdp.scroll_x;
+	painter4_due.to = (uint16_t)(y + 1);
+}
+/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
+static inline void painter4_flags(void)
+{
+	if (painter4_due.flags_to != painter4_due.to)
+		painter4_flags_to();
+}
+static inline void painter4_vram(unsigned at)	/* a byte of VRAM */
+{
+	if (painter4_due.from != painter4_due.to || painter4_due.part[at >> 5] & SEEN)
+		painter4_vram_waits(at);
+	painter4_due.part[at >> 5] = 0;
 }
 #else
 #define PICTURE(call) ((void)0)

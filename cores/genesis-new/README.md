@@ -24,6 +24,17 @@ This is the simple version in plain C. It is meant to be right and easy to read,
     sh test/present.sh [PART ...]           # beside the present core; needs qemu (tools/pr-qemu.sh)
     python3 test/present_games.py LIST --games DIR   # whole games of your own, see the top of the file
 
+## The fast parts
+
+Each one stands beside the simple version and is chosen with a word for `build.sh`; without it the simple one is built. Pictures, sound and states are the same in each mixture, byte for byte.
+
+| Word | Instead of | Fast | Its test (the mistakes: `*_mutants.sh`) |
+|---|---|---|---|
+| `CPU=asm` | `m68k.h` | `cpu_mips.py`, `cpu_mips.h` | `test/cpu_mips.sh` |
+| `Z80=asm` | `z80.h` | Genesis: `z80_mips.py`, `z80_mips.h`; small machines: `z80_small.py`, `z80_small.h` | `test/z80_mips.sh`, `test/z80_small.sh` |
+| `PICTURE=fast` | `picture.c`, `picture4.c` | `painter.c`, `painter_mips.S`; `painter4.c`, `painter4_mips.S` | `test/painter.sh`, `test/vdp_painter.sh`; `test/painter4.sh` |
+| `SOUND=fast` | `fm.c`, `psg.c`, `sound.c` | `sound_fast.c`, `sound_mips.S` | `test/sound_fast.sh` |
+
 ## Rules
 
 - A number in a comment, as (10.21), is a fact in the sheet that the head of the file names. A change of behaviour needs a fact; if there is none, it is written down as open.

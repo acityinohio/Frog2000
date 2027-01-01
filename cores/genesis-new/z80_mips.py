@@ -51,8 +51,8 @@ z80_mips(clock) runs the Z80 up to a clock.  How it works:
 
 COUNT=1 in the environment is for the test: then the code counts how often the Z80 came to each of its labels.
 
-A second set of memory rules (Master System: program in pages, ports, other clocks) would replace genesis(), the
-comparisons with 0x2000, LIMIT and LW, and the 15 master clocks of a clock where BASE is used.
+The Master System and the Game Gear have another memory, ports and other clocks: z80_small.py takes this file and puts its
+own in place of genesis(), of the numbers, and of what MACROS says about an address.
 """
 import os
 import re
@@ -107,6 +107,7 @@ MORE = dict(SZP=SZP, HVC=HVC, HVCN=HVC + 32, INCS=INCS, DECS=DECS, DD=DD, ED=ED,
 for group in (MD, CART, FO, SO, MORE):
     assert not OFF.keys() & group.keys()
     OFF.update(group)
+OFF['PB'] = 'ZR'                # a register: what was added to the address in PC
 
 REGS = [
     ('PC', 16, 'the next byte, as an address in our memory'),
@@ -135,6 +136,7 @@ out = []
 slot = False                    # is the next instruction in a delay slot?
 places = []                     # COUNT=1: the labels.  The counting takes k0 and k1, which are free in qemu only
 counting = False
+counts = 'z80_counts'
 name = ''
 def raw(s):
     out.append(s)
@@ -148,6 +150,16 @@ MACROS = {
     'clk': lambda c, f: clk(int(c), int(f)),            # clocks and fetches go by
     'now': now,                                         # the master clock -> first register; changes the second and at
     'nn': nn,                                           # the number of 16 bits at PC; the upper half has to be cut off
+    # The address r is in the memory: then a2 is where it lies for us, else on to far.  For a byte to read, a word to
+    # read, a byte to write or a word that SP or nn points to, which the last byte does not count for
+    'rnear': lambda r, far: 'sltiu at,%s,0x2000; beqz at,%s; addu a2,%s,ZR' % (r, far, r),
+    'rnear2': lambda r, far: 'sltiu at,%s,0x1fff; beqz at,%s; addu a2,%s,ZR' % (r, far, r),
+    'wnear': lambda r, far, x='at': 'sltu %s,%s,LW; beqz %s,%s; addu a2,%s,ZR' % (x, r, x, far, r),
+    'exsp1': lambda: 'sltu at,SP,LW',                   # as wnear SP,cs1, in two parts
+    'exsp2': lambda: 'beqz at,cs1; addu a2,SP,ZR',
+    'goto': lambda r, far: 'sltiu at,%s,@LIMIT; beqz at,%s; addu PC,%s,ZR' % (r, far, r),        # PC <- address r
+    'wrap': lambda r: '',                               # r can be just over the ends of the 64 KiB: goto finds that
+    'nowindow': lambda: 'sw zero,@WIN(sp)',             # it has to be looked at again
     # what follows is nothing that a waiting loop does
     'look': lambda: 'bnez LW,1f; sw ra,@S_RA2(sp); bal cancel; nop; lw ra,@S_RA2(sp); 1:',
 }
@@ -177,7 +189,7 @@ def code(text):
             out.append(line + note)
             name = name if line[0].isdigit() else line[:-1]
             if counting and name != 'z80_mips':     # .cpload has to be the first there
-                at = 'z80_counts+%d' % (4 * len(places))
+                at = '%s+%d' % (counts, 4 * len(places))
                 places.append(name + ' ' + line if line[0].isdigit() else name)
                 out.extend(['\tlui $26,%%hi(%s)' % at, '\tlw $27,%%lo(%s)($26)' % at,
                             '\taddiu $27,$27,1', '\tsw $27,%%lo(%s)($26)' % at])
@@ -229,7 +241,7 @@ def make_main():
             elif y == 6:
                 o = 'move a0,HL; %s; b wr8; %s' % (get(s, 'a1'), clk(7, 1))
             elif z == 6 and r == 'a':
-                o = end('sltiu at,HL,0x2000; beqz at,lda_hl; addu a2,HL,ZR; lbu A,0(a2)', 7, 1)
+                o = end('rnear HL,lda_hl; lbu A,0(a2)', 7, 1)
             elif z == 6:
                 o = 'move a0,HL; %s; ldm_%s:; bal rd8; nop; ' % (clk(7, 1), r) + swap_last(put(r, 'v0'), 'b next_n')
             elif r == s:
@@ -290,7 +302,7 @@ def make_main():
     m[0xd9] = ('lhu at,@bc2(ZR); lhu v0,@de2(ZR); lhu v1,@hl2(ZR); sh BC,@bc2(ZR); sh DE,@de2(ZR); sh HL,@hl2(ZR); '
                'b exx; move BC,at')
     m[0xeb] = end('move at,DE; move DE,HL; move HL,at', 4, 1)
-    m[0xe3] = 'b exsp; sltu at,SP,LW'
+    m[0xe3] = 'b exsp; exsp1'
     m[0xf9] = end('move SP,HL', 6, 1)
     m[0x02] = 'move a0,BC; b sta; ' + clk(7, 1)
     m[0x12] = 'move a0,DE; b sta; ' + clk(7, 1)
@@ -318,7 +330,7 @@ def make_main():
         m[0xc2 + 8 * y] = nn('WZ') + '; %s; b jpcc; addiu PC,PC,2' % flag(y, 'v0')
         m[0xc4 + 8 * y] = nn('WZ') + '; %s; b callcc; addiu PC,PC,2' % flag(y, 'v0')
         m[0xc0 + 8 * y] = flag(y, 'v0') + '; b retcc; ' + clk(5, 1)
-        m[0xc7 + 8 * y] = 'li WZ,%d; subu v1,PC,ZR; b call; %s' % (8 * y, clk(11, 1))
+        m[0xc7 + 8 * y] = 'li WZ,%d; subu v1,PC,@PB; b call; %s' % (8 * y, clk(11, 1))
     m[0xc3] = nn('WZ') + '; %s; b jump; andi WZ,WZ,0xffff' % clk(10, 1)
     m[0xcd] = nn('WZ') + '; addiu PC,PC,2; %s; b callnn; andi WZ,WZ,0xffff' % clk(17, 1)
     m[0xc9] = 'bal pop; %s; b jump; move WZ,v0' % clk(10, 1)
@@ -424,22 +436,22 @@ def make_ed():
 
 # ---------------------------------------------------------------- the pieces that many use
 
+JUMP_PAD = 11                   # "nop" in front of it, see here:
 def shared():
     # next_n begins 8 bytes behind a round address (64) and next_f 32 bytes later, so bit 5 of ra says which it was
     raw('\t.p2align 6')
     begin = len(out)
-    code('nop; ' * 10 + 'nop')
+    code('; '.join(['nop'] * JUMP_PAD))
     code('''
         # ---- the end of an instruction
         jr_taken:                               # PC is at the distance, and v0 has it
-        subu WZ,PC,ZR
+        subu WZ,PC,@PB
         addu WZ,WZ,v0
         addiu WZ,WZ,1
+        wrap WZ
         clk 12,1
         jump:                                   # to WZ, 16 bits
-        sltiu at,WZ,@LIMIT
-        beqz at,jfar
-        addu PC,WZ,ZR''')
+        goto WZ,jfar''')
     fetch = '''
         next_%s:                                # %s
         lbu at,0(PC)
@@ -448,7 +460,7 @@ def shared():
         addu T,at,TAB
         jalr ra,T
         addiu PC,PC,1'''
-    assert sum(4 for line in out[begin:] if line.startswith('\t') and '/*' != line[1:3]) == 64 + 8
+    assert sum(4 for line in out[begin:] if line.startswith('\t') and '/*' != line[1:3]) % 64 == 8
     code(fetch % ('n', 'F was not written', 'n'))
     code('''
         b next_f                                # nobody comes here
@@ -477,12 +489,10 @@ def shared():
         clk 10,1
         clk 7,0
         callnn:
-        subu v1,PC,ZR
+        subu v1,PC,@PB
         call:                                   # to WZ; v1: where it comes back to
         addiu SP,SP,-2
-        sltu at,SP,LW
-        beqz at,call_far
-        addu a2,SP,ZR
+        wnear SP,call_far
         srl at,v1,8
         sb v1,0(a2)
         b jump
@@ -496,9 +506,7 @@ def shared():
         move WZ,v0
         # ---- the stack
         pop:                                    # -> v0; also changes v1, a2
-        sltiu at,SP,0x1fff
-        beqz at,pop_far
-        addu a2,SP,ZR
+        rnear2 SP,pop_far
         lbu v0,0(a2)
         lbu v1,1(a2)
         addiu SP,SP,2
@@ -507,9 +515,7 @@ def shared():
         or v0,v0,v1
         push:                                   # v1
         addiu SP,SP,-2
-        sltu at,SP,LW
-        beqz at,push_far
-        addu a2,SP,ZR
+        wnear SP,push_far
         srl at,v1,8
         sb v1,0(a2)
         b next_n
@@ -522,23 +528,17 @@ def shared():
         or WZ,WZ,at
         move a1,A
         wr8:                                    # a1 to a0
-        sltu at,a0,LW
-        beqz at,wr8_far
-        addu a2,a0,ZR
+        wnear a0,wr8_far
         b next_n
         sb a1,0(a2)
         ldaw:                                   # LD A,(a0) with WZ
         addiu WZ,a0,1
         lda:
-        sltiu at,a0,0x2000
-        beqz at,lda_far
-        addu a2,a0,ZR
+        rnear a0,lda_far
         b next_n
         lbu A,0(a2)
         rd8:                                    # the byte at a0 -> v0; keeps a3 and XP, not the other free ones
-        sltiu at,a0,0x2000
-        beqz at,rdfar
-        addu a2,a0,ZR
+        rnear a0,rdfar
         jr ra
         lbu v0,0(a2)
         exx:
@@ -623,9 +623,7 @@ def shared():
         or F,F,a0
         # INC and DEC: v0 is the new value; the carry stays
         incm:                                   # INC (a0), without the last 4 clocks and the fetch
-        sltu at,a0,LW
-        beqz at,incm_far
-        addu a2,a0,ZR
+        wnear a0,incm_far
         lbu v0,0(a2)
         addiu v0,v0,1
         sb v0,0(a2)
@@ -638,9 +636,7 @@ def shared():
         b next_f
         or F,F,at
         decm:
-        sltu at,a0,LW
-        beqz at,decm_far
-        addu a2,a0,ZR
+        wnear a0,decm_far
         lbu v0,0(a2)
         addiu v0,v0,-1
         sb v0,0(a2)
@@ -675,9 +671,7 @@ def shared():
         b next_f
         clk 4,1
         bitm:                                   # BIT (HL); a3: the bit
-        sltiu at,HL,0x2000
-        beqz at,bitm_far
-        addu a2,HL,ZR
+        rnear HL,bitm_far
         lbu v0,0(a2)
         clk 4,0
         bitz:
@@ -701,9 +695,7 @@ def shared():
         addiu PC,PC,2
         andi a0,a0,0xffff
         addiu WZ,a0,1
-        sltiu at,a0,0x1fff
-        beqz at,ldw_far
-        addu a2,a0,ZR
+        rnear2 a0,ldw_far
         lbu v0,0(a2)
         lbu v1,1(a2)
         sll v1,v1,8
@@ -714,9 +706,7 @@ def shared():
         addiu PC,PC,2
         andi a0,a0,0xffff
         addiu WZ,a0,1
-        sltu at,a0,LW
-        beqz at,stw_far
-        addu a2,a0,ZR
+        wnear a0,stw_far
         srl at,a1,8
         sb a1,0(a2)
         b next_n
@@ -818,27 +808,21 @@ def rare():
         or F,F,at
         # ---- CB with (HL); in the far memory, or while a loop is looked for, z80.h does it
         shm:                                    # t0: which shift
-        sltu at,HL,LW
-        beqz at,cs_rmw
-        addu a2,HL,ZR
+        wnear HL,cs_rmw
         lbu v1,0(a2)
         jalr t0
         clk 7,0
         b next_f
         sb v0,0(a2)
         resm:                                   # a3: what stays
-        sltu at,HL,LW
-        beqz at,cs_rmw
-        addu a2,HL,ZR
+        wnear HL,cs_rmw
         lbu v0,0(a2)
         clk 7,0
         and v0,v0,a3
         b next_n
         sb v0,0(a2)
         setm:                                   # a3: the bit
-        sltu at,HL,LW
-        beqz at,cs_rmw
-        addu a2,HL,ZR
+        wnear HL,cs_rmw
         lbu v0,0(a2)
         clk 7,0
         or v0,v0,a3
@@ -868,9 +852,7 @@ def rare():
         b bitz
         clk 1,0
         1:
-        sltu v0,a0,LW
-        beqz v0,cs_ddcb
-        addu a2,a0,ZR
+        wnear a0,cs_ddcb,v0
         lbu v0,0(a2)
         clk 4,0
         andi v1,v1,0x40
@@ -893,12 +875,13 @@ def rare():
         addiu PC,PC,2
         stix:
         b next_n
-        sh v0,0(XP)
+        sh v0,0(XP)''')
+
+def far_jumps():
+    code('''
         # ---- jumps that are looked at
         jpv:                                    # to v0, and WZ stays
-        sltiu at,v0,@LIMIT
-        beqz at,jfar2
-        addu PC,v0,ZR
+        goto v0,jfar2
         b next_n
         nop
         retn:
@@ -916,10 +899,12 @@ def rare():
         bal cancel
         nop
         b out_n
-        nop
+        nop''')
+
+def rare2():
+    code('''
         exsp:                                   # EX (SP),HL
-        beqz at,cs1
-        addu a2,SP,ZR
+        exsp2
         lbu WZ,0(a2)
         lbu at,1(a2)
         sb HL,0(a2)
@@ -1048,7 +1033,10 @@ def rare():
         addu at,TAB,A
         lbu at,@SZP(at)
         b next_f
-        or F,F,at
+        or F,F,at''')
+
+def block():
+    code('''
         # ---- LDI LDD LDIR LDDR, one round; a0: HL.  Bits 7 and 8 of T are bits 3 (down) and 4 (again) of the operation
         # byte
         ldx_rd:
@@ -1107,7 +1095,10 @@ def rare():
         andi F,F,0xd7
         or F,F,v1
         b next_f
-        clk 5,0
+        clk 5,0''')
+
+def far_bits():
+    code('''
         bitm_far:
         move a0,HL
         bal rdfar
@@ -1150,7 +1141,10 @@ def rare():
         movn WZ,t0,at                           # as behind the jump
         mul v1,v1,at
         b bitf
-        addu CLK,CLK,v1
+        addu CLK,CLK,v1''')
+
+def far_memory():
+    code('''
         # ---- INC (a0) and DEC (a0) in the far memory, or while a loop is looked for
         incm_far:
         b 1f
@@ -1177,15 +1171,11 @@ def rare():
         b inc
         nop
         rdany:                                  # a byte as a function: also when it is near
-        sltiu at,a0,0x2000
-        beqz at,rdfar
-        addu a2,a0,ZR
+        rnear a0,rdfar
         jr ra
         lbu v0,0(a2)
         wrany:
-        sltu at,a0,LW
-        beqz at,wrfar
-        addu a2,a0,ZR
+        wnear a0,wrfar
         jr ra
         sb a1,0(a2)''')
 
@@ -1503,7 +1493,7 @@ def genesis():
         jr ra
         lw a3,@S_A3(sp)''')
 
-def planner():
+def piece_over():
     code('''
         # ---- a piece is over
         out_n:
@@ -1520,7 +1510,10 @@ def planner():
         subu CLK,CLK,a1
         addu v0,v0,a1
         sw v0,@RC(sp)
-        now a0,v0
+        now a0,v0''')
+
+def plan():
+    code('''
         # ---- what comes next?  a0: the clock; QV; T
         plan:
         lw v0,@TARGET(sp)
@@ -1539,7 +1532,10 @@ def planner():
         srl at,v0,@MOST_BITS                    # it is over, or from another time (more than WAIT_MOST away)
         bnez at,probe_begin
         slt at,v0,a1
-        movn a1,v0,at
+        movn a1,v0,at''')
+
+def piece_begins():
+    code('''
         plan3:
         ori v0,zero,@PIECE
         slt at,v0,a1
@@ -1565,7 +1561,10 @@ def planner():
         addu T,at,TAB
         sll ra,ra,5
         jr T
-        addiu PC,PC,1
+        addiu PC,PC,1''')
+
+def plan2():
+    code('''
         plan_high:                              # v1: PC.  Up to 1FF8 no more than one byte in 3 clocks
         li at,0x1ff8
         subu at,at,v1
@@ -1628,8 +1627,10 @@ def planner():
         addiu a0,a0,195
         move QV,zero
         b plan
-        move T,TAB
+        move T,TAB''')
 
+def back():
+    code('''
         # ---- an instruction for z80.h: back in front of it
         cs_ddcb:
         addiu PC,PC,-2
@@ -1683,7 +1684,7 @@ def planner():
         sh DE,@e(ZR)
         sh HL,@l(ZR)
         sh SP,@sp(ZR)
-        subu PC,PC,ZR
+        subu PC,PC,@PB
         sh PC,@pc(ZR)
         sh WZ,@wz(ZR)
         refuse:''')
@@ -1724,6 +1725,32 @@ def corners():
         b refuse
         li v0,1''')
 
+def registers():
+    code('''
+        lbu v0,@r(ZR)
+        sw v0,@RC(sp)
+        lbu A,@a(ZR)
+        lbu F,@f(ZR)
+        lhu BC,@c(ZR)
+        lhu DE,@e(ZR)
+        lhu HL,@l(ZR)
+        lhu SP,@sp(ZR)
+        lhu PC,@pc(ZR)
+        lhu WZ,@wz(ZR)
+        addu PC,PC,@PB
+        lbu QV,@q(ZR)
+        move T,TAB
+        lbu at,@halted(ZR)                      # anything special?  Halted, NMI, a prefix, a Q that no program leaves
+        lhu v0,@nmi(ZR)
+        xor v1,QV,F
+        movz v1,zero,QV
+        or at,at,v0
+        or at,at,v1
+        lhu v0,@ei(ZR)                          # with ldair: behind EI, LD A,I or LD A,R
+        or at,at,v0
+        bnez at,special
+        li LW,0x1fff''')
+
 def entry():
     raw('\t.globl z80_mips\n\t.ent z80_mips\n\t.type z80_mips,@function')
     code('''
@@ -1742,30 +1769,9 @@ def entry():
         sw gp,@S_GP(sp)
         sw a0,@TARGET(sp)
         lw at,%got(z80_fast)(gp)
-        sw at,@FASTP(sp)
-        lbu v0,@r(ZR)
-        sw v0,@RC(sp)
-        lbu A,@a(ZR)
-        lbu F,@f(ZR)
-        lhu BC,@c(ZR)
-        lhu DE,@e(ZR)
-        lhu HL,@l(ZR)
-        lhu SP,@sp(ZR)
-        lhu PC,@pc(ZR)
-        lhu WZ,@wz(ZR)
-        addu PC,PC,ZR
-        lbu QV,@q(ZR)
-        move T,TAB
-        lbu at,@halted(ZR)                      # anything special?  Halted, NMI, a prefix, a Q that no program leaves
-        lhu v0,@nmi(ZR)
-        xor v1,QV,F
-        movz v1,zero,QV
-        or at,at,v0
-        or at,at,v1
-        lhu v0,@ei(ZR)                          # with ldair: behind EI, LD A,I or LD A,R
-        or at,at,v0
-        bnez at,special
-        li LW,0x1fff
+        sw at,@FASTP(sp)''')
+    registers()
+    code('''
         begins:
         move CLK,zero
         lw a0,@CLOCK(ZR)
@@ -1775,7 +1781,9 @@ def entry():
         sw a0,@FMU(sp)''')
     raw('\t.end z80_mips')
 
-def probe():
+def probe(arm, known):
+    """arm: what else has to be done when a look begins.  known: behind it, a0 is the clock, and a1 has to be for how
+    long nothing else happens; t0: 0 if the loop has asked a chip for its status"""
     snap = [('PC', 'P_PC'), ('A', 'P_A'), ('F', 'P_F'), ('QV', 'P_Q'), ('BC', 'P_BC'), ('DE', 'P_DE'), ('HL', 'P_HL'),
             ('SP', 'P_SP'), ('CLK', 'P_CLK')]
     # each with its neighbours; md.z80.wz stands still, i is meant
@@ -1789,16 +1797,11 @@ def probe():
         b plan3
         move LW,zero
         probe_arm:                              # behind plan: CLK gets so large that each instruction comes to "probe"
-        lw v0,@FMB(sp)                          # if the FM chip is busy: until when is all the same?
-        lw v1,@FMU(sp)
-        subu v0,a0,v0
-        slt v0,v0,zero
-        movn v1,a0,v0
-        sw v1,@FMU(sp)
+        ''' + arm + '''
         lui at,@FAR16
         addu CLK,CLK,at
         lw v0,@BASE(sp)
-        sw zero,@WIN(sp)
+        nowindow
         lui at,@FARB16
         subu v0,v0,at
         sw v0,@BASE(sp)
@@ -1888,23 +1891,7 @@ def probe():
         bal cancel
         nop
         now a0,v0
-        lw v0,@TARGET(sp)
-        lbu at,@INT(ZR)
-        beqz at,1f
-        subu a1,v0,a0                           # a1: how long nothing else happens
-        lw v0,@INT_END(ZR)
-        subu v0,v0,a0
-        addiu v0,v0,-@LINE
-        slt at,v0,a1
-        movn a1,v0,at
-        1:
-        bnez t0,2f
-        lw v0,@FMU(sp)
-        subu v0,v0,a0
-        addiu v0,v0,-1                          # a read at that clock itself has the new status
-        slt at,v0,a1
-        movn a1,v0,at
-        2:
+        ''' + known + '''
         blez a1,harvest
         srl v0,a3,10
         sll v1,v0,4
@@ -1948,6 +1935,32 @@ def probe():
         jr ra
         sw at,@WAIT(t1)''')
 
+PROBE_ARM = '''
+        lw v0,@FMB(sp)                          # if the FM chip is busy: until when is all the same?
+        lw v1,@FMU(sp)
+        subu v0,a0,v0
+        slt v0,v0,zero
+        movn v1,a0,v0
+        sw v1,@FMU(sp)'''
+PROBE_KNOWN = '''
+        lw v0,@TARGET(sp)
+        lbu at,@INT(ZR)
+        beqz at,1f
+        subu a1,v0,a0
+        lw v0,@INT_END(ZR)
+        subu v0,v0,a0
+        addiu v0,v0,-@LINE
+        slt at,v0,a1
+        movn a1,v0,at
+        1:
+        bnez t0,2f
+        lw v0,@FMU(sp)
+        subu v0,v0,a0
+        addiu v0,v0,-1                          # a read at that clock itself has the new status
+        slt at,v0,a1
+        movn a1,v0,at
+        2:'''
+
 # ---------------------------------------------------------------- all together
 
 def table(name, ops, size, at, first=0):
@@ -1971,6 +1984,27 @@ def numbers():
     for i in range(0, len(both), 16):
         raw('\t.byte ' + ','.join(map(str, both[i:i + 16])))
 
+def write(name, by):
+    """the first lines of the file, and all handlers; then it goes on with what they share"""
+    raw('/* SPDX-License-Identifier: MIT')
+    raw(' * made by %s.py, which says how it works.  No source of an emulator was read for it. */' % by)
+    for n, r, what in REGS:
+        raw('#define %s $%d%s' % (n, r, '\t/* %s */' % what if what else ''))
+    raw('\t.set noreorder\n\t.set noat\n\t.set nomips16\n\t.section .text.%s,"ax",@progbits' % name)
+    raw('\t.p2align 9\t/* "ldx" looks at bits 7 and 8 of the address of a handler */\nz80_table:')
+    table('without a prefix', make_main(), 8, 0)
+    table('CB', make_cb(), 4, CB)
+    table('DD, FD', make_dd(), 4, DD)
+    table('ED', make_ed(), 4, ED, 0x40)
+    numbers()
+    shared()
+def finish(name):
+    if counting:
+        raw('\t.comm %s_counts,%d,4\n\t.section .rodata' % (name, 4 * len(places)))
+        raw('\t.globl %s_count_names\n%s_count_names:' % (name, name))
+        raw('\n'.join('\t.asciz "%s"' % n for n in places) + '\n\t.byte 0')
+    print('\n'.join(out))
+
 def main(header):
     with open(header, 'w') as f:
         f.write('/* made by z80_mips.py: numbers of z80_mips.S that z80_mips.h checks and uses */\n')
@@ -1985,29 +2019,14 @@ def main(header):
         f.write('_Static_assert(offsetof(md_t, zram) == %d, "z80_mips.py");\n' % ZRAM)
         for n, o in CART.items():
             f.write('_Static_assert(offsetof(cart_t, %s) == %d, "z80_mips.py");\n' % (n.lower(), o))
-    raw('/* SPDX-License-Identifier: MIT')
-    raw(' * made by z80_mips.py, which says how it works.  No source of an emulator was read for it. */')
-    for n, r, what in REGS:
-        raw('#define %s $%d%s' % (n, r, '\t/* %s */' % what if what else ''))
-    raw('\t.set noreorder\n\t.set noat\n\t.set nomips16\n\t.section .text.z80_mips,"ax",@progbits')
-    raw('\t.p2align 9\t/* "ldx" looks at bits 7 and 8 of the address of a handler */\nz80_table:')
-    table('without a prefix', make_main(), 8, 0)
-    table('CB', make_cb(), 4, CB)
-    table('DD, FD', make_dd(), 4, DD)
-    table('ED', make_ed(), 4, ED, 0x40)
-    numbers()
-    shared()
+    write('z80_mips', 'z80_mips')
     genesis()
-    planner()
-    probe()
+    piece_over(), plan(), piece_begins(), plan2(), back()
+    probe(PROBE_ARM, PROBE_KNOWN)
     entry()
-    rare()
+    rare(), far_jumps(), rare2(), block(), far_bits(), far_memory()
     corners()
-    if counting:
-        raw('\t.comm z80_counts,%d,4\n\t.section .rodata' % (4 * len(places)))
-        raw('\t.globl z80_count_names\nz80_count_names:')
-        raw('\n'.join('\t.asciz "%s"' % n for n in places) + '\n\t.byte 0')
-    print('\n'.join(out))
+    finish('z80')
 
 if __name__ == '__main__':
     main(sys.argv[1])

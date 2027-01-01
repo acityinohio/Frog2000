@@ -4,6 +4,8 @@
 # test/mutants.sh [PART [WORD]]: small mistakes in a copy of the source; the test of the part must find each of them.
 # The mistakes stand in test/PART_mutants.txt.  PART: m68k, z80, fm, psg, vdp, picture, machine, cart or sms; all of them if
 # it is not given.  WORD: only mistakes with this in their name.  Those in libretro.c (cart) need libretro.h: see run.sh.
+# The fast parts have their own: painter_mutants.sh, painter4_mutants.sh, sound_fast_mutants.sh, z80_mips_mutants.sh and
+# z80_small_mutants.sh.
 #
 # The mistakes in the two processors that only the lists of SingleStepTests can find need the lists as test/run.sh converts
 # them: M68000=DIR, X680X0=DIR and Z80=DIR.  Without them those are counted as "need the lists", not as found.
@@ -19,9 +21,13 @@ d=$T/$part-$name; mkdir -p "$d/test"
 cp "$HERE"/*.c "$HERE"/*.h "$d"; cp "$HERE/test/$part"*.[ch] "$d/test"
 sed -i "$change" "$d/$file"
 if cmp -s "$d/$file" "$HERE/$file"; then echo "$part $name: THE MISTAKE WAS NOT MADE"; rm -r "$d"; exit; fi
-if ! $CC -std=gnu11 -O1 -w -I"$d" -I"$LRINC" -o "$d/t" "$d/test/$part.c" -lm 2> /dev/null; then echo "$part $name: DOES NOT BUILD"; rm -r "$d"; exit; fi
 arg=""; [ "$part" != picture ] || arg=20000
-if ! timeout 120 "$d/t" $arg > /dev/null 2>&1; then echo "$part $name: found"; rm -r "$d"; exit; fi
+ways=-DPLAIN=1; [ "$part" != sms ] || ways="-DPLAIN=1 -DSIMPLE_PICTURE"		# with painter4.c and with picture4.c
+for way in $ways; do
+	if ! $CC -std=gnu11 -O1 -w $way -I"$d" -I"$LRINC" -o "$d/t" "$d/test/$part.c" -lm 2> /dev/null; then
+		echo "$part $name: DOES NOT BUILD"; rm -r "$d"; exit; fi
+	if ! timeout 120 "$d/t" $arg > /dev/null 2>&1; then echo "$part $name: found"; rm -r "$d"; exit; fi
+done
 case $part in m68k) lists="${M68000:-} ${X680X0:-}" ;; z80) lists=${Z80:-} ;; *) lists="" ;; esac
 if [ -n "${lists# }" ]; then
 	# shellcheck disable=SC2086
