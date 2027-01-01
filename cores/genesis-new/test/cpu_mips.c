@@ -12,9 +12,15 @@
  *   loops [N [SEED]]               loops by themselves, those that wait and others, from random moments on
  *   programs [N [SEED [FIRST]]]    random programs with loops, waiting for a flag or a chip, interrupts, DMA, both
  *                                  processors, programs in the work memory that change themselves; whole pictures
+ *   soups [N [SEED [FIRST]]]       cartridge, work memory and vectors full of operation words by chance, and before each
+ *                                  picture all that a state can hold becomes something else here and there
+ *   edges [N [SEED]]               short programs that write to the registers of the picture chip, begun some clocks
+ *                                  beside the start of a line where something happens
  *   lists FILE...                  lists of SingleStepTests, as test/m68k.py makes them, as far as this machine has
  *                                  memory at the addresses
- *   game FILE [STATE [PICTURES]]   a cartridge, from power on or from a state of the player
+ *   game FILE [STATE [PICTURES [SEED]]]
+ *                                  a cartridge, from power on or from a state of the player ("-": power on).  With SEED
+ *                                  the state is changed before each picture, as in the soups
  *
  * It returns 1 when something is different, or when one of the ways that the test counts (CPU_SEEN) was never taken.  A
  * part that is not over in two minutes never ends: alarm().
@@ -86,6 +92,7 @@ void side_settle(void)
 void side_new(void)
 {
 	dmas = 0;
+	later.n = 0;
 }
 /* what genesis_frame() does when the picture is over */
 void side_over(void)
@@ -282,10 +289,12 @@ static void case_new(unsigned op)
 {
 	m68k_t *c = &md.cpu;
 	uint32_t a;
-	int in_ram = once_in(2);
+	const int at_low_end = (op & 0xf0f8) == 0x50c8 && once_in(4), in_ram = at_low_end || once_in(2);
 
 	a = in_ram ? 0xe00000 + below(0x200000) : once_in(8) ? 0x200000 + below(0x100000) : 0x200 +
 	below(cart.plain - 0x300);
+	if (at_low_end)
+		a = 0xe00000 + below(12);
 	if (once_in(16) && !in_ram)
 		a = cart.plain - 600 + below(700);
 	a &= ~1u;
@@ -307,6 +316,10 @@ static void case_new(unsigned op)
 		words[1] = 0xfffe;
 		if (once_in(2))
 			c->d[op & 7] = (c->d[op & 7] & 0xffff0000) | below(8);
+	}
+	if (at_low_end) {				/* and to what is before the work memory */
+		words[1] = (uint16_t)(0 - 2 * many(8, 16));
+		c->d[op & 7] = (c->d[op & 7] & 0xffff0000) | below(2);
 	}
 	if ((op & 0xb130) == 0x9100 && once_in(2))	/* ADDX, SUBX: all depends on X */
 		c->d[op >> 9 & 7] = (op & 0x4000 ? ~c->d[op & 7] : c->d[op & 7]) + below(3) - 1;
@@ -654,16 +667,116 @@ static uint8_t *load(const char *name, size_t *size)
 	fclose(f);
 	return p;
 }
-static int test_game(const char *name, const char *state, unsigned pictures)
+/* an address with a program, or with something else */
+static uint32_t somewhere(void) { return once_in(8) ? 0xff0000 + 2 * below(0x8000) : 2 * below((cart.plain - 16) / 2); }
+static void goes_on(uint32_t pc)
+{
+	md.cpu.pc = pc;
+	md.cpu.next[0] = md_word(pc & 0xfffffe);
+	md.cpu.next[1] = md_word((pc + 2) & 0xfffffe);
+}
+/* another clock: all that is one moves with it */
+static void clock_is(uint32_t clock)
+{
+	uint32_t *const all[] = { &md.z80_clock, &md.sound_clock, &md.psg_clock, &md.z80_int_end, &md.bus_end,
+				  &md.vdp.line_at, &md.vdp.next, &md.vdp.busy, &md.vdp.ahead_at, &md.vdp.fifo_next,
+				  &md.vdp.switched_at, &md.fm.busy, &md.pad[0].since, &md.pad[1].since,
+				  &md.pad[2].since, &md.clock };
+	const uint32_t by = clock - md.clock;
+
+	for (unsigned i = 0; i < sizeof(all) / sizeof(*all); i++)
+		*all[i] += by;
+}
+/* LD A,93 and so on, a DMA with a counter behind it; the window read; the FM status read; the window written; a bank
+ * written again and again */
+static const char *const z80_work[] = {
+	"\x3e\x93\x32\x04\x7f\x3e\x41\x32\x04\x7f\x3e\x80\x32\x04\x7f\x10\xfe\x18\xed",
+	"\x21\x00\x80\x7e\x32\x00\x1f\x23\xcb\xfc\x18\xf7\0\0\0\0\0\0\0",
+	"\x3a\x04\x7f\x32\x00\x1f\x18\xf8\0\0\0\0\0\0\0\0\0\0\0",
+	"\x21\x00\x90\x34\x2c\x18\xfc\0\0\0\0\0\0\0\0\0\0\0\0",
+	"\x3e\x91\x32\x11\x7f\xc6\x13\x18\xf9\0\0\0\0\0\0\0\0\0\0" };
+/* Something of the state becomes something else, also what no program can bring about, but a state can hold */
+static void shake(void)
+{
+	m68k_t *c = &md.cpu;
+	uint8_t *reg = md.vdp.reg;
+
+	if (once_in(3))
+		reg[0] ^= 0x10;				/* the interrupts */
+	if (once_in(4))
+		reg[1] ^= 0x20;
+	if (once_in(8))
+		reg[1] ^= 1 << many(3, 6);		/* 240 lines, DMA, the picture */
+	if (once_in(3))
+		reg[10] = (uint8_t)(once_in(2) ? below(6) : any());
+	if (once_in(5))
+		reg[12] ^= 0x81;			/* the width */
+	if (once_in(12))
+		reg[12] ^= 6;
+	if (once_in(5))
+		c->sr = (uint16_t)((c->sr & ~0x700) | below(8) << 8);
+	if (once_in(40))
+		c->sr |= 0x8000;
+	if (once_in(40) && c->sr & 0x2000) {		/* a user now */
+		const uint32_t sp = c->a[7];
+
+		c->a[7] = c->other;
+		c->other = sp;
+		c->sr &= 0xdfff;
+	}
+	if (once_in(4))
+		md.stolen = (uint16_t)(once_in(8) ? any() : below(2800));
+	if (once_in(6))
+		md.z80_bank = (uint16_t)(once_in(2) ? 0x1c0 + below(64) : below(512));
+	if (once_in(10)) {
+		const unsigned k = below(sizeof(z80_work) / sizeof(*z80_work));
+
+		memcpy(md.zram, z80_work[k], 19);
+		md.z80.pc = 0;
+		md.z80_reset = md.z80_bus = 0;
+		if (!k) {
+			reg[20] = (uint8_t)below(3);
+			reg[1] |= 0x10;
+			reg[23] &= 0x7f;
+		}
+	}
+	if (once_in(4))
+		for (unsigned k = many(1, 8); k--; )
+			md.ram[below(0x8000)] = (uint16_t)any();
+	if (once_in(6))
+		c->d[below(8)] = number();
+	if (once_in(12))
+		c->a[below(7)] = address(0);
+	if (once_in(50))
+		c->stopped = 1;
+	if (once_in(50))
+		c->busy = M_GROUP1;			/* no processor leaves it so, but a damaged state can have it */
+	if (once_in(20))
+		cart.pal = s_side_cart()->pal = !cart.pal;
+	if (once_in(3))
+		md.pressed[0] = (uint16_t)(any() & 0xfff);
+	if (once_in(40))
+		md.bus_end = md.clock + below(20 * MCLK_LINE);
+	if (once_in(60))
+		md.vdp.frame_done = 1;
+	if (once_in(12))				/* in this picture it goes over 32 bits */
+		clock_is(0u - below(900000));
+	if (once_in(20))
+		goes_on(somewhere() | (once_in(4) ? 0xff000000 : 0));
+	again(&md);
+}
+static int test_game(const char *name, const char *state, unsigned pictures, uint64_t seed)
 {
 	size_t n, i;
 	uint8_t *p = load(name, &n);
+	static md_t start;
+	uint8_t pal;
 
 	room = aligned_alloc(0x10000, (n + 0x9ffff) & ~0xffffu);
 	if (cart_load(p, (uint32_t)n, room, GENESIS) || s_cart_load(p, (uint32_t)n, room, GENESIS))
 		return 2;
 	power();
-	if (state) {
+	if (state && strcmp(state, "-")) {
 		p = load(state, &n);
 		for (i = 0; i < n && memcmp(p + i, "FRMD", 4); i++)
 			;
@@ -672,15 +785,25 @@ static int test_game(const char *name, const char *state, unsigned pictures)
 		memcpy(&md, p + i + 16,
 		       sizeof(md) - SRAM_MOST +
 		       (n - i - 16 > sizeof(md) ? SRAM_MOST : n - i - 16 - sizeof(md) + SRAM_MOST));
-		equal();
-		vdp_loaded();
-		s_vdp_loaded();
+		again(&md);
 	}
-	for (unsigned k = 0; k < pictures; k++)
-		if (picture(0)) {
+	start = md;
+	pal = cart.pal;
+	chance = seed * 0x9e3779b97f4a7c15u | 1;
+	for (unsigned k = 0; k < pictures; k++) {
+		alarm(120);
+		if (seed && once_in(8)) {		/* before the game is lost for good */
+			cart.pal = s_side_cart()->pal = pal;
+			again(&start);
+		}
+		if (seed && !once_in(3))
+			shake();
+		md_blind = s_md_blind = seed && once_in(3);
+		if (picture(seed && once_in(12))) {
 			printf("in picture %u\n", k);
 			return 1;
 		}
+	}
 	printf("%u pictures: all the same\n", pictures);
 	return 0;
 }
@@ -1755,6 +1878,199 @@ static int test_programs(unsigned programs, uint64_t seed, unsigned first)
 	return seen_all();
 }
 
+/* operation words by chance, everywhere.  Most of them exist, and the vectors lead to them too, some to odd addresses */
+static uint16_t some_word(void)
+{
+	uint16_t op = (uint16_t)any();
+
+	while (!once_in(4) && !exists[op])
+		op = (uint16_t)any();
+	return op;
+}
+static int test_soups(unsigned soups, uint64_t seed, unsigned first)
+{
+	unsigned long pictures = 0;
+	m68k_t *c = &md.cpu;
+
+	for (unsigned k = first; k < first + soups; k++) {
+		if (k == first || k % 32 == 0) {
+			chance = (seed * 0x9e3779b97f4a7c15u + k / 32) | 1;
+			cartridge((int)(k / 32 % BOARDS));
+			if (k == first)
+				find_words();
+			chance = (seed * 0x9e3779b97f4a7c15u + k / 32) | 1;
+			for (uint32_t a = 0x200; a < cart.size; a += 2)
+				put(a, some_word());
+		}
+		chance = (seed * 0xd1342543de82ef95u + k * 0x9e3779b97f4a7c15u) | 1;
+		for (unsigned i = 0; i < 8; i++)
+			any();
+		for (unsigned i = 2; i < 64; i++)
+			put32(4 * i, somewhere() | once_in(20) | (once_in(4) ? any() << 24 : 0));
+		cart.pal = s_side_cart()->pal = (uint8_t)once_in(4);
+		power();
+		for (unsigned i = 0; i < 0x8000; i++)
+			md.ram[i] = some_word();
+		for (unsigned i = 0; i < 0x2000; i++)
+			md.zram[i] = (uint8_t)any();
+		md.z80_reset = md.z80_bus = 0;
+		md.vdp.reg[0] = 0x14;
+		md.vdp.reg[1] = 0x74;
+		for (unsigned i = many(2, 12); i--; pictures++) {
+			alarm(120);
+			for (unsigned r = 0; r < 8; r++) {
+				if (once_in(2))
+					c->d[r] = number();
+				if (once_in(2))
+					c->a[r] = address(0);
+			}
+			if (!once_in(8))
+				c->a[7] = 0xff0000 + 2 * below(0x8000);
+			if (!once_in(8))
+				c->other = 0xff0000 + 2 * below(0x8000);
+			if (!once_in(4))
+				c->sr = (uint16_t)((any() & 0x71f) | 0x2000);
+			c->halted = c->stopped = c->busy = 0;
+			goes_on(somewhere() | (once_in(4) ? 0xff000000 : 0));
+			shake();
+			md_blind = s_md_blind = !once_in(3);
+			if (picture(once_in(12))) {
+				printf("soup %u of seed %llu, %u pictures before its end\n", k, (unsigned long long)seed, i);
+				return 1;
+			}
+		}
+	}
+	printf("%lu pictures of %u soups: all the same\n", pictures, soups);
+	return 0;
+}
+
+/* what a program does to the picture chip where a line begins */
+static void edge_program(void)
+{
+	lea(4, CONTROL);
+	lea(5, DATA);
+	for (unsigned i = many(1, 14); i--; )
+		switch (below(13)) {
+		case 0: set(0, 4 | (once_in(2) ? 0x10 : 0)); break;
+		case 1: set(1, 0x44 | (once_in(2) ? 0x20 : 0) | (once_in(3) ? 8 : 0)); break;
+		case 2: set(10, below(4)); break;
+		case 3: case 4: case 5: set(12, once_in(2) ? 0x81 : 0); break;
+		case 6: words2(0x46fc, 0x2000 | below(8) << 8 | below(32)); break;
+		case 7: word_long(0x203c, below(12)), words2(0x51c8, (uint32_t)-2); break;
+		case 8: words3(0x3039, 0xc0, once_in(2) ? 4 : 8); break;
+		case 9: words2(0x4a78, FLAG), jump_to(EQ, code - 4); break;
+		case 10: words3(0x082c, 3, 1), jump_to(once_in(2) ? EQ : NE, code - 6); break;
+		case 11: some(); break;
+		default:
+			for (unsigned j = many(1, 20); j--; )
+				word(0x4e71);
+		}
+}
+void s_vdp_to(uint32_t clock);
+static int test_edges(unsigned n, uint64_t seed)
+{
+	unsigned long turns = 0;
+	uint32_t top = 0;
+
+	md_blind = s_md_blind = calm = 1;
+	for (unsigned k = 0; k < n; k++) {
+		const int z80_dma = k / 256 % 3 == 2;
+		m68k_t *c = &md.cpu;
+		vdp_t *v = &md.vdp;
+		uint32_t line_at, s_line_at, end, t;
+		unsigned line, last;
+
+		alarm(120);
+		if (k % 256 == 0) {
+			chance = (seed * 0x9e3779b97f4a7c15u + k) | 1;
+			cartridge((int)((k / 256 + seed) % BOARDS));
+			if (!k)
+				find_words();
+			cart.pal = s_side_cart()->pal = (uint8_t)once_in(4);
+			inside = 0;
+			code = 0x400;
+			handlers();
+			top = code;
+			power();
+			for (unsigned i = 0; i < 0x6000; i++)
+				md.ram[i] = (uint16_t)any();
+			md.z80_reset = md.z80_bus = 0;
+			if (z80_dma) {
+				memcpy(md.zram, DMA_IN_TIME, sizeof(DMA_IN_TIME));
+				md.zram[0x38] = 0xfb;
+				md.zram[0x39] = 0xc9;
+			}
+		}
+		code = top;
+		edge_program();
+		end = code;
+		word(0x60fe);
+		for (unsigned i = 0; i < 8; i++) {
+			c->d[i] = number();
+			c->a[i] = 0xff0000 + 2 * below(0x5000);
+		}
+		c->a[7] = STACK;
+		c->sr = (uint16_t)(0x2000 | (once_in(3) ? 0x700 : below(8) << 8) | below(32));
+		goes_on(top);
+		c->stopped = c->halted = c->trace = 0;
+		md.ram[FLAG >> 1] = md.ram[NEXT_BLOCK >> 1] = 0;
+		md.ram[(NEXT_BLOCK >> 1) + 1] = (uint16_t)end;
+		v->reg[0] = (uint8_t)(4 | (once_in(2) ? 0x10 : 0));
+		v->reg[1] = (uint8_t)(0x44 | (once_in(3) ? 0 : 0x20) | (once_in(3) ? 8 : 0) | (z80_dma ? 0x10 : 0));
+		v->reg[10] = (uint8_t)(once_in(2) ? below(4) : any());
+		v->reg[12] = once_in(2) ? 0x81 : 0;
+		v->reg[19] |= 1;
+		v->reg[20] = 0;
+		v->hint = once_in(4);
+		v->vint = once_in(4);
+		v->lines = once_in(4) ? 240 : 224;
+		v->lines_left = (uint8_t)below(once_in(2) ? 4 : 256);
+		v->frame_done = 0;
+		md.stolen = (uint16_t)(once_in(2) ? 0 : below(3300));
+		/* the last line of the picture, the one below it, the last one of all, or any */
+		last = cart.pal ? 312 : 261;
+		line = below(5) < 3 ? v->lines - 1u : once_in(2) ? v->lines : once_in(2) ? last : below(last + 1);
+		v->line = (uint16_t)(line ? line - 1 : last);
+		v->line_at = md.clock - 3000;
+		v->next = v->line_at + MCLK_LINE;
+		v->event = 0;				/* a line begins */
+		again(&md);
+		md.clock = sm.clock = v->next +
+				      (once_in(6) ? below(MCLK_LINE) : once_in(2) ? 400 + below(700) : below(120));
+		vdp_to(md.clock);
+		s_vdp_to(sm.clock);
+		v->frame_done = sm.vdp.frame_done = 0;
+		md.z80_clock = sm.z80_clock = md.clock;
+		cpu_begin();
+		line_at = s_line_at = v->line_at;
+		for (t = 0; t < 60 && c->pc != end && !c->halted && !v->frame_done; t++) {
+			const m68k_t was = *c;
+			const uint32_t clock = md.clock;
+
+			most = once_in(4) ? many(1, 3000) : 0;
+			if (!turn(&line_at, &s_line_at, 1)) {
+				differ(0);
+				printf("edge %u of seed %llu, line %u, turn %u, %u clocks\n", k, (unsigned long long)seed,
+				       line, t, most);
+				show("before", &was, clock);
+				show("is", &md.cpu, md.clock);
+				show("simple", &sm.cpu, sm.clock);
+				show_program(was.pc);
+				return 1;
+			}
+		}
+		side_over();
+		s_side_over();
+		turns += t;
+		if (differ(0)) {
+			printf("edge %u of seed %llu, at its end\n", k, (unsigned long long)seed);
+			return 1;
+		}
+	}
+	printf("%u edges in %lu turns: all the same\n", n, turns);
+	return 0;
+}
+
 int main(int n, char **arg)
 {
 	const char *what = n > 1 ? arg[1] : "words";
@@ -1767,10 +2083,16 @@ int main(int n, char **arg)
 				     n > 4 ? (unsigned)atoi(arg[4]) : 0);
 	if (!strcmp(what, "loops"))
 		return test_loops(n > 2 ? (unsigned)atoi(arg[2]) : 4096, n > 3 ? strtoull(arg[3], NULL, 0) : 1);
+	if (!strcmp(what, "soups"))
+		return test_soups(n > 2 ? (unsigned)atoi(arg[2]) : 320, n > 3 ? strtoull(arg[3], NULL, 0) : 1,
+				  n > 4 ? (unsigned)atoi(arg[4]) : 0);
+	if (!strcmp(what, "edges"))
+		return test_edges(n > 2 ? (unsigned)atoi(arg[2]) : 4096, n > 3 ? strtoull(arg[3], NULL, 0) : 1);
 	if (!strcmp(what, "lists"))
 		return test_lists(arg + 2, n - 2);
 	if (!strcmp(what, "game") && n > 2)
-		return test_game(arg[2], n > 3 ? arg[3] : NULL, n > 4 ? (unsigned)atoi(arg[4]) : 60);
+		return test_game(arg[2], n > 3 ? arg[3] : NULL, n > 4 ? (unsigned)atoi(arg[4]) : 60,
+				 n > 5 ? strtoull(arg[5], NULL, 0) : 0);
 	return 2;
 }
 #endif

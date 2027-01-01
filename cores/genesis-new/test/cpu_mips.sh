@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 #
 # test/cpu_mips.sh [M68000 [680X0]]   the fast 68000 beside the simple one (test/cpu_mips.c says how): the operation
-#                                     words, loops, random programs, and the lists of SingleStepTests if their folders
-#                                     are given as for test/run.sh.  Some minutes
+#                                     words, loops, random programs, the edges of lines, words by chance everywhere
+#                                     ("soups"), and the lists of SingleStepTests if their folders are given as for
+#                                     test/run.sh.  Some minutes
 # test/cpu_mips.sh mutants [WORD]     small mistakes in a copy of the fast one (test/cpu_mips_mutants.txt, or those of
 #                                     them with WORD in the name): the test must find each.  Half an hour
 # test/cpu_mips.sh build OUT [DIR]    only builds the test as the program OUT, with the fast one of DIR
@@ -53,7 +54,8 @@ one)					# NAME FILE SED-COMMAND: from below
 	case $3 in cpu_mips*) ;; *) one "$d/o/$(basename "$3" .c).o" "$d/$3" ;; esac
 	if ! fast "$d" "$d/o" "$d/t" > "$d/log" 2>&1; then echo "$2: DOES NOT BUILD"; exit; fi
 	how="NOT FOUND" n=0
-	for what in "words 1024 1" "loops 4096 1" "programs 160 1" "words 4096 2" "loops 8192 2" "programs 320 2"; do
+	for what in "words 1024 1" "loops 4096 1" "programs 160 1" "edges 2048 1" "soups 160 1" "words 4096 2" \
+		    "loops 8192 2" "programs 320 2"; do
 		# shellcheck disable=SC2086
 		sh "$0" run "$d/t" $what > "$d/log" 2>&1 || { n=$?; how="found, $what"; break; }
 	done
@@ -79,6 +81,8 @@ bad=0 s=${SEED:-1} log=$T/log
 	for i in 0 1 2 3; do echo "words 1024 $((s + i))"; done
 	for i in 0 1 2 3; do echo "loops 8192 $((s + i))"; done
 	for i in 0 1 2 3 4 5 6 7; do echo "programs 160 $((s + i))"; done
+	for i in 0 1 2 3; do echo "edges 4096 $((s + i))"; done
+	for i in 0 1 2 3; do echo "soups 320 $((s + i))"; done
 	if [ -n "${1:-}" ]; then
 		mkdir "$T/m68000"; python3 "$HERE/test/m68k.py" "$1" "$T/m68000" > /dev/null
 		find "$T/m68000" -type f | sort | xargs -n 16 echo lists

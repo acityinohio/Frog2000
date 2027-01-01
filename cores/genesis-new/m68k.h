@@ -18,6 +18,8 @@
  * - An interrupt takes 44 clocks: from general knowledge, needs a source (table 8-14 again).  The low half of the PC
  *   goes to the stack before the acknowledge cycle (UM figure 5-11).  Where the idle clocks lie is not described: 6
  *   before the first write, 4 behind the acknowledge cycle.
+ * - An interrupt whose vector is odd: no manual says which operation word the address error stacks.  Here it is 0, for
+ *   no instruction is in work.
  * - The interrupt level is looked at once, before each instruction.  UM figure 5-11 marks where it is sampled, beside
  *   the last bus cycle of the instruction before; the scan does not show the clock.
  * - DBcc whose counter runs out: no list has it and UM table 8-9 is unreadable.  It takes 14 clocks with 3 reads, the
@@ -49,7 +51,7 @@ typedef struct {
 	uint32_t pc;		/* the instruction that comes next: the address of the word in next[0] */
 	uint16_t sr;
 	uint16_t next[2];	/* prefetch queue; empty while stopped */
-	uint16_t ir;		/* the operation word in work, or the last one: an address error stacks it */
+	uint16_t ir;		/* the operation word in work: an address error stacks it */
 	uint8_t stopped, halted;
 	uint8_t trace;		/* the last instruction began with T set: a trace exception comes next */
 	uint8_t level;		/* the interrupt level at the last look: 7 interrupts when it is new */
@@ -1301,6 +1303,7 @@ static void m68k_step(m68k_t *c)
 	if (level > (c->sr >> 8 & 7) || fresh) {
 		c->busy = M_GROUP1;
 		c->stopped = 0;
+		c->ir = 0;
 		BUS_IDLE(6);
 		m_exception(c, 0, c->pc, level);
 		return;

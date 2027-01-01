@@ -24,6 +24,7 @@ try int-before-a-trace m68k.h 's/^\tif (c->trace) {$/\tif (c->trace \&\& BUS_LEV
 try int-counts-as-an-instruction m68k.h '/BUS_LEVEL();$/,/^}/s/c->busy = M_GROUP1;/;/'
 try int-within-a-refused-instruction m68k.h 's/level > (c->sr >> 8 \& 7) || fresh/(level > (c->sr >> 8 \& 7) || fresh) \&\& c->next[0] != 0x4afc/'
 try int-level-remembered-only-when-taken m68k.h 's/^\tc->level = (uint8_t)level;$/\tif (level)\n&/'
+try int-with-the-operation-word-before-it m68k.h 's/^\t\tc->ir = 0;$/\t\t;/'
 try int-changes-the-carry m68k.h 's/(c->sr \& ~0x700) | level << 8/(c->sr \& ~0x701) | level << 8/'
 try trace-by-the-t-bit-after-the-instruction m68k.h 's/^\tif (c->trace) {$/\tif (c->sr \& M_T) {/'
 try trace-of-what-was-refused m68k.h '/^static void m_refuse/,/^}/s/c->trace = 0;/;/'
