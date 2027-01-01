@@ -153,10 +153,11 @@ static void pass(unsigned clocks)		/* but not over the end of a picture */
 		plain_vdp4_to(plain_md.clock);
 		if (plain_md.vdp.frame_done)
 			break;
-		if (one_in(12)) {			/* far on, over all that comes, but not to the end of a picture */
+		if (one_in(12)) {			/* far on, over all that comes, but not to another picture's end */
 			const vdp_t *v = &plain_md.vdp;
+			const unsigned all = cart.pal ? 313 : 262;
 
-			lines = v->line < v->lines ? v->lines - 1u - v->line : (cart.pal ? 313 : 262) + 190u - v->line;
+			lines = (v->line >= v->lines ? all + 190 : one_in(2) ? v->lines - 1u : all - 1) - v->line;
 			t = (lines - 1) * MCLK_LINE;
 			if (lines && t && t < clocks) {
 				md.clock += t, plain_md.clock += t, clocks -= t;

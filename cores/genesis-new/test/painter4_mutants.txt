@@ -59,8 +59,8 @@ try priority-left-of-the-picture painter4.c '/^static uint32_t hidden/,/^}/s/(c 
 try priority-only-on-the-first-line painter4.c '/^static inline uint32_t is_hidden/,/^}/s/^\t\tany |= high\[y\];/\t\tany = any ? any : high[y];/'
 try priority-only-in-the-column-of-the-sprite painter4.c '/^static inline uint32_t is_hidden/,/^}/s/l = (t->x - 7) >> 3/l = t->x >> 3/'
 try priority-only-in-the-first-column painter4.c '/^static inline uint32_t is_hidden/,/^}/s/r = (t->x + sprites.w - 1) >> 3/r = t->x >> 3/'
-try sprites-of-these-lines-from-another-list painter4.c '/^static __attribute__((noinline)) void scan/,/^}/s/^\tnear.group = 255;/\t;/'
-try sprites-of-these-lines-from-other-lines painter4.c '/^static const item_t \*sprites_of/,/^}/s/^\tif (near.group != group) {/\tif (near.group == 255) {/'
+try sprites-of-these-lines-from-another-list painter4.c '/^static __attribute__((noinline)) void scan/,/^}/s/^\tat_hand.group = 255;/\t;/'
+try sprites-of-these-lines-from-other-lines painter4.c '/^static const item_t \*sprites_of/,/^}/s/^\tif (at_hand.group != group) {/\tif (at_hand.group == 255) {/'
 try sprites-of-these-lines-without-the-last-one painter4.c '/^static const item_t \*sprites_of/,/^}/s/t->y < first + 8/t->y < first + 7/'
 try sprites-of-these-lines-without-those-that-end painter4.c '/^static const item_t \*sprites_of/,/^}/s/t->end > first)/t->end > first + 1)/'
 try sprites-of-these-lines-only-in-the-first-eight painter4.c '/^static const item_t \*sprites_of/,/^}/s/ || (end - 1) >> 3 != group) {/) {/'
@@ -109,7 +109,6 @@ try strips-of-a-turn-that-comes-again painter4.c '/^static void new_picture/,/^}
 try changes-in-the-middle-count-once painter4.c '/^static void take_news/,/^}/s/^\t\tif (first)/\t\tif (first | 1)/'
 try changes-in-the-middle-half-taken-over painter4.c '/^static void new_picture/,/^}/s/^\t\tlast.any_news = last.any_later;/\t\tlast.any_news = last.any_later \& 0xffff;/'
 try change-noted-in-the-wrong-place painter4.c '/^static void take_news/,/^}/s/0x10204080 >> 28/0x10204010 >> 28/'
-try picture-without-the-lines-between painter4.c '/^void painter4_begin/,/^}/s/^\t\tother_colours(1);.*/\t\t;/'
 try picture-seen-from-its-middle-on painter4.c '/^static __attribute__((noinline)) void paint(void)/,/^}/s/else if (FROM_LINE != last.to)/else if (0)/'
 unset NEW BACK COVER
 

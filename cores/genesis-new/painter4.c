@@ -97,7 +97,7 @@ static struct {
 static struct {
 	uint8_t group, n;			/* lines 8 * group and up; 255: of none */
 	item_t item[2 * 64];
-} near;
+} at_hand;
 
 /* a strip that is on the screen */
 typedef struct {
@@ -385,7 +385,7 @@ static __attribute__((noinline)) void scan(void)
 
 	forget();
 	sprites.valid = 1;
-	near.group = 255;
+	at_hand.group = 255;
 	sprites.lines = md.vdp.lines;
 	sprites.any = sprites.n = sprites.met = sprites.met_to = 0;
 	sprites.zoom = reg[1] & 1;
@@ -436,15 +436,15 @@ static const item_t *sprites_of(unsigned from, unsigned end, unsigned *n)
 		*n = sprites.n;
 		return sprites.item;
 	}
-	if (near.group != group) {
-		near.group = (uint8_t)group;
-		near.n = 0;
+	if (at_hand.group != group) {
+		at_hand.group = (uint8_t)group;
+		at_hand.n = 0;
 		for (const item_t *t = sprites.item, *last = t + sprites.n; t < last; t++)
 			if (t->y < first + 8 && t->end > first)
-				near.item[near.n++] = *t;
+				at_hand.item[at_hand.n++] = *t;
 	}
-	*n = near.n;
-	return near.item;
+	*n = at_hand.n;
+	return at_hand.item;
 }
 static inline void look_at_sprites(void)
 {
@@ -1039,8 +1039,6 @@ void painter4_begin(unsigned y)
 		paint();
 	}
 	FROM_LINE = TO = painter4_due.flags_to = (uint16_t)y;
-	if (y)
-		other_colours(1);	/* nobody knows what is there */
 }
 void painter4_finish(void)
 {
@@ -1100,7 +1098,7 @@ void painter4_loaded(void)
 		old_colours[i] = (uint16_t)(md_rgb[0][fixed[i] & 15] + md_rgb[1][fixed[i] >> 4 & 15] +
 					    md_rgb[2][fixed[i] >> 8 & 15]);
 	memcpy(shown, md.vdp.cram, sizeof(shown));
-	new_colours = ~0u;
+	new_colours = ~0u;			/* with them nothing that was shown counts any more */
 	laters = 0;
 	memset(part, 0, sizeof(part));
 	sprites.valid = sprites.marks = 0;
