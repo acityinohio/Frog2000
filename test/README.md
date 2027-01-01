@@ -303,8 +303,8 @@ FROG2000_SKIP_KERNEL_MUTANTS=1 sh test/mutations.sh   # all but the kernel build
 | m46 | the player reads a state in pieces of 128 KiB | s29 read (too long without a look at the buttons) |
 | m47 | the Super NES player linked without the order of its core | layout-gate (the core does not begin at a multiple of 8 KiB) |
 | m48 | one function of that order 32 bytes further on | layout-gate (1 function lies elsewhere) |
-| m50 | the same with the Genesis player | layout-gate (1 name lies elsewhere) |
 | m49 | abcheck: a core's name that only begins like the expected one counts for it | abcheck_test (one name case) |
+| m51 | m48 with the Genesis player | layout-gate (1 name lies elsewhere) |
 | m41 | the sound driver sends 0x84 to DAC byte 2 at every wake, 0 right after it | s18 gm7 (not the recorded writes) |
 | m42 | the sound driver's test set-up "earlier" sets SND0+0x58 bit 16 | s19 equiv (not frog2k-linux's registers) |
 | m43 | launcher waits until its cache is written | s30 (quick taps are lost) |

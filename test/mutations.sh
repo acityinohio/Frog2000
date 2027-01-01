@@ -102,7 +102,7 @@
 #                        core does not begin at a multiple of 8 KiB
 #   m48 order-moved      the last function with a name lies 32 bytes further
 #                        on -> layout-gate.sh: one function elsewhere
-#   m50 order-genesis    the same in the Genesis player, which does not link
+#   m51 order-genesis    the same in the Genesis player, which does not link
 #                        without its order
 # Kernel mutants (os/build.sh --without-patch=NNNN --placeholder: the
 # same sources minus one Frog2000 patch, in their own kernel directories, so
@@ -522,7 +522,7 @@ omut m48-order-moved snes 'NR == FNR { if (/^  \. = frog_order \+ /) at = FNR
 	FNR >= last && /^  \. = frog_order \+ / { $0 = "  . = frog_order + " ($5 + 32) ";" }
 	{ print }' 'FAIL 1 of [0-9]+ functions lie elsewhere'
 # the last function of the core with a name and a place of its own, one line of the cache further on
-omut m50-order-genesis genesis 'NR == FNR { if (/^  \. = frog_order \+ /) at = FNR
+omut m51-order-genesis genesis 'NR == FNR { if (/^  \. = frog_order \+ /) at = FNR
 		else if (at == FNR - 1 && /\(\.text\.[A-Za-z0-9_]+\)$/) last = at
 		next }
 	FNR >= last && /^  \. = frog_order \+ / { $0 = "  . = frog_order + " ($5 + 32) ";" }
