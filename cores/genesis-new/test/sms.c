@@ -972,8 +972,9 @@ static void frames(void)
 		md.vdp.line_at = md.clock - t[i].now;
 		md.vdp.next = md.vdp.line_at + t[i].next;
 		vdp4_loaded();
-		check("a good state, or one line too many, or a time that cannot be", md.vdp.line << 8 | md.vdp.event,
-		      t[i].good ? t[i].line << 8 | t[i].event : 1);
+		check("a good state, or one line too many, or a time that cannot be",
+		      md.vdp.lines << 16 | md.vdp.line << 4 | md.vdp.event,
+		      t[i].lines << 16 | (t[i].good ? t[i].line << 4 | t[i].event : 1));
 	}
 	for (unsigned i = 0; i < 4; i++) {	/* a picture would end after many seconds */
 		*(i == 0 ? &md.vdp.next : i == 1 ? &md.vdp.line_at : &md.clock) += i == 3 ? 3u << 30 : 1u << 30;

@@ -344,7 +344,8 @@ static inline void painter_vram(unsigned at, unsigned n)
 	for (unsigned i = at >> 4; i <= (at + n - 1) >> 4; i++)
 		painter_due.written[i >> 5 & 63] |= 1u << (i & 31);
 }
-/* painter4.c takes the place of picture4.c in the same way.  vdp4.c says what becomes another, before it does */
+/* painter4.c takes the place of picture4.c in the same way.  vdp4.c says what becomes another, before it does.  Nobody
+ * else may write to md_picture: what the last picture showed is not painted again */
 void painter4_register(unsigned r, uint8_t value);
 void painter4_colour(unsigned i, uint16_t value);	/* a word of CRAM */
 void painter4_finish(void);			/* md_picture has all lines so far, and md.vdp.flags, over, hit are right */
