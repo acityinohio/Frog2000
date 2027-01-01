@@ -162,7 +162,7 @@ try another-scroll-of-pairs-not-seen painter.c '/^static unsigned other_state/,/
 try another-vertical-scroll-not-seen painter.c '/^static void compare_down/,/^}/s/if (now->scroll != old->scroll)/if (0)/'
 try another-vertical-scroll-by-line-not-seen painter.c '/^static void compare_down/,/^}/s/if (now->scroll != /if (DOWN.first->scroll != /'
 try vertical-scroll-that-no-longer-varies-not-seen painter.c '/^static void compare_down/,/^}/s/ != old->scroll)/ != downs[p.shown_state].first->scroll)/'
-try shown-before-the-last-picture painter.c '/^static void paint(void)/,/^}/s/^\t\tshown_items = items;$/\t\tshown_items = p.picture \& 1 ? items : shown_items;/'
+try shown-before-the-last-picture painter.c '/^static void paint(void)/,/^}/s/^\t\tshown_items = items;$/\t\tshown_items = p.shown_state ? items : shown_items;/'
 try colours-of-the-game-before painter.c '/^void painter_loaded/,/^}/s/^\tmemset(colours_from, 0, sizeof(colours_from));//'
 try tables-of-the-game-before painter.c '/^void painter_loaded/,/^}/s/^\tp.old_colours = ~0u;$//'
 try patterns-of-the-game-before painter.c '/^void painter_loaded/,/^}/s/^\tp.all_changed = 1;//'

@@ -63,13 +63,13 @@ enum { USED_UP = 1, DARK = 2 };		/* md.vdp.masked */
 /* Something that changed while lines wait, from this line on: up to 16 words behind each other, if of VRAM then in the
  * same 32 bytes.  Who goes back and forth in time swaps them */
 typedef struct {
-	uint8_t line, next;		/* VRAM: next is the next line at which these 32 bytes change, or NEVER */
+	uint8_t line, next;		/* VRAM: next is the line of the next change of these 32 bytes, or NEVER */
 	uint8_t n, early;		/* so many words; VRAM has them already, before their line */
 	uint16_t what, at;		/* the first one, and where its value is in p.word[] */
 } change_t;
 enum { NEVER = 255 };
 #ifndef TURNS
-#define TURNS 0xf0000000u		/* p.turn begins anew after so many, which takes weeks.  The test does not wait */
+#define TURNS 0xf0000000u		/* p.turn begins anew after so many, hours at least.  The test does not wait */
 #endif
 enum { REG = 0x8000, CRAM = 0x8100, VSRAM = 0x8200, NOTHING = 0x8300 };	/* below: a word of VRAM */
 
@@ -158,7 +158,7 @@ static struct {
 	uint8_t looking;		/* planes() only finds out what is needed: early() */
 	uint8_t last_lines;		/* only slow() needs what changes now: changed() hears of it a picture later */
 	uint16_t names_mask;		/* of a name: what chooses the pattern */
-	uint32_t picture, turn;		/* the pictures, and the times that the memories were another, are counted */
+	uint32_t turn;			/* counts the times that the memories were another */
 	uint32_t news, news_planes;	/* as uses[]: patterns that changed since the last picture; names have them */
 	uint32_t valid_turn;		/* since then no pattern that names have became one of another kind */
 	uint32_t planes_turn;		/* as it was after the last picture: what was looked at before is not known */
@@ -191,7 +191,6 @@ static struct {
 	uint32_t other[64];		/* a bit for each pattern that names have and that became one of another kind */
 	uint32_t new_part[64];		/* a bit for each 32 bytes of VRAM that changed.  Both since the last picture */
 	uint8_t wait[0x800];		/* the next line at which these 32 bytes change, or NEVER */
-	uint8_t wait_after[0x800];	/* and the one after it */
 	uint8_t need_from[0x800];	/* early(): the first line that needs these 32 bytes, or NEVER */
 	uint32_t named[64];		/* a bit for each that are names */
 	uint32_t moves[32];		/* and for each 32 names if they or their patterns change */
@@ -1568,15 +1567,6 @@ static inline uint32_t in_order(uint32_t w, unsigned mirrored)
 	w = (w >> 8 & 0x00ff00ff) | (w & 0x00ff00ff) << 8;
 	return (w >> 4 & 0x0f0f0f0f) | (w & 0x0f0f0f0f) << 4;
 }
-/* the same by the name, straight from VRAM: nobody has to know what kind of pattern it is */
-static inline uint32_t row_in_order(unsigned e, unsigned row)
-{
-	const uint16_t *from = &md.vram[p.tall ? (e & 0x3ff) << 5 : (e & 0x7ff) << 4];
-
-	if (e & 0x1000)
-		row = (p.tall ? 15 : 7) - row;
-	return in_order(*(const uint32_t *)(const void *)&from[2 * row], e & 0x800);
-}
 static inline uint32_t look_of(unsigned e) { return (e >> 13 ^ 4) * EACH_DOT; }
 
 static void turn_to(line_t *l, int pair)
@@ -2768,15 +2758,10 @@ static void go_back(void)
 		}
 		part = swap(c, part);
 		p.breaks |= 1;
-		if (y >= TO) {				/* it does not count for these lines */
-			c->next = NEVER;
-			continue;
-		}
-		if (p.wait[k] != y) {
-			p.wait_after[k] = p.wait[k];
+		if (y < TO) {				/* else it does not count for these lines */
+			c->next = p.wait[k];
 			p.wait[k] = (uint8_t)y;
 		}
-		c->next = p.wait_after[k];
 	}
 	DOWN.first = d;
 	p.gone = 0;
@@ -2889,7 +2874,6 @@ static void paint(void)
 		if (p.any_cut)
 			memcpy(p.shown_cut, p.cut, sizeof(p.cut));
 	}
-	p.picture++;
 	p.turn++;
 	if (p.news)
 		memset(p.new_part, 0, sizeof(p.new_part));
