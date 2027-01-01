@@ -24,8 +24,16 @@ static struct small {
 	/* only for C: what map was made from */
 	uint16_t page[6];
 	uint8_t mirrored, ram, there;
+	uint32_t asked;				/* when the status was read last */
 } small __attribute__((aligned(16))) = { .wait = SMALL_WAIT_LEAST };
 SMALL_OFFSETS
+#ifdef FAST_PICTURE				/* the assembly tells the painter itself when it writes to the video memory */
+_Static_assert(offsetof(struct painter4_due, from) == SMALL_FROM && offsetof(struct painter4_due, to) == SMALL_TO &&
+	       offsetof(struct painter4_due, part) == SMALL_PART && SEEN == SMALL_SEEN, "z80_small.py");
+#define small_painter painter4_due
+#else
+static uint32_t small_painter[SMALL_PART / 4 + 128];	/* nobody */
+#endif
 
 int z80_small(uint32_t clock, struct small *);	/* 0: it is there; 1: the next step is for z80_step() */
 
@@ -95,7 +103,9 @@ static unsigned small_in(unsigned port)
 
 	if ((port & 0xc1) == 0x81) {		/* the status: no interrupt waits any more */
 		md.z80_int = 0;
-		small.known = vdp4_quiet();
+		/* who asks again so soon waits for something */
+		small.known = md.clock - small.asked < 100 * MCLK_Z80 ? vdp4_quiet() : md.clock;
+		small.asked = md.clock;
 	} else if ((port & 0xc1) == 0x40) {
 		small.line = md.vdp.line_at + MCLK_LINE;
 		small.line_v = v;
@@ -108,8 +118,11 @@ static unsigned small_out(unsigned port, unsigned v)
 	const unsigned command = (port & 0xc1) == 0x81 && md.vdp.half ? v & 0xff : 0;
 
 	port_write(port & 0xff, (uint8_t)v);
-	if ((port & 0xc0) == 0x80)
+	if ((port & 0xc0) == 0x80) {
 		small.known = md.clock;
+		if (md_past(md.clock, small.draws))
+			small.draws = vdp4_draws();
+	}
 	if (command >> 6 != 2 || !(1u << (command & 15) & (1u << 0 | 1u << 1 | 1u << 10)))
 		return 0;
 	md.z80_int = (uint8_t)vdp4_interrupt();
@@ -154,7 +167,8 @@ static void z80_small_begin(void)
 	small.write16 = (uint32_t)(uintptr_t)f.write16;
 	small.push = (uint32_t)(uintptr_t)f.push;
 	small.memory = (uint32_t)(uintptr_t)md.zram;
-	small.known = small.line = md.clock;
+	small.due = (uint32_t)(uintptr_t)&small_painter;
+	small.known = small.line = small.draws = md.clock;
 	small_look();
 }
 /* behind vdp4_to(md.clock) */

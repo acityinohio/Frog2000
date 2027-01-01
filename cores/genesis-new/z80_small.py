@@ -32,11 +32,14 @@ from z80_mips import code, raw, clk, nn, end, get, K, OFF, MACROS, MCLK, CB, ED,
 
 # ---------------------------------------------------------------- numbers
 
-MD = dict(CLOCK=8320, INT=8342, HALF=8483)         # from md.zram; the rest is as in z80_mips.py
+MD = dict(CLOCK=8320, INT=8342, ADDRESS=8480, KIND=8482, HALF=8483, AHEAD=8492)        # from md.zram; the rest is as in z80_mips.py
 MD.update({n: z.MD[n] for n in z.MD if z.MD[n] >= z.Z and z.MD[n] < z.Z + 38})
 PIECES = 64
+VRAM = -0x10000                 # md.vram from there
+DUE = dict(FROM=0, TO=2, PART=248)      # struct painter4_due of md.h
+SEEN = 4
 # the block of z80_small.h: words
-FAST = ['KNOWN', 'LINE', 'LINE_V', 'IN', 'OUT', 'WRITE', 'WRITE16', 'PUSH', 'MEMORY',
+FAST = ['KNOWN', 'LINE', 'LINE_V', 'DRAWS', 'DUE', 'IN', 'OUT', 'WRITE', 'WRITE16', 'PUSH', 'MEMORY',
         'NEXT', 'WAIT', 'STEPS', 'LEVEL', 'LOGGED',
         'P_PC', 'P_A', 'P_F', 'P_Q', 'P_BC', 'P_DE', 'P_HL', 'P_SP', 'P_WZ', 'P_CLK',
         'P_IX', 'P_BC2', 'P_HL2', 'P_I', 'P_IFF', 'LOG']
@@ -48,7 +51,8 @@ STACK = ['RC', 'BASE', 'END', 'TARGET', 'PFM', 'FASTP',
          'S_TAB', 'S_WZ', 'S_T', 'S_LW', 'S_XP', 'S_A3', 'S_PB', 'S_RA', 'S_RA2', 'S_RA3', 'S_V', 'S_W']
 SO = {n: 16 + 4 * i for i, n in enumerate(STACK)}
 MORE = {n: o for n, o in z.MORE.items() if n not in ('LIMIT', 'LINE', 'BUSY_TIME', 'ZRAM16', 'POLL', 'POLL_TIME')}
-MORE.update(ROUND=K(21, 2), THIRD21=3121)
+MORE.update(ROUND=K(21, 2), THIRD21=3121, PART=DUE['PART'], SEEN=SEEN, VRAM16=VRAM >> 16 & 0xffff,
+            AGAIN=(1 << 22) // (21 * MCLK), IN_A_ROW=(1 << 22) // (16 * MCLK), ROUND16=K(16, 2))
 assert all(x * 3121 >> 16 == x // 21 for x in range(5000))
 
 def settle():
@@ -240,6 +244,48 @@ def small():
         out_next:
         addiu ra,TAB,next_n-z80_table
         port_out:                               # a1 to the port a0; keeps T, a3 and XP
+        andi v1,a0,0xc1
+        addiu v1,v1,-0x80
+        bnez v1,out_c
+        nop
+        # A byte for the video memory, as vdp4.c does it.  Not if a line is to be drawn first, or if the painter has to do
+        # something before: lines wait for it, or what it knows about the sprites is from there
+        now v0,v1
+        lw at,@DRAWS(MP)
+        subu at,v0,at
+        bgez at,out_c
+        lbu v1,@KIND(ZR)
+        addiu v1,v1,-3
+        beqz v1,out_c                           # a colour
+        lhu a2,@ADDRESS(ZR)
+        beqz LW,out_c
+        lui t0,@VRAM16
+        addu t0,t0,ZR
+        andi a2,a2,0x3fff
+        addu t0,t0,a2
+        lbu t1,0(t0)
+        beq t1,a1,1f                            # it is there already
+        lw t1,@DUE(MP)
+        lw v1,0(t1)
+        srl at,v1,16
+        andi v1,v1,0xffff
+        bne at,v1,out_c
+        srl at,a2,5
+        addu t1,t1,at
+        lbu v1,@PART(t1)
+        andi v1,v1,@SEEN
+        bnez v1,out_c
+        nop
+        sb zero,@PART(t1)
+        sb a1,0(t0)
+        1:
+        addiu a2,a2,1
+        andi a2,a2,0x3fff
+        sh a2,@ADDRESS(ZR)
+        sb zero,@HALF(ZR)
+        jr ra
+        sh a1,@AHEAD(ZR)
+        out_c:
         bnez LW,1f
         sw ra,@S_RA2(sp)
         bal cancel
@@ -511,6 +557,11 @@ def blocks():
 
         # ---- OUTI OUTD OTIR OTDR; a0: HL
         outx:
+        andi v1,BC,0xc1
+        addiu v1,v1,-0x80
+        beqz v1,stream
+        andi at,T,0x80
+        outx1:
         rnear a0,x
         lbu a1,0(a2)
         ''' + step + '''
@@ -565,7 +616,133 @@ def blocks():
         andi a0,a0,4
         xori a0,a0,4
         b again
-        xor F,F,a0''')
+        xor F,F,a0
+
+        # OTIR, or OUTI with more of them behind it, for the data port: many bytes for the video memory at once, under the
+        # same conditions as in port_out.  Another one follows here, which sets the flags and WZ.  at: 0 if it goes up
+        stream:
+        bnez at,outx1
+        lbu v1,@KIND(ZR)
+        addiu v1,v1,-3
+        beqz v1,outx1
+        lw t1,@DUE(MP)
+        beqz LW,outx1
+        lw v1,0(t1)
+        srl at,v1,16
+        andi v1,v1,0xffff
+        bne at,v1,outx1
+        sra v1,CLK,10                           # how long?  Up to the end of the piece ...
+        sll t2,v1,4
+        subu t2,v1,t2
+        now v0,v1
+        lw v1,@DRAWS(MP)
+        subu v1,v1,v0                           # ... or until a line is drawn
+        slt at,v1,t2
+        movn t2,v1,at
+        blez t2,outx1
+        andi at,T,0x100
+        bnez at,again_out
+        li v1,@AGAIN
+        # so many more OUTI behind this one.  t2: as many as there is time for
+        li v1,@IN_A_ROW
+        mul t2,t2,v1
+        srl t2,t2,22
+        sltiu at,t2,2
+        bnez at,outx1
+        sll v0,t2,1
+        addu v0,v0,PC
+        move v1,PC
+        1:
+        lbu at,0(v1)
+        lbu t0,1(v1)
+        xori at,at,0xed
+        xori t0,t0,0xa3
+        or at,at,t0
+        bnez at,2f
+        nop
+        addiu v1,v1,2
+        bne v1,v0,1b
+        nop
+        2:
+        subu t2,v1,PC
+        b 3f
+        srl t2,t2,1
+        again_out:
+        mul t2,t2,v1
+        srl t2,t2,22
+        addiu v1,BC,-256
+        srl v1,v1,8
+        andi v1,v1,255                          # so many rounds are left behind this one
+        sltu at,v1,t2
+        movn t2,v1,at
+        3:
+        lhu a2,@ADDRESS(ZR)
+        andi a2,a2,0x3fff
+        li v1,0x4000
+        subu v1,v1,a2
+        sltu at,v1,t2
+        movn t2,v1,at
+        nor v1,HL,zero
+        andi v1,v1,0x3ff                        # bytes behind this one in this KiB
+        sltu at,v1,t2
+        movn t2,v1,at
+        blez t2,outx1
+        move a3,a2
+        rnear HL,x
+        move a0,a2                              # from a0 to t0 as long as a0 is not a1; a3: the address there
+        move a2,a0
+        addu a1,a0,t2
+        lui t0,@VRAM16
+        addu t0,t0,ZR
+        addu t0,t0,a3
+        4:
+        lbu v0,0(a0)
+        lbu v1,0(t0)
+        srl at,a3,5
+        beq v0,v1,6f
+        addu at,at,t1
+        lbu v1,@PART(at)
+        bnez v1,7f
+        nop
+        5:
+        sb v0,0(t0)
+        6:
+        addiu a0,a0,1
+        addiu t0,t0,1
+        bne a0,a1,4b
+        addiu a3,a3,1
+        b 8f
+        nop
+        7:                                      # the painter has it in its own form, or has seen sprites there
+        andi v1,v1,@SEEN
+        bnez v1,8f
+        nop
+        b 5b
+        sb zero,@PART(at)
+        8:
+        subu t2,a0,a2                           # so many were done
+        beqz t2,outx1
+        move a0,HL
+        lbu v0,-1(t0)
+        andi a3,a3,0x3fff
+        sh a3,@ADDRESS(ZR)
+        sh v0,@AHEAD(ZR)
+        sb zero,@HALF(ZR)
+        addu a0,HL,t2
+        move HL,a0
+        sll at,t2,8
+        subu BC,BC,at
+        andi BC,BC,0xffff
+        andi at,T,0x100
+        li v0,@ROUND
+        li v1,@ROUND16
+        movz v0,v1,at
+        mul v0,v0,t2
+        addu CLK,CLK,v0
+        sll v1,t2,1                             # OUTI: PC is behind as many more
+        movn v1,zero,at
+        b outx1
+        addu PC,PC,v1''')
 
 def small_jumps():
     code('''
@@ -762,11 +939,15 @@ def main(header):
         f.write('/* made by z80_small.py: numbers of z80_small.S that z80_small.h checks and uses */\n')
         f.write('enum { SMALL_LOGS = %d, SMALL_WAIT_LEAST = %d };\n' % (z.LOGS, z.WAIT_LEAST))
         f.write('#define SMALL_FIELDS(X) %s\n' % ' '.join('X(%s)' % n.lower() for n in FAST[:-1]))
-        names = dict(CLOCK='clock', INT='z80_int', HALF='vdp.half', f2='z80.af2', a2=None)
+        names = dict(CLOCK='clock', INT='z80_int', ADDRESS='vdp.addr', KIND='vdp.code', HALF='vdp.half',
+                     AHEAD='vdp.ahead', f2='z80.af2', a2=None)
         for n, o in MD.items():
             n = names[n] if n in names else 'z80.' + n
             if n:
                 f.write('_Static_assert(offsetof(md_t, %s) - offsetof(md_t, zram) == %d, "z80_small.py");\n' % (n, o))
+        f.write('_Static_assert(offsetof(md_t, zram) - offsetof(md_t, vram) == %d, "z80_small.py");\n' % -VRAM)
+        f.write('enum { SMALL_FROM = %(FROM)d, SMALL_TO = %(TO)d, SMALL_PART = %(PART)d };\n' % DUE)
+        f.write('#define SMALL_SEEN %d\n' % SEEN)
         f.write('#define SMALL_OFFSETS %s\n' % ' '.join(
             '_Static_assert(offsetof(struct small, %s) == %d, "z80_small.py");' % (n.lower(), FO[n])
             for n in ('LOG', 'MAP', 'CODE')))

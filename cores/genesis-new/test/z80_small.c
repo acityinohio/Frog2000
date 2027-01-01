@@ -6,8 +6,8 @@
  * Both run from the same state up to the same clock, with the real ../sms.c, ../vdp4.c and ../cart.c around them.  Then
  * all of md must be the same: registers, clocks, all memory, the picture chip, the board of the cartridge; and each call
  * to the sound chip with its value and its clock.  The C side asks vdp4_to() behind every instruction, as sms_frame()
- * does without the assembly, so vdp4_stop() and vdp4_quiet() are tried, too.  A line of the picture is a stand-in
- * here that only sets the flags of the sprites, from what is in the video memory.
+ * does without the assembly, so vdp4_stop(), vdp4_quiet() and vdp4_draws() are tried, too.  The painter is a stand-in that
+ * only knows the flags of the sprites, and what it was told about the video memory has to be the same.
  *
  * - instructions: each operation byte behind each prefix, with random registers that often point to where something
  *   ends or begins, on every board, for one to some instructions
@@ -27,6 +27,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#undef FAST_PICTURE
+#define FAST_PICTURE
 #include "../md.h"
 
 /* the cartridge: the real one, or for the lists 48 KiB of plain memory */
@@ -68,7 +70,7 @@ static uint32_t limited_stop(void)
 #undef vdp4_stop
 
 md_t md;
-uint16_t md_picture[LINES_MOST][320], md_width, md_lines, md_rgb[3][16];
+uint16_t md_width, md_lines;
 uint8_t md_blind;
 void (*md_trace)(void);
 
@@ -99,13 +101,74 @@ void sound_psg(uint8_t v, uint32_t now)
 }
 void sound_to(uint32_t clock) { (void)clock; }
 void sound_power(void) {}
-/* few lines have something about sprites */
-void picture4_line(unsigned y)
+/* The painter.  A few lines have something about sprites: that is in VRAM from 3F00 on.  As the real one it keeps what it
+ * found there, and wants to hear of each byte that changes (SEEN) */
+struct painter4_due painter4_due;
+enum { TABLE = 0x3f00 };
+static uint8_t found[LINES_MOST];
+static int kept;
+static void forget(void)
 {
-	const uint8_t v = ((uint8_t *)md.vram)[0x3f00 + (y & 63)];
-
-	md.vdp.flags = !(md.vdp.reg[1] & 0x40) ? 0 : v < 4 ? 0x20 : v < 8 ? 0x40 | (v & 3) : v == 9 ? 0x60 : 0;
+	kept = 0;
+	painter4_due.part[TABLE >> 5] &= (uint8_t)~SEEN;
+	painter4_due.part[(TABLE >> 5) + 1] &= (uint8_t)~SEEN;
 }
+static void look(void)
+{
+	if (kept)
+		return;
+	for (unsigned y = 0; y < LINES_MOST; y++) {
+		const uint8_t v = ((uint8_t *)md.vram)[TABLE + (y & 63)];
+
+		found[y] = v < 4 ? 0x20 : v < 8 ? 0x40 | (v & 3) : v == 9 ? 0x60 : 0;
+	}
+	kept = 1;
+	painter4_due.part[TABLE >> 5] |= SEEN;
+	painter4_due.part[(TABLE >> 5) + 1] |= SEEN;
+}
+void painter4_flags_to(void)
+{
+	vdp_t *v = &md.vdp;
+	unsigned y = painter4_due.flags_to;
+
+	painter4_due.flags_to = painter4_due.to;
+	if (!(v->reg[1] & 0x40))
+		return;
+	look();
+	for (; y < painter4_due.to; y++) {
+		if (y == v->line) {
+			v->flags = found[y];
+			return;
+		}
+		v->hit |= found[y] & 0x20;
+		if (!v->vint && !v->over)
+			v->over = found[y] & 0x5f;
+	}
+}
+unsigned painter4_next(unsigned y)
+{
+	if (!(md.vdp.reg[1] & 0x40))
+		return md.vdp.lines;
+	look();
+	while (y < md.vdp.lines && !found[y])
+		y++;
+	return y;
+}
+void painter4_begin(unsigned y) { painter4_due.from = painter4_due.to = painter4_due.flags_to = (uint16_t)y; }
+void painter4_finish(void)
+{
+	painter4_flags();
+	painter4_due.from = painter4_due.to;
+}
+void painter4_vram_waits(unsigned at)
+{
+	painter4_finish();
+	if (painter4_due.part[at >> 5] & SEEN)
+		forget();
+}
+void painter4_register(unsigned r, uint8_t value) { (void)r, (void)value, painter4_finish(); }
+void painter4_colour(unsigned i, uint16_t value) { (void)i, (void)value, painter4_finish(); }
+void painter4_loaded(void) { forget(), painter4_begin(LINES_MOST + 1); }
 
 /* ---------------------------------------------------------------- both, from the same state */
 
@@ -113,7 +176,7 @@ void picture4_line(unsigned y)
 static const struct { size_t from, size; } part[] = {		/* what the small machines have */
 	{ AT(vram), 0x4000 }, { AT(zram), AT(fm) - AT(zram) }, { AT(sram), 0x8000 }
 };
-typedef struct { uint8_t part[3][0x8000]; } world_t;
+typedef struct { uint8_t part[3][0x8000]; struct painter4_due due; } world_t;
 static world_t before, fast;
 static unsigned long slices, wrong, steps, turns;
 static char doing[200];
@@ -123,11 +186,13 @@ static void keep(world_t *w)
 {
 	for (unsigned i = 0; i < parts(); i++)
 		memcpy(w->part[i], (uint8_t *)&md + part[i].from, part[i].size);
+	w->due = painter4_due;
 }
 static void back(const world_t *w)
 {
 	for (unsigned i = 0; i < parts(); i++)
 		memcpy((uint8_t *)&md + part[i].from, w->part[i], part[i].size);
+	painter4_due = w->due;
 }
 static void late(int which)
 {
@@ -165,6 +230,7 @@ static int slice(uint32_t clocks)
 	turn = start + clocks;
 	md.z80.lastq = 0;
 	md.vdp.frame_done = 0;
+	forget();
 	keep(&before);
 	if (is_flat)
 		memcpy(flat_before, flat, sizeof flat);
@@ -191,6 +257,8 @@ static int slice(uint32_t clocks)
 		pages += *(uint8_t *)(uintptr_t)(small.map[k] + k * 1024 + 77) != bus_read((uint16_t)(k * 1024 + 77), 0);
 	md.z80_int = 0;
 	md.z80.lastq = 0;
+	painter4_flags();
+	forget();
 	keep(&fast);
 	if (is_flat) {
 		memcpy(flat_fast, flat, sizeof flat);
@@ -206,6 +274,8 @@ static int slice(uint32_t clocks)
 	} while (!md_past(md.clock, turn));
 	md.z80_int = 0;
 	md.z80.lastq = 0;
+	painter4_flags();
+	forget();
 	slices++;
 	for (unsigned i = 0; i < parts() && !what; i++)
 		if (memcmp(fast.part[i], (uint8_t *)&md + part[i].from, part[i].size)) {
@@ -213,6 +283,8 @@ static int slice(uint32_t clocks)
 			while (fast.part[i][where] == ((uint8_t *)&md + part[i].from)[where])
 				where++;
 		}
+	if (!what && memcmp(&painter4_due, &fast.due, sizeof painter4_due))
+		what = "what the painter knows";
 	if (!what && is_flat && memcmp(flat, flat_fast, sizeof flat))
 		what = "the plain memory";
 	if (!what && (calls[0] != calls[1] || memcmp(call[0], call[1], (calls[0] < CALLS ? calls[0] : CALLS) * sizeof(call_t))))
@@ -347,7 +419,7 @@ static void chip(void)
 	v->lines_left = (uint8_t)(one_in(2) ? below(4) : rnd());
 	v->hit = one_in(8) ? 0x20 : 0;
 	v->over = one_in(8) ? 0x45 : 0;
-	v->flags = one_in(8) ? 0x20 : 0;
+	v->flags = v->line < v->lines && v->event == AT_START && one_in(8) ? 0x20 : 0;
 	v->reg[0] = (uint8_t)(one_in(2) ? 0x04 | (rnd() & 0x12) : rnd());
 	v->reg[1] = (uint8_t)(one_in(2) ? 0x40 | (rnd() & 0x30) : rnd());
 	v->reg[10] = (uint8_t)(one_in(2) ? below(6) : rnd());
@@ -357,6 +429,10 @@ static void chip(void)
 	v->half = one_in(4);
 	v->ahead = (uint8_t)rnd();
 	v->hv = (uint8_t)rnd();
+	painter4_begin(v->line < v->lines ? v->line : v->lines);	/* lines wait, or not */
+	painter4_due.from = (uint16_t)(one_in(2) && painter4_due.to ? below(painter4_due.to) : painter4_due.to);
+	for (unsigned i = 0; i < 64; i++)
+		painter4_due.part[below(512)] = (uint8_t)below(4);
 }
 static void events(void)
 {

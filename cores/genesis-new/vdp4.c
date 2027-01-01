@@ -126,6 +126,14 @@ uint32_t vdp4_stop(void)
 	edge = v->line_at + (last - v->line) * MCLK_LINE + LEFT_EDGE;
 	return md_past(stop, edge) ? edge : stop;
 }
+uint32_t vdp4_draws(void)
+{
+	const vdp_t *v = &md.vdp;
+
+	if (v->event == AT_LEFT_EDGE)
+		return v->next;
+	return v->line_at + (v->line + 1u < v->lines ? 1 : all_lines() - v->line) * MCLK_LINE + LEFT_EDGE;
+}
 uint32_t vdp4_quiet(void)
 {
 	const vdp_t *v = &md.vdp;
@@ -236,7 +244,7 @@ static void colour(unsigned i, uint16_t v)
 {
 	if (md.vdp.cram[i] == v)
 		return;
-	PICTURE(painter4_colour(i));
+	PICTURE(painter4_colour(i, v));
 	md.vdp.cram[i] = v;
 }
 static void data(uint8_t v)

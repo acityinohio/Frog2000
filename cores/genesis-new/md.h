@@ -275,6 +275,9 @@ uint32_t vdp4_stop(void);
 /* behind vdp4_read(1): until this clock another one reads 1F, and does nothing but set md.vdp.half to 0, if nobody
  * writes */
 uint32_t vdp4_quiet(void);
+/* also behind vdp4_to(md.clock): the clock at which the next line is drawn.  Before it somebody else can write a byte to
+ * the video memory as vdp4_write() does, if it says so as painter4_vram() does */
+uint32_t vdp4_draws(void);
 
 /* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws
  * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
@@ -344,7 +347,7 @@ static inline void painter_vram(unsigned at, unsigned n)
 }
 /* painter4.c takes the place of picture4.c in the same way.  vdp4.c says what becomes another, before it does */
 void painter4_register(unsigned r, uint8_t value);
-void painter4_colour(unsigned i);		/* a word of CRAM */
+void painter4_colour(unsigned i, uint16_t value);	/* a word of CRAM */
 void painter4_finish(void);			/* md_picture has all lines so far, and md.vdp.flags, over, hit are right */
 void painter4_loaded(void);			/* all may be another: power on, or a state was loaded */
 unsigned painter4_next(unsigned y);		/* the first line from y on whose sprites set a flag, or md.vdp.lines */
