@@ -327,7 +327,7 @@ def lim_tool(sc):
     src = os.path.join(LIB, "src")
     subprocess.run(["gcc", "-O1", "-std=c11", "-DFROG_HOST", '-DFROG_SD="%s/sd"' % tmp,
                     '-DFROG_TMP_DIR="%s/tmp"' % tmp, "-I" + os.path.join(LIB, "include"), "-I" + src,
-                    os.path.join(LIB, "test/sndtest.c"), os.path.join(src, "frog_resample.c"),
+                    os.path.join(LIB, "test/sndtest.c"), os.path.join(src, "frog_resample.c"), os.path.join(src, "frog_tone.c"),
                     os.path.join(src, "frog_snd.c"), os.path.join(src, "frog_log.c"),
                     os.path.join(src, "frog_soundpick_clip.c"), os.path.join(src, "frog_tick.c"),
                     "-lm", "-o", exe], check=True)

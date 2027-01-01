@@ -2,7 +2,8 @@
  *
  * render_log.h: why a game was slow, one line in the card's log.
  *
- * A core may count what its renderer did (snes9x2005, patch 0030): the
+ * A core may count what its renderer did (snes9x2005, patch 0030; no core that
+ * is on the card does): the
  * player tells it the length of every frame, and asks for the sums where
  * it writes the session's line anyway, at a pause and at the end.  Nothing is
  * written while a game runs.  The other cores have neither function: no line.

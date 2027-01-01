@@ -61,7 +61,7 @@ def outcome(m, mark):
 
 def body(sc):
     C.need_real_launcher()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     fails = []
     # no title databases, as in s26: the launcher's first identity cache must
     # not swallow the A that starts the game on the slow card
@@ -76,7 +76,7 @@ def body(sc):
 
     for card in ASKED:
         o = C.overlay("s29-" + card)
-        C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+        C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
         C.put(o, "rom/snes/keys.smc", data=sramrom.rom(512))
         img = C.image("s29-" + card, [base, C.debug_overlay(), o])
 

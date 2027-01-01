@@ -32,9 +32,10 @@ I bought three Data Frog SF2000s for my kids two years ago, assuming they’d wo
    emulators. If something needs a setting to be good, it is not finished.
 2. **Speed.** Measured on the console where possible, and in a simulator
    checked against the console where not.
-3. **The same picture and sound as the original emulators.** A change that makes a
-   core faster must give every frame the same pixels and the same sound as
-   before. Tests compare them. (The few wanted differences are listed
+3. **The same picture and sound.** A change that makes an emulator faster must give
+   every frame the same pixels and the same sound as before. Tests compare them with
+   the original emulators, and our own Super NES emulator with a simple version of
+   itself that is easier to check. (The few wanted differences are listed
    [below](#emulators).)
 4. **Saves that are safe at any moment.** The console has a plain power switch and
    people use it. A cut must never damage a save.
@@ -73,11 +74,11 @@ game by game.
 
 | | Frog2000 | Stock firmware |
 |---|---|---|
-| Super NES speed | see [the numbers](#speed) | an older version of the same emulator; the notes call Super NES and GBA speed hit-or-miss |
+| Super NES speed | see [the numbers](#speed) | an older version of Snes9x; the notes call Super NES and GBA speed hit-or-miss |
 | Pictures a second | the game's own rate, about 60 | about 49, so about 11 of 60 are never shown |
 | Tearing | hidden in 60 Hz games on the console we tested | visible, according to the notes |
 | Picture shape | Game Boy and GBA keep their shape, the others fill the 4:3 screen | everything stretched to the full screen |
-| Sound | both channels mixed for the one speaker, loud peaks held back, amplifier off in silence | only the left channel is heard |
+| Sound | both channels mixed for the one speaker, the high tones of NES, Super NES and Sega games kept, loud peaks held back, amplifier off in silence | only the left channel is heard |
 | Saves made in the game | kept, with the copy before | not reliable for most systems, according to the notes; save states work |
 | Save states | four slots with pictures; the older copy is kept until the new one is written | four slots with pictures |
 | Power switch during a save | tested with hundreds of power cuts in a simulated console | unknown |
@@ -95,41 +96,43 @@ own two cards and swap them: Frog2000 changes nothing inside the console.
 
 ## Speed
 
-Measured on one SF2000 with the first minute of real games, as fast as the
-console can run them. 100 % is full speed; more is room for busy scenes. The right
-column is from 28 December 2026, the left one is older.
+Measured on one SF2000 on 31 December 2026 with Super NES games, as fast as the console
+can run them. The numbers are milliseconds for one picture, the mean, so less is better. At
+normal speed a picture has 16.6 ms; what is left is room for busy scenes. Release 1.0 had
+Snes9x 2005 with our changes, which had made it much faster. Now the emulator is
+[our own](cores/frog2000-snes/README.md).
 
-| Game | Snes9x 2005 as frog2k-linux builds it | Frog2000 |
+| Super NES | Release 1.0 | Now |
 |---|--:|--:|
-| Star Fox | 73 % | 171 % |
-| Super Mario Kart | 77 % | 157 % |
-| Yoshi's Island | 84 % | 164 % |
-| Super Mario RPG | 91 % | 150 % |
-| Donkey Kong Country 2 | 144 % | 218 % |
-| Super Metroid | 252 % | 301 % |
+| 46 games, the first 20 seconds from power-on | 6.3 | 3.1 |
+| Final Fantasy III, a fight | 9.5 | 4.5 |
+| Super Metroid, the landing | 10.3 | 6.3 |
+| Star Fox, the training | 10.4 | 8.2 |
+| Star Fox, over the city | 11.1 | 9.4 |
+| Super Mario RPG, Bowser's Keep | 12.4 | 8.2 |
+| Super Mario Kart, a race | 11.5 | 9.5 |
+| Yoshi's Island, a cave | 11.8 | 10.0 |
 
 How to read this:
 
-- Each number is the average of 1,800 frames (30 seconds) from the tenth second
-  after power-on, with no button pressed: title screens and demos, not play.
-- Both columns ran the same games with the same settings. When the table was first made, both
-  also gave the same checksums of picture and sound. Since then a few faults of the
-  emulator were repaired on purpose, and the checksums were not compared again.
-- It is an average. In the same run 82 of the 1,800 frames of Star Fox and 16 of Super
-  Mario RPG took longer than the 16.7 ms that a frame has, 2 of Yoshi's Island, and none of
-  the other three. In play the pictures of such frames can be left out.
-- The left column ran in a test program that does not draw on the screen. The
-  right column ran in the real player, which does more work. So the
-  comparison is, if anything, unkind to Frog2000.
-- With a later card the same console played all six games at normal speed with
-  picture and sound, four of them from save states in the middle of play: 100 %
-  in all six.
-- An earlier build of Frog2000 had 161, 152, 144, 138, 189 and 308 % in the same order. So
-  five games became faster, Yoshi's Island and Donkey Kong Country 2 the most, and Super
-  Metroid 2 % slower.
-- In the simulator, over 97 scenes from about 40 games, 1 frame in 29,100 is late; it was 898.
-- The stock firmware uses an older version of the same emulator. We never
-  benchmarked the stock firmware itself, so there is no number for it here.
+- The scenes begin in the middle of play, for both emulators at the same place and with the same
+  buttons. More of them are in the [README of the emulator](cores/frog2000-snes/README.md#scenes-that-are-played).
+- In the first row the new emulator is faster in all 46 games. Each of the 55,200 pictures was
+  the same as one that a computer had worked out before.
+- It is an average. The slowest hundredth of the pictures became a little slower in three of the
+  46 games: 10.7 ms and not 9.2 in Castlevania: Dracula X, 9.7 and not 9.1 in Donkey Kong
+  Country 2, 16.4 and not 15.1 in Star Fox.
+- At normal speed, with sound, on the same console: 4 of 2,406 pictures came late in the
+  training of Star Fox, and 52 in the flight over the city. With release 1.0 it was 42 of 2,399, and 291.
+- Computed by the model of the console, not measured: in 110,400 pictures of the 46 games, with
+  buttons pressed, 2 of 10,000 need more time than a picture has. With release 1.0 it was 25.
+- Where it began: Snes9x 2005 as frog2k-linux builds it ran Star Fox at 73 % of full speed, Super
+  Mario Kart at 77, Yoshi's Island at 84, Super Mario RPG at 91, Donkey Kong Country 2 at 144
+  and Super Metroid at 252 %. That was measured on the same console, but earlier and in
+  another way: title screens and demos, 30 seconds from the tenth second after power-on,
+  with no button pressed. So do not compare it with the table.
+- The stock firmware uses an older version of Snes9x. We never benchmarked it, so there is no
+  number for it here.
 
 ## Emulators
 
@@ -139,7 +142,7 @@ How to read this:
 | Game Boy Color | Gambatte | `.gbc` `.gb` `.cgb` | `/rom/gbc` |
 | Game Boy Advance | gpSP multicore | `.gba` | `/rom/gba` |
 | NES | QuickNES | `.nes` | `/rom/nes` |
-| Super NES | Snes9x 2005 | `.sfc` `.smc` | `/rom/snes` |
+| Super NES | [our own](cores/frog2000-snes/README.md) | `.sfc` `.smc` | `/rom/snes` |
 | Genesis / Mega Drive | PicoDrive | `.gen` `.md` `.bin` `.smd` | `/rom/genesis` |
 | Master System | PicoDrive | `.sms` | `/rom/sms` |
 | Game Gear | PicoDrive | `.gg` `.sms` | `/rom/gg` |
@@ -151,12 +154,16 @@ The wanted differences from the original emulators: sound is made in mono for Ga
 Boy, Genesis, Master System and Game Gear and at 32 kHz for the NES, because the console has one
 speaker; gpSP starts without its splash screen, keeps its sound clock running
 when a game is silent and plays sampled sound at its full level, and with it Super Mario
-Advance runs, which stops in the original; some effects in Mega Man X2 and X3 are now drawn as the
-real chip does; Super NES files whose header names the wrong kind of cartridge load, where the
-original emulator crashes or stays black; Super NES games that send their music to the sound
-chip line by line, like N-Warp Daisakusen, play it to the end, where it stops at once in the
-original emulator; and Donkey Kong Country 2 and 3 play at the volume that they ask for, where the
-original emulator is twice as loud and cuts off the loud places.
+Advance runs, which stops in the original.
+
+The Super NES emulator has no original. It is written only from descriptions of the console and
+from tests. In two things it is unlike the console on purpose: the chip in Star Fox works eight times as
+fast, which gives the game the pace that it had in release 1.0, and the sound is
+brighter, because it joins two samples with a straight line and not with the console's curve. It knows
+the chips Super FX, SA-1, DSP-1, Cx4, OBC1, S-RTC, S-DD1 and SPC7110. Nobody has tried the last
+four with a game yet; seven games have them. Games with the chips DSP-2, DSP-3, DSP-4,
+ST010, ST011 or ST018 do not start: Dungeon Master, SD Gundam GX, Top Gear 3000, F1 ROC II and
+two games of shogi.
 
 ## Installing
 
@@ -212,8 +219,15 @@ Frog2000 works from the start screen to the last save, but it has been tested on
 console only. Other batches of the SF2000 may differ; a report from yours helps, good
 or bad.
 
-- The heaviest scenes of a few Super NES and GBA games can still drop frames. The
-  game and its sound go on; up to two pictures in a row are left out.
+- The heaviest scenes of a few Super NES games, like Star Fox, and of some GBA games can still
+  drop frames. The game and its sound go on; up to two pictures in a row are left out.
+- The Super NES emulator is new. **It cannot load Super NES save states from release 1.0 and before:**
+  the slot shows as empty, and the old file stays until you save there. What the
+  games save by themselves works as before.
+- Once a Super NES game stayed on the menu's "Loading" page until the console was switched off.
+  Then the same game started. That was one of about 140 starts on a console; 100 of them were a
+  test that starts games one after the other, and none of those stopped. We do not know the
+  cause ([issue 164](../../issues/164)).
 - European games that run at 50 Hz use the plain screen mode: 49 pictures a second,
   with the tear.
 - Master System and Game Gear are new. Game Gear has been played on one console: the sound
@@ -260,9 +274,9 @@ What made the difference, in order:
   a real console.
 - **One rule: every frame's picture and sound stay identical.** It allows
   large changes, because a mistake shows at once.
-- **Generated code.** The code for the Super NES's main processor, and for the
-  Super FX chip in Star Fox and Yoshi's Island, is written by generators, which
-  makes it possible to check each instruction against the original emulator.
+- **Generated code.** The code for the Super NES's main processor is written by a
+  generator. The programs of the Super FX chip in Star Fox and Yoshi's Island become
+  code of the console's own processor while they run. Tests compare both with the simple version.
 - **A new way to draw Super NES lines**, tile by tile into finished pixels, and only
   what changed.
 - **The sound driver.** Hiss, distortion and a stuck loop of old sound went
@@ -273,6 +287,8 @@ What made the difference, in order:
   between two equal halves.
 - **Power cuts.** The simulated console is switched off at every moment of a save,
   and then the card is checked.
+- **An emulator of our own for the Super NES,** made for this processor. First came a
+  simple version that is easy to check, then a fast one that must give the same.
 
 Frog2000 was built with AI coding agents, directed by its owner, who tested each
 round on real hardware. [AGENTS.md](AGENTS.md) has what an agent (or a person in
@@ -294,13 +310,13 @@ what we learned about the console, [docs/testing.md](docs/testing.md) how it is 
 
 ## Licences
 
-Our own code is under the [MIT licence](LICENSE). The emulators, Linux and the
-libraries keep their own; [THIRD_PARTY.md](THIRD_PARTY.md) has the list.
+Our own code, the Super NES emulator too, is under the [MIT licence](LICENSE). The other
+emulators, Linux and the libraries keep their own; [THIRD_PARTY.md](THIRD_PARTY.md) has the list.
 
 **A Frog2000 card may not be sold, and neither may a console with one in it.**
-The licences of Snes9x and PicoDrive allow only non-commercial use. Whoever gives
-a card away must also offer its complete source code; `tools/source-bundle.sh` makes
-the archive.
+The licence of PicoDrive, which plays Genesis, Master System and Game Gear, allows only
+non-commercial use. Whoever gives a card away must also offer its complete source code;
+`tools/source-bundle.sh` makes the archive.
 
 ## Thanks
 
@@ -308,8 +324,13 @@ the archive.
   [frontend](https://github.com/axgdev/frog2k-linux-frontend), from which our player
   began, its toolchain and its QEMU board.
 - The authors of **Gambatte**, **gpSP** and gpSP multicore, **QuickNES** (and Nes_Emu),
-  **Snes9x** and Snes9x 2005, **PicoDrive**, and **Mednafen** with Beetle PCE Fast, and
+  **PicoDrive**, and **Mednafen** with Beetle PCE Fast, and
   [libretro](https://www.libretro.com), whose versions of them we use.
+- The authors of **Snes9x** and Snes9x 2005, which played the Super NES games up to release 1.0. Our own
+  emulator is still compared with it.
+- Everybody who wrote down how the Super NES works or made tests for it: Fullsnes, the Super Famicom Development
+  Wiki, SnesLab, SingleStepTests and PeterLemon. The
+  [README of the emulator](cores/frog2000-snes/README.md#sources) has the list.
 - **No-Intro** and the libretro database for the game titles, and libretro-thumbnails
   for the pictures the art pack tool fetches.
 - **Linux**, **uClibc-ng**, **GCC** and **QEMU**.

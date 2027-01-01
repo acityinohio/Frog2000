@@ -23,8 +23,8 @@ and four more with a card that hangs in a write:
            save of that edge is the next one, as soon as the first is done.
 
 Read from the card's log at the pause: the longest gap between two rounds of
-the game loop's sound (gap_max), the longest work of a frame (R line, worst=),
-the sound that is missing (gap_ms), and the save's own part of the S line,
+the game loop's sound (gap_max), the sound that is missing (gap_ms), and the
+save's own part of the S line,
 sv=<async>/<of them created>/<sync>/<failed> sv_ms=<longest>@<how>
 sv_gap=<longest frame during one>.  Checked: gap_max below LIMIT_MS, no sound
 missing, every save done by the child (sv: none in the game loop, none
@@ -32,7 +32,7 @@ failed, a file made only where there was none that fits), and the save on the
 card is the last one the player reported.
 
 FROG2000_SAVE_REPORT=1 only reports (to measure an older player or kernel).
-Needs a QEMU with patch 0013, the real launcher and frog2000-snes9x2005.
+Needs a QEMU with patch 0013, the real launcher and frog2000-snes.
 Artefacts: $OUT/test/s26-autosave/<start>/
 """
 import os
@@ -117,7 +117,7 @@ def fields(line):
 
 
 def play(sc, img, name, key, env, saves, edges=False):
-    """One start of the game; returns (S fields, R fields, marks)."""
+    """One start of the game; returns (S fields, the checksum of the last save)."""
     e = dict(env)
     m = sc.machine(img, C.ASD, sub=name, env=e, props={"battery-raw": 195} if edges else None)
     C.boot_to_launcher(sc, m)
@@ -153,16 +153,15 @@ def play(sc, img, name, key, env, saves, edges=False):
         lines = f.read().splitlines()
     g = max(i for i, x in enumerate(lines) if x.startswith("G v=1"))
     s = next(fields(x) for x in lines[g:] if x.startswith("S v=1 ev=pause"))
-    r = next((fields(x) for x in lines[g:] if x.startswith("R v=1 ev=pause")), {})
     crcs = [x.group(1) for x in m.find_all(r"frog2000: sram flush \w+ bytes=.* crc=([0-9a-f]{8})", since=0)]
-    return s, r, crcs[-1]
+    return s, crcs[-1]
 
 
 def body(sc):
     C.need_real_launcher()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     o = C.overlay("s26-player")
-    C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+    C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
     roms = {}
     for c in ("new", "import", "valid", "grow", "stall", "stallnew", "again", "edges"):
         roms[c] = sramrom.rom(128 if c in ("again", "edges") else 512)[:-1] + bytes([len(c)])
@@ -190,6 +189,7 @@ def body(sc):
         key = "save-" + c
         guest = "/save/snes/%s.sav" % key
         rs, rc = abcheck.rom_identity(roms[c])
+        # the name in the saves of the Super NES on every card: that of its first core (frog_sys.h save_core)
         ident = dict(kind=abcheck.KINDS["sram"], system=abcheck.SYSTEMS["snes"],
                      core="snes9x2005", rom_size=rs, rom_crc=rc)
         if c in ("valid", "grow", "stall"):
@@ -206,9 +206,9 @@ def body(sc):
             env["SF2000_SDIO_SLOW"] += ",stall=900@24"
         elif c in ("again", "edges"):
             env["SF2000_SDIO_SLOW"] += ",stall=900@24" * 4
-        s, r, crc = play(sc, img, c, key, env, 3 if c in ("again", "edges") else 2, c == "edges")
-        res = "%s: gap_max=%s ms (%s) gaps50=%s missing=%s ms dry=%s worst=%s sv=%s sv_ms=%s sv_gap=%s" % (
-            c, s["gap_max"], s["gap_why"], s["gaps50"], s["gap_ms"], s["dry"], r.get("worst"),
+        s, crc = play(sc, img, c, key, env, 3 if c in ("again", "edges") else 2, c == "edges")
+        res = "%s: gap_max=%s ms (%s) gaps50=%s missing=%s ms dry=%s sv=%s sv_ms=%s sv_gap=%s" % (
+            c, s["gap_max"], s["gap_why"], s["gaps50"], s["gap_ms"], s["dry"],
             s.get("sv"), s.get("sv_ms"), s.get("sv_gap"))
         sc.log("RESULT " + res)
         if REPORT:

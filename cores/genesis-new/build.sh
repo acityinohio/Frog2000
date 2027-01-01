@@ -8,9 +8,10 @@
 #
 #   PLAYER_OUT=DIR PLAYER_QEMU_ONLY=1 sh player/build.sh picodrive build/out/cores/genesis-new.a
 #
-# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the yardstick, and
-# a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h), PICTURE=fast painter.c for
-# picture.c, SOUND=fast sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
+# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the yardstick,
+# and a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h; in the small
+# machines z80_small.py, z80_small.h), PICTURE=fast painter.c for picture.c and painter4.c for picture4.c, SOUND=fast
+# sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -20,7 +21,7 @@ NAME=${NAME:-genesis-new}
 T=$(mktemp -d "$TREES/$NAME.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 CPU=${CPU:-c} Z80=${Z80:-c} PICTURE=${PICTURE:-c} SOUND=${SOUND:-c}
-files="cart libretro machine pads picture4 sms vdp vdp4"
+files="cart libretro machine pads sms vdp vdp4"
 defs=${DEFS:-}
 asm() { # shellcheck disable=SC2046
 	"${X}gcc" $(core_flags O2) -c "$1" -o "$T/$(basename "$1" .S)_S.o"; }
@@ -30,13 +31,15 @@ c) ;;
 *) echo "CPU=$CPU: asm or c"; exit 1 ;;
 esac
 case $Z80 in
-asm) defs="$defs -DZ80_ASM"; python3 "$HERE/z80_mips.py" "$T/z80_mips_regs.h" > "$T/z80_mips.S"; asm "$T/z80_mips.S" ;;
+asm) defs="$defs -DZ80_ASM"; python3 "$HERE/z80_mips.py" "$T/z80_mips_regs.h" > "$T/z80_mips.S"; asm "$T/z80_mips.S"
+	python3 "$HERE/z80_small.py" "$T/z80_small_regs.h" > "$T/z80_small.S"; asm "$T/z80_small.S" ;;
 c) ;;
 *) echo "Z80=$Z80: asm or c"; exit 1 ;;
 esac
 case $PICTURE in
-fast) defs="$defs -DFAST_PICTURE -DPAINTER_ASM"; files="$files painter"; asm "$HERE/painter_mips.S" ;;
-c) files="$files picture" ;;
+fast) defs="$defs -DFAST_PICTURE -DPAINTER_ASM"; files="$files painter painter4"
+	asm "$HERE/painter_mips.S"; asm "$HERE/painter4_mips.S" ;;
+c) files="$files picture picture4" ;;
 *) echo "PICTURE=$PICTURE: fast or c"; exit 1 ;;
 esac
 case $SOUND in
@@ -50,7 +53,7 @@ for f in $files; do
 	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
 done
 # the console's processor does "ins" and "ext" wrong at times (docs/hardware.md, "Processor")
-python3 "$HERE/../snes-new/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
+python3 "$HERE/../frog2000-snes/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
 "${X}ar" rcs "$T/core.a" "$T"/*.o
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")

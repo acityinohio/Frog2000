@@ -373,8 +373,10 @@ launcher and `/bench` on the card).
 mksd also collects the licences: Frog2000's MIT `LICENSE`, each shipped
 core's licence from its pinned source tree (Gambatte GPL-2.0, QuickNES
 GPL-2.0 plus the LGPL-2.1 text of blargg's Nes_Emu files, PicoDrive's
-non-commercial licence, Snes9x's licence, gpSP GPL-2.0), libretro-common's
-MIT notice, libfrog's third-party code, the kernel, uClibc-ng and frog2k.
+non-commercial licence, gpSP GPL-2.0, Beetle PCE Fast GPL-2.0-or-later),
+libretro-common's MIT notice, libfrog's third-party code, the kernel,
+uClibc-ng and frog2k. Our own Super NES core comes with Frog2000's
+`LICENSE`, as `core-snes-LICENSE.txt`.
 A shipped player without a core licence fails the card.
 
 ## frog2000-init (`init`)

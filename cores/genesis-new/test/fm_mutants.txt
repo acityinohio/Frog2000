@@ -117,3 +117,9 @@ try same-one-sample-late fm.c 's/n = 0x400u - FM.a_count;/n = 0x401u - FM.a_coun
 try same-b-without-its-sixteenths fm.c 's/k = 16u - FM.sixteenth +/k = 16u +/'
 try same-forgets-busy fm.c 's/return !md_past(now, FM.busy) \&\& md_past(until, FM.busy) ? FM.busy : until;/return until;/'
 try same-stops-for-a-flag-that-is-up fm.c 's/(FM.mode & 5) == 5 \&\& !(FM.flags & 1)/(FM.mode \& 5) == 5/'
+
+# what the fast Z80 knows of the status without asking
+try known-a-number-clears-a-flag fm.c 's/^\t\tFM.address = \(.*\);$/&\n\t\tFM.flags \&= v == 0x2a ? 2 : 3;/'
+try known-another-register-moves-timer-a fm.c 's/^\t\tc->sides = v;$/&\n\t\tFM.a_count ^= 1;/'
+try known-timers-in-both-halves fm.c 's/^\t\tif (!half)$/\t\tif (!half || r - 0x24 < 4)/'
+try known-busy-from-the-sample fm.c 's/^\tFM.busy = now + BUSY;/\tFM.busy = now - (now - md.sound_clock) % 7 + BUSY;/'

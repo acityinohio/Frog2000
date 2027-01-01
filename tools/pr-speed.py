@@ -16,7 +16,7 @@ Options: --seed=TEXT (buttons that nobody knew before), --only=PART (of a progra
 
 A speed change is ONE new patch at the end of a core's list and nothing else:
   cores/gambatte|quicknes|picodrive|gpsp_multicore/patches/NNNN-name.patch
-  cores/snes9x2005/next/NNNN-name.patch   (waits there for the training of the link order, docs/maintaining.md)
+Not the Super NES: cores/frog2000-snes is our own core, without patches, so a person looks at each change of it.
 Exit status: 0 yes, 1 no or not sure (a person looks at it), 2 wrong call or something is missing.
 
 .github/workflows/check.yml runs this from the main branch, never from the pull request, and tools/pr-class.py uses
@@ -51,14 +51,11 @@ CORES = {                               # the sources of a core, the buttons tha
                  r'nes_emu/(Nes_(Ppu\w*|Cpu|Apu|Oscs|Buffer|Namco_Apu|Vrc6_Apu|Fme7_Apu)|Blip_\w+|Multi_Buffer|emu2413)\.(cpp|h)'),
     'picodrive': (r'(pico|cpu)/', (0, 1, 8), r'pico/(draw|draw2|mode4)\.[ch]|pico/sound/(\w+/)?\w+\.[ch]|cpu/(fame|cz80)/\w+\.[ch]'),
     'gpsp_multicore': (r'(mips/)?[a-z_]+\.', (0, 8, 10, 11), r'(video|cpu)\.(cc|h)|sound\.[ch]'),
-    'snes9x2005': (r'source/', (0, 1, 8, 9, 10, 11),
-                   r'source/(gfx|tile|ppu|clip|fr_\w+|cpuops|cpu_gen|cpu_gen_asm|cpuexec|spc700|spc_catchup|soundux|apu_blargg|fxinst)\.[ch]'),
 }
 SHUT = re.compile(r'(^|/)(tools?|tests?|libretro-common|zlib|unzip|platform|jni|intl|deps|x86|arm|3ds|bios)(/|$)|'
                   r'(^|/)(net_serial|load_test|perf_test|simple_test|profiling|cheats|savestate)\.')
 SOURCE = re.compile(r'\.(c|cc|cpp|h|hpp|inc|S|s)$')
-PLACE = re.compile(r'cores/(?:(gambatte|quicknes|picodrive|gpsp_multicore)/patches|(snes9x2005)/next)/'
-                   r'(\d{4})-[a-z0-9][a-z0-9-]{2,60}\.patch')
+PLACE = re.compile(r'cores/(gambatte|quicknes|picodrive|gpsp_multicore)/patches/(\d{4})-[a-z0-9][a-z0-9-]{2,60}\.patch')
 MOST_PATCH_LINES = 400
 MOST_PATCH_BYTES = 60000
 GAIN = 0.3                              # per cent that the mean must win at least
@@ -331,12 +328,12 @@ def text_reasons(text, core):
 def place(path):
     """(core, number) of a speed patch, or None"""
     m = PLACE.fullmatch(path)
-    return (m[1] or m[2], int(m[3])) if m else None
+    return (m[1], int(m[2])) if m else None
 
 
 def patches(names, core):
     """the numbers that a core's patches have: names are the paths of a tree"""
-    return sorted(int(m[1]) for m in (re.match(rf'cores/{core}/(?:patches|next)/(\d{{4}})-', n) for n in names) if m)
+    return sorted(int(m[1]) for m in (re.match(rf'cores/{core}/patches/(\d{{4}})-', n) for n in names) if m)
 
 
 # ---- the two cores ---------------------------------------------------------------------------------------------------
@@ -360,11 +357,10 @@ def run(cmd, **kw):
 def add_patch(core, patch):
     """what a pull request with this file would add: (path in the tree, text)"""
     name = os.path.basename(patch)
-    here = f'cores/{core}/' + ('next/' if core == 'snes9x2005' else 'patches/') + name
+    here = f'cores/{core}/patches/{name}'
     if not PLACE.fullmatch(here):
         raise Stop(f'{name}: a patch is called NNNN-name.patch, small letters, digits and -')
-    names = [f'cores/{core}/{d}/{f}' for d in ('patches', 'next') if os.path.isdir(f'{TOP}/cores/{core}/{d}')
-             for f in os.listdir(f'{TOP}/cores/{core}/{d}')]
+    names = [f'cores/{core}/patches/{f}' for f in os.listdir(f'{TOP}/cores/{core}/patches')]
     if here not in names and int(name[:4]) != max(patches(names, core)) + 1:
         raise Stop(f'{name}: the next number of {core} is {max(patches(names, core)) + 1:04d}')
     return here, open(patch, encoding='utf-8', newline='').read()
@@ -438,14 +434,9 @@ def build(core, patch, anyway=False):
         own = f'{d}/{here}'
         if os.path.exists(own):
             os.remove(own)
-        waiting = f'{d}/cores/{core}/next'
         if k in HIGH:
-            os.makedirs(os.path.dirname(own), exist_ok=True)
             with open(own, 'w', newline='') as f:
                 f.write(text)
-        for n in sorted(os.listdir(waiting)) if os.path.isdir(waiting) else []:
-            if n.endswith('.patch'):
-                shutil.move(f'{waiting}/{n}', f'{d}/cores/{core}/patches/{n}')
         env = {'PATH': os.environ['PATH'], 'HOME': WORK, 'FROG2000_OUT': f'{WORK}/{k}/out', 'NOBENCH': '1', 'LC_ALL': 'C',
                'TC': compiler(k), 'JOBS': str(max(1, JOBS // 2)), 'FROG2000_WORK': TOP + '/build/in'}
         with open(f'{WORK}/{k}.log', 'w') as log:
@@ -865,17 +856,6 @@ def roms(core, only=''):
             with open(f'{WORK}/{name}', 'wb') as f:
                 f.write(data)
             out.append((name, f'{WORK}/{name}'))
-    if core == 'snes9x2005':
-        # what our own generators make: the chips that the free games do not have
-        d = os.environ.get('PR_ROMS', TOP + '/build/ext/pr-roms') + '/snes-gen'
-        os.makedirs(d, exist_ok=True)
-        for row in open(TOP + '/cores/snes9x2005/layout/free/scenes.tsv', encoding='utf-8'):
-            c = row.rstrip('\n').split('\t')
-            if c[0] == '=' and len(c) > 2 and only in c[1]:
-                p = f'{d}/{os.path.basename(c[1])}'
-                w = c[2].split()
-                run([sys.executable, '-I', f'{TOP}/cores/snes9x2005/test/{w[0]}'] + [p if x == '@' else x for x in w[1:]])
-                out.append((os.path.basename(p), p))
     if not out:
         raise Stop(f'no program for {core} in tools/pr-roms.tsv')
     for name, p in out:

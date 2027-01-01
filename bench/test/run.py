@@ -16,7 +16,8 @@ player $OUT/player/qemu/frog2000-<core>) under qemu-mipsel.
 
 Environment: OUT (or FROG2000_OUT), FROG2000_QEMU_USER, BENCH_RUN (frogbench-run
 binary to test, for mutants), BENCH_FB_DIR (the qemu frogbench-<core>-frog2000
-builds and frogbench-gpsp_multicore-nog8; default $OUT/bench/qemu),
+builds, frogbench-snes-ref1 and frogbench-gpsp_multicore-nog8; default
+$OUT/bench/qemu),
 BENCH_BASE_DIR (the baselines as qemu programs; default $OUT/bench/qemu, where
 bench/build.sh links them when build/baseline has no copies),
 BENCH_DEV_DIR (device binaries for the card test; default
@@ -78,17 +79,17 @@ RUN_SYS = RUN_TMP + "/sys"
 RUN_SAVE = RUN_TMP + "/save"
 RUN_ZIP = SD + "/bench/tmp"  # zips are extracted to the card (docs/design.md §8)
 
-CORES = ["gambatte", "quicknes", "picodrive", "snes9x2005", "gpsp_multicore"]
+CORES = ["gambatte", "quicknes", "picodrive", "snes", "gpsp_multicore"]
 ALL_CORES = CORES + ["pce_fast"]    # it has no build from before Frog2000 to compare with
 BASELINE = {
-    "snes9x2005": "frogbench-snes9x2005-pic-O2",
+    "snes": "frogbench-snes9x2005-pic-O2",   # another emulator than ours: only its speed compares
     "gpsp_multicore": "frogbench-gpsp-multicore-shipped",
     "picodrive": "frogbench-picodrive-pic-O3",
     "quicknes": "frogbench-quicknes-pic-O2",
     "gambatte": "frogbench-gambatte-pic-O2",
 }
 SYS_CORE = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes": "quicknes",
-            "snes": "snes9x2005", "genesis": "picodrive"}
+            "snes": "snes", "genesis": "picodrive"}
 # The GBA core's G8 builds.  frogbench-gpsp_multicore-frog2000 has G8;
 # older job files ran the experimental
 # frogbench-gpsp_multicore-g8 as a 4th GBA job, which no card carries now.
@@ -96,6 +97,9 @@ SYS_CORE = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes":
 # test g8 compares it with the default under qemu (G8 is bit-exact).
 OLD_G8 = "frogbench-gpsp_multicore-g8"
 NOG8 = {"gpsp_multicore": "frogbench-gpsp_multicore-nog8"}
+# our own Super NES core with its simple parts in C, the judge for the fast one (bench/build.sh)
+SNES_REF = "frogbench-snes-ref1"
+OLD_SNES = "frogbench-snes9x2005-frog2000"      # the core before it, which no card carries now
 
 
 def card_bins():
@@ -559,14 +563,14 @@ def t_missing(ck):
     reset_fixture()
     wfile(SD + "/rom/SNES/Super Meteors.smc", rom_bytes("sm"))
     standin(SD + "/bench/bin/frogbench-a", "headless")
-    standin(SD + "/system/cores/frog2000-snes9x2005", "player")
+    standin(SD + "/system/cores/frog2000-snes", "player")
     job = SD + "/bench/missing.fbench"
     wfile(job, "\n".join([
         '#!hold=0',
         'frogbench-a "rom:SNES/Nope.smc" --frames=5',
         'frogbench-a "rom:Atari 2600/x.a26"',
         'frogbench-missing "rom:SNES/Super Meteors.smc"',
-        'player:snes9x2005 "rom:SNES/Nope.smc"',
+        'player:snes "rom:SNES/Nope.smc"',
         'player:gambatte "rom:SNES/Super Meteors.smc"',
         'player:quicknes "rom:NES/x.nes"',
         'frogbench-a "/nowhere/abs.smc"',
@@ -814,23 +818,23 @@ def t_state(ck):
     wfile(other, b"other state")
     for b in ("frogbench-x-frog2000", "frogbench-x-ref6"):
         standin(SD + "/bench/bin/" + b, "headless")
-    standin(SD + "/system/cores/frog2000-snes9x2005", "player")
+    standin(SD + "/system/cores/frog2000-snes", "player")
     standin(SD + "/bench/bin/t", "headless")
     job = SD + "/bench/state.fbench"
     wfile(job, "\n".join([
         '#!hold=0',
         'frogbench-x-ref6 "rom:SNES/My Game.sfc" "state:snes/my game.STA" --pad=B:30:4,RIGHT --frames=5',
         'frogbench-x-frog2000 "rom:SNES/My Game.sfc" --frog2000 "state:SNES/My Game.sta" --pad=B:30:4,RIGHT --frames=5',
-        'player:snes9x2005 "rom:SNES/My Game.sfc" "state:snes/My Game.sta" --pad=B:30:4,RIGHT --frames=5',
+        'player:snes "rom:SNES/My Game.sfc" "state:snes/My Game.sta" --pad=B:30:4,RIGHT --frames=5',
         'frogbench-x-frog2000 "rom:SNES/My Game.sfc" "state:snes/Not Saved.sta" --frog2000',
-        'player:snes9x2005 "rom:SNES/My Game.sfc" "state:snes/Not Saved.sta"',
+        'player:snes "rom:SNES/My Game.sfc" "state:snes/Not Saved.sta"',
         'frogbench-x-frog2000 "rom:SNES/My Game.sfc" "state:%s" --frog2000' % other,
         'frogbench-x-frog2000 "rom:SNES/My Game.sfc" "state:snes/My Game.sta" "state:snes/My Game.sta"',
         'frogbench-x-frog2000 "rom:SNES/My Game.sfc" "state:nosuchsystem/My Game.sta"',
         'frogbench-x-frog2000 "rom:SNES/My Game.sfc" "state:snes/"',
         'tool:t - "state:snes/My Game.sta"',
-        'player:snes9x2005 "rom:SNES/My Game.sfc" --pad=B --pad=A',
-        'player:snes9x2005 "rom:SNES/My Game.sfc" "state:snes/My Game.sta"',
+        'player:snes "rom:SNES/My Game.sfc" --pad=B --pad=A',
+        'player:snes "rom:SNES/My Game.sfc" "state:snes/My Game.sta"',
     ]) + "\n")
     r = run_bench("state", job)
     res = r.results
@@ -896,14 +900,14 @@ def t_live(ck):
         wfile(SD + "/rom/snes/%s.sfc" % n, rom_bytes(n))
     sta = SD + "/save/snes/My Game.sta"
     wfile(sta, b"state")
-    for c in ("snes9x2005", "gambatte"):
+    for c in ("snes", "gambatte"):
         standin(SD + "/system/cores/frog2000-" + c, "player")
     log = SD + "/system/frog2000-log.txt"
     wfile(log, "an older line\n")
     wfile(SD + "/system/frog2000-boot.log", "boot stage one\n" + " " * 5000 + "\n")
     job = SD + "/bench/live.fbench"
-    good = 'live:snes9x2005 "rom:SNES/%s.sfc" --seconds=%d'
-    bad = [("live:snes9x2005 \"rom:SNES/My Game.sfc\"" + a, m) for a, m in (
+    good = 'live:snes "rom:SNES/%s.sfc" --seconds=%d'
+    bad = [("live:snes \"rom:SNES/My Game.sfc\"" + a, m) for a, m in (
         ("", "needs --seconds=N"), (" --seconds=0", "takes only"), (" --seconds=5x", "takes only"),
         (" --seconds=4000", "takes only"), (" --seconds=5 --seconds=6", "takes only"),
         (" --seconds=5 --frames=10", "takes only"), (" --seconds=5 --pause=5", "less than --seconds="),
@@ -911,15 +915,15 @@ def t_live(ck):
         (" --seconds=5 --pause=2 --tear-check", "has no --pause="),
         (" --seconds=5 --tear-check --tear-check", "takes only"))] + [
         ('live:nocore "rom:SNES/My Game.sfc" --seconds=5', "unknown core"),
-        ('live:gambatte "rom:SNES/My Game.sfc" --seconds=5', "that is live:snes9x2005"),
-        ('live:snes9x2005 /abs.sfc --seconds=5', "a live job needs a rom:"),
-        ('player:snes9x2005 "rom:SNES/My Game.sfc" --seconds=5', "a player job takes only")]
+        ('live:gambatte "rom:SNES/My Game.sfc" --seconds=5', "that is live:snes"),
+        ('live:snes /abs.sfc --seconds=5', "a live job needs a rom:"),
+        ('player:snes "rom:SNES/My Game.sfc" --seconds=5', "a player job takes only")]
     wfile(job, "\n".join(["#!hold=0", "#!caption=0", "#!timeout=3",
-                          'live:snes9x2005 "rom:SNES/My Game.sfc" "state:snes/My Game.sta" --pad=B:30:4 '
+                          'live:snes "rom:SNES/My Game.sfc" "state:snes/My Game.sta" --pad=B:30:4 '
                           '--seconds=9 --pause=4',
                           good % ("Hang", 60), good % ("Crash", 9), good % ("Bad", 9), good % ("Quits", 9),
-                          'live:snes9x2005 "rom:SNES/My Game.sfc" "state:snes/None.sta" --seconds=5',
-                          good % ("Missing", 5), 'player:snes9x2005 "rom:SNES/My Game.sfc" --frames=5']
+                          'live:snes "rom:SNES/My Game.sfc" "state:snes/None.sta" --seconds=5',
+                          good % ("Missing", 5), 'player:snes "rom:SNES/My Game.sfc" --frames=5']
                          + [b for b, _ in bad]) + "\n")
     ctl = wd_ctl("live", {"Hang": "sleep:30", "Crash": "signal:11", "Quits": "noresult"})
     r = run_bench("live", job, env={"STANDIN_CTL": ctl, "STANDIN_LIVE_BAD": "Bad", "STANDIN_PLAYLOG": log,
@@ -1552,15 +1556,15 @@ def t_screen(ck):
     reset_fixture()
     wfile(SD + "/rom/SNES/Super Meteors.smc", rom_bytes("sm"))
     wfile(SD + "/rom/Gameboy/Poketan Red.gb", rom_bytes("pr"))
-    standin(SD + "/bench/bin/frogbench-snes9x2005-frog2000", "headless")
+    standin(SD + "/bench/bin/frogbench-snes-frog2000", "headless")
     standin(SD + "/system/cores/frog2000-gambatte", "player")
     job = SD + "/bench/screen.fbench"
     wfile(job, "\n".join([
         '#!hold=0',
-        'frogbench-snes9x2005-frog2000 "rom:SNES/Super Meteors.smc" --frog2000',
+        'frogbench-snes-frog2000 "rom:SNES/Super Meteors.smc" --frog2000',
         'player:gambatte "rom:Gameboy/Poketan Red.gb"',
-        'frogbench-snes9x2005-frog2000 "rom:SNES/Missing Game.smc" --frog2000',
-        'frogbench-snes9x2005-frog2000 "rom:SNES/Super Meteors.smc" --frog2000',
+        'frogbench-snes-frog2000 "rom:SNES/Missing Game.smc" --frog2000',
+        'frogbench-snes-frog2000 "rom:SNES/Super Meteors.smc" --frog2000',
     ]) + "\n")
     ctl = wd_ctl("screen", {"Super Meteors": "sleep:2.2"})
     r = run_bench("screen", job, env={"STANDIN_CTL": ctl, "FROG_HOST_BATT_RAW": "192"})
@@ -1576,20 +1580,23 @@ def t_screen(ck):
 
 def t_real(ck):
     """Real binaries: frogbench-<core>-frog2000 --frog2000 (GET_VARIABLE log),
-    baseline vs Frog2000 hashes, and through frogbench-run: baseline,
+    baseline vs Frog2000 hashes (for our own Super NES core: its simple
+    version in C vs the fast one), and through frogbench-run: baseline,
     Frog2000 headless and the real qemu player on the same ROM."""
     roms = {"gambatte": ("gb", "tobu.gb"), "quicknes": ("nes", "thwaite.nes"),
-            "picodrive": ("genesis", "sgdk_cube3d.bin"), "snes9x2005": ("snes", "gothicvania.sfc"),
+            "picodrive": ("genesis", "sgdk_cube3d.bin"), "snes": ("snes", "gothicvania.sfc"),
             "gpsp_multicore": ("gba", "tigermoth-20210617-jamedition.gba")}
     # docs/design.md §7 gates of each archive: video identical to the baseline for
-    # every core (except an archive whose .info lists a no-splash patch,
+    # every core that was made from it (except an archive whose .info lists a no-splash patch,
     # gpSP's G1: see below); audio identical only where the core keeps its audio path
     # (gambatte mono, PicoDrive mono FM and QuickNES 32 kHz change it; so
     # does a gpSP archive whose .info lists the sound-ring patch, G9: it
     # emits silence where multicore emitted no samples, so its audio hash
     # differs from the shipped core's by design; G9's own gate is
     # cores/gpsp_multicore/test/g9check.sh + gate.sh step 3).
-    audio_same = {"snes9x2005"}
+    # Our own Super NES core is not made from its baseline: its video and
+    # audio must be those of its simple version in C, SNES_REF.
+    audio_same = set()
     if not sound_ring_patch("gpsp_multicore"):
         audio_same.add("gpsp_multicore")
     W, F = 120, 480
@@ -1609,9 +1616,12 @@ def t_real(ck):
         common = ["--warmup=%d" % W, "--frames=%d" % F]
         extra = ["--system=" + bios] if core == "gpsp_multicore" else []
         runs = {}
-        for tag, cmd in (("base", [base, rom] + common + extra),
-                         ("frog2000-plain", [fb, rom] + common + extra + ["--save=" + save, "--logvars"]),
-                         ("frog2000", [fb, rom, "--frog2000"] + common + extra + ["--save=" + save])):
+        cmds = [("base", [base, rom] + common + extra),
+                ("frog2000-plain", [fb, rom] + common + extra + ["--save=" + save, "--logvars"]),
+                ("frog2000", [fb, rom, "--frog2000"] + common + extra + ["--save=" + save])]
+        if core == "snes":
+            cmds.append(("ref", [FBDIR + "/" + SNES_REF, rom, "--frog2000"] + common + ["--save=" + save]))
+        for tag, cmd in cmds:
             p = subprocess.run([QEMU, "-cpu", "24Kc"] + cmd, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, timeout=900, cwd=WD + "/real")
             out, err = p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace")
@@ -1642,6 +1652,13 @@ def t_real(ck):
                 ck.info("real %s: archive carries %s (G9): its audio hash is expected to differ from "
                         "the shipped core's (silence where multicore gave no samples); not compared "
                         "here (cores/%s/test/g9check.sh)" % (core, sound_ring_patch(core), core))
+        elif core == "snes":
+            rf = runs["ref"][1]
+            ck.ok(rf and rf == fr == pl, "real snes: video and audio hash of the fast core == those of the simple one "
+                  "in C, with and without --frog2000", (rf, fr, pl))
+            ck.ok(not any(l.startswith("core_stats") for t in ("frog2000", "ref") for l in runs[t][2].splitlines()),
+                  "real snes: no core_stats line")
+            ck.info("real snes: baseline (another emulator) video/audio %s, ours %s" % (b, pl))
         elif b and pl:
             ck.eq(pl[0], b[0], "real %s: Frog2000 archive video hash == baseline (docs/design.md §7 gate)" % core)
             if core in audio_same:
@@ -1657,8 +1674,12 @@ def t_real(ck):
         want = {k: v for c, k, v in table if c == core}
         bad = [(k, v, s) for k, v, s in got if (want.get(k, "(null)"), "frog2000" if k in want else "none")
                != (v, s)]
-        ck.ok(got and not bad, "real %s: --frog2000 answers GET_VARIABLE from frog_coreopts "
-              "(%d keys asked, table values for table keys, NULL otherwise)" % (core, len(got)), bad[:3])
+        if core == "snes":
+            ck.ok(not got and not want, "real snes: our own core has no options: it asks for none, and frog_coreopts "
+                  "has none for it", (got[:3], want))
+        else:
+            ck.ok(got and not bad, "real %s: --frog2000 answers GET_VARIABLE from frog_coreopts "
+                  "(%d keys asked, table values for table keys, NULL otherwise)" % (core, len(got)), bad[:3])
         asked = {k for k, _, _ in got}
         unasked = sorted(set(want) - asked)
         if unasked:
@@ -1672,16 +1693,18 @@ def t_real(ck):
         if core == "gpsp_multicore":
             ck.eq(os.listdir(bios), [], "real gpsp: --system dir left empty (saves go to --save)")
             ck.info("real gpsp: --save dir after the runs: %s" % sorted(os.listdir(save)))
-    # the known anchor of the SNES archive (docs/design.md §7.1 S1 gate, cores/snes9x2005/gen/gsu):
-    # Gothicvania at frogbench's default 300/1200 frames
+    # one known hash of our Super NES core: Gothicvania at frogbench's default
+    # 300/1200 frames.  It comes from the simple version in C (SNES_REF with
+    # the same arguments); the fast one must give the same.  It changes only
+    # when the core is meant to do something else.
     rom = os.path.join(ROMS, "snes", "gothicvania.sfc")
-    p = subprocess.run([QEMU, "-cpu", "24Kc", FBDIR + "/frogbench-snes9x2005-frog2000", rom,
-                        "--frog2000", "--save=" + WD + "/real/save-snes9x2005"],
+    p = subprocess.run([QEMU, "-cpu", "24Kc", FBDIR + "/frogbench-snes-frog2000", rom,
+                        "--frog2000", "--save=" + WD + "/real/save-snes"],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900)
     m = re.search(r"^hash=v2 video_hash=(\w+) audio_hash=(\w+)$", p.stdout.decode(), re.M)
-    ck.ok(m and m.groups() == ("435ba16cda6b4ac7", "8fd4c693d1d10492"),
-          "real snes9x2005: --frog2000 Gothicvania 300/1200 = the S1 anchor hashes 435ba16cda6b4ac7 / "
-          "8fd4c693d1d10492", m and m.groups())
+    ck.ok(m and m.groups() == ("9c24e3523c90e7e9", "d506b9d29eb24785"),
+          "real snes: --frog2000 Gothicvania 300/1200 = the hashes of the simple version, 9c24e3523c90e7e9 / "
+          "d506b9d29eb24785", m and m.groups())
     # through frogbench-run, including the real player
     reset_fixture()
     lines = ["#!hold=0", "#!timeout=900"]
@@ -1729,7 +1752,7 @@ def t_real(ck):
         ck.ok(prow["status"] == "ok" and fr and (prow["vhash"], prow["ahash"]) == fr,
               "real run %s: in-player hash == Frog2000 headless --frog2000 hash (same archive, "
               "options and input)" % core, (prow["vhash"], prow["ahash"], fr))
-        j = [jb for jb in res["jobs"] if jb["text"].startswith("player:" + core)][0]
+        j = [jb for jb in res["jobs"] if jb["text"].startswith("player:" + core + " ")][0]
         ck.ok(any(l.startswith("player_split ") for l in j["body"]),
               "real run %s: player output (player_split) in the results" % core)
     zrow = byb.get(("player:gambatte", "tobu zipped.zip"))
@@ -1762,16 +1785,18 @@ def run_hash(cmd, log, cwd):
 def t_superfx(ck):
     """check_results.py's Super FX rules on made-up results: a translator
     that was off, and a crash latch in force, are complained about for the
-    games that asked for it and for no other."""
+    games that asked for it and for no other.  The results are those of
+    earlier cards (core snes9x2005); our own core has no such lines and is
+    not asked for them, but it must have had its memory."""
     import check_results
     h = "hash=v2 video_hash=" + "a" * 16 + " audio_hash=" + "b" * 16
     yos = '"rom:SNES/Star Fox.smc" "state:snes/y.sta" --frog2000 --frames=9'
     smw = '"rom:SNES/Super Mango World.smc" --frog2000 --frames=9'
 
-    def res(yosh, plain, extra=()):
+    def res(yosh, plain, extra=(), core="snes9x2005"):
         t = ["# frogbench-run job=x results=y jobs=2"]
         for i, (job, st) in enumerate(((yos, yosh), (smw, plain))):
-            t += ["## job %d/2 (line %d): player:snes9x2005 %s" % (i + 1, i + 1, job)]
+            t += ["## job %d/2 (line %d): player:%s %s" % (i + 1, i + 1, core, job)]
             if i == 0:
                 t += ["# state file=y bytes=1 sha256=" + "0" * 64, "state=y seq=1 bytes=1"] + list(extra)
             t += [h, "frame_us mean=1 p50=1", "uncapped_fps=1 realtime_pct=1"] + ([st] if st else [])
@@ -1784,7 +1809,10 @@ def t_superfx(ck):
             ("safe", res(off % "no-memory", off % "not-run", ["superfx latch=safe"]), ["L and R were held at power-on"]),
             ("missing line", res(None, off % "not-run"), ["a core_stats gsujit line"]),
             ("never asked", res(off % "not-run", off % "not-run"), ["a core_stats gsujit line"]),
-            ("an older card", res(None, None), [])):
+            ("an older card", res(None, None), []),
+            ("our own core", res(None, None, core="snes"), []),
+            ("our own core, no memory for its tables", res(None, None, core="snes", extra=[
+                "# player core allocations failed=1 first_bytes=528384 tolerated"]), ["all the memory that it asked for"])):
         bad = [m for good, m in check_results.check(text, jobs=2, pairs=False) if not good]
         ck.ok(len(bad) == len(want) and all(w in b for w, b in zip(want, bad)),
               "superfx: %s: %s" % (name, want or "no complaint"), bad)
@@ -1907,8 +1935,9 @@ def t_g8(ck):
 
 def t_card(ck):
     """tools/mksd.sh: the card's bench/bin carries what the job files run
-    and nothing of the old G8 job (frogbench-gpsp_multicore-g8, still in
-    $OUT/bench/device from earlier builds, is not copied); a job file that
+    and nothing of the old G8 job (frogbench-gpsp_multicore-g8) nor of the
+    Super NES core before ours: what earlier builds left in
+    $OUT/bench/device is not copied; a job file that
     still runs it, or names any binary the card lacks, fails mksd.sh;
     BENCH_EXTRA puts an extra build (the nog8 opt-out) on the card."""
     d = WD + "/card"
@@ -1927,6 +1956,7 @@ def t_card(ck):
     stale = os.path.exists(d + "/bin/" + OLD_G8)
     if not stale:
         shutil.copy(d + "/bin/frogbench-gpsp_multicore-frog2000", d + "/bin/" + OLD_G8)
+    shutil.copy(d + "/bin/frogbench-snes-frog2000", d + "/bin/" + OLD_SNES)
     jobs = d + "/jobs"
     os.makedirs(jobs)
     ours = ("homebrew.fbench",)
@@ -1956,6 +1986,8 @@ def t_card(ck):
     ck.ok(OLD_G8 not in have and NOG8["gpsp_multicore"] not in have,
           "card: no frogbench-gpsp_multicore-g8 / -nog8 on the card (the bin dir has %s)"
           % ("a stale " + OLD_G8 if stale else "a planted " + OLD_G8), sorted(have))
+    ck.ok("frogbench-snes-frog2000" in have and OLD_SNES not in have,
+          "card: frogbench-snes-frog2000 on the card, a planted %s not" % OLD_SNES, sorted(have))
     p = sd + "/bench/bin/frogbench-gpsp_multicore-frog2000"
     ck.ok(os.path.isfile(p) and open(p, "rb").read() == open(DEVDIR + "/frogbench-gpsp_multicore-frog2000", "rb").read(),
           "card: bench/bin/frogbench-gpsp_multicore-frog2000 (G8) on the card (= %s)" % DEVDIR)

@@ -17,6 +17,10 @@ void t_sys_table(void)
 	static const char *const ids[] = { "gb", "gbc", "gba", "nes", "snes", "genesis",
 					   "sms", "gg", "pce" };
 	static const char *const cores[] = { "gambatte", "gambatte", "gpsp_multicore",
+					     "quicknes", "snes", "picodrive",
+					     "picodrive", "picodrive", "pce_fast" };
+	/* in the headers of all saves that are out there: these never change */
+	static const char *const saves[] = { "gambatte", "gambatte", "gpsp_multicore",
 					     "quicknes", "snes9x2005", "picodrive",
 					     "picodrive", "picodrive", "pce_fast" };
 	int i;
@@ -30,6 +34,7 @@ void t_sys_table(void)
 	for (i = 0; i < FROG_SYS_COUNT; i++) {
 		CHECK_STR(frog_systems[i].id, ids[i]);
 		CHECK_STR(frog_systems[i].core, cores[i]);
+		CHECK_STR(frog_systems[i].save_core, saves[i]);
 		CHECK(frog_systems[i].title && frog_systems[i].title[0]);
 		CHECK(frog_systems[i].aliases[0] && frog_systems[i].exts[0] &&
 		      frog_systems[i].zip_exts[0]);

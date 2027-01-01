@@ -9,18 +9,21 @@
 # that was run passes.
 #
 #   build      bench/build.sh from a clean OUT ($OUT/bench/gates/clean-out,
-#              seeded only with the five core archives, their .info files,
+#              seeded only with the core archives, their .info files,
 #              their I-cache order files and lrc.a).  It is run twice and the
 #              second run must give byte-identical outputs.  Every output
 #              must be present, audit.sh must pass on every device binary,
-#              every Frog2000 device binary must meet its layout pins
-#              (layout/<core>-frog2000.pins, pinlayout.py check), and the
+#              every Frog2000 device binary must meet its layout pins, if it
+#              has any (layout/<core>-frog2000.pins, pinlayout.py check; our
+#              own Super NES core has none), and the
 #              baselines must be identical to $BASELINE_DIR.  A third run has one
 #              baseline missing from BASELINE_DIR (the rebuild path).
 #   static     run.py static: homebrew.fbench's 42 jobs, every headless binary one
 #              the card carries.
 #   qemu       run.py with every test, against $OUT/bench (bench/build.sh is
-#              run on $OUT first).  Evidence: GET_VARIABLE replies, the
+#              run on $OUT first, and before it the simple version of our
+#              Super NES core is built, snes-ref1, which judges the fast one).
+#              Evidence: GET_VARIABLE replies, the
 #              player argv, the results numbering, the summary table, the
 #              BIOS dir after --save=, the G8 checks (g8: the GBA Frog2000
 #              build has G8 and its hashes == the non-G8 build's; card:
@@ -66,7 +69,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 FROG2000_OUT=$OUT
 export OUT FROG2000_OUT
 BASELINE_DIR=${BASELINE_DIR:-$FROG2000/build/baseline}
-CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast"
+CORES="gambatte quicknes picodrive snes gpsp_multicore pce_fast"
 BASELINES="frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 \
 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2"
 QEMU=${FROG2000_QEMU_USER:-$FROG2000/build/in/qemu-user/inst/bin/qemu-mipsel}
@@ -106,8 +109,8 @@ gate_build() {
 	# the archives' producers may relink at any time: copy each under its lock
 	for c in $CORES; do
 		flock "$(lock_for "$c")" cp "$OUT/cores/$c.a" "$OUT/cores/$c.info" "$CL/cores/"
-		# the archive's I-cache order (snes9x2005): the shipped link uses it,
-		# and the layout pins (layout/<core>-frog2000.pins) assume it
+		# the archive's I-cache order, if it has one: the shipped link uses
+		# it, and the layout pins (layout/<core>-frog2000.pins) assume it
 		if [ -f "$OUT/cores/$c.order" ]; then flock "$(lock_for "$c")" cp "$OUT/cores/$c.order" "$CL/cores/"; fi
 	done
 	flock "$OUT/cores/.lrc-link.lock" cp "$OUT/cores/lrc.a" "$CL/cores/"
@@ -224,6 +227,11 @@ gate_build() {
 
 # ---------------------------------------------------------------- main build
 main_build() {
+	if ! VARIANT=ref1 CPU=c PICTURE=c SOUND=c NOBENCH=1 sh "$FROG2000/cores/frog2000-snes/build.sh" > "$G/snes-ref1.log" 2>&1; then
+		tail -n 20 "$G/snes-ref1.log"
+		verdict main-build FAIL "cores/frog2000-snes/build.sh, the simple version (log $G/snes-ref1.log)"
+		return 1
+	fi
 	if ! sh "$BENCH/build.sh" > "$G/main-build.log" 2>&1; then
 		tail -n 20 "$G/main-build.log"
 		verdict main-build FAIL "bench/build.sh on $OUT (log $G/main-build.log)"

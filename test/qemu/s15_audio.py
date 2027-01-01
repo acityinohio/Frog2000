@@ -56,7 +56,7 @@ can show is the precondition: what is left in the DMA ring.  The checks:
           so.  The ring counts are in frames (QEMU 0006's audio-dma
           "channels=").
 
-Needs the real launcher, a player for snes9x2005 (FROG2000_PLAYER_DIR) and
+Needs the real launcher, a player for snes (FROG2000_PLAYER_DIR) and
 the boot image under test (FROG2000_ASD).  The ROM is Gothicvania (homebrew;
 title music).
 Artefacts: $OUT/test/s15-audio/{audio.wav,rings.txt,ring-*.bin,wav.txt,...}
@@ -89,7 +89,7 @@ EDGE_MAX = 0.6
 M_DROP = r"frog2000: audio stop rc=(-?\d+)"
 # The player's peak limiter (FROG_LIM_T, -6 dBFS) holds the
 # stream under 16384; only its 16-sample attack at a loud onset may pass
-# it.  Gothicvania's title music peaks at ~19600 (S line peak=) and, with
+# it.  Gothicvania's title music peaks at ~21300 (S line peak=) and, with
 # the limiter call removed, puts thousands of samples over it.
 LIM_OVER = 16384 + 64
 LIM_OVER_MAX = 48             # samples over LIM_OVER in the 3 play rings
@@ -227,9 +227,9 @@ def body(sc):
             sc.log("FAILED: " + msg)
 
     C.need_real_launcher()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     o = C.overlay("s15-players")
-    C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+    C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
     if FLAG:
         C.put(o, "system/frog2000-audio-" + FLAG, data="")
     img = C.image("s15-audio" + ("-" + FLAG if FLAG else ""), [C.sd_tree(), C.debug_overlay(), C.rom_overlay(["snes"]), o])

@@ -37,22 +37,22 @@
 #                     menu
 #   m16-no-chord-     player.c: Start+Select no longer leaves   run.py pause (gambatte)
 #      resume         the pause menu
-#   m17-padded-cpu-   player.c: an RGB565 frame with a padded   run.py gepath (snes9x2005)
-#      copy           pitch goes down the CPU row copy again
-#                     (Snes9x 2005's 1024-byte pitch)
-#   m18-pacer-catch-  sf2000_pacer.c: the timeline is rebased  run.py pace (snes9x2005)
+#   m17-padded-cpu-   player.c: an RGB565 frame with a padded   run.py gepath
+#      copy           pitch goes down the CPU row copy again    (pce_fast)
+#                     (the PC Engine's 1024 bytes for 256 dots)
+#   m18-pacer-catch-  sf2000_pacer.c: the timeline is rebased  run.py pace (snes)
 #      up             only after 3 lost frames (catch-up
 #                     bursts, docs/design.md §6.8 says never)
 #   m19-benchpad-     player.c: the --bench-pad phase is       run.py benchstate (quicknes)
 #      phase          counted one frame late (frogbench.c's
 #                     parse_pad semantics broken)
 #   m21-m22           see the comments at each
-#   m23-no-reseed     player.c: driver repairs ignored         ratectl.py repair (snes9x2005)
-#   m25-no-start-     player.c: a failed START is not retried  ratectl.py startfail (snes9x2005)
+#   m23-no-reseed     player.c: driver repairs ignored         ratectl.py repair (snes)
+#   m25-no-start-     player.c: a failed START is not retried  ratectl.py startfail (snes)
 #      retry
-#   m26-no-glitch-    player.c: one too-low delay reading      ratectl.py repair (snes9x2005)
+#   m26-no-glitch-    player.c: one too-low delay reading      ratectl.py repair (snes)
 #      hold           sustains at once
-#   m27-slow-health-  player.c: health read once a second      ratectl.py repair (snes9x2005)
+#   m27-slow-health-  player.c: health read once a second      ratectl.py repair (snes)
 #      poll           even while the queue is off
 #   m28..m47          the save state's picture, see the comments at each
 #                     (run.py preview and previewslow, gambatte)
@@ -64,13 +64,17 @@
 #   m84, m85          quick presses made from memory while the menu opens
 #                     (pausemenu_test, host)
 #   m86..m92          cartridges without a battery, see the comments at each
-#                     (run.py workram, snes9x2005)
+#                     (run.py workram, snes)
 #   m93..m95          Master System and Game Gear, see the comments at each
 #                     (run.py sega8, picodrive)
 #   m99, m100         what the player may change in the frontend's code,
 #                     see the comment there (diffcheck.py)
 #   m96..m98          PC Engine, see the comments at each (run.py pce,
 #                     pce_fast)
+#   m101..m105        the way of the sound to the driver, see the comments at
+#                     each (run.py tone, quicknes and gambatte)
+#   m106, m107        the saves of the first card's Super NES core, see the
+#                     comments at each (run.py firstcard, snes)
 set -u
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../.." && pwd)}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -263,11 +267,11 @@ runq m16-no-chord-resume gambatte pause
 mutate m17-padded-cpu-copy player.c '	if (((host.format == RETRO_PIXEL_FORMAT_RGB565 &&
 			pitch >= (size_t)width * sizeof(uint16_t)) ||' '	if (((host.format == RETRO_PIXEL_FORMAT_RGB565 &&
 			pitch == (size_t)width * sizeof(uint16_t)) ||'
-runq m17-padded-cpu-copy snes9x2005 gepath
+runq m17-padded-cpu-copy pce_fast gepath
 
 # m18: the pacer keeps the timeline through 2 lost frames (catch-up).
 mutate m18-pacer-catch-up sf2000_pacer.c '	if (late_ns >= (uint64_t)pacer->frame_ns) {' '	if (late_ns >= 3u * (uint64_t)pacer->frame_ns) {'
-runq m18-pacer-catch-up snes9x2005 pace
+runq m18-pacer-catch-up snes pace
 
 # m19: the bench pad script's phase one frame late (states.fbench player jobs).
 mutate m19-benchpad-phase player.c '			    (f - bench_script[i].phase) % bench_script[i].period <' '			    (f - bench_script[i].phase + 1) % bench_script[i].period <'
@@ -279,8 +283,8 @@ runq m19-benchpad-phase quicknes benchstate
 # (an 83% core is then stretched by 1 % only and refilled more often).
 mutate m21-no-starved player.c '	frog_ratectl_starved(&ratectl);
 }' '}'
-qemu_mutant m21-no-starved snes9x2005
-python3 "$HERE/ratectl.py" --player "$M/m21-no-starved/out/qemu/frog2000-snes9x2005" \
+qemu_mutant m21-no-starved snes
+python3 "$HERE/ratectl.py" --player "$M/m21-no-starved/out/qemu/frog2000-snes" \
 	--only slow83 > "$M/m21-no-starved/test.log" 2>&1
 verdict m21-no-starved $? "ratectl.py slow83: $(grep -c '^FAIL' "$M/m21-no-starved/test.log") failed checks"
 
@@ -291,32 +295,32 @@ runq m22-no-resume-start gambatte pause
 # m23: the player ignores the driver's repairs (no reseed, no catch-up).
 mutate m23-no-reseed player.c '		snd_repair_pending = 0;
 		frog_ratectl_reseed(&ratectl);' '		snd_repair_pending = 0;'
-qemu_mutant m23-no-reseed snes9x2005
-python3 "$HERE/ratectl.py" --player "$M/m23-no-reseed/out/qemu/frog2000-snes9x2005" \
+qemu_mutant m23-no-reseed snes
+python3 "$HERE/ratectl.py" --player "$M/m23-no-reseed/out/qemu/frog2000-snes" \
 	--only repair > "$M/m23-no-reseed/test.log" 2>&1
 verdict m23-no-reseed $? "ratectl.py repair: $(grep -c '^FAIL' "$M/m23-no-reseed/test.log") failed checks"
 
 # m25: a failed START is never retried (silent until the next pause).
 mutate m25-no-start-retry player.c '		if (now_us - snd_retry_us < 1000000u)
 			return;' '		return;'
-qemu_mutant m25-no-start-retry snes9x2005
-python3 "$HERE/ratectl.py" --player "$M/m25-no-start-retry/out/qemu/frog2000-snes9x2005" \
+qemu_mutant m25-no-start-retry snes
+python3 "$HERE/ratectl.py" --player "$M/m25-no-start-retry/out/qemu/frog2000-snes" \
 	--only startfail > "$M/m25-no-start-retry/test.log" 2>&1
 verdict m25-no-start-retry $? "ratectl.py startfail: $(grep -c '^FAIL' "$M/m25-no-start-retry/test.log") failed checks"
 
 # m26: a single too-low delay reading (pointer glitch) triggers a repeat
 # block and the recovery regime at once (QEMU frozen-at-ms: sustains).
 mutate m26-no-glitch-hold player.c '	if (!snd_low_held && prev_delay >= 0) {' '	if (0) {'
-qemu_mutant m26-no-glitch-hold snes9x2005
-python3 "$HERE/ratectl.py" --player "$M/m26-no-glitch-hold/out/qemu/frog2000-snes9x2005" \
+qemu_mutant m26-no-glitch-hold snes
+python3 "$HERE/ratectl.py" --player "$M/m26-no-glitch-hold/out/qemu/frog2000-snes" \
 	--only repair > "$M/m26-no-glitch-hold/test.log" 2>&1
 verdict m26-no-glitch-hold $? "ratectl.py repair: $(grep -c '^FAIL' "$M/m26-no-glitch-hold/test.log") failed checks"
 
 # m27: health polled once a second only (a repair is seen up to 1 s late,
 # after the recovery regime has dipped the pitch).
 mutate m27-slow-health-poll player.c '			labs(q - (long)ratectl.target) > 2L * ratectl.band ? 2 : 0);' '			labs(q - (long)ratectl.target) > 2L * ratectl.band ? 0 : 0);'
-qemu_mutant m27-slow-health-poll snes9x2005
-python3 "$HERE/ratectl.py" --player "$M/m27-slow-health-poll/out/qemu/frog2000-snes9x2005" \
+qemu_mutant m27-slow-health-poll snes
+python3 "$HERE/ratectl.py" --player "$M/m27-slow-health-poll/out/qemu/frog2000-snes" \
 	--only repair > "$M/m27-slow-health-poll/test.log" 2>&1
 verdict m27-slow-health-poll $? "ratectl.py repair: $(grep -c '^FAIL' "$M/m27-slow-health-poll/test.log") failed checks"
 
@@ -431,8 +435,8 @@ menuh() {
 
 # m48: a stretch without a look at the pad raises no doubt.
 menuh m48-keys-no-doubt '		p->blind_us = now_us;
-	p->last_us' '		p->blind_us = 0;
-	p->last_us'
+	if (now_us - p->last_us > p->longest_us)' '		p->blind_us = 0;
+	if (now_us - p->last_us > p->longest_us)'
 # m49: A and B count before the menu is on the screen.
 menuh m49-keys-unseen '		pressed &= ~(FROG_BTN_A | FROG_BTN_B);' '		(void)0;'
 # m50: the end of the chord closes the menu.
@@ -590,34 +594,34 @@ runq m83-doubt-ignored gambatte slots
 
 # m86: the header's type decides, not the CRC: a changed game that saves is hit.
 mutate m86-by-type saves.c '		work_ram |= crc == no_battery[i];' '		work_ram |= crc || no_battery[i];'
-runq m86-by-type snes9x2005 workram
+runq m86-by-type snes workram
 
 # m87: one of the known cartridges is wrong in the list.
 mutate m87-one-crc saves.c '0xb48ca238' '0xb48ca239'
-runq m87-one-crc snes9x2005 workram
+runq m87-one-crc snes workram
 
 # m88: only the first of the list is looked at.
 mutate m88-first-only saves.c 'i < sizeof(no_battery) / sizeof(no_battery[0]); i++' 'i < 1; i++'
-runq m88-first-only snes9x2005 workram
+runq m88-first-only snes workram
 
 # m89: a copier header is taken for a part of the game.
 mutate m89-copier-header saves.c '		p += 512;
 		size -= 512;' '		size -= 512;'
-runq m89-copier-header snes9x2005 workram
+runq m89-copier-header snes workram
 
 # m90: what is known is not acted on.
 mutate m90-still-written saves.c '		S.active = 0;
 		frog_mark("sram work-ram");
 		return 0;' '		frog_mark("sram work-ram");'
-runq m90-still-written snes9x2005 workram
+runq m90-still-written snes workram
 
 # m91: a save that is there is not loaded any more.
 mutate m91-old-not-loaded saves.c '	if (!total) {' '	if (!total || work_ram) {'
-runq m91-old-not-loaded snes9x2005 workram
+runq m91-old-not-loaded snes workram
 
 # m92: only the Super FX games are looked up, not those with an SA-1.
 mutate m92-no-sa1 saves.c '(p[0x7fd6] & 0xf0) != 0x30' '1'
-runq m92-no-sa1 snes9x2005 workram
+runq m92-no-sa1 snes workram
 
 # m93: the two systems get the buttons of a Genesis pad.
 mutate m93-sega8-pad padmap.c '		return DPAD | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;' '		return DPAD | FROG_BTN_Y | FROG_BTN_B | FROG_BTN_A | FROG_BTN_START;'
@@ -658,6 +662,37 @@ for name in m99-ge-unlisted m100-ge-lost; do
 	python3 "$HERE/diffcheck.py" --player "$M/$name/src" > "$M/$name/test.log" 2>&1
 	verdict $name $? "diffcheck.py: $(grep '^FAIL' "$M/$name/test.log" | sed 's/.*\[//; s/\]$//' | tr '\n' ' ')"
 done
+
+# m101: 32 kHz goes through straight lines again.
+mutate m101-tone-lines player.c '	if (host.audio_rate == 32000u && !snd_safe)' '	if (host.audio_rate == 32001u && !snd_safe)'
+runq m101-tone-lines quicknes tone
+
+# m102: the table of 32 kHz for every rate.
+mutate m102-tone-all player.c '	if (host.audio_rate == 32000u && !snd_safe)' '	if (!snd_safe)'
+runq m102-tone-all gambatte tone
+
+# m103: only until the first pause.
+mutate m103-tone-pause player.c '		host.resampler.dc_acc = keep.dc_acc;
+		audio_tone();' '		host.resampler.dc_acc = keep.dc_acc;'
+runq m103-tone-pause quicknes tone
+
+# m104: behind a pause the wave does not go on where it was.
+mutate m104-tone-wave player.c '		host.resampler.dc_acc = keep.dc_acc;
+' ''
+runq m104-tone-wave quicknes tone
+
+# m105: the wave from before goes on behind Load State.
+mutate m105-tone-load player.c '		host.resampler.dc_acc = 0; /* the wave from before the load does not go on */
+' ''
+runq m105-tone-load quicknes tone
+
+# m106: the saves carry the name of the core that runs, not the one that the first card knows.
+mutate m106-save-name player.c '"%s", sysinfo->save_core);' '"%s", sysinfo->core);'
+runq m106-save-name snes firstcard
+
+# m107: a state of whatever version of the core is taken.
+mutate m107-any-abi player.c '	state_id.core_abi = FROG_CORE_ABI;' '	state_id.core_abi = 0;'
+runq m107-any-abi snes firstcard
 
 echo "mutations: $caught/$total caught"
 [ "$caught" -eq "$total" ]

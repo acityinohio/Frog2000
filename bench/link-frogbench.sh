@@ -25,8 +25,9 @@
 #                         (-Wl,--section-ordering-file=FILE).  Unset: the
 #                         archive's own ordering file, ARCHIVE with .a
 #                         replaced by .order, when it exists (the core's
-#                         I-cache layout, e.g. $OUT/cores/snes9x2005.order;
-#                         cores/snes9x2005/README.md "I-cache layout").
+#                         I-cache layout, e.g. $OUT/cores/snes.order;
+#                         cores/frog2000-snes/README.md, "The order in
+#                         memory").
 #                         Empty: no ordering file.
 #     EXTRA_LDFLAGS=...   further flags for both final links (g++ driver
 #                         syntax, split on blanks), placed after the
@@ -62,7 +63,8 @@ if [ -z "$CID" ]; then
 	gambatte*) CID=gambatte ;;
 	quicknes*) CID=quicknes ;;
 	picodrive*) CID=picodrive ;;
-	snes9x2005*) CID=snes9x2005 ;;
+	snes9x2005*) CID=snes9x2005 ;;   # before snes*
+	snes*) CID=snes ;;
 	pce_fast*) CID=pce_fast ;;
 	gpsp_multicore*|gpsp-multicore*) CID=gpsp_multicore ;;
 	esac

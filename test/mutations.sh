@@ -14,9 +14,10 @@
 #                  127 row -> "The emulator crashed" for a missing player
 #   m3 battery     gate_qemu.py battery with the original QEMU binary (no
 #                  battery-raw property): QEMU must refuse the property
-#   m4..m6 abcheck abcheck_test.py against mutated copies of abcheck.py:
+#   m4..m6, m49 abcheck  abcheck_test.py against mutated copies of abcheck.py:
 #                  plain seq comparison (no wrap), payload CRC ignored,
-#                  header CRC ignored
+#                  header CRC ignored, a core's name that only begins as the
+#                  expected one ("snes", "snes9x2005") taken for it
 # Mutants of the screen code on the host (a sed copy of lib/src/frog_screen.c or
 # lib/include/frog_screen.h):
 #   m33 follow-stale  the search for the stream's edge keeps what it struck out
@@ -95,6 +96,12 @@
 #                        -> s30 open: taps are lost
 #   m46 player-bigpiece  the player reads a state in pieces of 128 KiB ->
 #                        s29 read: too long without a look at the pad
+# The Super NES player, linked with another order of its core's functions (no
+# source changed, the pictures are the same):
+#   m47 order-none       linked without the order file -> layout-gate.sh: the
+#                        core does not begin at a multiple of 8 KiB
+#   m48 order-moved      the last function with a name lies 32 bytes further
+#                        on -> layout-gate.sh: one function elsewhere
 # Kernel mutants (os/build.sh --without-patch=NNNN --placeholder: the
 # same sources minus one Frog2000 patch, in their own kernel directories, so
 # the production kernels are never touched; ccache keeps them short):
@@ -114,7 +121,7 @@
 #   m42 snd-earlier      the test set-up "earlier" sets SND0+0x58 bit 16
 #                        -> s19 equiv: not frog2k-linux's registers
 # Player mutants (sed copies of player/, built with player/build.sh for gambatte
-# and quicknes, device links only; the image is the plain one):
+# and quicknes, m46 for snes, device links only; the image is the plain one):
 #   m31 player-nomissing  a piece that shows the newest frame instead of its own
 #                        is not counted -> s22 engine: no such point in strips2
 #   m32 player-hasty     the drawing changes after 4 points, not 32 -> s22
@@ -210,6 +217,7 @@ abmut() { # name sed-expression
 abmut m4-seqwrap 's/^    return d != 0 and d < (1 << 63)$/    return a > b/'
 abmut m5-paycrc 's/^        x\["payload_crc_ok"\] = got == x\["crc"\]$/        x["payload_crc_ok"] = True/'
 abmut m6-hdrcrc 's/^    if want != got:$/    if False:/'
+abmut m49-corename 's/^        if _field(e\["core"\], 16) != _field(half\["core_raw"\], 16):$/        if not half["core_raw"].startswith(_field(e["core"], 16).rstrip(b"\\0")):/'
 
 flmut() { # name sed-expression [part of the test, reason, header instead of frog_screen.c]
 	f=${5:-lib/src/frog_screen.c}
@@ -450,7 +458,7 @@ pmut() { # name sed-expression phase reason: this phase of s22 (read: of s29) on
 		why="sed did not change player.c"
 	else
 		cores="gambatte quicknes"
-		[ "$3" != read ] || cores=snes9x2005
+		[ "$3" != read ] || cores=snes
 		for c in $cores; do
 			PLAYER_SRC=$d/src PLAYER_OUT=$d/out PLAYER_DEVICE_ONLY=1 OUT=$OUT \
 				sh "$FROG2000/player/build.sh" "$c" >"$d/build-$c.log" 2>&1 ||
@@ -481,6 +489,36 @@ pmut m36-player-sendson 's/^\t\tge = GE_STOPPED;$/\t\tge = GE_OK; \/* MUTANT *\/
 	submit 'FAILED: submit: three faults, no pause over 100 ms'
 pmut m46-player-bigpiece 's/^#define PIC_CHECK_BYTES 32768u$/#define PIC_CHECK_BYTES 131072u \/* MUTANT *\//' \
 	read 'FAILED: slow, [0-9]* bytes of slot [12] are read'
+
+omut() { # name awk-program ("" for no order at all) reason: layout-gate.sh with a Super NES player linked so
+	want "$1" || return 0
+	d=$MUT/$1
+	rm -rf "$d"
+	mkdir -p "$d/out"
+	why= order=
+	if [ -n "$2" ]; then
+		order=$d/snes.order
+		awk "$2" "$OUT/cores/snes.order" "$OUT/cores/snes.order" >"$order" || why="no order of the core to change"
+		[ -n "$why" ] || ! cmp -s "$OUT/cores/snes.order" "$order" || why="awk did not change snes.order"
+	fi
+	[ -n "$why" ] || ORDER_FILE=$order PLAYER_OUT=$d/out PLAYER_DEVICE_ONLY=1 OUT=$OUT \
+		sh "$FROG2000/player/build.sh" snes >"$d/build.log" 2>&1 || why="does not link: $d/build.log"
+	for c in gambatte quicknes picodrive gpsp_multicore pce_fast; do
+		ln -s "$OUT/player/frog2000-$c.debug" "$d/out/"
+	done
+	if [ -n "$why" ]; then
+		printf 'MUTATION %-18s %-8s %s\n' "$1" NOT-RUN "$why" | tee -a "$SUMMARY"
+		notrun=$((notrun + 1)); required_notrun=$((required_notrun + 1))
+		return 0
+	fi
+	mut "$1" 1 "$3" env -u FROG2000_PLAYER_DIR PLAYERS="$d/out" sh "$HERE/layout-gate.sh"
+}
+omut m47-order-none '' 'FAIL the code of the core does not begin at a multiple of 8 KiB'
+omut m48-order-moved 'NR == FNR { if (/^  \. = frog_order \+ /) at = FNR
+		else if (at == FNR - 1 && /\(\.text\.[A-Za-z0-9_]+\)$/) last = at
+		next }
+	FNR >= last && /^  \. = frog_order \+ / { $0 = "  . = frog_order + " ($5 + 32) ";" }
+	{ print }' 'FAIL 1 of [0-9]+ functions lie elsewhere'
 
 # ---- kernel mutations -------------------------------------------------------
 kmut() { # name patch-number reason check-args...

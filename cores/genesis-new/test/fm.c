@@ -1159,6 +1159,51 @@ static void status(void)
 	done("busy and status (99)");
 }
 
+/* what the fast Z80 (z80_mips.py) knows of the status without asking: a write of an address changes nothing; one of
+ * data makes it busy for exactly 1344 clocks from its own clock; only the registers 24-27 touch the flags or the time
+ * until which they stay (fm_same, asked once more with the clock that came out if that is only the end of busy) */
+static void known_reads(void)
+{
+	static const uint8_t timers[4] = { 0x5a, 0x02, 0xc4, 0x3f };
+	unsigned r = 7, address = 0x100, all = 1, later = 1;
+
+	start();
+	for (unsigned i = 0; i < 4; i++)
+		w(0, 0x24 + i, timers[i]);
+	for (unsigned i = 0; i < 60000; i++) {
+		uint32_t now = md.sound_clock + i % MCLK_FM, free = md.fm.busy, until = fm_same(now), end;
+		unsigned port, v, was = fm_read(0, now) & 3;
+
+		if (!md_past(now, free) && until == free)
+			until = fm_same(until);
+		r = r * 1103515245 + 12345;
+		port = r >> 16 & 3;
+		v = r >> 18 & 0xff;
+		if (!(port & 1)) {
+			v = r >> 26 & 3 ? v : 0x20 | (v & 15);
+			address = port << 7 | v;
+		} else if (address - 0x24 < 4) {
+			v = address == 0x27 ? v | 5 : v;	/* timer A goes on */
+		}
+		fm_write(port, (uint8_t)v, now);
+		if (port & 1)
+			free = now + 1344;
+		all &= md.fm.busy == free || (md_past(now, md.fm.busy) && md_past(now, free));
+		if (!(port & 1) || address - 0x24 >= 4) {
+			all &= fm_read(0, now) == ((md_past(now, free) ? 0 : 0x80) | was);
+			end = fm_same(now);
+			if (!md_past(now, free) && end == free)
+				end = fm_same(end);
+			later &= end == until;
+		}
+		if (r >> 28 == 0)
+			run(1 + (r >> 8 & 7));
+	}
+	check("the status after any write", all, 1);
+	check("until when the flags stay", later, 1);
+	done("what the fast Z80 knows of the status");
+}
+
 static void way_out(void)
 {
 	start();
@@ -1663,6 +1708,7 @@ int main(void)
 	timer_rules();
 	status();
 	same_reads();
+	known_reads();
 	way_out();
 	second_chip();
 	any_program();

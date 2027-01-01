@@ -126,6 +126,7 @@ try colours-even libretro.c 's/cart.machine != GENESIS ? step \* 17/1 ? step * 1
 try colours-of-the-genesis-for-all libretro.c 's/cart.machine != GENESIS ? step \* 17/0 ? step * 17/'
 try colours-rounded-down libretro.c 's/(v \* full + 127) \/ 255/v * full \/ 255/'
 try colours-red-is-blue libretro.c 's/\[0\]\[c \& 15\] | md_rgb\[1\]\[c >> 4 \& 15\] | md_rgb\[2\]\[c >> 8 \& 15\]/[0][c >> 8 \& 15] | md_rgb[1][c >> 4 \& 15] | md_rgb[2][c \& 15]/'
+try picture-without-its-last-dots libretro.c 's/x < md_width; x++/x < md_width - 1u; x++/'
 try interface-always-60-pictures libretro.c 's/cart.pal ? 313.0 : 262.0/262.0/'
 try interface-sound-one-rate libretro.c 's/i->timing.sample_rate = clock/i->timing.sample_rate = MCLK_NTSC/'
 try interface-a-dot-in-a-folder libretro.c 's/strrchr(g->path/strchr(g->path/'

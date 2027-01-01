@@ -34,7 +34,8 @@
 
 static uint16_t host_fb[HOST_FB_W * HOST_FB_H] __attribute__((aligned(64)));
 static unsigned fb_w = HOST_FB_W, fb_h = HOST_FB_H;
-static int fb_fd = -1, pcm_fd = -1, wav_fd = -1, log_fd = -1;
+static int fb_fd = -1, pcm_fd = -1, wav_fd = -1, log_fd = -1, raw_fd = -1;
+static unsigned long long raw_frames; /* written to $FROG_HOST_RAW */
 static unsigned pcm_rate = 32000, pcm_channels = 1;
 static int pcm_state;          /* 0 setup, 1 prepared, 2 running */
 static unsigned pcm_bad_writes; /* writes refused in setup */
@@ -482,6 +483,9 @@ void host_io_init(int bench_mode)
 	v = getenv("FROG_HOST_FRAME_LOG");
 	if (v)
 		log_fd = open(v, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
+	v = getenv("FROG_HOST_RAW");
+	if (v)
+		raw_fd = open(v, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	fb_w = (unsigned)env_ll("FROG_HOST_FB_W", HOST_FB_W);
 	fb_h = (unsigned)env_ll("FROG_HOST_FB_H", HOST_FB_H);
 	if (fb_w < 64 || fb_w > HOST_FB_W)
@@ -755,6 +759,8 @@ void host_hash_audio(const int16_t *samples, size_t frames)
 	if (cost_mode)
 		return;
 	frame_ahash = frog_hash_v2(frame_ahash, samples, frames * 4u);
+	if (raw_fd >= 0 && write(raw_fd, samples, frames * 4u) == (ssize_t)(frames * 4u))
+		raw_frames += frames;
 }
 
 void host_frame_log(uint64_t f, uint32_t phys, uint32_t core, uint32_t read, int av_skip,
@@ -788,12 +794,12 @@ void host_frame_log(uint64_t f, uint32_t phys, uint32_t core, uint32_t read, int
 		return;
 	n = snprintf(line, sizeof(line),
 		     "f=%llu scan=%llu phys=0x%03x core=0x%04x read=0x%04x av=%d vcalls=%u "
-		     "vh=%016llx ah=%016llx stage=%u buf=%u ge=%s t=%llu\n",
+		     "vh=%016llx ah=%016llx stage=%u buf=%u ge=%s t=%llu raw=%llu\n",
 		     (unsigned long long)f, (unsigned long long)pad_last_scan, phys, core,
 		     read, av_skip ? 2 : 3,
 		     frame_video_calls, (unsigned long long)frame_vhash,
 		     (unsigned long long)frame_ahash, ge_stage, buffered,
-		     soft_ge_frame_ops(), (unsigned long long)(vnow_ns / 1000u));
+		     soft_ge_frame_ops(), (unsigned long long)(vnow_ns / 1000u), raw_frames);
 	if (n > 0 && write(log_fd, line, (size_t)n) != n) {
 		/* best effort */
 	}

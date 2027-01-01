@@ -95,6 +95,11 @@ typedef struct {
 	const char *const *exts;        /* ".gb", ...; ".zip" is accepted for every system */
 	const char *const *zip_exts;    /* extensions searched for inside a .zip */
 	const char *core;               /* player: /mnt/sd/system/cores/frog2000-<core> */
+	const char *save_core;          /* the core's name in the headers of the saves (frog_ab.h).
+					   It never changes: with another one a card would
+					   neither load the battery saves of an older card nor
+					   an older card those of this one.  A new core tells
+					   the states of the one before it apart by its abi */
 } frog_system_info_t;
 
 /* Order = order on the systems screen. */

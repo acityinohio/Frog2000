@@ -6,8 +6,9 @@
 #
 #   HERE=$(cd "$(dirname "$0")" && pwd); . "$HERE/../common.sh"
 #
-# Contract for every cores/<core>/build.sh:
-#   - builds $OUT/cores/<core>.a: the patched core as a static archive that
+# Contract for every cores/<core>/build.sh, for a core of our own
+# cores/frog2000-<core>/build.sh:
+#   - builds $OUT/cores/<core>.a: the core, patched or our own, as a static archive that
 #     exports the plain libretro API (retro_*), compiled with core_flags below;
 #   - writes $OUT/cores/<core>.info: "core=<id> abi=<state layout version>
 #     rate=<audio Hz> opt=<-O level> patches=<list>";

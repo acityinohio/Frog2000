@@ -13,7 +13,7 @@
 # archives, and tools/fetch.sh compares them with tools/pins.sh on every use.
 #
 # A pull request that touches only files that no card and no test needs (pages, pictures
-# of the pages, forms, the unfinished Super NES core: the list is in tools/pr-text.py)
+# of the pages, forms, the unfinished Genesis core: the list is in tools/pr-text.py)
 # skips "card", "saves", "player" and "cores", which would build and try the code of main again.  The job
 # "text only" decides that with main's copy of the list; if it cannot, all checks run.  On
 # main they always run, so a wrong entry shows at the latest there.
@@ -128,7 +128,7 @@ jobs:
         run: |
           sh tools/audit-test.sh
           set -- build/out/launcher/frog2000-launcher
-          for c in gambatte quicknes picodrive gpsp_multicore pce_fast snes9x2005; do
+          for c in gambatte quicknes picodrive gpsp_multicore pce_fast snes; do
             set -- "$@" "build/out/player/frog2000-$c"
           done
           sh tools/audit.sh "$@"

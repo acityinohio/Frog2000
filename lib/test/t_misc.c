@@ -108,12 +108,12 @@ void t_coreopts(void)
 	CHECK_STR(frog_core_option("pce_fast", "pce_fast_turbo_toggling"), "disabled");
 	CHECK_STR(frog_core_option("gpsp_multicore", "gpsp_drc"), "enabled");
 	CHECK_STR(frog_core_option("gpsp_multicore", "gpsp_save_method"), "libretro");
-	CHECK(frog_core_option("snes9x2005", "snes9x_2005_region") == NULL);
+	CHECK(frog_core_option("snes", "snes_region") == NULL);
 	CHECK(frog_core_option("gambatte", "nope") == NULL);
 	CHECK(frog_core_option(NULL, "x") == NULL);
 	for (o = frog_coreopts; o->core; o++) {
 		CHECK(o->key != NULL && o->value != NULL);
-		CHECK(strcmp(o->core, "snes9x2005") != 0);
+		CHECK(strcmp(o->core, "snes") != 0);
 		n++;
 	}
 	CHECK(n >= 16);

@@ -1,17 +1,17 @@
-# Lessons from the present Super NES core
+# Lessons from the former Super NES core
 
-What the work on the present Super NES core taught us, for whoever writes the new one (`cores/snes-new/`, [issue 37](https://github.com/acityinohio/Frog2000/issues/37)). Most of it is about the special chips, because the new core had none when this page was written. Down to the end of "Where the time goes" it is for everybody. The rest is for whoever writes the core, in the words of the hardware descriptions.
+What the work on the former Super NES core (`cores/snes9x2005/`, on the card up to release 1.0) taught us, for whoever works on the new one, frog2000-snes (`cores/frog2000-snes/`, [issue 37](https://github.com/acityinohio/Frog2000/issues/37)). The page is from the time when the new core was not on the card yet. Most of it is about the special chips, because the new core had none when this page was written. Down to the end of "Where the time goes" it is for everybody. The rest is for whoever writes the core, in the words of the hardware descriptions.
 
 ## How this page was made
 
-The new core is written only from descriptions of the hardware, so that it can have the MIT licence. The present core is Snes9x 2005 with 40 patches of ours, and has another licence. The two sides are kept apart like this:
+The new core is written only from descriptions of the hardware, so that it can have the MIT licence. The former core is Snes9x 2005 with 40 patches of ours, and has another licence. The two sides are kept apart like this:
 
-- This page was written by agents that **have read** the present core, its patches, its tests and its issues. They do not work on the new core.
+- This page was written by agents that **have read** the former core, its patches, its tests and its issues. They do not work on the new core.
 - The page has **no code**, no pseudocode, no names of functions, variables or files out of the emulator, and does not say how the emulator is built or how it does something step by step. Ideas that paid are told in general words, as in the tables of issue 37.
 - Facts about the hardware have a **public description** as their source, named at the place or at the top of the chapter. If only the emulator's source says something about the hardware, this page does not say it. "Not described" then means: look for a public source, or try it on a Super NES.
 - What games do was **counted**: with counters in the original emulator, in commercial games that the owner owns. Some older counts come from the notes on our patches. Only the numbers are here. No picture and no program text of a game is on this page.
-- Where the present core is called wrong, that was seen by running it, or it is already written in an issue or in `cores/snes-new/README.md`. What was only worked out says so.
-- Every sentence was checked against the source and the patches of the present core, so that nothing of them is carried over, and against the public descriptions.
+- Where the former core is called wrong, that was seen by running it, or it is already written in an issue or in `cores/frog2000-snes/README.md`. What was only worked out says so.
+- Every sentence was checked against the source and the patches of the former core, so that nothing of them is carried over, and against the public descriptions.
 - Most numbers were counted or worked out a second time. The others were only compared with the place that they come from: the times from the console, most numbers of the old model, and some older counts.
 - Nothing on this page was tried on a Super NES.
 - The owner reads this page before it is merged. While it is only in a pull request, whoever writes the new core must not use it. That is also the rule for every later change.
@@ -24,7 +24,7 @@ The new core is written only from descriptions of the hardware, so that it can h
 |---|---|
 | (console) | measured on an SF2000 |
 | (count) | counted in an emulator or in a file: how often a game does something. The original emulator without our patches, on a computer, if nothing else is said |
-| (model) | worked out from instructions and cache misses with today's rule in `docs/hardware.md`, which `cores/snes-new/test/cost.py` uses, too. These can be compared with the new core. The mean of a scene is good to about 6 %, but a single picture can be wrong by a third, so take the worst pictures only roughly |
+| (model) | worked out from instructions and cache misses with today's rule in `docs/hardware.md`, which `cores/frog2000-snes/test/cost.py` uses, too. These can be compared with the new core. The mean of a scene is good to about 6 %, but a single picture can be wrong by a third, so take the worst pictures only roughly |
 | (old model) | the same with the rules from before issue 84. There were two, up to 6 % apart. Compare these numbers only roughly with each other, and never with new ones |
 | (photo) | read from the photos of the SNES Speed Test, which show a real cartridge |
 | (worked out), (a conclusion) | calculated or concluded from other numbers and facts, not measured |
@@ -32,14 +32,14 @@ The new core is written only from descriptions of the hardware, so that it can h
 
 ## The short version
 
-1. **In the mean the chip is the smaller part.** In every game with a chip, the picture, the main processor and the sound together cost more, and large gains came from there. The SA-1 is the dearest chip, then the Super FX. The Super FX takes half of the time in the worst pictures of Star Fox. DSP-1 and Cx4 hardly count in the present core.
+1. **In the mean the chip is the smaller part.** In every game with a chip, the picture, the main processor and the sound together cost more, and large gains came from there. The SA-1 is the dearest chip, then the Super FX. The Super FX takes half of the time in the worst pictures of Star Fox. DSP-1 and Cx4 hardly count in the former core.
 2. **The mean says little, the worst picture says much.** Star Fox runs at 171 % on average and still has 82 late pictures in 1,800 (console).
-3. **Give the Super FX its real time.** The present core finishes its jobs at once, but for a few games. That puts the work of several pictures into one. A core that lets the chip work beside the main processor, as a Super NES does, should spread it by itself. The new core does it this way ([cores/snes-new](../cores/snes-new/README.md), "Super FX"), but for Star Fox: see "Real time for the chip".
+3. **Give the Super FX its real time.** The former core finishes its jobs at once, but for a few games. That puts the work of several pictures into one. A core that lets the chip work beside the main processor, as a Super NES does, should spread it by itself. The new core does it this way ([cores/frog2000-snes](../cores/frog2000-snes/README.md), "Super FX"), but for Star Fox: see "Real time for the chip".
 4. **Keep the code small.** The console holds only 16 KiB of code close to the processor (the instruction cache), and fetching the rest is slow. A small interpreter of a chip was better than a large one that needs fewer instructions.
 5. **With an SA-1 both processors wait a lot, the main processor most of the time.** In the one game that we measured, a fifth to a half of what the SA-1 does is waiting, and more at its true speed. For the main processor it is 85 to 88 %. Skipping exactly that is the cheapest gain there is.
 6. **The Cx4 needs no secrets.** Its programs lie in the cartridge. Rebuilding its commands by hand was wrong in many places for years; running the programs is right at once.
 7. **The DSP chips do need one.** Their programs are inside the chip, and the public descriptions do not say enough to rebuild the commands exactly. For the DSP-1 this is decided and done, see "The decision that comes first" below; for the others it is open.
-8. **The present core is a good measure for pictures and memories, and a bad one for time.** With a chip it is worse still. Two chapters near the end say what not to compare, and which of our test programs are only for the present core.
+8. **The former core is a good measure for pictures and memories, and a bad one for time.** With a chip it is worse still. Two chapters near the end say what not to compare, and which of our test programs are only for the former core.
 9. **Free games do not test the chips.** For the Super FX and the SA-1 there are free test programs, for the DSP-1 only some of our own, for the others nothing.
 
 ## Which chip needs what
@@ -52,17 +52,17 @@ The Super FX draws polygons and turned pictures. The SA-1 is a second main proce
 | SA-1 | 33 to 35 | yes, with some open points | two free programs with results of a real cartridge; two scenes, a waiting loop and a test of both processors of ours; Super Mario RPG |
 | DSP-1 | 16 to 19 | **not exactly**: which numbers go in and out is public, but not how they are scaled and rounded | two race scenes and a state test of ours; Super Mario Kart |
 | Cx4 | 2 | yes | Mega Man X2 and X3 |
-| S-DD1 | 2 | yes, but not where the save memory lies | packed pictures of our own (`cores/snes-new/test/sdd1_pack.py`); no game here |
+| S-DD1 | 2 | yes, but not where the save memory lies | packed pictures of our own (`cores/frog2000-snes/test/sdd1_pack.py`); no game here |
 | SPC7110 | 3 | yes, with several open points | a packed text printed in Fullsnes; no game here |
 | OBC1 | 1 | nearly | easy to write; no game here |
 | S-RTC | 1 | yes | easy to write; no game here |
 | DSP-2, 3, 4, ST010, ST011, ST018 | 1 each | **no**, worse than the DSP-1 | nothing |
 
-Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/snes-new/chips/dsp1.md](../cores/snes-new/chips/dsp1.md)). The Super FX, the SA-1, the Cx4, OBC1, S-RTC, S-DD1 and SPC7110 are written, too; the rest perhaps never.
+Issue 37 puts the DSP-1 among the first three. It had to wait for the decision below, and is written now ([cores/frog2000-snes/chips/dsp1.md](../cores/frog2000-snes/chips/dsp1.md)). The Super FX, the SA-1, the Cx4, OBC1, S-RTC, S-DD1 and SPC7110 are written, too; the rest perhaps never.
 
 ## Where the time goes
 
-**On the console** (pull request 81: 1,800 pictures from the tenth second after power-on, no buttons, with player and sound; the core was a little older than it is now). "99 %": 99 of 100 pictures took at most this long. "Late": longer than 16.69 ms. "Speed": 100 % is a Super NES. This is about what players have today:
+**On the console** (pull request 81: 1,800 pictures from the tenth second after power-on, no buttons, with player and sound; the core was a little older than it is now). "99 %": 99 of 100 pictures took at most this long. "Late": longer than 16.69 ms. "Speed": 100 % is a Super NES. This is about what release 1.0 gave the players:
 
 | Game | Chip | Speed | Mean | 99 % | Worst | Late |
 |---|---|--:|--:|--:|--:|--:|
@@ -73,7 +73,7 @@ Issue 37 puts the DSP-1 among the first three. It had to wait for the decision b
 | Donkey Kong Country 2 | none | 218 % | 7.65 ms | 10.97 | 14.59 | 0 |
 | Super Metroid | none | 301 % | 5.54 ms | 6.36 | 7.24 | 0 |
 
-**Inside a picture** (model, the present core as it is now, alone and without the player, 300 pictures of each scene, ms). The new core will be compared with these times; `cores/snes-new/test/cost.py` counts by the same rule. "Main processor" is with registers, DMA and what is done at the end of each line. The rest, 0.1 to 0.4 ms, is not shown:
+**Inside a picture** (model, the former core in its last form, alone and without the player, 300 pictures of each scene, ms). To compare the new core with these times: `cores/frog2000-snes/test/cost.py` counts by the same rule. "Main processor" is with registers, DMA and what is done at the end of each line. The rest, 0.1 to 0.4 ms, is not shown:
 
 | Scene | Mean | Chip | Main processor | Sound | Picture | Worst picture | Chip in it |
 |---|--:|--:|--:|--:|--:|--:|--:|
@@ -104,9 +104,9 @@ Two more the new core has already: the sound processor runs in few long stretche
 
 **Pages not to open.** Never follow a link from a wiki to program code. These pages are known to be a danger, and there may be more:
 
-- Super Famicom Development Wiki, **ST010** and **Cx4**: contain program code. Take both chips from Fullsnes only. The ST010 code comes from the same place as the one in the present core.
+- Super Famicom Development Wiki, **ST010** and **Cx4**: contain program code. Take both chips from Fullsnes only. The ST010 code comes from the same place as the one in the former core.
 - Super Famicom Development Wiki, **Mega Man X3**: prints a C program and program text of the game.
-- Super Famicom Development Wiki, **S-DD1** and **SPC7110**: the text is a description and fine, but it links files with code. The one for the S-DD1 has the same author as the code in the present core.
+- Super Famicom Development Wiki, **S-DD1** and **SPC7110**: the text is a description and fine, but it links files with code. The one for the S-DD1 has the same author as the code in the former core.
 - SnesLab, **NMI**, **IRQ** and **WAI** of the main processor: the text is fine, but it links to Snes9x itself.
 - SnesLab, the commands of the DSP-1, STOP of the Super FX, OBC1, and the Memory Controller Chip: the text is fine, but it links to the source of other emulators.
 
@@ -128,7 +128,7 @@ Sources: Fullsnes, "SNES Cart GSU-n" (all chapters); SnesLab, "Super FX" and its
 | Yoshi's Island, first level | 14.3 | 35,000 | 43,000 | 46,000 (second run: once 395,000) | 9,600 (second run: 191,000) |
 | Yoshi's Island, first 30 s after power-on | 3.5 | 20,000 | 52,000 | 1,949,000 | 533,000 |
 
-The chip has about 179,000 clocks in a picture at 10.7 MHz (Star Fox) and 357,000 at 21.4 MHz (Yoshi's Island), and an instruction takes at least one. In flight, **at least one Star Fox picture in five asks for more than the chip can do in that time** (383 of 1,900, count). On a Super NES the game then waits. In the present core the job is done at once, and the picture is late. This is the main reason for the late pictures of Star Fox (a conclusion, not measured).
+The chip has about 179,000 clocks in a picture at 10.7 MHz (Star Fox) and 357,000 at 21.4 MHz (Yoshi's Island), and an instruction takes at least one. In flight, **at least one Star Fox picture in five asks for more than the chip can do in that time** (383 of 1,900, count). On a Super NES the game then waits. In the former core the job is done at once, and the picture is late. This is the main reason for the late pictures of Star Fox (a conclusion, not measured).
 
 Star Fox and Yoshi's Island are two different loads:
 
@@ -155,15 +155,15 @@ In both, a job always starts by writing R15 (301F) from code in work RAM, and bo
 - **Starting and stopping must be cheap.** Yoshi's Island has 14 short jobs a picture; going in and out of the interpreter was about 5 % of the chip's time there (console).
 - **Two loops are worth a way of their own**: LOOP with PLOT behind it, which is one row of a polygon in one colour, and a loop that clears memory word by word. Every rule of the description still holds inside of such a loop: X has 8 bits, the height of the picture, colour 0, dithering, the end of the chip's time, words at odd addresses, the end of the 64 KiB, and a loop that writes over its own code. Test each of them.
 - **Turning the chip's code into code of the console** at run time (model, one core with and without): an instruction of the chip then takes 19 to 26 cycles of the console instead of 27 to 31 in Star Fox, and 19 to 37 instead of 29 to 49 in Yoshi's Island. The mean gains only 0.2 to 0.5 ms, but the worst picture of Star Fox's demo went from 30.7 to 16.0 ms. In one of our three places in flight 11 late pictures of 300 became none; in another 3 of 300 are still late with it. The made code is about eight times as long as the original, so it pays only for a short piece that runs many times in a row. Choose the pieces from the late pictures: they run other code than the rest.
-- If code is made at run time: each piece needs a system call that brings the two caches together. One piece cost about 0.05 ms, many at once 2 to 5 ms (old model). Ask for the memory once, at the start, and only with such a game. Test it at the start, and go on with the interpreter if anything fails. Keep the switch that the player has today: after a crash of a Super FX game, or with L and R held at power-on, only the interpreter runs.
+- If code is made at run time: each piece needs a system call that brings the two caches together. One piece cost about 0.05 ms, many at once 2 to 5 ms (old model). Ask for the memory once, at the start, and only with such a game. Test it at the start, and go on with the interpreter if anything fails. The player with the former core has a switch for that: after a crash of a Super FX game, or with L and R held at power-on, only the interpreter runs.
 
 ### Real time for the chip
 
 The chip can be given its time in slices, for example one for each line. Then a picture has an upper limit. For Star Fox it is 179,000 instructions, fewer with code outside of the cache. With the 27 to 31 cycles of our interpreter that is about 6 ms, without making any code at run time (worked out from the model). For the fast clock of Yoshi's Island it is 357,000, or 11 to 19 ms. In a level the game asks for a tenth of that in the mean, but when it builds a new screen it asks for up to 1.9 million in one picture (count). There the limit helps, too: a Super NES needs more than five pictures for that.
 
-The changes between the chip and the rest cost code misses on top; nobody has counted them. At the real speed of its chip Star Fox shows 10 to 14 new pictures a second, in the present core 20 (count; five places, the present core in four of them). On a console that felt slow to somebody who knows the present core, though the console kept its full speed. So in the new core Star Fox, and nothing else, has a chip eight times as fast. That gives the work of several pictures to one again, but it still takes less time than in the present core (model; the numbers are in [cores/snes-new](../cores/snes-new/README.md)).
+The changes between the chip and the rest cost code misses on top; nobody has counted them. At the real speed of its chip Star Fox shows 10 to 14 new pictures a second, in the former core 20 (count; five places, the former core in four of them). On a console that felt slow to somebody who knows the former core, though the console kept its full speed. So in the new core Star Fox, and nothing else, has a chip eight times as fast. That gives the work of several pictures to one again, but it still takes less time than in the former core (model; the numbers are in [cores/frog2000-snes](../cores/frog2000-snes/README.md)).
 
-**The price is waiting.** Both games ask 3030 at least once for each job. As soon as a job takes time, the main processor goes round in such a loop until the chip stops. This loop has to be skipped, too: until the chip stops, or until something else is due for the main processor. The present core never waits there, so none of the times on this page contains it (a conclusion).
+**The price is waiting.** Both games ask 3030 at least once for each job. As soon as a job takes time, the main processor goes round in such a loop until the chip stops. This loop has to be skipped, too: until the chip stops, or until something else is due for the main processor. The former core never waits there, so none of the times on this page contains it (a conclusion).
 
 ### Traps in the descriptions
 
@@ -207,9 +207,9 @@ It is the only SA-1 game that we have measured, and the most expensive of our si
 - The SA-1 uses its multiplier 11 to 32 times a picture and sends 0 to 1 message a picture to the main processor (2209, answered by an interrupt). In the title and the demo it switches its window into the cartridge RAM (2225) about twice a picture, in the castle room never.
 - Seen only at the start: vectors, ROM banks, write protection, timer registers, bitmap format. **Never seen:** DMA, character conversion, variable-length reads.
 
-**With more time the waiting grows, not the work.** The present core gives the SA-1 no clock of its own: it runs 16,000 to 27,000 instructions a picture in the mean of a scene, and 37,000 to 38,000 in the two battles of the demo. The real chip has time for roughly 45,000 to 55,000 (guess). We let the SA-1 of the original emulator run two and three times as fast, for 5,400 pictures. What is not waiting stayed at 13,100 instructions a picture in the demo and at 9,600 while playing. The waiting rose from about 40 to 70 %. Only the heaviest picture grew, from 41,000 to over 100,000; on the real chip its clock is the limit (count).
+**With more time the waiting grows, not the work.** The former core gives the SA-1 no clock of its own: it runs 16,000 to 27,000 instructions a picture in the mean of a scene, and 37,000 to 38,000 in the two battles of the demo. The real chip has time for roughly 45,000 to 55,000 (guess). We let the SA-1 of the original emulator run two and three times as fast, for 5,400 pictures. What is not waiting stayed at 13,100 instructions a picture in the demo and at 9,600 while playing. The waiting rose from about 40 to 70 %. Only the heaviest picture grew, from 41,000 to over 100,000; on the real chip its clock is the limit (count).
 
-**It is a second main processor, and costs like one.** An instruction of the SA-1 that is not waiting takes 200 to 240 cycles of the console in the present core, about as much as one of the main processor in the same game (240 to 270), and five to thirteen times as much as one of the Super FX (model, 3 scenes). The present core skips the waiting already. What is left costs 2 to 3.4 ms a picture in the mean of 5,400 pictures, and more than 5.4 ms in one picture of twenty of the demo (worked out). The 4.7 ms in the table above are from a part of the demo that is busier than its mean: 21,500 instructions that are not waiting instead of 13,100. After the skipping, the best single step would be to let the assembly of the new 65816 run the SA-1, too.
+**It is a second main processor, and costs like one.** An instruction of the SA-1 that is not waiting takes 200 to 240 cycles of the console in the former core, about as much as one of the main processor in the same game (240 to 270), and five to thirteen times as much as one of the Super FX (model, 3 scenes). The former core skips the waiting already. What is left costs 2 to 3.4 ms a picture in the mean of 5,400 pictures, and more than 5.4 ms in one picture of twenty of the demo (worked out). The 4.7 ms in the table above are from a part of the demo that is busier than its mean: 21,500 instructions that are not waiting instead of 13,100. After the skipping, the best single step would be to let the assembly of the new 65816 run the SA-1, too.
 
 ### How fast the real chip is
 
@@ -231,7 +231,7 @@ From the photos of SNES Speed Test 5.1 on a real cartridge, in MHz of the SA-1:
 
 **What follows for the new core.** Let the SA-1 run in long stretches. Changing between the two after every instruction would be the most expensive way on this console, and the game does not need it.
 
-**Waiting loops.** Skipping them is worth it on both sides. In the present core the skip on the SA-1's side saves 134,000 to 402,000 instructions of the console a picture (count). The SA-1 cannot reach work RAM: it ends a loop that asks only there by an interrupt, or not at all. A loop that asks the chip's memories or registers can be ended by the other side at any time. So a skip has to stop at every write of the other side to the byte that is asked for, and "the byte is zero now" does not prove that the loop goes on: short pulses, a value written and cleared at once, are sometimes seen by a real loop and sometimes not.
+**Waiting loops.** Skipping them is worth it on both sides. In the former core the skip on the SA-1's side saves 134,000 to 402,000 instructions of the console a picture (count). The SA-1 cannot reach work RAM: it ends a loop that asks only there by an interrupt, or not at all. A loop that asks the chip's memories or registers can be ended by the other side at any time. So a skip has to stop at every write of the other side to the byte that is asked for, and "the byte is zero now" does not prove that the loop goes on: short pulses, a value written and cleared at once, are sometimes seen by a real loop and sometimes not.
 
 ### Traps in the descriptions
 
@@ -273,7 +273,7 @@ The DSP-1 to 4, ST010 and ST011 are processors of NEC with a program **inside th
 | Price | the README promises "No BIOS file is needed" | much work for each chip |
 | Time | in a race of Super Mario Kart about 11,000 instructions a picture (worked out from the counts below and the cycles on SnesLab), so 0.3 to 0.4 ms if one costs as much as with our Super FX interpreter (guess), and if its waiting is skipped. Never more than 126,000 with the DSP-1 to 4, 183,000 with the ST010 and 250,000 with the ST011 | less |
 
-The owner decided on 2026-12-29 for the DSP-1: the commands are rebuilt, and the manual may be read for facts, with its name among the sources. The scaling and rounding were measured by running the present core. For the other chips it is open. How the present core does it is known to us and is left out here on purpose.
+The owner decided on 2026-12-29 for the DSP-1: the commands are rebuilt, and the manual may be read for facts, with its name among the sources. The scaling and rounding were measured by running the former core. For the other chips it is open. How the former core does it is known to us and is left out here on purpose.
 
 ### What Super Mario Kart asks (count, in a race)
 
@@ -306,7 +306,7 @@ Sources: Fullsnes, "SNES Cart Capcom CX4", and for the times "Some tidbits about
 - The functions at page 000E are self-tests: a good first goal, without playing the game. Both games run two of them at the start. One of these (000E:89) adds up the table inside the chip, so it can show whether the table is right.
 - Not every instruction and flag is described. Fullsnes has the call stack once with 8 places and once with 16: the chip has 8 (measured in the same notes). After a subtraction the carry is **off** if something was borrowed. A program reads a byte from ROM with three instructions: 612E starts it, 4000 counts the address up, 1C00 waits until the byte is there (the notes; Fullsnes does not know which of them does what). The two games are all that must work, so stop with a clear message at an unknown instruction.
 - While the chip works, the main processor may not see the ROM, and the vectors come from 7F6A and 7F6E. Fullsnes does not know whether this happens by itself. From its own memory the main processor gets FF until the program is over (the notes).
-- For a program that is made here: chip bytes F3 at FFD6 and 10 at FFBF. The present core wants the title of Mega Man X2 or X3 besides, or it gives the program no Cx4 (tried).
+- For a program that is made here: chip bytes F3 at FFD6 and 10 at FFBF. The former core wants the title of Mega Man X2 or X3 besides, or it gives the program no Cx4 (tried).
 - Test a fast interpreter against a second, simple one, with random numbers for each command.
 
 ## The smaller chips
@@ -322,11 +322,11 @@ From Fullsnes, if no other source is named. We have no game for any of them. Ful
 ## Files, headers, saves and states
 
 - **The memory map changes while a game runs.** The SA-1, the S-DD1 and the SPC7110 show another part of the ROM after a write to a register (Fullsnes). The Super FX takes ROM and RAM away and gives them back, about 13 times a picture in a level of Yoshi's Island. So such a change must be cheap. What is remembered by address, for example a waiting loop, must go with it.
-- **Battery memory must have the size that the present core reports**, or the files do not fit. Seen from outside, with made-up headers (count): Super FX as FFBD says (05 is 32 KiB, 06 is 64) if FFDA is 33, otherwise 32 KiB, but 64 for Star Fox 2; this also for games without a battery. SA-1, DSP-1, S-DD1, SPC7110, OBC1 and S-RTC as FFD8 says. ST010, ST011, ST018 and Cx4 4 KiB, though the Cx4 games have none. Never more than 128 KiB.
+- **Battery memory must have the size that the former core reports**, or the files do not fit. Seen from outside, with made-up headers (count): Super FX as FFBD says (05 is 32 KiB, 06 is 64) if FFDA is 33, otherwise 32 KiB, but 64 for Star Fox 2; this also for games without a battery. SA-1, DSP-1, S-DD1, SPC7110, OBC1 and S-RTC as FFD8 says. ST010, ST011, ST018 and Cx4 4 KiB, though the Cx4 games have none. Never more than 128 KiB.
 - **Work memory of a chip is not a save.** Star Fox, Doom, Vortex, Dirt Racer, Dirt Trax FX and two SA-1 games have memory without a battery. The header cannot say it for sure. The player has a list and decides (pull request 32); the core reports the memory.
 - **The battery memory of HiROM games does not always lie in the same banks** (Fullsnes, "HiROM Mapping"). Most boards have it at 6000 to 7FFF in 20-3F and A0-BF, some in 10-1F, 30-3F, 90-9F and B0-BF, and the board of Tales of Phantasia in all of 80-BF. When this was written the new core had it only in 20-3F and A0-BF. Not tried with a game.
-- **Files of old copiers:** some HiROM games are stored with all upper 32 KB halves first and then all lower ones. Their header stands at 7FC0 and names a HiROM map (Fullsnes, "ROM-Image Interleave"). The present core plays such a file, the new one stayed black (tried with one game). Put the file in order in its own place, because a second copy of 4 MB may not fit. Satellaview and Sufami Turbo files are not of this kind.
-- **Headers lie.** The title of Rockfall is one letter too long. Its last letter lies where the header names the memory map, and there it means "more than 4 MB". The file has only 384 KB. Check each size against the file. Mega Man X2 says 2 MB and has 1.5. Never refuse a file for its checksum. 400 files with random headers found three more crashes in the present core; do that again with each new kind of cartridge.
+- **Files of old copiers:** some HiROM games are stored with all upper 32 KB halves first and then all lower ones. Their header stands at 7FC0 and names a HiROM map (Fullsnes, "ROM-Image Interleave"). The former core plays such a file, the new one stayed black (tried with one game). Put the file in order in its own place, because a second copy of 4 MB may not fit. Satellaview and Sufami Turbo files are not of this kind.
+- **Headers lie.** The title of Rockfall is one letter too long. Its last letter lies where the header names the memory map, and there it means "more than 4 MB". The file has only 384 KB. Check each size against the file. Mega Man X2 says 2 MB and has 1.5. Never refuse a file for its checksum. 400 files with random headers found three more crashes in the former core; do that again with each new kind of cartridge.
 - **The player looks at the battery memory every 15 pictures.** What a chip still holds back must be in it at the end of a picture.
 - **A state can fall into the middle of a job.** For the Super FX it needs: the byte that was fetched already, the prefixes, colour and options of PLOT, the byte from ROM, the last RAM address, the base, the valid lines and the 512 bytes of the code cache, both pixel caches, and the time that is left over. For the SA-1: a running DMA or conversion, the place of the bit reader, the timer, and how far one processor is ahead of the other. For the DSP-1: "What the chip remembers", in its chapter.
 - **Test of states:** the same 120 pictures without saving, loaded into the running core, and loaded in a new process: pictures, sound and memories must be equal. The test program must *use* old settings and set them rarely. One that sets everything anew in each picture does not notice when a part of the state is missing.
@@ -334,7 +334,7 @@ From Fullsnes, if no other source is named. We have no game for any of them. Ful
 
 ## The picture
 
-`cores/snes-new/README.md` says how the new painter works and where it differs from the present one. This is what the games taught us beyond that. Sources for the hardware: Fullsnes, the "SNES PPU" chapters, and the Super Famicom Development Wiki, pages Backgrounds, Windows and Rendering the Screen.
+`cores/frog2000-snes/README.md` says how the new painter works and where it differs from the former one. This is what the games taught us beyond that. Sources for the hardware: Fullsnes, the "SNES PPU" chapters, and the Super Famicom Development Wiki, pages Backgrounds, Windows and Rendering the Screen.
 
 | What games do | How often | What follows |
 |---|---|---|
@@ -342,14 +342,14 @@ From Fullsnes, if no other source is named. We have no game for any of them. Ful
 | Change the fixed colour 2132 in each line | Yoshi's Island in a level, for the sky, with maths on the backdrop only (2131 = 20) | Only one colour is new on such a line, the layers stay as they are. The picture need not be drawn in pieces: 211 a picture before, none after (count) |
 | The same with maths on a layer | The caves of Yoshi's Island, one room in six (2131 = 24, BG2 on the second screen) | The hardest mixture that we know: 38 ms a picture at first, 11.8 at the end (old model) |
 | Mode 2 with the same offsets as the line above | Star Fox in flight, 86 % of the lines (count) | Such lines can be drawn together. The leftmost column never has an offset (Super Famicom Development Wiki; the chapter in Fullsnes is empty). That counts from the edge of the screen, not of a window |
-| Mosaic at each change of a room | Final Fantasy II | The first picture took 22 ms in the present core for a long time (old model). All lines of a row of blocks show the same |
+| Mosaic at each change of a room | Final Fantasy II | The first picture took 22 ms in the former core for a long time (old model). All lines of a row of blocks show the same |
 | Sprites with another window on each screen | Final Fantasy II in its rooms, Killer Instinct in a part of each picture | Not a rare case. The sprites are the same on both screens, only the window differs |
 | The same layer on both screens, added and halved | Rooms in Final Fantasy II | Equal dots stay as they are |
 | Write some picture memory, or the whole list of sprites, in each picture | Most games (nobody has counted it) | Mostly nothing changes that a layer shows. Look whether the map entries, the tiles, and the places and sizes of the sprites are still the same, and keep what was worked out from them. The gain was not measured alone |
 
 Facts out of the description that make mixed pictures cheaper: the second screen shows only under dots of the main screen that are empty or take part in the maths. With maths on sprites only, nothing changes but dots of sprites with palettes 4 to 7. With maths on the backdrop only, nothing changes but the empty dots.
 
-**Slowest places** (present core, old model, worst picture): the map of Donkey Kong Country 3 (16.9 ms), Star Fox's tunnel, where a window cuts mode 2 (16.1), a boss of ActRaiser 2 (14.9). Also slow: the snow of Final Fantasy III, fights in Mortal Kombat 3, and the pipes of Yoshi's Island.
+**Slowest places** (former core, old model, worst picture): the map of Donkey Kong Country 3 (16.9 ms), Star Fox's tunnel, where a window cuts mode 2 (16.1), a boss of ActRaiser 2 (14.9). Also slow: the snow of Final Fantasy III, fights in Mortal Kombat 3, and the pipes of Yoshi's Island.
 
 ## The main processor, waiting and DMA
 
@@ -357,7 +357,7 @@ Facts out of the description that make mixed pictures cheaper: the second screen
 - **An interrupt that waits behind the I flag is normal.** In Star Fox the chip's interrupt stays pending for thousands of instructions a picture. It must not send each of them through a slow check.
 - **Interrupts get windows of one instruction**: CLI, NOP, SEI; a PLP; an RTI with changed flags. CLI, SEI, PLP, SEP and REP look with the old flag, RTI with the new one (Super Famicom Development Wiki, "Timing").
 - **Gradius III** fills picture memory with a loop of the processor, word by word, not by DMA.
-- **A measure for the time of HDMA, from a real cartridge.** The photo of page 1 of the SNES Speed Test also shows the main processor alone: 2.61 MHz from ROM and from work RAM. With 8 channels of HDMA, each with 4 bytes and a new indirect address in every line, it is 1.81 and 1.82 MHz. That is 465 to 473 clocks a line (worked out), and the wiki gives 466 as the most. The present core shows 1.37 (count), so it is no measure here.
+- **A measure for the time of HDMA, from a real cartridge.** The photo of page 1 of the SNES Speed Test also shows the main processor alone: 2.61 MHz from ROM and from work RAM. With 8 channels of HDMA, each with 4 bytes and a new indirect address in every line, it is 1.81 and 1.82 MHz. That is 465 to 473 clocks a line (worked out), and the wiki gives 466 as the most. The former core shows 1.37 (count), so it is no measure here.
 - **HDMA switched on inside a picture:** Fullsnes reports two different behaviours and asks for research. Super Ghouls'n Ghosts does it.
 
 ## The sound
@@ -388,7 +388,7 @@ Places to listen to, each for one thing:
 `docs/hardware.md` has the facts. What they meant for this core:
 
 - **Code misses are 14 to 28 % of the time in the games with a chip**, even with a trained order of the code (model). Before the training they were half of it in Super Mario Kart (old model).
-- **A chip has to be in the training of the order**, at work, together with the processor, the picture and the sound: what counts is what runs in the same picture. Trained with free programs and only small chip tests, new orders lost 0.8 to 1.1 ms in the scenes with a chip and 0.2 in all others. With 16 more scenes, made like games, eight of them with a chip at work, it was 0.4 to 0.8 and still about 0.2 (old model, code misses only). The order of the new core has seen no chip, so train it again as soon as one is there.
+- **A chip has to be in the training of the order**, at work, together with the processor, the picture and the sound: what counts is what runs in the same picture. Trained with free programs and only small chip tests, new orders lost 0.8 to 1.1 ms in the scenes with a chip and 0.2 in all others. With 16 more scenes, made like games, eight of them with a chip at work, it was 0.4 to 0.8 and still about 0.2 (old model, code misses only). The order of the new core has been trained with chips at work since then (`cores/frog2000-snes/README.md`, "Loops that wait, and the order in memory").
 - **What did not help:** more weight for the chip scenes, three times the training time, more variants of the same scenes, and running all the code once.
 - **After a change, move only what has changed.** Moving everything gave the same mean, but lost 0.6 to 0.7 ms with a chip instead of 0.1 to 0.3 (old model).
 - **Differences below 0.1 to 0.3 ms prove nothing** if the order was not trained again for both.
@@ -397,16 +397,16 @@ Places to listen to, each for one thing:
 
 ## Our own test programs
 
-Many of our own test programs once worked only because the present core allows what the descriptions forbid. Those for the chips are repaired now ([issue 126](https://github.com/acityinohio/Frog2000/issues/126)): somebody who does not write the new core changed them by the descriptions, and a checker looks at every access they make. It says that they keep to the descriptions, not that any console has run them: **none of them was tried on a Super NES.**
+Many of our own test programs once worked only because the former core allows what the descriptions forbid. Those for the chips are repaired now ([issue 126](https://github.com/acityinohio/Frog2000/issues/126)): somebody who does not write the new core changed them by the descriptions, and a checker looks at every access they make. It says that they keep to the descriptions, not that any console has run them: **none of them was tried on a Super NES.**
 
 Whoever writes the new core takes only the finished files:
 
 - `bash cores/snes9x2005/layout/free/fetch.sh` puts 35 of them into `build/ext/snes-free/gen`, among them all `c-*`, `gsu-alu` and `sa1idle`, and the SNES Speed Test (`speed_test_v51.sfc`) into `build/ext/snes-free`.
 - `sh cores/snes9x2005/test/genroms.sh` puts 120 into `build/out/snes/genroms`, among them `sa1lock-*`, `gsuslice` and `gsuprefix`. A few are in both places.
 
-**Only run these two scripts. Do not open them, nor any other file in `cores/snes9x2005/`.** Their comments and the files beside them tell how the present core works, and some name its functions.
+**Only run these two scripts. Do not open them, nor any other file in `cores/snes9x2005/`.** Their comments and the files beside them tell how the former core works, and some name its functions.
 
-| | Good for every core | Only for the present core |
+| | Good for every core | Only for the former core |
 |---|---|---|
 | Super FX | `c-poly*`, `c-spin*`, `gsustate`, `gsuslice`, `gsuprefix`, `gsu-alu` | `gsustale`, `gsu-span`, `gsu-fuzz` |
 | SA-1 | `c-sa1*`, `sa1lock-*`, `sa1idle` | |
@@ -415,9 +415,9 @@ Whoever writes the new core takes only the finished files:
 
 ### How to compare them
 
-`sh cores/snes-new/test/rows.sh` compares the new core with the present one in this way. Of the bytes that go to 2132 it sees in the present core only the colours that reach the screen; each of them must come in the row of the new core, in the same order.
+`sh cores/frog2000-snes/test/rows.sh` compares the new core with the former one in this way. Of the bytes that go to 2132 it sees in the former core only the colours that reach the screen; each of them must come in the row of the new core, in the same order.
 
-**Never picture 100 with picture 100.** Two right cores are not equally fast, above all with a chip: in the present core a Super FX job takes no time. So one shows a picture sooner, or twice. The checker runs every program of the left column a second time on a slower machine (every instruction of the main processor takes two cycles more, the Super FX does three quarters and the SA-1 two thirds of the work in the same time). What is in this table was the same both times (count, the first 1,000 pictures, no button pressed):
+**Never picture 100 with picture 100.** Two right cores are not equally fast, above all with a chip: in the former core a Super FX job takes no time. So one shows a picture sooner, or twice. The checker runs every program of the left column a second time on a slower machine (every instruction of the main processor takes two cycles more, the Super FX does three quarters and the SA-1 two thirds of the work in the same time). What is in this table was the same both times (count, the first 1,000 pictures, no button pressed):
 
 | Programs | What two right cores have in common |
 |---|---|
@@ -425,7 +425,7 @@ Whoever writes the new core takes only the finished files:
 | `gsustate`, `gsuslice`, `gsuprefix`, `gsu-alu`, `dsp1state`, `spckeyon`, `sramexec` | The row of bytes that the program writes to 2132, without those that change nothing there. These programs show a running sum as a colour and go on as fast as they can, some of them many times in a picture. So the pictures differ, and that is right. |
 | `sa1idle` | Nothing but that the colours go on changing for ever. They count how often an access of one processor fell between two of the other. |
 
-- **Super FX:** the checker also works out every instruction a second time, from the opcode tables of Fullsnes. Every result in the programs of the left column is the same both ways (count), so there the present core is a good measure.
+- **Super FX:** the checker also works out every instruction a second time, from the opcode tables of Fullsnes. Every result in the programs of the left column is the same both ways (count), so there the former core is a good measure.
 - **DSP-1:** the checker looks only at how a program speaks to the chip, not at the numbers that come back. `c-race*` and `dsp1state` add up what the chip gives, so one other last digit changes everything after it. The place where the first DSP-1 gets command 28 wrong does not matter in `c-race*`: it calls the command, but does not use the result.
 - **Memory that nobody has set:** `opttest-*`, `opt*` and `sramexec` read work RAM or picture registers that nobody has set after power-on. Two right cores that fill their memory in another way may differ there. No other program on the left does that.
 - **Two things that the descriptions leave open:** whether the Super FX waits when a program reads its RAM right after a write (Fullsnes does not know), and whether the ROM is there again in the lower half of the banks 00 to 3F (Fullsnes: yes, SnesLab: no). No program on the left asks for either.
@@ -436,23 +436,23 @@ They compare two ways of the same core. Another core may show something else the
 
 - Most of them write to picture memory while the picture is on: `flushdefer-*`, `fixedcolour-*`, `fixcol`, `winseg*`, `vramdma*`, `dmaedge-*`, `waitloop-*`, `rtotest`, `ppumix*`, `journal*`.
 - `cputorture-*`, `fuzz-*` and `gsu-fuzz` are random code. The first two also read work RAM that nobody has written, and addresses where nothing answers. `fuzz-*` shows at which instruction an interrupt came, so there every cycle counts. `cputorture-*` calculates in decimal mode with the digits A to F, which the descriptions leave open.
-- `spcfuzz-*` and `spc` show a sum of what stood in the sound ports at the moment of each read, so there every cycle of both processors counts. In `spcfuzz-*v2` the sound processor stops for good after a while, and from then on the present core shows random numbers.
+- `spcfuzz-*` and `spc` show a sum of what stood in the sound ports at the moment of each read, so there every cycle of both processors counts. In `spcfuzz-*v2` the sound processor stops for good after a while, and from then on the former core shows random numbers.
 - `cputorture-*` and `spcsync-*` show nothing, neither a picture nor a sound. They are for comparing two traces.
 - `gsustale` relies on what the chip happens to keep between two jobs, `gsu-span` changes its own code while it runs.
-- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. So this program can only say whether a core does the same as the present one. The new core does ([dsp1.md](../cores/snes-new/chips/dsp1.md)).
+- `dsp1raster` uses the raster command of the DSP-1 (0A). It gives the matrix of one line after another. Nothing that is public says how the lines follow each other, or what ends them. So this program can only say whether a core does the same as the former one. The new core does ([dsp1.md](../cores/frog2000-snes/chips/dsp1.md)).
 - `speedhack` uses two opcodes that do something else on a console: DB stops the processor until a reset, 42 does nothing.
 
-## What not to compare with the present core
+## What not to compare with the former core
 
 - **Time with a chip.** A Super FX job, a command of the DSP-1 or of the Cx4 and an SA-1 DMA are over at once there; so games show new pictures sooner and load faster. For a few games it makes exceptions.
-- **The time of the main processor.** It is too fast there: many games start 1 to 10 % earlier than in the new core. `cores/snes-new/README.md` has the reasons.
+- **The time of the main processor.** It is too fast there: many games start 1 to 10 % earlier than in the new core. `cores/frog2000-snes/README.md` has the reasons.
 - **The speed of the SA-1.** In the same test loop it did 36,000 rounds a picture while the main processor worked, 3,200 while it asked a register, and 800 while it was in WAI (count). The real chip does about 15,000 while the main processor is in WAI, and about half of that while both run from ROM (worked out from the tables of cycles and speeds).
 - **SA-1 details** (seen with test programs): no timer; no NMI to the SA-1; the hold bits in 2200 do not stop it; the bit reader counts bit 0 of its address, finds no ROM in banks 40 to 7F, and keeps 2258 when the address is written; 230E gives 1; write protection and sides of registers are ignored; −7 / 2 leaves the remainder FFFF instead of 1, and a division by zero gives 0 and 0; the overflow flag comes each time the running sum changes its sign (by the description only when the sum leaves its 40 bits); its DMA reaches only the lower half of the internal memory; the 4-bit view through 6000 has all blocks but the first at a wrong place; the NMI vector for the main processor listens to bit 5 instead of 4.
 - **Super FX details** (seen with a test program): the version register gives 0; STOP does not set the flag in 3031 while the interrupt is masked; dots are in the RAM at once, so a program that forgets RPIX before STOP looks right; code that the main processor writes to 3100 to 32FF is not run; code that was changed in the cartridge RAM counts at once, so a program that forgets to empty the cache looks right; GO = 0 does not set the cache base to 0; a job starts only if RON and RAN are both set, even if it needs only one of them; with 256 colours the colours 10 and 30 are left out, as if they were colour 0; with 4 colours, colour 4 is drawn as colour 0 and not left out; RPIX puts its dot into R0 even if TO names another register, and does not set S and Z; ALT1, ALT2 or ALT3 between WITH and TO or FROM makes a prefix again out of what should be a MOVE.
-- **The clock S-RTC** never answers, and **Metal Combat's battery memory** does not reach the save file. Both seen with a test program; both are faults of the present core (issue 125).
-- **Games with a DSP-3, ST011 or ST018.** We have none of them and never ran one. Do not take the present core as a measure there.
-- **Games that it knows by name.** It changes the time of some games by their title, or by the game code in the header (FFB2 to FFB5). If a game differs without a reason, change both and run it in the present core again. Some games then lose sound (`cores/snes-new/README.md`), and Mega Man X2 and X3 their Cx4.
-- **Sound and pictures**, besides what `cores/snes-new/README.md` lists. Do not compare the sound sample by sample, only starts of notes and loudness: the music there is about 1.6 % slower (worked out, not measured), and very high notes are up to 9 dB louder (issue 67). Pictures differ with mosaic and a window, mosaic in mode 7, direct colour while fading, and 512 dots by 2133 bit 3 (seen with small test programs). Follow the description.
+- **The clock S-RTC** never answers, and **Metal Combat's battery memory** does not reach the save file. Both seen with a test program; both are faults of the former core (issue 125).
+- **Games with a DSP-3, ST011 or ST018.** We have none of them and never ran one. Do not take the former core as a measure there.
+- **Games that it knows by name.** It changes the time of some games by their title, or by the game code in the header (FFB2 to FFB5). If a game differs without a reason, change both and run it in the former core again. Some games then lose sound (`cores/frog2000-snes/README.md`), and Mega Man X2 and X3 their Cx4.
+- **Sound and pictures**, besides what `cores/frog2000-snes/README.md` lists. Do not compare the sound sample by sample, only starts of notes and loudness: the music there is about 1.6 % slower (worked out, not measured), and very high notes are up to 9 dB louder (issue 67). Pictures differ with mosaic and a window, mosaic in mode 7, direct colour while fading, and 512 dots by 2133 bit 3 (seen with small test programs). Follow the description.
 
 ## Testing: what we would do again
 

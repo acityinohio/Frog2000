@@ -20,7 +20,7 @@ the files of an early one is the case to check:
   files    after the run none of the four stale files is on the card, and
            the driver's health lines in the log say cfg=speaker level=3.
 
-Needs the real launcher (with frog_snd_retire), a player for snes9x2005
+Needs the real launcher (with frog_snd_retire), a player for snes
 (FROG2000_PLAYER_DIR) and the boot image under test (FROG2000_ASD).
 The ROM is Gothicvania (homebrew).
 Artefacts: $OUT/test/s16-nosettings/
@@ -54,9 +54,9 @@ def body(sc):
             fails.append(msg)
 
     C.need_real_launcher()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     o = C.overlay("s16-nosettings")
-    C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+    C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
     # an early card's files, as a card updated in place would still have them
     C.put(o, "bench/sound-picker.fbench", src=os.path.join(DEV, "sound-picker.fbench"))
     C.put(o, "bench/bin/soundpick", data=b"\x7fELF stale round-4 picker\n", mode=0o755)

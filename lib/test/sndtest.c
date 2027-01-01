@@ -170,6 +170,153 @@ static void t_resample(void)
 	}
 }
 
+/* ---- the same with a tone table ---- */
+
+/* the loudness of a tone that went through, against what went in */
+static double through(double hz, const int16_t (*tone)[8], double *rest)
+{
+	static int16_t st[2 * 32000], o[60000];
+	struct frog_rs r;
+	double re = 0, im = 0, all = 0, amp;
+	size_t n;
+
+	make_sine(st, 32000, hz, 32000, 12000, 0.7);
+	frog_rs_init(&r, 32000, 44100);
+	frog_rs_set_tone(&r, tone);
+	n = frog_rs_stereo(&r, st, 32000, o, 60000, NULL);
+	for (size_t i = 1000; i < 1000 + 40000 && i < n; i++) {
+		double w = 0.5 - 0.5 * cos(2 * M_PI * (double)(i - 1000) / 40000), a = 2 * M_PI * hz / 32000 * (double)i * r.step / 65536;
+
+		re += w * o[i] * cos(a);
+		im += w * o[i] * sin(a);
+		all += w * o[i] * o[i];
+	}
+	amp = sqrt(re * re + im * im) / 10000;
+	/* what is left without the tone itself */
+	*rest = 10 * log10((all / 20000 - amp * amp / 2 > 0 ? all / 20000 - amp * amp / 2 : 0) / (amp * amp / 2) + 1e-9);
+	return 20 * log10(amp / 12000);
+}
+
+static size_t tone_all(const int16_t *st, size_t n, int16_t *o, size_t cap, size_t chunk, size_t room, int dc)
+{
+	struct frog_rs r;
+	size_t pos = 0, got = 0;
+
+	frog_rs_init(&r, 32000, 44100);
+	frog_rs_set_dc(&r, dc);
+	frog_rs_set_tone(&r, frog_tone32);
+	while (pos < n) {
+		size_t k = n - pos < chunk ? n - pos : chunk, used = 0;
+
+		size_t c = frog_rs_stereo(&r, st + 2 * pos, k, o + got, cap - got < room ? cap - got : room, &used);
+
+		CHECK(c <= room, "%zu outputs in a room of %zu", c, room);
+		got += c;
+		pos += used;
+		if (!used)
+			break;
+	}
+	return got;
+}
+
+static void t_tone(void)
+{
+	static int16_t st[2 * 32000], a[60000], b[60000];
+	static const int hz[] = { 100, 1000, 2000, 4000, 6000, 8000, 10000 };
+	struct frog_rs r;
+	size_t na, nb, i;
+	int mx;
+
+	cur = "tone";
+	for (i = 0; i < 128; i++) {
+		int sum = 0;
+
+		for (int k = 0; k < 8; k++)
+			sum += frog_tone32[i][k];
+		CHECK(sum == 16384, "place %zu: the weights add up to %d", i, sum);
+		for (int k = 0; k < 8; k++) /* the same from the other side */
+			CHECK(abs(frog_tone32[i][k] - frog_tone32[127 - i][7 - k]) <= 2, "place %zu, weight %d", i, k);
+	}
+	for (i = 0; i < sizeof(hz) / sizeof(hz[0]); i++) {
+		double rest, line_rest, db = through(hz[i], frog_tone32, &rest), line = through(hz[i], NULL, &line_rest);
+
+		CHECK(db > -0.25 && db < 0.25, "%d Hz comes out with %.2f dB", hz[i], db);
+		CHECK(rest < (hz[i] <= 8000 ? -45 : -38), "%d Hz: %.1f dB of something else", hz[i], rest);
+		CHECK(hz[i] != 10000 || line < -2.5, "straight lines: %.2f dB", line);
+	}
+	/* any chunking, and any room for the output, gives the same; the count is right */
+	make_sine(st, 32000, 1234, 32000, 30000, 0.2);
+	for (i = 0; i < 32000; i++) /* left and right are not the same */
+		st[2 * i + 1] = (int16_t)(st[2 * i + 1] / 3 + (int)(i * 7919 % 2001) - 1000);
+	na = tone_all(st, 32000, a, 60000, 32000, 60000, 1);
+	CHECK(na >= 44097 && na <= 44101, "%zu outputs for 1 s", na);
+	nb = tone_all(st, 32000, b, 60000, 333, 60000, 1);
+	CHECK(nb == na && !memcmp(a, b, na * 2), "chunking changes the output");
+	nb = tone_all(st, 32000, b, 60000, 32000, 7, 1);
+	CHECK(nb == na && !memcmp(a, b, na * 2), "a small room changes the output");
+	/* rounded to the nearest: no constant part of its own */
+	make_sine(st, 32000, 1000, 32000, 9000, 0.4);
+	na = tone_all(st, 32000, a, 60000, 32000, 60000, 0);
+	{
+		double sum = 0;
+
+		for (i = 1000; i < 1000 + 39690; i++) /* 900 whole waves */
+			sum += a[i];
+		CHECK(fabs(sum / 39690) < 0.2, "the mean of a tone is %.2f", sum / 39690);
+	}
+	/* a constant input: exact zeros with the blocker, itself without; never past the ends */
+	for (i = 0; i < 4000; i++)
+		st[2 * i] = 32767, st[2 * i + 1] = 32767;
+	na = tone_all(st, 4000, a, 60000, 4000, 60000, 1);
+	for (i = 0; i < na && !a[i]; i++)
+		;
+	CHECK(i == na, "a constant input: output %zu is %d", i, a[i]);
+	/* as the player does at a pause: the blocker's wave goes on, and after Load State it does not */
+	for (int load = 0; load < 2; load++) {
+		struct frog_rs keep;
+
+		frog_rs_init(&r, 32000, 44100);
+		frog_rs_set_dc(&r, 1);
+		frog_rs_set_tone(&r, frog_tone32);
+		for (i = 0; i < 100; i++)
+			b[2 * i] = b[2 * i + 1] = i < 50 ? 0 : 12000;
+		(void)frog_rs_stereo(&r, b, 100, a, 60000, NULL);
+		keep = r;
+		frog_rs_init(&r, 32000, 44100);
+		r.dc = keep.dc;
+		r.dc_acc = load ? 0 : keep.dc_acc;
+		frog_rs_set_tone(&r, frog_tone32);
+		na = frog_rs_stereo(&r, st, 4000, a, 60000, NULL);
+		for (i = 8, mx = 0; i < na; i++)
+			mx = abs(a[i]) > mx ? abs(a[i]) : mx;
+		CHECK(load ? !mx : mx > 10000 && mx < 12000, "after a pause%s: up to %d", load ? " and a load" : "", mx);
+	}
+	na = tone_all(st, 4000, a, 60000, 4000, 60000, 0);
+	for (i = 12; i < na && a[i] == 32767; i++)
+		;
+	CHECK(i == na, "a constant input without the blocker: output %zu is %d", i, a[i]);
+	for (i = 0; i < 4000; i++)
+		st[2 * i] = st[2 * i + 1] = (i / 5 & 1) ? 32767 : -32768;
+	na = tone_all(st, 4000, a, 60000, 4000, 60000, 0);
+	for (i = 1, mx = 0; i < na; i++) /* a value that turned over would jump back at once */
+		mx += i > 1 && abs(a[i] - a[i - 1]) > 60000 ? 1 : 0;
+	CHECK(mx == 0, "loud edges: %d jumps", mx);
+	/* a change of the rate makes no step, and it can be switched off again */
+	make_sine(st, 8000, 200, 32000, 20000, 0);
+	frog_rs_init(&r, 32000, 44100);
+	frog_rs_set_tone(&r, frog_tone32);
+	na = frog_rs_stereo(&r, st, 4000, a, 60000, NULL);
+	frog_rs_set_out(&r, 44100 + 2205);
+	na += frog_rs_stereo(&r, st + 8000, 4000, a + na, 60000 - na, NULL);
+	for (i = 1, mx = 0; i < na; i++)
+		mx = abs(a[i] - a[i - 1]) > mx ? abs(a[i] - a[i - 1]) : mx;
+	CHECK(mx < 700, "rate change: largest step %d", mx);
+	frog_rs_init(&r, 32000, 44100);
+	na = frog_rs_stereo(&r, st, 4000, a, 60000, NULL);
+	nb = rs_all(32000, 44100, st, 4000, b, 60000, 0);
+	CHECK(na == nb && !memcmp(a, b, na * 2), "without a table: straight lines, as before");
+}
+
 /* ---- rate control under synthetic clocks ---- */
 
 struct sim {
@@ -1130,6 +1277,7 @@ int main(int argc, char **argv)
 		return lim_pipe((size_t)atoi(argv[2]));
 	t_pcm();
 	t_resample();
+	t_tone();
 	t_ratectl();
 	t_dc();
 	t_lim();

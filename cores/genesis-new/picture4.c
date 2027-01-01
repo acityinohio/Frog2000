@@ -231,7 +231,8 @@ void picture4_line(unsigned y)
 {
 	const uint8_t *reg = md.vdp.reg;
 	unsigned mode4 = reg[0] & 4, left = 0, top = 0;
-	uint16_t colours[32], *to;
+	uint16_t colours[32];
+	uint16_t *to;
 	dots_t d;
 
 	md.vdp.flags = 0;

@@ -1465,7 +1465,7 @@ void md_reset(void) { resets++; }
 int md_fits(const void *state) { (void)state; return !damaged; }
 void vdp_loaded(void) { loaded_md++; }
 void vdp4_loaded(void) { loaded_small++; }
-/* counts, and shows all codes: red in line 0, green in line 1, blue in line 2 */
+/* counts, and shows all codes: red in line 0, green in line 1, blue in line 2.  Below them anything */
 void md_frame(void)
 {
 	md.clock++;
@@ -1474,6 +1474,9 @@ void md_frame(void)
 	for (unsigned x = 0; x < 16; x++)
 		for (unsigned y = 0; y < 3; y++)
 			md_picture[y][x] = (uint16_t)(x << 4 * y);
+	for (unsigned y = 3; y < md_lines; y++)
+		for (unsigned x = 0; x < md_width; x++)
+			md_picture[y][x] = (uint16_t)((y * 256 + x) * 0x9e3779b1u >> 20);
 	md_sounds = 888;
 	for (int i = 0; i < 888; i++)
 		md_sound[i][0] = md_sound[i][1] = (int16_t)i;
@@ -1482,6 +1485,7 @@ void md_frame(void)
 static char said[100];
 static int enabled = 3, format = -1;
 static unsigned down[2], polled, shown, heard, heard_wrong, most_at_once, row;
+static unsigned dots_wrong;
 static uint16_t dots[3][16];
 static bool ask(unsigned c, void *d)
 {
@@ -1500,6 +1504,13 @@ static void look(const void *d, unsigned x, unsigned y, size_t bytes)
 	row = x;
 	for (unsigned i = 0; i < 3 && i < y; i++)
 		memcpy(dots[i], (const uint8_t *)d + i * bytes, sizeof(dots[i]));
+	for (unsigned i = 0; i < y; i++)
+		for (unsigned k = 0; k < x; k++) {
+			unsigned c = md_picture[i][k];
+
+			dots_wrong += ((const uint16_t *)(const void *)((const uint8_t *)d + i * bytes))[k] !=
+				      md_rgb[0][c & 15] + md_rgb[1][c >> 4 & 15] + md_rgb[2][c >> 8 & 15];
+		}
 }
 static size_t listen(const int16_t *d, size_t n)
 {
@@ -1588,6 +1599,7 @@ static void interface(void)
 		is("565", (unsigned)format, RETRO_PIXEL_FORMAT_RGB565);
 		is("sound", heard * 10 + heard_wrong, 8880);
 		is("one picture, one question", shown * 10 + polled, 11);
+		is("all its dots", dots_wrong, 0);
 		is("its width", row, m[i].machine == GAME_GEAR ? 160 : 256);
 		for (unsigned x = 0; x < 16; x++) {
 			unsigned k = m[i].machine != GENESIS;

@@ -28,7 +28,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 export OUT
 D=$OUT/player
 G=$D/gates
-CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast"
+CORES="gambatte quicknes picodrive snes gpsp_multicore pce_fast"
 status=0 skipped=0
 
 gate() { # gate NAME RC (77: the test says SKIP and what is missing)
@@ -143,14 +143,17 @@ gate "qemu-user scenarios, 6 cores" $rc
 python3 "$HERE/av_enable_test.py" > "$G/av_enable.log" 2>&1
 rc=$?
 cat "$G/av_enable.log"
-gate "AV_ENABLE: skipped frames make no video callback (quicknes, picodrive, snes9x2005, pce_fast)" $rc
+gate "AV_ENABLE: skipped frames make no video callback (quicknes, picodrive, snes, pce_fast)" $rc
 
-# 5c. audio rate control under speed changes (snes9x2005)
-python3 -B "$HERE/superfx_test.py" $MUT > "$G/superfx.log" 2>&1
-rc=$?
-grep -E '^ *FAIL|SURVIVED|checks' "$G/superfx.log"
-gate "Super FX: translator refused memory or flush, crash latch, L+R${MUT:+, 12 mutants}" $rc
+# 5c. the crash latch of the core before ours: only when somebody built that core, no player of the card has it
+if [ -f "$OUT/cores/snes9x2005.a" ]; then
+	python3 -B "$HERE/superfx_test.py" $MUT > "$G/superfx.log" 2>&1
+	rc=$?
+	grep -E '^ *FAIL|SURVIVED|checks' "$G/superfx.log"
+	gate "Super FX of snes9x2005: translator refused memory or flush, crash latch, L+R${MUT:+, 12 mutants}" $rc
+fi
 
+# 5d. audio rate control under speed changes (snes)
 python3 "$HERE/ratectl.py" > "$G/ratectl.log" 2>&1
 rc=$?
 grep -E '^FAIL|ratectl' "$G/ratectl.log" | tail -n 3

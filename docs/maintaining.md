@@ -16,7 +16,7 @@ The rules are those on `main`, not as the pull request changes them.
 
 - **auto**: the regular check may merge it, if it has read the whole change and found nothing wrong either.
   Only small corrections in pages that are there can be this: `docs/` (not this page and not `install.md`), the README
-  of a core, `test/README.md`. Up to 60 changed lines, with green checks for exactly this commit. No new addresses,
+  of a core from elsewhere (not of `cores/frog2000-snes`), `test/README.md`. Up to 60 changed lines, with green checks for exactly this commit. No new addresses,
   no new commands, nothing about deleting or copying files on the card.
 - **speed**: the regular check may merge it too, after reading it whole. It is one new patch that makes one emulator
   core faster, and nothing else in the pull request. Our own checks have proved for exactly this commit that picture,
@@ -55,11 +55,11 @@ everybody to run the tests. So read tests and build scripts of people you do not
 the console, and say in the recommendation what they start, write or fetch.
 
 **Changes that need no card.** If a pull request changes only files that no card and no test needs (pages, their pictures, the forms,
-`cores/snes-new/`, `cores/genesis-new/`), the jobs `card`, `saves`, `player` and `cores` are "skipped" and `checks` is green without them. `tools/pr-text.py` has the
+`cores/genesis-new/`), the jobs `card`, `saves`, `player` and `cores` are "skipped" and `checks` is green without them. `tools/pr-text.py` has the
 list, and the job `text only` uses the copy on `main`. `tools/pr-class.py` looks again: if one of the four jobs was left out and the
 change has any other file, it says "not now". In every full run the four jobs delete these files first, so a script that
 begins to read one makes the checks red; then take the file out of the list. Do the same when a part of
-`cores/snes-new/` or `cores/genesis-new/` goes onto the card. After a merge everything runs on `main`, whatever was changed.
+`cores/genesis-new/` goes onto the card. After a merge everything runs on `main`, whatever was changed.
 
 **Starting the checks for a newcomer.** GitHub holds them back until somebody says yes. Read the whole change
 first (step 3 below). Say yes when `tools/pr-class.py` prints "may be started: yes" and nothing in the change looks
@@ -75,15 +75,15 @@ the button "Approve and run" is waiting for them.
 ## Speed changes
 
 The only code that is merged without the owner. A speed change is **one new file**, a patch at the end of the list of one
-core, with the next free number:
+core, with the next free number: `cores/gambatte`, `quicknes`, `picodrive` or `gpsp_multicore`, in `patches/`.
 
-- `cores/gambatte`, `quicknes`, `picodrive` or `gpsp_multicore`, in `patches/`;
-- `cores/snes9x2005/next/` for the Super NES. There it waits and does not ship yet, see "Changing the Super NES core".
-
-And it may only touch what is **picture, sound or processor**: the files that `CORES` in `tools/pr-speed.py` names. Memory,
+It may only touch what is **picture, sound or processor**: the files that `CORES` in `tools/pr-speed.py` names. Memory,
 cartridges and their chips, saves, states, start-up, tables, and everything that writes machine code while a game runs (all of
-gpSP's translator, the Super FX one) is the owner's, also when it is only faster. The tests can say little about
+gpSP's translator) is the owner's, also when it is only faster. The tests can say little about
 those: nobody has a free game for every kind of cartridge, and in code that is made while running they see no choices.
+
+**The Super NES is not in this class.** frog2000-snes is source of our own and has no patches. Every change to it is the owner's,
+also when it is only faster: see "Changing the Super NES core".
 
 Nothing else may be in the pull request: no test, no list of games, no page, no second core. So everything that judges comes
 from `main`. The jobs of `.github/workflows/check.yml` check, each with `tools/pr-speed.py` unless it says otherwise:
@@ -91,9 +91,9 @@ from `main`. The jobs of `.github/workflows/check.yml` check, each with `tools/p
 | Job or step | What must be true |
 |---|---|
 | `tree`, `card` | as for every change: the tests of library and launcher, a build of the whole card, only instructions the console has |
-| `saves` | `test/pr-saves.py`: a card with thousands of games and saves for all nine systems; somebody walks through the lists, plays, saves, loads, leaves it on for hours. Afterwards every file that they did not save themselves is the same byte for byte, nothing is missing or new, every older state still loads. (The games of the long lists are random bytes; the few that write battery memory by themselves get a save, and it must hold just what they wrote.) In every system a game with a battery is among those played; eight of the games are our own (`tools/pr-carts.py`), know their save and say when a byte of it is wrong |
+| `saves` | `test/pr-saves.py`: a card with thousands of games and saves for all nine systems; somebody walks through the lists, plays, saves, loads, leaves it on for hours. Afterwards every file that they did not save themselves is the same byte for byte, nothing is missing or new, every older state of the cores on the card still loads. (The games of the long lists are random bytes; the few that write battery memory by themselves get a save, and it must hold just what they wrote.) In every system a game with a battery is among those played; eight of the games are our own (`tools/pr-carts.py`), know their save and say when a byte of it is wrong |
 | `player` | `player/test/gates.sh`: every core plays, pauses, saves and loads in the real player on a processor model; the battery steps, the picture on the screen and the sound are as they should be |
-| `cores` | `cores/quick-gates.sh`: Game Boy, NES, Genesis, PC Engine and Super NES against the original emulators |
+| `cores` | `cores/quick-gates.sh`: Game Boy, NES, Genesis and PC Engine against the original emulators; the Super NES core, which has no original, its fast version against its simple one |
 | `speed: text` | only the files above, C or C++, at most 400 lines; no words for files, time, system calls or start-up code, for saves, or for which game it is; no choice at build time; assembly only with a short list of instructions on registers; nothing that could be read in two ways (letters as numbers, strange quotes, glued words) |
 | step "made of the same things" | looks at the result and not at the letters: the finished core needs nothing new from outside, has no code that runs at the start, no strange instruction, no fixed address, no new or changed table, **nothing new that is kept from one call to the next**, no way to a function that it could not reach before; the compiler read no file from elsewhere |
 | step "every picture ..." | in all free programs of `tools/pr-roms.tsv` and on our own cartridges with a battery (eight boards for the NES, five for the Game Boy, one for the Mega Drive, two for Master System and Game Gear, two for the PC Engine), some thousand frames each, with buttons that nobody knew before: every picture, all sound, the battery memory and the states are the same, and each side loads the states of the other. The changed core runs above 0x80000000 as on the console, so it cannot tell the test by its addresses |
@@ -121,7 +121,7 @@ a speed change. If you cannot say in a sentence why it is faster and why the res
   write buffer, no picture hardware that uses the memory at the same time. So a small gain may be none, and a
   patch that looks 1 % faster can be slower on a console. Nobody is told "faster" in a release before it was measured on one.
 - A kind of cartridge that neither the free games nor our own have was not tried: for the GBA, for example, the saves in EEPROM and
-  flash memory, for the Super NES most extra chips. That is one reason why those files are not in this class.
+  flash memory. That is one reason why those files are not in this class.
 
 What such a change could reach is little: the console has no network,
 and a core that gets at files needs functions or numbers that the first steps look for. But it runs in the same memory as the
@@ -225,28 +225,29 @@ checked and what is merged tomorrow.
 
 ## Changing the Super NES core
 
-**The patches in `next/`.** A speed change of this core does not ship at once, because the shipped order fits only the shipped
-code. The checks measure it without the training (both sides with functions at 16 different places), so what is measured is
-the change and not the luck of its place. From time to time, best before a release, somebody makes one pull request that
-moves all files of `cores/snes9x2005/next/` into `patches/`, trains the order and brings the three pins up to date, as
-described below. That one is the owner's.
+frog2000-snes (`cores/frog2000-snes/`) is source of our own. It has no patches and no original to compare with, so every
+change to it is the owner's decision. What to look for in such a pull request:
 
-The core's place in the cache is trained. The shipped order comes from scenes that cannot be published, but everybody
-can repair it after a change, with free programs: `cores/snes9x2005/layout/free/README.md` has the commands. It takes about
-half an hour. What to look for in such a pull request:
+- **Nobody opened the source of another emulator for it**, and the text says so (AGENTS.md, "Cores of our own"). New facts
+  about the hardware name their description.
+- `sh cores/quick-gates.sh snes` passes, and so do the longer tests of the part that changed; the core's
+  [README](../cores/frog2000-snes/README.md) names them. The fast version gives the same pictures, sound, memories and states
+  as the simple one.
+- Does a game now show or play something else? Then the simple version changed first, and the text says how the console does it.
+- `STATE_VERSION` in `libretro.c` went up if a state has another form now. Then older states do not load any more, and only the owner
+  decides that. Battery saves keep their size and their bytes.
+- New code has new mistakes in `test/mutants.sh` or in the list of its chip.
+- Are the numbers of the speed from the model or from a console? Plain qemu has neither the fault of `ins` and `ext` nor
+  the times of the console. Before a release somebody plays with the changed core on a console.
 
-- The gates of the core pass, and the picture and sound are the same, or the text says why not.
-- `train.sh` ran as it is, so only new and changed functions moved. The text lists them.
-- The table of `measure.sh` is there, the order before against the order after, and it is not worse.
-- The order file, `test/layout/snes9x2005.ref` and the md5 sum in `tools/build-card.sh` changed together, and
-  `test/layout-gate.sh` passes.
+**The order in memory.** `layout/places.txt` says where each piece of code should lie. A piece that is changed or new is only
+slower, so a small change needs nothing. After larger ones `layout/train.sh` looks for better places. The list was made from
+games that cannot be published, and the free ones do not show everything: whoever trains with them alone
+says so, and somebody with games of their own compares both lists before a release.
 
-The free programs do not show everything. After a very big change (60 functions) such a repair was 0.11 ms a frame worse
-than a training with commercial games, and 0.7 ms in the worst scene, by the model; without a repair it was 0.89 and 2.2. So a
-change of the core is always the owner's decision, and somebody who has games of their own should measure it before a
-release. Do not merge an order for which all functions were moved with the free programs only (`MOVE=all`,
-`MOVE=scratch`): it costs the games with extra chips up to 2.5 ms. Somebody who cannot do the training may leave it open;
-then the pull request says that it is still to be done.
+**`cores/snes9x2005`** is the core up to release 1.0. It is not on the card, it is built only by name
+(`sh cores/snes9x2005/build.sh`), and it takes no changes any more. It is there to be compared with until a later pull
+request removes it.
 
 ## Making a release
 
@@ -268,7 +269,8 @@ Only the owner does this, or asks for it in a conversation.
    in `unshare -n`.
 4. Somebody plays with exactly the card of the draft on a console: start screen, a game of every system, sound, a save
    state in two slots, switching off and on, a card with saves of the last release. For every system: a game with a battery, saved in
-   the game, switched off, and still there. If a core has speed changes from outside, play one game of it for at least half
+   the game, switched off, and still there. If a core was replaced: battery saves of the last release load, its states show as empty
+   slots and their files stay, one game with each special chip that somebody has, and many starts in a row. If a core has speed changes from outside, play one game of it for at least half
    an hour, and compare it in the benchmark (a card made with `--dev`) with the last release: a core that is not faster there
    goes back to what it was.
 5. The owner writes into the draft what changed for players, in a few lines, and what was tried on a console and what was

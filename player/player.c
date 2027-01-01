@@ -1463,11 +1463,11 @@ static int ge_present(const void *data, unsigned width, unsigned height,
 	 *
 	 * RGB565 takes this path with a padded pitch too (the blit reads
 	 * src.pitch; pad_stage has staged Gambatte's 512-byte pitch this way on
-	 * the device since the first card).  Snes9x 2005 hands over 256x224
-	 * with a 1024-byte pitch (its buffer is 512 wide for hi-res): the CPU
-	 * row copy below cost it about 2.3 ms a frame on the device (bench
-	 * present_us 3.0 ms against QuickNES's 0.73 ms for the same 256x224
-	 * on this path; docs/design.md §6.9).
+	 * the device since the first card).  Beetle PCE Fast hands over 256x240
+	 * with a 1024-byte pitch.  The CPU row copy below cost Snes9x 2005,
+	 * which did the same with 256x224, about 2.3 ms a frame on the device
+	 * (bench present_us 3.0 ms against QuickNES's 0.73 ms for the same
+	 * picture on this path; docs/design.md §6.9).
 	 */
 	if (((host.format == RETRO_PIXEL_FORMAT_RGB565 &&
 			pitch >= (size_t)width * sizeof(uint16_t)) ||
@@ -2856,6 +2856,13 @@ static void snd_stats_reset(void)
 	frog_lim_init(&snd_lim);
 }
 
+/* 32 kHz to the driver's rate without losing the high tones (frog_resample.h) */
+static void audio_tone(void)
+{
+	if (host.audio_rate == 32000u && !snd_safe)
+		frog_rs_set_tone(&host.resampler, frog_tone32);
+}
+
 static void audio_stream_setup(unsigned rate)
 {
 	host.audio_sink_rate = rate;
@@ -2865,6 +2872,7 @@ static void audio_stream_setup(unsigned rate)
 	(void)frog_rs_init(&host.resampler, host.audio_rate, rate);
 	/* round 5: the DC blocker (not with L+R); the bench times the same */
 	frog_rs_set_dc(&host.resampler, !snd_safe);
+	audio_tone();
 	frog_ratectl_init(&ratectl, rate, AUDIO_FEEDBACK_INTERVAL, host.fps);
 	host.audio_delay = 0;
 	snd_skip = 0;
@@ -3735,13 +3743,15 @@ static void pause_audio(unsigned resume)
 		return;
 	(void)frog_pcm_drop(&host.pcm);
 	{
-		/* the DC blocker's state is kept across the pause */
+		/* the DC blocker stays on; with a table of weights its wave also goes on where it was
+		 * (straight lines begin at zero again) */
 		struct frog_rs keep = host.resampler;
 
 		(void)frog_rs_init(&host.resampler, host.audio_rate, host.audio_resample_rate);
 		host.resampler.dc = keep.dc;
 		host.resampler.dc_x1 = keep.dc_x1;
 		host.resampler.dc_acc = keep.dc_acc;
+		audio_tone();
 	}
 	host.audio_delay = 0;
 	snd_skip = 0;
@@ -5026,8 +5036,10 @@ static int pause_load(void)
 		pause_status(NULL);
 		return 0;
 	}
-	if (state_load(menu.slot) == 0)
+	if (state_load(menu.slot) == 0) {
+		host.resampler.dc_acc = 0; /* the wave from before the load does not go on */
 		return 1;
+	}
 	(void)state_look(menu.slot);
 	pause_status("Could not load");
 	pause_watch();
@@ -5771,8 +5783,8 @@ int main(int argc, char **argv)
 		return FROG_EXIT_LOADFAIL;
 	}
 	loading_game = 0;
-	/* Gambatte, QuickNES and Snes9x 2005 copy the ROM in retro_load_game
-	 * (gambatte MemPtrs, Nes_Cart, Memory.ROM): our copy can go now. */
+	/* Gambatte, QuickNES and the Super NES core copy the ROM in
+	 * retro_load_game (MemPtrs, Nes_Cart, rom_room): our copy can go now. */
 	content_release(rom_map, rom_map_size);
 	rom_map = NULL;
 	game.data = NULL;
@@ -5794,7 +5806,7 @@ int main(int argc, char **argv)
 	state_id.kind = FROG_AB_KIND_STATE;
 	state_id.system = (uint32_t)sys_id;
 	state_id.core_abi = FROG_CORE_ABI;
-	snprintf(state_id.core, sizeof(state_id.core), "%s", FROG_CORE_ID);
+	snprintf(state_id.core, sizeof(state_id.core), "%s", sysinfo->save_core);
 	state_id.rom_size = rom_size;
 	state_id.rom_crc = rom_crc;
 	snprintf(state_id.name, sizeof(state_id.name), "%s", arg_name);

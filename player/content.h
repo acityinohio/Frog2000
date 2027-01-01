@@ -3,7 +3,7 @@
  * content.h: the player's ROM loading (content.c; docs/design.md §2 "Large ROMs and
  * memory", §6.10).
  *
- * Memory-loaded cores (Gambatte, QuickNES, Snes9x 2005) get the ROM in one
+ * Memory-loaded cores (Gambatte, QuickNES, the Super NES core) get the ROM in one
  * exact-size mapping (frog_rombuf_alloc): a plain file is read into it, a
  * zip entry is inflated straight into it.  Cores that need a path (gpSP,
  * PicoDrive) get a .zip extracted to a file: RAM (/tmp/frog2000) when the
@@ -58,8 +58,7 @@ int content_extract(const char *zip, const char *const *exts, char *out, size_t 
 
 /* Records failed mappings while on (player.c: retro_init, retro_load_game
  * and the first retro_run): a core whose allocation failed may go on and
- * crash on the NULL it got (Snes9x 2005 ignores S9xInitMemory's result;
- * gpSP's JIT cache; PicoDrive).  The player then reports "not enough
+ * crash on the NULL it got (gpSP's JIT cache; PicoDrive).  The player then reports "not enough
  * memory" for that crash instead of "the emulator crashed".  Failures that
  * a core tolerates are recorded too (gpSP maps up to 32 gamepak buffers of
  * 1 MiB and stops at the first that fails); they matter only if a crash

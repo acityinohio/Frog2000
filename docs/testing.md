@@ -25,13 +25,16 @@ homebrew, public test programs, and programs that we generate on purpose to hit 
 frames are too coarse a sieve, two versions run in lockstep and are compared after each
 instruction.
 
+Our own Super NES core, frog2000-snes, has no original. There a simple version in C is the judge, which is written to be right and
+easy to check, and the fast version must give the same pictures, sound, memories and states. What a game shows is also
+compared with Snes9x 2005; where the two differ, and why, is in the [core's README](../cores/frog2000-snes/README.md).
+
 Wanted differences are few, and the gates know each of them: sound in mono (Game Boy, Genesis, Master System, Game Gear), 32 kHz (NES), the
-missing splash of gpSP, its sound clock and the faults that we repaired in it, and in the Super NES core the Cx4 chip and one test program's
-picture. The core's README has them.
+missing splash of gpSP, its sound clock and the faults that we repaired in it. The core's README has them.
 
 Every core also has to pass the check for forbidden instructions. Code that is made at run time is looked at too: gpSP runs on a
-processor model that stops at an instruction the console does not have, and for gpSP and the Super FX translator a plugin reads the code
-that they make. The console's processor also has a fault: right behind an `ext` or `ins` it can take the wrong register.
+processor model that stops at an instruction the console does not have, and a plugin reads the code that it makes. So does the
+Super NES core with its code for the Cx4; its test for the Super FX reads the made code by itself. The console's processor also has a fault: right behind an `ext` or `ins` it can take the wrong register.
 `tools/extins.py` finds such places in a finished program, the plugin in the made code. The model has the fault too, but not over a jump.
 
 ## The simulated console
@@ -59,15 +62,15 @@ complete; the file system must be sound but for lost clusters; and the next star
 
 A check counts only when it has been seen to fail. For most checks there is a list of deliberate mistakes
 that are made in a copy of the source; the check must catch each one. `sh player/test/mutations.sh`,
-`python3 launcher/test/mutations.py`, `sh lib/test/mutations.sh`, `sh test/mutations.sh`, and the scripts of
-the cores.
+`python3 launcher/test/mutations.py`, `sh lib/test/mutations.sh`, `sh lib/test/tone_mutations.sh`, `sh test/mutations.sh`,
+and the scripts of the cores.
 
 ## Speed
 
 Speed is measured with the benchmark of the development card and predicted with the model in
 [hardware.md](hardware.md). The model needs scenes. Ours are save states of games people own, so they cannot be in
 this repository; make your own (AGENTS.md, "Measuring speed"). For the Super NES there is also a set of free programs that
-anybody can fetch: `cores/snes9x2005/layout/free/README.md`.
+anybody can fetch: `bash cores/snes9x2005/layout/free/fetch.sh`.
 
 ## On a console
 
@@ -78,6 +81,7 @@ What a new card should get before others use it, about half an hour:
 3. In a fast sideways-moving 60 Hz game: no slanted tear, no jumps.
 4. Save in a game, wait two seconds, switch off. Start again: the save is there.
 5. A save state in each of the four slots; load each; quit; load again after a restart.
+   If a core was replaced: battery saves of the last release load, and its states show as empty slots.
 6. Pause and resume with loud music: no click, no old sound.
 7. Open and close games for some minutes. The menu always comes back.
 8. The benchmark (development card), then compare its checksums with an earlier run.

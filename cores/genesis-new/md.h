@@ -20,13 +20,14 @@
  *
  * Who runs when.  The first processor leads, md.clock is where it is.  Everything else is behind and is brought up to
  * that clock when it is touched, or when something can happen: vdp_to(), sound_to(), and for the Z80 of the Genesis
- * z80_to().
- * The machine brings the Z80 up before each access of the 68000 to A00000-A1FFFF and to the sound chip in the picture
- * chip, and when the picture is over.  The picture chip comes up first then: it knows when the Z80 is interrupted.  So
- * the Z80 runs in slices of up to a picture, and a fast version can reach the same result exactly.  Only while its
- * window shows something else than the program of the cartridge, it comes up at the start of each line, too.  md_fine
- * brings it up behind each instruction of the 68000.  That is an aid for tests: if something comes out differently
- * with it, a place is missing in the list above.
+ * z80_to().  The machine brings the Z80 up before the 68000 reads something of its side (A00000-A0FFFF), before it
+ * writes to the registers of the cartridge (A13000-A130FF), and when the picture is over.  What it writes to that side,
+ * to the bus request, the reset or the sound chip in the picture chip waits in a list with its clock, and the Z80 finds
+ * it at that clock.  So the Z80 runs in slices of up to a picture, and a fast version can reach the same result
+ * exactly.  Once the Z80 has reached anything but plain program and the PSG over the bus of the 68000 (md.z80_near),
+ * writes bring it up, too, and while its window shows something else than plain program, it comes up at the start of
+ * each line.  md_fine brings it up behind each instruction of the 68000.  That is an aid for tests: if something
+ * comes out differently with it, a place is missing in the list above.
  *
  * Sources: facts/machine.md, facts/vdp.md, facts/sms.md, facts/fm.md, which name theirs.
  * No source of an emulator was read for it.
@@ -71,7 +72,7 @@ typedef struct {
 	uint8_t fifo_at, fifo_n;	/* where the next word goes, how many still wait */
 	uint16_t ahead;			/* the word that was read in advance */
 	uint32_t ahead_at;		/* md.clock when that word is there */
-	uint32_t fifo_next;		/* md.clock when the oldest word that waits is written */
+	uint32_t fifo_next;		/* md.clock when the oldest word that waits is written; 0 if none does */
 	uint32_t switched_at;		/* md.clock when the 68000 notices that an interrupt was switched on */
 	uint8_t fill;			/* a fill waits for its value */
 	uint8_t switches;		/* until then: which were on before: 0x20 frame, 0x10 line */
@@ -151,7 +152,7 @@ typedef struct {
 	uint8_t z80_reset;		/* A11200: the Z80 is held in reset */
 	uint8_t z80_int;		/* its interrupt line: vdp.c sets it and z80_int_end with the frame interrupt */
 					/* and it counts for the MCLK_LINE clocks before z80_int_end */
-	uint8_t unused;
+	uint8_t z80_near;		/* the Z80 has reached more than plain program and the PSG over that bus: machine.c */
 	uint16_t z80_bank;		/* the upper 9 bits of the window */
 	uint16_t open_bus;		/* bits that nobody drives: machine.c sets it before vdp_read(), cart_read() */
 	uint32_t z80_int_end;
@@ -208,6 +209,10 @@ void cart_port(uint32_t a, uint8_t v);		/* A13000-A130FF */
 const uint16_t *cart_piece(uint32_t a, uint32_t *hole);
 uint8_t cart_sms_read(uint16_t a);		/* Master System and Game Gear, 0000-BFFF */
 void cart_sms_write(uint16_t a, uint8_t v);	/* 0000-FFFF: the registers lie in the work memory, too */
+/* For a fast version: where the 8 KiB from window * 0x2000 on lie now, if they can be read as they are, else NULL.  The
+ * first 1 KiB can be something else, and has its own.  Only cart_sms_write() changes these */
+const uint8_t *cart_sms_window(unsigned window);
+const uint8_t *cart_sms_first(void);
 
 /* ---------------------------------------------------------------- the machines */
 
@@ -238,6 +243,22 @@ void vdp_taken(unsigned level);
 uint32_t vdp_stop(void);			/* for a fast version: when the 68000 can next notice something */
 uint32_t vdp_same(unsigned bits);		/* behind vdp_read() of the status: until when these bits stay */
 void vdp_loaded(void);				/* after a state was loaded */
+/* vdp_stop(), behind vdp_to(md.clock), is the next clock at which the 68000 or the Z80 can notice something without
+ * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they have
+ * to, and the frame interrupt is among those clocks, so z80_to() does not need it before.  (An access of an instruction
+ * that is over that clock already does: the Z80 has to find its interrupt.)  Both answers, that and the one of
+ * vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an
+ * interrupt has come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough
+ * to look there */
+extern uint8_t vdp_news;
+/* What vdp.c tells the one who draws (below), in the order in which it happens:
+ * - picture_line() for each line once, but for many lines at once if nothing has changed between them: md.vdp.line,
+ *   line_at, next, event and lines_left can be those of another line meanwhile, and md_lines is right with the last
+ *   line;
+ * - a register if a bit changes that is for the picture (vdp.c: counts), a colour, a word of VSRAM or a single word of
+ *   VRAM if it becomes another one, words that come behind each other in one call, also those that stay the same.  A
+ *   word of VRAM is also told if only the chip's own copy of the sprites becomes another one with it (md.vdp.sat);
+ * - painter_flags() if a line was drawn since the last time.  md.vdp.over and hit are only looked at behind it */
 
 /* the same chip in the small machines (vdp4.c); it uses the same block, md.vdp */
 void vdp4_power(void);
@@ -247,27 +268,120 @@ void vdp4_write(unsigned port, uint8_t v);	/* 0 data, 1 control */
 int vdp4_interrupt(void);
 void vdp4_latch(void);				/* the H counter is held (light gun, port 3F) */
 void vdp4_loaded(void);
+/* For a fast version, behind vdp4_to(md.clock): the next clock at which the Z80 can notice something without asking, an
+ * interrupt that is allowed or the end of the picture.  Nobody has to call vdp4_to() before, as long as registers 0 and
+ * 1 stay: vdp4_read() and vdp4_write() do it themselves */
+uint32_t vdp4_stop(void);
+/* behind vdp4_read(1): until this clock another one reads 1F, and does nothing, if nobody writes */
+uint32_t vdp4_quiet(void);
+/* also behind vdp4_to(md.clock): the clock at which the next line is drawn.  Before it somebody else can write a byte to
+ * the video memory as vdp4_write() does, if it says so as painter4_vram() does */
+uint32_t vdp4_draws(void);
 
 /* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws
  * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
+#ifndef FAST_PICTURE
 void picture_line(unsigned y);
 void picture4_line(unsigned y);
-extern uint16_t md_picture[LINES_MOST][320];	/* 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight) */
+#endif
+/* md_picture: 0000bbbbggggrrrr, Genesis: 15 steps (shadow, normal, highlight).  The painter's lines are 16 dots longer:
+ * there and in front of the first line is room for cells that stick out.  They are never shown */
+#ifdef FAST_PICTURE
+extern struct md_shown { uint16_t before[8], dots[LINES_MOST][336]; } md_shown;
+#define md_picture (md_shown.dots)
+#else
+extern uint16_t md_picture[LINES_MOST][320];
+#endif
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
 extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on the screen: whoever shows it */
-/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen: the
- * sum of its md_rgb[0][red], [1][green] and [2][blue], as they were when the game was loaded.  Then picture_line() only notes that a line is due, and vdp.c says
- * what changes, before it does: the picture is drawn when it is over, or when something changes that the lines before need */
+/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture has the colours of the screen:
+ * the sum of its md_rgb[0][red], [1][green] and [2][blue].  Set these before the first picture, and call
+ * painter_loaded() if they change later.  Then picture_line() only notes that a line is due, and vdp.c says what
+ * changes, before it does: the picture is drawn when it is over.  md_blind may only become another while no line
+ * waits: behind painter_finish(), or if no line has come since */
 #ifdef FAST_PICTURE
 #define PICTURE(call) call
 void painter_register(unsigned r, uint8_t value);
 void painter_colour(unsigned i, uint16_t value);	/* a word of CRAM */
 void painter_vscroll(unsigned i, uint16_t value);	/* a word of VSRAM */
-void painter_vram(unsigned at, unsigned n);	/* n words from this one on, over the end of the memory if they reach it */
-void painter_flags(void);			/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
-void painter_finish(void);			/* md_picture is there, for all lines so far, and md.vdp.over, hit, masked */
+void painter_finish(void);			/* md_picture has all lines so far, and md.vdp.over, hit, masked are right */
 void painter_loaded(void);			/* all may be another: power on, or a state was loaded */
+/* what is only for painter.c, but quicker from here */
+extern struct painter_due {
+	uint32_t scroll[LINES_MOST];		/* md.vdp.scroll of each line */
+	uint32_t moved[LINES_MOST / 32 + 1];	/* a bit for each line that has another one than in the last picture */
+	uint32_t written[64];			/* a bit for each 32 bytes of VRAM: written since the painter looked */
+	uint16_t from, to;			/* the lines from <= y < to wait */
+	uint16_t flags_to;			/* the lines before this one are in md.vdp.over and hit */
+	uint8_t any_written;			/* written[] says something */
+} painter_due;
+void painter_begin(unsigned y);
+void painter_flags_to(void);
+void painter_vram_waits(unsigned at, unsigned n);
+static inline void picture_line(unsigned y)
+{
+	const uint32_t scroll = md.vdp.scroll[0] | (uint32_t)md.vdp.scroll[1] << 16;
+
+	if (y != painter_due.to)
+		painter_begin(y);
+	if (painter_due.scroll[y] != scroll) {
+		painter_due.scroll[y] = scroll;
+		painter_due.moved[y >> 5] |= 1u << (y & 31);
+	}
+	painter_due.to = (uint16_t)(y + 1);
+}
+/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
+static inline void painter_flags(void)
+{
+	if (painter_due.flags_to != painter_due.to)
+		painter_flags_to();
+}
+/* n words of VRAM from this one on, over the end of the memory if they reach it */
+static inline void painter_vram(unsigned at, unsigned n)
+{
+	if (painter_due.from != painter_due.to)
+		painter_vram_waits(at, n);
+	painter_due.any_written = 1;
+	for (unsigned i = at >> 4; i <= (at + n - 1) >> 4; i++)
+		painter_due.written[i >> 5 & 63] |= 1u << (i & 31);
+}
+/* painter4.c takes the place of picture4.c in the same way.  vdp4.c says what becomes another, before it does */
+void painter4_register(unsigned r, uint8_t value);
+void painter4_colour(unsigned i, uint16_t value);	/* a word of CRAM */
+void painter4_finish(void);			/* md_picture has all lines so far, and md.vdp.flags, over, hit are right */
+void painter4_loaded(void);			/* all may be another: power on, or a state was loaded */
+unsigned painter4_next(unsigned y);		/* the first line from y on whose sprites set a flag, or md.vdp.lines */
+extern struct painter4_due {
+	uint16_t from, to;			/* the lines from <= y < to are not painted */
+	uint16_t flags_to;			/* the lines before this one are in md.vdp.flags, over and hit */
+	uint8_t scroll[LINES_MOST];		/* md.vdp.scroll_x of each line */
+	uint8_t part[512] __attribute__((aligned(4)));	/* for each 32 bytes of VRAM: */
+} painter4_due;
+enum { MADE = 1, MADE_TURNED = 2,		/* the painter has the pattern in its own form, and mirrored */
+	SEEN = 4 };				/* what it knows about the sprites is from here */
+void painter4_begin(unsigned y);
+void painter4_flags_to(void);
+void painter4_vram_waits(unsigned at);
+static inline void picture4_line(unsigned y)
+{
+	if (y != painter4_due.to)
+		painter4_begin(y);
+	painter4_due.scroll[y] = md.vdp.scroll_x;
+	painter4_due.to = (uint16_t)(y + 1);
+}
+/* md.vdp.over and hit are asked for: they have to be right for all lines so far */
+static inline void painter4_flags(void)
+{
+	if (painter4_due.flags_to != painter4_due.to)
+		painter4_flags_to();
+}
+static inline void painter4_vram(unsigned at)	/* a byte of VRAM */
+{
+	if (painter4_due.from != painter4_due.to || painter4_due.part[at >> 5] & SEEN)
+		painter4_vram_waits(at);
+	painter4_due.part[at >> 5] = 0;
+}
 #else
 #define PICTURE(call) ((void)0)
 #endif
@@ -280,7 +394,20 @@ void sound_power(void);
 void sound_fm(unsigned port, uint8_t v, uint32_t now);	/* the FM chip: 0 address, 1 data, 2 address of the upper half, 3 data */
 uint8_t sound_fm_read(unsigned port, uint32_t now);
 uint32_t sound_fm_same(uint32_t now);		/* reads give the same as now until this clock (which is not one of them), if
-						 * nobody writes; behind sound_fm_read(..., now) */
+						 * nobody writes; behind sound_fm_read(..., now).  With the clock that came out it
+						 * can be asked once more: if that was only the end of "busy", it says until when
+						 * the flags of the timers stay, else the same again */
+/* Both at once, for the Z80 in assembly, which keeps what comes out.  A sound side can leave it out: z80_mips.h has
+ * one that asks the two above.  What it builds on: a write of data makes the chip busy for 32 * 6 clocks of the 68000
+ * from its own clock on, and leaves the flags alone if it is not to $24-$27; a write of an address does nothing to
+ * the status */
+typedef struct {
+	uint32_t most;				/* the caller sets it: "until" is not to be later */
+	uint32_t until;				/* so long the flags stay; with 4 added to port also "busy" */
+	uint32_t busy;				/* the chip is busy before this clock */
+	uint32_t flags;				/* the status without "busy" */
+} fm_ask_t;
+uint8_t sound_fm_ask(unsigned port, uint32_t now, fm_ask_t *k);	/* the status */
 void sound_psg(uint8_t v, uint32_t now);
 void sound_fm_reset(uint32_t now);
 void sound_to(uint32_t clock);			/* md_sound is there up to a clock */

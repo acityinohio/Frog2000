@@ -44,7 +44,7 @@ import zlib
 
 from PIL import Image, ImageDraw, ImageFont
 
-CORES = ["gambatte", "quicknes", "snes9x2005", "gpsp_multicore", "picodrive", "pce_fast"]
+CORES = ["gambatte", "quicknes", "snes", "gpsp_multicore", "picodrive", "pce_fast"]
 
 # mygames-setup.sh SELECTION (folder, file)
 MIXED = [
@@ -203,7 +203,7 @@ def t_mixed(root, standin):
         art(1200, 1600, "LADX scan", "JPEG", seed=2))
     put(root, "rom/Gameboy Advance/Art/Tony Duck's Pro Skater 2.png", art(1500, 1500, "too big", seed=3))
     # bench
-    put(root, "bench/mixed.fbench", "# test job file\nfrogbench-snes9x2005-frog2000 rom:snes/Super Meteors.smc\n")
+    put(root, "bench/mixed.fbench", "# test job file\nfrogbench-snes-frog2000 rom:snes/Super Meteors.smc\n")
     put(root, "bench/homebrew.fbench", "# homebrew\n")
     put(root, "bench/A very long benchmark job file name that needs the marquee.fbench", "#\n")
     put(root, "bench/._mixed.fbench", "mac fork")
