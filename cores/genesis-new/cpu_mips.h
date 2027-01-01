@@ -276,13 +276,11 @@ FAR void cpu_undo_to(cpu_mips_t *p, int when)
 	unsigned size = group == 1 ? 1 : group == 3 ? 2 : group == 2 ? 4 : 1u << (op >> 6 & 3);
 	m68k_t *c = &md.cpu;
 	int clocks = 0, words = 0;
-	uint32_t before = told.at;
 
-	told.at = 0;
 	if (when == WRITING) {
 		operand(c, to, size, &clocks, &words);
 		clocks += (size == 4 ? 8 : 4) - (to >> 3 == 4 ? 2 : 0);
-		if (before == cpu_now(p) - (uint32_t)(clocks + 4) * MCLK_68K)	/* its first half was at a chip */
+		if (told.at == cpu_now(p) - (uint32_t)(clocks + 4) * MCLK_68K)	/* its first half was at a chip */
 			for (told.n = 0, CPU_SEEN("told again"); told.n < told.had; told.n++)
 				p->cy += told.wait[told.n];
 	}
@@ -849,6 +847,7 @@ static void cpu_begin(void)			/* before each picture: the cartridge or the state
 	}
 	cpu_banks(p);
 	p->seen = p->poll = p->dull = 1;
+	told.had = 0;				/* the clock can go back with a state */
 	p->size = 0;				/* cpu_go() looks where the program is */
 	p->net = MCLK_LINE - LOST - md.stolen;
 	if (!(++p->age & 63))			/* loops can change what they do */
