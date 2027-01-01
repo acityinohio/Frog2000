@@ -71,14 +71,16 @@
 #include <string.h>
 #include "nes.h"
 
+#ifndef FAST_SOUND		/* sound_fast.c has this file in it, and takes what the two versions share */
 int16_t nes_sound[SOUND_MOST];
+#endif
 unsigned nes_sounds;
 
 enum { PULSE1, PULSE2, TRIANGLE, NOISE, SAMPLES, CARTRIDGE };		/* in length[], timer[], sum[] and so on */
 
 /* the registers by their last two digits */
 #define R nes.apu.reg
-#define HALTED(i) (R[4 * (i)] & ((i) == TRIANGLE ? 0x80 : 0x20))		/* 2.3: and the envelope loops */
+#define HALTED(i) (a->reg[4 * (i)] & ((i) == TRIANGLE ? 0x80 : 0x20))	/* 2.3: and the envelope loops */
 
 static inline bool get_clock(int32_t n) { return !((n + nes.cpu.odd) & 1); }
 static inline int32_t next_get(int32_t n) { return get_clock(n) ? n : n + 1; }
@@ -143,13 +145,18 @@ static unsigned target(unsigned i)
 }
 static bool too_high_or_low(unsigned i) { return nes.apu.period[i] < 8 || target(i) > 0x7ff; }		/* 3.7 */
 
+static void lengths_count(apu_t *a)
+{
+	for (unsigned i = 0; i < 4; i++)				/* 6.3 */
+		if (a->length[i] && !HALTED(i))
+			a->length[i]--;
+}
+
 static void half(void)
 {
 	apu_t *a = &nes.apu;
 
-	for (unsigned i = 0; i < 4; i++)				/* 6.3 */
-		if (a->length[i] && !HALTED(i))
-			a->length[i]--;
+	lengths_count(a);
 	for (unsigned i = PULSE1; i <= PULSE2; i++) {			/* 4.7 */
 		unsigned sweep = R[4 * i + 1];
 
@@ -181,39 +188,28 @@ static const struct { uint16_t at, what; } turns[2][2][5] = {
 	    { 41564, QUARTER | HALF }, { 41565, END } } } };
 enum { AT_FLAG = 3 };
 
-static void frame_counter(int32_t n)
+/* what the counter does in clock n.  The caller does what is in the answer: first QUARTER, then HALF, then FLAG */
+static unsigned turn(apu_t *a, int32_t n)
 {
-	apu_t *a = &nes.apu;
 	unsigned what;
 
-	if (a->seq_clear && get_clock(n + 1))				/* 4015 was read: AccuracyCoin, "Frame Counter IRQ" */
-		a->seq_clear = a->seq_irq = 0;
 	if (n + 1 == a->seq_reset) {					/* a write to 4017 begins to work: 10.9 */
 		a->seq_from = a->seq_reset;
 		a->seq_step = 0;
-		a->seq_mode = R[0x17] & 0x80;
+		a->seq_mode = a->reg[0x17] & 0x80;
 		a->seq_reset = a->seq_again ? a->seq_reset + 2 : NEVER;
 		a->seq_again = 0;
-		if (a->seq_mode) {					/* 10.12 */
-			quarter();
-			half();
-		}
-		return;
+		return a->seq_mode ? QUARTER | HALF : 0;		/* 10.12 */
 	}
 	if (n - a->seq_from < turns[nes.region == PAL][a->seq_mode != 0][a->seq_step].at)
-		return;
+		return 0;
 	what = turns[nes.region == PAL][a->seq_mode != 0][a->seq_step].what;
 	a->seq_step++;
-	if (what & QUARTER)
-		quarter();
-	if (what & HALF)
-		half();
-	if ((what & FLAG) && !(R[0x17] & 0x40))				/* 10.17 */
-		a->seq_irq = 1;
 	if (what & END) {						/* the next turn begins with the next clock */
 		a->seq_from = n + 1;
 		a->seq_step = 0;
 	}
+	return what;
 }
 
 /* ---------------------------------------------------------------- the sample channel */
@@ -226,16 +222,135 @@ static void frame_counter(int32_t n)
  *   switched on while the last byte waits in the buffer: a request that comes before dmc_until waits for it;
  *   switched off: a request that comes in the clock before dmc_until is made and then given up (cpu 12.6) */
 
-static void sample_begins(void)						/* 9.6, 9.14 */
+/* reg, here and below: the registers as the program has written them.  In the fast version those of nes.apu are behind */
+static void sample_begins(const uint8_t *reg)				/* 9.6, 9.14 */
 {
-	nes.apu.dmc_at = (uint16_t)(0xc000 | R[0x12] << 6);
-	nes.apu.dmc_left = (uint16_t)(R[0x13] << 4 | 1);
+	nes.apu.dmc_at = (uint16_t)(0xc000 | reg[0x12] << 6);
+	nes.apu.dmc_left = (uint16_t)(reg[0x13] << 4 | 1);
 }
 
 static void want(unsigned why, int32_t when)
 {
 	nes.apu.dmc_want = (uint8_t)why;
 	nes.apu.dmc_when = when;
+}
+
+static void byte_came(uint8_t v, int32_t clock, const uint8_t *reg)	/* 9.16 */
+{
+	apu_t *a = &nes.apu;
+
+	want(0, NEVER);
+	a->dmc_buffer = v;
+	a->dmc_full = 1;
+	if (!a->dmc_left)						/* switched off while the byte was under way */
+		return;
+	a->dmc_at = (uint16_t)((a->dmc_at + 1) | 0x8000);
+	if (--a->dmc_left)
+		return;
+	if (reg[0x10] & 0x40) {
+		sample_begins(reg);
+	} else {
+		if (reg[0x10] & 0x80)
+			a->dmc_irq = 1;
+		a->dmc_until = next_get(clock + 3);
+	}
+}
+
+/* a write to 4015 in this clock, as far as the sample channel goes: 11.1 */
+static void samples_switched(bool on, int32_t clock, const uint8_t *reg)
+{
+	apu_t *a = &nes.apu;
+	int32_t z = next_get(clock + 3);
+
+	a->dmc_irq = 0;
+	if (!on) {							/* 9.20 */
+		a->dmc_left = 0;
+		a->dmc_until = z;
+		if (a->dmc_want && a->dmc_when >= z)
+			want(0, NEVER);
+	} else if (!a->dmc_left) {					/* 9.21 */
+		sample_begins(reg);
+		a->dmc_until = z;
+		if (!a->dmc_full)
+			want(1, z);
+	}
+}
+
+/* ---------------------------------------------------------------- what the processor reads and writes */
+
+/* 4015.  a: where the lengths and the frame counter are right for this clock */
+static uint8_t status(const apu_t *a, int32_t clock)			/* 11.2 */
+{
+	unsigned v = nes.cpu.bus & 0x20;
+	int32_t flag;
+
+	for (unsigned i = 0; i < 4; i++)
+		v |= a->length[i] ? 1u << i : 0;
+	v |= nes.apu.dmc_left ? 0x10 : 0;
+	/* In the first two clocks of the flag it can be read whatever bit 6 of 4017 says, but only if that is 0 it stays and
+	 * goes to the processor (AccuracyCoin, "Frame Counter IRQ" I to M; 10.17) */
+	flag = a->seq_from + turns[nes.region == PAL][0][AT_FLAG].at;
+	v |= nes.apu.seq_irq || (!a->seq_mode && (clock == flag || clock == flag + 1)) ? 0x40 : 0;
+	v |= nes.apu.dmc_irq ? 0x80 : 0;
+	return (uint8_t)v;
+}
+
+/* What a write does to a, but for the sample channel and the interrupts.  length: of its channel before this clock */
+static void written(apu_t *a, unsigned reg, uint8_t v, unsigned length, int32_t clock)		/* 12.1 */
+{
+	unsigned i = reg >> 2;
+	int32_t z;
+
+	a->reg[reg] = v;
+	switch (reg) {
+	case 0x01: case 0x05:						/* 4.9 */
+		a->sweep_new[i] = 1;
+		break;
+	case 0x02: case 0x06:
+		a->period[i] = (uint16_t)((a->period[i] & 0x700) | v);
+		break;
+	case 0x03: case 0x07:
+		a->period[i] = (uint16_t)((v & 7) << 8 | (a->period[i] & 0xff));
+		a->step[i] = 0;						/* 3.5 */
+		/* fall through */
+	case 0x0b: case 0x0f:
+		a->start[i] = 1;					/* 5.4, 7.9 */
+		/* 6.6.  13.4: if the counter has just counted, the new length is lost */
+		if ((a->reg[0x15] >> i & 1) && a->length[i] == length)
+			a->length[i] = lengths[v >> 3];
+		break;
+	case 0x15:							/* 11.1 */
+		for (i = 0; i < 4; i++)
+			if (!(v >> i & 1))
+				a->length[i] = 0;
+		break;
+	case 0x17:							/* 10.9 */
+		z = next_get(clock + 3);				/* 10.10 */
+		if (a->seq_reset == NEVER)
+			a->seq_reset = z;
+		else if (a->seq_reset != z)
+			a->seq_again = 1;
+		break;
+	}
+}
+
+/* ---------------------------------------------------------------- the same clock by clock */
+
+#ifndef FAST_SOUND
+static void frame_counter(int32_t n)
+{
+	apu_t *a = &nes.apu;
+	unsigned what;
+
+	if (a->seq_clear && get_clock(n + 1))				/* 4015 was read: AccuracyCoin, "Frame Counter IRQ" */
+		a->seq_clear = a->seq_irq = 0;
+	what = turn(a, n);
+	if (what & QUARTER)
+		quarter();
+	if (what & HALF)
+		half();
+	if ((what & FLAG) && !(R[0x17] & 0x40))				/* 10.17 */
+		a->seq_irq = 1;
 }
 
 static void sample_channel(int32_t n)
@@ -266,79 +381,34 @@ static void sample_channel(int32_t n)
 		want(3, n + 1);
 }
 
+uint8_t apu_read(int32_t clock)
+{
+	uint8_t v;
+
+	apu_to(clock);
+	v = status(&nes.apu, clock);
+	nes.apu.seq_clear = 1;
+	return v;
+}
+
 /* If the output unit wants a byte in this very clock, this one is too late: "Implicit DMA Abort" 4 */
-void apu_dmc_byte(uint8_t v, int32_t clock)				/* 9.16 */
+void apu_dmc_byte(uint8_t v, int32_t clock)
 {
-	apu_t *a = &nes.apu;
-
 	apu_to(clock + 1);
-	want(0, NEVER);
-	a->dmc_buffer = v;
-	a->dmc_full = 1;
-	if (!a->dmc_left)						/* switched off while the byte was under way */
-		return;
-	a->dmc_at = (uint16_t)((a->dmc_at + 1) | 0x8000);
-	if (--a->dmc_left)
-		return;
-	if (R[0x10] & 0x40) {
-		sample_begins();
-	} else {
-		if (R[0x10] & 0x80)
-			a->dmc_irq = 1;
-		a->dmc_until = next_get(clock + 3);
-	}
+	byte_came(v, clock, R);
 }
 
-/* ---------------------------------------------------------------- what the processor reads and writes */
-
-uint8_t apu_read(int32_t clock)						/* 11.2 */
+void apu_write(unsigned reg, uint8_t v, int32_t clock)
 {
 	apu_t *a = &nes.apu;
-	unsigned v = nes.cpu.bus & 0x20;
-	int32_t flag;
+	unsigned length, last;
 
 	apu_to(clock);
-	for (unsigned i = 0; i < 4; i++)
-		v |= a->length[i] ? 1u << i : 0;
-	v |= a->dmc_left ? 0x10 : 0;
-	/* In the first two clocks of the flag it can be read whatever bit 6 of 4017 says, but only if that is 0 it stays and
-	 * goes to the processor (AccuracyCoin, "Frame Counter IRQ" I to M; 10.17) */
-	flag = a->seq_from + turns[nes.region == PAL][0][AT_FLAG].at;
-	v |= a->seq_irq || (!a->seq_mode && (clock == flag || clock == flag + 1)) ? 0x40 : 0;
-	v |= a->dmc_irq ? 0x80 : 0;
-	a->seq_clear = 1;
-	return (uint8_t)v;
-}
-
-void apu_write(unsigned reg, uint8_t v, int32_t clock)			/* 12.1 */
-{
-	apu_t *a = &nes.apu;
-	unsigned i = reg >> 2, length, last;
-	int32_t z;
-
-	apu_to(clock);
-	length = a->length[i & 3];
+	length = a->length[reg >> 2 & 3];
 	last = a->dmc_timer == 1;					/* the timer starts anew in this clock */
 	apu_to(clock + 1);
-	z = next_get(clock + 3);					/* 10.10, and the head of the sample channel */
-	R[reg] = v;
+	written(a, reg, v, length, clock);
 	switch (reg) {
-	case 0x01: case 0x05:						/* 4.9 */
-		a->sweep_new[i] = 1;
-		break;
-	case 0x02: case 0x06:
-		a->period[i] = (uint16_t)((a->period[i] & 0x700) | v);
-		break;
-	case 0x03: case 0x07:
-		a->period[i] = (uint16_t)((v & 7) << 8 | (a->period[i] & 0xff));
-		a->step[i] = 0;						/* 3.5 */
-		/* fall through */
-	case 0x0b: case 0x0f:
-		a->start[i] = 1;					/* 5.4, 7.9 */
-		/* 6.6.  13.4: if the counter has just counted, the new length is lost */
-		if ((R[0x15] >> i & 1) && a->length[i] == length)
-			a->length[i] = lengths[v >> 3];
-		break;
 	case 0x10:							/* 9.2 */
 		if (!(v & 0x80))
 			a->dmc_irq = 0;
@@ -348,33 +418,16 @@ void apu_write(unsigned reg, uint8_t v, int32_t clock)			/* 12.1 */
 	case 0x11:
 		a->dmc_level = v & 0x7f;
 		break;
-	case 0x15:							/* 11.1 */
-		for (i = 0; i < 4; i++)
-			if (!(v >> i & 1))
-				a->length[i] = 0;
-		a->dmc_irq = 0;
-		if (!(v & 0x10)) {					/* 9.20 */
-			a->dmc_left = 0;
-			a->dmc_until = z;
-			if (a->dmc_want && a->dmc_when >= z)
-				want(0, NEVER);
-		} else if (!a->dmc_left) {				/* 9.21 */
-			sample_begins();
-			a->dmc_until = z;
-			if (!a->dmc_full)
-				want(1, z);
-		}
+	case 0x15:
+		samples_switched(v & 0x10, clock, R);
 		break;
-	case 0x17:							/* 10.9, 10.18 */
-		if (a->seq_reset == NEVER)
-			a->seq_reset = z;
-		else if (a->seq_reset != z)
-			a->seq_again = 1;
+	case 0x17:							/* 10.18 */
 		if (v & 0x40)
 			a->seq_irq = 0;
 		break;
 	}
 }
+#endif
 
 /* ================================================================ the listener's half */
 
@@ -454,6 +507,13 @@ static int32_t mix(const int32_t *sum, int32_t clocks)
 	return v > 32767 ? 32767 : v < -32768 ? -32768 : v;
 }
 
+static int32_t clock_rate(void)						/* 1.2, 17.3 */
+{
+	return nes.region == PAL ? CPU_HZ_PAL : nes.region == DENDY ? CPU_HZ_DENDY : CPU_HZ_NTSC;
+}
+enum { WINDOWS = 2 * SOUND_RATE };					/* in a second */
+
+#ifndef FAST_SOUND
 /* The last 19 windows, twice as large as they are.  W(0) is the newest; all odd ones but the one in the middle have the
  * weight 0 */
 static int32_t halved(void)
@@ -483,12 +543,6 @@ static void sample(void)
 	if (nes_sounds < SOUND_MOST)					/* else nobody took them, and the new ones are lost */
 		nes_sound[nes_sounds++] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 }
-
-static int32_t clock_rate(void)						/* 1.2, 17.3 */
-{
-	return nes.region == PAL ? CPU_HZ_PAL : nes.region == DENDY ? CPU_HZ_DENDY : CPU_HZ_NTSC;
-}
-enum { WINDOWS = 2 * SOUND_RATE };					/* in a second */
 
 static void window_ends(void)
 {
@@ -552,24 +606,39 @@ void apu_to(int32_t clock)
 	if (cart.sound && cartridge)
 		a->sum[CARTRIDGE] += cart_sound(cartridge);
 }
+#endif
 
 /* ================================================================ for everybody else */
 
-int32_t apu_irq_at(void)						/* that of the samples only comes with apu_dmc_byte() */
+/* the next clock in which the frame counter makes the line active; that of the samples only comes with apu_dmc_byte() */
+static int32_t irq_at(const apu_t *a)
 {
-	const apu_t *a = &nes.apu;
 	int32_t flag = turns[nes.region == PAL][0][AT_FLAG].at, at = NEVER;
 
-	if (R[0x17] & 0x40)
+	if (a->reg[0x17] & 0x40)
 		return NEVER;
 	if (!a->seq_mode) {
 		at = a->seq_from + flag;
 		at += at < a->now;					/* the second of its two clocks */
 	}
 	if (a->seq_reset != NEVER && at >= a->seq_reset - 1)		/* this turn is broken off before */
-		at = R[0x17] & 0x80 ? NEVER : a->seq_reset + (a->seq_again ? 2 : 0) + flag;
+		at = a->reg[0x17] & 0x80 ? NEVER : a->seq_reset + (a->seq_again ? 2 : 0) + flag;
 	return at;
 }
+
+static void rebase(int32_t clocks)
+{
+	apu_t *a = &nes.apu;
+
+	a->now -= clocks;
+	a->seq_from -= clocks;
+	a->seq_reset = a->seq_reset == NEVER ? NEVER : a->seq_reset - clocks;
+	a->dmc_when = a->dmc_when == NEVER ? NEVER : later(a->dmc_when - clocks, 0);	/* what is over is over */
+	a->dmc_until = later(a->dmc_until - clocks, 0);
+}
+
+#ifndef FAST_SOUND
+int32_t apu_irq_at(void) { return irq_at(&nes.apu); }
 
 int32_t apu_dma_at(void)
 {
@@ -585,16 +654,8 @@ int32_t apu_dma_at(void)
 	return next + 1 == a->dmc_until && nes.region != PAL ? next : NEVER;
 }
 
-void apu_rebase(int32_t clocks)
-{
-	apu_t *a = &nes.apu;
-
-	a->now -= clocks;
-	a->seq_from -= clocks;
-	a->seq_reset = a->seq_reset == NEVER ? NEVER : a->seq_reset - clocks;
-	a->dmc_when = a->dmc_when == NEVER ? NEVER : later(a->dmc_when - clocks, 0);	/* what is over is over */
-	a->dmc_until = later(a->dmc_until - clocks, 0);
-}
+void apu_rebase(int32_t clocks) { rebase(clocks); }
+#endif
 
 static void begin_turn(void)						/* of the frame counter, with the next clock */
 {
@@ -627,6 +688,7 @@ void apu_power(void)
 	a->filter[0] = 2 * v << 13;
 	a->filter[1] = 2 * v << 14;
 	nes_sounds = 0;
+	apu_loaded();
 }
 
 void apu_reset(void)
@@ -642,6 +704,7 @@ void apu_reset(void)
 	begin_turn();
 	a->step[TRIANGLE] = 0;
 	a->dmc_level &= 1;
+	apu_loaded();
 }
 
 bool apu_fits(const apu_t *a)

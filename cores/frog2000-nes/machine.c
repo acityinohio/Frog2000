@@ -320,6 +320,7 @@ void nes_loaded(void)
 {
 	cart_maps();
 	ppu_loaded();
+	apu_loaded();
 	cpu_ready();
 }
 

@@ -301,7 +301,13 @@ void apu_rebase(int32_t clocks);
 bool apu_fits(const apu_t *a);			/* may these bytes become nes.apu?  Behind nes.region, which says how long a window is */
 #define SOUND_RATE 32000
 #define SOUND_MOST 1400
+#ifdef FAST_SOUND					/* there both sides are in it, and they come with apu_rebase() */
+extern int16_t nes_sound[SOUND_MOST][2];
+void apu_loaded(void);				/* a state was loaded: what is outside of nes has to be made anew */
+#else
 extern int16_t nes_sound[SOUND_MOST];		/* the samples of the picture */
+static inline void apu_loaded(void) { }		/* the simple version has nothing else */
+#endif
 extern unsigned nes_sounds;			/* whoever takes them sets it to 0 */
 
 /* ---------------------------------------------------------------- the machine (machine.c) */

@@ -129,10 +129,14 @@ static void show(void)
 
 static void play(void)
 {
+#ifdef FAST_SOUND			/* both sides are there (sound_fast.c) */
+	const int16_t (*both)[2] = (const int16_t (*)[2])nes_sound;
+#else
 	static int16_t both[SOUND_MOST][2];
 
 	for (unsigned i = 0; i < nes_sounds; i++)
 		both[i][0] = both[i][1] = nes_sound[i];
+#endif
 	for (unsigned at = 0; at < nes_sounds; ) {
 		size_t n = audio(both[at], nes_sounds - at);
 
