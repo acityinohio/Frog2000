@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 #
-# painter_mutants.txt: small mistakes in a copy of ../painter.c, ../painter_mips.S and ../md.h.  painter.c here has to find
-# each of them: painter_mutants.sh does it.
-# One a line, try NAME FILE SED-COMMAND, as in picture_mutants.txt.  A command that changes nothing is a fault of the list.
+# painter_mutants.txt: small mistakes in a copy of ../painter.c, ../painter_mips.S and ../md.h.  painter.c here has to
+# find each of them: painter_mutants.sh does it.
+# One a line, try NAME FILE SED-COMMAND, as in picture_mutants.txt.  A command that changes nothing is a fault of the
+# list.
 
 # what waits, and back and forth in time
 try last-change-not-taken-back painter.c '/^static void go_back/,/^}/s/for (unsigned i = p.changes; i--; ) {/for (unsigned i = p.changes - 1; i--; ) {/'

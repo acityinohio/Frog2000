@@ -135,7 +135,7 @@ static uint16_t loudness[16];
 
 static RARE void tables(void)
 {
-	static const uint8_t most[8] = { 0, 1, 2, 3, 4, 6, 12, 24 };
+	static const uint8_t most[8] = { 0, 1, 2, 3, 4, 6, 12, 24 };	/* fact 77 */
 	const double turn = 2 * 3.14159265358979323846;
 	uint16_t power[256];
 	uint64_t v = (uint64_t)4096 << 32;
@@ -1221,9 +1221,9 @@ static int go(int s, int stop)
 		quiet(s - from);
 		return s;
 	}
-	/* What an operator gives needs no more than the sample before, but for S1: so the last two are enough.  For that
-	 * the last one has to be known: what can make a silent operator louder ends this stretch.  Then nobody who is
-	 * not heard now is heard before */
+	/* What an operator gives needs no more than the sample before, but for S1: so the last two are enough.  For
+	 * that the last one has to be known: what can make a silent operator louder ends this stretch.  Then nobody who
+	 * is not heard now is heard before */
 	for (unsigned i = 0; i < 4; i++)
 		if (!w.env[i].limit && !w.env[i].base && w.when[i] < AT(stop))
 			stop = (int)((w.when[i] - w.zero) / sizeof(*t.sum));

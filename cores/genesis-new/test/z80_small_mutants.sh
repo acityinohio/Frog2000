@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # test/z80_small_mutants.sh [WORD [ROUNDS]]: the mistakes of z80_small_mutants.txt, each in a copy of the core;
-# z80_small.sh must find it.  WORD: only those with this in their name.  ROUNDS: how long to look first (1).  JOBS=N: so many
-# at a time.  About 10 seconds for each.  Needs the toolchain and qemu.
+# z80_small.sh must find it.  WORD: only those with this in their name.  ROUNDS: how long to look first (1).  JOBS=N: so
+# many at a time.  About 10 seconds for each.  Needs the toolchain and qemu.
 # First the same without a mistake: that one must not be found.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); ONLY=${1:-}; ROUNDS=${2:-1}

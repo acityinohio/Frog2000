@@ -1,10 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/painter4_mutants.sh [WORD [ROUNDS]]: the mistakes of painter4_mutants.txt, each in a copy of the core; painter4.sh
-# must find it: those in painter4_mips.S in qemu, all others on this computer.  WORD: only mistakes with this in their
-# name.  ROUNDS: how long to look, 1500 if not given: up to a minute for one that is not found, a few seconds for the
-# others.  JOBS=N: so many at a time.
+# test/painter4_mutants.sh [WORD [ROUNDS]]: the mistakes of painter4_mutants.txt, each in a copy of the core;
+# painter4.sh must find it: those in painter4_mips.S in qemu, all others on this computer.  WORD: only mistakes with
+# this in their name.  ROUNDS: how long to look, 1500 if not given: up to a minute for one that is not found, a few
+# seconds for the others.  JOBS=N: so many at a time.
 # Needs the toolchain and qemu for the assembly ($QEMU, else the one of tools/pr-qemu.sh); without them those are
 # skipped.
 set -eu

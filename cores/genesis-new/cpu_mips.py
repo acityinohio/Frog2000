@@ -20,7 +20,7 @@ of code all of them need together:
   SIZE bytes long; whoever leaves it asks C where the program goes on (cpu_where()).
 - One register, CY, counts the clocks (of md.clock) down to the next start of a line, where the 68000 loses some, or to
   the moment when C wants to have the machine back.  next looks at it once for each instruction, when it is over, as
-  genesis_frame() does.  The first piece takes off the clocks of its access and 4 more, those of the last fetch, which
+  genesis_turn() does.  The first piece takes off the clocks of its access and 4 more, those of the last fetch, which
   every instruction has; the body takes off the rest before it writes.  So C can tell the clock of each access: it is
   DUE, the clock at which CY is 0, less CY.
 - Flags: NZ is the result, so N is its sign and Z is "it is 0".  LT has the sign that the result would have in enough
@@ -721,7 +721,7 @@ piece('event', 'lw t0,@LINES(TAB)', 'lw t2,@DUE(TAB)', 'blez t0,leave', '+addiu 
 piece('event_last', 'lw t1,@LAST(TAB)', 'lw t2,@STOP(TAB)', 'addu at,CY,t1', 'bgtz at,event_2', '+nop', 'b leave',
       '+nop')
 piece('undo', 'lw M2,@F_UNDO(TAB)', 'b ccall', '+nop')      # it sets TODO
-SAVED = ('PC', 'CY', 'REG', 'TAB', 'NZ', 'LT', 'CF', 'XF', 'CODE', 'MB')      # MB: layout/near.py
+SAVED = ('PC', 'CY', 'REG', 'TAB', 'NZ', 'LT', 'CF', 'XF', 'CODE', 'MB')      # MB is $28: frog2000-snes/layout/near.py
 piece('step', 'addiu PC,PC,-2', 'li t0,1', 'sw t0,@TODO(TAB)',
       'leave:', PACK, 'sh t0,%d(REG)' % SR, 'lw t1,@PCB(TAB)', 'lhu t0,0(PC)', 'lhu t2,2(PC)', 'subu t1,PC,t1',
       'sw t1,%d(REG)' % PCO, 'sh t0,%d(REG)' % NEXT,

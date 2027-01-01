@@ -28,7 +28,7 @@ project's working name. They stay as they are: patches, order files and tests na
 | `lib/` | libfrog, shared by launcher and player: pad, battery, saves (`frog_ab.c`), screen modes (`frog_screen.c`, `frog_follow.c`), sound, zip. The headers in `lib/include` are the contract |
 | `cores/<core>/` | an emulator from elsewhere: `build.sh`, `patches/`, `test/`, `README.md` |
 | `cores/frog2000-<core>/` | an emulator of our own: its source, `build.sh`, `test/`, `README.md`. Now `frog2000-snes`; see "Cores of our own" |
-| `cores/genesis-new/` | our own core for Genesis, Master System and Game Gear, not on the card yet |
+| `cores/genesis-new/` | our own core for Genesis, Master System and Game Gear, in a simple version and a fast one, not on the card yet |
 | `cores/snes9x2005/` | the Super NES core up to release 1.0, only to compare with: not on the card, and nothing builds it by itself |
 | `init/`, `os/` | the first program; the boot image, kernel patches (`os/patches`), start screen |
 | `bench/` | benchmark, only on development cards |
@@ -152,6 +152,7 @@ benchmark programs: `tools/build-card.sh --dev --no-fetch bench`.
 | `launcher/` | `python3 launcher/test/run.py` | less than a minute |
 | `player/` | `sh player/test/gates.sh --no-clean --jobs=4` once (it also builds the test tools), then single tests: `python3 player/test/run.py --core gambatte --test pause` | about 15 minutes; then seconds |
 | a core | `sh cores/quick-gates.sh CORE` (its ID, so `snes` for the Super NES; not for `gpsp_multicore`; `snes` and `pce_fast` need `tools/pr-qemu.sh` once), then the gates named in the core's README | some minutes; then up to hours |
+| `cores/genesis-new/` | `sh cores/genesis-new/test/run.sh` (its parts in assembly need `tools/pr-qemu.sh` once). GitHub does not run it | some minutes |
 | anything on the card | `bash test/run-all.sh s01 s03` | a few minutes |
 
 Before you hand in work:

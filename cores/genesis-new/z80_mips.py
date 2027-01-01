@@ -51,8 +51,8 @@ z80_mips(clock) runs the Z80 up to a clock.  How it works:
 
 COUNT=1 in the environment is for the test: then the code counts how often the Z80 came to each of its labels.
 
-The Master System and the Game Gear have another memory, ports and other clocks: z80_small.py takes this file and puts its
-own in place of genesis(), of the numbers, and of what MACROS says about an address.
+The Master System and the Game Gear have another memory, ports and other clocks: z80_small.py takes this file and puts
+its own in place of genesis(), of the numbers, and of what MACROS says about an address.
 """
 import os
 import re
@@ -2008,7 +2008,7 @@ def finish(name):
 def main(header):
     with open(header, 'w') as f:
         f.write('/* made by z80_mips.py: numbers of z80_mips.S that z80_mips.h checks and uses */\n')
-        f.write('enum { FAST_LOGS = %d, FAST_WAIT_MOST = %d, FAST_WAIT_LEAST = %d };\n' % (LOGS, WAIT_MOST, WAIT_LEAST))
+        f.write('enum { FAST_LOGS = %d, FAST_WAIT_LEAST = %d };\n' % (LOGS, WAIT_LEAST))
         f.write('#define FAST_FIELDS(X) %s\n' % ' '.join('X(%s)' % n.lower() for n in FAST[:-1]))
         names = {'CLOCK': 'z80_clock', 'DETOURS': 'detours', 'INT': 'z80_int', 'BANK': 'z80_bank', 'OPEN': 'open_bus',
                  'INT_END': 'z80_int_end', 'f2': 'z80.af2', 'a2': None}

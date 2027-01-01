@@ -28,6 +28,7 @@ instruction.
 Our own Super NES core, frog2000-snes, has no original. There a simple version in C is the judge, which is written to be right and
 easy to check, and the fast version must give the same pictures, sound, memories and states. What a game shows is also
 compared with Snes9x 2005; where the two differ, and why, is in the [core's README](../cores/frog2000-snes/README.md).
+The core for the Genesis that is not on the card yet, `cores/genesis-new/`, is checked in the same way ([its README](../cores/genesis-new/README.md), "Tests").
 
 Wanted differences are few, and the gates know each of them: sound in mono (Game Boy, Genesis, Master System, Game Gear), 32 kHz (NES), the
 missing splash of gpSP, its sound clock and the faults that we repaired in it. The core's README has them.

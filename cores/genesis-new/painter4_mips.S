@@ -3,9 +3,10 @@
  * painter4_mips.S: the inner loops of painter4.c for the console's processor.  painter4.c has the same in C, for other
  * computers, and says what they do.
  *
- * A row of a pattern is a word, its left dots in the lowest byte.  A table has two dots of the screen for each byte.  So
- * 8 dots are four times: get a byte, times 4, plus the table, get, store.  Lines of the picture are PITCH bytes apart.
- * No instruction here is one that the console does wrong (docs/hardware.md).  No source of an emulator was read for it.
+ * A row of a pattern is a word, its left dots in the lowest byte.  A table has two dots of the screen for each byte.
+ * So 8 dots are four times: get a byte, times 4, plus the table, get, store.  Lines of the picture are PITCH bytes
+ * apart.  No instruction here is one that the console does wrong (docs/hardware.md).  No source of an emulator was read
+ * for it.
  */
 	.set	noreorder
 	.set	noat

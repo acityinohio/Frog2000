@@ -3,11 +3,10 @@
 #
 # test/vdp_painter.sh [ROUNDS [SEED]]: vdp.c with painter.c beside the same vdp.c with picture.c (vdp_painter.c in this
 # folder says how), with the compiler's checks for memory and undefined behaviour.  200 rounds if not given: some 20
-# seconds.  The second one has its own names.  Without painter.c it is skipped.
+# seconds.  The second one has its own names.
 # NEWCORE=DIR: another folder with the source.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
-[ -f "$SRC/painter.c" ] || { echo "vdp.c with the painter: skipped, no painter.c"; exit 0; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 CC=${CC:-gcc}; F="-std=gnu11 -Wall -Wextra ${WERROR--Werror} ${CHECK--g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all} -I$SRC"
 names=""

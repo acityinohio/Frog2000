@@ -698,8 +698,8 @@ uint8_t cart_sms_read(uint16_t a)
 	return v;
 }
 
-/* the same for a fast version: where the 8 KiB from window * 0x2000 on lie now, if they can be read as they are; and the
- * first 1 KiB, which can be another page */
+/* the same for a fast version: where the 8 KiB from window * 0x2000 on lie now, if they can be read as they are; and
+ * the first 1 KiB, which can be another page */
 const uint8_t *cart_sms_window(unsigned window)
 {
 	const uint8_t *p = (const uint8_t *)cart.rom;

@@ -89,7 +89,8 @@ static void left_edge(void)
 
 #ifdef FAST_PICTURE
 /* The next line begins n lines or more before the clock: as many as there are of the same kind in one go, without line
- * 0, the last one that is shown and the two below it.  What is in v->flags waits for the line behind them.  How many? */
+ * 0, the last one that is shown and the two below it.  What is in v->flags waits for the line behind them.  How
+ * many? */
 static unsigned many_lines(unsigned n)
 {
 	vdp_t *v = &md.vdp;
@@ -144,8 +145,8 @@ void vdp4_to(uint32_t clock)
 		lines_to(clock);
 }
 
-/* so many lines from now a request of the line counter comes; more than any picture has: none before the top of the next
- * one, where the height can become another */
+/* so many lines from now a request of the line counter comes; more than any picture has: none before the top of the
+ * next one, where the height can become another */
 static unsigned lines_to_hint(void)
 {
 	const unsigned n = 1u + md.vdp.lines_left;

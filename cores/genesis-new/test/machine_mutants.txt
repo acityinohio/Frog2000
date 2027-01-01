@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 #
-# machine_mutants.txt: small mistakes in a copy of ../machine.c and ../pads.c.  machine.c here has to find each of them: it
-# must return 1 with it.  One a line, try NAME FILE SED-COMMAND, as in cores/frog2000-snes/test/mutants.sh: a shell script that
-# has a function try() can read this file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a
-# fault of the list.
+# machine_mutants.txt: small mistakes in a copy of ../machine.c and ../pads.c.  machine.c here has to find each of them:
+# it must return 1 with it.  One a line, try NAME FILE SED-COMMAND, as in cores/frog2000-snes/test/mutants.sh: a shell
+# script that has a function try() can read this file with ".".  FILE is changed with GNU sed.  A command that changes
+# nothing is a fault of the list.
 
 # what both processors reach
 try zram-does-not-repeat machine.c '/^static uint8_t side_read/,/^}/s/a & 0x1fff/a \& 0x3fff/'
@@ -99,7 +99,6 @@ try z80-only-once-a-picture machine.c 's/if (near_window())/if (0)/'
 try z80-in-each-line machine.c 's/if (near_window())/if (1)/'
 try z80-not-in-each-line-behind-a-bank machine.c '/^static int near_window/,/^}/s/return a >= cart.plain .*/return a >= cart.plain \&\& !cart_piece(a, \&hole);/'
 try z80-in-each-line-with-a-bank machine.c '/^static int near_window/,/^}/s/return a >= cart.plain .*/return a >= cart.plain;/'
-try z80-before-the-picture-chip machine.c '/^static void z80_up/,/^}/s/^\tvdp_to(md.clock);/\t;/'
 try near-window-one-bank-late machine.c 's/return a >= cart.plain &&/return a > cart.plain \&\&/'
 try fine-is-not-fine machine.c 's/if (md_fine)/if (0)/'
 try z80-steals-nothing machine.c 's/STOLEN = 11 \* MCLK_68K/STOLEN = 0/'

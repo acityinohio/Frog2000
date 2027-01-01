@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MIT
 #
 # test/painter4.sh [ROUNDS [FIRST]]: vdp4.c with painter4.c beside the same vdp4.c with picture4.c (painter4.c in this
-# folder says how), in as many processes as this computer has processors: first the loops in C, built for this computer with
-# the compiler's checks for memory and undefined behaviour; then the same with a count for each line of painter4.c, all of
-# them must have run; then the one with painter4_mips.S for the console's processor.  ROUNDS is for each process, 400 if
-# not given (80 in qemu): some 40 seconds.
+# folder says how), in as many processes as this computer has processors: first the loops in C, built for this computer
+# with the compiler's checks for memory and undefined behaviour; then the same with a count for each line of painter4.c,
+# all of them must have run; then the one with painter4_mips.S for the console's processor.  ROUNDS is for each process,
+# 400 if not given (80 in qemu): some 40 seconds.
 # Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu the last part is skipped.
-# JOBS=N: so many processes.  PART=host, lines or mips: only that one.  NEWCORE=DIR: another folder (painter4_mutants.sh).
+# JOBS=N: so many processes.  PART=host, lines or mips: only that one.  NEWCORE=DIR: another folder
+# (painter4_mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
 T=${OUT:-$HERE/../../build/genesis-new}/painter4; mkdir -p "$T"

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  *
  * m68k.h: a plain 68000, one bus cycle after the other, with its prefetch queue.  It is the processor of the simple
- * core, and what later assembly is checked against.
+ * version, the yardstick for the fast one (cpu_mips.py), and does for that one what is rare.
  *
  * Written from: M68000 Family Programmer's Reference Manual, rev. 1 (PRM: formats, what each instruction does, flags);
  * M68000 8-/16-/32-Bit Microprocessors User's Manual (UM: section 6 exceptions, section 8 clocks); the tests of
@@ -19,7 +19,7 @@
  *   goes to the stack before the acknowledge cycle (UM figure 5-11).  Where the idle clocks lie is not described: 6
  *   before the first write, 4 behind the acknowledge cycle.
  * - An interrupt whose vector is odd: no manual says which operation word the address error stacks.  Here it is 0, for
- *   no instruction is in work.
+ *   no instruction is in work (facts/machine.md, O26).
  * - The interrupt level is looked at once, before each instruction.  UM figure 5-11 marks where it is sampled, beside
  *   the last bus cycle of the instruction before; the scan does not show the clock.
  * - DBcc whose counter runs out: no list has it and UM table 8-9 is unreadable.  It takes 14 clocks with 3 reads, the

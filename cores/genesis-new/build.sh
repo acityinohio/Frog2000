@@ -1,17 +1,18 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# cores/genesis-new/build.sh: the new core for Genesis, Master System and Game Gear, for the console's processor (issue 40).
-# It is not on the card and nothing calls this script yet; the core that is on the card is cores/picodrive.
+# cores/genesis-new/build.sh: the new core for Genesis, Master System and Game Gear, for the console's processor (issue
+# 40).  It is not on the card: cores/build.sh does not call this script, only test/layout.sh and layout/train.sh do.
+# The core that is on the card is cores/picodrive.
 #
 # Contract (cores/common.sh): $OUT/cores/genesis-new.a, .info and .flags.  To try it in the player on a computer:
 #
 #   PLAYER_OUT=DIR PLAYER_QEMU_ONLY=1 sh player/build.sh picodrive build/out/cores/genesis-new.a
 #
-# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the yardstick,
-# and a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h; in the small
-# machines z80_small.py, z80_small.h), PICTURE=fast painter.c for picture.c and painter4.c for picture4.c, SOUND=fast
-# sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
+# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the
+# yardstick, and a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h; in
+# the small machines z80_small.py, z80_small.h), PICTURE=fast painter.c for picture.c and painter4.c for picture4.c,
+# SOUND=fast sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
 #
 # With all four fast parts it also writes $OUT/cores/genesis-new.order: where each piece of the code and each block of
 # data lies in the finished program, so that they push each other out of the caches least (layout/).  player/build.sh

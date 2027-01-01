@@ -92,8 +92,8 @@ static uint32_t any(void)
 }
 static unsigned chance(unsigned n) { return (any() >> 8) % n; }	/* 0 to n - 1; always the same row */
 static uint8_t *video(void) { return (uint8_t *)md.vram; }
-/* The painter paints, and looks at the sprites, when it is asked to, and what this test writes into md itself is news to
- * it */
+/* The painter paints, and looks at the sprites, when it is asked to, and what this test writes into md itself is news
+ * to it */
 static void look(void) { PICTURE(painter4_finish()); }
 static void news(void) { PICTURE(painter4_loaded()); }
 static void line(unsigned y)

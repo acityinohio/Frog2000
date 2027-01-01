@@ -10,6 +10,7 @@
  * picture to the next, and the painter leaves standing what was there.
  * What vdp4_stop(), vdp4_quiet() and vdp4_draws() promise is looked at on the other one.
  * painter4.sh builds it.  What the dots of a line are in the first place is checked by sms.c.
+ * No source of an emulator was read for it.
  *
  * painter4 [ROUNDS [SEED]]: a round is a console with 10 pictures.
  */
