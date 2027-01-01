@@ -28,7 +28,7 @@
 
 #define SIDE(n) \
 	void n##ppu_power(void), n##ppu_reset(void), n##ppu_to(int32_t), n##ppu_write(unsigned, uint8_t, int32_t); \
-	void n##ppu_rebase(int32_t), n##ppu_loaded(void), n##ppu_sprites(const uint8_t *, int32_t); \
+	void n##ppu_rebase(int32_t), n##ppu_loaded(void), n##ppu_sprites(const uint8_t *, int32_t), n##ppu_store(uint8_t *, uint8_t); \
 	uint8_t n##ppu_read(unsigned, int32_t); \
 	bool n##ppu_nmi(int32_t), n##ppu_fits(const ppu_t *); \
 	int32_t n##ppu_nmi_at(int32_t), n##ppu_over_at(void), n##ppu_irq_at(void), n##ppu_flags_at(int32_t);
@@ -42,13 +42,20 @@ void lines_settle(int32_t clock);
 nes_t nes;
 uint16_t nes_rgb[512];
 static bool fast;					/* lines.c has its turn */
-void side_to(int32_t clock);				/* what cart.c and boards.c call */
+void side_to(int32_t clock), side_store(uint8_t *at, uint8_t v);	/* what cart.c and boards.c call */
 void side_to(int32_t clock)
 {
 	if (fast)
 		ppu_to(clock);
 	else
 		ref_ppu_to(clock);
+}
+void side_store(uint8_t *at, uint8_t v)
+{
+	if (fast)
+		ppu_store(at, v);
+	else
+		ref_ppu_store(at, v);
 }
 void apu_to(int32_t clock) { (void)clock; }
 
@@ -176,10 +183,15 @@ static void memories(void)
 	for (unsigned i = 0; i < 16; i += 4)
 		nes.ppu.pal[16 + i] = nes.ppu.pal[i];
 	sprites(nes.ppu.oam);
-	for (unsigned i = 2; i < 256; i += 4)
-		nes.ppu.oam[i] &= 0xe3;
 	for (unsigned i = 0; i < PAGES; i++)
 		sprites(pages[i]);
+	if (cart.watch == WATCH_TILES)				/* tiles that change something */
+		for (unsigned i = 0, n = any(3) * any(60); i < n; i++) {
+			nes.vram[any(0x800)] = (uint8_t)(0xfc + any(4));
+			(i % 9 ? pages[i % 9 - 1] : nes.ppu.oam)[any(64) * 4 + 1] = (uint8_t)(0xfc + any(4));
+		}
+	for (unsigned i = 2; i < 256; i += 4)
+		nes.ppu.oam[i] &= 0xe3;
 	for (uint32_t i = 0; i + 16 <= cart.chr_ram_size; i += 16)
 		tile(cart.chr_ram + i);
 }
@@ -328,12 +340,23 @@ static void board_does(void)
 		}
 		break;
 	case 5:
-		if (one_in(3))
+		if (one_in(3)) {
+			put(BOARD_READ, 0x5204, 0, clk)->answer = cart_read(0x5204, clk);
+			clk++;
+		} else if (one_in(3))
 			board_write((uint16_t)(0x5c00 + any(1024)), v);
+		else if (one_in(4))
+			board_write((uint16_t)(0x5203 + any(2)), one_in(2) ? v : 0x80 | (uint8_t)any(nes.ppu.line < 200 ? nes.ppu.line + 30 : 240));
 		else if (one_in(12))
 			board_write(0x5101, 3);
 		else
 			board_write(mmc5[any(sizeof(mmc5) / 2)], one_in(3) ? v : (uint8_t)any(64));
+		if (any(3)) {						/* mostly as one that needs no care for each tile */
+			clk += 3;
+			board_write(0x5104, any(2) * 2);
+			clk += 3;
+			board_write(0x5200, v & 0x7f);
+		}
 		break;
 	case 9: case 10: board_write((uint16_t)(0xa000 + 0x1000 * any(6)), v & 31); break;
 	case 91: board_write((uint16_t)(0x6000 + 0x1000 * any(2) + any(4)), v & 31); break;
@@ -710,7 +733,7 @@ static bool second_time(void)
 			if (is && cart.counts && cart_irq_at() < is)		/* it can count clocks, too: as the processor asks */
 				is = cart_irq_at();
 			if (is == 0) {
-				irqs_unknown += cart.steps;
+				irqs_unknown += cart.steps || cart.mapper == 5;
 				continue;
 			}
 			irqs_known++;
