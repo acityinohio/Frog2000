@@ -824,17 +824,15 @@ FAR int cpu_wait(cpu_mips_t *p, md_t *m, uint32_t stop)
 
 /* ---------------------------------------------------------------- what genesis_frame() calls */
 
-static void cpu_begin(void)			/* before each picture: the cartridge or the state can be another */
+static void cpu_begin(void)			/* before each picture: the state can be another */
 {
-	static cart_t of;
 	cpu_mips_t *p = cpu_vars();
 
 	_Static_assert(offsetof(m68k_t, sr) == CPU_MIPS_SR && offsetof(m68k_t, next) == CPU_MIPS_NEXT &&
 		       offsetof(m68k_t, pc) == CPU_MIPS_PC && !offsetof(m68k_t, d) && offsetof(m68k_t, a) == 32,
 		       "cpu_mips.py knows other places");
 	_Static_assert(sizeof(md.board.bank) == 8, "two words");
-	if (memcmp(&of, &cart, sizeof(cart))) {
-		memcpy(&of, &cart, sizeof(cart));
+	if (!p->regs) {				/* genesis_power(): the cartridge can be another */
 		memcpy(&p->bank0, md.board.bank, 4);
 		p->bank0 = ~p->bank0;		/* so cpu_banks() makes a new map */
 		p->f_in = HOST(cpu_in);

@@ -1633,6 +1633,8 @@ static int test_loops(unsigned n, uint64_t seed)
 		if (once_in(4))
 			md.vdp.reg[10] = (uint8_t)(once_in(2) ? below(8) : any());
 		memcpy(&sm.cpu, &md.cpu, offsetof(md_t, sram) - offsetof(md_t, cpu));
+		vdp_loaded();
+		s_vdp_loaded();
 		cpu_begin();
 		line_at = s_line_at = md.vdp.line_at;
 		for (t = 0; t < 100 && c->pc != end; t++) {

@@ -396,6 +396,9 @@ void genesis_power(void)
 	sound_power();
 	pads_power();
 	m68k_reset(&md.cpu);
+#ifdef CPU_ASM
+	cpu_mips.regs = 0;			/* cpu_begin() has to begin anew */
+#endif
 }
 /* the button resets both processors and the FM chip, and nothing else (11.4, 11.5, 11.8, 6.20) */
 void genesis_reset(void)
