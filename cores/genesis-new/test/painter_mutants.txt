@@ -57,8 +57,8 @@ try edge-needed-only-later painter.c '/^static void paint_a/,/^}/s/if (edge && a
 try window-in-steps-of-8k painter.c '/^static void window_strips/,/^}/s/(md.vdp.reg\[3\] & 0x3cu) << 9 : /(md.vdp.reg[3] \& 0x38u) << 9 : /'
 try list-of-places-of-the-line-before painter.c '/^static const place_t \*places_of/,/^}/s/if (l->key != key || /if ((l->key ^ key) \& 0xffff || /'
 try list-of-places-not-made-at-the-left painter.c '/^static const place_t \*places_of/,/^}/s/^\t\ta = first;$/\t\ta = l->from;/'
-try left-8-dots-stay painter.c '/^static void segment/,/^}/s/if (r\[0\] & 0x20)/if (0)/'
-try narrow-lines-of-a-wide-picture-stay painter.c '/^static void segment/,/^}/s/if (width < p.width)/if (0)/'
+try left-8-dots-stay painter.c '/^static .*void segment/,/^}/s/if (r\[0\] & 0x20)/if (0)/'
+try narrow-lines-of-a-wide-picture-stay painter.c '/^static .*void segment/,/^}/s/if (width < p.width)/if (0)/'
 
 # shadow and highlight
 try half-bright-cells-all-bright painter.c '/^static void draw_shaded(/,/^}/s/here &= left ^ right;/draw(s, here \& (left ^ right), from, to - from, NORMAL, bottom), here = 0;/'
