@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: MIT
  *
  * z80.h: a plain Z80, one bus access after the other.  It is the sound processor of the Genesis and the main processor
- * of the Master System and the Game Gear, and the yardstick for a later one in assembly.
+ * of the Master System and the Game Gear, the yardstick for the two in assembly (z80_mips.py, z80_small.py), and does
+ * for these what is rare.
  *
  * Written from: Zilog, Z80 CPU User's Manual UM0080 ("UM": what each instruction does, its clocks, the interrupts);
  * Sean Young, The Undocumented Z80 Documented 0.4 ("Undoc": instructions, flags and interrupt details that are not in

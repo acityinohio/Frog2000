@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 #
 # vdp_mutants.txt: small mistakes in a copy of ../vdp.c.  test/vdp.c has to find each of them: it must return 1 with it,
-# or not end.  One a line, try NAME FILE SED-COMMAND, as in cores/frog2000-snes/test/mutants.sh: a shell script that has a
-# function try() can read this file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a fault
-# of the list.
+# or not end.  One a line, try NAME FILE SED-COMMAND, as in cores/frog2000-snes/test/mutants.sh: a shell script that has
+# a function try() can read this file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a
+# fault of the list.
 
 # the line and its counters
 try h32-jumps-a-dot-late vdp.c 's/dot + (dot < 30 ? 0x10a/dot + (dot < 31 ? 0x10a/'

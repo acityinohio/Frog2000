@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MIT
  *
- * Test of vdp.c and painter.c together: does vdp.c tell the painter everything in time?  Beside them the same vdp.c runs
- * with picture.c, which looks at everything when a line is drawn.  Both get the same random work, made for what a picture
- * can show: sprites, their table that moves, DMA, colours, scroll, registers, pictures that nobody sees, loaded states.
- * At the end of each picture both must show the same and be in the same state.  vdp_painter.sh builds it.
+ * Test of vdp.c and painter.c together: does vdp.c tell the painter everything in time?  Beside them the same vdp.c
+ * runs with picture.c, which looks at everything when a line is drawn.  Both get the same random work, made for what a
+ * picture can show: sprites, their table that moves, DMA, colours, scroll, registers, pictures that nobody sees, loaded
+ * states.  At the end of each picture both must show the same and be in the same state.  vdp_painter.sh builds it.
+ * No source of an emulator was read for it.
  *
  * vdp_painter [ROUNDS [SEED]]: a round is 12 pictures.
  */

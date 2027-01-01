@@ -9,9 +9,10 @@
  * the picture is on its way, or only scroll, and it is painted as a whole when it is over.  Colours that change are
  * written down with their line, too, as some games change one on each line.
  *
- * Patterns.  A pattern has 4 bytes for each row, one for each bit of the colour.  made[] has them turned into 4 bits for
- * each dot, the left one lowest, and once more mirrored: that is as much memory as before, and a row is one word.  It is
- * made when somebody wants it, and forgotten when VRAM changes.  pairs[] has two dots of the screen for each byte of it.
+ * Patterns.  A pattern has 4 bytes for each row, one for each bit of the colour.  made[] has them turned into 4 bits
+ * for each dot, the left one lowest, and once more mirrored: that is as much memory as before, and a row is one word.
+ * It is made when somebody wants it, and forgotten when VRAM changes.  pairs[] has two dots of the screen for each byte
+ * of it.
  *
  * Background.  Up to 8 lines that show the same row of cells at the same place are a strip.  Cells that are alike and
  * beside each other are a run.  The list of runs is made once for a strip; then painter4_cells() goes line by line, as
@@ -22,7 +23,7 @@
  * line), and which lines have too many.  meetings() finds those that touch, when somebody wants to know it of a line.
  * Only if the boxes of two meet their dots are looked at.
  * What it found is kept until the list, or a pattern of those that meet, changes.  They are painted over the background
- * from the last to the first.  Where a cell with priority (7.3) is under one it goes dot by dot.
+ * from the last to the first.  Where a cell with priority (7.1) is under one it goes dot by dot.
  *
  * What the sprites do to each other, md.vdp.flags, hit and over, somebody may ask for at any time: painter4_flags().
  *
@@ -45,7 +46,7 @@
 
 enum { WIDE = sizeof(*md_picture) / 2 };
 enum { TEXT = 0x10, MULTICOLOUR = 0x08, GRAPHICS2 = 0x02 };	/* M1, M2 in register 1, M3 in register 0 */
-enum { TURNED = 0x200, UPSIDE_DOWN = 0x400, OTHER_PALETTE = 0x800, HIGH = 0x1000 };	/* bits of a name (7.3) */
+enum { TURNED = 0x200, UPSIDE_DOWN = 0x400, OTHER_PALETTE = 0x800, HIGH = 0x1000 };	/* bits of a name (7.1) */
 enum { BORDER = 16, LEAST = 4 };
 #ifndef TURNS
 #define TURNS 0xf0000000u		/* then last.turn begins anew, after days at the least.  The test does not wait */
@@ -336,9 +337,9 @@ static __attribute__((noinline)) void touch(const item_t *a, const item_t *b, un
 		part[(first + 1) & 511] |= SEEN;	/* 16 rows, or the right half */
 	}
 }
-/* Which ones touch on the lines from <= y < end?  Some games write the list while the picture is on its way, and then only
- * few lines count before it is another.  Most sprites do not come near another one: that is found out with 8 by 8 dots
- * at a time.  from < end, or nothing new is asked */
+/* Which ones touch on the lines from <= y < end?  Some games write the list while the picture is on its way, and then
+ * only few lines count before it is another.  Most sprites do not come near another one: that is found out with 8 by 8
+ * dots at a time.  from < end, or nothing new is asked */
 static __attribute__((noinline)) void meetings(unsigned from, unsigned end)
 {
 	uint32_t there[LINES_MOST / 8];

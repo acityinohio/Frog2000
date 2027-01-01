@@ -244,12 +244,12 @@ uint32_t vdp_stop(void);			/* for a fast version: when the 68000 can next notice
 uint32_t vdp_same(unsigned bits);		/* behind vdp_read() of the status: until when these bits stay */
 void vdp_loaded(void);				/* after a state was loaded */
 /* vdp_stop(), behind vdp_to(md.clock), is the next clock at which the 68000 or the Z80 can notice something without
- * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they have
- * to, and the frame interrupt is among those clocks, so z80_to() does not need it before.  (An access of an instruction
- * that is over that clock already does: the Z80 has to find its interrupt.)  Both answers, that and the one of
- * vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an
- * interrupt has come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough
- * to look there */
+ * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they
+ * have to, and the frame interrupt is among those clocks, so z80_to() does not need it before.  (An access of an
+ * instruction that is over that clock already does: the Z80 has to find its interrupt.)  Both answers, that and the one
+ * of vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an interrupt
+ * has come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough to look
+ * there */
 extern uint8_t vdp_news;
 /* What vdp.c tells the one who draws (below), in the order in which it happens:
  * - picture_line() for each line once, but for many lines at once if nothing has changed between them: md.vdp.line,
@@ -274,8 +274,8 @@ void vdp4_loaded(void);
 uint32_t vdp4_stop(void);
 /* behind vdp4_read(1): until this clock another one reads 1F, and does nothing, if nobody writes */
 uint32_t vdp4_quiet(void);
-/* also behind vdp4_to(md.clock): the clock at which the next line is drawn.  Before it somebody else can write a byte to
- * the video memory as vdp4_write() does, if it says so as painter4_vram() does */
+/* also behind vdp4_to(md.clock): the clock at which the next line is drawn.  Before it somebody else can write a byte
+ * to the video memory as vdp4_write() does, if it says so as painter4_vram() does */
 uint32_t vdp4_draws(void);
 
 /* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws

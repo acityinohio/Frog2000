@@ -4,11 +4,12 @@
  * memories, and some pictures of it, one after the other: between the lines and between the pictures some of it
  * changes, most stays as it is.  picture.c draws each line at once from a machine of its own (yard); the painter is
  * told of each line and, before it happens, of each change, as vdp.c does it.  When the picture is over both must show
- * the same, also where nothing was drawn now, and have found the same about the sprites, and nothing else of the machine
- * may have changed.  Between the lines somebody asks for the flags of the sprites, there are pictures that nobody sees,
- * some have another width or something else from a line on that goes up and down, states come in the middle of one, and
- * some go on over the end of the picture, as a long DMA does: the first lines of the next one are there before anybody
- * asks for this one.  2,000 stories if not given, from number FIRST (1) on.  Returns 1 if anything is wrong.
+ * the same, also where nothing was drawn now, and have found the same about the sprites, and nothing else of the
+ * machine may have changed.  Between the lines somebody asks for the flags of the sprites, there are pictures that
+ * nobody sees, some have another width or something else from a line on that goes up and down, states come in the
+ * middle of one, and some go on over the end of the picture, as a long DMA does: the first lines of the next one are
+ * there before anybody asks for this one.  2,000 stories if not given, from number FIRST (1) on.  Returns 1 if anything
+ * is wrong.
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -DFAST_PICTURE -o painter painter.c ../painter.c
  *
@@ -99,7 +100,8 @@ static struct {
 	unsigned high;				/* so many of 8 names have priority */
 	unsigned plain;				/* names: neither turned nor in another palette */
 	unsigned scroll_x[2];
-	/* 0: all lines alike, 1: 8 lines, 2: each line another, 3: anything, 4: as waves, nearly as in the last picture */
+	/* 0: all lines alike, 1: 8 lines, 2: each line another, 3: anything, 4: as waves, nearly as in the last
+	 * picture */
 	unsigned scroll_way;
 	uint16_t wave[32];
 	unsigned lines;
@@ -253,8 +255,8 @@ static void random_story(void)
 
 static uint16_t scrolled[LINES_MOST][2];	/* the last scroll of each line */
 
-/* the place of a name that plane which shows near line y, or behind the picture anywhere in it, often at one side; exact
- * for planes of the usual sizes */
+/* the place of a name that plane which shows near line y, or behind the picture anywhere in it, often at one side;
+ * exact for planes of the usual sizes */
 static unsigned place_shown(unsigned which, unsigned y)
 {
 	const uint16_t *v = md.vdp.vsram;

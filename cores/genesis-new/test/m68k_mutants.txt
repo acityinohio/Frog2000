@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 #
-# m68k_mutants.txt: small mistakes in a copy of ../m68k.h, one in a line, in the form of cores/frog2000-snes/test/mutants.sh:
-# try NAME FILE SED-COMMAND.  A shell script that defines try() can read this file with ".": it copies m68k.h and
-# test/m68k.c, runs sed -i on the copy, sees that the file has changed, builds test/m68k.c and runs it.  It must return
-# something else than 0 (one mistake makes it recurse until it crashes, which counts as found as well).
+# m68k_mutants.txt: small mistakes in a copy of ../m68k.h, one in a line, in the form of
+# cores/frog2000-snes/test/mutants.sh: try NAME FILE SED-COMMAND.  A shell script that defines try() can read this file
+# with ".": it copies m68k.h and test/m68k.c, runs sed -i on the copy, sees that the file has changed, builds
+# test/m68k.c and runs it.  It must return something else than 0 (one mistake makes it recurse until it crashes, which
+# counts as found as well).
 #
 # int trace stop reset: what comes between two instructions.  exc fault: frames, vectors, privilege, address errors.
 # op: which operation words exist.  bus: order of the cycles and the queue.  clk: clocks.  flag val: results.

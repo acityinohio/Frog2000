@@ -4,21 +4,21 @@
  * in C (../z80.h).
  *
  * Both run from the same state up to the same clock, with the real ../sms.c, ../vdp4.c and ../cart.c around them.  Then
- * all of md must be the same: registers, clocks, all memory, the picture chip, the board of the cartridge; and each call
- * to the sound chip with its value and its clock.  The C side asks vdp4_to() behind every instruction, as sms_frame()
- * does without the assembly, so vdp4_stop(), vdp4_quiet() and vdp4_draws() are tried, too.  The painter is a stand-in that
- * only knows the flags of the sprites, and what it was told about the video memory has to be the same.
+ * all of md must be the same: registers, clocks, all memory, the picture chip, the board of the cartridge; and each
+ * call to the sound chip with its value and its clock.  The C side asks vdp4_to() behind every instruction, as
+ * sms_frame() does without the assembly, so vdp4_stop(), vdp4_quiet() and vdp4_draws() are tried, too.  The painter is
+ * a stand-in that only knows the flags of the sprites, and what it was told about the video memory has to be the same.
  *
  * - instructions: each operation byte behind each prefix, with random registers that often point to where something
  *   ends or begins, on every board, for one to some instructions
  * - blocks: LDIR, OTIR, CPIR, INIR and their kind in full length, and rows of them
  * - looks: a waiting loop, and somewhere in it something comes
  * - corners: what these and the next ones seldom bring together
- * - programs: random ones, with waiting loops, ports, bank switches, interrupts, for up to a picture at a time.  Between
- *   two turns the test changes what the chips know
+ * - programs: random ones, with waiting loops, ports, bank switches, interrupts, for up to a picture at a time.
+ *   Between two turns the test changes what the chips know
  * - lists: those of SingleStepTests/z80 as z80.py converts them (z80.c compares z80.h with them).  They have 64 KiB of
- *   plain memory: here the cartridge is that, and C000 to DFFF is there twice, so cases that use both are left out.  They
- *   are compared with the list itself, those that read a port only with the C side.
+ *   plain memory: here the cartridge is that, and C000 to DFFF is there twice, so cases that use both are left out.
+ *   They are compared with the list itself, those that read a port only with the C side.
  *
  * The assembly is built with COUNT=1 for this: it counts at each of its labels.  A label that nobody came to is a
  * mistake of the test, and is reported as one.  z80_small.sh builds and runs it, z80_small_mutants.txt has mistakes
@@ -102,8 +102,8 @@ void sound_psg(uint8_t v, uint32_t now)
 }
 void sound_to(uint32_t clock) { (void)clock; }
 void sound_power(void) {}
-/* The painter.  A few lines have something about sprites: that is in VRAM from 3F00 on.  As the real one it keeps what it
- * found there, and wants to hear of each byte that changes (SEEN) */
+/* The painter.  A few lines have something about sprites: that is in VRAM from 3F00 on.  As the real one it keeps what
+ * it found there, and wants to hear of each byte that changes (SEEN) */
 struct painter4_due painter4_due;
 enum { TABLE = 0x3f00 };
 static uint8_t found[LINES_MOST];
@@ -218,8 +218,8 @@ static void print(const char *name, const md_t *m)
 	       c->nmi, c->prefix, (unsigned)m->clock, m->vdp.line, m->vdp.hint, m->vdp.vint, m->vdp.hit, m->vdp.over,
 	       m->vdp.flags, m->vdp.reg[0], m->vdp.reg[1]);
 }
-/* the Z80 for so long, by both; or up to the end of the picture.  1 if they agree.  Afterwards md is as the one in C has
- * it */
+/* the Z80 for so long, by both; or up to the end of the picture.  1 if they agree.  Afterwards md is as the one in C
+ * has it */
 static int slice(uint32_t clocks)
 {
 	static md_t f;
@@ -565,7 +565,8 @@ static void blocks(unsigned rounds)
 			if (!slice(1 + below(one_in(3) ? 400000 : 30000)))
 				break;
 	}
-	/* a thousand instructions of one byte and 4 clocks, and then one of two bytes: as many fetches as can be counted */
+	/* a thousand instructions of one byte and 4 clocks, and then one of two bytes: as many fetches as can be
+	 * counted */
 	for (unsigned r = 0; r < rounds / 4; r++) {
 		static const uint8_t one[] = { 0x00, 0x3c, 0x04, 0x0d, 0x47, 0x78, 0x80, 0xa9, 0x2f, 0x37, 0x3f, 0x07, 0xeb, 0xd9 };
 		static const uint8_t two[][2] = { { 0xcb, 0x00 }, { 0xcb, 0xc1 }, { 0xed, 0x44 }, { 0xdd, 0x7c } };

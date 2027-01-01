@@ -515,6 +515,7 @@ These numbers are not used again.
 | O20 | RESET of the 68000: does its line reach the Z80 and the YM2612, like the button (11.8)? What does the button do to the bank register of the Z80, the bus request and the registers of the cartridge? | few | expected: RESET does what the button does, without the 68000 itself. Taken: it does nothing, and the button gives the bus back and leaves the bank registers | SpritesMind |
 | O21 | TMSS: what is locked until "SEGA" is at A14000, and what does A14101 do? (7.3 is about the head) | no game, if the version is 0 (5.3) | expected: any access to the picture chip stops the machine until it is written. A14101 bit 0 chooses cartridge or built-in program. Leave both out | Sonic Retro |
 | O25 | How long the 68000 takes for the acknowledge of an interrupt. It is told by VPA to make the number itself (UM68 5.1.4), and a cycle that ends with VPA goes in step with E, a tenth of its clock. The appendix with the times (B.1, B.2) is not in the scan | effects in the middle of a line that count clocks from the interrupt | expected: up to about 10 clocks more than the 44 of the table, a few dots. Taken: 44, always | the appendix, or a measurement |
+| O26 | An interrupt whose vector is odd makes an address error. Its frame has a place for the operation word in work (UM68 6.3.10, figure 6-7), but no instruction is in work. What does it stack? | only a program with a fault that looks at its own stack | no expectation. Taken: 0, in both versions of the 68000 (`m68k.h`) | a test on a console |
 
 Two ways to answer some of them without the web: O6 with the free games and test programs that
 `tools/fetch.sh` gets, by watching which choice gives sensible addresses (O1 was settled this way); O2, O9 with a
@@ -528,6 +529,19 @@ console.
 - Mouse (a whole driver with its handshake is in TB 27 and in PD mouse), adapter for four players, keyboard, modem, CD
   and 32X: not needed here.
 - The fixed registers of the picture chip, DMA and the order of its interrupts: `vdp.md`.
+
+## What the core does in its own way
+
+No facts about the console, but rules of this core. They are there because a fast version can keep them, too: it does
+much at once, and everything still comes out the same as in the simple one, to the byte. So they hold for both.
+
+| Rule | On the console | Why so, and what it costs |
+|---|---|---|
+| The Z80 of the Genesis comes up to the 68000 when the 68000 reads something of its side or exchanges pieces of the cartridge, and at the end of the picture (`md.h`, "Who runs when"). What the 68000 writes to its side, bus request and reset too, waits with its clock and arrives at that clock | both run at the same time | Each turn of the Z80 brings its code into the cache again. Nothing is lost: each side sees what the other one did at its clock, but only between two instructions of the Z80 (4.21) |
+| When the Z80 comes up, the picture chip does it first (`z80_up()`) | the two do not wait for each other | The picture chip sets the interrupt of the Z80 (4.22). If the Z80 went first it would be past that clock before it is told |
+| Once the Z80 has reached anything else than plain program and the PSG over the bus of the 68000, each write of the 68000 brings it up at once, until the next power on (`md.z80_near`). And while its window shows anything else than plain program it comes up at the start of each line (`near_window()`) | as above | Work memory, banks and the picture chip belong to both. There the Z80 may not stay behind for a picture: what it writes has to be there when the 68000 looks. Program never changes, and the PSG cannot be read |
+| What the Z80 takes from the 68000 (3.16) is added up in a picture and paid in the next one, in each line the same part (`md.stolen`) | the time goes at each access | The 68000 has run already when the Z80 comes up. A driver that plays samples does about as many accesses in each picture. The part is 1/262, also with the 313 lines of 50 pictures a second: there the 68000 pays 1.19 times as much |
+| Both sides of the sound are added to one and halved (`sound.c`) | two sides at the headphones | The console that this core is for has one loudspeaker, and its player added them anyway. A channel that is on one side only is half as loud, also on the Game Gear (10.25) |
 
 ## What the core leaves out
 

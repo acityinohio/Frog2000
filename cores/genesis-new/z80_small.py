@@ -11,11 +11,13 @@ the table of handlers, the sums, the clocks, the pieces, the look for waiting lo
 
 - Memory.  The 64 KiB are 64 pieces of 1 KiB.  MAP has for each of them what has to be added to an address of the Z80 to
   get where it lies for us, so every byte can be read in six instructions, whatever is there (rnear).  Writes go
-  straight into the work memory, C000 to DFFF (wnear), and all others through wrfar: its second half, where the registers
-  of Sega's mapper are, and the cartridge.  z80_small.h does these, and changes MAP when the program gets other pages.
-- PC is an address of the console, and PB is what was added to it.  What lies behind a piece of memory can be another page
-  of the program.  CODE has the same as MAP if the next two pieces go on where this one ends, else 0: then a jump looks
-  whether the clocks that are left are enough to get to that end (jfar), and "plan" makes the piece of time shorter.
+  straight into the work memory, C000 to DFFF (wnear), and all others through wrfar: its second half, where the
+  registers of Sega's mapper are, and the cartridge.  z80_small.h does these, and changes MAP when the program gets
+  other pages.
+- PC is an address of the console, and PB is what was added to it.  What lies behind a piece of memory can be another
+  page of the program.  CODE has the same as MAP if the next two pieces go on where this one ends, else 0: then a jump
+  looks whether the clocks that are left are enough to get to that end (jfar), and "plan" makes the piece of time
+  shorter.
 - Ports.  The value of an access changes hands at its end, and md.clock has to be there.  C does them, but for two that
   many programs ask all the time: the status of the picture chip while it is known that it says nothing (KNOWN), and the
   line counter within a line (LINE).
@@ -25,10 +27,9 @@ the table of handlers, the sums, the clocks, the pieces, the look for waiting lo
 
 COUNT=1 is for the test, as there.
 """
-import os
 import sys
 import z80_mips as z
-from z80_mips import code, raw, clk, nn, end, get, K, OFF, MACROS, MCLK, CB, ED, SZP
+from z80_mips import code, raw, clk, end, get, K, OFF, MACROS, MCLK
 
 # ---------------------------------------------------------------- numbers
 
@@ -63,7 +64,7 @@ def settle():
         OFF.update(group)
     OFF['PB'] = 'PB'
     z.SAVES = 16 + 4 * len(STACK)
-    z.SAVED = [*z.SAVED, '$28']         # MP: the functions in C count on it, see layout/near.py
+    z.SAVED = [*z.SAVED, '$28']         # MP: the functions in C count on it, see frog2000-snes/layout/near.py
     z.FRAME = (z.SAVES + 4 * len(z.SAVED) + 7) & ~7
     z.JUMP_PAD = 7
     z.counts = 'z80_small_counts'
@@ -249,8 +250,8 @@ def small():
         addiu v1,v1,-0x80
         bnez v1,out_c
         nop
-        # A byte for the video memory, as vdp4.c does it.  Not if a line is to be drawn first, or if the painter has to do
-        # something before: lines wait for it, or what it knows about the sprites is from there
+        # A byte for the video memory, as vdp4.c does it.  Not if a line is to be drawn first, or if the painter has to
+        # do something before: lines wait for it, or what it knows about the sprites is from there
         now v0,v1
         lw at,@DRAWS(MP)
         subu at,v0,at
@@ -443,8 +444,9 @@ def blocks():
         andi F,F,0xd7
         or F,F,at
         clk 5,0
-        # Nothing but HL, DE and BC changes from now on until the last round.  So many at once as end before this piece and
-        # this KiB of the source do, and another one is to follow.  Not if the program itself can be written over, or down
+        # Nothing but HL, DE and BC changes from now on until the last round.  So many at once as end before this piece
+        # and this KiB of the source do, and another one is to follow.  Not if the program itself can be written over,
+        # nor for LDDR, which goes down
         sltiu v1,v1,0xc0
         andi at,T,0x80
         movn v1,zero,at
@@ -618,8 +620,9 @@ def blocks():
         b again
         xor F,F,a0
 
-        # OTIR, or OUTI with more of them behind it, for the data port: many bytes for the video memory at once, under the
-        # same conditions as in port_out.  Another one follows here, which sets the flags and WZ.  at: 0 if it goes up
+        # OTIR, or OUTI with more of them behind it, for the data port: many bytes for the video memory at once, under
+        # the same conditions as in port_out.  Another one follows here, which sets the flags and WZ.  at: 0 if it goes
+        # up
         stream:
         bnez at,outx1
         lbu v1,@KIND(ZR)

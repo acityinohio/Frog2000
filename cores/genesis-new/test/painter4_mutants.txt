@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: MIT
 #
-# painter4_mutants.txt: small mistakes in a copy of ../painter4.c, ../painter4_mips.S, ../vdp4.c and ../md.h.  painter4.c
-# here has to find each of them: painter4_mutants.sh does it.
-# One a line, try NAME FILE SED-COMMAND, as in painter_mutants.txt.  A command that changes nothing is a fault of the list.
-# Not here: mistakes that only cost time, such as lines that are painted earlier than they have to be.
+# painter4_mutants.txt: small mistakes in a copy of ../painter4.c, ../painter4_mips.S, ../vdp4.c and ../md.h.
+# painter4.c here has to find each of them: painter4_mutants.sh does it.
+# One a line, try NAME FILE SED-COMMAND, as in painter_mutants.txt.  A command that changes nothing is a fault of the
+# list.  Not here: mistakes that only cost time, such as lines that are painted earlier than they have to be.
 
 # what waits, and who says it
 try register-before-the-lines-are-painted painter4.c '/^void painter4_register/,/^}/s/^\tpainter4_finish();/\t;/'

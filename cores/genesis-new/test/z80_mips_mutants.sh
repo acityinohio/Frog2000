@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: MIT
 #
 # test/z80_mips_mutants.sh [WORD [ROUNDS]]: the mistakes of z80_mips_mutants.txt, each in a copy of the core;
-# z80_mips.sh must find it.  WORD: only those with this in their name.  ROUNDS: how long to look first (3).  JOBS=N: so many
-# at a time.  About 10 seconds for each.
+# z80_mips.sh must find it.  WORD: only those with this in their name.  ROUNDS: how long to look first (3).  JOBS=N: so
+# many at a time.  About 10 seconds for each.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); ONLY=${1:-}; ROUNDS=${2:-3}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT

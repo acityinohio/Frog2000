@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 #
-# sms_mutants.txt: small mistakes in copies of ../sms.c, ../vdp4.c and ../picture4.c.  sms.c has to find each of them: it
-# must return 1 with it, with painter4.c or with picture4.c.  Those in painter4.c are in painter4_mutants.txt.  One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  A command that changes nothing
-# is a fault of the list.
+# sms_mutants.txt: small mistakes in copies of ../sms.c, ../vdp4.c and ../picture4.c.  sms.c has to find each of them:
+# it must return 1 with it, with painter4.c or with picture4.c.  Those in painter4.c are in painter4_mutants.txt.  One a
+# line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  A command that changes nothing is a fault of the list.
 
 # the ports of the picture chip
 try first-byte-waits-for-the-second vdp4.c '/^static void command/,/^}/s/^\t\tmd.vdp.addr = (md.vdp.addr & 0x3f00) | v;/\t\tmd.vdp.latch = v;/'

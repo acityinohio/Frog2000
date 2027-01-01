@@ -374,8 +374,8 @@ static APART void sprites(unsigned a, const uint8_t *from, unsigned n)
 		}
 }
 
-/* A word, or with a mask a byte of it, goes to an address of VRAM (3.2).  The copy of the sprites can change although VRAM
- * stays as it is: when the table has moved since the copy was made */
+/* A word, or with a mask a byte of it, goes to an address of VRAM (3.2).  The copy of the sprites can change although
+ * VRAM stays as it is: when the table has moved since the copy was made */
 static APART void vram_write(unsigned a, uint16_t w, uint16_t mask)
 {
 	unsigned in = a - table_at();
@@ -558,8 +558,8 @@ static SMALL void words_come(const uint16_t *words, unsigned n)
 		for (unsigned k = 0; k < n; k++)
 			small_write(code, (at + k) & 63, words[k]);
 }
-/* The words of a DMA with these numbers arrive, from included, to not.  What lies behind each other in the program, also
- * in a bank of it, or in the work memory is taken as a run */
+/* The words of a DMA with these numbers arrive, from included, to not.  What lies behind each other in the program,
+ * also in a bank of it, or in the work memory is taken as a run */
 static SMALL void dma_words(unsigned from, unsigned to)
 {
 	unsigned left = to - from, n;
@@ -925,8 +925,7 @@ void vdp_write(unsigned port, uint16_t w)
 		data_late(port, w);
 		return;
 	}
-	/* A word takes its place in the queue, goes at once where the command says (3.2, 3.5, 3.7, 3.13), and the
-	 * address goes on (2.13) */
+	/* as store() does it, once more here: most words of the 68000 come this way */
 	code = v->code & 15;
 	if (!n) {
 		unsigned at = clock - v->line_at, places_of_word = code == VRAM_WRITE ? 2 : 1;
@@ -1143,9 +1142,9 @@ static SMALL int scroll_waits(void)
 	return n != 0;
 }
 /* All that happens up to a clock, and something does.  Lines without a picture have only their beginning, and below the
- * last of them comes the first one of the next picture.  The queue goes first, as far as nothing on the way looks at it:
- * place() counts from the line that it finds.  What looks is the frame interrupt (the Z80 can come here), and the reading
- * of the scroll if a word for its table waits: then it goes from one event to the next */
+ * last of them comes the first one of the next picture.  The queue goes first, as far as nothing on the way looks at
+ * it: place() counts from the line that it finds.  What looks is the frame interrupt (the Z80 can come here), and the
+ * reading of the scroll if a word for its table waits: then it goes from one event to the next */
 static SMALL void go_on(uint32_t clock)
 {
 	vdp_t *const v = chip();

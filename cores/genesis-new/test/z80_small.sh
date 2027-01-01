@@ -1,11 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# test/z80_small.sh [ROUNDS [SEED [LISTS]]]: the Z80 of the small machines in assembly beside the one in C (z80_small.c says
-# how), in as many processes as this computer has processors, each with its own seed.  ROUNDS: so often each
+# test/z80_small.sh [ROUNDS [SEED [LISTS]]]: the Z80 of the small machines in assembly beside the one in C (z80_small.c
+# says how), in as many processes as this computer has processors, each with its own seed.  ROUNDS: so often each
 # instruction, and fifty times as many programs; 20 if not given.  LISTS: a folder of SingleStepTests/z80 as z80.py
-# converts it, and only these.  Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is
-# skipped.  JOBS=N: so many processes.  NEWCORE=DIR: another folder than cores/genesis-new (z80_small_mutants.sh).
+# converts it, and only these.  Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it
+# is skipped.  JOBS=N: so many processes.  NEWCORE=DIR: another folder than cores/genesis-new (z80_small_mutants.sh).
 # OUT=DIR: where it is built.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}

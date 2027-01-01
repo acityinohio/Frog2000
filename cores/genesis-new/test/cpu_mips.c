@@ -1344,7 +1344,8 @@ enum { DMA_WHEN = 17 };
 static void block_z80(void)
 {
 	/* it reads and writes its window; waits for its interrupt; plays the FM chip; the PSG; counts; asks the
-	 * picture chip; writes to the work memory; starts DMAs of 147 words; starts one just before its next interrupt */
+	 * picture chip; writes to the work memory; starts DMAs of 147 words; starts one just before its next
+	 * interrupt */
 	static const char *const programs[] = {
 		"\x21\x00\x80\x7e\x32\x00\x1f\x23\xcb\xfc\x18\xf7", "\xed\x56\xfb\x76\x21\x00\x1f\x34\x18\xf9",
 		"\x3a\x00\x40\x07\x38\xfa\x3e\x28\x32\x00\x40\x3e\xf0\x32\x01\x40\x18\xee",

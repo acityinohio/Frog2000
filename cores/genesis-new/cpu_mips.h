@@ -180,7 +180,8 @@ FAR int cpu_plan(cpu_mips_t *p, unsigned level)
 	const vdp_t *v = &m->vdp;
 	uint32_t stop;
 
-	/* the picture can be over before it has begun: the Z80 has started a very long DMA at the end of the last one */
+	/* the picture can be over before it has begun: the Z80 has started a very long DMA at the end of
+	 * the last one */
 	if (p->line_at != v->line_at || v->frame_done)
 		return 0;
 	stop = cpu_stop(p, m);

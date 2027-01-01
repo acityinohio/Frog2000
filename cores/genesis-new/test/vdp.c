@@ -1297,8 +1297,8 @@ static void dma_memory(void)
 		t = md.clock;
 		end = end_word_by_word(t, n, kind ? 1 : 2);
 		command(code[kind] | START, 0);
-		/* a refresh between the first words can make a gap of one place, which ../vdp.c leaves out.  In a line of
-		 * the picture the next place is some 200 clocks away */
+		/* a refresh between the first words can make a gap of one place, which ../vdp.c leaves out.  In a line
+		 * of the picture the next place is some 200 clocks away */
 		check("as word after word", md.clock - end < 7 || (md_past(end, md.clock) && md_past(place(md.clock, 1, 0), end)), 1);
 		same += md.clock - t == (end - t + 6) / 7 * 7;
 	}

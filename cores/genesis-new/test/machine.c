@@ -654,7 +654,8 @@ static void z80_side(void)
 	bus_taken(t, t + 700);
 	(void)z80_read(0x8000, 3);
 	check("the next one is the only one", md.z80_clock - t, 700 + 95);
-	/* a state is loaded between two pictures: what there was in the time that it goes back does not count any more */
+	/* a state is loaded between two pictures: what there was in the time that it goes back does not count any
+	 * more */
 	start();
 	cart.plain = 0xa00000;			/* so the Z80 comes up only when the picture is over */
 	P(0x23fc, 0x0000, 0x0000, 0x00c0, 0x0004, 0x60fe);		/* move.l #0,c00004: two DMAs; bra to itself */
@@ -833,8 +834,8 @@ static void time(void)
 	check("before it", traced[0], 0x200);
 	check("and for the Z80", traced_z80 >= 224 * 19 - 2 && traced_z80 <= 224 * 19 + 2, 1);
 
-	/* not md_fine: only when the picture is over.  The loop writes the clock down in the stand-in of the FM chip.  In
-	 * each line if the window shows more than the program (cart.plain) */
+	/* not md_fine: only when the picture is over.  The loop writes the clock down in the stand-in of the FM chip.
+	 * In each line if the window shows more than the program (cart.plain) */
 	for (unsigned fine = 0; fine < 6; fine++) {
 		uint32_t most = 0;
 
