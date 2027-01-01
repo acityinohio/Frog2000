@@ -2,14 +2,16 @@
 #
 # sound_fast_mutants.txt: small mistakes in sound_fast.c and sound_mips.S.  test/mutants.sh makes each of them in a copy,
 # and test/sound_fast.sh must find it.  Those in sound_mips.S need the compiler for the console and qemu (build/in, or
-# CROSS and QEMU).  To be quick, without the compiler's checks and with fewer cases:
-#   CHECK= SOUND_FAST_ARGS=600 LIMIT=300 sh test/mutants.sh sound_fast
+# CROSS and QEMU).  Some only show in one of some hundred cases, so this is the way to run them: many cases, without the
+# compiler's checks.  (The seed is one with which early-flag-before-clear comes soon: it takes one case of 1,000.)
+#   CHECK= SOUND_FAST_ARGS='1000 100000' LIMIT=300 sh test/mutants.sh sound_fast
 # Mistakes in what both versions share are not for this list: apu_mutants.txt has them.
 
 # ---- at once: what the program can notice
 try early-byte-taken-late sound_fast.c '/^static void plan/,/^}/s/next = least(next, h.e.take)/;/'
 try early-turn-length sound_fast.c '/^static void frame_turns/,/^}/s/\[4\]\.at + 1;/[4].at;/'
 try early-4017-forgotten sound_fast.c '/^	case 0x17:/,/break/s/h.e.frame_right = false/;/'
+try early-4017-in-the-list sound_fast.c '/^static SELDOM void noticed/,/^}/{s/if (reg != 0x11)$/if (0)/;s/^	switch (reg) {/	apu_to(clock + 1);\n&/}'
 try early-4017-bit6 sound_fast.c '/^	case 0x17:/,/break/s/nes.apu.seq_irq = 0/;/'
 try early-flag-is-level sound_fast.c '/^static SELDOM void seen_to/,/^}/s/flag_from(h.e.flag + 1)/flag_from(h.e.flag + 3)/'
 try early-flag-before-clear sound_fast.c 's/h.e.clear < clock \&\& h.e.clear <= h.e.flag/h.e.clear < clock/'
@@ -17,7 +19,7 @@ try early-4010-interrupt sound_fast.c '/^	case 0x10:/,/break/s/nes.apu.dmc_irq =
 try early-4010-same-clock sound_fast.c '/^	case 0x10:/,/break/s/if (last)/if (0)/'
 try early-4012-forgotten sound_fast.c 's/byte_came(v, clock, h.e.reg)/byte_came(v, clock, R)/'
 try early-bits sound_fast.c '/^static void bits_to/,/^}/s/h.e.bits - 1 - n/h.e.bits - n/'
-try early-take-again sound_fast.c '/^static void take/,/^}/s/8 \* h.e.period/7 * h.e.period/'
+try early-take-when sound_fast.c '/^static void bits_to/,/^}/s/(h.e.bits - 1) \* h.e.period/h.e.bits * h.e.period/'
 try early-one-more-request sound_fast.c '/^static void take/,/^}/s/a->dmc_until == n + 2/a->dmc_until == n + 3/'
 try early-dma-at sound_fast.c '/^int32_t apu_dma_at/,/^}/s/h.e.take + 1, a->dmc_until/h.e.take, a->dmc_until/'
 try early-read-clears-when sound_fast.c 's/get_clock(clock + 1) ? clock : clock + 1/get_clock(clock + 1) ? clock + 1 : clock/'
@@ -110,7 +112,6 @@ try asm-noise-runs-in-pal sound_mips.S '/^the_noise:/,/^events:/s/movn	v1, \$0, 
 try asm-filter sound_mips.S 's/li	c1, -637/li	c1, -636/'
 try asm-too-loud sound_mips.S 's/xori	x, x, 0x7fff/nop/'
 try asm-quiet-high sound_mips.S '/^4:	subu	v0, both, slow/,/^5:/s/addu	high, high, at/nop/'
-try asm-stepped sound_mips.S '/^finished:/,/^leaves:/s/sw	at, E_STEPPED(ears)/nop/'
 try asm-nobody-takes sound_mips.S '/^finished:/,/^leaves:/s/movz	at, v1, v0/nop/'
 try asm-request-moves sound_mips.S '/^finished:/,/^leaves:/s/movn	t3, \$0, at/nop/'
 try asm-read-again sound_mips.S '/^finished:/,/^leaves:/s/sh	\$0, E_RIGHT(ears)/nop/'

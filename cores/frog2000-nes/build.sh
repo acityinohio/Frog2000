@@ -13,8 +13,7 @@
 #   PICTURE=fast   lines.c with ppu.c in it, painter.c and painter_mips.S (-DFAST_PICTURE)              PICTURE=c  ppu.c
 #   SOUND=fast     sound_fast.c with apu.c in it, and sound_mips.S (-DFAST_SOUND)                       SOUND=c    apu.c
 #
-# Pictures, sound and states are the same in each mixture, to the byte.  The fast ones are not written yet, so c is what
-# you get if you say nothing.
+# Pictures, sound and states are the same in each mixture, to the byte.  c is what you get if you say nothing.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"

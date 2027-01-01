@@ -156,7 +156,7 @@ static void r(void)
 	nes.cpu.bus = simple_nes.cpu.bus = (uint8_t)roll(256);
 	same("4015", apu_read(clk), simple_apu_read(clk), clk);
 	clk++;
-	both_to(clk);
+	if (one_in(2)) both_to(clk);
 }
 
 enum { IDLE, MUSIC, WILD, LEVELS, SAMPLES_, EDGES, SHORT, STYLES };
@@ -200,6 +200,7 @@ static void sample_on(void)
 	w(0x15, 0x1f);
 }
 enum { LONGEST = 76000 };
+static bool is_long;				/* this life has many pictures: for what only counts up slowly */
 static void picture(unsigned style, int32_t length, bool quiet)
 {
 	clk = (int32_t)roll(4);
@@ -215,10 +216,12 @@ static void picture(unsigned style, int32_t length, bool quiet)
 		switch (style) {
 		case IDLE:
 			clk += 1 + (int32_t)roll((unsigned)length);
-			if (clk < length)
-				both_to(clk);
-			else
+			if (clk >= length)
 				clk = length;
+			else if (one_in(3))
+				r();
+			else
+				both_to(clk);
 			break;
 		case MUSIC: case SHORT:
 			clk += (int32_t)roll(one_in(2) ? 4000 : 15000);
@@ -257,22 +260,34 @@ static void picture(unsigned style, int32_t length, bool quiet)
 				simple_apu_to(clk);
 				if (simple_apu_dma_at() < at && one_in(2))
 					at = simple_apu_dma_at();
-				at += (int32_t)roll(9) - 5;
+				if (one_in(2)) at += (int32_t)roll(9) - 5;
 				if (at < clk) at = clk + (int32_t)roll(8000);
 				if (at >= length) { clk = length; break; }
 				dma_to(at);
 				if (clk < at) clk = at;
+				if (one_in(3)) r();
 				while (n-- && clk < length) {
 					if (one_in(4)) r();
 					else if (one_in(3)) note_on(MUSIC);
 					else if (one_in(3)) w(0x17, roll(4) << 6);
 					else if (one_in(3)) w(0x15, roll(32));
 					else if (one_in(3)) sample_on();
+					else if (one_in(3)) w(roll(4) * 4 + 3, 0x18 | roll(8));		/* a length of 2 */
 					else w(roll(4) * 4 + (one_in(2) ? 3 : 0), roll(256));
 				}
 			}
 			break;
 		}
+	}
+	if (clk > length)				/* nothing was done there yet */
+		clk = simple_nes.apu.now > length ? simple_nes.apu.now : length;
+	if (clk >= length && one_in(3)) {		/* beside the end: what is asked there works in the next picture */
+		static const uint8_t regs[] = { 0, 3, 6, 7, 0x0b, 0x0f, 0x10, 0x11, 0x15, 0x17, 0x17, 0x17 };
+
+		clk = length - 1 + (int32_t)roll(2);
+		if (clk < nes.apu.now || clk < simple_nes.apu.now) clk = simple_nes.apu.now;
+		if (one_in(2)) r();
+		else w(regs[roll(sizeof(regs))], roll(256));
 	}
 	dma_to(length > clk ? length : clk);
 	if (clk < length) clk = length;
@@ -290,7 +305,7 @@ static void picture(unsigned style, int32_t length, bool quiet)
 		same_state(clk);
 		same("a state that fits", apu_fits(&nes.apu), 1, clk);
 		saved++;
-		if (one_in(4))
+		if (one_in(is_long ? 60 : 4))		/* loading makes all times anew: so in a long life seldom */
 			apu_loaded();
 	}
 	same_seen(0);
@@ -399,7 +414,6 @@ static void begin(unsigned region, unsigned odd)
 static void one_case(uint32_t seed)
 {
 	static const int32_t lengths_[3] = { 29780, 33247, 35464 };
-	bool is_long;
 	unsigned style, n;
 
 	dice = case_dice = seed;
@@ -410,7 +424,7 @@ static void one_case(uint32_t seed)
 	while (n-- && !wrong) {
 		style = is_long && !one_in(4) ? IDLE : roll(STYLES);
 		doing = styles[style];
-		picture(style, one_in(is_long ? 30 : 6) ? 1 + (int32_t)roll(one_in(2) ? 60 : one_in(4) ? 55000 : 30000) :
+		picture(style, one_in(40) ? 38000 + (int32_t)roll(30000) : one_in(is_long ? 30 : 6) ? 1 + (int32_t)roll(one_in(2) ? 60 : one_in(4) ? 55000 : 30000) :
 			lengths_[nes.region] + (int32_t)roll(3), one_in(8));
 		if (one_in(is_long ? 30 : 8)) {
 			apu_reset();

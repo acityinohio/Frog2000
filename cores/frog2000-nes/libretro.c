@@ -20,7 +20,7 @@
 #include "pads.h"
 
 #define STATE_MAGIC 0x534e5246u		/* "FRNS" */
-#define STATE_VERSION 1u		/* one more whenever nes_t changes: also "abi" in build.sh */
+#define STATE_VERSION 2u		/* one more whenever nes_t changes: also "abi" in build.sh */
 #define FILE_MOST 0x1000000u		/* no board in facts/cartridges.md has more */
 enum { WIDTH = 256, LINES = 224, FIRST = 8 };
 

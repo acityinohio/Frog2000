@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  *
- * sound_mips.h: what sound_fast.c and sound_mips.S both have to know: the places in struct ears (E_) and apu_t (A_), and
- * some numbers.  sound_fast.c checks all of them.
+ * sound_mips.h: what sound_mips.S has to know of sound_fast.c: the places in struct ears (E_) and apu_t (A_), and some
+ * numbers.  Made by sound_mips.py; sound_fast.c checks all of it.
  */
 #define E_AT			0
 #define E_END			20
@@ -78,7 +78,6 @@
 #define E_PULSE_CURVE		372
 #define E_OTHER_CURVE		436
 #define E_ONES			564
-
 #define A_NOW			24
 #define A_PERIOD		36
 #define A_STEP			40
@@ -96,7 +95,6 @@
 #define A_DMC_WHEN		100
 #define A_DMC_UNTIL		104
 #define A_ODD			-444
-
 #define E_LONG			32
 #define E_FULL_WINDOWS		64
 #define E_SOUND_MOST		1400
@@ -105,15 +103,15 @@
 #define E_LEVEL_NOISE		603
 #define E_LEVEL_TRIANGLE	897
 #define E_NOISE_RUNS_TO		16
+#define E_TRIANGLE_RUNS_TO	27
 #define E_LOUD			462
 #define E_FADE			7215
 #define E_BASS			287
 #define E_SPLIT_PULSES		1
 #define E_NOISE_RUNS		2
 #define E_TRIANGLE_RUNS		4
-#define E_TRIANGLE_RUNS_TO	27
 #define E_BYTE			24
 #define E_QUARTER		1
 #define E_HALF			2
 #define E_END_OF_TURN		8
-#define E_NEVER			0x3fffffff
+#define E_NEVER			1073741823

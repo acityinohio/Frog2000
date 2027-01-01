@@ -54,7 +54,7 @@
 #pragma GCC optimize ("Os")		/* what is in here is seldom or short: fewer lines of the cache win */
 #include <stddef.h>
 #include "apu.c"
-#ifdef SOUND_ASM
+#if defined(SOUND_ASM) && !defined(PLACES)
 #include "sound_mips.h"
 #endif
 
@@ -73,7 +73,7 @@ struct early {
 	uint32_t *end, *full;			/* the next place in the list, and its last one */
 	int32_t flag;				/* when the frame counter sets its interrupt: apu_irq_at() */
 	int32_t clear;				/* when 4015, which was read, takes it away; NEVER: it was not */
-	int32_t take;				/* when the output unit takes a byte, if there is one */
+	int32_t take;				/* when the output unit takes the byte that waits; only right if there is one */
 	int32_t bit;				/* a step of the output unit, */
 	uint16_t period;			/* from there to the next one, */
 	uint8_t bits;				/* and dmc_bits before it */
@@ -150,8 +150,13 @@ static struct ears {
 	int16_t v[ROOM];			/* the buffer */
 } h;
 
-#ifdef SOUND_ASM
-#define PLACE(name, n) _Static_assert(offsetof(struct ears, name) == (n), "sound_mips.h is wrong")
+#ifdef SOUND_ASM			/* what assembly knows from sound_mips.h.  sound_mips.py writes it: with PLACES it gets these numbers */
+#ifdef PLACES
+#define SAME(name, what) const int name = (int)(what)
+#else
+#define SAME(name, what) _Static_assert((name) == (int)(what), "sound_mips.h is wrong: see sound_mips.py")
+#endif
+#define PLACE(what, name) SAME(name, offsetof(struct ears, what))
 PLACE(at, E_AT); PLACE(end, E_END); PLACE(last, E_LAST); PLACE(level, E_LEVEL); PLACE(sum, E_SUM);
 PLACE(pulses, E_PULSES); PLACE(pulse_sum, E_PULSE_SUM); PLACE(flags, E_FLAGS); PLACE(clocks, E_CLOCKS);
 PLACE(rest, E_REST); PLACE(share, E_SHARE); PLACE(gone, E_GONE); PLACE(out, E_OUT); PLACE(limit, E_LIMIT);
@@ -159,33 +164,33 @@ PLACE(rate, E_RATE); PLACE(most, E_MOST); PLACE(lesser, E_LESSER); PLACE(over, E
 PLACE(jump, E_JUMP); PLACE(wait, E_WAIT); PLACE(both, E_BOTH); PLACE(span, E_SPAN); PLACE(triangle, E_TRIANGLE);
 PLACE(slope, E_SLOPE); PLACE(noise, E_NOISE); PLACE(noise_weight, E_NOISE_WEIGHT); PLACE(tap, E_TAP);
 PLACE(stepped, E_STEPPED); PLACE(shift, E_SHIFT); PLACE(bits, E_BITS); PLACE(silent, E_SILENT); PLACE(full, E_FULL);
-PLACE(buffer, E_BUFFER); PLACE(volume, E_VOLUME); PLACE(less, E_LESS); PLACE(done, E_DONE);
-PLACE(filter, E_FILTER); PLACE(later, E_LATER); PLACE(from, E_FROM); PLACE(to, E_TO);
-PLACE(apu, E_APU); PLACE(list, E_LIST); PLACE(turn, E_TURN); PLACE(turns, E_TURNS); PLACE(lengths, E_LENGTHS);
-PLACE(era, E_ERA); PLACE(due, E_DUE); PLACE(period, E_PERIOD); PLACE(key, E_KEY); PLACE(mixed, E_MIXED);
-PLACE(over_c, E_OVER_C); PLACE(rare, E_RARE); PLACE(tell, E_TELL); PLACE(sounds, E_SOUNDS); PLACE(first, E_FIRST);
-PLACE(even, E_EVEN); PLACE(start, E_START); PLACE(before, E_BEFORE);
-PLACE(old, E_OLD); PLACE(heard, E_HEARD); PLACE(dry, E_DRY); PLACE(noise_log, E_NOISE_LOG);
-PLACE(noise_clocks, E_NOISE_CLOCKS);
-PLACE(e.next, E_NEXT); PLACE(e.flag, E_EARLY_FLAG); PLACE(e.clear, E_CLEAR); PLACE(e.take, E_TAKE); PLACE(e.bit, E_BIT);
-PLACE(e.list, E_THE_LIST); PLACE(e.end, E_LIST_END); PLACE(e.frame_right, E_RIGHT);
-PLACE(pulse_curve, E_PULSE_CURVE); PLACE(other_curve, E_OTHER_CURVE); PLACE(ones, E_ONES);
+PLACE(buffer, E_BUFFER); PLACE(volume, E_VOLUME); PLACE(less, E_LESS); PLACE(done, E_DONE); PLACE(filter, E_FILTER);
+PLACE(later, E_LATER); PLACE(from, E_FROM); PLACE(to, E_TO); PLACE(apu, E_APU); PLACE(list, E_LIST);
+PLACE(turn, E_TURN); PLACE(turns, E_TURNS); PLACE(lengths, E_LENGTHS); PLACE(era, E_ERA); PLACE(due, E_DUE);
+PLACE(period, E_PERIOD); PLACE(key, E_KEY); PLACE(mixed, E_MIXED); PLACE(over_c, E_OVER_C); PLACE(rare, E_RARE);
+PLACE(tell, E_TELL); PLACE(sounds, E_SOUNDS); PLACE(first, E_FIRST); PLACE(even, E_EVEN); PLACE(start, E_START);
+PLACE(before, E_BEFORE); PLACE(old, E_OLD); PLACE(heard, E_HEARD); PLACE(dry, E_DRY); PLACE(noise_log, E_NOISE_LOG);
+PLACE(noise_clocks, E_NOISE_CLOCKS); PLACE(e.next, E_NEXT); PLACE(e.flag, E_EARLY_FLAG); PLACE(e.clear, E_CLEAR);
+PLACE(e.take, E_TAKE); PLACE(e.bit, E_BIT); PLACE(e.list, E_THE_LIST); PLACE(e.end, E_LIST_END);
+PLACE(e.frame_right, E_RIGHT); PLACE(pulse_curve, E_PULSE_CURVE); PLACE(other_curve, E_OTHER_CURVE);
+PLACE(ones, E_ONES);
 #undef PLACE
-#define PLACE(name, n) _Static_assert(offsetof(apu_t, name) == (n), "sound_mips.h is wrong")
+#define PLACE(what, name) SAME(name, offsetof(apu_t, what))
 PLACE(now, A_NOW); PLACE(period, A_PERIOD); PLACE(step, A_STEP); PLACE(length, A_LENGTH); PLACE(volume, A_VOLUME);
 PLACE(divider, A_DIVIDER); PLACE(start, A_START); PLACE(sweep, A_SWEEP); PLACE(sweep_new, A_SWEEP_NEW);
 PLACE(seq_from, A_SEQ_FROM); PLACE(seq_step, A_SEQ_STEP); PLACE(seq_mode, A_SEQ_MODE); PLACE(seq_reset, A_SEQ_RESET);
 PLACE(seq_again, A_SEQ_AGAIN); PLACE(dmc_when, A_DMC_WHEN); PLACE(dmc_until, A_DMC_UNTIL);
 #undef PLACE
-_Static_assert(offsetof(struct ears, e.ahead_right) == E_RIGHT + 1 && E_RIGHT % 2 == 0, "one sh for both");
-_Static_assert((int)offsetof(nes_t, cpu.odd) - (int)offsetof(nes_t, apu) == A_ODD, "sound_mips.h is wrong");
-_Static_assert(E_LONG == LONG && E_CLOCK == WINDOWS && E_LEVEL_SAMPLES == LEVEL_SAMPLES &&
-	       E_LEVEL_NOISE == LEVEL_NOISE && E_LEVEL_TRIANGLE == LEVEL_TRIANGLE && E_NOISE_RUNS_TO == NOISE_RUNS_TO &&
-	       E_LOUD == LOUD && E_FADE == FADE && E_BASS == BASS && E_SPLIT_PULSES == SPLIT_PULSES &&
-	       E_NOISE_RUNS == NOISE_RUNS && E_TRIANGLE_RUNS == TRIANGLE_RUNS &&
-	       E_TRIANGLE_RUNS_TO == TRIANGLE_RUNS_TO && E_FULL_WINDOWS == FULL && E_SOUND_MOST == SOUND_MOST &&
-	       E_BYTE == BYTE && E_QUARTER == QUARTER && E_HALF == HALF && E_END_OF_TURN == END && E_NEVER == NEVER,
-	       "sound_mips.h is wrong");
+SAME(A_ODD, (int)offsetof(nes_t, cpu.odd) - (int)offsetof(nes_t, apu));
+SAME(E_LONG, LONG); SAME(E_FULL_WINDOWS, FULL); SAME(E_SOUND_MOST, SOUND_MOST); SAME(E_CLOCK, WINDOWS);
+SAME(E_LEVEL_SAMPLES, LEVEL_SAMPLES); SAME(E_LEVEL_NOISE, LEVEL_NOISE); SAME(E_LEVEL_TRIANGLE, LEVEL_TRIANGLE);
+SAME(E_NOISE_RUNS_TO, NOISE_RUNS_TO); SAME(E_TRIANGLE_RUNS_TO, TRIANGLE_RUNS_TO); SAME(E_LOUD, LOUD);
+SAME(E_FADE, FADE); SAME(E_BASS, BASS); SAME(E_SPLIT_PULSES, SPLIT_PULSES); SAME(E_NOISE_RUNS, NOISE_RUNS);
+SAME(E_TRIANGLE_RUNS, TRIANGLE_RUNS); SAME(E_BYTE, BYTE); SAME(E_QUARTER, QUARTER); SAME(E_HALF, HALF);
+SAME(E_END_OF_TURN, END); SAME(E_NEVER, NEVER);
+_Static_assert(offsetof(struct ears, e.ahead_right) == offsetof(struct ears, e.frame_right) + 1 &&
+	       offsetof(struct ears, e.frame_right) % 2 == 0, "assembly has one sh for both");
+#undef SAME
 #endif
 static uint16_t sums[64];			/* of the first levels of a triangle */
 static uint8_t levels[64];
@@ -308,7 +313,6 @@ static void take(void)
 		want(2, later(n + 1, a->dmc_until));
 	else if (a->dmc_until == n + 2 && nes.region != PAL)
 		want(3, n + 1);
-	h.e.take += 8 * h.e.period;
 }
 
 static void bits_to(int32_t clock)		/* bit: the first step not before this clock */
@@ -376,17 +380,18 @@ static OFTEN bool note(unsigned reg, uint8_t v, int32_t clock)	/* the answer: th
 	return to == h.e.full;
 }
 
-static SELDOM void noticed(unsigned reg, uint8_t v, int32_t clock)	/* 4010 and up, or the list is full */
+static SELDOM void noticed(unsigned reg, uint8_t v, int32_t clock)	/* 4010 and up */
 {
 	bool last;
 
-	if (h.e.end > h.e.full)
+	if (reg != 0x11)
+		apu_to(clock + 1);		/* before it is in the list: flag_from() takes all that is there */
+	if (note(reg, v, clock))
 		no_more_room(clock + 1);
-	if (reg < 0x10 || reg == 0x11)
+	if (reg == 0x11)
 		return;
 	if (reg < 0x14)
 		h.e.reg[reg] = v;
-	apu_to(clock + 1);
 	switch (reg) {
 	case 0x10:
 		if (!(v & 0x80))
@@ -416,8 +421,10 @@ static SELDOM void noticed(unsigned reg, uint8_t v, int32_t clock)	/* 4010 and u
 
 void apu_write(unsigned reg, uint8_t v, int32_t clock)
 {
-	if (note(reg, v, clock) || reg > 0x0f)
+	if (reg > 0x0f)
 		noticed(reg, v, clock);
+	else if (note(reg, v, clock))
+		no_more_room(clock + 1);
 }
 
 void apu_dmc_byte(uint8_t v, int32_t clock)
