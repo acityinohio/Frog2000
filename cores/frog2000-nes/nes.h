@@ -268,6 +268,13 @@ int32_t ppu_clock_of(int32_t dot);		/* the clock of the last access that comes b
 						 * takes a whole number of clocks away, and on PAL no whole number of dots belongs
 						 * to it.  cart_look() may also be called with a dot a little behind nes.clk */
 void ppu_loaded(void);				/* a state was loaded: what is outside of nes has to be made anew */
+/* For a fast processor, behind ppu_to() or an access: what will happen if nobody touches anything? */
+int32_t ppu_nmi_at(int32_t from);		/* the line of its interrupt becomes active in this clock, not before from: ppu_nmi() */
+int32_t ppu_over_at(void);			/* the first clock c for which ppu_to(c) ends the picture */
+int32_t ppu_irq_at(void);			/* boards with WATCH_...: the interrupt of the cartridge becomes active in this clock;
+						 * 0: this version cannot say */
+int32_t ppu_flags_at(int32_t clock);		/* 2002 was read in this clock.  Until when would every read give the same bits 5-7? */
+void ppu_sprites(const uint8_t *from, int32_t clock);	/* 256 writes to 2004, in this clock and each second one behind it */
 /* a program in a state that cannot be: for states from files that are damaged */
 bool ppu_fits(const ppu_t *p);
 

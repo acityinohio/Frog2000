@@ -32,7 +32,9 @@
 #include <string.h>
 #include "nes.h"
 
-nes_t nes;
+#ifndef CPU_ASM
+nes_t nes;				/* in the fast version it stands behind the maps of the assembly: cpu_mips.h */
+#endif
 void (*nes_trace)(void);
 
 /* ---------------------------------------------------------------- the two kinds of clocks */
@@ -48,11 +50,25 @@ static inline bool is_get(int32_t clock)
 /* Which clock lines of the ports are low: in this clock, in the one before.  Bit 0: 4016, bit 1: 4017.  A line that
  * stays low from one clock to the next is one pulse for the pad: it gives the same bit again.  It is not part of the
  * state: a picture begins with both lines high, whatever the last instruction did */
-static uint8_t pads_low, pads_were_low;
 static uint8_t pad_bit[2];			/* what each pad gave at the beginning of its pulse */
+#ifdef CPU_ASM					/* cpu_mips.h does the same seldom, and wants to know what each access changed */
+static uint8_t pad_read(unsigned port, int32_t clock);
+static void pads_strobe(uint8_t v, int32_t clock);
+static void touched(uint16_t a, uint16_t held, bool write, int32_t clock);
+static void plan_apu(int32_t clock);
+#else
+static inline void touched(uint16_t a, uint16_t held, bool write, int32_t clock) { (void)a, (void)held, (void)write, (void)clock; }
+static inline void plan_apu(int32_t clock) { (void)clock; }
+static uint8_t pads_low, pads_were_low;
 
-static uint8_t pad_read(unsigned port)
+static void pads_strobe(uint8_t v, int32_t clock)
 {
+	(void)clock;
+	nes.cpu.strobe = v;
+}
+static uint8_t pad_read(unsigned port, int32_t clock)
+{
+	(void)clock;
 	if (!(pads_were_low >> port & 1)) {
 		if (nes.cpu.strobe_line) {
 			pad_bit[port] = nes.cpu.pressed[port] & 1;		/* 17.3: always A, and nothing moves */
@@ -77,6 +93,7 @@ static inline void pads_end_of_clock(int32_t clock)
 		memcpy(nes.cpu.shift, nes.cpu.pressed, 2);
 	nes.cpu.strobe_line = nes.cpu.strobe;
 }
+#endif
 
 /* ---------------------------------------------------------------- one access, without its clock (facts 15, 16) */
 
@@ -109,10 +126,12 @@ static uint8_t read_at(uint16_t a, uint16_t held, unsigned who, int32_t clock)
 			break;
 		case 0x16:
 		case 0x17:
-			inside = v = (uint8_t)((v & 0xe0) | pad_read(a & 1));	/* 17.6 */
+			inside = v = (uint8_t)((v & 0xe0) | pad_read(a & 1, clock));	/* 17.6 */
 			break;
 		}
 	nes.cpu.bus = v;
+	if (a >= 0x2000)
+		touched(a, held, false, clock);
 	if (who == BY_SAMPLES)
 		return outside;						/* 19.11 */
 	nes.cpu.inner = inside;
@@ -137,10 +156,12 @@ static void write_at(uint16_t a, uint8_t v, int32_t clock)
 		nes.cpu.sprite_page = v;				/* 11.5: the last one counts */
 		nes.cpu.sprite_dma = 1;
 	} else if (a == 0x4016) {
-		nes.cpu.strobe = v & 1;
+		pads_strobe(v & 1, clock);
 	} else if (a < 0x4018) {
 		apu_write(a & 0x1f, v, clock);
 	}
+	if (a >= 0x2000)
+		touched(a, a, true, clock);
 }
 
 /* ---------------------------------------------------------------- the DMA units (facts 10 to 14) */
@@ -181,6 +202,7 @@ static void dma(uint16_t a)
 		}
 		if (get && clock >= samples + 2) {
 			apu_dmc_byte(read_at(0x8000 | nes.apu.dmc_at, a, BY_SAMPLES, clock), clock);
+			plan_apu(clock);
 			samples = NEVER;				/* if it wants another one at once: from the beginning */
 		} else if (get && sprites < 512 && clock > first) {
 			byte = read_at((uint16_t)(nes.cpu.sprite_page << 8 | sprites / 2), a, BY_SPRITES, clock);
@@ -195,6 +217,24 @@ static void dma(uint16_t a)
 	}
 }
 
+/* The picture is over, and every part is there already.  Nobody can know what is on the buses now if the next byte of
+ * the program comes from memory: so nothing is */
+static void picture_over(void)
+{
+	int32_t clocks = nes.clk;
+
+	if (is_memory(nes.cpu.pc))
+		nes.cpu.bus = nes.cpu.inner = 0;
+	ppu_rebase(clocks);
+	apu_rebase(clocks);
+	cart_rebase(clocks);
+	nes.cpu.odd = (nes.cpu.odd + clocks) & 1;
+	nes.clk = 0;
+}
+
+#ifdef CPU_ASM
+#include "cpu_mips.h"
+#else
 /* ---------------------------------------------------------------- clock by clock: what a fast version replaces */
 
 static bool nmi_level;				/* the line in the last clock; made again when a picture begins */
@@ -238,8 +278,6 @@ void bus_write(uint16_t a, uint8_t v)
 
 void nes_frame(void)
 {
-	int32_t clocks;
-
 	pads_low = pads_were_low = 0;
 	nmi_level = ppu_nmi(nes.clk - 1);
 	while (!nes.ppu.over) {
@@ -247,13 +285,10 @@ void nes_frame(void)
 			nes_trace();
 		cpu_step();
 	}
-	clocks = nes.clk;			/* every part is there already: end_of_clock() */
-	ppu_rebase(clocks);
-	apu_rebase(clocks);
-	cart_rebase(clocks);
-	nes.cpu.odd = (nes.cpu.odd + clocks) & 1;
-	nes.clk = 0;
+	picture_over();
 }
+static void cpu_ready(void) { }
+#endif
 
 /* ---------------------------------------------------------------- power, reset, states */
 
@@ -269,6 +304,7 @@ void nes_power(void)
 	cart_maps();
 	ppu_power();
 	apu_power();
+	cpu_ready();
 }
 
 void nes_reset(void)
@@ -284,6 +320,7 @@ void nes_loaded(void)
 {
 	cart_maps();
 	ppu_loaded();
+	cpu_ready();
 }
 
 bool nes_fits(const nes_t *n)

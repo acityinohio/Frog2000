@@ -748,3 +748,53 @@ bool ppu_fits(const ppu_t *p)
 		!(p->shown & ~RENDERING) && !(p->address & 0xc000) && p->attr < 4 && p->attr_next < 4 && p->looking < 2 &&
 		p->left < 4 && p->found_at < 32 && p->found_full < 2 && p->found_zero < 2 && p->zero < 2 && p->left_out < 2;
 }
+
+/* ---------------------------------------------------------------- for a fast processor: when will something happen? */
+
+/* How many dots will be done when line 240 begins again, if rendering stays as it is */
+static int32_t dots_until_over(void)
+{
+	const ppu_t *p = &nes.ppu;
+	int32_t dots = p->dots + (240 - p->line) * 341 - p->dot;
+	bool shown = (p->shown_in ? p->mask : p->shown) & RENDERING;
+
+	if (p->line < 240)
+		return dots;
+	return dots + (last_line() + 1) * 341 - (nes.region == NTSC && p->odd && shown);	/* 5.4 */
+}
+static int32_t clock_behind(int32_t dot)	/* the first clock whose access comes behind so many dots */
+{
+	int32_t c = ppu_clock_of(dot);
+
+	return dot_of(c) == dot ? c : c + 1;
+}
+
+int32_t ppu_nmi_at(int32_t from)
+{
+	const ppu_t *p = &nes.ppu;
+	int32_t last = ppu_clock_of(p->dots - 1);			/* p->nmi knows the clocks until then */
+	bool on = (p->flags & p->ctrl) >> 7;
+
+	for (int32_t c = from; c <= last; c++)
+		if ((p->nmi >> (last - c) & 3) == 1)
+			return c;
+	if (on)
+		return p->nmi & 1 ? NEVER : last + 1;
+	if (!(p->ctrl & 0x80) || p->line < 240 || p->line > flag_line() || (p->line == flag_line() && (p->dot > 1 || p->no_flag)))
+		return NEVER;
+	return clock_behind(p->dots + (flag_line() - p->line) * 341 + 1 - p->dot);
+}
+
+int32_t ppu_over_at(void)
+{
+	return nes.ppu.over ? 0 : clock_behind(dots_until_over());
+}
+
+int32_t ppu_flags_at(int32_t clock) { return clock + 1; }		/* nobody knows */
+int32_t ppu_irq_at(void) { return 0; }
+
+void ppu_sprites(const uint8_t *from, int32_t clock)
+{
+	for (unsigned i = 0; i < 256; i++)
+		ppu_write(4, from[i], clock + 2 * (int32_t)i);
+}
