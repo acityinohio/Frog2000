@@ -352,7 +352,7 @@
 	.ent	sound_run
 sound_run:
 sound_code:
-	addiu	$29, $29, -40
+	addiu	$29, $29, -48
 	sw	$16, 0($29)
 	sw	$17, 4($29)
 	sw	$18, 8($29)
@@ -363,6 +363,7 @@ sound_code:
 	sw	$23, 28($29)
 	sw	$30, 32($29)
 	sw	$31, 36($29)
+	sw	$28, 40($29)			/* C counts on it: layout/near.py */
 	lw	P1, PHASE(W)
 	lw	P2, PHASE+4(W)
 	lw	P3, PHASE+8(W)
@@ -443,8 +444,9 @@ sound_end:
 	lw	$23, 28($29)
 	lw	$30, 32($29)
 	lw	$31, 36($29)
+	lw	$28, 40($29)
 	jr	$31
-	addiu	$29, $29, 40
+	addiu	$29, $29, 48
 
 /* nothing but the envelopes */
 .Lskip:	move	TO, END
