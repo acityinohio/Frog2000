@@ -1709,6 +1709,10 @@ static void find_words(void)
 		s_side_turn(&line_at);
 		exists[op] = c->pc != 0x300;
 	}
+	/* the simple one has drawn meanwhile.  A picture that is over before it has begun draws nothing */
+	md_width = s_md_width;
+	md_lines = s_md_lines;
+	memcpy(md_picture, s_md_picture, sizeof(md_picture));
 }
 /* a loop, or some, from a random moment on.  Everything but the clock and the picture chip is new for each case */
 static int test_loops(unsigned n, uint64_t seed)
