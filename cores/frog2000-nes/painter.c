@@ -57,7 +57,7 @@ typedef union { ring_t all; uint32_t half[2]; } half_ring_t;
  * for each of 256 lines, and those that begin 256 lines further share it */
 enum { K_TILES, K_CELLS, K_PLAIN };		/* K_PLAIN: one colour, attr[0] */
 typedef struct {
-	uint32_t picture;		/* when it was looked at last */
+	uint32_t picture;		/* when it was looked at last; 0: it is not there any more */
 	uint32_t how;			/* bits 24-31 look, 16-23 banks, 0-15 state of the patterns in RAM.  K_PLAIN: the colour */
 	uint32_t shape;			/* SHAPE(), bits 16-19 and 20-23: the rows of the tiles from .. to - 1 are there.  The line to which
 					 * the strip belongs shows the first one of them */
@@ -122,9 +122,10 @@ static struct {
 	uint32_t shift;			/* dot 0 of the screen is this dot of group 0 */
 	uint32_t row0, column0;		/* line 0 and group 0 in the endless picture */
 	uint32_t picture;		/* the number of this one */
-	uint32_t newest;		/* the last kept_t.since of this picture */
 	uint32_t valid;			/* strips with this picture or a later one in them are still as they say.  NONE: no strip */
+	uint32_t kept_n;		/* runs of the last picture, those that are in kept[] from `runs' on */
 	uint32_t spoiled, call;
+	bool settled;			/* settle() was there in this picture */
 	int dx, dy, groups;		/* how the window moved since the last picture, in dots, lines and groups */
 	uint32_t compare_until;		/* in the pictures up to this one the maps have to be compared */
 	bool compare;
@@ -570,11 +571,18 @@ static APART ring_t how_changed(const strip_t *s)
 	return d.all;
 }
 
-static APART void fill8(uint16_t *to, uint32_t c, unsigned rows)	/* the first 8 dots, which do not show the background */
+/* the first 8 dots, which do not show the background */
+static APART void fill8(uint16_t *to, uint32_t two, unsigned rows)
 {
-	for (; rows; rows--, to += PITCH)
-		for (unsigned x = 0; x < 8; x++)
-			to[x] = (uint16_t)c;
+	unsigned odd = (uintptr_t)to >> 1 & 1;
+
+	for (; rows; rows--, to += PITCH) {
+		word_t *w = (word_t *)(to + odd);
+
+		to[0] = (uint16_t)two;
+		w[0] = w[1] = w[2] = two;
+		*(any_t *)(to + 6) = (any_t){ two };
+	}
 }
 
 static APART ring_t places(unsigned from, unsigned n)			/* n of them, 0 to 33 */
@@ -588,10 +596,24 @@ static APART ring_t places(unsigned from, unsigned n)			/* n of them, 0 to 33 */
 	return g.all;
 }
 
+/* the strip of a line of the endless picture.  Those that follow each other on the screen lie together in memory */
+static inline strip_t *strip_at(unsigned line) { return &strips[(line & 7) << 5 | (line >> 3 & 31)]; }
+
+/* n lines of the endless picture are drawn by somebody else: the strips that had a part of them are gone */
+static APART void gone(unsigned line, unsigned n)
+{
+	for (unsigned i = line - 7; i != line + n; i++) {
+		strip_t *s = strip_at(i);
+
+		if ((int)(i + (s->shape >> 20 & 15) - (s->shape >> 16 & 15) - line) > 0)	/* behind its last line */
+			s->picture = 0;
+	}
+}
+
 /* the lines line to line + n - 1 show the rows from y on of tiles.  row: as in compare() */
 static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 {
-	unsigned top = line - y, end = y + n, slot, place;
+	unsigned top = line - y, end = y + n, at, place;
 	uint32_t shape;
 	ring_t d = 0, g;
 	bool fresh;
@@ -601,15 +623,15 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 		y = 0;					/* what is above and below of the screen is nobody's */
 	if (RARE(line + n == SHOWN_END))
 		end = 8;
-	slot = P.row0 + top + y;
-	place = (slot >> 2 & 0xc0) | row;
-	slot = (slot & 7) << 5 | (slot >> 3 & 31);
-	s = &strips[slot];
+	at = P.row0 + top + y;
+	place = (at >> 2 & 0xc0) | row;
+	s = strip_at(at);
 
 	shape = R.shape | y << 16 | end << 20;
 	fresh = s->picture < R.valid || (s->shape ^ shape) & 0xfffff || (s->shape >> 20 & 15) < end || (s->place ^ place) & 0xc0;
 	g = R.news;
 	if (RARE(fresh)) {
+		gone(at, end - y);
 		g = R.groups;
 		s->over.all = 0;
 	}
@@ -619,7 +641,7 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 		else if (R.new_tiles)
 			d = compare(s, row, R.new_first, R.new_tiles);
 	} else if (R.kind == K_CELLS) {
-		d = compare_cells(cells_then[slot]);
+		d = compare_cells(cells_then[s - strips]);
 	}
 	if (RARE(s->how != R.how)) {
 		if (!fresh)
@@ -639,7 +661,7 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 		g |= s->over.all & R.groups;		/* the background where sprites were */
 		s->over.all = 0;
 		if (R.set) {
-			((any_t *)(strip_of + line))->w = ((any_t *)(strip_of + line + 4))->w = slot * 0x01010101u;
+			((any_t *)(strip_of + line))->w = ((any_t *)(strip_of + line + 4))->w = (uint32_t)(s - strips) * 0x01010101u;
 			lines_set(R.sprites->lines, line, (1u << n) - 1);
 			R.sprites->used = 1;
 		}
@@ -654,7 +676,7 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 		job.from = y;
 		job.rows = end - y;
 		if (RARE(R.kind != K_TILES))
-			job.cells = R.kind == K_CELLS ? cells_then[slot] : NULL;
+			job.cells = R.kind == K_CELLS ? cells_then[s - strips] : NULL;
 		if (RARE(R.kind == K_PLAIN))
 			fill_groups(&job);
 		else if (RARE(R.shift))
@@ -662,7 +684,7 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 		else
 			paint_groups(&job);
 		if (RARE(R.clip) && g & R.edge)
-			fill8(to + P.shift, R.colour, end - y);
+			fill8(to + P.shift, job.colour, end - y);
 	}
 	s->picture = P.picture;
 	s->shape = shape;
@@ -1088,9 +1110,9 @@ static void follow(void)
 			most = n;
 			fine = x & 7;
 		}
-		while (old < P.runs && (kept[old & 255].key >> 8 & 255) <= (unsigned)(r->first + r->end) >> 1)
+		while (old < P.runs && (kept[old].key >> 8 & 255) <= (unsigned)(r->first + r->end) >> 1)
 			old++;
-		k = &kept[old & 255];
+		k = &kept[old];
 		if (old >= P.runs || k->picture != P.picture || k->key >> 16 >= SHAPE(K_PLAIN, 0, 0, 0) >> 8)
 			continue;
 		dx = (int)((x - k->x + 256) & 511) - 256;
@@ -1127,12 +1149,30 @@ static void follow(void)
 
 /* ---------------------------------------------------------------- all of it */
 
-/* Is this run what it was in the last picture, and did it move as the window did?  Then its strips are where they were.  The answer:
- * nothing else has changed, too */
-static inline bool steady(const run_t *r)
+static inline unsigned first_of(uint32_t key) { return (key & 255) < SHOWN_FIRST ? SHOWN_FIRST : key & 255; }
+static inline unsigned end_of(uint32_t key) { return (key >> 8 & 255) > SHOWN_END ? SHOWN_END : key >> 8 & 255; }
+
+/* The strips of steady runs are not looked at.  Now the runs are others: for each strip that was to be seen in the last picture a note
+ * that it was */
+static FAR void settle(void)
 {
-	kept_t *k = &kept[P.runs++ & 255];
-	unsigned x = x_of(r), y = y_of(r);
+	P.settled = true;
+	for (const kept_t *k = &kept[P.runs]; k < &kept[P.kept_n]; k++) {
+		unsigned line = first_of(k->key), end = end_of(k->key), y = (k->y + line - (k->key & 255)) & 7, at = P.row0 - (unsigned)P.dy;
+
+		if (k->picture != P.picture - 1 || k->since == k->picture)
+			continue;
+		for (; line < end; line += 8 - y, y = 0)
+			strip_at(at + line - (line == SHOWN_FIRST ? y : 0))->picture = P.picture - 1;
+	}
+}
+
+/* Is this run what it was in the last picture, and did it move as the window did?  Then its strips are where they were.  The answer:
+ * nothing else has changed, too.  y: that of its first line */
+static inline bool steady(const run_t *r, unsigned y)
+{
+	kept_t *k = &kept[P.runs];
+	unsigned x = x_of(r);
 	uint32_t key = r->first | r->end << 8 | (R.shape >> 8) << 16, since = P.picture;
 	bool still;
 
@@ -1141,9 +1181,9 @@ static inline bool steady(const run_t *r)
 		since = k->since;
 		if (R.valid != NONE)
 			R.valid = since;
+	} else if (!P.settled) {
+		settle();
 	}
-	if (P.newest < since)
-		P.newest = since;
 	still = k->how == R.how && k->set == R.set && since != P.picture && R.valid != NONE;
 	k->picture = P.picture;
 	k->since = since;
@@ -1152,6 +1192,7 @@ static inline bool steady(const run_t *r)
 	k->x = (uint16_t)x;
 	k->y = (uint16_t)y;
 	k->set = R.set;
+	P.runs += P.runs < 255;
 	return still;
 }
 
@@ -1159,8 +1200,10 @@ static FAR void draw_lines(const run_t *r)			/* lines that are no strips */
 {
 	unsigned line = r->first;
 
-	P.runs++;
-	P.newest = P.picture;
+	if (!P.settled)
+		settle();
+	P.runs += P.runs < 255;
+	gone(P.row0 + line, r->end - line);
 	if (r->kind == RUN_DRAWN && !r->from && !r->to) {
 		for (; line < r->end; line++)
 			if (line >= SHOWN_FIRST && line < SHOWN_END)
@@ -1174,7 +1217,7 @@ static FAR void draw_lines(const run_t *r)			/* lines that are no strips */
 
 static void draw_run(const run_t *r)
 {
-	const kept_t *then = &kept[P.runs & 255];	/* this run in the last picture, if it has as many before it */
+	const kept_t *then = &kept[P.runs];	/* this run in the last picture, if it has as many before it */
 	unsigned line = r->first, end = r->end, y, row = 0;
 	look_t *l = NULL;
 	bool all;
@@ -1250,7 +1293,7 @@ static void draw_run(const run_t *r)
 	R.to[1] = 8 * (32 - (int)R.column);
 	R.groups = places(R.column, GROUPS);
 	R.news = R.new_tiles = 0;
-	all = !steady(r) || P.compare || R.kind == K_CELLS || R.always || (R.clip && P.dx);
+	all = !steady(r, R.kind == K_PLAIN ? (P.row0 + r->first) & 7 : y_of(r)) || P.compare || R.kind == K_CELLS || R.always || (R.clip && P.dx);
 	if (RARE(P.groups)) {
 		unsigned n = (unsigned)(P.groups < 0 ? -P.groups : P.groups) & 31, from = R.column + (P.groups > 0 ? GROUPS - n : 0);
 
@@ -1288,13 +1331,14 @@ void painter_draw(void)
 	}
 	P.call++;
 	if (first < P.next_line) {		/* another picture */
-		P.valid = P.spoiled == P.picture ? NONE : P.newest;
+		P.valid = P.spoiled == P.picture ? NONE : P.picture;
 		follow();
 		dx = P.dx;
 		dy = P.dy;
 		nes_shown = P.line0 + SHOWN_FIRST * PITCH + P.shift;
-		P.newest = 0;
+		P.kept_n = P.runs;
 		P.runs = 0;
+		P.settled = false;
 		P.picture++;
 		if (lines_maps_written)
 			P.compare_until = P.picture;
