@@ -179,7 +179,7 @@ int main(int n, char **v)
 		}
 		fclose(f);
 		memcpy(&md, copy, k);
-		cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
+		md_loaded();
 		free(copy);
 	}
 	if (wav)
@@ -204,7 +204,7 @@ int main(int n, char **v)
 				return 1;
 			}
 			memcpy(&md, copy, k);
-			cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
+			md_loaded();
 			free(copy);
 		}
 		for (unsigned k = 0; k < outs; k++)

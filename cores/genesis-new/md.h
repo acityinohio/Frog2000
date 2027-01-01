@@ -222,6 +222,7 @@ void md_reset(void);				/* the button, or for the Game Gear power on */
 void md_frame(void);				/* until the last line of the picture is drawn: md.vdp.frame_done */
 extern uint8_t md_fine;				/* an aid for tests, 0 as it comes: see the head of this file */
 int md_fits(const void *state);			/* may these bytes be copied to md? */
+void md_loaded(void);				/* they were: what is outside of it has to be made anew */
 extern void (*md_trace)(void);			/* called before each instruction of the first processor, if set */
 extern void (*md_trace_z80)(void);
 
@@ -242,7 +243,7 @@ unsigned vdp_level(void);			/* the interrupt for the 68000: 0, 4, 6 */
 void vdp_taken(unsigned level);
 uint32_t vdp_stop(void);			/* for a fast version: when the 68000 can next notice something */
 uint32_t vdp_same(unsigned bits);		/* behind vdp_read() of the status: until when these bits stay */
-void vdp_loaded(void);				/* after a state was loaded */
+void vdp_loaded(void);				/* after a state was loaded: only md_loaded() calls it, and tests */
 /* vdp_stop(), behind vdp_to(md.clock), is the next clock at which the 68000 or the Z80 can notice something without
  * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they
  * have to, and the frame interrupt is among those clocks, so z80_to() does not need it before.  (An access of an

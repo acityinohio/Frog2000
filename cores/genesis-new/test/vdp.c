@@ -1722,6 +1722,14 @@ static void programs(unsigned many)
 	md.vdp.next -= 1 << 26;
 	vdp_loaded();
 	check("a line of now", md.clock - md.vdp.line_at <= 1 << 24, 1);
+	/* in the middle of a picture the last one can have had another width */
+	for (unsigned way = 0; way < 2; way++) {
+		begin(NTSC, way ? H40 : H32, ON);
+		go(100, 0);
+		md_width = way ? 256 : 320;
+		vdp_loaded();
+		check("the width of this picture", md_width, way ? 320 : 256);
+	}
 	/* clocks for which the 68000 would wait half a minute; a line that is not in the picture */
 	for (unsigned way = 0; way < 2; way++) {
 		uint32_t t;

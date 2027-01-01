@@ -18,7 +18,7 @@
 /* ---------------------------------------------------------------- the stand-ins */
 
 enum { CART_W = 1, CART_PORT, VDP_R, VDP_W, TAKEN, PSG_W, FM_W, FM_R, FM_POWER, CART_POWER, VDP_POWER, SOUND_POWER,
-	SMS };
+	SMS, LOADED, LOADED4 };
 typedef struct { int what; uint32_t a, v; uint32_t clock, z80; } call_t;
 #define CALLS 4096
 static call_t call[CALLS];
@@ -106,8 +106,11 @@ void vdp_write(unsigned port, uint16_t v)
 	if (port == 4 && vdp_dma) {
 		bus_taken(md.clock, md.clock + vdp_dma);
 		md.clock += vdp_dma;
+		vdp_to(md.clock);
 	}
 }
+void vdp_loaded(void) { note(LOADED, 0, 0); }
+void vdp4_loaded(void) { note(LOADED4, 0, 0); }
 unsigned vdp_level(void) { return flag6 && md.vdp.reg[1] & 0x20 ? 6 : flag4 && md.vdp.reg[0] & 0x10 ? 4 : 0; }
 void vdp_taken(unsigned level)
 {
@@ -673,6 +676,41 @@ static void z80_side(void)
 	t = md.z80_clock;
 	(void)z80_read(0x8000, 3);
 	check("no DMA of a time that is not any more", md.z80_clock - t, 95);
+	/* the Z80 begins one itself when it is brought up at the end of the picture.  That one is not over then */
+	start();
+	cart.plain = 0xa00000;
+	P(0x60fe);
+	Z(0x32, 0x04, 0x7f, 0x18, 0xfe);						/* ld (7f04),a; jr to itself */
+	{
+		static md_t before, state;
+		uint32_t rest;
+
+		memcpy(&before, &md, sizeof md);
+		vdp_dma = 3000;
+		md_frame();
+		memcpy(&state, &md, sizeof md);
+		rest = md.bus_end - md.z80_clock;
+		check("a DMA of the Z80 at the end", rest > 1000 && rest <= 3000, 1);
+		(void)z80_read(0x8000, 3);
+		check("it waits for it", md.z80_clock - state.z80_clock, rest + 95);
+		vdp_dma = 0;
+		md_frame();
+		memcpy(&md, &state, sizeof md);
+		md_loaded();
+		(void)z80_read(0x8000, 3);
+		check("behind a loaded state, too", md.z80_clock - state.z80_clock, rest + 95);
+		memcpy(&md, &before, sizeof md);
+		md_loaded();
+		md.z80_clock = t = state.z80_clock + 10;
+		(void)z80_read(0x8000, 3);
+		check("but not behind one from before it", md.z80_clock - t, 95);
+		/* it lasts until behind the next picture: that one is still to be drawn */
+		memcpy(&md, &before, sizeof md);
+		md_loaded();
+		vdp_dma = 300 * MCLK_LINE;
+		md_frame();
+		check("the next picture is not over", md.vdp.frame_done, 0);
+	}
 	group("the Z80's own view");
 }
 
@@ -1438,7 +1476,13 @@ static void fits(void)
 	md.z80_clock = md.clock + 0x40000000;
 	cart.machine = MASTER_SYSTEM;			/* it has no second processor, and its clock stands at 0 */
 	check("the clock of the Z80 beside a 68000 does not matter there", md_fits(&md), 1);
+	calls = 0;
+	md_loaded();
+	check("the small picture chip is told of a state", only().what == LOADED4, 1);
 	cart.machine = GENESIS;
+	calls = 0;
+	md_loaded();
+	check("the large one, too", only().what == LOADED, 1);
 	group("states");
 }
 

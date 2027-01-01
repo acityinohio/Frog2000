@@ -255,3 +255,4 @@ try same-status-into-the-last-line vdp.c 's/y < now.last ? now.last - y : 1u)/y 
 try same-status-for-one-line-only vdp.c 's/y < now.lines ? now.lines - y : y < now.last/y < now.lines ? 1u : y < now.last/'
 try same-status-from-the-line-before vdp.c '/^SMALL uint32_t vdp_same/,/^}/s/if (at >= MCLK_LINE) {/if (0) {/'
 try same-status-of-other-bits vdp.c 's/if (bits \& ~0x8cu)/if (0)/'
+try state-with-the-width-of-the-last-picture vdp.c '/^RARE void vdp_loaded/,/^}/s/^\t\tmd_width = .*/\t\t;/'

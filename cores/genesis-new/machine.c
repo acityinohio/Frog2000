@@ -105,8 +105,7 @@ static void picture_write(unsigned a, uint16_t v, unsigned lanes, uint32_t now)
 
 /* ---------------------------------------------------------------- the Z80 */
 
-/* When DMA has the bus of the 68000, since the Z80 was brought up last.  Before a state is taken the Z80 is brought up,
- * so this is not in it */
+/* When DMA has the bus of the 68000, since the Z80 was brought up last.  Not in a state: see dma_left() */
 static struct { uint32_t from, to; } dma[DMAS];
 static unsigned dmas;
 static void dma_over(void);
@@ -220,6 +219,15 @@ static __attribute__((noinline)) void dma_over(void)
 {
 	if (dmas && md_past(md.z80_clock, dma[dmas - 1].to))
 		dmas = 0;
+	z80_tell();
+}
+/* Between two pictures only one can be left that the Z80 is not behind: one that it has begun itself when it was brought
+ * up at the end of the picture.  It waits until its end, which is in md, so behind a loaded state it is the same */
+static __attribute__((noinline)) void dma_left(void)
+{
+	dmas = !md_past(md.z80_clock, md.bus_end);
+	dma[0].from = md.z80_clock;
+	dma[0].to = md.bus_end;
 	z80_tell();
 }
 
@@ -518,10 +526,10 @@ void genesis_frame(void)
 	do
 		genesis_turn(&line_at);
 	while (!md.vdp.frame_done);
-	md.vdp.frame_done = 0;
 	z80_to(md.clock);
-	if (dmas)				/* an older state may be loaded now, for which they would lie ahead */
-		dma_over();
+	md.vdp.frame_done = 0;			/* now: the Z80 can have done DMA for longer than another picture */
+	if (dmas)
+		dma_left();
 	sound_to(md.clock);
 	PICTURE(painter_finish());
 	/* what the Z80 took from the 68000 (3.16), a part for each line of the next picture */
@@ -541,51 +549,64 @@ void md_frame(void) { cart.machine == GENESIS ? genesis_frame() : sms_frame(); }
 /* is clock a within a second of clock b? */
 static int near(uint32_t a, uint32_t b) { return a - b + SECOND < 2u * SECOND; }
 
+/* n bytes of a state.  It may lie anywhere, and the whole of it is too large for the stack */
+static __attribute__((noinline)) uint32_t of_state(const uint8_t *from, size_t n)
+{
+	uint32_t v = 0;
+
+	memcpy(&v, from, n);			/* the lower bytes come first */
+	return v;
+}
+
 /* May these bytes be copied to md?  Whatever is an index into memory or a table, and does not get its bounds where it
  * is used, is looked at here, and the clocks that somebody would run up to for minutes.  The bytes may lie at any
  * address and end where md.sram begins. */
 int md_fits(const void *state)
 {
-#define TAKE(field) __typeof__(md.field) field; memcpy(&field, from + offsetof(md_t, field), sizeof(field))
-	const uint8_t *from = state;
-	TAKE(clock);
-	TAKE(z80_clock);
-	TAKE(sound_clock);
-	TAKE(psg_clock);
-	TAKE(bus_end);
-	TAKE(z80_bank);
-	TAKE(vdp);
-	TAKE(psg);
-	TAKE(fm);
-#undef TAKE
+#define HAS(field) of_state((const uint8_t *)state + offsetof(md_t, field), sizeof(md.field))
+	const uint32_t clock = HAS(clock), sound_clock = HAS(sound_clock);
 
-	if (z80_bank > 0x1ff)			/* more than 24 bits of address */
+	if (HAS(z80_bank) > 0x1ff)		/* more than 24 bits of address */
 		return 0;
-	if (vdp.line >= 313 || vdp.lines > LINES_MOST || vdp.fifo_at > 3 || vdp.fifo_n > 4)
+	if (HAS(vdp.line) >= 313 || HAS(vdp.lines) > LINES_MOST || HAS(vdp.fifo_at) > 3 || HAS(vdp.fifo_n) > 4)
 		return 0;
-	if (psg.chosen > 7 || psg.volume[0] > 15 || psg.volume[1] > 15 || psg.volume[2] > 15 || psg.volume[3] > 15)
+	if (HAS(psg.chosen) > 7)
 		return 0;
-	/* sound.c calculates with them, and could run over */
-	if (psg.now < 0 || psg.now > 0xffff || psg.steady < -(1 << 28) || psg.steady > 1 << 28)
+	for (unsigned i = 0; i < 4; i++)
+		if (HAS(psg.volume[i]) > 15)
+			return 0;
+	/* sound.c calculates with them, and could run over.  Both have a sign */
+	if (HAS(psg.now) > 0xffff || HAS(psg.steady) + (1u << 28) > 1u << 29)
 		return 0;
 	/* fm.c: pitch and lfo_step lead into its tables, state to the register with the speed */
 	for (unsigned i = 0; i < 6; i++) {
-		if (fm.channel[i].pitch > 0x3fff)
+		if (HAS(fm.channel[i].pitch) > 0x3fff)
 			return 0;
 		for (unsigned k = 0; k < 4; k++)
-			if (fm.channel[i].op[k].state > FM_RELEASE || fm.channel[i].op[k].level > 0x3ff)
+			if (HAS(fm.channel[i].op[k].state) > FM_RELEASE || HAS(fm.channel[i].op[k].level) > 0x3ff)
 				return 0;
 	}
 	for (unsigned i = 0; i < 3; i++)
-		if (fm.pitch3[i] > 0x3fff)
+		if (HAS(fm.pitch3[i]) > 0x3fff)
 			return 0;
-	if (fm.lfo_step > 127 || fm.address > 0x1ff)
+	if (HAS(fm.lfo_step) > 127 || HAS(fm.address) > 0x1ff)
 		return 0;
 	/* sound_fast.c: it divides by the turns of the timers */
-	if (fm.a > 0x3ff || fm.b > 0xff)
+	if (HAS(fm.a) > 0x3ff || HAS(fm.b) > 0xff)
 		return 0;
-	if (cart.machine == GENESIS && !(near(z80_clock, clock) && near(bus_end, clock)))
+	if (cart.machine == GENESIS && !(near(HAS(z80_clock), clock) && near(HAS(bus_end), clock)))
 		return 0;
 	/* sound.c: the PSG is less than a step ahead of the sound */
-	return near(sound_clock, clock) && psg_clock - sound_clock < MCLK_PSG && near(vdp.line_at, clock);
+	return near(sound_clock, clock) && HAS(psg_clock) - sound_clock < MCLK_PSG && near(HAS(vdp.line_at), clock);
+#undef HAS
+}
+
+void md_loaded(void)
+{
+	if (cart.machine == GENESIS) {
+		dma_left();
+		vdp_loaded();
+	} else {
+		vdp4_loaded();
+	}
 }

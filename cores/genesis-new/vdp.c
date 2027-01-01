@@ -1289,6 +1289,8 @@ RARE void vdp_power(void)
 	memset(md.vram, 0, sizeof(md.vram));
 	v->line_at = v->busy = v->ahead_at = v->switched_at = md.clock;
 	v->lines = 224;
+	for (unsigned i = 0; i < 4; i++)
+		v->fifo[i].places = 1;			/* as vdp_loaded() leaves them */
 	follow();
 	plan(LEFT_EDGE, left_edge(0));			/* of line 0 */
 }
@@ -1310,6 +1312,8 @@ RARE void vdp_loaded(void)
 		v->event = LINE;
 	if (v->event == LINE)
 		v->next = v->line_at + MCLK_LINE;
+	if (v->line && v->line < v->lines)		/* in the middle of a picture, whose first line said it */
+		md_width = (uint16_t)(256 + 64 * wide());
 	v->hint = !!v->hint, v->vint = !!v->vint, v->field = !!v->field;
 	v->over = !!v->over, v->hit = !!v->hit, v->half = !!v->half;
 	v->fifo_at &= 3;

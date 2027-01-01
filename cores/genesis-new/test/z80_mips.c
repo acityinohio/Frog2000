@@ -145,6 +145,8 @@ void vdp_write(unsigned port, uint16_t v)
 }
 unsigned vdp_level(void) { return 0; }
 void vdp_taken(unsigned level) { (void)level; }
+void vdp_loaded(void) {}
+void vdp4_loaded(void) {}
 void sms_power(void) {}
 void sms_reset(void) {}
 void sms_frame(void) {}

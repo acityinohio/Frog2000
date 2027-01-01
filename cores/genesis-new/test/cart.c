@@ -1458,13 +1458,12 @@ uint8_t md_blind;
 int16_t md_sound[SOUND_MOST][2];
 unsigned md_sounds;
 static int damaged;			/* what md_fits() says */
-static unsigned loaded_md, loaded_small, resets;
+static unsigned loaded, resets;
 
 void md_power(void) { memset(&md, 0, offsetof(md_t, sram)); cart_power(); }
 void md_reset(void) { resets++; }
 int md_fits(const void *state) { (void)state; return !damaged; }
-void vdp_loaded(void) { loaded_md++; }
-void vdp4_loaded(void) { loaded_small++; }
+void md_loaded(void) { loaded++; }
 /* counts, and shows all codes: red in line 0, green in line 1, blue in line 2.  Below them anything */
 void md_frame(void)
 {
@@ -1647,11 +1646,11 @@ static void interface(void)
 	md.sram[7] = 0x78;
 	md.sram[0x4000] = 0x79;				/* behind the memory of this cartridge */
 	md_sounds = 5;
-	loaded_md = loaded_small = 0;
+	loaded = 0;
 	check(retro_unserialize(state, n), "its own state is refused");
 	is("as it was", md.ram[5] << 8 | md.sram[7], 0x77);
 	is("nothing behind the save memory", md.sram[0x4000], 0x79);
-	is("the picture chip is told", loaded_md * 10 + loaded_small, 10);
+	is("the machine is told", loaded, 1);
 	is("no old sound", md_sounds, 0);
 	md.ram[5] = 0x4321;
 	refuses("too short", state, n - 1);
