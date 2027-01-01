@@ -127,7 +127,7 @@ fitted on. They can differ for a program that misses mostly in the data cache: f
 QuickNES the older costs give 1.9 and 2.9 ms for the same frames. Nobody has measured
 that core on a console yet. For frog2000-snes the console took 0.87 of the time that
 the second form gives, in the mean of 15 played scenes, and 0.51 to 1.28 in single
-ones [DEV + MODEL].
+ones [DEV + MODEL]. frog2000-genesis was never measured on a console. <!-- NUMBERS: the same for frog2000-genesis, when a console has run it -->
 
 A frame at 60 Hz has 15.3 million cycles. What follows:
 
@@ -135,7 +135,8 @@ A frame at 60 Hz has 15.3 million cycles. What follows:
   emulated Super NES frame is larger than the cache, so *where* functions
   stand decides more than how many instructions they have. That is why the
   Super NES core has a trained order for its pieces of code
-  (`cores/frog2000-snes/layout/places.txt`), and why the finished player is checked
+  (`cores/frog2000-snes/layout/places.txt`), the Genesis core one for code and data
+  (`cores/frog2000-genesis/layout/places.txt`), and why the finished players are checked
   for it (`test/layout-gate.sh`).
 - Uncached device registers are slow and are not in the model. Hot paths
   read as few as possible.

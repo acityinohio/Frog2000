@@ -34,8 +34,8 @@ I bought three Data Frog SF2000s for my kids two years ago, assuming they’d wo
    checked against the console where not.
 3. **The same picture and sound.** A change that makes an emulator faster must give
    every frame the same pixels and the same sound as before. Tests compare them with
-   the original emulators, and our own Super NES emulator with a simple version of
-   itself that is easier to check. (The few wanted differences are listed
+   the original emulators, and our own two emulators with a simple version of
+   themselves that is easier to check. (The few wanted differences are listed
    [below](#emulators).)
 4. **Saves that are safe at any moment.** The console has a plain power switch and
    people use it. A cut must never damage a save.
@@ -134,6 +134,22 @@ How to read this:
 - The stock firmware uses an older version of Snes9x. We never benchmarked it, so there is no
   number for it here.
 
+**Genesis, Master System and Game Gear** now have an emulator of our own, too
+([frog2000-genesis](cores/frog2000-genesis/README.md)). Before, it was PicoDrive with our changes.
+<!-- NUMBERS: put a table measured on a console here, as for the Super NES, and take the word "computed" away -->
+**No console has run it yet.** These numbers are computed by the model of the console, not
+measured: milliseconds for one picture of the emulator alone, in 81 scenes of play from 40 games,
+60 pictures of each.
+
+| Genesis, Master System, Game Gear, by the model | PicoDrive | Now |
+|---|--:|--:|
+| Mean of all scenes | 8.3 | 3.3 |
+| Slowest scene | 11.9 | 5.5 |
+| Slowest single picture | 16.0 | 7.9 |
+
+For our Super NES emulator the console needed 0.87 of what this model says in the mean, and 0.51 to
+1.28 in single scenes.
+
 ## Emulators
 
 | System | Emulator | Files | Where to put them |
@@ -143,15 +159,15 @@ How to read this:
 | Game Boy Advance | gpSP multicore | `.gba` | `/rom/gba` |
 | NES | QuickNES | `.nes` | `/rom/nes` |
 | Super NES | [our own](cores/frog2000-snes/README.md) | `.sfc` `.smc` | `/rom/snes` |
-| Genesis / Mega Drive | PicoDrive | `.gen` `.md` `.bin` `.smd` | `/rom/genesis` |
-| Master System | PicoDrive | `.sms` | `/rom/sms` |
-| Game Gear | PicoDrive | `.gg` `.sms` | `/rom/gg` |
+| Genesis / Mega Drive | [our own](cores/frog2000-genesis/README.md) | `.gen` `.md` `.bin` `.smd` | `/rom/genesis` |
+| Master System | the same | `.sms` | `/rom/sms` |
+| Game Gear | the same | `.gg` `.sms` | `/rom/gg` |
 | PC Engine / TurboGrafx-16 | Beetle PCE Fast | `.pce` | `/rom/pce` |
 
 `.zip` works everywhere, `.7z` and `.rar` do not. No BIOS file is needed.
 
 The wanted differences from the original emulators: sound is made in mono for Game
-Boy, Genesis, Master System and Game Gear and at 32 kHz for the NES, because the console has one
+Boy and at 32 kHz for the NES, because the console has one
 speaker; gpSP starts without its splash screen, keeps its sound clock running
 when a game is silent and plays sampled sound at its full level, and with it Super Mario
 Advance runs, which stops in the original.
@@ -164,6 +180,14 @@ the chips Super FX, SA-1, DSP-1, Cx4, OBC1, S-RTC, S-DD1 and SPC7110. Nobody has
 four with a game yet; seven games have them. Games with the chips DSP-2, DSP-3, DSP-4,
 ST010, ST011 or ST018 do not start: Dungeon Master, SD Gundam GX, Top Gear 3000, F1 ROC II and
 two games of shogi.
+
+The emulator for Genesis, Master System and Game Gear has no original either and is written in the
+same way. It was compared with PicoDrive, which played these games before. Two kinds of Genesis games do not start, and the menu says "Could not load this game": Virtua Racing, which has a
+processor of its own in the cartridge, and games for the add-on 32X, like its After Burner. Games
+on CD never ran here. Games that know the pad with six buttons, like Street Fighter II, get one:
+L, X and R are its X, Y and Z, and Y, B and A are A, B and C as in every Genesis game. Master System games play without the extra FM sound that
+only Japanese consoles had, and that was so before. What else is left out is in
+[facts/machine.md](cores/frog2000-genesis/facts/machine.md#what-the-core-leaves-out).
 
 ## Installing
 
@@ -221,18 +245,18 @@ or bad.
 
 - The heaviest scenes of a few Super NES games, like Star Fox, and of some GBA games can still
   drop frames. The game and its sound go on; up to two pictures in a row are left out.
-- The Super NES emulator is new. **It cannot load Super NES save states from release 1.0 and before:**
-  the slot shows as empty, and the old file stays until you save there. What the
-  games save by themselves works as before.
+- The emulators for Super NES and for Genesis, Master System and Game Gear are new. **They cannot load
+  save states that the emulators before them made,** which release 1.0 had for all four systems: the slot shows as empty, and the old file
+  stays until you save there. What the games save by themselves works as before.
+- The one for Genesis, Master System and Game Gear has not run on a console yet, only on computers and in
+  the simulated console. Its sound is somewhat louder than before, on Master System and Game Gear the most.
 - Once a Super NES game stayed on the menu's "Loading" page until the console was switched off.
   Then the same game started. That was one of about 140 starts on a console; 100 of them were a
   test that starts games one after the other, and none of those stopped. We do not know the
   cause ([issue 164](../../issues/164)).
 - European games that run at 50 Hz use the plain screen mode: 49 pictures a second,
   with the tear.
-- Master System and Game Gear are new. Game Gear has been played on one console: the sound
-  works, and in the one game that was logged the console kept full speed. Master System has
-  been tested on a computer only. Light guns, paddles and the 3D glasses do not work, and a
+- On Master System and Game Gear light guns, paddles and the 3D glasses do not work, and a
   few Game Gear baseball games cannot keep their own saves; save states work.
 - PC Engine is new too. Two games have been played on a console and ran well. The one
   that was logged, a shooter, kept full speed for three minutes: 8 of 10,919 frames were
@@ -287,8 +311,9 @@ What made the difference, in order:
   between two equal halves.
 - **Power cuts.** The simulated console is switched off at every moment of a save,
   and then the card is checked.
-- **An emulator of our own for the Super NES,** made for this processor. First came a
-  simple version that is easy to check, then a fast one that must give the same.
+- **Emulators of our own,** made for this processor: first for the Super NES, then for Genesis,
+  Master System and Game Gear. Each began as a
+  simple version that is easy to check, then came a fast one that must give the same.
 
 Frog2000 was built with AI coding agents, directed by its owner, who tested each
 round on real hardware. [AGENTS.md](AGENTS.md) has what an agent (or a person in
@@ -310,13 +335,14 @@ what we learned about the console, [docs/testing.md](docs/testing.md) how it is 
 
 ## Licences
 
-Our own code, the Super NES emulator too, is under the [MIT licence](LICENSE). The other
-emulators, Linux and the libraries keep their own; [THIRD_PARTY.md](THIRD_PARTY.md) has the list.
+Our own code, with the emulators for Super NES and for Genesis, Master System and Game Gear, is under the
+[MIT licence](LICENSE). The other emulators, Linux and the libraries keep their own;
+[THIRD_PARTY.md](THIRD_PARTY.md) has the list.
 
-**A Frog2000 card may not be sold, and neither may a console with one in it.**
-The licence of PicoDrive, which plays Genesis, Master System and Game Gear, allows only
-non-commercial use. Whoever gives a card away must also offer its complete source code;
-`tools/source-bundle.sh` makes the archive.
+**Whoever passes a card on must also offer its complete source code:** the GPL asks for it.
+`tools/source-bundle.sh` makes the archive. **An older card may not be sold, and neither may a console with one in it,**
+if `frog2000-picodrive` or `frog2000-snes9x2005` is in its folder `/system/cores`, as in release 1.0: the licences of PicoDrive and Snes9x
+allow only non-commercial use. Nothing on a card that is built from here now has such a licence, as far as we know.
 
 ## Thanks
 
@@ -324,13 +350,16 @@ non-commercial use. Whoever gives a card away must also offer its complete sourc
   [frontend](https://github.com/axgdev/frog2k-linux-frontend), from which our player
   began, its toolchain and its QEMU board.
 - The authors of **Gambatte**, **gpSP** and gpSP multicore, **QuickNES** (and Nes_Emu),
-  **PicoDrive**, and **Mednafen** with Beetle PCE Fast, and
+  and **Mednafen** with Beetle PCE Fast, and
   [libretro](https://www.libretro.com), whose versions of them we use.
-- The authors of **Snes9x** and Snes9x 2005, which played the Super NES games up to release 1.0. Our own
-  emulator is still compared with it.
+- The authors of **Snes9x** and Snes9x 2005 and of **PicoDrive**, which played the games of Super NES and
+  of Genesis, Master System and Game Gear on the first cards. Our own
+  emulators are still compared with them.
 - Everybody who wrote down how the Super NES works or made tests for it: Fullsnes, the Super Famicom Development
   Wiki, SnesLab, SingleStepTests and PeterLemon. The
-  [README of the emulator](cores/frog2000-snes/README.md#sources) has the list.
+  [README of the emulator](cores/frog2000-snes/README.md#sources) has the list. And the same for Genesis, Master System and
+  Game Gear: Plutiedev, SMS Power, SpritesMind, SingleStepTests and many more, named at the top of each sheet in
+  [cores/frog2000-genesis/facts](cores/frog2000-genesis/facts/machine.md).
 - **No-Intro** and the libretro database for the game titles, and libretro-thumbnails
   for the pictures the art pack tool fetches.
 - **Linux**, **uClibc-ng**, **GCC** and **QEMU**.

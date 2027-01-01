@@ -16,14 +16,14 @@ SF2000 community for what is known about the hardware.
 
 ## The short version
 
-- **Do not sell a Frog2000 card, or a console with one in it.** The emulator for
-  Mega Drive, Master System and Game Gear (PicoDrive) and several parts inside it may
-  not be sold or used commercially. This holds for the card as a whole.
 - Whoever passes on a built card must also pass on the complete source code
-  of what is on it: the GPL asks for it (kernel, Gambatte, QuickNES, gpSP, Beetle PCE Fast),
-  and so does PicoDrive's licence. `tools/source-bundle.sh` makes that archive;
-  put it next to the card in every release.
-- Our own code, the Super NES emulator too, is under the MIT licence
+  of what is on it: the GPL asks for it (kernel, Gambatte, QuickNES, gpSP, Beetle PCE Fast).
+  `tools/source-bundle.sh` makes that archive; put it next to the card in every release.
+- **Do not sell an older card that has `frog2000-picodrive` or `frog2000-snes9x2005` in `/system/cores`, or a
+  console with one in it.** Release 1.0 has both. PicoDrive and Snes9x may not be sold or used commercially.
+  They are not on a card that is built from this state of the repository, and we know of no other
+  part there whose licence forbids to sell it.
+- Our own code, with the emulators for Super NES and for Genesis, Master System and Game Gear, is under the MIT licence
   ([LICENSE](LICENSE)). Files that change or extend somebody else's work have the
   licence of that work, see below.
 - No games, no save states, no maker's firmware and no BIOS files of a maker are in
@@ -42,8 +42,7 @@ The licence texts are on the card in `/system/licenses`.
 | uClibc-ng 1.0.59 | frog-toolchain v1.3.2 | LGPL-2.1 | in every program |
 | libgcc, libstdc++ (GCC 16.2.0) | frog-toolchain v1.3.2 | GPL-3.0-or-later with the GCC Runtime Library Exception | in every program |
 | Super NES emulator, frog2000-snes | our own, `cores/frog2000-snes`, written from descriptions of the console | MIT | `frog2000-snes` |
-| PicoDrive | libretro/picodrive, patched | **PicoDrive licence: non-commercial, source of the whole program with every changed copy** | `frog2000-picodrive` |
-| Parts inside PicoDrive | see below | several, some of them non-commercial too | `frog2000-picodrive` |
+| Emulator for Genesis, Master System and Game Gear, frog2000-genesis | our own, `cores/frog2000-genesis`, written from descriptions of the consoles | MIT | `frog2000-genesis` |
 | Gambatte | libretro/gambatte-libretro, patched | GPL-2.0; the two resamplers inside it: MIT (blipper) and GPLv3 (cc_resampler) (5) | `frog2000-gambatte` |
 | QuickNES | libretro/QuickNES_Core, patched | GPL-2.0; Nes_Emu and nes_ntsc inside it LGPL-2.1-or-later; an old emu2413 with a notice of its own | `frog2000-quicknes` |
 | gpSP multicore | tzubertowski/gpsp_multicore, patched | GPL-2.0 | `frog2000-gpsp_multicore` |
@@ -80,9 +79,10 @@ upstream project; we did not add it.
 
 ### Parts inside PicoDrive
 
-The core is built with these parts of its own source tree. Texts that have to go
-with a program are on the card as `core-picodrive-*.txt` and
-`core-parts-NOTICES.txt`.
+PicoDrive is not on the card, only in the table at the end of this page. It is built with these
+parts of its own source tree. A card with benchmark programs (`tools/build-card.sh --dev`) can have
+frog2k's own build of it in `/bench/bin`; then the texts that have to go with a program
+are there as `core-picodrive-*.txt` and in `core-parts-NOTICES.txt`.
 
 | Part | Licence |
 |---|---|
@@ -118,16 +118,16 @@ The parts for CD games are linked in too, although Frog2000 does not play those.
 | Patches to the cores (`cores/*/patches`) and test patches | the licence of the core each belongs to |
 | `cores/*/gen` generators | MIT; what they write into a core has parts of the core and so its licence |
 | `cores/snes9x2005`: how to build and test Snes9x 2005 with our patches, the Super NES emulator up to release 1.0; `tools/fetch.sh` gets its source | its patches: Snes9x licence, non-commercial (2) |
-| `cores/genesis-new`, our own emulator for Genesis, Master System and Game Gear, not finished | MIT |
+| `cores/picodrive`: how to build and test PicoDrive with our patches, the emulator for Genesis, Master System and Game Gear before our own; `tools/fetch.sh` gets its source | its patches: PicoDrive licence, non-commercial, source of the whole program with every changed copy; parts inside it: see above |
 | Patches to QEMU's board and its user mode (`tools/qemu-*/*.patch`) | GPL-2.0-or-later |
 | `tools/plugins/allblocks.c`, `itrace.c` | GPL-2.0-or-later (from QEMU) |
-| `tools/pr-cost.c`, `cores/frog2000-snes/layout/lines.c`, `cores/frog2000-snes/step1/cost-by-function.c`, `cores/genesis-new/layout/trace.c`: our own programs for QEMU's plugin interface | GPL-2.0-or-later, as that interface |
+| `tools/pr-cost.c`, `cores/frog2000-snes/layout/lines.c`, `cores/frog2000-snes/step1/cost-by-function.c`, `cores/frog2000-genesis/layout/trace.c`: our own programs for QEMU's plugin interface | GPL-2.0-or-later, as that interface |
 | `bench/audiotest.c` | GPL-2.0 |
 | `tools/artpack/pictures.tsv` (names of games, from No-Intro) | CC BY-SA 4.0 |
 
 A file without a licence line is our own and under the MIT licence, except patches
 and generated core code: they follow the project they change. Our own emulators
-(`cores/frog2000-snes`, `cores/genesis-new`) are written without looking into the source of another
+(`cores/frog2000-snes`, `cores/frog2000-genesis`) are written without looking into the source of another
 emulator, so what their generators write is ours too.
 
 `tools/fetch.sh` downloads everything else. The free test programs it can get
