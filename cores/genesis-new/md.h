@@ -239,8 +239,9 @@ uint32_t vdp_same(unsigned bits);		/* behind vdp_read() of the status: until whe
 void vdp_loaded(void);				/* after a state was loaded */
 /* vdp_stop(), behind vdp_to(md.clock), is the next clock at which the 68000 or the Z80 can notice something without
  * asking.  Until then nobody has to call vdp_to(): vdp_read(), vdp_write() and vdp_taken() do it themselves if they have
- * to, and the frame interrupt is among those clocks, so z80_to() does not need it before.  Both answers, that and the
- * one of vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an
+ * to, and the frame interrupt is among those clocks, so z80_to() does not need it before.  (An access of an instruction
+ * that is over that clock already does: the Z80 has to find its interrupt.)  Both answers, that and the one of
+ * vdp_level(), stay until the clock has come, as long as vdp_news is 0; vdp_stop() sets it back.  When an
  * interrupt has come or the picture is over it is not 0 either, so behind a word that the 68000 waited for it is enough
  * to look there */
 extern uint8_t vdp_news;
@@ -249,7 +250,8 @@ extern uint8_t vdp_news;
  *   line_at, next, event and lines_left can be those of another line meanwhile, and md_lines is right with the last
  *   line;
  * - a register if a bit changes that is for the picture (vdp.c: counts), a colour, a word of VSRAM or a single word of
- *   VRAM if it becomes another one, words that come behind each other in one call, also those that stay the same;
+ *   VRAM if it becomes another one, words that come behind each other in one call, also those that stay the same.  A
+ *   word of VRAM is also told if only the chip's own copy of the sprites becomes another one with it (md.vdp.sat);
  * - painter_flags() if a line was drawn since the last time.  md.vdp.over and hit are only looked at behind it */
 
 /* the same chip in the small machines (vdp4.c); it uses the same block, md.vdp */

@@ -172,17 +172,18 @@ static void slow_wait(uint32_t clock)
 
 static void slow_byte(unsigned a, unsigned b)	/* 3.2; an even address is the upper half */
 {
-	uint16_t *to = &slow.vram[a >> 1];
+	uint16_t *to = &slow.vram[a >> 1], *copy = NULL;
 	const uint16_t mask = a & 1 ? 0xff : 0xff00, w = (uint16_t)(b << 8 | b);
 	const unsigned in = a - ((s->reg[5] & (slow_wide() ? 0x7eu : 0x7fu)) << 9);
 
-	if ((*to ^ w) & mask)
+	if (in < (slow_wide() ? 640 : 512) && !(in & 4))	/* 10.14 */
+		copy = &s->sat[in / 8][in / 2 % 2];
+	/* a fast painter wants to know of both: the copy can change although VRAM has the byte already */
+	if (((*to ^ w) & mask) || (copy && ((*copy ^ w) & mask)))
 		say(1, SOME_VRAM, a >> 1, 1);
 	*to = (uint16_t)((*to & ~mask) | (w & mask));
-	if (in < (slow_wide() ? 640 : 512) && !(in & 4)) {			/* 10.14 */
-		to = &s->sat[in / 8][in / 2 % 2];
-		*to = (uint16_t)((*to & ~mask) | (w & mask));
-	}
+	if (copy)
+		*copy = (uint16_t)((*copy & ~mask) | (w & mask));
 }
 static void slow_store(uint16_t w)
 {

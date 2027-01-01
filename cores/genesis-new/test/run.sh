@@ -38,6 +38,7 @@ for t in m68k z80 fm psg vdp machine cart sms sms-simple "picture 20000"; do
 	if "$OUT/test/$n" $a > "$OUT/test/$n.log" 2>&1; then echo "$n: $(tail -n 1 "$OUT/test/$n.log")"
 	else echo "$n: WRONG"; tail -n 20 "$OUT/test/$n.log"; bad=1; fi
 done
+sh "$HERE/test/vdp_painter.sh" || bad=1		# two parts together, if both are there
 
 lists() {	# TEST LABEL FILES...
 	t=$1 label=$2; shift 2

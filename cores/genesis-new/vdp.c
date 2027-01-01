@@ -374,20 +374,19 @@ static APART void sprites(unsigned a, const uint8_t *from, unsigned n)
 		}
 }
 
-/* A word, or with a mask a byte of it, goes to an address of VRAM (3.2) */
+/* A word, or with a mask a byte of it, goes to an address of VRAM (3.2).  The copy of the sprites can change although VRAM
+ * stays as it is: when the table has moved since the copy was made */
 static APART void vram_write(unsigned a, uint16_t w, uint16_t mask)
 {
 	unsigned in = a - table_at();
-	uint16_t *to = &md.vram[a >> 1];
+	uint16_t *to = &md.vram[a >> 1], *own = to;
 
-	w = (uint16_t)((*to & ~mask) | (w & mask));
-	if (*to != w) {
+	if (SELDOM(in < table_size()) && !(in & 4))
+		own = &v->sat[in >> 3][in >> 1 & 1];
+	if (((*to ^ w) | (*own ^ w)) & mask) {
 		PICTURE(painter_vram(a >> 1, 1));
-		*to = w;
-	}
-	if (SELDOM(in < table_size()) && !(in & 4)) {
-		to = &v->sat[in >> 3][in >> 1 & 1];
 		*to = (uint16_t)((*to & ~mask) | (w & mask));
+		*own = (uint16_t)((*own & ~mask) | (w & mask));
 	}
 }
 /* the two rare cases of a word for the data port: an odd address turns its bytes over (3.2) */
@@ -496,10 +495,10 @@ static void dma_done(unsigned n)
 typedef struct { uint32_t w[4]; } __attribute__((packed, aligned(2), may_alias)) loose_t;
 typedef struct { uint32_t w[4]; } __attribute__((may_alias)) tight_t;
 
-/* n words that lie behind each other */
+/* n words that lie behind each other, 1 at least */
 static APART void copy(uint16_t *to, const uint16_t *from, unsigned n)
 {
-	if ((uintptr_t)to & 2 && n) {
+	if ((uintptr_t)to & 2) {
 		*to++ = *from++;
 		n--;
 	}
@@ -529,14 +528,14 @@ static APART void copy(uint16_t *to, const uint16_t *from, unsigned n)
 		*to++ = *from++;
 }
 
-/* n words behind each other in our memory go to where the command says.  All pass through the queue, but only the last
- * four can be found there later */
+/* n words behind each other in our memory go to where the command says, and not over the end of VRAM.  All pass through
+ * the queue, but only the last four can be found there later */
 static SMALL void words_come(const uint16_t *words, unsigned n)
 {
 	vdp_t *const v = chip();
 	const unsigned a = v->addr, at = a >> 1, code = v->code & 15, i = v->fifo_at - 4u;
 
-	if (n < 4 || v->reg[15] != 2 || a & 1 || a + 2 * n > 0x10000 || !(code & 1) || code > VSRAM_WRITE) {
+	if (n < 4 || v->reg[15] != 2 || a & 1 || !(code & 1) || code > VSRAM_WRITE) {
 		while (n--)
 			store(*words++);
 		return;
@@ -559,8 +558,8 @@ static SMALL void words_come(const uint16_t *words, unsigned n)
 		for (unsigned k = 0; k < n; k++)
 			small_write(code, (at + k) & 63, words[k]);
 }
-/* The words of a DMA with these numbers arrive, from included, to not.  What lies behind each other in the program or
- * in the work memory is taken as a run */
+/* The words of a DMA with these numbers arrive, from included, to not.  What lies behind each other in the program, also
+ * in a bank of it, or in the work memory is taken as a run */
 static SMALL void dma_words(unsigned from, unsigned to)
 {
 	unsigned left = to - from, n;
@@ -568,7 +567,7 @@ static SMALL void dma_words(unsigned from, unsigned to)
 	for (from += v->reg[22] << 8 | v->reg[21]; left; left -= n, from += n) {
 		uint32_t in = from << 1 & 0x1ffff;		/* it stays in its 128 KB (14.15) */
 		uint32_t a = (v->reg[23] & 0x7fu) << 17 | in;
-		uint32_t most = 0x20000 - in;			/* bytes in one piece */
+		uint32_t most = 0x20000 - in, hole;		/* bytes in one piece */
 		const uint16_t *words;
 		uint16_t one;
 
@@ -579,6 +578,10 @@ static SMALL void dma_words(unsigned from, unsigned to)
 		} else if (a >= 0xe00000) {
 			words = &md.ram[(a & 0xffff) >> 1];
 			most = 0x10000 - (a & 0xffff);
+		} else if ((words = cart_piece(a, &hole)) && a != hole) {
+			words += (a & 0x7ffff) >> 1;
+			if (most > hole - a)			/* it can also lie before a: that is far then */
+				most = hole - a;
 		} else {
 			one = md_word(a);
 			words = &one;
@@ -964,11 +967,12 @@ void vdp_write(unsigned port, uint16_t w)
  * one before that has switched an interrupt on, it comes too late for this look: one more instruction runs (7.15) */
 unsigned vdp_level(void)
 {
-	unsigned on = switches();
+	vdp_t *const v = chip();
+	unsigned on = ((v->reg[1] & 0x20) | (v->reg[0] & 0x10)) & (v->vint << 5 | v->hint << 4);
 
-	if (!md_past(md.clock, v->switched_at))
+	if (on && !md_past(MD(v)->clock, v->switched_at))
 		on &= v->switches;
-	return v->vint && (on & 0x20) ? 6 : v->hint && (on & 0x10) ? 4 : 0;
+	return on & 0x20 ? 6 : on >> 2;
 }
 /* The chip takes away the one that it asks for at this moment, and that need not be the one that the 68000 has chosen:
  * if the frame interrupt came in between, it is lost, and the line interrupt is taken a second time (7.8, 7.11) */
@@ -1025,17 +1029,19 @@ static SMALL void scroll_before(unsigned at)
 	}
 }
 
-/* picture_line() for n lines from y on.  The horizontal scroll of a line lies behind scroll, in words, at 2 * (line &
- * entries) */
-static inline void picture_lines(unsigned y, unsigned n, const uint16_t *scroll, unsigned entries)
+/* picture_line() for n lines from y on, 1 at least.  The horizontal scroll of a line lies behind scroll, in words, at
+ * 2 * (line & entries).  All lines come from here: a fast painter only notes them, and what it does for each is in this
+ * loop then */
+static APART void picture_lines(unsigned y, unsigned n, const uint16_t *scroll, unsigned entries)
 {
-	for (; n; n--, y++) {
+	do {
 		const uint16_t *entry = &scroll[2 * (y & entries)];
+		const uint16_t a = entry[0], b = entry[1];
 
-		v->scroll[0] = entry[0];
-		v->scroll[1] = entry[1];
-		picture_line(y);
-	}
+		v->scroll[0] = a;
+		v->scroll[1] = b;
+		picture_line(y++);
+	} while (--n);
 }
 
 /* All the events in and around the lines of the picture up to a clock, and one is due at least.  A line of the picture
@@ -1111,12 +1117,11 @@ static SMALL void picture(uint32_t clock)
 		}
 		now.drawn = 1;
 		if (was == LEFT_EDGE)				/* its scroll is read already */
-			picture_line((unsigned)from++);
+			picture_lines((unsigned)from++, 1, v->scroll, 0);
 		if (from < to) {
-			if (v->reg[1] & 0x40)
-				picture_lines((unsigned)from, (unsigned)(to - from), scroll, entries);
-			else
-				picture_lines((unsigned)from, (unsigned)(to - from), v->scroll, 0);
+			const int read = v->reg[1] & 0x40;
+
+			picture_lines((unsigned)from, (unsigned)(to - from), read ? scroll : v->scroll, read ? entries : 0);
 		}
 	}
 	if (v->event == LEFT_EDGE && v->reg[1] & 0x40) {
@@ -1127,9 +1132,20 @@ static SMALL void picture(uint32_t clock)
 			scroll_before((unsigned)(scroll - md.vram));
 	}
 }
+/* does a word wait in the queue that is for the table of the horizontal scroll? */
+static SMALL int scroll_waits(void)
+{
+	const unsigned table = (v->reg[13] & 0x3fu) << 9;
+	unsigned n = v->fifo_n;
+
+	while (n && v->fifo[(v->fifo_at - n) & 3].at - table >= 512)
+		n--;
+	return n != 0;
+}
 /* All that happens up to a clock, and something does.  Lines without a picture have only their beginning, and below the
- * last of them comes the first one of the next picture.  While something waits in the queue it goes from one event to
- * the next */
+ * last of them comes the first one of the next picture.  The queue goes first, as far as nothing on the way looks at it:
+ * place() counts from the line that it finds.  What looks is the frame interrupt (the Z80 can come here), and the reading
+ * of the scroll if a word for its table waits: then it goes from one event to the next */
 static SMALL void go_on(uint32_t clock)
 {
 	vdp_t *const v = chip();
@@ -1140,20 +1156,20 @@ static SMALL void go_on(uint32_t clock)
 		int below = v->event == LINE && y - now.lines < now.below;
 
 		if (v->fifo_n) {
-			/* nobody looks when a line begins, but at its next event */
-			uint32_t look = v->event == LINE ? at + scroll_read(0) : at;
+			uint32_t look = at;
+			int by_steps = 0;
 
+			if (below)				/* the last line: another height counts from there on */
+				look += (now.last - 1 - y) * MCLK_LINE;
+			else if (v->event != FRAME && !(by_steps = scroll_waits()))
+				look = v->line_at + (y == now.last ? now.lines + 1u : now.lines - y) * MCLK_LINE +
+				       frame_interrupt(wide());
 			if (md_past(look, clock))
 				look = clock;
-			if ((int32_t)(look - v->fifo_next) >= (int32_t)gone(v->fifo_n)) {
-				v->fifo_n = 0;
-				v->fifo_next = 0;
-			} else {
-				if (md_past(at, v->fifo_next))
-					queue_to(at);
-				if (v->fifo_n)
-					to = !below ? at : md_past(v->fifo_next, clock) ? clock : v->fifo_next;
-			}
+			if (md_past(look, v->fifo_next))
+				queue_to(look);
+			if (by_steps && v->fifo_n)
+				to = at;
 		}
 		if (!below) {
 			picture(to);
@@ -1162,7 +1178,7 @@ static SMALL void go_on(uint32_t clock)
 		do {
 			y++;
 			at += MCLK_LINE;
-		} while (y < now.last && md_past(to, at));
+		} while (y < now.last && md_past(clock, at));
 		v->line = (uint16_t)y;
 		v->line_at = at - MCLK_LINE;
 		v->next = at;
@@ -1291,7 +1307,7 @@ RARE void vdp_loaded(void)
 		v->line_at = md.clock;
 		plan(LEFT_EDGE, left_edge(wide()));
 	}
-	if ((v->event == SCROLL || v->event == LEFT_EDGE) && v->line >= v->lines)
+	if (v->event > FRAME || ((v->event == SCROLL || v->event == LEFT_EDGE) && v->line >= v->lines))
 		v->event = LINE;
 	if (v->event == LINE)
 		v->next = v->line_at + MCLK_LINE;

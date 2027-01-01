@@ -99,6 +99,27 @@ uint16_t md_word(uint32_t a)
 	return word_at(a);
 }
 
+/* What a DMA may take as a run, as cart.c says it: 512 KiB with nothing but program.  Beside the slow one every second
+ * piece below 400000 is one, and in one of them a word is something else: there the piece has a wrong one */
+enum { HOLE = 0x112344 };
+static unsigned pieces_there, from_pieces;
+const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
+{
+	static uint16_t piece[8][0x40000];
+	static uint8_t made[8];
+	const unsigned p = a >> 19;
+
+	*hole = p == HOLE >> 19 ? HOLE : 0xffffffff;
+	if (!pieces_there || p > 7 || p % 2)
+		return NULL;
+	for (unsigned i = 0; !made[p] && i < 0x40000; i++)
+		piece[p][i] = word_at(p << 19 | i << 1);
+	made[p] = 1;
+	piece[HOLE >> 19][(HOLE & 0x7ffff) >> 1] = 0;
+	from_pieces++;
+	return piece[p];
+}
+
 /* ---------------------------------------------------------------- checks */
 
 static unsigned checks, failed, group_checks, group_failed;
@@ -1276,8 +1297,9 @@ static void dma_memory(void)
 		t = md.clock;
 		end = end_word_by_word(t, n, kind ? 1 : 2);
 		command(code[kind] | START, 0);
-		/* a refresh between the first words can make a gap of one place, which ../vdp.c leaves out */
-		check("as word after word", end - md.clock < 28 || md.clock - end < 7, 1);
+		/* a refresh between the first words can make a gap of one place, which ../vdp.c leaves out.  In a line of
+		 * the picture the next place is some 200 clocks away */
+		check("as word after word", md.clock - end < 7 || (md_past(end, md.clock) && md_past(place(md.clock, 1, 0), end)), 1);
 		same += md.clock - t == (end - t + 6) / 7 * 7;
 	}
 	check("mostly without that gap", same > 290, 1);
@@ -1694,6 +1716,12 @@ static void programs(unsigned many)
 		}
 		check("still in the picture", md.vdp.line < 313 && md.vdp.fifo_n <= 4, 1);
 	}
+	/* a line that has begun some seconds ago */
+	begin(NTSC, H40, ON);
+	md.vdp.line_at -= 1 << 26;
+	md.vdp.next -= 1 << 26;
+	vdp_loaded();
+	check("a line of now", md.clock - md.vdp.line_at <= 1 << 24, 1);
 	/* clocks for which the 68000 would wait half a minute; a line that is not in the picture */
 	for (unsigned way = 0; way < 2; way++) {
 		uint32_t t;
@@ -1731,6 +1759,7 @@ static void programs(unsigned many)
 		check("a time of this line", md.clock - md.vdp.line_at <= 1 << 24 &&
 		      md.vdp.next - md.vdp.line_at <= 3420, 1);
 		check("a queue of four", md.vdp.fifo_at < 4 && md.vdp.fifo_n <= 4, 1);
+		check("an event that there is", md.vdp.event <= FRAME, 1);
 		pass(5000);
 	}
 	group("random programs");
@@ -2005,7 +2034,7 @@ static uint32_t some_time(void)
 {
 	uint32_t t;
 
-	switch (rnd() % 16) {
+	switch (rnd() % 17) {
 	case 0: case 1: case 2: case 3: case 4: return 7 * (1 + rnd() % 24);
 	case 5: case 6: case 7: return 7 * (rnd() % 100);
 	case 8: case 9: return 7 * (rnd() % 1500);
@@ -2015,6 +2044,10 @@ static uint32_t some_time(void)
 	case 12: t = slow_stop() - slow.clock; break;
 	case 13: t = slow.vdp.next - slow.clock; break;
 	case 14: t = slow.vdp.fifo_next - slow.clock; break;
+	/* so that some words are still waiting then */
+	case 15:
+		t = (rnd() & 1 ? slow_stop() : slow.vdp.next) - slow.clock - 7 * (rnd() % 60);
+		return t < 3000000 ? t : 0;
 	default: return 0;
 	}
 	return t && t < 3000000 ? t + 1 - rnd() % 3 : 0;
@@ -2030,20 +2063,27 @@ static unsigned some_length(void)
 	default: return rnd() % 16 ? 64 : 0;
 	}
 }
-/* an address near the table of the sprites, or any */
+/* an address near the table of the sprites, one in the table of the scroll for one of the next lines, or any */
 static unsigned some_place(void)
 {
-	return (rnd() % 4 ? rnd() : ((slow.vdp.reg[5] & 0x7fu) << 9) + rnd() % 1500 - 600) &
-	       (rnd() % 4 ? 0xfffe : 0xffff);
+	unsigned a = rnd(), kind = rnd() % 8;
+
+	if (kind < 2)
+		a = ((slow.vdp.reg[5] & 0x7fu) << 9) + rnd() % 1500 - 600;
+	else if (kind == 2)
+		a = ((slow.vdp.reg[13] & 0x3fu) << 10) + 4 * ((slow.vdp.line + rnd() % 3) % (cart.pal ? 313 : 262)) + rnd() % 4;
+	return a & (rnd() % 4 ? 0xfffe : 0xffff);
 }
 static int some_dma(unsigned kind)		/* 0 and 1 from the 68000, 2 fill, 3 copy */
 {
-	static const uint8_t code[8] = { VRAM, CRAM, VSRAM, FROM_VRAM, FROM_CRAM, FROM_VSRAM, VRAM, 0x1e };
+	static const uint8_t code[8] = { VRAM, CRAM, VSRAM, FROM_VRAM, FROM_CRAM, 7, VRAM, 0x1e };
 	unsigned n = some_length(), from, to = some_place(), same = 1;
 
-	switch (rnd() % 8) {
+	switch (rnd() % 10) {
 	case 0: case 1: case 2: from = rnd() % 0x80000; break;
 	case 3: from = rnd() & 0x7fffff; break;
+	case 8: from = rnd() & 0x1fffff; break;				/* a bank */
+	case 9: from = HOLE / 2 - rnd() % 700; break;
 	case 4: from = (rnd() & 0x7f0000) | (0x10000 - rnd() % 700); break;	/* over the end of 128 KB */
 	case 5: from = cart.plain / 2 - rnd() % 700; break;		/* and of what is plain */
 	default: from = 0x7f0000 | (rnd() & 0xffff);
@@ -2097,6 +2137,24 @@ static int some_access(void)
 		return same;
 	}
 }
+/* words for the scroll of the line that is next, just before it is read, often of line 0 */
+static int words_for_the_scroll(void)
+{
+	unsigned all = cart.pal ? 313 : 262, wait, y;
+	int same = together_reg(15, 2) & (rnd() & 1 ? 1 : together_reg(11, 3)) & together(TIME, 0, 0);
+
+	wait = 3420 - (slow.clock - slow.vdp.line_at) + 3420 * (rnd() % 3 ? rnd() % 3 : all - 1 - slow.vdp.line % all);
+	wait -= rnd() % 400;
+	if (wait < 3420 * 314)
+		both_wait(wait);
+	same &= together(TIME, 0, 0);
+	y = slow.vdp.line + 1;
+	same &= together_command(VRAM, ((slow.vdp.reg[13] & 0x3fu) << 10) + 4 * (y < all ? y : 0) - rnd() % 4 * 2);
+	for (unsigned n = 2 + rnd() % 5; n && same; n--)
+		same = together(WRITE, DATA, rnd());
+	both_wait(rnd() % 9000);
+	return same & together(TIME, 0, 0);
+}
 static void beside(unsigned many)
 {
 	slow_tables();
@@ -2117,7 +2175,7 @@ static void beside(unsigned many)
 		memcpy(&slow, &md, sizeof(md));
 		memcpy(vram_before, md.vram, sizeof(vram_before));
 		whole_picture = drawn_since = 0;
-		beside_now = 1;
+		beside_now = pieces_there = 1;
 		if (!i)					/* each bit of the registers by itself */
 			for (unsigned k = 0; k < 19 * 8; k++)
 				same &= together_reg(1, slow.vdp.reg[1] | 4) &
@@ -2128,7 +2186,7 @@ static void beside(unsigned many)
 				same &= together(TIME, 0, 0);
 				md.vdp.frame_done = slow.vdp.frame_done = 0;
 			}
-			same &= some_access();
+			same &= rnd() % 32 ? some_access() : words_for_the_scroll();
 			if (rnd() % 100)
 				continue;
 			/* a state from a damaged file.  It comes with other memories */
@@ -2148,8 +2206,9 @@ static void beside(unsigned many)
 		}
 		if (same)
 			together(TIME, 0, 0);
-		beside_now = 0;
+		beside_now = pieces_there = 0;
 	}
+	check("runs from a bank", from_pieces > 0 || many < 10, 1);
 	group("beside the slow one");
 }
 
@@ -2224,7 +2283,8 @@ static void same_status(void)
 		begin(pal, w ? H40 : H32, rnd() % 8 ? ON : OFF);
 		if (pal && rnd() & 1)
 			reg(1, md.vdp.reg[1] | 8);
-		go(rnd() % 3 ? rnd() % (pal ? 313 : 262) : rnd() & 1 ? md.vdp.lines : pal ? 312 : 261, rnd() % 3420);
+		go(rnd() % 3 ? rnd() % (pal ? 313 : 262) : rnd() & 1 ? md.vdp.lines : pal ? 312 : 261,
+		   rnd() % (rnd() & 1 ? 1000 : 3420));
 		if (rnd() & 1)
 			md.vdp.vint = 0;
 		if (rnd() & 1)
