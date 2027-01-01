@@ -17,9 +17,9 @@
  *   1. the levels as they are now are added up;
  *   2. the timers count, and may step their channel;
  *   3. the frame counter and the sample channel do what they have in this clock.
- * So a read of 4015 in clock n sees what was done up to clock n - 1.  A write in clock n does clock n first and sets its
- * value then: in the clock of a signal the signal goes by the old values (13.4), and a write is heard from n + 1 on.
- * It is the same with a byte for the sample channel.
+ * So a read of 4015 in clock n sees what was done up to clock n - 1.  A write in clock n does clock n first and sets
+ * its value then: in the clock of a signal the signal goes by the old values (13.4), and a write is heard from n + 1
+ * on.  It is the same with a byte for the sample channel.
  * In these words a signal that the sheet has at Z + 7457 (10.3) is made in clock Z + 7456.
  *
  * HOW SAMPLES ARE MADE
@@ -38,19 +38,22 @@
  *      still gives samples of exactly 0 after about half a second.
  *      The high pass of 440 Hz that older texts have is not in the console: volume_tests/recordings/nes-001.ogg, the
  *      pulse of 999 Hz of half width, fits 90 Hz and 14 kHz within 5 %, with 440 Hz besides it is 40 % off.
- *   5. Loudness: LOUD, below.  The whole range of the console fits into 16 bits whatever the channels do; a cartridge
- *      with sound can go beyond, and is cut off there.
+ *   5. Loudness: LOUD, below.  It is that of the core before this one, measured with 13 games, 30 seconds each: the
+ *      root of the mean square was 1.75 to 1.86 times what LOUD = 256 gives.  So the whole range of the console is
+ *      48,326 of the 65,536 steps of 16 bits.  The high pass puts the mean at 0, and a jump counts from there: the
+ *      sample channel from nothing to full, or the four others together, still fits.  Only all five at once can be cut
+ *      off, and a cartridge with sound can; in those games nothing was.  Up to LOUD = 279 the console never could be.
  *
  * WHAT A FAST VERSION MAY BUILD ON
  *   - It can keep the program's half as it is, call it for whole spans of time, and replace the listener's half.
  *     Nothing in nes.apu depends on how apu_to() was cut into pieces.
- *   - Of a window only the sums count, not the order in it.  A level changes only in three ways: a step of the channel's
- *     timer, a signal of the frame counter, a write.  Between the last two every channel is a wave with a fixed step,
- *     and its sum is found by counting.
+ *   - Of a window only the sums count, not the order in it.  A level changes only in three ways: a step of the
+ *     channel's timer, a signal of the frame counter, a write.  Between the last two every channel is a wave with a
+ *     fixed step, and its sum is found by counting.
  *   - The signals of the frame counter are known long before (turns[]), and so is the next clock in which the sample
  *     channel does something (dmc_timer).
- *   - A level that stands still gives the same number for windows of both lengths.  While all levels stand still and the
- *     filters are at rest, samples are 0 and only phase, window_at and the timers go on.
+ *   - A level that stands still gives the same number for windows of both lengths.  While all levels stand still and
+ *     the filters are at rest, samples are 0 and only phase, window_at and the timers go on.
  *   - Each division by the length of a window is exact as a multiplication with 2^32 / length, rounded up, of which the
  *     upper 32 bits are taken.
  *
@@ -66,7 +69,7 @@
  *     if 4017 had been written 10 or 11 clocks before the first instruction; consoles give 9 to 12.  The triangle
  *     stands at 15, and the filters are at rest with that, so that there is no knock.
  *   - Reset (16.1): as a write of 0 to 4015 and of the last value to 4017; the triangle goes back to its first step,
- *     bit 0 of the sample channel's level stays, all else goes on.
+ *     bit 0 of the sample channel's level stays and its buffer is empty (Q16), all else goes on.
  */
 #include <string.h>
 #include "nes.h"
@@ -166,9 +169,9 @@ static void half(void)
 
 /* ---------------------------------------------------------------- the frame counter */
 
-/* 10.3.  at: in clocks from Z, the clock in which the counter is 0; one less than in the sheet but for the flag, see the
- * head.  The flag comes in three clocks there.  Here it is the line to the processor, active from the first of them on;
- * the third needs nothing, because a read takes the flag away only behind it (apu_read) */
+/* 10.3.  at: in clocks from Z, the clock in which the counter is 0; one less than in the sheet but for the flag, see
+ * the head.  The flag comes in three clocks there.  Here it is the line to the processor, active from the first of them
+ * on; the third needs nothing, because a read takes the flag away only behind it (apu_read) */
 enum { QUARTER = 1, HALF = 2, FLAG = 4, END = 8 };
 static const struct { uint16_t at, what; } turns[2][2][5] = {
 	{ { { 7456, QUARTER }, { 14912, QUARTER | HALF }, { 22370, QUARTER },
@@ -220,8 +223,8 @@ static void frame_counter(int32_t n)
 
 /* Bytes come through the DMA unit of machine.c (facts/cpu.md 12).  dmc_want and dmc_when tell it what to do.  The unit
  * learns with a delay that the program switched the channel on or off, or that the sample is over: in the first "get"
- * clock that is at least 3 clocks later, dmc_until.  This one rule gives all lengths that AccuracyCoin expects ("Explicit
- * DMA Abort", "Implicit DMA Abort", "Delta Modulation Channel" L to N, "DMA Landing on Write"):
+ * clock that is at least 3 clocks later, dmc_until.  This one rule gives all lengths that AccuracyCoin expects
+ * ("Explicit DMA Abort", "Implicit DMA Abort", "Delta Modulation Channel" L to N, "DMA Landing on Write"):
  *   switched on with an empty buffer: it tries first at dmc_until;
  *   switched on while the last byte waits in the buffer: a request that comes before dmc_until waits for it;
  *   switched off: a request that comes in the clock before dmc_until is made and then given up (cpu 12.6) */
@@ -405,7 +408,7 @@ static int32_t curve(const int16_t *t, uint32_t x)
 
 /* LOUD / 256 of a sample leaves the last filter.  FADE: of the low pass, in 1/8192; BASS: of the high pass, in 1/16384.
  * Both for each sample */
-enum { LOUD = 256, FADE = 7215, BASS = 287 };
+enum { LOUD = 462, FADE = 7215, BASS = 287 };
 
 /* ---------------------------------------------------------------- the levels */
 
@@ -638,6 +641,8 @@ void apu_reset(void)
 	a->dmc_left = 0;
 	a->dmc_irq = 0;
 	a->dmc_until = 0;
+	a->dmc_full = 0;						/* Q16 */
+	a->dmc_silent = 1;
 	want(0, NEVER);
 	begin_turn();
 	a->step[TRIANGLE] = 0;

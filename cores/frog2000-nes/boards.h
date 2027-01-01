@@ -85,7 +85,7 @@ int32_t sunsoft5b_sound(unsigned clocks);
 void namco163_write(unsigned reg, uint8_t v);	/* 0: F800 address, 1: 4800 data */
 uint8_t namco163_read(void);			/* 4800 */
 int32_t namco163_sound(unsigned clocks);
-void vrc7_sound_write(unsigned reg, uint8_t v);	/* 0: 9010 address, 1: 9030 data */
+void vrc7_sound_write(unsigned reg, uint8_t v);	/* 0: 9010 address, 1: 9030 data, 2: E000, bit 6 is silence */
 int32_t vrc7_sound(unsigned clocks);
 
 #endif

@@ -223,7 +223,8 @@ The 2C05 chips have `$2000` and `$2001` exchanged.
   (19); X1-005 128 bytes (80, 207) and X1-17 5K (82) [mem]. EEPROM: 256 bytes (16 submapper 5, 157), 128 bytes (159).
   The PRG-ROM itself as flash, in sectors of 4K: 30.
 - **2.20** iNES files cannot tell 8K from "none" (byte 8 = 0 stands for 8K), so a game that relies on open bus there
-  cannot be recognised by its header. Named in the sources: Low G Man (4).
+  cannot be recognised by its header. Named in the sources: Low G Man (4). We do: with an old file of number 4 that
+  names no memory and has no battery, `$6000-$7FFF` is open bus until something is written there.
 
 ## M0: NROM [NROM]
 - **M0.1** No register. PRG 16K or 32K, 16K is seen twice (`$8000` and `$C000`). CHR-ROM 8K. Mirroring fixed, HM or VM
@@ -402,7 +403,7 @@ same fetches at 261 and 325, one dot later: its O8.
 | | Chips | Interrupt in step 2 | With latch = 0 |
 |---|---|---|---|
 | new | Sharp MMC3B, MMC3C; submapper 0 | whenever the counter is 0 after the step | one in every line |
-| old | Sharp MMC3A, all of NEC; submapper 4 | only if it **changed to 0** | a single one after `$C001`, then none |
+| old | Sharp MMC3A, all of NEC, MMC6; submappers 4 and 1 | only if it **changed to 0** | a single one after `$C001`, then none |
 - **M4.14** So with latch N the interrupt comes with step N + 1 after a write to `$C001`, and then every N + 1 steps.
   The smallest N that goes on by itself: 0 for the new kind, 1 for the old.
 - **M4.15** The latch is read only in a step that reloads. A new value written to `$C000` counts from the next reload
@@ -419,7 +420,8 @@ same fetches at 261 and 325, one dot later: its O8.
   0, reload" [calc], and it explains the old kind in M4.13: the change is from a large number to 0 [calc]. When exactly
   one is lost: O3.
 - **M4.18** /IRQ goes low in the moment of the step [calc]: the dots of M4.9. For the delay until the processor looks:
-  `cpu.md`.
+  `cpu.md`. Measured to the dot by the test `mmc3_test_2` 4: right, if A12 rises in the dots of `ppu.md` 7.9 and the
+  processor looks at /IRQ behind the first dot of its clock, as it does for the NMI (`ppu.md` 6.2).
 - **M4.19** Older text of Kevin Horton in **[E]**: the counter never counts while bits 3 and 4 of `$2000` are both 0,
   not even by `$2006`; the steps come from A13 and from 42 edges in each line; there is a pause in the vertical blank.
   The wiki counts: every filtered edge of A12 is a step. In a running picture the first claim is true all the same:
@@ -437,7 +439,7 @@ same fetches at 261 and 325, one dot later: its O8.
   `$7000-$73FF`, repeated up to `$7FFF`; `$6000-$6FFF` is open bus; `$A001` has bit 7 read upper 512 bytes, 6 write them,
   5 read lower 512, 4 write them; writing a half needs its reading, too. If only one half may be read the other gives 0,
   if none, all is open bus. While bit 5 of the select register is 0 `$A001` stays 0. [MMC6] Interrupt: the wiki says "like Sharp" on one page and "single one at latch 0, like NEC"
-  on the other: O4.
+  on the other; the test program `mmc3_test` 6, "MMC6-specific behavior", wants the second.
 - **M4.25** 4S boards: TVROM (Rad Racer II), TR1ROM and Tengen's (Gauntlet); byte 6 bit 3. 2K more in the cartridge.
   Other boards, PRG and CHR at most **[E]**: TEROM 64K, 64K and TFROM 512K, 64K (mirroring may be fixed); TGROM 512K, 8K
   RAM; TLROM 512K, 256K; TSROM the same with 8K of PRG-RAM, TKROM with battery; TQROM 128K, 64K + 8K RAM (M119); TLSROM,
@@ -761,7 +763,7 @@ Why bit 0 is set is not understood; Klax needs it.
   2X + Y in all four windows; 3: X at both.
 - **M15.2** Power on: first 32K.
 
-## M16, M153, M157, M159: Bandai FCG-1, FCG-2, LZ93D50 [INES Mapper 016]
+## M16, M153, M157, M159: Bandai FCG-1, FCG-2, LZ93D50 [INES Mapper 016, 153, 157, 159]
 - **M16.1** 16K at `$8000` switched, last fixed. CHR in 8 x 1K. The low 4 bits of the address choose the register.
 
 | +0-7 | +8 | +9 | +A | +B, +C | +D |
@@ -783,12 +785,11 @@ Submapper 0: not told; each kind is then expected at its own addresses. **[E]** 
   interrupts at once. What happens after 0: O6.
 - **M16.4** Dragon Ball: Daimaou Fukkatsu (FCG-1), Akuma-kun (FCG-2); Dragon Ball Z II (24C02); Crayon Shin-chan
   (LZ93D50 without).
-- **M16.5** 153 (Famicom Jump II [mem]): LZ93D50, 8K of PRG-RAM with battery at `$6000` in place of the EEPROM, CHR-RAM
-  8K. [mem]: PRG is 512K, bit 0 of registers +0 to +3 chooses the 256K, for the fixed bank too; +D bit 5 turns the RAM
-  on.
+- **M16.5** 153 (Famicom Jump II): LZ93D50, 8K of PRG-RAM with battery at `$6000` in place of the EEPROM, CHR-RAM 8K.
+  PRG is 512K, bit 0 of registers +0 to +3 chooses the 256K, for the fixed bank too; +D bit 5 turns the RAM on.
 - **M16.6** 157 (Datach): CHR-RAM 8K, 256 bytes of EEPROM in the base unit, a second EEPROM of 128 bytes in some games,
-  and a reader for bar codes: read `$6000` bit 3: 0 black, 1 white **[E]**. [mem]: the clock of the second EEPROM is bit
-  3 of registers +0 to +3. A card: white border, 95 bars of equal width for 12 or 13 digits, white border, each about
+  and a reader for bar codes: read `$6000` bit 3: 0 black, 1 white **[E]**. The clock of the second EEPROM is bit 3
+  of registers +0 to +3. A card: white border, 95 bars of equal width for 12 or 13 digits, white border, each about
   300 to 4600 clocks **[E]**.
 - **M16.7** 159: EEPROM of 128 bytes (24C01), otherwise submapper 5.
 - **M16.8** How the 24C02 talks [mem]: data change while the clock is low; data falling while the clock is high = start,
@@ -1140,6 +1141,47 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
   `$FFC0-$FFDF`: lockout chip.
 - **L.4** 228: Action 52 has three chips of 512K; the numbers of the missing one give open bus [mem]; **[E]** thinks of
   a repetition. E names cells at `$5FF0-$5FF3`.
+- **L.5** From the pages [INES Mapper 226, 227, 228, 230, 231, 233, 234], where they say more than the table or
+  something else. 226: a reset clears both registers. 227: CHR-RAM cannot be written while A7 = 1, but on boards with a
+  battery it can. 230: Contra has vertical mirroring; the rest lies behind its 128K; the reset button exchanges them.
+  231: A4-A1 and A5: `$8000` is the 16K with number A4-A1 and lowest bit 0, `$C000` the same with A5 as lowest bit; A7:
+  0 VM, 1 HM. 233: bits 7-6: 0 "almost, but not quite" 1A: tables 0, 0, 0, 1 [?], 1 VM, 2 HM, 3 1B. 234: locked as soon
+  as bits 5-0 are not 0; bit 5 chooses ROMs 3 and 4 in place of 1 and 2 (32K of PRG and 8K of CHR each in blocks, 512K a
+  chip), bit 4 = 1 keeps 3 and 4 off.
+
+## M60, M200 to M205, M212, M213: more collections [INES Mapper 060, 200 to 205, 212, 213]
+- **M60.1** 60: no register. Each press of the reset button goes on by one game of four: 16K of PRG, seen twice, and 8K
+  of CHR with the same number. That the number has 2 bits is a guess of the page.
+- **M200.1** Writes to `$8000-$FFFF`; address as in L.1.
+
+| Number | Write | Bits |
+|---|---|---|
+| 200 | address | A3-A0: 16K twice and 8K of CHR; A3: 0 VM, 1 HM. Submapper 1: A2-A0 and A2 |
+| 201 | address | A7-A0: 32K and 8K of CHR |
+| 202 | address [?] | A3-A1: 16K twice and 8K of CHR; A0: 0 VM, 1 HM; A3 and A0 both 1: 32K |
+| 203 | value | bits 7-2: 16K twice; bits 1-0: 8K of CHR |
+| 204 | | the page has no register |
+| 212 | address | A2-A0: 16K and 8K of CHR; A14: 0 16K twice, 1 32K; A3: 0 VM, 1 HM |
+| | | read `$6000-$7FFF`: bit 7 = not A4, low bits: menu by solder pads |
+| 213 | address | as 58 |
+- **M205.1** 205: an MMC3 in a block; write `$6000-$7FFF`, bits 1-0. 0: the first 256K of PRG and of CHR; 1: the
+  same, with PRG bit 4 and CHR bit 7 always 1; 2 and 3: the third and fourth 128K.
+
+## M150, M243: Sachen [INES Mapper 150, 243]
+- **M150.1** Registers at addresses with (A AND `$C101`) = `$4100` (number, bits 2-0) and `$4101` (value, 3 bits; can be
+  read, the upper bits are open bus). 2: bit 0 CHR bit 3; 4: bit 0 CHR; 5: 32K of PRG; 6: bits 1-0 CHR; 7: bits 2-1:
+  mirroring: 0 tables 0, 0, 0, 1, 1 HM, 2 VM, 3 1B. CHR of 150: bit 2 from R4, bits 1-0 from R6; of 243: bits 2-1 from
+  R6, bit 0 from R4 (M240).
+
+## M163: Nanjing [INES Mapper 163]
+- **M163.1** PRG 32K, CHR-RAM 8K, PRG-RAM 8K with battery, mirroring fixed. Write `$5000-$50FF`: bits 3-0: PRG bits 3-0;
+  bit 7: M163.3. `$5200-$52FF` bits 1-0: PRG bits 5-4, with 1 MiB both are bit 4. `$5300-$53FF` bit 2 = 0: PRG bits 1-0
+  are 1; bit 0 = 1: bits 1 and 0 of a value for the others are exchanged. All 0 after power on, so bank 3.
+- **M163.2** Copy protection: `$5100` (A0 = 0) keeps bit 2; `$5101` (A0 = 1) turns it over if bit 0 is 1. Read where (A
+  AND `$F300`) = `$5100`, the games: `$5500`: bit 2, inverted. Whether the exchange of M163.1 counts here the page
+  leaves open; we do: yes.
+- **M163.3** Bit 7 of `$5000` = 1: PPU A9 is kept when PPU A13 rises, and chooses the 4K of CHR-RAM for both halves. So
+  the upper half of a name table has the first 256 tiles, the lower half the others.
 
 ## M56, M222 and others copied from known games [E]
 | Number | Registers |
@@ -1154,6 +1196,12 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 | | `$C002` withdraw, `$E000` bit 0 on. [mem]: `$D000` bit 0: 0 VM, 1 HM |
 | 222 (Dragon Ninja) | PRG and CHR as VRC2 (M21.3), last 16K; `$F000-$F002`: counter, about a step in 120 clocks [?] |
 | 83 (Cony) | M83.1 |
+- **M56.1** 56: seen were `$C000` = `$FF` for on and 0 for off, `$D000` = `$FF` or `$EF`. So nobody knows which bit it
+  is; we do: bit 0, and `$D000` does not stop the counter.
+- **M91.1** 91: the line counter begins again with each write to `$7006`, `$7007`; what counts is a rise of PPU A12, as
+  on an MMC3 [calc].
+- **M112.1** 112: no counter. Power on as the Namco 108: 8K banks 0 and 1 [calc].
+- **M117.1** 117: after N written to `$C001` the interrupt comes as from an MMC3 with latch N and a reload [calc].
 - **M83.1** Three sizes. All: `$8200` counter low and withdraw, `$8201` counter high and start; the counter counts
   clocks [?].
 
@@ -1277,31 +1325,36 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 | 133 Jovial Race | `$4120` | bit 2: 32K | bits 1-0 | header |
 | 86 Jaleco JF-13 | `$6000-$6FFF` | bits 5-4: 32K | bits 6, 1, 0 | `$7000`: speech |
 | 87 Jaleco, Konami | `$6000-$7FFF` | fixed | bit 1; bit 0 is the upper bit [mem] | header |
-| 89 Mito Koumon | `$8000-$FFFF` | bits 6-4: 16K | bits 7 [mem], 2-0 | bit 3: 0 1A, 1 1B [mem] |
-| 93 Fantasy Zone | `$8000-$FFFF` | bits 6-4: 16K | RAM; bit 0: on [mem] | header |
+| 89 Mito Koumon | `$8000-$FFFF` | bits 6-4: 16K | bits 7, 2-0 | bit 3: 0 1A, 1 1B |
+| 93 Fantasy Zone | `$8000-$FFFF` | bits 6-4: 16K | RAM; bit 0: on | header |
 | 94 Senjou no Ookami | `$8000-$FFFF` | bits 4-2: 16K | RAM | header |
-| 97 Kaiketsu Yanchamaru | `$8000-$FFFF` | bits 3-0: 16K, M77.2 | RAM [mem] | bits 7-6: 1 HM, 2 VM [mem] |
+| 97 Kaiketsu Yanchamaru | `$8000-$FFFF` | bits 4-0: 16K, M77.2 | RAM | bit 7: 0 HM, 1 VM |
 - **M77.1** CHR in banks of 8K if nothing else is said. Writes to `$8000-$FFFF` have conflicts. Number 89: E takes bits
   3-0 as CHR.
 - **M77.2** Banks of 16K: at `$8000`, last fixed. 97 is turned round: **last** fixed at `$8000`, switched at `$C000`.
+  Its register listens at `$8000-$BFFF` only, without conflicts. The pages 089, 093 and 097 were read.
 - **M96.1** 96 (Oeka Kids, conflicts): bits 1-0: 32K of PRG; bit 2: 16K of the 32K of CHR-RAM. `$1000-$1FFF`: last 4K of
-  that. `$0000-$0FFF`: the 4K whose number was in PPU A9-A8 when the picture chip last put an address `$2000-$2FFF` on
-  its lines, also by `$2006` alone. So each quarter of the name table has its own patterns. Mirroring: E guesses one
-  screen; take the header.
+  that. `$0000-$0FFF`: the 4K whose number was in PPU A9-A8 when PPU A13 last **rose**, so at the first address
+  `$2000-$2FFF` behind one below `$2000`, also by `$2006` alone. Not at each address up there: the attributes lie at
+  `$23C0-$23FF`, and would always give 3 [calc]. So each quarter of the name table has its own patterns. Mirroring: E
+  guesses one screen; take the header.
 
 ## M80, M82, M207: Taito X1-005, X1-17 [E]
 | Address | 80, 207 | 82 |
 |---|---|---|
 | `$7EF0`, `$7EF1` | 2K of CHR at `$0000`, `$0800`, in units of 1K | the same |
 | `$7EF2-$7EF5` | 1K of CHR from `$1000` | the same |
-| `$7EF6` | bit 0: 0 HM, 1 VM [mem] | bit 1: exchange the CHR halves; bit 0: 0 HM, 1 VM [mem] |
-| `$7EF7` | as `$7EF6` [mem] | `$CA` opens `$6000-$67FF` [mem] |
-| `$7EF8` | `$A3` opens the RAM | `$69` opens `$6800-$6FFF` [mem] |
-| `$7EF9` | as `$7EF8` [mem] | `$84` opens `$7000-$73FF` [mem] |
+| `$7EF6` | bit 0: 0 HM, 1 VM; 207: nothing | bit 1: exchange the CHR halves; bit 0: 0 HM, 1 VM |
+| `$7EF7` | nothing | `$CA` opens `$6000-$67FF` |
+| `$7EF8` | `$A3` opens the RAM | `$69` opens `$6800-$6FFF` |
+| `$7EF9` | as `$7EF8` | `$84` opens `$7000-$73FF` |
 | `$7EFA`, `$7EFC`, `$7EFE` (80: also +1) | 8K at `$8000`, `$A000`, `$C000` | `$7EFA`, `$7EFB`, `$7EFC`, bits 7-2 |
-| RAM | 128 bytes at `$7F00`, seen twice [mem; E: 256 or less] | 5K |
+| RAM | 128 bytes at `$7F00`, seen twice | 5K |
 - **M80.1** Last 8K fixed. 207 (Fudou Myouou Den): bit 7 of `$7EF0` is CIRAM A10 for `$2000`, `$2400`; bit 7 of `$7EF1`
   for `$2800`, `$2C00`.
+- **M80.2** [INES Mapper 080, 082, 207]: 80 and 207 listen where (A AND `$FF70`) = `$7E70`. The RAM answers only while
+  `$7EF8` is `$A3`. Bit 0 of the 2K numbers does not count. 82: RAM that is closed, and addresses without a register,
+  read as 0; `$7EFD-$7EFF` belong to an interrupt that no game uses.
 
 ## M85: VRC7 [VRC7; sound: S5]
 - **M85.1** PRG to 512K, CHR to 256K (or CHR-RAM: Lagrange Point), PRG-RAM 8K. The second register of each pair is at
@@ -1345,10 +1398,10 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 
 ## M105: Nintendo World Championships 1990 [E; MMC1]
 - **M105.1** An MMC1 whose CHR register 0 has other work. CHR-RAM 8K, PRG 256K, PRG-RAM 8K. Power on: first 32K.
-- **M105.2** [mem]: CHR register 0: bit 4 = 1 holds the counter at 0 and withdraws; bit 3 = 0: 32K from the first 128K
+- **M105.2** CHR register 0: bit 4 = 1 holds the counter at 0 and withdraws; bit 3 = 0: 32K from the first 128K
   by bits 2-1; 1: the second 128K as MMC1. After power on the first 32K stay until bit 4 was 0 and then 1 once. The
   counter runs with the clock and interrupts after 2^29 + s x 2^25 clocks, s = the 4 switches on the board: 5:00 to 9:41
-  minutes. O8.
+  minutes. [INES Mapper 105] says the same and that the contest had s = 4, 6:14 minutes.
 
 ## M114, M115 [E]
 - **M115.1** 115: MMC3, and `$6000` bit 7 = 1: PRG by bits 3-0 directly (16K twice; bit 5: 32K) [mem]; `$6001` bit 0:
@@ -1371,7 +1424,7 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 |---|---|---|
 | 140 Jaleco [GxROM] | `$6000-$7FFF` | bits 5-4: 32K; bits 3-0: 8K of CHR [mem]. No conflicts |
 | 180 Crazy Climber [UxROM] | `$8000-$FFFF`, conflicts | bits 2-0: 16K at `$C000`; **first** bank fixed at `$8000` |
-| 184 Sunsoft **[E]** | `$6000-$7FFF` | bits 2-0: 4K of CHR at `$0000`; bits 6-4: at `$1000`, upper bit always 1 [mem] |
+| 184 Sunsoft **[E]** | `$6000-$7FFF` | bits 2-0: 4K of CHR at `$0000`; bits 5-4: at `$1000`, upper bit 1 |
 | 188 Karaoke Studio **[E]** | `$8000-$FFFF`, conflicts | as M2, bit 3 inverted, fixed bank 7. Read `$6000`: 3 buttons |
 | 189 Master Fighter II **[E]** | `$6100`, others `$4132` | 32K of PRG (upper OR lower 4 bits [mem]); the rest MMC3 |
 - **M185.1** 185 [CNROM]: board of M3 with 8K of CHR-ROM that answers only for one value of latch bits 1-0: submapper 4:
@@ -1393,8 +1446,8 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 
 ## M210: Namco 175, 340 [NES 2.0 submappers]
 - **M210.1** Like M19 without sound, chip RAM, interrupt and name table registers. Submapper 1 (N175): mirroring fixed,
-  PRG-RAM 2K at `$6000`, opened by `$C000` bit 0 [mem]. Submapper 2 (N340): mirroring by `$E000` bits 7-6, no RAM: O7.
-  Without submapper: N175 if there is a battery or PRG-RAM.
+  PRG-RAM 2K at `$6000`, opened by `$C000` bit 0. Submapper 2 (N340): mirroring by `$E000` bits 7-6: 0 1A, 1 VM, 2 1B, 3
+  HM; no RAM. [INES Mapper 210]. Without submapper: N175 if there is a battery [calc].
 
 ## M218: one chip [E]
 - **M218.1** No CHR: the 2K of CIRAM are patterns too. CIRAM A10 by byte 6, bits 3, 0: 00 PPU A11, 01 A10, 10 A12, 11
@@ -1422,7 +1475,8 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 - **S0.1** The Famicom sends its sound through the cartridge (pins 45, 46), which adds its own. The NES connector has no
   such pins. **[E]** So the sound of these chips was heard on the Famicom only.
 - **S0.2** Loudness. The pages give: VRC6 pulses at most like the pulses of the console; MMC5 pulses the same; Namco 163
-  in S2.11. For 5B and VRC7 the sources say nothing: O2.
+  in S2.11. [NSFe] has a table ("mixe") of what people measured, against a square wave of the console at full volume:
+  VRC6 0 dB, MMC5 0 dB, VRC7 +11 dB (a square wave as S5.11 makes it), Namco 163 +11 to +19 dB, 5B -1.3 dB at volume 12.
 
 ## S1: VRC6 [VRC6 audio]
 - **S1.1** Addresses for number 24; for 26 A0 and A1 are exchanged.
@@ -1477,9 +1531,9 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
   Classic II, Sangokushi II; 4: Rolling Thunder; 5: Erika, King of Kings, Mappy Kids, Sangokushi, Youkai Douchuuki.
   Dividing the sum by c is a little too loud from 6 channels on. Most games use 4 channels; King of Kings and Erika 8.
 
-## S3: Sunsoft 5B [not in the sources: all of it mem]
-- **S3.1** Only Gimmick! uses it. The page could not be read. What follows is general knowledge of the YM2149, the chip
-  it is made after, and needs a source (O2).
+## S3: Sunsoft 5B [Sunsoft 5B audio]
+- **S3.1** Only Gimmick! uses it. It is a relative of the YM2149. The page was read later and agrees with all that
+  stands here.
 - **S3.2** Write `$C000-$DFFF`: bits 3-0 number of a register; if bits 7-4 are not 0 the next values are ignored. Write
   `$E000-$FFFF`: value.
 
@@ -1492,13 +1546,16 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 | 11/12 | period of the envelope, 16 bits |
 | 13 | shape: bit 3 goes on, 2 begins upwards, 1 changes direction, 0 holds. A write starts it again |
 - **S3.3** Tone: the output turns over every 16 x period clocks: clock / (32 x period). Period 0 is like 1. Noise: 17
-  bits, bits 16 and 13 fed back (counted from 0), one step every 32 x period clocks [?]. Envelope: 32 levels, one every
-  16 x period clocks.
+  bits, bits 16 and 13 fed back (counted from 0), one step every 32 x period clocks. Envelope: 32 levels, one every
+  16 x period clocks. A shorter period counts at once: the long one does not go to its end first. Nothing stands
+  still while it cannot be heard. [phase_5b.s of nes-audio-tests, which says what a real one does]
 - **S3.4** A channel is on if (tone OR tone off) AND (noise OR noise off); then its level goes out. Level: 5 bits, 1.5
   dB each; volume v of 4 bits is level 2v + 1, 0 is silence. The three are added. It is much louder than the console and
   its amplifier distorts.
 - **S3.5** Shapes with bit 3 = 0: one ramp (bit 2 = 1 up, 0 down), then 0. With bit 3 = 1: bit 0 = 0 repeats (bit 1:
   turning round each time); bit 0 = 1: one ramp, then holds its last level, or the opposite one if bit 1 = 1.
+- **S3.6** Levels 0 and 1 of the 32 are both silent. Volume 12, level 25, is 1.3 dB below a pulse of the console at full
+  volume (S0.2), so level 31 is 7.7 dB above it [calc].
 
 ## S4: MMC5 [MMC5 audio]
 - **S4.1** Two pulse channels like those of the console (`apu.md`), and a converter.
@@ -1528,60 +1585,85 @@ Address lines that count: `$A003` for 33, `$E003` for 48.
 - **S4.7** Reset (M2 standing still) clears the interrupt flag, not `$5015`. Only Shin 4 Nin Uchi Mahjong uses the
   converter; Just Breed and Metal Slader Glory use the pulses **[E]**.
 
-## S5: VRC7 [VRC7; E]
+## S5: VRC7 [VRC7; VRC7 audio; E; YM2413 notes]
+"YM2413 notes" are the "YM2413 Reverse Engineering Notes" of 2015 to 2017 on smspower.org: measurements and pictures of
+the chip that the VRC7 is a relative of. "Manual" is the YM2413 application manual there.
+
 - **S5.1** Only Lagrange Point (the board of Tiny Toon Adventures 2 has no resonator). Six channels of two operators,
-  FM, a relative of Yamaha's YM2413. `$9010` number, `$9030` value. `$E000` bit 6 = 1: silence.
+  FM, a relative of Yamaha's YM2413. `$9010` number, `$9030` value. `$E000` bit 6 = 1: silence;
+  the registers of the sound are cleared, and writes to them do nothing meanwhile.
 
 | Register **[E]** | |
 |---|---|
 | `$10-$15` | frequency f, low 8 bits |
 | `$20-$25` | bit 5 sustain [mem]; bit 4 key on; bits 3-1 octave o; bit 0 frequency bit 8 |
-| `$30-$35` | bits 7-4 instrument (0: own), bits 3-0 volume, 0 loudest, 3 dB each [mem] |
+| `$30-$35` | bits 7-4 instrument (0: own), bits 3-0 volume, 0 loudest, 3 dB each |
 | `$00` modulator, `$01` carrier | bits 7 tremolo, 6 vibrato, 5 holds sustain level, 4 scales rates, 3-0 multiplier |
-| `$02` | bits 7-6 key scaling of level, modulator; 5-0 level of the modulator, 0.75 dB each [mem] |
-| `$03` | bits 7-6 key scaling of level, carrier [mem; E: unused]; 4 carrier, 3 modulator: half sine; 2-0 feedback |
+| `$02` | bits 7-6 key scaling of level, modulator; 5-0 level of the modulator, 0.75 dB each |
+| `$03` | bits 7-6 key scaling of level, carrier (E: unused); 4 carrier, 3 modulator: half sine; 2-0 feedback |
 | `$04` modulator, `$05` carrier | bits 7-4 attack, 3-0 decay |
 | `$06` modulator, `$07` carrier | bits 7-4 sustain level, 3-0 release |
 - **S5.2** Frequency = 49716 x f / 2^(19 - o) Hz: a sample every 72 periods of a resonator of 3.58 MHz on the board
   [mem]; E writes 49722. The resonator is not the clock of the console, so the pitch is the same on PAL [calc].
-- **S5.3** Tremolo 4.3 dB, vibrato 14 cent deep by E, who compares with the OPL2. The YM2413 manual says 4.8 dB and
-  13.75 cent [mem].
-- **S5.4** Instruments by E, registers 0-7, **tuned by ear and by his own word not right**:
+- **S5.3** Tremolo 4.3 dB, vibrato 14 cent deep by E, who compares with the OPL2. Notes and manual: tremolo 210 places
+  of 64 samples, 3.7 Hz, up to 13 steps of S5.8, 4.8 dB. Vibrato 8 places of 1024 samples, 6.1 Hz: f changes by 0, 1/2,
+  1, 1/2, 0, -1/2, -1, -1/2 times its upper three bits (f / 64), 14 cent.
+- **S5.4** Instruments, registers 0-7, as they were read out of the chip in its test mode [VRC7 audio]. The older
+  tables, E's too, were made by ear.
 
 | | | | |
 |---|---|---|---|
-| 1 `05 03 10 06 74 A1 13 F4` | 2 `05 01 16 00 F9 A2 15 F5` | 3 `01 41 11 00 A0 A0 83 95` |
-| 4 `01 41 17 00 60 F0 83 95` | 5 `24 41 1F 00 50 B0 94 94` | 6 `05 01 0B 04 65 A0 54 95` |
-| 7 `11 41 0E 04 70 C7 13 10` | 8 `02 44 16 06 E0 E0 31 35` | 9 `48 22 22 07 50 A1 A5 F4` |
-| 10 `05 A1 18 00 A2 A2 F5 F5` | 11 `07 81 2B 05 A5 A5 03 03` | 12 `01 41 08 08 A0 A0 83 95` |
-| 13 `21 61 12 00 93 92 74 75` | 14 `21 62 21 00 84 85 34 15` | 15 `21 62 0E 00 A1 A0 34 15` |
-
-Since then the table has been read out of a chip; it is on the page [VRC7 audio], which was not read: O1.
-- **S5.5** Not in the sources: the tables of the operators, the speed of the envelopes, the waiting time between two
-  writes. The sheet `facts/fm.md` of our Genesis core has the sine and power tables of the family; for the rest see
-  `cartsound.c`.
+| 1 `03 21 05 06 E8 81 42 27` | 2 `13 41 14 0D D8 F6 23 12` | 3 `11 11 08 08 FA B2 20 12` |
+| 4 `31 61 0C 07 A8 64 61 27` | 5 `32 21 1E 06 E1 76 01 28` | 6 `02 01 06 00 A3 E2 F4 F4` |
+| 7 `21 61 1D 07 82 81 11 07` | 8 `23 21 22 17 A2 72 01 17` | 9 `35 11 25 00 40 73 72 01` |
+| 10 `B5 01 0F 0F A8 A5 51 02` | 11 `17 C1 24 07 F8 F8 22 12` | 12 `71 23 11 06 65 74 18 16` |
+| 13 `01 02 D3 05 C9 95 03 02` | 14 `61 63 0C 00 94 C0 33 F6` | 15 `21 72 0D 00 C1 D5 56 06` |
+- **S5.5** One sample of all six channels takes 72 periods of the resonator, which are 36 clocks of an NTSC console.
+  Multiplier: 1/2, 1 to 10, 10, 12, 12, 15, 15. The waiting times between two writes (6 and 42 clocks [VRC7 audio]) do
+  not matter here.
+- **S5.6** An operator: 1024 places in a wave; the logarithm of a quarter of a sine in 256 places, in units of 1/256
+  octave, plus the attenuation, 16 units for each step of S5.8; then back by a table of 256 powers of 2. [YM2413 notes]
+  The second operator gets the output of the first one, which bends it by up to 4 waves, **one sample late**. Feedback
+  1-7: the sum of the last two outputs, from 1/16 wave to 4 waves [manual].
+- **S5.7** A half sine (`$03`) is 0 where the sine is negative.
+- **S5.8** Envelope: 7 bits, 0 loudest, 3/8 dB each; from 124 up the operator is silent. Speed: R = 4 x the register +
+  K, at most 63, register 0: stands still. K = octave x 2 + frequency bit 8, a quarter of it without bit 4 of `$00`,
+  `$01`. Falling: every 2^(13 - R / 4) samples a step or none, by a rhythm of 8 places: R mod 4 = 0: 4 of 8, 1: 5, 2: 6,
+  3: 7. From R = 52 up more than one step; R 60 and above: 2 in each sample. Attack: the same times, and each step takes
+  away 1/16 of what is left and 1 (from R = 48 up a larger part); R 60 and above: at once. Manual: R = 16: attack 216.27
+  ms, decay 2616 ms; the rule gives 10753 samples = 216.3 ms.
+- **S5.9** Key on while nothing sounds, or while a sound still goes on: it is first damped at speed 12, then the wave
+  begins at place 0 and the attack at level 127. Decay until the upper 4 bits are the sustain level; then it stands
+  still, or without bit 5 of `$00`, `$01` falls with the release speed. Key off: only the second operator goes on to
+  release: speed 5 with the sustain bit of `$20`, else the register with bit 5, else 7. The first operator has no
+  release.
+- **S5.10** Key scaling of level (`$02`, `$03` bits 7-6): a table by the upper 4 bits of f: 0, 48, 64, 74, 80, 86, 90,
+  94, 96, 100, 102, 104, 106, 108, 110, 112, less 16 x (7 - octave), at least 0, in steps of S5.8; then 0, 1/4, 1/2 or
+  all of it: 0, 1.5, 3, 6 dB for an octave.
+- **S5.11** Loudness: the instrument `22 21 20 07 F0 F0 0F 0F` is nearly a square wave, and at full volume 11 dB louder
+  than a square wave of the console (S0.2). The six outputs take turns in the converter, 9 bits each.
 
 # Open
 Roughly sorted by how many games depend on it. "We do" holds until somebody knows.
 
-- **O1. Pages that were not read.** The fetch stopped before: Sunsoft 5B audio, VRC7 audio, mappers 70, 77-80, 82,
-  86-89, 92-97, 105, 112, 113, 140, 152-154, 157, 159, 180, 184, 206, 207, 210, 228, 232, 240, 241, 246. All facts with
+- **O1. Pages that were not read.** Mappers 70, 77-79, 86-88, 92, 94-96, 112, 113, 140, 152, 154, 180, 206, 232, 240,
+  241, 246. All facts with
   [mem] should be compared with them. We do: what stands here; [mem] last, and each one tried with its game.
-- **O2. The 5B and the VRC7 as sound, and how loud they are.** S3, S5. We do: S3 as written; VRC7 with the instruments
-  of S5.4 until the real table is there; loudness by ear, with a note in the code.
+- **O2. The amplifiers of 5B and VRC7** bend loud sums; nobody gives numbers. We do: straight, as loud as S0.2 says. And
+  the first operator of the VRC7: whether it is damped as well before a new note (S5.9). We do: yes.
 - **O3. When is a wish to reload lost on the MMC3 (M4.17)?** Nobody names a clock. We do: never; `$C001` = counter 0 and
   reload.
-- **O4. Delays of relatives of the MMC3.** TC0690: "about 4 clocks"; MC-ACC: start of the divider, 4 dots; MMC6: which
-  behaviour at latch 0. We do: 4 clocks; MC-ACC as Sharp; MMC6 as Sharp (submapper 1 of the newer page).
+- **O4. Delays of relatives of the MMC3.** TC0690: "about 4 clocks"; MC-ACC: start of the divider, 4 dots. We do: 4
+  clocks; MC-ACC as Sharp. (The MMC6 was a question here, too: M4.23.)
 - **O5. RAMBO-1.** PRG mode 1 (M64.2); the delay of the interrupt, which the page gives as 2 falls of M2, as 1 clock
   more and as 4 clocks; bit 0 on reload against E's N + 2. We do: the wiki's order of R6 and R7, 2 falls of M2, 1 clock
   in clock mode. Klax and Skull & Crossbones are the test.
 - **O6. What clock counters do after they have come, and while their interrupt is off.** LZ93D50 after 0; FME-7 with bit
   7 = 1, bit 0 = 0. We do: LZ93D50 goes on to `$FFFF`; FME-7 remembers nothing while bit 0 = 0.
 - **O7. Mirroring values with words that contradict each other.** SS 88006 (M18.3), Namco 340 (M210.1), UNROM 512
-  submapper 3, CPROM. We do: SS 88006 0 HM, 1 VM, 2 1A, 3 1B; Namco 340 0 1A, 1 VM, 2 1B, 3 HM [mem]; the other two as
+  submapper 3, CPROM. We do: SS 88006 0 HM, 1 VM, 2 1A, 3 1B; Namco 340 as its page (M210.1); the other two as
   written there. One game each settles it.
-- **O8. Mapper 105.** E says too little, the rest is [mem]. We do: M105.2.
+- **O8. Mapper 105.** The switches are not in the file. We do: 6:14 minutes, as in the contest.
 - **O9. Mapper 90.** Interrupt sources and the larger boards. We do: leave it out.
 - **O10. Files that do not fit their header.** Too short; PRG size 0. We do: refuse PRG 0; fill a short file with `$FF`
   [not a fact]; ignore what is behind the last part that is named.
@@ -1590,14 +1672,14 @@ Roughly sorted by how many games depend on it. "We do" holds until somebody know
 - **O12. Which 8K of SOROM and SZROM has the battery.** The second chip (M1.15); that the first one is bank 0 is our
   guess. And old files do not say that there is more than 8K: then only the first 8K are kept, and these games lose what
   they save. We do: as written here; a file with an NES 2.0 header is right.
-- **O13. EEPROM.** The older protocol of the 24C01 and the second EEPROM of the Datach. We do: M16.8.
+- **O13. EEPROM.** How long one is busy with writing. We do: no time at all (M16.8).
 - **O14. Namco 163.** Output before or after the sum; order of the channels; whether a stopped sound unit keeps its last
   value. We do: after the sum, from 8 down, output 0.
 - **O15. `$2007` with sprites 8x16 on the MMC5 while the picture is off.** One sentence: the set that was written last;
   another: with both bits of `$2001` at 0 the chip behaves as with 8x8, so set A. We do: the set written last.
 - **O16. PRG-RAM after power on** (MMC1B on, MMC3, VRC4, FME-7 and others not told), **and which iNES files have RAM**
   (2.20). We do: on after power on for 1 and 4, off where a register has to open it; 8K for every iNES file of a board
-  that can have it.
+  that can have it, with 4 from the first write on (2.20).
 - **O17. PAL.** No page says anything about other dividers on PAL. We do: everything that counts clocks counts clocks,
   and the filter of M4.7 counts M2, at 3.2 dots for each clock.
 - **O18. The MMC5's length counter and frame on PAL, and its real rate.** 7424 clocks are read from a picture of the

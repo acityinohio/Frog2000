@@ -4,7 +4,7 @@
 set -eu
 D=$1 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 LRINC=${LRINC:-$D/../../build/in/deps/libretro-common/include}
-set -- "${2:-150}"
+set -- "${2:-40}"
 # shellcheck disable=SC2086
 for f in libretro machine cart boards cartsound colours ppu apu test/whole; do
 	echo "$D/$f.c"

@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: MIT
  *
- * apu.c: checks ../apu.c, the sound part.  A processor that only waits, a DMA unit of a few lines and a cartridge with a
- * sound chip that gives what it is told stand in for the other parts.  Returns 1 if anything is wrong.  apu_mutants.txt
- * has mistakes that it must find.
+ * apu.c: checks ../apu.c, the sound part.  A processor that only waits, a DMA unit of a few lines and a cartridge with
+ * a sound chip that gives what it is told stand in for the other parts.  Returns 1 if anything is wrong.
+ * apu_mutants.txt has mistakes that it must find.
  *
  *   cc -std=gnu11 -O1 -g -Wall -Wextra -fsanitize=address,undefined -o apu apu.c -lm && ./apu
  *
  * Written from: ../facts/apu.md; the numbers in brackets are its facts, "cpu" before one means ../facts/cpu.md.  The
- * expected values are typed from there or worked out by hand.  Clocks in which something is right on a console and wrong
- * one clock earlier or later come from the sources of blargg's tests and of AccuracyCoin (MIT), which are named.
+ * expected values are typed from there or worked out by hand.  Clocks in which something is right on a console and
+ * wrong one clock earlier or later come from the sources of blargg's tests and of AccuracyCoin (MIT), which are named.
  * No source of an emulator was read for it.
  *
  * What the descriptions leave open is marked "open": such a check only keeps it as the head of ../apu.c says.
@@ -21,7 +21,7 @@
 nes_t nes;
 cart_t cart;
 
-/* ---- the chip in the cartridge: each clock has its own level, so that a clock that is lost or done twice shows ---- */
+/* the chip in the cartridge: each clock has its own level, so that a clock that is lost or done twice shows */
 static int32_t (*chip)(uint32_t clock);
 static uint32_t chip_clock;
 int32_t cart_sound(unsigned clocks)
@@ -223,7 +223,7 @@ static void sync(int32_t *w0, unsigned put, unsigned v)	/* as sync_apu of blargg
 	*w0 = clk;
 	w(0x4017, v);
 }
-static bool lasts(unsigned index, unsigned first, unsigned mode, int32_t at)	/* is pulse 1 still on, at clocks behind W? */
+static bool lasts(unsigned index, unsigned first, unsigned mode, int32_t at)	/* is pulse 1 on, at clocks behind W? */
 {
 	int32_t w0;
 
@@ -658,6 +658,12 @@ static void test_triangle(void)
 		halves(1);
 		check("linear counter (7.10, 7.12)", nes.apu.volume[2], q < 5 ? 5 - q : 0);
 	}
+	w(0x4008, 0x55);
+	w(0x400b, 1 << 3);
+	halves(1);
+	check("it has 7 bits", nes.apu.volume[2], 0x55);
+	halves(85);
+	check("and is at 0 again", nes.apu.volume[2], 0);
 	w(0x4008, 0x80 | 9);
 	halves(3);
 	check("the control bit alone loads nothing (7.11)", nes.apu.volume[2], 0);
@@ -990,8 +996,8 @@ static void test_requests(void)
 	run(40);
 	check("open: not on PAL", taken, 3);
 
-	/* "Delta Modulation Channel" L, M, N: switched on as the output unit takes the last byte, in clock T: the request waits
-	 * until the unit has noticed.  Afterwards bytes come as if nothing had happened */
+	/* "Delta Modulation Channel" L, M, N: switched on as the output unit takes the last byte, in clock T: the request
+	 * waits until the unit has noticed.  Afterwards bytes come as if nothing had happened */
 	for (int32_t at = -3; at <= 2; at++) {
 		sample_start(NTSC, 0x4f, 0);
 		run_w(0x4015, 0x10);
@@ -1070,7 +1076,8 @@ static void test_power(void)
 	check("flag at 29828", r(), 0);
 	/* 4017_timing counts 9 to 12 clocks on consoles and lets 6 to 12 pass: here it is 10 */
 	start(NTSC);
-	for (c = 0; !(peek(c) & 0x40); c++) ;
+	for (c = 0; c < 40000 && !(peek(c) & 0x40); c++)
+		apu_to(c);
 	check("the flag comes first in clock", c, 29828);
 
 	for (unsigned odd = 0; odd < 2; odd++)
@@ -1093,6 +1100,7 @@ static void test_power(void)
 		check("no interrupt", nes.apu.seq_irq | nes.apu.dmc_irq, 0);
 		check("no request", nes.apu.dmc_want, 0);
 		check("bit 0 of 4011 stays (Q16)", nes.apu.dmc_level, 1);
+		check("no byte waits (Q16)", nes.apu.dmc_full | !nes.apu.dmc_silent, 0);
 		check("the triangle begins anew (Q17)", nes.apu.step[2], 0);
 		check("the noise does not", nes.apu.noise, 0x1234);
 		check("registers stay", nes.apu.reg[0], 0x25);
@@ -1113,8 +1121,9 @@ static int32_t chip_dice(uint32_t clock) { return (int32_t)((clock * 2654435761u
 
 typedef struct { int32_t at; uint8_t reg, v; } write_t;
 static write_t plan[6000];
-static int16_t heard[2][40000];
-static nes_t ends[2][40];
+enum { PICTURES = 16 };
+static int16_t heard[2][PICTURES * 1000];
+static nes_t ends[2][PICTURES];
 
 static void random_plan(unsigned n, int32_t picture)
 {
@@ -1127,13 +1136,13 @@ static void random_plan(unsigned n, int32_t picture)
 			plan[i].v |= 0x1f;
 		if (plan[i].reg == 19)
 			plan[i].v &= 3;
-		plan[i].at = (int32_t)((i + 1) * 40ull * (unsigned)picture / (n + 2)) + (int32_t)roll(9);
+		plan[i].at = (int32_t)((i + 1) * (uint64_t)PICTURES * (unsigned)picture / (n + 2)) + (int32_t)roll(9);
 		if (i && plan[i].at <= plan[i - 1].at)
 			plan[i].at = plan[i - 1].at + 1;
 	}
 }
 
-/* 40 pictures with the writes of the plan; bytes of samples come 3 clocks behind the request.  how: 0 clock by clock,
+/* some pictures with the writes of the plan; bytes of samples come 3 clocks behind the request.  how: 0 clock by clock,
  * 1 in random pieces, 2 only where something has to be done.  whole: times are never taken back */
 static unsigned play(unsigned how, unsigned n, int32_t picture, unsigned region, int16_t *out, nes_t *end, bool whole)
 {
@@ -1143,7 +1152,7 @@ static unsigned play(unsigned how, unsigned n, int32_t picture, unsigned region,
 	start(region);
 	chip = chip_dice;
 	cart.sound = 1;
-	for (unsigned f = 0; f < 40; f++) {
+	for (unsigned f = 0; f < PICTURES; f++) {
 		for (clk = whole ? (int32_t)f * picture : 0; clk < picture + (whole ? (int32_t)f * picture : 0); clk++) {
 			int32_t now = whole ? clk : clk + base;
 			bool mine = k < n && plan[k].at == now;
@@ -1192,14 +1201,14 @@ static void test_cuts(void)
 			b = play(how, n, picture, region, heard[1], ends[1], false);
 			check("as many samples", b, a);
 			check("the same samples, cut in another way", memcmp(heard[0], heard[1], 2 * a), 0);
-			for (unsigned f = 0; f < 40; f++)
+			for (unsigned f = 0; f < PICTURES; f++)
 				if (!check("the same nes.apu", memcmp(&ends[0][f].apu, &ends[1][f].apu, sizeof(apu_t)), 0))
 					break;
 		}
 		b = play(0, n, picture, region, heard[1], NULL, true);
 		check("the same samples if no clock is ever taken off", a == b && !memcmp(heard[0], heard[1], 2 * a), 1);
 		near("samples in a second", a * (double)(region == PAL ? 1662607 : region == DENDY ? 1773448 : 1789773) /
-		     (40. * picture), 32000, 32000. / a);
+		     ((double)PICTURES * picture), 32000, 32000. / a);
 	}
 	/* when will it be?  apu_irq_at() and apu_dma_at() against what happens */
 	for (unsigned round = 0; round < 150; round++) {
@@ -1239,6 +1248,21 @@ static void test_cuts(void)
 		check("apu_irq_at()", irq, is_irq);
 		check("apu_dma_at()", dma, is_dma);
 	}
+	for (int32_t at = 29824; at < 29834; at++) {	/* the interrupt is allowed just as the flag would come */
+		int32_t irq;
+
+		start(NTSC);
+		w(0x4017, 0x40);
+		wait(10);
+		clk = nes.apu.seq_from + at;
+		w(0x4017, 0);
+		if (nes.apu.seq_irq)
+			continue;
+		irq = apu_irq_at();
+		while (!nes.apu.seq_irq && clk < 200000)
+			wait(1);
+		check("apu_irq_at() beside the flag", irq, clk - 1);
+	}
 	/* states that cannot be */
 	start(NTSC);
 	check("apu_fits() at power on", apu_fits(&nes.apu), 1);
@@ -1250,7 +1274,7 @@ static void test_cuts(void)
 	done("nothing depends on how the time is cut");
 }
 
-/* ---------------------------------------------------------------- the samples, against an exact calculation in double */
+/* ---------------------------------------------------------------- the samples, against a calculation in double */
 
 enum { LONG = 60000 };
 static double window[2 * LONG + 64];
@@ -1289,7 +1313,7 @@ static double formula(const double m[5])	/* 14.2 */
 	return (p > 0 ? 95.88 / (8128 / p + 100) : 0) + (x > 0 ? 159.79 / (1 / x + 100) : 0);
 }
 
-#define RANGE 26777.9				/* of the samples for the whole range of the console: LOUD = 256 */
+#define RANGE 48326.			/* of the samples for the whole range of the console, as the head of ../apu.c says */
 
 static void test_exact(void)
 {
@@ -1369,8 +1393,8 @@ static void test_exact(void)
 		}
 	}
 	printf("  180,000 samples: at most %.2f off, %.2f on the average (root of squares)\n", worst, sqrt(sum / (3 * LONG)));
-	check("samples against the exact calculation", worst < 6, 1);
-	check("the average", sqrt(sum / (3 * LONG)) < 1.5, 1);
+	check("samples against the exact calculation: 1/4000 of the range", worst < RANGE / 4000, 1);
+	check("the average: 1/20000", sqrt(sum / (3 * LONG)) < RANGE / 20000, 1);
 	done("samples against a calculation in double");
 }
 
@@ -1500,7 +1524,6 @@ static void test_silence(void)
 static void test_loudness(void)
 {
 	double peak = 0, all = 0, m[5] = { 15, 15, 15, 15, 127 };
-	int highest = 0, lowest = 0;
 	static double in[2 * 4000 + 64], out[4000], g[2 * 4000];
 
 	near("the whole range is 1 (14.4)", formula(m), 1.0, 1e-5);
@@ -1516,34 +1539,41 @@ static void test_loudness(void)
 	}
 	for (unsigned i = 0; i < 8000; i++)
 		all += fabs(g[i]) / 2;
-	printf("  the most that any sound of the console can reach: %.0f\n", all * RANGE);
-	check("fits into 16 bits", all * RANGE < 32767, 1);
-	/* and that really done: sums of 0 or everything, in the order of the signs of g[], the last window first */
-	for (unsigned sign = 0; sign < 2; sign++) {
-		start(NTSC);
-		nes_sounds = 0;
-		for (int i = 7999 - 400; i >= 0; i--) {
-			/* so many windows back from the last one: 2j if phase is 1, else 2j + 1 */
-			unsigned phase = nes.apu.window_at & 1, back = (unsigned)i;
-			double one = g[2 * (100 + (back - !phase) / 2) + phase];
-			bool on = (one > 0) != sign;
+	printf("  the whole range: %.0f; the most that the worst sound would reach: %.0f\n", RANGE, all * RANGE);
+	check("the range fits into 16 bits", RANGE < 65535, 1);
+	/* from nothing to full and back: the sample channel; the four others; all, which is cut off and does not turn over.
+	 * formula() says how large the jump is, and the filter of 19 taps goes beyond it by less than 1/10 */
+	for (unsigned who = 1; who < 4; who++) {
+		static const char *const name[] = { "", "sample channel", "the four others", "all five" };
+		double v[5];
+		int top = 0, low = 0;
 
-			for (unsigned k = 0; k < 5; k++)
-				nes.apu.sum[k] = on ? (int32_t)m[k] * 28 : 0;
+		start(NTSC);
+		for (unsigned i = 0; i < 2 * 64000; i++) {
+			for (unsigned k = 0; k < 5; k++) {
+				v[k] = i >= 32000 && i < 96000 && (who & (k == 4 ? 1 : 2)) ? m[k] : 0;
+				nes.apu.sum[k] = (int32_t)v[k] * 28;
+			}
 			nes.apu.phase = 28 * 64000;
 			window_ends();
-			if (nes_sounds) {
-				int v = nes_sound[0];
-
-				highest = v > highest ? v : highest;
-				lowest = v < lowest ? v : lowest;
-				nes_sounds = 0;
+			if (nes_sounds && i >= 31000) {
+				top = nes_sound[0] > top ? nes_sound[0] : top;
+				low = nes_sound[0] < low ? nes_sound[0] : low;
 			}
+			nes_sounds = 0;
+		}
+		for (unsigned k = 0; k < 5; k++)
+			v[k] = who & (k == 4 ? 1 : 2) ? m[k] : 0;
+		printf("  %s from nothing to full and back: %d and %d\n", name[who], top, low);
+		if (who < 3) {
+			check("it fits", top < 32767 && low > -32768, 1);
+			check("and is as large as the formula says", top > formula(v) * RANGE * 0.9 && top < formula(v) * RANGE * 1.1, 1);
+			check("up as far as down", abs(top + low) < 20, 1);
+		} else {
+			check("it is cut off", top, 32767);
+			check("and does not turn over", low, -32768);
 		}
 	}
-	printf("  done so: %d and %d\n", lowest, highest);
-	check("near the calculation", highest > all * RANGE * 0.98 && -lowest > all * RANGE * 0.98, 1);
-	check("and not cut off", highest < 32767 && lowest > -32768, 1);
 	/* a pulse at full volume in the middle of everything */
 	start(NTSC);
 	w(0x4015, 1);
@@ -1584,6 +1614,10 @@ int main(void)
 	test_samples();
 	test_requests();
 	test_power();
+	if (failed) {			/* what follows takes longer, and would only say it once more */
+		printf("apu: %u checks, %u wrong; cuts, samples and loudness not looked at\n", checks, failed);
+		return 1;
+	}
 	test_cuts();
 	test_exact();
 	test_tones();

@@ -19,9 +19,9 @@
  * No source of an emulator was read for it.
  *
  * What nobody knows, and how it is done here:
- * - ANE and LXA depend on a number K that differs from chip to chip (8.8): K = EE, as the lists have it.  But
- *   instr_test-v5, whose sums come from a console, wants K = FF for LXA: with EE its test 03 stops at "AB ATX #n", with
- *   FF it passes, and the list ab.json does not.  No game is known that needs LXA.
+ * - ANE and LXA depend on a number K that differs from chip to chip (8.8).  LXA: K = FF, because instr_test-v5 wants it,
+ *   and its sums come from a console; the lists have EE there, and test/cpu.c knows that.  ANE: K = EE, as the lists
+ *   have it, since nobody else says anything.  No game is known that needs either.
  * - SHA and TAS have been seen to work in four ways on different consoles.  Here it is the one that the lists and most
  *   descriptions have: the high byte of the address is joined with A and X when a page is crossed (8.9).
  * - An interrupt that comes while a DMA holds the last clock of an instruction counts for this instruction (19.2).
@@ -157,7 +157,7 @@ static inline void axs(uint8_t m)
 	X = (uint8_t)(both - m);
 }
 #define ANE_K 0xee							/* 8.8, 19.6: see above */
-#define LXA_K 0xee
+#define LXA_K 0xff
 static inline void ane(uint8_t m) { A = zn((A | ANE_K) & X & m); }
 static inline void lxa(uint8_t m) { lax((A | LXA_K) & m); }
 

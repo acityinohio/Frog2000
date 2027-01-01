@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+#
+# boards_mutants.txt: small mistakes in boards.c.  test/mutants.sh makes each of them in a copy, and test/boards.c must
+# find it.  The numbers are the facts of facts/cartridges.md that the mistake breaks.
+
+# simple latches
+try not-in-time boards.c '/^static void set(/,/^}/s/ppu_to(clock);/;/'					# 1.1: the picture chip first
+try latch-not-in-time boards.c '/^static void latches_write/,/^}/s/ppu_to(clock);/;/'			# 1.1
+try 15-mode-2 boards.c 's/prg8(i, (int)(n \* 2 | v >> 7));/prg8(i, (int)(n * 2 | (v >> 7 \& i)));/'	# M15.1
+try 41-only-if-open boards.c 's/reg == 0 \&\& !(B.bank\[1\] \& 4)/reg == 64/'	# L.1
+try 78-two-boards boards.c 's/cart.submapper == 3 || (cart.submapper == 0/cart.submapper == 1 || (cart.submapper == 0/'	# M70.2
+try 185-other-value boards.c 's/ \&\& R\[0\] != 0x13//'							# M185.1
+try 185-conflict boards.c 's/{ LATCHES(185), .conflicts = 1 }/{ LATCHES(185) }/'				# 2.5
+try 218-wires boards.c 's/n = cart.wires == 0 ? 1 : cart.wires == 1 ? 0/n = cart.wires == 0 ? 0 : cart.wires == 1 ? 1/'	# M218.1
+try 227-last boards.c 's/a \& 0x200 ? n | 7 : n/a \& 0x100 ? n | 7 : n/'					# L.2
+try 228-missing-chip boards.c '/^	case 228:/,/break;/s/if (n == 2)/if (n == 3)/'				# L.4
+try 230-button boards.c 's/^	R\[8\]++;/	;/'								# L.1
+try 234-locked boards.c 's/ \&\& !(R\[0\] \& 0x3f)//'							# L.3
+try 234-reads boards.c 's/^		m234_write(a, v, clock);/		;/'					# L.3
+try 244-order boards.c 's/n = swapped(n, 1, 2);/n = swapped(n, 0, 2);/'					# M244.1
+try 72-edge boards.c 's/rises = v \& ~R\[0\]/rises = v/'							# M72.1
+try 96-first-only boards.c '/^static bool new_place/,/^}/s/ \&\& !R\[10\]//'				# M96.1
+try 163-copy boards.c 's/(R\[1\] ^ 4) : nes.cpu.bus/R[1] : nes.cpu.bus/'					# M163
+
+# homebrew
+try 28-at-first boards.c 's/^static void m28_power(void) { R\[3\] = 0xff; }/static void m28_power(void) { R[3] = 0; }/'	# M28.4
+try 28-fixed-half boards.c 's/if (i == (mode == 2))/if (i == (mode == 3))/'				# M28.2
+try 28-one-screen boards.c 's/if (R\[8\] < 2 \&\& !(R\[2\] \& 2))/if (R[8] < 2)/'				# M28.3
+try 30-only-downwards boards.c 's/p\[chip % SECTOR\] \&= v;/p[chip % SECTOR] = v;/'				# M30.4
+try 30-command boards.c 's/{ 0x5555, 0x80, 3 }/{ 0x5555, 0x90, 3 }/'					# M30.4
+try 30-sector boards.c 's/^		if (cart.prg_ram\[i\] == sector)/		if (cart.prg_ram[i] >= sector)/'	# M30.4
+
+# interrupts that count clocks
+try write-in-this-clock boards.c '/^static void vrc_control/,/^}/s/vrc_to(clock + 1);/vrc_to(clock);/'	# V.1
+try 16-at-once boards.c 's/B.irq = B.irq_on \&\& !B.count;/B.irq = 0;/'					# M16.3
+try 16-latch boards.c 's/int32_t \*to = later ? \&B.latch : \&B.count;/int32_t *to = \&B.count;/'		# M16.3
+try 18-width boards.c 's/R\[29\] \& 4 ? 0xff :/R[29] \& 4 ? 0xfff :/'					# M18.2
+try 19-stops boards.c '/^static void m19_pass/,/^}/s/: 0x7fff;/: 0;/'					# M19.4
+try vrc-lines boards.c '/^static void vrc_pass/,/^}/s/341 + 1/340 + 1/'					# V.3
+try vrc-acknowledge boards.c '/^static void vrc_acknowledge/,/^}/s/(B.irq_on \& 1) << 1/2/'			# V.2
+try 73-half boards.c 's/0x100 - (B.count \& 0xff) : 0x10000/0x10000 - (B.count \& 0xffff) : 0x10000/'	# M73.1
+try 65-stops boards.c 's/B.count = n < B.count ? B.count - n : 0;/B.count = (B.count - n) \& 0xffff;/'	# M65.2
+try 67-toggle boards.c 's/^		R\[6\] = 0;/		;/'							# M67.2
+try 42-time boards.c 's/cart.mapper == 42 ? 24576/cart.mapper == 42 ? 24575/'				# M40.3
+try 105-time boards.c 's/M105_TIME = 0x28000000/M105_TIME = 0x28000001/'				# M105.1
+try 48-later boards.c 's/^		B.when\[1\] += 4;/		;/'						# M33.2
+try 91-lines boards.c 's/++B.count >= 8/++B.count >= 9/'							# M91
+
+# chips with registers
+try ee-answer boards.c 's/pull = mode != EE_IDLE \&\& mode != EE_READ;/pull = mode != EE_IDLE;/'		# M16.8
+try ee-page boards.c 's/size == 128 ? 3 : 7/size == 128 ? 7 : 7/'						# M16.8
+try ee-stop boards.c 's/e\[1\] == 8 \&\& data)/e[1] == 8 \&\& 0)/'						# M16.8
+try 19-names boards.c 's/R\[29\] >> (i < 4 ? 6 : 7) \& 1/R[29] >> (i < 4 ? 7 : 6) \& 1/'			# M19.3
+try 19-protected boards.c 's/if (!open || R\[31\] >> i \& 1)/if (!open)/'				# M19.5
+try 19-battery boards.c 's/^		memcpy(saved, B.exram, 128);/		;/'				# M19.8
+try 210-two-chips boards.c 's/{ MIRROR_LOW, MIRROR_DOWN, MIRROR_HIGH, MIRROR_ACROSS };$/{ MIRROR_LOW, MIRROR_ACROSS, MIRROR_HIGH, MIRROR_DOWN };/'	# M210.1
+try 25-pins boards.c 's/{ 25, { 0x02, 0x08 }, { 0x01, 0x04 } }/{ 25, { 0x01, 0x04 }, { 0x02, 0x08 } }/'	# M21.1
+try 22-half boards.c 's/cart.mapper == 22 ? bank >> 1 : bank/bank/'					# M21.5
+try 24-tables boards.c 's/line\[16\] = { 0, 4, 5, 1,/line[16] = { 0, 5, 4, 1,/'				# M24.4
+try 26-pins boards.c 's/low = low >> 1 | (low \& 1) << 1;/;/'						# M24.1
+try 68-names boards.c 's/R\[4 + side(R\[6\] \& 3, i)\] | 0x80/R[4 + side(R[6] \& 3, i)]/'			# M68.2
+try 68-time boards.c 's/B.when\[0\] = clock + 107520;/B.when[0] = clock + 107000;/'			# M68.3
+try 80-open boards.c 's/ \&\& R\[8\] == 0xa3//'								# M80.2
+try 37-blocks boards.c 's/n == 3 ? 8 : n == 7 ? 24 : 16/n == 3 ? 8 : 16/'					# M37.1
+try 45-locked boards.c 's/mmc3_ram_writable() \&\& !(R\[19\] \& 0x40)/mmc3_ram_writable()/'		# M37.2
+try 114-order boards.c 's/order\[8\] = { 0, 3, 1, 5/order[8] = { 0, 3, 5, 1/'				# M114.1
