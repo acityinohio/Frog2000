@@ -106,7 +106,8 @@ static unsigned sprite(const run_t *r, int line, int x)
 		if (r->sprite_pattern) {
 			p = r->sprite_pattern((unsigned)i) + 2 * (row & 8);
 		} else {
-			unsigned tile = tall == 8 ? o[1] + (r->sprite_ctrl & 8) * 32u : (o[1] & 0xfeu) + (o[1] & 1) * 256u + ((unsigned)row >> 3);
+			unsigned tile = tall == 8 ? o[1] + (r->sprite_ctrl & 8) * 32u :
+				(o[1] & 0xfeu) + (o[1] & 1) * 256u + ((unsigned)row >> 3);
 
 			p = b->chr[tile >> 6] + (tile & 63) * 16;
 		}

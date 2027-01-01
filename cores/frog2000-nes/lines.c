@@ -4,16 +4,25 @@
  *
  * The chip is in one of three phases:
  *
- * IDLE	It reads nothing for itself: the lines 240 to 260, and all lines as long as rendering is off.  Nothing happens there but
- *	what the program does, and the flag in line 241.  An access does at once all that it does (an address in v works two dots
- *	later, 2007 takes five: nobody can see it before the clock behind the next one).  Only if the very next clock brings another
- *	access to the chip (INC 2007) this is taken back, and the dots are done one by one: undo().
- * LINES	It draws.  Nothing is done until somebody asks or changes something.  The unit of this phase is what makes one line of
- *	the picture: dot 257 of the line before it to its dot 256 (UNIT, below).  A change closes the lines before it, as a run
- *	(lines.h), and then goes into the unit in which it comes: into all of it, if nothing of it was used there before, or it
- *	cuts the line into parts.
- * EXACT	The dots are done one by one by the code of ppu.c, which is taken in here as it is.  That is right for all that is not
- *	worth a short way, and slow.
+ * IDLE	It reads nothing for itself: the lines 240 to 260, and all lines as long as rendering is off.  Nothing happens
+ *	there but what the program does, and a flag that goes up in line 241.  An access does at once all that it does (an
+ *	address in v works two dots later, 2007 takes five: nobody can see it before the clock behind the next one).  Only
+ *	if the very next clock brings another access to the chip (INC 2007) this is taken back, and the dots are done one
+ *	by one: undo().  Lines of the picture have one colour then, and a run ends where it changes: fill_is().  window()
+ *	says between which clocks an access need not ask for anything of this.
+ * LINES	It draws.  Nothing is done until somebody asks or changes something.  The unit of this phase is what makes one
+ *	line of the picture: dot 257 of the line before it to its dot 256 (UNIT, below).  A change closes the lines before
+ *	it, as a run (lines.h), and then goes into the unit in which it comes: into all of it, if nothing of it was used
+ *	there before, or it cuts the line into parts (cut_tiles(), cut_dots(), cut_sprites()).  If a tile or the sprites
+ *	got half of their bytes before a change and half behind it, the line is drawn here by hand: draw_odd().
+ * EXACT	The dots are done one by one by the code of ppu.c, which is taken in here as it is.  That is right for all that
+ *	is not worth a short way, and slow: 2004 and 2007 while the chip draws, rendering that goes off in the middle of a
+ *	picture, a program that changes more in a line than there are PIECES, boards that want to see every dot.
+ *	replay() goes there from LINES, leave_exact() goes back as soon as the chip is idle, or a line begins as usual.
+ *
+ * What boards see of the chip is found by arithmetic, too: rises of A12 (walk()), the lines that the MMC5 counts
+ * (count_lines()), the tiles that change the latches of MMC2 and MMC4 (latches_at(), note_latched()).  ppu_irq_at()
+ * keeps its answer until something changes that it hangs on (irq_known), for the processor asks behind every access.
  *
  * What is in nes.ppu is right only in the phase EXACT, and after ppu_rebase(): see idle_to() and replay().
  *
@@ -23,12 +32,13 @@
 #include "nes.h"
 #include "lines.h"
 
-static bool dots_shown;				/* what one_dot() draws is wanted */
+static bool dots_shown;				/* what one_dot() draws is wanted, */
+static int drawn;				/* behind these pixels of the line: they are noted already */
 static void stored(uint8_t *at, uint8_t v);
 static uint8_t looked(uint16_t a, unsigned kind, int32_t dot);
 #define cart_look looked
 #define PICTURE(line, x, c, mask) \
-	do { if (dots_shown) nes_picture[line][x] = nes_rgb[(c) | ((mask) & 0xe0) << 1]; } while (0)
+	do { if (dots_shown && (int)(x) >= drawn) nes_picture[line][x] = nes_rgb[(c) | ((mask) & 0xe0) << 1]; } while (0)
 #define STORE(at, v) stored(at, v)
 #define ppu_to simple_to
 #define ppu_maps simple_maps
@@ -85,8 +95,8 @@ colours_t lines_colours[COLOUR_SETS];
 
 /* ---------------------------------------------------------------- what this file knows beside nes.ppu */
 
-/* UNIT: unit u makes line u.  Offset 0 is dot 257 of line u - 1, 84 is dot 0 of line u and 340 its dot 256.  Unit 0 begins in the
- * pre-render line, and the dots 1 to 256 there have the offsets -256 to -1; unit 240 is over with offset 83.
+/* UNIT: unit u makes line u.  Offset 0 is dot 257 of line u - 1, 84 is dot 0 of line u and 340 its dot 256.  Unit 0
+ * begins in the pre-render line, and the dots 1 to 256 there have the offsets -256 to -1; unit 240 is over with offset 83.
  *	0	v takes the column of t (unit 0: in 23 to 47 also the row)
  *	4 + 8s, 6 + 8s		both patterns of sprite s are read
  *	TILE(k), k = 0 to 33	tile k: its number, in +2 its colours, in +4 and +6 its pattern; v goes on behind +7
@@ -101,7 +111,7 @@ typedef struct {				/* a piece of a line: tiles from number k on */
 	uint8_t k, table, banks;
 } tiles_t;
 typedef struct { uint8_t x, fine, mask; } dots_t;	/* and dots from x on */
-typedef struct { uint8_t low, high, colours, k; } odd_t;	/* what is read for a tile; tile k got half of it before a change */
+typedef struct { uint8_t low, high, colours, k; } odd_t;	/* what is read for tile k, half of it before a change */
 enum { PIECES = 16, LOGGED = 96, ODDS = 4 };
 typedef struct { int32_t clock; uint16_t t; uint8_t reg, v, second, banks; } log_t;
 
@@ -132,7 +142,7 @@ static struct {
 	uint8_t simple;				/* the places of patterns as they are now need the dots one by one */
 	uint8_t map_in_chr;			/* a map lies in the memory for patterns, or once did */
 	uint8_t needs;				/* noted lines need the memory and the sprites as they are */
-	uint8_t dirty;				/* a state was loaded: there may be something under way in a line, though none is drawn */
+	uint8_t dirty;				/* there may be something under way in a line, though none is drawn */
 	uint8_t new_colours;			/* the colours have changed since the last set was made */
 	uint8_t group;				/* lines_banks[]: the first set of those that hold now */
 	uint8_t bank, sbank;			/* that of the background and that of sprites.  MMC2: group */
@@ -142,7 +152,7 @@ static struct {
 	/* lines with rendering off */
 	int32_t fill_from;			/* the dot behind the last one that is noted */
 	uint16_t fill;				/* its colour: backdrop() */
-	uint16_t fill_store, fill_step;		/* hot: the colour behind the last access to 2007 from its dots + 2 on, and from + 4 on */
+	uint16_t fill_store, fill_step;		/* hot: the colour from 2 dots behind the last access to 2007 on, and from 4 on */
 	/* the phase LINES */
 	int32_t u0, over;			/* the dots of unit 0, offset 0 and of line 240, dot 0 */
 	uint8_t skip;				/* dot 340 of the pre-render line is left out */
@@ -168,7 +178,6 @@ static struct {
 	uint8_t logged;				/* changes since then */
 	int16_t log_unit;			/* the unit of the last one */
 	int16_t no_sprites;			/* nobody knows the sprites of this unit: resume_lines() */
-	int16_t drawn;				/* EXACT: pixels of this line before this one are noted */
 	tiles_t tiles[PIECES];
 	dots_t dots[PIECES];
 	odd_t odd[ODDS];
@@ -176,19 +185,24 @@ static struct {
 	ppu_t back;
 } L;
 
-static uint8_t slots[241];			/* 8 x 16: bit s: place s of found[] is a sprite with patterns in the upper half, or empty */
-static uint8_t slots_known, slots_all;		/* known: bit 0: slots[], bit 1: latching[] are as OAM is now.  all: no place has one in the lower half */
+static uint8_t slots[241];			/* 8 x 16: bit s: place s of found[] has its patterns in the upper half, or is empty */
+static uint8_t slots_known;			/* bit 0: slots[], bit 1: latching[] are as OAM is now */
+static uint8_t slots_all;			/* no place has them in the lower half */
 
 static uint8_t nobody[0x400];			/* what a program reads where nobody answers: the address */
 
 /* ---------------------------------------------------------------- where is a dot? */
 
-/* ppu_clock_of() and clock_behind() of ppu.c: the clock of the last access before this dot, and of the first one behind it */
+/* ppu_clock_of() and clock_behind() of ppu.c: the clock of the last access before this dot, and of the first one
+ * behind it */
 static inline int32_t clock_of(int32_t dot)
 {
 	return SELDOM(nes.region == PAL) ? ppu_clock_of(dot) : (int32_t)((uint32_t)(dot + 0x30000) / 3) - 0x10000;
 }
-static inline int32_t clock_at(int32_t dot) { return SELDOM(nes.region == PAL) ? clock_behind(dot) : clock_of(dot + 2); }
+static inline int32_t clock_at(int32_t dot)
+{
+	return SELDOM(nes.region == PAL) ? clock_behind(dot) : clock_of(dot + 2);
+}
 
 static inline int place(int32_t dot, int *offset)	/* the answer is the unit */
 {
@@ -281,7 +295,8 @@ static unsigned colours_now(void)
 	return L.colour;
 }
 
-/* The places of patterns and maps as they are now go into the sets behind group.  Are they others than those of group? */
+/* The places of patterns and maps as they are now go into the sets behind group.  Are they others than those of
+ * group? */
 static bool banks_next(void)
 {
 	banks_t *b;
@@ -340,8 +355,11 @@ static bool banks_now(void)
 enum { GREY = 0xe1 };						/* the bits of 2001 that count when a pixel leaves the chip */
 /* so many dots later: a write to 2001 changes pixels that were made before */
 static inline int late_grey(void) { return nes.region == PAL ? 0 : 2; }
-static inline unsigned backdrop_raw(void) { return P->pal[(P->v & 0x3f00) == 0x3f00 ? P->v & 31 : 0]; }		/* 16.6 */
-static inline unsigned backdrop(void) { return (backdrop_raw() & (P->mask & 1 ? 0x30u : 0x3fu)) | (P->mask & 0xe0u) << 1; }
+static inline unsigned backdrop_raw(void) { return P->pal[(P->v & 0x3f00) == 0x3f00 ? P->v & 31 : 0]; }	/* 16.6 */
+static inline unsigned backdrop(void)
+{
+	return (backdrop_raw() & (P->mask & 1 ? 0x30u : 0x3fu)) | (P->mask & 0xe0u) << 1;
+}
 static void note_fill(int line, int from, int end)		/* pixels */
 {
 	if (from < end && !nes_blind) {
@@ -404,7 +422,9 @@ static COLD void be_exact(void)
 	L.phase = EXACT;
 	L.from = L.end = L.still = -NEVER;
 	L.hot = 0;
-	L.drawn = P->line < 240 && P->dot > 1 + late_grey() && P->dot <= 256 + late_grey() ? (int16_t)(P->dot - 1 - late_grey()) : 0;
+	drawn = 0;
+	if (P->line < 240 && P->dot > 1 + late_grey() && P->dot <= 256 + late_grey())
+		drawn = P->dot - 1 - late_grey();
 	dots_shown = true;
 }
 /* The same from IDLE: in the lines of the picture two pixels are on their way out */
@@ -420,8 +440,8 @@ static COLD void idle_to_exact(void)
 		noted = L.fill_from - (P->dots - P->dot) - 1;	/* more, if v has just changed */
 	}
 	be_exact();
-	if (L.drawn < noted && P->dot <= 256 + late_grey())
-		L.drawn = (int16_t)(noted < 256 ? noted : 256);
+	if (drawn < noted && P->dot <= 256 + late_grey())
+		drawn = noted < 256 ? noted : 256;
 }
 
 /* IDLE: so many dots until something happens by itself: line 240, the flag goes up, the flags go down, line 0 */
@@ -584,6 +604,17 @@ static COLD void note_drawn(int line, int from, int end)	/* pixels */
 	r->to = (uint8_t)(256 - end);
 }
 
+/* Dot 257 comes next, or one of the next 63.  Can the lines go on?  Without sprites from there on, too:
+ * resume_lines() */
+static COLD bool line_is_regular(void)
+{
+	if (!P->on || P->line == 239 || L.simple | L.slow | P->warm)
+		return false;
+	if (P->dot == 257)
+		return found_is_regular();
+	return P->dot > 256 + late_grey() && P->dot <= 320 && P->line < 239 && !(P->mask & SPRITES) &&
+		!(L.a12 | L.mmc5 | L.latches);
+}
 static COLD void leave_exact(void)
 {
 	bool lines = P->line < 240 || P->line == last_line();
@@ -596,17 +627,22 @@ static COLD void leave_exact(void)
 		if (P->line < 240 && P->dot > 1 && P->dot <= 256 + late_grey()) {
 			if (late_grey() && (P->waiting[0] != backdrop_raw() || P->waiting[1] != backdrop_raw()))
 				return;				/* or two, until other pixels have left */
-			note_drawn(P->line, L.drawn, P->dot - 1 - late_grey());
+			note_drawn(P->line, drawn, P->dot - 1 - late_grey());
 		}
 		L.phase = IDLE;
 		if (P->line < 240)
 			begin_fill();
-	} else if (P->on && P->line != 239 && !L.simple && !L.slow && !P->warm && (P->dot == 257 ? found_is_regular() :
-			P->dot > 256 + late_grey() && P->dot <= 320 && P->line < 239 && !(P->mask & SPRITES) && !(L.a12 | L.mmc5 | L.latches))) {
+		else if (P->line == last_line())
+			L.dirty = 1;
+	} else if (line_is_regular()) {
 		resume_lines();
+		if (L.phase == EXACT)
+			return;
 	} else {
 		return;
 	}
+	drawn = 0;
+	slots_known = 0;					/* found[] is another one */
 	L.known = clock_of(P->dots - 1);
 	L.irq_known &= L.phase == LINES;
 	window();
@@ -614,14 +650,20 @@ static COLD void leave_exact(void)
 static COLD void dot_done(int line, int dot)
 {
 	if (line < 240 && dot == 256 + late_grey()) {
-		note_drawn(line, L.drawn, 256);
-		L.drawn = 0;
+		note_drawn(line, drawn, 256);
+		drawn = 0;
 	}
 	if (line == 239 && dot == 340 && lines_n)
 		draw();
 	leave_exact();
 }
-/* The board counts by itself in the phase EXACT; if the interrupt has not come yet, the answer still holds */
+/* The board counts by itself in the phase EXACT; if the interrupt has not come yet, the answer still holds.  Before the
+ * dots: nobody has written to the board; and behind them */
+static COLD void irq_is_same(void)
+{
+	if (L.irq_known && L.irq_left != cart_steps_left())
+		L.irq_known = 0;
+}
 static COLD void irq_goes_on(void)
 {
 	if (L.irq_known && !(L.irq_left = cart_steps_left()))
@@ -629,6 +671,7 @@ static COLD void irq_goes_on(void)
 }
 static COLD void exact_to(int32_t n)
 {
+	irq_is_same();
 	while (L.phase == EXACT && P->dots < n) {
 		int line = P->line, dot = P->dot;
 
@@ -645,8 +688,8 @@ static COLD void exact_to(int32_t n)
 
 /* ---------------------------------------------------------------- the sprites of a line (section 10) */
 
-/* What the search of a line that nobody disturbed leaves in found[], with the sprites as they are now and this bit 5 of 2000.  The
- * answer is the dot in which it finds the ninth one (or takes something else for it: 10.10), 0: none */
+/* What the search of a line that nobody disturbed leaves in found[], with the sprites as they are now and this bit 5
+ * of 2000.  The answer is the dot in which it finds the ninth one (or takes something else for it: 10.10), 0: none */
 static int search_all(int line, unsigned ctrl, uint8_t *found, uint8_t *zero)
 {
 	int tall = ctrl & 0x20 ? 16 : 8, n = 0, dot = 66;
@@ -687,13 +730,15 @@ static int found_on_line(int line, unsigned ctrl)		/* how many */
 	return n > 8 ? 8 : n;
 }
 
-/* In the pre-render line found[] has what the search left there that came last, and the row of a sprite counts from that line (11.5).
- * Line 0 is not shown, so that only sprite 0 counts there.  Is it not there? */
-static bool nothing_in_line_0(void)
+/* In the pre-render line found[] has what the search left there that came last, and the row of a sprite counts from that
+ * line (11.5).  Line 0 is not shown, so that only sprite 0 counts there.  Is it not there?  begun: rendering is on already,
+ * else found[] will change when it is: damage() */
+static bool nothing_in_line_0(bool begun)
 {
 	int line = last_line() & 255, tall = P->ctrl & 0x20 ? 16 : 8;
+	int y = P->found[begun || P->found_at || nes.region == PAL ? 0 : P->oam_at >> 3];
 
-	return !P->found_zero || (unsigned)(line - P->found[0]) >= (unsigned)tall;
+	return !P->found_zero || (unsigned)(line - y) >= (unsigned)tall;
 }
 /* Dot 257 comes next.  Did the search of this line leave what it leaves if nobody disturbs it? */
 static COLD bool found_is_regular(void)
@@ -703,7 +748,7 @@ static COLD bool found_is_regular(void)
 	if (P->found_at | P->found_full)
 		return false;
 	if (P->line == last_line())
-		return nothing_in_line_0();
+		return nothing_in_line_0(true);
 	search_all(P->line, P->ctrl, found, &zero);
 	return zero == P->found_zero && !memcmp(found, P->found, 32);
 }
@@ -715,9 +760,7 @@ static uint16_t rows_on(uint16_t v, int n)			/* n: 0 to 240 */
 	int y = (v >> 2 & 0xf8) | v >> 12, from = y;
 
 	y += n;
-	if (from >= 240 && y >= 256)
-		y -= 256;
-	if (y >= 240 && (from < 240 || y < from)) {
+	if (y >= 240 && from < 240) {				/* rows 30 and 31 go on to 0 without the other table */
 		y -= 240;
 		v ^= 0x800;
 	}
@@ -733,8 +776,9 @@ static inline uint16_t with_column(uint16_t v, uint16_t t) { return (uint16_t)((
 
 /* ---------------------------------------------------------------- what boards see: A12 (7.9) */
 
-/* A12 goes up when a pattern in the upper half is read, and down when the next byte of a map is.  Between two patterns in a row it
- * is 0 for 4 dots, which no board counts; so the rises that count are few.  A walk goes through the units and finds them */
+/* A12 goes up when a pattern in the upper half is read, and down when the next byte of a map is.  Between two
+ * patterns in a row it is 0 for 4 dots, which no board counts; so the rises that count are few.  A walk goes through
+ * the units and finds them */
 typedef struct {
 	int u, o;				/* the accesses before this place are done */
 	int32_t fell;				/* as nes.board.when[0] */
@@ -851,8 +895,8 @@ static COLD bool walk_part(walk_t *w, int end)
 	return false;
 }
 
-/* So many whole units, in which bit s of m says what place s of found[] asks for.  None begins with A12 = 0 since less than
- * 3 clocks before its first rise, except for the 4 dots of two patterns in a row */
+/* So many whole units, in which bit s of m says what place s of found[] asks for.  None begins with A12 = 0 since
+ * less than 3 clocks before its first rise, except for the 4 dots of two patterns in a row */
 static bool walk_units(walk_t *w, int units, unsigned m)
 {
 	unsigned b = P->ctrl >> 4 & 1, groups = m & ~(m << 1), each, left;
@@ -952,8 +996,9 @@ static void board_to(int u, int o)
 		count_lines(u, o);
 }
 
-/* ---------------------------------------------------------------- what boards see: the tiles FD and FE (MMC2, MMC4: M9.2) */
+/* ---------------------------------------------------------------- what boards see: tiles FD, FE (MMC2, MMC4) */
 
+/* M9.2 */
 static inline unsigned latch_by(unsigned l, unsigned half, unsigned tile, unsigned row)
 {
 	if ((tile != 0xfd && tile != 0xfe) || (!half && cart.mapper == 9 && row & 7))
@@ -1015,7 +1060,8 @@ static COLD unsigned latch_tiles(uint16_t v, int to, unsigned l, bool *hit)
 		}
 	return l;
 }
-/* The latches before tile k of unit u (-1: before the sprites), which is not noted yet.  find_hit() asks for one line behind the other */
+/* The latches before tile k of unit u (-1: before the sprites), which is not noted yet.  find_hit() asks for one line
+ * behind the other */
 static struct { int u; unsigned l; } latches_were;
 static COLD unsigned latches_at(int u, int k)
 {
@@ -1068,23 +1114,25 @@ static COLD bool solid_dot(int x)				/* in line L.first, which has parts; also: 
 {
 	const dots_t *d = L.dots + L.nd - 1;
 	const tiles_t *t = L.tiles + L.nt - 1;
-	int at;
+	int k, bit;
 
 	while (d->x > x)
 		d--;
-	at = x + d->fine;
-	while (t->k > at >> 3)
+	if ((d->mask & RENDERING) != RENDERING || (x < 8 && (d->mask & 6) != 6))
+		return false;
+	k = (x + d->fine) >> 3;
+	bit = 7 - ((x + d->fine) & 7);
+	while (t->k > k)
 		t--;
 	for (unsigned i = 0; i < L.odds; i++)
-		if (L.odd[i].k == at >> 3)
-			return (d->mask & 0x18) == 0x18 && (x > 7 || (d->mask & 6) == 6) &&
-				(L.odd[i].low | L.odd[i].high) >> (7 - (at & 7)) & 1;
-	return (d->mask & 0x18) == 0x18 && (x > 7 || (d->mask & 6) == 6) &&
-		solid(columns_on(t->v, at >> 3), &lines_banks[L.latches ? L.group + latches_at(L.first, at >> 3) : t->banks], t->table) >> (7 - (at & 7)) & 1;
+		if (L.odd[i].k == k)
+			return (L.odd[i].low | L.odd[i].high) >> bit & 1;
+	return solid(columns_on(t->v, k), &lines_banks[L.latches ? L.group + latches_at(L.first, k) : t->banks],
+		t->table) >> bit & 1;
 }
 
-/* find_hit() where line L.first is one of the lines, which may have parts, and for boards with latches.  next: v of line, or of the one
- * behind L.first */
+/* find_hit() where line L.first is one of the lines, which may have parts, and for boards with latches.  next: v of
+ * line, or of the one behind L.first */
 static COLD int32_t find_hit_slow(int line, int end, uint16_t next)
 {
 	int y = P->oam[0], x = P->oam[3];
@@ -1092,8 +1140,8 @@ static COLD int32_t find_hit_slow(int line, int end, uint16_t next)
 	for (; line <= end; line++) {
 		bool first = line == L.first;
 		bool cut = first && L.cut;
-		const banks_t *b = &lines_banks[L.latches ? L.group + latches_at(line, -1) : cut ? L.low_from[0] : first && L.sprites_read ?
-			L.sprite_banks : L.sbank];
+		const banks_t *b = &lines_banks[L.latches ? L.group + latches_at(line, -1) : cut ? L.low_from[0] :
+			first && L.sprites_read ? L.sprite_banks : L.sbank];
 		unsigned ctrl = first && L.sprites_read ? L.sprite_ctrl : P->ctrl, tall = ctrl & 0x20 ? 16 : 8;
 		unsigned table = ctrl >> 3 & 1, tile = P->oam[1], row = (unsigned)(line - 1 - y);
 		unsigned attr = P->oam[2], bits;
@@ -1121,7 +1169,8 @@ static COLD int32_t find_hit_slow(int line, int end, uint16_t next)
 					bits &= ~(0x80u >> i);
 		} else if (bits) {
 			uint16_t v = first ? L.tiles[0].v : next;
-			unsigned fine = first ? L.dots[0].fine : P->fine, mask = first ? L.dots[0].mask : P->mask, at = (unsigned)x + fine, both;
+			unsigned fine = first ? L.dots[0].fine : P->fine, mask = first ? L.dots[0].mask : P->mask;
+			unsigned at = (unsigned)x + fine, both;
 
 			if (!first || !L.column)
 				v = with_column(v, P->t);
@@ -1334,7 +1383,8 @@ static void read_tile(odd_t *t, uint16_t v, const banks_t *b, unsigned table)
 	t->high = p[8];
 	t->colours = b->map[v >> 10 & 3][0x3c0 | (v >> 4 & 0x38) | (v >> 2 & 7)] >> ((v >> 4 & 4) | (v & 2)) & 3;
 }
-/* One of the tiles of line first came half from before a change, or the sprites came from several banks, and it can be seen */
+/* One of the tiles of line first came half from before a change, or the sprites came from several banks, and it can
+ * be seen */
 static COLD bool draw_odd(int line)
 {
 	bool seen = L.cut && (L.nd > 1 || L.dots[0].mask & SPRITES);
@@ -1362,8 +1412,8 @@ static COLD bool draw_odd(int line)
 	return true;
 }
 
-/* Lines of boards with latches.  A row of tiles in which FD or FE comes is a run of cells, or two, if the latch is another one at its
- * first line.  Other lines are usual ones, from the set that the latches have chosen */
+/* Lines of boards with latches.  A row of tiles in which FD or FE comes is a run of cells, or two, if the latch is
+ * another one at its first line.  Other lines are usual ones, from the set that the latches have chosen */
 static COLD void note_latched(int first, int n)
 {
 	enum { CELLS = 64 };
@@ -1581,8 +1631,9 @@ static void open_unit(int32_t n, int u, int o)
 
 enum { CUT_V, CUT_TABLE, CUT_BANKS };
 
-/* Tile k is read while something changes before its dot in (1 to 7): n instead of the last piece of L.tiles.  In the first dot of an
- * access the address goes out; in the second the chip has only its upper half (address_out(), byte_in()) */
+/* Tile k is read while something changes before its dot in (1 to 7): n instead of the last piece of L.tiles.  In the
+ * first dot of an access the address goes out; in the second the chip has only its upper half (address_out(),
+ * byte_in()) */
 static COLD bool odd_tile(int k, int in, tiles_t n, unsigned what)
 {
 	const tiles_t *last = L.tiles + L.nt - 1;
@@ -1602,7 +1653,8 @@ static COLD bool odd_tile(int k, int in, tiles_t n, unsigned what)
 	t->colours = (what == CUT_BANKS && in < 3 ? b : a)->map[x >> 10 & 3][x & 0x3ff] >> (what == CUT_V && in < 4 ?
 		(w >> 4 & 4) | (w & 2) : (v >> 4 & 4) | (v & 2)) & 3;
 	t->low = pattern_of(what == CUT_BANKS && in < 5 ? b : a, last->table << 8 | tile << 4 | (in < 5 ? w : v) >> 12)[0];
-	t->high = pattern_of(what == CUT_BANKS ? b : a, (what == CUT_TABLE ? n.table : last->table) << 8 | tile << 4 | w >> 12)[8];
+	t->high = pattern_of(what == CUT_BANKS ? b : a,
+		(what == CUT_TABLE ? n.table : last->table) << 8 | tile << 4 | w >> 12)[8];
 	return true;
 }
 
@@ -1677,7 +1729,8 @@ static bool cut_dots(int o, unsigned fine, unsigned bits, unsigned mask)
 
 /* ---------------------------------------------------------------- LINES: back to the dots */
 
-/* Keeps an access of the processor for replay().  If nobody has changed anything in the unit before, that one is the new beginning */
+/* Keeps an access of the processor for replay().  If nobody has changed anything in the unit before, that one is the
+ * new beginning */
 static bool keep(int32_t clock, int u, unsigned reg, uint8_t v)
 {
 	log_t *l;
@@ -1763,9 +1816,10 @@ static void zero_line(void)					/* what is under way in a line: as picture_done(
 	memset(P->sprite_low, 0, 32);
 }
 
-/* The phase EXACT begins before dot n.  The chip is put back to a unit in which nobody changed anything: it makes all that is under
- * way in a line anew, so that only the registers, v and found[] have to be known at its beginning.  From there the dots are done
- * again, with what the program has changed since.  What is outside of the chip has seen them already */
+/* The phase EXACT begins before dot n.  The chip is put back to a unit in which nobody changed anything: it makes all
+ * that is under way in a line anew, so that only the registers, v and found[] have to be known at its beginning.
+ * From there the dots are done again, with what the program has changed since.  What is outside of the chip has seen
+ * them already */
 static COLD void replay(int32_t n)
 {
 	int o, u = place(n, &o);
@@ -1867,11 +1921,11 @@ static COLD void replay(int32_t n)
 	else if (L.mmc5 && again.dot != NEVER)
 		cart_line_is(again.tiles, again.last, again.same, again.dot);
 	be_exact();
-	L.drawn = P->line < 240 && P->dot > 256 && P->dot <= 256 + late_grey() ? 256 : 0;	/* that line is noted; and all of this one will be drawn */
+	drawn = P->line < 240 && P->dot > 256 && P->dot <= 256 + late_grey() ? 256 : 0;	/* 256: that line is noted */
 }
 
-/* Dot 257 comes next, and the unit that begins has all that it needs.  Or a dot up to 320 of a line of the picture, and rendering has just
- * been switched on: nobody knows the sprites of this unit, but they are not shown */
+/* Dot 257 comes next, and the unit that begins has all that it needs.  Or a dot up to 320 of a line of the picture,
+ * and rendering has just been switched on: nobody knows the sprites of this unit, but they are not shown */
 static COLD void resume_lines(void)
 {
 	int unit = P->line == last_line() ? 0 : P->line + 1;
@@ -1883,7 +1937,7 @@ static COLD void resume_lines(void)
 	if (unit && late_grey() && !late) {			/* as if nobody writes to 2001 in the next two dots; else late_pixels() */
 		leaves(P, unit - 1, 254);
 		leaves(P, unit - 1, 255);
-		note_drawn(unit - 1, L.drawn, 256);
+		note_drawn(unit - 1, drawn, 256);
 	}
 	L.phase = LINES;
 	L.u0 = P->dots - (P->dot - 257) - unit * UNIT;
@@ -1924,7 +1978,7 @@ static COLD void resume_lines(void)
 /* Dot 1 of the pre-render line comes next, or a later one (begins_late()), and rendering is on */
 static void begin_lines(void)
 {
-	if (!banks_now() || L.slow || !nothing_in_line_0() || (L.mmc5 && !cart_lines_begin(P->dots))) {
+	if (!banks_now() || L.slow || !nothing_in_line_0(false) || (L.mmc5 && !cart_lines_begin(P->dots))) {
 		L.irq_known &= L.a12;
 		be_exact();
 		return;
@@ -1973,7 +2027,7 @@ static void begin_lines(void)
 		level_now(0, L.step_o, (P->dot - 1) & 4 && P->ctrl & 0x10);
 }
 
-static void end_lines(int32_t n)				/* line 240, dot 0 comes next, and dot n is wanted */
+static void end_lines(void)				/* line 240, dot 0 comes next */
 {
 	uint16_t v;
 
@@ -2014,8 +2068,6 @@ static void end_lines(int32_t n)				/* line 240, dot 0 comes next, and dot n is 
 	P->line = 240;
 	P->dot = 0;
 	picture_over();
-	if (L.idle && n > L.over)
-		address_is(v & 0x3fff, L.over);
 	L.phase = IDLE;
 	L.irq_known = 0;
 	if (lines_n)
@@ -2035,7 +2087,7 @@ static void upto(int32_t n)
 			}
 			if (n < L.over)
 				return;
-			end_lines(n);
+			end_lines();
 		}
 		if (P->dots >= n)
 			return;
@@ -2113,7 +2165,7 @@ static COLD void banks_changed(void)
 		return;
 	}
 	if (L.asked >= L.over) {				/* line 240 comes before it */
-		end_lines(L.asked);
+		end_lines();
 		return;
 	}
 	open_unit(L.asked, u, o);
@@ -2184,6 +2236,20 @@ static COLD bool late_pixels(uint8_t v, int32_t n)
 	return L.nd + 3 <= PIECES && cut_dots(o, P->fine, GREY, v);
 }
 
+/* 2000 gets v in offset o of unit u, and what it says of sprites is changed: is that too much for a short way? */
+static bool sprites_differ(int u, int o, uint8_t v)
+{
+	unsigned d = P->ctrl ^ v;
+
+	if (d & 0x28 && !sprites_change(u, o))
+		return true;
+	if (!(d & 0x20))
+		return false;
+	if (L.mmc5 || o > O_SEARCH)				/* the search goes on, or the board has another set */
+		return true;
+	return o <= 67 && ((L.a12 | L.latches) || (u && found_on_line(u - 1, P->ctrl) + found_on_line(u - 1, v)));
+}
+
 static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 {
 	int o, u = place(n, &o), o2, u2;
@@ -2209,8 +2275,7 @@ static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 	switch (reg) {
 	case 0:
 		d = P->ctrl ^ v;
-		if ((d & 0x20 && L.mmc5) || (d & 0x10 && L.latches && o < 0) || (d & 0x28 && !sprites_change(u, o)) || (d & 0x20 && (o > O_SEARCH || (o <= 67 &&
-				((L.a12 | L.latches) || (u && found_on_line(u - 1, P->ctrl) + found_on_line(u - 1, v))))))) {
+		if (sprites_differ(u, o, v) || (d & 0x10 && L.latches && o < 0)) {
 			WAY(4, "sprites change");
 			exact_write(reg, v, clock, n);
 			return;
@@ -2330,7 +2395,7 @@ static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 	}
 }
 
-/* ---------------------------------------------------------------- the short ways of an access while the chip is idle */
+/* ---------------------------------------------------------------- the short ways of an access: IDLE */
 
 static inline void refresh(uint8_t v)				/* 4.1: all bits of the latch */
 {
@@ -2648,6 +2713,7 @@ static COLD uint8_t far_read(unsigned reg, int32_t clock)
 	}
 	n = P->line * UNIT + P->dot;
 	L.irq_known &= reg != 7 || !L.irq_tail;
+	irq_is_same();
 	v = simple_read(reg, clock);
 	irq_goes_on();
 	dot_done(n / UNIT, n % UNIT);				/* it has done one */
@@ -2835,8 +2901,40 @@ int32_t ppu_flags_at(int32_t clock)
 	return dot > clock ? dot : clock + 1;
 }
 
+/* What walk() finds in nearly all pictures, without a walk: all sprites have their patterns in one half and the background
+ * has them in the other, so that A12 rises once in each unit.  False: this is another case, or nearly one */
+static bool one_in_each_unit(walk_t *w)
+{
+	unsigned b = P->ctrl >> 4 & 1, m = slots_of(w->u);
+	int u = w->u, rise = b ? 68 : O_SPRITE, n = (int)w->most - 1;
+
+	if (m != (b ? 0 : 0xff) || (P->ctrl & 0x20 && !slots_all))
+		return false;
+	if (b && !u && L.skip) {			/* between the tiles 1 and 2 it is 0 for 8 dots */
+		if (w->o > rise)
+			return false;
+		if (n && clock_of(dot_at(0, TILE(2) + 4)) - clock_of(dot_at(0, TILE(1) + 8)) >= 3 && !--n)
+			rise = TILE(2) + 4;
+	}
+	if (b ? w->o > 68 || w->o < 0 : w->o > O_SPRITE && w->o <= 64) {	/* up and down, for less than 3 clocks? */
+		if (w->fell != NEVER && clock_of(dot_at(u, w->o + 7)) - w->fell >= 3)
+			return false;
+		u += w->o > 0;
+	} else if (w->o > 64) {
+		if (w->o > 320)
+			return false;
+		u++;
+	} else if (clock_of(dot_at(u, b ? 68 : O_SPRITE)) - (w->fell == NEVER ? clock_of(dot_at(u, w->o + 8)) : w->fell) < 3) {
+		return false;
+	}
+	u += n;
+	w->last = dot_at(u, rise);
+	return u <= 240;
+}
 static bool walk_to_end(walk_t *w, uint16_t v)			/* v: of line 240.  Does it come before that? */
 {
+	if (one_in_each_unit(w))
+		return true;
 	if (!walk(w, 240, O_ZERO))
 		return true;
 	L.irq_tail = 1;
@@ -2866,7 +2964,7 @@ static COLD int32_t find_irq(unsigned left)
 	} else {
 		if (!P->shown || P->line < 240)
 			return NEVER;
-		if (L.mmc5 && (cart_lines_on() || !nothing_in_line_0())) {	/* it will notice soon that the picture is over */
+		if (L.mmc5 && (cart_lines_on() || !nothing_in_line_0(false))) {	/* it will notice soon that the picture is over */
 			L.irq_known = 0;
 			return 0;
 		}
@@ -2875,13 +2973,16 @@ static COLD int32_t find_irq(unsigned left)
 		L.over = dot_at(240, O_ZERO);
 		v = P->t;
 		L.lines_seen = 0;
+		/* line 240 has just begun, and v comes out with its first dot: quiet() */
+		if (L.a12 && P->address != (P->v & 0x3fff) && level(&w, P->v >> 12 & 1, 0, P->dots - L.u0))
+			return L.irq_at = cart_step_seen(w.last);
 	}
 	if (L.mmc5) {
 		int line = (L.lines_seen | 1) / 2 + (int)left - 1;
 
 		return L.irq_at = line < 240 ? cart_step_seen(dot_at(line, 87) + 1) : NEVER;
 	}
-	if (P->ctrl & 0x20 && L.phase == IDLE && P->oam_at >> 3 != P->found_at) {	/* the sprites will be others then: begin_lines() */
+	if (P->ctrl & 0x20 && L.phase == IDLE && P->oam_at >> 3 != P->found_at) {	/* begin_lines() will change sprites */
 		unsigned to = P->found_at;
 		uint8_t sprites[8], found = P->found[to];
 

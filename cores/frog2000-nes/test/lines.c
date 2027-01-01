@@ -6,18 +6,23 @@
  *   lines -v CASE		one case, with everything that is done in it
  *   lines -d CASE		behind which step is the state wrong for the first time?
  *
- * A case is a cartridge that is made up (with the real boards of cart.c and boards.c), a state of the chip that is made up, and a
- * few pictures in which registers are read and written, banks are changed and questions are asked at clocks that are chosen
- * by chance, often near the dots where something begins.  First it is done with ppu.c, which is called ref_... here; then the
- * same is done again with lines.c and test/painter_plain.c, which calls nothing between the accesses.  The same must be:
+ * A case is a cartridge that is made up (with the real boards of cart.c and boards.c), a state of the chip that is made up,
+ * and a few pictures in which registers are read and written, banks are changed and questions are asked at clocks that are
+ * chosen by chance, often near the dots where something begins.  First it is done with ppu.c, which is called ref_... here;
+ * then the same is done again with lines.c and test/painter_plain.c, which calls nothing between the accesses.  The same
+ * must be:
  *   - each byte that is read, and the interrupt line where it is asked for
- *   - at the end of each picture the whole block nes, the memory of the cartridge and the lines of the picture that are shown
- *   - ppu_nmi_at(), ppu_over_at(): what ppu.c says.  ppu_irq_at(), ppu_flags_at(): what comes out if ppu.c goes on from there
- *     clock by clock and nobody touches anything.  ppu_flags_at() may be early, and ppu_irq_at() may say that it does not know
- * At the end the ways are counted that lines.c has taken (LINES_COUNT): each of them must have been taken, if there were 2000 cases.
+ *   - at the end of each picture the whole block nes, the memory of the cartridge and the lines of the picture that are
+ *     shown
+ *   - ppu_nmi_at(), ppu_over_at(): what ppu.c says.  ppu_irq_at(), ppu_flags_at(): what comes out if ppu.c goes on from
+ *     there clock by clock and nobody touches anything.  ppu_flags_at() may be early, and ppu_irq_at() may say that it
+ *     does not know
+ * painter_plain.c says it if a run is not as lines.h wants it, and if a tile or a map has changed and lines.c did not say so.
+ * At the end the ways are counted that lines.c has taken (LINES_COUNT): in 2000 cases each of them must have been taken.
  *
  * No source of an emulator was read for it.
  */
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,8 +32,9 @@
 /* ---------------------------------------------------------------- both sides */
 
 #define SIDE(n) \
-	void n##ppu_power(void), n##ppu_reset(void), n##ppu_to(int32_t), n##ppu_maps(int32_t), n##ppu_write(unsigned, uint8_t, int32_t); \
-	void n##ppu_rebase(int32_t), n##ppu_loaded(void), n##ppu_sprites(const uint8_t *, int32_t), n##ppu_store(uint8_t *, uint8_t); \
+	void n##ppu_power(void), n##ppu_reset(void), n##ppu_to(int32_t), n##ppu_maps(int32_t), n##ppu_loaded(void); \
+	void n##ppu_rebase(int32_t), n##ppu_write(unsigned, uint8_t, int32_t), n##ppu_store(uint8_t *, uint8_t); \
+	void n##ppu_sprites(const uint8_t *, int32_t); \
 	uint8_t n##ppu_read(unsigned, int32_t); \
 	bool n##ppu_nmi(int32_t), n##ppu_fits(const ppu_t *); \
 	int32_t n##ppu_nmi_at(int32_t), n##ppu_over_at(void), n##ppu_irq_at(void), n##ppu_flags_at(int32_t);
@@ -82,9 +88,10 @@ static bool loud, search;
 
 /* ---------------------------------------------------------------- what is done in a case */
 
-enum { WRITE, READ, BOARD, BOARD_READ, DMA, LAST_ACCESS = DMA, TO, NMI, NMI_AT, OVER_AT, FLAGS_AT, IRQ_AT, END, LOAD, RESET, BLIND };
-static const char *const names[] = { "write", "read", "board", "board read", "dma", "to", "nmi", "nmi at", "over at", "flags at", "irq at",
-	"end", "load", "reset", "blind" };
+enum { WRITE, READ, BOARD, BOARD_READ, DMA, LAST_ACCESS = DMA, TO, NMI, NMI_AT, OVER_AT, FLAGS_AT, IRQ_AT, END, LOAD, RESET,
+	BLIND };
+static const char *const names[] = { "write", "read", "board", "board read", "dma", "to", "nmi", "nmi at", "over at",
+	"flags at", "irq at", "end", "load", "reset", "blind" };
 typedef struct {
 	uint8_t kind, v;
 	uint16_t a;
@@ -114,10 +121,10 @@ static op_t *put(unsigned kind, uint16_t a, uint8_t v, int32_t clock)
 /* ---------------------------------------------------------------- a cartridge */
 
 static const struct { uint16_t mapper; uint8_t submapper, chr, often; } boards[] = {	/* chr: 8 KiB; 0: memory */
-	{ 0, 0, 1, 5 }, { 0, 0, 0, 3 }, { 1, 0, 4, 3 }, { 1, 0, 0, 2 }, { 2, 0, 0, 2 }, { 3, 0, 4, 2 }, { 7, 0, 0, 2 }, { 66, 0, 4, 2 },
-	{ 4, 0, 16, 10 }, { 4, 4, 16, 3 }, { 4, 0, 0, 4 }, { 64, 0, 16, 7 }, { 118, 0, 16, 1 }, { 119, 0, 8, 1 }, { 5, 0, 16, 5 }, { 9, 0, 16, 4 },
-	{ 10, 0, 16, 3 }, { 48, 0, 16, 2 }, { 91, 0, 16, 1 }, { 218, 0, 0, 1 }, { 69, 0, 16, 1 }, { 19, 0, 16, 1 }, { 206, 0, 8, 1 }, { 30, 0, 0, 1 },
-	{ 163, 0, 0, 1 }, { 77, 0, 4, 1 }, { 68, 0, 16, 1 },
+	{ 0, 0, 1, 5 }, { 0, 0, 0, 3 }, { 1, 0, 4, 3 }, { 1, 0, 0, 2 }, { 2, 0, 0, 2 }, { 3, 0, 4, 2 }, { 7, 0, 0, 2 },
+	{ 66, 0, 4, 2 }, { 4, 0, 16, 10 }, { 4, 4, 16, 3 }, { 4, 0, 0, 4 }, { 64, 0, 16, 7 }, { 118, 0, 16, 1 }, { 119, 0, 8, 1 },
+	{ 5, 0, 16, 5 }, { 9, 0, 16, 4 }, { 10, 0, 16, 3 }, { 48, 0, 16, 2 }, { 91, 0, 16, 1 }, { 218, 0, 0, 1 }, { 69, 0, 16, 1 },
+	{ 19, 0, 16, 1 }, { 206, 0, 8, 1 }, { 30, 0, 0, 1 }, { 163, 0, 0, 1 }, { 77, 0, 4, 1 }, { 68, 0, 16, 1 },
 };
 static unsigned board;
 static uint8_t *file;
@@ -168,8 +175,8 @@ static void sprites(uint8_t *o)
 	unsigned style = any(6), y = any(240), tiles = any(256);
 
 	for (unsigned i = 0; i < 256; i += 4) {
-		o[i] = (uint8_t)(style == 0 ? any(256) : style == 1 ? 0xf0 + any(16) : style == 2 ? y + any(20) : style == 3 ? i / 2 : style == 4 ?
-			(one_in(3) ? any(240) : 255) : y + i / 8);
+		o[i] = (uint8_t)(style == 0 ? any(256) : style == 1 ? 0xf0 + any(16) : style == 2 ? y + any(20) :
+			style == 3 ? i / 2 : style == 4 ? (one_in(3) ? any(240) : 255) : y + i / 8);
 		o[i + 1] = (uint8_t)(style & 1 ? tiles + any(4) : any(256));
 		o[i + 2] = (uint8_t)any(256);
 		o[i + 3] = (uint8_t)any(256);
@@ -204,7 +211,10 @@ static void memories(void)
 	for (uint32_t i = 0; i + 16 <= cart.chr_ram_size; i += 16)
 		tile(cart.chr_ram + i);
 }
-static uint8_t usual_mask(void) { return (uint8_t)(one_in(6) ? any(256) : one_in(4) ? 0x18 | any(8) : one_in(6) ? 0x0e : 0x1e); }
+static uint8_t usual_mask(void)
+{
+	return (uint8_t)(one_in(6) ? any(256) : one_in(4) ? 0x18 | any(8) : one_in(6) ? 0x0e : 0x1e);
+}
 
 static void state(void)
 {
@@ -233,7 +243,7 @@ static void state(void)
 	p->odd = (uint8_t)any(2);
 	p->bus = (uint8_t)any(256);
 	for (unsigned i = 0; i < 8; i++)
-		p->faded[i] = (uint8_t)any(40);
+		p->faded[i] = (uint8_t)(one_in(3) ? 27 + any(10) : any(40));
 	p->flags = (uint8_t)(any(8) << 5);
 	p->ahead = (uint8_t)any(256);
 	p->line = 240;
@@ -266,7 +276,9 @@ static void state(void)
 	ref_ppu_loaded();
 }
 
-/* ---------------------------------------------------------------- the first time, with ppu.c: what shall be done is found out here */
+/* ---------------------------------------------------------------- the first time, with ppu.c */
+
+/* What shall be done is found out here, too */
 
 static int32_t clocks_for(int32_t dots) { return nes.region == PAL ? dots * 5 / 16 : dots / 3; }
 static int last_line(void) { return nes.region == NTSC ? 261 : 311; }
@@ -339,8 +351,8 @@ static void board_write(uint16_t a, uint8_t v)
 }
 static void board_does(void)
 {
-	static const uint16_t mmc5[] = { 0x5101, 0x5104, 0x5105, 0x5106, 0x5107, 0x5120, 0x5121, 0x5122, 0x5123, 0x5124, 0x5125, 0x5126, 0x5127, 0x5128,
-		0x5129, 0x512a, 0x512b, 0x5130, 0x5200, 0x5201, 0x5202, 0x5203, 0x5204 };
+	static const uint16_t mmc5[] = { 0x5101, 0x5104, 0x5105, 0x5106, 0x5107, 0x5120, 0x5121, 0x5122, 0x5123, 0x5124, 0x5125,
+		0x5126, 0x5127, 0x5128, 0x5129, 0x512a, 0x512b, 0x5130, 0x5200, 0x5201, 0x5202, 0x5203, 0x5204 };
 	unsigned mapper = boards[board].mapper;
 	uint8_t v = (uint8_t)any(256);
 
@@ -358,7 +370,8 @@ static void board_does(void)
 		} else if (one_in(3))
 			board_write((uint16_t)(0x5c00 + any(1024)), v);
 		else if (one_in(4))
-			board_write((uint16_t)(0x5203 + any(2)), one_in(2) ? v : 0x80 | (uint8_t)any(nes.ppu.line < 200 ? nes.ppu.line + 30 : 240));
+			board_write((uint16_t)(0x5203 + any(2)),
+				one_in(2) ? v : 0x80 | (uint8_t)any(nes.ppu.line < 200 ? nes.ppu.line + 30 : 240));
 		else if (one_in(12))
 			board_write(0x5101, 3);
 		else
@@ -396,8 +409,8 @@ static void board_does(void)
 static int32_t gap(void)
 {
 	int here = nes.ppu.line * 341 + nes.ppu.dot, line = nes.ppu.line;
-	static const int near[] = { 0, 1, 2, 8, 60, 64, 66, 80, 85, 250, 254, 256, 257, 258, 260, 265, 280, 300, 304, 318, 320, 321, 325, 328, 330,
-		335, 337, 339, 340 };
+	static const int near[] = { 0, 1, 2, 8, 60, 64, 66, 80, 85, 250, 254, 256, 257, 258, 260, 265, 280, 300, 304, 318, 320,
+		321, 325, 328, 330, 335, 337, 339, 340 };
 
 	switch (any(12)) {
 	case 0: case 1: case 2: return (int32_t)any(4);
@@ -498,8 +511,20 @@ static void something(bool calm)
 {
 	bool blank = nes.ppu.line >= 240 || !nes.ppu.shown;
 
+	if (nes.ppu.flags & nes.ppu.ctrl & 0x80 && one_in(5)) {
+		ref_ppu_to(clk);
+		put(NMI_AT, 0, 0, clk - 1)->answer = ref_ppu_nmi_at(clk - 1);
+	}
 	if (nes.ppu.line == last_line() && !nes.ppu.shown && one_in(3)) {	/* it begins in the pre-render line */
 		write(1, 0x1e);
+		return;
+	}
+	if (nes.ppu.line < 239 && nes.ppu.dot < 257 && !nes.ppu.shown && one_in(6)) {	/* or between two lines, first without sprites */
+		clk += clocks_for(257 + (int)any(64) - nes.ppu.dot);
+		write(1, 0x0e);
+		clk += 2 + (int32_t)any(80);
+		if (any(3))
+			write(1, 0x1e);
 		return;
 	}
 	switch (any(blank ? 18 : 16)) {
@@ -525,6 +550,8 @@ static void something(bool calm)
 		}
 		break;
 	case 10: case 11:
+		if (one_in(4) && nes.ppu.line < 239 && nes.ppu.dot < 257)	/* while the sprites are read */
+			clk += clocks_for(258 + (int)any(64) - nes.ppu.dot);
 		board_does();
 		if (counts && one_in(4)) {
 			clk += (int32_t)any(one_in(2) ? 200 : 3);
@@ -574,12 +601,16 @@ static void something(bool calm)
 			ref_ppu_sprites(pages[page], clk);
 			put(DMA, (uint16_t)page, 0, clk);
 			clk += 511;
+			if (counts && one_in(2)) {
+				ref_ppu_to(clk);
+				if (ref_ppu_over_at() > clk)
+					ask_irq();
+			}
 		}
 		break;
 	}
 }
 
-static unsigned blind_pictures;
 static void first_time(unsigned pictures)
 {
 	static unsigned picture_style;
@@ -594,7 +625,8 @@ static void first_time(unsigned pictures)
 			ref_nes_blind ^= 1;
 			put(BLIND, 0, ref_nes_blind, clk);
 		}
-		blind_pictures += ref_nes_blind;
+		if (one_in(10))						/* nobody does anything */
+			clk = ref_ppu_over_at() + (int32_t)any(5);
 		if (picture_style && one_in(2)) {			/* as most programs: all is set in the blank */
 			clk += (int32_t)any(1200);
 			while (one_in(2))
@@ -656,12 +688,13 @@ static void first_time(unsigned pictures)
 
 static void tell(const op_t *o)
 {
-	printf("  %6u %-9s %04x %02x  clock %6d  line %3d dot %3d  answer %d\n", (unsigned)(o - ops), names[o->kind], o->a, o->v, o->clock, o->line, o->dot,
-		o->answer);
+	printf("  %6u %-9s %04x %02x  clock %6d  line %3d dot %3d  answer %d\n", (unsigned)(o - ops), names[o->kind], o->a, o->v,
+		o->clock, o->line, o->dot, o->answer);
 }
 static bool wrong(unsigned i, const char *what, int32_t is)
 {
-	printf("case %u (mapper %u, region %u), step %u: %s: %d, not %d\n", case_no, boards[board].mapper, nes.region, i, what, is, ops[i].answer);
+	printf("case %u (mapper %u, region %u), step %u: %s: %d, not %d\n", case_no, boards[board].mapper, nes.region, i, what,
+		is, ops[i].answer);
 	for (unsigned k = i > 12 ? i - 12 : 0; k <= i; k++)
 		tell(&ops[k]);
 	return false;
@@ -669,16 +702,20 @@ static bool wrong(unsigned i, const char *what, int32_t is)
 
 #define FIELD(f) { offsetof(nes_t, f), sizeof(nes.f), #f }
 static const struct { size_t at, size; const char *name; } fields[] = {
-	FIELD(vram), FIELD(ppu.v), FIELD(ppu.t), FIELD(ppu.fine), FIELD(ppu.second), FIELD(ppu.ctrl), FIELD(ppu.mask), FIELD(ppu.flags), FIELD(ppu.ahead),
-	FIELD(ppu.oam_at), FIELD(ppu.bus), FIELD(ppu.faded), FIELD(ppu.pal), FIELD(ppu.oam), FIELD(ppu.line), FIELD(ppu.dot), FIELD(ppu.dots), FIELD(ppu.odd),
-	FIELD(ppu.nmi), FIELD(ppu.over), FIELD(ppu.no_flag), FIELD(ppu.warm), FIELD(ppu.lazy), FIELD(ppu.phase), FIELD(ppu.on), FIELD(ppu.shown),
-	FIELD(ppu.shown_in), FIELD(ppu.v_in), FIELD(ppu.read_in), FIELD(ppu.write_in), FIELD(ppu.store), FIELD(ppu.flags_in), FIELD(ppu.latched),
-	FIELD(ppu.fetched), FIELD(ppu.address), FIELD(ppu.low), FIELD(ppu.high), FIELD(ppu.attr_low), FIELD(ppu.attr_high), FIELD(ppu.attr_next), FIELD(ppu.tile),
-	FIELD(ppu.attr), FIELD(ppu.pattern_low), FIELD(ppu.pattern_high), FIELD(ppu.oam_byte), FIELD(ppu.looking), FIELD(ppu.left), FIELD(ppu.found_zero),
-	FIELD(ppu.zero), FIELD(ppu.found_at), FIELD(ppu.found_full), FIELD(ppu.found), FIELD(ppu.sprite_y), FIELD(ppu.sprite_tile), FIELD(ppu.sprite_low),
-	FIELD(ppu.sprite_high), FIELD(ppu.sprite_attr), FIELD(ppu.sprite_x), FIELD(ppu.begun), FIELD(ppu.left_out), FIELD(ppu.spare),
-	FIELD(board.reg), FIELD(board.bank), FIELD(board.now), FIELD(board.count), FIELD(board.latch), FIELD(board.when), FIELD(board.irq), FIELD(board.exram),
-	FIELD(board), FIELD(ram), FIELD(cpu), FIELD(apu), FIELD(clk), FIELD(region),
+	FIELD(vram), FIELD(ppu.v), FIELD(ppu.t), FIELD(ppu.fine), FIELD(ppu.second), FIELD(ppu.ctrl), FIELD(ppu.mask),
+	FIELD(ppu.flags), FIELD(ppu.ahead), FIELD(ppu.oam_at), FIELD(ppu.bus), FIELD(ppu.faded), FIELD(ppu.pal),
+	FIELD(ppu.oam), FIELD(ppu.line), FIELD(ppu.dot), FIELD(ppu.dots), FIELD(ppu.odd), FIELD(ppu.nmi),
+	FIELD(ppu.over), FIELD(ppu.no_flag), FIELD(ppu.warm), FIELD(ppu.lazy), FIELD(ppu.phase), FIELD(ppu.on),
+	FIELD(ppu.shown), FIELD(ppu.shown_in), FIELD(ppu.v_in), FIELD(ppu.read_in), FIELD(ppu.write_in),
+	FIELD(ppu.store), FIELD(ppu.flags_in), FIELD(ppu.latched), FIELD(ppu.fetched), FIELD(ppu.address),
+	FIELD(ppu.low), FIELD(ppu.high), FIELD(ppu.attr_low), FIELD(ppu.attr_high), FIELD(ppu.attr_next),
+	FIELD(ppu.tile), FIELD(ppu.attr), FIELD(ppu.pattern_low), FIELD(ppu.pattern_high), FIELD(ppu.oam_byte),
+	FIELD(ppu.looking), FIELD(ppu.left), FIELD(ppu.found_zero), FIELD(ppu.zero), FIELD(ppu.found_at),
+	FIELD(ppu.found_full), FIELD(ppu.found), FIELD(ppu.sprite_y), FIELD(ppu.sprite_tile), FIELD(ppu.sprite_low),
+	FIELD(ppu.sprite_high), FIELD(ppu.sprite_attr), FIELD(ppu.sprite_x), FIELD(ppu.begun), FIELD(ppu.left_out),
+	FIELD(ppu.spare), FIELD(board.reg), FIELD(board.bank), FIELD(board.now), FIELD(board.count),
+	FIELD(board.latch), FIELD(board.when), FIELD(board.irq), FIELD(board.exram), FIELD(board), FIELD(ram),
+	FIELD(cpu), FIELD(apu), FIELD(clk), FIELD(region),
 };
 static bool same_state(unsigned i, const nes_t *right, const uint8_t *more)
 {
@@ -819,7 +856,8 @@ static void find_first(void)
 {
 	for (unsigned i = 0; i < nops; i++) {
 		unsigned kind = ops[i].kind;
-		int32_t next = i + 1 < nops ? ops[i + 1].clock : 0, c = ops[i].clock + (kind == DMA ? 511 : kind != TO && kind != IRQ_AT);
+		int32_t next = i + 1 < nops ? ops[i + 1].clock : 0;
+		int32_t c = ops[i].clock + (kind == DMA ? 511 : kind != TO && kind != IRQ_AT);
 
 		if (kind == END || kind == LOAD)
 			c = 0;
@@ -865,6 +903,12 @@ static bool one_case(void)
 	return second_time();
 }
 
+static void stopped(int sig)				/* painter_plain.c has found something */
+{
+	(void)sig;
+	printf("case %u\n", case_no);
+	exit(1);
+}
 int main(int argc, char **argv)
 {
 	unsigned cases = argc > 1 ? (unsigned)atoi(argv[1]) : 2000, from = argc > 2 ? (unsigned)atoi(argv[2]) : 0, faults = 0;
@@ -875,11 +919,12 @@ int main(int argc, char **argv)
 		cases = 1;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	signal(SIGABRT, stopped);
 	ops = malloc(OPS * sizeof(*ops));
 	file = malloc(16 + 0x20000 + 16 * 0x2000);
 	for (unsigned i = 0; i < 512; i++)
 		nes_rgb[i] = (uint16_t)i;
-	for (case_no = from; case_no < from + cases && faults < 8; case_no++)
+	for (case_no = from; case_no < from + cases && faults < 4; case_no++)
 		faults += !one_case();
 	for (unsigned i = 0; i < 64; i++) {
 		if (lines_way_names[i])
@@ -887,7 +932,7 @@ int main(int argc, char **argv)
 		else if (i < WAYS && cases >= 2000)
 			faults += !!printf("way %u of lines.c was never taken\n", i);
 	}
-	printf("%u cases, %u faults; interrupts foreseen %u, not known %u; flags foreseen %u, too early %u\n", case_no - from, faults, irqs_known,
-		irqs_unknown, flags_exact, flags_early);
+	printf("%u cases, %u faults; interrupts foreseen %u, not known %u; flags foreseen %u, too early %u\n", case_no - from,
+		faults, irqs_known, irqs_unknown, flags_exact, flags_early);
 	return faults != 0;
 }

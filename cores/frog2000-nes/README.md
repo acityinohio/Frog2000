@@ -11,6 +11,7 @@ Written only from descriptions of the hardware and from test programs that were 
 | `nes.h` | the state in one block without pointers (a save state is a copy of it), and what the parts ask of each other |
 | `cpu.h`, `machine.c` | the processor, one access to the bus after the other; addresses, pads, DMA, interrupts, power and reset, one picture |
 | `ppu.c`, `colours.c` | the picture chip, dot by dot; its colours as RGB565 |
+| `lines.c`, `lines.h` | the fast version of `ppu.c` without drawing (it takes `ppu.c` in for what has no short way): what a picture is made of goes as runs of lines to a painter. `test/painter_plain.c` is the simplest one |
 | `apu.c` | the sound: five channels and what makes 32,000 samples a second of them |
 | `cart.c`, `boards.h`, `boards.c`, `cartsound.c` | what is in a file, and the common boards; what a board gives; the others; sound chips in cartridges |
 | `libretro.c`, `pads.h` | how the player starts a game, runs a picture, saves and loads |

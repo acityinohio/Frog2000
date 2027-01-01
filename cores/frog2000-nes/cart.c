@@ -745,8 +745,8 @@ void mmc3_write(uint16_t a, uint8_t v, int32_t clock)
 	}
 }
 
-/* What n steps make of count (M4.12): it goes down, and behind 0 comes the latch; wished: the first step begins at 0.  The
- * answer is false if the last step found it at 0 and left it there */
+/* What n steps make of count (M4.12): it goes down, and behind 0 comes the latch; wished: the first step begins at 0.
+ * The answer is false if the last step found it at 0 and left it there */
 static bool steps_down(unsigned n, bool wished, int32_t latch)
 {
 	uint32_t count = wished ? 0 : (uint32_t)nes.board.count;
@@ -946,7 +946,9 @@ static void mmc2_maps(void)
 static void mmc2_power(void) { R[6] = R[7] = 1; }		/* M9.5 */
 static const uint8_t *piece_of(int bank)			/* 1 KiB of the patterns */
 {
-	return (cart.chr ? cart.chr : cart.chr_ram) + (bank_of(bank, (cart.chr ? cart.chr_size : cart.chr_ram_size) >> 10) << 10);
+	uint32_t size = cart.chr ? cart.chr_size : cart.chr_ram_size;
+
+	return (cart.chr ? cart.chr : cart.chr_ram) + (bank_of(bank, size >> 10) << 10);
 }
 static bool mmc2_sets(unsigned which, const uint8_t *chr[8])
 {
@@ -1235,8 +1237,8 @@ static void mmc5_line(int32_t dot)				/* M5.21 */
 	}
 }
 
-/* For lines.c: many lines at once, all that mmc5_look() makes of them if sprites and background go on without a break and
- * no tile is in the split part.  Dot 1 of the pre-render line comes next, and dot is nes.ppu.dots there */
+/* For lines.c: many lines at once, all that mmc5_look() makes of them if sprites and background go on without a break
+ * and no tile is in the split part.  Dot 1 of the pre-render line comes next, and dot is nes.ppu.dots there */
 bool cart_lines_begin(int32_t dot)
 {
 	mmc5_idle(ppu_clock_of(dot + 1));
@@ -1247,8 +1249,8 @@ bool cart_lines_begin(int32_t dot)
 }
 unsigned cart_line_tiles(void) { return R[M5_TILES]; }	/* not 0 before dot 257 of a line: cart_lines() can go on */
 bool cart_lines_on(void) { return R[M5_IN]; }
-/* What happens in dot 257 of the line before line u has the number 2u (M5.17), what happens in dot 3 of line u has 2u + 1
- * (M5.21).  These from .. to - 1 are over; dot belongs to number 1 */
+/* What happens in dot 257 of the line before line u has the number 2u (M5.17), what happens in dot 3 of line u has 2u
+ * + 1 (M5.21).  These from .. to - 1 are over; dot belongs to number 1 */
 void cart_lines(int from, int to, int32_t dot)
 {
 	R[M5_COLOUR] = 0;
@@ -1455,10 +1457,11 @@ const board_kind_t cart_common[] = {
 	{ .mapper = 118, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
 		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12 },
 	{ .mapper = 119, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12, .chr_ram = 0x2000 },
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12,
+		.chr_ram = 0x2000 },
 	{ .mapper = 5, .power = mmc5_power, .maps = mmc5_maps, .write = mmc5_write, .read = mmc5_read, .to = mmc5_to,
-		.irq_at = mmc5_irq_at, .look = mmc5_look, .left = mmc5_left, .sets = mmc5_sets, .sound = mmc5_sound, .watch = WATCH_ALL, .prg_ram = 0x10000,
-		.reset = mmc5_reset },
+		.irq_at = mmc5_irq_at, .look = mmc5_look, .left = mmc5_left, .sets = mmc5_sets, .sound = mmc5_sound,
+		.watch = WATCH_ALL, .prg_ram = 0x10000, .reset = mmc5_reset },
 	{ .mapper = 7, .maps = axrom_maps, .write = axrom_write },
 	{ .mapper = 9, .power = mmc2_power, .maps = mmc2_maps, .write = mmc2_write, .look = mmc2_look, .sets = mmc2_sets,
 		.watch = WATCH_TILES },
