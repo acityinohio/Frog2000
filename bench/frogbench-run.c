@@ -1512,7 +1512,7 @@ static int prepare_job(const char *jobdir, struct result *r)
 		unsigned frames = DEFAULT_FRAMES, warmup = DEFAULT_WARMUP, pause = 0;
 
 		if (!known_core(core)) {
-			skip(r, "bad job: unknown core \"%s\" (gambatte, quicknes, picodrive, "
+			skip(r, "bad job: unknown core \"%s\" (gambatte, quicknes, genesis, "
 				"snes, gpsp_multicore, pce_fast)", core);
 			return -1;
 		}
@@ -2049,8 +2049,8 @@ static int run_job_once(long timeout_s, struct result *r, int captioned)
 	(void)frog_mkdirs(RUN_SAVE);
 	emit_argv("# exec ", jb.argv);
 	mem_log("before", 1);
-	/* execve needs one free block for the program's whole image (8 MiB
-	 * for PicoDrive's player); without it the job would die before main */
+	/* execve needs one free block for the program's whole image (2 or
+	 * 4 MiB); without it the job would die before main */
 	exec_ok = frog_mem_exec_prepare(jb.exe, &eo);
 	if (!exec_ok)
 		emit("# not enough memory to start the job: no free block of order %d "

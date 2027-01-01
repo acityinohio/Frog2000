@@ -85,7 +85,7 @@ open(p, "w").write(s.replace(os.environ["OLD"], os.environ["NEW"]))
 		set -- "BENCH_RUN=$d/frogbench-run"
 	else
 		# the mutated frogbench for quicknes; the other cores keep theirs
-		for c in gambatte-frog2000 picodrive-frog2000 snes-frog2000 snes-ref1 gpsp_multicore-frog2000; do
+		for c in gambatte-frog2000 genesis-frog2000 genesis-ref1 snes-frog2000 snes-ref1 gpsp_multicore-frog2000; do
 			ln -sf "$OUT/bench/qemu/frogbench-$c" "$d/fb/frogbench-$c"
 		done
 		build_fb "$d/$file" quicknes "$d/fb/frogbench-quicknes-frog2000" > "$d/build.log" 2>&1

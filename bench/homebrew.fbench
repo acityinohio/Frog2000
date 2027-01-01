@@ -43,11 +43,11 @@ frogbench-snes-frog2000 rom:snes/moonbase_m7test.smc --frog2000 --warmup=120 --f
 player:snes rom:snes/moonbase_m7test.smc --warmup=120 --frames=480
 # ---- genesis ----
 frogbench-picodrive-pic-O3 rom:genesis/dragons_castle_witch.bin --warmup=120 --frames=480
-frogbench-picodrive-frog2000 rom:genesis/dragons_castle_witch.bin --frog2000 --warmup=120 --frames=480
-player:picodrive rom:genesis/dragons_castle_witch.bin --warmup=120 --frames=480
+frogbench-genesis-frog2000 rom:genesis/dragons_castle_witch.bin --frog2000 --warmup=120 --frames=480
+player:genesis rom:genesis/dragons_castle_witch.bin --warmup=120 --frames=480
 frogbench-picodrive-pic-O3 rom:genesis/miniplanets_remix_rev04.bin --warmup=120 --frames=480
-frogbench-picodrive-frog2000 rom:genesis/miniplanets_remix_rev04.bin --frog2000 --warmup=120 --frames=480
-player:picodrive rom:genesis/miniplanets_remix_rev04.bin --warmup=120 --frames=480
+frogbench-genesis-frog2000 rom:genesis/miniplanets_remix_rev04.bin --frog2000 --warmup=120 --frames=480
+player:genesis rom:genesis/miniplanets_remix_rev04.bin --warmup=120 --frames=480
 frogbench-picodrive-pic-O3 rom:genesis/sgdk_cube3d.bin --warmup=120 --frames=480
-frogbench-picodrive-frog2000 rom:genesis/sgdk_cube3d.bin --frog2000 --warmup=120 --frames=480
-player:picodrive rom:genesis/sgdk_cube3d.bin --warmup=120 --frames=480
+frogbench-genesis-frog2000 rom:genesis/sgdk_cube3d.bin --frog2000 --warmup=120 --frames=480
+player:genesis rom:genesis/sgdk_cube3d.bin --warmup=120 --frames=480

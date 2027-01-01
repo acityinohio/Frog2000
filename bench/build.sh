@@ -24,19 +24,20 @@
 #                                      FROG_TMP_DIR=$OUT/bench/fx/tmp (the
 #                                      tests' fixture tree)
 #   $OUT/bench/{device,qemu}/frogbench-<core>-frog2000 for gambatte, quicknes,
-#                                      picodrive, snes, gpsp_multicore, pce_fast:
+#                                      genesis, snes, gpsp_multicore, pce_fast:
 #                                      the Frog2000 frogbench (link-frogbench.sh)
 #                                      on $OUT/cores/<core>.a, else
 #                                      <core>-base.a, else a private baseline
 #                                      build (player/priv-core.sh)
-#   $OUT/bench/{device,qemu}/frogbench-snes-ref1
+#   $OUT/bench/{device,qemu}/frogbench-snes-ref1, frogbench-genesis-ref1
 #                                      the Frog2000 frogbench on
-#                                      $OUT/cores/snes-ref1.a, the simple
-#                                      version of our Super NES core in C
-#                                      (the judge for the fast one; not on
-#                                      the card), when present; the same
-#                                      with snes9x2005-ref6.a, for the core
-#                                      before it
+#                                      $OUT/cores/snes-ref1.a and
+#                                      genesis-ref1.a, the simple versions
+#                                      of our two cores in C (the judges
+#                                      for the fast ones; not on the card),
+#                                      when present; the same with
+#                                      snes9x2005-ref6.a, for the Super NES
+#                                      core before ours
 #   $OUT/bench/device/<baseline>       the five baseline binaries copied from
 #                                      $BASELINE_DIR (default
 #                                      build/baseline);
@@ -69,7 +70,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 BASELINE_DIR=${BASELINE_DIR:-$FROG2000/build/baseline}
 BASELINES=${BENCH_BASELINES-"frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 \
 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2"}   # BENCH_BASELINES= : none
-CORES="gambatte quicknes picodrive snes gpsp_multicore pce_fast"
+CORES="gambatte quicknes genesis snes gpsp_multicore pce_fast"
 FROG2000_OUT=$OUT
 export OUT FROG2000_OUT TC FROG2000_WORK="$WORK"
 
@@ -215,9 +216,12 @@ done
 # core with its simple processor, picture and sound in C.  It must print the
 # hashes of the fast one and loads the same save states (test/run.py real):
 #   VARIANT=ref1 CPU=c PICTURE=c SOUND=c NOBENCH=1 sh cores/frog2000-snes/build.sh
-# frogbench-snes9x2005-ref6: the same for the core before it, unoptimised.
-# Each is linked when its archive exists.
-for r in snes-ref1 snes9x2005-ref6; do
+# frogbench-genesis-ref1: likewise for our core for Genesis, Master System and
+# Game Gear:
+#   VARIANT=ref1 CPU=c Z80=c PICTURE=c SOUND=c NOBENCH=1 sh cores/frog2000-genesis/build.sh
+# frogbench-snes9x2005-ref6: the same for the Super NES core before ours,
+# unoptimised.  Each is linked when its archive exists.
+for r in snes-ref1 genesis-ref1 snes9x2005-ref6; do
 	A=$OUT/cores/$r.a
 	[ -f "$A" ] || continue
 	flock "$(lock_for "${r%-ref*}")" "$HERE/link-frogbench.sh" "$A" "$r" \

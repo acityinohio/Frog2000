@@ -65,6 +65,7 @@ if [ -z "$CID" ]; then
 	picodrive*) CID=picodrive ;;
 	snes9x2005*) CID=snes9x2005 ;;   # before snes*
 	snes*) CID=snes ;;
+	genesis*) CID=genesis ;;
 	pce_fast*) CID=pce_fast ;;
 	gpsp_multicore*|gpsp-multicore*) CID=gpsp_multicore ;;
 	esac

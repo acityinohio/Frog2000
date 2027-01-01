@@ -56,13 +56,15 @@ comment, "#!timeout=SECONDS" sets the longest time of the jobs after it.
   frogbench-CORE-frog2000 rom:PATH [--state=...] --frog2000 --warmup=N --frames=N
       the core alone, without the player
 
-CORE is gambatte, quicknes, snes, picodrive, gpsp_multicore or pce_fast. PATH
+CORE is gambatte, quicknes, snes, genesis, gpsp_multicore or pce_fast. PATH
 is below /rom (rom:) or /save (state:); put a name with spaces in quotes with
 its prefix: "rom:snes/My Game.sfc" "state:snes/My Game.sta". A button script
 is BUTTON:PERIOD[:ON[:PHASE]] in frames, several with commas.
 
-A list made for release 1.0 or older says snes9x2005: write snes there. It
-also needs new save states of the Super NES games, the old ones do not load.
+A list made for release 1.0 or older says snes9x2005: write snes there. Where
+it says picodrive, write genesis. It also needs new save states of the games
+for the Super NES, the Genesis, the Master System and the Game Gear, the old
+ones do not load.
 
 A list with your own games and save states (call it states.fbench) says the
 most about real play. Do not publish such games or states.

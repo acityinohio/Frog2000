@@ -16,8 +16,8 @@ player $OUT/player/qemu/frog2000-<core>) under qemu-mipsel.
 
 Environment: OUT (or FROG2000_OUT), FROG2000_QEMU_USER, BENCH_RUN (frogbench-run
 binary to test, for mutants), BENCH_FB_DIR (the qemu frogbench-<core>-frog2000
-builds, frogbench-snes-ref1 and frogbench-gpsp_multicore-nog8; default
-$OUT/bench/qemu),
+builds, frogbench-snes-ref1, frogbench-genesis-ref1 and
+frogbench-gpsp_multicore-nog8; default $OUT/bench/qemu),
 BENCH_BASE_DIR (the baselines as qemu programs; default $OUT/bench/qemu, where
 bench/build.sh links them when build/baseline has no copies),
 BENCH_DEV_DIR (device binaries for the card test; default
@@ -79,17 +79,17 @@ RUN_SYS = RUN_TMP + "/sys"
 RUN_SAVE = RUN_TMP + "/save"
 RUN_ZIP = SD + "/bench/tmp"  # zips are extracted to the card (docs/design.md §8)
 
-CORES = ["gambatte", "quicknes", "picodrive", "snes", "gpsp_multicore"]
+CORES = ["gambatte", "quicknes", "genesis", "snes", "gpsp_multicore"]
 ALL_CORES = CORES + ["pce_fast"]    # it has no build from before Frog2000 to compare with
 BASELINE = {
     "snes": "frogbench-snes9x2005-pic-O2",   # another emulator than ours: only its speed compares
     "gpsp_multicore": "frogbench-gpsp-multicore-shipped",
-    "picodrive": "frogbench-picodrive-pic-O3",
+    "genesis": "frogbench-picodrive-pic-O3",   # the same
     "quicknes": "frogbench-quicknes-pic-O2",
     "gambatte": "frogbench-gambatte-pic-O2",
 }
 SYS_CORE = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes": "quicknes",
-            "snes": "snes", "genesis": "picodrive"}
+            "snes": "snes", "genesis": "genesis"}
 # The GBA core's G8 builds.  frogbench-gpsp_multicore-frog2000 has G8;
 # older job files ran the experimental
 # frogbench-gpsp_multicore-g8 as a 4th GBA job, which no card carries now.
@@ -97,9 +97,10 @@ SYS_CORE = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes":
 # test g8 compares it with the default under qemu (G8 is bit-exact).
 OLD_G8 = "frogbench-gpsp_multicore-g8"
 NOG8 = {"gpsp_multicore": "frogbench-gpsp_multicore-nog8"}
-# our own Super NES core with its simple parts in C, the judge for the fast one (bench/build.sh)
-SNES_REF = "frogbench-snes-ref1"
-OLD_SNES = "frogbench-snes9x2005-frog2000"      # the core before it, which no card carries now
+# our own cores with their simple parts in C, the judges for the fast ones (bench/build.sh)
+OURS = {"snes": "frogbench-snes-ref1", "genesis": "frogbench-genesis-ref1"}
+# the cores before them, which no card carries now
+OLD_CORES = {"snes": "frogbench-snes9x2005-frog2000", "genesis": "frogbench-picodrive-frog2000"}
 
 
 def card_bins():
@@ -1580,22 +1581,22 @@ def t_screen(ck):
 
 def t_real(ck):
     """Real binaries: frogbench-<core>-frog2000 --frog2000 (GET_VARIABLE log),
-    baseline vs Frog2000 hashes (for our own Super NES core: its simple
-    version in C vs the fast one), and through frogbench-run: baseline,
+    baseline vs Frog2000 hashes (for our own two cores: the simple version
+    in C vs the fast one), and through frogbench-run: baseline,
     Frog2000 headless and the real qemu player on the same ROM."""
     roms = {"gambatte": ("gb", "tobu.gb"), "quicknes": ("nes", "thwaite.nes"),
-            "picodrive": ("genesis", "sgdk_cube3d.bin"), "snes": ("snes", "gothicvania.sfc"),
+            "genesis": ("genesis", "sgdk_cube3d.bin"), "snes": ("snes", "gothicvania.sfc"),
             "gpsp_multicore": ("gba", "tigermoth-20210617-jamedition.gba")}
     # docs/design.md §7 gates of each archive: video identical to the baseline for
     # every core that was made from it (except an archive whose .info lists a no-splash patch,
     # gpSP's G1: see below); audio identical only where the core keeps its audio path
-    # (gambatte mono, PicoDrive mono FM and QuickNES 32 kHz change it; so
+    # (gambatte mono and QuickNES 32 kHz change it; so
     # does a gpSP archive whose .info lists the sound-ring patch, G9: it
     # emits silence where multicore emitted no samples, so its audio hash
     # differs from the shipped core's by design; G9's own gate is
     # cores/gpsp_multicore/test/g9check.sh + gate.sh step 3).
-    # Our own Super NES core is not made from its baseline: its video and
-    # audio must be those of its simple version in C, SNES_REF.
+    # Our own two cores are not made from their baselines: their video and
+    # audio must be those of their simple versions in C, OURS.
     audio_same = set()
     if not sound_ring_patch("gpsp_multicore"):
         audio_same.add("gpsp_multicore")
@@ -1619,8 +1620,8 @@ def t_real(ck):
         cmds = [("base", [base, rom] + common + extra),
                 ("frog2000-plain", [fb, rom] + common + extra + ["--save=" + save, "--logvars"]),
                 ("frog2000", [fb, rom, "--frog2000"] + common + extra + ["--save=" + save])]
-        if core == "snes":
-            cmds.append(("ref", [FBDIR + "/" + SNES_REF, rom, "--frog2000"] + common + ["--save=" + save]))
+        if core in OURS:
+            cmds.append(("ref", [FBDIR + "/" + OURS[core], rom, "--frog2000"] + common + ["--save=" + save]))
         for tag, cmd in cmds:
             p = subprocess.run([QEMU, "-cpu", "24Kc"] + cmd, stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE, timeout=900, cwd=WD + "/real")
@@ -1652,13 +1653,13 @@ def t_real(ck):
                 ck.info("real %s: archive carries %s (G9): its audio hash is expected to differ from "
                         "the shipped core's (silence where multicore gave no samples); not compared "
                         "here (cores/%s/test/g9check.sh)" % (core, sound_ring_patch(core), core))
-        elif core == "snes":
+        elif core in OURS:
             rf = runs["ref"][1]
-            ck.ok(rf and rf == fr == pl, "real snes: video and audio hash of the fast core == those of the simple one "
-                  "in C, with and without --frog2000", (rf, fr, pl))
+            ck.ok(rf and rf == fr == pl, "real %s: video and audio hash of the fast core == those of the simple one "
+                  "in C, with and without --frog2000" % core, (rf, fr, pl))
             ck.ok(not any(l.startswith("core_stats") for t in ("frog2000", "ref") for l in runs[t][2].splitlines()),
-                  "real snes: no core_stats line")
-            ck.info("real snes: baseline (another emulator) video/audio %s, ours %s" % (b, pl))
+                  "real %s: no core_stats line" % core)
+            ck.info("real %s: baseline (another emulator) video/audio %s, ours %s" % (core, b, pl))
         elif b and pl:
             ck.eq(pl[0], b[0], "real %s: Frog2000 archive video hash == baseline (docs/design.md §7 gate)" % core)
             if core in audio_same:
@@ -1674,9 +1675,9 @@ def t_real(ck):
         want = {k: v for c, k, v in table if c == core}
         bad = [(k, v, s) for k, v, s in got if (want.get(k, "(null)"), "frog2000" if k in want else "none")
                != (v, s)]
-        if core == "snes":
-            ck.ok(not got and not want, "real snes: our own core has no options: it asks for none, and frog_coreopts "
-                  "has none for it", (got[:3], want))
+        if core in OURS:
+            ck.ok(not got and not want, "real %s: our own core has no options: it asks for none, and frog_coreopts "
+                  "has none for it" % core, (got[:3], want))
         else:
             ck.ok(got and not bad, "real %s: --frog2000 answers GET_VARIABLE from frog_coreopts "
                   "(%d keys asked, table values for table keys, NULL otherwise)" % (core, len(got)), bad[:3])
@@ -1693,18 +1694,18 @@ def t_real(ck):
         if core == "gpsp_multicore":
             ck.eq(os.listdir(bios), [], "real gpsp: --system dir left empty (saves go to --save)")
             ck.info("real gpsp: --save dir after the runs: %s" % sorted(os.listdir(save)))
-    # one known hash of our Super NES core: Gothicvania at frogbench's default
-    # 300/1200 frames.  It comes from the simple version in C (SNES_REF with
-    # the same arguments); the fast one must give the same.  It changes only
-    # when the core is meant to do something else.
-    rom = os.path.join(ROMS, "snes", "gothicvania.sfc")
-    p = subprocess.run([QEMU, "-cpu", "24Kc", FBDIR + "/frogbench-snes-frog2000", rom,
-                        "--frog2000", "--save=" + WD + "/real/save-snes"],
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900)
-    m = re.search(r"^hash=v2 video_hash=(\w+) audio_hash=(\w+)$", p.stdout.decode(), re.M)
-    ck.ok(m and m.groups() == ("9c24e3523c90e7e9", "d506b9d29eb24785"),
-          "real snes: --frog2000 Gothicvania 300/1200 = the hashes of the simple version, 9c24e3523c90e7e9 / "
-          "d506b9d29eb24785", m and m.groups())
+    # one known hash of each of our own cores, at frogbench's default 300/1200
+    # frames.  It comes from the simple version in C (OURS with the same
+    # arguments); the fast one must give the same.  It changes only when the
+    # core is meant to do something else.
+    for core, sysid, fn, known in (("snes", "snes", "gothicvania.sfc", ("9c24e3523c90e7e9", "d506b9d29eb24785")),
+                                   ("genesis", "genesis", "miniplanets_remix_rev04.bin", ("fa8a705d513f9034", "93627b5d374d9844"))):
+        p = subprocess.run([QEMU, "-cpu", "24Kc", FBDIR + "/frogbench-%s-frog2000" % core, os.path.join(ROMS, sysid, fn),
+                            "--frog2000", "--save=" + WD + "/real/save-" + core],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=900)
+        m = re.search(r"^hash=v2 video_hash=(\w+) audio_hash=(\w+)$", p.stdout.decode(), re.M)
+        ck.ok(m and m.groups() == known, "real %s: --frog2000 %s 300/1200 = the hashes of the simple version, %s / %s" % (
+            (core, fn) + known), m and m.groups())
     # through frogbench-run, including the real player
     reset_fixture()
     lines = ["#!hold=0", "#!timeout=900"]
@@ -1811,6 +1812,9 @@ def t_superfx(ck):
             ("never asked", res(off % "not-run", off % "not-run"), ["a core_stats gsujit line"]),
             ("an older card", res(None, None), []),
             ("our own core", res(None, None, core="snes"), []),
+            ("our own Genesis core", res(None, None, core="genesis"), []),
+            ("our own Genesis core, no memory", res(None, None, core="genesis", extra=[
+                "# player core allocations failed=1 first_bytes=528384 tolerated"]), ["all the memory that it asked for"]),
             ("our own core, no memory for its tables", res(None, None, core="snes", extra=[
                 "# player core allocations failed=1 first_bytes=528384 tolerated"]), ["all the memory that it asked for"])):
         bad = [m for good, m in check_results.check(text, jobs=2, pairs=False) if not good]
@@ -1936,7 +1940,7 @@ def t_g8(ck):
 def t_card(ck):
     """tools/mksd.sh: the card's bench/bin carries what the job files run
     and nothing of the old G8 job (frogbench-gpsp_multicore-g8) nor of the
-    Super NES core before ours: what earlier builds left in
+    cores before our own two: what earlier builds left in
     $OUT/bench/device is not copied; a job file that
     still runs it, or names any binary the card lacks, fails mksd.sh;
     BENCH_EXTRA puts an extra build (the nog8 opt-out) on the card."""
@@ -1956,7 +1960,8 @@ def t_card(ck):
     stale = os.path.exists(d + "/bin/" + OLD_G8)
     if not stale:
         shutil.copy(d + "/bin/frogbench-gpsp_multicore-frog2000", d + "/bin/" + OLD_G8)
-    shutil.copy(d + "/bin/frogbench-snes-frog2000", d + "/bin/" + OLD_SNES)
+    for core, old in OLD_CORES.items():
+        shutil.copy(d + "/bin/frogbench-%s-frog2000" % core, d + "/bin/" + old)
     jobs = d + "/jobs"
     os.makedirs(jobs)
     ours = ("homebrew.fbench",)
@@ -1986,8 +1991,9 @@ def t_card(ck):
     ck.ok(OLD_G8 not in have and NOG8["gpsp_multicore"] not in have,
           "card: no frogbench-gpsp_multicore-g8 / -nog8 on the card (the bin dir has %s)"
           % ("a stale " + OLD_G8 if stale else "a planted " + OLD_G8), sorted(have))
-    ck.ok("frogbench-snes-frog2000" in have and OLD_SNES not in have,
-          "card: frogbench-snes-frog2000 on the card, a planted %s not" % OLD_SNES, sorted(have))
+    for core, old in OLD_CORES.items():
+        ck.ok("frogbench-%s-frog2000" % core in have and old not in have,
+              "card: frogbench-%s-frog2000 on the card, a planted %s not" % (core, old), sorted(have))
     p = sd + "/bench/bin/frogbench-gpsp_multicore-frog2000"
     ck.ok(os.path.isfile(p) and open(p, "rb").read() == open(DEVDIR + "/frogbench-gpsp_multicore-frog2000", "rb").read(),
           "card: bench/bin/frogbench-gpsp_multicore-frog2000 (G8) on the card (= %s)" % DEVDIR)
