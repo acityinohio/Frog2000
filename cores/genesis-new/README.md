@@ -96,7 +96,7 @@ These numbers come from a model, not from a console. qemu counts the instruction
 | Instructions | 2.9 million | 0.9 million |
 | Lines that come into the instruction cache | 9,100 | 4,300 |
 
-Each scene is faster: the best one takes 0.22 of the time of the core on the card, the worst one 0.59. The games cannot be in the repository, and the scripts that counted are not in it yet; `cores/frog2000-snes/test/cost.py` counts in the same way for the Super NES core.
+Each scene is faster: the best one takes 0.22 of the time of the core on the card, the worst one 0.59. Only these scenes were counted: a title, or a rare picture in which a game changes something in every line, can take longer than the slowest one here. The games cannot be in the repository, and the scripts that counted are not in it yet; `cores/frog2000-snes/test/cost.py` counts in the same way for the Super NES core.
 
 ## Tests
 
