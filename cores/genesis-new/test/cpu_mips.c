@@ -16,7 +16,8 @@
  *                                  memory at the addresses
  *   game FILE [STATE [PICTURES]]   a cartridge, from power on or from a state of the player
  *
- * It returns 1 when something is different, or when one of the ways that the test counts (CPU_SEEN) was never taken.
+ * It returns 1 when something is different, or when one of the ways that the test counts (CPU_SEEN) was never taken.  A
+ * part that is not over in two minutes never ends: alarm().
  *
  * No source of an emulator was read for it.
  */
@@ -25,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #define CPU_STOP(stop) (most && md_past(stop, limit) ? limit : (stop))
 static uint32_t most, limit;		/* so many clocks at most for a turn; 0: as it likes */
 /* the ways that were taken: a test that does not come to all of them says too little */
@@ -421,6 +423,7 @@ static int test_words(unsigned groups, uint64_t seed)
 	for (unsigned g = 0; g < groups; g++) {
 		uint64_t from;
 
+		alarm(120);
 		if (g % 1024 == 0) {
 			chance = seed * 0x9e3779b97f4a7c15u + g + 1;
 			cartridge((int)((g / 1024 + seed) % BOARDS));
@@ -1592,6 +1595,7 @@ static int test_loops(unsigned n, uint64_t seed)
 		m68k_t *c = &md.cpu;
 		uint32_t line_at, s_line_at, end, wide = 1u << many(6, 17), t;
 
+		alarm(120);
 		if (k % 512 == 0) {
 			chance = (seed * 0x9e3779b97f4a7c15u + k) | 1;
 			cartridge((int)((k / 512 + seed) % BOARDS));
@@ -1724,6 +1728,7 @@ static int test_programs(unsigned programs, uint64_t seed, unsigned first)
 		vdp_loaded();
 		s_vdp_loaded();
 		for (unsigned i = 0; i < PICTURES; i++) {
+			alarm(120);
 			md_blind = s_md_blind = once_in(3);
 			md.pressed[0] = sm.pressed[0] = (uint16_t)(any() & 0xfff);
 			if (once_in(6))				/* the Z80 has started a DMA that is not over */
