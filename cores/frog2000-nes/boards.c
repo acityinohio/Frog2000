@@ -65,6 +65,7 @@ static void three_and_one(void)				/* an odd one of Sachen and others: A A over 
 }
 static void no_patterns(void)				/* 2.17 */
 {
+	nes_vrd_new = 1;
 	memset(nes_vrd, 0, 8 * sizeof nes_vrd[0]);
 	memset(nes_vwr, 0, 8 * sizeof nes_vwr[0]);
 }
@@ -343,6 +344,7 @@ static void latches_maps(void)
 	case 218:				/* M218.1: the console's own 2 KiB for everything */
 		prg32(0);
 		n = cart.wires == 0 ? 1 : cart.wires == 1 ? 0 : cart.wires == 8 ? 2 : 3;
+		nes_vrd_new = 1;
 		for (unsigned i = 0; i < 16; i++) {
 			unsigned half = (i >= 12 ? i - 4 : i) >> n & 1;
 
@@ -1000,6 +1002,7 @@ static void m19_maps(void)
 	for (unsigned i = 0; i < 3; i++)
 		prg8(i, R[28 + i] & 63);
 	prg8(3, -1);
+	nes_vrd_new = 1;
 	for (unsigned i = 0; i < 8; i++) {			/* M19.2, M19.3 */
 		if (R[16 + i] < 0xe0 || R[29] >> (i < 4 ? 6 : 7) & 1) {
 			chr1(i, R[16 + i]);
@@ -1597,14 +1600,20 @@ static void m33_write(uint16_t a, uint8_t v, int32_t clock)
 	else if (a < 0xe000)					/* M33.2: 0: latch, 1: reload, 2: on, 3: off */
 		mmc3_write((uint16_t[]) { 0xc000, 0xc001, 0xe001, 0xe000 }[a & 3], a & 3 ? v : ~v, clock);
 }
-static uint8_t m48_look(uint16_t a, unsigned kind, int32_t dot)
+static void m48_steps(unsigned n, int32_t dot)
 {
 	int32_t before = B.when[1];
-	uint8_t v = mmc3_look(a, kind, dot);
 
+	mmc3_steps(n, dot);
 	if (B.when[1] != before)
 		B.when[1] += 4;					/* M33.2, O4 */
-	return v;
+}
+static uint8_t m48_look(uint16_t a, unsigned kind, int32_t dot)
+{
+	(void)kind;
+	if (a12_rises(a, dot))
+		m48_steps(1, dot);
+	return cart_byte(a);
 }
 
 /* 80, 207, 82 (M80).  reg[i]: 7EF0 + i */
@@ -2042,7 +2051,7 @@ static void m105_write(uint16_t a, uint8_t v, int32_t clock)
 
 #define LATCHES(n) .mapper = n, .maps = latches_maps, .write = latches_write
 #define MMC3S(n) .mapper = n, .power = mmc3_power, .maps = mmc3s_maps, .write = mmc3s_write, .to = mmc3_to, \
-	.irq_at = mmc3_irq_at, .look = mmc3_look, .watch = WATCH_A12
+	.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12
 
 const board_kind_t board_rare[] = {
 	{ LATCHES(15) },
@@ -2077,7 +2086,7 @@ const board_kind_t board_rare[] = {
 	{ LATCHES(43) },
 	{ LATCHES(46) },
 	{ .mapper = 48, .power = mmc3_power, .maps = m33_maps, .write = m33_write, .to = mmc3_to, .irq_at = mmc3_irq_at,
-		.look = m48_look, .watch = WATCH_A12 },
+		.look = m48_look, .steps = m48_steps, .left = mmc3_left, .late = 4, .watch = WATCH_A12 },
 	{ MMC3S(37) },
 	{ MMC3S(44) },
 	{ MMC3S(45) },
@@ -2135,7 +2144,7 @@ const board_kind_t board_rare[] = {
 	{ .mapper = 112, .power = m112_power, .maps = m112_maps, .write = m112_write },
 	{ LATCHES(113) },
 	{ .mapper = 117, .power = mmc3_power, .maps = m117_maps, .write = m117_write, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .watch = WATCH_A12 },
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12 },
 	{ LATCHES(133) },
 	{ LATCHES(140) },
 	{ LATCHES(146) },

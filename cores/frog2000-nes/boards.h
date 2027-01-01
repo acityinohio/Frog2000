@@ -23,6 +23,10 @@ typedef struct {
 	void (*to)(int32_t clock);		/* counters of clocks (cart_to()); or NULL */
 	int32_t (*irq_at)(void);		/* with to() */
 	uint8_t (*look)(uint16_t a, unsigned kind, int32_t dot);	/* with watch; the answer is the byte */
+	void (*steps)(unsigned n, int32_t dot);	/* WATCH_A12, if nothing but a12_rises() matters to it: cart_steps() and */
+	unsigned (*left)(void);			/* cart_steps_left() of nes.h; or NULL */
+	bool (*sets)(unsigned which, const uint8_t *chr[8]);	/* cart_sets() of nes.h: MMC2, MMC4, MMC5 */
+	uint8_t late;				/* so many clocks later the interrupt is active */
 	int32_t (*sound)(unsigned clocks);	/* or NULL */
 	bool (*sound_rests)(void);		/* cart_sound_rests(); or NULL: it never says so */
 	uint8_t watch;				/* WATCH_... */
@@ -64,6 +68,8 @@ void mmc3_power(void);
 void mmc3_write(uint16_t a, uint8_t v, int32_t clock);	/* 8000-FFFF; others are ignored */
 void mmc3_maps_in(unsigned prg_and, unsigned prg_or, unsigned chr_and, unsigned chr_or);
 uint8_t mmc3_look(uint16_t a, unsigned kind, int32_t dot);
+void mmc3_steps(unsigned n, int32_t dot);
+unsigned mmc3_left(void);
 void mmc3_to(int32_t clock);
 int32_t mmc3_irq_at(void);
 int mmc3_prg(unsigned place);			/* the number the MMC3 has for 8000, A000, C000, E000: -2 and -1 for the last two */

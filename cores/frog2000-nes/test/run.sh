@@ -36,6 +36,7 @@ fi
 for f in "$HERE"/test/*.c; do
 	n=$(basename "$f" .c); wanted "$n" || continue
 	log=$OUT/test/$n.log
+	[ "$n" != painter_plain ] || continue			# a painter for lines.sh
 	case $n in *_mips) [ -f "$HERE/test/$n.sh" ] || { skipped="$skipped $n (no $n.sh)"; continue; } ;; esac
 	if [ -f "$HERE/test/$n.sh" ]; then
 		sh "$HERE/test/$n.sh" "$HERE" > "$log" 2>&1 && good=1 || good=0

@@ -45,6 +45,8 @@ __attribute__((format(printf, 3, 4))) static void check(bool ok, int at, const c
 static int32_t ppu_was_at = -1, apu_was_at = -1;
 static uint8_t heard, sound_reg, sound_value, sound_line, listened[2];
 void ppu_to(int32_t clock) { ppu_was_at = clock; }
+void ppu_maps(int32_t clock) { ppu_to(clock); }
+void ppu_store(uint8_t *at, uint8_t v) { *at = v; }
 void apu_to(int32_t clock) { apu_was_at = clock; }
 int32_t ppu_clock_of(int32_t dot) { return dot >= 0 ? dot / 3 : -((2 - dot) / 3); }
 void mmc5_sound_write(unsigned reg, uint8_t v) { sound_reg = (uint8_t)reg; sound_value = v; }
@@ -1298,7 +1300,8 @@ static void nothing_beside(void)
 
 		if (e && !inside(p, 0x400, nes.vram, 0x1000) && !inside(p, 0x400, cart.chr_ram, cart.chr_ram_size) &&
 				!inside(p, 0x400, nes.board.exram, 0x400) &&
-					(i >= 16 || !inside(p, 0x400, cart.chr, cart.chr_size)))
+					(i >= 16 || (!inside(p, 0x400, cart.chr, cart.chr_size) &&
+				!inside(p, 0x400, pages, sizeof pages))))
 			bad = i < 16 ? "nes_vrd" : "nes_vwr";
 	}
 	CHECK(!bad, "%s points beside the memory", bad);
