@@ -20,8 +20,8 @@ CHANGES = {
                     self.next[i] += [labels[p] for p in self.places]"""),
         # what is stored on the stack for nobody: also in a function that hands over more than four values
         # (but not in one that ends with a call: that function may find something there)
-        ("own_stack = self.args == 16 and", 'own_stack = self.args < 99 and not any(x.op == "jr" and x.args == ["$25"] or'
-         ' x.op == "b" and not x.args[0].startswith("$L") for x in self.ins) and'),
+        ("own_stack = self.args == 16 and", 'own_stack = self.args < 99 and not any(x.op == "jr" and x.args == ["$25"]'
+         ' or x.op == "b" and not x.args[0].startswith("$L") for x in self.ins) and'),
         ("int(x.memory[1]) >= 16}", "int(x.memory[1]) >= self.args}"),
         # a weak function: others can call it, and it may be another one that they get
         ("if f.odd:", 'if f.odd or "\\t.weak\\t" + now[0] in lines:'),
@@ -30,7 +30,7 @@ CHANGES = {
         ('re.findall(r"\\.word\\t(\\w+)"', 're.findall(r"\\.word\\t([\\w.]+)"'),
         ('re.findall(r"%(?:got|call16)\\((\\w+)\\)"', 're.findall(r"%(?:got|call16)\\(([\\w.]+)\\)"'),
         ('re.findall(r"%got\\((\\w+)\\)"', 're.findall(r"%got\\(([\\w.]+)\\)"'),
-        # a register that is only kept and brought back: always at one place, else it carries something from one to another
+        # a register that is only kept and brought back: always at one place, else it carries something to another
         ("if mine and all(", "if mine and len({str(x.args) for x in mine}) == 1 and all("),
     ],
     "cut.py": [

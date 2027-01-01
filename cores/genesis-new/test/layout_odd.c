@@ -130,7 +130,7 @@ ALONE int copies(int a)
 	return takes(f[1], a) + takes(f[0], 3);
 }
 
-/* gcc makes a copy of it for the one value of mode, "part.constprop.0", and has no register for its address in many() */
+/* gcc makes a copy of it for the one value of mode, "part.constprop.0", and many() has no register for its address */
 __attribute__((noinline)) static int part(char *to, const char *from, int most, int mode)
 {
 	int n = (int)strlen(from);

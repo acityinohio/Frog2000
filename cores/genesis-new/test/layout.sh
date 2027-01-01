@@ -5,8 +5,8 @@
 # what the compiler wrote (test/same_code.py), and so must the strange ones of test/layout_odd.c, which also runs with
 # what the scripts made of it and without.  Then it links tools/pr-run.c with the core in two ways, at a fixed address
 # and, as on the console, so that it can lie anywhere, and the player for the console and for qemu.  In all four each
-# piece must lie where the order wants it (layout/placed.py).  GAME (without one: what is in build/roms/genesis) must give
-# the same pictures, sound, memory and state as with the simple version, PICTURES=N of each (300).  Last it plants
+# piece must lie where the order wants it (layout/placed.py).  GAME (without one: what is in build/roms/genesis) must
+# give the same pictures, sound, memory and state as with the simple version, PICTURES=N of each (300).  Last it plants
 # mistakes: each must be found.  Needs the toolchain, for what runs qemu ($QEMU, else the one of tools/pr-qemu.sh), and
 # for the player what player/build.sh of $FROG2000 needs.  Three minutes.
 set -eu
