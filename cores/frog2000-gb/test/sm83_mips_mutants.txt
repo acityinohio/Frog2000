@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: MIT
+#
+# test/sm83_mips_mutants.txt: mistakes for the processor in assembly; test/sm83_mips.sh mutants makes each of them in a
+# copy and wants the test to find it.  A name, the file, what sed does.
+
+# flags
+try add-carry sm83_mips.py '/^        m_add:/,/srl CF/s/srl CF,t,8/srl CF,t,7/'
+try add-half sm83_mips.py '/^        m_add:/,/nor NH/s/nor NH,NH,zero/move NH,NH/'
+try adc-half sm83_mips.py '/^        m_adc:/,/andi a0/s/andi a0,a0,16/andi a0,a0,32/'
+try sbc-carry sm83_mips.py '/^        m_sbc:/,/srl CF/s/addu t,NH,CF/addu t,NH,zero/'
+try sub-zero sm83_mips.py '/^        m_sub:/,/b next4/s/subu ZF,A,NH/subu ZF,NH,A/'
+try cp-carry sm83_mips.py '/^        m_cp:/,/b next4/s/sltu CF,A,NH/slt CF,NH,A/'
+try and-half sm83_mips.py "s/^AND, OR = 'li NH,%d' % ~H_ON/AND, OR = 'li NH,%d' % H_ON/"
+try and-a-carry sm83_mips.py "s/m\[0xa7\] = m\[0xb7\] = 'move ZF,A; move CF,zero;/m[0xa7] = m[0xb7] = 'move ZF,A; nop;/"
+try inc-half sm83_mips.py '/^        inc4:/,/dec4/s/li NH,-2/li NH,-1/'
+try dec-carry sm83_mips.py '/^        dec4:/,/m_cp/s/li NH,1/li NH,0/'
+try inc-hl-half sm83_mips.py "s/m\[0x35\] = 'li NH,1;/m[0x35] = 'li NH,-2;/"
+try add16-half sm83_mips.py '/^        add16:/,/nor NH/s/0x1000/0x0800/'
+try ccf sm83_mips.py "s/m\[0x3f\] = 'xori CF,CF,1/m[0x3f] = 'xori CF,CF,0/"
+try cpl sm83_mips.py "s/m\[0x2f\] = 'xori A,A,255; b next4; li NH,%d' % H_ON/m[0x2f] = 'xori A,A,255; b next4; li NH,%d' % ~H_ON/"
+try rlca-zero sm83_mips.py '/^        rot_a:/,/b next4/s/li ZF,1/move ZF,A/'
+try rra sm83_mips.py "s/m\[0x1f\] = 'sll t,CF,8/m[0x1f] = 'sll t,CF,7/"
+try sra sm83_mips.py "/^        'sra'/s/andi t,v0,0x80/andi t,v0,0x40/"
+try swap-carry sm83_mips.py "/^        'swap'/s/move CF,zero/nop/"
+try daa-limit sm83_mips.py '/^        daa:/,/li NH,-1/s/sltiu t,A,0x9a/sltiu t,A,0x9b/'
+try daa-half sm83_mips.py '/^        daa:/,/li NH,-1/s/sltiu t,t,10/sltiu t,t,11/'
+try daa-below sm83_mips.py '/^        daa:/,/move ZF,A/s/subu A,A,t/addu A,A,t/'
+try flags-half-high sm83_mips.py '/^        flags:/,/jr ra/s/srl v1,v1,7/srl v1,v1,6/'
+try unflags sm83_mips.py '/^        unflags:/,/jr ra/s/sll NH,NH,7/sll NH,NH,6/'
+try begin-flags sm83_mips.py '/# as unflags/,/# as new_sp/s/subu t,zero,t/move t,zero/'
+try sp-plus sm83_mips.py '/^        sp_plus:/,/jr ra/s/srl CF,t,8/srl CF,t,7/'
+
+# time
+try ret-not-taken sm83_mips.py "s/m\[0xc0 + 8 \* y\] = '%s; addiu L,L,-4;/m[0xc0 + 8 * y] = '%s; addiu L,L,0;/"
+try jr-time sm83_mips.py '/^        jr: /,/bne t,PP/!b;/bne t,PP/{n;s/-12/-8/}'
+try push-time sm83_mips.py '/^        push: /,/^        pop: /s/addiu L,L,-16/addiu L,L,-12/'
+try over-at-0 sm83_mips.py "s/^GO = 'lbu op,0(PC); blez L,out/GO = 'lbu op,0(PC); bltz L,out/"
+try jump-over sm83_mips.py '/^        jump: /,/jr op/s/blez L,out/bltz L,out/'
+try write-time sm83_mips.py '/^        wrHL_far:/,/b next4/s/addiu L,L,-4/addiu L,L,0/'
+try cut-left-out sm83_mips.py '/^        c_goes:/,/jalr/s/addu t,t,L/move t,L/'
+
+# memory and pages
+try page-of-write sm83_mips.py '/^        wrHL: /,/beqz/s/lw t,@WR(t)/lw t,@RD(t)/'
+try fffe sm83_mips.py '/^        wrslow:/,/beqz/s/sltiu t,t,0x7f/sltiu t,t,0x7e/'
+try ffff sm83_mips.py '/^        rdslow:/,/beqz/s/sltiu t,t,0x7f/sltiu t,t,0x80/'
+try hl-wraps sm83_mips.py "s/m\[op + 8\] = 'move a0,HL; addiu HL,HL,%d; b rdA; andi HL,HL,0xffff' % by/m[op + 8] = 'move a0,HL; addiu HL,HL,%d; b rdA; nop' % by/"
+try moved-program sm83_mips.py '/^        moved: /,/1:/s/bne t,PB,2f/bne t,t,2f/'
+try moved-stack sm83_mips.py '/^        moved: /,/jr ra/s/bne t,a1,3f/bne t,t,3f/'
+try moved-cut sm83_mips.py '/# in none, or one with an edge/,/^        known: /s/sw t,@CUT(sp)/nop/'
+try edge-length sm83_mips.py '/^        jfar:/,/^        jrfar:/s/addiu a1,a1,-1/addiu a1,a1,0/'
+try edge-cut sm83_mips.py '/^        jfar:/,/^        jrfar:/s/sll a1,a1,2 /sll a1,a1,4 /'
+try cut-below-0 sm83_mips.py '/# in none, or one with an edge/,/^        known: /s/blez t,1b/nop/'
+try stack-edge sm83_mips.py '/^        push: /,/^        pop: /s/andi t,SP,0x7c/andi t,SP,0x7ffc/'
+try stack-odd sm83_mips.py '/^        new_sp: /,/^        to_sp:/s/bnez v2,2f/nop/'
+try stack-order sm83_mips.py '/^        pushany: /,/^        popped: /{s/srl a1,v1,8/andi a1,v1,255/}'
+try spw sm83_mips.py '/^        new_sp: /,/^        to_sp:/s/sw t,@SPW(sp)/nop/'
+try rmw-far sm83_mips.py '/^        rmw_in_far:/,/jr ra/s/move x,zero/nop/'
+
+# ways out
+try ei sm83_mips.py '/^        ei: /,/c_ime/s/slti t,t,5/slti t,t,1/'
+try ei-time sm83_mips.py '/^        ei: /,/^        c_ime: /s/addiu L,L,4/addiu L,L,0/'
+try reti-edge sm83_mips.py '/^        reti: /,/^        ei: /s/addu L,L,t/nop/'
+try ime-piece sm83_mips.py '/^        c_ime: /,/move t,zero/s/addu L,L,t/nop/'
+try halt-time sm83_mips.py "/m\[0x76\]/s/b leave_x; addiu L,L,-4/b leave_x; nop/"
+try locked sm83_mips.py '/^        locked:/,/addiu L/s/li t,%(locked)d/li t,1/'
+
+# loops that wait
+try round-registers sm83_mips.py '/^        round:/,/divu/s/bne t,C,note/nop/'
+try round-same sm83_mips.py '/^        round:/,/divu/s/lw t,@P_SAME(sp)/li t,1/'
+try harmless-set sm83_mips.py '/^        look_cb: /,/^        look_sp: /s/beq t,v1,alone/beq t,t,alone/'
+try look-stack sm83_mips.py '/^        look_word: /,/^        delay: /s/beqz t,alone/b alone/'
+try look-write sm83_mips.py '/^        look_a: /,/^        look_af: /s/beq t,A,alone/b alone/'
+try delay-pair sm83_mips.py '/^        delay: /,/^        found:/s/or A,v0,v1/move A,v0/'
+try delay-rounds sm83_mips.py '/^        delay: /,/^        found:/s/addiu t,L,-1/addiu t,L,40/'
+try delay-nops sm83_mips.py '/^        delay: /,/^        found:/s/beqz t,2b/b 2b/'
+try same-rounds sm83_mips.py '/^        known: /,/^        twice:/s/addiu t,t,-1/addiu t,t,60/'
+try same-address sm83_mips.py '/^        known: /,/^        twice:/s/slt op,t,a1/move op,zero/'
+try same-other-place sm83_mips.py '/^        ask:/,/jalr/s/sw PC,@M_PC(sp)/nop/'
+try same-write sm83_mips.py '/^        c_goes:/,/jalr/s/sw FP,@MA(sp)/nop/'
+try scan-ram sm83_mips.py '/^        scan:/,/^        locked:/s/bltz t,1b/nop/'
+try scan-follows sm83_mips.py "s/^        k\[op\] |= AFTER_A$/        k[op] |= AFTER_A | AFTER/"
+try scan-adc sm83_mips.py 's/\*range(0x80, 0x88), \*range(0x90/*range(0x80, 0x90), *range(0x90/'
+try start-far sm83_mips.py '/^        start: /,/^        2:/s/blez t,jump/blez t,leave_v0/'
+try hram-delay sm83_mips.py '/^        jrfar: /,/^        pop_af: /s/addiu t,t,12-1/addiu t,t,40/'

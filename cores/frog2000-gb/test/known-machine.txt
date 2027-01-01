@@ -1,0 +1,38 @@
+# Programs about the processor and the machine around it that are wrong here, each with a reason that will not go away.
+# Numbers of facts/machine.md, with c in front of facts/cpu.md.
+#
+# A DMG game on a CGB: we run such games as a DMG [12].  Registers and the counter behind DIV begin in another way then
+# [c12.1, c12.3], and the registers of the CGB are not there
+mooneye misc/boot_regs-cgb.gb -c  # a DMG game on a CGB [c12.1]
+mooneye misc/boot_div-cgbABCDE.gb -c  # the same [c12.3]
+mooneye misc/boot_hwio-C.gb -c  # the same [3.2]
+mooneye misc/bits/unused_hwio-C.gb -c  # the same [3.2]
+hwtests cpu/cpu_registers_initial_dmg -c  # the same [c12.1]
+hwtests timers/sys_clocks_init_dmg_mode -c  # the same [1.7]
+hwtests dma/dma_valid_sources_dmg_mode -c  # the same: P1 reads FF there with nothing selected [3.2, FF00]
+hwtests memory/misc_rw_registers_gb_mode -c  # the same [3.2]
+# The damage that the DMG does to OAM in mode 2 when a register pair has an address in FE00-FEFF: left out on purpose [2.11]
+blargg oam_bug/rom_singles/2-causes.gb -d  # damage
+blargg oam_bug/rom_singles/4-scanline_timing.gb -d  # damage
+blargg oam_bug/rom_singles/5-timing_bug.gb -d  # damage
+blargg oam_bug/rom_singles/7-timing_effect.gb -d  # damage
+blargg oam_bug/rom_singles/8-instr_effect.gb -d  # damage
+# The cartridge that the results were recorded with
+hwtests dma/dma_valid_sources_dmg_mode -d  # a flash cartridge that answers at E000, too, for the DMA [2.7]
+hwtests memory/echo_ram_read -d  # the same for the processor: both drive the bus [2.7]
+hwtests memory/echo_ram_write -d  # the same [2.7]
+# The console that they were recorded with
+hwtests memory/oam_echo_ram_read -c  # a CGB D: it has memory at FEA0-FEFF; E, which we are, has none [2.9, 2.10]
+hwtests memory/oam_echo_ram_read_2 -c  # the same
+hwtests memory/oam_echo_ram_read_gbc_in_dmg_mode -c  # the same
+hwtests memory/misc_rw_registers_gbc_mode -c  # RP alone: its eye for infrared saw the lamp of the room [11.3]; we have none
+hwtests timers/tac_set_everything -c  # 289 of 32768: a tick more when TAC goes from off to on; consoles differ [4.12, O8]
+hwtests dma/hdma_valid_sources -c  # two bytes of rubbish from a source where nothing answers [8.6]
+# They wait for somebody
+hwtests cpu/corrupted_stop -d  # stays in STOP until a button is pressed
+hwtests cpu/corrupted_stop -c  # the same
+hwtests dma/hdma_halt -c  # the same; and O13
+# The file with the results is from another version of the program [14]
+hwtests timers/tac_set_enabled -c  # its table lies at other places
+hwtests timers/tma_set -d  # it is longer
+hwtests serial/sc_change_freq_gbc -c  # it ends behind the pass in normal speed.  All 4096 bytes of that are right

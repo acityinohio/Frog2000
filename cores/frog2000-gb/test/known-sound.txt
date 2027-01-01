@@ -1,0 +1,8 @@
+# Programs for other chips than the one we make, CPU CGB E (facts/sound.md, 17).  It fails them, too: SameSuite's README
+samesuite apu/channel_1/channel_1_extra_length_clocking-cgb0B.gb  # CPU CGB 0 and B: off to off clocks the length, too [17.2]
+samesuite apu/channel_2/channel_2_extra_length_clocking-cgb0B.gb  # the same
+samesuite apu/channel_4/channel_4_extra_length_clocking-cgb0B.gb  # the same
+samesuite apu/channel_3/channel_3_extra_length_clocking-cgb0.gb  # the same, CPU CGB 0
+samesuite apu/channel_3/channel_3_extra_length_clocking-cgbB.gb  # CPU CGB B: two such writes [17.2]
+samesuite apu/channel_1/channel_1_freq_change_timing-A.gb  # Game Boy Advance: a new frequency counts one M-cycle less long [8.8]
+samesuite apu/channel_1/channel_1_freq_change_timing-cgb0BC.gb  # CPU CGB C and older: a read while the output changes [14.7]

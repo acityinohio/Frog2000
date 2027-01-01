@@ -1,0 +1,54 @@
+# Programs about the picture that are wrong here, each with a reason that will not go away.  Numbers of facts/lcd.md, with
+# m in front of facts/machine.md, c in front of facts/cpu.md.  Not in the list, because nobody knows why: age
+# oam/oam-write-dmgC -d [O1]
+#
+# mealybug: the "expected" picture is a text that there is none yet [O8]
+mealybug m3_lcdc_win_en_change_multiple_wx -c  # no expected picture, only a text that says so
+mealybug m3_wx_4_change -c  # the same
+mealybug m3_wx_5_change -c  # the same
+mealybug m3_wx_6_change -c  # the same
+mealybug m3_scy_change2 -c  # the picture is from a CGB C, which reads SCY anew for each byte of a tile; D and E do not [11.6]
+# age
+age _in-progress/mode2-obj-size-ds-cgb -c  # not finished by its author: no result and no picture
+# The damage that a DMG does to OAM in mode 2 is left out on purpose [14, m2.11]
+hwtests lcd/mode2/mode2_read_oam_spr_dis_dmg_mode -d  # reads OAM in mode 2: damage
+hwtests lcd/mode2/mode2_read_oam_spr_en_dmg_mode -d  # the same
+hwtests dma/dma_timing_lcd_on -d  # reads OAM all the time while lines are drawn: damage
+hwtests memory/oam_echo_ram_lcd_on -d  # goes through FE80-FEFF while lines are drawn: damage
+hwtests memory/oam_echo_ram_lcd_on -c  # recorded on a CGB D or older, which has other memory at FEA0-FEFF than E [m2.10]
+# micro: programs that want the impossible
+micro line_153_lyc_b.gb  # a, b and c were built with the same delay, and b wants another result
+micro stat_write_glitch_l154_d.gb  # wants bit 0 of IF as 0 behind a vertical blank, and nobody has cleared it
+micro halt_op_dupe_delay.gb  # wants a DIV that cannot be [c13.5]
+# micro: programs that say nothing: they never write a verdict to FF82
+micro 000-oam_lock.gb  # no verdict
+micro 000-write_to_x8000.gb  # no verdict
+micro 001-vram_unlocked.gb  # no verdict
+micro 002-vram_locked.gb  # no verdict
+micro 004-tima_boot_phase.gb  # no verdict
+micro 004-tima_cycle_timer.gb  # no verdict
+micro 007-lcd_on_stat.gb  # no verdict
+micro 400-dma.gb  # no verdict: its own program for the DMA is at FF80
+micro 500-scx-timing.gb  # no verdict
+micro 800-ppu-latch-scx.gb  # no verdict
+micro 801-ppu-latch-scy.gb  # no verdict
+micro 802-ppu-latch-tileselect.gb  # no verdict
+micro 803-ppu-latch-bgdisplay.gb  # no verdict
+micro audio_testbench.gb  # no verdict
+micro cpu_bus_1.gb  # no verdict: writes 55 to FF80 for ever
+micro dma_basic.gb  # no verdict: a program at FF80 that starts DMAs for ever
+micro flood_vram.gb  # no verdict
+micro lcdon_write_timing.gb  # no verdict
+micro ly_while_lcd_off.gb  # no verdict
+micro minimal.gb  # no verdict
+micro mode2_stat_int_to_oam_unlock.gb  # no verdict
+micro oam_sprite_trashing.gb  # no verdict
+micro poweron.gb  # no verdict
+micro ppu_scx_vs_bgp.gb  # no verdict
+micro ppu_sprite_testbench.gb  # no verdict
+micro ppu_spritex_vs_scx.gb  # no verdict
+micro ppu_win_vs_wx.gb  # no verdict
+micro ppu_wx_early.gb  # no verdict
+micro temp.gb  # no verdict
+micro toggle_lcdc.gb  # no verdict
+micro wave_write_to_0xC003.gb  # no verdict

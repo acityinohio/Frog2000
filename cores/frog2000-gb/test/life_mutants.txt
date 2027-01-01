@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: MIT
+#
+# life_mutants.txt: small mistakes in a copy of the core: something outside of gb that is not made anew behind a loaded
+# state, the button or another game, or something in libretro.c that the player could see.  test/life.sh has to find each
+# of them.  One a line, try NAME FILE SED-COMMAND, as in the other lists; asm- in front: only the assembly uses it, so it
+# is looked for in qemu.  How to run them: test/life_mutants.sh [WORD].
+# The mistakes in one part alone stand in its own list.
+
+# ---- libretro.c: refusals
+try state-of-another-version libretro.c 's/ || h.version != STATE_VERSION//'
+try state-of-another-core libretro.c 's/h.magic != STATE_MAGIC || //'
+try state-of-another-game libretro.c 's/ || h.game != game ||/ ||/'
+try state-of-another-size libretro.c 's/h.size != retro_serialize_size() || //'
+try state-that-is-too-short libretro.c 's/ || n < h.size || !gb_fits/ || !gb_fits/'
+try state-without-a-whole-head libretro.c 's/if (!room || n < sizeof(h))/if (!room)/'
+try state-that-no-machine-had libretro.c 's/ || !gb_fits((const uint8_t \*)from + sizeof(h)))/)/'
+try half-a-state-is-taken libretro.c '/^bool retro_unserialize/,/^}/{s/^\tmemcpy(&h, from, sizeof(h));/&\n\tif (n >= sizeof(h) + offsetof(gb_t, sram)) memcpy(\&gb, (const uint8_t *)from + sizeof(h), 0xc000);/}'
+try room-for-a-state-not-asked libretro.c 's/if (!room || n < h.size)/if (!room)/'
+try state-without-a-game libretro.c 's/^\treturn room ? sizeof(head_t) + offsetof(gb_t, sram) + cart.sram_size : 0;/\treturn sizeof(head_t) + offsetof(gb_t, sram) + cart.sram_size;/'
+try same-program-on-another-board libretro.c 's/^\tgame = (game ^ (uint32_t)(cart.board .*/\t;/'
+try room-of-the-old-game-lost libretro.c '/^void retro_unload_game/,/^}/s/^\tfree(room);/\t;/'
+try room-of-a-refused-game-lost libretro.c '/^\tif (no.msg) {/,/^\t}/s/^\t\tretro_unload_game();/\t\troom = NULL;/'
+try memory-without-a-game libretro.c 's/switch (room ? id : ~0u)/switch (id)/'
+try end-without-unloading libretro.c 's/^void retro_deinit(void) { retro_unload_game(); }/void retro_deinit(void) { }/'
+try picture-without-a-game libretro.c '/^void retro_run/,/^}/s/^\tif (!room)/\tif (0)/'
+
+# ---- libretro.c: a game begins, the button, a state
+try clock-of-the-game-before libretro.c '/^bool retro_load_game(/,/^}/s/^\tcart_first();/\t;/'
+try battery-of-the-game-before cart.c '/^void cart_first/,/^}/s/^\tmemset(gb.sram, 0xff, sizeof(gb.sram));.*/\t;/'
+try clock-bytes-of-the-game-before libretro.c '/^bool retro_load_game(/,/^}/s/^\t\tcart_clock_out(clock_file, time(NULL));/\t\t;/'
+try clock-bytes-taken-for-a-file libretro.c '/^bool retro_load_game(/,/^}/s/^\tmemcpy(clock_seen, clock_file, sizeof(clock_seen));/\t;/'
+try sound-of-the-game-before libretro.c '/^bool retro_load_game(/,/^}/s/^\tgb_sounds = 0;/\tgb_sounds = 3;/'
+try button-takes-the-battery libretro.c '/^void retro_reset/,/^}/s/^\tgb_power();/\tmemset(gb.sram, 255, sizeof(gb.sram));\n\tgb_power();/'
+try button-takes-the-clock libretro.c '/^void retro_reset/,/^}/s/^\tgb_power();/\tcart_first();\n\tgb_power();/'
+try button-of-the-simple-machine libretro.c '/^void retro_reset/,/^}/s/^\tgb_power();/\tgb_reset();/'
+try button-does-nothing libretro.c '/^void retro_reset/,/^}/s/^\tgb_power();/\t;/'
+try nothing-made-anew libretro.c '/^bool retro_unserialize/,/^}/s/^\tgb_loaded();/\t;/'
+try sound-before-the-state libretro.c '/^bool retro_unserialize/,/^}/s/^\tgb_sounds = 0;/\tgb_sounds = 5;/'
+try clock-file-before-the-state libretro.c '/^bool retro_unserialize/,/^}/s/^\tmemcpy(clock_seen, clock_file, sizeof(clock_seen));/\t;/'
+try clock-file-after-the-state-only libretro.c '/^bool retro_unserialize/,/^}/{s/^\tif (cart.clock)/\tif (0)/;s/^\tcart_changed = 0;/\tcart_changed = 1;/}'
+try clock-file-never-written libretro.c '/^void retro_run/,/^}/s/^\t\tcart_clock_out(clock_file, time(NULL));/\t\t;/'
+try clock-file-always-written libretro.c '/^void retro_run/,/^}/s/if (cart.clock && cart_changed)/if (cart.clock)/'
+try clock-file-never-read libretro.c '/^void retro_run/,/^}/s/^\t\tcart_clock_in(clock_file, time(NULL));.*/\t\t;/'
+try clock-file-read-each-time libretro.c '/^void retro_run/,/^}/s/^\tif (cart.clock && memcmp(clock_file, clock_seen, sizeof(clock_seen)))/\tif (cart.clock)/'
+
+# ---- libretro.c: a picture
+try sides-that-exclude-each-other libretro.c 's/^\tif ((m & (PAD_UP | PAD_DOWN)) == (PAD_UP | PAD_DOWN))/\tif (0)/'
+try two-buttons-changed-round libretro.c 's/_JOYPAD_A, PAD_A }/_JOYPAD_A, PAD_B }/;s/_JOYPAD_B, PAD_B }/_JOYPAD_B, PAD_A }/'
+try buttons-not-asked-anew libretro.c '/^void retro_run/,/^}/s/^\tpoll();/\t;/'
+try hidden-picture-given libretro.c 's/^\tif (!gb_blind)/\tif (1)/'
+try hidden-once-hidden-always libretro.c 's/^\tgb_blind = !(seen & 1);/\tgb_blind |= !(seen \& 1);/'
+try silence-in-stop-too-short libretro.c 's/^\t\tstands_still();/\t\twhile (gb_sounds < 500) gb_sound[gb_sounds++] = 0;/'
+try no-sound-in-stop libretro.c 's/^\t\tstands_still();/\t\t;/'
+try player-takes-a-part-of-the-sound libretro.c 's/^\t\tat += (unsigned)n;/\t\tat = gb_sounds;/'
+try sound-goes-on-growing libretro.c '/^void retro_run/,/^}/s/^\tgb_sounds = 0;/\t;/'
+try one-side-only libretro.c 's/both\[i\]\[0\] = both\[i\]\[1\] = gb_sound\[i\];/both[i][0] = gb_sound[i];/'
+
+# ---- the machine, both versions
+try power-leaves-the-old-memory machine.c '/^void gb_power/,/^}/s/^\tmemset(&gb, 0, offsetof(gb_t, sram));/\tmemset(\&gb.high, 0, offsetof(gb_t, sram) - offsetof(gb_t, high));/'
+try power-takes-the-clock machine.c '/^void gb_power/,/^}/s/^\tgb.board = board;/\t;/'
+try board-keeps-its-registers cart.c '/^void cart_power/,/^}/s/^\tmemset(&B, 0, sizeof(B));/\tif (!cart.clock) memset(\&B, 0, sizeof(B));/'
+try sound-not-made-anew machine.c '/^void gb_loaded/,/^}/s/^\tsound_loaded();/\t;/'
+
+# ---- the fast machine
+try timers-of-the-old-state machine_fast.c '/^static void begin/,/^}/s/^\ttimers_at = dma_at = gb.clock;/\tdma_at = gb.clock;/'
+try dma-of-the-old-state machine_fast.c '/^static void begin/,/^}/s/^\ttimers_at = dma_at = gb.clock;/\ttimers_at = gb.clock;/'
+try ei-of-the-old-state machine_fast.c '/^static void begin/,/^}/s/^\tei_at = gb.clock - 1;/\tei_at = gb.clock + 4;\n\tei_ime = 1;/'
+try video-memory-still-open machine_fast.c '/^static void begin/,/^}/s/^\tvram_open = 0;/\t;/'
+try pages-of-the-old-state machine_fast.c '/^static void begin/,/^}/s/^\tstale = 1;/\t;/'
+try picture-chip-not-told machine_fast.c '/^static void begin/,/^}/s/^\tlcd_loaded();/\t;/'
+try dma-meets-not-asked machine_fast.c '/^static void begin/,/^}/s/^\tdma_meets();/\t;/'
+try ends-of-the-old-program machine_fast.c '/^void gb_power/,/^}/s/^\tlook_at_ends();/\t;/'
+try asm-loops-of-the-old-program machine_fast.c '/^static void begin/,/^}/s/^\tmemset(fast.own, 0, sizeof(fast.own));/\t;/'
+
+# ---- the picture chip and its painter
+try chip-has-another-time lcd_fast.c '/^void lcd_loaded/,/^}/s/^\tc.at = c.off_at = gb.clock;/\t;/'
+try chip-has-another-speed lcd_fast.c '/^void lcd_loaded/,/^}/s/^\tc.fast = gb.fast;/\t;/'
+try chip-has-other-sprites lcd_fast.c '/^void lcd_loaded/,/^}/s/^\tlcd_fresh();/\t;/'
+try painter-not-told lcd_fast.c '/^void lcd_loaded/,/^}/s/^\tpaint_loaded();/\t;/'
+try bare-lines-of-the-old-state lcd_fast.c '/^void lcd_loaded/,/^}/s/^\tc.bare_to = c.bare_next = 0;/\t;/'
+try place-of-the-old-state lcd_fast.c '/^void lcd_loaded/,/^}/s/^\tfind_place();/\t;/'
+try slow-line-goes-on-fast lcd_fast.c '/^void lcd_loaded/,/^}/s/^\tc.slow = c.moves .*/\tc.slow = 0;/'
+try slow-line-not-shown lcd_fast.c '/^void lcd_loaded/,/^}/s/^\t\tslow_shows();/\t\t;/'
+try painter-knows-the-old-memory painter.c '/^void paint_loaded/s/now.known = 0;/;/'
+
+# ---- the sound
+try sound-has-other-means sound_fast.c '/^void sound_loaded/,/^}/s/^\tmemset(w.means, 255, sizeof(w.means));/\t;/'
+try sound-list-goes-on sound_fast.c '/^void sound_loaded/,/^}/s/^\tw.top = w.list + MOST;/\tif (!w.top) w.top = w.list + MOST;/'
+try sound-has-another-time sound_fast.c '/^void sound_loaded/,/^}/s/^\tw.base = SND.clock;/\t;/'
+try sound-what-comes-is-lost sound_fast.c '/^void sound_loaded/,/^}/s/^\tmemcpy(w.acc, SND.ahead, sizeof(SND.ahead));/\t;/'
+try sound-what-came-goes-on sound_fast.c '/^void sound_loaded/,/^}/s/^\tmemset(w.acc, 0, sizeof(w.acc));/\t;/'
+try sound-has-the-old-middle sound_fast.c '/^void sound_loaded/,/^}/s/^\tw.sum = SND.level - SND.mean;/\t;/'
+try sound-has-another-speed sound_fast.c '/^void sound_loaded/,/^}/s/^\tw.fast = REG\[NR52\] ? SND.fast : CHIP_OFF;/\t;/'
