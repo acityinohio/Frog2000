@@ -9,7 +9,8 @@
 #
 # SCENE: a state NAME.st (the bytes of an S record of tools/pr-run.c), with the path of the game in the file NAME.game
 # and, if it is there, the buttons in NAME.pad (--script of pr-run.c).  NAME.KIND.st can take the same two files.
-# Nothing of the scenes gets into PLACES, which has only names of pieces and numbers.
+# Nothing of the scenes gets into PLACES, which has only names of pieces and numbers.  A piece that none of them needs
+# gets no place any more: so always give it all scenes.
 #
 # SECONDS_=N: how long it looks for the code (120), and a quarter of that for the data.  OUTSIDE=N: every Nth scene is
 # not trained, only counted at the end, to see what the places are worth for games that they were not made for.
@@ -19,11 +20,11 @@
 set -eu
 {	# read as a whole, so that the file can change while it runs
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -ge 2 ] || { sed -n '4,19s/^# *//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '4,20s/^# *//p' "$0"; exit 2; }
 PLACES=$1; shift
 . "$HERE/../common.sh"
 Q=${QEMU_PREFIX:-$FROG2000/build/in/qemu-pr/inst}
-T=$(mktemp -d "$TREES/genesis-new-train.XXXXXX"); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d "$TREES/genesis-new-train.XXXXXX"); trap 'rm -rf "$T" "$OUT"/cores/genesis-new-train.*' EXIT
 P=${JOBS:-$(nproc)}
 touch "$PLACES"; grep -v '^#' "$PLACES" > "$T/begin" || true
 NAME=genesis-new-train PLACES=$T/begin CPU=asm Z80=asm PICTURE=fast SOUND=fast \

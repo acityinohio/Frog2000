@@ -12,6 +12,7 @@
 # of the cartridges also looks at libretro.c if it finds libretro.h: build.sh gets it, or LRINC names its folder.
 # Beside the present core: test/present.sh.  Mistakes that the tests must find: test/mutants.sh.
 # The Z80 in assembly beside the one in C, with qemu: test/z80_mips.sh, and for the small machines test/z80_small.sh.
+# The order of the code and the data in memory, with qemu: test/layout.sh.
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-$HERE/../../build/genesis-new}; mkdir -p "$OUT/test"
