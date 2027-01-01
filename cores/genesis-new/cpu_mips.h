@@ -145,25 +145,15 @@ static uint32_t cpu_stop(cpu_mips_t *p, const md_t *m)
 {
 	const vdp_t *v = &m->vdp;
 	const uint32_t next = p->line_at + MCLK_LINE;
-	uint32_t stop = vdp_stop(), t;
+	uint32_t stop = vdp_stop();
 
-	if ((!(v->reg[1] & 0x20) || v->vint) && v->line <= v->lines) {
-		/* the frame interrupt is not for the 68000, but the Z80 comes up to it all the same */
-		t = v->line < v->lines ? p->line_at + (uint32_t)(v->lines - v->line) * MCLK_LINE : v->next;
-		stop = md_past(t, stop) ? stop : t;
-	}
-	/* an interrupt that waits was switched on, and does not count yet */
-	p->late = 0;
-	if (!md_past(m->clock, v->switched_at) &&
-	    ((v->vint && v->reg[1] & ~v->switches & 0x20) || (v->hint && v->reg[0] & ~v->switches & 0x10))) {
-		p->late = 1;
-		if (!md_past(v->switched_at, stop))
-			stop = v->switched_at;
-	}
+	/* an interrupt that waits was switched on, and does not count yet: another write can change when it does */
+	p->late = !md_past(m->clock, v->switched_at) &&
+		  ((v->vint && v->reg[1] & ~v->switches & 0x20) || (v->hint && v->reg[0] & ~v->switches & 0x10));
 	/* lines that genesis_lines() has to see */
 	p->bank = m->z80_bank;
 	p->near = (uint32_t)near_window();
-	if ((p->near || !md_past(next, m->bus_end) || p->net < MCLK_LINE / 2) && !md_past(next, stop))
+	if ((p->near || !md_past(next, m->bus_end) || (int32_t)p->net < MCLK_LINE / 2) && !md_past(next, stop))
 		stop = next;
 	return CPU_STOP(stop);
 }
@@ -760,6 +750,15 @@ FAR void cpu_finish(cpu_mips_t *p, unsigned todo)
 		cpu_div0(p);
 	cpu_banks(p);
 }
+/* A loop that works does not wait: it is not asked about again, for some time, when that was so two times.  Once is not
+ * enough, for the program can just have left one that waits */
+NEAR void cpu_bad(cpu_mips_t *p, uint32_t here)
+{
+	uint32_t *bad = &p->bad[here >> 4 & 127];
+
+	if (here - p->known + 16 > 32)
+		*bad = *bad == ~(here >> 4) ? here >> 4 : ~(here >> 4);
+}
 /* The program was here a line ago.  Runs one round; if nothing is another then but the time, all rounds until stop are
  * the same, and they are over.  0: something has happened, make a new plan */
 FAR int cpu_wait(cpu_mips_t *p, md_t *m, uint32_t stop)
@@ -798,6 +797,7 @@ FAR int cpu_wait(cpu_mips_t *p, md_t *m, uint32_t stop)
 	p->m2 = p->in_ram ? NEVER : WORK;
 	p->alone = 0;
 	if (todo) {
+		cpu_bad(p, here);
 		cpu_finish(p, todo);
 		return 0;
 	}
@@ -810,15 +810,13 @@ FAR int cpu_wait(cpu_mips_t *p, md_t *m, uint32_t stop)
 		if (i == 8) {
 			CPU_SEEN("wait: rounds");
 			p->known = here;
+			p->bad[here >> 4 & 127] = 0;
 			p->round = m->clock - from;
 			cpu_skip(p, m, cpu_rounds(p, m, p->round, stop), p->round);
 			return 1;
 		}
 	}
-	/* a loop that works does not wait: do not ask about it again soon.  But the program can just have left one
-	 * that waits */
-	if (here - p->known + 16 > 32 && c->pc - pc + 32 < 65)
-		p->bad[here >> 4 & 31] = here >> 4;
+	cpu_bad(p, here);
 	return !p->touched;
 }
 
@@ -848,7 +846,7 @@ static void cpu_begin(void)			/* before each picture: the state can be another *
 	told.had = 0;				/* the clock can go back with a state */
 	p->size = 0;				/* cpu_go() looks where the program is */
 	p->net = MCLK_LINE - LOST - md.stolen;
-	if (!(++p->age & 63))			/* loops can change what they do */
+	if (!(++p->age & 255))			/* loops can change what they do */
 		memset(p->bad, 0, sizeof(p->bad));
 }
 /* An interrupt, as m_exception() does it, for the usual case */
@@ -865,6 +863,7 @@ static int cpu_interrupt(cpu_mips_t *p, md_t *m, unsigned level)
 	if (!cpu_region(p, to))
 		return 0;
 	c->stopped = 0;
+	c->busy = M_NORMAL;			/* as it is behind each exception, whatever a state had there */
 	at[2] = (uint16_t)c->pc;
 	m->clock += (6 + 4 + 4) * MCLK_68K;
 	cpu_takes((int)level);

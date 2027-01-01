@@ -58,9 +58,12 @@ try first-line-at-once vdp4.c '/^static void line_0/,/^}/s/clock + LEFT_EDGE/clo
 try clocks-as-numbers vdp4.c 's/while (md_past(clock, v->next))/while (clock >= v->next)/'
 try height-with-the-size-of-the-sprites vdp4.c 's/(reg\[1\] & 0x18) == 0x10/(reg[1] \& 0x1a) == 0x10/'
 try state-loses-240-lines vdp4.c 's/ && v->lines != 240)/)/'
-try state-with-one-line-too-many vdp4.c 's/v->line >= all_lines()/v->line > all_lines()/'
-try state-with-a-line-in-an-hour vdp4.c 's/ || v->next - v->line_at > MCLK_LINE//'
-try state-with-another-clock vdp4.c 's/ || md.clock - v->line_at > 1u << 24//'
+try state-with-one-line-too-many vdp4.c 's/v->line >= (start ? all_lines()/v->line > (start ? all_lines()/'
+try state-with-a-line-below-the-picture vdp4.c 's/v->line >= (start ? all_lines() : v->lines)/v->line >= all_lines()/'
+try state-with-an-event-that-is-none vdp4.c 's/v->event > AT_LEFT_EDGE || //'
+try state-with-a-line-in-an-hour vdp4.c 's/ || v->next - v->line_at != next//'
+try state-with-another-clock vdp4.c 's/md.clock - v->line_at >= next)/0)/'
+try state-with-something-that-should-have-been vdp4.c 's/md.clock - v->line_at >= next)/md.clock - v->line_at > next)/'
 try spoiled-state-believed vdp4.c '/^void vdp4_loaded/,/^}/s/md.vdp.lines = 192;/;/'
 
 # mode 4

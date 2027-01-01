@@ -29,7 +29,8 @@ static struct small {
 SMALL_OFFSETS
 #ifdef FAST_PICTURE				/* the assembly tells the painter itself when it writes to the video memory */
 _Static_assert(offsetof(struct painter4_due, from) == SMALL_FROM && offsetof(struct painter4_due, to) == SMALL_TO &&
-	       offsetof(struct painter4_due, part) == SMALL_PART && SEEN == SMALL_SEEN, "z80_small.py");
+	       offsetof(struct painter4_due, part) == SMALL_PART && SEEN == SMALL_SEEN && CHANGED == SMALL_CHANGED,
+	       "z80_small.py");
 #define small_painter painter4_due
 #else
 static uint32_t small_painter[SMALL_PART / 4 + 128];	/* nobody */
