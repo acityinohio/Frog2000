@@ -119,7 +119,7 @@ static void envelope(unsigned i)					/* 5.2, 5.3 */
 	}
 }
 
-static void quarter(void)
+static __attribute__((unused)) void quarter(void)		/* sound_mips.S has it, too; then this one is unused */
 {
 	apu_t *a = &nes.apu;
 
@@ -153,7 +153,7 @@ static void lengths_count(apu_t *a)
 			a->length[i]--;
 }
 
-static void half(void)
+static __attribute__((unused)) void half(void)			/* and this one */
 {
 	apu_t *a = &nes.apu;
 

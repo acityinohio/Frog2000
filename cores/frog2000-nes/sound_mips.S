@@ -18,14 +18,23 @@
 #define ra	$31
 
 /* ---------------------------------------------------------------------------------------------------------------------
- * void sound_walk(struct ears *)
+ * void sound_late(struct ears *, int32_t clock)
  *
- * at0-at4	when something happens to each channel		stop, last	as in struct ears
- * level, sum, clocks, share, out, limit, rate, pulses, flags	as there; pulses: what they give to a window
- * rest		clocks of this window from x on			per_clock	a number, below
- * soon1	the first of both pulses and end		soon2		the first of noise and samples
- * x		the next event
- * v0, v1, at, ra, other	for a moment
+ * From event to event up to this clock.  An event is a turn of the frame counter or a write that waits in the list; before
+ * each of them the walk makes the windows up to it.  The walk in turn goes from one change of a channel to the next.
+ *
+ * Everywhere:
+ * at0-at4	when something happens to each channel		stop		now; in the walk: where it ends
+ * last, level, sum, clocks, rest, flags	as in struct ears
+ * In the walk:
+ * share, out, limit, rate	as there			pulses		what they give to a window
+ * per_clock	a number, below
+ * soon1	the first of both pulses and stop		soon2		the first of noise and samples
+ * x		the next of all five				other, v0, v1, at, ra	for a moment
+ * At an event:
+ * apu		nes.apu		list	the next write		now		behind this clock
+ * dirty	something has changed that the channels have to be told
+ * t1-t8, v0, v1, at, ra	for a moment
  */
 #define ears	$30
 #define at0	$16
@@ -36,23 +45,45 @@
 #define stop	$21
 #define last	$22
 #define level	$23
-#define share	$4
 #define sum	$5
 #define clocks	$6
 #define rest	$7
+#define flags	$12
+/* the walk */
+#define share	$4
 #define out	$8
 #define limit	$9
 #define rate	$10
 #define per_clock $11
-#define flags	$12
 #define pulses	$13
 #define soon1	$14
 #define soon2	$15
 #define x	$24
 #define other	$25
+/* events */
+#define t1	$4
+#define apu	$8
+#define list	$9
+#define now	$10
+#define dirty	$11
+#define t2	$13
+#define t3	$14
+#define t4	$15
+#define t5	$24
+#define t6	$25
 
 #define PER_CLOCK	33555		/* (x >> 9) * this >> 22 is x / E_CLOCK, if x is no longer than a window */
-#define SAVED_X		16		/* on the stack */
+
+/* on the stack, behind what C may use */
+#define SAVED_X		16
+#define CLOCK		20		/* where all ends */
+#define ENDS		24		/* not 0: this walk goes there */
+#define BEFORE		28		/* the four lengths before this clock */
+#define DIRTY		32
+#define NEXT		36
+#define SAVED_AT	40		/* 3 words */
+#define SAVED		52		/* 10 words */
+#define FRAME		96
 
 /* to = the curve at from, with a straight line between two of its points; from is lost */
 .macro	curve	to, from, table, t1, t2
@@ -69,47 +100,55 @@
 .endm
 
 	.align	4
-	.globl	sound_walk
-	.ent	sound_walk
-sound_walk:
-	addiu	sp, sp, -64
-	sw	$16, 20(sp)
-	sw	$17, 24(sp)
-	sw	$18, 28(sp)
-	sw	$19, 32(sp)
-	sw	$20, 36(sp)
-	sw	$21, 40(sp)
-	sw	$22, 44(sp)
-	sw	$23, 48(sp)
-	sw	$30, 52(sp)
-	sw	$31, 56(sp)
+	.globl	sound_late
+	.ent	sound_late
+sound_late:
+	addiu	sp, sp, -FRAME
+	sw	$16, SAVED(sp)
+	sw	$17, SAVED + 4(sp)
+	sw	$18, SAVED + 8(sp)
+	sw	$19, SAVED + 12(sp)
+	sw	$20, SAVED + 16(sp)
+	sw	$21, SAVED + 20(sp)
+	sw	$22, SAVED + 24(sp)
+	sw	$23, SAVED + 28(sp)
+	sw	$30, SAVED + 32(sp)
+	sw	$31, SAVED + 36(sp)
+	sw	$5, CLOCK(sp)
+	sw	$0, DIRTY(sp)
 	move	ears, $4
+	/* also behind C that was called for an event */
+load:	lw	apu, E_APU(ears)
 	lw	at0, E_AT(ears)
 	lw	at1, E_AT + 4(ears)
 	lw	at2, E_AT + 8(ears)
 	lw	at3, E_AT + 12(ears)
 	lw	at4, E_AT + 16(ears)
 	lw	stop, E_END(ears)
+	lw	last, E_LAST(ears)
 	lw	level, E_LEVEL(ears)
 	lw	sum, E_SUM(ears)
 	lw	clocks, E_CLOCKS(ears)
-	lw	share, E_SHARE(ears)
+	lw	rest, E_REST(ears)
 	lw	flags, E_FLAGS(ears)
-	b	1f
-	move	other, $0
+	lw	list, E_LIST(ears)
+	lw	now, A_NOW(apu)
+	b	writes
+	lw	dirty, DIRTY(sp)
 
-	/* C has worked on the windows before x.  What it does not keep is loaded again */
+	/* ---- the walk: C has worked on the windows before x.  What it does not keep is loaded again */
 back:	lw	flags, E_FLAGS(ears)
 	lw	x, SAVED_X(sp)
+	lw	last, E_LAST(ears)
 	li	other, 1
 	andi	flags, flags, E_NOISE_RUNS | E_TRIANGLE_RUNS
-1:	lw	v0, E_PULSES(ears)
-	lw	last, E_LAST(ears)
+	/* here with other = 0 it begins */
+walk:	lw	v0, E_PULSES(ears)
 	lw	out, E_OUT(ears)
+	lw	limit, E_LIMIT(ears)
 	sll	v0, v0, 1
 	addu	v0, v0, ears
 	lh	pulses, E_PULSE_CURVE(v0)
-	lw	limit, E_LIMIT(ears)
 	lw	rate, E_RATE(ears)
 	ori	per_clock, $0, PER_CLOCK
 	sltu	at, at4, at3
@@ -121,7 +160,7 @@ back:	lw	flags, E_FLAGS(ears)
 	sltu	at, stop, soon1
 	movn	soon1, stop, at
 	beqz	other, next
-	nop
+	lw	share, E_SHARE(ears)
 	b	begins
 	subu	v0, last, x
 
@@ -139,7 +178,7 @@ others:	multu	sum, share
 	subu	v0, x, last
 	blez	v0, room
 	addiu	out, out, 2
-	/* and so are the next v0 + 1, in which nothing happens */
+	/* and so are others, in which nothing happens: v0 + 1 */
 	lw	v1, E_WINDOWS(ears)
 	addiu	v0, v0, -1
 	addu	last, last, rate
@@ -196,7 +235,7 @@ inside:	bne	x, at2, rarer
 	andi	v0, v0, 31
 	sw	v0, E_TRIANGLE(ears)
 	andi	v0, v0, 15
-	beqz	v0, turn
+	beqz	v0, end_of_slope
 	addu	at2, at2, v1
 	/* it gets louder by at */
 louder:	mul	v1, at, rest
@@ -219,7 +258,7 @@ next:	sltu	v0, at2, soon1
 
 rarer:	bne	x, soon2, rarest
 	lw	v1, E_SPAN + 12(ears)
-	bne	x, at3, samples
+	bne	x, at3, sample
 	lw	v0, E_NOISE(ears)
 	/* a step of the noise.  In half of them nothing is heard */
 	lw	at, E_TAP(ears)
@@ -242,35 +281,6 @@ rarer:	bne	x, soon2, rarest
 	subu	at, $0, ra
 	b	louder
 	movn	at, ra, v0
-
-	/* a step of the sample channel */
-samples:
-	lw	v0, E_SPAN + 16(ears)
-	lbu	v1, E_SHIFT(ears)
-	lbu	ra, E_BITS(ears)
-	lbu	other, E_SILENT(ears)
-	addu	at4, at4, v0
-	srl	v0, v1, 1
-	sb	v0, E_SHIFT(ears)
-	addiu	ra, ra, -1
-	sw	x, E_STEPPED(ears)
-	beqz	ra, byte
-	sb	ra, E_BITS(ears)
-2:	sltu	at, at4, at3
-	move	soon2, at3
-	movn	soon2, at4, at
-	bnez	other, next
-	lbu	v0, E_VOLUME(ears)
-	andi	v1, v1, 1
-	sll	v1, v1, 2
-	addiu	v1, v1, -2
-	addu	v0, v0, v1
-	sltiu	at, v0, 128
-	beqz	at, next
-	li	at, E_SAMPLES
-	sb	v0, E_VOLUME(ears)
-	b	louder
-	mul	at, at, v1
 
 	/* an edge of a pulse.  v1: ears or ears + 4 */
 rarest:	beq	x, at0, 1f
@@ -307,12 +317,35 @@ rarest:	beq	x, at0, 1f
 	b	next
 	movn	soon1, stop, at
 
-	/* the triangle has come to one of its ends: two steps of the same height, and then the other way */
-turn:	subu	at, $0, at
-	b	next
-	sw	at, E_SLOPE(ears)
+	/* a step of the sample channel */
+sample:	lw	v0, E_SPAN + 16(ears)
+	lbu	v1, E_SHIFT(ears)
+	lbu	ra, E_BITS(ears)
+	lbu	other, E_SILENT(ears)
+	addu	at4, at4, v0
+	srl	v0, v1, 1
+	sb	v0, E_SHIFT(ears)
+	addiu	ra, ra, -1
+	sw	x, E_STEPPED(ears)
+	beqz	ra, byte
+	sb	ra, E_BITS(ears)
+2:	sltu	at, at4, at3
+	move	soon2, at3
+	movn	soon2, at4, at
+	bnez	other, next
+	lbu	v0, E_VOLUME(ears)
+	andi	v1, v1, 1
+	sll	v1, v1, 2
+	addiu	v1, v1, -2
+	addu	v0, v0, v1
+	sltiu	at, v0, 128
+	beqz	at, next
+	li	at, E_LEVEL_SAMPLES
+	sb	v0, E_VOLUME(ears)
+	b	louder
+	mul	at, at, v1
 
-	/* the last bit of a byte: is there another one? */
+	/* the last bit of a byte: is there another one?  If not, due[] has to say when the timer begins anew */
 byte:	lbu	v0, E_FULL(ears)
 	li	at, 8
 	sb	at, E_BITS(ears)
@@ -323,13 +356,32 @@ byte:	lbu	v0, E_FULL(ears)
 	lbu	at, E_BUFFER(ears)
 	b	2b
 	sb	at, E_SHIFT(ears)
-1:	sw	at4, E_RESTED(ears)
+1:	subu	v0, at4, stop
+	sra	v0, v0, 9
+	lui	at, 0x26e9			/* 1 / 125 */
+	ori	at, at, 0x78d5
+	mul	v0, v0, at
+	lw	at, E_APU(ears)
+	lw	ra, E_ERA(ears)
+	lw	at, A_NOW(at)
+	addu	v0, v0, ra
+	addu	v0, v0, at
+	sw	v0, E_DUE + 16(ears)
 	b	2b
 	li	at4, -1
 
-	/* a window in which a pulse had an edge: other is what the pulses give to the next one */
-split:	andi	v0, flags, E_NOISE_RUNS | E_TRIANGLE_RUNS
-	bnez	v0, runs
+	/* the triangle has come to one of its ends: two steps of the same height, and then the other way */
+end_of_slope:
+	subu	at, $0, at
+	b	next
+	sw	at, E_SLOPE(ears)
+
+	/* a window in which a pulse had an edge, or with noise or a triangle that run.  other: what the pulses give to the
+	 * next one */
+split:	andi	v0, flags, E_TRIANGLE_RUNS
+	bnez	v0, in_c
+	andi	v0, flags, E_SPLIT_PULSES
+	beqz	v0, runs
 	lw	v1, E_PULSES(ears)
 	lw	v0, E_PULSE_SUM(ears)
 	sll	v1, v1, 1
@@ -339,10 +391,192 @@ split:	andi	v0, flags, E_NOISE_RUNS | E_TRIANGLE_RUNS
 	lh	other, E_PULSE_CURVE(v1)
 	mfhi	v0
 	curve	pulses, v0, E_PULSE_CURVE, v1, ra
-	b	others
+	andi	v0, flags, E_NOISE_RUNS
+	beqz	v0, others
 	move	flags, $0
 
-	/* what C does */
+	/* ---- The noise runs: it has steps in every window, and nothing else happens there.  Of the following registers the
+	 * walk gets those back that it wants to keep.
+	 * done: clocks of the step under way	part: the same if it is heard, else 0	bits: the noise
+	 * period, by, weight, tap: as in struct ears, those of the noise		most: clocks of most windows
+	 * to_next: where the next window has its first clock, less E_CLOCK		less: what a window adds to it
+	 * whole: sum of a window without the noise	usual: its share		final: the place of the last one */
+#define most	$6
+#define to_next	$7
+#define final	$9
+#define done	$10
+#define part	$11
+#define bits	$12
+#define period	$14
+#define by	$15
+#define weight	$24
+#define tap	$16
+#define less	$17
+#define whole	$21
+#define usual	$22
+runs:	subu	v0, x, last
+	addiu	v0, v0, -1			/* a whole number of clocks, and so much is left over: */
+	lui	at, 0x1062
+	ori	at, at, 0x4dd3			/* 2^35 / 125 */
+	srl	v1, v0, 9
+	multu	v1, at
+	ori	ra, $0, E_CLOCK
+	lw	at, E_WINDOWS(ears)
+	mfhi	v1
+	srl	v1, v1, 3
+	mul	v1, v1, ra
+	subu	to_next, v0, v1
+	subu	to_next, to_next, ra
+	/* v1 + 1 windows, no more than there is room for */
+more:	multu	v0, at
+	sw	x, SAVED_X(sp)
+	subu	ra, limit, out
+	srl	ra, ra, 1
+	mfhi	v1
+	sw	at0, SAVED_AT(sp)
+	srl	v1, v1, 20
+	sltu	at, ra, v1
+	movn	v1, ra, at
+	mul	at, v1, rate
+	addu	last, last, rate
+	sll	v1, v1, 1
+	addu	final, out, v1
+	addu	last, last, at
+	sw	last, E_LAST(ears)
+	sw	at1, SAVED_AT + 4(sp)
+	sw	stop, SAVED_AT + 8(sp)
+	lw	at, E_GONE(ears)
+	lw	v0, E_DONE + 4(ears)
+	subu	v1, clocks, at
+	lw	most, E_MOST(ears)
+	sw	$0, E_GONE(ears)
+	lw	bits, E_NOISE(ears)
+	subu	v1, v1, most			/* the first window may have fewer clocks: as if the step was younger */
+	addu	done, v0, v1
+	andi	at, bits, 1
+	move	part, v0
+	movn	part, $0, at
+	lw	period, E_RUNS + 4(ears)
+	lw	by, E_BY + 4(ears)
+	lw	weight, E_NOISE_WEIGHT(ears)
+	lw	tap, E_TAP(ears)
+	lw	less, E_LESS(ears)
+	lw	usual, E_OVER(ears)
+	b	steps
+	mul	whole, level, most
+
+	.align	4
+fresh:	addu	to_next, to_next, less
+	bgez	to_next, shorter
+	move	sum, whole
+	move	share, usual
+steps:	addu	v0, done, most
+	bltz	v0, none
+	mul	v1, v0, by
+	srl	v1, v1, 16			/* so many steps end in this window */
+counted:
+	mul	at, v1, period
+	li	ra, 1
+	sllv	ra, ra, v1
+	addiu	ra, ra, -1
+	subu	done, v0, at
+	and	v0, bits, ra
+	addu	v0, v0, ears
+	lbu	v0, E_ONES(v0)
+	srlv	at, bits, tap
+	xor	at, at, bits
+	subu	v0, v1, v0			/* and so many of them are heard */
+	mul	v0, v0, period
+	and	at, at, ra
+	sll	at, at, 15
+	srlv	at, at, v1
+	srlv	bits, bits, v1
+	or	bits, bits, at
+	subu	v0, v0, part			/* but not what the first one had in the window before */
+	andi	at, bits, 1
+	move	part, done
+	movn	part, $0, at
+	addu	v0, v0, part			/* and the beginning of the one that goes on */
+	mul	v0, v0, weight
+	addu	sum, sum, v0
+	multu	sum, share
+	mfhi	v0
+	curve	at, v0, E_OTHER_CURVE, v1, ra
+	addu	at, at, pulses
+	move	pulses, other
+	sh	at, 0(out)
+	bne	out, final, fresh
+	addiu	out, out, 2
+
+	lw	at0, SAVED_AT(sp)
+	lw	at1, SAVED_AT + 4(sp)
+	lw	stop, SAVED_AT + 8(sp)
+	lw	x, SAVED_X(sp)
+	lw	last, E_LAST(ears)
+	lw	limit, E_LIMIT(ears)
+	sw	done, E_DONE + 4(ears)
+	sw	bits, E_NOISE(ears)
+	sltu	v0, last, x
+	bnez	v0, 1f
+	sltu	v0, out, limit
+	beqz	v0, full
+	nop
+	b	back
+	sw	out, E_OUT(ears)
+	/* there was no room for more: the filter, and then the next window, as if it was under way */
+1:	sw	to_next, NEXT(sp)
+	lw	$25, E_FLUSH(ears)
+	jalr	$25
+	sw	out, E_OUT(ears)
+	lw	to_next, NEXT(sp)
+	lw	v0, E_LESS(ears)
+	lw	clocks, E_MOST(ears)
+	lw	share, E_OVER(ears)
+	addu	to_next, to_next, v0
+	bltz	to_next, 1f
+	ori	v0, $0, E_CLOCK
+	lw	share, E_OVER + 4(ears)
+	subu	to_next, to_next, v0
+	addiu	clocks, clocks, -1
+1:	lw	v0, E_PULSES(ears)
+	lw	out, E_OUT(ears)
+	lw	limit, E_LIMIT(ears)
+	sll	v0, v0, 1
+	addu	v0, v0, ears
+	lh	pulses, E_PULSE_CURVE(v0)
+	lw	x, SAVED_X(sp)
+	lw	rate, E_RATE(ears)
+	mul	sum, level, clocks
+	lw	at, E_WINDOWS(ears)
+	move	other, pulses
+	subu	v0, x, last
+	b	more
+	addiu	v0, v0, -1
+
+shorter:
+	lw	share, E_OVER + 4(ears)		/* a clock less than most: as if the step was younger by it */
+	ori	at, $0, E_CLOCK
+	subu	sum, sum, level
+	addiu	done, done, -1
+	b	steps
+	subu	to_next, to_next, at
+none:	b	counted				/* the timer still counts a longer period */
+	move	v1, $0
+#undef most
+#undef to_next
+#undef final
+#undef done
+#undef part
+#undef bits
+#undef period
+#undef by
+#undef weight
+#undef tap
+#undef less
+#undef whole
+#undef usual
+
+	/* ---- what C does */
 full:	sw	x, SAVED_X(sp)
 	sw	last, E_LAST(ears)
 	lw	$25, E_FLUSH(ears)
@@ -353,13 +587,13 @@ full:	sw	x, SAVED_X(sp)
 still:	sw	x, SAVED_X(sp)
 	sw	last, E_LAST(ears)
 	sw	out, E_OUT(ears)
-	addiu	$5, v0, 1
 	lw	$25, E_STILL(ears)
+	addiu	$5, v0, 1
 	jalr	$25
 	move	$4, at
 	b	back
 	nop
-runs:	sw	x, SAVED_X(sp)
+in_c:	sw	x, SAVED_X(sp)
 	sw	last, E_LAST(ears)
 	sw	level, E_LEVEL(ears)
 	sw	sum, E_SUM(ears)
@@ -373,37 +607,567 @@ runs:	sw	x, SAVED_X(sp)
 	b	back
 	nop
 
-	/* x is the end */
-leave:	sw	at0, E_AT(ears)
+	/* ---- the walk has come to its end: an event, or nothing more to do */
+	.align	4
+leave:	lw	v0, ENDS(sp)
+	sw	out, E_OUT(ears)
+	bnez	v0, finished
+	sw	share, E_SHARE(ears)
+	lw	apu, E_APU(ears)
+	lw	list, E_LIST(ears)
+	lwl	v0, A_LENGTH + 3(apu)
+	lw	now, A_NOW(apu)
+	lwr	v0, A_LENGTH(apu)
+	lw	v1, A_SEQ_RESET(apu)
+	lw	t1, E_TURN(ears)
+	sw	v0, BEFORE(sp)
+	beq	v1, now, restart
+	lw	v0, A_SEQ_FROM(apu)
+	lhu	t2, 0(t1)
+	move	dirty, $0
+	addu	v0, v0, t2
+	slt	v0, v0, now
+	beqz	v0, writes
+	lhu	t2, 2(t1)
+	/* turn(): the frame counter does what is in t2 */
+	lbu	v0, A_SEQ_STEP(apu)
+	addiu	t1, t1, 4
+	andi	v1, t2, E_END_OF_TURN
+	beqz	v1, 1f
+	addiu	v0, v0, 1
+	move	v0, $0
+	addiu	t1, t1, -20
+	sw	now, A_SEQ_FROM(apu)
+1:	sb	v0, A_SEQ_STEP(apu)
+turned:	andi	v0, t2, E_QUARTER
+	beqz	v0, writes
+	sw	t1, E_TURN(ears)
+
+	/* quarter(): three envelopes, the linear counter */
+	li	dirty, 1
+	move	t3, apu
+	bal	envelope
+	move	t4, apu
+	addiu	t3, apu, 1
+	bal	envelope
+	addiu	t4, apu, 4
+	addiu	t3, apu, 3
+	bal	envelope
+	addiu	t4, apu, 12
+	lbu	v0, A_START + 2(apu)
+	lbu	at, 8(apu)
+	lbu	v1, A_VOLUME + 2(apu)
+	bnez	v0, 1f
+	andi	t5, at, 0x7f
+	sltu	v0, $0, v1
+	subu	t5, v1, v0
+1:	andi	at, at, 0x80
+	bnez	at, 1f
+	sb	t5, A_VOLUME + 2(apu)
+	sb	$0, A_START + 2(apu)
+1:	andi	v0, t2, E_HALF
+	beqz	v0, writes
+	li	t3, 3
+
+	/* half(): the lengths count, if bit 5 (triangle: 7) of the first register does not say no */
+1:	addu	t4, apu, t3
+	sll	v0, t3, 2
+	addu	v0, v0, apu
+	lbu	v1, A_LENGTH(t4)
+	lbu	v0, 0(v0)
+	xori	at, t3, 2
+	sltiu	at, at, 1
+	sll	at, at, 1
+	srlv	v0, v0, at
+	andi	v0, v0, 0x20
+	sltu	at, $0, v1
+	movn	at, $0, v0
+	subu	v1, v1, at
+	sb	v1, A_LENGTH(t4)
+	bnez	t3, 1b
+	addiu	t3, t3, -1
+	/* and the sweeps */
+	li	t3, 1
+1:	bal	target
+	addu	t4, apu, t3
+	lbu	t5, A_SWEEP(t4)
+	lbu	t6, A_SWEEP_NEW(t4)
+	andi	v0, t1, 0x80
+	movz	at, $0, v0
+	andi	v0, t1, 7
+	movz	at, $0, v0
+	movn	at, $0, t5
+	beqz	at, 2f
+	sll	v0, t3, 1
+	addu	v0, v0, apu
+	sh	v1, A_PERIOD(v0)
+2:	srl	v1, t1, 4
+	andi	v1, v1, 7
+	addiu	v0, t5, -1
+	movz	v0, v1, t5
+	movn	v0, v1, t6
+	sb	$0, A_SWEEP_NEW(t4)
+	sb	v0, A_SWEEP(t4)
+	bnez	t3, 1b
+	addiu	t3, t3, -1
+
+	/* written(): what the program wrote in this clock */
+writes:	lw	v0, 0(list)
+	srl	v1, v0, 13
+	addiu	v1, v1, 1
+	bne	v1, now, settle
+	srl	t5, v0, 8
+	andi	t5, t5, 31			/* the register */
+	sltiu	at, t5, 16
+	beqz	at, special
+	addiu	list, list, 4
+	addu	at, apu, t5
+	sb	v0, 0(at)
+	andi	v0, v0, 0xff
+	srl	t3, t5, 2			/* its channel */
+	andi	t5, t5, 3
+	li	dirty, 1
+	addiu	v1, t5, -3
+	beqz	v1, begun
+	addu	t4, apu, t3
+	sltiu	at, t3, 2
+	beqz	at, writes
+	addiu	v1, t5, -1
+	bltz	v1, writes
+	addu	at, t4, t3
+	beqz	v1, 1f
+	nop
+	b	writes				/* 4002, 4006: the lower 8 bits of the period */
+	sb	v0, A_PERIOD(at)
+1:	b	writes				/* 4001, 4005: the sweep */
+	sb	dirty, A_SWEEP_NEW(t4)
+
+	/* 4003, 4007, 400B, 400F */
+begun:	sltiu	at, t3, 2
+	beqz	at, 1f
+	andi	v1, v0, 7
+	addu	at, t4, t3
+	bal	pulse_now
+	sb	v1, A_PERIOD + 1(at)
+	sb	$0, A_STEP(t4)
+	li	at, -1
+	sw	at, E_KEY(t1)
+1:	sb	dirty, A_START(t4)
+	lbu	v1, 0x15(apu)
+	srlv	v1, v1, t3
+	andi	v1, v1, 1
+	beqz	v1, writes
+	lbu	v1, A_LENGTH(t4)
+	addu	at, sp, t3
+	lbu	at, BEFORE(at)
+	bne	at, v1, writes
+	lw	at, E_LENGTHS(ears)
+	srl	v0, v0, 3
+	addu	at, at, v0
+	lbu	v1, 0(at)
+	b	writes
+	sb	v1, A_LENGTH(t4)
+
+	/* 4011, and a byte of a sample if the channel plays; C does the others */
+special:
+	li	at, 0x11
+	bne	t5, at, 1f
+	li	at, E_BYTE
+	sb	v0, 0x11(apu)
+	lbu	v1, E_VOLUME(ears)
+	andi	v0, v0, 0x7f
+	sb	v0, E_VOLUME(ears)
+	subu	v0, v0, v1
+	li	at, E_LEVEL_SAMPLES
+	mul	v0, v0, at
+	addu	level, level, v0
+	mul	v0, v0, rest
+	b	writes
+	addu	sum, sum, v0
+1:	bne	t5, at, 1f
+	addiu	at, at4, 1
+	beqz	at, 1f
+	li	at, 1
+	sb	v0, E_BUFFER(ears)
+	b	writes
+	sb	at, E_FULL(ears)
+1:	li	dirty, 1
+	lw	$25, E_RARE(ears)
+	b	in_c_2
+	move	$4, v0
+
+	/* ---- what the channels have to be told.  First the pulses: t3 */
+told_by_c:
+	lw	$25, E_TELL(ears)
+	move	dirty, $0
+in_c_2:	sw	at0, E_AT(ears)
 	sw	at1, E_AT + 4(ears)
 	sw	at2, E_AT + 8(ears)
 	sw	at3, E_AT + 12(ears)
 	sw	at4, E_AT + 16(ears)
+	sw	stop, E_END(ears)
 	sw	last, E_LAST(ears)
 	sw	level, E_LEVEL(ears)
 	sw	sum, E_SUM(ears)
-	sw	flags, E_FLAGS(ears)
 	sw	clocks, E_CLOCKS(ears)
 	sw	rest, E_REST(ears)
-	sw	share, E_SHARE(ears)
-	sw	out, E_OUT(ears)
-	lw	$16, 20(sp)
-	lw	$17, 24(sp)
-	lw	$18, 28(sp)
-	lw	$19, 32(sp)
-	lw	$20, 36(sp)
-	lw	$21, 40(sp)
-	lw	$22, 44(sp)
-	lw	$23, 48(sp)
-	lw	$30, 52(sp)
-	lw	$31, 56(sp)
-	jr	ra
-	addiu	sp, sp, 64
-	.end	sound_walk
+	sw	flags, E_FLAGS(ears)
+	sw	dirty, DIRTY(sp)
+	jalr	$25
+	sw	list, E_LIST(ears)
+	b	load
+	nop
 
-#undef ears
+settle:	beqz	dirty, events
+	li	t3, 0
+a_pulse:
+	bal	target
+	addu	t4, apu, t3
+	sll	v1, t3, 2
+	addu	t1, v1, ears
+	addu	v1, v1, apu
+	lbu	t5, 0(v1)
+	lbu	t6, A_VOLUME(t4)
+	lbu	v1, A_LENGTH(t4)
+	andi	t2, t5, 0x10
+	andi	ra, t5, 15
+	movn	t6, ra, t2
+	movz	t6, $0, at
+	movz	t6, $0, v1			/* its volume, or 0 if it is not heard */
+	srl	t5, t5, 6			/* its form */
+	sll	v1, t5, 4
+	sll	v0, v0, 8
+	or	v0, v0, v1
+	or	v0, v0, t6
+	lw	v1, E_KEY(t1)
+	beq	v1, v0, 3f
+	xor	at, v1, v0
+	sw	v0, E_KEY(t1)
+	sltiu	at, at, 16
+	andi	v1, v1, 15
+	movz	at, $0, v1
+	movz	at, $0, t6
+	beqz	at, anew
+	lw	v0, E_JUMP(t1)
+	/* only the volume is another one */
+	slt	v1, v0, $0			/* it is high now: louder by t2 */
+	addu	t2, t6, v0
+	movz	t2, $0, v1
+	subu	at, $0, t6
+	movz	at, t6, v1
+	sw	at, E_JUMP(t1)
+pulses_by:				/* both together get louder by t2 */
+	beqz	t2, 3f
+	andi	v0, flags, E_SPLIT_PULSES
+	lw	v1, E_PULSES(ears)
+	bnez	v0, 1f
+	lw	at, E_PULSE_SUM(ears)
+	mul	at, v1, clocks
+	ori	flags, flags, E_SPLIT_PULSES
+1:	addu	v1, v1, t2
+	mul	v0, t2, rest
+	sw	v1, E_PULSES(ears)
+	addu	at, at, v0
+	sw	at, E_PULSE_SUM(ears)
+3:	beqz	t3, a_pulse
+	li	t3, 1
+
+	/* the triangle.  Here only if it goes on with another period, and runs neither before nor then */
+	lbu	v0, 0x0b(apu)
+	lbu	v1, 0x0a(apu)
+	lbu	t1, A_LENGTH + 2(apu)
+	andi	v0, v0, 7
+	lbu	at, A_VOLUME + 2(apu)
+	sll	v0, v0, 8
+	or	v0, v0, v1
+	movz	at, $0, t1
+	sltu	at, $0, at
+	sll	at, at, 12
+	addiu	v0, v0, 1
+	or	v0, v0, at
+	lw	v1, E_KEY + 8(ears)
+	beq	v0, v1, 1f
+	addiu	t1, v0, -(0x1000 + E_TRIANGLE_RUNS_TO + 1)
+	addiu	t2, v1, -(0x1000 + E_TRIANGLE_RUNS_TO + 1)
+	sltiu	t1, t1, 0x1000
+	sltiu	t2, t2, 0x1000
+	and	t1, t1, t2
+	beqz	t1, told_by_c
+	andi	v1, v0, 0xfff
+	ori	at, $0, E_CLOCK
+	sw	v0, E_KEY + 8(ears)
+	mul	at, at, v1
+	sw	v1, E_PERIOD + 8(ears)
+	sw	at, E_SPAN + 8(ears)
+
+	/* the noise.  Here only if nothing but its volume is another one, and it does not run */
+1:	lbu	v0, 0x0e(apu)
+	lbu	v1, 0x0c(apu)
+	lbu	t1, A_VOLUME + 3(apu)
+	lbu	t2, A_LENGTH + 3(apu)
+	andi	t3, v1, 0x10
+	andi	v1, v1, 15
+	movn	t1, v1, t3
+	movz	t1, $0, t2
+	andi	v0, v0, 0x8f
+	sll	v0, v0, 4
+	or	v0, v0, t1
+	lw	v1, E_KEY + 12(ears)
+	beq	v0, v1, events
+	xor	at, v0, v1
+	sltiu	at, at, 16
+	andi	t2, v1, 15
+	movz	at, $0, t2
+	movz	at, $0, t1
+	andi	t2, flags, E_NOISE_RUNS
+	movn	at, $0, t2
+	beqz	at, told_by_c
+	subu	v1, v0, v1
+	sw	v0, E_KEY + 12(ears)
+	li	at, E_LEVEL_NOISE
+	mul	t1, t1, at
+	lw	v0, E_NOISE(ears)
+	andi	v0, v0, 1
+	sw	t1, E_NOISE_WEIGHT(ears)
+	bnez	v0, events
+	mul	v1, v1, at
+	addu	level, level, v1
+	mul	v1, v1, rest
+	addu	sum, sum, v1
+
+	/* ---- the next event: turn_at(), or a write, or the end */
+events:	lw	v0, 0(list)
+	lw	t1, E_TURN(ears)
+	lw	v1, A_SEQ_FROM(apu)
+	lhu	t2, 0(t1)
+	lw	t3, A_SEQ_RESET(apu)
+	srl	v0, v0, 13
+	addu	v1, v1, t2
+	slt	at, v1, now
+	movn	v1, now, at
+	addiu	t3, t3, -1
+	slt	at, t3, v1
+	movn	v1, t3, at
+	slt	at, v0, v1
+	movn	v1, v0, at
+	lw	v0, CLOCK(sp)
+	addiu	v1, v1, 1
+	sw	list, E_LIST(ears)
+	slt	at, v0, v1
+	movn	v1, v0, at
+	sw	at, ENDS(sp)
+	subu	v0, v1, now
+	sw	v1, A_NOW(apu)
+	ori	at, $0, E_CLOCK
+	mul	v0, v0, at
+	move	other, $0
+	b	walk
+	addu	stop, stop, v0
+
+	/* a pulse begins to sound, or ends, or has another period or form.  v0: its old jump */
+anew:	slt	v1, v0, $0
+	movz	v0, $0, v1			/* louder by v0 */
+	bal	pulse_now
+	sll	v1, t3, 1
+	addu	at, t4, t3
+	lhu	at, A_PERIOD(at)
+	addiu	at, at, 1
+	sll	at, at, 1
+	beqz	t6, 2f
+	sw	at, E_PERIOD(t1)
+	lw	v1, E_ERA(ears)
+	subu	t2, t2, now
+	subu	t2, t2, v1
+	ori	v1, $0, E_CLOCK
+	mul	t2, t2, v1
+	addu	t2, t2, stop			/* then its timer begins anew */
+	mul	at, at, v1			/* and so long a step is */
+	sll	t5, t5, 3
+	lui	v1, 0x0604			/* so many steps of 8 it is high */
+	ori	v1, v1, 0x0201
+	srlv	v1, v1, t5
+	andi	v1, v1, 7
+	mul	v1, v1, at
+	lui	ra, 0xf91e			/* waves[] */
+	ori	ra, ra, 0x0602
+	srlv	ra, ra, t5
+	andi	ra, ra, 0xff
+	sll	t5, ra, 8
+	or	ra, ra, t5
+	lbu	t5, A_STEP(t4)
+	srlv	ra, ra, t5
+	sll	t5, at, 3
+	sw	t5, E_BOTH(t1)
+	subu	t5, t5, v1
+	sw	v1, E_WAIT(t1)			/* it gets high next, for v1 */
+	andi	v1, ra, 1
+	beqz	v1, 1f
+	nop
+	nor	ra, ra, $0			/* no, it is, and gets low */
+	sw	t5, E_WAIT(t1)
+	addu	v0, v0, t6
+	subu	t6, $0, t6
+1:	sw	t6, E_JUMP(t1)
+	subu	t5, $0, ra			/* the first 1 in ra: in how many steps? */
+	and	t5, t5, ra
+	clz	t5, t5
+	li	v1, 30
+	subu	t5, v1, t5
+	mul	at, at, t5
+	addu	at, at, t2
+	movz	at0, at, t3
+	movn	at1, at, t3
+	b	pulses_by
+	move	t2, v0
+2:	li	at, -1				/* it rests */
+	sw	$0, E_JUMP(t1)
+	movz	at0, at, t3
+	movn	at1, at, t3
+	b	pulses_by
+	move	t2, v0
+
+	/* a write to 4017 begins to work */
+restart:
+	lbu	v0, 0x17(apu)
+	lbu	v1, A_SEQ_AGAIN(apu)
+	sw	now, A_SEQ_FROM(apu)
+	sb	$0, A_SEQ_STEP(apu)
+	andi	v0, v0, 0x80
+	sb	v0, A_SEQ_MODE(apu)
+	lw	t1, E_TURNS(ears)
+	lui	at, E_NEVER >> 16
+	ori	at, at, E_NEVER & 0xffff
+	addiu	t2, now, 2
+	movn	at, t2, v1
+	sw	at, A_SEQ_RESET(apu)
+	sb	$0, A_SEQ_AGAIN(apu)
+	move	dirty, $0
+	beqz	v0, turned
+	move	t2, $0
+	addiu	t1, t1, 20
+	b	turned
+	li	t2, E_QUARTER | E_HALF
+
+	/* the envelope in t3, with the register in t4 */
+envelope:
+	lbu	v0, A_START(t3)
+	lbu	v1, 0(t4)
+	lbu	at, A_DIVIDER(t3)
+	lbu	t5, A_VOLUME(t3)
+	bnez	v0, 2f
+	andi	t6, v1, 15
+	bnez	at, 1f
+	addiu	at, at, -1
+	move	at, t6
+	bnez	t5, 1f
+	addiu	t5, t5, -1
+	sll	t5, v1, 26			/* it begins anew if bit 5 says so */
+	sra	t5, t5, 31
+	andi	t5, t5, 15
+1:	sb	at, A_DIVIDER(t3)
+	jr	ra
+	sb	t5, A_VOLUME(t3)
+2:	move	at, t6
+	li	t5, 15
+	b	1b
+	sb	$0, A_START(t3)
+
+	/* target() of the pulse t3: v1; its period: v0; its register: t1; at: not 0 if it can be heard with that */
+target:	sll	v0, t3, 1
+	addu	v0, v0, apu
+	sll	v1, t3, 2
+	addu	v1, v1, apu
+	lhu	v0, A_PERIOD(v0)
+	lbu	t1, 1(v1)
+	andi	v1, t1, 7
+	srlv	v1, v0, v1
+	andi	at, t1, 8
+	beqz	at, 1f
+	sltiu	at, t3, 1
+	addu	at, at, v1
+	subu	at, v0, at
+	slt	v1, at, $0
+	movn	at, $0, v1
+	subu	v1, at, v0
+1:	addu	v1, v1, v0
+	sltiu	at, v1, 0x800
+	sltiu	t5, v0, 8
+	jr	ra
+	movn	at, $0, t5
+
+	/* pulse_now() of the pulse t3, which has t4 = apu + t3.  Gives t1 = ears + 4 t3, t2 = due[]; at, v1 are lost */
+pulse_now:
+	sll	t1, t3, 2
+	addu	t1, t1, ears
+	lw	v1, E_ERA(ears)
+	lw	t2, E_DUE(t1)
+	addu	v1, v1, now
+	subu	v1, v1, t2
+	bltz	v1, 1f
+	lw	at, E_PERIOD(t1)
+	divu	$0, v1, at
+	mflo	v1
+	addiu	v1, v1, 1
+	mul	at, at, v1
+	addu	t2, t2, at
+	sw	t2, E_DUE(t1)
+	lbu	at, A_STEP(t4)
+	addu	at, at, v1
+	andi	at, at, 7
+	sb	at, A_STEP(t4)
+1:	jr	ra
+	nop
+
+	/* ---- all is done up to CLOCK.  Times count from the beginning of the window under way again: shift() */
+finished:
+	addiu	v0, last, 1
+	subu	v0, v0, rate
+	addiu	v1, at0, 1
+	subu	at, at0, v0
+	movn	at0, at, v1
+	addiu	v1, at1, 1
+	subu	at, at1, v0
+	movn	at1, at, v1
+	addiu	v1, at2, 1
+	subu	at, at2, v0
+	movn	at2, at, v1
+	addiu	v1, at3, 1
+	subu	at, at3, v0
+	movn	at3, at, v1
+	addiu	v1, at4, 1
+	subu	at, at4, v0
+	movn	at4, at, v1
+	subu	stop, stop, v0
+	subu	last, last, v0
+	li	at, -1
+	sw	at, E_STEPPED(ears)
+	sw	at0, E_AT(ears)
+	sw	at1, E_AT + 4(ears)
+	sw	at2, E_AT + 8(ears)
+	sw	at3, E_AT + 12(ears)
+	sw	at4, E_AT + 16(ears)
+	sw	stop, E_END(ears)
+	sw	last, E_LAST(ears)
+	sw	level, E_LEVEL(ears)
+	sw	sum, E_SUM(ears)
+	sw	clocks, E_CLOCKS(ears)
+	sw	rest, E_REST(ears)
+	sw	flags, E_FLAGS(ears)
+	lw	$16, SAVED(sp)
+	lw	$17, SAVED + 4(sp)
+	lw	$18, SAVED + 8(sp)
+	lw	$19, SAVED + 12(sp)
+	lw	$20, SAVED + 16(sp)
+	lw	$21, SAVED + 20(sp)
+	lw	$22, SAVED + 24(sp)
+	lw	$23, SAVED + 28(sp)
+	lw	$30, SAVED + 32(sp)
+	lw	$31, SAVED + 36(sp)
+	jr	ra
+	addiu	sp, sp, FRAME
+	.end	sound_late
+
 #undef stop
-#undef out
 #undef x
 
 /* ---------------------------------------------------------------------------------------------------------------------
