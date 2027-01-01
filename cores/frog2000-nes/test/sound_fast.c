@@ -199,6 +199,7 @@ static void sample_on(void)
 	if (one_in(3)) w(0x15, 0x0f);
 	w(0x15, 0x1f);
 }
+enum { LONGEST = 76000 };
 static void picture(unsigned style, int32_t length, bool quiet)
 {
 	clk = (int32_t)roll(4);
@@ -216,6 +217,8 @@ static void picture(unsigned style, int32_t length, bool quiet)
 			clk += 1 + (int32_t)roll((unsigned)length);
 			if (clk < length)
 				both_to(clk);
+			else
+				clk = length;
 			break;
 		case MUSIC: case SHORT:
 			clk += (int32_t)roll(one_in(2) ? 4000 : 15000);
@@ -273,6 +276,10 @@ static void picture(unsigned style, int32_t length, bool quiet)
 	}
 	dma_to(length > clk ? length : clk);
 	if (clk < length) clk = length;
+	if (clk > LONGEST) {				/* then the test is wrong: there is no room for the sound of it */
+		bad("the picture is too long", clk, LONGEST, clk);
+		return;
+	}
 	both_to(clk);
 	apu_rebase(clk);
 	simple_apu_rebase(clk);

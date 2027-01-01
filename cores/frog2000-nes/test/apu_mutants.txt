@@ -5,8 +5,8 @@
 
 # the program's half: length counters, envelopes, sweeps
 try triangle-halt-bit apu.c 's/== TRIANGLE ? 0x80 : 0x20/== TRIANGLE ? 0x20 : 0x20/'	# 7.11
-try length-without-4015 apu.c 's/(R\[0x15\] >> i \& 1) \&\& a->length/a->length/'	# 6.6
-try length-reload-not-lost apu.c 's/ \&\& a->length\[i\] == length)/)/'			# 13.4
+try length-without-4015 apu.c 's/(a->reg\[0x15\] >> i \& 1) \&\& a->length/a->length/'	# 6.6
+try length-reload-not-lost apu.c 's/ \&\& a->length\[i\] == before)/)/'			# 13.4
 try envelope-period apu.c '/^static void envelope/,/^}/s/else if (HALTED(i))/else if (!HALTED(i))/'	# 5.3
 try linear-reload apu.c 's/if (!(R\[8\] \& 0x80))/if (1)/'				# 7.10
 try sweep-pulse-1 apu.c 's/change += i == PULSE1;/change += i == PULSE2;/'		# 4.2
@@ -19,21 +19,21 @@ try turn-first apu.c '/^static const struct { uint16_t at/,/^enum/s/{ { { 7456,/
 try turn-length apu.c 's/{ 29829, FLAG | END }/{ 29830, FLAG | END }/'			# 10.3
 try turn-five apu.c 's/{ 37281, END }/{ 37282, END }/'					# 10.4
 try turn-pal apu.c 's/{ 33252, QUARTER/{ 33251, QUARTER/'				# 17.2
-try mode-1-at-once apu.c '/10\.12/{n;s/quarter();/;/}'					# 10.12
+try mode-1-at-once apu.c '/10\.12/s/QUARTER | HALF/HALF/'						# 10.12
 try write-4017-late apu.c 's/z = next_get(clock + 3);/z = next_get(clock + 4);/'	# 10.10
 try write-4017-odd apu.c 's/z = next_get(clock + 3);/z = clock + 3;/'			# 10.10
 try write-4017-twice apu.c 's/? a->seq_reset + 2 : NEVER/? NEVER : NEVER/'		# 10.10
 try flag-forbidden apu.c 's/if ((what \& FLAG) \&\& !(R\[0x17\] \& 0x40))/if (what \& FLAG)/'	# 10.17
 try flag-not-seen apu.c 's/ || (!a->seq_mode \&\& (clock == flag || clock == flag + 1))//'	# 10.17
 try flag-write-clears apu.c 's/if (v \& 0x40)$/if (0)/'					# 10.18
-try flag-read-clears apu.c 's/a->seq_clear = 1;/;/'					# 10.19
+try flag-read-clears apu.c 's/nes.apu.seq_clear = 1;/;/'				# 10.19
 try flag-cleared-at-once apu.c 's/if (a->seq_clear \&\& get_clock(n + 1))/if (a->seq_clear)/'	# 10.19
 
 # the sample channel
 try dmc-top apu.c 's/a->dmc_level < 126 ? 2/a->dmc_level < 125 ? 2/'			# 9.8
 try dmc-wrap apu.c 's/(a->dmc_at + 1) | 0x8000/(a->dmc_at + 1) | 0xc000/'			# 9.16
-try dmc-irq apu.c 's/if (R\[0x10\] \& 0x80)$/if (1)/'					# 9.18
-try dmc-irq-4015 apu.c '/case 0x15:/,/case 0x17:/s/a->dmc_irq = 0;/;/'			# 11.1
+try dmc-irq apu.c 's/if (reg\[0x10\] \& 0x80)$/if (1)/'					# 9.18
+try dmc-irq-4015 apu.c '/^static void samples_switched/,/^}/s/a->dmc_irq = 0;/;/'			# 11.1
 try dmc-rate-in-time apu.c 's/^\t\tif (last)$/\t\tif (0)/'				# 13.4
 try dmc-load-delay apu.c 's/want(1, z);/want(1, clock + 3);/'				# cpu 12.5
 try dmc-stop-delay apu.c 's/a->dmc_until = next_get(clock + 3);/a->dmc_until = next_get(clock + 1);/'	# cpu 12.6

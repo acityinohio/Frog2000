@@ -1,8 +1,21 @@
 /* SPDX-License-Identifier: MIT
  *
- * sound_mips.S: the two loops of sound_fast.c in which the time goes: sound_walk() goes from event to event and makes
- * windows, sound_filter() makes samples of windows.  sound_fast.c says what they do and has both in C, too.
+ * sound_mips.S: sound_late() of sound_fast.c, which has the same in C, says how it works and is the one to read first.
  * No source of an emulator was read for it.
+ *
+ * One function with everything in it that happens in most pictures: from event to event, the walk, noise that runs,
+ * the filter, and at the end the new beginning of all times.  Its parts go over into each other by branches and short
+ * calls, because they share their registers.  C does what is seldom, through pointers in struct ears (so this needs no
+ * gp): a triangle that runs (over_c, tell), noise that begins to be heard again (tell), a write to 4010 and a byte for
+ * a sample channel that rests (rare), and the chip in the cartridge (mixed).
+ *
+ * In here, with the names of sound_fast.c: walk() is "walk" to "leave"; sound_over() "over", "others", "more"; edge()
+ * "inside" to "byte"; window_begins() "begins"; running() "runs"; sound_still() "still" and "quiet"; turn(), quarter()
+ * and half() "leave" to "writes"; written() "writes" to "special"; pulse_set() "a_pulse" and "anew"; triangle_set()
+ * and noise_set() behind them; turn_at() "events"; shift() and rebase() "finished"; sound_filter() "filter".
+ *
+ * Divisions by the length of a window are multiplications with a number that is rounded up; sound_fast.c has the
+ * numbers, and test/sound_fast.c tries the places where they could be wrong.
  */
 #include "sound_mips.h"
 
@@ -18,10 +31,11 @@
 #define ra	$31
 
 /* ---------------------------------------------------------------------------------------------------------------------
- * void sound_late(struct ears *, int32_t clock)
+ * uint32_t sound_late(struct ears *, int32_t clock, int32_t off): era
  *
- * From event to event up to this clock.  An event is a turn of the frame counter or a write that waits in the list; before
- * each of them the walk makes the windows up to it.  The walk in turn goes from one change of a channel to the next.
+ * From event to event up to this clock.  An event is a turn of the frame counter or a write that waits in the list;
+ * before each of them the walk makes the windows up to it.  The walk in turn goes from one change of a channel to the
+ * next.
  *
  * Everywhere:
  * at0-at4	when something happens to each channel		stop		now; in the walk: where it ends
@@ -411,8 +425,8 @@ end_of_slope:
 	b	next
 	sw	at, E_SLOPE(ears)
 
-	/* a window in which a pulse had an edge, or with noise or a triangle that run.  other: what the pulses give to the
-	 * next one */
+	/* a window in which a pulse had an edge, or with noise or a triangle that run.  other: what the pulses give to
+	 * the next one */
 split:	andi	v0, flags, E_TRIANGLE_RUNS
 	bnez	v0, in_c
 	andi	v0, flags, E_SPLIT_PULSES
@@ -437,8 +451,8 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 	sw	$0, E_GONE(ears)
 
 	/* noise_runs_for(), from E_GONE to clocks: what that adds to the sum of this window is v0 then.
-	 * rest: the noise, clocks: how old its step is then, v1: so many steps end before, log1: 2 to this are the clocks of
-	 * one.  They are lost, and at */
+	 * rest: the noise, clocks: how old its step is then, v1: so many steps end before, log1: 2 to this are the
+	 * clocks of one.  They are lost, and at */
 #define log1	$9
 noise_run:
 	lw	rest, E_NOISE(ears)
@@ -479,8 +493,8 @@ noise_run:
 	mul	v0, v0, at
 #undef log1
 
-	/* ---- The noise runs, and nothing else happens in v0 / rate + 1 windows.  Of the following registers the walk gets
-	 * those back that it wants to keep.
+	/* ---- The noise runs, and nothing else happens in v0 / rate + 1 windows.  Of the following registers the walk
+	 * gets those back that it wants to keep.
 	 * done: clocks of the step under way	part: the same if it is heard, else 0	bits: the noise
 	 * log: 2 to this are the clocks of a step		below: these clocks, less 1
 	 * weight, tap: as in struct ears			most: clocks of most windows
@@ -499,7 +513,7 @@ noise_run:
 #define less	$17
 #define whole	$21
 #define usual	$22
-	/* x lies a whole number of clocks behind that place, and it is less than one behind the beginning of this window */
+	/* x lies a whole number of clocks behind that place, and that is less than one behind the beginning of this one */
 runs:	addu	at, v0, rate
 	srl	ra, at, 9
 	lui	v1, 0x1062
@@ -641,8 +655,8 @@ full:	sw	x, SAVED_X(sp)
 	b	back
 	sw	out, E_OUT(ears)
 
-	/* ---- the next v0 + 1 windows are all at, and that is long: sound_still().  First so many that there are only such
-	 * windows in the filter: 19, or 20 for an even number in the buffer */
+	/* ---- the next v0 + 1 windows are all at, and that is long: sound_still().  First so many that there are only
+	 * such windows in the filter: 19, or 20 for an even number in the buffer */
 still:	lbu	ra, E_HEARD(ears)
 	bnez	ra, many
 	sw	x, SAVED_X(sp)
@@ -978,7 +992,7 @@ pulses_by:				/* both together get louder by t2 */
 	li	t3, 1
 
 	/* the triangle: triangle_set().  C does it if it runs by itself, before or then.
-	 * v0: its new key, v1: the old one; t3: it was going; t4: it goes; t2: its new period */
+	 * v0: its new key, v1: the old one; t3: it was going; t4: it goes; t5: its new period */
 	lbu	v0, 0x0b(apu)
 	lbu	v1, 0x0a(apu)
 	lbu	t4, A_LENGTH + 2(apu)
@@ -1036,8 +1050,8 @@ pulses_by:				/* both together get louder by t2 */
 4:	sw	t5, E_PERIOD + 8(ears)
 
 	/* the noise: noise_set().  C does it if it rested, or if the triangle runs.
-	 * v0: its new key, v1: the old one; t1: its new volume, t2: clocks until its timer begins anew; t3: what it is heard
-	 * with now; t4: this clock */
+	 * v0: its new key, v1: the old one; t1: its new volume, t2: clocks until its timer begins anew; t3: what it is
+	 * heard with now; t4: this clock */
 the_noise:
 	lbu	v0, 0x0e(apu)
 	lbu	v1, 0x0c(apu)
@@ -1304,8 +1318,8 @@ target:	sll	v0, t3, 1
 	jr	ra
 	movn	at, $0, t5
 
-	/* timer_now() of a channel that is not in the walk, t1: ears + 4 times its number.  Gives t2 = due[], v1: how often its
-	 * timer began anew.  at is lost */
+	/* timer_now() of a channel that is not in the walk, t1: ears + 4 times its number.  Gives t2 = due[] and v1: how
+	 * often its timer began anew.  at is lost */
 timer_now:
 	lw	v1, E_ERA(ears)
 	lw	t2, E_DUE(t1)
@@ -1433,9 +1447,9 @@ leaves:	lw	$16, SAVED(sp)
 #undef x
 
 	/* ---- filter: samples of all windows from E_FROM to E_OUT, but for a last one without a partner.
-	 * 19 taps, the other way round: each window adds its share to the next samples.  l1 to l9 are what the next nine
-	 * have already.  Every second window only counts in the middle, for one sample.  All registers are in use but for gp,
-	 * sp, k0 and k1.
+	 * 19 taps, the other way round: each window adds its share to the next samples.  l1 to l9 are what the next
+	 * nine have already.  Every second window only counts in the middle, for one sample.  All registers are in use
+	 * but for gp, sp, k0 and k1.
 	 * x: the window, later its share with the greatest number	m0-m3: its other shares
 	 * low, high: the low pass and the high pass			c0-c4, fade, bass, loud: numbers
 	 * Behind it ears is there again, and still right are to, low, high, fade, bass and loud */
@@ -1572,8 +1586,8 @@ filter:	lbu	v0, E_HEARD(ears)
 	b	2b
 	sh	x, 0(to)
 
-	/* ---- the filters while nothing changes in front of them, for LEFT windows, but for a last one without a partner.
-	 * both: twice the level, which is what the first filter gives; stop: the last sample		slow: high >> 14 */
+	/* ---- the filters while nothing changes in front of them, for LEFT windows, but for a last one without a
+	 * partner.  both: twice the level, which is what the first filter gives; stop: the last sample; slow: high >> 14 */
 #define both	$8
 #define slow	$9
 quiet:	bal	filter
@@ -1590,7 +1604,7 @@ quiet:	bal	filter
 	sra	slow, high, 14
 	bnez	v0, 2f
 	addu	low, low, at
-	subu	at, both, slow			/* the low pass has come to its end, and it will not be too loud any more: */
+	subu	at, both, slow			/* the low pass has come to its end, and it gets no louder: */
 	addiu	at, at, 16384
 	srl	at, at, 15
 	beqz	at, 4f

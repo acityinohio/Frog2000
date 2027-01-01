@@ -21,7 +21,7 @@ try 5-off-clears-length cartsound.c 's/if (!(v >> i \& 1)) C->length\[i\] = 0;/;
 try 5-lengths cartsound.c 's/0x0c, 0x10, 0x18, 0x12/0x0c, 0x10, 0x18, 0x14/'				# S4.3
 try 5-quarter cartsound.c 's/MMC5_QUARTER = 7424/MMC5_QUARTER = 7425/'					# S4.2
 try 5-wave cartsound.c 's/{ 0x02, 0x06, 0x1e, 0xf9 }/{ 0x02, 0x06, 0x1e, 0x1e }/'			# S4.2
-try 5-period cartsound.c 's/\[4 \* i + 2\]) + 1;/[4 * i + 2]) + 2;/'					# S4.2
+try 5-period cartsound.c 's/\[4 \* i + 2\]) + 2;/[4 * i + 2]) + 4;/'					# S4.2
 try 5-envelope-loop cartsound.c 's/else if (r \& 0x20) C->decay\[i\] = 15;//'				# S4.2
 try 5-envelope-start cartsound.c 's/C->start\[i\] = 0, C->decay/C->decay/'				# S4.2
 try 5-length-halt cartsound.c 's/if (C->length\[i\] \&\& !(r \& 0x20))/if (C->length[i])/'			# S4.2

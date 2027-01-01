@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: MIT
+#
+# sound_fast_mutants.txt: small mistakes in sound_fast.c and sound_mips.S.  test/mutants.sh makes each of them in a copy,
+# and test/sound_fast.sh must find it.  Those in sound_mips.S need the compiler for the console and qemu (build/in, or
+# CROSS and QEMU).  To be quick, without the compiler's checks and with fewer cases:
+#   CHECK= SOUND_FAST_ARGS=600 LIMIT=300 sh test/mutants.sh sound_fast
+# Mistakes in what both versions share are not for this list: apu_mutants.txt has them.
+
+# ---- at once: what the program can notice
+try early-byte-taken-late sound_fast.c '/^static void plan/,/^}/s/next = least(next, h.e.take)/;/'
+try early-turn-length sound_fast.c '/^static void frame_turns/,/^}/s/\[4\]\.at + 1;/[4].at;/'
+try early-4017-forgotten sound_fast.c '/^	case 0x17:/,/break/s/h.e.frame_right = false/;/'
+try early-4017-bit6 sound_fast.c '/^	case 0x17:/,/break/s/nes.apu.seq_irq = 0/;/'
+try early-flag-is-level sound_fast.c '/^static SELDOM void seen_to/,/^}/s/flag_from(h.e.flag + 1)/flag_from(h.e.flag + 3)/'
+try early-flag-before-clear sound_fast.c 's/h.e.clear < clock \&\& h.e.clear <= h.e.flag/h.e.clear < clock/'
+try early-4010-interrupt sound_fast.c '/^	case 0x10:/,/break/s/nes.apu.dmc_irq = 0/;/'
+try early-4010-same-clock sound_fast.c '/^	case 0x10:/,/break/s/if (last)/if (0)/'
+try early-4012-forgotten sound_fast.c 's/byte_came(v, clock, h.e.reg)/byte_came(v, clock, R)/'
+try early-bits sound_fast.c '/^static void bits_to/,/^}/s/h.e.bits - 1 - n/h.e.bits - n/'
+try early-take-again sound_fast.c '/^static void take/,/^}/s/8 \* h.e.period/7 * h.e.period/'
+try early-one-more-request sound_fast.c '/^static void take/,/^}/s/a->dmc_until == n + 2/a->dmc_until == n + 3/'
+try early-dma-at sound_fast.c '/^int32_t apu_dma_at/,/^}/s/h.e.take + 1, a->dmc_until/h.e.take, a->dmc_until/'
+try early-read-clears-when sound_fast.c 's/get_clock(clock + 1) ? clock : clock + 1/get_clock(clock + 1) ? clock + 1 : clock/'
+try early-read-without-list sound_fast.c 's/h.e.end != h.e.list || clock > turn_at(a)/clock > turn_at(a)/'
+try early-read-without-turn sound_fast.c 's/h.e.end != h.e.list || clock > turn_at(a)/h.e.end != h.e.list/'
+try early-read-one-more-clock sound_fast.c '/^static SELDOM void ahead_to/,/^}/s/if (n >= clock)/if (n > clock)/'
+try early-length-counted sound_fast.c '/^static SELDOM void ahead_to/,/^}/s/before\[reg >> 2\]/a->length[reg >> 2]/'
+try early-read-again sound_fast.c '/^static SELDOM void ahead_to/,/^}/s/h.e.ahead_from = what/;/'
+
+# ---- a chip in the cartridge
+try chip-heard sound_fast.c 's/h.heard |= v != 0/h.heard = v != 0/'
+try chip-rests-phase sound_fast.c 's/^		chip.phase %= h.rate;/;/'
+try chip-rests-too-soon sound_fast.c 's/if (!chip.sum \&\& clock - chip.now/if (clock - chip.now/'
+try chip-cut-off sound_fast.c '/^static SELDOM void chip_mixed/,/^}/s/s > 32767 ? 32767 : //'
+try chip-time sound_fast.c 's/^		chip.now -= off;/;/'
+try chip-levels-stay sound_fast.c 's/memset(chip.level, 0, chip.windows \* sizeof(\*chip.level))/;/'
+
+# ---- C that both the test on this computer and assembly have: what is seldom, and states
+try long-picture sound_fast.c 's/MOST_AT_ONCE = 38000/MOST_AT_ONCE = 66000/'
+try triangle-run-table sound_fast.c '/^void apu_loaded/,/^}/s/i ? sums\[i - 1\] + levels\[i - 1\] : 0/i ? sums[i - 1] + levels[i] : 0/'
+try triangle-run-division sound_fast.c 's/h.triangle_by = 65536 \/ period + 1/h.triangle_by = 65536 \/ period/'
+try triangle-period-0 sound_fast.c 's/(1 << 12 | 1) ? 7u/(1 << 12 | 1) ? 8u/'
+try triangle-slope sound_fast.c 's/h.slope = h.triangle < 16/h.slope = h.triangle <= 16/'
+try noise-jump-3840 sound_fast.c 's/ring(s, 1, 1) ^ ring(s, 4, 1)/ring(s, 1, 1) ^ ring(s, 3, 1)/'
+try noise-jump-120 sound_fast.c 's/s ^= ring(s, 8, 1)/s ^= ring(s, 7, 1)/'
+try noise-short-length sound_fast.c 's/k %= 93/k %= 31/'
+try noise-runs-in-pal sound_fast.c 's/ \&\& !(period \& (period - 1))) {/) {/'
+try samples-new-period sound_fast.c '/^static void samples_period/,/^}/s/if (h.stepped == h.end)/if (0)/'
+try samples-rest sound_fast.c '/^static void samples_now/,/^}/s/k > 7 ? 0 : //'
+try state-not-now sound_fast.c '/^static SELDOM void all_now/,/^}/s/noise_now();/;/'
+try state-windows sound_fast.c 's/h.before ? h.before\[here - m\] : h.old/h.old/'
+try c-still-windows sound_fast.c '/^static void sound_still/,/^}/s/h.old = (int16_t)v;/;/'
+try state-filter sound_fast.c 's/h.from = h.out - odd - 18/h.from = h.out - odd - 16/'
+try state-samples sound_fast.c '/^void apu_loaded/,/^}/s/if (!h.silent || h.full)/if (!h.silent)/'
+try state-clear sound_fast.c 's/h.e.clear = !a->seq_clear ? NEVER : /h.e.clear = 1 ? NEVER : /'
+try era-ends sound_fast.c '/^static SELDOM void era_ends/,/^}/s/h.due\[i\] -= h.era/;/'
+
+# ---- the same in C, if there is no assembly
+try c-edge-wait sound_fast.c '/^static void edge/,/^}/s/h.wait\[i\] = h.both\[i\] - h.wait\[i\];$/;/'
+try c-sample-cut sound_fast.c 's/h.volume > 125/h.volume > 126/'
+try c-turn-and-write sound_fast.c 's/before\[reg >> 2 \& 3\]/nes.apu.length[reg >> 2 \& 3]/'
+try c-nobody-takes sound_fast.c 's/nes_sounds = SOUND_MOST;/;/'
+
+# ---- assembly: the walk
+try asm-rest-of-window sound_mips.S '/^begins:/,/^inside:/s/addiu	rest, rest, 1/addiu	rest, rest, 0/'
+try asm-window-length sound_mips.S '/^begins:/,/^inside:/s/movn	share, at, v1/nop/'
+try asm-end-of-slope sound_mips.S '/^end_of_slope:/,/^	sw/s/subu	at, \$0, at/nop/'
+try asm-noise-ring sound_mips.S '/a step of the noise/,/^	b	louder/s/0x4000/0x2000/'
+try asm-noise-sign sound_mips.S '/a step of the noise/,/^rarest/s/movn	at, ra, v0/movz	at, ra, v0/'
+try asm-pulse-wait sound_mips.S '/^rarest:/,/^sample:/s/subu	at, at, v0/move	at, v0/'
+try asm-pulse-split sound_mips.S '/^rarest:/,/^sample:/s/mul	v0, at, clocks/mul	v0, at, rest/'
+try asm-sample-top sound_mips.S '/^sample:/,/^byte:/s/sltiu	at, v0, 128/sltiu	at, v0, 127/'
+try asm-sample-byte-stays sound_mips.S '/^byte:/,/^end_of_slope:/s/sb	\$0, E_FULL(ears)/nop/'
+try asm-sample-due sound_mips.S '/^byte:/,/^end_of_slope:/s/addu	v0, v0, ra/nop/'
+try asm-room sound_mips.S '/^many:/,/^room:/s/movn	v0, v1, ra/nop/'
+try asm-still-partner sound_mips.S '/^still:/,/^in_c:/s/xori	v1, v1, 2/nop/'
+try asm-still-chip sound_mips.S '/^still:/,/^in_c:/s/bnez	ra, many/nop/'
+try asm-full-partner sound_mips.S '/^full:/,/^still:/s/sh	v0, 0(at)/nop/'
+
+# ---- assembly: noise that runs
+try asm-runs-short-window sound_mips.S '/^shorter:/,/^none:/s/addiu	done, done, -1/nop/'
+try asm-runs-which-window sound_mips.S '/^runs:/,/^fresh:/s/subu	to_next, to_next, v1/nop/'
+try asm-runs-long-step sound_mips.S 's/^none:	move	done, v0/none:	nop/'
+try asm-runs-first-step sound_mips.S '/^noise_run:/,/^runs:/s/movn	v0, \$0, at/nop/'
+
+# ---- assembly: the frame counter and the writes
+try asm-linear-start sound_mips.S '/quarter(): three/,/half(): the lengths/s/sb	\$0, A_START + 2(apu)/nop/'
+try asm-length-halted sound_mips.S '/half(): the lengths/,/and the sweeps/s/movn	at, \$0, v0/nop/'
+try asm-sweep-divider sound_mips.S '/and the sweeps/,/^writes:/s/movn	at, \$0, t5/nop/'
+try asm-sweep-one-less sound_mips.S '/^target:/,/^timer_now:/s/sltiu	at, t3, 1/sltiu	at, t3, 2/'
+try asm-pulse-too-high sound_mips.S '/^target:/,/^timer_now:/s/sltiu	t5, v0, 8/sltiu	t5, v0, 7/'
+try asm-envelope-again sound_mips.S '/^envelope:/,/^target:/s/sll	t5, v1, 26/sll	t5, v1, 25/'
+try asm-pulse-begins-anew sound_mips.S '/^begun:/,/^special:/s/sb	\$0, A_STEP(t4)/nop/'
+try asm-length-lost sound_mips.S '/^begun:/,/^special:/s/bne	at, v1, writes/nop/'
+try asm-length-off sound_mips.S '/^begun:/,/^special:/s/beqz	v1, writes/nop/'
+try asm-4015-noise sound_mips.S '/4015: lengths_off/,/4017: counter/s/li	t3, 3/li	t3, 2/'
+try asm-4017-clock sound_mips.S '/4017: counter/,/a byte of a sample/s/addiu	v0, now, 2/addiu	v0, now, 3/'
+try asm-4017-twice sound_mips.S '/4017: counter/,/a byte of a sample/s/sb	at, A_SEQ_AGAIN(apu)/nop/'
+try asm-4017-at-once sound_mips.S '/^restart:/,/^envelope:/s/E_QUARTER | E_HALF/E_QUARTER/'
+
+# ---- assembly: what the channels are told
+try asm-only-volume sound_mips.S '/only the volume/,/^pulses_by:/s/movz	t2, \$0, v1/nop/'
+try asm-pulse-form sound_mips.S '/^anew:/,/^restart:/s/0xf91e/0xf81e/'
+try asm-triangle-goes-on sound_mips.S '/the triangle: triangle_set/,/^the_noise:/s/li	v1, -E_LEVEL_TRIANGLE/li	v1, E_LEVEL_TRIANGLE/'
+try asm-noise-gone sound_mips.S '/^the_noise:/,/^events:/s/sw	at, E_GONE(ears)/nop/'
+try asm-noise-form sound_mips.S '/^the_noise:/,/^events:/s/movn	at, v1, v0/nop/'
+try asm-noise-runs-in-pal sound_mips.S '/^the_noise:/,/^events:/s/movn	v1, \$0, at/nop/'
+
+# ---- assembly: samples and the end of the picture
+try asm-filter sound_mips.S 's/li	c1, -637/li	c1, -636/'
+try asm-too-loud sound_mips.S 's/xori	x, x, 0x7fff/nop/'
+try asm-quiet-high sound_mips.S '/^4:	subu	v0, both, slow/,/^5:/s/addu	high, high, at/nop/'
+try asm-stepped sound_mips.S '/^finished:/,/^leaves:/s/sw	at, E_STEPPED(ears)/nop/'
+try asm-nobody-takes sound_mips.S '/^finished:/,/^leaves:/s/movz	at, v1, v0/nop/'
+try asm-request-moves sound_mips.S '/^finished:/,/^leaves:/s/movn	t3, \$0, at/nop/'
+try asm-read-again sound_mips.S '/^finished:/,/^leaves:/s/sh	\$0, E_RIGHT(ears)/nop/'
