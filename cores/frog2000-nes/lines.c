@@ -101,6 +101,7 @@ static struct {
 	/* accesses in the clocks from .. end - 1 have a short way */
 	int32_t from, end;
 	int32_t oam_end;			/* PAL: from here on the address of OAM runs (23.3), and 2003 and 2004 have none */
+	int32_t still;				/* LINES: until this clock every read of 2002 gives what is in nes.ppu.flags */
 	int32_t known;				/* nes.ppu.nmi is right up to this clock, and did not change behind it */
 	uint8_t phase;
 	uint8_t hot;				/* clock from - 1 follows an access to 2007: 1 a write, 2 a read */
@@ -352,7 +353,7 @@ static COLD void be_exact(void)
 	WAY(0, "exact");
 	nmi_to(ppu_clock_of(P->dots - 1));
 	L.phase = EXACT;
-	L.from = L.end = -NEVER;
+	L.from = L.end = L.still = -NEVER;
 	L.hot = L.irq_known = 0;
 	L.drawn = P->line < 240 && P->dot > 1 && P->dot <= 256 ? (int16_t)(P->dot - 1) : 0;
 	dots_shown = true;
@@ -1867,7 +1868,7 @@ static inline int32_t now_is(int32_t clock)
 		L.hot = 0;
 	}
 	if (L.phase != IDLE)
-		L.from = -NEVER;
+		L.from = L.still = -NEVER;
 	upto(n);
 	return n;
 }
@@ -1929,7 +1930,9 @@ static COLD uint8_t far_read(unsigned reg, int32_t clock)
 			if (!(P->flags & 0x20) && ninth_at() <= n)
 				P->flags |= 0x20;
 			upto(n + 1);				/* before the answer is on the bus: the picture may be over with it */
-			return read_flags(clock);
+			v = read_flags(clock);
+			L.still = ppu_flags_at(clock);
+			return v;
 		}
 		if (reg != 4 && reg != 7)
 			return P->bus;
@@ -1970,6 +1973,10 @@ uint8_t ppu_read(unsigned reg, int32_t clock)
 {
 	uint8_t v;
 
+	if (reg == 2 && clock < L.still) {
+		P->second = 0;
+		return from_some_bits(P->flags, 0xe0);
+	}
 	if (OFTEN(clock >= L.from && clock < L.end) && OFTEN(idle_read(reg, clock, &v)))
 		return v;
 	return far_read(reg, clock);
@@ -2024,7 +2031,7 @@ void ppu_rebase(int32_t clocks)
 	simple_rebase(clocks);
 	L.known -= clocks;
 	L.fill_from -= dots;
-	L.from = -NEVER;
+	L.from = L.still = -NEVER;
 	window();
 }
 
@@ -2106,8 +2113,8 @@ int32_t ppu_flags_at(int32_t clock)
 		dot = P->flags & 0x40 ? NEVER : hit_at();
 		if (!(P->flags & 0x20) && ninth_at() < dot)
 			dot = L.ninth;
-		if (dot > L.over)
-			dot = L.over;
+		if (dot > L.over - 1)
+			dot = L.over - 1;			/* a read in that dot has to know that the picture is over: far_read() */
 	} else if (L.phase == IDLE) {
 		here = P->line * UNIT + P->dot;
 		dot = P->dots - here + (here < 240 * UNIT ? 240 * UNIT : here <= flag_line() * UNIT + 1 ? flag_line() * UNIT + 1 :
