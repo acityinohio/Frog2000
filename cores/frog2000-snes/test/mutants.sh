@@ -1079,7 +1079,7 @@ try prg-line-0-is-drawn-too-late machine.c '/^static FAR void pay_up_to/,/^}/s/^
 try prg-interlace-goes-off-in-its-last-line-far $H 's/^static int32_t all_lines(void) .*/static int32_t all_lines(void) { return 1 + (int32_t)last_line(); }/'
 # a loop is read once, and an instruction is done alone when something comes with its last cycle
 try prg-loop-and-the-memory-has-another-speed $H '/^static void cpu_clocks/,/^}/s/^\tloops_forget();/\t;/'
-try prg-loop-and-the-program-has-changed $H '/^static .*changed_code/,/^}/s/return .*/return 0;/'
+try prg-loop-and-the-program-has-changed $H '/^static .*changed_code/s/return .*/return 0; }/'
 # l->me = 0 in learn(), the answer for the first place of a loop with two questions, is missing here: 200 programs do not show it, with the chip or without
 try prg-loop-its-steps-from-the-first-one $H '/^static FAR void learn/,/^}/s/l->round + s\[(me + (unsigned)question + i) % n\]/l->round + s[((unsigned)question + i) % n]/'
 try prg-loop-any-answer $H '/^static int holds/,/^}/s/^\t\t\treturn 0;/\t\t\t;/'

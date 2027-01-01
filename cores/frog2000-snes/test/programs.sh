@@ -5,7 +5,7 @@
 # fast core on the console's processor and by the simple one: every picture, the sound, the memories and a state must be the
 # same.  So many PROGRAMS, 60 if not given, from each SEED on, 1 if not given.  From SEED 5001 on they wait for the picture's
 # end, which HDMA moves just before it; from 7001 on they ask 4212 in long loops, from 9001 on they do more things that few
-# games do, and from 41001 on they write into the tables of HDMA while it is at work there.  With SEED 1 there are nine more
+# games do, and from 41001 on they write into the tables of HDMA while it is at work there.  With SEED 1 there are ten more
 # for what is too rare for chance: $FIXED.
 # Needs the toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without qemu it is skipped.
 # JOBS=N: so many processes.  NEWCORE=DIR: another folder than cores/frog2000-snes for the fast one (mutants.sh);
@@ -58,7 +58,7 @@ rm -f "$P/$1.simple" "$P/$1.fast" "$P/$1.sfc"
 S
 FIRST=${FIRST:-}; export HERE P QEMU SIMPLE FIRST CHIP
 n=${1:-60}; [ $# = 0 ] || shift; [ $# -gt 0 ] || set -- 1
-FIXED="nowhere asked-by-irq asked-by-soon asked-by-nmi asked-by-dma asked-by-hdma asked-by-state asked-by-push asked-by-lda"
+FIXED="nowhere asked-by-irq asked-by-soon asked-by-nmi asked-by-dma asked-by-hdma asked-by-state asked-by-push asked-by-lda asked-by-another"
 # shellcheck disable=SC2086
 for from; do [ "$from" != 1 ] || printf '%s\n' $FIXED; seq "$from" $((from + n - 1)); done | xargs -P "${JOBS:-$(nproc)}" -I{} sh "$P/one.sh" {} > "$P/log"
 sort "$P/log" | head -20

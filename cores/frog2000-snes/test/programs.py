@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT
 """programs.py SEED FILE [chip]: writes a small random program for the Super NES, for test/programs.sh.
 programs.py nowhere FILE: always the same one, whose interrupts go to where no memory is.  programs.py asked-by-WHO FILE:
-always the same, too: a multiplication or division goes on, and in a rare way somebody sees that: asked_by().
+always the same, too: a multiplication or division goes on, and in a rare way somebody sees that, or a loop that waits lies where
+another one was: asked_by().
 
 It does what the shortcuts of cpu_mips.h look for, in random order, for ever: loops that ask a port or a place in memory
 until the sound processor or an interrupt changes it, WAI with and without interrupts, multiplications and divisions
@@ -101,6 +102,11 @@ def asked_by(who):                      # in a rare way somebody asks for a prod
         c.label('again')
         for i, v in enumerate((0x8d, 0x03, 0x42, 0x48, 0xad, 0x17, 0x12, 0x8f, 0x00, 0x40, 0x7e, 0x5c, 0x02, 0x80, 0x00)): put(0x300 + i, v)
         c(0xa2, 6, 3, 0x9a, 0xa9, 0x42); c.a24(0x5c, 0x300)
+    elif who == "another":              # a loop in the work RAM waits until the picture is over, and then another one at the same place until it begins
+        for i, v in enumerate((0xad, 0x12, 0x42, 0x29, 0x80, 0xf0, 0xf9, 0x6b)): put(0x300 + i, v)
+        c.label('again')
+        for v in 0xf0, 0xd0:            # then it adds up in which lines they end
+            put(0x305, v); c.a24(0x22, 0x300); c.a16(0xad, 0x2137); c.a16(0xad, 0x213f); c.a16(0xad, 0x213d); c(0x18); c.a16(0x6d, 0x310); c.a16(0x8d, 0x310)
     elif who == "lda":                  # one cycle too early, behind each instruction that the core counts
         c.label('again'); c(0x9c, 0x15, 0x16); n = 0
         for m, x in (0, 0), (0, 1), (1, 0), (1, 1):
