@@ -50,7 +50,7 @@ for n in vdp_painter painter painter4 sound_fast z80_mips z80_small cpu_mips; do
 	log=$OUT/test/$n.sh.log
 	if [ "${SIMPLE:-}" ]; then echo "$n.sh: skipped"; continue; fi
 	if SHORT=1 sh "$HERE/test/$n.sh" > "$log" 2>&1; then
-		last=$(grep -v skipped "$log" | tail -n 1); [ -z "$last" ] || echo "$n.sh: $last"
+		last=$(grep "wrong\|all the same" "$log" | tail -n 1); [ -z "$last" ] || echo "$n.sh: $last"
 		grep skipped "$log" || true
 	else echo "$n.sh: WRONG"; tail -n 40 "$log"; bad=1; fi
 done

@@ -72,7 +72,7 @@ Meanwhile the others stay behind:
 
 At the end of the picture come in this order: the Z80, the sound, the painter. Last, what the Z80 took from the 68000 is spread over the lines of the next picture.
 
-**Master System and Game Gear.** `sms_frame()` in `sms.c`. Here the Z80 leads. `z80_small_run()` runs it up to `vdp4_stop()`, the ports are done in C but for the two that programs ask all the time, and sound and painter wait as above.
+**Master System and Game Gear.** `sms_frame()` in `sms.c`. Here the Z80 leads. `z80_small_run()` runs it up to `vdp4_stop()`. What programs ask all the time, the status and the line counter, and bytes for the video memory are done in the assembly, all other ports in C. Sound and painter wait as above.
 
 **What the parts promise each other** is written down in `md.h`. In short:
 
