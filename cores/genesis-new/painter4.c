@@ -26,9 +26,9 @@
  *
  * What the sprites do to each other, md.vdp.flags, hit and over, somebody may ask for at any time: painter4_flags().
  *
- * What was shown last is not painted again.  For each strip kept[] says what it showed: the same row of cells at the same
- * place, in colours that are still the same, is on the screen already.  Then only those of its cells are painted that
- * lay under a sprite in the last picture, or whose pattern has changed since.  The sprites are painted in each picture.
+ * What was shown last is not painted again.  For each strip kept[] says what it showed: the same row of cells at the
+ * same place, in colours that are still the same, is on the screen already.  Then only those of its cells are painted
+ * that lay under a sprite in the last picture, or whose pattern has changed since.  The sprites are painted each time.
  * Strips of less than LEAST lines are painted as a whole: to look costs more there than it saves.
  *
  * The inner loops are in painter4_mips.S for the console, and here in C for other computers.
@@ -48,7 +48,7 @@ enum { TEXT = 0x10, MULTICOLOUR = 0x08, GRAPHICS2 = 0x02 };	/* M1, M2 in registe
 enum { TURNED = 0x200, UPSIDE_DOWN = 0x400, OTHER_PALETTE = 0x800, HIGH = 0x1000 };	/* bits of a name (7.3) */
 enum { BORDER = 16, LEAST = 4 };
 #ifndef TURNS
-#define TURNS 0xf0000000u		/* last.turn begins anew after so many, which takes weeks.  The test does not wait */
+#define TURNS 0xf0000000u		/* then last.turn begins anew, after days at the least.  The test does not wait */
 #endif
 
 typedef struct {
@@ -93,6 +93,12 @@ static struct {
 	uint8_t flags[LINES_MOST];		/* for md.vdp.flags */
 } sprites;
 
+/* those of sprites.item that are seen on 8 lines, for who paints only few lines at a time */
+static struct {
+	uint8_t group, n;			/* lines 8 * group and up; 255: of none */
+	item_t item[2 * 64];
+} near;
+
 /* a strip that is on the screen */
 typedef struct {
 	uint32_t key;			/* which cells, where, and how: back4() */
@@ -105,10 +111,10 @@ static struct {
 	uint32_t turn;			/* goes up by 2 with each picture, and when a colour becomes another */
 	uint32_t first;			/* the one with which this picture began */
 	uint32_t good[2];		/* strips from this turn on are still there; [1]: those in both palettes */
-	uint32_t news[16];		/* a bit for each 32 bytes of VRAM: changed since the oldest of these was painted */
+	uint32_t news[16];		/* a bit for each 32 bytes of VRAM: changed since the oldest strip was painted */
 	uint32_t later[16];		/* changed in the middle of this picture: that counts for the next one, too */
 	uint32_t any_news, any_later;	/* a bit for each 16 of theirs: not all are 0 */
-	uint32_t under[2][LINES_MOST / 8];	/* a bit for each 8 by 8 dots with a sprite: this picture, the last one */
+	uint32_t under[2][LINES_MOST / 8];	/* a bit for each 8 by 8 dots with a sprite: this picture, and the last */
 	uint8_t now;			/* which of them is this one's */
 	uint8_t ready;			/* news[] is right for the lines that are painted now */
 	uint8_t looks;			/* and these, which have the same colours, are compared and noted */
@@ -378,6 +384,7 @@ static __attribute__((noinline)) void scan(void)
 
 	forget();
 	sprites.valid = 1;
+	near.group = 255;
 	sprites.lines = md.vdp.lines;
 	sprites.any = sprites.n = sprites.met = sprites.met_to = 0;
 	sprites.zoom = reg[1] & 1;
@@ -418,6 +425,25 @@ static __attribute__((noinline)) void scan(void)
 			      (s[0] + 1u) & 255, 4);
 		}
 	}
+}
+/* the sprites for the lines from <= y < end, and maybe others: *n of them */
+static const item_t *sprites_of(unsigned from, unsigned end, unsigned *n)
+{
+	const unsigned group = from >> 3, first = group << 3;
+
+	if (end - from >= LEAST || (end - 1) >> 3 != group) {
+		*n = sprites.n;
+		return sprites.item;
+	}
+	if (near.group != group) {
+		near.group = (uint8_t)group;
+		near.n = 0;
+		for (const item_t *t = sprites.item, *last = t + sprites.n; t < last; t++)
+			if (t->y < first + 8 && t->end > first)
+				near.item[near.n++] = *t;
+	}
+	*n = near.n;
+	return near.item;
 }
 static inline void look_at_sprites(void)
 {
@@ -543,16 +569,16 @@ static void part_of_row(uint16_t *to, unsigned cell, unsigned cells, unsigned ro
 static run_t some[1 + 32];			/* runs for one strip */
 static uint32_t all_names;			/* the bits of all names in it */
 
-/* n lines from y on, which show the same cells in the same place: their columns first <= c < end.  Returns a bit for
- * each one that has priority */
+/* n lines from y on, which show the same cells in the same place: their columns first <= c < end.  more: other lines of
+ * them follow.  Returns a bit for each one that has priority */
 static uint32_t strip(const uint16_t *names, unsigned row, unsigned n, unsigned first, unsigned end, unsigned shift,
-		      uint16_t *to)
+		      uint16_t *to, unsigned more)
 {
 	run_t *r = some;
 	unsigned before = ~0u;
 	uint32_t above = 0, all = 0;
 
-	if (names == whole.names || n < 8 - row) {
+	if (names == whole.names || (n < 8 - row && more)) {
 		if (names != whole.names)
 			take_row(names);
 		part_of_row(to, (first - shift) & 31, end - first, row << 8 | n);
@@ -626,10 +652,10 @@ static uint32_t what_is_new(strip_t *k, unsigned y, unsigned n, const uint16_t *
 	return need;
 }
 
-/* The lines from <= y < end: the columns first to last.  top, left: the corner of the screen.  *edge: a bit for each 8
- * lines where column 0 was painted */
-static uint32_t back4(unsigned from, unsigned end, unsigned first, unsigned behind, unsigned still, unsigned top, int left,
-		      uint32_t *edge)
+/* The lines from <= y < end: their columns first <= c < behind.  top, left: the corner of the screen.  *edge: a bit for
+ * each 8 lines where column 0 was painted */
+static uint32_t back4(unsigned from, unsigned end, unsigned first, unsigned behind, unsigned still, unsigned top,
+		      int left, uint32_t *edge)
 {
 	const uint8_t *reg = md.vdp.reg;
 	const unsigned looks = last.looks, stands = reg[0] & 0x80;
@@ -664,7 +690,7 @@ static uint32_t back4(unsigned from, unsigned end, unsigned first, unsigned behi
 		need &= cells;
 		to = dot(y - top, (int)fine - left);
 		if (need == cells) {
-			above = strip(names, row, n, a, b, scroll >> 3, to + 8 * a);
+			above = strip(names, row, n, a, b, scroll >> 3, to + 8 * a, y + n < TO);
 			if (k)
 				*k = (strip_t){ key, last.turn | ((all_names & OTHER_PALETTE) != 0), above, ~0u };
 		} else {
@@ -692,6 +718,8 @@ static uint32_t hidden(unsigned y, int x)
 	const int at = x - (int)fine, c = at >> 3;	/* the dot lies in this column, and the last ones in the next */
 	uint32_t out = 0;
 
+	if (c < -1 || c > 31 || !((c < 0 ? high[y] << 1 : high[y] >> c) & 3))
+		return 0;
 	for (int k = c; k <= c + 1; k++) {
 		const uint16_t *names;
 		unsigned row, name, shift;
@@ -740,16 +768,30 @@ static inline void cover(int x, unsigned from, unsigned end)
 	for (unsigned i = from >> 3; i <= (end - 1) >> 3; i++)
 		last.under[last.now][i] |= bits;
 }
+/* is there a cell with priority where this sprite can be, on the lines from <= y < end? */
+static inline uint32_t is_hidden(const item_t *t, unsigned from, unsigned end)
+{
+	const int l = (t->x - 7) >> 3, r = (t->x + sprites.w - 1) >> 3;	/* the scroll moves them by 7 dots at most */
+	uint32_t any = 0;
+
+	for (unsigned y = from; y < end; y++)
+		any |= high[y];
+	return any & ~0u << (l < 0 ? 0 : l) & (r < 31 ? ~(~0u << 1 << r) : ~0u);
+}
 static void sprites4(unsigned from, unsigned end, uint32_t any_high, unsigned top, int left)
 {
-	for (const item_t *t = sprites.item + sprites.n; t-- > sprites.item; ) {
+	unsigned n;
+	const item_t *first = sprites_of(from, end, &n);
+
+	for (const item_t *t = first + n; t-- > first; ) {
 		const unsigned y = t->y > from ? t->y : from, behind = t->end < end ? t->end : end;
 
 		if (y >= behind || t->x + sprites.w <= left || t->x >= 256 - left)
 			continue;
 		if (last.looks)
 			cover(t->x, y, behind);
-		if (!any_high && !sprites.zoom && !(~t->rows & ~(~0u << 1 << (t->end - t->y - 1)))) {
+		if (!sprites.zoom && !(~t->rows & ~(~0u << 1 << (t->end - t->y - 1))) &&
+		    !(any_high && is_hidden(t, y, behind))) {
 			const unsigned row = y - t->y + t->row;
 			const uint32_t *rows = rows_of(t->at);
 
@@ -857,9 +899,13 @@ static void back_old(unsigned y, uint16_t *to, int left)
 }
 static void paint_old(unsigned from, unsigned end, unsigned top, int left)
 {
+	const item_t *first;
+	unsigned n;
+
 	for (unsigned y = from; y < end; y++)
 		back_old(y, dot(y - top, 0), left);
-	for (const item_t *t = sprites.item + sprites.n; t-- > sprites.item; ) {
+	first = sprites_of(from, end, &n);
+	for (const item_t *t = first + n; t-- > first; ) {
 		const unsigned y = t->y > from ? t->y : from, last = t->end < end ? t->end : end;
 		const uint16_t colour = old_palette()[t->colour];
 

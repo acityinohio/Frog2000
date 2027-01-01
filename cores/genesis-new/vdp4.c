@@ -88,8 +88,8 @@ static void left_edge(void)
 }
 
 #ifdef FAST_PICTURE
-/* The next line begins n lines or more before the clock, and there is nothing to tell of the one before: as many as
- * there are of the same kind in one go, without line 0, the last one that is shown and the two below it.  How many? */
+/* The next line begins n lines or more before the clock: as many as there are of the same kind in one go, without line
+ * 0, the last one that is shown and the two below it.  What is in v->flags waits for the line behind them.  How many? */
 static unsigned many_lines(unsigned n)
 {
 	vdp_t *v = &md.vdp;
@@ -119,13 +119,13 @@ static unsigned many_lines(unsigned n)
 }
 #endif
 
-void vdp4_to(uint32_t clock)
+static __attribute__((noinline)) void lines_to(uint32_t clock)
 {
 	vdp_t *v = &md.vdp;
 
 	while (md_past(clock, v->next)) {
 #ifdef FAST_PICTURE
-		if (v->event == AT_START && !v->flags && clock - v->next >= 2 * MCLK_LINE &&
+		if (v->event == AT_START && clock - v->next >= 2 * MCLK_LINE &&
 		    many_lines((clock - v->next) / MCLK_LINE))
 			continue;
 #endif
@@ -136,6 +136,12 @@ void vdp4_to(uint32_t clock)
 		v->event = v->event == AT_START && v->line < v->lines ? AT_LEFT_EDGE : AT_START;
 		v->next = v->line_at + (v->event == AT_START ? MCLK_LINE : LEFT_EDGE);
 	}
+}
+
+void vdp4_to(uint32_t clock)
+{
+	if (md_past(clock, md.vdp.next))	/* mostly not: this is asked for each access */
+		lines_to(clock);
 }
 
 /* so many lines from now a request of the line counter comes; more than any picture has: none before the top of the next
