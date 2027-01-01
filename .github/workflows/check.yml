@@ -125,6 +125,8 @@ jobs:
         # The first looks at the kind of program, for forbidden instructions and for an
         # ext or ins behind which the console mixes up a register, the second for
         # forbidden instructions with rdhwr and for words that are no instruction at all.
+        # The second gets the programs with their names: the Genesis core keeps numbers
+        # among its instructions, and only a name there says that they are numbers.
         run: |
           sh tools/audit-test.sh
           set -- build/out/launcher/frog2000-launcher
@@ -132,6 +134,7 @@ jobs:
             set -- "$@" "build/out/player/frog2000-$c"
           done
           sh tools/audit.sh "$@"
+          for p in "$@"; do set -- "$@" "$p.debug"; shift; done
           sh cores/snes9x2005/test/audit-r2.sh "$@"
       - name: Cache layout and stack
         run: sh test/layout-gate.sh

@@ -1974,7 +1974,10 @@ def table(name, ops, size, at, first=0):
         assert not slot, '%s %02x' % (name, op)
         code('; '.join(['nop'] * (size - n)))
 
-def numbers():
+def numbers(name):
+    # Numbers among the instructions: only what is near TAB is read in one instruction.  The names say so to whoever
+    # looks for instructions that the console does not have (tools/audit.sh): numbers from here, instructions from there
+    raw('\t.globl %s_sums\n\t.type %s_sums,@object\n%s_sums:' % (name, name, name))
     raw('\t/* S, Z, X, Y, P of a byte; H, V, C of a sum: see "sums"; the same with N; INC; DEC */')
     szp = [(v & 0xa8) | (0 if v else 0x40) | (0 if bin(v).count('1') & 1 else 4) for v in range(256)]
     hvc = [(i & 1) << 4 | ((i >> 3 ^ i >> 4) & 1) << 2 | i >> 4 for i in range(32)]
@@ -1983,6 +1986,8 @@ def numbers():
     both = szp + hvc + [v | 2 for v in hvc] + incs + decs
     for i in range(0, len(both), 16):
         raw('\t.byte ' + ','.join(map(str, both[i:i + 16])))
+    raw('\t.size %s_sums,.-%s_sums' % (name, name))
+    raw('\t.globl %s_behind\n\t.type %s_behind,@function\n%s_behind:' % (name, name, name))
 
 def write(name, by):
     """the first lines of the file, and all handlers; then it goes on with what they share"""
@@ -1996,7 +2001,7 @@ def write(name, by):
     table('CB', make_cb(), 4, CB)
     table('DD, FD', make_dd(), 4, DD)
     table('ED', make_ed(), 4, ED, 0x40)
-    numbers()
+    numbers(name)
     shared()
 def finish(name):
     if counting:
