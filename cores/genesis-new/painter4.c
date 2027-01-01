@@ -121,14 +121,11 @@ static void painter4_sprite(uint16_t *to, const uint32_t *row, const uint32_t *t
 }
 #endif
 
-static void fill(unsigned y, int x, unsigned n, unsigned colour)
+/* the first n dots of a line */
+static void fill(unsigned y, unsigned n, unsigned colour)
 {
-	uint16_t *to = dot(y, x);
+	uint16_t *to = dot(y, 0);
 
-	if ((uintptr_t)to & 2 && n) {
-		*to++ = (uint16_t)colour;
-		n--;
-	}
 	colour |= colour << 16;
 	for (; n >= 2; n -= 2, to += 2)
 		*(uint32_t *)(void *)to = colour;
@@ -296,7 +293,7 @@ static __attribute__((noinline)) void touch(const item_t *a, const item_t *b, un
 }
 /* Which ones touch on the lines from <= y < end?  Some games write the list while the picture is on its way, and then only
  * few lines count before it is another.  Most sprites do not come near another one: that is found out with 8 by 8 dots
- * at a time */
+ * at a time.  from < end, or nothing new is asked */
 static __attribute__((noinline)) void meetings(unsigned from, unsigned end)
 {
 	uint32_t there[LINES_MOST / 8];
@@ -311,8 +308,6 @@ static __attribute__((noinline)) void meetings(unsigned from, unsigned end)
 		if (end < more)			/* who asks again and again: more and more in advance */
 			end = more < sprites.lines ? more : sprites.lines;
 	} else {
-		if (from >= end)
-			return;
 		sprites.met = (uint8_t)from;
 	}
 	sprites.met_to = (uint8_t)end;
@@ -563,7 +558,7 @@ static uint32_t back4(unsigned from, unsigned end, unsigned first, unsigned last
 		any |= above;
 		if (!first && !left)
 			for (unsigned i = y; fine && i < y + n; i++)
-				fill(i - top, 0, fine, colours[BORDER | (md.vdp.reg[7] & 15)]);		/* fact 7.12 */
+				fill(i - top, fine, colours[BORDER | (md.vdp.reg[7] & 15)]);		/* fact 7.12 */
 	}
 	return any;
 }
@@ -605,7 +600,7 @@ static void carefully(const item_t *t, unsigned y, unsigned top, int left)
 		painter4_sprite(to, &w, pairs[1], 1);
 		return;
 	}
-	for (unsigned half = 0; half < 2; half++) {
+	for (unsigned half = t->x + 8 <= left; half < 2; half++) {	/* there is no room for a half beside the picture */
 		uint32_t v = 0;
 
 		for (unsigned n = 0; n < 8; n++)
@@ -647,7 +642,7 @@ static void paint4(unsigned from, unsigned end, unsigned top, int left)
 	sprites4(from, end, any, top, left);
 	if (reg[0] & 0x20 && !left)		/* fact 7.10: over the sprites, too */
 		for (unsigned y = from; y < end; y++)
-			fill(y - top, 0, 8, colours[BORDER | (reg[7] & 15)]);
+			fill(y - top, 8, colours[BORDER | (reg[7] & 15)]);
 }
 
 /* ---------------------------------------------------------------- the modes of the TMS9918A (part 9) */
@@ -673,12 +668,14 @@ static inline void two_of(uint32_t two[4], unsigned back, unsigned front)
 	two[2] = front | back << 16;
 	two[3] = front | front << 16;
 }
-static void back_old(unsigned y, uint16_t *to, unsigned first, unsigned end)
+/* to: where the line begins on the screen, with dot left */
+static void back_old(unsigned y, uint16_t *to, int left)
 {
 	const uint8_t *reg = md.vdp.reg, *names = VRAM + ((reg[2] & 15u) << 10);
 	const uint8_t *patterns = VRAM + ((reg[4] & 7u) << 11);
 	const uint16_t *colour = old_palette();
 	const unsigned row = y >> 3, line = y & 7, border = colour[reg[7] & 15];
+	const unsigned first = (unsigned)left >> 3, end = 32 - first;
 	unsigned before = 256;
 	uint32_t two[4];
 
@@ -688,7 +685,7 @@ static void back_old(unsigned y, uint16_t *to, unsigned first, unsigned end)
 			((uint32_t *)(void *)to)[x] = two[0];
 		for (unsigned n = first ? 7 : 0; n < (first ? 34 : 40); n++) {	/* Game Gear: from dot 48 on */
 			const unsigned bits = patterns[names[row * 40 + n] * 8 + line];
-			uint32_t *at = (uint32_t *)(void *)(to + 6 + 6 * n);
+			uint32_t *at = (uint32_t *)(void *)(to + 6 + 6 * (int)n - left);
 
 			at[0] = two[bits >> 6 & 3];
 			at[1] = two[bits >> 4 & 3];
@@ -718,13 +715,13 @@ static void back_old(unsigned y, uint16_t *to, unsigned first, unsigned end)
 			before = both;
 			two_of(two, both & 15 ? colour[both & 15] : border, both >> 4 ? colour[both >> 4] : border);
 		}
-		eight(to + 8 * column, bits, two);
+		eight(to + 8 * (column - first), bits, two);
 	}
 }
 static void paint_old(unsigned from, unsigned end, unsigned top, int left)
 {
 	for (unsigned y = from; y < end; y++)
-		back_old(y, dot(y - top, -left), (unsigned)left >> 3, 32 - ((unsigned)left >> 3));
+		back_old(y, dot(y - top, 0), left);
 	for (const item_t *t = sprites.item + sprites.n; t-- > sprites.item; ) {
 		const unsigned y = t->y > from ? t->y : from, last = t->end < end ? t->end : end;
 		const uint16_t colour = old_palette()[t->colour];
@@ -733,11 +730,11 @@ static void paint_old(unsigned from, unsigned end, unsigned top, int left)
 			continue;
 		for (unsigned i = y; i < last; i++) {
 			uint32_t m = t->rows >> (i - t->y) & 1 ? dots_of(t, i - t->y + t->row) : 0;
-			uint16_t *to = dot(i - top, t->x - left);
+			uint16_t *to = dot(i - top, 0);
 
-			for (int x = t->x; m; x++, to++, m <<= 1)
+			for (int x = t->x; m; x++, m <<= 1)
 				if (m >> 31 && x >= left && x < 256 - left)
-					*to = colour;
+					to[x - left] = colour;
 		}
 	}
 }
@@ -764,7 +761,7 @@ static __attribute__((noinline)) void paint_lines(unsigned y, unsigned end)
 		const unsigned border = md.vdp.reg[7] & 15;
 
 		for (; y < end; y++)
-			fill(y - top, 0, 256 - 2 * (unsigned)left,
+			fill(y - top, 256 - 2 * (unsigned)left,
 			     md.vdp.reg[0] & 4 ? colours[BORDER | border] : old_palette()[border]);
 		return;
 	}

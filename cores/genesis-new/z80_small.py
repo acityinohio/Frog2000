@@ -345,8 +345,7 @@ def small():
         subu at,v0,at
         bgez at,1f
         sw CLK,@PFM(sp)
-        sb zero,@HALF(ZR)
-        jr ra
+        jr ra                                   # md.vdp.half is 0: a write ends what is known
         li v0,0x1f
         1:
         bnez LW,in_c
@@ -890,8 +889,7 @@ def plan_rest():
         sb v1,1(a2)
         sh zero,@iff1(ZR)
         li WZ,0x38
-        lw PB,@MAP(MP)
-        addiu PC,PB,0x38
+        addiu PC,PB,0x38                        # "plan" looks where that is
         addiu a0,a0,195
         move QV,zero
         b plan

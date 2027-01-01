@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MIT
+#
+# z80_small_mutants.txt: small mistakes in a copy of ../z80_small.py, ../z80_small.h, ../cart.c and ../vdp4.c.
+# z80_small.c has to find each of them.  One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  How to run them:
+# test/z80_small_mutants.sh [WORD].
+# Not here: what z80_mips_mutants.txt has, and mistakes that only cost time, such as a loop that is not found.
+
+# the memory
+try read-of-the-next-piece z80_small.py "s/return 'srl %s,%s,8; andi %s,%s,0xfc;/return 'srl %s,%s,8; andi %s,%s,0xf8;/"
+try word-over-the-end-of-the-work-memory z80_small.py "s/xori a2,%s,0xc000; sltiu at,a2,0x1fff;/xori a2,%s,0xc000; sltiu at,a2,0x2000;/"
+try second-byte-of-a-word-from-the-same-piece z80_small.py '/^        ldw_far:/,/^        jr ra/s/^        addiu a0,a0,1$/        nop/'
+try word-at-ffff-does-not-go-on-at-0 z80_small.py '/^        ldw_far:/,/^        jr ra/s/^        andi a0,a0,0xffff$/        nop/'
+try registers-of-the-mapper-are-plain-memory z80_small.py '/^        wrfar:/,/^        wr_c:/s/^        addiu at,a0,4$/        addiu at,a0,0/'
+try second-half-not-in-the-list-of-the-loop z80_small.py '/^        wrfar:/,/^        wr_c:/s/^        bnez LW,1f$/        b 1f/'
+try list-of-the-loop-one-too-long z80_small.py '/^        log: /,/^        call_far:/s/^        sltiu at,v0,@LOGS$/        li at,1/'
+try word-in-the-list-is-a-byte z80_small.py 's/^        ori v1,v1,0x8000 .*/        nop/'
+try new-pages-not-noticed z80_small.py '/^        wr_any: /,/^        # ---- ports/s/^        sw v0,@END(sp)$/        nop/;/^        wr_any: /,/^        # ---- ports/s/^        sw v0,@BASE(sp)$/        nop/;/^        wr_any: /,/^        # ---- ports/s/^        bnez t0,2f$/        b 2f/'
+try mirrored-pages-go-on z80_small.py '/^        wr_any: /,/^        # ---- ports/s/^        bnez t0,2f$/        b 2f/'
+try write-over-the-end-of-a-list-goes-on z80_small.h 's/a >= 0xc000 \&\& a < 0xfffc/a >= 0xc000/'
+try push-with-the-lower-byte-first z80_small.h '/^static unsigned small_push/,/^}/{s/small_write((a + 1) \& 0xffff, v >> 8 \& 0xff)/small_write(a, v \& 0xff)/;s/return small_write(a, v \& 0xff) | news/return small_write((a + 1) \& 0xffff, v >> 8 \& 0xff) | news/}'
+try work-memory-of-the-cartridge-not-looked-at z80_small.h 's/ \&\& (w < 4 || small.ram == ram)/ /'
+try first-kib-from-the-page z80_small.h 's/^\tsmall.map\[0\] = .*/\t;/'
+try mapper-says-nothing-about-a-mirrored-page z80_small.h '/^static __attribute__((noinline)) int small_look/,/^}/s/return b->mirrored ? 2 : 1;/return 1;/'
+
+# where PC is
+try jump-stays-in-the-piece z80_small.py "s/\.\.\. //;s/goto=lambda r, far: at_piece(r, 'at', 'CODE', 'PB')/goto=lambda r, far: at_piece(r, 'at', 'MAP', 'PB')/"
+try two-pieces-that-do-not-go-on z80_small.h 's/small.map\[k\] == small.map\[k + 1\] \&\& small.map\[k\] == small.map\[k + 2\] ? small.map\[k\] : 0/small.map[k]/'
+try jump-far-without-a-look-at-the-clocks z80_small.py '/^        jfar2:/,/^        2:/s/^        bgez v1,next_n$/        b next_n/'
+try piece-of-time-over-the-end z80_small.py '/^        plan_high: /,/^        plan_int: /s/^        li v0,45$/        li v0,450/'
+try rst-38-at-30 z80_small.py 's/^        addiu PC,PB,0x38  .*/        addiu PC,PB,0x30/'
+
+# LDIR and the others
+try ldir-over-the-end-of-a-kib z80_small.py '/^        ldx:/,/^        # ---- CPI/s/0x3ff  .*bytes behind this one/0x7ff/'
+try ldir-over-the-end-of-the-work-memory z80_small.py '/^        ldx:/,/^        # ---- CPI/s/^        li v1,0xdfff$/        li v1,0xffff/'
+try ldir-one-round-too-many z80_small.py '/^        ldx:/,/^        # ---- CPI/s/^        addiu v1,BC,-1$/        move v1,BC/'
+try ldir-over-the-program z80_small.py '/^        ldx:/,/^        # ---- CPI/s/^        sltiu v1,v1,0xc0$/        li v1,1/'
+try ldir-with-the-clocks-of-a-single-one z80_small.py 's/ROUND=K(21, 2)/ROUND=K(16, 2)/'
+try lddr-goes-up z80_small.py '/^        ldx:/,/^        # ---- CPI/s/^        movn v1,zero,at$/        nop/'
+try ldir-goes-on-over-the-piece-of-time z80_small.py '/^        ldx:/,/^        # ---- CPI/s/^        nor v0,v0,zero .*/        subu v0,zero,v0; addiu v0,v0,21/'
+try ini-before-the-port z80_small.py '/^        inx:/,/^        # ---- OUTI/s/^        clk 5,0$/        clk 4,0/'
+
+# the ports
+try out-by-the-whole-address z80_small.py '/^        port_out: /,/^        out_c:/s/^        andi v1,a0,0xc1$/        andi v1,a0,0xff/;/^        port_out: /,/^        out_c:/s/^        addiu v1,v1,-0x80$/        addiu v1,v1,-0xbf/'
+try byte-after-a-line-is-due z80_small.py '/^        port_out: /,/^        out_c:/s/^        bgez at,out_c$/        nop/'
+try colour-into-the-video-memory z80_small.py '/^        port_out: /,/^        out_c:/s/^        beqz v1,out_c .*/        nop/'
+try byte-while-lines-wait z80_small.py '/^        port_out: /,/^        out_c:/s/^        bne at,v1,out_c$/        nop/'
+try byte-in-the-list-of-sprites z80_small.py '/^        port_out: /,/^        out_c:/s/^        bnez v1,out_c$/        nop/'
+try byte-leaves-the-old-pattern z80_small.py '/^        port_out: /,/^        out_c:/s/^        sb zero,@PART(t1)$/        nop/'
+try byte-leaves-the-half-command z80_small.py '/^        port_out: /,/^        out_c:/s/^        sb zero,@HALF(ZR)$/        nop/'
+try byte-is-not-the-one-ahead z80_small.py '/^        port_out: /,/^        out_c:/s/^        sh a1,@AHEAD(ZR)$/        nop/'
+try byte-at-3fff-goes-on-at-4000 z80_small.py '/^        port_out: /,/^        out_c:/s/^        andi a2,a2,0x3fff$/        nop/'
+try new-interrupt-not-noticed z80_small.py '/^        out_c:/,/^        port_in: /s/^        beqz v0,2f$/        b 2f/'
+try register-0-not-noticed z80_small.h 's/(command \& 15) > 1)/(command \& 15) != 1)/'
+try register-1-not-noticed z80_small.h 's/(command \& 15) > 1)/(command \& 15) > 0)/'
+try status-known-for-ever z80_small.h 's/^\t\tsmall.known = md.clock;/\t\t;/'
+try status-known-behind-an-odd-instruction z80_small.h '/^static __attribute__((noinline)) void small_odd/,/^}/s/^\tsmall.known = md.clock;/\tsmall.known += 1000;/'
+try status-leaves-the-interrupt z80_small.h '/^static unsigned small_in/,/^}/s/^\t\tmd.z80_int = 0;/\t\t;/'
+try line-counter-one-line-long z80_small.h 's/small.line = md.vdp.line_at + MCLK_LINE;/small.line = md.clock + MCLK_LINE;/'
+try line-is-due-later z80_small.h 's/^\t\t\tsmall.draws = vdp4_draws();/\t\t\tsmall.draws = vdp4_draws() + 400;/'
+try in-c-without-flags z80_small.py '/^        inr: /,/^        outr: /s/^        or F,F,at$/        nop/'
+
+# OTIR and rows of OUTI
+try row-of-outi-is-any-other z80_small.py '/^        stream:/,/^        again_out:/s/^        xori t0,t0,0xa3$/        nop/;/^        stream:/,/^        again_out:/s/^        or at,at,t0$/        nop/'
+try row-of-outi-one-too-long z80_small.py "s/^        srl t2,t2,1\$/        srl t2,t2,1; addiu t2,t2,1/"
+try otir-one-too-many z80_small.py '/^        again_out:/,/^        3:/s/^        addiu v1,BC,-256$/        move v1,BC/'
+try otir-after-a-line-is-due z80_small.py '/^        stream:/,/^        again_out:/s/^        movn t2,v1,at$/        nop/'
+try otir-with-the-time-of-outi z80_small.py '/^        stream:/,/^        again_out:/s/^        li v1,@AGAIN$/        li v1,@IN_A_ROW/'
+try otir-over-3fff z80_small.py '/^        3:/,/^        4:/s/^        li v1,0x4000$/        li v1,0x8000/'
+try otir-over-the-end-of-a-kib z80_small.py '/^        3:/,/^        4:/s/^        andi v1,v1,0x3ff  .*/        andi v1,v1,0xfff/'
+try otir-into-the-list-of-sprites z80_small.py '/^        7:  /,/^        8:/s/^        bnez v1,8f$/        nop/'
+try otir-leaves-the-old-pattern z80_small.py '/^        7:  /,/^        8:/s/^        sb zero,@PART(at)$/        nop/'
+try otir-the-byte-ahead-is-the-first z80_small.py '/^        8:/,/^def small_jumps/s/^        lbu v0,-1(t0)$/        lbu v0,0(t0)/'
+try otir-leaves-b z80_small.py '/^        8:/,/^def small_jumps/s/^        subu BC,BC,at$/        nop/'
+try outi-with-the-clocks-of-otir z80_small.py 's/ROUND16=K(16, 2)/ROUND16=K(21, 2)/'
+
+# interrupts and HALT
+try interrupt-one-instruction-early z80_small.py '/^        plan_int: /,/^        interrupt: /s/^        bne T,t0,interrupt$/        b interrupt/'
+try interrupt-in-mode-2-too z80_small.py '/^        interrupt: /,/^KNOWN/s/^        sltiu at,at,2$/        li at,1/'
+try interrupt-leaves-iff z80_small.py 's/^        sh zero,@iff1(ZR)$/        sb zero,@iff1(ZR)/'
+try interrupt-of-7-clocks z80_small.py 's/^        addiu a0,a0,195$/        addiu a0,a0,105/'
+try interrupt-with-the-stack-anywhere z80_small.py '/^        interrupt: /,/^KNOWN/s/^        sltiu at,a2,0x1fff$/        li at,1/'
+try retn-does-not-look z80_small.py '/^        retn:/,/^        jfar:/s/^        beqz at,jump$/        b jump/'
+try ei-while-a-loop-is-looked-for z80_small.py '/^        plan_look: /,/^def plan_rest/s/^        bnez at,plan3$/        nop/'
+try halt-one-step-too-long z80_small.h 's/until - md.clock + 4 \* MCLK_Z80 - 1/until - md.clock + 4 * MCLK_Z80/'
+try halt-without-r z80_small.h '/^static void small_sleep/,/^}/s/((md.z80.r + n) \& 0x7f)/(md.z80.r \& 0x7f)/'
+try halt-while-an-interrupt-waits z80_small.h 's/ || (md.z80.iff1 \&\& md.z80_int))/)/'

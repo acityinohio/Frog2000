@@ -269,11 +269,10 @@ int vdp4_interrupt(void);
 void vdp4_latch(void);				/* the H counter is held (light gun, port 3F) */
 void vdp4_loaded(void);
 /* For a fast version, behind vdp4_to(md.clock): the next clock at which the Z80 can notice something without asking, an
- * interrupt that is allowed or the end of the picture.  Nobody has to call vdp4_to() before, as long as registers 0, 1
- * and 10 stay: vdp4_read() and vdp4_write() do it themselves */
+ * interrupt that is allowed or the end of the picture.  Nobody has to call vdp4_to() before, as long as registers 0 and
+ * 1 stay: vdp4_read() and vdp4_write() do it themselves */
 uint32_t vdp4_stop(void);
-/* behind vdp4_read(1): until this clock another one reads 1F, and does nothing but set md.vdp.half to 0, if nobody
- * writes */
+/* behind vdp4_read(1): until this clock another one reads 1F, and does nothing, if nobody writes */
 uint32_t vdp4_quiet(void);
 /* also behind vdp4_to(md.clock): the clock at which the next line is drawn.  Before it somebody else can write a byte to
  * the video memory as vdp4_write() does, if it says so as painter4_vram() does */

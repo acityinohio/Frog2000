@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: MIT
+#
+# painter4_mutants.txt: small mistakes in a copy of ../painter4.c, ../painter4_mips.S, ../vdp4.c and ../md.h.  painter4.c
+# here has to find each of them: painter4_mutants.sh does it.
+# One a line, try NAME FILE SED-COMMAND, as in painter_mutants.txt.  A command that changes nothing is a fault of the list.
+# Not here: mistakes that only cost time, such as lines that are painted earlier than they have to be.
+
+# what waits, and who says it
+try register-before-the-lines-are-painted painter4.c '/^void painter4_register/,/^}/s/^\tpainter4_finish();/\t;/'
+try register-5-moves-nothing painter4.c 's/^\tstatic const uint8_t moves\[11\] = { 0x0c, 0x13, 0, 0, 0, 0x7f, 0x07 };/\tstatic const uint8_t moves[11] = { 0x0c, 0x13, 0, 0, 0, 0, 0x07 };/'
+try early-clock-moves-nothing painter4.c 's/^\tstatic const uint8_t moves\[11\] = { 0x0c,/\tstatic const uint8_t moves[11] = { 0x04,/'
+try register-2-bit-0-does-not-count painter4.c 's/counts\[11\] = { 0xee, 0x5b, 0xff,/counts[11] = { 0xee, 0x5b, 0xfe,/'
+try column-0-switch-does-not-count painter4.c 's/counts\[11\] = { 0xee,/counts[11] = { 0xce,/'
+try vram-before-the-lines-are-painted painter4.c '/^void painter4_vram_waits/,/^}/s/^\tpainter4_finish();/\t;/'
+try sprites-stay-when-their-list-changes painter4.c '/^void painter4_vram_waits/,/^}/s/^\t\tforget();/\t\t;/'
+try pattern-stays-as-it-was md.h '/^static inline void painter4_vram(/,/^}/s/^\tpainter4_due.part\[at >> 5\] = 0;/\tpainter4_due.part[at >> 5] \&= (uint8_t)~MADE;/'
+try mark-of-the-list-not-looked-at md.h 's/ || painter4_due.part\[at >> 5\] & SEEN)/)/'
+try scroll-of-the-line-before md.h 's/painter4_due.scroll\[y\] = md.vdp.scroll_x;/painter4_due.scroll[y] = painter4_due.scroll[y ? y - 1 : 0];/'
+try state-keeps-the-patterns painter4.c '/^void painter4_loaded/,/^}/s/^\tmemset(part, 0, sizeof(part));/\t;/'
+try state-keeps-the-sprites painter4.c '/^void painter4_loaded/,/^}/s/sprites.valid = sprites.marks = 0;/;/'
+try state-keeps-the-colours painter4.c '/^void painter4_loaded/,/^}/s/^\tnew_colours = ~0u;/\t;/'
+try status-before-the-flags vdp4.c '/^static uint8_t status/,/^}/s/^\tPICTURE(painter4_flags());/\t;/'
+try end-of-the-picture-before-the-flags vdp4.c '/^static void start_line/,/^}/s/^\t\tPICTURE(painter4_flags());.*/\t\t;/'
+
+# colours
+try colour-in-the-middle-for-all-lines painter4.c '/^static __attribute__((noinline)) void paint(void)/,/^}/s/? later\[k\].y : TO;/? FROM_LINE : TO;/'
+try full-list-of-colours-loses-one painter4.c '/^void painter4_colour/,/^}/s/^\t\tpainter4_finish();/\t\tlaters--;/'
+try colours-of-unseen-lines-lost painter4.c '/^void painter4_begin/,/^}/s/^\t\tpaint();/\t\tlaters = 0;/'
+try border-colour-of-the-first-half painter4.c '/^static uint32_t back4/,/^}/s/colours\[BORDER | /colours[/'
+try one-of-the-pairs-stays painter4.c '/^static void take_colour(/,/^}/s/k < 16; k++/k < 15; k++/'
+
+# the background
+try strip-goes-on-over-another-scroll painter4.c '/^static uint32_t back4/,/^}/s/ && scroll_at(y + n) == scroll; n++/; n++/'
+try strip-goes-on-into-the-next-row painter4.c '/^static uint32_t back4/,/^}/s/n < 8 - row && /n < 8 \&\& /'
+try columns-that-stand-still-scroll painter4.c 's/^\t\tany |= back4(from, end, 24, 32, 1, top, left);/\t\tany |= back4(from, end, 24, 32, 0, top, left);/'
+try first-16-lines-always-scroll painter4.c 's/return md.vdp.reg\[0\] & 0x40 && y < 16 ? 0/return md.vdp.reg[0] \& 0x40 \&\& y < 15 ? 0/'
+try tall-picture-with-224-lines-of-cells painter4.c 's/r = tall ? r & 255 : r % 224;/r %= 224;/'
+try mirrored-pattern-from-the-other painter4.c '/^static inline const uint32_t \*rows_of/,/^}/s/id & TURNED ? MADE_TURNED : MADE/MADE/'
+try game-gear-one-column-too-few painter4.c '/^static uint32_t back4/,/^}/s/r = ((207 - fine) >> 3) + 1;/r = (207 - fine) >> 3;/'
+try part-of-a-row-one-cell-too-long painter4.c '/^static void part_of_row/,/^}/s/whole.first\[a + 1 - whole.run\] - cell/whole.first[a + 1 - whole.run] - cell + (cell > 20)/'
+try part-of-a-row-spoils-the-row painter4.c '/^static void part_of_row/,/^}/s/^\ta->bytes = first;/\t;/'
+try row-is-kept-over-a-change painter4.c '/^static __attribute__((noinline)) void paint(void)/,/^}/s/^\twhole.names = NULL;/\t;/'
+try priority-of-a-row-not-shifted painter4.c 's/above = whole.high << shift | (shift ? whole.high >> (32 - shift) : 0);/above = whole.high;/'
+try priority-of-the-columns-at-the-right-lost painter4.c 's/high\[i\] = first ? high\[i\] | above : above;/high[i] = above;/'
+
+# sprites
+try priority-hides-only-in-the-first-column painter4.c '/^static uint32_t hidden/,/^}/s/k <= c + 1; k++/k <= c; k++/'
+try priority-with-the-row-of-the-wrong-column painter4.c '/^static uint32_t hidden/,/^}/s/reg\[0\] & 0x80 && k >= 24/reg[0] \& 0x80 \&\& c >= 24/'
+try sprites-from-the-first-to-the-last painter4.c '/^static void sprites4/,/^}/s/for (const item_t \*t = sprites.item + sprites.n; t-- > sprites.item; )/for (const item_t *t = sprites.item; t < sprites.item + sprites.n; t++)/'
+try rows-that-are-not-seen-are-painted painter4.c '/^static void sprites4/,/^}/s/ && !(~t->rows & ~(~0u << 1 << (t->end - t->y - 1)))) {/) {/'
+try half-beside-the-picture painter4.c 's/^\tfor (unsigned half = t->x + 8 <= left; half < 2; half++) {/\tfor (unsigned half = 0; half < 2; half++) {/'
+try sprite-from-above-with-its-first-row painter4.c '/^static inline void place/,/^}/s/end - 256, 256 - top, limit/end - 256, 0, limit/'
+try ninth-sprite-only-on-its-first-line painter4.c '/^static inline void add/,/^}/s/^\t\t} else if (!sprites.flags\[y\]) {/\t\t} else if (!sprites.flags[y] \&\& y == from) {/'
+try line-of-the-list-ends-it-with-224-lines painter4.c 's/if (top == 0xd1 && sprites.lines == 192)/if (top == 0xd1)/'
+try height-can-not-become-another painter4.c '/^static inline void look_at_sprites/,/^}/s/ || sprites.lines != md.vdp.lines)/)/'
+
+# those that touch
+try touch-outside-the-picture painter4.c '/^static __attribute__((noinline)) void touch/,/^}/s/^\t\t\tinside >>= -b->x;/\t\t\t;/'
+try touch-right-of-the-picture painter4.c '/^static __attribute__((noinline)) void touch/,/^}/s/^\t\t\tinside &= ~0u << (b->x - (256 - 32));/\t\t\t;/'
+try touch-of-a-hidden-sprite painter4.c '/^static __attribute__((noinline)) void touch/,/^}/s/a->rows >> (y - a->y) & b->rows >> (y - b->y) & 1 &&/1 \&\&/'
+try touch-with-old-patterns painter4.c '/^static __attribute__((noinline)) void touch/,/^}/s/^\t\tpart\[first\] |= SEEN;/\t\t;/'
+try touch-with-old-patterns-of-tall-ones painter4.c '/^static __attribute__((noinline)) void touch/,/^}/s/^\t\tpart\[(first + 1) & 511\] |= SEEN;.*/\t\t;/'
+try touch-only-in-the-same-eight-dots painter4.c '/^static __attribute__((noinline)) void meetings/,/^}/s/t->x + 39 + w/t->x + 40/'
+try touch-only-in-the-first-eight-lines painter4.c '/^static __attribute__((noinline)) void meetings/,/^}/s/i <= (behind - 1) >> 3; i++/i <= first >> 3; i++/'
+try lines-asked-in-advance-are-not-done painter4.c '/^static __attribute__((noinline)) void meetings/,/^}/s/^\tsprites.met_to = (uint8_t)end;/\tsprites.met_to = (uint8_t)(end + 1);/'
+try flag-of-the-line-under-way-at-once painter4.c '/^void painter4_flags_to/,/^}/s/if (y == v->line) {/if (0) {/'
+try fifth-sprite-over-the-one-before painter4.c '/^void painter4_flags_to/,/^}/s/if (!v->vint && !v->over)/if (!v->vint)/'
+
+# the old modes
+try old-half-16-rows-on-lost painter4.c '/^static uint32_t dots_of/,/^}/s/^\t\tif (md.vdp.reg\[1\] & 2)/\t\tif (0)/'
+try old-colours-kept-from-the-cell-before painter4.c '/^static void back_old/,/^}/s/^\t\tif (both != before) {/\t\tif (before == 256) {/'
+try old-border-colour-in-the-cells painter4.c '/^static void back_old/,/^}/s/two_of(two, both & 15 ? colour\[both & 15\] : border,/two_of(two, colour[both \& 15],/'
+try text-on-the-game-gear-from-column-6 painter4.c 's/for (unsigned n = first ? 7 : 0;/for (unsigned n = first ? 8 : 0;/'
+try old-sprite-under-the-left-edge painter4.c '/^static void paint_old/,/^}/s/x >= left && x < 256 - left/x >= left + 1 \&\& x < 256 - left/'
+
+# what vdp4.c promises
+try stop-without-the-line-interrupt vdp4.c '/^uint32_t vdp4_stop/,/^}/s/if (v->reg\[0\] & 0x10 && lines_to_hint() < n)/if (0)/'
+try stop-one-line-late vdp4.c '/^uint32_t vdp4_stop/,/^}/s/n = v->lines + 1u - v->line;/n = v->lines + 2u - v->line;/'
+try stop-over-the-end-of-the-picture vdp4.c '/^uint32_t vdp4_stop/,/^}/s/return md_past(stop, edge) ? edge : stop;/return stop;/'
+try request-one-line-late vdp4.c '/^static unsigned lines_to_hint/,/^}/s/n = 1u + md.vdp.lines_left;/n = 2u + md.vdp.lines_left;/'
+try quiet-over-the-sprites vdp4.c '/^uint32_t vdp4_quiet/,/^}/s/PICTURE(y = painter4_next(next));/y = v->lines;/'
+try quiet-over-the-line-under-way vdp4.c '/^uint32_t vdp4_quiet/,/^}/s/^\tif (v->flags)/\tif (0)/'
+try next-flag-only-of-those-that-touch painter4.c '/^unsigned painter4_next/,/^}/s/!sprites.flags\[y\])/!(sprites.flags[y] \& 0x20))/'
+try draws-one-line-late vdp4.c '/^uint32_t vdp4_draws/,/^}/s/(v->line + 1u < v->lines ? 1 :/(v->line + 1u < v->lines ? 2 :/'
+try draws-the-last-line-once-more vdp4.c '/^uint32_t vdp4_draws/,/^}/s/v->line + 1u < v->lines/v->line < v->lines/'
+
+# the assembly
+try cells-upside-down-start-at-the-top painter4_mips.S 's/^\txor\tv0, v0, t8.*/\taddu\tv0, v0, t8/'
+try cells-first-row-not-skipped painter4_mips.S 's/^\tsrl\tt8, a3, 8/\tli\tt8, 0/'
+try cells-odd-dot-as-an-even-one painter4_mips.S 's/^\tandi\tt0, a0, 2$/\tli\tt0, 0/'
+try cells-odd-third-pair-one-dot-off painter4_mips.S 's/^\tswl\tt2, 11(t9)/\tswl\tt2, 10(t9)/'
+try cells-last-pair-not-stored painter4_mips.S 's/^\tsw\tt3, -4(t9)/\tnop/'
+try sprite-hole-is-black painter4_mips.S 's/^\tbeqz\t\\dot, 1f/\tnop/'
+try sprite-dot-5-in-place-4 painter4_mips.S 's/^\tone\tt1 t0 0x0f00 srl 2 10/\tone\tt1 t0 0x0f00 srl 2 8/'
+try sprite-empty-row-ends-it painter4_mips.S 's/^\tbeqz\tv0, 9f/\tbeqz\tv0, 8f/;s/^\tjr\tra$/8:\tjr\tra/'

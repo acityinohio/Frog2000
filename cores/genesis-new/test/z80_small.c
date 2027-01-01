@@ -13,6 +13,7 @@
  *   ends or begins, on every board, for one to some instructions
  * - blocks: LDIR, OTIR, CPIR, INIR and their kind in full length, and rows of them
  * - looks: a waiting loop, and somewhere in it something comes
+ * - corners: what these and the next ones seldom bring together
  * - programs: random ones, with waiting loops, ports, bank switches, interrupts, for up to a picture at a time.  Between
  *   two turns the test changes what the chips know
  * - lists: those of SingleStepTests/z80 as z80.py converts them (z80.c compares z80.h with them).  They have 64 KiB of
@@ -871,6 +872,100 @@ static void programs(unsigned rounds)
 	}
 }
 
+/* ---------------------------------------------------------------- corners: what chance seldom brings together */
+
+static void upper_half(void)			/* a loop that counts in the upper byte of a word: it is not waiting */
+{
+	const unsigned loop = at, push = below(2);
+
+	put(0x2a), put2(0xd000), put(0x24);		/* LD HL,(D000); INC H */
+	if (push)
+		put(0x31), put2(0xd002), put(0xe5);	/* LD SP,D002; PUSH HL */
+	else
+		put(0x22), put2(0xd000);		/* LD (D000),HL */
+	put(0xaf), put(0x67), put(0x6f);		/* XOR A; LD H,A; LD L,A */
+	put(0x18), put(loop - (at + 1));
+	small.next = md.clock;
+	for (unsigned n = 0; n < 3; n++)
+		slice(21000 + below(200000));
+}
+static void ldir_up_to_an_interrupt(void)	/* or to the end of the picture: how many rounds are done? */
+{
+	uint32_t stop;
+
+	put(0xed), put(0xb0);
+	md.vdp.reg[0] = 0x14;
+	md.vdp.lines_left = (uint8_t)below(3);
+	md.vdp.hint = md.vdp.vint = 0;
+	md.z80.iff1 = md.z80.iff2 = 1;
+	md.z80.hl = (uint16_t)(below(0xb0) * 256 + below(256));
+	md.z80.de = (uint16_t)(0xd000 + below(0x100));
+	md.z80.bc = (uint16_t)(300 + below(600));
+	vdp4_to(md.clock);
+	stop = vdp4_stop() - MCLK_Z80 * (60 + below(340));
+	if (md_past(stop, md.clock))
+		md.clock = stop;
+	slice(9000);
+}
+static void sprites_come(void)			/* the status says nothing for a long time, but then sprites are written */
+{
+	vdp_t *v = &md.vdp;
+	unsigned loop;
+
+	v->lines = 192;
+	v->line = (uint16_t)below(150);
+	v->event = AT_START;
+	v->next = v->line_at + MCLK_LINE;
+	v->hint = v->vint = v->hit = v->over = v->flags = v->half = 0;
+	v->lines_left = 200;
+	v->reg[0] = 4, v->reg[1] = 0x40;
+	painter4_begin(v->line + 1u);
+	for (unsigned i = 0; i < 64; i++)
+		((uint8_t *)md.vram)[TABLE + i] = 0xff;
+	md.z80.iff1 = 0;
+	put(0x21), put2(0xd100), put(0x06), put(200);		/* LD HL,D100; LD B,200 */
+	put(0xdb), put(0xbf), put(0xdb), put(0xbf);		/* the status, twice */
+	put(0x3e), put((v->line + 2 + below(20)) & 63), put(0xd3), put(0xbf);
+	put(0x3e), put(0x7f), put(0xd3), put(0xbf);
+	put(0x3e), put(below(10)), put(0xd3), put(0xbe);
+	loop = at;
+	put(0xdb), put(0xbf), put(0x77), put(0x2c);		/* the status, LD (HL),A; INC L; DJNZ */
+	put(0x10), put(loop - (at + 1));
+	put(0x18), put(0xfe);
+	slice(120000);
+}
+static void row_with_others(void)		/* OUTI, and in between something that looks like one */
+{
+	for (unsigned i = 3 + below(40); i--;) {
+		put(one_in(12) ? 0xcb : 0xed);
+		put(one_in(6) ? (one_in(2) ? 0xab : 0x41 + 8 * below(8)) : 0xa3);
+	}
+	md.z80.b = (uint8_t)rnd(), md.z80.c = 0xbe;
+	md.z80.hl = (uint16_t)below(0xbf00);
+	md.z80.iff1 = md.vdp.half = 0;
+	md.vdp.code = 1;
+	slice(1 + below(20000));
+}
+static void corners(unsigned rounds)
+{
+	static void (*const what[])(void) = { upper_half, ldir_up_to_an_interrupt, sprites_come, row_with_others };
+
+	for (unsigned r = 0; r < rounds; r++) {
+		snprintf(doing, sizeof doing, "corner %u (seed %u)", r & 3, (unsigned)seed);
+		if (one_in(4))
+			machine();
+		handler();
+		registers();
+		chip();
+		at = one_in(2) ? 0xc800 + below(0x400) : 0x100 + below(0xb000);
+		md.z80.pc = (uint16_t)at;
+		md.z80.sp = 0xdf80;
+		md.z80.halted = md.z80.nmi = md.z80.prefix = 0;
+		md.z80.im = 1;
+		what[r & 3]();
+	}
+}
+
 /* ---------------------------------------------------------------- the lists */
 
 /* registers in the order of REG in z80.py */
@@ -967,21 +1062,22 @@ static void list(const char *file)
 #ifdef COUNT
 extern uint32_t z80_small_counts[];
 extern const char z80_small_count_names[];
+static unsigned missed;			/* so many places */
 static void counted(void)
 {
 	const char *s = z80_small_count_names;
-	unsigned n = 0, none = 0;
+	unsigned n = 0;
 
 	for (; *s; s += strlen(s) + 1, n++) {
 		if (getenv("SHOW"))
 			printf("%10u %s\n", (unsigned)z80_small_counts[n], s);
 		if (!z80_small_counts[n])
-			printf("NOT REACHED: %s\n", s), none++;
+			printf("NOT REACHED: %s\n", s), missed++;
 	}
-	printf("%u places in the assembly, %u not reached\n", n, none);
-	wrong += none;
+	printf("%u places in the assembly, %u not reached\n", n, missed);
 }
 #else
+static const unsigned missed;
 static void counted(void) {}
 #endif
 
@@ -1013,6 +1109,10 @@ int main(int n, char **arg)
 		printf("looks: %lu slices, %lu wrong so far\n", slices - s, wrong);
 		s = slices;
 		if (wrong < 8)
+			corners(rounds * 100);
+		printf("corners: %lu slices, %lu wrong so far\n", slices - s, wrong);
+		s = slices;
+		if (wrong < 8)
 			programs(rounds * 50);
 		printf("programs: %lu slices, %lu wrong so far\n", slices - s, wrong);
 		if (!wrong)
@@ -1027,6 +1127,7 @@ int main(int n, char **arg)
 			list(arg[i]);
 		printf("lists: %lu cases, %lu of them compared with the list itself, %lu wrong\n", listed, listed_itself, wrong);
 	}
-	printf("%s: %lu slices, %lu steps, %lu turns\n", wrong ? "WRONG" : "nothing wrong", slices, steps, turns);
-	return wrong != 0;
+	printf("%s: %lu slices, %lu steps, %lu turns\n", wrong ? "WRONG" : missed ? "too short a test" : "nothing wrong",
+	       slices, steps, turns);
+	return wrong || missed;
 }

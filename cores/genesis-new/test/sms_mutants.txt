@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 #
 # sms_mutants.txt: small mistakes in copies of ../sms.c, ../vdp4.c and ../picture4.c.  sms.c has to find each of them: it
-# must return 1 with it.  One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  A command that changes nothing
+# must return 1 with it, with painter4.c or with picture4.c.  Those in painter4.c are in painter4_mutants.txt.  One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  A command that changes nothing
 # is a fault of the list.
 
 # the ports of the picture chip
@@ -18,7 +18,7 @@ try registers-up-to-15 vdp4.c 's/(v & 15) <= 10/(v \& 15) <= 15/'
 try registers-with-bits-5-and-4 vdp4.c 's/code == REGISTER && (v & 15) <= 10/code == REGISTER \&\& (v \& 63) <= 10/'
 try game-gear-colour-at-once vdp4.c '/^static void data/,/^}/{s/^\t\tmd.vdp.latch = v;/\t\t{ md.vdp.latch = v; md.vdp.cram[at >> 1 \& 31] = v; }/}'
 try game-gear-bytes-swapped vdp4.c 's/else if (at & 1)/else if (!(at \& 1))/'
-try colour-address-of-6-bits vdp4.c 's/cram\[at & 31\]/cram[at \& 63]/'
+try colour-address-of-6-bits vdp4.c 's/colour(at & 31, v & 0x3f)/colour(at \& 63, v \& 0x3f)/'
 
 # counters
 try jump-one-line-late-60 vdp4.c 's/0xda/0xdb/'
@@ -115,10 +115,3 @@ try pause-again-and-again sms.c 's/if (pause && !md.pause)/if (pause)/'
 try pause-on-the-game-gear sms.c 's/cart.machine == MASTER_SYSTEM && md.pressed/md.pressed/'
 try c000-empty sms.c 's/= md.zram\[0\] = CART_RUNS/= CART_RUNS/'
 try reset-loses-the-battery sms.c 's/offsetof(md_t, sram)/sizeof(md)/'
-
-# the colours of the screen, kept from line to line (FAST_PICTURE)
-try kept-colours-of-another-machine picture4.c 's/ \&\& of.machine == cart.machine / /'
-try kept-colours-of-another-mode picture4.c 's/if (of.mode == mode4 \&\& /if (of.mode != 0xff \&\& /'
-try kept-colours-half-looked-at picture4.c 's/!memcmp(of.cram, md.vdp.cram, sizeof(of.cram))/!memcmp(of.cram, md.vdp.cram, 32)/'
-try kept-colours-for-ever picture4.c 's/ \&\& !memcmp(of.cram, md.vdp.cram, sizeof(of.cram))//'
-try kept-colours-red-is-blue picture4.c 's/md_rgb\[0\]\[c \& 15\] + md_rgb\[1\]\[c >> 4 \& 15\] + md_rgb\[2\]\[c >> 8 \& 15\]/md_rgb[0][c >> 8 \& 15] + md_rgb[1][c >> 4 \& 15] + md_rgb[2][c \& 15]/'

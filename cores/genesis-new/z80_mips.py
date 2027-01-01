@@ -51,8 +51,8 @@ z80_mips(clock) runs the Z80 up to a clock.  How it works:
 
 COUNT=1 in the environment is for the test: then the code counts how often the Z80 came to each of its labels.
 
-A second set of memory rules (Master System: program in pages, ports, other clocks) would replace genesis(), the
-comparisons with 0x2000, LIMIT and LW, and the 15 master clocks of a clock where BASE is used.
+The Master System and the Game Gear have another memory, ports and other clocks: z80_small.py takes this file and puts its
+own in place of genesis(), of the numbers, and of what MACROS says about an address.
 """
 import os
 import re

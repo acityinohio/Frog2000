@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  *
- * sms.c: checks ../sms.c, ../vdp4.c and ../picture4.c, the Master System and the Game Gear around their Z80.  Cartridge
+ * sms.c: checks ../sms.c, ../vdp4.c and ../painter4.c, the Master System and the Game Gear around their Z80.  Cartridge
  * and sound are small stand-ins that write down what they are asked.  The rules of ports, counters, interrupts and
  * status are tried one by one; lines of the picture with random memory and registers are compared with a second
  * formulation that knows no lines and no characters, only "what is at dot x, y".
@@ -8,7 +8,7 @@
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -o sms sms.c && ./sms
  *
- * It takes them as they are with FAST_PICTURE, or with -DSIMPLE_PICTURE as they are without.
+ * With -DSIMPLE_PICTURE it takes ../picture4.c and the others as they are without FAST_PICTURE.
  *
  * Written from: ../facts/sms.md; the number of the fact stands with each check.  "own" is what the heads of the three
  * files decided by themselves: such a check only keeps it as it is.
@@ -22,7 +22,11 @@
 #endif
 #include "../sms.c"
 #include "../vdp4.c"
+#ifdef SIMPLE_PICTURE
 #include "../picture4.c"
+#else
+#include "../painter4.c"
+#endif
 
 /* ---- stand-ins ---- */
 md_t md;
@@ -88,6 +92,18 @@ static uint32_t any(void)
 }
 static unsigned chance(unsigned n) { return (any() >> 8) % n; }	/* 0 to n - 1; always the same row */
 static uint8_t *video(void) { return (uint8_t *)md.vram; }
+/* The painter paints, and looks at the sprites, when it is asked to, and what this test writes into md itself is news to
+ * it */
+static void look(void) { PICTURE(painter4_finish()); }
+static void news(void) { PICTURE(painter4_loaded()); }
+static void line(unsigned y)
+{
+	news();
+	md.vdp.line = (uint16_t)y;
+	md.vdp.flags = 0;			/* as at the start of a line */
+	picture4_line(y);
+	look();
+}
 
 static void power(unsigned machine, unsigned pal, unsigned overseas)
 {
@@ -717,12 +733,14 @@ static void crowd(unsigned n, unsigned together)
 		v[0x3f80 + 2 * i] = (uint8_t)(together ? 80 : 10 * i);
 		v[0x3f81 + 2 * i] = 0;
 	}
+	news();
 }
 static void sprite_flags(void)
 {
 	power(MASTER_SYSTEM, 0, 1);
 	crowd(9, 0);
 	go(at(0, 51) - 1);
+	look();
 	check("nothing in the status while line 50 is on its way (6.20)", md.vdp.over | md.vdp.hit, 0);
 	md.clock = at(0, 51);
 	check("a ninth sprite (6.4)", vdp4_read(1), 0x5f);
@@ -745,6 +763,7 @@ static void sprite_flags(void)
 	go(at(3, 40));
 	(void)vdp4_read(1);
 	go(at(3, 51) - 1);
+	look();
 	check("touching is not in the status yet (6.20)", md.vdp.hit, 0);
 	go(at(3, 51));
 	check("two sprites touch (6.4)", vdp4_read(1), 0x3f);
@@ -768,6 +787,7 @@ static void sprite_flags(void)
 		crowd(9, 1);
 		memset(video() + 4, 0, 28);		/* only their first line has dots */
 		memset(video() + 0x3f00, (int)y, 9);
+		news();
 		go(at(0, 192));
 		check("flags of line 191", vdp4_read(1), y == 190 ? 0x7f : 0x1f);
 		go(at(0, 200));
@@ -781,11 +801,14 @@ static void sprite_flags(void)
 	set(6, 7);
 	for (unsigned i = 0; i < 32; i++)
 		video()[4 * i] = i % 3 == 1 ? 9 : 100;		/* sprites 1, 4, 7, 10, 13 on line 10 */
+	news();
 	go(at(0, 11));
 	check("the fifth sprite and its number (9.9)", vdp4_read(1), 0x40 | 13);
 	for (unsigned i = 1; i < 32; i++)
 		video()[4 * i] = i % 6 == 2 ? 20 : i % 6 == 1 ? 40 : 100;	/* 26 on line 21, 25 on line 41 */
+	news();
 	go(at(1, 22));
+	look();
 	check("only the first number until the status is read (own)", md.vdp.over, 0x40 | 26);
 	go(at(1, 0xc1));
 	check("with F (6.4)", vdp4_read(1), 0xc0 | 26);
@@ -800,21 +823,26 @@ static void left_edge_of_a_line(void)
 {
 	power(MASTER_SYSTEM, 0, 1);
 	md.vdp.cram[16] = 0x3f;
+	news();
 	md_picture[0][0] = 7;
 	go(239);
+	look();
 	check("the first line of all is not there yet", md_picture[0][0], 7);
 	go(240);
+	look();
 	check("and now it is", md_picture[0][0], 0xfff);
 	power(GAME_GEAR, 0, 1);
 	set(0, 0x06);
 	for (unsigned i = 16; i < 32; i++)
 		md.vdp.cram[i] = (uint16_t)i;
+	news();
 	set(7, 1);
 	go(at(0, 30) + 239);
 	set(7, 2);
 	go(at(0, 31) + 240);
 	set(7, 3);
 	go(at(0, 190));
+	look();
 	/* lines 29 to 32 of the picture are 5 to 8 of the screen */
 	check("dot 0 is 24 dots behind the start of the line (6.23)", md_picture[5][0] << 8 | md_picture[6][0], 0x1112);
 	check("what comes at dot 0 is too late", md_picture[7][0] << 8 | md_picture[8][0], 0x1213);
@@ -833,11 +861,13 @@ static void left_edge_of_a_line(void)
 		video()[0x3800 + i] = (i & 63) != 12;	/* empty is character 0, in column 6 */
 	for (unsigned y = 0; y < 8; y++)
 		video()[32 + 4 * y] = 0xff;
+	news();
 	go(at(0, 40) - 1);
 	set(8, 8);
 	go(at(0, 41));
 	set(8, 16);
 	go(at(0, 43));
+	look();
 	check("line 39: not yet", md_picture[15][0] << 8 | md_picture[15][8], 0x007);
 	check("line 40: one column to the right", md_picture[16][0] << 8 | md_picture[16][8], 0x700);
 	check("line 41: written one moment too late", md_picture[17][0] << 8 | md_picture[17][8], 0x700);
@@ -1028,6 +1058,7 @@ static void same(unsigned machine)
 		seed = 77;
 		power(machine, 0, 1);
 		noise(90);
+		news();
 		md_blind = way == 1;
 		start_seed = seed;
 		seen[way] = 0;
@@ -1053,6 +1084,7 @@ static void same(unsigned machine)
 			else if (what < 12)
 				control(chance(256), chance(256));
 			if (way == 3 && i % 100 == 0) {		/* a state is a copy */
+				look();
 				memcpy(&away, &md, sizeof(md));
 				memset(&md, 0xaa, sizeof(md));
 				memcpy(&md, &away, sizeof(md));
@@ -1060,6 +1092,7 @@ static void same(unsigned machine)
 			}
 		}
 		go(clock);
+		look();
 		seen[way] ^= sum(&md, offsetof(md_t, sram));
 		pictures[way] = sum(md_picture, sizeof(md_picture));
 	}
@@ -1218,7 +1251,7 @@ static unsigned fixed_colour(unsigned n)
 
 	return (t[n][0] + 8u) / 17 | (t[n][1] + 8u) / 17 << 4 | (t[n][2] + 8u) / 17 << 8;
 }
-static unsigned shown(unsigned entry, unsigned mode4)
+static unsigned on_screen(unsigned entry, unsigned mode4)
 {
 	unsigned c = md.vdp.cram[entry];
 
@@ -1243,7 +1276,7 @@ static unsigned compare(unsigned y)	/* returns the number of wrong dots */
 	if (more >= 0)
 		flags = 0x40 | (mode4 ? 0 : (unsigned)more);
 	memset(md_picture, 0xee, sizeof(md_picture));
-	picture4_line(y);
+	line(y);
 	for (int x = mode4 ? 0 : -40; x < (mode4 ? 256 : 290); x++) {
 		unsigned hits = 0, want = 16 + r[7] % 16u;
 
@@ -1253,11 +1286,16 @@ static unsigned compare(unsigned y)	/* returns the number of wrong dots */
 			flags |= 0x20;
 		if (x < 0 || x > 255 || y < top || y >= top + height || (gear && (x < 48 || x > 207)))
 			continue;
-		bad += md_picture[y - top][gear ? x - 48 : x] != shown(want, mode4);
+		bad += md_picture[y - top][gear ? x - 48 : x] != on_screen(want, mode4);
 	}
-	for (unsigned i = 0; i < 320 * LINES_MOST; i++)		/* nothing beside it */
+	for (unsigned i = 0; i < 320 * LINES_MOST; i++) {	/* nothing beside it; the painter needs some room there */
+#ifndef SIMPLE_PICTURE
+		if (i % 320 >= (gear ? 160 : 256))
+			continue;
+#endif
 		if (md_picture[i / 320][i % 320] != 0xeeee && (i / 320 != y - top || i % 320 >= (gear ? 160 : 256)))
 			bad++;
+	}
 	lines_compared++;
 	sprites_seen += n;
 	with_over += more >= 0;
@@ -1351,20 +1389,20 @@ static void by_hand(void)
 	memset(v + 0x3f00, 0xe0, 64);
 	v[0x3800 + 3 * 64 + 6 * 2] = 1;		/* row 3, column 6: the first of the screen of the Game Gear (12.1) */
 	for (unsigned y = 24; y < 26; y++) {
-		picture4_line(y);
+		line(y);
 		for (unsigned x = 0; x < 8; x++)
 			check("GG 29 (7.2)", md_picture[y - 24][x], 0x100u + dots[y - 24][x]);
 		check("beside it (7.3)", md_picture[y - 24][8], 0x100);
 	}
 	md.vdp.scroll_x = 1;
-	picture4_line(24);
+	line(24);
 	check("scroll 1 is one dot to the right (7.6)", md_picture[0][0] << 16 | md_picture[0][1], 0x1000104);
 	md.vdp.scroll_x = 255;
-	picture4_line(24);
+	line(24);
 	check("scroll 255 is one to the left (7.6)", md_picture[0][2] << 16 | md_picture[0][3], 0x1050101);
 	md.vdp.scroll_x = 0;
 	md.vdp.scroll_y = 1;
-	picture4_line(24);
+	line(24);
 	check("scroll up (7.4)", md_picture[0][0], 0x108);
 
 	/* a sprite with y = 23 begins on line 24, x = 48 is the left of the screen (8.3, 12.1) */
@@ -1373,23 +1411,23 @@ static void by_hand(void)
 	v[0x3f00] = 23;
 	v[0x3f80] = 50;
 	v[0x3f81] = 1;
-	picture4_line(24);
+	line(24);
 	check("sprite, first dot, second palette (8.9)", md_picture[0][1] << 16 | md_picture[0][2], 0x1040114);
 	check("and its last", md_picture[0][9] << 16 | md_picture[0][10], 0x1110100);
 	v[0x3f00] = 24;
-	picture4_line(24);
+	line(24);
 	check("not on the line before (8.3)", md_picture[0][2], 0x105);
 	md_picture[0][0] = md_picture[143][0] = md_picture[144][0] = 7;
-	picture4_line(23);
-	picture4_line(168);
+	line(23);
+	line(168);
 	check("lines 24 to 167 are the screen (12.1)", md_picture[0][0] << 16 | md_picture[144][0], 0x70007);
-	picture4_line(167);
+	line(167);
 	check("the last one", md_picture[143][0] != 7, 1);
-	picture4_line(24);
+	line(24);
 	/* over and under the background (8.13): there the background has the colours 5, 5, 1, 1 from dot 2 on */
 	v[0x3f00] = 23;
 	v[0x3800 + 3 * 64 + 6 * 2 + 1] = 0x10;
-	picture4_line(24);
+	line(24);
 	check("a character in front (7.1)", md_picture[0][2] << 16 | md_picture[0][8], 0x1050111);
 
 	power(MASTER_SYSTEM, 0, 1);
@@ -1397,16 +1435,20 @@ static void by_hand(void)
 	md.vdp.reg[7] = 0xf3;
 	md.vdp.cram[0x13] = 0x1b;	/* blue 1, green 2, red 3 */
 	md_picture[0][256] = 7;
-	picture4_line(0);
+	line(0);
 	check("display off: border colour (5.5)", md_picture[0][0] << 16 | md_picture[0][255], 0x5af05af);
 	check("not wider than 256", md_picture[0][256], 7);
 	md_blind = 1;
 	md_picture[0][0] = 7;
-	picture4_line(0);
+	line(0);
 	check("blind", md_picture[0][0], 7);
 	md_blind = 0;
 	for (unsigned i = 0; i < 16; i++)
+#ifdef SIMPLE_PICTURE
 		check("colours of the old modes (part 9)", old_colour(i), fixed_colour(i));
+#else
+		check("colours of the old modes (part 9)", old_colours[i], fixed_colour(i));
+#endif
 	group("picture, worked out by hand");
 }
 

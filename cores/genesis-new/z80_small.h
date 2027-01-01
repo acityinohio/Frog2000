@@ -123,7 +123,7 @@ static unsigned small_out(unsigned port, unsigned v)
 		if (md_past(md.clock, small.draws))
 			small.draws = vdp4_draws();
 	}
-	if (command >> 6 != 2 || !(1u << (command & 15) & (1u << 0 | 1u << 1 | 1u << 10)))
+	if (command >> 6 != 2 || (command & 15) > 1)	/* registers 0 and 1 have the switches */
 		return 0;
 	md.z80_int = (uint8_t)vdp4_interrupt();
 	return 1;
