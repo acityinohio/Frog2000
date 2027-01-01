@@ -3,9 +3,9 @@
  * painter_mips.S: the inner loops of painter.c for the console's processor.  Each has a simple version in C there, and
  * test/painter.sh compares the pictures.  No source of an emulator was read for it.
  *
- * A tile has 8 rows of 16 bits: dot 0 is in bits 14-15, dot 7 in bits 0-1.  Two dots of the background are looked up at once:
- * the 4 bits are the number of an entry of 16 bytes, one word (two colours of the screen) for each of the 4 palettes.  All is
- * drawn in groups of 8 dots that lie in one line of the cache each, from top to bottom.
+ * A tile has 8 rows of 16 bits: dot 0 is in bits 14-15, dot 7 in bits 0-1.  Two dots of the background are looked up at
+ * once: the 4 bits are the number of an entry of 16 bytes, one word (two colours of the screen) for each of the 4
+ * palettes.  All is drawn in groups of 8 dots that lie in one line of the cache each, from top to bottom.
  */
 	.set	noreorder
 	.set	noat
@@ -63,8 +63,8 @@
 	xori	I, I, 31
 .endm
 
-/* Colours of row W from four places in the table of pairs, if it is not the same row as the one before; then the row, and back
- * to \again if it is not the last one.  Empty rows: see empty_row. */
+/* Colours of row W from four places in the table of pairs, if it is not the same row as the one before; then the row,
+ * and back to \again if it is not the last one.  Empty rows: see empty_row. */
 .macro	row again, p0, p1, p2, p3
 	beq	W, V, 99f
 	 srl	T, W, 8
@@ -136,7 +136,7 @@
 	 addiu	$29, $29, FRAME
 .endm
 
-/* -------------------------------------------------------------- void paint_groups(const job_t *): each group is one tile.  Many
+/* ------------------ void paint_groups(const job_t *): each group is one tile.  Many
  * tiles are the same in all rows, and often there are many of them side by side: for these there is a way of its own */
 #define USES $16		/* uses_at() in painter.c: + address / 16 */
 #define LAST $17		/* C0-C3 are of this palette */
@@ -253,7 +253,7 @@ paint_groups:
 	.size	paint_groups, .-paint_groups
 
 
-/* -------------------------------------------------------------- void paint_mixed(const job_t *): the first J_SHIFT dots (1-7)
+/* ------------------ void paint_mixed(const job_t *): the first J_SHIFT dots (1-7)
  * of each group belong to the tile before it */
 #define SA $18			/* rows of the tile before */
 #define SB $19			/* and of the other one */
@@ -393,7 +393,7 @@ look_up:					/* C0: a place in the ring.  Changes C0-C2 and T */
 	.end	paint_mixed
 	.size	paint_mixed, .-paint_mixed
 
-/* -------------------------------------------------------------- void fill_groups(const job_t *): one colour */
+/* ------------------ void fill_groups(const job_t *): one colour */
 	.globl	fill_groups
 	.type	fill_groups, @function
 	.ent	fill_groups
@@ -427,9 +427,9 @@ fill_groups:
 	.end	fill_groups
 	.size	fill_groups, .-fill_groups
 
-/* -------------------------------------------------------------- void paint_sprite(uint16_t *to, const half_t *tile,
- * const uint16_t *colours, uint32_t rows, uint32_t keep, uint32_t way): 8 rows of a sprite, pair after pair from the last dot
- * on, until the rest of the row is clear.  For each of the 16 pairs there is a piece of code of 16 bytes. */
+/* ------------------ void paint_sprite(uint16_t *to, const half_t *tile,
+ * const uint16_t *colours, uint32_t rows, uint32_t keep, uint32_t way): 8 rows of a sprite, pair after pair from the
+ * last dot on, until the rest of the row is clear.  For each of the 16 pairs there is a piece of code of 16 bytes. */
 #undef TO
 #undef W
 #undef T
