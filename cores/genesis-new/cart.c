@@ -25,6 +25,7 @@
 cart_t cart;
 
 enum { MOST = 0x1000000, PIECE = 0x80000, NOTHING = 0xff };
+#define NOWHERE 0xffffffff			/* no address */
 static uint8_t place[32];		/* where a piece of 512 KiB lies in the room (in pieces), or NOTHING */
 static uint8_t fresh;			/* the battery memory has not been filled yet */
 
@@ -483,6 +484,33 @@ static int memory_on(void) { return !cart.switched || (md.board.bank[0] & 1); }
  * here and those of the other into bits 14-8, and has to note TH, which the game writes.  1: not pressed */
 static unsigned other_pads(void) { return 0x7f7f; }
 
+/* Which piece of the room shows at the piece with this number, 0 to 7?  Or NOTHING */
+static unsigned lies_at(unsigned piece)
+{
+	if (cart.board == BANKS && piece)
+		piece = md.board.bank[piece] & 31;
+	if (cart.board == LOCK_ON && (md.board.bank[0] & 1))
+		piece += 8;
+	return place[piece];
+}
+/* the 512 KiB around a, if there is nothing but the program at the moment.  One word can be the wire of an EEPROM:
+ * *hole */
+const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
+{
+	unsigned piece = a / PIECE, at;
+
+	*hole = NOWHERE;
+	if (piece > 7 || (cart.mask & (PIECE - 1)) != PIECE - 1 || (cart.jcart && piece == 7))
+		return NULL;
+	a = piece * (uint32_t)PIECE;
+	if (cart.sram_lanes && a <= cart.sram_to && cart.sram_from < a + PIECE && memory_on())
+		return NULL;
+	if (cart.eeprom && wires[cart.wires].read / PIECE == piece && memory_on())
+		*hole = wires[cart.wires].read;
+	at = lies_at(piece);
+	return at == NOTHING ? NULL : &cart.rom[at * (uint32_t)PIECE / 2];
+}
+
 static uint16_t beyond_plain(uint32_t a)
 {
 	unsigned piece = a / PIECE;
@@ -503,13 +531,10 @@ static uint16_t beyond_plain(uint32_t a)
 	}
 	if (cart.eeprom && a == wires[cart.wires].read && memory_on())
 		return (uint16_t)((md.open_bus & ~wires[cart.wires].out) | (eeprom_sda() ? wires[cart.wires].out : 0));
-	if (cart.board == BANKS && piece)
-		piece = md.board.bank[piece] & 31;
-	if (cart.board == LOCK_ON && (md.board.bank[0] & 1))
-		piece += 8;
-	if (place[piece] == NOTHING)
+	piece = lies_at(piece);
+	if (piece == NOTHING)
 		return md.open_bus;
-	return cart.rom[(place[piece] * (uint32_t)PIECE + (a & (PIECE - 1) & cart.mask)) >> 1];
+	return cart.rom[(piece * (uint32_t)PIECE + (a & (PIECE - 1) & cart.mask)) >> 1];
 }
 
 uint16_t cart_read(uint32_t a)
