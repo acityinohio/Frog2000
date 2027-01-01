@@ -467,15 +467,6 @@ static unsigned volume(unsigned i)					/* 5.5 */
 	return R[4 * i] & 0x10 ? R[4 * i] & 15 : nes.apu.volume[i];
 }
 
-static unsigned pulse(unsigned i)					/* 3.7 */
-{
-	const apu_t *a = &nes.apu;
-
-	if (!a->length[i] || too_high_or_low(i) || !(waves[R[4 * i] >> 6] >> a->step[i] & 1))
-		return 0;
-	return volume(i);
-}
-
 static unsigned triangle_period(void) { return (R[0x0b] & 7u) << 8 | R[0x0a]; }
 static bool triangle_runs(void) { return nes.apu.length[TRIANGLE] && nes.apu.volume[TRIANGLE]; }	/* 7.4 */
 static unsigned triangle(void)						/* 7.3 */
@@ -485,11 +476,6 @@ static unsigned triangle(void)						/* 7.3 */
 	if (triangle_runs() && triangle_period() == 0)
 		return 7;						/* see the head */
 	return step < 16 ? 15 - step : step - 16;
-}
-
-static unsigned noise(void)						/* 8.5 */
-{
-	return nes.apu.length[NOISE] && !(nes.apu.noise & 1) ? volume(NOISE) : 0;
 }
 
 /* ---------------------------------------------------------------- from windows to samples */
@@ -514,6 +500,20 @@ static int32_t clock_rate(void)						/* 1.2, 17.3 */
 enum { WINDOWS = 2 * SOUND_RATE };					/* in a second */
 
 #ifndef FAST_SOUND
+static unsigned pulse(unsigned i)					/* 3.7 */
+{
+	const apu_t *a = &nes.apu;
+
+	if (!a->length[i] || too_high_or_low(i) || !(waves[R[4 * i] >> 6] >> a->step[i] & 1))
+		return 0;
+	return volume(i);
+}
+
+static unsigned noise(void)						/* 8.5 */
+{
+	return nes.apu.length[NOISE] && !(nes.apu.noise & 1) ? volume(NOISE) : 0;
+}
+
 /* The last 19 windows, twice as large as they are.  W(0) is the newest; all odd ones but the one in the middle have the
  * weight 0 */
 static int32_t halved(void)

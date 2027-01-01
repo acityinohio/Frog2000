@@ -5,10 +5,11 @@
 #ifndef FAST_SOUND
 #define FAST_SOUND
 #endif
+#pragma GCC optimize ("Os")
 #include <stddef.h>
 #include "apu.c"
 
-int16_t nes_sound[SOUND_MOST][2];
+int16_t nes_sound[SOUND_MOST + 1400][2];
 
 #define OFTEN inline __attribute__((always_inline))
 #define SELDOM __attribute__((noinline, cold))
@@ -232,11 +233,13 @@ enum { PIECE = 1664, MOST = 64 };		/* clocks and windows made in one go */
 #define FAR 0xffffffffu
 #define PULSES 21				/* a level or a sum: those of the pulses from this bit on, those of the others below */
 #define OTHERS ((1u << PULSES) - 1)
-enum { RESTS, STEPS, RUNS };			/* how the walk sees triangle, noise: not at all; step by step; some steps in each window */
 
-static struct {
+static struct ears {
 	uint32_t at[5];				/* when something happens to this channel, FAR: nothing */
 	uint32_t end;				/* and where the walk ends */
+	uint32_t part[5];			/* what the channel gives to the level */
+	uint32_t weight[2];			/* of a pulse when it is high */
+	uint32_t low[2], high[2];		/* how long it is so */
 	uint32_t last;				/* of the window under way */
 	uint32_t level, sum;			/* now; of this window if nothing else happens */
 	uint32_t change;			/* of the level, since the walk ended */
@@ -245,23 +248,20 @@ static struct {
 	uint32_t clocks;			/* of this window */
 	uint32_t next;				/* so far behind its beginning is the first clock of the next one */
 	int16_t *out;
-	struct { uint32_t delta, span, other; } p[2];
-	uint32_t span[3];			/* triangle, noise, samples: a step */
-	uint32_t weight;			/* of the noise */
+	uint32_t span[5];			/* a step */
+	uint32_t noise_weight;
 	uint32_t triangle, noise;
 	uint32_t runs;				/* bit 0: triangle, bit 1: noise */
-	uint32_t done[2], period[2], by[2];	/* of channels that run: clocks of this step, of a step; 65536 / that */
+	int32_t done[2];
+	uint32_t period[2], by[2];		/* of channels that run: clocks of this step, of a step; 65536 / that */
 	uint32_t rate, most, less, over[2];
-	/* samples */
-	uint8_t shift, bits, silent, full, buffer, volume;
+	uint8_t shift, bits, silent, full, buffer, volume;		/* samples */
 	/* not for the walk */
-	uint8_t how[2];
-	uint32_t key[4], since[5];
-	uint32_t period2[2];
-	bool again[2];
-	uint32_t x0;
-	int32_t now, cut, piece;
-	bool open;
+	uint32_t step[5];			/* when the timer begins anew, where the walk does not count */
+	uint32_t key[4];
+	uint32_t stepped;			/* when the sample channel did its last step */
+	uint32_t x0, x;
+	int32_t now, cut, stop;
 	int32_t later[9];
 	int16_t v[MOST + 4];
 } h;
@@ -271,6 +271,7 @@ static uint16_t sums[64];
 static uint8_t levels[64];
 
 static OFTEN uint32_t clocks_of(uint32_t x) { return (x >> 9) * 0x26e978d5u; }	/* x / WINDOWS, if nothing is left over */
+static uint32_t x_of(int32_t clock) { return h.x0 + (uint32_t)clock * WINDOWS; }
 
 /* ---------------------------------------------------------------- the walk */
 
@@ -291,66 +292,68 @@ static uint32_t ring(uint32_t x, unsigned k, unsigned tap)	/* k steps of the noi
 }
 static unsigned tap(void) { return R[0x0e] & 0x80 ? 6 : 1; }
 
+static uint32_t triangle_runs_for(int32_t n)
+{
+	int32_t at = h.done[0] + n, k = at < 0 ? 0 : (int32_t)((uint32_t)at * h.by[0] >> 16), s = (int32_t)h.triangle, sum;
+
+	at -= k * (int32_t)h.period[0];
+	sum = (sums[s + k] - sums[s]) * (int32_t)h.period[0] - h.done[0] * levels[s] + at * levels[s + k];
+	h.done[0] = at;
+	h.triangle = (s + k) & 31;
+	return (uint32_t)sum;
+}
+static uint32_t noise_runs_for(int32_t n)
+{
+	int32_t at = h.done[1] + n, k = at < 0 ? 0 : (int32_t)((uint32_t)at * h.by[1] >> 16), sum;
+	uint32_t s = h.noise;
+
+	sum = (ones[s & ((1u << k) - 1)] + k - 7) * (int32_t)h.period[1];
+	at -= k * (int32_t)h.period[1];
+	sum -= s & 1 ? 0 : h.done[1];
+	s = ring(s, k, tap());
+	sum += s & 1 ? 0 : at;
+	h.done[1] = at;
+	h.noise = s;
+	return (uint32_t)sum;
+}
 static uint32_t running(uint32_t n)
 {
 	uint32_t sum = 0;
 
-	if (h.runs & 1) {
-		uint32_t at = h.done[0] + n, k = at * h.by[0] >> 16, s = h.triangle;
-
-		at -= k * h.period[0];
-		sum += LEVEL_TRIANGLE * ((uint32_t)(sums[s + k] - sums[s]) * h.period[0] - h.done[0] * levels[s] + at * levels[s + k]);
-		h.done[0] = at;
-		h.triangle = (s + k) & 31;
-	}
-	if (h.runs & 2) {
-		uint32_t at = h.done[1] + n, k = at * h.by[1] >> 16, s = h.noise, c;
-
-		c = (ones[s & ((1u << k) - 1)] + k - 7) * h.period[1];
-		at -= k * h.period[1];
-		c -= s & 1 ? 0 : h.done[1];
-		s = ring(s, k, tap());
-		c += s & 1 ? 0 : at;
-		h.done[1] = at;
-		h.noise = s;
-		sum += c * h.weight;
-	}
+	if (h.runs & 1)
+		sum += triangle_runs_for((int32_t)n) * LEVEL_TRIANGLE;
+	if (h.runs & 2)
+		sum += noise_runs_for((int32_t)n) * h.noise_weight;
 	return sum;
 }
 
-static uint32_t edge(unsigned i)
+static uint32_t edge(unsigned i)		/* the answer: how much louder it gets */
 {
-	uint32_t d = 0, t;
+	uint32_t old = h.part[i], new = old, t;
 
 	switch (i) {
 	case PULSE1: case PULSE2:
-		d = h.p[i].delta;
-		h.p[i].delta = -d;
-		t = h.p[i].span;
-		h.at[i] += t;
-		h.p[i].span = h.p[i].other;
-		h.p[i].other = t;
+		new = old ^ h.weight[i];
+		h.at[i] += new ? h.high[i] : h.low[i];
 		break;
 	case TRIANGLE:
-		h.at[i] += h.span[0];
-		t = h.triangle = (h.triangle + 1) & 31;
-		d = t & 15 ? t & 16 ? LEVEL_TRIANGLE : -LEVEL_TRIANGLE : 0;
+		h.at[i] += h.span[i];
+		h.triangle = (h.triangle + 1) & 31;
+		new = levels[h.triangle] * LEVEL_TRIANGLE;
 		break;
 	case NOISE:
-		h.at[i] += h.span[1];
-		t = h.noise;
-		h.noise = ring(t, 1, tap());
-		if ((t ^ h.noise) & 1)
-			d = t & 1 ? h.weight : -h.weight;
+		h.at[i] += h.span[i];
+		h.noise = ring(h.noise, 1, tap());
+		new = h.noise & 1 ? 0 : h.noise_weight;
 		break;
 	case SAMPLES:
+		h.stepped = h.at[i];
+		h.at[i] += h.span[i];
 		if (!h.silent) {
-			if (h.shift & 1) {
-				if (h.volume < 126)
-					h.volume += 2, d = 2 * LEVEL_SAMPLES;
-			} else if (h.volume > 1) {
-				h.volume -= 2, d = -2 * LEVEL_SAMPLES;
-			}
+			t = h.volume + (h.shift & 1 ? 2 : -2u);
+			if (t < 128)
+				h.volume = (uint8_t)t;
+			new = h.volume * LEVEL_SAMPLES;
 		}
 		h.shift >>= 1;
 		if (!--h.bits) {
@@ -358,17 +361,14 @@ static uint32_t edge(unsigned i)
 			h.silent = !h.full;
 			if (h.full)
 				h.shift = h.buffer;
+			else
+				h.step[i] = h.at[i], h.at[i] = FAR;
 			h.full = 0;
-		}
-		h.since[SAMPLES] = h.at[i];
-		h.at[i] += h.span[2];
-		if (h.silent && !h.full) {
-			h.at[i] = FAR;
-			nes.apu.dmc_timer = (uint16_t)(h.span[2] / WINDOWS);
 		}
 		break;
 	}
-	return d;
+	h.part[i] = new;
+	return new - old;
 }
 
 static void walk(void)
@@ -431,137 +431,72 @@ static void walk(void)
 	h.out = out;
 }
 
+/* The last window is not complete.  nes.apu.sum wants to have each channel for itself */
+static void last_window(uint32_t x, uint32_t end)
+{
+	static const uint32_t apart[5] = { 1, 1, 0xe52c3c81u, 0x00d95dd3u, 0x451ab30bu };	/* 1 / the weight */
+	uint32_t clocks = clocks_of(end - x);
+
+	for (unsigned i = 0; i < 5; i++) {
+		uint32_t from = x, sum = 0;
+
+		while (h.at[i] <= end) {
+			sum += h.part[i] * clocks_of(h.at[i] - from);
+			from = h.at[i];
+			edge(i);
+		}
+		sum += h.part[i] * clocks_of(end - from);
+		if (i < 2)
+			sum >>= PULSES;
+		else if (i == SAMPLES)
+			sum = (sum >> 1) * apart[i];
+		else
+			sum *= apart[i];
+		nes.apu.sum[i] += (int32_t)sum;
+	}
+	if (h.runs & 1)
+		nes.apu.sum[TRIANGLE] += (int32_t)triangle_runs_for((int32_t)clocks);
+	if (h.runs & 2)
+		nes.apu.sum[NOISE] += (int32_t)(noise_runs_for((int32_t)clocks) * h.noise_weight * apart[NOISE]);
+}
+
 /* ---------------------------------------------------------------- what the walk has to know of the channels */
 
-/* x: now.  X_now() brings nes.apu up to it */
-static uint32_t steps_since(unsigned i, uint32_t x, uint32_t period)
+static uint32_t advance(unsigned i, uint32_t x)	/* where the walk does not count: how often did the timer begin anew? */
 {
-	uint32_t t = clocks_of(x - h.since[i]), *timer, k;
+	uint32_t k;
 
-	(void)timer;
-	h.since[i] = x;
-	if (t < nes.apu.timer[i]) {
-		nes.apu.timer[i] -= t;
+	if (x < h.step[i])
 		return 0;
-	}
-	t -= nes.apu.timer[i];
-	k = t / period;
-	nes.apu.timer[i] = (uint16_t)(period - (t - k * period));
-	return k + 1;
+	k = (x - h.step[i]) / h.span[i] + 1;
+	h.step[i] += k * h.span[i];
+	return k;
 }
-static void pulse_now(unsigned i, uint32_t x)
-{
-	nes.apu.step[i] = (nes.apu.step[i] + steps_since(i, x, h.period2[i])) & 7;
-}
-static void pulse_set(unsigned i, uint32_t x, bool begins)
-{
-	const apu_t *a = &nes.apu;
-	uint32_t v = a->length[i] && !too_high_or_low(i) ? volume(i) : 0, key, duty = R[4 * i] >> 6, wave, run, old;
-	static const uint8_t high[4] = { 1, 2, 4, 6 };
-
-	key = v | duty << 4 | (uint32_t)a->period[i] << 8;
-	if (key == h.key[i] && !begins)
-		return;
-	h.key[i] = key;
-	pulse_now(i, x);
-	if (begins)
-		nes.apu.step[i] = 0;
-	h.period2[i] = 2 * (a->period[i] + 1u);
-	old = (int32_t)h.p[i].delta < 0 ? -h.p[i].delta : 0;
-	h.change -= old;
-	h.at[i] = FAR;
-	h.p[i].delta = 0;
-	if (!v)
-		return;
-	wave = waves[duty] * 0x101u >> a->step[i];
-	v <<= PULSES;
-	old = h.period2[i] * WINDOWS;
-	h.p[i].delta = v;
-	h.p[i].span = high[duty] * old;
-	h.p[i].other = (8 - high[duty]) * old;
-	if (wave & 1) {
-		h.change += v;
-		h.p[i].delta = -v;
-		h.p[i].other = h.p[i].span;
-		h.p[i].span = (8 - high[duty]) * old;
-		wave = ~wave;
-	}
-	run = __builtin_ctz(wave);
-	h.at[i] = x + a->timer[i] * WINDOWS + (run - 1) * old;
-}
-
-static uint32_t hears_triangle(void)
-{
-	return h.how[0] == RUNS ? 0 : LEVEL_TRIANGLE * (h.key[2] == (1u | 1 << 12) ? 7 : levels[h.triangle]);
-}
-static void triangle_now(uint32_t x)
+static void now(unsigned i, uint32_t x)		/* the channel i as it is at x */
 {
 	apu_t *a = &nes.apu;
-	uint32_t k, period = h.key[2] & 0xfff;
+	uint32_t k, t, s;
 
-	if (h.how[0] == STEPS) {
-		a->timer[2] = (uint16_t)clocks_of(h.at[2] - x);
-	} else if (h.how[0] == RUNS) {
-		a->timer[2] = (uint16_t)(period - h.done[0]);
-	} else if (h.key[2] != FAR) {
-		k = steps_since(2, x, period);
-		if (h.key[2] >> 12)
+	if (h.at[i] != FAR && i > 1) {
+		h.step[i] = h.at[i];
+		return;
+	}
+	if (i - 2 < 2 && h.runs >> (i - 2) & 1) {
+		h.step[i] = x + (uint32_t)((int32_t)h.period[i - 2] - h.done[i - 2]) * WINDOWS;
+		return;
+	}
+	k = advance(i, x);
+	switch (i) {
+	case PULSE1: case PULSE2:
+		a->step[i] = (a->step[i] + k) & 7;
+		break;
+	case TRIANGLE:
+		if (h.key[2] >> 12)				/* it runs, with the period 0 */
 			h.triangle = (h.triangle + k) & 31;
-	}
-	h.since[2] = x;
-	a->step[2] = (uint8_t)h.triangle;
-}
-static void triangle_set(uint32_t x)
-{
-	apu_t *a = &nes.apu;
-	uint32_t period = triangle_period() + 1, key = period | (uint32_t)triangle_runs() << 12;
-
-	if (key == h.key[2] && !h.again[0])
-		return;
-	if (h.key[2] != FAR) {
-		triangle_now(x);
-		h.change -= hears_triangle();
-	}
-	h.key[2] = key;
-	h.again[0] = 0;
-	h.how[0] = RESTS;
-	h.runs &= ~1u;
-	h.at[2] = FAR;
-	if (key >> 12 && period > 1) {
-		h.how[0] = STEPS;
-		h.at[2] = x + a->timer[2] * WINDOWS;
-		h.span[0] = period * WINDOWS;
-		if (period < 28) {
-			if (a->timer[2] > period) {
-				h.again[0] = 1;
-			} else {
-				h.how[0] = RUNS;
-				h.runs |= 1;
-				h.at[2] = FAR;
-				h.done[0] = period - a->timer[2];
-				h.period[0] = period;
-				h.by[0] = 65536 / period + 1;
-			}
-		}
-	}
-	h.change += hears_triangle();
-}
-
-static uint32_t hears_noise(void)
-{
-	return h.how[1] == RUNS || h.noise & 1 ? 0 : h.weight;
-}
-static void noise_now(uint32_t x)
-{
-	apu_t *a = &nes.apu;
-	uint32_t k, period = h.key[3] & 0xffff, s = h.noise, t = h.key[3] >> 31 ? 6 : 1;
-
-	if (h.how[1] == STEPS) {
-		a->timer[3] = (uint16_t)clocks_of(h.at[3] - x);
-	} else if (h.how[1] == RUNS) {
-		a->timer[3] = (uint16_t)(period - h.done[1]);
-	} else if (h.key[3] != FAR) {
-		k = steps_since(3, x, period);
+		break;
+	case NOISE:
+		s = h.noise;
+		t = h.key[3] >> 31 ? 6 : 1;
 		if (t == 6)
 			k %= 93;
 		else
@@ -569,122 +504,101 @@ static void noise_now(uint32_t x)
 				s ^= ring(s, 8, 1);
 		for (; k > 9; k -= 9)
 			s = ring(s, 9, t);
-		s = ring(s, k, t);
+		h.noise = ring(s, k, t);
+		break;
+	case SAMPLES:
+		if (k) {
+			h.bits = (uint8_t)(((h.bits - 1 - k) & 7) + 1);
+			h.shift = k > 7 ? 0 : h.shift >> k;
+			h.stepped = h.step[i] - h.span[i];
+		}
+		break;
 	}
-	h.since[3] = x;
-	h.noise = s;
-	a->noise = (uint16_t)s;
 }
-static void noise_set(uint32_t x)
+static void gives(unsigned i, uint32_t part)
+{
+	h.change += part - h.part[i];
+	h.part[i] = part;
+}
+
+static void pulse_set(unsigned i)
+{
+	const apu_t *a = &nes.apu;
+	uint32_t v = a->length[i] && !too_high_or_low(i) ? volume(i) : 0, key, duty = R[4 * i] >> 6, wave;
+	static const uint8_t high[4] = { 1, 2, 4, 6 };
+
+	key = v | duty << 4 | (uint32_t)a->period[i] << 8;
+	if (key == h.key[i])
+		return;
+	h.key[i] = key;
+	now(i, h.x);
+	h.span[i] = 2 * (a->period[i] + 1u) * WINDOWS;
+	h.at[i] = FAR;
+	if (v) {
+		v <<= PULSES;
+		h.weight[i] = v;
+		h.high[i] = high[duty] * h.span[i];
+		h.low[i] = (8 - high[duty]) * h.span[i];
+		wave = waves[duty] * 0x101u >> a->step[i];
+		if (wave & 1)
+			wave = ~wave;
+		else
+			v = 0;
+		h.at[i] = h.step[i] + (uint32_t)(__builtin_ctz(wave) - 1) * h.span[i];
+	}
+	gives(i, v);
+}
+static void triangle_set(void)
+{
+	uint32_t period = triangle_period() + 1, key = period | (uint32_t)triangle_runs() << 12;
+
+	if (key == h.key[2])
+		return;
+	now(TRIANGLE, h.x);
+	h.key[2] = key;
+	h.runs &= ~1u;
+	h.at[2] = FAR;
+	h.span[2] = period * WINDOWS;
+	gives(TRIANGLE, LEVEL_TRIANGLE * levels[h.triangle]);
+	if (!(key >> 12))
+		return;
+	if (period == 1) {
+		gives(TRIANGLE, LEVEL_TRIANGLE * 7);
+	} else if (period < 28) {
+		gives(TRIANGLE, 0);
+		h.runs |= 1;
+		h.period[0] = period;
+		h.done[0] = (int32_t)(period - clocks_of(h.step[2] - h.x));
+		h.by[0] = 65536 / period + 1;
+	} else {
+		h.at[2] = h.step[2];
+	}
+}
+static void noise_set(void)
 {
 	apu_t *a = &nes.apu;
 	uint32_t v = a->length[NOISE] ? volume(NOISE) : 0, period = noise_clocks[nes.region == PAL][R[0x0e] & 15];
 	uint32_t key = period | v << 16 | (R[0x0e] & 0x80u) << 24;
 
-	if (key == h.key[3] && !h.again[1])
+	if (key == h.key[3])
 		return;
-	if (h.key[3] != FAR) {
-		noise_now(x);
-		h.change -= hears_noise();
-	}
+	now(NOISE, h.x);
 	h.key[3] = key;
-	h.again[1] = 0;
-	h.how[1] = RESTS;
 	h.runs &= ~2u;
 	h.at[3] = FAR;
-	h.weight = v * LEVEL_NOISE;
-	if (v) {
-		h.how[1] = STEPS;
-		h.at[3] = x + a->timer[3] * WINDOWS;
-		h.span[1] = period * WINDOWS;
-		if (period <= 32) {
-			if (a->timer[3] > period) {
-				h.again[1] = 1;
-			} else {
-				h.how[1] = RUNS;
-				h.runs |= 2;
-				h.at[3] = FAR;
-				h.done[1] = period - a->timer[3];
-				h.period[1] = period;
-				h.by[1] = 65536 / period + 1;
-			}
-		}
+	h.span[3] = period * WINDOWS;
+	h.noise_weight = v * LEVEL_NOISE;
+	if (v && period <= 32) {
+		gives(NOISE, 0);
+		h.runs |= 2;
+		h.period[1] = period;
+		h.done[1] = (int32_t)(period - clocks_of(h.step[3] - h.x));
+		h.by[1] = 65536 / period + 1;
+		return;
 	}
-	h.change += hears_noise();
-}
-
-static void samples_now(uint32_t x)
-{
-	apu_t *a = &nes.apu;
-	uint32_t t, k, period = h.span[2] / WINDOWS;
-
-	if (h.at[4] != FAR) {
-		a->dmc_timer = (uint16_t)clocks_of(h.at[4] - x);
-	} else {
-		t = clocks_of(x - h.since[4]);
-		if (t < a->dmc_timer) {
-			a->dmc_timer -= t;
-		} else {
-			t -= a->dmc_timer;
-			k = t / period;
-			a->dmc_timer = (uint16_t)(period - (t - k * period));
-			k++;
-			h.bits = (uint8_t)(((h.bits - 1 - k) & 7) + 1);
-			h.shift = k > 7 ? 0 : h.shift >> k;
-		}
-	}
-	h.since[4] = x;
-	a->dmc_bits = h.bits;
-	a->dmc_shift = h.shift;
-	a->dmc_silent = h.silent;
-	a->dmc_level = h.volume;
-}
-static void samples_go(uint32_t x)
-{
-	h.at[4] = h.silent && !h.full ? FAR : x + nes.apu.dmc_timer * WINDOWS;
-}
-
-static uint32_t x_of(int32_t clock) { return h.x0 + (uint32_t)clock * WINDOWS; }
-
-static void open_ears(void)
-{
-	apu_t *a = &nes.apu;
-	uint32_t x = (uint32_t)a->phase;
-
-	h.last = h.rate - 1;
-	h.rest = (h.last - x) / WINDOWS + 1;
-	h.left = h.rest;
-	h.next = h.rest * WINDOWS - (h.last - x + 1);
-	h.clocks = h.most - (h.next < h.less);
-	h.level = h.change = 0;
-	h.sum = (uint32_t)(a->sum[0] + a->sum[1]) << PULSES;
-	h.sum += (uint32_t)(a->sum[2] * LEVEL_TRIANGLE + a->sum[3] * LEVEL_NOISE + a->sum[4] * LEVEL_SAMPLES);
-	h.out = h.v;
-	if (a->window_at & 1)
-		*h.out++ = a->window[(a->window_at - 1) & 31];
-	for (unsigned i = 0; i < 5; i++)
-		h.since[i] = x;
-	h.runs = 0;
-	h.triangle = a->step[2];
-	h.noise = a->noise;
-	h.key[2] = h.key[3] = FAR;
-	h.how[0] = h.how[1] = RESTS;
-	for (unsigned i = 0; i < 2; i++) {
-		h.p[i].delta = 0;
-		h.period2[i] = 2 * (a->period[i] + 1u);
-		h.key[i] = FAR;
-		pulse_set(i, x, false);
-	}
-	triangle_set(x);
-	noise_set(x);
-	h.shift = a->dmc_shift;
-	h.bits = a->dmc_bits;
-	h.silent = a->dmc_silent != 0;
-	h.volume = a->dmc_level;
-	h.span[2] = dmc_period() * WINDOWS;
-	h.at[4] = h.silent && !h.full ? FAR : x + a->dmc_timer * WINDOWS;
-	h.change += h.volume * LEVEL_SAMPLES;
-	h.open = true;
+	if (v)
+		h.at[3] = h.step[3];
+	gives(NOISE, h.noise & 1 ? 0 : h.noise_weight);
 }
 
 /* ---------------------------------------------------------------- from windows to samples */
@@ -720,7 +634,7 @@ static void filter(const int16_t *v, const int16_t *end, int16_t (*to)[2])
 static struct {
 	int32_t now, sum;
 	uint32_t phase;
-	unsigned windows, first, at;
+	unsigned windows, at;
 	int32_t level[2 * SOUND_MOST + 64];
 } chip;
 
@@ -746,160 +660,72 @@ static void chip_to(int32_t clock)
 
 static void piece_ends(void)
 {
-	unsigned n = (unsigned)(h.out - h.v) / 2, room;
-	static int16_t nowhere[MOST][2];
-	int16_t *from = h.v + (nes.apu.window_at & 1);
+	apu_t *a = &nes.apu;
+	int16_t *v = h.v + (a->window_at & 1), *end = h.out;
 
+	a->window_at = (uint8_t)((a->window_at + (end - v)) & 31);
 	if (cart.sound)
-		for (int16_t *v = from; v < h.out; v++) {
+		for (; v < end; v++) {
 			int32_t s = *v + chip.level[chip.at++];
 
 			*v = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
 		}
-	nes.apu.window_at = (uint8_t)((nes.apu.window_at + (h.out - from)) & 31);
-	room = SOUND_MOST - nes_sounds;
-	filter(h.v, h.v + 2 * n, room < n ? nowhere : nes_sound + nes_sounds);
-	if (room < n) {						/* nobody took them: what does not fit any more is lost */
-		n = room;
-		memcpy(nes_sound + nes_sounds, nowhere, n * sizeof(*nowhere));
+	v = end - (a->window_at & 1);
+	filter(h.v, v, nes_sound + nes_sounds);
+	nes_sounds += (unsigned)(v - h.v) / 2;
+	if (h.stop == h.cut) {
+		for (unsigned i = 1; i <= 32 && end - i >= h.v; i++)
+			a->window[(a->window_at - i) & 31] = end[-(int)i];
+		h.stop = NEVER;
+	} else {
+		h.stop += PIECE;
 	}
-	nes_sounds += n;
-}
-
-static void few(int32_t clock)
-{
-	apu_t *a = &nes.apu;
-
-	while (a->now < clock) {
-		int32_t n = least(clock - a->now, a->dmc_timer);
-
-		for (unsigned i = 0; i < 4; i++)
-			n = least(n, a->timer[i]);
-		a->sum[PULSE1] += n * (int32_t)pulse(PULSE1);
-		a->sum[PULSE2] += n * (int32_t)pulse(PULSE2);
-		a->sum[TRIANGLE] += n * (int32_t)triangle();
-		a->sum[NOISE] += n * (int32_t)noise();
-		a->sum[SAMPLES] += n * a->dmc_level;
-		a->now += n;
-		a->phase += n * WINDOWS;
-		for (unsigned i = PULSE1; i <= PULSE2; i++)
-			if (!(a->timer[i] -= n)) {
-				a->timer[i] = (uint16_t)(2 * (a->period[i] + 1u));
-				a->step[i] = (a->step[i] + 1) & 7;
-			}
-		if (!(a->timer[2] -= n)) {
-			a->timer[2] = (uint16_t)(triangle_period() + 1);
-			if (triangle_runs())
-				a->step[2] = (a->step[2] + 1) & 31;
-		}
-		if (!(a->timer[3] -= n)) {
-			a->timer[3] = noise_clocks[nes.region == PAL][R[0x0e] & 15];
-			a->noise = (uint16_t)ring(a->noise, 1, tap());
-		}
-		if (!(a->dmc_timer -= n)) {
-			a->dmc_timer = (uint16_t)dmc_period();
-			if (!a->dmc_silent) {
-				if (!(a->dmc_shift & 1))
-					a->dmc_level -= a->dmc_level > 1 ? 2 : 0;
-				else
-					a->dmc_level += a->dmc_level < 126 ? 2 : 0;
-			}
-			a->dmc_shift >>= 1;
-			if (!--a->dmc_bits) {
-				a->dmc_bits = 8;
-				a->dmc_silent = !h.full;
-				if (h.full)
-					a->dmc_shift = h.buffer;
-				h.full = 0;
-			}
-		}
-	}
-}
-
-static void close_ears(void)
-{
-	apu_t *a = &nes.apu;
-	uint32_t x = x_of(h.cut);
-
-	pulse_now(0, x);
-	pulse_now(1, x);
-	triangle_now(x);
-	noise_now(x);
-	samples_now(x);
-	piece_ends();
-	for (unsigned i = 1; i <= 32 && h.out - i >= h.v; i++)
-		a->window[(a->window_at - i) & 31] = h.out[-(int)i];
-	memset(a->sum, 0, sizeof(a->sum));
-	a->phase = (int32_t)(x - (h.last - h.rate + 1));
-	a->now = h.cut;
-	h.open = false;
+	h.v[0] = *v;
+	h.out = h.v + (a->window_at & 1);
 }
 
 static void hear(int32_t clock)
 {
-	if (h.open) {
-		int32_t to = least(clock, h.cut);
+	while (h.now < clock) {
+		int32_t t = least(clock, h.stop);
+		uint32_t from = h.x;
 
-		while (h.now < to) {
-			int32_t t = least(to, h.piece);
-
-			for (unsigned i = 0; i < 2; i++)	/* the first step of a channel that will run then */
-				if (h.again[i])
-					t = least(t, (int32_t)clocks_of(h.at[2 + i] - h.x0));
-			h.end = x_of(t);
+		h.x = h.end = x_of(t);
+		if (h.now < h.cut)
 			walk();
-			h.now = t;
-			if (h.again[0] && h.at[2] == h.end + h.span[0])
-				triangle_set(h.end);
-			if (h.again[1] && h.at[3] == h.end + h.span[1])
-				noise_set(h.end);
-			if (t == h.piece && t < h.cut) {
-				piece_ends();
-				if ((h.out - h.v) & 1)
-					h.v[0] = h.out[-1];
-				h.out = h.v + ((h.out - h.v) & 1);
-				h.piece += PIECE;
-			}
-		}
-		if (clock < h.cut)
-			return;
-		close_ears();
+		else
+			last_window(from, h.x);
+		h.now = t;
+		if (t == h.stop)
+			piece_ends();
 	}
-	few(clock);
+}
+
+static void tune(void)
+{
+	pulse_set(0);
+	pulse_set(1);
+	triangle_set();
+	noise_set();
 }
 
 static const uint32_t *stretch(const uint32_t *p, int32_t clock)
 {
 	apu_t *a = &nes.apu;
 	uint8_t before[4];
-	uint32_t x;
+	uint32_t x = x_of(clock), base = x / h.rate * h.rate;
 
-	h.x0 = (uint32_t)a->phase - (uint32_t)a->now * WINDOWS;
-	x = x_of(clock);
-	h.cut = clock - (int32_t)(x % h.rate / WINDOWS);
 	h.now = a->now;
-	if (x >= h.rate) {
-		h.piece = h.cut - (h.cut - a->now - 1) / PIECE * PIECE;
-		open_ears();
-	}
+	h.cut = clock - (int32_t)((x - base) / WINDOWS);
+	h.stop = h.cut > h.now ? h.cut - (h.cut - h.now - 1) / PIECE * PIECE : NEVER;
 	for (;;) {
 		int32_t t = turn_at(a), w = (int32_t)(*p >> 13), n = least(t, w);
-		unsigned what = 0, reg, begins = 0;
-		bool last = false;
-		uint32_t old = 0;
+		unsigned what = 0, reg;
 
 		if (n >= clock)
 			break;
-		if (w == n && (*p >> 8 & 31) == 0x10) {
-			hear(n);
-			if (h.open)
-				samples_now(x_of(n));
-			last = a->dmc_timer == 1;
-		}
 		hear(n + 1);
-		if (h.open)
-			a->now = n + 1;
-		x = x_of(n + 1);
+		a->now = n + 1;
 		memcpy(before, a->length, 4);
 		if (t == n) {
 			what = turn(a, n);
@@ -913,55 +739,101 @@ static const uint32_t *stretch(const uint32_t *p, int32_t clock)
 
 			reg = *p >> 8 & 31;
 			if (reg == BYTE) {
-				if (h.open && !h.full && h.silent)
-					samples_now(x);
 				h.full = 1;
 				h.buffer = v;
-				if (h.open && h.at[4] == FAR)
-					samples_go(x);
+				if (h.at[4] == FAR) {
+					now(SAMPLES, h.x);
+					h.at[4] = h.step[4];
+				}
 				continue;
 			}
+			if (reg == 3 || reg == 7) {
+				now(reg >> 2, h.x);
+				h.key[reg >> 2] = FAR;
+			}
 			written(a, reg, v, before[reg >> 2 & 3], n);
-			if (reg == 3 || reg == 7)
-				begins |= 1u << (reg >> 2);
 			if (reg == 0x10) {
-				if (h.open)
-					samples_now(x);
-				if (last)
-					a->dmc_timer = (uint16_t)dmc_period();
-				if (h.open) {
-					h.span[2] = dmc_period() * WINDOWS;
-					samples_go(x);
-				}
+				/* the timer that has just begun anew does so with the new period: 9.4 */
+				now(SAMPLES, h.x);
+				if (h.stepped == h.x)
+					h.step[4] = h.x + dmc_period() * WINDOWS;
+				h.span[4] = dmc_period() * WINDOWS;
+				if (h.at[4] != FAR)
+					h.at[4] = h.step[4];
 			}
 			if (reg == 0x11) {
-				old = h.volume;
 				h.volume = a->dmc_level = v & 0x7f;
-				h.change += (h.volume - old) * LEVEL_SAMPLES;
+				gives(SAMPLES, h.volume * LEVEL_SAMPLES);
 			}
 		}
-		if (h.open) {
-			/* written() has put the step back to 0 before the steps up to now were counted: pulse_set() knows */
-			pulse_set(0, x, begins & 1);
-			pulse_set(1, x, begins & 2);
-			triangle_set(x);
-			noise_set(x);
-		}
+		tune();
 	}
 	hear(clock);
+	a->now = clock;
 	return p;
+}
+
+/* weight of a clock of each channel in sum[] */
+static const uint32_t weights[5] = { 1 << PULSES, 1 << PULSES, LEVEL_TRIANGLE, LEVEL_NOISE, LEVEL_SAMPLES };
+
+static void window_goes_on(uint32_t x)		/* from nes.apu.sum and the channels: what the walk has to know at x */
+{
+	uint32_t sum = 0, level = 0;
+
+	h.rest = h.left = (h.last - x) / WINDOWS + 1;
+	h.next = h.rest * WINDOWS - (h.last - x + 1);
+	h.clocks = h.most - (h.next < h.less);
+	for (unsigned i = 0; i < 5; i++) {
+		sum += (uint32_t)nes.apu.sum[i] * weights[i];
+		level += h.part[i];
+	}
+	h.level = level;
+	h.sum = sum + level * h.rest;
+	h.change = 0;
 }
 
 static void finish(int32_t clock)
 {
+	apu_t *a = &nes.apu;
 	const uint32_t *p = e.list;
+	uint32_t base;
 
 	*e.end = ~0u;
 	if (cart.sound)
 		chip_to(clock);
-	while (nes.apu.now < clock)
-		p = stretch(p, least(clock, nes.apu.now + 40000));
-	nes.apu.sum[CARTRIDGE] = chip.sum;
+	while (a->now < clock) {
+		int32_t from = a->now, to = least(clock, from + 40000);
+
+		h.x0 = h.x - (uint32_t)from * WINDOWS;
+		if (h.x + (uint32_t)(to - from) * WINDOWS >= h.rate)
+			memset(a->sum, 0, sizeof(a->sum));	/* the window under way will be over: what was in it is in h.sum */
+		p = stretch(p, to);
+		/* nes.apu as it is now, and times from the beginning of this window on */
+		base = h.x - h.x % h.rate;
+		for (unsigned i = 0; i < 5; i++) {
+			now(i, h.x);
+			if (i < 4)
+				a->timer[i] = (uint16_t)clocks_of(h.step[i] - h.x);
+			h.step[i] -= base;
+			if (h.at[i] != FAR)
+				h.at[i] -= base;
+		}
+		h.x -= base;
+		h.stepped = FAR;
+		h.last = h.rate - 1;
+		a->phase = (int32_t)h.x;
+		a->step[2] = (uint8_t)h.triangle;
+		a->noise = (uint16_t)h.noise;
+		a->dmc_timer = (uint16_t)clocks_of(h.step[4] - h.x);
+		a->dmc_bits = h.bits;
+		a->dmc_shift = h.shift;
+		a->dmc_silent = h.silent;
+		a->dmc_level = h.volume;
+		window_goes_on(h.x);
+	}
+	if (nes_sounds > SOUND_MOST)				/* nobody took them: what does not fit any more is lost */
+		nes_sounds = SOUND_MOST;
+	a->sum[CARTRIDGE] = chip.sum;
 	chip.windows = chip.at = 0;
 	e.end = e.list;
 	e.know = 0;
@@ -984,12 +856,37 @@ void apu_loaded(void)
 	h.less = h.most * WINDOWS - h.rate;
 	h.over[0] = (uint32_t)(0x100000000ull / h.most + 1);
 	h.over[1] = (uint32_t)(0x100000000ull / (h.most - 1) + 1);
+	h.last = h.rate - 1;
 	for (unsigned i = 0; i < 18; i++)
 		old[i] = a->window[(at + i - 18) & 31];
 	memset(h.later, 0, sizeof(h.later));
 	filter(old, old + 18, NULL);
+	h.v[0] = a->window[(a->window_at - 1) & 31];
+	h.out = h.v + (a->window_at & 1);
+	h.x = (uint32_t)a->phase;
+	h.stepped = FAR;
+	h.triangle = a->step[2];
+	h.noise = a->noise;
+	h.runs = 0;
+	for (unsigned i = 0; i < 5; i++) {
+		h.at[i] = FAR;
+		h.part[i] = 0;
+		h.step[i] = h.x + (i < 4 ? a->timer[i] : a->dmc_timer) * WINDOWS;
+		if (i < 4)
+			h.key[i] = FAR;
+	}
+	h.span[4] = dmc_period() * WINDOWS;
+	h.shift = a->dmc_shift;
+	h.bits = a->dmc_bits;
+	h.silent = a->dmc_silent != 0;
+	h.volume = a->dmc_level;
 	h.full = a->dmc_full;
 	h.buffer = a->dmc_buffer;
+	if (!h.silent || h.full)
+		h.at[4] = h.step[4];
+	h.part[4] = h.volume * LEVEL_SAMPLES;
+	tune();
+	window_goes_on(h.x);
 	memcpy(e.reg, a->reg, sizeof(e.reg));
 	e.end = e.list;
 	e.know = 0;

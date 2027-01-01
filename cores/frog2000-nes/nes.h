@@ -302,7 +302,7 @@ bool apu_fits(const apu_t *a);			/* may these bytes become nes.apu?  Behind nes.
 #define SOUND_RATE 32000
 #define SOUND_MOST 1400
 #ifdef FAST_SOUND					/* there both sides are in it, and they come with apu_rebase() */
-extern int16_t nes_sound[SOUND_MOST][2];
+extern int16_t nes_sound[][2];
 void apu_loaded(void);				/* a state was loaded: what is outside of nes has to be made anew */
 #else
 extern int16_t nes_sound[SOUND_MOST];		/* the samples of the picture */
