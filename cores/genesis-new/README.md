@@ -44,6 +44,7 @@ The console's two caches have 16 KiB each, and a picture needs several times tha
 |---|---|
 | `places.txt` | the places, made by `train.sh`. A piece that is not in it fills a gap: after a change of the code it is still right, only slower |
 | `train.sh` | looks for better places with a list of scenes: one command, see the top of the file |
+| `worst.py` | for `train.sh`: finds the rare pictures in which the places are bad, and makes scenes of them |
 | `shared.py` | runs a script of `frog2000-snes/layout` with the names of this core |
 | `cc.sh`, `block.py` | compile a file; put the pieces of the processors in assembly where `places.txt` wants them |
 | `data.py` | the same for tables, buffers and variables |
@@ -51,6 +52,8 @@ The console's two caches have 16 KiB each, and a picture needs several times tha
 | `placed.py` | looks whether a finished program has everything at its place |
 
 A new file in C needs nothing. One in assembly has to leave `$28` as it finds it (the build says so if it does not), a new processor in assembly gets its name in `BLOCKS` of `block.py`, and a small variable that several files share gets its name in `ELSEWHERE` of `shared.py`. `near.py` of `frog2000-snes` knows little of C that it never met: what it got wrong with other code is set right in `shared.py`, each with an example in `test/layout_odd.c`.
+
+The scenes for `train.sh` decide what the order is worth. A game that changes something in every line of a picture, as titles and some levels do, sends the painter through all its code 200 times, and that loop has to fit into the cache as a whole. Places that were made only from scenes in the middle of a game made such pictures slower than no order at all (one from 22 to 27 ms; now 8). `WORST=DIR` of `train.sh` finds them.
 
 `test/layout.sh` is the test. `test/same_code.py` in it follows each function as the compiler wrote it and as the scripts left it, in symbols, and says where the two do something else: after a change of the scripts or the compiler it is the first thing to run. The order itself can be lost without a wrong picture, so `placed.py` looks at the finished programs, the player for the console among them.
 

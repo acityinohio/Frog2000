@@ -10,7 +10,15 @@
 # SCENE: a state NAME.st (the bytes of an S record of tools/pr-run.c), with the path of the game in the file NAME.game
 # and, if it is there, the buttons in NAME.pad (--script of pr-run.c).  NAME.KIND.st can take the same two files.
 # Nothing of the scenes gets into PLACES, which has only names of pieces and numbers.  A piece that none of them needs
-# gets no place any more: so always give it all scenes.
+# gets no place any more: so always give it all scenes.  Among them have to be pictures that a game changes line after
+# line, as titles do: there the painter goes through its code 200 times in one picture, and with places that know
+# nothing of it one took 27 ms instead of 8.  This looks for them:
+#
+#   WORST=DIR sh layout/train.sh layout/places.txt SCENE...
+#
+# It trains nothing but plays each scene for PICTURES=N (1500) pictures and puts up to three states into DIR, from
+# shortly before the pictures in which the core misses most in the instruction cache, if that is more than MISSES=N
+# times (8000).  Here SCENE can also be NAME.boot, the buttons from power on, beside NAME.game.
 #
 # SECONDS_=N: how long it looks for the code (120), and a quarter of that for the data.  OUTSIDE=N: every Nth scene is
 # not trained, only counted at the end, to see what the places are worth for games that they were not made for.
@@ -20,7 +28,7 @@
 set -eu
 {	# read as a whole, so that the file can change while it runs
 HERE=$(cd "$(dirname "$0")/.." && pwd)
-[ $# -ge 2 ] || { sed -n '4,20s/^# *//p' "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n '4,/^set/s/^# *//p' "$0"; exit 2; }
 PLACES=$1; shift
 . "$HERE/../common.sh"
 Q=${QEMU_PREFIX:-$FROG2000/build/in/qemu-pr/inst}
@@ -41,11 +49,20 @@ done
 	"$T/pr-run.o" "$T/frog_coreopts.o" "$A.a" "$OUT/cores/lrc.a" -lm
 "${X}nm" -n -S "$T/core" > "$T/nm"
 "${X}readelf" -SW "$A.a" > "$T/elf"
+FRAME=$(awk '$NF == "pr_frame" { print $1 }' "$T/nm")
+if [ -n "${WORST:-}" ]; then
+	# shellcheck disable=SC2046
+	gcc -O2 -shared -fPIC -w -I"$Q/include" $(pkg-config --cflags glib-2.0) -o "$T/cost.so" "$FROG2000/tools/pr-cost.c"
+	mkdir -p "$WORST"
+	printf '%s\0' "$@" | xargs -0 -n 1 -P "$P" \
+		python3 "$HERE/layout/worst.py" "$Q/bin/qemu-mipsel" "$T/cost.so" "$T/core" "$FRAME" "$WORST"
+	exit
+fi
 python3 "$HERE/layout/shared.py" place.c > "$T/place.c"
 gcc -O2 -pthread -o "$T/place" "$T/place.c" -lm
 # shellcheck disable=SC2046
 gcc -O2 -shared -fPIC -w -I"$Q/include" $(pkg-config --cflags glib-2.0) -o "$T/trace.so" "$HERE/layout/trace.c"
-FRAME=$(awk '$NF == "pr_frame" { print $1 }' "$T/nm") PICTURES=${PICTURES:-4}
+PICTURES=${PICTURES:-4}
 export T Q FRAME PICTURES
 cat > "$T/one.sh" << 'S'
 name=${2%.st}

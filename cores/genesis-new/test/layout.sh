@@ -68,7 +68,7 @@ link "$T/fixed" "$A.a" fixed "$A.order"
 link "$T/anywhere" "$A.a" anywhere "$A.order"
 placed "$A.a" "$X" "$T/fixed" "$T/anywhere" || bad=1
 player() { # ORDER: the player with the core of this test, as $T/player/...
-	env ORDER_FILE="$1" PLAYER_OUT="$T/player" FROG2000_OUT="$FROG2000/build/out" \
+	env ORDER_FILE="$1" PLAYER_OUT="$T/player" FROG2000_OUT="$OUT" \
 		sh "$FROG2000/player/build.sh" picodrive "$A.a" > "$T/player.log" 2>&1
 }
 PLAYER=

@@ -70,6 +70,13 @@ CHANGES = {
         ('int tables = !strncmp(name, "cpu_mips:", 9), n =', "int tables = 0, n ="),
         ("most = tables ? TABLES : OBJECTS;", "most = room;"),
         ("if (!fits(f, p, 1))", "if (p % f->step || !fits(f, p, 1))"),
+        # the numbers of the lines get 32 bits: a hundred scenes read more than 65535 different ones
+        ("#define MOST 65535", "#define MOST 262143"),
+        ("#define NOBODY 65535", "#define NOBODY 0xffffffff\n#define uint16_t uint32_t"),
+        ("2654435761u >> 15;", "2654435761u >> 13;"),
+        ("(h + 1) & 0x1ffff;", "(h + 1) & 0x7ffff;"),
+        ("key[1 << 17], moments;", "key[1 << 19], moments;"),
+        ("of_key[1 << 17];", "of_key[1 << 19];"),
     ],
 }
 name, folder = sys.argv[1], os.path.dirname(os.path.abspath(__file__))

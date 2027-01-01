@@ -40,7 +40,8 @@ def instruction(l):
 
 
 class Ins:
-    """one instruction; to: the function that a jump goes to, table: the labels of a jump through a table"""
+    """one instruction; to: the function that a jump goes to, seen: the same if only what $25 holds says it,
+    table: the labels of a jump through a table"""
     def __init__(self, line, to=None):
         self.line = re.sub(r"\$(sp|fp|gp|at|zero)\b", lambda m: f"${NAMES[m[1]]}", line.split("#")[0].strip())
         self.op, *rest = self.line.split(None, 1)
@@ -49,7 +50,7 @@ class Ins:
             self.op = "jr" if self.args[0][1:].isdigit() else "b"
         near = self.args[-1] if self.args else ""
         self.to = near[6:] if near.startswith("$near_") else to
-        self.table = []
+        self.seen, self.table = None, []
 
     def kind(self):
         """if, go, call, last (a call that is the end), back, table, or None when it is no jump"""
@@ -278,10 +279,8 @@ class File:
                         out = {"$28", "$29"} | wanted[n]
                     b.after = set(out)
                     if b.jump:
-                        for i in [b.slot]:
-                            r, w = i.reads_writes()
-                            out = out - w | r
-                        out |= set(b.jump.asks())
+                        r, w = b.slot.reads_writes()
+                        out = out - w | r | set(b.jump.asks())
                     for i in reversed(b.ins):
                         r, w = i.reads_writes()
                         out = out - w | r
@@ -576,7 +575,7 @@ def ends(go, files, i, where, pair, s, t):
         for r in KEPT | {"$29"} | ({"$31"} if q.kind() == "last" else set()):
             if t.r[r] != (SP if r == "$29" else ("in", r)):
                 raise Bad(f"{where}: {r} is not what the caller had but {show(t.r[r])}")
-        if q.kind() == "back" and q.jump.args[0] == "$31" and go[1].value(t, "$31") != ("in", "$31"):
+        if q.kind() == "back" and go[1].value(t, "$31") != ("in", "$31"):
             raise Bad(f"{where}: goes back to {show(t.r['$31'])}")
     for r in q.after - {"$28", "$29"} - ({"$31"} if q.kind() == "call" else set()):
         # BEFORE left half an address there: no value that anybody reads, and begin() says that it is unknown
@@ -619,10 +618,6 @@ def main():
     never_back(old, new)
     for n, a in list(old.functions.items()):
         b = new.functions[n]
-        for file, f in ((old, a), (new, b)):
-            for x in f.blocks:
-                if x.jump:
-                    x.jump.seen = None
         if a.assembly:
             if a.text() != b.text():
                 print(f"DIFFERENT {name} {n}: has assembly inside")
