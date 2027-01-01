@@ -40,7 +40,7 @@ static struct { const char *what; unsigned long n; } ways[] = {
 	{ "step", 0 }, { "divided by 0", 0 }, { "not possible", 0 }, { "interrupt", 0 }, { "stopped", 0 },
 	{ "where", 0 }, { "again", 0 },
 	{ "port read", 0 }, { "port write", 0 }, { "ports in a row", 0 }, { "chip read", 0 }, { "chip write", 0 },
-	{ "cartridge read", 0 }, { "cartridge write", 0 },
+	{ "the Z80's memory", 0 }, { "cartridge read", 0 }, { "cartridge write", 0 },
 	{ "work memory read", 0 }, { "work memory write", 0 }, { "written over", 0 }, { "banks", 0 },
 	{ "told again", 0 }, { "loop that asks", 0 }, { "asks: rounds", 0 },
 	{ "wait", 0 }, { "wait: rounds", 0 }, { "wait: a known round", 0 },

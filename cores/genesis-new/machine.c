@@ -305,6 +305,12 @@ static void z80_later(unsigned to, uint8_t v)
 	if (later.n == LATER || md.z80_near)
 		z80_up();
 }
+/* A program for the Z80 comes byte by byte, up to 8 KB of it at once.  The Z80 stands while the 68000 has the bus: once
+ * nothing waits any more, a byte for its memory need not wait either */
+static inline __attribute__((always_inline)) int z80_open(uint32_t a)
+{
+	return (a & 0xffc000) == 0xa00000 && md.z80_bus && !later.n;
+}
 /* does the window show something that the 68000 can change, or that can change something for it? */
 static int near_window(void)
 {
@@ -358,7 +364,9 @@ static void chips_write(uint32_t a, uint16_t v, unsigned lanes)
 		return;
 	}
 	if (a < 0xa10000) {			/* of a word only the upper byte arrives (3.13) */
-		if (md.z80_bus)
+		if (z80_open(a))
+			md.zram[a & 0x1fff] = (uint8_t)(v >> 8);
+		else if (md.z80_bus)
 			z80_later(a & 0x7fff, (uint8_t)(v >> 8));
 		return;
 	}

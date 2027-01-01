@@ -50,7 +50,10 @@ try z80-stops-an-instruction-early machine.c '/^static void z80_run/,/^}/s/while
 
 # the 68000
 try side-without-the-bus machine.c '/^static uint16_t chips_read/,/^}/s/if (!md.z80_bus)/if (0)/'
-try side-written-without-the-bus machine.c '/^static void chips_write/,/^}/s/^\t\tif (md.z80_bus)/\t\tif (1)/'
+try side-written-without-the-bus machine.c '/^static void chips_write/,/^}/s/else if (md.z80_bus)/else if (1)/'
+try memory-of-the-z80-without-the-bus machine.c 's/ == 0xa00000 && md.z80_bus && !later.n;/ == 0xa00000 \&\& !later.n;/'
+try memory-of-the-z80-before-what-waits machine.c 's/ == 0xa00000 && md.z80_bus && !later.n;/ == 0xa00000 \&\& md.z80_bus;/'
+try memory-of-the-z80-over-its-end machine.c 's/(a & 0xffc000) == 0xa00000 && md/(a \& 0xff8000) == 0xa00000 \&\& md/'
 try side-takes-the-lower-byte machine.c 's/z80_later(a & 0x7fff, (uint8_t)(v >> 8))/z80_later(a \& 0x7fff, (uint8_t)v)/'
 try side-read-only-once machine.c 's/side_read(a & 0x7fff/side_read(a \& 0xffff/'
 try side-written-only-once machine.c 's/z80_later(a & 0x7fff/z80_later(a \& 0xffff/'
