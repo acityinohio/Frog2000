@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 #
 # z80_mutants.txt: small mistakes in a copy of ../z80.h.  z80.c has to find each of them: it must return 1 with it.
-# One a line, try NAME FILE SED-COMMAND, as in cores/snes-new/test/mutants.sh: a shell script that has a function try()
+# One a line, try NAME FILE SED-COMMAND, as in cores/frog2000-snes/test/mutants.sh: a shell script that has a function try()
 # can read this file with ".".  FILE is changed with GNU sed.  A command that changes nothing is a fault of the list.
 
 # found by the direct checks alone: ./z80 without lists

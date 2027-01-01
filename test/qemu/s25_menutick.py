@@ -32,7 +32,7 @@ model, not the console's amplifier.
 
 Artefacts: $OUT/test/s25-menutick/ (log.txt; tick.wav: 1 s before to 3 s
 after the first presses as the speaker gets it).  Needs the launcher and a
-snes9x2005 player (FROG2000_LAUNCHER, FROG2000_PLAYER_DIR); the boot image's
+snes player (FROG2000_LAUNCHER, FROG2000_PLAYER_DIR); the boot image's
 launcher is replaced.  FROG2000_TICK_BASE=1: only the launch, for a launcher
 without a tick (the time from A to the player's sound).
 """
@@ -78,10 +78,10 @@ def body(sc):
             fails.append(msg)
 
     C.need_frog2000_asd()
-    C.need_players(["snes9x2005"])
+    C.need_players(["snes"])
     asd = C.variant("tick", puts=[("/usr/bin/frog2000-launcher", C.LAUNCHER)])
     o = C.overlay("s25-tick")
-    C.put(o, "system/cores/frog2000-snes9x2005", src=C.player("snes9x2005"), mode=0o755)
+    C.put(o, "system/cores/frog2000-snes", src=C.player("snes"), mode=0o755)
     rom = os.path.join(C.TEST_ROMS, C.ROM_FOR["snes"])
     for n in ("aa", "bb", "cc", "dd"):
         C.put(o, "rom/snes/%s.sfc" % n, src=rom)

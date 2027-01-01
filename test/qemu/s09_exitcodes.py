@@ -56,7 +56,7 @@ CASES = [
 # --crash: a player that stores to address 0 (beyond docs/design.md's list; the
 # kernel's fault path for a user program).
 CRASH_CASES = [("gb", "gambatte", "segv.gb", "segv", ("crash", 11))]
-STANDIN_CORES = ["gambatte", "quicknes", "snes9x2005", "gpsp_multicore"]   # no picodrive
+STANDIN_CORES = ["gambatte", "quicknes", "snes", "gpsp_multicore"]   # no picodrive
 
 
 def case_overlay(cases):

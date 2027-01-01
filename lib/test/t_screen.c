@@ -124,14 +124,14 @@ static int head_guard_ok(unsigned k)
 static void t_guard(void)
 {
 	uint32_t ps = (uint32_t)(20450.9 * 459.0); /* the device's Stock period in ticks */
-	unsigned v = frog_screen_vtotal(FROG_SCREEN_SMOOTH, 59.923); /* SNES: 338 */
+	unsigned v = frog_screen_vtotal(FROG_SCREEN_SMOOTH, 59.923); /* Mega Drive: 338 */
 	uint32_t want = frog_screen_expect_ticks(ps, FROG_SCREEN_SMOOTH, 444, v);
 	double nominal = 444.0 * v / 9e6 * 459e6;
 	int32_t e;
 
 	CHECK(head_guard_ok(457) && !head_guard_ok(456),
 	      "HEAD guard: 457 passes, 456 refuses (the device's lottery)");
-	CHECK(v == 338, "SNES v_total %u", v);
+	CHECK(v == 338, "Mega Drive v_total %u", v);
 	CHECK(want > nominal * 0.9999 && want < nominal * 1.0001, "expect %u nominal %.0f", want,
 	      nominal);
 	/* the ratio does not depend on the calibration: any rate passes */

@@ -166,16 +166,16 @@ ALLOWED = {
          "if (badge_visible)",
          "ge_submit_badge();",
          "/* Make the first frame observable before the first-frame marker. */",
-         # 6.9: RGB565 with a padded pitch (Snes9x 2005: 1024 bytes for 256
+         # 6.9: RGB565 with a padded pitch (Beetle PCE Fast: 1024 bytes for 256
          # pixels) is GE-staged too, not CPU row-copied
          "pitch >= (size_t)width * sizeof(uint16_t)) ||",
          "*", "* RGB565 takes this path with a padded pitch too (the blit reads",
          "* src.pitch; pad_stage has staged Gambatte's 512-byte pitch this way on",
-         "* the device since the first card).  Snes9x 2005 hands over 256x224",
-         "* with a 1024-byte pitch (its buffer is 512 wide for hi-res): the CPU",
-         "* row copy below cost it about 2.3 ms a frame on the device (bench",
-         "* present_us 3.0 ms against QuickNES's 0.73 ms for the same 256x224",
-         "* on this path; docs/design.md §6.9).",
+         "* the device since the first card).  Beetle PCE Fast hands over 256x240",
+         "* with a 1024-byte pitch.  The CPU row copy below cost Snes9x 2005,",
+         "* which did the same with 256x224, about 2.3 ms a frame on the device",
+         "* (bench present_us 3.0 ms against QuickNES's 0.73 ms for the same",
+         "* picture on this path; docs/design.md §6.9).",
          # a 16-bit pitch the GE cannot take (odd, over 0xfff pixels) stays
          # on the CPU row copy instead of failing the blit
          "/* the GE's pitch field: even, at most 0xfff pixels */",

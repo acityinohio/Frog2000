@@ -9,7 +9,7 @@ learned the hard way.
 Frog2000 is an opinionated fork of frog2k-linux: a small Linux system that turns the
 Data Frog SF2000 into a console for nine systems. The goals are in
 [README.md](README.md). In short: one good set-up and no settings, measured speed,
-the same picture and sound as the original emulators, saves that survive a power
+picture and sound that no speed change alters, saves that survive a power
 cut, and only this console.
 
 A card holds one boot image and six players. Linux without an MMU starts
@@ -17,25 +17,56 @@ A card holds one boot image and six players. Linux without an MMU starts
 `frog2000-<core>`, a player with one emulator linked in, and waits for it to end.
 
 Prefixes `frog_` and `FROG_` in C, and `FROGOS_` inside the core patches, come from the
-project's working name. They stay as they are: symbols and sections of the
-Super NES core are part of its measured cache layout.
+project's working name. They stay as they are: patches, order files and tests name them.
 
 ## Map
 
 | Path | What |
 |---|---|
 | `launcher/` | the menu: `main.c` (loop), `games.c` (lists), `ident.c` (which game is it), `art.c`, `ui.c` |
-| `player/` | one player for all cores: `player.c` (loop, picture, sound), `saves.c`, `pausemenu.c`, `statepic.c`, `superfx.c` |
+| `player/` | one player for all cores: `player.c` (loop, picture, sound), `saves.c`, `pausemenu.c`, `statepic.c` |
 | `lib/` | libfrog, shared by launcher and player: pad, battery, saves (`frog_ab.c`), screen modes (`frog_screen.c`, `frog_follow.c`), sound, zip. The headers in `lib/include` are the contract |
-| `cores/<core>/` | per emulator: `build.sh`, `patches/`, `test/`, `README.md` |
+| `cores/<core>/` | an emulator from elsewhere: `build.sh`, `patches/`, `test/`, `README.md` |
+| `cores/frog2000-<core>/` | an emulator of our own: its source, `build.sh`, `test/`, `README.md`. Now `frog2000-snes`; see "Cores of our own" |
+| `cores/genesis-new/` | our own core for Genesis, Master System and Game Gear, not on the card yet |
+| `cores/snes9x2005/` | the Super NES core up to release 1.0, only to compare with: not on the card, and nothing builds it by itself |
 | `init/`, `os/` | the first program; the boot image, kernel patches (`os/patches`), start screen |
 | `bench/` | benchmark, only on development cards |
 | `tools/` | fetch, build, card, checks, title and art tools, patches for QEMU |
 | `test/` | system tests on a simulated SF2000 |
-| `docs/` | [design](docs/design.md), [hardware](docs/hardware.md), [testing](docs/testing.md), [installing](docs/install.md), [maintaining](docs/maintaining.md), [lessons for the new Super NES core](docs/snes-lessons.md) |
+| `docs/` | [design](docs/design.md), [hardware](docs/hardware.md), [testing](docs/testing.md), [installing](docs/install.md), [maintaining](docs/maintaining.md), [lessons from the former Super NES core](docs/snes-lessons.md) |
 | `build/` | everything fetched and built; not in git |
 
 `docs/design.md` has fixed section numbers. Comments in the code point to them.
+
+### Cores of our own
+
+**Names.** A core that we wrote ourselves is called `frog2000-ID` and lies in `cores/frog2000-ID/`; one from
+elsewhere lies in `cores/ID/`. Everything else goes by the ID alone: the table in `lib/src/frog_sys.c`, the
+archive `build/out/cores/ID.a`, `core=` in its `.info`, `player/build.sh ID`, `player:ID` and `live:ID` in the
+lists of the benchmark, the program `frogbench-ID-frog2000`. The player on the card is
+`/system/cores/frog2000-ID` for every core, whoever wrote it. So the Super NES core is frog2000-snes, and its
+ID is `snes`. The next one will be frog2000-genesis, when it goes onto the card. Players do not see these names:
+for them it is "Frog2000's own" emulator.
+
+**The name in the saves is another one, and it never changes:** `save_core` in the same table. For the Super
+NES it is `snes9x2005`, the core that the first cards had. So a battery save goes from an old card to a new
+one and back. The states of a new core are told apart by `abi` in `.info`, the version of their format;
+frog2000-snes has 1000 + `STATE_VERSION`.
+
+**Whoever works on a core of our own reads no source of another emulator for it**, whatever its licence
+([issue 37](../../issues/37)). That keeps it under the MIT licence. `cores/snes9x2005` counts as such a
+source, with its patches, generators, build logs and disassembly, and so does `cores/picodrive` for the
+Genesis core. Search the repository without them:
+
+```sh
+git grep WORD -- . ':!cores/snes9x2005' ':!test/layout/snes9x2005.ref' ':!bench/layout' ':!cores/picodrive'
+```
+
+You may read descriptions of the hardware and `docs/`, and you may **run** another emulator and compare. Each
+file names the descriptions it was written from. If something can only be learned from another emulator's
+source, somebody else reads it and writes down in plain words what happens, without code:
+`docs/snes-lessons.md` is such a page.
 
 ## Where the work is tracked
 
@@ -92,10 +123,18 @@ tools/build-card.sh --no-fetch launcher images card             # after a change
 tools/build-card.sh --no-fetch lib launcher players layout images card   # after a change in lib/
 tools/build-card.sh --no-fetch players layout card              # after a change in player/
 sh cores/quicknes/build.sh                                      # one core
+sh cores/frog2000-snes/build.sh                                 # the Super NES core
 ```
 
-**`layout` always comes after `players`.** A plain `player/build.sh snes9x2005` undoes it,
-and so do the player's gates, which build all players again.
+**`layout` changes nothing, it only checks** (`test/layout-gate.sh`): `main()`'s stack in all players, and that the
+Super NES core lies in memory as its `build.sh` wants it. So it comes after `players`.
+
+The Super NES core up to release 1.0, to compare with (not if you work on ours: "Cores of our own"):
+
+```sh
+sh cores/snes9x2005/build.sh
+PLAYER_OUT=/tmp/former sh player/build.sh snes build/out/cores/snes9x2005.a
+```
 
 Variables: `FROG2000_OUT` (default `build/out`), `FROG2000_WORK` (default `build/in`), `JOBS`. Some scripts look for
 the compiler only in `build/in`; if you keep the sources somewhere else, make `build/in` a link to them.
@@ -112,7 +151,7 @@ benchmark programs: `tools/build-card.sh --dev --no-fetch bench`.
 | `lib/` | `sh lib/test/run.sh` (builds what it needs) | half a minute |
 | `launcher/` | `python3 launcher/test/run.py` | less than a minute |
 | `player/` | `sh player/test/gates.sh --no-clean --jobs=4` once (it also builds the test tools), then single tests: `python3 player/test/run.py --core gambatte --test pause` | about 15 minutes; then seconds |
-| a core | `sh cores/quick-gates.sh CORE` (not for `gpsp_multicore`), then the gates named in `cores/<core>/README.md` | some minutes; then up to hours |
+| a core | `sh cores/quick-gates.sh CORE` (its ID, so `snes` for the Super NES; not for `gpsp_multicore`; `snes` and `pce_fast` need `tools/pr-qemu.sh` once), then the gates named in the core's README | some minutes; then up to hours |
 | anything on the card | `bash test/run-all.sh s01 s03` | a few minutes |
 
 Before you hand in work:
@@ -122,7 +161,7 @@ Before you hand in work:
 | `bash test/run-all.sh` | the short list | about 25 minutes |
 | `bash test/run-all.sh --all` | everything; needed after a change to kernel, boot, sound driver, file writes or memory use | about 2 hours |
 | `sh lib/test/gates.sh`, `sh launcher/test/gates.sh`, `sh player/test/gates.sh --mutants`, `sh bench/test/gates.sh` | all checks of one part, with mutants | up to an hour each |
-| `sh cores/<core>/test/...` | every gate of a core you changed | up to hours for the Super NES |
+| `sh cores/<core>/test/...`, `cores/frog2000-snes/test/...` | every gate of a core you changed | up to hours for the Super NES |
 
 [docs/testing.md](docs/testing.md) explains the levels and
 [test/README.md](test/README.md) every item. Most tests that need a file you do not have say
@@ -138,7 +177,8 @@ again alone before you believe it, and never raise a limit to make it pass.
 1. **Cores stay bit-exact.** A speed change gives the same pixels in every frame and
    the same sound as before. Its gate shows it on every ROM the gate has. A change that
    alters output on purpose (a real emulation bug) is a change of its own and
-   says what differs, where, and how the real machine does it.
+   says what differs, where, and how the real machine does it. In a core of our own the simple
+   version in C is the judge: the fast one gives the same pictures, sound and states.
 2. **No settings.** Not in the menu and not as a new file on the card. The few files in
    `/system` that switch something off are for finding faults.
 3. **Nothing in the repository that is not ours to give:** no games, save states,
@@ -147,18 +187,21 @@ again alone before you believe it, and never raise a limit to make it pass.
 4. **Saves come first.** The names and formats of everything in `/save` and `/system` stay
    readable by newer cards, and older cards must find what they know. Every
    write to a file that exists goes through `frog_ab` (two halves with checksums) or
-   write-new-then-rename. The power can go at any instruction.
+   write-new-then-rename. The power can go at any instruction. When a core is replaced, battery saves
+   go on in both directions (`save_core`, above). Its states are refused and never misread, and their files stay.
+   That this may happen is for the owner to decide.
 5. **`main()` of the player has a stack frame of 1072 bytes** in all six players. The
    emulator's stack lies right below it, so another size moves it in the data cache.
    `sh test/layout-gate.sh` checks it.
-6. **The Super NES core has a trained place in the cache.** Its functions, data and pads
-   must be where `test/layout/snes9x2005.ref` has them, modulo 8 KiB. The archive the
-   layout was made for has the md5 sum that `tools/build-card.sh` names. A change to the
-   core needs a new training: `cores/snes9x2005/README.md`, "I-cache layout".
+6. **The Super NES core has a trained order in memory.** `cores/frog2000-snes/layout/places.txt` says where each
+   piece of its code should lie, modulo 8 KiB. Its `build.sh` writes `build/out/cores/snes.order` from that, and every
+   link of the player and of the benchmark takes this file by itself; `sh test/layout-gate.sh` checks it. A piece that is new or
+   changed only costs time, never a wrong picture. After larger changes run `layout/train.sh`: the core's
+   [README](cores/frog2000-snes/README.md), "Loops that wait, and the order in memory".
 7. **Forbidden instructions:** `seb seh wsbh rotr rotrv rdhwr synci` and everything else from
    MIPS32 release 2 but `ext`. Some trap; `rotr` silently shifts instead; `ins` and `ext` give the
    next instruction a wrong value at times (docs/hardware.md, "Processor"): no `ins` in new code, and
-   `python3 cores/snes-new/check_ins.py FILE` says whether an `ext` stands in a bad place;
+   `python3 cores/frog2000-snes/check_ins.py FILE` says whether an `ext` stands in a bad place;
    `tools/extins.py FILE` does that for a finished program. Compile with `-march=mips32`.
    `tools/audit.sh FILE` checks a program for all but `rdhwr`, which it counts, and that it is a
    static position independent executable.
@@ -204,7 +247,7 @@ it is untested. Somebody will try it.
   read back what was just written.
 - **Give each version its own finished link.** An instruction miss costs as much as 80
   instructions, and a link that only shifts by some bytes can change a frame by 0.3 ms. So compare
-  two players that were each laid out and padded, not two raw builds. A gain below that
+  two finished programs, each with an order that was made for it, not two raw builds. A gain below that
   noise is no gain.
 - **Look at the slow frames, not only the mean.** A game stutters because of its worst
   frames. Give the mean, the 95th percentile and the worst, and the scenes that got slower.
@@ -216,7 +259,8 @@ it is untested. Somebody will try it.
 **A core patch.** Put it into `cores/<core>/patches/` with the next number, behind its own
 `FROGOS_` define, so that the build without the define is the old one byte for byte. The
 header says what changes, why the output is the same, and which gate shows it. Then add at
-least three mutants (below) and a row in the core's README.
+least three mutants (below) and a row in the core's README. A core of our own has no patches: change its
+source, the simple version and the fast one, and add the mutants to its `test/mutants.sh`.
 
 **A kernel patch.** `os/patches/NNNN-name.patch` in `git format-patch` style, with a line
 `Frog2000-Images: main` or `main fallback`. `os/build.sh` applies them in order. Build a
@@ -228,7 +272,8 @@ it. The parts: `cores/<core>/build.sh` (the contract is at the top of `cores/com
 in `tools/pins.sh`, the system in `lib/src/frog_sys.c`, fixed options in
 `lib/src/frog_coreopts.c`, picture shape and buttons in `player/`, an icon in `launcher/icons.c`,
 the lists of cores in `player/build.sh`, `tools/build-card.sh`, `tools/mksd.sh` and
-`test/layout-gate.sh`, the licence in `THIRD_PARTY.md`, and gates against the original build.
+`test/layout-gate.sh`, the licence in `THIRD_PARTY.md`, and gates against the original build. A core of our own
+needs no pin, and its gates run against its simple version. If it takes the place of another core, `save_core` stays as it is.
 
 ## Tests and mutants
 
@@ -270,18 +315,19 @@ contribution of a person somebody has to start them; that can take a week.
 The same commands work on your computer. They are a part of the tests above, not all of them.
 Once a week the short list on the simulated console and the longer gates of the cores that need no games run on `main`
 (`.github/workflows/console.yml`).
-If a pull request changes only files that no card and no test needs (pages, their pictures, `cores/snes-new/`,
+If a pull request changes only files that no card and no test needs (pages, their pictures,
 `cores/genesis-new/`; the list is in `tools/pr-text.py`), the builds and what runs on them are left out, and it takes
 about two minutes. One other file in it, and everything runs. `README-Frog2000.txt` and `LICENSE` go onto the card, so
 they are other files.
 The check "checks" sums up and must be green. A new kind of file or a large one needs an entry in
 `tools/pr-tree.py`.
 
-**Making a core faster gets in quickest.** Hand in one new patch at the end of the core's list and nothing else (the Super
-NES: in `cores/snes9x2005/next/`). It may change only picture, sound and processor of the core, needs no `FROGOS_` define, and
+**Making a core faster gets in quickest,** if it is gambatte, quicknes, picodrive or gpsp_multicore. Hand in one new patch at the
+end of the core's list and nothing else. It may change only picture, sound and processor of the core, needs no `FROGOS_` define, and
 has no new tables or variables that stay from call to call. The checks then compare every picture, sound and save state with
 `main` and compute the speed; if all is green, the regular check reads it and merges it. Everything else that is faster is
-welcome too and waits for the owner. Try it first; it takes about 20 minutes, for the Super NES more than an hour:
+welcome too and waits for the owner, and so does every change to frog2000-snes: it is our own source and has no patches. Try a patch
+first; it takes about 20 minutes:
 
 ```sh
 tools/pr-qemu.sh        # once

@@ -9,12 +9,16 @@
 #     quicknes    test/gate.sh (picture, sound; FRAMES, default 300, on some 290 programs), test/states.sh
 #     picodrive   test/gate.sh (picture, sound, pictures left out, states)
 #     pce_fast    test/gate.sh (picture, sound, memory, states)
-#     snes9x2005  test/gates.sh with the gates that make their own programs: dispatch cpuship audit
-#                 m7 oddrom latelines hdmaport softreset genhash states
+#   Our own core has no original.  Its simple version is compared with known answers, and the fast one, on the
+#   console's processor, with the simple one:
+#     snes        cores/frog2000-snes/test: run.sh, then each part with fewer random programs than its test has
+#                 alone, and gate.sh with the free games.  About 10 minutes on 2 processors
 #   Without a name: these five.  What is not here: the gate of gpsp_multicore, which takes half an hour and
-#   needs tools/qemu-hc15xx, and the long gates of the Super NES (the READMEs of the cores have them).
+#   needs tools/qemu-hc15xx, and longer runs of the tests of snes (the READMEs of the cores have them).
+#   Only by name: snes9x2005, the Super NES core before ours, which is on no card: test/gates.sh with the gates
+#   that make their own programs: dispatch cpuship audit m7 oddrom latelines hdmaport softreset genhash states.
 #
-# Needs "tools/fetch.sh --tests", tools/pr-qemu.sh for pce_fast, and qemu-mipsel: $QEMU, else the one of
+# Needs "tools/fetch.sh --tests", tools/pr-qemu.sh for pce_fast and snes, and qemu-mipsel: $QEMU, else the one of
 # "tools/fetch.sh --qemu".  JOBS (default: all processors) runs at once.  A line for each gate, the logs
 # in $OUT/gates.  Exit 0 only when all passed.  .github/workflows/check.yml runs this.
 set -eu
@@ -23,7 +27,7 @@ export FROG2000_OUT="${FROG2000_OUT:-$FROG2000/build/out}" JOBS="${JOBS:-$(nproc
 export QEMU="${QEMU:-${FROG2000_WORK:-$FROG2000/build/in}/qemu-user/inst/bin/qemu-mipsel}"
 command -v "$QEMU" > /dev/null || { echo "quick-gates.sh: no $QEMU (tools/fetch.sh --qemu, or set QEMU)" >&2; exit 2; }
 [ -d "$FROG2000/build/roms/gb" ] || { echo "quick-gates.sh: no free games (tools/fetch.sh --tests)" >&2; exit 2; }
-[ $# -gt 0 ] || set -- picodrive gambatte quicknes snes9x2005 pce_fast
+[ $# -gt 0 ] || set -- snes picodrive gambatte quicknes pce_fast	# the longest first
 L=$FROG2000_OUT/gates
 mkdir -p "$L"
 bad=0
@@ -41,11 +45,23 @@ try() { # NAME COMMAND...
 	shift
 	if "$@" > "$L/$n.log" 2>&1; then r=PASS; else r=FAIL bad=1; fi
 	echo "$r $n ($(($(date +%s) - began)) s)"
-	[ $r = PASS ] || tail -n 25 "$L/$n.log"
+	[ $r = PASS ] || { grep -m 9 WRONG "$L/$n.log" || true; tail -n 25 "$L/$n.log"; }
 }
 both() { # CORE: the original and the one we ship
 	# at once: most of it is waiting for one large file each
 	try "$1-build" sh -c 'BASELINE=1 sh "$1" & sh "$1"; r=$?; wait $! && exit $r' - "$FROG2000/cores/$1/build.sh"
+}
+# The qemu for snes: with its programs above 0x80000000, as on the console.  Below that the 65816 in assembly leaves
+# nearly every access to memory to the C code, and most of it would not be tested.
+high=${FROG2000_WORK:-$FROG2000/build/in}/qemu-pr/inst/bin/qemu-mipsel
+ours() { # [VARIABLE=VALUE...] COMMAND...: a test of cores/frog2000-snes, for try
+	# -R: the checks that the compiler puts into the programs do not start with the random addresses of some kernels
+	setarch -R env QEMU="$high" OUT="$L/frog2000-snes" "$@" || return 1
+	# These tests end with 0 when they leave out what needs something that is not there, and say so.  Here all is there
+	# but the core before ours, large files that nobody fetches, and tools/qemu-hc15xx.
+	left=$(grep ": skipped" "$L/$n.log" | grep -v "^beside snes9x2005: \|: skipped, not given$\|: skipped, tools/qemu-hc15xx is not built$") || return 0
+	echo "  WRONG: left out, and it should not be: $left"
+	return 1
 }
 
 for c in "$@"; do
@@ -64,6 +80,20 @@ for c in "$@"; do
 		try $c-gate sh "$t/gate.sh" ;;
 	pce_fast)
 		try $c-gate sh "$t/gate.sh" ;;
+	snes)
+		t=$FROG2000/cores/frog2000-snes/test
+		[ -x "$high" ] || { echo "quick-gates.sh: no $high (tools/pr-qemu.sh)" >&2; exit 2; }
+		try $c-build sh "$t/../build.sh"
+		try $c-run ours SA1=20 sh "$t/run.sh"
+		try $c-65816 ours sh "$t/cpu_mips.sh" 20000
+		try $c-painter ours sh "$t/painter.sh" 20
+		try $c-sound ours sh "$t/both.sh" 300
+		try $c-programs ours sh "$t/programs.sh" 7 1 5001 7001 9001 41001
+		try $c-chip ours CHIP=1 sh "$t/programs.sh" 15
+		try $c-fx ours sh "$t/fx.sh" 10
+		try $c-cx4 ours sh "$t/cx4.sh" 200
+		try $c-rare ours sh "$t/rare.sh"
+		try $c-games ours MIPS_FRAMES=300 sh "$t/gate.sh" "$FROG2000"/build/roms/snes/* ;;
 	snes9x2005)
 		both $c
 		# the original with one repair (README "Builds used by the gates"), for genhash and hdmaport

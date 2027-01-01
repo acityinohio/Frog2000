@@ -6,7 +6,9 @@ The release card has neither this folder nor the Benchmark entry.
 
   Omni-Bench.fbench   the usual run: 10 jobs, about 5 minutes, one press of A
   homebrew.fbench     42 short jobs: every homebrew game with the original
-                      core, with ours, and in the player (3 to 5 minutes)
+                      core, with ours, and in the player (3 to 5 minutes).
+                      For the Super NES the first one is Snes9x 2005,
+                      another emulator than ours
   bin/                the benchmark programs
   results/            the results, one text file per run (made by the first
                       run; earlier files are never changed)
@@ -54,10 +56,13 @@ comment, "#!timeout=SECONDS" sets the longest time of the jobs after it.
   frogbench-CORE-frog2000 rom:PATH [--state=...] --frog2000 --warmup=N --frames=N
       the core alone, without the player
 
-CORE is gambatte, quicknes, snes9x2005, picodrive or gpsp_multicore. PATH is
-below /rom (rom:) or /save (state:); put a name with spaces in quotes with
+CORE is gambatte, quicknes, snes, picodrive, gpsp_multicore or pce_fast. PATH
+is below /rom (rom:) or /save (state:); put a name with spaces in quotes with
 its prefix: "rom:snes/My Game.sfc" "state:snes/My Game.sta". A button script
 is BUTTON:PERIOD[:ON[:PHASE]] in frames, several with commas.
+
+A list made for release 1.0 or older says snes9x2005: write snes there. It
+also needs new save states of the Super NES games, the old ones do not load.
 
 A list with your own games and save states (call it states.fbench) says the
 most about real play. Do not publish such games or states.
@@ -81,4 +86,6 @@ did not answer. At the end there is a table with one line per job:
   mean_ms      average time to run one frame, in milliseconds
   speed_%      100 means full speed, 200 twice as fast as needed
   video_hash,  fingerprints of picture and sound: if they are the same on
-  audio_hash   two cards, the game ran identically
+  audio_hash   two cards, the game ran identically. Super NES games have
+               others than with release 1.0 or older, because the emulator
+               is another one; there only the times can be compared

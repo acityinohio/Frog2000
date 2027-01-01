@@ -24,16 +24,19 @@
 #                                      FROG_TMP_DIR=$OUT/bench/fx/tmp (the
 #                                      tests' fixture tree)
 #   $OUT/bench/{device,qemu}/frogbench-<core>-frog2000 for gambatte, quicknes,
-#                                      picodrive, snes9x2005, gpsp_multicore, pce_fast:
+#                                      picodrive, snes, gpsp_multicore, pce_fast:
 #                                      the Frog2000 frogbench (link-frogbench.sh)
 #                                      on $OUT/cores/<core>.a, else
 #                                      <core>-base.a, else a private baseline
 #                                      build (player/priv-core.sh)
-#   $OUT/bench/{device,qemu}/frogbench-snes9x2005-ref6
+#   $OUT/bench/{device,qemu}/frogbench-snes-ref1
 #                                      the Frog2000 frogbench on
-#                                      $OUT/cores/snes9x2005-ref6.a (the
-#                                      reference for gameplay from states;
-#                                      not on the card), when present
+#                                      $OUT/cores/snes-ref1.a, the simple
+#                                      version of our Super NES core in C
+#                                      (the judge for the fast one; not on
+#                                      the card), when present; the same
+#                                      with snes9x2005-ref6.a, for the core
+#                                      before it
 #   $OUT/bench/device/<baseline>       the five baseline binaries copied from
 #                                      $BASELINE_DIR (default
 #                                      build/baseline);
@@ -66,7 +69,7 @@ OUT=${OUT:-${FROG2000_OUT:-$FROG2000/build/out}}
 BASELINE_DIR=${BASELINE_DIR:-$FROG2000/build/baseline}
 BASELINES=${BENCH_BASELINES-"frogbench-snes9x2005-pic-O2 frogbench-gpsp-multicore-shipped frogbench-picodrive-pic-O3 \
 frogbench-quicknes-pic-O2 frogbench-gambatte-pic-O2"}   # BENCH_BASELINES= : none
-CORES="gambatte quicknes picodrive snes9x2005 gpsp_multicore pce_fast"
+CORES="gambatte quicknes picodrive snes gpsp_multicore pce_fast"
 FROG2000_OUT=$OUT
 export OUT FROG2000_OUT TC FROG2000_WORK="$WORK"
 
@@ -207,19 +210,21 @@ for core in $CORES; do
 	echo "frogbench-$core-frog2000 archive=$A archive_sha=$(sha "$A") device_sha=$(sha "$D/device/frogbench-$core-frog2000")" >> "$INFO"
 done
 
-# ---- the gameplay-state reference (tests here; not on the card) ----
-# frogbench-snes9x2005-ref6: the Frog2000 frogbench on snes9x2005-ref6.a, an
-# unoptimised Snes9x 2005 (the stock-equivalent tree plus Frog2000's
-# save-state ABI 3, built by cores/snes9x2005) that loads the
-# player's save states, which the stock baseline cannot read.  Linked when
-# that archive exists.
-if [ -f "$OUT/cores/snes9x2005-ref6.a" ]; then
-	A=$OUT/cores/snes9x2005-ref6.a
-	flock "$(lock_for snes9x2005)" "$HERE/link-frogbench.sh" "$A" snes9x2005-ref6 \
-		> "$T/link-ref6.log" 2>&1 || { cat "$T/link-ref6.log" >&2; exit 1; }
-	tail -n 1 "$T/link-ref6.log"
-	echo "frogbench-snes9x2005-ref6 archive=$A archive_sha=$(sha "$A") device_sha=$(sha "$D/device/frogbench-snes9x2005-ref6")" >> "$INFO"
-fi
+# ---- the references (tests here; not on the card) ----
+# frogbench-snes-ref1: the Frog2000 frogbench on snes-ref1.a, our Super NES
+# core with its simple processor, picture and sound in C.  It must print the
+# hashes of the fast one and loads the same save states (test/run.py real):
+#   VARIANT=ref1 CPU=c PICTURE=c SOUND=c NOBENCH=1 sh cores/frog2000-snes/build.sh
+# frogbench-snes9x2005-ref6: the same for the core before it, unoptimised.
+# Each is linked when its archive exists.
+for r in snes-ref1 snes9x2005-ref6; do
+	A=$OUT/cores/$r.a
+	[ -f "$A" ] || continue
+	flock "$(lock_for "${r%-ref*}")" "$HERE/link-frogbench.sh" "$A" "$r" \
+		> "$T/link-$r.log" 2>&1 || { cat "$T/link-$r.log" >&2; exit 1; }
+	tail -n 1 "$T/link-$r.log"
+	echo "frogbench-$r archive=$A archive_sha=$(sha "$A") device_sha=$(sha "$D/device/frogbench-$r")" >> "$INFO"
+done
 
 # ---- baselines ----
 core_of_baseline() {

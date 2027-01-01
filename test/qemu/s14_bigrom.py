@@ -25,9 +25,11 @@ Phases (--phase, default all but "old"):
           free memory and the largest free block before and after every job.
   superfx a Super FX game (generated, 2 MiB; FROG2000_S14_SFX_ROM: another
           ROM, only in the scratch card) headless and in-player on a fresh
-          boot and again after the biggest ROMs: one hash, and "core_stats
-          gsujit active=1 selftest=ok" each time (its code memory is the
-          core's last request).
+          boot and again after the biggest ROMs: one hash each time, and no
+          allocation of the core failed.  The translator of the chip asks
+          for its tables when the game loads; without them the core goes on
+          with the simple version of the chip, with the same hash but much
+          slower, so the hash alone does not tell.
   old     the same job file with the shipped binaries of Frog2000-sdcard.zip
           (--old DIR: its unpacked bench/bin, system/cores, bios/BISRV.ASD):
           the reproduction.  Reports which jobs failed; never FAILs on them.
@@ -47,10 +49,12 @@ Phases (--phase, default all but "old"):
           path).
           Then every other core behind the same wrapper (memhog leaves one
           free block of the order the real player's execve needs):
-          Snes9x 2005 (its 8 MiB + 33 KiB at retro_init fails), gpSP (its
+          Frog2000's Super NES core with a 2 MiB ROM (its own copy fails)
+          and with a 4 MiB ROM (the player's ROM buffer fails), gpSP (its
           JIT cache fails), PicoDrive (its 4 MiB ROM buffer fails): exit 5
-          and the toast, never "The emulator crashed"; QuickNES with a
-          1 MiB ROM runs or ends with exit 5, never crashes.
+          and the toast, never "The emulator crashed"; the Super NES core
+          with a 512 KiB ROM needs no block of 4 MiB and must run; QuickNES
+          with a 1 MiB ROM runs or ends with exit 5, never crashes.
   exec    a background hog (memhog "bg") holds every free block of order
           >= 11 (8 MiB): the launcher does not start PicoDrive's player,
           whose image needs one (frog_mem_exec_prepare), and shows the
@@ -86,7 +90,8 @@ Phases (--phase, default all but "old"):
           frogbench-gambatte-frog2000 with the guest address space cut by
           qemu-mipsel -R: the core's operator new failing (bad_alloc) and
           the ROM buffer failing both end with exit 5 (status=nomem in
-          frogbench-run), not SIGABRT.
+          frogbench-run), not SIGABRT.  Super FX tables that do not fit are
+          reported by frogbench, with the hash of a run that had them.
   late    (qemu-user, no board) the qemu player: one failed mapping recorded
           as the core starts (FROG_HOST_ALLOC_FAIL, a failure the core
           tolerates) and SIGSEGV after 60 frames: exit 139 and a crash
@@ -130,6 +135,10 @@ BENCH_TIMEOUT = float(os.environ.get("FROG2000_BIGROM_BENCH_TIMEOUT", "14400"))
 GAME_OF = {"gbc/big4m": "ucity", "gbc/big8m": "ucity", "snes/big4m": "gothicvania",
            "snes/big6m": "gothicvania", "snes/big4mh": "gothicvania", "genesis/big4m": "miniplanets",
            "genesis/big5m": "miniplanets", "genesis/big4ms": "miniplanets"}
+# the cores that take a copy of the ROM, and what each asks for beside it while a game loads, in KiB.  Frog2000's
+# Super NES core: the block of the processor with the console's memory (1,060,864 bytes), the painter's (1,765,376)
+# and what brings the ROM to a round address (28,672).  The others ask for next to nothing.
+LOAD_KB = {"gambatte": 0, "quicknes": 0, "snes": 2788}
 
 
 def card_name(rel):
@@ -409,16 +418,18 @@ def check_bench(sc, tag, res, tmp_left, strict):
              all(" -> /mnt/sd/bench/tmp/" in ln for _, ln in zips),
              "%s: every headless zip job extracted to the card, /mnt/sd/bench/tmp/ (%d jobs; %s)" % (
                  tag, len(zjobs), [z for z in zips if " -> /mnt/sd/bench/tmp/" not in z[1]][:3]))
-    # the player's ROM buffer goes once the core has its own copy (Gambatte,
-    # QuickNES, Snes9x 2005): free memory at stage=loaded is not lower than at
-    # stage=rom by half the ROM or more (keeping it costs the whole ROM).
-    # ROMs of 1 MiB and more: below that the core's own load-time
-    # allocations (save RAM, tables) can outweigh half the ROM.
+    # the player's ROM buffer goes once the core has its own copy (LOAD_KB):
+    # free memory at stage=loaded is not lower than at stage=rom by half the
+    # ROM or more, beside what the core is known to ask for (keeping the
+    # buffer costs the whole ROM).  ROMs of 1 MiB and more: below that the
+    # core's own load-time allocations (save RAM, tables) can outweigh half
+    # the ROM.
     kept = []
+    falls = {}
     nrel = 0
     for j in jobs:
         k = keys[j["n"]]
-        if not k or k[0] != "player" or k[1] not in ("gambatte", "quicknes", "snes9x2005"):
+        if not k or k[0] != "player" or k[1] not in LOAD_KB:
             continue
         st = {w: kv for w, kv in j["mem"]}
         size = [int(m.group(1)) for ln in j["body"] for m in [re.match(r"^rom=\S+ size=(\d+) ", ln)] if m]
@@ -429,10 +440,17 @@ def check_bench(sc, tag, res, tmp_left, strict):
             continue
         drop = int(st["stage=rom"]["free_kb"]) - int(st["stage=loaded"]["free_kb"])
         nrel += 1
-        if drop * 1024 >= size[0] // 2:
+        falls.setdefault(k[1], []).append(drop)
+        if (drop - LOAD_KB[k[1]]) * 1024 >= size[0] // 2:
             kept.append((j["n"], k[1], "free fell by %d kB at load, ROM %d kB" % (drop, size[0] // 1024)))
+    for c, d in sorted(falls.items()):
+        sc.log("%s: %s: free memory fell at load by %s kB (known: %d)" % (tag, c, d, LOAD_KB[c]))
     sc.check(nrel and not kept, "%s: the player released its ROM copy after load (%d jobs; %s)" % (
         tag, nrel, kept[:3]))
+    # a number in LOAD_KB that is too high would hide a part of a ROM
+    for c, d in sorted(falls.items()):
+        sc.check(max(d) >= LOAD_KB[c] - 1024, "%s: %s asks for what LOAD_KB says (%d kB, fell by up to %d)" % (
+            tag, c, LOAD_KB[c], max(d)))
     lows = []
     for j in jobs:
         for when, kv in j["mem"]:
@@ -449,11 +467,19 @@ def phase_bench(sc, quick):
     return check_bench(sc, "bench", res, tmp_left, strict=True)
 
 
-def phase_superfx(sc):
-    """A Super FX game late in a long session: the translator's 90,112-byte
-    executable mapping is the core's last request, a raw system call that
-    content.c's allocation watch does not see."""
+def superfx_rom(dst):
+    """A generated Super FX game of 2 MiB."""
     gen = os.path.join(fq.FROG2000, "cores", "snes9x2005", "test", "gsujitrom.py")
+    subprocess.run([sys.executable, "-B", gen, "alu", dst], check=True, stdout=subprocess.DEVNULL)
+    with open(dst, "r+b") as f:
+        f.truncate(max(2 << 20, os.path.getsize(dst)))
+
+
+def phase_superfx(sc):
+    """A Super FX game late in a long session: the tables of the translator
+    are the last thing the core asks for.  When they cannot be had the game
+    runs on, slower and with the same hash; the player and frogbench say so
+    in one line ("allocations failed ... tolerated"), and there must be none."""
     d = C.overlay("superfx-rom")
     os.makedirs(os.path.join(d, "rom", "snes"), exist_ok=True)
     rom = os.environ.get("FROG2000_S14_SFX_ROM")     # a private ROM: only in this scratch card
@@ -461,11 +487,10 @@ def phase_superfx(sc):
     if rom:
         shutil.copyfile(rom, dst)
     else:
-        subprocess.run([sys.executable, "-B", gen, "alu", dst], check=True, stdout=subprocess.DEVNULL)
-        with open(dst, "r+b") as f:
-            f.truncate(max(2 << 20, os.path.getsize(dst)))
-    pair = ['frogbench-snes9x2005-frog2000 "rom:snes/superfx.sfc" --frog2000 --warmup=60 --frames=300\n',
-            'player:snes9x2005 "rom:snes/superfx.sfc" --warmup=60 --frames=300\n']
+        superfx_rom(dst)
+    core = C.CORES["snes"]
+    pair = ['frogbench-%s-frog2000 "rom:snes/superfx.sfc" --frog2000 --warmup=60 --frames=300\n' % core,
+            'player:%s "rom:snes/superfx.sfc" --warmup=60 --frames=300\n' % core]
     jobs = ["# Frog2000 QEMU scenario 14: Super FX, fresh and late\n", probe("fresh")] + pair
     for rel in ("gba/big32m.zip", "gbc/big8m.zip", "snes/big6m.zip", "genesis/big5m.zip", "nes/big1m.zip",
                 "snes/big4mh.zip"):
@@ -483,19 +508,22 @@ def phase_superfx(sc):
     fx = [j for j in got if "superfx.sfc" in j["line"]]
     sc.check(len(fx) == 4 and len({j["hash"] for j in fx}) == 1 and fx[0]["hash"],
              "superfx: headless and player, fresh and late: one hash (%s)" % sorted({str(j["hash"]) for j in fx}))
-    st = [next((x for x in j["body"] if x.startswith("core_stats gsujit ")), "-") for j in fx]
-    sc.check(all(" active=1 selftest=ok " in x for x in st),
-             "superfx: the translator had its memory every time (%s)" % " | ".join(x[18:60] for x in st))
-    al = [x for j in fx for x in j["body"] if "allocations failed" in x or "superfx latch=in-force" in x]
-    sc.check(not al, "superfx: no failed allocation, no latch (%s)" % al[:2])
-    return "4 runs, %s" % st[-1][:90]
+    al = [x for j in fx for x in j["body"] if "allocations failed" in x]
+    sc.check(not al, "superfx: the translator had its memory every time (%s)" % al[:2])
+    return "4 runs, one hash, no failed allocation"
 
 
 def phase_old(sc, old, quick):
     asd = os.path.join(old, "bios", "BISRV.ASD")
-    img, res, tmp_left = run_bench(sc, "old", asd, os.path.join(old, "system", "cores"),
-                                   os.path.join(old, "bench", "bin"), bench_jobs(quick))
-    return check_bench(sc, "old", res, tmp_left, strict=False)
+    cores = os.path.join(old, "system", "cores")
+    snes = C.CORES["snes"]
+    if not os.path.isfile(os.path.join(cores, "frog2000-" + snes)):
+        C.CORES["snes"] = "snes9x2005"          # a card up to release 1.0
+    try:
+        img, res, tmp_left = run_bench(sc, "old", asd, cores, os.path.join(old, "bench", "bin"), bench_jobs(quick))
+        return check_bench(sc, "old", res, tmp_left, strict=False)
+    finally:
+        C.CORES["snes"] = snes
 
 
 # ---- ui ---------------------------------------------------------------------
@@ -685,23 +713,30 @@ def phase_nomem(sc):
     return "exit 5 + toast for %s; %s" % (", ".join(r[0] for r in rows), other)
 
 
-# the other cores behind the wrapper: (system, core, rom, must end with exit 5)
-# gothicvania.sfc (512 KiB, FROG2000_TEST_ROMS): the ROM buffer fits, so only
-# the core's own 8 MiB allocation at retro_init fails (the verifier's crash);
-# big4m.sfc: the ROM buffer itself fails as well.
-NOMEM_CORES = [("snes", "snes9x2005", "snes/gothicvania.sfc", True),
-               ("snes", "snes9x2005", "snes/big4m.sfc", True),
-               ("gba", "gpsp_multicore", "gba/big32m.gba", True),
-               ("genesis", "picodrive", "genesis/big4m.bin", True),
-               ("nes", "quicknes", "nes/big1m.nes", False)]
+# the other cores behind the wrapper: (system, core, rom, how it ends, the
+# mark of what failed).  The Super NES core asks for four blocks, all below
+# 4 MiB while the ROM is: gothicvania.sfc (512 KiB, FROG2000_TEST_ROMS) runs;
+# big2m.sfc: the player's buffer of 2 MiB fits, the core's copy (2 MiB +
+# 28 KiB) needs a block of 4 MiB; big4m.sfc: the player's buffer fails.
+CORE_FAILED = "player core allocations failed="
+ROM_FAILED = "mem stage=rom-failed"
+NOMEM_CORES = [("snes", "snes", "snes/gothicvania.sfc", "runs", None),
+               ("snes", "snes", "snes/big2m.sfc", "exit 5", CORE_FAILED),
+               ("snes", "snes", "snes/big4m.sfc", "exit 5", ROM_FAILED),
+               ("gba", "gpsp_multicore", "gba/big32m.gba", "exit 5", CORE_FAILED),
+               ("genesis", "picodrive", "genesis/big4m.bin", "exit 5", CORE_FAILED),
+               ("nes", "quicknes", "nes/big1m.nes", "either", None)]
 
 
 def nomem_cores(sc, asd, hog):
     """Every C core behind memhog: a failed allocation of the core itself
     (content.c's mmap record) ends in exit 5 and the toast, not a crash."""
-    have = roms()
+    have = dict(roms())
+    have["snes/big2m.sfc"] = os.path.join(sc.dir, "big2m.sfc")
+    with open(have["snes/big2m.sfc"], "wb") as f:
+        f.write(bigroms.snes(4))
     d = C.overlay("nomem-cores")
-    for sys_id, core, rel, _ in NOMEM_CORES:
+    for sys_id, core, rel, _, _ in NOMEM_CORES:
         C.put(d, "system/cores/frog2000-" + core, src=hog, mode=0o755)
         C.put(d, "system/cores/frog2000-%s.real" % core, src=os.path.join(C.PLAYER_DIR, "frog2000-" + core),
               mode=0o755)
@@ -712,7 +747,7 @@ def nomem_cores(sc, asd, hog):
     C.wait_or_fail(m, C.M_SYSTEMS, 120)
     want = C.expected_toast(C.toast_table(), status=5)
     out = []
-    for sys_id, core, rel, must in NOMEM_CORES:
+    for sys_id, core, rel, end, failed in NOMEM_CORES:
         key = os.path.splitext(os.path.basename(rel))[0]
         since = m.cursor
         C.launch(sc, m, sys_id, key)
@@ -721,22 +756,24 @@ def nomem_cores(sc, asd, hog):
         why = marks_since(m, r"frog2000: (?:player exit status=\d+ reason=\S+|player core allocations.*|"
                              r"bad_alloc in the core|mem stage=(?:rom|load-nomem|loaded)[^\n]*)", since)
         for x in hogm + why:
-            sc.log("%s: %s" % (core, x))
+            sc.log("%s %s: %s" % (core, key, x))
         if i == 1:
-            sc.check(not must, "%s: the game ran despite memhog" % core)
+            sc.check(end != "exit 5", "%s %s: the game ran despite memhog" % (core, key))
             out.append("%s %s ran" % (core, key))
             quit_game(sc, m)
         else:
             t = C.wait_or_fail(m, C.M_TOAST, C.STEP_TIMEOUT, since=since)
             m.gsleep(0.3)
-            m.screendump("nomem-%s-toast.png" % core, freeze=True)
-            sc.check(mm.group(1) == "5", "%s: player exit 5, not a crash (got %s; %s)" % (core, mm.group(1), why[-3:]))
-            sc.check(t.group(1) == want, "%s: toast %r" % (core, t.group(1)))
-            sc.check(any("reason=nomem" in x for x in why), "%s: reason=nomem marker" % core)
-            fail = [x for x in why if "core allocations" in x]
-            sc.check(fail or not must or core == "gambatte", "%s: the core's failed allocation recorded (%s)" %
-                     (core, why[-3:]))
-            out.append("%s %s exit 5 (%s)" % (core, key, fail[-1].split("player ")[-1] if fail else "-"))
+            m.screendump("nomem-%s-%s-toast.png" % (core, key), freeze=True)
+            sc.check(end != "runs", "%s %s: runs without a block of 4 MiB (exit %s; %s)" % (
+                core, key, mm.group(1), why[-3:]))
+            sc.check(mm.group(1) == "5", "%s %s: player exit 5, not a crash (got %s; %s)" % (
+                core, key, mm.group(1), why[-3:]))
+            sc.check(t.group(1) == want, "%s %s: toast %r" % (core, key, t.group(1)))
+            sc.check(any("reason=nomem" in x for x in why), "%s %s: reason=nomem marker" % (core, key))
+            fail = [x for x in why if (failed or CORE_FAILED) in x]
+            sc.check(fail or not failed, "%s %s: \"%s\" recorded (%s)" % (core, key, failed, why[-3:]))
+            out.append("%s %s exit 5 (%s)" % (core, key, fail[-1].split("frog2000: ")[-1] if fail else "-"))
         mark = m.mark()
         m.press("b")
         C.wait_or_fail(m, C.M_SYSTEMS, C.STEP_TIMEOUT, since=mark)
@@ -1069,13 +1106,18 @@ def phase_headless(sc):
     """Headless frogbench out of memory: exit 5 (FROG_EXIT_NOMEM), not
     SIGABRT.  qemu-mipsel -R caps the guest address space: 36 MiB leaves
     room for the 8 MiB ROM buffer but not for Gambatte's own copy (bad_alloc
-    in the core, player/oom.cpp); 24 MiB is too small for the ROM buffer."""
+    in the core, player/oom.cpp); 24 MiB is too small for the ROM buffer.
+    And what the superfx phase looks for: with ever less room there is a
+    place where only the tables of the chip's translator do not fit; the game
+    runs with the same hash, and frogbench says that something failed."""
     if not os.access(QEMU_USER, os.X_OK):
         raise C.Skip("qemu-mipsel absent: " + QEMU_USER)
-    fb = os.path.join(os.environ.get("FROG2000_BENCH_QEMU_DIR", os.path.join(C.OUT, "bench", "qemu")),
-                      "frogbench-gambatte-frog2000")
-    if not os.path.isfile(fb):
-        raise C.Skip("qemu frogbench absent: " + fb)
+    qdir = os.environ.get("FROG2000_BENCH_QEMU_DIR", os.path.join(C.OUT, "bench", "qemu"))
+    fb = os.path.join(qdir, "frogbench-gambatte-frog2000")
+    snes = os.path.join(qdir, "frogbench-%s-frog2000" % C.CORES["snes"])
+    for x in (fb, snes):
+        if not os.path.isfile(x):
+            raise C.Skip("qemu frogbench absent: " + x)
     rom = roms()["gbc/big8m.gbc"]
     out = []
     for cap, want in (("0x2400000", "the core's operator new"), ("0x1800000", "no memory for the ROM buffer")):
@@ -1098,6 +1140,32 @@ def phase_headless(sc):
         else:
             sc.check("cannot read" not in text, "headless -R %s: the ROM buffer fitted" % cap)
         out.append("-R %s exit %d" % (cap, p.returncode))
+    d = os.path.join(sc.dir, "headless-superfx")
+    shutil.rmtree(d, ignore_errors=True)
+    for x in ("bios", "save"):
+        os.makedirs(os.path.join(d, x))
+    superfx_rom(d + "/superfx.sfc")
+    full, seen = None, []
+    for cap in [0] + list(range(0x1400000, 0xe00000, -0x80000)):
+        p = subprocess.run([QEMU_USER, "-cpu", "24Kc"] + (["-R", hex(cap)] if cap else []) +
+                           [snes, d + "/superfx.sfc", "--frog2000", "--warmup=60", "--frames=300",
+                            "--system=" + d + "/bios", "--save=" + d + "/save"], cwd=d,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
+        text = p.stdout.decode(errors="replace")
+        hsh = next((ln for ln in text.splitlines() if ln.startswith("hash=v2 ")), None)
+        failed = "allocations failed" in text
+        if not cap:
+            full = hsh
+            sc.check(p.returncode == 0 and hsh and not failed,
+                     "headless superfx: no failure with all the room (%s)" % hsh)
+            continue
+        if p.returncode:
+            break
+        sc.check(hsh == full, "headless superfx -R %#x: the same hash (%s)" % (cap, hsh))
+        if failed:
+            seen.append("%#x" % cap)
+    sc.check(seen, "headless superfx: tables that do not fit are reported, the hash stays (-R %s)" % " ".join(seen))
+    out.append("superfx without its tables at -R %s" % " ".join(seen))
     return "; ".join(out)
 
 

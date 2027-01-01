@@ -85,17 +85,17 @@ open(p, "w").write(s.replace(os.environ["OLD"], os.environ["NEW"]))
 		set -- "BENCH_RUN=$d/frogbench-run"
 	else
 		# the mutated frogbench for quicknes; the other cores keep theirs
-		for c in gambatte picodrive snes9x2005 gpsp_multicore; do
-			ln -sf "$OUT/bench/qemu/frogbench-$c-frog2000" "$d/fb/frogbench-$c-frog2000"
+		for c in gambatte-frog2000 picodrive-frog2000 snes-frog2000 snes-ref1 gpsp_multicore-frog2000; do
+			ln -sf "$OUT/bench/qemu/frogbench-$c" "$d/fb/frogbench-$c"
 		done
 		build_fb "$d/$file" quicknes "$d/fb/frogbench-quicknes-frog2000" > "$d/build.log" 2>&1
-		set -- "BENCH_FB_DIR=$d/fb"
+		set -- "BENCH_FB_DIR=$d/fb" "BENCH_BASE_DIR=$OUT/bench/qemu"
 	fi
 	case $test in
 	adv:*) script=adversarial.py ;;
 	*) script=run.py ;;
 	esac
-	if env "$1" BENCH_FB_SRC="$d/frogbench.c" BENCH_TEST_DIR="$d/test" python3 "$HERE/$script" "${test#adv:}" > "$d/test.log" 2>&1; then
+	if env "$@" BENCH_FB_SRC="$d/frogbench.c" BENCH_TEST_DIR="$d/test" python3 "$HERE/$script" "${test#adv:}" > "$d/test.log" 2>&1; then
 		echo "$name: SURVIVED ($test passed)" > "$d/verdict"
 		echo "$name SURVIVED test=$test" >> "$M/summary.txt.tmp"
 	else

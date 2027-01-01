@@ -90,9 +90,9 @@ uint64_t frog_screen_period_ns(int mode, unsigned v)
 int frog_screen_follow_total(double fps, unsigned *h, unsigned *v)
 {
 	static const struct { uint16_t h, v; } T[] = {
-		{ 447, 336 },   /* 59.9233: SNES, Mega Drive */
+		{ 447, 336 },   /* 59.9233: Mega Drive */
 		{ 487, 308 },   /* 60.0016: 60.0 */
-		{ 491, 305 },   /* 60.0982: NES */
+		{ 491, 305 },   /* 60.0982: NES, Super NES (60.0988) */
 		{ 458, 329 },   /* 59.7284: Game Boy, GBA */
 		{ 490, 307 },   /* 59.8285: PC Engine (59.8261; its core says 59.82) */
 	};

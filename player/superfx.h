@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MIT
  *
  * superfx.h: the crash latch of the Super FX translator (superfx.c; docs/design.md
- * §2 "Super FX translator").  Only the snes9x2005 player has it
- * (-DFROG_SUPERFX, -Wl,--wrap=syscall; build.sh).
+ * §2 "Super FX translator").  It belongs to the Super NES core before ours,
+ * cores/snes9x2005, and goes with it: only a player linked with that core has
+ * it (-DFROG_SUPERFX, -Wl,--wrap=syscall; build.sh), and no card.
  *
- * The SNES core translates the hot Super FX (GSU) code of Yoshi's Island,
+ * That core translates the hot Super FX (GSU) code of Yoshi's Island,
  * Star Fox and the like into MIPS code.  If a session in which it had its
  * code memory ends in the crash handler or the hang watchdog, this file
  * leaves SUPERFX_LATCH on the card.  While that is there the player refuses

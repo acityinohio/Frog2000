@@ -20,8 +20,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* The largest ROM the player reads into memory (Snes9x 2005: 8 MiB plus a
- * copier header; Gambatte: 8 MiB). */
+/* The largest ROM the player reads into memory (the Super NES core:
+ * 8 MiB plus a copier header; Gambatte: 8 MiB). */
 #define CONTENT_MEM_MAX (16u << 20)
 
 void content_mem_mark(const char *stage, int to_stderr)

@@ -5,14 +5,19 @@
  *
  * (L+R)/2 fold, then linear interpolation driven by a Q16 phase
  * accumulator: one multiply per output sample, no divide (the step is
- * computed once per rate change).  Equal rates take a copy-only path that
- * produces exactly what the interpolating path would (one frame of delay,
- * the previous input), so a rate that snaps to and from the nominal rate
- * never drops or repeats a sample.  22050 -> 44100 is exact (midpoints).
+ * computed once per rate change).  With straight lines, equal rates take a
+ * copy-only path that produces exactly what the interpolating path would (one
+ * frame of delay, the previous input), so a rate that snaps to and from the
+ * nominal rate never drops or repeats a sample.  22050 -> 44100 is exact (midpoints).
  *
  * Frequency response of linear interpolation from 32 kHz: -1 dB at 6 kHz,
  * -2.9 dB at 10 kHz; images 21-34 dB down at 16-22 kHz (beyond the
  * SF2000's speaker).
+ *
+ * A stream of 32 kHz can take a table of weights instead (frog_rs_set_tone):
+ * each output is the sum of eight inputs around it, with the weights of the
+ * nearest of 128 places between two inputs, at equal rates too.  frog_tone32
+ * keeps all tones up to 10 kHz as they are.  tools/tone.py makes the tables.
  */
 #ifndef FROG_RESAMPLE_H
 #define FROG_RESAMPLE_H
@@ -30,6 +35,10 @@ struct frog_rs {
 	int dc;          /* on */
 	int32_t dc_x1;   /* the last folded input before the blocker */
 	int32_t dc_acc;  /* output, Q8 */
+	/* the tone table, and the last eight folded inputs, each twice */
+	const int16_t (*tone)[8];
+	int16_t last[16];
+	unsigned at;
 };
 
 /* 0, or -1 for a zero rate. */
@@ -48,10 +57,15 @@ size_t frog_rs_max_out(const struct frog_rs *r, size_t frames);
  * (corner 6.9 Hz at 22050, 10 Hz at 32040, 13.7 Hz at 44100), in integer
  * arithmetic with a leak towards zero, so that a constant input gives
  * exact zeros (also from the first sample: the state is seeded from it)
- * and zero input reaches exact zero.  Set before the first frame; kept
- * across pause and resume.  frog_rs_dc_step is the per-sample model.
+ * and zero input reaches exact zero.  Set before the first frame; the player
+ * keeps it across pause and resume.  frog_rs_dc_step is the per-sample model.
  */
 void frog_rs_set_dc(struct frog_rs *r, int on);
+/* Eight weights (sum 16384) for each of 128 places; NULL: straight lines.
+ * Set before the first frame, or the last inputs count as silence.  The
+ * output comes three inputs later than with straight lines. */
+void frog_rs_set_tone(struct frog_rs *r, const int16_t (*tone)[8]);
+extern const int16_t frog_tone32[128][8];
 static inline int32_t frog_rs_dc_step(struct frog_rs *r, int32_t x)
 {
 	int32_t acc = r->dc_acc, y;

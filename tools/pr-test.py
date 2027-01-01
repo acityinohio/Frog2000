@@ -82,8 +82,8 @@ class World:
                 "AGENTS.md": MD, "README.md": MD, "docs/testing.md": MD, "test/README.md": MD, "LICENSE": "MIT\n", "THIRD_PARTY.md": MD, "player/saves.c": C,
                 "player/player.c": C, "player/badge.c": C, "player/statepic.c": C, "player/pausemenu.c": C, "lib/src/frog_screen.c": C,
                 "lib/src/frog_ab.c": C, "os/build.sh": "true\n", "tools/pins.sh": "PINS=\n", "cores/gambatte/README.md": MD,
-                "cores/gambatte/patches/0001-x.patch": "x\n", "test/layout-gate.sh": "true\n", ".gitignore": "/build/\n",
-                ".github/workflows/check.yml": "on: pull_request\n", "lib/test/t_ab.c": C, "test/qemu/s01_boot.py": PY}
+                "cores/gambatte/patches/0001-x.patch": "x\n", "cores/frog2000-snes/painter.c": C, "test/layout-gate.sh": "true\n",
+                ".gitignore": "/build/\n", ".github/workflows/check.yml": "on: pull_request\n", "lib/test/t_ab.c": C, "test/qemu/s01_boot.py": PY}
         self.main = {p: ("100644", t.encode()) for p, t in text.items()}
         self.main["tools/pr-class.py"] = ("100755", me)
         self.main["tools/pr-speed.py"] = ("100755", speed)
@@ -319,8 +319,7 @@ CASES = [
     ("speed", fast(), "speed", "", True),
     ("speed: main has another commit with a page", fast(newer("ahead", (DOC, "modified"))), "speed", "", True),
     ("speed: main has a patch for another core", fast(newer("ahead", ("cores/quicknes/patches/0009-less.patch", "added"))), "speed", "", True),
-    ("speed: snes", fast(job("speed: g", name="speed: snes9x2005 on " + MERGED), path="cores/snes9x2005/next/0001-less.patch",
-                         text=PATCH.replace("libgambatte/src/video.cpp", "source/ppu.c")), "speed", "", True),
+    ("speed: our own core has no patches", fast(job("speed: g", name="speed: snes on " + MERGED), path="cores/frog2000-snes/patches/0001-less.patch"), "owner", "an emulator", True),
     ("speed: 61 lines", fast(text=PATCH.replace("Less work.", "\n".join(["Less work."] * 60))), "speed", "", True),
     ("speed: 401 lines", fast(text=PATCH.replace("Less work.", "\n".join(["Less work."] * 390))), "owner", "401 changed lines", False),
     ("speed: on hold", fast(lambda x: x.pr["labels"].append({"name": "waits for the owner"})), "owner", "has the label", True),
@@ -332,7 +331,7 @@ CASES = [
     ("speed: an old patch changes", fast(lambda x: x.head.pop(FAST), lambda x: x.put_file("cores/gambatte/patches/0001-x.patch", PATCH)), "owner", "an emulator", True),
     ("speed: executable", fast(mode="100755"), "owner", "an emulator", True),
     ("speed: a link", fast(mode="120000"), "owner", "symbolic link", False),
-    ("speed: snes into the list that ships", fast(path="cores/snes9x2005/patches/0002-less.patch"), "owner", "an emulator", True),
+    ("speed: the Super NES core before ours", fast(path="cores/snes9x2005/patches/0002-less.patch"), "owner", "an emulator", True),
     ("speed: a number that is left out", fast(path="cores/gambatte/patches/0003-less.patch"), "owner", "has the number 0002", True),
     ("speed: a number that is taken", fast(path="cores/gambatte/patches/0001-less.patch"), "owner", "has the number 0002", True),
     ("speed: another place", fast(path="cores/gambatte/patches/x/0002-less.patch"), "owner", "an emulator", True),
@@ -406,6 +405,8 @@ CASES = [
     ("our own tool", line("tools/pr-class.py", "x = 1"), "owner", "fetching", True),
     ("os", line("os/build.sh", "x"), "owner", "boot image", True),
     ("core patch", line("cores/gambatte/patches/0001-x.patch", "x"), "owner", "an emulator", True),
+    ("our own core", line("cores/frog2000-snes/painter.c", "x"), "owner", "an emulator of our own", True),
+    ("our own core: a new file in assembly", lambda x: x.put_file("cores/frog2000-snes/chips/new.S", "x\n"), "owner", "an emulator of our own", True),
     ("saves.c", line("player/saves.c", "x"), "owner", "files in /save", True),
     ("player.c", line("player/player.c", "x"), "owner", "files in /save", True),
     ("pause menu", line("player/pausemenu.c", "x"), "owner", "saved and loaded", True),
@@ -845,7 +846,9 @@ FREE_CASES = [
     ("a new page", {"docs/new.md": "x"}, True),
     ("a page less", {"docs/design.md": None}, True),
     ("a page that can run", {"docs/design.md": ("100755", "x")}, True),
-    ("the new core", {"cores/snes-new/run.c": "x", "cores/snes-new/test/run.sh": "x"}, True),
+    ("our own core", {"cores/frog2000-snes/painter.c": "x"}, False),
+    ("a test of our own core", {"cores/frog2000-snes/test/run.sh": "x"}, False),
+    ("the pages of our own core", {"cores/frog2000-snes/README.md": "x", "cores/frog2000-snes/chips/dsp1.md": "x"}, True),
     ("the new Genesis core", {"cores/genesis-new/vdp.c": "x", "cores/genesis-new/facts/vdp.txt": "x"}, True),
     ("a page and code", {"README.md": "x", "launcher/ui.c": "x"}, False),
     ("code and a page", {"launcher/ui.c": "x", "test/README.md": "x"}, False),
@@ -856,7 +859,7 @@ FREE_CASES = [
     ("a page among the checks", {".github/workflows/x.md": "x"}, False),
     ("this tool", {"tools/pr-text.py": "x"}, False),
     ("a test", {"launcher/test/run.py": "x"}, False),
-    ("another core", {"cores/snes-newer/run.c": "x"}, False),
+    ("another core", {"cores/genesis-newer/run.c": "x"}, False),
     ("the present Genesis core", {"cores/picodrive/build.sh": "x"}, False),
     ("a picture elsewhere", {"launcher/start.png": "x"}, False),
     ("code becomes a page", {"launcher/ui.c": None, "docs/ui.md": "the same words " * 30}, False),
@@ -873,7 +876,7 @@ FREE_MUTANTS = [
     ('"--no-renames", ', '"--find-renames", '), ("if not free(path) or", "if"), ("or not set(modes) <=", "or set() and not set(modes) <="),
     ("re.fullmatch(rx, path)", "re.match(rx, path)"), ('else ["(no file at all)"]', "else []"), ("return 1 if rest else 0", "return 0"),
     ("for rx in FREE)", "for rx in FREE[1:])"), ("for rx in FREE)", "for rx in FREE[:3])"), ('"100755", "000000"', '"100755", "000000", "120000"'),
-    (r'_-]+\.md"', r'_-]+\.(md|txt)"'), (r"docs/images/", r"[a-z/]+/"), ("cores/snes-new/", "cores/"), ("cores/genesis-new/", "cores/genesis-old/"),
+    (r'_-]+\.md"', r'_-]+\.(md|txt)"'), (r"docs/images/", r"[a-z/]+/"), ("cores/genesis-new/", "cores/"), ("cores/genesis-new/", "cores/genesis-old/"),
     (r"\.github/(ISSUE", r"\.github/(workflows/[a-z]+|ISSUE"), ('!= "true"', '== "never"'), ("if free(p)]", "if p]"),
 ]
 free_repo = {}      # made once: folder, the commit before, name -> the commit after
@@ -1008,8 +1011,7 @@ FILES = [
     ("quicknes", "nes_emu/Nes_Ppu_Bg.h", True), ("quicknes", "nes_emu/Nes_Cpu.cpp", True), ("quicknes", "nes_emu/mappers/mapper010.hpp", False), ("quicknes", "nes_emu/Nes_Emu.cpp", False),
     ("quicknes", "nes_emu/Nes_Core.cpp", False), ("picodrive", "pico/draw.c", True), ("picodrive", "pico/sound/ym2612.c", True), ("picodrive", "pico/cart.c", False), ("picodrive", "pico/memory.c", False),
     ("picodrive", "pico/carthw/eeprom_spi.c", False), ("picodrive", "cpu/drc/emit_mips.c", False), ("gpsp_multicore", "video.cc", True), ("gpsp_multicore", "gba_memory.c", False),
-    ("gpsp_multicore", "gba_over.h", False), ("gpsp_multicore", "cpu_threaded.c", False), ("gpsp_multicore", "mips/mips_emit.h", False), ("snes9x2005", "source/tile.c", True), ("snes9x2005", "source/fr_engine.c", True),
-    ("snes9x2005", "source/memmap.c", False), ("snes9x2005", "source/frogos_gsujit.c", False), ("snes9x2005", "source/gsu_cg.c", False), ("snes9x2005", "source/srtc.c", False), ("snes9x2005", "source/gsu_core.S", False),
+    ("gpsp_multicore", "gba_over.h", False), ("gpsp_multicore", "cpu_threaded.c", False), ("gpsp_multicore", "mips/mips_emit.h", False),
 ]
 TEXT_MUTANTS = [
     ("MOST_PATCH_LINES = 400", "MOST_PATCH_LINES = 4000"), ("if rows[-1]:", "if False:"), ("if any(ord(c) < 32", "if any(ord(c) < 0"),
@@ -1026,7 +1028,7 @@ TEXT_MUTANTS = [
     ("(?<!sprite)(?<!sprite_)mapper", "mapper"), ("if not re.fullmatch(CORES[core][2], path):", "if False:"), ("why += [f'{path}: takes away what {r}'", "[f'{path}: takes away what {r}'"),
     ("if m[1] in ('if', 'ifdef'", "if m[1] in ('ifdef'"), ("elif m[1] != 'define' or", "elif"), ("if|else|for|while|do|switch", "else|for|while|do|switch"), ("t in '\"\\'\\\\$@`#'", "t in '\"\\'\\\\$@`'"),
     ("(re.sub(r'\\\\\\n', '', x) for x in", "(x for x in"), ("collections.Counter(code_reasons(whole, False))", "collections.Counter()"),
-    ("    if re.search(r'\\* (?:const ", "    if False and re.search(r'\\* (?:const "), ("cpu_gen_asm|cpuexec|", "cpu_gen_asm|gsu_cg|memmap|"), ("r'(video|cpu)\\.(cc|h)", "r'(video|cpu|gba_memory)\\.(cc|c|h)"),
+    ("    if re.search(r'\\* (?:const ", "    if False and re.search(r'\\* (?:const "), ("pico/(draw|draw2|mode4)", "pico/(draw|draw2|mode4|memory|cart)"), ("r'(video|cpu)\\.(cc|h)", "r'(video|cpu|gba_memory)\\.(cc|c|h)"),
 ]
 
 

@@ -5,6 +5,9 @@
 # with pad bytes right before the core archive, until test/layout-player.sh
 # finds the core where OLD has it.
 #
+# Only for the Super NES core before ours, cores/snes9x2005, which no card has any more: nothing calls this,
+# and it goes when that core does.  frog2000-snes says itself where its functions lie (its .order file).
+#
 # Run LAST, on the final SNES player link; rerun after any change of player,
 # libfrog or core.  The pad fits one link only: a pad from another build puts
 # the core somewhere else than wanted, and nothing but the gate tells.

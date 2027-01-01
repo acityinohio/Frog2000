@@ -50,7 +50,7 @@ for f in $files; do
 	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
 done
 # the console's processor does "ins" and "ext" wrong at times (docs/hardware.md, "Processor")
-python3 "$HERE/../snes-new/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
+python3 "$HERE/../frog2000-snes/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
 "${X}ar" rcs "$T/core.a" "$T"/*.o
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")

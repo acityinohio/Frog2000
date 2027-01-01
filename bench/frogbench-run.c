@@ -238,7 +238,7 @@ struct result {
 	int state;               /* ST_* */
 	char status[32];         /* one token: "ok", "SKIP", "not-run", "timeout", "exit=2",
 				    "signal=11", "no-result", "vfork-failed", "wait-failed" */
-	char bin[48];            /* "snes9x2005-frog2000", "player:snes9x2005" */
+	char bin[48];            /* "snes-frog2000", "player:snes" */
 	char rom[64];            /* ROM file name */
 	char romtok[96];         /* ROM as written (grouping key) */
 	int have_mean, have_pct, have_hash;
@@ -1513,7 +1513,7 @@ static int prepare_job(const char *jobdir, struct result *r)
 
 		if (!known_core(core)) {
 			skip(r, "bad job: unknown core \"%s\" (gambatte, quicknes, picodrive, "
-				"snes9x2005, gpsp_multicore, pce_fast)", core);
+				"snes, gpsp_multicore, pce_fast)", core);
 			return -1;
 		}
 		if (!is_rom_spec) {
@@ -1855,8 +1855,8 @@ static void mem_log(const char *when, int prepare)
  * baselines' exit codes mean nothing of the kind. */
 /*
  * A Frog2000-built headless frogbench: frogbench-<core>-frog2000, or a Frog2000
- * frogbench.c reference link frogbench-<core>-ref<N> (states.fbench's
- * frogbench-snes9x2005-ref6).  Their crashes are never retried as baselines.
+ * frogbench.c reference link frogbench-<core>-ref<N> (test/run.py's
+ * frogbench-snes-ref1).  Their crashes are never retried as baselines.
  */
 static int job_is_frog2000_headless(void)
 {

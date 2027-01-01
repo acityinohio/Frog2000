@@ -37,17 +37,21 @@ A results file passes when:
     player's --bench-state); the state token and the --pad=SPEC script are
     part of the twin key (a player job pairs only with a headless job on
     the same state and script);
-  - every reference job, frogbench-<core>-ref<N> (snes9x2005-ref6 in the
-    states.fbench of earlier cards: no --frog2000), has a Frog2000 headless twin (same ROM,
-    state, script and frames) and prints the same hash=v2 line (not
-    skipped by --allow-unpaired or --video-only; skipped by --no-pairs);
-  - Super FX translator (round 5): a snes9x2005 job of the Frog2000 core
-    whose "core_stats gsujit" line says that the game asked for the
-    translator (selftest= anything but not-run) and active=0 fails, with
-    the reason (selftest=, and "superfx latch=in-force": a Super FX game
-    crashed on this card before, player/superfx.h, or "latch=safe": L and
-    R were held at power-on); in a results file that
-    has such lines, the Yoshi's Island and Star Fox jobs with a play state
+  - every reference job, frogbench-<core>-ref<N> (snes-ref1, or
+    snes9x2005-ref6 in the states.fbench of earlier cards: no --frog2000),
+    has a Frog2000 headless twin (same ROM, state, script and frames) and
+    prints the same hash=v2 line (not skipped by --allow-unpaired or
+    --video-only; skipped by --no-pairs);
+  - no job of our own Super NES core, snes, says "allocations failed":
+    without the tables of its translators the hash is the same, and the time
+    is not that of the core;
+  - Super FX translator (round 5; only results of earlier cards have it): a
+    snes9x2005 job of the Frog2000 core whose "core_stats gsujit" line says
+    that the game asked for the translator (selftest= anything but not-run)
+    and active=0 fails, with the reason (selftest=, and "superfx
+    latch=in-force": a Super FX game crashed on this card before,
+    player/superfx.h, or "latch=safe": L and R were held at power-on); in a
+    results file that has such lines, the Yoshi's Island and Star Fox jobs with a play state
     must have one that asked;
   - a live job (bench/Omni-Bench.fbench, "live:<core> ... --seconds=N") has
     no hash and no frame time: it needs the player's "live" and "display"
@@ -248,6 +252,9 @@ def check(text, jobs=None, pairs=True, video_only=False, require_twin=True,
         if k and k[0] in ("player", "headless") and k[1] == "snes9x2005" and j["n"] not in nostate:
             gsu[j["n"]] = (j, next((dict(re.findall(r"(\w+)=(\S+)", x)) for x in j["body"]
                                     if x.startswith("core_stats gsujit ")), None))
+        if k and k[0] in ("player", "headless") and k[1] == "snes":
+            bad = [x for x in j["body"] if "allocations failed" in x]
+            ok(not bad, "job %d: the core had all the memory that it asked for %s" % (j["n"], bad[:1]))
     if any(d for _, d in gsu.values()):
         for jn, (j, d) in sorted(gsu.items()):
             asked = bool(d) and d.get("selftest") not in (None, "not-run")

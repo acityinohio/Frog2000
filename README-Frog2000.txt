@@ -9,7 +9,7 @@ wheel works as before.
   Game Boy, Game Boy Color   Gambatte
   Game Boy Advance           gpSP
   NES                        QuickNES
-  Super NES                  Snes9x 2005
+  Super NES                  Frog2000's own
   Genesis / Mega Drive       PicoDrive
   Master System, Game Gear   PicoDrive
   PC Engine / TurboGrafx-16  Beetle PCE Fast (from Mednafen)
@@ -49,6 +49,19 @@ replaces Frog2000's own files and deletes nothing.
   WARNING, on a Mac: do not drag the folders onto the card in Finder. If you
   choose "Replace", Finder deletes the card's whole "system" folder first, and
   the box art is gone with it.
+
+  From release 1.0 or older: the Super NES has a new emulator, and it cannot
+  load the save states that you made before. So save inside your Super NES
+  games before you update: what a game saves by itself works as before. The
+  menu shows an old state as an empty slot. Its file stays on the card until
+  you use Save State in that slot.
+  A few games that ran before may not start any more: those with one of the
+  rare chips that "Where games go" names. Some very old copies of games, made
+  by copiers with the halves of the file in another order, stay black: use a
+  normal copy of the game.
+
+  Nothing uses these two files any more. You may delete them if they are
+  there: /system/cores/frog2000-snes9x2005 and /system/frog2000-superfx-off.
 
 On a Mac:
 
@@ -113,6 +126,10 @@ Put your games in the folder for their system under /rom (or /roms):
 Capitals, spaces, "-" and "_" in folder names do not matter: "Gameboy
 Advance" works. A .zip works everywhere; it should hold one game. .7z and .rar
 do not work. One system can have up to 4096 games.
+
+A few Super NES games have a rare chip in the cartridge that Frog2000 does
+not know, for example Dungeon Master, Top Gear 3000 and F1 ROC II. The menu
+then says "Could not load this game".
 
 Names: Frog2000 recognises a game by its content and shows its proper title,
 whatever the file is called. That works for released games. Others keep
@@ -213,7 +230,7 @@ If the screen or the sound goes wrong
 1. Switch the console off.
 2. Hold L and R, switch it on, and keep holding both for about 15 seconds.
 3. Let go. Until you switch off, games use the simplest screen and sound
-   set-up, and Yoshi's Island and Star Fox run without their speed-up.
+   set-up.
 
 If that helps, please report it. For good: an empty file in /system with one
 of these names switches something off from the next game on. Delete it to
@@ -222,8 +239,6 @@ switch it on again.
   frog2000-screen-off     no smooth screen mode at all
   frog2000-tear-off       smooth, without the cure for the slanted line
   frog2000-noflip         the plainest way to draw
-  frog2000-superfx-off    no speed-up for Super FX games (the console writes
-                          this file by itself after such a game crashed)
 
 For a report, open the menu once or quit the game before you switch off. Then
 send /system/frog2000-log.txt. It has technical notes and a checksum of every
@@ -252,10 +267,10 @@ Keep /save if you want to come back.
 
 Licences
 --------
-Frog2000's own code has the MIT licence. Linux, the emulators and the
-libraries have their own; the texts are in /system/licenses. Snes9x and
-PicoDrive are free for non-commercial use only: this card must not be sold,
-alone or in a console. The complete source code is offered in the same place
-as this card.
+Frog2000's own code has the MIT licence, the Super NES emulator too. Linux,
+the other emulators and the libraries have their own; the texts are in
+/system/licenses. PicoDrive (Genesis, Master System, Game Gear) is free for
+non-commercial use only: this card must not be sold, alone or in a console.
+The complete source code is offered in the same place as this card.
 
 Data Frog, SF2000 and the names of consoles and games belong to their owners.

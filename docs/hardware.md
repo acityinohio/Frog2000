@@ -54,14 +54,14 @@ the console works. No code, text, table or picture of the original system was co
   - No interrupt or trap tells of it, and QEMU does not do it. It needs the instructions
     right behind each other, so a program can seem right for a long time.
 
-  Found in December 2026, because the new Super NES core stopped on the console and drew
+  Found in December 2026, because our own Super NES core stopped on the console and drew
   wrong dots there, and nowhere else. Two tests ran on the console: 25,920 combinations of
   what stands before, behind and between, of which 1,136 went wrong, and 344,000 random
   pieces of code, 13 million runs, of which 32,000 went wrong. Eighty-one wrong pieces were
   written down with their registers, and the rule explains each. So do not use `ins` in new
   code, and `ext` only where the next instruction does not read X;
   `tools/extins.py FILE...` finds the places in finished programs, and
-  `cores/snes-new/check_ins.py FILE...` in the objects of that core.
+  `cores/frog2000-snes/check_ins.py FILE...` in the objects of that core.
 - No MMU for programs: Linux is built without one. No `fork`, only
   `vfork` + `execve`; one large block of memory needs that much contiguous
   memory; a wild pointer can hit anything. Programs are static position
@@ -82,7 +82,7 @@ builds) with misses counted by QEMU's cache plugin for the same programs and
 frames: 2.8 % rms error, 5.9 % at most [DEV + MODEL]. The other cache
 geometries tried (32-byte lines, 32 KiB) do not fit.
 
-**A store brings no line into the data cache.** `cores/snes-new/step1/cache.c`
+**A store brings no line into the data cache.** `cores/frog2000-snes/step1/cache.c`
 measured it on a console, ns for a line of 16 bytes: loading it takes 132,
 writing it 32, and loading it after it was written 165, so writing did not
 bring it in [DEV]. QEMU's cache plugin, and so the model above, does bring it
@@ -103,9 +103,9 @@ load needs their place. The costs are fitted to 846 times from one console
 
 | rms error | rows | the older costs and rule | these |
 |---|--:|--:|--:|
-| test pieces for pictures (`cores/snes-new/step1`) | 440 | 17.2 % | 10.3 % |
+| test pieces for pictures (`cores/frog2000-snes/step1`) | 440 | 17.2 % | 10.3 % |
 | test pieces for the 65816 | 400 | 12.0 % | 7.0 % |
-| six Super NES games, the core alone | 6 | 5.1 % | 3.8 % |
+| six Super NES games in snes9x2005, the core up to release 1.0, alone | 6 | 5.1 % | 3.8 % |
 
 One frame can be wrong by a third, a sum over scenes was within 6 %. The
 costs were fitted to these same rows, each group with the same weight. The
@@ -116,24 +116,27 @@ scripts in `cores/snes9x2005/layout/` use it. Do not compare them with new ones.
 
 The caches and the three costs at the top stand in `tools/costmodel.sh`, for
 `tools/qbench.sh` and the scripts of the cores. For six Super NES games whose
-time per frame is known from a console, `tools/qbench.sh` gives 6 % too
+time per frame in snes9x2005 is known from a console, `tools/qbench.sh` gives 6 % too
 little to 3 % too much [DEV + MODEL]; these games were also in the fit, so this
 checks the tool, not the model. At first the scripts had 2.6, 147 and
 25 on 32 KiB caches with 32-byte lines: too cheap for instruction misses by
 six times. Do not compare their old results with new ones.
 
-Both forms of the model describe the Super NES core well, which they were
+Both forms of the model describe snes9x2005 well, which they were
 fitted on. They can differ for a program that misses mostly in the data cache: for
 QuickNES the older costs give 1.9 and 2.9 ms for the same frames. Nobody has measured
-that core on a console yet.
+that core on a console yet. For frog2000-snes the console took 0.87 of the time that
+the second form gives, in the mean of 15 played scenes, and 0.51 to 1.28 in single
+ones [DEV + MODEL].
 
 A frame at 60 Hz has 15.3 million cycles. What follows:
 
 - An instruction miss costs as much as 80 to 100 instructions. The working set of an
   emulated Super NES frame is larger than the cache, so *where* functions
   stand decides more than how many instructions they have. That is why the
-  Super NES core has a trained section order and pads, and why the final
-  link of its player is checked symbol by symbol (`test/layout-gate.sh`).
+  Super NES core has a trained order for its pieces of code
+  (`cores/frog2000-snes/layout/places.txt`), and why the finished player is checked
+  for it (`test/layout-gate.sh`).
 - Uncached device registers are slow and are not in the model. Hot paths
   read as few as possible.
 - An interrupt or system call costs 1,000 to 2,000 instructions and pushes

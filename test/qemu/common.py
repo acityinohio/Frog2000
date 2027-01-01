@@ -57,7 +57,7 @@ TEST_ROMS = os.environ.get("FROG2000_TEST_ROMS",
                            FROG2000 + "/build/roms")
 GUEST_BIN = os.path.join(TEST_OUT, "bin")
 CORES = {"gb": "gambatte", "gbc": "gambatte", "gba": "gpsp_multicore", "nes": "quicknes",
-         "snes": "snes9x2005", "genesis": "picodrive", "sms": "picodrive", "gg": "picodrive",
+         "snes": "snes", "genesis": "picodrive", "sms": "picodrive", "gg": "picodrive",
          "pce": "pce_fast"}
 SYSTEMS = ["gb", "gbc", "gba", "nes", "snes", "genesis", "sms", "gg", "pce"]
 # One homebrew ROM per system (relative to TEST_ROMS); for the last three a
@@ -403,15 +403,16 @@ def rom_overlay(systems=SYSTEMS, art_for=(), zip_rom=False):
 
 def bench_overlay(jobs):
     """A small /bench: bin/ from $OUT/bench/device (frogbench-run + the
-    frogbench-*-frog2000 binaries) and job files given as {name: text}."""
+    frogbench-<core>-frog2000 binaries of the cores that a card has; an older
+    build can have left others there) and job files given as {name: text}."""
     src = BENCH_DIR
     run = os.path.join(src, "frogbench-run")
     if not os.path.isfile(run):
         raise Skip("no Frog2000 frogbench-run at %s" % run)
     d = overlay("bench")
     put(d, "bench/bin/frogbench-run", src=run, mode=0o755)
-    for f in sorted(os.listdir(src)):
-        if f.startswith("frogbench-") and f.endswith("-frog2000"):
+    for f in ["frogbench-%s-frog2000" % c for c in sorted(set(CORES.values()))]:
+        if os.path.isfile(os.path.join(src, f)):
             put(d, "bench/bin/" + f, src=os.path.join(src, f), mode=0o755)
     os.makedirs(os.path.join(d, "bench/results"))
     for name, text in jobs.items():

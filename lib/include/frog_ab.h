@@ -12,7 +12,8 @@
  *  12  u32   kind          FROG_AB_KIND_*
  *  16  u32   system        frog_sys_t
  *  20  u32   core_abi      per-core state layout version (0 for SRAM/UI)
- *  24  char  core[16]      core id, e.g. "snes9x2005"
+ *  24  char  core[16]      frog_sys.h save_core, the core the system had first,
+ *                          e.g. "snes9x2005" for the Super NES
  *  40  u64   seq           sequence number, higher is newer
  *  48  u32   payload_len
  *  52  u32   payload_crc   CRC-32 (IEEE) of the payload

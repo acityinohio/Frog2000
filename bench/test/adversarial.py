@@ -47,7 +47,7 @@ def t_alias():
     R.wfile(SD + "/roms/Sega-Genesis/Grapes _N Gravel.gen", R.rom_bytes("gng"))
     R.wfile(SD + "/roms/GAME BOY COLOR/Shandra.gbc", R.rom_bytes("sh"))
     R.standin(SD + "/bench/bin/frogbench-a", "headless")
-    for c in ("gpsp_multicore", "snes9x2005", "picodrive", "gambatte"):
+    for c in ("gpsp_multicore", "snes", "picodrive", "gambatte"):
         R.standin(SD + "/system/cores/frog2000-" + c, "player")
     job = SD + "/bench/alias.fbench"
     R.wfile(job, "\n".join([
@@ -55,7 +55,7 @@ def t_alias():
         'frogbench-a "rom:gameboy advance/golden sea.gba"',
         'player:gpsp_multicore "rom:GBA/Golden Sea.gba" --frames=5 --warmup=1',
         'frogbench-a "rom:SNES/Star Fog.smc"',
-        'player:snes9x2005 "rom:Super Nintendo/Star Fog.smc"',
+        'player:snes "rom:Super Nintendo/Star Fog.smc"',
         'player:picodrive "rom:Sega Genesis/Grapes _N Gravel.gen"',
         'player:gambatte "rom:Gameboy Color/shandra.GBC"',
         'frogbench-a "rom:Game_Boy-Color/Shandra.gbc"',
@@ -289,10 +289,10 @@ def t_player_fail():
     R.reset_fixture()
     for n in "abc":
         R.wfile(SD + "/rom/snes/%s.sfc" % n, R.rom_bytes(n))
-    R.standin(SD + "/system/cores/frog2000-snes9x2005", "player")
+    R.standin(SD + "/system/cores/frog2000-snes", "player")
     job = SD + "/bench/pf.fbench"
-    R.wfile(job, "#!hold=0\n#!timeout=3\nplayer:snes9x2005 rom:snes/a.sfc\nplayer:snes9x2005 rom:snes/b.sfc\n"
-            "player:snes9x2005 rom:snes/c.sfc\n")
+    R.wfile(job, "#!hold=0\n#!timeout=3\nplayer:snes rom:snes/a.sfc\nplayer:snes rom:snes/b.sfc\n"
+            "player:snes rom:snes/c.sfc\n")
     ctl = R.wd_ctl("pf", {"a.sfc": "exit:4", "b.sfc": "signal:9", "c.sfc": "sleep:30"})
     r = R.run_bench("adv-pf", job, env={"STANDIN_CTL": ctl, "STANDIN_PLAYER_WAIT": "0"})
     res = res_of(r, "player fail")
@@ -301,8 +301,8 @@ def t_player_fail():
               "player fail: hang exit, signal, timeout")
         ck.ok(len([m for m in r.marks if "player done" in m]) == 3 and len(r.frames) >= 4,
               "player fail: screen reopened after every failed player job")
-    R.wfile(SD + "/system/cores/frog2000-snes9x2005", b"\x7fELFgarbage", 0o755)
-    R.wfile(job, "#!hold=0\nplayer:snes9x2005 rom:snes/a.sfc\n")
+    R.wfile(SD + "/system/cores/frog2000-snes", b"\x7fELFgarbage", 0o755)
+    R.wfile(job, "#!hold=0\nplayer:snes rom:snes/a.sfc\n")
     r = R.run_bench("adv-pexec", job)
     res = res_of(r, "player execfail")
     if res:

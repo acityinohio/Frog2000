@@ -5,7 +5,8 @@
 # player stream, used only while the owning stream has not yet produced
 # $OUT/cores/CORE.a or $OUT/cores/CORE-base.a.
 #
-#   If cores/CORE/build.sh exists it is run with
+#   If cores/CORE/build.sh or, for a core of our own, cores/frog2000-CORE/build.sh
+#   exists it is run with
 #   FROG2000_OUT=$OUT/ui-priv BASELINE=1 (its outputs land under ui-priv).
 #   Otherwise the baseline buildcore.sh recipe
 #   (bench/baseline/buildcore.sh) for CORE (pic-O<n>
@@ -26,9 +27,11 @@ if [ -f "$A" ] && [ -f "${A%.a}.info" ] && [ "${FORCE:-0}" != 1 ]; then
 	echo "priv-core: $A (kept)"
 	exit 0
 fi
-if [ -x "$FROG2000/cores/$CORE/build.sh" ] || [ -f "$FROG2000/cores/$CORE/build.sh" ]; then
-	FROG2000_OUT=$PRIV BASELINE=1 NOBENCH=1 sh "$FROG2000/cores/$CORE/build.sh"
-	[ -f "$A" ] || { echo "priv-core: $FROG2000/cores/$CORE/build.sh did not make $A" >&2; exit 1; }
+D=$FROG2000/cores/frog2000-$CORE
+[ -d "$D" ] || D=$FROG2000/cores/$CORE
+if [ -f "$D/build.sh" ]; then
+	FROG2000_OUT=$PRIV BASELINE=1 NOBENCH=1 sh "$D/build.sh"
+	[ -f "$A" ] || { echo "priv-core: $D/build.sh did not make $A" >&2; exit 1; }
 	exit 0
 fi
 

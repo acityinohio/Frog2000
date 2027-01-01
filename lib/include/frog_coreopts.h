@@ -10,7 +10,7 @@
 #define FROG_COREOPTS_H
 
 typedef struct {
-	const char *core;  /* "gambatte", "quicknes", "picodrive", "snes9x2005", "gpsp_multicore", "pce_fast" */
+	const char *core;  /* "gambatte", "quicknes", "picodrive", "snes", "gpsp_multicore", "pce_fast" */
 	const char *key;
 	const char *value;
 } frog_coreopt_t;
