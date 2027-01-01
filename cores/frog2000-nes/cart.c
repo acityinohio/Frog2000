@@ -1529,7 +1529,7 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	cart.chr = cart.chr_size ? block(1, cart.chr_size) : NULL;
 	nes_more = nes_more_size ? block(2, nes_more_size) : NULL;
 #ifdef FAST_PICTURE
-	cart.tiles = block(3, cart.chr_size + cart.chr_ram_size);
+	cart.tiles = block(3, (cart.chr_size + cart.chr_ram_size) / 16 * 17);
 	if (!cart.tiles) {
 		cart_unload();
 		return "There is not enough memory for this game";

@@ -9,7 +9,8 @@
 #   2. with painter_mips.S, in qemu, a fifth of the films.  Each of its instructions must have been used.  Needs the toolchain and
 #      qemu (QEMU, else the one of tools/pr-qemu.sh); without them it is skipped, and said so
 #
-# For test/mutants.sh (it sets LIMIT) only the dots are looked at, without the compiler's checks.  Returns 1 if anything is wrong.
+# For test/mutants.sh (it sets LIMIT) only the dots are looked at, without the compiler's checks; a copy that cannot be built counts
+# as a mistake that was not found.  Returns 1 if anything is wrong.
 set -eu
 H=$(cd "${1:-$(dirname "$0")/..}" && pwd) N=${2:-1000} FIRST=${3:-0} CC=${CC:-gcc}
 FROG2000=${FROG2000:-$(cd "$(dirname "$0")/../../.." && pwd)}
@@ -18,7 +19,8 @@ F="-std=gnu11 -Wall -Wextra -Werror -fno-strict-aliasing -DFAST_PICTURE -I$H"
 cd "$T"
 # shellcheck disable=SC2086
 if [ "${LIMIT:-}" ]; then
-	$CC $F -O2 -o films "$H/test/painter.c"
+	F="$F -w"
+	$CC $F -O2 -o films "$H/test/painter.c" || exit 0
 	./films "$N" "$FIRST"
 else
 	$CC $F -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all --coverage -o films "$H/test/painter.c"
@@ -39,7 +41,7 @@ export FROG2000
 [ -x "$(command -v "${X}gcc")" ] || { echo "the assembly: skipped, no toolchain"; exit 0; }
 # shellcheck disable=SC2046,SC2086
 "${X}gcc" $(core_flags O2) $F -DPAINTER_ASM -static -no-pie -Wl,-Ttext-segment=0x81000000 -o films_mips "$H/test/painter.c" \
-	"$H/painter_mips.S" 2> log || { cat log; exit 1; }
+	"$H/painter_mips.S" 2> log || { cat log; [ "${LIMIT:-}" ]; exit; }
 "${X}nm" -S films_mips > names
 from=$(awk '$4 == "paint_groups" { print $1 }' names) last=$(awk '$4 == "paint_sprite" { print $1, $2 }' names)
 "$QEMU" -cpu 24Kc -d in_asm -D used -dfilter "0x$from+0x1000" ./films_mips $((N / 5 + 1)) "$FIRST"

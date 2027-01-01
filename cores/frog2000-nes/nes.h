@@ -220,8 +220,8 @@ typedef struct {
 	uint8_t counts;				/* its interrupt counts clocks of the processor: cart_to() */
 	uint8_t sound;				/* it has a sound chip: cart_sound() */
 	uint8_t conflicts;			/* a write to the program is joined with what lies there (AND) */
-	uint8_t *tiles;				/* FAST_PICTURE: room for the patterns of chr, and behind them those of chr_ram, as the
-						 * painter wants them: painter_loaded() */
+	uint8_t *tiles;				/* FAST_PICTURE: room for the patterns of chr and behind them those of chr_ram, as the
+						 * painter wants them, and a byte more for each of them: painter_loaded() */
 	uint8_t tiles_made;
 	uint8_t wires;				/* byte 6 of the file, bits 3 and 0, for boards that have another use for them: 30,
 						 * 70, 78, 218 */

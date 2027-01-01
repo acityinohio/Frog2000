@@ -77,7 +77,7 @@ typedef struct {
 #define BOTTOM(s) ((s)->place >> 16 & 255)
 static strip_t strips[256];
 static uint32_t cells_then[256][64];		/* K_CELLS, in place of tiles and attr: where the tile begins in cart.tiles | palette */
-static uint8_t strip_of[256 + 8];		/* the strips of the lines that are in lines[] of a set */
+static uint8_t strip_of[256];			/* the strip of each line of the screen */
 
 enum { LOOKS = 16, BANKS = 32, SETS = 8, EPOCHS = 8, MEMOS = 8 };
 typedef struct {			/* colours of the background */
@@ -125,6 +125,8 @@ static struct {
 	uint32_t valid;			/* strips with this picture or a later one in them are still as they say.  NONE: no strip */
 	uint32_t kept_n;		/* runs of the last picture, those that are in kept[] from `runs' on */
 	uint32_t spoiled, call;
+	uint32_t made;			/* looks, banks and sets so far */
+	uint32_t was, is, other;	/* other_colours(): the last answer */
 	bool settled;			/* settle() was there in this picture */
 	int dx, dy, groups;		/* how the window moved since the last picture, in dots, lines and groups */
 	uint32_t compare_until;		/* in the pictures up to this one the maps have to be compared */
@@ -144,6 +146,30 @@ static uint32_t changed[0x100000 / 16 / 32];	/* tiles in RAM that have to be mad
 static uint32_t epochs[EPOCHS][16];		/* tiles that changed with the last epochs, those 8 KiB from each other share a bit */
 static uint16_t part[256];
 
+/* What the last picture was made of, if it was drawn in one go, of whole lines, and if nothing in it can change without a word:
+ * same_picture() */
+static struct {
+	uint32_t runs_n, banks_n, colours_n;		/* 0 runs: it was not */
+	run_t runs[16];
+	banks_t banks[16];
+	colours_t colours[8];
+} last;
+
+/* What the inner loops have to do */
+typedef struct {
+	half_ring_t groups;		/* these are drawn */
+	uint16_t *to[2];		/* where the first row of place 0 and of place 32 would be */
+	const strip_t *strip;		/* tiles and attr */
+	const uint32_t *cells;		/* ring, in place of them; or NULL */
+	const uint8_t *const *banks;	/* bank_t.tiles; of cells: cart.tiles */
+	const uint32_t (*pairs)[16][4];
+	uint32_t from, rows;
+	uint32_t shift;			/* the first dots of a group belong to the tile before */
+	uint32_t colour;		/* K_PLAIN, twice */
+	uintptr_t uses;			/* uses_at() of a tile at address a is here + a / 16 */
+} job_t;
+static job_t job;
+
 static void all_sprites(void);
 
 #define NONE 0xffffffffu
@@ -158,6 +184,16 @@ static APART bool same(const void *a, const void *b, unsigned words)
 			return false;
 	while (--words);
 	return true;
+}
+
+static APART void copy(void *to, const void *from, unsigned words)	/* a few; memcpy() is much code */
+{
+	word_t *p = to;
+	const word_t *q = from;
+
+	do
+		*p++ = *q++;
+	while (--words);
 }
 
 /* bits for lines of the screen: up to 16 from `line' on */
@@ -179,8 +215,13 @@ static inline uint32_t tile_of(const uint8_t *p)	/* where in cart.tiles */
 	return at < cart.chr_ram_size ? cart.chr_size + at : (uint32_t)(p - cart.chr);
 }
 const uint8_t *tiles_of(const uint8_t *p) { return cart.tiles + tile_of(p); }
-static void make_tile(const uint8_t *from, uint8_t *to)
+/* What is known of a tile; these bytes lie behind all tiles.  Bits 1-3: it has dots of the colours 1-3; bit 4: all rows are the same */
+static inline uint8_t *uses_at(uint32_t tile) { return cart.tiles + cart.chr_size + cart.chr_ram_size + (tile >> 4); }
+static void make_tile(const uint8_t *from, uint32_t tile)
 {
+	uint8_t *to = cart.tiles + tile;
+	uint32_t one = 0, two = 0, three = 0, others = 0;
+
 	for (unsigned r = 0; r < 8; r += 2) {
 		uint32_t x = from[r] | (uint32_t)from[r + 8] << 8 | (uint32_t)from[r + 1] << 16 | (uint32_t)from[r + 9] << 24, t;
 
@@ -191,7 +232,14 @@ static void make_tile(const uint8_t *from, uint8_t *to)
 		t = (x ^ x >> 1) & 0x22222222;
 		x ^= t ^ t << 1;
 		*(word_t *)(to + 2 * r) = x;
+		others |= x ^ *(const half_t *)to * 0x10001u;
+		t = x >> 1 & 0x55555555;
+		x &= 0x55555555;
+		one |= x & ~t;
+		two |= t & ~x;
+		three |= x & t;
 	}
+	*uses_at(tile) = (uint8_t)((one ? 2 : 0) | (two ? 4 : 0) | (three ? 8 : 0) | (others ? 0 : 16));
 }
 void tiles_changed(const uint8_t *p)
 {
@@ -208,10 +256,11 @@ void painter_loaded(void)
 {
 	if (!cart.tiles_made)
 		for (uint32_t i = 0; i < cart.chr_size; i += 16)
-			make_tile(cart.chr + i, cart.tiles + i);
+			make_tile(cart.chr + i, i);
 	cart.tiles_made = 1;
+	job.uses = (uintptr_t)uses_at(0) - ((uintptr_t)cart.tiles >> 4);
 	for (uint32_t i = 0; i < cart.chr_ram_size; i += 16)
-		make_tile(cart.chr_ram + i, cart.tiles + cart.chr_size + i);
+		make_tile(cart.chr_ram + i, cart.chr_size + i);
 	if (P.changed_from <= P.changed_to)
 		memset(changed + P.changed_from, 0, (P.changed_to - P.changed_from + 1) * 4);
 	P.changed_from = ~0u;
@@ -220,6 +269,7 @@ void painter_loaded(void)
 		P.line0 = area + SPARE / 2 * PITCH;
 	P.picture++;
 	forget();
+	last.runs_n = 0;
 	P.next_line = 255;
 	P.looks_n = P.banks_n = P.set = P.sets_n = 0;
 	memset(kept, 0, sizeof(kept));
@@ -255,6 +305,8 @@ static FAR look_t *other_look(const uint32_t *key, uint32_t mask)
 	memcpy(l->key, key, 16);
 	l->mask = mask;
 	l->serial = P.looks_n;
+	P.made++;
+	P.was = 0;
 	l->mixed = 0;
 	for (unsigned i = 0; i < 16; i++)
 		l->colours[i] = rgb_of(((const uint8_t *)key)[i & 3 ? i : 0], mask);
@@ -282,18 +334,22 @@ static FAR void mix(look_t *l)				/* pairs whose dots have palettes a and a + d 
 				l->pairs[d][i][p] = (l->pairs[0][i][p] & 0xffff) | (l->pairs[0][i][(p + d) & 3] & 0xffff0000);
 	l->mixed = 1;
 }
-/* Which palettes of look number `was' are not those of l?  Bit 4: nor is the colour behind everything */
-static uint32_t other_palettes(uint32_t was, const look_t *l)
+/* Which colours of look number `was' are not those of l?  Bit 0: the one behind everything, and then all are others */
+static uint32_t other_colours(uint32_t was, const look_t *l)
 {
 	const look_t *o = &looks[was % LOOKS];
-	uint32_t m = 0;
 
+	if (P.was == was && P.is == l->serial)
+		return P.other;				/* all strips of a run ask the same */
+	P.was = was;
+	P.is = l->serial;
+	P.other = 0;
 	if (!was || o->serial != was || o->mask != l->mask || (o->key[0] ^ l->key[0]) & 0xff)
-		return 31;
-	for (unsigned p = 0; p < 4; p++)
-		if ((o->key[p] ^ l->key[p]) >> 8)
-			m |= 1u << p;
-	return m;
+		P.other = 1;
+	for (unsigned i = 0; i < 16; i++)
+		if (i & 3 && ((const uint8_t *)o->key)[i] != ((const uint8_t *)l->key)[i])
+			P.other |= 1u << i;
+	return P.other;
 }
 
 static FAR unsigned other_bank(const uint8_t *const *raw, const uint8_t *const *map)
@@ -311,6 +367,7 @@ static FAR unsigned other_bank(const uint8_t *const *raw, const uint8_t *const *
 		forget();
 	}
 	b = &banks[P.banks_n++];
+	P.made++;
 	for (unsigned i = 0; i < 4; i++) {
 		b->raw[i] = raw[i];
 		b->map[i] = map[i];
@@ -369,19 +426,6 @@ static FAR const memo_t *other_tiles(uint32_t was, uint32_t is)
 
 /* ---------------------------------------------------------------- the inner loops */
 
-typedef struct {
-	half_ring_t groups;		/* these are drawn */
-	uint16_t *to[2];		/* where the first row of place 0 and of place 32 would be */
-	const strip_t *strip;		/* tiles and attr */
-	const uint32_t *cells;		/* ring, in place of them; or NULL */
-	const uint8_t *const *banks;	/* bank_t.tiles; of cells: cart.tiles */
-	const uint32_t (*pairs)[16][4];
-	uint32_t from, rows;
-	uint32_t shift;			/* the first dots of a group belong to the tile before */
-	uint32_t colour;		/* K_PLAIN, twice */
-} job_t;
-static job_t job;
-
 static const half_t *tile_at(const job_t *j, unsigned place, unsigned *palette)
 {
 	unsigned t = j->cells ? j->cells[place] : j->strip->tiles[place];
@@ -406,7 +450,7 @@ void fill_groups(const job_t *j);
 void paint_sprite(uint16_t *to, const half_t *tile, const uint16_t *colours, uint32_t rows, uint32_t keep, uint32_t way);
 _Static_assert(offsetof(job_t, groups) == 0 && offsetof(job_t, to) == 8 && offsetof(job_t, strip) == 16 &&
 	offsetof(job_t, cells) == 20 && offsetof(job_t, banks) == 24 && offsetof(job_t, pairs) == 28 && offsetof(job_t, from) == 32 &&
-	offsetof(job_t, rows) == 36 && offsetof(job_t, shift) == 40 && offsetof(job_t, colour) == 44 &&
+	offsetof(job_t, rows) == 36 && offsetof(job_t, shift) == 40 && offsetof(job_t, colour) == 44 && offsetof(job_t, uses) == 48 &&
 	offsetof(strip_t, attr) == 24 && offsetof(strip_t, tiles) == 32, "painter_mips.S knows these places");
 #else
 static void paint_mixed(const job_t *j)
@@ -465,16 +509,13 @@ static struct {				/* the run that is under way */
 	const banks_t *map;
 	const look_t *look;
 	const cell_t *cells;
-	set_t *sprites;
 	uint32_t how, valid, set;
 	ring_t groups;			/* the 33 that are to be seen */
 	ring_t news;			/* those that were not in the last picture */
 	ring_t edge;			/* those behind the first 8 dots, if these do not show the background */
-	int to[2];			/* dots from group 0 of the screen to the places 0 and 32 of the ring */
 	unsigned kind, clip, shift, shape, column;
 	unsigned first, tiles;		/* the places in the maps of the tiles that are to be seen: the first one, how many */
 	unsigned new_first, new_tiles;	/* of the news.  None: 0 */
-	uint32_t colour;		/* behind everything */
 	unsigned wait;			/* cells: the first place is the one before the first cell; it is not seen */
 	bool always;			/* nobody knows whether its sprites are the same */
 } R;
@@ -538,36 +579,49 @@ static APART ring_t compare_cells(uint32_t *then)
 	return d.all;
 }
 
-static inline uint32_t tiles_with(uint32_t attr, unsigned p)	/* this palette */
-{
-	attr ^= p * 0x55555555u;
-	attr = ~(attr | attr >> 1) & 0x55555555;
-	return attr | attr << 1;
-}
-/* other colours, banks or patterns in RAM than when the strip was drawn: which tiles look different now? */
+/* Other colours, banks or patterns in RAM than when the strip was drawn: which tiles look different now?  Only those that are to be
+ * seen count.  Of other colours a tile knows nothing if it has no dot of them */
 static APART ring_t how_changed(const strip_t *s)
 {
 	half_ring_t d = { 0 };
-	uint32_t was = s->how, palettes = (was ^ R.how) >> 24 ? other_palettes(was >> 24, R.look) : 0;
-	const memo_t *m;
+	uint32_t was = s->how, other = (was ^ R.how) >> 24 ? other_colours(was >> 24, R.look) : 0;
+	const uint8_t *uses[4];				/* of tile t: uses[t >> 6] + t */
+	unsigned i = R.first & 62;
 
-	if (R.kind == K_PLAIN || palettes & 16 || (R.kind == K_CELLS && (was ^ R.how) & 0xffff && cart.chr_ram))
+	if (R.kind == K_PLAIN || other & 1 || (R.kind == K_CELLS && (was ^ R.how) & 0xffff && cart.chr_ram))
 		return ~(ring_t)0;
 	if (R.kind == K_CELLS) {
-		for (unsigned i = 0; i < 64; i++)
-			d.half[i >> 5] |= (palettes >> (cells_then[s - strips][i] & 3) & 1) << (i & 31);
+		for (unsigned k = 0; k < 64; k++) {
+			uint32_t t = cells_then[s - strips][k];
+
+			if (*uses_at(t) & other >> 4 * (t & 3))
+				d.half[k >> 5] |= 1u << (k & 31);
+		}
 		return d.all;
 	}
-	for (unsigned p = 0; palettes; p++, palettes >>= 1)
-		if (palettes & 1) {
-			d.half[0] |= tiles_with(s->attr[0], p);
-			d.half[1] |= tiles_with(s->attr[1], p);
+	if (other) {
+		for (unsigned k = 0; k < 4; k++)
+			uses[k] = (const uint8_t *)(job.uses + ((uintptr_t)banks[R.how >> 16 & 255].tiles[k] >> 4));
+		for (unsigned n = R.tiles / 2 + 1; n; n--, i = (i + 2) & 62) {		/* two tiles have the same palette */
+			unsigned a = s->tiles[i], b = s->tiles[i + 1];
+			uint32_t mine = other >> 4 * (s->attr[i >> 5] >> (i & 31) & 3);
+
+			a = uses[a >> 6][a] & mine ? 1 : 0;
+			if (uses[b >> 6][b] & mine)
+				a += 2;
+			d.half[i >> 5] |= a << (i & 31);
 		}
-	if (!((was ^ R.how) & 0xffffff))
-		return d.all;
-	m = other_tiles(was & 0xffffff, R.how & 0xffffff);
-	for (unsigned i = 0; i < 64 && m->any; i++)
-		d.half[i >> 5] |= (m->tile[s->tiles[i] >> 5] >> (s->tiles[i] & 31) & 1) << (i & 31);
+	}
+	if ((was ^ R.how) & 0xffffff) {
+		const memo_t *m = other_tiles(was & 0xffffff, R.how & 0xffffff);
+
+		i = R.first;
+		for (unsigned n = m->any ? R.tiles : 0; n; n--, i = (i + 1) & 63) {
+			unsigned t = s->tiles[i];
+
+			d.half[i >> 5] |= (m->tile[t >> 5] >> (t & 31) & 1) << (i & 31);
+		}
+	}
 	return d.all;
 }
 
@@ -599,15 +653,54 @@ static APART ring_t places(unsigned from, unsigned n)			/* n of them, 0 to 33 */
 /* the strip of a line of the endless picture.  Those that follow each other on the screen lie together in memory */
 static inline strip_t *strip_at(unsigned line) { return &strips[(line & 7) << 5 | (line >> 3 & 31)]; }
 
-/* n lines of the endless picture are drawn by somebody else: the strips that had a part of them are gone */
-static APART void gone(unsigned line, unsigned n)
+/* These groups of a strip, as it says itself */
+static APART void paint(const strip_t *s, ring_t groups)
 {
-	for (unsigned i = line - 7; i != line + n; i++) {
-		strip_t *s = strip_at(i);
+	unsigned column = COLUMN(s), from = s->shape >> 16 & 15;
+	const look_t *l = &looks[(s->how >> 24) % LOOKS];
+	uint16_t *to = P.line0 + (TOP(s) + from) * PITCH, *at = to - 8 * (int)column;
 
-		if ((int)(i + (s->shape >> 20 & 15) - (s->shape >> 16 & 15) - line) > 0)	/* behind its last line */
-			s->picture = 0;
+	job.groups.all = groups;
+	job.to[0] = column < 32 ? at : at + 8 * 64;
+	job.to[1] = at + 8 * 32;
+	job.strip = s;
+	job.from = from;
+	job.rows = (s->shape >> 20 & 15) - from;
+	job.shift = SHIFT(s);
+	job.pairs = l->pairs;
+	job.cells = NULL;
+	if (RARE(KIND(s) == K_PLAIN)) {
+		job.colour = s->how * 0x10001u;
+		fill_groups(&job);
+		return;
 	}
+	job.banks = banks[s->how >> 16 & 255].tiles;
+	if (RARE(KIND(s) == K_CELLS)) {
+		job.banks = (const uint8_t *const *)cart.tiles;
+		job.cells = cells_then[s - strips];
+	}
+	if (RARE(job.shift))
+		paint_mixed(&job);
+	else
+		paint_groups(&job);
+	if (RARE(CLIP(s)) && groups & places(column, 2))
+		fill8(to + P.shift, l->pairs[0][0][0], job.rows);
+}
+
+/* All sprites over a strip, or a part of it that is to be seen, have to be drawn again: the answer are the groups where the background has
+ * to come back before */
+static inline ring_t bare(strip_t *s, unsigned line, unsigned n, uint32_t set)
+{
+	ring_t g = s->over.all;
+
+	s->over.all = 0;
+	if (set) {
+		set_t *sprites = &sets[set % SETS];
+
+		lines_set(sprites->lines, line, (1u << n) - 1);
+		sprites->used = 1;
+	}
+	return g;
 }
 
 /* the lines line to line + n - 1 show the rows from y on of tiles.  row: as in compare() */
@@ -631,7 +724,6 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 	fresh = s->picture < R.valid || (s->shape ^ shape) & 0xfffff || (s->shape >> 20 & 15) < end || (s->place ^ place) & 0xc0;
 	g = R.news;
 	if (RARE(fresh)) {
-		gone(at, end - y);
 		g = R.groups;
 		s->over.all = 0;
 	}
@@ -657,38 +749,17 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 		if (P.dx || g & R.edge)
 			g |= R.edge;
 	}
-	if (fresh || s->place >> 24 != R.set || R.always || g & s->over.all || lines_get(P.redo, line) & ((1u << n) - 1)) {
-		g |= s->over.all & R.groups;		/* the background where sprites were */
-		s->over.all = 0;
-		if (R.set) {
-			((any_t *)(strip_of + line))->w = ((any_t *)(strip_of + line + 4))->w = (uint32_t)(s - strips) * 0x01010101u;
-			lines_set(R.sprites->lines, line, (1u << n) - 1);
-			R.sprites->used = 1;
-		}
-	}
-	if (g) {
-		uint16_t *to = P.line0 + (top + y) * PITCH;
-
-		job.groups.all = g;
-		job.to[0] = to + R.to[0];
-		job.to[1] = to + R.to[1];
-		job.strip = s;
-		job.from = y;
-		job.rows = end - y;
-		if (RARE(R.kind != K_TILES))
-			job.cells = R.kind == K_CELLS ? cells_then[s - strips] : NULL;
-		if (RARE(R.kind == K_PLAIN))
-			fill_groups(&job);
-		else if (RARE(R.shift))
-			paint_mixed(&job);
-		else
-			paint_groups(&job);
-		if (RARE(R.clip) && g & R.edge)
-			fill8(to + P.shift, job.colour, end - y);
-	}
+	if (fresh || s->place >> 24 != R.set || R.always || g & s->over.all || lines_get(P.redo, line) & ((1u << n) - 1))
+		g |= bare(s, line, n, R.set) & R.groups;
 	s->picture = P.picture;
 	s->shape = shape;
 	s->place = place | top << 8 | (line + n) << 16 | R.set << 24;
+	if (!RARE(n != 8))
+		((any_t *)(strip_of + line))->w = ((any_t *)(strip_of + line + 4))->w = (uint32_t)(s - strips) * 0x01010101u;
+	else
+		memset(strip_of + line, (int)(s - strips), n);
+	if (g)
+		paint(s, g);
 }
 
 /* ---------------------------------------------------------------- lines for which there is no short way */
@@ -770,11 +841,12 @@ static void draw_part(const run_t *r)
 /* ---------------------------------------------------------------- sprites */
 
 /* Lines whose sprites are not those with which they were drawn.  If the window has moved, all of them lie elsewhere, and the old ones
- * went with the lines on which they were drawn.  rows: 8 or 16 bits */
-static void other_sprites(uint32_t rows, int dx, int dy)
+ * went with the lines on which they were drawn.  The answer: there are others */
+static APART bool other_sprites(int dx, int dy)
 {
 	const word_t *now = (const word_t *)nes.ppu.oam;
-	bool moved = dx | dy;
+	uint32_t rows = P.picture <= P.tall_until ? 0xffff : 0xff;
+	bool moved = dx | dy, others = false;
 
 	for (word_t *then = P.oam; then < P.oam + 64; then++, now++) {
 		uint32_t a = *now, b = *then;
@@ -783,11 +855,13 @@ static void other_sprites(uint32_t rows, int dx, int dy)
 		if (a == b && !moved)
 			continue;
 		*then = a;
+		others = true;
 		if ((a & 255) < SHOWN_END - 1)
 			lines_set(P.redo, (a & 255) + 1, rows);
 		if ((b & 255) < SHOWN_END - 1 && y < SHOWN_END && y > -16)
 			lines_set(P.redo, y < 0 ? 0 : (unsigned)y, y < 0 ? rows >> -y : rows);
 	}
+	return others;
 }
 
 static inline uint32_t there(uint32_t w) { w = (w | w >> 1) & 0x5555; return w | w << 1; }	/* dots that are not 0 */
@@ -812,14 +886,11 @@ static APART bool hides(const strip_t *s, unsigned x)
 {
 	const half_t *tile[2];
 	unsigned palette[2];
-	const word_t *a, *b;
 
 	if (KIND(s) == K_PLAIN)
 		return false;
 	behind(s, x, tile, palette);
-	a = (const word_t *)tile[0];
-	b = (const word_t *)tile[1];
-	return a[0] | a[1] | a[2] | a[3] | b[0] | b[1] | b[2] | b[3];
+	return (*(const uint8_t *)(job.uses + ((uintptr_t)tile[0] >> 4)) | *(const uint8_t *)(job.uses + ((uintptr_t)tile[1] >> 4))) & 14;
 }
 /* Eight rows of a sprite that lies behind the background: it is seen where the background has dots of value 0.  Where the background
  * has others, they come back (under), because this sprite hides those that come after it and are drawn already */
@@ -939,9 +1010,10 @@ static void sprites_of(set_t *set)
 			strip_t *s = &strips[strip_of[y + (unsigned)__builtin_ctz(r)]];
 			unsigned i = (a + COLUMN(s)) & 63, j = (b + COLUMN(s)) & 63;
 
-			if (way & 0x20)
+			if (way & 0x20) {
 				hidden |= hides(s, x);
-			under |= (s->over.half[i >> 5] >> (i & 31) | s->over.half[j >> 5] >> (j & 31)) & 1;
+				under |= (s->over.half[i >> 5] >> (i & 31) | s->over.half[j >> 5] >> (j & 31)) & 1;
+			}
 			s->over.half[i >> 5] |= 1u << (i & 31);
 			s->over.half[j >> 5] |= 1u << (j & 31);
 			r &= ~0u << (BOTTOM(s) - y);
@@ -997,6 +1069,7 @@ static FAR set_t *other_set(const uint32_t *key, const uint8_t *const *chr, uint
 	s->mode = mode;
 	s->pattern = r->sprite_pattern;
 	s->serial = P.sets_n;
+	P.made++;
 	for (i = 0; i < 16; i++)
 		s->colours[i] = rgb_of(((const uint8_t *)key)[i], r->mask);
 	for (i = 0; i < 8; i++) {
@@ -1018,7 +1091,6 @@ static void set_of(const run_t *r, uint32_t hint)
 		s = other_set(key, chr, mode, r);
 	if (RARE(P.set != s->serial))
 		P.mixed_until = P.picture + 1;
-	R.sprites = s;
 	R.set = P.set = s->serial;
 	if (mode & 0x20)
 		P.tall_until = P.picture + 1;
@@ -1037,7 +1109,7 @@ static FAR void new_tiles(void)
 		for (uint32_t m = changed[w]; m; m &= m - 1) {
 			uint32_t at = (w * 32 + (uint32_t)__builtin_ctz(m)) * 16;
 
-			make_tile(cart.chr_ram + at, cart.tiles + cart.chr_size + at);
+			make_tile(cart.chr_ram + at, cart.chr_size + at);
 		}
 		changed[w] = 0;
 	}
@@ -1121,7 +1193,7 @@ static void follow(void)
 			dy += 480;
 		if (dy >= 240)
 			dy -= 480;
-		lines = ((int)n - (dy < 0 ? -dy : dy)) * (256 - (dx < 0 ? -dx : dx));
+		lines = (int)n * (240 - (dy < 0 ? -dy : dy)) * (256 - (dx < 0 ? -dx : dx));	/* what stays to be seen */
 		if (lines <= 0)
 			continue;
 		for (w = way; w < end && (w->dx != dx || w->dy != dy); w++)
@@ -1203,7 +1275,6 @@ static FAR void draw_lines(const run_t *r)			/* lines that are no strips */
 	if (!P.settled)
 		settle();
 	P.runs += P.runs < 255;
-	gone(P.row0 + line, r->end - line);
 	if (r->kind == RUN_DRAWN && !r->from && !r->to) {
 		for (; line < r->end; line++)
 			if (line >= SHOWN_FIRST && line < SHOWN_END)
@@ -1237,16 +1308,15 @@ static void draw_run(const run_t *r)
 	R.kind = K_PLAIN;
 	y = (P.row0 + line) & 7;
 	if (RARE(r->kind == RUN_COLOUR)) {
-		R.colour = rgb_of(r->backdrop, r->mask);
+		R.how = rgb_of(r->backdrop, r->mask);
 	} else {
 		if (r->sprites && r->mask & 0x10) {
 			set_of(r, then->set);
 			R.always = r->sprite_pattern;
 		}
 		R.look = l = look_of(r, then->how >> 24);
-		R.colour = l->colours[0];
+		R.how = l->colours[0];
 	}
-	R.how = R.colour;
 	if (!RARE(r->kind > RUN_CELLS || !(r->mask & 8))) {
 		unsigned v = y_of(r), n = line - r->first, before;
 
@@ -1263,15 +1333,10 @@ static void draw_run(const run_t *r)
 
 			R.how |= b << 16;
 			R.map = &lines_banks[r->banks];
-			job.banks = banks[b].tiles;
-			job.cells = NULL;
 		} else {
 			R.cells = r->cells;
 			R.wait = P.shift > r->fine;
-			job.banks = (const uint8_t *const *)cart.tiles;
 		}
-		job.pairs = l->pairs;
-		job.shift = R.shift;
 		if (RARE(before && !l->mixed))
 			mix(l);
 		while (n) {				/* 8.3: from row 29 to the other map, from row 31 to the same one */
@@ -1287,10 +1352,7 @@ static void draw_run(const run_t *r)
 		y = v & 7;
 		row = v >> 3;
 	}
-	job.colour = R.colour * 0x10001u;
 	R.shape = SHAPE(R.kind, R.clip != 0, R.shift, (R.column - P.column0) & 63);
-	R.to[0] = 8 * (R.column < 32 ? -(int)R.column : 64 - (int)R.column);
-	R.to[1] = 8 * (32 - (int)R.column);
 	R.groups = places(R.column, GROUPS);
 	R.news = R.new_tiles = 0;
 	all = !steady(r, R.kind == K_PLAIN ? (P.row0 + r->first) & 7 : y_of(r)) || P.compare || R.kind == K_CELLS || R.always || (R.clip && P.dx);
@@ -1320,9 +1382,77 @@ static void draw_run(const run_t *r)
 	}
 }
 
+/* Is this picture the last one again, but for the sprites?  Every second picture of most games is */
+static inline bool same_picture(void)
+{
+	return last.runs_n == lines_n && !lines_maps_written && P.changed_from > P.changed_to &&
+		same(last.runs, lines_runs, lines_n * (sizeof(run_t) / 4)) &&
+		same(last.colours, lines_colours, last.colours_n * (sizeof(colours_t) / 4)) &&
+		same(last.banks, lines_banks, last.banks_n * (sizeof(banks_t) / 4));
+}
+/* Then only the strips with other sprites need something */
+static inline void only_sprites(void)
+{
+	if (!other_sprites(0, 0))
+		return;
+	for (unsigned line = SHOWN_FIRST; line < SHOWN_END; ) {
+		uint32_t w = lines_get(P.redo, line);
+		unsigned from;
+		strip_t *s;
+		ring_t g;
+
+		if (!w) {
+			line += 24;
+			continue;
+		}
+		line += (unsigned)__builtin_ctz(w);
+		if (line >= SHOWN_END)
+			break;
+		s = &strips[strip_of[line]];
+		from = TOP(s) + (s->shape >> 16 & 15);
+		if (from < SHOWN_FIRST)
+			from = SHOWN_FIRST;
+		line = BOTTOM(s);
+		g = bare(s, from, line - from, s->place >> 24) & places(COLUMN(s), GROUPS);
+		if (g)
+			paint(s, g);
+	}
+	all_sprites();
+	memset(P.redo, 0, sizeof(P.redo));
+}
+/* Notes what same_picture() needs.  made: P.made when this picture began; if something was made, something may be missing now */
+static void note_picture(uint32_t made)
+{
+	unsigned end = lines_runs[0].first, banks_n = 0, colours_n = 0;
+
+	last.runs_n = 0;
+	if (made != P.made || end > SHOWN_FIRST || lines_n > 16)
+		return;
+	for (const run_t *r = lines_runs; r < lines_runs + lines_n; r++) {
+		if ((r->kind != RUN_TILES && r->kind != RUN_COLOUR) || r->first != end || r->from | r->to || r->sprite_pattern)
+			return;
+		end = r->end;
+		if (banks_n <= r->banks)
+			banks_n = r->banks + 1u;
+		if (banks_n <= r->sprite_banks)
+			banks_n = r->sprite_banks + 1u;
+		if (colours_n <= r->colours)
+			colours_n = r->colours + 1u;
+	}
+	if (end < SHOWN_END || banks_n > 16 || colours_n > 8)
+		return;
+	last.runs_n = lines_n;
+	last.banks_n = banks_n;
+	last.colours_n = colours_n;
+	copy(last.runs, lines_runs, lines_n * (sizeof(run_t) / 4));
+	copy(last.banks, lines_banks, banks_n * (sizeof(banks_t) / 4));
+	copy(last.colours, lines_colours, colours_n * (sizeof(colours_t) / 4));
+}
+
 void painter_draw(void)
 {
 	unsigned first = lines_runs[0].first, end;
+	uint32_t made = P.made;
 	int dx = 0, dy = 0;
 
 	if (nes_blind || !lines_n) {
@@ -1331,6 +1461,11 @@ void painter_draw(void)
 	}
 	P.call++;
 	if (first < P.next_line) {		/* another picture */
+		if (same_picture()) {
+			only_sprites();
+			lines_n = 0;
+			return;
+		}
 		P.valid = P.spoiled == P.picture ? NONE : P.picture;
 		follow();
 		dx = P.dx;
@@ -1352,7 +1487,7 @@ void painter_draw(void)
 	for (unsigned i = 0; i < lines_n; i++)
 		if (lines_runs[i].sprite_ctrl & 0x20)
 			P.tall_until = P.picture + 1;
-	other_sprites(P.picture <= P.tall_until ? 0xffff : 0xff, dx, dy);
+	other_sprites(dx, dy);
 	if (RARE(P.changed_from <= P.changed_to))
 		new_tiles();
 	for (unsigned i = 0; i < lines_n; i++)
@@ -1367,5 +1502,6 @@ void painter_draw(void)
 			m &= ~0u >> (31 - ((end - 1) & 31));
 		P.redo[w] &= ~m;
 	}
+	note_picture(made);
 	lines_n = 0;
 }

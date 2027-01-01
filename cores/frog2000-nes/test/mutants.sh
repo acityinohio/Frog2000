@@ -19,7 +19,7 @@ PARTS=${1:-$(cd "$HERE/test" && ls ./*_mutants.txt | sed 's/^..//;s/_mutants.txt
 cat > "$T/one.sh" <<'X'
 part=$1 name=$2 file=$3 change=$4
 d=$T/$part-$name; mkdir -p "$d/test"
-cp "$HERE"/*.[ch] "$d"; cp "$HERE"/test/*.[ch] "$d/test"; cp "$HERE/test/$part.sh" "$d/test" 2> /dev/null || true
+cp "$HERE"/*.[chS] "$d"; cp "$HERE"/test/*.[ch] "$d/test"; cp "$HERE/test/$part.sh" "$d/test" 2> /dev/null || true
 sed -i "$change" "$d/$file"
 if cmp -s "$d/$file" "$HERE/$file"; then echo "$part $name: THE MISTAKE WAS NOT MADE"; rm -r "$d"; exit; fi
 eval "args=\${$(echo "$part" | tr a-z A-Z)_ARGS:-}"

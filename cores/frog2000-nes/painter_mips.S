@@ -23,6 +23,7 @@
 #define J_ROWS 36
 #define J_SHIFT 40
 #define J_COLOUR 44
+#define J_USES 48
 #define S_ATTR 24		/* strip_t */
 #define S_TILES 32
 
@@ -135,7 +136,11 @@
 	 addiu	$29, $29, FRAME
 .endm
 
-/* -------------------------------------------------------------- void paint_groups(const job_t *): each group is one tile */
+/* -------------------------------------------------------------- void paint_groups(const job_t *): each group is one tile.  Many
+ * tiles are the same in all rows, and often there are many of them side by side: for these there is a way of its own */
+#define USES $16		/* uses_at() in painter.c: + address / 16 */
+#define LAST $17		/* C0-C3 are of this palette */
+#define EVEN $31		/* the bit for "all rows are the same", or 0 if it is not about 8 rows */
 	.globl	paint_groups
 	.type	paint_groups, @function
 	.ent	paint_groups
@@ -145,6 +150,11 @@ paint_groups:
 	lw	BANKS, J_BANKS(JOB)
 	lw	CELLS, J_CELLS(JOB)
 	lw	ATTR, S_ATTR(P1)
+	lw	USES, J_USES(JOB)
+	lw	T, J_ROWS(JOB)
+	move	LAST, $0
+	andi	EVEN, T, 8
+	sll	EVEN, EVEN, 1
 	beqz	M, 8f
 	 addiu	TILES, P1, S_TILES
 1:	lowest
@@ -161,11 +171,17 @@ paint_groups:
 	andi	P0, P0, 3
 	sll	SRC, SRC, 4
 	addu	SRC, SRC, T
-5:	sll	P0, P0, 2
+5:	srl	T, SRC, 4
+	addu	T, T, USES
+	lbu	T, 0(T)
+	sll	P0, P0, 2
 	addu	P0, P0, PAIRS
-	addu	SRC, SRC, FROM
 	addu	DST, DST, TO
-	addu	END, DST, HIGH
+	and	T, T, EVEN
+	bnez	T, 4f
+	 addu	END, DST, HIGH
+	addu	SRC, SRC, FROM
+	move	LAST, $0
 	move	V, $0
 2:	lhu	W, 0(SRC)
 	addiu	SRC, SRC, 2
@@ -177,6 +193,41 @@ paint_groups:
 	b	8f
 	 nop
 3:	empty_row 2b
+	bnez	M, 1b
+	 nop
+	b	8f
+	 nop
+4:	lhu	W, 0(SRC)			/* all rows are the same */
+	bne	P0, LAST, 10f
+	 srl	T, W, 8
+	beq	W, V, 11f			/* as those of the group before */
+	 nop
+10:	move	LAST, P0
+	move	V, W
+	andi	C0, T, 0xf0
+	srl	C1, W, 4
+	andi	C1, C1, 0xf0
+	andi	C2, W, 0xf0
+	sll	C3, W, 4
+	andi	C3, C3, 0xf0
+	addu	C0, C0, P0
+	addu	C1, C1, P0
+	addu	C2, C2, P0
+	addu	C3, C3, P0
+	lw	C0, 0(C0)
+	lw	C1, 0(C1)
+	lw	C2, 0(C2)
+	lw	C3, 0(C3)
+11:	addiu	DST, DST, 2*PITCH
+	sw	C0, 0-2*PITCH(DST)
+	sw	C1, 4-2*PITCH(DST)
+	sw	C2, 8-2*PITCH(DST)
+	sw	C3, 12-2*PITCH(DST)
+	sw	C0, 0-PITCH(DST)
+	sw	C1, 4-PITCH(DST)
+	sw	C2, 8-PITCH(DST)
+	bne	DST, END, 11b
+	 sw	C3, 12-PITCH(DST)
 	bnez	M, 1b
 	 nop
 8:	beqz	P1, 9f				/* the other half of the ring */
