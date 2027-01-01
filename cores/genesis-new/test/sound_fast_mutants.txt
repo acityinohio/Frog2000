@@ -11,6 +11,7 @@ try channel-clock-with-more-than-21-bits sound_fast.c 's/if (unlikely(FULL(p, LI
 try clock-with-more-than-24-bits sound_fast.c 's/if (unlikely(FULL(p, VALUES) || at >> 23))/if (unlikely(FULL(p, VALUES)))/'
 try time-too-long-for-its-place sound_fast.c '/^static BEHIND .*void full/,/^}/{/^\t--/d;/begin()/d;/= e;$/d;/render(0)/d}'
 try write-that-fills-a-list-comes-twice sound_fast.c '/^static BEHIND .*void full/,/^}/s/^\t--\*end;$/\t;/'
+try sample-at-the-bottom-after-a-reset sound_fast.c 's/^\tFM.dac = 0x80;.*//'
 try end-is-taken-for-a-write sound_fast.c 's/return e == STOP ? STANDS : /return /'
 try end-of-a-channel-is-taken-for-a-write sound_fast.c 's/^\t\t\tif (e == END) {$/\t\t\tif (0) {/'
 try earlier-clock-counts-in-its-own-sample sound_fast.c 's/^\t\treturn N.latest;$/\t\treturn at;/'

@@ -1287,6 +1287,10 @@ static void way_out(void)
 	pitch(0, 4, 1000);
 	run(20);
 	check("L and R are on after a reset", out[0] && out[0] == out[1], 1);
+	start();
+	w(0, 0x2b, 0x80);
+	run(1);
+	check("no click when samples begin after a reset", out[0], 0);
 	done("way out, sample channel (80-83, 126, 129)");
 }
 
@@ -1518,6 +1522,7 @@ static void two_write(unsigned port, uint8_t v)
 static void two_power(void)
 {
 	memset(&two, 0, sizeof(two));
+	two.reg[0][0x2a] = 0x80;						/* (O13) */
 	for (unsigned c = 0; c < 24; c++) {
 		two.reg[c / 12][0xb4 + c / 4 % 3] = 0xc0;			/* open (O13) */
 		TWO(c / 4, c % 4)->level = 0x3ff;

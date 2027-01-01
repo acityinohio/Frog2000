@@ -733,7 +733,8 @@ nothing; a new number is used at the next overflow; load 0 stops the counter and
 timer B runs always, so its first turn can be shorter by up to 15 samples.
 
 **O13. Values after a reset.** Until then: all registers 0, but L and R of all channels on; the envelopes silent, in
-release.
+release. And $2A at $80, the middle (fact 81): eleven games that we looked at switch the sample channel on before they
+send the first sample, and with 0 there each of them begins with a click of a quarter of full scale.
 
 **O15. Which chip?** Decided: the later one (YM3438 in one chip with others). No jump at zero, the status at all four
 addresses.

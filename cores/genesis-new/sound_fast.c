@@ -1758,6 +1758,7 @@ static void render(unsigned n)
 static void fm_off(void)
 {
 	memset(&FM, 0, sizeof(FM));
+	FM.dac = 0x80;			/* the middle: no click when a game switches the samples on (O13) */
 	FM.busy = md.sound_clock;
 	for (unsigned n = 0; n < 6; n++) {
 		FM.channel[n].sides = 0xc0;

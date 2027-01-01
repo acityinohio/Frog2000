@@ -33,7 +33,7 @@
  * - SSG-EG: if a run ends while the volume is not turned over and the shape repeats, the attack starts from where the
  *   envelope is, not from silence (O18).  It matters only with an attack that Yamaha forbids there.
  * - Key on: the attack starts from the level that is there, not from silence (O6).
- * - After a reset all registers are 0, only L and R are on, and all is silent (O13).
+ * - After a reset all registers are 0, only L and R are on, the sample is in the middle, and all is silent (O13).
  * - The sum of the operators is limited once, at the end (O4).
  */
 #include <math.h>
@@ -476,6 +476,7 @@ void fm_power(void)
 	if (!power[1])
 		tables();
 	memset(&FM, 0, sizeof(FM));
+	FM.dac = 0x80;			/* the middle: no click when a game switches the samples on (O13) */
 	FM.busy = md.sound_clock;
 	for (unsigned n = 0; n < 6; n++) {
 		FM.channel[n].sides = 0xc0;

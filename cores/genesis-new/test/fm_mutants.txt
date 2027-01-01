@@ -99,6 +99,7 @@ try sum-cut-behind-the-adding fm.c 's/v = sum(c, wire\[3\], 5);/v = sum(c, wire[
 try dac-without-the-middle fm.c 's/(FM.dac - 0x80) \* 2/FM.dac/'
 try left-and-right-exchanged fm.c 's/sides & 0x80)/sides \& 0x04)/;s/sides & 0x40)/sides \& 0x80)/;s/sides & 0x04)/sides \& 0x40)/'
 try off-after-a-reset fm.c 's/\.sides = 0xc0;/.sides = 0;/'
+try sample-at-the-bottom-after-a-reset fm.c 's/^\tFM.dac = 0x80;.*//'
 
 # found only by the second chip of the test, in the middle of any program
 try lfo-volume-before-the-turning-over fm.c 's/^\tunsigned a = is_turned(o) ? (SSG_END - o->level) & SILENT : o->level;/\tunsigned a = is_turned(o) ? (SSG_END - o->level - (o->reg[FM_DR] \& 0x80 ? am : 0)) \& SILENT : o->level + (o->reg[FM_DR] \& 0x80 ? am : 0);/;s/^\tif (o->reg\[FM_DR\] & 0x80)$/\tif (0)/'
