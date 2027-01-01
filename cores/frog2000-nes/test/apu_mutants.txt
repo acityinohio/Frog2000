@@ -55,7 +55,7 @@ try half-of-filter apu.c 's/(W(6) + W(12)) \* 3016/(W(6) + W(12)) * 3000/'
 try low-pass apu.c 's/FADE = 7215/FADE = 7000/'						# 15.1
 try high-pass apu.c 's/BASS = 287/BASS = 300/'						# 15.1
 try window-rest apu.c 's/a->phase -= clock_rate();/a->phase = 0;/'			# 1.2
-try cartridge-loudness apu.c 's/(2u \* (uint32_t)sum\[CARTRIDGE\]/((uint32_t)sum[CARTRIDGE]/'	# 14.5
+try cartridge-loudness apu.c 's/(2u \* (uint32_t)sum\[SUM_CARTRIDGE\]/((uint32_t)sum[SUM_CARTRIDGE]/'	# 14.5
 try cartridge-clocks apu.c 's/if (cart\.sound \&\& cartridge)/if (0)/'
 try cut-off apu.c 's/v > 32767 ? 32767 : v < -32768 ? -32768 : v);$/v);/'
 try loud apu.c 's/LOUD = 462/LOUD = 470/'

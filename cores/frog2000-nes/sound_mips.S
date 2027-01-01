@@ -428,18 +428,29 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 	curve	pulses, v0, E_PULSE_CURVE, v1, ra
 1:	andi	flags, flags, E_NOISE_RUNS
 	beqz	flags, others
+	nop
+	bal	noise_run
+	nop
+	lw	limit, E_LIMIT(ears)
+	addu	sum, sum, v0
+	b	others
+	sw	$0, E_GONE(ears)
+
+	/* noise_runs_for(), from E_GONE to clocks: what that adds to the sum of this window is v0 then.
+	 * rest: the noise, clocks: how old its step is then, v1: so many steps end before, log1: 2 to this are the clocks of
+	 * one.  They are lost, and at */
+#define log1	$9
+noise_run:
 	lw	rest, E_NOISE(ears)
-	/* The noise runs: noise_runs_for() for the clocks of this window that it has not done yet.  rest: the noise, clocks:
-	 * how old its step is then, v1: so many steps end before, ra: 2 to this are the clocks of one, v0: what is heard */
 	lw	v0, E_DONE + 4(ears)
 	lw	at, E_GONE(ears)
-	lw	ra, E_NOISE_LOG(ears)
+	lw	log1, E_NOISE_LOG(ears)
 	addu	clocks, clocks, v0
 	subu	clocks, clocks, at
 	andi	at, rest, 1
-	movn	v0, $0, at			/* the window before had that of the first step, if it is heard */
+	movn	v0, $0, at			/* the part before had that of the first step, if it is heard */
 	slt	at, clocks, $0
-	srlv	v1, clocks, ra
+	srlv	v1, clocks, log1
 	movn	v1, $0, at
 	xori	at, v1, 7
 	sllv	at, rest, at
@@ -447,9 +458,9 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 	addu	at, at, ears
 	lbu	at, E_ONES(at)
 	subu	at, v1, at			/* so many of these steps are heard */
-	sllv	at, at, ra
+	sllv	at, at, log1
 	subu	v0, at, v0
-	sllv	at, v1, ra
+	sllv	at, v1, log1
 	subu	clocks, clocks, at
 	lw	at, E_TAP(ears)
 	sw	clocks, E_DONE + 4(ears)
@@ -464,10 +475,9 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 	lw	at, E_NOISE_WEIGHT(ears)
 	addu	v0, v0, clocks			/* and the beginning of the one that goes on */
 	sw	rest, E_NOISE(ears)
+	jr	ra
 	mul	v0, v0, at
-	sw	$0, E_GONE(ears)
-	b	others
-	addu	sum, sum, v0
+#undef log1
 
 	/* ---- The noise runs, and nothing else happens in v0 / rate + 1 windows.  Of the following registers the walk gets
 	 * those back that it wants to keep.
@@ -809,8 +819,10 @@ begun:	sltiu	at, t3, 2
 	beqz	at, 1f
 	andi	v1, v0, 7
 	addu	at, t4, t3
-	bal	pulse_now
 	sb	v1, A_PERIOD + 1(at)
+	sll	t1, t3, 2
+	bal	timer_now
+	addu	t1, t1, ears
 	sb	$0, A_STEP(t4)
 	li	at, -1
 	sw	at, E_KEY(t1)
@@ -965,36 +977,69 @@ pulses_by:				/* both together get louder by t2 */
 3:	beqz	t3, a_pulse
 	li	t3, 1
 
-	/* the triangle.  Here only if it goes on with another period, and runs neither before nor then */
+	/* the triangle: triangle_set().  C does it if it runs by itself, before or then.
+	 * v0: its new key, v1: the old one; t3: it was going; t4: it goes; t2: its new period */
 	lbu	v0, 0x0b(apu)
 	lbu	v1, 0x0a(apu)
-	lbu	t1, A_LENGTH + 2(apu)
+	lbu	t4, A_LENGTH + 2(apu)
 	andi	v0, v0, 7
 	lbu	at, A_VOLUME + 2(apu)
 	sll	v0, v0, 8
 	or	v0, v0, v1
-	movz	at, $0, t1
-	sltu	at, $0, at
-	sll	at, at, 12
-	addiu	v0, v0, 1
-	or	v0, v0, at
+	movz	at, $0, t4
+	sltu	t4, $0, at
+	addiu	t5, v0, 1
+	sll	at, t4, 12
+	or	v0, t5, at
 	lw	v1, E_KEY + 8(ears)
-	beq	v0, v1, 1f
-	addiu	t1, v0, -(0x1000 + E_TRIANGLE_RUNS_TO + 1)
-	addiu	t2, v1, -(0x1000 + E_TRIANGLE_RUNS_TO + 1)
-	sltiu	t1, t1, 0x1000
-	sltiu	t2, t2, 0x1000
-	and	t1, t1, t2
-	beqz	t1, told_by_c
-	andi	v1, v0, 0xfff
-	ori	at, $0, E_CLOCK
+	addiu	t1, ears, 8
+	beq	v0, v1, the_noise
+	srl	t3, v1, 12
+	andi	at, v1, 0xfff
+	sltiu	at, at, E_TRIANGLE_RUNS_TO + 1
+	and	at, at, t3
+	bnez	at, told_by_c
+	sltiu	at, t5, E_TRIANGLE_RUNS_TO + 1
+	and	at, at, t4
+	bnez	at, told_by_c
+	ori	t6, $0, E_CLOCK
+	beqz	t3, 2f
 	sw	v0, E_KEY + 8(ears)
+	bnez	t4, 3f
+	subu	at, at2, stop			/* it stops.  clocks_of(): when its timer begins anew */
+	lw	t2, E_ERA(ears)
+	lui	v1, 0x26e9
+	ori	v1, v1, 0x78d5
+	sra	at, at, 9
 	mul	at, at, v1
-	sw	v1, E_PERIOD + 8(ears)
+	addu	t2, t2, now
+	addu	t2, t2, at
+	sw	t2, E_DUE + 8(ears)
+	b	4f
+	li	at2, -1
+2:	bal	timer_now			/* it rested */
+	nop
+	beqz	t4, 4f
+	lw	v1, E_ERA(ears)
+	subu	t2, t2, now
+	subu	t2, t2, v1
+	mul	t2, t2, t6
+	lw	at, E_TRIANGLE(ears)
+	li	v1, -E_LEVEL_TRIANGLE
+	sltiu	at, at, 16
+	li	v0, E_LEVEL_TRIANGLE
+	movz	v1, v0, at
+	addu	at2, t2, stop
+	sw	v1, E_SLOPE(ears)
+3:	mul	at, t6, t5
 	sw	at, E_SPAN + 8(ears)
+4:	sw	t5, E_PERIOD + 8(ears)
 
-	/* the noise.  Here only if nothing but its volume is another one, and it does not run */
-1:	lbu	v0, 0x0e(apu)
+	/* the noise: noise_set().  C does it if it rested, or if the triangle runs.
+	 * v0: its new key, v1: the old one; t1: its new volume, t2: clocks until its timer begins anew; t3: what it is heard
+	 * with now; t4: this clock */
+the_noise:
+	lbu	v0, 0x0e(apu)
 	lbu	v1, 0x0c(apu)
 	lbu	t1, A_VOLUME + 3(apu)
 	lbu	t2, A_LENGTH + 3(apu)
@@ -1007,26 +1052,92 @@ pulses_by:				/* both together get louder by t2 */
 	or	v0, v0, t1
 	lw	v1, E_KEY + 12(ears)
 	beq	v0, v1, events
-	xor	at, v0, v1
-	sltiu	at, at, 16
-	andi	t2, v1, 15
-	movz	at, $0, t2
-	movz	at, $0, t1
-	andi	t2, flags, E_NOISE_RUNS
-	movn	at, $0, t2
-	beqz	at, told_by_c
-	subu	v1, v0, v1
+	andi	t3, v1, 15
+	beqz	t3, told_by_c
+	andi	at, flags, E_TRIANGLE_RUNS
+	bnez	at, told_by_c			/* E_GONE is for both */
+	lw	t4, E_ERA(ears)
 	sw	v0, E_KEY + 12(ears)
-	li	at, E_LEVEL_NOISE
-	mul	t1, t1, at
-	lw	v0, E_NOISE(ears)
-	andi	v0, v0, 1
-	sw	t1, E_NOISE_WEIGHT(ears)
-	bnez	v0, events
-	mul	v1, v1, at
-	addu	level, level, v1
-	mul	v1, v1, rest
-	addu	sum, sum, v1
+	andi	at, flags, E_NOISE_RUNS
+	beqz	at, 1f
+	addu	t4, t4, now
+	/* it runs: what it has done up to here */
+	sw	clocks, E_CLOCKS(ears)
+	sw	rest, E_REST(ears)
+	sw	list, E_LIST(ears)
+	subu	clocks, clocks, rest
+	bal	noise_run
+	move	t5, clocks
+	addu	sum, sum, v0
+	sw	t5, E_GONE(ears)
+	lw	t2, E_PERIOD + 12(ears)
+	lw	at, E_DONE + 4(ears)
+	lw	clocks, E_CLOCKS(ears)
+	lw	rest, E_REST(ears)
+	lw	list, E_LIST(ears)
+	subu	t2, t2, at
+	b	2f
+	move	t3, $0
+1:	lw	at, E_NOISE(ears)
+	lw	t3, E_NOISE_WEIGHT(ears)
+	andi	at, at, 1
+	movn	t3, $0, at
+	subu	t2, at3, stop
+	lui	at, 0x26e9
+	ori	at, at, 0x78d5
+	sra	t2, t2, 9
+	mul	t2, t2, at
+	/* and now as it is told */
+2:	lbu	v0, 0x0e(apu)
+	lw	t5, E_NOISE_CLOCKS(ears)
+	andi	v1, v0, 15
+	sll	v1, v1, 1
+	addu	t5, t5, v1
+	lhu	t5, 0(t5)
+	andi	v0, v0, 0x80
+	li	at, 1
+	li	v1, 6
+	movn	at, v1, v0
+	sw	at, E_TAP(ears)
+	sw	t5, E_PERIOD + 12(ears)
+	li	v1, E_LEVEL_NOISE
+	mul	v0, t1, v1			/* its new weight */
+	li	at3, -1
+	li	at, ~E_NOISE_RUNS
+	and	flags, flags, at
+	beqz	t1, 4f
+	sw	v0, E_NOISE_WEIGHT(ears)
+	addiu	at, t5, -1
+	and	at, at, t5
+	sltiu	v1, t5, E_NOISE_RUNS_TO + 1
+	movn	v1, $0, at
+	beqz	v1, 3f
+	ori	at, $0, E_CLOCK
+	/* it runs from now on */
+	clz	v1, t5
+	xori	v1, v1, 31
+	sw	v1, E_NOISE_LOG(ears)
+	subu	at, t5, t2
+	sw	at, E_DONE + 4(ears)
+	subu	at, clocks, rest
+	sw	at, E_GONE(ears)
+	ori	flags, flags, E_NOISE_RUNS
+	b	5f
+	move	v0, $0
+3:	mul	v1, t5, at
+	mul	at3, t2, at
+	sw	v1, E_SPAN + 12(ears)
+	lw	v1, E_NOISE(ears)
+	addu	at3, at3, stop
+	andi	v1, v1, 1
+	b	5f
+	movn	v0, $0, v1
+4:	addu	t2, t2, t4			/* it rests, v0 is 0 */
+	sw	t2, E_DUE + 12(ears)
+5:	subu	v0, v0, t3			/* others_get() */
+	addu	level, level, v0
+	mul	v0, v0, rest
+	addu	sum, sum, v0
 
 	/* ---- the next event: turn_at(), or a write, or the end */
 events:	lw	v0, 0(list)
@@ -1060,8 +1171,13 @@ events:	lw	v0, 0(list)
 	/* a pulse begins to sound, or ends, or has another period or form.  v0: its old jump */
 anew:	slt	v1, v0, $0
 	movz	v0, $0, v1			/* louder by v0 */
-	bal	pulse_now
-	sll	v1, t3, 1
+	bal	timer_now
+	lbu	t5, A_STEP(t4)
+	addu	t5, t5, v1
+	andi	t5, t5, 7
+	sb	t5, A_STEP(t4)
+	lbu	t5, E_KEY(t1)
+	srl	t5, t5, 4			/* its form */
 	addu	at, t4, t3
 	lhu	at, A_PERIOD(at)
 	addiu	at, at, 1
@@ -1188,10 +1304,9 @@ target:	sll	v0, t3, 1
 	jr	ra
 	movn	at, $0, t5
 
-	/* pulse_now() of the pulse t3, which has t4 = apu + t3.  Gives t1 = ears + 4 t3, t2 = due[]; at, v1 are lost */
-pulse_now:
-	sll	t1, t3, 2
-	addu	t1, t1, ears
+	/* timer_now() of a channel that is not in the walk, t1: ears + 4 times its number.  Gives t2 = due[], v1: how often its
+	 * timer began anew.  at is lost */
+timer_now:
 	lw	v1, E_ERA(ears)
 	lw	t2, E_DUE(t1)
 	addu	v1, v1, now
@@ -1203,13 +1318,10 @@ pulse_now:
 	addiu	v1, v1, 1
 	mul	at, at, v1
 	addu	t2, t2, at
+	jr	ra
 	sw	t2, E_DUE(t1)
-	lbu	at, A_STEP(t4)
-	addu	at, at, v1
-	andi	at, at, 7
-	sb	at, A_STEP(t4)
 1:	jr	ra
-	nop
+	move	v1, $0
 
 #define to	$6
 #define off	$6

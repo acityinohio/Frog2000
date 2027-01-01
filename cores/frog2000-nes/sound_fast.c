@@ -70,8 +70,7 @@ static struct ears {
 	uint32_t stepped;			/* when the sample channel did its last step */
 	uint8_t shift, bits, silent, full, buffer, volume, spare[2];	/* the sample channel */
 	uint32_t less;				/* so much a window is shorter than most clocks */
-	int32_t done[2];			/* triangle and noise if they run: clocks of this step; the period */
-	uint32_t runs[2];
+	int32_t done[2];			/* triangle and noise if they run: so many clocks of this step are over */
 	uint32_t triangle_by, noise_log;	/* 65536 / period; the period is 2 to this */
 	/* the filter */
 	int32_t filter[2], later[9];
@@ -81,6 +80,7 @@ static struct ears {
 	const uint32_t *list;			/* the next write */
 	const void *turn, *turns;		/* the next turn of the frame counter, and all of this region */
 	const uint8_t *lengths;
+	const uint16_t *noise_clocks;		/* of this region */
 	uint32_t era;				/* clocks before the picture */
 	uint32_t due[5];			/* when the timer begins anew for the first time behind now, with era; only if at[] does not say it */
 	uint32_t period[5];			/* in clocks */
@@ -118,6 +118,7 @@ PLACE(era, E_ERA); PLACE(due, E_DUE); PLACE(period, E_PERIOD); PLACE(key, E_KEY)
 PLACE(over_c, E_OVER_C); PLACE(rare, E_RARE); PLACE(tell, E_TELL); PLACE(sounds, E_SOUNDS); PLACE(first, E_FIRST);
 PLACE(even, E_EVEN); PLACE(start, E_START); PLACE(before, E_BEFORE);
 PLACE(old, E_OLD); PLACE(heard, E_HEARD); PLACE(dry, E_DRY); PLACE(noise_log, E_NOISE_LOG);
+PLACE(noise_clocks, E_NOISE_CLOCKS);
 PLACE(e.next, E_NEXT); PLACE(e.flag, E_EARLY_FLAG); PLACE(e.clear, E_CLEAR); PLACE(e.take, E_TAKE); PLACE(e.bit, E_BIT);
 PLACE(e.list, E_THE_LIST); PLACE(e.end, E_LIST_END); PLACE(e.frame_right, E_RIGHT);
 PLACE(pulse_curve, E_PULSE_CURVE); PLACE(other_curve, E_OTHER_CURVE); PLACE(ones, E_ONES);
@@ -131,6 +132,7 @@ PLACE(seq_again, A_SEQ_AGAIN); PLACE(dmc_when, A_DMC_WHEN); PLACE(dmc_until, A_D
 _Static_assert(offsetof(struct ears, e.ahead_right) == E_RIGHT + 1 && E_RIGHT % 2 == 0, "one sh for both");
 _Static_assert((int)offsetof(nes_t, cpu.odd) - (int)offsetof(nes_t, apu) == A_ODD, "sound_mips.h is wrong");
 _Static_assert(E_LONG == LONG && E_CLOCK == WINDOWS && E_LEVEL_SAMPLES == LEVEL_SAMPLES && E_LEVEL_NOISE == LEVEL_NOISE &&
+	       E_LEVEL_TRIANGLE == LEVEL_TRIANGLE && E_NOISE_RUNS_TO == NOISE_RUNS_TO &&
 	       E_LOUD == LOUD && E_FADE == FADE && E_BASS == BASS && E_SPLIT_PULSES == SPLIT_PULSES &&
 	       E_NOISE_RUNS == NOISE_RUNS && E_TRIANGLE_RUNS == TRIANGLE_RUNS && E_TRIANGLE_RUNS_TO == TRIANGLE_RUNS_TO &&
 	       E_FULL_WINDOWS == FULL && E_SOUND_MOST == SOUND_MOST &&
@@ -382,11 +384,15 @@ void apu_dmc_byte(uint8_t v, int32_t clock)
 
 uint8_t apu_read(int32_t clock)
 {
+	const apu_t *a = &nes.apu;
 	uint8_t v;
 
 	apu_to(clock);
-	ahead_to(clock);
-	v = status(&ahead, clock);
+	if (h.e.end != h.e.list || clock > turn_at(a)) {	/* else nothing has happened since the picture began */
+		ahead_to(clock);
+		a = &ahead;
+	}
+	v = status(a, clock);
 	nes.apu.seq_clear = 1;
 	h.e.clear = get_clock(clock + 1) ? clock : clock + 1;
 	plan();
@@ -552,8 +558,8 @@ static uint32_t triangle_runs_for(int32_t n)
 {
 	int32_t at = h.done[0] + n, k = at < 0 ? 0 : (int32_t)((uint32_t)at * h.triangle_by >> 16), s = (int32_t)h.triangle, sum;
 
-	at -= k * (int32_t)h.runs[0];
-	sum = (sums[s + k] - sums[s]) * (int32_t)h.runs[0] - h.done[0] * levels[s] + at * levels[s + k];
+	at -= k * (int32_t)h.period[TRIANGLE];
+	sum = (sums[s + k] - sums[s]) * (int32_t)h.period[TRIANGLE] - h.done[0] * levels[s] + at * levels[s + k];
 	h.done[0] = at;
 	h.triangle = (s + k) & 31;
 	return (uint32_t)sum;
@@ -563,8 +569,8 @@ static uint32_t noise_runs_for(int32_t n)
 	int32_t at = h.done[1] + n, k = at < 0 ? 0 : at >> h.noise_log, sum;
 	uint32_t s = h.noise;
 
-	sum = (k - h.ones[s & ((1u << k) - 1)]) * (int32_t)h.runs[1];
-	at -= k * (int32_t)h.runs[1];
+	sum = (k - h.ones[s & ((1u << k) - 1)]) * (int32_t)h.period[NOISE];
+	at -= k * (int32_t)h.period[NOISE];
 	sum -= s & 1 ? 0 : h.done[1];
 	s = ring(s, (unsigned)k, h.tap);
 	sum += s & 1 ? 0 : at;
@@ -759,7 +765,7 @@ static void triangle_now(void)
 
 	runs_now();
 	if (h.flags & TRIANGLE_RUNS) {
-		h.due[TRIANGLE] = clock_now() + h.runs[0] - (uint32_t)h.done[0];
+		h.due[TRIANGLE] = clock_now() + h.period[TRIANGLE] - (uint32_t)h.done[0];
 		return;
 	}
 	k = timer_now(TRIANGLE);
@@ -772,7 +778,7 @@ static void noise_now(void)
 
 	runs_now();
 	if (h.flags & NOISE_RUNS) {
-		h.due[NOISE] = clock_now() + h.runs[1] - (uint32_t)h.done[1];
+		h.due[NOISE] = clock_now() + h.period[NOISE] - (uint32_t)h.done[1];
 		return;
 	}
 	k = timer_now(NOISE);
@@ -863,7 +869,6 @@ static void triangle_set(void)
 
 		if (period <= TRIANGLE_RUNS_TO) {
 			h.flags |= TRIANGLE_RUNS;
-			h.runs[0] = period;
 			h.done[0] = (int32_t)(period - to);
 			h.triangle_by = 65536 / period + 1;
 		} else {
@@ -879,7 +884,7 @@ static uint32_t noise_level(void) { return h.flags & NOISE_RUNS || h.noise & 1 ?
 static void noise_set(void)
 {
 	apu_t *a = &nes.apu;
-	uint32_t v = a->length[NOISE] ? volume(NOISE) : 0, period = noise_clocks[nes.region == PAL][R[0x0e] & 15], was;
+	uint32_t v = a->length[NOISE] ? volume(NOISE) : 0, period = h.noise_clocks[R[0x0e] & 15], was;
 	uint32_t key = v | (R[0x0e] & 0x8fu) << 4;
 
 	if (key == h.key[NOISE])
@@ -897,7 +902,6 @@ static void noise_set(void)
 
 		if (period <= NOISE_RUNS_TO && !(period & (period - 1))) {
 			h.flags |= NOISE_RUNS;
-			h.runs[1] = period;
 			h.done[1] = (int32_t)(period - to);
 			h.noise_log = (uint32_t)__builtin_ctz(period);
 		} else {
@@ -1153,6 +1157,7 @@ void apu_loaded(void)
 	h.turns = turns[nes.region == PAL];
 	h.turn = &turns[nes.region == PAL][a->seq_mode != 0][a->seq_step];
 	h.lengths = lengths;
+	h.noise_clocks = noise_clocks[nes.region == PAL];
 #ifdef SOUND_ASM
 	h.rare = rare;
 	h.tell = tell_others;
