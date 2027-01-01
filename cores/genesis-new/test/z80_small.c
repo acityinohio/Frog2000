@@ -433,7 +433,7 @@ static void chip(void)
 	painter4_begin(v->line < v->lines ? v->line : v->lines);	/* lines wait, or not */
 	painter4_due.from = (uint16_t)(one_in(2) && painter4_due.to ? below(painter4_due.to) : painter4_due.to);
 	for (unsigned i = 0; i < 64; i++)
-		painter4_due.part[below(512)] = (uint8_t)below(4);
+		painter4_due.part[below(512)] = (uint8_t)(below(16) & (one_in(8) ? 15 : ~SEEN));
 }
 static void events(void)
 {
@@ -967,10 +967,30 @@ static void over_an_end(void)			/* of the video memory, or of the first KiB, wit
 	painter4_begin(md.vdp.line < md.vdp.lines ? md.vdp.line : md.vdp.lines);	/* no line waits */
 	slice(1 + below(60000));
 }
+static void pages_turn_round(void)		/* the program makes two pages mirrored ones, and reads there at once */
+{
+	cart.board = JANGGUN;
+	pages();
+	md.board.mirrored = 0;
+	small.there = 0;
+	md.z80.pc = (uint16_t)(at = 0xc800 + below(0x400));
+	md.z80.iff1 = 0;
+	put(0x3e), put(0x40 | below(0x40)), put(0x32), put2(0xfffe + below(2));		/* LD A,n; LD (FFFE),A */
+	for (unsigned i = 0; i < 4; i++) {						/* LD A,(nn); LD (nn),A */
+		put(0x3a), put2(0x4000 + below(0x8000));
+		put(0x32), put2(0xd000 + i);
+	}
+	put(0x18), put(0xfe);
+	slice(1 + below(4000));
+	pages();
+	md.board.mirrored = 0;
+	small.there = 0;
+}
 static void corners(unsigned rounds)
 {
 	static void (*const what[])(void) = {
-		upper_half, ldir_up_to_an_interrupt, sprites_come, row_with_others, over_an_end
+		upper_half, ldir_up_to_an_interrupt, sprites_come, row_with_others, over_an_end,
+		pages_turn_round
 	};
 	enum { WHAT = sizeof(what) / sizeof(*what) };
 

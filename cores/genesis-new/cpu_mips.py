@@ -185,7 +185,7 @@ LOGIC = ['move LT,NZ', 'move CF,zero']
 piece('mvw_dr', RXA, 'sh S,0(RX)',
       'mvdone:', 'move NZ,S', 'move LT,S', 'move CF,zero',
       'next:', 'lhu OP,0(PC)', 'blez CY,event', '+sll OP,OP,2',
-      'next2:', 'addu t1,OP,TAB', 'lhu t0,%d(t1)' % TABLE, 'lhu RA,%d(t1)' % (TABLE + 2), 'addiu PC,PC,2',
+      'next2:', 'addu t1,OP,TAB', 'lh t0,%d(t1)' % TABLE, 'lh RA,%d(t1)' % (TABLE + 2), 'addiu PC,PC,2',
       'addu t0,t0,CODE', 'jr t0', '+addu RA,RA,CODE')
 
 # ---------------------------------------------------------------- operands: r + size + mode
@@ -721,7 +721,7 @@ piece('event', 'lw t0,@LINES(TAB)', 'lw t2,@DUE(TAB)', 'blez t0,leave', '+addiu 
 piece('event_last', 'lw t1,@LAST(TAB)', 'lw t2,@STOP(TAB)', 'addu at,CY,t1', 'bgtz at,event_2', '+nop', 'b leave',
       '+nop')
 piece('undo', 'lw M2,@F_UNDO(TAB)', 'b ccall', '+nop')      # it sets TODO
-SAVED = ('PC', 'CY', 'REG', 'TAB', 'NZ', 'LT', 'CF', 'XF', 'CODE')
+SAVED = ('PC', 'CY', 'REG', 'TAB', 'NZ', 'LT', 'CF', 'XF', 'CODE', 'MB')      # MB: layout/near.py
 piece('step', 'addiu PC,PC,-2', 'li t0,1', 'sw t0,@TODO(TAB)',
       'leave:', PACK, 'sh t0,%d(REG)' % SR, 'lw t1,@PCB(TAB)', 'lhu t0,0(PC)', 'lhu t2,2(PC)', 'subu t1,PC,t1',
       'sw t1,%d(REG)' % PCO, 'sh t0,%d(REG)' % NEXT,

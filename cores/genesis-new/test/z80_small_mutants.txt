@@ -45,7 +45,7 @@ try byte-after-a-line-is-due z80_small.py '/^        port_out: /,/^        out_c
 try colour-into-the-video-memory z80_small.py '/^        port_out: /,/^        out_c:/s/^        beqz v1,out_c .*/        nop/'
 try byte-while-lines-wait z80_small.py '/^        port_out: /,/^        out_c:/s/^        bne at,v1,out_c$/        nop/'
 try byte-in-the-list-of-sprites z80_small.py '/^        port_out: /,/^        out_c:/s/^        bnez v1,out_c$/        nop/'
-try byte-leaves-the-old-pattern z80_small.py '/^        port_out: /,/^        out_c:/s/^        sb zero,@PART(t1)$/        nop/'
+try byte-leaves-the-old-pattern z80_small.py '/^        port_out: /,/^        out_c:/s/^        sb v1,@PART(t1)$/        nop/'
 try byte-leaves-the-half-command z80_small.py '/^        port_out: /,/^        out_c:/s/^        sb zero,@HALF(ZR)$/        nop/'
 try byte-is-not-the-one-ahead z80_small.py '/^        port_out: /,/^        out_c:/s/^        sh a1,@AHEAD(ZR)$/        nop/'
 try byte-at-3fff-goes-on-at-4000 z80_small.py '/^        port_out: /,/^        out_c:/s/^        andi a2,a2,0x3fff$/        nop/'
@@ -68,7 +68,7 @@ try otir-with-the-time-of-outi z80_small.py '/^        stream:/,/^        again_
 try otir-over-3fff z80_small.py '/^        3:/,/^        4:/s/^        li v1,0x4000$/        li v1,0x8000/'
 try otir-over-the-end-of-a-kib z80_small.py '/^        3:/,/^        4:/s/^        andi v1,v1,0x3ff  .*/        andi v1,v1,0xfff/'
 try otir-into-the-list-of-sprites z80_small.py '/^        7:  /,/^        8:/s/^        bnez v1,8f$/        nop/'
-try otir-leaves-the-old-pattern z80_small.py '/^        7:  /,/^        8:/s/^        sb zero,@PART(at)$/        nop/'
+try otir-leaves-the-old-pattern z80_small.py '/^        7:  /,/^        8:/s/^        sb QV,@PART(at)$/        nop/'
 try otir-leaves-b z80_small.py '/^        8:/,/^def small_jumps/s/^        subu BC,BC,at$/        nop/'
 try outi-with-the-clocks-of-otir z80_small.py 's/ROUND16=K(16, 2)/ROUND16=K(21, 2)/'
 

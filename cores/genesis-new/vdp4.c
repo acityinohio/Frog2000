@@ -87,11 +87,48 @@ static void left_edge(void)
 	}
 }
 
-void vdp4_to(uint32_t clock)
+#ifdef FAST_PICTURE
+/* The next line begins n lines or more before the clock: as many as there are of the same kind in one go, without line
+ * 0, the last one that is shown and the two below it.  What is in v->flags waits for the line behind them.  How many? */
+static unsigned many_lines(unsigned n)
+{
+	vdp_t *v = &md.vdp;
+	const unsigned line = v->line + 1u, above = line < v->lines, last = above ? v->lines - 1u : all_lines();
+	const unsigned every = v->reg[10] + 1u;
+
+	if (line == v->lines || line == v->lines + 1u || line >= last)
+		return 0;
+	if (n > last - line)
+		n = last - line;
+	v->scroll_x = v->reg[8];
+	if (!above) {
+		v->lines_left = v->reg[10];
+	} else {
+		painter4_lines(line, n);
+		if (n <= v->lines_left) {
+			v->lines_left = (uint8_t)(v->lines_left - n);
+		} else {
+			v->lines_left = (uint8_t)(every - 1 - (n - v->lines_left - 1) % every);
+			v->hint = 1;
+		}
+	}
+	v->line = (uint16_t)(v->line + n);
+	v->line_at += n * MCLK_LINE;
+	v->next = v->line_at + MCLK_LINE;
+	return n;
+}
+#endif
+
+static __attribute__((noinline)) void lines_to(uint32_t clock)
 {
 	vdp_t *v = &md.vdp;
 
 	while (md_past(clock, v->next)) {
+#ifdef FAST_PICTURE
+		if (v->event == AT_START && clock - v->next >= 2 * MCLK_LINE &&
+		    many_lines((clock - v->next) / MCLK_LINE))
+			continue;
+#endif
 		if (v->event == AT_START)
 			start_line();
 		else
@@ -99,6 +136,12 @@ void vdp4_to(uint32_t clock)
 		v->event = v->event == AT_START && v->line < v->lines ? AT_LEFT_EDGE : AT_START;
 		v->next = v->line_at + (v->event == AT_START ? MCLK_LINE : LEFT_EDGE);
 	}
+}
+
+void vdp4_to(uint32_t clock)
+{
+	if (md_past(clock, md.vdp.next))	/* mostly not: this is asked for each access */
+		lines_to(clock);
 }
 
 /* so many lines from now a request of the line counter comes; more than any picture has: none before the top of the next
@@ -302,14 +345,16 @@ void vdp4_power(void)
 }
 
 /* nothing is kept outside of md but by the painter; but a state that somebody spoiled must not lead out of the picture,
- * nor to a next line that is minutes away */
+ * nor to a next line that is minutes away or lies behind us: then a picture begins */
 void vdp4_loaded(void)
 {
 	const vdp_t *v = &md.vdp;
+	const unsigned start = v->event == AT_START, next = start ? MCLK_LINE : LEFT_EDGE;
 
 	if (v->lines != 224 && v->lines != 240)
 		md.vdp.lines = 192;
-	if (v->line >= all_lines() || v->next - v->line_at > MCLK_LINE || md.clock - v->line_at > 1u << 24)
+	if (v->event > AT_LEFT_EDGE || v->line >= (start ? all_lines() : v->lines) || v->next - v->line_at != next ||
+	    md.clock - v->line_at >= next)
 		line_0();
 	PICTURE(painter4_loaded());
 }
