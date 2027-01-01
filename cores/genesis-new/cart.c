@@ -698,6 +698,28 @@ uint8_t cart_sms_read(uint16_t a)
 	return v;
 }
 
+/* the same for a fast version: where the 8 KiB from window * 0x2000 on lie now, if they can be read as they are; and the
+ * first 1 KiB, which can be another page */
+const uint8_t *cart_sms_window(unsigned window)
+{
+	const uint8_t *p = (const uint8_t *)cart.rom;
+	const board_t *b = &md.board;
+	uint32_t at;
+
+	if (cart.board == SEGA && window >= 4 && (b->bank[0] & 8) && cart.sram_size)
+		return md.sram + ((b->bank[0] & 4u) << 12) + (window - 4) * 0x2000;
+	if (cart.board == CODEMASTERS && window == 5 && (b->bank[1] & 0x80))
+		return md.sram;
+	if (window >= 2 && b->mirrored & (window >= 4 ? 2 : 1))
+		return NULL;
+	at = b->page[window] * 0x2000u;
+	return p + place[at / PIECE & 31] * (uint32_t)PIECE + (at & (PIECE - 1) & cart.mask);
+}
+const uint8_t *cart_sms_first(void)
+{
+	return cart.board == SEGA ? (const uint8_t *)cart.rom : cart_sms_window(0);
+}
+
 void cart_sms_write(uint16_t a, uint8_t v)
 {
 	board_t *b = &md.board;

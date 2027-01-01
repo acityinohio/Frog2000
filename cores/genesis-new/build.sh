@@ -8,9 +8,10 @@
 #
 #   PLAYER_OUT=DIR PLAYER_QEMU_ONLY=1 sh player/build.sh picodrive build/out/cores/genesis-new.a
 #
-# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the yardstick, and
-# a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h), PICTURE=fast painter.c for
-# picture.c and painter4.c for picture4.c, SOUND=fast sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
+# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the yardstick,
+# and a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h; in the small
+# machines z80_small.py, z80_small.h), PICTURE=fast painter.c for picture.c and painter4.c for picture4.c, SOUND=fast
+# sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -30,7 +31,8 @@ c) ;;
 *) echo "CPU=$CPU: asm or c"; exit 1 ;;
 esac
 case $Z80 in
-asm) defs="$defs -DZ80_ASM"; python3 "$HERE/z80_mips.py" "$T/z80_mips_regs.h" > "$T/z80_mips.S"; asm "$T/z80_mips.S" ;;
+asm) defs="$defs -DZ80_ASM"; python3 "$HERE/z80_mips.py" "$T/z80_mips_regs.h" > "$T/z80_mips.S"; asm "$T/z80_mips.S"
+	python3 "$HERE/z80_small.py" "$T/z80_small_regs.h" > "$T/z80_small.S"; asm "$T/z80_small.S" ;;
 c) ;;
 *) echo "Z80=$Z80: asm or c"; exit 1 ;;
 esac

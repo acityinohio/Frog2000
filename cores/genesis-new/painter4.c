@@ -388,6 +388,18 @@ void painter4_flags_to(void)
 	}
 }
 
+unsigned painter4_next(unsigned y)
+{
+	if (!(md.vdp.reg[1] & 0x40))
+		return md.vdp.lines;
+	look_at_sprites();
+	if (!sprites.any)
+		return md.vdp.lines;
+	while (y < md.vdp.lines && !sprites.flags[y])
+		y++;
+	return y;
+}
+
 /* ---------------------------------------------------------------- mode 4 */
 
 /* the scroll sideways of a line (7.8) */

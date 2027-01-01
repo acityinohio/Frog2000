@@ -101,6 +101,51 @@ void vdp4_to(uint32_t clock)
 	}
 }
 
+/* so many lines from now a request of the line counter comes; more than any picture has: none before the top of the next
+ * one, where the height can become another */
+static unsigned lines_to_hint(void)
+{
+	const unsigned n = 1u + md.vdp.lines_left;
+
+	return md.vdp.line + n <= md.vdp.lines ? n : 1000;
+}
+uint32_t vdp4_stop(void)
+{
+	const vdp_t *v = &md.vdp;
+	const unsigned last = v->lines - 1u;
+	unsigned n = all_lines() - v->line;		/* the top of the next picture: then we look again */
+	uint32_t stop, edge;
+
+	if (v->reg[1] & 0x20 && v->line <= v->lines)
+		n = v->lines + 1u - v->line;
+	if (v->reg[0] & 0x10 && lines_to_hint() < n)
+		n = lines_to_hint();
+	stop = v->line_at + n * MCLK_LINE;
+	if (v->line > last || (v->line == last && v->event == AT_START))
+		return stop;
+	edge = v->line_at + (last - v->line) * MCLK_LINE + LEFT_EDGE;
+	return md_past(stop, edge) ? edge : stop;
+}
+uint32_t vdp4_quiet(void)
+{
+	const vdp_t *v = &md.vdp;
+	const unsigned next = v->line + (v->event == AT_START);		/* the first line that is not drawn yet */
+	unsigned n = all_lines() - v->line, y = next;
+
+	if (v->line <= v->lines)
+		n = v->lines + 1u - v->line;
+	if (lines_to_hint() < n)
+		n = lines_to_hint();
+	if (v->flags)
+		return v->line_at + MCLK_LINE;
+	if (next < v->lines) {
+		PICTURE(y = painter4_next(next));
+		if (y < v->lines && y + 1 - v->line < n)
+			n = y + 1 - v->line;
+	}
+	return v->line_at + n * MCLK_LINE;
+}
+
 int vdp4_interrupt(void)
 {
 	return (md.vdp.vint && md.vdp.reg[1] & 0x20) || (md.vdp.hint && md.vdp.reg[0] & 0x10);
@@ -248,8 +293,8 @@ void vdp4_power(void)
 	PICTURE(painter4_loaded());
 }
 
-/* nothing is kept outside of md but by the painter; but a state that somebody spoiled must not lead out of the picture, nor to a next line
- * that is minutes away */
+/* nothing is kept outside of md but by the painter; but a state that somebody spoiled must not lead out of the picture,
+ * nor to a next line that is minutes away */
 void vdp4_loaded(void)
 {
 	const vdp_t *v = &md.vdp;

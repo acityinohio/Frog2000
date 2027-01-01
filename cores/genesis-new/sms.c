@@ -158,6 +158,9 @@ static void bus_out(uint16_t port, uint8_t v)
 #define BUS_INT() vdp4_interrupt()
 #define BUS_ACK() 0xff		/* fact 6.27 */
 #include "z80.h"
+#ifdef Z80_ASM
+#include "z80_small.h"
+#endif
 
 /* ---------------------------------------------------------------- the machine */
 
@@ -169,6 +172,9 @@ void sms_power(void)
 	sound_power();
 	md.psg.stereo = 0xff;
 	z80_reset(&md.z80);
+#ifdef Z80_ASM
+	small.there = 0;			/* it can be another cartridge */
+#endif
 	/* what the start program leaves (part 2.4) */
 	md.z80.im = 1;
 	md.z80.sp = 0xdff0;
@@ -192,12 +198,21 @@ void sms_frame(void)
 		z80_nmi(&md.z80);
 	md.pause = pause;
 	md.vdp.frame_done = 0;
+#ifdef Z80_ASM
+	z80_small_begin();
+#endif
 	while (!md.vdp.frame_done) {
+#ifdef Z80_ASM
+		z80_small_run();
+#else
 		if (md_trace)
 			md_trace();
 		z80_step(&md.z80);
+#endif
 		vdp4_to(md.clock);
 	}
+	md.z80_int = 0;			/* only the fast Z80 uses it here */
+	md.z80.lastq = 0;		/* the next step sets it before it looks; the fast one does not keep it */
 	sound_to(md.clock);
 	PICTURE(painter4_finish());
 }

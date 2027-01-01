@@ -209,6 +209,10 @@ void cart_port(uint32_t a, uint8_t v);		/* A13000-A130FF */
 const uint16_t *cart_piece(uint32_t a, uint32_t *hole);
 uint8_t cart_sms_read(uint16_t a);		/* Master System and Game Gear, 0000-BFFF */
 void cart_sms_write(uint16_t a, uint8_t v);	/* 0000-FFFF: the registers lie in the work memory, too */
+/* For a fast version: where the 8 KiB from window * 0x2000 on lie now, if they can be read as they are, else NULL.  The
+ * first 1 KiB can be something else, and has its own.  Only cart_sms_write() changes these */
+const uint8_t *cart_sms_window(unsigned window);
+const uint8_t *cart_sms_first(void);
 
 /* ---------------------------------------------------------------- the machines */
 
@@ -264,6 +268,13 @@ void vdp4_write(unsigned port, uint8_t v);	/* 0 data, 1 control */
 int vdp4_interrupt(void);
 void vdp4_latch(void);				/* the H counter is held (light gun, port 3F) */
 void vdp4_loaded(void);
+/* For a fast version, behind vdp4_to(md.clock): the next clock at which the Z80 can notice something without asking, an
+ * interrupt that is allowed or the end of the picture.  Nobody has to call vdp4_to() before, as long as registers 0, 1
+ * and 10 stay: vdp4_read() and vdp4_write() do it themselves */
+uint32_t vdp4_stop(void);
+/* behind vdp4_read(1): until this clock another one reads 1F, and does nothing but set md.vdp.half to 0, if nobody
+ * writes */
+uint32_t vdp4_quiet(void);
 
 /* a line of the picture (picture.c for the Genesis, picture4.c for the small ones; vdp.c and vdp4.c call them): draws
  * line y as it is now, and sets md.vdp.over, hit, masked (picture4.c: flags), also when nobody looks (md_blind) */
@@ -336,6 +347,7 @@ void painter4_register(unsigned r, uint8_t value);
 void painter4_colour(unsigned i);		/* a word of CRAM */
 void painter4_finish(void);			/* md_picture has all lines so far, and md.vdp.flags, over, hit are right */
 void painter4_loaded(void);			/* all may be another: power on, or a state was loaded */
+unsigned painter4_next(unsigned y);		/* the first line from y on whose sprites set a flag, or md.vdp.lines */
 extern struct painter4_due {
 	uint16_t from, to;			/* the lines from <= y < to are not painted */
 	uint16_t flags_to;			/* the lines before this one are in md.vdp.flags, over and hit */
