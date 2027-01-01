@@ -66,10 +66,10 @@ LIMIT = 0x1b00                  # jumps to here and above are looked at
 PIECE = 4088 * MCLK             # 1021 fetches at most in front of the last instruction, which can have two
 BUSY = 32 * 6 * 7               # the FM chip is busy so long after a write
 LOGS = 48                       # bytes and words that a round may write
-PROBE, LEVELS = 16, 4           # a look takes 16 instructions, then 32, 64, 128, each from where the one before ended
+PROBE, LEVELS = 16, 3           # a look takes 16 instructions, then 32, 64, each from where the one before ended
 LEAST = 20000                   # no look if there is less than this to win
 WAIT_LEAST = 1500               # until the next look
-WAIT_MOST = 0x18000             # and here it does not double any more
+WAIT_MOST = 0x30000             # and here it does not double any more
 FAR = 0x40000000                # is added to CLK while a loop is looked for
 
 # offsets from md.zram; z80_mips.h checks them
@@ -101,7 +101,7 @@ def K(clocks, fetches=0):
     return clocks * 1024 + fetches
 MORE = dict(SZP=SZP, HVC=HVC, HVCN=HVC + 32, INCS=INCS, DECS=DECS, DD=DD, ED=ED, OP_EI=OP_EI, OP_57=OP_57, OP_5F=OP_5F,
             LIMIT=LIMIT, PIECE=PIECE, LINE=LINE, BUSY_TIME=BUSY, LOGS=LOGS, LEAST=LEAST, WAIT_LEAST=WAIT_LEAST,
-            MOST16=WAIT_MOST >> 16, PROBE=PROBE, LEVELS=LEVELS,
+            MOST16=WAIT_MOST >> 16, MOST_BITS=WAIT_MOST.bit_length(), PROBE=PROBE, LEVELS=LEVELS,
             FAR16=FAR >> 16, FARB16=(FAR >> 10) * MCLK >> 16, ZRAM16=ZRAM >> 16, DJ12=K(12, 1), DJ13=K(13, 1),
             POLL=K(22, 3), POLL_TIME=22 * MCLK)
 for group in (MD, CART, FO, SO, MORE):
@@ -1536,7 +1536,7 @@ def planner():
         lw t1,@FASTP(sp)
         lw v0,@NEXT(t1)
         subu v0,v0,a0
-        srl at,v0,17                            # it is over, or from another time (more than WAIT_MOST away)
+        srl at,v0,@MOST_BITS                    # it is over, or from another time (more than WAIT_MOST away)
         bnez at,probe_begin
         slt at,v0,a1
         movn a1,v0,at
