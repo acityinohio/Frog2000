@@ -53,9 +53,10 @@ one)					# NAME FILE SED-COMMAND: from below
 	case $3 in cpu_mips*) ;; *) one "$d/o/$(basename "$3" .c).o" "$d/$3" ;; esac
 	if ! fast "$d" "$d/o" "$d/t" > "$d/log" 2>&1; then echo "$2: DOES NOT BUILD"; exit; fi
 	how="NOT FOUND" n=0
-	timeout 400 sh "$0" run "$d/t" words 1024 1 > "$d/log" 2>&1 || { n=$?; how="found, words"; }
-	[ $n != 0 ] || timeout 400 sh "$0" run "$d/t" loops 4096 1 > "$d/log" 2>&1 || { n=$?; how="found, loops"; }
-	[ $n != 0 ] || timeout 900 sh "$0" run "$d/t" programs 160 1 > "$d/log" 2>&1 || { n=$?; how="found, programs"; }
+	for what in "words 1024 1" "loops 4096 1" "programs 160 1" "words 4096 2" "loops 8192 2" "programs 320 2"; do
+		# shellcheck disable=SC2086
+		timeout 900 sh "$0" run "$d/t" $what > "$d/log" 2>&1 || { n=$?; how="found, $what"; break; }
+	done
 	[ $n != 124 ] || how="$how, never ends"
 	echo "$2: $how"; rm -r "$d"; exit ;;
 run) shift; run "$@"; exit ;;
