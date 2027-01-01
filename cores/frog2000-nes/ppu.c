@@ -101,8 +101,12 @@
 uint16_t nes_picture[240][256];
 uint8_t nes_blind;
 
-/* A pixel leaves: c, the number of its colour, and what mask says of emphasis, is all that this file gives away */
+/* A pixel leaves: c, the number of its colour, and what mask says of emphasis, is all that this file gives away.
+ * lines.c takes this file in and has its own two */
+#ifndef PICTURE
 #define PICTURE(line, x, c, mask) (nes_picture[line][x] = (uint16_t)((c) | ((mask) & 0xe0) << 1))
+#define STORE(at, v) (*(at) = (v))				/* 2007 writes into plain memory */
+#endif
 
 enum { RENDERING = 0x18, BACKGROUND = 8, SPRITES = 16 };	/* 2001 */
 enum { LATE_2001 = 2, LATE_2006 = 2, LATE_2007 = 4 };		/* dots from N on */
@@ -151,7 +155,7 @@ static void store(uint16_t a, uint8_t v)
 		if (!(a & 3))
 			nes.ppu.pal[(a & 31) ^ 16] = v & 0x3f;
 	} else if ((there = nes_vwr[a >> 10])) {
-		*(uint8_t *)(there + a) = v;
+		STORE((uint8_t *)(there + a), v);
 	} else if (cart.watch) {
 		cart_look_write(a, v, nes.ppu.dots);
 	}
@@ -616,15 +620,18 @@ static void one_dot(void)
 
 /* Runs until so many dots are done since clock 0.  Behind the first dot of each clock the processor looks at the
  * interrupt line.  nmi keeps what it saw: bit 0 in the last clock, bit 1 in the one before, and so on */
+static void next_dot(void)
+{
+	int32_t dot = nes.ppu.dots;
+
+	one_dot();
+	if (dot_of(ppu_clock_of(dot)) == dot)					/* 6.2 */
+		nes.ppu.nmi = (uint8_t)(nes.ppu.nmi << 1 | (nes.ppu.flags & nes.ppu.ctrl) >> 7);
+}
 static void run_to(int32_t dots)
 {
-	while (nes.ppu.dots < dots) {
-		int32_t dot = nes.ppu.dots;
-
-		one_dot();
-		if (dot_of(ppu_clock_of(dot)) == dot)				/* 6.2 */
-			nes.ppu.nmi = (uint8_t)(nes.ppu.nmi << 1 | (nes.ppu.flags & nes.ppu.ctrl) >> 7);
-	}
+	while (nes.ppu.dots < dots)
+		next_dot();
 }
 
 void ppu_to(int32_t clock) { run_to(dot_of(clock)); }
@@ -783,6 +790,7 @@ void ppu_rebase(int32_t clocks)
 	p->over = 0;
 }
 
+void ppu_store(uint8_t *at, uint8_t v) { *at = v; }
 void ppu_loaded(void) { }				/* everything is in nes */
 
 bool ppu_fits(const ppu_t *p)

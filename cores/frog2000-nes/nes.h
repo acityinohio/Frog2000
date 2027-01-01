@@ -196,6 +196,7 @@ extern uint32_t nes_more_size;
  * changes some when a bank changes */
 extern uintptr_t nes_rd[32], nes_wr[32];
 extern uintptr_t nes_vrd[16], nes_vwr[16];	/* 3000-3FFF is the same as 2000-2FFF here; the colours are in nes.ppu.pal */
+extern uint8_t nes_vrd_new;			/* set to 1 when one of nes_vrd[] changes: lines.c */
 
 /* ---------------------------------------------------------------- the cartridge (cart.c, boards.c) */
 
@@ -219,6 +220,7 @@ typedef struct {
 	uint8_t mirror;				/* as the file says: DOWN, ACROSS or FOUR */
 	uint8_t watch;				/* WATCH_...: cart_look() is called for each access of the picture chip */
 	uint8_t counts;				/* its interrupt counts clocks of the processor: cart_to() */
+	uint8_t steps;				/* WATCH_A12: cart_steps() can do many steps at once */
 	uint8_t sound;				/* it has a sound chip: cart_sound() */
 	uint8_t conflicts;			/* a write to the program is joined with what lies there (AND) */
 	uint8_t wires;				/* byte 6 of the file, bits 3 and 0, for boards that have another use for them: 30,
@@ -239,6 +241,22 @@ void cart_to(int32_t clock);			/* counters that count clocks: nes.board.irq is r
 						 * clock.  Nothing to do if !cart.counts */
 int32_t cart_irq_at(void);			/* for a fast version, behind cart_to(): the clock in which nes.board.irq becomes
 						 * active if nobody touches anything, or NEVER.  Not for boards with WATCH_... */
+/* For lines.c, if cart.steps is set: a step is a rise of A12 that the board counts (a12_rises()).  nes.board.when[0] is the clock in
+ * which A12 fell, NEVER while it is 1; lines.c keeps it */
+unsigned cart_steps_left(void);			/* with which of the next steps comes the interrupt?  1: the next one, 0: none */
+void cart_steps(unsigned n, int32_t dot);	/* n steps, the last one in this dot; not more than are left, if any are */
+int32_t cart_step_seen(int32_t dot);		/* the clock in which the interrupt is active if its step is in this dot */
+/* For lines.c: boards that have more patterns for the picture chip than nes_vrd[] can say.  MMC5: set 0 is for sprites, set 1 for the
+ * background if sprites have 8 x 16 dots.  MMC2, MMC4: bit 0 is the latch of 0000-0FFF, bit 1 that of 1000-1FFF.  The eight pieces of
+ * 1 KiB; the answer is false if the board gives each tile its own.  nes_vrd_new says when they are others */
+bool cart_sets(unsigned which, const uint8_t *chr[8]);
+unsigned cart_latches(void);			/* the bits as they are */
+void cart_latches_are(unsigned latches);
+/* And the lines counter of the MMC5; a step for cart_steps_left() is dot 3 of a line here.  They are told where they are made */
+bool cart_lines_begin(int32_t dot), cart_lines_on(void);
+unsigned cart_line_tiles(void);
+void cart_lines(int from, int to, int32_t dot);
+void cart_line_is(unsigned tiles, uint16_t a, unsigned same, int32_t dot);
 void cart_rebase(int32_t clocks);
 bool cart_fits(const board_t *b);		/* may these bytes become nes.board? */
 /* The picture chip has the address a on its lines; kind says what for.  Called for every access if cart.watch is set,
@@ -269,6 +287,7 @@ int32_t ppu_clock_of(int32_t dot);		/* the clock of the last access that comes b
 						 * cart_look() gets it).  A board that keeps times does it in clocks: a rebase
 						 * takes a whole number of clocks away, and on PAL no whole number of dots belongs
 						 * to it.  cart_look() may also be called with a dot a little behind nes.clk */
+void ppu_store(uint8_t *at, uint8_t v);		/* a board changes a byte that the chip can read: *at = v, behind ppu_to() */
 void ppu_loaded(void);				/* a state was loaded: what is outside of nes has to be made anew */
 /* For a fast processor, behind ppu_to() or an access: what will happen if nobody touches anything? */
 int32_t ppu_nmi_at(int32_t from);		/* the line of its interrupt becomes active in this clock, not before from: ppu_nmi() */

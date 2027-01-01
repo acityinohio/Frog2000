@@ -45,6 +45,7 @@ cart_t cart;
 uint8_t *nes_more;
 uint32_t nes_more_size;
 uintptr_t nes_rd[32], nes_wr[32], nes_vrd[16], nes_vwr[16];
+uint8_t nes_vrd_new;
 
 static const board_kind_t *kind;
 static void *blocks[3];			/* what malloc() gave for program, patterns and memory */
@@ -136,6 +137,7 @@ static void pattern_at(unsigned piece, unsigned address, int bank, bool rom)
 
 	if (!size)
 		less = 0;
+	nes_vrd_new = 1;
 	nes_vrd[piece] = less;
 	nes_vwr[piece] = rom ? 0 : less;
 }
@@ -162,6 +164,7 @@ void chr8(int bank)
 static void table_at(unsigned table, uint8_t *p, bool writable)		/* p: NULL, nobody answers */
 {
 	table &= 3;
+	nes_vrd_new = 1;
 	for (unsigned i = 8 + table; i < 16; i += 4) {			/* 2.10: 3000 is 2000 */
 		nes_vrd[i] = p ? (uintptr_t)p - (i << 10) : 0;
 		nes_vwr[i] = writable ? nes_vrd[i] : 0;
@@ -740,22 +743,45 @@ void mmc3_write(uint16_t a, uint8_t v, int32_t clock)
 	}
 }
 
+/* What n steps make of count (M4.12): it goes down, and behind 0 comes the latch; wished: the first step begins at 0.  The
+ * answer is false if the last step found it at 0 and left it there */
+static bool steps_down(unsigned n, bool wished, int32_t latch)
+{
+	uint32_t count = wished ? 0 : (uint32_t)nes.board.count;
+
+	if (n <= count) {
+		nes.board.count = (int32_t)(count - n);
+		return true;
+	}
+	n = (n - count - 1) % ((uint32_t)latch + 1);
+	nes.board.count = latch - (int32_t)n;
+	return latch || wished;
+}
+static bool mmc3_old(void) { return cart.submapper == 4 || R[M3_IS6]; }		/* M4.23 */
+/* A12 has risen n times, the last time in this dot; if the interrupt comes with one of them, it is the last one */
+void mmc3_steps(unsigned n, int32_t dot)
+{
+	bool change = steps_down(n, R[M3_WISH], nes.board.latch);
+
+	R[M3_WISH] = 0;
+	/* M4.13: the old kind wants a change to 0 */
+	if (nes.board.count == 0 && nes.board.irq_on && (change || !mmc3_old()) && !nes.board.irq &&
+			nes.board.when[1] == NEVER)
+		nes.board.when[1] = seen_in(dot);
+}
+unsigned mmc3_left(void)
+{
+	if (!nes.board.irq_on || nes.board.irq || nes.board.when[1] != NEVER)
+		return 0;
+	if (nes.board.count && !R[M3_WISH])
+		return (unsigned)nes.board.count;
+	return nes.board.latch || R[M3_WISH] || !mmc3_old() ? (unsigned)nes.board.latch + 1 : 0;
+}
 uint8_t mmc3_look(uint16_t a, unsigned kind_of, int32_t dot)
 {
 	(void)kind_of;
-	if (a12_rises(a, dot)) {				/* M4.12 */
-		bool was = nes.board.count || R[M3_WISH], old = cart.submapper == 4 || R[M3_IS6];	/* M4.23 */
-
-		if (nes.board.count == 0 || R[M3_WISH])
-			nes.board.count = nes.board.latch;
-		else
-			nes.board.count--;
-		R[M3_WISH] = 0;
-		/* M4.13: the old kind wants a change to 0 */
-		if (nes.board.count == 0 && nes.board.irq_on && (was || !old) && !nes.board.irq &&
-				nes.board.when[1] == NEVER)
-			nes.board.when[1] = seen_in(dot);
-	}
+	if (a12_rises(a, dot))
+		mmc3_steps(1, dot);
 	return cart_byte(a);
 }
 void mmc3_to(int32_t clock) { line_to(clock); }
@@ -828,11 +854,34 @@ static int32_t rambo_irq_at(void)
 		return nes.board.when[1];
 	return nes.board.when[2] + 4 * (steps - 1) + 1;
 }
+/* as mmc3_steps() and mmc3_left() */
+static void rambo_steps(unsigned n, int32_t dot)
+{
+	if (R[TENGEN_CLOCKS])
+		return;
+	if (n > 1) {						/* all but the last one */
+		bool wished = R[TENGEN_WISH];
+
+		R[TENGEN_WISH] = 0;
+		if (wished)
+			nes.board.count = nes.board.latch ? nes.board.latch | 1 : 0;
+		steps_down(n - 1 - wished, false, nes.board.latch);
+	}
+	rambo_step(seen_in(dot) + 2);				/* M64.5: M2 falls twice more */
+}
+static unsigned rambo_left(void)
+{
+	if (R[TENGEN_CLOCKS] || !nes.board.irq_on || nes.board.irq || nes.board.when[1] != NEVER)
+		return 0;
+	if (R[TENGEN_WISH])
+		return (nes.board.latch ? (unsigned)nes.board.latch | 1 : 0) + 1;
+	return nes.board.count ? (unsigned)nes.board.count : (unsigned)nes.board.latch + 1;
+}
 static uint8_t rambo_look(uint16_t a, unsigned kind_of, int32_t dot)
 {
 	(void)kind_of;
-	if (a12_rises(a, dot) && !R[TENGEN_CLOCKS])
-		rambo_step(seen_in(dot) + 2);			/* M64.5: M2 falls twice more */
+	if (a12_rises(a, dot))
+		rambo_steps(1, dot);
 	return cart_byte(a);
 }
 static void rambo_write(uint16_t a, uint8_t v, int32_t clock)
@@ -884,6 +933,16 @@ static void mmc2_maps(void)
 	mirror(R[5] & 1 ? MIRROR_ACROSS : MIRROR_DOWN);
 }
 static void mmc2_power(void) { R[6] = R[7] = 1; }		/* M9.5 */
+static const uint8_t *piece_of(int bank)			/* 1 KiB of the patterns */
+{
+	return (cart.chr ? cart.chr : cart.chr_ram) + (bank_of(bank, (cart.chr ? cart.chr_size : cart.chr_ram_size) >> 10) << 10);
+}
+static bool mmc2_sets(unsigned which, const uint8_t *chr[8])
+{
+	for (unsigned i = 0; i < 8; i++)
+		chr[i] = piece_of((R[i < 4 ? 1 + (which & 1) : 3 + (which >> 1)] & 31) * 4 + (int)(i & 3));
+	return true;
+}
 static void mmc2_write(uint16_t a, uint8_t v, int32_t clock)
 {
 	unsigned reg = (a >> 12) - 10u;
@@ -1073,29 +1132,38 @@ static int mmc5_bank(unsigned set_b, uint16_t a)
 	default: return bank[at];
 	}
 }
-static uint8_t mmc5_pattern(int bank, uint16_t a)		/* outside of the tables */
+static uint8_t mmc5_pattern(int bank, uint16_t a) { return piece_of(bank)[a & 0x3ff]; }		/* outside of the tables */
+static bool mmc5_sets(unsigned which, const uint8_t *chr[8])
 {
-	uint32_t size = cart.chr ? cart.chr_size : cart.chr_ram_size;
-
-	return (cart.chr ? cart.chr : cart.chr_ram)[bank_of(bank, size >> 10) << 10 | (a & 0x3ff)];
+	for (unsigned i = 0; i < 8; i++)
+		chr[i] = piece_of(mmc5_bank(which, (uint16_t)(i << 10)));
+	return (R[M5_EXRAM] & 3) != 1 && !(R[M5_SPLIT] & 0x80 && !(R[M5_EXRAM] & 2));	/* each tile has its own then */
 }
 static void mmc5_patterns(void)					/* set A is in the tables */
 {
 	for (unsigned i = 0; i < 8; i++)
 		chr1(i, mmc5_bank(0, (uint16_t)(i << 10)));
 }
-static void mmc5_names(void)			/* M5.12, M5.14; what is not in the tables: mmc5_look() */
+static uint8_t pages[2][0x400];			/* all 0; and M5.13: the same tile and colours everywhere */
+static void mmc5_fill(void)
+{
+	for (unsigned i = 0; i < 0x400; i++)
+		ppu_store(pages[1] + i, i < 0x3c0 ? R[M5_FILL] : (R[M5_FILL_COLOUR] & 3) * 0x55);
+}
+static void mmc5_names(void)			/* M5.12, M5.14 */
 {
 	for (unsigned i = 0; i < 4; i++) {
 		unsigned from = R[M5_NAMES] >> i * 2 & 3;
 
 		if (from < 2)
 			names(i, from);
+		else if (from == 2 && (R[M5_EXRAM] & 3) < 2)
+			table_at(i, nes.board.exram, true);
 		else
-			table_at(i, from == 2 && (R[M5_EXRAM] & 3) < 2 ? nes.board.exram : NULL, true);
+			table_at(i, pages[from == 3], false);
 	}
 }
-static void mmc5_maps(void) { mmc5_program(); mmc5_patterns(); mmc5_names(); }
+static void mmc5_maps(void) { mmc5_program(); mmc5_patterns(); mmc5_fill(); mmc5_names(); }
 
 static void mmc5_reset(void)					/* M5.2, M5.30, S4.7 */
 {
@@ -1129,6 +1197,8 @@ static void mmc5_idle(int32_t clock)
 }
 static void mmc5_to(int32_t clock)
 {
+	if (R[M5_IN])
+		ppu_to(clock);						/* lines.c may be behind with the lines */
 	mmc5_idle(clock);
 	nes.board.irq = mmc5_sound_irq() ||				/* M5.23 */
 		(R[M5_PENDING] && R[M5_IRQ] & 0x80 && nes.board.when[1] < clock);
@@ -1148,6 +1218,56 @@ static void mmc5_line(int32_t dot)				/* M5.21 */
 		R[M5_PENDING] = 1;
 		nes.board.when[1] = seen_in(dot + 1);		/* /RD falls in the second dot of an access */
 	}
+}
+
+/* For lines.c: many lines at once, all that mmc5_look() makes of them if sprites and background go on without a break and
+ * no tile is in the split part.  Dot 1 of the pre-render line comes next, and dot is nes.ppu.dots there */
+bool cart_lines_begin(int32_t dot)
+{
+	mmc5_idle(ppu_clock_of(dot + 1));
+	if (R[M5_IN] | R[M5_SAME] || R[M5_TILES] > 200)
+		return false;
+	R[M5_TILES] += 32;
+	return true;
+}
+unsigned cart_line_tiles(void) { return R[M5_TILES]; }	/* not 0 before dot 257 of a line: cart_lines() can go on */
+bool cart_lines_on(void) { return R[M5_IN]; }
+/* What happens in dot 257 of the line before line u has the number 2u (M5.17), what happens in dot 3 of line u has 2u + 1
+ * (M5.21).  These from .. to - 1 are over; dot belongs to number 1 */
+void cart_lines(int from, int to, int32_t dot)
+{
+	R[M5_COLOUR] = 0;
+	while (from < to) {
+		int n = (to - from) / 2, line = from >> 1, k = R[M5_LINE] - nes.board.count;
+
+		if (R[M5_IN] && n && R[M5_Y] < 240) {		/* as many of both */
+			if (k > 0 && k <= n) {
+				R[M5_PENDING] = 1;
+				nes.board.when[1] = seen_in(dot + 341 * (line + k - 1) + 1);
+			}
+			nes.board.count += n;
+			R[M5_Y] = (uint8_t)((R[M5_Y] + n) % 240);
+			from += 2 * n;
+		} else if (from++ & 1) {
+			mmc5_line(dot + 341 * line);
+		} else {
+			R[M5_Y] = !R[M5_IN] ? R[M5_SPLIT_Y] : R[M5_Y] == 239 ? 0 : R[M5_Y] + 1;
+		}
+	}
+}
+static unsigned mmc5_left(void)
+{
+	int n = R[M5_IN] ? R[M5_LINE] - nes.board.count : R[M5_LINE] ? R[M5_LINE] + 1 : 0;
+
+	return R[M5_IRQ] & 0x80 && !R[M5_PENDING] && n > 0 ? (unsigned)n : 0;
+}
+/* The last address that was read is a, for the same_th time; tiles: how many tile numbers were read since dot 257 */
+void cart_line_is(unsigned tiles, uint16_t a, unsigned same, int32_t dot)
+{
+	R[M5_TILES] = (uint8_t)tiles;
+	M5_LAST = a;
+	R[M5_SAME] = (uint8_t)same;
+	nes.board.when[0] = ppu_clock_of(dot + 2);
 }
 
 /* A tile number of the background is read: is it in the split part (M5.16)?  What has the extended memory (M5.15)? */
@@ -1171,7 +1291,6 @@ static void mmc5_tile(uint16_t a)
 static uint8_t mmc5_look(uint16_t a, unsigned kind_of, int32_t dot)
 {
 	bool tall = nes.ppu.ctrl & 0x20, on = nes.ppu.mask & 0x18, extra = (R[M5_EXRAM] & 3) == 1;	/* M5.9 */
-	unsigned from;
 
 	if (kind_of == LOOK_IDLE)
 		return cart_byte(a);
@@ -1204,10 +1323,7 @@ static uint8_t mmc5_look(uint16_t a, unsigned kind_of, int32_t dot)
 	}
 	if (a < 0x2000)							/* M5.9, O15 */
 		return kind_of == LOOK_2007 && tall && R[M5_SET_B] ? mmc5_pattern(mmc5_bank(1, a), a) : cart_byte(a);
-	from = R[M5_NAMES] >> (a >> 9 & 6) & 3;
-	if (from == 3)							/* M5.13 */
-		return (a & 0x3ff) < 0x3c0 ? R[M5_FILL] : (R[M5_FILL_COLOUR] & 3) * 0x55;
-	return from == 2 && (R[M5_EXRAM] & 3) > 1 ? 0 : cart_byte(a);	/* M5.14 */
+	return cart_byte(a);
 }
 
 static uint8_t mmc5_read(uint16_t a, int32_t clock)
@@ -1265,6 +1381,7 @@ static void mmc5_write(uint16_t a, uint8_t v, int32_t clock)
 			mmc5_to(clock);
 			if (!R[M5_IN])
 				v = 0;
+			ppu_store(&nes.board.exram[a & 0x3ff], v);
 		}
 		nes.board.exram[a & 0x3ff] = v;
 	} else if (a < 0x5016) {
@@ -1285,6 +1402,8 @@ static void mmc5_write(uint16_t a, uint8_t v, int32_t clock)
 			mmc5_program();
 		else if (a < 0x5106)
 			mmc5_names();
+		else
+			mmc5_fill();
 	} else if (a >= 0x5113 && a < 0x5118) {
 		R[M5_RAM + a - 0x5113] = v;
 		mmc5_program();
@@ -1302,6 +1421,8 @@ static void mmc5_write(uint16_t a, uint8_t v, int32_t clock)
 		if (a == 0x5204 && v & ~R[M5_IRQ] & 0x80)
 			nes.board.when[1] = clock + 1;			/* M5.23 */
 		R[M5_SPLIT + a - 0x5200] = v;
+		if (a == 0x5200)
+			nes_vrd_new = 1;
 		mmc5_to(clock + 1);
 	}
 }
@@ -1315,26 +1436,28 @@ const board_kind_t cart_common[] = {
 	{ .mapper = 2, .maps = uxrom_maps, .write = uxrom_write },
 	{ .mapper = 3, .maps = cnrom_maps, .write = cnrom_write, .conflicts = 1 },
 	{ .mapper = 4, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .watch = WATCH_A12 },
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12 },
 	{ .mapper = 118, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .watch = WATCH_A12 },
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12 },
 	{ .mapper = 119, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .watch = WATCH_A12, .chr_ram = 0x2000 },
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12, .chr_ram = 0x2000 },
 	{ .mapper = 5, .power = mmc5_power, .maps = mmc5_maps, .write = mmc5_write, .read = mmc5_read, .to = mmc5_to,
-		.irq_at = mmc5_irq_at, .look = mmc5_look, .sound = mmc5_sound, .watch = WATCH_ALL, .prg_ram = 0x10000,
+		.irq_at = mmc5_irq_at, .look = mmc5_look, .left = mmc5_left, .sets = mmc5_sets, .sound = mmc5_sound, .watch = WATCH_ALL, .prg_ram = 0x10000,
 		.reset = mmc5_reset },
 	{ .mapper = 7, .maps = axrom_maps, .write = axrom_write },
-	{ .mapper = 9, .power = mmc2_power, .maps = mmc2_maps, .write = mmc2_write, .look = mmc2_look,
+	{ .mapper = 9, .power = mmc2_power, .maps = mmc2_maps, .write = mmc2_write, .look = mmc2_look, .sets = mmc2_sets,
 		.watch = WATCH_TILES },
-	{ .mapper = 10, .power = mmc2_power, .maps = mmc2_maps, .write = mmc2_write, .look = mmc2_look,
+	{ .mapper = 10, .power = mmc2_power, .maps = mmc2_maps, .write = mmc2_write, .look = mmc2_look, .sets = mmc2_sets,
 		.watch = WATCH_TILES },
 	{ .mapper = 11, .maps = dreams_maps, .write = latch_write },
 	{ .mapper = 13, .maps = cprom_maps, .write = latch_write, .conflicts = 1, .chr_ram = 0x4000 },
 	{ .mapper = 34, .maps = m34_maps, .write = m34_write, .conflicts = 1 },
 	{ .mapper = 64, .power = rambo_power, .maps = rambo_maps, .write = rambo_write, .to = rambo_to,
-		.irq_at = rambo_irq_at, .look = rambo_look, .watch = WATCH_A12 },
+		.irq_at = rambo_irq_at, .look = rambo_look, .steps = rambo_steps, .left = rambo_left,
+		.late = 2, .watch = WATCH_A12 },
 	{ .mapper = 158, .power = rambo_power, .maps = rambo_maps, .write = rambo_write, .to = rambo_to,
-		.irq_at = rambo_irq_at, .look = rambo_look, .watch = WATCH_A12 },
+		.irq_at = rambo_irq_at, .look = rambo_look, .steps = rambo_steps, .left = rambo_left,
+		.late = 2, .watch = WATCH_A12 },
 	{ .mapper = 66, .maps = gnrom_maps, .write = latch_write, .conflicts = 1 },
 	{ .mapper = 69, .power = fme7_power, .maps = fme7_maps, .write = fme7_write, .to = fme7_to,
 		.irq_at = fme7_irq_at, .sound = sunsoft5b_sound },
@@ -1534,6 +1657,7 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	cart.wires = h.flags & 9;
 	cart.watch = kind->watch;
 	cart.counts = kind->to != NULL;
+	cart.steps = kind->steps != NULL;
 	cart.sound = kind->sound != NULL;
 	cart.crc = crc32_of(file + 16, size - 16);
 	cart.prg_size = whole((uint32_t)h.prg);
@@ -1601,6 +1725,7 @@ void cart_maps(void)
 	memset(nes_wr, 0, sizeof nes_wr);
 	memset(nes_vrd, 0, sizeof nes_vrd);
 	memset(nes_vwr, 0, sizeof nes_vwr);
+	nes_vrd_new = 1;
 	if (!kind)
 		return;
 	for (unsigned i = 0; i < 4; i++)
@@ -1660,6 +1785,18 @@ void cart_to(int32_t clock)
 {
 	if (kind->to)
 		kind->to(clock);
+}
+void cart_steps(unsigned n, int32_t dot) { kind->steps(n, dot); }
+unsigned cart_steps_left(void) { return kind->left(); }
+int32_t cart_step_seen(int32_t dot) { return seen_in(dot) + kind->late; }
+bool cart_sets(unsigned which, const uint8_t *chr[8]) { return kind->sets(which, chr); }
+unsigned cart_latches(void) { return (R[6] & 1) | (R[7] & 1) << 1; }
+void cart_latches_are(unsigned latches)
+{
+	R[6] = latches & 1;
+	R[7] = latches >> 1 & 1;
+	mmc2_patterns(0);
+	mmc2_patterns(1);
 }
 int32_t cart_irq_at(void) { return kind->irq_at ? kind->irq_at() : NEVER; }
 

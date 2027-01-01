@@ -45,6 +45,7 @@
 nes_t nes;
 static int32_t ppu_at, apu_at;
 void ppu_to(int32_t clock) { ppu_at = clock; }
+void ppu_store(uint8_t *at, uint8_t v) { *at = v; }
 void apu_to(int32_t clock) { apu_at = clock; }
 int32_t ppu_clock_of(int32_t dot) { return dot / 3; }
 
