@@ -15,7 +15,8 @@
  * It prints what it did and returns 1 if a dot is wrong.  painter.sh runs it, on this computer and with the assembly in
  * qemu, and looks whether every line of painter.c and every instruction of painter_mips.S was used.
  *
- * No source of an emulator was read for it. / */
+ * No source of an emulator was read for it.
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include "../painter.c"

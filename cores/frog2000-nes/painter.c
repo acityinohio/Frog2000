@@ -5,21 +5,21 @@
  *
  * Writing a picture costs 0.34 ms, whatever is in it, so as little as possible is written.  Four things do that:
  *
- * 1.  THE WINDOW.  The picture that is shown (nes_shown) is a window in a larger area, and the window moves in it as
+ * 1. THE WINDOW.  The picture that is shown (nes_shown) is a window in a larger area, and the window moves in it as
  *    most lines of the picture move over the maps: follow().  Then only the columns and rows are drawn that come into
  *    sight.  One line has room for 33 groups of 8 dots, and no dot has to lie in a certain place, so the area needs
  *    more room only above and below; if the window would leave it, it is put to the other end and all is drawn once.  A
  *    group is one line of the data cache.  Lines whose dots begin elsewhere in the group than those of the window
  *    (status lines) are made of the tiles of two columns: paint_mixed().
- * 2.  STRIPS.  Up to 8 lines that show the same row of tiles are a strip.  strips[] says what is drawn there: tiles,
+ * 2. STRIPS.  Up to 8 lines that show the same row of tiles are a strip.  strips[] says what is drawn there: tiles,
  *    colours, banks.  Maps, colours and banks are compared with that, and only groups that are others are drawn:
  *    strip().  Strips belong to lines of the area, and a tile to a column of it, so they stay right when the window
  *    moves.  A run of lines that is what it was in the last picture, and for which nothing else has changed, is not
  *    even looked at: steady().
- * 3.  SPRITES are compared first: other_sprites().  In the strips that have a line with another sprite than before, the
+ * 3. SPRITES are compared first: other_sprites().  In the strips that have a line with another sprite than before, the
  *    background comes back where sprites were, and all sprites are drawn again, from the last one to the first.  Others
  *    stay.
- * 4.  THE SAME PICTURE AGAIN.  Two of three pictures of a game are the last one again, but for sprites: same_picture().
+ * 4. THE SAME PICTURE AGAIN.  Two of three pictures of a game are the last one again, but for sprites: same_picture().
  *    Then no strip is looked at, but for those with other sprites: only_sprites().
  *
  * Before all that tidy() makes few runs out of many: a program that touches a register without a change, or that writes
