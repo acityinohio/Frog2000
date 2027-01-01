@@ -840,6 +840,7 @@ static void cpu_begin(void)			/* before each picture: the state can be another *
 		p->regs = HOST(&md.cpu);
 		p->ram = HOST(md.ram);
 		p->rom = HOST(cart.rom);
+		p->age = 0xffffffff;		/* and nothing is known of its loops */
 	}
 	cpu_banks(p);
 	p->seen = p->poll = p->dull = 1;
