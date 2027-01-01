@@ -26,6 +26,7 @@ void cpu_mips_run(nes_t *);
 
 static uint8_t *slow, *fast;		/* 64 KiB each, and a second copy of each page elsewhere */
 static uint8_t plain[256];		/* bit 0: may be read there, bit 1: written */
+static uint8_t where[256];		/* and into which page it is written: on some boards not the one that is read there */
 typedef struct { uint32_t clk, a, v; } access_t;
 static access_t log1[64], log2[64];
 static unsigned n1, n2, last1, n_wrote;
@@ -53,8 +54,8 @@ uint8_t bus_read(uint16_t a)
 void bus_write(uint16_t a, uint8_t v)
 {
 	if (plain[a >> 8] & 2) {
-		slow[a] = v;
-		wrote[n_wrote++ & 63] = a;
+		slow[where[a >> 8] << 8 | (a & 255)] = v;
+		wrote[n_wrote++ & 63] = (uint16_t)(where[a >> 8] << 8 | (a & 255));
 	} else
 		log1[n1++ & 63] = (access_t){ (uint32_t)nes.clk, a, v };
 	last1 = a;
@@ -80,7 +81,7 @@ static uint32_t out(uint32_t a, uint32_t v, uint32_t pc)
 	(void)pc;
 	a &= 0xffff;
 	if (plain[a >> 8] & 2)
-		*(a < 0x800 ? nes.ram + a : fast + a) = (uint8_t)v;
+		*(a < 0x800 ? nes.ram + a : fast + (where[a >> 8] << 8 | (a & 255))) = (uint8_t)v;
 	else
 		log2[n2++ & 63] = (access_t){ end_clk - all.st.cy - 1, a, v & 0xff };
 	return 0;
@@ -179,8 +180,9 @@ int main(int argc, char **argv)
 				plain[p] = p < 8 ? 3 : (rnd() & 7) ? (rnd() & 1 ? 3 : 1) : rnd() & 1 ? 2 : 0;
 				if (plain[p] == 2)
 					plain[p] = 0;
+				where[p] = (uint8_t)(p < 0x60 || (rnd() & 7) ? p : 0x60 + rnd() % 0xa0);
 				all.rd[p] = plain[p] & 1 ? (uint32_t)(uintptr_t)(p < 8 ? nes.ram + 256 * p : at_page(p)) : 0;
-				all.wr[p] = plain[p] & 2 ? (uint32_t)(uintptr_t)(p < 8 ? nes.ram + 256 * p : at_page(p)) : 0;
+				all.wr[p] = plain[p] & 2 ? (uint32_t)(uintptr_t)(p < 8 ? nes.ram + 256 * p : at_page(where[p])) : 0;
 			}
 		do {
 			pc = rnd() & 0xffff;
@@ -217,7 +219,7 @@ int main(int argc, char **argv)
 			cpu_t c2;
 
 			int32_t upto = 0;
-			int jsr_over = 0, runs_over = 0;
+			int jsr_over = 0, runs_over = 0, branched = 0, touched = 0;
 
 			if (to_asm()) {
 				all.st.cy = end_clk;
@@ -237,12 +239,17 @@ int main(int argc, char **argv)
 				uint16_t from = nes.cpu.pc;
 				unsigned had = n1;
 				uint8_t code = slow[from];
+				int32_t began = nes.clk;
 
 				if (code == 0x20 && from - 0x100u < 0x103u)
 					jsr_over = 1;
 				if ((uint16_t)(from & 0xff00) == 0x0700 || from > 0xfff0)
 					runs_over = 1;
 				cpu_step();
+				/* taken, and in its page: that one looks at the interrupts earlier */
+				branched = (code & 0x1f) == 0x10 && nes.clk - began == 3;
+				/* STA with an index reads before it writes, and a register notices that: this is for C */
+				touched |= (code == 0x9d || code == 0x99 || code == 0x91) && last1 - 0x2000 < 0x4000 && !(plain[last1 >> 8] & 2);
 				asm_of[code]++;
 				in_asm++;
 				/* what was read on the way at a page that is no memory: only the last access counts */
@@ -266,6 +273,10 @@ int main(int argc, char **argv)
 			what = bad(&c1, &c2, clk1, clk2, !(k & 127));
 			if (!what && done && why_ != 3 && clk2 < (int32_t)end_clk)
 				what = "stopped too early";
+			if (!what && (why_ == 0 || why_ == 2) && done && branched != (why_ == 2))
+				what = "a branch and none are not told apart";
+			if (!what && touched)
+				what = "a store with an index at a register";
 			if (!what && !done) {
 				c_of[slow[c2.pc]]++;
 				in_c++;
