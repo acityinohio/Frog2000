@@ -4,9 +4,11 @@
  * memories, and some pictures of it, one after the other: between the lines and between the pictures some of it
  * changes, most stays as it is.  picture.c draws each line at once from a machine of its own (yard); the painter is
  * told of each line and, before it happens, of each change, as vdp.c does it.  When the picture is over both must show
- * the same and have found the same about the sprites, and nothing else of the machine may have changed.  Between the
- * lines somebody asks for the flags of the sprites, there are pictures that nobody sees, and states come in the middle
- * of one.  2,000 stories if not given, from number FIRST (1) on.  Returns 1 if anything is wrong.
+ * the same, also where nothing was drawn now, and have found the same about the sprites, and nothing else of the machine
+ * may have changed.  Between the lines somebody asks for the flags of the sprites, there are pictures that nobody sees,
+ * states come in the middle of one, and some go on over the end of the picture, as a long DMA does: the first lines of
+ * the next one are there before anybody asks for this one.  2,000 stories if not given, from number FIRST (1) on.
+ * Returns 1 if anything is wrong.
  *
  *   cc -std=gnu11 -O2 -Wall -Wextra -DFAST_PICTURE -o painter painter.c ../painter.c
  *
@@ -187,7 +189,8 @@ static void random_story(void)
 	is.near = is.still == 2 ? 20 + below(40) : below(3) ? 260 : 20 + below(100);
 	is.line = is.near > 200 ? 0 : below(200);
 	is.lines = below(8) ? 224 : 240;
-	md.vdp.lines = yard.vdp.lines = below(16) ? (uint8_t)is.lines : 0;	/* helps the painter, must not count */
+	/* helps the painter, and must not count */
+	md.vdp.lines = yard.vdp.lines = below(16) ? (uint8_t)is.lines : below(2) ? 0 : 224;
 	for (unsigned i = 0; i < 2; i++)
 		is.scroll_x[i] = below(2) ? 8 * word() : word();
 	for (unsigned i = 0; i < 24; i++)
@@ -256,7 +259,7 @@ static unsigned place_shown(unsigned which, unsigned y)
 /* something small, before a line or between two pictures */
 static void change(unsigned y)
 {
-	uint16_t some[256];
+	static uint16_t some[3000];
 	unsigned n, at;
 
 	switch (is.still == 2 ? 14 : below(17)) {
@@ -283,9 +286,10 @@ static void change(unsigned y)
 			set_word(at, random_name());
 		break;
 	case 9:
-		for (n = 0; n < sizeof(some) / sizeof(*some); n++)
-			some[n] = (uint16_t)random_name();
-		set_words(table_of(below(3)) + below(4096), 1 + below(256), some);
+		n = below(20) ? 256 : sizeof(some) / sizeof(*some);	/* more than the painter's log has room for */
+		for (unsigned i = 0; i < n; i++)
+			some[i] = (uint16_t)random_name();
+		set_words(table_of(below(3)) + below(4096), 1 + below(n), some);
 		break;
 	case 10: case 11:					/* a pattern, or a word of it */
 		at = 16 * below(is.patterns);
@@ -320,6 +324,8 @@ static void change(unsigned y)
 	}
 }
 
+static uint16_t drawn[LINES_MOST];	/* of each line: so many dots are the same in both pictures */
+
 /* what vdp.c does at the left edge of a line */
 static void line(unsigned y)
 {
@@ -343,11 +349,14 @@ static void line(unsigned y)
 		for (unsigned i = 0; i < y; i++) {
 			memset(&md_picture[i][md_width], 0, (width - md_width) * sizeof(**md_picture));
 			memset(&yard_picture[i][md_width], 0, (width - md_width) * sizeof(**yard_picture));
+			drawn[i] = (uint16_t)width;
 		}
 		md_width = (uint16_t)width;
 	}
 	picture_line(y);
 	yard_line(y);
+	if (!md_blind)
+		drawn[y] = md_width;
 }
 
 static uint16_t on_the_screen(uint16_t c)
@@ -355,13 +364,13 @@ static uint16_t on_the_screen(uint16_t c)
 	return (uint16_t)(md_rgb[0][c & 15] + md_rgb[1][c >> 4 & 15] + md_rgb[2][c >> 8]);
 }
 
-/* in the lines from <= i < end; x, y: the first one */
-static int wrong_dots(unsigned from, unsigned end, unsigned *x, unsigned *y)
+/* in all lines, also in those that this picture did not draw.  x, y: the first one */
+static int wrong_dots(unsigned *x, unsigned *y)
 {
 	int n = 0;
 
-	for (unsigned i = from; i < end; i++)
-		for (unsigned k = 0; k < md_width; k++)
+	for (unsigned i = 0; i < is.lines; i++)
+		for (unsigned k = 0; k < md_width && k < drawn[i]; k++)
 			if (md_picture[i][k] != on_the_screen(yard_picture[i][k]) && !n++)
 				*x = k, *y = i;
 	return n;
@@ -384,9 +393,96 @@ static void explain(unsigned x, unsigned y)
 	       a[EDGE + x], w[EDGE + x], b[EDGE + x], x < 320 ? s[x] : 0);
 }
 
+/* a state comes, in the middle of a picture.  Gives back the first line of it that is drawn */
+static unsigned new_state(void)
+{
+	static md_t state;
+
+	for (unsigned y = 0, end = below(40); y < end; y++)
+		line(y);
+	memcpy(&state, &yard, sizeof(md));
+	random_story();
+	line(0);
+	painter_finish();			/* now the painter knows another game */
+	memcpy(&md, &state, sizeof(md));
+	memcpy(&yard, &state, sizeof(md));
+	painter_loaded();
+	md.vdp.masked = yard.vdp.masked = (uint8_t)below(3);
+	return below(3) ? 0 : below(is.lines);
+}
+/* the lines from <= y < end.  Gives back if the flags were wrong in between */
+static int some_lines(uint32_t number, unsigned n, unsigned from, unsigned end, unsigned changes)
+{
+	for (unsigned y = from; y < end; y++) {
+		if (is.colour)
+			set_colour(is.colour, y << 4);
+		if (is.moving && y) {
+			is.line = y, is.near = 60;
+			random_sprite(y % 80, y % 80 + 1);
+		}
+		if (changes && y && below(is.lines) < changes) {
+			unsigned k = below(4) ? 1 : below(12);
+
+			while (k--)
+				change(y);
+		}
+		line(y);
+		if (!below(is.changes ? 40 : 400)) {
+			painter_flags();
+			if (md.vdp.over != yard.vdp.over || md.vdp.hit != yard.vdp.hit) {
+				printf("story %u, picture %u: flags at line %u: %d %d, should be %d %d\n",
+				       number, n, y, md.vdp.over, md.vdp.hit, yard.vdp.over, yard.vdp.hit);
+				return 1;
+			}
+			if (below(4))
+				md.vdp.over = md.vdp.hit = yard.vdp.over = yard.vdp.hit = 0;
+		}
+	}
+	return 0;
+}
+static int is_wrong(uint32_t number, unsigned n, unsigned from, unsigned end)
+{
+	unsigned x = 0, y = 0;
+	int bad = wrong_dots(&x, &y);
+
+	if (bad)
+		printf("story %u, picture %u: %d dots differ, first %u in line %u: %04x, should be %04x\n",
+		       number, n, bad, x, y, md_picture[y][x], on_the_screen(yard_picture[y][x]));
+	if (memcmp(&md, &yard, sizeof(md))) {
+		unsigned at = 0;
+
+		while (((uint8_t *)&md)[at] == ((uint8_t *)&yard)[at])
+			at++;
+		printf("story %u, picture %u: the machine differs at %x: over %d %d hit %d %d masked %d %d\n",
+		       number, n, at, md.vdp.over, yard.vdp.over, md.vdp.hit, yard.vdp.hit, md.vdp.masked,
+		       yard.vdp.masked);
+		bad++;
+	}
+	if (bad) {
+		printf("  regs 0 1: %02x %02x, 11 12: %02x %02x, 16-18: %02x %02x %02x, lines %u-%u, seen %d\n",
+		       md.vdp.reg[0], md.vdp.reg[1], md.vdp.reg[11], md.vdp.reg[12], md.vdp.reg[16],
+		       md.vdp.reg[17], md.vdp.reg[18], from, end, !md_blind);
+		explain(x, y);
+	}
+	return bad;
+}
+static void between_two_pictures(void)
+{
+	if (!below(6))
+		random_sprite(below(80), below(80));
+	if (!below(3))
+		set_colour(below(4) ? below(64) : md.vdp.reg[7] & 0x3f, word());
+	for (unsigned k = !below(3) ? 0 : is.still ? 1 : below(4) ? below(6) : below(60); k--; )
+		change(is.lines);
+	if (md.vdp.reg[12] & 2)
+		md.vdp.field = yard.vdp.field = (uint8_t)!md.vdp.field;
+	if (!is.still && below(4))		/* most things go on */
+		is.scroll_x[0] += below(3), is.scroll_x[1] += below(3);
+}
+
 static int story(uint32_t number)
 {
-	unsigned pictures, plain;
+	unsigned pictures, plain, there = 0;	/* there: so many lines of the next picture came with the one before */
 
 	seed = number * 2654435761u | 1;
 	for (unsigned i = 0; i < 8; i++)
@@ -399,93 +495,46 @@ static int story(uint32_t number)
 	}
 	memset(&md, 0, sizeof(md));
 	memset(&yard, 0, sizeof(yard));
+	memset(&md_shown, 0, sizeof(md_shown));
+	memset(yard_picture, 0, sizeof(yard_picture));
+	for (unsigned y = 0; y < LINES_MOST; y++)
+		drawn[y] = 320;
 	painter_loaded();
 	random_story();
 	pictures = 1 + below(is.still ? 20 : 6);
 	for (unsigned n = 0; n < pictures; n++) {
-		unsigned from = 0, end = is.lines, x = 0, y = 0, changes = below(3) ? is.changes : 0;
-		int bad;
+		unsigned from = there, end = is.lines, changes = below(3) ? is.changes : 0;
 
-		if (!below(16)) {			/* a state comes, in the middle of a picture */
-			static md_t state;
-
-			for (y = 0; y < 100; y += 1 + below(20))
-				line(y);
-			memcpy(&state, &yard, sizeof(md));
-			random_story();
-			line(0);
-			painter_finish();		/* now the painter knows another game */
-			memcpy(&md, &state, sizeof(md));
-			memcpy(&yard, &state, sizeof(md));
-			painter_loaded();
-			from = below(3) ? 0 : below(is.lines);
-			md.vdp.masked = yard.vdp.masked = (uint8_t)below(3);
-		}
+		there = 0;
+		if (!from && !below(16))
+			from = new_state();
 		md_blind = !below(6);
 		if (!below(8))				/* a picture may end before all its lines are there */
 			end = from + below(is.lines - from) + 1;
-		md_width = md.vdp.reg[12] & 1 ? 320 : 256;
-		for (y = from; y < end; y++) {
-			if (is.colour)
-				set_colour(is.colour, y << 4);
-			if (is.moving && y) {
-				is.line = y, is.near = 60;
-				random_sprite(y % 80, y % 80 + 1);
-			}
-			if (changes && y && below(is.lines) < changes) {
-				unsigned k = below(4) ? 1 : below(12);
-
-				while (k--)
-					change(y);
-			}
-			line(y);
-			if (!below(is.changes ? 40 : 400)) {
-				painter_flags();
-				if (md.vdp.over != yard.vdp.over || md.vdp.hit != yard.vdp.hit) {
-					printf("story %u, picture %u: flags at line %u: %d %d, should be %d %d\n",
-					       number, n, y, md.vdp.over, md.vdp.hit, yard.vdp.over, yard.vdp.hit);
-					return 1;
-				}
-				if (below(4))
-					md.vdp.over = md.vdp.hit = yard.vdp.over = yard.vdp.hit = 0;
-			}
-		}
+		if (!from)
+			md_width = md.vdp.reg[12] & 1 ? 320 : 256;
+		if (some_lines(number, n, from, end, changes))
+			return 1;
 		if (!below(8))				/* a DMA may go on before anybody looks */
 			for (unsigned k = below(20); k--; )
 				change(is.lines);
+		if (!below(10) && end == is.lines) {	/* and even longer */
+			between_two_pictures();
+			there = 1 + below(below(2) ? 8 : 200);
+			if (some_lines(number, n, 0, there, changes))
+				return 1;
+		}
 		painter_finish();
-		bad = md_blind ? 0 : wrong_dots(from, end, &x, &y);
-		if (bad)
-			printf("story %u, picture %u: %d dots differ, first %u in line %u: %04x, should be %04x\n",
-			       number, n, bad, x, y, md_picture[y][x], on_the_screen(yard_picture[y][x]));
-		if (memcmp(&md, &yard, sizeof(md))) {
-			unsigned at = 0;
-
-			while (((uint8_t *)&md)[at] == ((uint8_t *)&yard)[at])
-				at++;
-			printf("story %u, picture %u: the machine differs at %x: over %d %d hit %d %d masked %d %d\n",
-			       number, n, at, md.vdp.over, yard.vdp.over, md.vdp.hit, yard.vdp.hit, md.vdp.masked,
-			       yard.vdp.masked);
-			bad++;
-		}
-		if (bad) {
-			printf("  regs 0 1: %02x %02x, 11 12: %02x %02x, 16-18: %02x %02x %02x, lines %u-%u, seen %d\n",
-			       md.vdp.reg[0], md.vdp.reg[1], md.vdp.reg[11], md.vdp.reg[12], md.vdp.reg[16],
-			       md.vdp.reg[17], md.vdp.reg[18], from, end, !md_blind);
-			explain(x, y);
+		if (is_wrong(number, n, from, end))
 			return 1;
+		if (!there) {
+			between_two_pictures();
+			if (!below(16)) {
+				is.lines = is.lines == 224 ? 240 : 224;
+				if (md.vdp.lines)
+					md.vdp.lines = yard.vdp.lines = (uint8_t)is.lines;
+			}
 		}
-		/* until the next one */
-		if (!below(6))
-			random_sprite(below(80), below(80));
-		if (!below(3))
-			set_colour(below(4) ? below(64) : md.vdp.reg[7] & 0x3f, word());
-		for (unsigned k = !below(3) ? 0 : is.still ? 1 : below(4) ? below(6) : below(60); k--; )
-			change(is.lines);
-		if (md.vdp.reg[12] & 2)
-			md.vdp.field = yard.vdp.field = (uint8_t)!md.vdp.field;
-		if (!is.still && below(4))		/* most things go on */
-			is.scroll_x[0] += below(3), is.scroll_x[1] += below(3);
 		if (!below(16))
 			painter_flags();
 		md.vdp.over = yard.vdp.over;

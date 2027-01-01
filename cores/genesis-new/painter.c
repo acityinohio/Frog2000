@@ -58,6 +58,9 @@ typedef struct {
 	uint16_t what, value;
 } change_t;
 enum { NEVER = 255 };
+#ifndef TURNS
+#define TURNS 0xf0000000u		/* p.turn begins anew after so many, which takes weeks.  The test does not wait */
+#endif
 enum { REG = 0x8000, CRAM = 0x8100, VSRAM = 0x8200 };	/* below: a word of VRAM */
 
 /* a sprite of the list, in some lines */
@@ -110,7 +113,7 @@ static struct {
 	uint16_t changes;
 	uint16_t items, last_items;	/* and those that the last look at the list found */
 	uint16_t width;			/* of the picture at the first line noted */
-	uint8_t blind, masked, field;	/* md_blind; md.vdp.masked before the first line; md.vdp.field */
+	uint8_t masked, field;		/* md.vdp.masked before the first line; md.vdp.field */
 	uint8_t tall, scan_tall;	/* interlace mode 2: the patterns are made for that; it is on for the sprites */
 	uint8_t all_changed;		/* nothing that is known of VRAM counts */
 	uint8_t any_cut, shown_any_cut;	/* cut[] says something */
@@ -180,6 +183,7 @@ static uint32_t looked[0x400];		/* the turn of the look_t, or 0: its names have 
 static uint32_t uses[0x400];		/* a bit for each 2 KiB of patterns that its names are from */
 static struct { uint32_t high, low; } palettes[0x400];	/* the two bits of the palettes of these names */
 static uint8_t palettes_known[0x400];	/* they are as the names are now */
+static struct { uint32_t turn, what, cells; } known[8];	/* what fresh() has found out in this turn */
 
 #define scroll_of painter_due.scroll
 #define FROM_LINE painter_due.from	/* the lines from <= y < to are noted, and not painted */
@@ -327,7 +331,12 @@ static void take_written(void)
 				changed(k);
 	}
 	checked();
-	p.turn++;
+	if (++p.turn >= TURNS) {
+		memset(looked, 0, sizeof(looked));
+		memset(known, 0, sizeof(known));
+		p.valid_turn = p.planes_turn = 0;
+		p.turn = 1;
+	}
 }
 
 /* ---------------------------------------------------------------- sprites: who is in which line */
@@ -593,19 +602,22 @@ void painter_flags_to(void)
 	const unsigned to = TO;
 
 	if (p.sprites_to < to) {		/* at once for the lines to come: most often the list stays as it is */
-		const unsigned last = md.vdp.lines >= to ? md.vdp.lines : LINES_MOST;
+		const unsigned room = p.items <= ITEMS - 160;	/* not only for this look at the list */
+		const unsigned last = room && md.vdp.lines >= to ? md.vdp.lines : LINES_MOST;
 
-		scan(p.sprites_to, to + p.ahead < last && p.items <= ITEMS - 160 ? to + p.ahead : last);
+		scan(p.sprites_to, room && to + p.ahead < last ? to + p.ahead : last);
 		p.ahead *= 2;
 	}
 	if (p.any_line & (OVER | MAY_HIT))
-		for (unsigned y = painter_due.flags_to; y < to; y++) {
+		for (unsigned y = painter_due.flags_to, taken = 0; y < to; y++) {
 			const uint32_t l = p.line[y];
 
 			if (l & OVER)
 				md.vdp.over = 1;
 			if ((l & MAY_HIT) && !md.vdp.hit) {
-				take_written();
+				if (!taken)
+					take_written();
+				taken = 1;
 				if (hit(y, l & IS_H40 ? 320 : 256))
 					md.vdp.hit = 1;
 			}
@@ -743,7 +755,6 @@ static uint32_t of_palettes(unsigned c, unsigned which)
  * colours. Lines that are scrolled one by one ask for the same ones many times */
 static uint32_t fresh(unsigned c, unsigned other)
 {
-	static struct { uint32_t turn, what, cells; } known[8];
 	const uint16_t *names = &md.vram[c << 5];
 	const uint32_t what = c << 4 | other;
 	uint32_t m = 0;
@@ -2347,7 +2358,11 @@ static void paint(void)
 	if (from == to)
 		return;
 	painter_flags();
-	if (p.blind) {
+	if (md_blind) {
+		if (p.width != md_width) {		/* vdp.c made the lines above black at the right */
+			p.width = md_width;
+			p.shown_to = 0;
+		}
 		nothing_waits();
 		return;
 	}
@@ -2376,7 +2391,7 @@ static void paint(void)
 			for (end = y + 1; end < to && !p.break_at[end]; end++)
 				;
 		if ((md.vdp.reg[12] & 1) && p.width == 256) {	/* vdp.c made the lines above black at the right */
-			for (unsigned k = 0; k < y; k++)
+			for (unsigned k = from; k < y; k++)
 				memset(dot(k, 256), 0, 64 * sizeof(uint16_t));
 			p.width = 320;
 			p.shown_to = 0;
@@ -2444,7 +2459,6 @@ void painter_begin(unsigned y)
 	p.first = painter_due.flags_to = (uint16_t)y;
 	p.masked = y ? md.vdp.masked : 0;
 	p.field = md.vdp.field;
-	p.blind = md_blind;
 	p.width = md_width;
 	p.ahead = LINES_MOST;
 }
@@ -2453,7 +2467,7 @@ static void note(unsigned what, unsigned value)
 {
 	if (p.changes == CHANGES)
 		paint();
-	else if (!p.blind)
+	else if (!md_blind)
 		p.change[p.changes++] = (change_t){ (uint8_t)TO, NEVER, (uint16_t)what, (uint16_t)value };
 }
 /* before something changes that decides about the sprites of the lines to come: we have looked too far ahead */
@@ -2505,7 +2519,7 @@ void painter_vram_waits(unsigned at, unsigned n)
 		before_sprites();
 	if (p.changes + n > CHANGES)
 		paint();
-	if (FROM_LINE != TO && !p.blind)
+	if (FROM_LINE != TO && !md_blind)
 		for (; n--; at++)
 			p.change[p.changes++] = (change_t){ (uint8_t)TO, NEVER, (uint16_t)(at & 0x7fff),
 							    md.vram[at & 0x7fff] };
