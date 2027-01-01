@@ -707,7 +707,7 @@ mutate m109-no-reason player.c '		if (!loading_game || !message || !message->msg
 runq m109-no-reason genesis refused
 
 # m110: the core's reason is a mark for the tests only, the log on the card does not have it.
-mutate m110-no-log player.c '		log_refused(rom_crc);' ''
+mutate m110-no-log player.c '	if (!core_said[0] || bench_mode)' '	if (1 || !core_said[0])'
 runq m110-no-log genesis refused
 
 echo "mutations: $caught/$total caught"
