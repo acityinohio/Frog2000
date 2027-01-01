@@ -3,7 +3,7 @@
 # cart_mutants.txt: small mistakes in a copy of ../cart.c and ../libretro.c.  cart.c has to find each of them: it must
 # return 1 with it.  One a line, try NAME FILE SED-COMMAND, as in z80_mutants.txt.  A command that changes nothing is a
 # fault of the list.  Those in libretro.c need its header:
-#   CC="gcc -I$PWD/build/in/deps/libretro-common/include" sh cores/genesis-new/test/mutants.sh cart
+#   CC="gcc -I$PWD/build/in/deps/libretro-common/include" sh cores/frog2000-genesis/test/mutants.sh cart
 
 # files and chips
 try copier-goes-before-the-head cart.c 's/if (!is_head(file, size, 0) \&\& size > 0x400)/if ((size \& 0x3ff) == 0x200)/'

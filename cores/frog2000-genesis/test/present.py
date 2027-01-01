@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present.py: runs small programs of our own, or games, in this core and in the present one, and gives back what both did.
+"""present.py: runs small programs of our own, or games, in this core and in PicoDrive, and gives back what both did.
 
-A module for the other scripts here.  The present core is only run, never read: it is a black box that gives pictures, sound and memory.
+A module for the other scripts here.  PicoDrive is only run, never read: it is a black box that gives pictures, sound and memory.
 It is no judge either.  Where the two differ, the fact sheets say who is right.
 
   rom = program('''  start of the program in 68000 assembly ... ''')
@@ -12,7 +12,7 @@ It is no judge either.  Where the two differ, the fact sheets say who is right.
   new.sound, new.rate               two columns, samples a second
 
 Needs python3-numpy, binutils-m68k-linux-gnu (the assembler) and gcc; for there(): qemu of tools/pr-qemu.sh and tools/pr-run.c
-with the present core, which present.sh builds.
+with PicoDrive, which present.sh builds.
 RUN=FILE names another program instead of this core, for example one with a mistake in it: it is taken as it is.
 """
 import os
@@ -25,7 +25,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOP = os.path.dirname(os.path.dirname(HERE))
-WORK = os.environ.get("WORK", os.path.join(TOP, "build", "genesis-new"))
+WORK = os.environ.get("WORK", os.path.join(TOP, "build", "frog2000-genesis"))
 QEMU = os.environ.get("QEMU", os.path.join(TOP, "build/in/qemu-pr/inst/bin/qemu-mipsel"))
 PRESENT = os.environ.get("PRESENT", os.path.join(WORK, "present"))
 RUN = os.environ.get("RUN", os.path.join(WORK, "run"))
@@ -154,7 +154,7 @@ def here(rom, frames, buttons=(), kind="gen", more=()):
 
 
 def there(rom, frames, buttons=(), kind="gen"):
-    """the present core"""
+    """PicoDrive"""
     name, mine = file_of(rom, kind)
     r = Run()
     with tempfile.NamedTemporaryFile("w", suffix=".script", delete=False) as f:
@@ -185,6 +185,6 @@ def there(rom, frames, buttons=(), kind="gen"):
             r.ram = swapped(o[at:at + n]) if kind == "gen" else o[at:at + n]
         at += n
     if not r.pictures:
-        raise RuntimeError("the present core gave nothing")
+        raise RuntimeError("PicoDrive gave nothing")
     r.sound = np.concatenate(sound).reshape(-1, 2) if sound else np.zeros((0, 2), "i2")
     return r

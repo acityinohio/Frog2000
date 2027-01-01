@@ -11,7 +11,7 @@
 # (painter4_mutants.sh).
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
-T=${OUT:-$HERE/../../build/genesis-new}/painter4; mkdir -p "$T"
+T=${OUT:-$HERE/../../build/frog2000-genesis}/painter4; mkdir -p "$T"
 N=${1:-400} FIRST=${2:-1} n=${JOBS:-$(nproc)} bad=0
 F="-std=gnu11 -Wall -Wextra ${WERROR--Werror} -I$SRC"
 turns=-DTURNS=64						# its counter begins anew every few pictures

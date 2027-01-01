@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present_games.py: plays whole games in this core and in the present one with the same buttons and says how alike the pictures are.
+"""present_games.py: plays whole games in this core and in PicoDrive with the same buttons and says how alike the pictures are.
 
   present_games.py LIST... [--games DIR] [--seconds N] [--seed N] [--only TEXT] [--sheets DIR] [--note]
 
@@ -13,20 +13,20 @@ knows no game by name.  A scene is NAME-SCENE.txt with lines "word: value":
   buttons: FRAME:MASK ..., as "run -b" takes them; what leads from power on to the scene
   seed: another choice of buttons than --seed
   same: how many of 100 pictures were the same, dot for dot, when somebody last looked at the scene (--note writes it)
-  known: why the present core shows something else here, if somebody has found out
+  known: why PicoDrive shows something else here, if somebody has found out
 
 What is done for each scene:
 1. Both cores start from power on, press these buttons and then others for --seconds, by chance but always the same ones, with a pause now and
    then.  Every fifth picture is looked for among those of the other core that are up to 40 pictures away (loading does not take equally long).
 2. Sooner or later the two play apart: one is a picture ahead when a button comes, and the player falls into another hole.  So each piece of 8 dots
-   side by side in our pictures is looked for in every third picture of the present core, wherever it lay there.  A piece that never appeared
+   side by side in our pictures is looked for in every third picture of PicoDrive, wherever it lay there.  A piece that never appeared
    there is strange: another place of the game, or a fault.  The pictures with the most strange pieces are the ones to look at (--sheets).
-3. The game must not stand still or stay black for 10 seconds while the present core moves, and the size of its picture must be one that the
-   present core shows, too.
+3. The game must not stand still or stay black for 10 seconds while PicoDrive moves, and the size of its picture must be one that
+   PicoDrive shows, too.
 4. A state taken in the scene and loaded again changes nothing, and with "-f 1" the same place is reached (its picture is there within 40).
 
-"different" is a scene that fails in 3 or 4, that has a picture with more than a quarter of strange pieces though the rest is like one of the
-present core, or that has fewer pictures that are the same than its line "same" says.  Both cores do the same each time, so that number is exact; it
+"different" is a scene that fails in 3 or 4, that has a picture with more than a quarter of strange pieces though the rest is like one of
+PicoDrive, or that has fewer pictures that are the same than its line "same" says.  Both cores do the same each time, so that number is exact; it
 belongs to 60 seconds and the seed 1.  Not each of these is a fault, and not each fault is found: the pictures have to be looked at.  Tried
 with seven planted mistakes (cells not mirrored, priority of sprites lost, window without end, sprites one dot to the right, only 32 sprites,
 line scroll one line late, a bit of blue lost) in three scenes: "same" finds all seven, the strange pieces
@@ -58,7 +58,7 @@ KINDS = {   # directions and buttons, each taken with the same chance
     "pinball": ([0, LEFT, RIGHT, DOWN], [A, B, C, 0]),
 }
 
-# The present core shows the 15 steps of a colour (md_picture) as these of 31, found by counting dots in pictures that were the same
+# PicoDrive shows the 15 steps of a colour (md_picture) as these of 31, found by counting dots in pictures that were the same
 SHOWN = [0, 4, 6, 8, 10, 12, 14, 16, 17, 19, 21, 23, 25, 27, 29]
 STEPS = np.array([min(range(15), key=lambda s: abs(SHOWN[s] - v)) for v in range(32)])
 CODES = np.arange(65536)
@@ -134,7 +134,7 @@ def ours(game, frames, buttons, more=(), start=(0, None)):
 
 
 def theirs(game, frames, buttons):
-    """the same for the present core"""
+    """the same for PicoDrive"""
     with tempfile.NamedTemporaryFile("w", suffix=".script", delete=False) as f:
         f.write("0 0\n")
         for at, m in buttons:
@@ -238,14 +238,14 @@ def look(s, args):
     apart = next((a[0] for k, a in enumerate(alike[:-6]) if max(b[1] for b in alike[k:k + 6]) < .97), None)
     same = 100 * np.mean([a[1] > .99999 for a in alike])
     worst = max(strange, default=(0., 0))
-    # in the same place, and twice in a row: a level of a fade to black that the present core skips is no fault
+    # in the same place, and twice in a row: a level of a fade to black that PicoDrive skips is no fault
     here = max([min(strange[k], strange[k + 1]) for k in range(len(samples) - 1) if samples[k + 1][0] == samples[k][0] + STEP
                 and min(samples[k][3], samples[k + 1][3]) > .5], default=(0., 0))
     bad = []
     if max(most) >= 10:
         bad.append("%s for %d s" % ("black" if most[1] >= 10 else "still", max(most)))
     if {q for _, q, _, _ in samples} - sizes:
-        bad.append("a size that the present core never shows")
+        bad.append("a size that PicoDrive never shows")
     if here[0] > 1 / 4:
         bad.append("strange pieces at %d" % here[1])
     if s.get("same") and args.seconds == 60 and args.seed == 1 and same < float(s["same"]) - 1:

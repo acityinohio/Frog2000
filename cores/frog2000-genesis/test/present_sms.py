@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present_sms.py: Master System and Game Gear, this core beside the present one, with Z80 programs of our own.
+"""present_sms.py: Master System and Game Gear, this core beside PicoDrive, with Z80 programs of our own.
 
-What present.py says of the two cores holds here: the present one is a black box and no judge.  Pictures are compared with a third
-opinion, model() below, which was written from ../facts/sms.md alone.  This core has to be the same as the model.  The present one has to be the
+What present.py says of the two cores holds here: PicoDrive is a black box and no judge.  Pictures are compared with a third
+opinion, model() below, which was written from ../facts/sms.md alone.  This core has to be the same as the model.  PicoDrive has to be the
 same as this core, or as the model with some of the differences in KNOWN, which are the ones that were looked at: there the facts are on the side of
 this core, or nobody knows.  Anything else is counted as different and printed.
 
@@ -21,7 +21,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import present  # noqa: E402
 
-KNOWN = {	# what the present core does, and the fact that is against it
+KNOWN = {	# what PicoDrive does, and the fact that is against it
     "zoom": "sprites of double size with an odd y begin one line too early (8.3)",
     "column": "sprites that touch in the hidden left column are not noted (nobody says)",
     "wide-table": "both bits for the height: the table of 32 rows, but 192 lines (5.7: as if none was set)",
@@ -175,12 +175,12 @@ def both(rom, frames, kind, buttons=()):
 
 
 def steps(p, kind):
-    """the present core gives 5 and 6 bits a colour: back to the steps of the machine"""
+    """PicoDrive gives 5 and 6 bits a colour: back to the steps of the machine"""
     return np.rint(p * (15 if kind == "gg" else 3)).astype(int)
 
 
 def equal(p, q):
-    """the present core cuts the left column off when it is hidden"""
+    """PicoDrive cuts the left column off when it is hidden"""
     if q.shape[1] == 248 and p.shape[1] == 256:
         p = p[:, 8:]
     return p.shape == q.shape and bool((p == q).all())
@@ -344,7 +344,7 @@ def total(flags):
 
 
 def name_them(s, kind, picture, flags):
-    """count the names without which the model would not be as the present core is"""
+    """count the names without which the model would not be as PicoDrive is"""
     for n in ODD[kind]:
         p, f = model(*s, kind, [o for o in ODD[kind] if o != n])
         if not equal(p, picture) or kind == "sms" and f != flags:
@@ -359,10 +359,10 @@ def pictures(name, kind, scenes, region=None):
         (m, flags), (m2, flags2) = model(*s, kind), model(*s, kind, ODD[kind])
         g.same(what + ", this core and the facts", equal(ours[i], m), True)
         g.same(what + ", status of this core and the facts", status[i], total(flags))
-        g.same(what + ", the present core", equal(m2, theirs[i]), True)
+        g.same(what + ", PicoDrive", equal(m2, theirs[i]), True)
         high = s[0][1] & 0x18
         if kind == "sms" and high in (0, 0x10):
-            g.same(what + ", status of the present core", status2[i], total(flags2))
+            g.same(what + ", status of PicoDrive", status2[i], total(flags2))
         elif status[i] != status2[i]:
             known("gear-flags" if kind == "gg" else "wide-table" if high == 0x18 else "low-sprites")
         if not equal(m, m2) or kind == "sms" and flags != flags2:
@@ -379,7 +379,7 @@ def old_modes(rng):
     v = np.zeros(0x4000, np.uint8)
     v[0x3f00] = 0xd0
     test = show([([0, 0xe0, 14, 0, 0, 0x7e, 7, 1 + i, 0, 0, 0xff], colours, v) for i in range(15)], "sms")[1][0]
-    number = {tuple(p[90, 90]): i + 1 for i, p in enumerate(test)}	# the present core has 15 different ones in steps of the Master System
+    number = {tuple(p[90, 90]): i + 1 for i, p in enumerate(test)}	# PicoDrive has 15 different ones in steps of the Master System
     known("old-colours")
     scenes = []
     for m0, m1 in ((0, 0), (2, 0), (0, 8), (0, 16)):
@@ -390,7 +390,7 @@ def old_modes(rng):
             v[s:s + 128:4] = 2 * rng.integers(0, 128, 32)			# even: see "zoom"
             v[s:s + 128:4][v[s:s + 128:4] == 0xd0] = 0xd2
             if k == 1:
-                v[s + 3:s + 128:4] &= 0x7f		# the present core draws no large sprite that is more than half behind the left edge
+                v[s + 3:s + 128:4] &= 0x7f		# PicoDrive draws no large sprite that is more than half behind the left edge
             scenes.append((r, colours, v))
     # this core as colours of the machine, by the formula in part 9 of the facts
     fixed = {}
@@ -475,7 +475,7 @@ def raster(rng):
     at = [(0x4000, bytes(r)), (0x4010, bytes(c)), (0x8000, bytes(v))] + [(0x4100 + 8 * i, bytes(d)) for i, d in enumerate(data)]
     a, b = both(program_z80(RASTER.replace("NUMBER", str(len(data))), "sms", 0x20000, at), len(data) + 14, "sms")
     # the picture in which the program came to its end is the one of the last case; how many there were after it is found by the first case
-    for name, x in (("this core", a), ("the present core", b)):
+    for name, x in (("this core", a), ("PicoDrive", b)):
         want = []
         for reg, line, s in cases:
             p = np.where(np.arange(192)[:, None, None] < line, base, model(*s, "sms")[0])
@@ -630,7 +630,7 @@ def counters(rng):
         for r1, f in ((0xe0, 0xc1), (0xf0, 0xe1), (0xe8, 0xf1)):
             a, b = (x.ram for x in both(program_z80(COUNTERS.replace("R1", hex(r1)), kind), 60, kind))
             g.same("line counter where F comes (6.12)", set(a[0x100:0x120]), {f})
-            g.same("the present core", set(b[0x100:0x120]), {f})
+            g.same("PicoDrive", set(b[0x100:0x120]), {f})
             for i in range(700):
                 g.same("line counter (6.21)", a[0x200 + i], b[0x200 + i])
             a, b = (x.ram for x in both(program_z80(INTERRUPTS.replace("R1", hex(r1 & 0xbf)), kind, irq="note"), 100, kind))
@@ -648,7 +648,7 @@ def counters(rng):
         for n in range(1, 191):
             g.same("this core, flags read when line %d began (6.20, 8.11, 8.12)" % (n + 1), a[n + 1] & 0x60, want[n])
             if kind == "sms":
-                g.same("the present core, flags read when line %d began" % n, b[n] & 0x60, odd[n])
+                g.same("PicoDrive, flags read when line %d began" % n, b[n] & 0x60, odd[n])
         known("flags-early")
         if kind == "sms" and want != odd:
             name_them(s, kind, p, odd)
@@ -857,7 +857,7 @@ def access(rng):
             ops += bytes([3]) if k < 5 else bytes([4]) if k == 5 else bytes([1 + (k < 13), rng.integers(0, 256)])
         v = rng.integers(0, 256, 0x4000, dtype=np.uint8)
         a, b = both(program_z80(ACCESS, kind, 0x20000, [(0x4000, bytes(ops)), (0x7000, regs), (0x8000, bytes(v))]), 24, kind)
-        for name, x, shared in (("this core", a, False), ("the present core", b, kind == "gg")):
+        for name, x, shared in (("this core", a, False), ("PicoDrive", b, kind == "gg")):
             out, c, v2 = chip(ops, v, kind == "gg", shared)
             g.same("%s: bytes that were read (4.4, 4.13)" % name, x.ram[0x100:0x100 + len(out)].hex(), out.hex(), False)
             g.same("%s: the picture after it, from memory and colours (4.9, 4.10)" % name, equal(steps(x.pictures[-1], kind), model(regs, c, v2, kind)[0]), True)
@@ -896,7 +896,7 @@ go:	"""
 
 def boards():
     g = Group("boards")
-    # the present core takes the cartridge for another one if its first write there is a 0 or goes to FFFF
+    # PicoDrive takes the cartridge for another one if its first write there is a 0 or goes to FFFF
     sega = [(0xfffe, 1), (0xfffc, 0), (0xffff, 3), (0xffff, 31), (0xfffe, 5), (0xfffd, 4), (0xfffd, 0), (0xffff, 33), (0xdfff, 6), (0xdffe, 6), (0xfffe, 1),
             (0x8100, 0x44), (0xfffc, 8), (0x8100, 0x11), (0xbf00, 0x22), (0xfffc, 12), (0x8100, 0x33), (0xbf00, 0x55), (0xfffc, 8), (0xffff, 5), (0xfffc, 0)]
     masters = [(0x8000, 3), (0x8000, 7), (0x4000, 5), (0, 2), (0, 0), (0x8000, 12), (0xffff, 2), (0xfffe, 2)]

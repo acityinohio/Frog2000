@@ -1,34 +1,40 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 #
-# cores/genesis-new/build.sh: the new core for Genesis, Master System and Game Gear, for the console's processor (issue
-# 40).  It is not on the card: cores/build.sh does not call this script, only test/layout.sh and layout/train.sh do.
-# The core that is on the card is cores/picodrive.
+# cores/frog2000-genesis/build.sh: frog2000-genesis, our own core for Genesis, Master System and Game Gear, for the
+# console's processor.  Its id is "genesis": the program on the card is always called frog2000-ID.
 #
-# Contract (cores/common.sh): $OUT/cores/genesis-new.a, .info and .flags.  To try it in the player on a computer:
+# Contract (cores/common.sh): $OUT/cores/genesis.a, .info, .flags and .order: where each piece of the code and each block
+# of data lies in the finished program, so that they push each other out of the caches least (layout/).  player/build.sh
+# takes that file when it lies beside the archive; without it the program does not link.  Then links the benchmark
+# program frogbench-genesis-frog2000, unless NOBENCH=1.
 #
-#   PLAYER_OUT=DIR PLAYER_QEMU_ONLY=1 sh player/build.sh picodrive build/out/cores/genesis-new.a
+# VARIANT=NAME: genesis-NAME.a, and frogbench-genesis-NAME.  BASELINE=1: genesis-base.a, for scripts that ask every core
+# for one; it is the same core, there is no original.  DEFS="-D..." adds defines, PLACES=FILE takes another list than
+# layout/places.txt.  Each part has a fast version, which is built, and a simple one in C, the yardstick.  CPU=c: the
+# 68000 of m68k.h instead of cpu_mips.py and cpu_mips.h.  Z80=c: the Z80 of z80.h instead of z80_mips.py and z80_mips.h,
+# and in the small machines of z80_small.py and z80_small.h.  PICTURE=c: picture.c and picture4.c instead of painter.c
+# and painter4.c.  SOUND=c: fm.c, psg.c and sound.c instead of sound_fast.c.  Pictures, sound and states are the same in
+# each mixture.  Only with all four fast ones there is an order, and only they may take the place of the card's core: the
+# others need a VARIANT.  The simple version, as the tests of the benchmark want it:
 #
-# DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the
-# yardstick, and a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h; in
-# the small machines z80_small.py, z80_small.h), PICTURE=fast painter.c for picture.c and painter4.c for picture4.c,
-# SOUND=fast sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
-#
-# With all four fast parts it also writes $OUT/cores/genesis-new.order: where each piece of the code and each block of
-# data lies in the finished program, so that they push each other out of the caches least (layout/).  player/build.sh
-# takes that file by itself; without it the program does not link.  PLACES=FILE: another list than layout/places.txt.
+#   VARIANT=ref1 CPU=c Z80=c PICTURE=c SOUND=c NOBENCH=1 sh cores/frog2000-genesis/build.sh
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
-NAME=${NAME:-genesis-new}
+if [ "${BASELINE:-0}" = 1 ]; then NAME=genesis-base BENCH=genesis-base
+elif [ -n "${VARIANT:-}" ]; then NAME=genesis-$VARIANT BENCH=$NAME
+else NAME=genesis BENCH=genesis-frog2000; fi
+CPU=${CPU:-asm} Z80=${Z80:-asm} PICTURE=${PICTURE:-fast} SOUND=${SOUND:-fast}
+ORDER=; [ "$CPU$Z80$PICTURE$SOUND" != asmasmfastfast ] || ORDER=1
+[ "$ORDER" ] || [ "$NAME" != genesis ] ||
+	{ echo "CPU=c, Z80=c, PICTURE=c and SOUND=c need VARIANT=NAME: this is the core of the card"; exit 1; }
 [ -f "$LRINC/libretro.h" ] || clone libretro-common https://github.com/libretro/libretro-common.git \
 	9e2af2c23ff2595f096e2f591ea49a9bcb65401d
 T=$(mktemp -d "$TREES/$NAME.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-CPU=${CPU:-c} Z80=${Z80:-c} PICTURE=${PICTURE:-c} SOUND=${SOUND:-c}
 files="cart libretro machine pads sms vdp vdp4"
 defs=${DEFS:-}
-ORDER=; [ "$CPU$Z80$PICTURE$SOUND" != asmasmfastfast ] || ORDER=1
 export X PLACES="${PLACES:-$HERE/layout/places.txt}"
 asm() { # shellcheck disable=SC2046
 	"${X}gcc" $(core_flags O2) -c "$1" -o "$T/$(basename "$1" .S)_S.o"; }
@@ -76,9 +82,12 @@ else
 fi
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")
-# 1000 and up: a state of the core on the card is never taken for one of this core
-printf 'core=genesis-new abi=%s rate=53267 opt=-O2 patches=none cpu=%s z80=%s picture=%s sound=%s defs=%s\n' "$((1000 + ABI))" "$CPU" "$Z80" "$PICTURE" "$SOUND" \
+# 1000 and up: a state of PicoDrive, the core before this one, is never taken for one of this core
+printf 'core=genesis abi=%s rate=53267 opt=-O2 patches=none cpu=%s z80=%s picture=%s sound=%s defs=%s\n' "$((1000 + ABI))" "$CPU" "$Z80" "$PICTURE" "$SOUND" \
 	"$(echo "${DEFS:-}" | tr ' ' ',')" \
 	> "$OUT/cores/$NAME.info"
 printf '%s\n' "$F" > "$OUT/cores/$NAME.flags"
 echo "$NAME: $(stat -c %s "$OUT/cores/$NAME.a") bytes; $(cat "$OUT/cores/$NAME.info")"
+
+[ "${NOBENCH:-0}" = 1 ] && exit 0
+flock "$OUT/cores/.genesis-link.lock" "$FROG2000/bench/link-frogbench.sh" "$NAME" "$BENCH"

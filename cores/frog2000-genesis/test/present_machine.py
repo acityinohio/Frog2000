@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present_machine.py: the bus, the Z80 beside the 68000, interrupts, exceptions and pads, in this core and in the present one.
+"""present_machine.py: the bus, the Z80 beside the 68000, interrupts, exceptions and pads, in this core and in PicoDrive.
 
   PRESENT=... WORK=... python3 present_machine.py [WORD]      see present.py; half a minute.  WORD: only groups with it in their name
 
@@ -9,9 +9,9 @@ beside the other, what is read at many addresses, when an interrupt comes, what 
 find to the work memory, and that is compared.  One line for each group; it ends with "N compared, M different" and returns 1 if M is
 not 0.
 
-The present core is a black box and no judge.  KNOWN has the differences that were looked at: the fact that supports this core, or that
+PicoDrive is a black box and no judge.  KNOWN has the differences that were looked at: the fact that supports this core, or that
 nothing settles it.  Each is only good for the values that stand beside it, so that a new difference stands out.  Numbers of facts are
-those of ../facts/machine.md; "UM" is Motorola's manual of the 68000.  There the present core has one pad with three buttons, so
+those of ../facts/machine.md; "UM" is Motorola's manual of the 68000.  There PicoDrive has one pad with three buttons, so
 the second pad and the steps of the other three buttons are not compared: ../test/machine.c checks them by the facts.
 
 Needs z80asm and what present.py needs.
@@ -23,10 +23,10 @@ import tempfile
 import present
 
 KNOWN = {
-    "steal": "each way of the Z80 over the bus of the 68000 costs the 68000 11 clocks (3.16), the present core takes 8",
+    "steal": "each way of the Z80 over the bus of the 68000 costs the 68000 11 clocks (3.16), PicoDrive takes 8",
     "PSG way": "7F00-7FFF is on the bus of the 68000, too, and costs the Z80 3.3 clocks (3.16, 3.19)",
-    "DMA": "the Z80 waits at the window and at the PSG while a DMA has the bus (3.8, 3.17, 3.19), in the present core it runs on",
-    "waits": "the present core lets the 68000 wait about a clock at the Z80's side (O17: nobody measured it)",
+    "DMA": "the Z80 waits at the window and at the PSG while a DMA has the bus (3.8, 3.17, 3.19), in PicoDrive it runs on",
+    "waits": "PicoDrive lets the 68000 wait about a clock at the Z80's side (O17: nobody measured it)",
     "line held": "the interrupt line of the Z80 is on for a line, 228 clocks (4.12, 4.22): six times 38",
     "open bus": "nobody answers, or only with some bits: the word that the 68000 fetched last (2.11, 2.12, 4.17), as far as is known",
     "power on": "registers of the ports at power on: no source (O15)",
@@ -36,11 +36,11 @@ KNOWN = {
     "serial": "bits 2-0 of the serial register are its state, not what was written (6.9)",
     "read only": "nothing to read there: no source, FF here",
     "itself": "the Z80 at its own side through its window: a console stands (3.21)",
-    "odd": "a word at an odd address is an address error, with seven words on the stack (UM 6.3.9); the present core has it only for "
+    "odd": "a word at an odd address is an address error, with seven words on the stack (UM 6.3.9); PicoDrive has it only for "
            "jumps, and writes other words",
-    "trace": "an exception behind each instruction, with TRAP first the trap, then the trace (UM 6.3.8); the present core leaves some out",
+    "trace": "an exception behind each instruction, with TRAP first the trap, then the trace (UM 6.3.8); PicoDrive leaves some out",
     "free timer": "the first time of timer B is shorter by chance: its divider of 16 runs on (fm.md)",
-    "poll": "one look more or less at a flag: the present core lets the 68000 wait at the FM chip (O17)",
+    "poll": "one look more or less at a flag: PicoDrive lets the 68000 wait at the FM chip (O17)",
 }
 
 
@@ -61,7 +61,7 @@ class Group:
             self.why[known] = self.why.get(known, 0) + 1
             return
         self.bad += 1
-        print("  %s, %s: this core %s, the present one %s%s" % (self.name, what, ours, theirs, known and " (not as in KNOWN: %s)" % known or ""))
+        print("  %s, %s: this core %s, PicoDrive %s%s" % (self.name, what, ours, theirs, known and " (not as in KNOWN: %s)" % known or ""))
 
     def end(self):
         why = ", ".join("%s %d" % (k, self.why[k]) for k in sorted(self.why))
@@ -223,7 +223,7 @@ def of_the_68000():
 # ---------------------------------------------------------------- what is read
 
 def by_the_68000():
-    """each case leaves a word in d0.  as_known: what this core gives; None: any other than the present core"""
+    """each case leaves a word in d0.  as_known: what this core gives; None: any other than PicoDrive"""
     group = Group("what the 68000 reads")
     cases = [("word %x" % a, "move.w 0x%x, %%d0" % a, k) for a, k in [
         (0xa10000, None), (0xa10002, "power on"), (0xa10004, "power on"), (0xa10006, "power on"), (0xa10008, None), (0xa1000a, None),

@@ -12,7 +12,7 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 . "$HERE/../common.sh"
 export HERE T LIVES FROG2000
 cat > "$T/one.sh" <<'X'
-name=$1 file=$2 change=$3 d=$T/tree/$1/cores/genesis-new
+name=$1 file=$2 change=$3 d=$T/tree/$1/cores/frog2000-genesis
 mkdir -p "$d"; cp -r "$HERE"/*.c "$HERE"/*.h "$HERE"/*.py "$HERE"/*.S "$HERE/build.sh" "$HERE/layout" "$HERE/test" "$d"
 cp -r "$HERE/../common.sh" "$HERE/../frog2000-snes" "$d/.."
 sed -i "$change" "$d/$file"

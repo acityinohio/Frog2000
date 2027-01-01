@@ -38,7 +38,7 @@ def sections(map_, nm, elf):
             steps[f"{o[o.index('(') + 1:o.index('.o)')]}:{m[1]}"] = max(1, int(m[2]) // 16)
     text = open(map_).read()
     text = text[text.index("Linker script and memory map"):]
-    code, data, small, where = [], [], [], r"\s+0x(\w+)\s+0x(\w+)\s+\S*?genesis-new\S*\.a\((\w+)\.o\)$"
+    code, data, small, where = [], [], [], r"\s+0x(\w+)\s+0x(\w+)\s+\S*?/genesis\S*\.a\((\w+)\.o\)$"
     for m in re.finditer(r"^ (\.text\S*)" + where, text, re.M):
         if int(m[3], 16) and m[1].removeprefix(".text.") not in BLOCKS:
             code.append((int(m[2], 16), int(m[3], 16), m[4] + ":" + m[1], 1, MANY))

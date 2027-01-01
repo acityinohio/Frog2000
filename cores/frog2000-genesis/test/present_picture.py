@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""present_picture.py [SCENES [SEED]]: compares what picture.c draws with the present core, dot for dot.
+"""present_picture.py [SCENES [SEED]]: compares what picture.c draws with PicoDrive, dot for dot.
 
 Cartridges of our own show scenes made by chance: all registers of the picture, 64 KB of VRAM, 64 colours, 40 words of scroll.  Each stays for
 some pictures, and the last one of them is compared.  SCENES (12) is their number for each group.  In the groups "lines ..." the line interrupt
 changes something behind each line.  What it takes for this is in present.py.  Returns 1 if there is a difference that nobody has explained.
 
-The present core is no judge: facts/vdp.md is.  These differences are known, each with the fact (a number of facts/vdp.md) that we go by.  Their dots
+PicoDrive is no judge: facts/vdp.md is.  These differences are known, each with the fact (a number of facts/vdp.md) that we go by.  Their dots
 are counted apart, and only where the reason can reach:
   column -1          the dots left of the first pair of cells, if the vertical scroll goes by 2 cells: 8.14, measured on one kind of console
-  left column        register 0 bit 5 blanks 8 dots (11.9); the present core does nothing
-  shade over sprite  a sprite dot that shades hides the sprites behind it, and the planes are seen (10.10, 11.6); the present core shades the
+  left column        register 0 bit 5 blanks 8 dots (11.9); PicoDrive does nothing
+  shade over sprite  a sprite dot that shades hides the sprites behind it, and the planes are seen (10.10, 11.6); PicoDrive shades the
                      next sprite
   X = 0 first        whether X = 0 hides at the start of a line: if all cells of the line before were used, and the last had another X (10.19);
-                     the present core asks whether there were too many
-  display switched   the present core switches the display one line earlier than the line interrupt can, sprites are seen in the first line after it
+                     PicoDrive asks whether there were too many
+  display switched   PicoDrive switches the display one line earlier than the line interrupt can, sprites are seen in the first line after it
                      (10.21 says no), and the left cell stays blank below for a while
   forbidden size     planes with size bits 1 0 (8.16, open): 32 cells here; there bits 1-0 show the first row of cells again and again
   black or white     where a sprite highlights backdrop colour 32 or 48 in the shadow, it shows black or white, whatever the colour is (11.6)
   cut cell, shadow   where the first cell of plane A is cut, by the edge or by a window beside it, it may forget the priority bit behind transparent
                      dots (11.6), or show it in the window
-Not compared, because the present core goes its own way there and the facts are clear.  In interlace mode 2 (12.2 to 12.6): the odd field (it always
+Not compared, because PicoDrive goes its own way there and the facts are clear.  In interlace mode 2 (12.2 to 12.6): the odd field (it always
 shows the even one), window, scroll by 2 cells, sprites upside down (10.12), a sprite of priority 0 before one of priority 1 (10.10) and before empty
 planes in the shadow (11.6), and one that the limit of the line cuts (10.17).  Changes of S/TE between lines with shading sprites, and a display that
 is off for a moment within a line.  The flags of the sprites in the status: it has C always set and SOVR never.
 
-Written from: facts/vdp.md; what the present core does was seen from outside.  No source of an emulator was read for it.
+Written from: facts/vdp.md; what PicoDrive does was seen from outside.  No source of an emulator was read for it.
 """
 import struct
 import sys
@@ -473,7 +473,7 @@ def ramp_scene():
 
 
 def learn(codes, picture):
-    """which of our 15 steps each value of the present core stands for.  It has two for step 7: the brightest shadow is a bit brighter there than the
+    """which of our 15 steps each value of PicoDrive stands for.  It has two for step 7: the brightest shadow is a bit brighter there than the
     darkest highlight; on the console both are the same level (11.7)"""
     ramp = np.full((3, 64), 99)
     for i in range(3):
