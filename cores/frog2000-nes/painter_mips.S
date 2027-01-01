@@ -423,17 +423,17 @@ here2:
 	lui	X, 0x3333
 	ori	X, X, 0x3333
 	addiu	D, $29, 16
+	move	DOWN, $29
 2:	lw	W, 0(TILE)
 	addiu	TILE, TILE, 4
-	addiu	$29, $29, 4
+	addiu	DOWN, DOWN, 4
 	srl	T, W, 2
 	and	T, T, X
 	and	W, W, X
 	sll	W, W, 2
 	or	W, W, T
-	bne	$29, D, 2b
-	 sw	W, -4($29)
-	addiu	$29, $29, -16
+	bne	DOWN, D, 2b
+	 sw	W, -4(DOWN)
 	move	TILE, $29
 	srl	T, KEEP, 2
 	and	T, T, X
