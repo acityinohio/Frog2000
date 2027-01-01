@@ -54,11 +54,12 @@ if [ "${PART:-lines}" = lines ]; then
 fi
 if [ "${PART:-mips}" = mips ]; then
 	. "$HERE/../common.sh"
+	HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
 	QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 	if [ -x "$QEMU" ]; then
 		# shellcheck disable=SC2046,SC2086
 		{ build mips "${X}gcc" $(core_flags O2)
-		"${X}gcc" $(core_flags O2) $F $turns -DFAST_PICTURE -DPAINTER_ASM -static -no-pie -o "$T/mips" "$T"/mips.*.o \
+		"${X}gcc" $(core_flags O2) $F $turns -DFAST_PICTURE -DPAINTER_ASM $HIGH -o "$T/mips" "$T"/mips.*.o \
 			"$SRC/painter4.c" "$SRC/painter4_mips.S"; }
 		each "the console's processor" $(((N + 4) / 5)) setarch -R "$QEMU" -cpu 24Kc "$T/mips"
 	else echo "the painter of the small machines on the console's processor: skipped, no qemu ($QEMU)"; fi

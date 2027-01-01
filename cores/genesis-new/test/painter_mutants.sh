@@ -10,9 +10,10 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); ONLY=${1:-}; STORIES=${2:-20000}
 . "$HERE/../common.sh"
+HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}; CC=${CC:-gcc}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-MIPS="${X}gcc $(core_flags O2)"; export HERE T STORIES QEMU CC MIPS
+MIPS="${X}gcc $(core_flags O2)"; export HERE T STORIES QEMU CC MIPS HIGH
 cat > "$T/one.sh" <<'Y'
 name=$1 file=$2 change=$3 d=$T/$1
 mkdir -p "$d/test"; cp "$HERE"/*.c "$HERE"/*.h "$HERE"/*.S "$d"; cp "$HERE/test/painter.c" "$d/test"
@@ -21,7 +22,7 @@ if cmp -s "$d/$file" "$HERE/$file"; then echo "$name: THE MISTAKE WAS NOT MADE";
 F="-std=gnu11 -w -DFAST_PICTURE -DTURNS=200 -I$d"
 case $file in
 *.S)	if [ ! -x "$QEMU" ]; then echo "$name: skipped, no qemu"; exit; fi
-	$MIPS $F -DPAINTER_ASM -static -no-pie -o "$d/t" "$d/test/painter.c" "$d/painter.c" "$d/$file" 2> "$d/log" ||
+	$MIPS $F -DPAINTER_ASM $HIGH -o "$d/t" "$d/test/painter.c" "$d/painter.c" "$d/$file" 2> "$d/log" ||
 		{ echo "$name: DOES NOT BUILD"; exit; }
 	run="setarch -R $QEMU -cpu 24Kc $d/t $((STORIES / 10))" ;;
 *)	$CC $F -O1 -o "$d/t" "$d/test/painter.c" "$d/painter.c" 2> "$d/log" || { echo "$name: DOES NOT BUILD"; exit; }

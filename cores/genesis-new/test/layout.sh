@@ -12,6 +12,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 . "$HERE/../common.sh"
+HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
 FAST="CPU=asm Z80=asm PICTURE=fast SOUND=fast" bad=0
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 build_lrc; L=$OUT/cores/lrc.a
@@ -21,10 +22,10 @@ link() { # OUT ARCHIVE fixed|anywhere [ORDER]
 	o=${4:+-Wl,--section-ordering-file=$4} w="-Wl,--gc-sections,--wrap=time,--wrap=gettimeofday,--wrap=clock_gettime"
 	case $3 in
 	# shellcheck disable=SC2086
-	fixed) "${X}gcc" -static -no-pie $w $o -o "$1" "$T"/run/*.o "$2" "$L" -lm ;;
+	fixed) "${X}gcc" $HIGH $w $o -o "$1" "$T"/run/*.o "$2" "$L" -lm ;;
 	# qemu does not tell such a program where it lies: so it gets an address at which it then lies
 	# shellcheck disable=SC2086
-	*) "${X}gcc" -nostartfiles -static -Wl,-pie,--no-dynamic-linker,-z,text,-Ttext-segment=0x10000000 $w $o -o "$1" \
+	*) "${X}gcc" -nostartfiles -static -Wl,-pie,--no-dynamic-linker,-z,text,-Ttext-segment=0x82000000 $w $o -o "$1" \
 		"$S/rcrt1.o" "$S/crti.o" "$(crt crtbeginS.o)" "$T"/run/*.o "$2" "$L" -lm "$(crt crtendS.o)" "$S/crtn.o" ;;
 	esac
 }
@@ -50,10 +51,10 @@ for f in "$T"/kept/*.1.s; do python3 "$HERE/test/same_code.py" "$f" "${f%.1.s}.2
 [ -f "$T/kept/machine.o.1.s" ] || { echo "WRONG: nothing to compare"; bad=1; }
 odd() { # LAYOUT OPTIMIZATION: layout_odd.c, as it is ($T/plain) and with the scripts in LAYOUT ($T/odd)
 	# shellcheck disable=SC2046
-	"${X}gcc" -static $(core_flags O2) "-$2" -w "$HERE/test/layout_odd.c" -o "$T/plain"
+	"${X}gcc" $HIGH $(core_flags O2) "-$2" -w "$HERE/test/layout_odd.c" -o "$T/plain"
 	# shellcheck disable=SC2046
 	X="$X" KEEP="$T/kept" sh "$1/cc.sh" "$T/odd.o" "$HERE/test/layout_odd.c" $(core_flags O2) "-$2" -w 2> "$T/odd.log" &&
-		"${X}gcc" -static "$T/odd.o" -o "$T/odd" 2>> "$T/odd.log" &&
+		"${X}gcc" $HIGH "$T/odd.o" -o "$T/odd" 2>> "$T/odd.log" &&
 		python3 "$HERE/test/same_code.py" "$T/kept/odd.o.1.s" "$T/kept/odd.o.2.s"
 }
 for o in O2 O1 Os O3; do

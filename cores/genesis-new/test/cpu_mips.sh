@@ -14,6 +14,7 @@
 set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 . "$HERE/../common.sh"
+HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 F="-O2 -EL -march=mips32 -msoft-float -mno-abicalls -G0 -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function"
@@ -38,7 +39,7 @@ fast() {	# DIR D OUT: the fast 68000 of DIR in the machine, with the objects of 
 	one "$2/cpu_mips.o" "$2/cpu_mips.S"
 	one "$2/machine.o" -DCPU_ASM -I"$2" "$1/test/cpu_mips.c"
 	for f in $OTHERS; do [ -f "$2/$f.o" ] || cp "$T/fast/$f.o" "$2"; done
-	"${X}gcc" -static -o "$3" "$2"/*.o "$T/simple.o" -Wl,--defsym=s_md_rgb=md_rgb -lm 2> "$2/link" ||
+	"${X}gcc" $HIGH -o "$3" "$2"/*.o "$T/simple.o" -Wl,--defsym=s_md_rgb=md_rgb -lm 2> "$2/link" ||
 		{ cat "$2/link"; return 1; }
 }
 run() { nice "$QEMU" -cpu 24Kc "$@"; }

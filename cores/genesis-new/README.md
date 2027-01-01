@@ -138,6 +138,8 @@ The scenes for `train.sh` decide what the order is worth. A game that changes so
 
 - A number in a comment, as (10.21), is a fact in the sheet that the head of the file names. A change of behaviour needs a fact; if there is none, it is written down as open.
 - What nobody knows, and how it is done here, stands in the head of each file and at the end of each sheet.
+- On the console each address has its topmost bit, so no code may take that bit for a mark of its own. The tests that run on
+  the console's processor are linked there, too (`HIGH` in the scripts).
 - The present core is no judge. Where the two differ, the `present_*.py` scripts name the fact that speaks for this one.
 - The lists of SingleStepTests were made by programs, not measured at a chip. The manuals count more.
 - What the console has and this core does not: `facts/machine.md`, "What the core leaves out".

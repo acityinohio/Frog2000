@@ -285,6 +285,9 @@ begin painter_row
 	addu	t4, a1, t4
 	srl	t5, a3, 8
 	sll	t5, t5, 2
+	lui	t0, 0x8000			/* the topmost bit of every address here, which the places do not have */
+	and	t0, t0, ra
+	addu	t5, t5, t0
 	andi	a3, a3, 15
 	lui	t8, 0x1111
 	ori	t8, t8, 0x1111

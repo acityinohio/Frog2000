@@ -129,3 +129,4 @@ try s-columns-go-round-at-64 painter_mips.S '/^.macro next_cell/,/^.endm/s/and\t
 try s-turned-only-if-mirrored painter_mips.S 's/andi\tt2, t2, 0x1800/andi\tt2, t2, 0x800/'
 try s-second-32-cells-at-the-start painter_mips.S 's/addiu\ta0, a0, 32 \* 16/addiu\ta0, a0, 0/'
 try s-filled-cells-start-a-row-late painter_mips.S '/^begin painter_filled/,/^finish/s/sll\tt1, t0, 4\t/addiu\tt1, t0, 0\n\tsll\tt1, t1, 5\t/'
+try s-addresses-without-the-topmost-bit painter_mips.S 's/^\taddu\tt5, t5, t0$//'

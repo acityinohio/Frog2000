@@ -982,7 +982,8 @@ typedef struct {
 	uintptr_t from;			/* its pattern, and SPECIAL if it has holes to leave out; or ONE_COLOUR */
 	uintptr_t two;			/* its table, or two dots of its colour */
 } place_t;
-#define SPECIAL (~(~(uintptr_t)0 >> 1))	/* the topmost bit: no address has it */
+#define SPECIAL (~(~(uintptr_t)0 >> 1))	/* the topmost bit */
+#define WITHOUT(a) ((uintptr_t)(a) & ~SPECIAL)	/* an address without it: on the console every address has it */
 #define ONE_COLOUR SPECIAL
 #define ROWS(first, n) ((first) << 8 | (n))
 
@@ -1019,7 +1020,8 @@ static void painter_row(uint16_t *to, const place_t *place, unsigned n, unsigned
 {
 	for (unsigned r = rows >> 8, end = r + (rows & 15); r < end; r++, to += WIDE)
 		for (unsigned i = 0; i < n; i++) {
-			const uint32_t *from = (const uint32_t *)(place[i].from & ~SPECIAL);
+			const uint32_t *from = place[i].from == ONE_COLOUR ? NULL : (const uint32_t *)
+				((place[i].from & ~SPECIAL) | ((uintptr_t)made & SPECIAL));
 			const uint32_t *two = (const uint32_t *)place[i].two;
 			uint32_t w;
 
@@ -1091,7 +1093,7 @@ static void make_places(place_t *to, const strip_t *s, unsigned a, unsigned b, u
 				to->from = ONE_COLOUR;
 				to->two = two[*rows & 255];
 			} else {
-				to->from = (uintptr_t)rows | ((int32_t)holes < 0 ? SPECIAL : 0);
+				to->from = WITHOUT(rows) | ((int32_t)holes < 0 ? SPECIAL : 0);
 				to->two = (uintptr_t)two;
 			}
 		}
@@ -1727,7 +1729,7 @@ static void draw_item(const item_t *t, unsigned y, unsigned end, unsigned w)
 			const unsigned k = x > -8 && x < width ? kind_of(id) & ~(unsigned)IN_USE : FILLED;
 
 			place[c].two = (uintptr_t)two;
-			place[c].from = k == FILLED ? 0 : (uintptr_t)rows_of(id) | (k & (FILLED | FULL) ? 0 : SPECIAL);
+			place[c].from = k == FILLED ? 0 : WITHOUT(rows_of(id)) | (k & (FILLED | FULL) ? 0 : SPECIAL);
 		}
 		put_places(dot(y, t->x), place, w, ROWS(row, rows));
 	}
@@ -1957,7 +1959,7 @@ static unsigned paint_columns(unsigned which, unsigned y, unsigned end, int left
 					place[c].from = ONE_COLOUR;
 					place[c].two = two[(k & 15) * 0x11];
 				} else {
-					place[c].from = (uintptr_t)rows_of(id) |
+					place[c].from = WITHOUT(rows_of(id)) |
 							(k & FULL || these == ALL_CELLS ? 0 : SPECIAL);
 					place[c].two = (uintptr_t)two;
 				}

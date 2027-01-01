@@ -11,6 +11,7 @@ set -eu
 HERE=$(cd "$(dirname "$0")/.." && pwd); SRC=${NEWCORE:-$HERE}
 T=${OUT:-$HERE/../../build/genesis-new}/sound-fast; mkdir -p "$T"	# common.sh has its own OUT
 . "$HERE/../common.sh"
+HIGH="-static -no-pie -Wl,-Ttext-segment=0x81000000"	# as on the console, where each address has its topmost bit
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 N=${1:-1000} n=${JOBS:-$(nproc)} bad=0
 F="-std=gnu11 -Wall -Wextra ${WERROR--Werror} -Wno-unused-function -I$SRC"
@@ -40,7 +41,7 @@ fi
 if [ "${PART:-mips}" = mips ]; then
 	if [ -x "$QEMU" ]; then
 		# shellcheck disable=SC2046
-		build mips "-DSOUND_ASM $SRC/sound_mips.S" "${X}gcc" $(core_flags O2) -static -no-pie
+		build mips "-DSOUND_ASM $SRC/sound_mips.S" "${X}gcc" $(core_flags O2) $HIGH
 		each "the console's processor" setarch -R "$QEMU" -cpu 24Kc "$T/mips"
 	else echo "the fast sound side on the console's processor: skipped, no qemu ($QEMU)"; fi
 fi
