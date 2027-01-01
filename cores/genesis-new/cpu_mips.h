@@ -163,7 +163,7 @@ static uint32_t cpu_stop(cpu_mips_t *p, const md_t *m)
 	/* lines that genesis_lines() has to see */
 	p->bank = m->z80_bank;
 	p->near = (uint32_t)near_window();
-	if ((p->near || !md_past(next, m->bus_end) || p->net < MCLK_LINE / 2) && !md_past(next, stop))
+	if ((p->near || !md_past(next, m->bus_end) || (int32_t)p->net < MCLK_LINE / 2) && !md_past(next, stop))
 		stop = next;
 	return CPU_STOP(stop);
 }
