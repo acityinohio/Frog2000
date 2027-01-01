@@ -12,6 +12,10 @@
 # and a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h; in the small
 # machines z80_small.py, z80_small.h), PICTURE=fast painter.c for picture.c and painter4.c for picture4.c, SOUND=fast
 # sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
+#
+# With all four fast parts it also writes $OUT/cores/genesis-new.order: where each piece of the code and each block of
+# data lies in the finished program, so that they push each other out of the caches least (layout/).  player/build.sh
+# takes that file by itself; without it the program does not link.  PLACES=FILE: another list than layout/places.txt.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -23,16 +27,21 @@ trap 'rm -rf "$T"' EXIT
 CPU=${CPU:-c} Z80=${Z80:-c} PICTURE=${PICTURE:-c} SOUND=${SOUND:-c}
 files="cart libretro machine pads sms vdp vdp4"
 defs=${DEFS:-}
+ORDER=; [ "$CPU$Z80$PICTURE$SOUND" != asmasmfastfast ] || ORDER=1
+export X PLACES="${PLACES:-$HERE/layout/places.txt}"
 asm() { # shellcheck disable=SC2046
 	"${X}gcc" $(core_flags O2) -c "$1" -o "$T/$(basename "$1" .S)_S.o"; }
+made() { # shellcheck disable=SC2046
+	if [ "$ORDER" ]; then sh "$HERE/layout/cc.sh" "$T/$(basename "$1" .S)_S.o" "$1" $(core_flags O2)
+	else asm "$1"; fi; }
 case $CPU in
-asm) defs="$defs -DCPU_ASM"; python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"; asm "$T/cpu_mips.S" ;;
+asm) defs="$defs -DCPU_ASM"; python3 "$HERE/cpu_mips.py" "$T/cpu_mips_regs.h" > "$T/cpu_mips.S"; made "$T/cpu_mips.S" ;;
 c) ;;
 *) echo "CPU=$CPU: asm or c"; exit 1 ;;
 esac
 case $Z80 in
-asm) defs="$defs -DZ80_ASM"; python3 "$HERE/z80_mips.py" "$T/z80_mips_regs.h" > "$T/z80_mips.S"; asm "$T/z80_mips.S"
-	python3 "$HERE/z80_small.py" "$T/z80_small_regs.h" > "$T/z80_small.S"; asm "$T/z80_small.S" ;;
+asm) defs="$defs -DZ80_ASM"
+	for f in z80_mips z80_small; do python3 "$HERE/$f.py" "$T/${f}_regs.h" > "$T/$f.S"; made "$T/$f.S"; done ;;
 c) ;;
 *) echo "Z80=$Z80: asm or c"; exit 1 ;;
 esac
@@ -47,14 +56,23 @@ fast) defs="$defs -DFAST_SOUND -DSOUND_ASM"; files="$files sound_fast"; asm "$HE
 c) files="$files fm psg sound" ;;
 *) echo "SOUND=$SOUND: fast or c"; exit 1 ;;
 esac
-F="$(core_flags O2) $defs"
+F="$(core_flags O2) $defs${ORDER:+ -DPLACED}"
 for f in $files; do
+	set -- -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC"
 	# shellcheck disable=SC2086
-	"${X}gcc" $F -std=gnu11 -Wall -Wextra -Werror -Wno-unused-function -I"$HERE" -I"$T" -I"$LRINC" -c "$HERE/$f.c" -o "$T/$f.o"
+	if [ "$ORDER" ]; then sh "$HERE/layout/cc.sh" "$T/$f.o" "$HERE/$f.c" $F "$@"
+	else "${X}gcc" $F "$@" -c "$HERE/$f.c" -o "$T/$f.o"; fi
 done
 # the console's processor does "ins" and "ext" wrong at times (docs/hardware.md, "Processor")
 python3 "$HERE/../frog2000-snes/check_ins.py" "$T"/*.o || { echo "these can go wrong on the console"; exit 1; }
 "${X}ar" rcs "$T/core.a" "$T"/*.o
+if [ "$ORDER" ]; then
+	python3 "$HERE/layout/shared.py" order.py "$PLACES" "${X}readelf" "$T"/*.o > "$T/order"
+	python3 "$HERE/layout/data.py" "$PLACES" "${X}readelf" "$T"/*.o >> "$T/order"
+	mv -f "$T/order" "$OUT/cores/$NAME.order"
+else
+	rm -f "$OUT/cores/$NAME.order"
+fi
 mv -f "$T/core.a" "$OUT/cores/$NAME.a"
 ABI=$(sed -n 's/^#define STATE_VERSION \([0-9]*\)u.*/\1/p' "$HERE/libretro.c")
 # 1000 and up: a state of the core on the card is never taken for one of this core

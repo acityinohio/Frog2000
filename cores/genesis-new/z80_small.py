@@ -63,6 +63,7 @@ def settle():
         OFF.update(group)
     OFF['PB'] = 'PB'
     z.SAVES = 16 + 4 * len(STACK)
+    z.SAVED = [*z.SAVED, '$28']         # MP: the functions in C count on it, see layout/near.py
     z.FRAME = (z.SAVES + 4 * len(z.SAVED) + 7) & ~7
     z.JUMP_PAD = 7
     z.counts = 'z80_small_counts'

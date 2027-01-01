@@ -215,10 +215,15 @@ static struct {
 
 static void render(unsigned n);
 
-/* The functions that others call while the picture runs lie side by side, are small and begin with a line of the
- * cache: often they are no longer in there when they are called again */
+/* The functions that others call while the picture runs are small, lie side by side and begin with a line of the
+ * cache: often they are no longer in there when they are called again.  layout/ knows better places for them. */
+#ifdef PLACED
+#define FRONT
+#define BEHIND __attribute__((noinline))
+#else
 #define FRONT __attribute__((section(".text.sound_front"), aligned(16)))
 #define BEHIND __attribute__((section(".text.sound_front"), aligned(16), noinline))
+#endif
 
 /* a timer that has run over at clock at: the next time that it does so is behind clock now */
 static inline uint32_t again(uint32_t at, uint32_t turn, uint32_t now)

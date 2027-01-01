@@ -16,6 +16,7 @@ This is the simple version in plain C. It is meant to be right and easy to read,
 | `libretro.c` | how the player starts a game, runs a picture, saves and loads |
 | `run.c` | runs a game file on a computer: trace, sums of the memories, sound, pictures, states |
 | `build.sh` | builds the archive for the console's processor, `build/out/cores/genesis-new.a`. Nothing calls it yet |
+| `layout/` | where the code and the data lie in memory, see "The order in memory" |
 | `facts/` | what the documents say, each fact with a number, its source and how sure it is; each sheet ends with what is open |
 | `test/` | a test for each part, mistakes that it must find (`*_mutants.txt`), and the comparison with the present core (`present*`) |
 
@@ -34,6 +35,22 @@ Each one stands beside the simple version and is chosen with a word for `build.s
 | `Z80=asm` | `z80.h` | Genesis: `z80_mips.py`, `z80_mips.h`; small machines: `z80_small.py`, `z80_small.h` | `test/z80_mips.sh`, `test/z80_small.sh` |
 | `PICTURE=fast` | `picture.c`, `picture4.c` | `painter.c`, `painter_mips.S`; `painter4.c`, `painter4_mips.S` | `test/painter.sh`, `test/vdp_painter.sh`; `test/painter4.sh` |
 | `SOUND=fast` | `fm.c`, `psg.c`, `sound.c` | `sound_fast.c`, `sound_mips.S` | `test/sound_fast.sh` |
+
+## The order in memory
+
+The console's two caches have 16 KiB each, and a picture needs several times that. How often pieces of code push each other out depends only on where they lie, modulo 8 KiB. So with all four fast parts `build.sh` cuts the functions into pieces and writes `genesis-new.order`, which tells the linker where each one goes; `player/build.sh` takes that file by itself. Not one value changes. Most of the work is done by `cores/frog2000-snes/layout/` (its README, "The order in memory"); `layout/` here has what is different:
+
+| File | What it does |
+|---|---|
+| `places.txt` | the places, made by `train.sh`. A piece that is not in it fills a gap: after a change of the code it is still right, only slower |
+| `train.sh` | looks for better places with a list of scenes: one command, see the top of the file |
+| `shared.py` | runs a script of `frog2000-snes/layout` with the names of this core |
+| `cc.sh`, `block.py` | compile a file; put the pieces of the processors in assembly where `places.txt` wants them |
+| `data.py` | the same for tables, buffers and variables |
+| `trace.c`, `pack.py` | for `train.sh`: what ran, and which pieces are needed together and so share a line of the cache |
+| `placed.py` | looks whether a finished program has everything at its place |
+
+A new file in C needs nothing. One in assembly has to leave `$28` as it finds it (the build says so if it does not), a new processor in assembly gets its name in `BLOCKS` of `block.py`, and a small variable that several files share gets its name in `ELSEWHERE` of `shared.py`. `test/layout.sh` is the test.
 
 ## Rules
 
