@@ -60,6 +60,10 @@ enum { BANK_SETS = 64, COLOUR_SETS = 32 };
 extern banks_t lines_banks[BANK_SETS];
 extern colours_t lines_colours[COLOUR_SETS];
 
+/* lines.c sets it to 1 when a byte changes that a map can show: nes.vram, exram of the MMC5, and chr_ram where a board uses it as a
+ * map.  painter_draw() sets it to 0.  (Other addresses in map[] need nothing: the painter sees them) */
+extern uint8_t lines_maps_written;
+
 /* ---------------------------------------------------------------- painter.c */
 
 /* Draws all runs into nes_picture, background and sprites of these lines (sprites from nes.ppu.oam, the first eight of a line),
