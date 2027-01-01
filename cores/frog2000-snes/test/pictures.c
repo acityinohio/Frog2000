@@ -1148,6 +1148,48 @@ static unsigned a_mosaic_and_offsets(void)
 	at_port = 0x33;
 	return wrong;
 }
+/* A mosaic over tiles without holes, on one screen or on both.  On the left the first layer hides the second one, which has the other priority there,
+ * or a window hides both: then a block can begin in a column that is not seen, two before the first one that is */
+static unsigned a_mosaic_of_full_tiles(void)
+{
+	unsigned wrong = 0;
+
+	poke(0x00, 15);
+	poke(0x05, 1);
+	poke(0x07, 0x40);
+	poke(0x08, 0x44);
+	poke(0x0b, 0x11);
+	poke(0x2c, 3);
+	poke(0x30, 2);
+	for (unsigned i = 0; i < 64; i++)
+		word(0x1000 + i, i < 16 ? 0 : i & 8 ? byte() | byte() << 8 : 0xffff);	/* the first two bits make a dot of each */
+	for (unsigned i = 0; i < 512; i++)
+		poke(0x22, byte());
+	for (unsigned i = 0; i < 64; i++) {
+		unsigned left = byte() & 31, size = i & 32 ? 8 + (byte() & 7) : byte() & 15, front = byte() << 5 & 0x2000, by = byte() & (i & 32 ? 1 : 7);
+
+		for (unsigned k = 0; k < 0x400; k++) {
+			unsigned is_left = (k & 31) <= left;
+
+			word(0x4000 + k, (is_left ? 1 + k % 3 : 0) | front);
+			word(0x4400 + k, (1 + (k * 7 >> 2) % 3) | (is_left ? 0 : 0x2000) | 0x400);
+		}
+		poke(0x06, (size ? size : 1) << 4 | 3);
+		for (unsigned r = 0x0d; r < 0x11; r++) {
+			poke(r, r & 1 ? by : byte() & 7);
+			poke(r, 0);
+		}
+		poke(0x23, i & 1 ? 0x22 : 0);
+		poke(0x26, 0);
+		poke(0x27, i & 32 ? byte() | 7 : byte());
+		poke(0x2e, 3);
+		poke(0x2f, 3);
+		poke(0x2d, i & 2 ? 3 : 0);
+		poke(0x31, i & 2 ? 0x03 : 0);
+		wrong += one_picture("a mosaic of full tiles", 0, 0);
+	}
+	return wrong;
+}
 /* 512 dots and a mosaic of one dot: that is two of these */
 static unsigned a_mosaic_of_one_dot(void)
 {
@@ -1332,6 +1374,8 @@ int main(int argc, char **argv)
 	wrong += a_mosaic_and_offsets();
 	again();
 	wrong += mosaics();
+	again();
+	wrong += a_mosaic_of_full_tiles();
 	again();
 	wrong += a_mosaic_of_one_dot();
 	again();

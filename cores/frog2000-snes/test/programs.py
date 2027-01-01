@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """programs.py SEED FILE [chip]: writes a small random program for the Super NES, for test/programs.sh.
-programs.py nowhere FILE: always the same one, whose interrupts go to where no memory is.
+programs.py nowhere FILE: always the same one, whose interrupts go to where no memory is.  programs.py asked-by-WHO FILE:
+always the same, too: a multiplication or division goes on, and in a rare way somebody sees that: asked_by().
 
 It does what the shortcuts of cpu_mips.h look for, in random order, for ever: loops that ask a port or a place in memory
 until the sound processor or an interrupt changes it, WAI with and without interrupts, multiplications and divisions
@@ -30,23 +31,6 @@ if sys.argv[1] == "nowhere":
     rom[0x7ffc:0x7ffe] = b'\x00\x80'
     open(sys.argv[2], 'wb').write(rom); sys.exit()
 
-rnd = random.Random(int(sys.argv[1]))
-more = random.Random("more " + sys.argv[1]) # so that the rest of a program stays as it was
-path = random.Random("path " + sys.argv[1]) # and this
-far = random.Random("rv " + sys.argv[1])    # for what the programs from 9001 on have
-joy = random.Random("joy " + sys.argv[1])
-same = random.Random("same " + sys.argv[1])
-lines = random.Random("2133 " + sys.argv[1])
-regs = random.Random("43xx " + sys.argv[1])
-dark = random.Random("dark " + sys.argv[1])
-turns = random.Random("turns " + sys.argv[1])
-hand = random.Random("hand " + sys.argv[1])
-ways = random.Random("ways " + sys.argv[1])
-late = random.Random("late " + sys.argv[1]) if int(sys.argv[1]) > 41000 else None
-later_far = []
-chip = "chip" in sys.argv[3:]
-
-beam = [0]                              # what was written to 4207
 class Code:
     def __init__(self, base):
         self.b, self.base, self.labels, self.fix = bytearray(), base, {}, []
@@ -84,6 +68,85 @@ class Code:
             else:
                 self.b[at], self.b[at + 1] = to & 255, to >> 8
         return bytes(self.b)
+
+def asked_by(who):                      # in a rare way somebody asks for a product or a quotient that is not ready yet, all the time
+    c = Code(0x8000); c.m, c.x = 1, 0
+    def put(a, v): c(0xa9, v); c.a16(0x8d, a)
+    def divide(n): c.a16(0x8d, 0x4206); c(*[0xea] * n)
+    def note(ack):                      # an interrupt that does it in its first instructions, or, soon, in the very first one
+        if who != "soon": c(0xc2, 0x20, 0x48)
+        c.a16(0xad, 0x4214); c.a16(0x99, 0x1000); c(0xc8, 0xc8, 0xc0, 0, 4, 0x90, 3, 0xa0, 0, 0); c(0xe2, 0x20); c.a16(0xad, ack); c(0xa9, 1)
+        if who != "soon": c(0xc2, 0x20, 0x68)
+        c(0x40)
+    c.rel(0x80, 'start'); c.label('back'); c.abs(0x4c, 'again')
+    c.label('start'); c(0x78, 0x18, 0xfb, 0xc2, 0x38, 0xa2, 0xf0, 0x1f, 0x9a, 0xa9, 0, 0, 0x5b, 0xa8, 0xe2, 0x20, 0x48, 0xab)
+    for a, v in ((0x2100, 0x80), (0x2182, 0x40), (0x2183, 0), (0x4202, 255), (0x4204, 255), (0x4205, 255), (0x1217, 0x99)): put(a, v)
+    if who in ("irq", "nmi", "soon"):   # it begins right behind the instruction that divides
+        put(0x4207, 100); put(0x4208, 0); c.a16(0xad, 0x4211); put(0x4200, 0x80 if who == "nmi" else 0x10); c(0xa9, 1, 0x58)
+        c.label('again'); divide(9)
+    elif who == "dma":                  # STA 4200,X or Y behind it goes to 4202 first, and then to 420B
+        put(0x4300, 0); put(0x4301, 0x80); put(0x4303, 0x42); put(0x4304, 0); c.label('again')
+        for op in 0x9d, 0x99:
+            for x in 2, 11: put(0x2181, op); put(0x4302, 0x14); put(0x4305, 4); put(0x4306, 0); c(0xa2, x, 0, 0xa0, x, 0, 0xa9, 1); c.abs(0x20, op)
+            c.rel(0x80, -op); c.label(op); c.a16(0x8d, 0x4206); c.a16(op, 0x4200); c(*[0xea] * 10, 0x60); c.label(-op)
+    elif who == "hdma":                 # the address in its table is that of the result
+        for a, v in (0, 0x40), (1, 0x80), (4, 0), (7, 0): put(0x4300 + a, v)
+        c.abs(0xa2, 'table'); c.a16(0x8e, 0x4302); put(0x420c, 1); c(0xa9, 1); c.label('again'); divide(9)
+    elif who == "state":                # after a long HDMA in the last line the picture is over, and a state shows it
+        for i in range(0, 128, 16):
+            for a, v in (0, 4), (1, 0x26), (4, 0): put(0x4300 + a + i, v)
+            c.abs(0xa2, 'table'); c.a16(0x8e, 0x4302 + i)
+        put(0x420c, 255); c(0xa9, 7); c.label('again'); divide(9); c.a16(0x8d, 0x4203); c(*[0xea] * 4)
+    elif who == "push":                 # the program lies in the work RAM, and PHA makes LDA 4217 out of LDA 1217
+        c.label('again')
+        for i, v in enumerate((0x8d, 0x03, 0x42, 0x48, 0xad, 0x17, 0x12, 0x8f, 0x00, 0x40, 0x7e, 0x5c, 0x02, 0x80, 0x00)): put(0x300 + i, v)
+        c(0xa2, 6, 3, 0x9a, 0xa9, 0x42); c.a24(0x5c, 0x300)
+    elif who == "lda":                  # one cycle too early, behind each instruction that the core counts
+        c.label('again'); c(0x9c, 0x15, 0x16); n = 0
+        for m, x in (0, 0), (0, 1), (1, 0), (1, 1):
+            c.width(m, x); a, i = 1 - m, 1 - x  # a cycle more with 16 bits
+            for ops, operand, cycles in (
+                ([0x18, 0x38, 0xb8, 0xea, 0xaa, 0xa8, 0x8a, 0x98, 0xe8, 0xc8, 0xca, 0x88, 0x0a, 0x4a, 0x1a, 0x3a, 0x9b, 0xbb], [], 2), ([0xeb], [], 3), ([0xc2, 0x80], [0], 3),
+                ([0x48], [], 3 + a), ([0x68], [], 4 + a), ([0x09, 0x29, 0x49, 0x69, 0x89, 0xa9, 0xc9, 0xe9], [0] * (1 + a), 2 + a), ([0xa2, 0xa0, 0xe0, 0xc0], [0] * (1 + i), 2 + i),
+                ([0x05, 0x25, 0x45, 0x65, 0xa5, 0xc5, 0xe5, 0x24, 0x85, 0x64], [0], 3 + a), ([0xa6, 0xa4, 0xe4, 0xc4, 0x86, 0x84], [0], 3 + i),
+                ([0x0d, 0x2d, 0x4d, 0x6d, 0xad, 0xcd, 0xed, 0x2c, 0x8d, 0x9c], [0, 0x16], 4 + a), ([0xae, 0xac, 0xec, 0xcc, 0x8e, 0x8c], [0, 0x16], 4 + i),
+                ([0x1d, 0x3d, 0x5d, 0x7d, 0xbd, 0xdd, 0xfd, 0x19, 0x39, 0x59, 0x79, 0xb9, 0xd9, 0xf9], [0, 0x16], 4 + a + i), ([0xbc, 0xbe], [0, 0x16], 4 + i + i), ([0x99, 0x9d, 0x9e], [0, 0x16], 5 + a)):
+                for op in ops:
+                    c.width(1, x); c(0xa9, 1); c.ix(0xa2, 0); c.ix(0xa0, 0); c.a16(0x8d, 0x4206); left = 8 + 3 * m - cycles
+                    if not m: c(0xc2, 0x20)
+                    if left & 1: c(0xeb); left -= 3
+                    c(*[0xea] * (left // 2), op, *operand); c.a16(0xad, 0x4214); c.a24(0x8f, 0x7e4000 + n); n += 2
+                    if op in (0x48, 0x68): c(0x48 ^ 0x68 ^ op)
+        c(0xa9, 1); c.a16(0x8d, 0x4206); c.rel(0xd0, 'jumps'); c(*[0xea] * 8); c.label('jumps'); c.a16(0xad, 0x4214); c.a24(0x8f, 0x7e4000 + n)
+        c(0xa9, 1); c.abs(0x20, 'goes back'); c.a16(0xad, 0x4214); c.a24(0x8f, 0x7e4002 + n); c(0xf4, 0, 0x42, 0x2b, 0xa9, 1); divide(6); c(0xa5, 0x14); c.a24(0x8f, 0x7e4004 + n); c(0xf4, 0, 0, 0x2b)
+        c.rel(0x80, 'over'); c.label('goes back'); c.a16(0x8d, 0x4206); c(0xea, 0xeb, 0x60); c.label('over')
+    c.abs(0x4c, 'again')
+    c.label('table'); c(*([1, 0x14, 0x42] if who == "hdma" else [1, 1, 2, 3, 4]) * 230, 0)
+    c.label('nmi'); note(0x4210); c.label('irq'); note(0x4211)
+    rom = bytearray(c.done()); rom += bytes(0x8000 - len(rom))
+    rom[0x7fc0:0x7fd5] = ("ASKED BY " + who).upper().ljust(21).encode(); rom[0x7fd5:0x7fdc] = bytes([0x20, 0, 5, 0, 1, 0, 0])
+    for at, l in (0x7fea, 'nmi'), (0x7fee, 'irq'), (0x7ffc, None): rom[at:at + 2] = (c.labels[l] if l else 0x8000).to_bytes(2, 'little')
+    open(sys.argv[2], 'wb').write(rom); sys.exit()
+if sys.argv[1].startswith("asked-by-"): asked_by(sys.argv[1][9:])
+
+rnd = random.Random(int(sys.argv[1]))
+more = random.Random("more " + sys.argv[1]) # so that the rest of a program stays as it was
+path = random.Random("path " + sys.argv[1]) # and this
+far = random.Random("rv " + sys.argv[1])    # for what the programs from 9001 on have
+joy = random.Random("joy " + sys.argv[1])
+same = random.Random("same " + sys.argv[1])
+lines = random.Random("2133 " + sys.argv[1])
+regs = random.Random("43xx " + sys.argv[1])
+dark = random.Random("dark " + sys.argv[1])
+turns = random.Random("turns " + sys.argv[1])
+hand = random.Random("hand " + sys.argv[1])
+ways = random.Random("ways " + sys.argv[1])
+near = random.Random("ports " + sys.argv[1])
+late = random.Random("late " + sys.argv[1]) if int(sys.argv[1]) > 41000 else None
+later_far, later_ports = [], []
+chip = "chip" in sys.argv[3:]
+
+beam = [0]                              # what was written to 4207
 
 # ---- the sound processor: port 0 counts, port 2 gives back what port 1 got, port 3 counts slowly
 def sound():
@@ -397,6 +460,83 @@ def simple(short=False):                # one simple instruction; gives how many
     if k == 11: c(rnd.choice([0xaa, 0xa8, 0x8a, 0x98, 0xe8, 0xc8, 0xca, 0x88])); return 2
     if short: return 0
     c.rel(rnd.choice(list(BRANCH.values()) + [0x80]), 'x%d' % len(c.b)); c(0xea); c.label('x%d' % (len(c.b) - 3)); return 2
+DATA = 0x1600                           # nobody else has something there, nor at 7e3700
+def product(b, own, low):               # a subroutine: a number for 4203 or 4206, mostly through the direct page, instructions that may write
+    # before the result is there, and mostly a question.  own: one of them writes into the program.  low: through the direct page, which
+    # lies there.  Gives where it begins, which instructions may get others in their place, and where a number has to lead to the first
+    places, leads, need, back, m, moved = [], [], 8, near.random() < .2, b.m, 0
+    if back: b.rel(0x80, 'go'); b.label('rest')
+    else: b.label('go')
+    for part in ('rest', 'go') if back else ('go', 'rest'):
+        b.m = m
+        if part == 'go':
+            if back: b(0x6b); b.label('go')
+            k = 5 if low else near.randint(0, 8)
+            if k < 5 and b.m: b(near.choice([0x85, 0x85, 0x85, 0x64]), 6); need = 16
+            elif k == 5 and b.m: b.a16(near.choice([0x8d, 0x9c]), 0x4206); need = 16
+            elif k == 6: b(0x86, 2)
+            elif k == 7: b(0x85, 3 if b.m else 2)
+            else: b(0x84, 2)
+            if back: b.rel(0x80, 'rest')
+            continue
+        n, pushed, ask = (16 if back else need) - 3 + near.randint(-5, 3), 0, near.randint(0, 5)
+        if low: b(0x85, 2); b(*[0xea] * near.randint(0, 2)); places.append(len(b.b)); b(0xa2, 0x16, 0x42); n -= 6
+        elif own:
+            k = near.choice([0x8d, 0x9d, 0x99])
+            if k != 0x8d and near.random() < .5: b(0xa2 if k == 0x9d else 0xa0, 0, 0); leads.append((len(b.b) - 2, DATA)); n -= 3
+            b.a16(k, DATA); n -= 4
+            if k == 0x8d: leads.append((len(b.b) - 2, 0))
+            b(*[0xea] * near.randint(0, 2)); places.append(len(b.b)); b(0xa9, 0x14)
+        elif near.random() < .4:                # the question comes one cycle too early, and not one more
+            n = (13 if back else need) - 4; e = 1 - b.m; ask = near.randint(0, 2)
+            while n > 0:
+                o, t = near.choice([(0xea, 2), (0xe8, 2), (0xeb, 3), (0x48, 3 + e), (0x48, 3 + e), (0x8d, 4 + e), (0x9d, 5 + e), (0xad, 4 + e), (0xc2, 3)])
+                if n < t or n == t + 1: continue
+                n -= t; pushed += o == 0x48
+                if o & 15 == 13: b.a16(o, DATA)
+                elif o == 0xc2: b(o, 1)
+                else: b(o)
+        while n > 0:
+            k, g = near.randint(0, 17), near.choice([0, 1, 4, 22, 30])
+            if k < 3: b(near.choice([0xea, 0xea, 0xeb])); n -= 2
+            elif k < 7 and not places: b.a16(near.choice([0x9d, 0x9d, 0x99, 0x99, 0x9e]), DATA + near.randint(0, 1)); n -= 6 - b.m
+            elif k == 7: b.a16(near.choice([0x8d, 0x9c, 0x8e]), near.choice([DATA, DATA + 9, 0x4203, 0x4204, 0xdfff])); n -= 4
+            elif k == 8 and not low: b(near.choice([0x85, 0x64]), near.choice([2, 4, 5])); n -= 3
+            elif k == 9 and not low: b(near.choice([0x86, 0x84]), 4); n -= 4
+            elif k == 10 and not places: b.a16(near.choice([0xbd, 0xb9, 0x7d]), DATA); n -= 4
+            elif k == 11 and not moved: moved = 1; b(near.choice([0xe8, 0xca, 0xc8, 0x88])); n -= 2
+            elif k == 12 and not own and not pushed: b.width(near.randint(0, 1), 0); n -= 3
+            elif k == 13: l = b.new(); b.rel(near.choice([0x80, 0x80] + list(BRANCH.values())), l); b(*[0xea] * g); b.label(l); n -= 2
+            elif k == 14 and b.m and not low: places.append(len(b.b)); b(0xa9, 0x14); n -= 2
+            elif k > 14: pushed += 1; b(0x48); n -= 4 - b.m
+        if ask < 3: b(near.choice([0xa5, 0xa5, 0x65]), near.choice([0x14, 0x16]))
+        elif ask == 3: b.a16(0xad, near.choice([0x4214, 0x4216]))
+        elif ask == 4: b.a24(0xaf, near.choice([0x4214, 0x4216]))
+        b(*[0x68] * pushed)
+    if not back: b(0x6b)
+    return b.labels['go'] - b.base, places, leads
+def products():                         # such a one some times, in the work RAM or the ROM, with other numbers in A, X, Y, D and the bank, and
+    # with other instructions in it
+    l, base = 'm%d' % c.new(), near.choice([0x3700, 0x3700, 0x1700, 0]); own = base and near.random() < .4; low = own and base < 0x2000
+    b, m = Code(base), int(own or near.randint(0, 1)); b.m, b.x = m, 0; go, places, leads = product(b, own, low); code = bytearray(b.done())
+    data = 0x7e if own and base > 0x2000 else near.choice([0, 0, 0x7e])
+    for at, less in leads: to = base + places[0] - less; code[at:at + 2] = bytes([to & 255, to >> 8])
+    if not base: places = []
+    later_ports.append((l, code)); c(0x8b); c.width(0, 0)
+    if base: c.abs(0xa2, l); c(0xa0, base, base >> 8, 0xa9, len(code) - 1, 0, 0x54, 0x7e, 0x00)
+    for _ in range(near.randint(2, 8)):
+        c.width(1, 0); c(0xa9, near.choice([data] * 5 + [0, 0x7e]), 0x48, 0xab)
+        if places and near.random() < .7:       # LDA with a number, or LDX: that asks.  low: LDX with a number, or from 4216
+            c(0xa9, near.choice([0xa2, 0xa2, 0xae] if low else [0xa9, 0xa9, 0xa6])); c.a24(0x8f, 0x7e0000 + base + near.choice(places))
+        x, y = [near.choice([near.randint(0, 0x80)] * 4 + [0x4202 - DATA, 0x4203 - DATA] * 2 + ([base + places[0] - DATA] * 4 if own else [])) & 0xffff for _ in range(2)]
+        d = near.choice([base + places[0] - 2, DATA + 1] if low else [0x4200] * 8 + [0x41ff, 0x41fe, 0]); c.width(0, 0); c(0xa9, d, d >> 8, 0x5b)
+        c(0xa9, near.randint(0, 255), near.randint(0, 255)); c.a24(0x8f, 0x4204); a = 0xae if low else 0xa6 if own else near.randint(0, 255)
+        c(0xa2, x, x >> 8, 0xa0, y, y >> 8, 0xa9, a, near.randint(0, 255)); c.width(m, 0)
+        if base: c.a24(0x22, near.choice([0, 0x7e0000] if base < 0x2000 else [0x7e0000]) + base + go)
+        else: c(0x22); c.b += bytes(3); c.fix.append((len(c.b) - 3, l + 'go', 2))
+        k = near.randint(0, 3); c(*[0xea] * near.randint(0, 5)) if k else 0        # 0: the question right behind the return
+        c(0xa5, near.choice([0x14, 0x16])) if k < 2 else c(0x08, 0xe2, 0x20, 0xa5, 0x14, 0x28) if k < 3 else 0; note(c)
+    c(0xab); c.width(0, 0); c(0xa9, page, page >> 8, 0x5b); later_ports[-1] += (go,)
 def many():                             # some lines long
     l = c.new(); c.width(c.m, 1); m = c.m
     c(0xa0, rnd.randint(20, 200)); c.label(l)
@@ -810,12 +950,15 @@ for _ in range(rnd.randint(30, 90)):
     if wide and path.random() < .04: last_field_line(); note(c)
     if wide and hand.random() < .06: by_hand(); note(c)
     if ways.random() < often: elsewhere(); note(c)
+    if near.random() < .12: products()
     if late and len(tables) < 20 and late.random() < .3: table_changes(); note(c)
+    if len(c.b) + sum(map(len, tables)) + sum(len(p[1]) for p in later_ports) > 0x6800: break       # all has to fit into 32 KB
 c.width(1, 1); c.abs(0x4c, 'again')
 for s, port in later:
     c.label(s); c.a16(0xad, port); c(0x60)
 for s, a, n in later_far:
     c.label(s); c(*[0xea] * n); c.a16(0xad, a); c(*[0xb8] * n); c(0x6b)
+for l, code, go in later_ports: c.labels[l + 'go'] = c.at() + go; c.label(l); c(*code)
 c.label('nmi')
 def handler(seen, flag, turn):          # turn: which bits of TURNED
     c(0xc2, 0x30, 0x48)
