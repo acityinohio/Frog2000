@@ -66,7 +66,7 @@ Meanwhile the others stay behind:
 
 | Who | What waits | Who ends the waiting |
 |---|---|---|
-| The Z80 | what the 68000 writes to its memory, its bus and its reset, the FM chip and the PSG, in a list of 64 (`z80_later()`) | `z80_up()`: the 68000 reads something on that side or exchanges pieces of the cartridge, the list is full, or the picture is over. A Z80 that reaches for the work memory or the picture chip may not stay behind that far: `facts/machine.md`, "What the core does in its own way" |
+| The Z80 | what the 68000 writes to its memory, its bus and its reset, the FM chip and the PSG, in a list of 64 (`z80_later()`). While the 68000 has the bus the Z80 stands: once the list is empty, a byte for its memory goes there at once, and a new program for it is soon copied | `z80_up()`: the 68000 reads something on that side or exchanges pieces of the cartridge, the list is full, or the picture is over. A Z80 that reaches for the work memory or the picture chip may not stay behind that far: `facts/machine.md`, "What the core does in its own way" |
 | The sound chips | all writes, in lists with their time. What a read gives (timers, busy) is known without a sample | the end of the picture: `sound_to()` makes all samples, one channel after the other |
 | The painter | the lines that are due, and a log of what changed between them: registers, colours, scroll, video memory | the end of the picture: `painter_finish()` paints it as a whole, and only what is different from the last one. If the status is read, the painter finds out about the sprites up to there and paints nothing |
 
@@ -91,12 +91,16 @@ These numbers come from a model, not from a console. qemu counts the instruction
 | For a picture | PicoDrive | This core |
 |---|--:|--:|
 | Mean of all scenes | 8.3 ms | 3.3 ms |
-| Slowest scene | 11.9 ms | 5.5 ms |
-| Slowest single picture | 16.0 ms | 7.9 ms |
+| Slowest scene | 11.9 ms | 5.4 ms |
+| Slowest single picture | 16.0 ms | 7.8 ms |
 | Instructions | 2.9 million | 0.9 million |
-| Lines that come into the instruction cache | 9,100 | 4,300 |
+| Lines that come into the instruction cache | 9,100 | 4,400 |
 
-Each scene is faster: the best one takes 0.22 of PicoDrive's time, the worst one 0.59. Only these scenes were counted: a title, or a rare picture in which a game changes something in every line, can take longer than the slowest one here. The games cannot be in the repository, and the scripts that counted are not in it yet; `cores/frog2000-snes/test/cost.py` counts in the same way for the Super NES core.
+Each scene is faster: the best one takes 0.22 of PicoDrive's time, the worst one 0.59.
+
+The same 40 games from power on, 2,400 pictures of each, with logos, titles, demos and loading: 6.6 ms in the mean with PicoDrive, 2.4 ms with this core, and in each game at most half of it. The slowest picture of all took 9.0 ms. Titles that change something in every line, and moments in which a game loads much at once, are the slow ones.
+
+The games cannot be in the repository, and the scripts that counted are not in it yet; `cores/frog2000-snes/test/cost.py` counts in the same way for the Super NES core.
 
 ## Tests
 
@@ -135,7 +139,7 @@ The console's two caches have 16 KiB each, and a picture needs several times tha
 
 A new file in C needs nothing. One in assembly has to leave `$28` as it finds it (the build says so if it does not), a new processor in assembly gets its name in `BLOCKS` of `block.py`, and a small variable that several files share gets its name in `ELSEWHERE` of `shared.py`. `near.py` of `frog2000-snes` knows little of C that it never met: what it got wrong with other code is set right in `shared.py`, each with an example in `test/layout_odd.c`.
 
-The scenes for `train.sh` decide what the order is worth. A game that changes something in every line of a picture, as titles and some levels do, sends the painter through all its code 200 times, and that loop has to fit into the cache as a whole. Places that were made only from scenes in the middle of a game made such pictures slower than no order at all (one from 22 to 27 ms; now 8). `WORST=DIR` of `train.sh` finds them.
+The scenes for `train.sh` decide what the order is worth. A game that changes colours or registers in every line of a picture, as titles and some levels do, sends the painter through all its code 200 times, and that loop has to fit into the cache as a whole. (Video memory and the vertical scroll may change in every line: the painter still does all lines at once.) Places that were made only from scenes in the middle of a game made such pictures slower than no order at all (one from 22 to 27 ms; now 8). `WORST=DIR` of `train.sh` finds them.
 
 `test/layout.sh` is the test. `test/same_code.py` in it follows each function as the compiler wrote it and as the scripts left it, in symbols, and says where the two do something else: after a change of the scripts or the compiler it is the first thing to run. The order itself can be lost without a wrong picture, so `placed.py` looks at the finished programs, the player for the console among them. `test/layout-gate.sh` does that with the player of the card, as a step of `tools/build-card.sh`.
 
@@ -143,8 +147,7 @@ The scenes for `train.sh` decide what the order is worth. A game that changes so
 
 - A number in a comment, as (10.21), is a fact in the sheet that the head of the file names. A change of behaviour needs a fact; if there is none, it is written down as open.
 - What nobody knows, and how it is done here, stands in the head of each file and at the end of each sheet.
-- On the console each address has its topmost bit, so no code may take that bit for a mark of its own. The tests that run on
-  the console's processor are linked there, too (`HIGH` in the scripts).
+- On the console each address has its topmost bit, so no code may take that bit for a mark of its own. The tests that run on the console's processor are linked there, too (`HIGH` in the scripts).
 - PicoDrive is no judge. Where the two differ, the `present_*.py` scripts name the fact that speaks for this one.
 - The lists of SingleStepTests were made by programs, not measured at a chip. The manuals count more.
 - What the console has and this core does not: `facts/machine.md`, "What the core leaves out".

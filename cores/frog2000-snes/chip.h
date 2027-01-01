@@ -79,6 +79,9 @@ typedef struct {
 	/* 1: where place() gave memory, and that is so for the work RAM, dma() gives nothing else, and does not care that it is asked.
 	 * Then DMA from there, mostly from the ROM, does not ask it */
 	int as_placed;
+	/* 1: it makes no difference how often dma() is asked for the same bytes, and what it gives stays where it is until sn.clock
+	 * goes on.  Then a line of HDMA that takes bytes from the chip comes at once, too, with the bytes of the clock at which it begins */
+	int whole;
 	/* The next n bytes from a on, where read() would find them now, or NULL: not known.  Until the 65816 writes something,
 	 * nothing changes them, and it makes no difference whether read() is asked.  sn.clock may be behind.  Only the fast
 	 * processor and its DMA ask.  That asks here and not dma() while the controllers are read, so the answer has to be NULL

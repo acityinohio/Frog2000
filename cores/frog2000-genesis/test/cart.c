@@ -1677,7 +1677,9 @@ static void interface(void)
 		state[4 * i] ^= 3;
 	}
 	file[0x1fffe] ^= 1;
+	memset(md_picture, 1, sizeof(md_picture));
 	start_core("a.md");
+	is("nothing is left of the picture before", md_picture[0][0] | md_picture[LINES_MOST - 1][319], 0);
 	refuses("a game with one other bit", state, n);
 	free(state);
 

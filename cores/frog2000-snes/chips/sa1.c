@@ -1077,5 +1077,5 @@ static int fits(const void *state)
 
 const chip_t chip_sa1 = {
 	.name = "SA-1", .state = sizeof(sa1_t), .begin = begin, .power = power, .read = read, .write = write, .run = moment,
-	.place = place, .vector = vector, .fits = fits, .loaded = loaded, .asks = may_ask, .silent = silent, .dma = copied, .as_placed = 1, .still = still,
+	.place = place, .vector = vector, .fits = fits, .loaded = loaded, .asks = may_ask, .silent = silent, .dma = copied, .as_placed = 1, .whole = 1, .still = still,
 };

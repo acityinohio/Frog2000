@@ -132,6 +132,7 @@ bool retro_load_game(const struct retro_game_info *g)
 		md_rgb[1][i] = (uint16_t)(part(i, 63) << 5);
 		md_rgb[2][i] = part(i, 31);
 	}
+	memset(md_picture, 0, sizeof(md_picture));	/* nothing of the game before */
 	md_power();
 	md_sounds = 0;
 	return true;

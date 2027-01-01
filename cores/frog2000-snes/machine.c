@@ -198,25 +198,30 @@ static void plan_chip(void)
 
 	sn.next = sooner(sn.next, sn.h + (in < 1 ? 1 : in > 4000 ? 4000 : in));
 }
+static inline __attribute__((always_inline)) void plan_all(void)	/* not only what this line has: as the simple version does it in every line */
+{
+	int32_t t = sooner(line_clocks(), sn.refresh);
+
+	if (sn.irq_h >= 0)
+		t = sooner(sooner(t, sn.irq_h), sn.irq_h - line_clocks());
+	if (!sn.vblank) {
+		t = sooner(t, sn.v ? H_DRAW : H_HDMA_INIT);
+		if (sn.hdmaen)
+			t = sooner(t, H_HDMA);
+	}
+	if (sn.v == vblank_line())
+		t = sooner(sooner(sooner(t, H_NMI), H_OAM), H_JOY);
+	sn.next = t;
+	if (sn.chip_waits)
+		plan_chip();
+}
 static FAR void plan(void)
 {
-	int32_t t;
-
-	if (calm_now())
-		t = usual(sn.h);
-	else {
-		t = sooner(line_clocks(), sn.refresh);
-		if (sn.irq_h >= 0)
-			t = sooner(sooner(t, sn.irq_h), sn.irq_h - line_clocks());
-		if (!sn.vblank) {
-			t = sooner(t, sn.v ? H_DRAW : H_HDMA_INIT);
-			if (sn.hdmaen)
-				t = sooner(t, H_HDMA);
-		}
-		if (sn.v == vblank_line())
-			t = sooner(sooner(sooner(t, H_NMI), H_OAM), H_JOY);
+	if (!calm_now()) {
+		plan_all();
+		return;
 	}
-	sn.next = t;
+	sn.next = usual(sn.h);
 	if (sn.chip_waits)
 		plan_chip();
 }
@@ -402,6 +407,14 @@ static inline void pay(void)
 
 /* here something happens that a copy to the picture chip must not go past */
 static inline int32_t next_seen(void) { return sn.h < H_DRAW && !sn.vblank && sn.next > H_DRAW ? H_DRAW : sn.next; }
+/* The same for bytes that a chip gives.  It can change them as soon as it goes on, so they have to come in the pieces of the simple
+ * version: that one stops also at what other lines have, and no more at a moment that the chip has taken back */
+static FAR int32_t next_asked(void)
+{
+	if (FAST && sn.next > sn.h)
+		plan_all();
+	return next_seen();
+}
 
 static int32_t hdma_counted;		/* the pauses for HDMA in so many of the next lines are over already: cpu_mips.h */
 /* n clocks of calm lines; sn.clock has them already.  Gives back those that are left when the lines are not calm any more */
@@ -688,16 +701,19 @@ static inline void hdma_bytes(unsigned port, unsigned mode, const uint8_t *p)
 	} while (--n);
 }
 /* HDMA of a line if it is as nearly always: from plain memory to the picture chip, and over before the next line is drawn or
- * anything else happens.  So the bytes can come at once, and their time after them.  Gives the time, 8 clocks to begin and 8
- * for each byte or count; before: what passes before that.  0: it is not that simple, and nothing was done */
+ * anything else happens.  So the bytes can come at once, and their time after them.  A chip can give its bytes in one piece, too, if it
+ * does not go on in this time.  Gives the time, 8 clocks to begin and 8 for each byte or count; before: what passes before that.
+ * 0: it is not that simple, and nothing was done */
 static FAR int32_t hdma_simple(unsigned on, int32_t before)
 {
 	const uint8_t *table[8], *data[8], *other;
 	int32_t time = 8;
 	dma_t *d = sn.dma;
-	int asks = chip && chip->dma;
+	int asks = chip && chip->dma && !chip->as_placed, whole = chip && chip->whole, chips = 0;	/* chips: it gives some of the bytes */
 
 	for (unsigned left = on, i = 0; left; left >>= 1, i++, d++) {
+		uint32_t from = (uint32_t)d->ibank << 16 | d->count;
+
 		if (!(left & 1))
 			continue;
 		if (!(table[i] = plain((uint32_t)d->bank << 16 | d->table)))
@@ -707,12 +723,15 @@ static FAR int32_t hdma_simple(unsigned on, int32_t before)
 			continue;
 		if (d->param & 0x80 || d->port + offset[d->param & 7][3] > 0x32)
 			return 0;
-		data[i] = d->param & 0x40 ? plain((uint32_t)d->ibank << 16 | d->count) : table[i];
-		if (!data[i])
-			return 0;
+		data[i] = d->param & 0x40 ? plain(from) : table[i];
+		if (!data[i]) {
+			if (!whole || !(data[i] = chip->dma(i, from, unit[d->param & 7])))
+				return 0;
+			chips = 1;
+		}
 		time += 8 * unit[d->param & 7];
 	}
-	if (sn.h + time + before + 8 >= (sn.h >= H_DRAW && calm_now() && sn.v < calm ? 1364 + H_DRAW : next_seen()))
+	if (sn.h + time + before + 8 >= (chips ? next_asked() : sn.h >= H_DRAW && calm_now() && sn.v < calm ? 1364 + H_DRAW : next_seen()))
 		return 0;
 	sn.mdr = 0;
 	d = sn.dma;
@@ -1288,7 +1307,7 @@ static unsigned dma_simple(dma_t *d, unsigned k)
 	/* a chip takes no memory away in this time, nor writes to it.  2100 would end the time without a picture, and which 2106 the
 	 * mosaic goes by is a matter of the line */
 	lines = asks || (d->port < 7 && (d->port != 4 || o[3])) ? 0 : dma_lines();
-	room = (int)(lines ? lines : next_seen() - sn.h - 1) / 8;
+	room = (int)(lines ? lines : (asks ? next_asked() : next_seen()) - sn.h - 1) / 8;
 	if (!lines && sn.joy_busy)		/* the automatic reading must not be over before that.  The simple version takes byte after byte */
 		room = FAST && !(asks && !chip->still) ? (int)least(room, (sn.joy_end - 1) / 8) : 0;
 	if (room <= 0)

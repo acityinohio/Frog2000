@@ -94,6 +94,8 @@ try interrupt-is-taken-4-clocks-early cpu_mips.h '/^static int cpu_interrupt/,/^
 try interrupt-over-the-end-of-the-stack cpu_mips.h 's/(sp & 0xe00001) != WORK || (sp & 0xffff) > 0xfff8/(sp \& 0xe00000) != WORK/'
 try division-by-0-keeps-n cpu_mips.h '/^FAR void cpu_div0/,/^}/s/~(M_N | M_Z | M_V | M_C)/~(M_Z | M_V | M_C)/'
 try next-words-are-not-compared cpu_mips.h 's/^\tif (next\[0\] != c->next\[0\] || next\[1\] != c->next\[1\]).*/\tif (0)/'
+try z80-memory-only-once cpu_mips.h 's/^\tcpu_md(p)->zram\[a & 0x1fff\] = /\tif (!(a \& 0x2000)) cpu_md(p)->zram[a \& 0x1fff] = /'
+try z80-memory-words-too cpu_mips.h 's/if (size != 1 || !z80_open(a))/if (size > 2 || !z80_open(a))/'
 
 # what helps it in the simple version
 try other-bits-of-the-status-stay-too vdp.c '/^SMALL uint32_t vdp_same/,/^}/s/bits & ~0x8cu/bits \& ~0xffu/'
