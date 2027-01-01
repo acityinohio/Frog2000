@@ -227,37 +227,11 @@ static void palette(uint16_t to[32], unsigned mode4)
 	}
 }
 
-/* The colours of a line, as md_picture has them.  With FAST_PICTURE those are the colours of the screen, by md_rgb, which
- * is the same for all games of these machines: nobody has to go over all dots once more.  They are only made again if
- * something is another than in the line before */
-static const uint16_t *colours_now(unsigned mode4)
-{
-	static uint16_t colours[32];
-#ifdef FAST_PICTURE
-	static struct { uint16_t cram[32]; uint8_t machine, mode; } of = { .mode = 0xff };
-
-	if (of.mode == mode4 && of.machine == cart.machine && !memcmp(of.cram, md.vdp.cram, sizeof(of.cram)))
-		return colours;
-	memcpy(of.cram, md.vdp.cram, sizeof(of.cram));
-	of.machine = (uint8_t)cart.machine;
-	of.mode = (uint8_t)mode4;
-	palette(colours, mode4);
-	for (unsigned i = 0; i < 32; i++) {
-		unsigned c = colours[i];
-
-		colours[i] = (uint16_t)(md_rgb[0][c & 15] + md_rgb[1][c >> 4 & 15] + md_rgb[2][c >> 8 & 15]);
-	}
-#else
-	palette(colours, mode4);
-#endif
-	return colours;
-}
-
 void picture4_line(unsigned y)
 {
 	const uint8_t *reg = md.vdp.reg;
 	unsigned mode4 = reg[0] & 4, left = 0, top = 0;
-	const uint16_t *colours;
+	uint16_t colours[32];
 	uint16_t *to;
 	dots_t d;
 
@@ -275,7 +249,7 @@ void picture4_line(unsigned y)
 		mode4 ? back4(y, &d) : back_old(y, &d);
 	else
 		memset(d.back, BORDER | (reg[7] & 15), sizeof(d.back));
-	colours = colours_now(mode4);
+	palette(colours, mode4);
 	to = md_picture[y - top];
 	for (unsigned x = left; x < 256 - left; x++) {	/* fact 8.13 */
 		unsigned back = d.back[x], sprite = d.sprite[x];

@@ -10,7 +10,7 @@
 #
 # DEFS="-D..." adds defines, NAME=... gives the archive another name.  Each part has a simple version in C, the yardstick, and
 # a fast one: CPU=asm the 68000 (cpu_mips.py, cpu_mips.h), Z80=asm the Z80 (z80_mips.py, z80_mips.h), PICTURE=fast painter.c for
-# picture.c, SOUND=fast sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
+# picture.c and painter4.c for picture4.c, SOUND=fast sound_fast.c for fm.c, psg.c and sound.c.  Pictures, sound and states are the same in each mixture.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/../common.sh"
@@ -20,7 +20,7 @@ NAME=${NAME:-genesis-new}
 T=$(mktemp -d "$TREES/$NAME.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 CPU=${CPU:-c} Z80=${Z80:-c} PICTURE=${PICTURE:-c} SOUND=${SOUND:-c}
-files="cart libretro machine pads picture4 sms vdp vdp4"
+files="cart libretro machine pads sms vdp vdp4"
 defs=${DEFS:-}
 asm() { # shellcheck disable=SC2046
 	"${X}gcc" $(core_flags O2) -c "$1" -o "$T/$(basename "$1" .S)_S.o"; }
@@ -35,8 +35,9 @@ c) ;;
 *) echo "Z80=$Z80: asm or c"; exit 1 ;;
 esac
 case $PICTURE in
-fast) defs="$defs -DFAST_PICTURE -DPAINTER_ASM"; files="$files painter"; asm "$HERE/painter_mips.S" ;;
-c) files="$files picture" ;;
+fast) defs="$defs -DFAST_PICTURE -DPAINTER_ASM"; files="$files painter painter4"
+	asm "$HERE/painter_mips.S"; asm "$HERE/painter4_mips.S" ;;
+c) files="$files picture picture4" ;;
 *) echo "PICTURE=$PICTURE: fast or c"; exit 1 ;;
 esac
 case $SOUND in

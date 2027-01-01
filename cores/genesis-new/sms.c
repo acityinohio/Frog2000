@@ -199,4 +199,5 @@ void sms_frame(void)
 		vdp4_to(md.clock);
 	}
 	sound_to(md.clock);
+	PICTURE(painter4_finish());
 }

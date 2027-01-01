@@ -69,8 +69,10 @@ static void start_line(void)
 	} else {
 		v->lines_left--;
 	}
-	if (v->line == v->lines + 1)		/* fact 6.12 */
+	if (v->line == v->lines + 1) {		/* fact 6.12 */
+		PICTURE(painter4_flags());	/* they still came without it */
 		v->vint = 1;
+	}
 }
 
 static void left_edge(void)
@@ -137,7 +139,10 @@ static void step(void) { md.vdp.addr = (md.vdp.addr + 1) & 0x3fff; }
 static uint8_t status(void)
 {
 	vdp_t *v = &md.vdp;
-	uint8_t s = (uint8_t)((v->vint ? 0x80 : 0) | v->hit | (v->over ? v->over : 0x1f));
+	uint8_t s;
+
+	PICTURE(painter4_flags());
+	s = (uint8_t)((v->vint ? 0x80 : 0) | v->hit | (v->over ? v->over : 0x1f));
 
 	if (v->reg[0] & 4)			/* only the old modes have a number there */
 		s |= 0x1f;
@@ -177,25 +182,38 @@ static void command(uint8_t v)
 		md.vdp.ahead = *vram();
 		step();
 	} else if (md.vdp.code == REGISTER && (v & 15) <= 10) {
+		PICTURE(painter4_register(v & 15, (uint8_t)md.vdp.addr));
 		md.vdp.reg[v & 15] = (uint8_t)md.vdp.addr;
 	}
 }
 
+static void colour(unsigned i, uint16_t v)
+{
+	if (md.vdp.cram[i] == v)
+		return;
+	PICTURE(painter4_colour(i));
+	md.vdp.cram[i] = v;
+}
 static void data(uint8_t v)
 {
 	unsigned at = md.vdp.addr;
+	uint8_t *to = vram();
 
 	md.vdp.half = 0;
 	md.vdp.ahead = v;			/* fact 4.13 */
 	step();
-	if (md.vdp.code != WRITE_CRAM)
-		((uint8_t *)md.vram)[at & 0x3fff] = v;
-	else if (cart.machine != GAME_GEAR)
-		md.vdp.cram[at & 31] = v & 0x3f;
-	else if (at & 1)			/* fact 4.10 */
-		md.vdp.cram[at >> 1 & 31] = (uint16_t)((v & 15) << 8 | md.vdp.latch);
-	else
+	if (md.vdp.code != WRITE_CRAM) {
+		if (*to != v) {
+			PICTURE(painter4_vram(at & 0x3fff));
+			*to = v;
+		}
+	} else if (cart.machine != GAME_GEAR) {
+		colour(at & 31, v & 0x3f);
+	} else if (at & 1) {			/* fact 4.10 */
+		colour(at >> 1 & 31, (uint16_t)((v & 15) << 8 | md.vdp.latch));
+	} else {
 		md.vdp.latch = v;
+	}
 }
 
 void vdp4_write(unsigned port, uint8_t v)
@@ -227,9 +245,10 @@ void vdp4_power(void)
 	md.vdp.lines = 192;
 	md.vdp.lines_left = md.vdp.reg[10];
 	line_0();
+	PICTURE(painter4_loaded());
 }
 
-/* nothing is kept outside of md; but a state that somebody spoiled must not lead out of the picture, nor to a next line
+/* nothing is kept outside of md but by the painter; but a state that somebody spoiled must not lead out of the picture, nor to a next line
  * that is minutes away */
 void vdp4_loaded(void)
 {
@@ -239,4 +258,5 @@ void vdp4_loaded(void)
 		md.vdp.lines = 192;
 	if (v->line >= all_lines() || v->next - v->line_at > MCLK_LINE || md.clock - v->line_at > 1u << 24)
 		line_0();
+	PICTURE(painter4_loaded());
 }
