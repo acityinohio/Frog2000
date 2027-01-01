@@ -658,6 +658,16 @@ FAR uint32_t cpu_ports(cpu_mips_t *p, md_t *m, uint32_t a, unsigned size, uint32
 	}
 	return v;
 }
+/* not the picture chip.  A program for the Z80 would take 2 to 4 ms the long way */
+FAR uint32_t cpu_out_else(uint32_t a, unsigned size, uint32_t v, cpu_mips_t *p, unsigned late)
+{
+	if (size != 1 || !z80_open(a))
+		return cpu_out_far(a, size, v, p, late);
+	CPU_SEEN("the Z80's memory");
+	p->touched = 1;
+	cpu_md(p)->zram[a & 0x1fff] = (uint8_t)v;
+	return v;
+}
 static uint32_t cpu_out(uint32_t ea, unsigned size, uint32_t v, cpu_mips_t *p)
 {
 	const unsigned op = p->op >> 2, a = ea & 0xffffff;
@@ -666,16 +676,9 @@ static uint32_t cpu_out(uint32_t ea, unsigned size, uint32_t v, cpu_mips_t *p)
 
 	if (op - 0x1000 < 0x3000 && (op & 0x1c0) != 0x100)		/* MOVE, but not to -(An) */
 		late = (op & 0xfc0) == 0x3c0 && (op >> 9 & 7) == 1 && (op & 0x3f) > 15 && (op & 0x3f) != 0x3c ? 2 : 1;
+	if ((a & 0xfffff8) != 0xc00000 || (size > 1 && a & 1) || p->in_ram)
+		return cpu_out_else(a, size, v, p, late);
 	m = cpu_md(p);
-	if ((a & 0xfffff8) != 0xc00000 || (size > 1 && a & 1) || p->in_ram) {
-		if (size == 1 && z80_open(a)) {			/* this alone would take 2 to 4 ms for 8 KB the long way */
-			CPU_SEEN("the Z80's memory");
-			p->touched = 1;
-			m->zram[a & 0x1fff] = (uint8_t)v;
-			return v;
-		}
-		return cpu_out_far(a, size, v, p, late);
-	}
 	p->touched = 1;
 	if (cpu_port(p, m, a, size, v, late * LAST_FETCH) &&
 	    *PROGRAM(p->pc) == op && size > 1 && late && (op & 0x1c0) == 0x80)

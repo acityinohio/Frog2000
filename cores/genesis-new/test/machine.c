@@ -397,9 +397,17 @@ static void side(void)
 	check("an odd one", cpu_read8(0xa00011, 5), 0x88);
 	check("a word is the even byte twice", cpu_read(0xa00010, 5), 0x7777);		/* 3.14 */
 	cpu_write(0xa00002, 0xbeef, 3, 5);						/* 3.13 */
-	check("it waits", z[2], 0);
+	check("a word: only the upper byte, and at once if nothing waits", z[2] << 8 | z[3], 0xbe00);
+	calls = 0;
+	cpu_write8(0xc00011, 0x91, 5);
+	cpu_write8(0xa00002, 0xbf, 5);
+	check("it comes after what waits", z[2] << 8 | calls, 0xbe00);
 	arrive();
-	check("a word: only the upper byte", z[2] << 8 | z[3], 0xbe00);
+	check("then it is there", z[2] << 8 | calls, 0xbf01);
+	md.z80_reset = 1;
+	cpu_write8(0xa00002, 0xc0, 5);
+	check("in reset with the bus", z[2], 0xc0);			/* 3.15 */
+	md.z80_reset = 0;
 	cpu_write8(0xa00003, 0x12, 5);
 	cpu_write8(0xa00004, 0x34, 5);
 	arrive();
