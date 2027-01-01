@@ -138,6 +138,7 @@ try interface-says-nothing libretro.c 's/^\t\tenvironment(RETRO_ENVIRONMENT_SET_
 try interface-memory-for-all libretro.c 's/return cart.battery ? md.sram : NULL;/return md.sram;/'
 try state-without-the-save-memory libretro.c 's/offsetof(md_t, sram) + cart.sram_size/offsetof(md_t, sram)/'
 try state-of-any-version libretro.c 's/ || h.version != STATE_VERSION//'
+try picture-of-the-game-before libretro.c 's/^\tmemset(md_picture, 0, sizeof(md_picture));/\t;/'
 try state-of-any-game libretro.c 's/ || h.game != game//'
 try state-of-any-length libretro.c 's/ || n < h.size || / || /'
 try state-not-looked-at libretro.c 's/ || !md_fits((const uint8_t \*)from + sizeof(h))//'
