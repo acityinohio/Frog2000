@@ -282,7 +282,7 @@ extern uint16_t md_picture[LINES_MOST][320];
 extern uint16_t md_width, md_lines;		/* of the picture that is done */
 extern uint8_t md_blind;			/* set it, and nothing is drawn; the machine does not notice */
 extern uint16_t md_rgb[3][16];			/* what the steps of red, green and blue are on the screen: whoever shows it */
-/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture of a Genesis has the colours of the screen:
+/* With FAST_PICTURE painter.c takes the place of picture.c, and md_picture has the colours of the screen:
  * the sum of its md_rgb[0][red], [1][green] and [2][blue].  Set these before the first picture, and call
  * painter_loaded() if they change later.  Then picture_line() only notes that a line is due, and vdp.c says what
  * changes, before it does: the picture is drawn when it is over.  md_blind counts as it is when the first line of a

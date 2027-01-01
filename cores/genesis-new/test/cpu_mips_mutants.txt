@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: MIT
+#
+# cpu_mips_mutants.txt: small mistakes in a copy of the fast 68000 and of what helps it in the simple version.
+# test/cpu_mips.sh mutants builds each of them and looks if test/cpu_mips.c finds it.  One a line, try NAME FILE
+# SED-COMMAND, as in the other lists.
+
+# the pieces of the assembly
+try add-carry-from-the-other-operand cpu_mips.py "s/'sltu CF,NZ,t0'\] + /'sltu CF,t0,NZ'] + /"
+try sub-long-less-without-a-sign cpu_mips.py "s/'slt t0,%s,%s' % (d, s),/'sltu t0,%s,%s' % (d, s),/"
+try addx-makes-z cpu_mips.py "s/^STICKY = .*/STICKY = []/"
+try addx-long-loses-the-carry-of-x cpu_mips.py "/^piece('addxl_r'/,/^piece/s/'or CF,CF,at'/'or CF,CF,zero'/"
+try btst-forgets-n cpu_mips.py "/^piece('btst_n'/,/^piece/s/'or CF,CF,at'/'or CF,CF,zero'/"
+try bset-forgets-n cpu_mips.py "/^def z_only/,/^DN/s/'or CF,CF,at'/'or CF,CF,zero'/"
+try bchg-of-a-high-bit-is-quick cpu_mips.py "s/'andi t2,D,16', 'srl t2,t2,3'/'andi t2,D,0', 'srl t2,t2,3'/"
+try sr-v-is-n cpu_mips.py "s/'srl t1,LT,31', 'xor t1,t1,t0'/'srl t1,LT,31', 'or t1,t1,t0'/"
+try from-sr-gives-no-x cpu_mips.py "s/'sll t1,XF,4', 'or t0,t0,t1',/'sll t1,XF,4', 'or t0,t0,zero',/"
+try to-ccr-z-and-n-loses-n cpu_mips.py "s/'srl t1,NZ,31', 'sll t1,t1,1', 'or CF,CF,t1', 'move NZ,zero', l/'move NZ,zero', l/"
+try index-one-mode-is-2-clocks-short cpu_mips.py "s/^TIME = dict(ai=0, pi=0, pd=2, di=4, ix=6/TIME = dict(ai=0, pi=0, pd=2, di=4, ix=4/"
+try index-word-is-a-long-word cpu_mips.py "s/'movn t2,t1,at'/'move t2,t1'/"
+try immediate-long-one-fetch-short cpu_mips.py "s/clk(8 + more), 'sll D,D,16'/clk(4 + more), 'sll D,D,16'/"
+try byte-at-the-other-half cpu_mips.py "/^def fast/,/^def get/s/'xori t0,t0,1', //"
+try byte-of-the-cartridge-at-the-other-half cpu_mips.py "s/flip = \['xori t1,t1,1'\] if sz == 'b' else \[\]/flip = []/"
+try long-word-over-the-end-of-the-work-memory cpu_mips.py "/^def fast/,/^def get/s/'beq t0,M3,' + x,/'beq zero,M3,' + x,/"
+try stack-pointer-gets-odd cpu_mips.py "s/reader('b', m, 'rb_%s7' % m, 2)/reader('b', m, 'rb_%s7' % m, 1)/"
+try eeprom-wire-is-read-as-the-program cpu_mips.py "s/'sltiu at,t0,4', 'bnez at,%sc' % x, flip/'sltiu at,t0,0', 'bnez at,%sc' % x, flip/"
+try write-over-the-next-word-but-one cpu_mips.py "s/'sltiu at,at,%d' % (6 if sz == 'l' else 4)/'sltiu at,at,2'/"
+try write-by-the-long-way-is-not-counted cpu_mips.py "/^for sz in 'wbl':/,/^def back/s/'addiu t1,t1,1'/'addiu t1,t1,0'/"
+try branch-not-taken-is-quick cpu_mips.py "s/^piece('nt_w', 'addiu PC,PC,2', 'b next', '+' + clk(12))/piece('nt_w', 'addiu PC,PC,2', 'b next', '+' + clk(8))/"
+try bhi-looks-only-at-c cpu_mips.py "s/'HI': \['andi at,CF,1', 'bnez at,' + to, 'beqz NZ,' + to\]/'HI': ['andi at,CF,1', 'bnez at,' + to]/"
+try dbf-to-itself-one-round-more cpu_mips.py "s/^piece('dbf_self', 'addiu at,CY,69'/piece('dbf_self', 'addiu at,CY,70'/"
+try dbf-to-itself-over-the-end-of-the-counter cpu_mips.py "s/'sltu t0,t1,at', 'movn at,t1,t0',/'sltu t0,t1,at', 'movn at,at,t0',/"
+try dbf-ends-without-minus-1 cpu_mips.py "s/l + ':', 'sh t2,0(HA)', 'addiu PC,PC,2'/l + ':', 'addiu PC,PC,2'/"
+try call-over-the-next-words cpu_mips.py "s/'sltiu at,at,8', 'bnez at,undo', 'lw at,@WROTE/'sltiu at,at,0', 'bnez at,undo', 'lw at,@WROTE/"
+try rts-to-an-odd-address cpu_mips.py "/^piece('rts',/,/^piece/s/'andi at,t1,1', 'bnez at,step'/'andi at,t1,0', 'bnez at,step'/"
+try interrupts-on-and-one-waits cpu_mips.py "s/'andi t1,t0,0x700', 'sltu at,t1,t2'/'andi t1,t0,0', 'sltu at,zero,zero'/"
+try rte-keeps-unknown-bits-of-sr cpu_mips.py "s/'andi t0,t0,0x71f', 'ori t0,t0,0x2000'/'andi t0,t0,0x5f1f', 'ori t0,t0,0x2000'/"
+try asl-looks-only-at-the-sign-for-v cpu_mips.py "/if k == 'asl' and sz != 'l'/,/if k == 'asl':/s/'sltu t1,zero,t1', 'sll t1,t1,31'/'sll t1,t1,31'/"
+try shift-by-a-register-that-is-0-clears-x cpu_mips.py "s/^    piece('rs0' + sz, HAA,/    piece('rs0' + sz, HAA, 'move XF,zero',/"
+try asl-word-by-many cpu_mips.py "s/most = {'b': 24, 'w': 16, 'l': 32}/most = {'b': 24, 'w': 32, 'l': 32}/"
+try ror-in-memory-leaves-the-upper-half cpu_mips.py "s/'srl t0,NZ,16', 'or S,S,t0',\$/'or S,S,zero',/"
+try muls-counts-the-bits-of-mulu cpu_mips.py "/^piece('muls'/,/^piece/s/'xor t0,t0,S', 'andi t0,t0,0xffff'/'andi t0,S,0xffff'/"
+try divu-a-bit-that-falls-out-costs cpu_mips.py "s/'srl t2,D,31', 'bnez t2,' + l2, '+sll D,D,1'/'srl t2,D,31', 'sll D,D,1'/"
+try divs-8000-is-too-much cpu_mips.py "s/'ori t1,zero,0x7fff', 'subu t1,t1,t0'/'ori t1,zero,0x7fff', 'subu t1,t1,zero'/"
+try movem-top-one-word-too-many cpu_mips.py "/^piece('movem_top'/,/^for/s/'addiu t1,t1,-1',/'addiu t1,t1,-3',/"
+try movem-top-is-not-looked-at cpu_mips.py "/^piece('movem_top'/,/^for/s/'srl at,t1,16', 'bnez at,undo'/'srl at,t1,31', 'bnez at,undo'/"
+try movem-near-the-lower-end cpu_mips.py "s/'sltiu at,t0,64', 'bnez at,step'/'sltiu at,t0,0', 'bnez at,step'/"
+try movem-keeps-the-address-of-the-list cpu_mips.py "s/'andi t2,OP,0xe0', 'xori t2,t2,0x60'/'andi t2,OP,0xe0', 'xori t2,t2,0x20'/"
+try cmpm-with-one-odd-address cpu_mips.py "s/'or at,EA,t1', 'andi at,at,1'/'or at,EA,zero', 'andi at,at,1'/"
+try line-costs-nothing cpu_mips.py "s/'+addu CY,CY,t1',\$/'+addiu CY,CY,3420',/"
+try last-line-is-not-seen-by-c cpu_mips.py "s/'addu at,CY,t1', 'bgtz at,event_2'/'addu at,CY,t1', 'b event_2'/"
+try next-words-are-not-given-back cpu_mips.py "s/      'sh t2,%d(REG)' % (NEXT + 2), 'sw CY/      'sw CY/"
+try step-one-word-further cpu_mips.py "s/^piece('step', 'addiu PC,PC,-2'/piece('step', 'addiu PC,PC,0'/"
+
+# the glue
+try stop-without-the-frame-interrupt-of-the-z80 cpu_mips.h '/^static uint32_t cpu_stop/,/^}/s/stop = md_past(t, stop) ? stop : t;/(void)t;/'
+try stop-without-an-interrupt-just-switched-on cpu_mips.h '/^static uint32_t cpu_stop/,/^}/s/if (!md_past(v->switched_at, stop))/if (0)/'
+try stop-without-the-end-of-a-dma cpu_mips.h 's/if ((p->near || !md_past(next, m->bus_end) || /if ((p->near || /'
+try stop-with-a-window-to-the-68000 cpu_mips.h 's/if ((p->near || !md_past(next, m->bus_end) || /if ((!md_past(next, m->bus_end) || /'
+try switched-interrupts-change-nothing cpu_mips.h 's/return ((v->reg\[1\] ^ p->reg1) & 0x28) | /return ((v->reg[1] ^ p->reg1) \& 0x08) | /'
+try line-counter-changes-nothing cpu_mips.h 's/ | (v->reg\[10\] ^ p->reg10) |$/ |/'
+try new-plan-without-the-lines-that-are-over cpu_mips.h '/^FAR void cpu_again/,/^}/s/^\t\tp->line_at += .*;/\t\t;/'
+try new-plan-with-an-interrupt-there cpu_mips.h 's/if (!m->vdp.frame_done && level <= (m->cpu.sr >> 8 & 7) && cpu_plan/if (!m->vdp.frame_done \&\& cpu_plan/'
+try lines-are-looked-at-twice cpu_mips.h 's/return (int)p->looked;/return 0;/'
+try picture-over-at-once cpu_mips.h 's/p->line_at != v->line_at || v->frame_done)/p->line_at != v->line_at)/'
+try window-changes-and-the-plan-stays cpu_mips.h 's/(m->z80_bank != p->bank && (uint32_t)near_window() != p->near))/0)/'
+try line-that-begins-in-a-dma cpu_mips.h 's/ || !md_past(p->due, m->bus_end) ||/ ||/'
+try taken-back-with-the-clocks-of-the-first-fetch cpu_mips.h '/^FAR void cpu_undo_to/,/^}/s/clocks += 4;\t*\/\* the last fetch.*/;/'
+try taken-back-without-the-address-register cpu_mips.h '/^static void operand/,/^}/s/^\t\tc->a\[r\] -= step;/\t\tc->a[r] -= 0;/'
+try a-chip-is-read-twice cpu_mips.h 's/^\t\t\tfor (told.n = 0, CPU_SEEN("told again").*/\t\t\tfor (; 0;)/'
+try beq-loop-is-a-bne-loop cpu_mips.h 's/^\tq->zero = condition & 1;/\tq->zero = !(condition \& 1);/'
+try loop-with-a-compare-signs cpu_mips.h 's/case 12: return (int16_t)q->d >= (int16_t)v;/case 12: return q->d >= v;/'
+try loop-that-asks-all-rounds-at-once cpu_mips.h '/^FAR uint16_t cpu_poll/,/^}/s/^\t\t\t\t\tn--;/\t\t\t\t\t;/'
+try loop-that-asks-one-round-more cpu_mips.h 's/^\twhile ((int32_t)(p->cy - q.round) > 0 && /\twhile ((int32_t)p->cy > 0 \&\& /'
+try move-to-sr-from-a-port cpu_mips.h '/^static uint32_t cpu_in(/,/^}/s/ || (op & 0xffc0) == 0x46c0 ||$/ ||/;/^FAR uint32_t cpu_in_far/,/^}/s/ || (op & 0xffc0) == 0x46c0//'
+try long-write-upper-half-first cpu_mips.h '/^FAR uint32_t cpu_out_far/,/^}/s/^\t} else if (late) {/\t} else if (1) {/'
+try bank-is-written-and-the-queue-is-new cpu_mips.h 's/^\t\tnext\[0\] = late < 2 ? was\[0\] : cart_read/\t\tnext[0] = cart_read/'
+try written-over-and-not-seen cpu_mips.h 's/(late < 2 && pc\[0\] != was\[0\])/0/'
+try move-l-to-memory-two-fetches-behind cpu_mips.h 's/(op & 0x3f) > 15 && (op & 0x3f) != 0x3c ? 2 : 1;/0 ? 2 : 1;/'
+try long-write-to-the-control-port-changes-nothing cpu_mips.h 's/control = (a | (a + size - 1)) & 4;/control = a \& 4;/'
+try ports-in-a-row-distance-is-free cpu_mips.h 's/ + (mode == 5 ? 4u : 0u)) \* MCLK_68K;/) * MCLK_68K;/'
+try ports-in-a-row-over-the-end cpu_mips.h 's/ && (from & 0xffff) <= 0x10000 - size)$/)/;s/^\twhile (\*PROGRAM(p->pc) == op && (int32_t)p->cy > 0) {/\twhile (*PROGRAM(p->pc) == op) {/'
+try call-writes-over-the-routine cpu_mips.h 's/((cpu_md(p)->cpu.a\[7\] - ea + 8) & 0xffff) < 16)/0)/'
+try region-goes-to-the-end cpu_mips.h 's/MARGIN = 512, /MARGIN = 0, /'
+try skipped-rounds-forget-a-line cpu_mips.h '/^static void cpu_skip/,/^}/s| / p->net + 1;| / p->net;|'
+try rounds-until-the-stop-itself cpu_mips.h '/^static uint32_t cpu_rounds/,/^}/s|(uint32_t)room / r|(uint32_t)room / r + 1|'
+try waiting-loop-may-write cpu_mips.h 's/^\tif (p->wrote == wrote && !p->touched && i < MOST/\tif (!p->touched \&\& i < MOST/;s/ || todo || p->wrote != wrote || p->touched ||/ || todo || p->touched ||/'
+try waiting-loop-may-change-an-address cpu_mips.h 's/i < 8 && d\[i\] == c->d\[i\] && a\[i\] == c->a\[i\]; i++/i < 8 \&\& d[i] == c->d[i]; i++/'
+try waiting-loop-may-change-the-flags cpu_mips.h 's/ && i < MOST && c->sr == sr) {/ \&\& i < MOST) {/'
+try interrupt-between-the-rounds cpu_mips.h '/^FAR int cpu_wait/,/^}/{s/c->pc == pc ||$/c->pc == pc)/;s/^\t\t    (c->sr & 0x700u) < p->pend)$//;s/ || (c->sr & 0x700u) < p->pend || p->stale/ || p->stale/}'
+try banks-are-not-looked-at cpu_mips.h '/^FAR void cpu_banks/,/^}/s/p->bank0 != bank\[0\] || p->bank1 != bank\[1\]/p->bank0 != bank[0]/'
+try interrupt-is-taken-4-clocks-early cpu_mips.h '/^static int cpu_interrupt/,/^}/s/m->clock += (6 + 4 + 4) \* MCLK_68K;/m->clock += (2 + 4 + 4) * MCLK_68K;/;s/m->clock += (4 + 8 + 8 + 4 + 2 + 4)/m->clock += (8 + 8 + 8 + 4 + 2 + 4)/'
+try interrupt-over-the-end-of-the-stack cpu_mips.h 's/(sp & 0xe00001) != WORK || (sp & 0xffff) > 0xfff8/(sp \& 0xe00000) != WORK/'
+try division-by-0-keeps-n cpu_mips.h '/^FAR void cpu_div0/,/^}/s/~(M_N | M_Z | M_V | M_C)/~(M_Z | M_V | M_C)/'
+try next-words-are-not-compared cpu_mips.h 's/^\tif (next\[0\] != c->next\[0\] || next\[1\] != c->next\[1\]).*/\tif (0)/'
+
+# what helps it in the simple version
+try hb-stays-to-the-end-of-the-line vdp.c '/^uint32_t vdp_same/,/^}/s/at < set ? set : at < clear ? clear : MCLK_LINE/MCLK_LINE/'
+try frame-interrupt-is-not-foreseen vdp.c '/^uint32_t vdp_same/,/^}/s/^\t\tsame = v->next - v->line_at;/\t\t;/'
+try other-bits-of-the-status-stay-too vdp.c '/^uint32_t vdp_same/,/^}/s/bits & ~0x8cu/bits \& ~0xffu/'
