@@ -58,7 +58,7 @@ typedef struct {
 	uint32_t attr[2];		/* ring: 2 bits for two tiles */
 	uint16_t shape;			/* SHAPE() */
 	uint8_t place;			/* bits 0-5 the row in the maps, bits 6-7 which of the lines that share the strip */
-	uint8_t from, to;		/* these rows of the tiles are there */
+	uint8_t from, to;		/* these rows of the tiles are there, the first one on the line to which the strip belongs */
 	uint8_t top, bottom;		/* the lines of the screen of row 0 and behind the last one */
 	uint8_t set;			/* of the sprites over it */
 	uint8_t tiles[64];		/* ring: the tiles as they lie in two maps side by side */
@@ -589,7 +589,7 @@ static void strip(unsigned line, unsigned n, unsigned y, unsigned row)
 	slot = (slot & 7) << 5 | (slot >> 3 & 31);
 	s = &strips[slot];
 
-	fresh = s->picture < R.valid || s->shape != R.shape || (s->place ^ place) & 0xc0 || s->from > y || s->to < end;
+	fresh = s->picture < R.valid || s->shape != R.shape || (s->place ^ place) & 0xc0 || s->from != y || s->to < end;
 	g0 = R.news[0];
 	g1 = R.news[1];
 	if (fresh) {
