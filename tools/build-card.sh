@@ -15,7 +15,7 @@
 #     launcher  the menu
 #     players   one player for each core
 #     bench     benchmark programs (only with --dev)
-#     layout    checks what decides the speed of the caches: the stack of the players, the order of the Super NES core
+#     layout    checks what decides the speed of the caches: the stack of the players, the order of our own two cores
 #     images    the boot image and the fallback image
 #     card      card tree, checks, zip
 # Environment: JOBS (default: number of processors, at most 4), FROG2000_OUT
@@ -56,7 +56,7 @@ run() { # LOG COMMAND...
 	printf '%s  %s\n' "$(date +%T)" "$*"
 	"$@" >"$log" 2>&1 || { tail -25 "$log" >&2; echo "build-card.sh: failed, see $log" >&2; exit 1; }
 }
-CORES="gambatte quicknes picodrive gpsp_multicore pce_fast snes"
+CORES="gambatte quicknes genesis gpsp_multicore pce_fast snes"
 in_dir() { [[ -d cores/frog2000-$1 ]] && echo "cores/frog2000-$1" || echo "cores/$1"; }   # a core of our own has our name in front
 for s in "${steps[@]}"; do
 	case $s in

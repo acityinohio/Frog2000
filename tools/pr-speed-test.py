@@ -80,7 +80,6 @@ def lines(name, core, path, places, wasted=False):
     d = f'{TOP}/build/out/trees/{core}' if 'FROG2000_OUT' not in os.environ else f'{os.environ["FROG2000_OUT"]}/trees/{core}'
     if not os.path.isdir(d):
         raise SystemExit(f'pr-speed-test.py: no {d}; "sh cores/{core}/build.sh" makes it')
-    d += '/src' if os.path.isdir(d + '/src/pico') else ''
     a = open(f'{d}/{path}', encoding='latin-1', newline='').read()
     b = a
     if wasted:

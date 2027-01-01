@@ -24,7 +24,6 @@ FREE = [
     r"([a-z0-9_-]+/)*[A-Za-z0-9_-]+\.md",               # pages
     r"docs/images/[a-z0-9-]+\.png",                     # their pictures
     r"\.github/(ISSUE_TEMPLATE/[a-z_]+|PULL_REQUEST_TEMPLATE)\.md",    # the forms
-    r"cores/genesis-new/([a-z0-9-]+/)*[A-Za-z0-9_.-]+", # the new Genesis core: not on the card yet
 ]
 
 

@@ -15,8 +15,9 @@ Options: --seed=TEXT (buttons that nobody knew before), --only=PART (of a progra
 --anyway (go on after a no, to see what the later steps say; the answer stays no).
 
 A speed change is ONE new patch at the end of a core's list and nothing else:
-  cores/gambatte|quicknes|picodrive|gpsp_multicore/patches/NNNN-name.patch
-Not the Super NES: cores/frog2000-snes is our own core, without patches, so a person looks at each change of it.
+  cores/gambatte|quicknes|gpsp_multicore/patches/NNNN-name.patch
+Not Super NES, Genesis, Master System and Game Gear: cores/frog2000-snes and cores/frog2000-genesis are our own cores,
+without patches, so a person looks at each change of them.
 Exit status: 0 yes, 1 no or not sure (a person looks at it), 2 wrong call or something is missing.
 
 .github/workflows/check.yml runs this from the main branch, never from the pull request, and tools/pr-class.py uses
@@ -49,13 +50,12 @@ CORES = {                               # the sources of a core, the buttons tha
                  r'(video|sound)/\w+\.(cpp|h))|libretro/(blipper|cc_resampler)\.[ch])'),
     'quicknes': (r'(nes_emu|libretro)/', (0, 8),
                  r'nes_emu/(Nes_(Ppu\w*|Cpu|Apu|Oscs|Buffer|Namco_Apu|Vrc6_Apu|Fme7_Apu)|Blip_\w+|Multi_Buffer|emu2413)\.(cpp|h)'),
-    'picodrive': (r'(pico|cpu)/', (0, 1, 8), r'pico/(draw|draw2|mode4)\.[ch]|pico/sound/(\w+/)?\w+\.[ch]|cpu/(fame|cz80)/\w+\.[ch]'),
     'gpsp_multicore': (r'(mips/)?[a-z_]+\.', (0, 8, 10, 11), r'(video|cpu)\.(cc|h)|sound\.[ch]'),
 }
 SHUT = re.compile(r'(^|/)(tools?|tests?|libretro-common|zlib|unzip|platform|jni|intl|deps|x86|arm|3ds|bios)(/|$)|'
                   r'(^|/)(net_serial|load_test|perf_test|simple_test|profiling|cheats|savestate)\.')
 SOURCE = re.compile(r'\.(c|cc|cpp|h|hpp|inc|S|s)$')
-PLACE = re.compile(r'cores/(gambatte|quicknes|picodrive|gpsp_multicore)/patches/(\d{4})-[a-z0-9][a-z0-9-]{2,60}\.patch')
+PLACE = re.compile(r'cores/(gambatte|quicknes|gpsp_multicore)/patches/(\d{4})-[a-z0-9][a-z0-9-]{2,60}\.patch')
 MOST_PATCH_LINES = 400
 MOST_PATCH_BYTES = 60000
 GAIN = 0.3                              # per cent that the mean must win at least
@@ -446,11 +446,10 @@ def build(core, patch, anyway=False):
     with concurrent.futures.ThreadPoolExecutor(2) as ex:
         list(ex.map(side, SIDES))
     trees = {k: f'{WORK}/{k}/out/trees/{core}' for k in SIDES}
-    trees = {k: d + '/src' if os.path.isdir(d + '/src/pico') else d for k, d in trees.items()}
     # patch(1) must have changed the files that we read in the patch, and no other source
     r = subprocess.run(['diff', '-rq', '-x', '*.o', '-x', '*.a', '-x', '*.log', '-x', '*.d', trees['old'], trees['new']],
                        capture_output=True, text=True)
-    changed = sorted(re.findall(r'^Files \S+?/trees/[^/]+/(?:src/(?=pico|cpu|platform))?(\S+) and ', r.stdout, re.M))
+    changed = sorted(re.findall(r'^Files \S+?/trees/[^/]+/(\S+) and ', r.stdout, re.M))
     if changed != sorted(p for p, _ in read_patch(text, core)) or 'Only in' in r.stdout:
         raise Stop('patch(1) and this program read the patch in two ways:\n' + r.stdout[-2000:])
     for k in SIDES:
@@ -1080,7 +1079,6 @@ BRANCH = re.compile(r'b(eq|ne|eqz|nez|lez|gtz|ltz|gez|ltzal|gezal)l?$')
 def its_lines(core, patch, side):
     """{file: {line}} that are new (side look) or that the patch takes away (side was), or use a macro of which that is true"""
     d = f'{WORK}/{side}/out/trees/{core}'
-    d += '/src' if os.path.isdir(d + '/src/pico') else ''
     lines, macros, sign, texts = collections.defaultdict(set), set(), '+' if side == 'look' else '-', {}
     for p, _, fs in os.walk(d):
         for f in fs:
@@ -1196,7 +1194,6 @@ def seen(core, patch, seed, only, quick):
                 elif a <= hi and b > lo:
                     ran.update(x for x in range(a, b, 4) if x in ours)
         tree = f'{WORK}/{side}/out/trees/{core}/'
-        tree += 'src/' if os.path.isdir(tree + 'src/pico') else ''
 
         def src(p):
             return open(tree + p[0], encoding='latin-1').read().split('\n')[p[1] - 1].strip()[:90]
