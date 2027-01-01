@@ -402,18 +402,22 @@ static COLD void idle_to_exact(void)
 		L.drawn = (int16_t)(noted < 256 ? noted : 256);
 }
 
+/* IDLE: so many dots until something happens by itself: line 240, the flag goes up, the flags go down, line 0 */
+static int room(void)
+{
+	int here = P->line * UNIT + P->dot, up = flag_line() * UNIT + 1, down = last_line() * UNIT + 1;
+
+	return (here < 240 * UNIT ? 240 * UNIT : here <= up ? up : here <= down ? down : down + 340) - here;
+}
 /* The next access has a short way if nothing happens by itself until all that it does is over */
 static void window(void)
 {
-	int32_t event;
-
 	L.end = -NEVER;
 	L.oam_end = NEVER;
 	L.irq_known = 0;
-	if (L.phase != IDLE || P->line < 240 || P->warm || (L.idle && P->address != (P->v & 0x3fff)))
+	if (L.phase != IDLE || P->line < 240 || (P->line == last_line() && P->dot > 1) || P->warm || (L.idle && P->address != (P->v & 0x3fff)))
 		return;
-	event = P->line < flag_line() || (P->line == flag_line() && P->dot <= 1) ? flag_line() : last_line();
-	L.end = clock_behind(P->dots + (event - P->line) * UNIT + 1 - P->dot - 4);
+	L.end = clock_behind(P->dots + room() - 4);
 	if (nes.region == PAL)
 		L.oam_end = clock_behind(P->dots + (265 - P->line) * UNIT - P->dot);
 }
@@ -768,6 +772,16 @@ static inline bool level(walk_t *w, unsigned high, int u, int o)
 	w->fell = NEVER;
 	w->last = dot;
 	return ++w->n == w->most;
+}
+
+static COLD void level_now(int u, int o, bool high)		/* out of turn */
+{
+	walk_t w = { u, o, nes.board.when[0], 1, 0, 0 };
+
+	level(&w, high, u, o);
+	if (w.n)
+		cart_steps(1, w.last);
+	nes.board.when[0] = w.fell;
 }
 
 /* a part of a unit: what comes before end */
@@ -1706,8 +1720,8 @@ static COLD void replay(int32_t n)
 		P->v_in = P->shown_in = P->read_in = P->write_in = P->flags_in = 0;
 		if (L.back_u < 0) {
 			P->line = (int16_t)last_line();
-			P->dot = 1;
-			P->dots = L.u0 - 256;
+			P->dot = b->dot;
+			P->dots = L.u0 - 257 + b->dot;
 			P->on = 0;
 			P->odd = b->odd;
 		} else {
@@ -1803,7 +1817,7 @@ static COLD void resume_lines(void)
 
 /* ---------------------------------------------------------------- LINES: from the beginning to the end */
 
-/* Dot 1 of the pre-render line comes next, and rendering is on */
+/* Dot 1 of the pre-render line comes next, or a later one (begins_late()), and rendering is on */
 static void begin_lines(void)
 {
 	if (!banks_now() || L.slow || !nothing_in_line_0() || (L.mmc5 && !cart_lines_begin(P->dots))) {
@@ -1819,7 +1833,7 @@ static void begin_lines(void)
 	L.dirty = 0;
 	L.phase = LINES;
 	L.end = -NEVER;
-	L.u0 = P->dots + 256;
+	L.u0 = P->dots - P->dot + 257;
 	L.skip = nes.region == NTSC && P->odd;
 	L.back.v = P->v;
 	L.back.t = P->t;
@@ -1828,6 +1842,7 @@ static void begin_lines(void)
 	L.back.shown = P->shown;
 	L.back.fine = P->fine;
 	L.back.odd = P->odd;
+	L.back.dot = P->dot;
 	L.back_whole = 0;
 	L.back_u = L.log_unit = -1;
 	L.back_bank = L.group;
@@ -1848,7 +1863,9 @@ static void begin_lines(void)
 	L.dots[0] = (dots_t){ 0, P->fine, P->mask };
 	L.hit_known = L.ninth_known = 0;
 	L.step_u = 0;
-	L.step_o = -256;
+	L.step_o = P->dot - 257;
+	if (L.a12 && P->dot > 1)
+		level_now(0, L.step_o, (P->dot - 1) & 4 && P->ctrl & 0x10);
 }
 
 static void end_lines(int32_t n)				/* line 240, dot 0 comes next, and dot n is wanted */
@@ -2083,16 +2100,10 @@ static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 		P->ctrl = v;
 		P->t = (t & ~0xc00) | (v & 3) << 10;
 		if (L.a12 && d & 0x18) {			/* between the first dot of a pattern and the last one of the next */
-			walk_t w = { u, o, nes.board.when[0], 1, 0, 0 };
-			bool sprite = o >= 0 && o < 64;
 			int step = (o < 80 ? o : o - 85) & 7;
 
-			if (step > 4 && (o < 80 || o > O_ZERO)) {
-				level(&w, sprite ? slots_of(u) >> (o >> 3) & 1 : v >> 4 & 1, u, o);
-				if (w.n)
-					cart_steps(1, w.last);
-				nes.board.when[0] = w.fell;
-			}
+			if (step > 4 && (o < 80 || o > O_ZERO))
+				level_now(u, o, o >= 0 && o < 64 ? slots_of(u) >> (o >> 3) & 1 : v >> 4 & 1);
 		}
 		break;
 	case 1:
@@ -2374,38 +2385,48 @@ static inline int32_t now_is(int32_t clock)
 
 /* ---------------------------------------------------------------- what nes.h asks */
 
+/* Rendering is switched on in the pre-render line, behind its first dot: 2001 gets v, and it works two dots later */
+static COLD bool begins_late(uint8_t v)
+{
+	if (L.latches | L.mmc5 | L.slow || P->dot + LATE_2001 > 256 || P->oam_at >> 3 != P->found_at)
+		return false;
+	WAY(15, "rendering begins in the pre-render line");
+	refresh(v);
+	quiet(LATE_2001);
+	P->mask = v;
+	P->shown = v & RENDERING;
+	begin_lines();
+	return true;
+}
 static COLD void far_write(unsigned reg, uint8_t v, int32_t clock)
 {
-	int32_t n = now_is(clock), event;
+	int32_t n = now_is(clock);
 
 	if (L.phase == LINES) {
 		refresh(v);
 		lines_write(reg, v, clock, n);
 		return;
 	}
-	if (L.phase == IDLE && !P->warm) {
-		event = P->line < 240 ? 240 * UNIT : P->line * UNIT + P->dot <= flag_line() * UNIT + 1 ? flag_line() * UNIT + 1 :
-			last_line() * UNIT + 1;
-		if (P->line * UNIT + P->dot + 5 <= event && (P->line >= 240 || reg != 1 || !(v & RENDERING))) {
-			if (P->line >= 240) {
-				if (idle_write(reg, v, clock, true))
-					return;
-			} else {
-				uint16_t old = P->v, next;
+	if (L.phase == IDLE && !P->warm && room() >= 5) {
+		bool starts = reg == 1 && v & RENDERING && (P->line < 240 || P->line == last_line());
+		unsigned old = P->v, next;
 
-				if (idle_write(reg, v, clock, true)) {
-					if (reg == 7) {				/* first the colour, then v */
-						next = P->v;
-						P->v = old;
-						L.fill_store = (uint16_t)backdrop();
-						P->v = next;
-						L.fill_step = (uint16_t)backdrop();
-					} else {
-						fill_is(backdrop(), n + (reg == 6 ? LATE_2006 : reg == 1 ? -late_grey() : 0));
-					}
-					return;
-				}
+		if (starts) {
+			if (P->line == last_line() && begins_late(v))
+				return;
+		} else if (idle_write(reg, v, clock, true)) {
+			if (P->line >= 240)
+				return;
+			if (reg == 7) {					/* first the colour, then v */
+				next = P->v;
+				P->v = (uint16_t)old;
+				L.fill_store = (uint16_t)backdrop();
+				P->v = (uint16_t)next;
+				L.fill_step = (uint16_t)backdrop();
+			} else {
+				fill_is(backdrop(), n + (reg == 6 ? LATE_2006 : reg == 1 ? -late_grey() : 0));
 			}
+			return;
 		}
 	}
 	exact_write(reg, v, clock, n);
@@ -2456,9 +2477,13 @@ static COLD uint8_t far_read(unsigned reg, int32_t clock)
 			refresh(v = P->oam[P->oam_at]);
 			return v;
 		}
-		if (P->line >= 240 && P->line * UNIT + P->dot + 5 <= (P->line * UNIT + P->dot <= flag_line() * UNIT + 1 ?
-				flag_line() : last_line()) * UNIT + 1 && !P->warm && idle_read(reg, clock, &v))
-			return v;
+		if (room() >= 5 && !P->warm) {
+			L.fill_store = (uint16_t)backdrop();
+			if (idle_read(reg, clock, &v)) {
+				L.fill_step = (uint16_t)backdrop();
+				return v;
+			}
+		}
 		idle_to_exact();
 	}
 	n = P->line * UNIT + P->dot;
@@ -2617,7 +2642,7 @@ int32_t ppu_over_at(void)
 
 int32_t ppu_flags_at(int32_t clock)
 {
-	int32_t here, dot;
+	int32_t dot;
 
 	if (L.phase == LINES) {
 		dot = P->flags & 0x40 ? NEVER : hit_at();
@@ -2626,9 +2651,7 @@ int32_t ppu_flags_at(int32_t clock)
 		if (dot > L.over - 1)
 			dot = L.over - 1;			/* a read in that dot has to know that the picture is over: far_read() */
 	} else if (L.phase == IDLE) {
-		here = P->line * UNIT + P->dot;
-		dot = P->dots - here + (here < 240 * UNIT ? 240 * UNIT : here <= flag_line() * UNIT + 1 ? flag_line() * UNIT + 1 :
-			last_line() * UNIT + 1);
+		dot = P->dots + room();
 	} else {
 		return clock + 1;
 	}
