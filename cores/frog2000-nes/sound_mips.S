@@ -80,9 +80,13 @@
 #define ENDS		24		/* not 0: this walk goes there */
 #define BEFORE		28		/* the four lengths before this clock */
 #define DIRTY		32
+#define BEGIN		36		/* the first sample */
 #define SAVED_AT	40		/* 3 words */
 #define SAVED		52		/* 10 words */
-#define FRAME		96
+#define LINK		92		/* for filter */
+#define EARS		96
+#define LEFT		100		/* windows */
+#define FRAME		104
 
 /* to = the curve at from, with a straight line between two of its points; from is lost */
 .macro	curve	to, from, table, t1, t2
@@ -115,10 +119,37 @@ sound_late:
 	sw	$31, SAVED + 36(sp)
 	sw	$5, CLOCK(sp)
 	sw	$0, DIRTY(sp)
+	lw	v0, E_SOUNDS($4)
+	lw	v1, E_FIRST($4)
+	lw	v0, 0(v0)
 	move	ears, $4
+	sll	v0, v0, 2
+	addu	v1, v1, v0
+	sw	v1, E_TO(ears)
+	sw	v1, BEGIN(sp)
 	/* also behind C that was called for an event */
-load:	lw	apu, E_APU(ears)
-	lw	at0, E_AT(ears)
+load:	bal	fetch
+	lw	apu, E_APU(ears)
+	lw	list, E_LIST(ears)
+	lw	now, A_NOW(apu)
+	b	writes
+	lw	dirty, DIRTY(sp)
+
+	/* ---- the registers of the walk that do not stay as they are: into struct ears, and out of it */
+keep:	sw	at0, E_AT(ears)
+	sw	at1, E_AT + 4(ears)
+	sw	at2, E_AT + 8(ears)
+	sw	at3, E_AT + 12(ears)
+	sw	at4, E_AT + 16(ears)
+	sw	stop, E_END(ears)
+	sw	last, E_LAST(ears)
+	sw	level, E_LEVEL(ears)
+	sw	sum, E_SUM(ears)
+	sw	clocks, E_CLOCKS(ears)
+	sw	rest, E_REST(ears)
+	jr	ra
+	sw	flags, E_FLAGS(ears)
+fetch:	lw	at0, E_AT(ears)
 	lw	at1, E_AT + 4(ears)
 	lw	at2, E_AT + 8(ears)
 	lw	at3, E_AT + 12(ears)
@@ -129,18 +160,13 @@ load:	lw	apu, E_APU(ears)
 	lw	sum, E_SUM(ears)
 	lw	clocks, E_CLOCKS(ears)
 	lw	rest, E_REST(ears)
+	jr	ra
 	lw	flags, E_FLAGS(ears)
-	lw	list, E_LIST(ears)
-	lw	now, A_NOW(apu)
-	b	writes
-	lw	dirty, DIRTY(sp)
 
-	/* ---- the walk: C has worked on the windows before x.  What it does not keep is loaded again */
-back:	lw	flags, E_FLAGS(ears)
+	/* ---- the walk.  Here behind something that used its registers */
+back:	bal	fetch
 	lw	x, SAVED_X(sp)
-	lw	last, E_LAST(ears)
-	li	other, 1
-	andi	flags, flags, E_NOISE_RUNS | E_TRIANGLE_RUNS
+back2:	li	other, 1
 	/* here with other = 0 it begins */
 walk:	lw	v0, E_PULSES(ears)
 	lw	out, E_OUT(ears)
@@ -160,8 +186,11 @@ walk:	lw	v0, E_PULSES(ears)
 	movn	soon1, stop, at
 	beqz	other, next
 	lw	share, E_SHARE(ears)
-	b	begins
+	sltu	at, last, x
+	beqz	at, begins
 	subu	v0, last, x
+	b	more
+	nop
 
 	/* x lies behind this window: it is over */
 	.align	4
@@ -174,34 +203,38 @@ others:	multu	sum, share
 	addu	at, at, pulses
 	move	pulses, other
 	sh	at, 0(out)
-	subu	v0, x, last
-	blez	v0, room
 	addiu	out, out, 2
 	/* and so are others, in which nothing happens: v0 + 1 */
+more:	subu	v0, x, last
+	blez	v0, room
 	lw	v1, E_WINDOWS(ears)
 	bnez	flags, runs
 	addiu	v0, v0, -1
-	addu	last, last, rate
 	multu	v0, v1
 	srl	at, level, 10
 	sll	at, at, 1
-	mfhi	v0
 	addu	at, at, ears
 	lh	ra, E_OTHER_CURVE + 2(at)
-	srl	v0, v0, 20
+	mfhi	v0
 	lh	at, E_OTHER_CURVE(at)
-	mul	v1, v0, rate
-	subu	ra, ra, at
-	addu	last, last, v1
+	srl	v0, v0, 20
 	andi	v1, level, 1023
+	subu	ra, ra, at
 	mul	ra, ra, v1
-	sltiu	v1, v0, E_LONG - 1
+	subu	v1, limit, out
+	srl	v1, v1, 1			/* but at most so many + 1 in this buffer */
 	sra	ra, ra, 10
 	addu	at, at, ra
-	beqz	v1, still
+	sltiu	ra, v0, E_LONG - 1
+	beqz	ra, still
 	addu	at, at, pulses
+many:	sltu	ra, v1, v0
+	movn	v0, v1, ra
+	addu	last, last, rate
+	mul	v1, v0, rate
 	sll	v0, v0, 1
 	addu	v0, v0, out
+	addu	last, last, v1
 1:	sh	at, 0(out)
 	bne	out, v0, 1b
 	addiu	out, out, 2
@@ -395,53 +428,50 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 	beqz	flags, others
 	lw	rest, E_NOISE(ears)
 	/* The noise runs: noise_runs_for() for the clocks of this window that it has not done yet.  rest: the noise, clocks:
-	 * how old its step is then, v1: so many steps end before, v0: what the window before had of the first one */
+	 * how old its step is then, v1: so many steps end before, ra: 2 to this are the clocks of one, v0: what is heard */
 	lw	v0, E_DONE + 4(ears)
 	lw	at, E_GONE(ears)
-	lw	v1, E_BY + 4(ears)
+	lw	ra, E_NOISE_LOG(ears)
 	addu	clocks, clocks, v0
 	subu	clocks, clocks, at
-	mul	v1, clocks, v1
 	andi	at, rest, 1
-	movn	v0, $0, at
-	li	ra, 1
+	movn	v0, $0, at			/* the window before had that of the first step, if it is heard */
 	slt	at, clocks, $0
-	srl	v1, v1, 16
+	srlv	v1, clocks, ra
 	movn	v1, $0, at
+	xori	at, v1, 7
+	sllv	at, rest, at
+	andi	at, at, 127
+	addu	at, at, ears
+	lbu	at, E_ONES(at)
+	subu	at, v1, at			/* so many of these steps are heard */
+	sllv	at, at, ra
+	subu	v0, at, v0
+	sllv	at, v1, ra
+	subu	clocks, clocks, at
 	lw	at, E_TAP(ears)
-	sllv	ra, ra, v1
-	addiu	ra, ra, -1
+	sw	clocks, E_DONE + 4(ears)
 	srlv	at, rest, at
 	xor	at, at, rest
-	and	at, at, ra
-	and	ra, ra, rest
 	sll	at, at, 15
-	srlv	rest, rest, v1
-	srlv	at, at, v1
-	addu	ra, ra, ears
 	or	rest, rest, at
-	lbu	ra, E_ONES(ra)
-	lw	at, E_RUNS + 4(ears)
-	sw	rest, E_NOISE(ears)
-	subu	ra, v1, ra			/* so many of these steps are heard */
-	mul	ra, ra, at
-	mul	v1, v1, at
-	subu	clocks, clocks, v1
-	sw	clocks, E_DONE + 4(ears)
-	subu	ra, ra, v0
-	andi	v1, rest, 1
+	srlv	rest, rest, v1
+	andi	rest, rest, 0x7fff
+	andi	at, rest, 1
+	movn	clocks, $0, at
 	lw	at, E_NOISE_WEIGHT(ears)
-	movn	clocks, $0, v1
-	addu	ra, ra, clocks			/* and the beginning of the one that goes on */
-	mul	ra, ra, at
+	addu	v0, v0, clocks			/* and the beginning of the one that goes on */
+	sw	rest, E_NOISE(ears)
+	mul	v0, v0, at
 	sw	$0, E_GONE(ears)
 	b	others
-	addu	sum, sum, ra
+	addu	sum, sum, v0
 
 	/* ---- The noise runs, and nothing else happens in v0 / rate + 1 windows.  Of the following registers the walk gets
 	 * those back that it wants to keep.
 	 * done: clocks of the step under way	part: the same if it is heard, else 0	bits: the noise
-	 * period, by, weight, tap: as in struct ears, those of the noise		most: clocks of most windows
+	 * log: 2 to this are the clocks of a step		below: these clocks, less 1
+	 * weight, tap: as in struct ears			most: clocks of most windows
 	 * to_next: where the next window has its first clock, less E_CLOCK		less: what a window adds to it
 	 * whole: sum of a window without the noise	usual: its share		final: the place of the last one */
 #define most	$6
@@ -450,8 +480,8 @@ split:	andi	v0, flags, E_TRIANGLE_RUNS
 #define done	$10
 #define part	$11
 #define bits	$12
-#define period	$14
-#define by	$15
+#define log	$14
+#define below	$15
 #define weight	$24
 #define tap	$16
 #define less	$17
@@ -478,24 +508,27 @@ runs:	addu	at, v0, rate
 	srl	ra, ra, 1
 	sw	at1, SAVED_AT + 4(sp)
 	sw	stop, SAVED_AT + 8(sp)
+	lw	bits, E_NOISE(ears)
 	mfhi	v1
 	srl	v1, v1, 20
 	sltu	at, ra, v1
 	movn	v1, ra, at
 	mul	at, v1, rate
+	addu	last, last, rate
 	sll	v1, v1, 1
 	addu	final, out, v1
 	addu	last, last, at
 	sw	last, E_LAST(ears)
-	lw	bits, E_NOISE(ears)
 	lw	done, E_DONE + 4(ears)
 	lw	most, E_MOST(ears)
 	andi	at, bits, 1
 	move	part, done
 	movn	part, $0, at
-	lw	period, E_RUNS + 4(ears)
-	lw	by, E_BY + 4(ears)
+	lw	log, E_NOISE_LOG(ears)
 	lw	weight, E_NOISE_WEIGHT(ears)
+	li	below, 1
+	sllv	below, below, log
+	addiu	below, below, -1
 	lw	tap, E_TAP(ears)
 	lw	less, E_LESS(ears)
 	lw	usual, E_OVER(ears)
@@ -508,26 +541,22 @@ fresh:	addu	to_next, to_next, less
 	move	share, usual
 steps:	addu	v0, done, most
 	bltz	v0, none
-	mul	v1, v0, by
-	srl	v1, v1, 16			/* so many steps end in this window */
+	srlv	v1, v0, log			/* so many steps end in this window */
+	and	done, v0, below
 counted:
-	mul	at, v1, period
-	li	ra, 1
-	sllv	ra, ra, v1
-	addiu	ra, ra, -1
-	subu	done, v0, at
-	and	v0, bits, ra
-	addu	v0, v0, ears
-	lbu	v0, E_ONES(v0)
+	xori	at, v1, 7
+	sllv	at, bits, at
+	andi	at, at, 127
+	addu	at, at, ears
+	lbu	v0, E_ONES(at)
 	srlv	at, bits, tap
 	xor	at, at, bits
-	subu	v0, v1, v0			/* and so many of them are heard */
-	mul	v0, v0, period
-	and	at, at, ra
 	sll	at, at, 15
-	srlv	at, at, v1
-	srlv	bits, bits, v1
 	or	bits, bits, at
+	srlv	bits, bits, v1
+	andi	bits, bits, 0x7fff
+	subu	v0, v1, v0			/* and so many of them are heard */
+	sllv	v0, v0, log
 	subu	v0, v0, part			/* but not what the first one had in the window before */
 	andi	at, bits, 1
 	move	part, done
@@ -543,39 +572,18 @@ counted:
 	bne	out, final, fresh
 	addiu	out, out, 2
 
-	lw	last, E_LAST(ears)
 	sw	done, E_DONE + 4(ears)
-	lw	rate, E_RATE(ears)			/* where done was */
+	sw	bits, E_NOISE(ears)
+	lw	limit, E_LIMIT(ears)
+	lw	last, E_LAST(ears)
 	lw	x, SAVED_X(sp)
 	lw	at0, SAVED_AT(sp)
-	addu	last, last, rate
 	lw	at1, SAVED_AT + 4(sp)
-	lw	stop, SAVED_AT + 8(sp)
-	sw	bits, E_NOISE(ears)
-	sltu	v0, last, x
-	beqz	v0, 1f
-	lw	limit, E_LIMIT(ears)
-	/* there was no room for more: the filter, and then on */
-	sw	last, E_LAST(ears)
-	lw	$25, E_FLUSH(ears)
-	jalr	$25
-	sw	out, E_OUT(ears)
-	lw	v0, E_PULSES(ears)
-	lw	out, E_OUT(ears)
-	lw	limit, E_LIMIT(ears)
-	sll	v0, v0, 1
-	addu	v0, v0, ears
-	lh	pulses, E_PULSE_CURVE(v0)
-	lw	x, SAVED_X(sp)
-	lw	rate, E_RATE(ears)
-	subu	v0, x, last
-	b	runs
-	addiu	v0, v0, -1
-1:	sltu	v0, out, limit
+	li	flags, E_NOISE_RUNS
+	sltu	v0, out, limit
 	beqz	v0, full
-	nop
-	sw	last, E_LAST(ears)
-	b	back
+	lw	stop, SAVED_AT + 8(sp)
+	b	back2
 	sw	out, E_OUT(ears)
 
 shorter:
@@ -585,7 +593,8 @@ shorter:
 	addiu	done, done, -1
 	b	steps
 	subu	to_next, to_next, at
-none:	b	counted				/* the timer still counts a longer period */
+none:	move	done, v0			/* the timer still counts a longer period */
+	b	counted
 	move	v1, $0
 #undef most
 #undef to_next
@@ -593,38 +602,69 @@ none:	b	counted				/* the timer still counts a longer period */
 #undef done
 #undef part
 #undef bits
-#undef period
-#undef by
+#undef log
+#undef below
 #undef weight
 #undef tap
 #undef less
 #undef whole
 #undef usual
 
-	/* ---- what C does */
+	/* ---- the buffer is full: the filter, and then the other buffer */
 full:	sw	x, SAVED_X(sp)
-	sw	last, E_LAST(ears)
-	lw	$25, E_FLUSH(ears)
-	jalr	$25
+	bal	keep
 	sw	out, E_OUT(ears)
-	b	back
+	bal	filter
 	nop
-still:	sw	x, SAVED_X(sp)
-	sw	last, E_LAST(ears)
+	lw	v1, E_FROM(ears)
+	lw	v0, E_START(ears)
+	lw	at, E_BOTH_STARTS(ears)
+	lw	out, E_OUT(ears)
+	subu	at, at, v0
+	lhu	v0, 0(v1)			/* perhaps a window without a partner */
+	sw	v1, E_BEFORE(ears)
+	subu	out, out, v1
+	sh	v0, 0(at)
+	addu	out, out, at
+	sw	at, E_START(ears)
+	sw	at, E_FROM(ears)
+	addiu	at, at, 2 * E_FULL_WINDOWS
+	sw	at, E_LIMIT(ears)
+	sw	out, E_DRY(ears)
+	b	back
 	sw	out, E_OUT(ears)
-	lw	$25, E_STILL(ears)
-	addiu	$5, v0, 1
-	jalr	$25
-	move	$4, at
-	b	back
-	nop
+
+	/* ---- the next v0 + 1 windows are all at, and that is long: sound_still().  First so many that there are only such
+	 * windows in the filter: 19, or 20 for an even number in the buffer */
+still:	lbu	ra, E_HEARD(ears)
+	bnez	ra, many
+	sw	x, SAVED_X(sp)
+	addu	last, last, rate
+	mul	v1, v0, rate
+	sh	at, E_OLD(ears)
+	sw	$0, E_BEFORE(ears)
+	bal	keep
+	addu	last, last, v1
+	lw	v1, E_FROM(ears)
+	subu	v1, out, v1
+	andi	v1, v1, 2
+	xori	v1, v1, 2
+	srl	ra, v1, 1
+	subu	v0, v0, ra
+	addiu	v0, v0, 1 - 19
+	sw	v0, LEFT(sp)
+	addu	v1, v1, out
+	addiu	v1, v1, 2 * 19 - 2
+1:	sh	at, 0(out)
+	bne	out, v1, 1b
+	addiu	out, out, 2
+	b	quiet
+	sw	out, E_OUT(ears)
+
+	/* ---- a triangle that runs is for C */
 in_c:	sw	x, SAVED_X(sp)
-	sw	last, E_LAST(ears)
-	sw	level, E_LEVEL(ears)
-	sw	sum, E_SUM(ears)
-	sw	clocks, E_CLOCKS(ears)
 	sw	share, E_SHARE(ears)
-	sw	flags, E_FLAGS(ears)
+	bal	keep
 	sw	out, E_OUT(ears)
 	lw	$25, E_OVER_C(ears)
 	jalr	$25
@@ -795,9 +835,9 @@ begun:	sltiu	at, t3, 2
 
 	/* 4011, and a byte of a sample if the channel plays; C does the others */
 special:
-	li	at, 0x11
-	bne	t5, at, 1f
-	li	at, E_BYTE
+	addiu	at, t5, -0x11
+	bnez	at, 1f
+	addiu	at, t5, -0x15
 	sb	v0, 0x11(apu)
 	lbu	v1, E_VOLUME(ears)
 	andi	v0, v0, 0x7f
@@ -809,14 +849,55 @@ special:
 	mul	v0, v0, rest
 	b	writes
 	addu	sum, sum, v0
-1:	bne	t5, at, 1f
+	/* 4015: lengths_off() */
+1:	bnez	at, 3f
+	addiu	at, t5, -0x17
+	sb	v0, 0x15(apu)
+	li	dirty, 1
+	li	t3, 3
+1:	srlv	at, v0, t3
+	andi	at, at, 1
+	bnez	at, 2f
+	addu	t4, apu, t3
+	sb	$0, A_LENGTH(t4)
+2:	bnez	t3, 1b
+	addiu	t3, t3, -1
+	b	writes
+	nop
+	/* 4017: counter_written() */
+3:	bnez	at, 2f
+	lbu	at, A_ODD(apu)
+	sb	v0, 0x17(apu)
+	addiu	v0, now, 2
+	addu	at, at, v0
+	andi	at, at, 1
+	lw	v1, A_SEQ_RESET(apu)
+	addu	v0, v0, at
+	srl	at, v1, 28
+	bnez	at, 1f				/* NEVER */
+	li	at, 1
+	beq	v0, v1, writes
+	nop
+	b	writes
+	sb	at, A_SEQ_AGAIN(apu)
+1:	b	writes
+	sw	v0, A_SEQ_RESET(apu)
+	/* a byte of a sample, if the channel plays */
+2:	li	at, E_BYTE
+	bne	t5, at, 1f
 	addiu	at, at4, 1
-	beqz	at, 1f
+	beqz	at, 2f
 	li	at, 1
 	sb	v0, E_BUFFER(ears)
 	b	writes
 	sb	at, E_FULL(ears)
-1:	li	dirty, 1
+1:	sltiu	at, t5, 0x12
+	bnez	at, 2f
+	addu	at, apu, t5
+	b	writes				/* 4012, 4013 */
+	sb	v0, 0(at)
+	/* C does 4010, and a byte for a channel that rests */
+2:	li	dirty, 1
 	lw	$25, E_RARE(ears)
 	b	in_c_2
 	move	$4, v0
@@ -825,21 +906,11 @@ special:
 told_by_c:
 	lw	$25, E_TELL(ears)
 	move	dirty, $0
-in_c_2:	sw	at0, E_AT(ears)
-	sw	at1, E_AT + 4(ears)
-	sw	at2, E_AT + 8(ears)
-	sw	at3, E_AT + 12(ears)
-	sw	at4, E_AT + 16(ears)
-	sw	stop, E_END(ears)
-	sw	last, E_LAST(ears)
-	sw	level, E_LEVEL(ears)
-	sw	sum, E_SUM(ears)
-	sw	clocks, E_CLOCKS(ears)
-	sw	rest, E_REST(ears)
-	sw	flags, E_FLAGS(ears)
-	sw	dirty, DIRTY(sp)
-	jalr	$25
+in_c_2:	sw	dirty, DIRTY(sp)
+	bal	keep
 	sw	list, E_LIST(ears)
+	jalr	$25
+	nop
 	b	load
 	nop
 
@@ -1143,6 +1214,7 @@ pulse_now:
 1:	jr	ra
 	nop
 
+#define to	$6
 	/* ---- all is done up to CLOCK.  Times count from the beginning of the window under way again: shift() */
 finished:
 	addiu	v0, last, 1
@@ -1165,20 +1237,24 @@ finished:
 	subu	stop, stop, v0
 	subu	last, last, v0
 	li	at, -1
+	bal	keep
 	sw	at, E_STEPPED(ears)
-	sw	at0, E_AT(ears)
-	sw	at1, E_AT + 4(ears)
-	sw	at2, E_AT + 8(ears)
-	sw	at3, E_AT + 12(ears)
-	sw	at4, E_AT + 16(ears)
-	sw	stop, E_END(ears)
-	sw	last, E_LAST(ears)
-	sw	level, E_LEVEL(ears)
-	sw	sum, E_SUM(ears)
-	sw	clocks, E_CLOCKS(ears)
-	sw	rest, E_REST(ears)
-	sw	flags, E_FLAGS(ears)
-	lw	$16, SAVED(sp)
+	bal	filter
+	nop
+	lw	v0, BEGIN(sp)
+	lw	v1, E_EVEN(ears)
+	lw	at, E_FIRST(ears)
+	subu	v0, to, v0			/* 4 bytes for each new sample */
+	addu	v1, v1, v0
+	sw	v1, E_EVEN(ears)
+	subu	at, to, at
+	srl	at, at, 2
+	sltiu	v0, at, E_SOUND_MOST + 1
+	li	v1, E_SOUND_MOST		/* nobody took them: what does not fit any more is lost */
+	movz	at, v1, v0
+	lw	v0, E_SOUNDS(ears)
+	sw	at, 0(v0)
+leaves:	lw	$16, SAVED(sp)
 	lw	$17, SAVED + 4(sp)
 	lw	$18, SAVED + 8(sp)
 	lw	$19, SAVED + 12(sp)
@@ -1190,20 +1266,17 @@ finished:
 	lw	$31, SAVED + 36(sp)
 	jr	ra
 	addiu	sp, sp, FRAME
-	.end	sound_late
 
 #undef stop
 #undef x
 
-/* ---------------------------------------------------------------------------------------------------------------------
- * void sound_filter(struct ears *, const int16_t *end)
- *
- * The filter of 19 taps the other way round: each window adds its share to the next samples.  l1 to l9 are what the next
- * nine have already.  Every second window only counts in the middle, for one sample.  All registers are in use but for
- * gp, sp, k0 and k1.
- * x: the window, later its share with the greatest number	m0-m3: its other shares
- * low, high: the low pass and the high pass			c0-c4, fade, bass, loud: numbers
- */
+	/* ---- filter: samples of all windows from E_FROM to E_OUT, but for a last one without a partner.
+	 * 19 taps, the other way round: each window adds its share to the next samples.  l1 to l9 are what the next nine
+	 * have already.  Every second window only counts in the middle, for one sample.  All registers are in use but for gp,
+	 * sp, k0 and k1.
+	 * x: the window, later its share with the greatest number	m0-m3: its other shares
+	 * low, high: the low pass and the high pass			c0-c4, fade, bass, loud: numbers
+	 * Behind it ears is there again, and still right are to, low, high, fade, bass and loud */
 #define l1	$16
 #define l2	$17
 #define l3	$18
@@ -1223,7 +1296,6 @@ finished:
 #define loud	$15
 #define from	$24
 #define stop	$5
-#define to	$6
 #define low	$7
 #define high	$3
 #define x	$2
@@ -1232,38 +1304,35 @@ finished:
 #define m2	$4
 #define m3	$31
 
-	.align	4
-	.globl	sound_filter
-	.ent	sound_filter
-sound_filter:
-	lw	from, E_FROM($4)
-	beq	from, stop, 4f
+with_chip:
+	lw	$25, E_MIXED(ears)
+	jalr	$25
 	nop
-	addiu	sp, sp, -48
-	sw	$16, 0(sp)
-	sw	$17, 4(sp)
-	sw	$18, 8(sp)
-	sw	$19, 12(sp)
-	sw	$20, 16(sp)
-	sw	$21, 20(sp)
-	sw	$22, 24(sp)
-	sw	$23, 28(sp)
-	sw	$30, 32(sp)
-	sw	$31, 36(sp)
-	sw	$4, 40(sp)
-	sw	stop, E_FROM($4)
-	lw	to, E_TO($4)
-	lw	low, E_FILTER($4)
-	lw	high, E_FILTER + 4($4)
-	lw	l1, E_LATER($4)
-	lw	l2, E_LATER + 4($4)
-	lw	l3, E_LATER + 8($4)
-	lw	l4, E_LATER + 12($4)
-	lw	l5, E_LATER + 16($4)
-	lw	l6, E_LATER + 20($4)
-	lw	l7, E_LATER + 24($4)
-	lw	l8, E_LATER + 28($4)
-	lw	l9, E_LATER + 32($4)
+	b	1f
+	nop
+filter:	lbu	v0, E_HEARD(ears)
+	bnez	v0, with_chip
+	sw	ra, LINK(sp)
+1:	lw	from, E_FROM(ears)
+	lw	stop, E_OUT(ears)
+	lw	to, E_TO(ears)
+	subu	v0, stop, from
+	andi	v0, v0, 2
+	subu	stop, stop, v0
+	beq	from, stop, 4f
+	lw	ra, LINK(sp)
+	sw	ears, EARS(sp)
+	sw	stop, E_FROM(ears)
+	lw	low, E_FILTER(ears)
+	lw	high, E_FILTER + 4(ears)
+	lw	l1, E_LATER(ears)
+	lw	l2, E_LATER + 4(ears)
+	lw	l3, E_LATER + 8(ears)
+	lw	l4, E_LATER + 12(ears)
+	lw	l5, E_LATER + 16(ears)
+	lw	l6, E_LATER + 20(ears)
+	lw	l7, E_LATER + 24(ears)
+	lw	l8, E_LATER + 28(ears)
 	li	c0, 243
 	li	c1, -637
 	li	c2, 1353
@@ -1272,6 +1341,7 @@ sound_filter:
 	li	fade, E_FADE
 	li	bass, E_BASS
 	li	loud, E_LOUD
+	lw	l9, E_LATER + 32(ears)		/* that was ears */
 
 	.align	4
 1:	lh	x, 2(from)
@@ -1315,8 +1385,8 @@ sound_filter:
 	bne	from, stop, 1b
 	addiu	to, to, 4
 
-	lw	$4, 40(sp)
-	lw	$31, 36(sp)
+	lw	$4, EARS(sp)
+	lw	ra, LINK(sp)
 	sw	to, E_TO($4)
 	sw	low, E_FILTER($4)
 	sw	high, E_FILTER + 4($4)
@@ -1329,18 +1399,9 @@ sound_filter:
 	sw	l7, E_LATER + 24($4)
 	sw	l8, E_LATER + 28($4)
 	sw	l9, E_LATER + 32($4)
-	lw	$16, 0(sp)
-	lw	$17, 4(sp)
-	lw	$18, 8(sp)
-	lw	$19, 12(sp)
-	lw	$20, 16(sp)
-	lw	$21, 20(sp)
-	lw	$22, 24(sp)
-	lw	$23, 28(sp)
-	lw	$30, 32(sp)
-	jr	$31
-	addiu	sp, sp, 48
-4:	jr	$31
+	jr	ra
+	move	ears, $4
+4:	jr	ra
 	nop
 
 	/* too loud: 32767 or -32768 */
@@ -1348,4 +1409,106 @@ sound_filter:
 	xori	x, x, 0x7fff
 	b	2b
 	sh	x, 0(to)
+
+	/* ---- the filters while nothing changes in front of them, for LEFT windows, but for a last one without a partner.
+	 * both: twice the level, which is what the first filter gives; stop: the last sample		slow: high >> 14 */
+#define both	$8
+#define slow	$9
+quiet:	bal	filter
+	nop
+	lw	v0, LEFT(sp)
+	lh	both, E_OLD(ears)
+	srl	stop, v0, 1
+	sll	stop, stop, 2
+	addu	stop, stop, to
+	sll	both, both, 1
+1:	sra	v0, low, 13
+	subu	v0, both, v0
+	mul	at, v0, fade
+	sra	slow, high, 14
+	bnez	v0, 2f
+	addu	low, low, at
+	subu	at, both, slow			/* the low pass has come to its end, and it will not be too loud any more: */
+	addiu	at, at, 16384
+	srl	at, at, 15
+	beqz	at, 4f
+2:	sra	v0, low, 13
+	subu	v0, v0, slow
+	mul	at, v0, bass
+	mul	v0, v0, loud
+	addu	high, high, at
+	addiu	v0, v0, 128
+	sra	v0, v0, 8
+	sll	at, v0, 16
+	sra	at, at, 16
+	bne	at, v0, 7f
+	sh	v0, 0(to)
+3:	sh	v0, 2(to)
+	addiu	to, to, 4
+	bne	to, stop, 1b
+	nop
+	b	6f
+	sw	low, E_FILTER(ears)
+	/* only the high pass moves, and it only comes nearer */
+4:	subu	v0, both, slow
+	beqz	v0, 5f
+	mul	at, v0, bass
+	mul	v0, v0, loud
+	addu	high, high, at
+	sra	slow, high, 14
+	addiu	v0, v0, 128
+	sra	v0, v0, 8
+	sh	v0, 0(to)
+	sh	v0, 2(to)
+	addiu	to, to, 4
+	bne	to, stop, 4b
+	sw	low, E_FILTER(ears)
+	b	6f
+	nop
+	/* and now nothing does.  This may write up to 3 samples too many: others will come there */
+5:	sw	$0, 0(to)
+	sw	$0, 4(to)
+	sw	$0, 8(to)
+	sw	$0, 12(to)
+	addiu	to, to, 16
+	sltu	at, to, stop
+	bnez	at, 5b
+	sw	low, E_FILTER(ears)
+6:	sw	high, E_FILTER + 4(ears)
+	sw	stop, E_TO(ears)
+	lw	v0, E_START(ears)
+	lw	v1, LEFT(sp)
+	lhu	at, E_OLD(ears)
+	sw	v0, E_FROM(ears)
+	andi	v1, v1, 1
+	sll	v1, v1, 1
+	sh	at, 0(v0)
+	addu	v0, v0, v1
+	b	back
+	sw	v0, E_OUT(ears)
+7:	sra	v0, v0, 31
+	xori	v0, v0, 0x7fff
+	b	3b
+	sh	v0, 0(to)
+	.end	sound_late
+
+/* void sound_filter(struct ears *, const int16_t *end): the filter for C; where the end is it knows itself */
+	.globl	sound_filter
+	.ent	sound_filter
+sound_filter:
+	addiu	sp, sp, -FRAME
+	sw	$16, SAVED(sp)
+	sw	$17, SAVED + 4(sp)
+	sw	$18, SAVED + 8(sp)
+	sw	$19, SAVED + 12(sp)
+	sw	$20, SAVED + 16(sp)
+	sw	$21, SAVED + 20(sp)
+	sw	$22, SAVED + 24(sp)
+	sw	$23, SAVED + 28(sp)
+	sw	$30, SAVED + 32(sp)
+	sw	$31, SAVED + 36(sp)
+	bal	filter
+	move	ears, $4
+	b	leaves
+	nop
 	.end	sound_filter

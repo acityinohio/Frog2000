@@ -40,8 +40,6 @@
 #define E_VOLUME		169
 #define E_LESS			172
 #define E_DONE			176
-#define E_RUNS			184
-#define E_BY			192
 #define E_FILTER		200
 #define E_LATER			208
 #define E_FROM			244
@@ -55,14 +53,23 @@
 #define E_DUE			276
 #define E_PERIOD		296
 #define E_KEY			316
-#define E_FLUSH			332
-#define E_STILL			336
-#define E_OVER_C		340
-#define E_RARE			344
-#define E_TELL			348
-#define E_PULSE_CURVE		352
-#define E_OTHER_CURVE		416
-#define E_ONES			544
+#define E_MIXED			332
+#define E_OVER_C		336
+#define E_RARE			340
+#define E_TELL			344
+#define E_SOUNDS		348
+#define E_FIRST			352
+#define E_EVEN			356
+#define E_START			360
+#define E_BOTH_STARTS		364
+#define E_BEFORE		368
+#define E_OLD			376
+#define E_HEARD			378
+#define E_DRY			372
+#define E_NOISE_LOG		196
+#define E_PULSE_CURVE		380
+#define E_OTHER_CURVE		444
+#define E_ONES			572
 
 #define A_NOW			24
 #define A_PERIOD		36
@@ -78,8 +85,11 @@
 #define A_SEQ_MODE		73
 #define A_SEQ_RESET		76
 #define A_SEQ_AGAIN		80
+#define A_ODD			-444
 
 #define E_LONG			32
+#define E_FULL_WINDOWS		64
+#define E_SOUND_MOST		1400
 #define E_CLOCK			64000
 #define E_LEVEL_SAMPLES		326
 #define E_LEVEL_NOISE		603

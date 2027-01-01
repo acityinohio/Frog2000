@@ -299,11 +299,35 @@ static uint8_t status(const apu_t *a, int32_t clock)			/* 11.2 */
 	return (uint8_t)v;
 }
 
-/* What a write does to a, but for the sample channel and the interrupts.  length: of its channel before this clock */
-static void written(apu_t *a, unsigned reg, uint8_t v, unsigned length, int32_t clock)		/* 12.1 */
+/* 6.6.  13.4: if the counter has just counted, the new length is lost.  before: its length before this clock */
+static void length_loaded(apu_t *a, unsigned i, uint8_t v, unsigned before)
+{
+	if ((a->reg[0x15] >> i & 1) && a->length[i] == before)
+		a->length[i] = lengths[v >> 3];
+}
+
+static void lengths_off(apu_t *a, uint8_t v)				/* 11.1: 4015 */
+{
+	for (unsigned i = 0; i < 4; i++)
+		if (!(v >> i & 1))
+			a->length[i] = 0;
+}
+
+static void counter_written(apu_t *a, int32_t clock)			/* 10.9: 4017 */
+{
+	int32_t z = next_get(clock + 3);				/* 10.10 */
+
+	if (a->seq_reset == NEVER)
+		a->seq_reset = z;
+	else if (a->seq_reset != z)
+		a->seq_again = 1;
+}
+
+/* What a write does to a, but for the sample channel and the interrupts.  before: the length of its channel before this
+ * clock */
+static void written(apu_t *a, unsigned reg, uint8_t v, unsigned before, int32_t clock)		/* 12.1 */
 {
 	unsigned i = reg >> 2;
-	int32_t z;
 
 	a->reg[reg] = v;
 	switch (reg) {
@@ -319,21 +343,13 @@ static void written(apu_t *a, unsigned reg, uint8_t v, unsigned length, int32_t 
 		/* fall through */
 	case 0x0b: case 0x0f:
 		a->start[i] = 1;					/* 5.4, 7.9 */
-		/* 6.6.  13.4: if the counter has just counted, the new length is lost */
-		if ((a->reg[0x15] >> i & 1) && a->length[i] == length)
-			a->length[i] = lengths[v >> 3];
+		length_loaded(a, i, v, before);
 		break;
-	case 0x15:							/* 11.1 */
-		for (i = 0; i < 4; i++)
-			if (!(v >> i & 1))
-				a->length[i] = 0;
+	case 0x15:
+		lengths_off(a, v);
 		break;
-	case 0x17:							/* 10.9 */
-		z = next_get(clock + 3);				/* 10.10 */
-		if (a->seq_reset == NEVER)
-			a->seq_reset = z;
-		else if (a->seq_reset != z)
-			a->seq_again = 1;
+	case 0x17:
+		counter_written(a, clock);
 		break;
 	}
 }
@@ -725,6 +741,9 @@ bool apu_fits(const apu_t *a)
 	       (a->dmc_want ? a->dmc_when >= 0 && a->dmc_when < 8 : a->dmc_when == NEVER);
 	fits = fits && (a->seq_mode & 0x7f) == 0 && a->seq_step < 5 && a->seq_from > -50000 && a->seq_from < 8 &&
 	       (a->seq_reset == NEVER || (a->seq_reset > 0 && a->seq_reset < 8));
+	/* its last turn is over, and the next one is not */
+	fits = fits && -a->seq_from <= turns[nes.region == PAL][a->seq_mode != 0][a->seq_step].at &&
+	       (!a->seq_step || -a->seq_from > turns[nes.region == PAL][a->seq_mode != 0][a->seq_step - 1].at);
 	for (unsigned i = 0; i < 4; i++)
 		fits = fits && a->timer[i];
 	fits = fits && a->sum[SUM_PULSES] >= 0 && a->sum[SUM_PULSES] <= 2 * 15 * clocks && a->sum[SUM_OTHERS] >= 0 &&
