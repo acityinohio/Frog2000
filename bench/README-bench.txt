@@ -88,6 +88,8 @@ did not answer. At the end there is a table with one line per job:
   mean_ms      average time to run one frame, in milliseconds
   speed_%      100 means full speed, 200 twice as fast as needed
   video_hash,  fingerprints of picture and sound: if they are the same on
-  audio_hash   two cards, the game ran identically. Super NES games have
-               others than with release 1.0 or older, because the emulator
-               is another one; there only the times can be compared
+  audio_hash   two cards, the game ran identically. Super NES, Genesis, Master
+               System and Game Gear games have others than on a card with
+               the emulators before ours (frog2000-snes9x2005 and
+               frog2000-picodrive in /system/cores); there only the times
+               can be compared

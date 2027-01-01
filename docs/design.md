@@ -304,7 +304,7 @@ for 400 ms; arrows pressed in quick succession right after it carry that on, bec
 - *Signal.* The core's sound is folded to mono, `(L + R) / 2`, freed of its constant part, resampled to 44.1 kHz, held at -6 dBFS by a
   limiter with look-ahead, and queued. A core that gives 32 kHz (NES, Super NES) is resampled with a table of weights, eight
   inputs for each output (`frog_tone.c`, made by `lib/tools/tone.py`): all tones up to 10 kHz stay as loud as they are. The other rates are joined by straight
-  lines, which take 3 dB from a tone of 10 kHz at 32 kHz. The core's own samples are never changed, so tests can compare them.
+  lines, which take 3 dB from a tone of 10 kHz at 32 kHz, and 1 dB at the 53,267 Hz of our Genesis core. The core's own samples are never changed, so tests can compare them.
 - *The player queue.* The stream is written once a frame. Its target is 176 ms. A slow controller keeps it there: within 15 ms of the target the pitch is
   exact; beyond, it moves by at most half a percent; only a core that cannot keep up makes it use up to 5 %. When sound runs out in spite of that, the last
   samples fade out and the next ones fade in.
