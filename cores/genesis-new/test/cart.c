@@ -1085,7 +1085,19 @@ static void small_boards(void)
 	small_play(MASTER_SYSTEM, NONE);
 	small_shows(0x100, 0x300);
 	is("a copier's 512 bytes are gone", cart.size, 0x4000);
-	group("small machines: up to 48 KiB (7.1, 8.1)");
+	for (uint32_t size = 0x2000; size <= 0xc000; size += 0x2000) {	/* but it can have battery memory (9.1) */
+		small(size);
+		ld(size - 3, 0xfffc, 1);
+		small_play(MASTER_SYSTEM, SEGA);
+		is("its memory", cart.sram_size, 0x8000);
+		small_shows(0x700, 0x700);
+		bank(0xfffc, 8);
+		bank(0x8123, 0x5a);
+		is("can be read", cart_sms_read(0x8123), 0x5a);
+		bank(0xfffc, 0);
+		small_shows(size - 0x100, size - 0x100);
+	}
+	group("small machines: up to 48 KiB (7.1, 8.1, 9.1)");
 
 	/* facts 8.2 to 8.6 */
 	small(0x80000);

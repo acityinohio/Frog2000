@@ -95,6 +95,7 @@ try lock-on-extra-rom-never cart.c 's/cart.size == 0x340000 \&\& i >= 2 ? 6/0 ? 
 
 # Master System and Game Gear
 try small-registers-with-48-kb cart.c 's/if (cart.size <= 0xc000)/if (cart.size <= 0x8000)/'
+try small-never-a-battery cart.c 's/^\t\t\tif (p\[i\] == 0x32 \&\& p\[i + 1\] == 0xfc \&\& p\[i + 2\] == 0xff).*/\t\t\tif (0)/'
 try small-digit-5-is-overseas cart.c 's/ \&\& head\[15\] >> 4 != 5//'
 try small-without-a-head-overseas cart.c 's/: cart.machine == GAME_GEAR;/: 1;/'
 try first-chip-in-the-game-gear cart.c 's/first_chip = cart.machine == MASTER_SYSTEM \&\& /first_chip = /'

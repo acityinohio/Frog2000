@@ -223,7 +223,7 @@ console it must be the same (C). In the present core these wires do not work (B)
 
 | No. | | Fact | Source |
 |---|---|---|---|
-| 8.1 | W | Small games (32 KB) have no registers. (D: up to 48 KB, they fill 0000-BFFF. Such a program uses FFFC-FFFF as ordinary memory. B: the present core has registers and memory for these, too) | SMM, SF 2.9 |
+| 8.1 | W | Small games (32 KB) have no registers. (D: up to 48 KB, they fill 0000-BFFF. Such a program uses FFFC-FFFF as ordinary memory; but see 9.1. B: the present core has registers and memory for these, too) | SMM, SF 2.9 |
 | 8.2 | S, W | Sega: 0000-03FF is always the start of the ROM, 0400-3FFF the rest of the chosen bank | SF 2, SMM |
 | 8.3 | S, W | FFFD, FFFE, FFFF choose the bank of 16 KB at 0000, 4000, 8000. At the start 0, 1, 2 for one of Sega's chips (315-5235); undefined for others, whose games set them. Bits for which the ROM has no address line do nothing. Writing the same memory at DFFC-DFFF does not reach the registers (settles SF 2.3) | SMM, SMC |
 | 8.4 | S | FFFC bits 1-0 add 0, 8, 16, 24 to a bank when it is written the next time (SF 2.6, 2.7). SMM has +18, +10, +8 (hexadecimal) for 1, 2, 3, seen on one chip of 512 KB; for 2 that is the same, for 1 and 3 the other way round. No known game uses it. (D: Sega's manuals, two against one, one of them with a drawing. B: the present core ignores these bits) | SF, SMM |
@@ -247,7 +247,7 @@ FFFF together are "Sega's".
 
 | No. | Rule, the first one that fits |
 |---|---|
-| 9.1 | 48 KB or less: no registers |
+| 9.1 | 48 KB or less: no registers, unless the program writes to FFFC in this way: then Sega's, because nothing else switches battery memory on. The cartridges of `tools/pr-carts.py` are made so |
 | 9.2 | The words at 7FE6 and 7FE8 (lower byte first) give 10000 together: Codemasters. Their games have a head of their own there, the sum of the ROM and what is missing to 10000 (G) |
 | 9.4 | 4000, 6000, 8000 and A000 all occur: Janggun |
 | 9.5 | 0001, 0002 and 0003 all occur, together more often than Sega's: MSX. The ROM begins with `AB`, as MSX cartridges do (G), and its last 8 KB do not: the variant of Nemesis |
@@ -281,7 +281,7 @@ have files that the present core has written, so its layout is taken wherever it
 | EEPROM (5.7) | 128, 256, 1,024, 2,048 or 8,192 | 8,192 if the head has E8 40; 2 if it has another kind for the one word; without an entry 16,384 |
 | Sonic & Knuckles with a cartridge on top | the entry of that one (6.4): Sonic 3 1,024 | 16,384, from 200000: the first 1,024 are the same |
 | Master System, Game Gear, more than 48 KB | 32,768: bank 0 of FFFC bit 2, then bank 1; byte n of a bank is 8000 + n | the same |
-| the same, up to 48 KB | none (8.1) | 32,768 |
+| the same, up to 48 KB | none (8.1); the same if the program writes to FFFC (9.1) | 32,768 |
 | Codemasters (8.8) | 8,192: A000 + n | 32,768 that nobody writes |
 
 ---

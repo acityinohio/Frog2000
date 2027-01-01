@@ -587,8 +587,12 @@ static unsigned small_board(const uint8_t *p)
 	unsigned sega = 0, at4000 = 0, at6000 = 0, at8000 = 0, ata000 = 0, low[3] = { 0, 0, 0 };
 	const uint8_t *last = p + cart.size - 0x2000;
 
-	if (cart.size <= 0xc000)
+	if (cart.size <= 0xc000) {
+		for (uint32_t i = 0; i + 2 < cart.size; i++)
+			if (p[i] == 0x32 && p[i + 1] == 0xfc && p[i + 2] == 0xff)	/* for battery memory */
+				return SEGA;
 		return NONE;
+	}
 	if ((p[0x7fe6] | p[0x7fe7] << 8) + (p[0x7fe8] | p[0x7fe9] << 8) == 0x10000)	/* fact 9.2 */
 		return CODEMASTERS;
 	for (uint32_t i = 0; i + 2 < cart.size; i++) {
