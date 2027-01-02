@@ -110,9 +110,9 @@ static inline void pages_are(uint32_t *p, unsigned i, uint32_t less)
 }
 static void remap(void)				/* what the board has changed, 8 KiB at once: cart.c says where */
 {
-	unsigned which = nes_rd_new;
+	unsigned which = nes_map_new;
 
-	nes_rd_new = 0;
+	nes_map_new = 0;
 	for (unsigned i = 0; which; which >>= 1, i += 4)
 		if (which & 1)
 			for (unsigned k = i; k < i + 4; k++) {
@@ -162,11 +162,11 @@ static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 		if (cart.watch)
 			plan_cart(c);
 	} else if (a >= 0x4020) {
-		if (nes_rd_new) {		/* there is a board that changes them when it is read */
+		if (nes_map_new) {		/* there is a board that changes them when it is read */
 			remap();
 			maps_moved = true;
 		}
-		if (cart.counts | cart.watch)
+		if (cart.counts | cart.watch && !(write && a >= cart.calm && a < cart.calm_end))
 			plan_cart(c);
 	}
 	if ((held & 0xffe0) == 0x4000) {
@@ -542,6 +542,130 @@ static uint32_t cpu_out(uint32_t a, uint32_t v, uint32_t pc)
 	return pc;
 }
 
+/* ---------------------------------------------------------------- a byte for the sample channel */
+
+/* Up to 70 times in a picture the unit of the samples stops the processor for three or four clocks.  If the instructions around
+ * that clock need nothing but plain memory and nothing else is near, then nobody can tell whether the processor stood still in
+ * the middle of one of them or before the next one: so the byte comes now, and the clock moves on by as much.
+ *
+ * What an instruction is like that may stand there; 0: another one.  Bits 0-2 its clocks, 3-4 its bytes, 5-6 how many clocks
+ * at its end write (in those it cannot be stopped), 7-: what else has to be known */
+enum { IN, AT, BY_X, BY_Y, BY_ZY, BRANCH, JUMP, CALL, BACK };	/* IN: nothing.  AT: whether there is memory at its address; BY_...: the
+						 * same, and a register.  CALL writes in its clocks 3 and 4 */
+#define K(clocks, bytes, what, writes) (uint16_t)((clocks) | (bytes) << 3 | (writes) << 5 | (what) << 7)
+#define READS(c) [c + 4] = K(3, 2, IN, 0), [c + 8] = K(2, 2, IN, 0), [c + 0xc] = K(4, 3, AT, 0), [c + 0x10] = K(5, 2, BY_ZY, 0), \
+	[c + 0x14] = K(4, 2, IN, 0), [c + 0x18] = K(4, 3, BY_Y, 0), [c + 0x1c] = K(4, 3, BY_X, 0)
+#define CHANGES(c) [c] = K(5, 2, IN, 2), [c + 8] = K(6, 3, AT, 2), [c + 0x10] = K(6, 2, IN, 2), [c + 0x18] = K(7, 3, BY_X, 2)
+#define BRANCHES(c) [c] = K(2, 2, BRANCH, 0), [c + 0x20] = K(2, 2, BRANCH, 0), [c + 0x40] = K(2, 2, BRANCH, 0), [c + 0x60] = K(2, 2, BRANCH, 0)
+enum { ONE = K(2, 1, IN, 0), TWO = K(2, 2, IN, 0), ZERO = K(3, 2, IN, 0), ZERO_BY = K(4, 2, IN, 0), FAR_ = K(4, 3, AT, 0),
+	PUTS = K(3, 2, IN, 1), PUTS_BY = K(4, 2, IN, 1), PUTS_FAR = K(4, 3, AT, 1) };
+static const uint16_t kinds[256] = {
+	READS(0x01), READS(0x21), READS(0x41), READS(0x61), READS(0xa1), READS(0xc1), READS(0xe1),
+	CHANGES(0x06), CHANGES(0x26), CHANGES(0x46), CHANGES(0x66), CHANGES(0xc6), CHANGES(0xe6), BRANCHES(0x10), BRANCHES(0x90),
+	[0xa0] = TWO, [0xa2] = TWO, [0xc0] = TWO, [0xe0] = TWO, [0x24] = ZERO, [0xa4] = ZERO, [0xa6] = ZERO, [0xc4] = ZERO, [0xe4] = ZERO,
+	[0xb4] = ZERO_BY, [0xb6] = ZERO_BY, [0x2c] = FAR_, [0xac] = FAR_, [0xae] = FAR_, [0xcc] = FAR_, [0xec] = FAR_,
+	[0xbc] = K(4, 3, BY_X, 0), [0xbe] = K(4, 3, BY_Y, 0),
+	[0x84] = PUTS, [0x85] = PUTS, [0x86] = PUTS, [0x94] = PUTS_BY, [0x95] = PUTS_BY, [0x96] = PUTS_BY, [0x8c] = PUTS_FAR,
+	[0x8d] = PUTS_FAR, [0x8e] = PUTS_FAR, [0x9d] = K(5, 3, BY_X, 1), [0x99] = K(5, 3, BY_Y, 1), [0x91] = K(6, 2, BY_ZY, 1),
+	[0x0a] = ONE, [0x2a] = ONE, [0x4a] = ONE, [0x6a] = ONE, [0x18] = ONE, [0x38] = ONE, [0x88] = ONE, [0x8a] = ONE, [0x98] = ONE,
+	[0x9a] = ONE, [0xa8] = ONE, [0xaa] = ONE, [0xb8] = ONE, [0xba] = ONE, [0xc8] = ONE, [0xca] = ONE, [0xd8] = ONE, [0xe8] = ONE,
+	[0xea] = ONE, [0xf8] = ONE, [0x48] = K(3, 1, IN, 1), [0x68] = K(4, 1, IN, 0),
+	[0x20] = K(6, 3, CALL, 0), [0x4c] = K(3, 3, JUMP, 0), [0x60] = K(6, 1, BACK, 0),
+};
+/* The assembly has stopped at st.pc because of dma_e.  True: it can go on, with st.cy.  False: cpu.h has to do it */
+static bool sample_soon(void)
+{
+	int32_t clock = until - (int32_t)st.cy, e = clock, wants = dma_e, stop, get;
+	uint32_t pc = st.pc - st.pcb, near = (uint32_t)clock + 30;
+
+	if (saw_nmi | saw_irq | nobody_knows | nes.apu.seq_clear || nmi_e < (int32_t)near || over_e < (int32_t)near ||
+			(irq_e < (int32_t)near && (!(st.di & FLAG_I) || irq_e >= clock - 1)))
+		return false;
+	for (;; e = stop) {
+		const uint8_t *p = (const uint8_t *)(uintptr_t)(cpu_block.rd[pc >> 8 & 255] + (pc & 255));
+		unsigned kind, writes, what, page;
+		uint32_t a;
+
+		if ((uintptr_t)p < 256 || (pc & 255) > 253)
+			break;
+		if (!(kind = kinds[*p]))
+			break;
+		stop = e + (kind & 7);
+		writes = kind >> 5 & 3;
+		what = kind >> 7;
+		a = p[1] | p[2] << 8;
+		page = a >> 8;
+		pc += kind >> 3 & 3;
+		if (what > AT && what != JUMP && what != CALL && e != clock)
+			break;				/* registers are known only for the first one */
+		switch (what) {
+		case BY_ZY:
+			a = nes.ram[p[1]] | nes.ram[(p[1] + 1) & 255] << 8;
+			page = a >> 8;
+			/* fall through */
+		case BY_Y:
+		case BY_X:
+			a += what == BY_X ? st.x : st.y;
+			stop += !writes && page != a >> 8;
+			/* fall through */
+		case AT:
+			if (!cpu_block.rd[a >> 8 & 255] || !cpu_block.rd[page] || (writes && !cpu_block.wr[a >> 8 & 255]))
+				goto enough;
+			break;
+		case BRANCH:
+			a = *p >> 6;
+			a = a == 0 ? st.nz >> 31 : a == 1 ? st.vf >> 7 & 1 : a == 2 ? st.cf & 1 : !st.nz;
+			if (a == (*p >> 5 & 1)) {
+				a = pc + (uint32_t)(int8_t)p[1];
+				stop += 1 + ((a ^ pc) >> 8 & 1);
+				pc = a;
+			}
+			break;
+		case JUMP:
+		case CALL:
+			pc = a;
+			break;
+		case BACK:
+			if (stop <= wants) {		/* where to?  The assembly will know */
+				until = stop;
+				st.cy = (uint32_t)(stop - clock);
+				return true;
+			}
+			break;
+		}
+		if (stop <= wants)
+			continue;
+		/* it is stopped in the first clock from wants on in which it reads */
+		get = wants > e ? wants : e;
+		if (what == CALL && (get == e + 3 || get == e + 4))
+			get = e + 5;
+		if (get >= stop - (int32_t)writes) {
+			get = stop;
+			if (!cpu_block.rd[pc >> 8 & 255])
+				return false;
+		}
+		a = nes.apu.dmc_at | 0x8000;
+		if (!cpu_block.rd[a >> 8])
+			return false;
+		e = get;
+		get += 2;
+		get += !is_get(get);
+		if (!apu_dmc_soon((const uint8_t *)(uintptr_t)(cpu_block.rd[a >> 8] + (a & 255)), get))
+			return false;
+		dma_e = apu_dma_at();
+		clock += get + 1 - e;
+		until = deadline(st.di & FLAG_I);
+		st.cy = (uint32_t)(until - clock);
+		return until > clock;
+	}
+enough:							/* up to this one the assembly can go on */
+	if (e == clock)
+		return false;
+	until = e;
+	st.cy = (uint32_t)(e - clock);
+	return true;
+}
+
 /* ---------------------------------------------------------------- from one to the other */
 
 static void from_asm(unsigned why)
@@ -587,6 +711,69 @@ static void settle(int32_t last)
 	saw_nmi = saw_irq = false;
 }
 
+/* An interrupt begins, or it is over, or is allowed or forbidden: that comes in every picture, and nothing of it touches more than
+ * the stack and the program.  If nothing else is near it is done at once, and not clock by clock.  False: not done */
+static bool sequence_at_once(void)
+{
+	cpu_t *c = &nes.cpu;
+	int32_t near = nes.clk + 10;
+	uint8_t *stack = nes.ram + 0x100, p;
+	const uint8_t *from;
+	uint32_t at = cpu_block.rd[c->pc >> 8];
+	bool irq = irq_e < near;
+
+	if (nmi_e < near || dma_e < near || over_e < near || !at || !cpu_block.rd[(c->pc + 1) >> 8] || nobody_knows | nes.apu.seq_clear | c->nmi_late | c->sprite_dma | c->jammed)
+		return false;
+	if (c->take) {
+		if (c->take == TAKE_RESET || !cpu_block.rd[0xff])
+			return false;
+		from = (const uint8_t *)(uintptr_t)(cpu_block.rd[0xff] + (c->take == TAKE_NMI ? 0xfa : 0xfe));
+		stack[c->s--] = (uint8_t)(c->pc >> 8);
+		stack[c->s--] = (uint8_t)c->pc;
+		stack[c->s--] = c->p | FLAG_U;
+		c->p |= FLAG_I;
+		c->pc = (uint16_t)(from[0] | from[1] << 8);
+		c->bus = c->inner = from[1];			/* and where it goes there may be no memory */
+		c->take = TAKE_NOTHING;
+		nes.clk += 7;
+		return true;
+	}
+	switch (*(const uint8_t *)(uintptr_t)(at + (c->pc & 255))) {
+	case 0x40:					/* RTI */
+		p = stack[(c->s + 1) & 255] & (uint8_t)~(FLAG_B | FLAG_U);
+		if (irq && !(p & FLAG_I))
+			return false;
+		c->s += 3;
+		c->p = p;
+		c->pc = (uint16_t)(stack[(c->s - 1) & 255] | stack[c->s] << 8);
+		c->bus = c->inner = stack[c->s];
+		nes.clk += 6;
+		return true;
+	case 0x28:					/* PLP, CLI, SEI look for an interrupt before they change the flag */
+		if (irq)
+			return false;
+		c->p = stack[++c->s] & (uint8_t)~(FLAG_B | FLAG_U);
+		nes.clk += 4;
+		break;
+	case 0x58:
+		if (irq && !(c->p & FLAG_I))
+			return false;
+		c->p &= (uint8_t)~FLAG_I;
+		nes.clk += 2;
+		break;
+	case 0x78:
+		if (irq && !(c->p & FLAG_I))
+			return false;
+		c->p |= FLAG_I;
+		nes.clk += 2;
+		break;
+	default:
+		return false;
+	}
+	c->pc++;
+	return true;
+}
+
 /* by cpu.h, until the assembly can go on: true, or until the picture is over */
 static bool go_on(void)
 {
@@ -611,19 +798,23 @@ static bool go_on(void)
 			}
 		}
 		LOG("step", nes.clk, nes.cpu.pc);
-		cpu_step();
+		if (!sequence_at_once())
+			cpu_step();
 	}
 }
 
 static void cpu_c(unsigned why)
 {
+	if (!why && until - (int32_t)st.cy + 6 >= dma_e && sample_soon())
+		return;
 	from_asm(why);
 	LOG(why == 0 ? "time" : why == 1 ? "rare" : why == 2 ? "branch" : "nz", nes.clk, nes.cpu.pc);
 	if (why == 1) {
 		nes.cpu.nmi_late = nmi_e < nes.clk;	/* in the last clock of the instruction before: this one sees it */
 		if (irq_cart < nes.clk && goes_off())
 			plan_cart(nes.clk - 1);		/* CLI, PLP, RTI: is it still there? */
-		cpu_step();
+		if (!sequence_at_once())
+			cpu_step();
 	} else {
 		if (why != 3 && !saw_nmi && !saw_irq)
 			learn();
@@ -653,6 +844,7 @@ void nes_frame(void)
 	wait_pc = 0;
 	if (go_on()) {
 		to_asm();
+		st.stop = 0;
 		cpu_mips_run(&nes);
 	}
 	pads_to(nes.clk);
@@ -675,6 +867,6 @@ static void cpu_ready(void)			/* after power on, and when a state was loaded */
 	/* With an index the processor reads before it writes.  Who notices that?  2000-5FFF; and the board 234 everywhere */
 	st.odd = cart.mapper == 234 ? 0x10000 >> 6 : 0x6000 >> 6;
 	memset(&st.wait0, 0, 9 * sizeof(st.wait0));
-	nes_rd_new = 0xff;
+	nes_map_new = 0xff;
 }
 #undef st

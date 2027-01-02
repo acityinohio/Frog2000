@@ -1408,8 +1408,10 @@ finished:
 	lw	t4, E_CLEAR(ears)
 	lw	t2, 0(v1)
 	lw	t3, 4(v1)
-	subu	t2, t2, off
-	sw	t2, 0(v1)			/* next, irq */
+	subu	v0, t2, off
+	srl	at, t2, 28
+	movz	t2, v0, at
+	sw	t2, 0(v1)			/* next, irq; -1 stays, too */
 	subu	v0, t3, off
 	srl	at, t3, 28
 	movz	t3, v0, at

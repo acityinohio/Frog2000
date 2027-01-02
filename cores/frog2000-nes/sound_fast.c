@@ -199,7 +199,6 @@ static uint8_t levels[64];
 /* ================================================================ what a program can notice: at once */
 
 static SELDOM void no_more_room(int32_t clock);
-static void chip_to(int32_t clock);
 
 struct apu_soon apu_soon;
 
@@ -216,7 +215,7 @@ static SELDOM void plan(void)			/* all of apu_soon but for irq */
 		else if (h.e.take + 2 == a->dmc_until && nes.region != PAL)
 			apu_soon.dma = h.e.take + 1;
 	}
-	apu_soon.next = h.e.chip ? -1 : next;
+	apu_soon.next = next;
 }
 
 /* ---------------------------------------------------------------- the frame counter, for its interrupt */
@@ -347,8 +346,6 @@ static SELDOM void seen_to(int32_t clock)
 			want(a->dmc_left ? 2 : 3, apu_soon.dma);
 		h.e.take += 8 * h.e.period;
 	}
-	if (h.e.chip)
-		chip_to(clock);
 	plan();
 }
 
@@ -358,7 +355,7 @@ void apu_happens(int32_t clock)
 	apu_t *a = &nes.apu;
 	int32_t next = least(h.e.clear, apu_soon.irq);
 
-	if (clock > next || apu_soon.next < 0 || !a->dmc_left) {
+	if (clock > next || !a->dmc_left) {
 		seen_to(clock);
 		return;
 	}
@@ -456,6 +453,25 @@ void apu_dmc_byte(uint8_t v, int32_t clock)	/* here, too */
 	apu_soon.dma = later(take + 1, a->dmc_until);
 	apu_soon.next = least(apu_soon.next, take);
 }
+bool apu_dmc_soon(const uint8_t *from, int32_t clock)		/* both in one, from where the byte is not yet taken, too */
+{
+	apu_t *a = &nes.apu;
+	int32_t next = least(h.e.clear, apu_soon.irq), take = h.e.take + (a->dmc_full ? 8 * h.e.period : 0);
+	unsigned left = a->dmc_left - 1u;
+
+	if (clock >= next || clock >= take || (int)left <= 0 || h.e.end == h.e.full || (!a->dmc_full && a->dmc_want != 2))
+		return false;
+	*h.e.end++ = (uint32_t)clock << 13 | BYTE << 8 | (a->dmc_buffer = *from);
+	a->dmc_want = 0;
+	a->dmc_when = NEVER;
+	a->dmc_full = 1;
+	a->dmc_at = (uint16_t)((a->dmc_at + 1) | 0x8000);
+	a->dmc_left = (uint16_t)left;
+	h.e.take = take;
+	apu_soon.dma = later(take + 1, a->dmc_until);
+	apu_soon.next = least(next, take);
+	return true;
+}
 
 uint8_t apu_read(int32_t clock)
 {
@@ -488,7 +504,7 @@ static struct {
 	int32_t level[2 * SOUND_MOST + 64];	/* of each window since the list was empty; 0 behind the last */
 } chip;
 
-static void chip_to(int32_t clock)
+void chip_to(int32_t clock)
 {
 	if (!chip.sum && clock - chip.now > 100 && clock - chip.now < 60000 && cart_sound_rests()) {
 		cart_sound((unsigned)(clock - chip.now));
@@ -1072,6 +1088,8 @@ static void shift(void)				/* times count from the beginning of the window under
 	h.stepped = FAR;
 }
 
+static int32_t nearer(int32_t t, int32_t off) { return (uint32_t)t >> 28 ? t : t - off; }	/* not NEVER, and not -1 */
+
 /* All that is in the list, and the sound up to this clock; then all times count from the clock off on.  Gives era */
 static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 {
@@ -1109,13 +1127,10 @@ static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 	if (nes_sounds > SOUND_MOST)			/* nobody took them: what does not fit any more is lost */
 		nes_sounds = SOUND_MOST;
 	rebase(off);
-	apu_soon.next -= off;
-	if (h.e.clear != NEVER)
-		h.e.clear -= off;
-	if (apu_soon.irq != NEVER)
-		apu_soon.irq -= off;
-	if (apu_soon.dma != NEVER)
-		apu_soon.dma -= off;
+	apu_soon.next = nearer(apu_soon.next, off);
+	h.e.clear = nearer(h.e.clear, off);
+	apu_soon.irq = nearer(apu_soon.irq, off);
+	apu_soon.dma = nearer(apu_soon.dma, off);
 	h.e.bit -= off;
 	h.e.take -= off;
 	h.list = h.e.end = h.e.list;
@@ -1290,7 +1305,7 @@ void apu_loaded(void)
 	h.noise = a->noise;
 	h.shift = a->dmc_shift;
 	h.bits = a->dmc_bits;
-	h.silent = a->dmc_silent != 0;
+	h.silent = a->dmc_silent;
 	h.volume = a->dmc_level;
 	h.full = a->dmc_full;
 	h.buffer = a->dmc_buffer;
