@@ -577,7 +577,7 @@ static void question(void)
 
 	switch (any(5)) {
 	case 0:
-		if (nes.ppu.line >= 240 && one_in(3))		/* where a dot may be left out */
+		if (nes.ppu.line >= 240 && ref_ppu_over_at() > clk && one_in(3))	/* where a dot may be left out */
 			clk += clocks_for((last_line() - nes.ppu.line) * 341 + 337 + (int)any(7) - nes.ppu.dot);
 		ref_ppu_to(clk);
 		put(NMI_AT, 0, 0, clk - 1)->answer = ref_ppu_nmi_at(clk - 1);
