@@ -749,7 +749,8 @@ bool apu_fits(const apu_t *a)
 		fits = fits && a->timer[i] && a->timer[i] <= (i < 2 ? 2 * 0x800 : i == TRIANGLE ? 0x800 : 4068);
 	fits = fits && a->sum[SUM_PULSES] >= 0 && a->sum[SUM_PULSES] <= 2 * 15 * clocks && a->sum[SUM_OTHERS] >= 0 &&
 	       a->sum[SUM_OTHERS] <= (15 * LEVEL_TRIANGLE + 15 * LEVEL_NOISE + 127 * LEVEL_SAMPLES) * clocks;
-	fits = fits && !a->sum[2] && !a->sum[3] && !a->sum[4];
+	/* the fast version has no place for a sum of a chip that is not there, nor for a third way to be silent */
+	fits = fits && !a->sum[2] && !a->sum[3] && !a->sum[4] && (cart.sound || !a->sum[SUM_CARTRIDGE]) && a->dmc_silent < 2;
 	fits = fits && a->sum[SUM_CARTRIDGE] > -(1 << 24) && a->sum[SUM_CARTRIDGE] < 1 << 24;
 	for (unsigned i = 0; i < 2; i++)			/* no window can bring them further, see halved() */
 		fits = fits && a->filter[i] >> (13 + i) >= -95000 && a->filter[i] >> (13 + i) <= 95000;

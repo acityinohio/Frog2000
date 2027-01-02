@@ -1270,7 +1270,13 @@ static void test_cuts(void)
 	NOT(now = 5); NOT(phase = -1); NOT(phase = 1789773); NOT(window_at = 32); NOT(step[1] = 8); NOT(step[2] = 32);
 	NOT(period[1] = 0x800); NOT(volume[3] = 16); NOT(noise = 0); NOT(dmc_level = 128); NOT(dmc_bits = 0);
 	NOT(dmc_timer = 0); NOT(timer[3] = 0); NOT(sum[SUM_PULSES] = 1); NOT(sum[SUM_OTHERS] = -1); NOT(sum[4] = 1);
-	NOT(filter[1] = 0x7fffffff);
+	NOT(filter[1] = 0x7fffffff); NOT(dmc_silent = 2);
+	cart.sound = 0;
+	NOT(sum[SUM_CARTRIDGE] = 1);
+	cart.sound = 1;
+	NOT(sum[SUM_CARTRIDGE] = 1 << 24);
+	check("apu_fits() with a chip in the cartridge", (nes.apu.sum[SUM_CARTRIDGE] = 1, apu_fits(&nes.apu)), 1);
+	cart.sound = 0;
 	/* timers longer than any period, and a frame counter that is not where it says */
 	NOT(timer[0] = 4097); NOT(timer[1] = 4097); NOT(timer[2] = 2049); NOT(timer[3] = 4069); NOT(dmc_timer = 430);
 	NOT(seq_from = -7458); NOT(seq_step = 1);

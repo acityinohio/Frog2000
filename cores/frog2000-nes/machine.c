@@ -197,6 +197,7 @@ static void dma(uint16_t a)
 		} else if (nes.apu.dmc_want == 3) {			/* 12.6: one clock, and that is all */
 			nes.apu.dmc_want = 0;
 			nes.apu.dmc_when = NEVER;
+			plan_apu(clock - 1);
 		} else if (samples == NEVER) {
 			samples = clock;
 		}

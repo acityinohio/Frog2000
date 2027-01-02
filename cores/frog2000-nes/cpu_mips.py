@@ -144,10 +144,11 @@ def branch(test, n, waits):
     return [(test % 'notb', 'lb r,1(PC)'), 'addiu PC,PC,2', 'addu r,PC,r', 'xor c,r,PC', 'srl c,c,8', ('bnez c,far', 'lbu op,0(r)')] + \
         (['lw c,@WAIT%d(BASE)' % n, 'addiu CY,CY,-3', ('beq c,r,wait', 'move PC,r')] if waits else ['move PC,r', 'addiu CY,CY,-3']) + \
         [JOIN, 'sll op,op,%d' % SLOT, ('blez CY,outb', 'addu op,op,TAB'), 'jr op', 'lbu M,1(PC)']
+AGAIN = ['lbu M,1(PC)']         # the code of the next one, once more: it may lie in the stack, where a byte was just put
 BRANCH = {0x10: 'bltz NZ,%s', 0x30: 'bgez NZ,%s', 0x50: 'V1', 0x70: 'V0', 0x90: 'bnez CF,%s', 0xb0: 'beqz CF,%s', 0xd0: 'beqz NZ,%s', 0xf0: 'bnez NZ,%s'}
 
-def jump(before, clocks):       # to hi t, lo M.  'before' is done when it is certain that there is memory
-    return ['sll c,t,2', 'addu c,c,BASE', 'lw p,@RD(c)', ('bgez p,cstep', 'sll t,t,8')] + before + \
+def jump(before, clocks, first='sll t,t,8'):    # to hi t, lo M.  'before' is done when it is certain that there is memory; then t is hi * 256
+    return ['sll c,t,2', 'addu c,c,BASE', 'lw p,@RD(c)', ('bgez p,cstep', first)] + before + \
         ['subu at,p,t', 'sw at,@PCB(BASE)', 'addu PC,p,M', 'lbu op,0(PC)', 'addiu CY,CY,-%d' % clocks] + go()
 
 def gen(op):
@@ -178,12 +179,12 @@ def gen(op):
     if op == 0xd8:
         return ['lw at,@DI(BASE)', 'andi at,at,4', 'sw at,@DI(BASE)'] + end(1, 2)
     if op == 0x48:
-        return ['addu z,BASE,S', 'sb A,@RAM+0x100(z)', 'addiu S,S,-1', 'andi S,S,255'] + end(1, 3)
+        return ['addu z,BASE,S', 'sb A,@RAM+0x100(z)', 'addiu S,S,-1', 'andi S,S,255'] + AGAIN + end(1, 3)
     if op == 0x68:
         return ['addiu S,S,1', 'andi S,S,255', 'addu z,BASE,S', 'lbu A,@RAM+0x100(z)'] + end(1, 4, nz('A'))
     if op == 0x08:
         return ['addu z,BASE,S', 'lw r,@DI(BASE)', 'srl c,NZ,31', 'sll c,c,7', 'or r,r,c', 'andi c,VF,128', 'srl c,c,1', 'or r,r,c', 'or r,r,CF',
-                'sltiu c,NZ,1', 'sll c,c,1', 'or r,r,c', 'ori r,r,0x30', 'sb r,@RAM+0x100(z)', 'addiu S,S,-1', 'andi S,S,255'] + end(1, 3)
+                'sltiu c,NZ,1', 'sll c,c,1', 'or r,r,c', 'ori r,r,0x30', 'sb r,@RAM+0x100(z)', 'addiu S,S,-1', 'andi S,S,255'] + AGAIN + end(1, 3)
     if op == 0x28:              # only if it does not change I, and not N and Z at once
         return ['addiu r,S,1', 'andi r,r,255', 'addu z,BASE,r', 'lbu c,@RAM+0x100(z)', 'lw t,@DI(BASE)', 'andi w,c,0x82', 'addiu w,w,-0x82',
                 ('beqz w,cstep', 'andi t,t,4'), 'andi w,c,4', ('bne w,t,cstep', 'andi w,c,12'), 'sw w,@DI(BASE)', 'move S,r', 'andi CF,c,1', 'sll VF,c,1',
@@ -192,10 +193,13 @@ def gen(op):
         return ['lbu t,2(PC)', 'sll c,t,2', 'addu c,c,BASE', 'lw p,@RD(c)', ('bgez p,cstep', 'sll t,t,8'), 'subu at,p,t', 'sw at,@PCB(BASE)', 'addu r,p,M',
                 ('beq r,PC,waitj', 'addiu CY,CY,-3'), JOIN, 'lw c,@WAITJ(BASE)', 'move PC,r', ('beq c,r,waitj', 'lbu op,0(r)')] + go()
     if op == 0x20:
+        # its last byte is read behind the two that it writes, and they may have hit it: jsr2
         return ['lbu t,2(PC)', 'sltiu c,S,2', ('bnez c,cstep', 'lw w,@PCB(BASE)')] + \
-            jump(['addiu r,PC,2', 'subu r,r,w', 'addu z,BASE,S', 'srl c,r,8', 'sb c,@RAM+0x100(z)', 'sb r,@RAM+0xff(z)', 'addiu S,S,-2'], 6)
-    if op == 0x60:
-        return ['sltiu c,S,254', ('beqz c,cstep', 'addu z,BASE,S'), 'lbu M,@RAM+0x101(z)', 'lbu t,@RAM+0x102(z)', 'addiu M,M,1'] + jump(['addiu S,S,2'], 6)
+            jump(['subu r,r,w', 'addu z,BASE,S', 'srl c,r,8', 'sb c,@RAM+0x100(z)', 'sb r,@RAM+0xff(z)', 'lbu c,2(PC)', 'addiu S,S,-2',
+                  ('bne c,t,jsr2', 'sll t,t,8')], 6, 'addiu r,PC,2')
+    if op == 0x60:              # back to the first byte of a page: it need not lie behind the last one of the page before
+        return ['sltiu c,S,254', ('beqz c,cstep', 'addu z,BASE,S'), 'lbu M,@RAM+0x101(z)', 'lbu t,@RAM+0x102(z)', 'addiu M,M,1', 'srl c,M,8',
+                ('bnez c,cstep', 'sll c,t,2')] + jump(['addiu S,S,2'], 6)[1:]
     if op == 0x6c:              # the pointer must not lie at the end of a page
         return ['addiu at,M,-255', ('beqz at,cstep', 'lbu t,2(PC)'), 'sll t,t,2', 'addu t,t,BASE', 'lw p,@RD(t)', ('bgez p,cstep', 'addu p,p,M'),
                 'lbu M,0(p)', 'lbu t,1(p)', JOIN] + jump([], 5)
@@ -271,6 +275,7 @@ def shared_pieces(out):
     P('notb', *end(2, 2))
     P('far', 'lw p,@PCB(BASE)', 'addiu CY,CY,-4', 'subu r,r,p', 'andi r,r,0xffff', 'srl t,r,8', 'sll t,t,2', 'addu t,t,BASE', 'lw p,@RD(t)',
       ('bgez p,cfar', 'andi c,r,255'), 'addu PC,p,c', 'subu r,PC,r', 'sw r,@PCB(BASE)', 'lbu op,0(PC)', *go())
+    P('jsr2', 'srl t,t,8', 'sb M,1(PC)', 'addiu S,S,2', 'b cstep', 'sb t,2(PC)')
     P('cfar', 'addiu CY,CY,4', 'b cstep', 'addiu PC,PC,-2')
     P('bitz', ('bltz NZ,bitnz', 'nop'), *go('move NZ,zero'))
     # the bytes that are no memory.  C gets the address, and PC: it is still that of this instruction
@@ -285,7 +290,8 @@ def shared_pieces(out):
     # a loop that waits: C takes off the clocks of all rounds that change nothing
     P('wait', 'move PC,r', 'b waits', 'li a1,1')
     P('waitj', 'move PC,r', 'li a1,0')
-    P('waits', 'move a0,PC', 'lw $25,@F_WAIT(BASE)', 'sw VF,@VF(BASE)', 'sw CY,@CY(BASE)', 'jalr $25', 'sw a1,@RA(BASE)',
+    P('waits', 'move a0,PC', 'lw $25,@F_WAIT(BASE)', *['sw %s,@%s(BASE)' % (r, r) for r in ('A', 'X', 'Y', 'NZ', 'CF', 'VF', 'CY')],
+      'jalr $25', 'sw a1,@RA(BASE)',
       'lw a1,@RA(BASE)', 'lw VF,@VF(BASE)', 'lw TAB,@TAB(BASE)', 'subu CY,CY,op', 'lbu op,0(PC)', 'sll op,op,%d' % SLOT, 'addu op,op,TAB',
       ('bgtz CY,1f', 'nop'), ('beqz a1,out', 'nop'), ('b outb', 'nop'), '1:jr op', 'lbu M,1(PC)')
     # to C, with all registers: 0 the time has come, 1 this instruction is one for C, 2 the same as 0 behind a branch, 3 N and Z are both set

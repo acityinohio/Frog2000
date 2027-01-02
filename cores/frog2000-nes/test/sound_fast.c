@@ -298,6 +298,8 @@ static void picture(unsigned style, int32_t length, bool quiet)
 	both_to(clk);
 	apu_rebase(clk);
 	simple_apu_rebase(clk);
+	if (apu_soon.next != NEVER && apu_soon.next > 100000)	/* each picture would bring it nearer, and then it would happen */
+		bad("never is not never any more", apu_soon.next, NEVER, clk);
 	nes.cpu.odd = (nes.cpu.odd + clk) & 1;
 	simple_nes.cpu.odd = nes.cpu.odd;
 	if (!one_in(3)) {				/* it must make no difference whether somebody saves */
@@ -336,16 +338,16 @@ static void any_state(void)
 			a->timer[i] = (uint16_t)(1 + roll(one_in(2) ? 30 : i == TRIANGLE ? 2048 : 4096));
 			a->length[i] = (uint8_t)(one_in(3) ? 0 : roll(256));
 			a->volume[i] &= 15;
-			a->divider[i] &= 15;
-			a->start[i] = (uint8_t)roll(2);
+			a->divider[i] = (uint8_t)roll(one_in(4) ? 256 : 16);	/* bytes that are larger than they can become fit, too */
+			a->start[i] = (uint8_t)roll(one_in(4) ? 256 : 2);
 		}
 		if (one_in(3))
 			R[0x0a] = (uint8_t)roll(40), R[0x0b] = 0;
 		for (unsigned i = 0; i < 2; i++) {
 			a->period[i] = (uint16_t)(one_in(3) ? roll(20) : roll(0x800));
 			a->step[i] &= 7;
-			a->sweep[i] &= 7;
-			a->sweep_new[i] = (uint8_t)roll(2);
+			a->sweep[i] = (uint8_t)roll(one_in(4) ? 256 : 8);
+			a->sweep_new[i] = (uint8_t)roll(one_in(4) ? 256 : 2);
 		}
 		a->step[TRIANGLE] &= 31;
 		a->noise = (uint16_t)(1 + roll(0x7fff));
@@ -353,18 +355,18 @@ static void any_state(void)
 		a->seq_step = (uint8_t)roll(5);
 		a->seq_from = (a->seq_step ? -1 - turns[nes.region == PAL][a->seq_mode != 0][a->seq_step - 1].at : 1) - (int32_t)roll(
 			one_in(2) ? 7460 : 8);		/* behind its last turn, and not yet behind the next one */
-		a->seq_irq = (uint8_t)roll(2);
-		a->dmc_irq = (uint8_t)roll(2);
+		a->seq_irq = (uint8_t)roll(one_in(4) ? 256 : 2);
+		a->dmc_irq = (uint8_t)roll(one_in(4) ? 256 : 2);
 		a->seq_reset = one_in(3) ? 1 + (int32_t)roll(7) : NEVER;
-		a->seq_again = a->seq_reset != NEVER && one_in(2);
-		a->seq_clear = one_in(4);
-		a->dmc_left &= 0xfff;
+		a->seq_again = (uint8_t)(one_in(8) ? roll(256) : a->seq_reset != NEVER && one_in(2));
+		a->seq_clear = (uint8_t)(one_in(8) ? roll(256) : one_in(4));
+		a->dmc_left &= one_in(4) ? 0xffff : one_in(4) ? 1 : 0xfff;
 		a->dmc_timer = (uint16_t)(1 + roll(429));
 		a->dmc_level &= 127;
 		a->dmc_bits = (uint8_t)(1 + roll(8));
-		a->dmc_silent = (uint8_t)roll(2);
+		a->dmc_silent = (uint8_t)roll(one_in(4) ? 256 : 2);
 		a->dmc_want = (uint8_t)(one_in(2) ? 0 : roll(4));
-		a->dmc_full = (uint8_t)(a->dmc_want ? 0 : roll(2));
+		a->dmc_full = (uint8_t)(a->dmc_want && !one_in(4) ? 0 : roll(one_in(4) ? 256 : 2));
 		a->dmc_when = a->dmc_want ? (int32_t)roll(8) : NEVER;
 		a->dmc_until = (int32_t)roll(8);
 		a->phase = (int32_t)roll((unsigned)rate);
@@ -372,7 +374,7 @@ static void any_state(void)
 		memset(a->sum, 0, sizeof(a->sum));
 		a->sum[SUM_PULSES] = near_to(30 * clocks);
 		a->sum[SUM_OTHERS] = near_to(63902 * clocks);
-		if (cart.sound)
+		if (cart.sound || one_in(10))
 			a->sum[SUM_CARTRIDGE] = (int32_t)roll(1 << 20) - (1 << 19);
 		a->filter[0] = ((int32_t)roll(190001) - 95000) * (1 << 13);
 		a->filter[1] = ((int32_t)roll(190001) - 95000) * (1 << 14);

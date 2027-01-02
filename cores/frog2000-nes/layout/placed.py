@@ -33,7 +33,7 @@ text = re.split(r"^(\w+)\.o: +file format .*$", run("objdump", "-hw", archive), 
 there = {(obj, s) for obj, list_ in zip(text[1::2], text[2::2])
          for s in re.findall(r"^ *\d+ (\.\S+) ", list_, re.M)}
 named = set(re.findall(r"^  \*(\w+)\.o\((\S+)\)", order, re.M))
-blocks = {k for k, names in within.items() if k[1].removeprefix(".text.") + "_begin" in names}
+blocks = {k for k, names in within.items() if "cpu_mips_tables" in names}
 if other := {k for k in there - named - blocks if k[1].startswith(".text.")} | (named - there):
     sys.exit(f"FAIL {archive}: its order is that of another archive: {len(other)} pieces are only in one of them, as "
              f"{'.o '.join(min(other))}")
@@ -48,7 +48,7 @@ for l in order.split("\n"):
 round_ = re.findall(r"^  (frog_order\w*) = \.;", order, re.M)
 for k in blocks:
     want |= within[k]
-    round_.append(k[1].removeprefix(".text.") + "_begin")
+    round_.append("cpu_mips_tables")
 bad = False
 for program in programs:
     there = {}                          # two files can have a function of the same name
