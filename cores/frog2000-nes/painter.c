@@ -23,8 +23,9 @@
  *    Then no strip is looked at, but for those with other sprites: only_sprites().
  *
  * Before all that tidy() makes few runs out of many: a program that touches a register without a change, or that writes
- * into the maps while the picture is off, ends a run that goes on.  Lines that are drawn by themselves in every picture
- * are left: those that lines.c has drawn, and those in several parts: draw_alone().
+ * into the maps while the picture is off, ends a run that goes on.  A line in several parts becomes one again if it has
+ * one colour all over: one_colour().  Lines that are drawn by themselves in every picture are left: those that lines.c
+ * has drawn, and the others in several parts: draw_alone().
  *
  * Colours, banks and sets of sprites that are in use have numbers (look_of(), bank_of(), set_of()), so that one
  * comparison says whether they are the same.  If those of banks run out, everything is forgotten and drawn once.
