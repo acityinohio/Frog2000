@@ -221,9 +221,9 @@ static inline uint32_t lines_get(const uint32_t *from, unsigned line)
 
 static inline uint32_t tile_of(const uint8_t *p)	/* where in cart.tiles */
 {
-	uint32_t at = (uint32_t)(p - cart.chr_ram);
+	uintptr_t at = (uintptr_t)(p - cart.chr_ram);		/* all of it: on other computers both can lie far apart */
 
-	return at < cart.chr_ram_size ? cart.chr_size + at : (uint32_t)(p - cart.chr);
+	return at < cart.chr_ram_size ? cart.chr_size + (uint32_t)at : (uint32_t)(p - cart.chr);
 }
 const uint8_t *tiles_of(const uint8_t *p) { return cart.tiles + tile_of(p); }
 /* What is known of a tile; these bytes lie behind all tiles.  Bits 1-3: it has dots of the colours 1-3; bit 4: all rows
@@ -430,11 +430,12 @@ static FAR const memo_t *other_tiles(uint32_t was, uint32_t is)
 	m->any = 0;
 	memset(m->tile, 0, sizeof(m->tile));
 	for (unsigned i = 0; i < 4; i++) {
-		uint32_t ram = (uint32_t)(n->raw[i] - cart.chr_ram), *to = &m->tile[2 * i];
+		uintptr_t ram = (uintptr_t)(n->raw[i] - cart.chr_ram);
+		uint32_t *to = &m->tile[2 * i];
 		bool in_ram = cart.chr_ram && ram < cart.chr_ram_size;
 
 		if (o->raw[i] != n->raw[i]) {
-			bool was_ram = cart.chr_ram && (uint32_t)(o->raw[i] - cart.chr_ram) < cart.chr_ram_size;
+			bool was_ram = cart.chr_ram && (uintptr_t)(o->raw[i] - cart.chr_ram) < cart.chr_ram_size;
 
 			for (unsigned t = 0; t < 64; t++)
 				if (in_ram || was_ram || memcmp(o->raw[i] + 16 * t, n->raw[i] + 16 * t, 16))
@@ -1233,7 +1234,7 @@ static FAR void new_tiles(void)
 	}
 	for (const word_t *o = P.oam; o < P.oam + 64; o++) {
 		unsigned y = *o & 255, tile = *o >> 8 & 255, table = s->mode >> 1 & 4;
-		uint32_t at;
+		uintptr_t at;
 
 		if (y >= SHOWN_END - 1)
 			continue;
@@ -1241,7 +1242,7 @@ static FAR void new_tiles(void)
 			table = tile << 2 & 4;
 			tile &= 0xfe;
 		}
-		at = (uint32_t)(s->chr[table | tile >> 6] - cart.chr_ram) + (tile & 63) * 16;
+		at = (uintptr_t)(s->chr[table | tile >> 6] - cart.chr_ram) + (tile & 63) * 16;
 		if (at >= cart.chr_ram_size)
 			continue;
 		at >>= 4;
