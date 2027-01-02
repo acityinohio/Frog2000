@@ -3,7 +3,7 @@
 #
 # test/cpu_time.sh [DIR [CASES [SEED]]]   programs made by chance that do things at awkward moments (test/cpu_time.c says how):
 # the simple version on this computer and the one with the processor in assembly (cpu_mips.py, cpu_mips.h) and the other fast
-# parts in qemu have to print the same, a sum of the state behind each picture.  DIR: the sources.  CASES: 600, and 200 for
+# parts in qemu have to print the same, a sum of the state behind each picture.  DIR: the sources.  CASES: 600, and 400 for
 # test/mutants.sh (which sets LIMIT)
 #
 # The assembly needs the console's toolchain and qemu ($QEMU, else the one of tools/pr-qemu.sh); without them the test is
@@ -13,7 +13,7 @@
 # to have the cartridge and DUMP=PICTURE to have the state.
 set -eu
 DIR=${1:-$(cd "$(dirname "$0")/.." && pwd)}
-CASES=${2:-$([ -n "${LIMIT:-}" ] && echo 200 || echo 600)} SEED=${3:-1} PICTURE=${PICTURE:-fast} SOUND=${SOUND:-fast} W=${OUT:-}
+CASES=${2:-$([ -n "${LIMIT:-}" ] && echo 400 || echo 600)} SEED=${3:-1} PICTURE=${PICTURE:-fast} SOUND=${SOUND:-fast} W=${OUT:-}
 . "${HERE:-$DIR}/../common.sh" > /dev/null		# it has its own OUT
 QEMU=${QEMU:-$FROG2000/build/in/qemu-pr/inst/bin/qemu-mipsel}
 [ -x "${X}gcc" ] && [ -x "$QEMU" ] || { echo "skipped: no toolchain or no qemu"; exit 0; }

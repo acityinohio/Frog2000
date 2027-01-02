@@ -295,16 +295,20 @@ static void some_board_write(void)
  * lines the patterns that they choose decide when that is */
 static void sprites_move_the_interrupt(void)
 {
+	static const uint8_t pages[] = { 2, 0xe1, 0x81, 0xa2, 0xe2, 0xe3 };		/* page 2 is the same as E1 at first */
+	unsigned page = PICK(pages), from = page == 2 ? 0x100 : (page & 0x1f) << 8, v = m(256), line;
+
+	line = image[from + (m(2) ? v & 0xf8 : 0) + 4 * m(2)] + m(17);	/* one of the first sprites, or of those that come there */
 	after_an_nmi();
 	poke(0x2001, m(4) ? 0x1e : 0x18);
 	poke(0x2000, 0x20 | m(4) << 3);
 	poke(0xe000, 0);
-	poke(0xc000, m(3) ? m(30) : m(200));
+	poke(0xc000, m(2) && line < 240 ? line : m(3) ? m(30) : m(200));
 	poke(0xc001, board == 64 ? m(2) : 0);
 	poke(0xe001, 0);
-	C(0x58, 0xa9, PICK(((uint8_t[]){ 2, 2, 0x81, 0xa2, 0xe3, 0xe1 })), 0x8d, 0x14, 0x40);
+	C(0x58, 0xa9, LO(page), 0x8d, 0x14, 0x40);
 	if (m(2))
-		poke(0x2003, m(256));				/* then eight bytes of them are others when rendering begins */
+		poke(0x2003, v);				/* then eight bytes of them are others when rendering begins */
 	delay(1000 + m(26000));
 	mix();
 }
@@ -317,7 +321,9 @@ static void nobody_answers(void)
 	poke(0x2001, 0x1e);
 	poke(0x5203, 1 + m(238));
 	poke(0x5204, 0x80);
-	delay(29780 - 400 + m(300));
+	if (m(4))
+		poke(0x2000, 0);				/* and nothing else comes in between */
+	delay(29780 - 200 + m(400));
 	switch (m(3)) {
 	case 0: C(0x58, 0xea, 0xea); break;
 	case 1: C(0xa9, 0x00, 0x48, 0x28, 0xea); break;
@@ -325,6 +331,7 @@ static void nobody_answers(void)
 	}
 	C(0xa5, 0x07);
 	mix();
+	poke(0x2000, 0x80);
 }
 static void answer(void)				/* to the interrupt of the board */
 {
@@ -388,25 +395,45 @@ static void waiting(void)
 		image[holes[many] - 1] = (uint8_t)(at - holes[many]);
 	mix();
 }
-/* it asks 2002 again and again */
+/* it asks 2002 again and again, some of them not for ever */
 static void polling(void)
 {
-	static const uint8_t ends[] = { 0x10, 0x10, 0x30, 0x50, 0x50, 0x70, 0x70, 0xd0, 0xf0, 0xf0, 0x90 };
+	static const uint8_t ends[] = { 0x10, 0x10, 0x30, 0x50, 0x50, 0x70, 0x70, 0xd0, 0xd0, 0xf0, 0xf0, 0x90 };
 	static const uint8_t others[] = { 0xae, 0xac, 0xcd, 0x2d };
-	unsigned a = 0x2002 + (m(3) ? 0 : 8 * m(0x3ff)), head;
 	static const uint8_t masks[] = { 0x80, 0x40, 0x20, 0xc0, 0x60, 0xe0, 0x1f, 0xff, 0x00 };
 
 	with_nmi();
-	C(0xa2, LO(m(256)), 0xa9, PICK(masks));
-	head = at;
-	C(!m(6) ? PICK(others) : m(2) ? 0xad : 0x2c, LO(a), HI(a));
 	if (m(2))
-		C(m(8) ? 0x29 : 0xc9, PICK(masks));
-	else if (!m(3))
-		C(m(4) ? 0x0a : 0x2a);
-	if (!m(4))
-		C(0xca, 0xf0, 0x02);
-	C(PICK(ends), LO(head - at - 2));
+		poke(0x2001, 0x1e);				/* then it can be that sprite 0 is seen */
+	for (unsigned k = 1 + m(4); k; k--) {
+		unsigned a = 0x2002 + (m(3) ? 0 : 8 * m(0x3ff)), head;
+
+		C(0xa2, LO(m(256)), 0xa9, PICK(masks));
+		head = at;
+		C(!m(6) ? PICK(others) : m(2) ? 0xad : 0x2c, LO(a), HI(a));
+		if (m(3) == 0)
+			C(m(8) ? 0x29 : 0xc9, PICK(masks));
+		else if (m(2))
+			C(m(4) ? 0x0a : 0x2a);
+		if (m(2))
+			C(0xca, 0xf0, 0x02);
+		C(PICK(ends), LO(head - at - 2));
+		mix();
+	}
+}
+/* copies of the sprites in the blank while samples play */
+static void sprites_and_samples(void)
+{
+	poke(0x4010, 0x40 | (15 - m(3)));
+	poke(0x4012, m(256));
+	poke(0x4013, 0xff);
+	poke(0x4015, 0x10);
+	with_nmi();
+	after_an_nmi();
+	for (unsigned k = 3; k; k--) {
+		delay(m(24));
+		C(0xa9, 0x02, 0x8d, 0x14, 0x40);
+	}
 	mix();
 }
 static unsigned rts_at;					/* an RTS in the image, and a routine in front of it */
@@ -555,15 +582,16 @@ static void work(void)
 	if (m(2))
 		poke(0x4015, m(16));
 }
-/* Half of the programs do a bit of all.  The others do few things again and again, so that rare cases meet: samples in long
- * calculations; loops that wait; registers in any way; interrupts and sprites at the ends of pictures */
+/* A third of the programs do a bit of all.  The others do few things again and again, so that rare cases meet: samples in long
+ * calculations; loops that wait; registers in any way; interrupts and sprites at the ends of pictures; the board */
 static unsigned theme;
 static const uint8_t themes[][8] = {
-	{ 24, 24, 24, 25, 9, 26, 3, 5 }, { 18, 18, 19, 20, 20, 20, 0, 5 }, { 0, 0, 12, 6, 4, 14, 7, 16 }, { 17, 17, 3, 16, 16, 5, 9, 23 } };
+	{ 24, 24, 24, 28, 28, 26, 3, 9 }, { 18, 18, 19, 20, 20, 20, 0, 5 }, { 0, 0, 12, 6, 4, 14, 7, 16 }, { 17, 17, 3, 16, 16, 5, 28, 23 },
+	{ 4, 14, 4, 23, 23, 26, 27, 0 }, { 4, 23, 23, 23, 23, 26, 27, 6 } };
 
 static void something(bool short_one)
 {
-	switch (!short_one && theme < COUNT(themes) ? PICK(themes[theme]) : m(short_one ? 12 : 28)) {
+	switch (!short_one && theme < COUNT(themes) ? PICK(themes[theme]) : m(short_one ? 12 : 29)) {
 	case 0: case 12: touch(some_register()); break;
 	case 1: some_2000(); break;
 	case 2: some_2001(); break;
@@ -583,6 +611,7 @@ static void something(bool short_one)
 	case 21: stack(); break;
 	case 22: in_memory(); break;
 	case 24: case 25: work(); break;
+	case 28: sprites_and_samples(); break;
 	case 23:
 		if (board == 4 || board == 64)
 			sprites_move_the_interrupt();
@@ -606,8 +635,10 @@ static uint8_t *make(uint32_t *size)
 	unsigned again, nmi, irq;
 	uint8_t *file;
 
-	theme = m(2 * COUNT(themes));
-	board = PICK(boards);
+	theme = m(COUNT(themes) + 3);
+	do
+		board = PICK(boards);
+	while (theme >= 4 && theme < COUNT(themes) && !board);
 	prg = board == 0 ? 0x4000u << m(2) : PICK(sizes);
 	/* an MMC1 with only 8 KiB can let the picture chip switch its memory while it reads (M1.12).  No game does that, and lines.c
 	 * is not always right then: seed 41, case 143, with 8 KiB for half of them */
