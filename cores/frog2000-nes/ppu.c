@@ -806,7 +806,7 @@ bool ppu_fits(const ppu_t *p)
 		colours < 64 && p->phase < 5 && !(p->phase && nes.region != PAL) && p->over < 2 && p->warm < 2 &&
 		p->no_flag < 2 && p->on < 2 && !(p->shown & ~RENDERING) && !(p->address & 0xc000) && p->attr < 4 &&
 		p->attr_next < 4 && p->looking < 2 && p->left < 4 && p->found_at < 32 && p->found_full < 2 &&
-		p->found_zero < 2 && p->zero < 2 && p->left_out < 2;
+		p->found_zero < 2 && p->zero < 2 && p->left_out < 2 && (p->shown_in || p->shown == (p->mask & RENDERING));
 }
 
 /* ---------------------------------------------------------------- for a fast processor: when will something happen? */

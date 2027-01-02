@@ -1051,7 +1051,7 @@ static void m19_write(uint16_t a, uint8_t v, int32_t clock)
 	unsigned reg = a >> 11;
 
 	if (reg == 9 || reg == 28 || reg == 31)
-		apu_to(clock);
+		chip_to(clock);
 	if (reg == 9) {
 		m19_chip(1, v);
 	} else if (reg == 10 || reg == 11) {
@@ -1070,7 +1070,7 @@ static uint8_t m19_read(uint16_t a, int32_t clock)
 	unsigned reg = a >> 11;
 
 	if (reg == 9) {
-		apu_to(clock);
+		chip_to(clock);
 		if (!R[ONCE])
 			m19_chip(0, 0);
 		return namco163_read();
@@ -1301,7 +1301,7 @@ static void m24_write(uint16_t a, uint8_t v, int32_t clock)
 	if (reg < 4) {
 		set(0, v, clock);
 	} else if (reg < 15) {
-		apu_to(clock);
+		chip_to(clock);
 		vrc6_sound_write(reg - 4, v);
 	} else if (reg < 28) {
 		set(reg >= 16 && reg < 20 ? 16 : reg, v, clock);
@@ -1332,11 +1332,11 @@ static void m85_write(uint16_t a, uint8_t v, int32_t clock)
 	if (a < 0x8000)
 		return;
 	if (reg == 3 && cart.submapper != 1 && a & 16) {
-		apu_to(clock);
+		chip_to(clock);
 		vrc7_sound_write(a >> 5 & 1, v);
 	} else if (reg < 13 && reg != 3) {
 		if (reg == 12) {
-			apu_to(clock);
+			chip_to(clock);
 			vrc7_sound_write(2, v);
 		}
 		set(reg, v, clock);
