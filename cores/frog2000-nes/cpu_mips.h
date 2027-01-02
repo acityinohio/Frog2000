@@ -49,6 +49,10 @@ static inline int32_t least(int32_t a, int32_t b) { return a < b ? a : b; }
 
 /* ---------------------------------------------------------------- plans */
 
+/* The interrupt of the lines counter in an MMC5 goes off by itself when the picture is over.  As long as I is set nobody
+ * needs to know; whoever does not leave it alone asks again */
+static inline bool goes_off(void) { return cart.mapper == 5; }
+
 /* c: the access of this clock is done, or it is the clock before the picture */
 static void plan_apu(int32_t c)
 {
@@ -164,6 +168,8 @@ static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 
 		if (r == 0x15 || (write && (r == 0x10 || r == 0x17)))
 			plan_apu(c);
+		if (write && r == 0x14)
+			over_e = 0;			/* the next instruction is a long one, and one for cpu.h: go_on() asks again before */
 	}
 }
 
@@ -210,7 +216,7 @@ static void end_of_clock(void)
 {
 	int32_t clock = nes.clk++;
 
-	if (nobody_knows) {			/* as in the simple version */
+	if (nobody_knows || (irq_cart <= clock && goes_off())) {		/* as in the simple version */
 		ppu_to(clock + 1);
 		plan_cart(clock);
 	}
@@ -238,6 +244,10 @@ static bool sprites_at_once(uint16_t a)
 	ppu_sprites((const uint8_t *)(uintptr_t)from, first + 1);
 	nmi_waits |= nmi_e >= nes.clk && nmi_e < end;
 	nes.clk = end;
+	if (cart.watch) {			/* other sprites, other patterns: another clock for its interrupt */
+		ppu_to(end);
+		plan_cart(end - 1);
+	}
 	return true;
 }
 
@@ -247,9 +257,8 @@ uint8_t bus_read(uint16_t a)
 
 	if (nes.clk >= dma_e)
 		apu_to(nes.clk);
-	if (dma_wants(nes.clk) && !(nes.cpu.sprite_dma && sprites_at_once(a))) {
+	if (dma_wants(nes.clk) && !(nes.cpu.sprite_dma && sprites_at_once(a)))
 		dma(a);
-	}
 	v = read_at(a, a, BY_PROCESSOR, nes.clk);
 	end_of_clock();
 	return v;
@@ -271,8 +280,7 @@ void bus_write(uint16_t a, uint8_t v)
 /* ---------------------------------------------------------------- loops that wait */
 
 /* The instructions that may stand in such a loop: how long they are, how many clocks they take.  None of them changes
- * memory, and done twice in a row with the same memory the whole gives the same: EOR, ADC, INX and so on do not.  The
- * bytes that they read have to be memory.  0: another one.  Bits 0-1: bytes, 2-4: clocks, 5: reads at an address */
+ * memory, and the bytes that they read have to be memory.  0: another one.  Bits 0-1: bytes, 2-4: clocks */
 static unsigned harmless(uint8_t code)
 {
 	switch (code) {
@@ -281,28 +289,36 @@ static unsigned harmless(uint8_t code)
 	case 0xa5: case 0xa6: case 0xa4: case 0x25: case 0x05: case 0xc5: case 0xe4: case 0xc4: case 0x24:
 		return 2 | 3 << 2;
 	case 0xad: case 0xae: case 0xac: case 0x2d: case 0x0d: case 0xcd: case 0xec: case 0xcc: case 0x2c:
-		return 3 | 4 << 2 | 32;
+		return 3 | 4 << 2;
 	case 0xea: case 0x18: case 0x38: case 0xb8:
 		return 1 | 2 << 2;
 	}
 	return 0;
 }
+enum { LOOP_BYTES = 18 };				/* six instructions */
+/* does the program go on behind these bytes as it lies in our memory? */
+static inline bool in_one_piece(uint32_t pc)
+{
+	uint32_t at = (pc - st.pcb + LOOP_BYTES) & 0xffff;
+
+	return cpu_block.rd[at >> 8] == st.pcb + (at & 0xff00);
+}
 /* Is there a loop that begins at p?  Gives the clocks of a round, and where its last instruction is.  Branches in it are
- * those that are not taken as long as it waits: a round that was longer or shorter shows it */
+ * those that are not taken as long as it waits: same_again() */
 static unsigned loop_at(const uint8_t *p, const uint8_t **last)
 {
 	unsigned clocks = 0;
 	const uint8_t *head = p;
 
-	for (unsigned n = 0; n < 6; n++) {
+	for (unsigned n = 0; n < LOOP_BYTES / 3; n++) {
 		uint8_t code = *p;
 		unsigned h = harmless(code);
 
 		if (h) {
-			if ((h & 32) && !cpu_block.rd[p[2]])
+			if ((h & 3) == 3 && !cpu_block.rd[p[2]])
 				return 0;
 			p += h & 3;
-			clocks += h >> 2 & 7;
+			clocks += h >> 2;
 		} else if ((code & 0x1f) == 0x10) {
 			if (p + 2 + (int8_t)p[1] == head) {
 				*last = p;
@@ -323,6 +339,8 @@ static void learn(void)				/* the time was over at st.pc: was the program in suc
 {
 	const uint8_t *here = (const uint8_t *)(uintptr_t)st.pc, *last;
 
+	if (!in_one_piece(st.pc))
+		return;
 	for (unsigned back = 0; back < 10; back++) {
 		if (((st.pc & 255) < back) || !loop_at(here - back, &last) || last < here)
 			continue;
@@ -333,28 +351,78 @@ static void learn(void)				/* the time was over at st.pc: was the program in suc
 		return;
 	}
 }
+/* The program is at the head p of such a loop, with the registers in st.  Does it go once round the straight way, and has it the
+ * same registers then?  If nobody changes memory, it does so for ever */
+static bool same_again(const uint8_t *p, const uint8_t *last)
+{
+	uint32_t a = st.a, x = st.x, y = st.y, nz = st.nz, cf = st.cf, vf = st.vf & 128;
+
+	for (;;) {
+		uint8_t code = *p;
+		unsigned bytes = harmless(code) & 3, v = p[1];
+
+		if (code == 0x4c)
+			break;
+		if (!bytes) {				/* a branch: bits 6-7 say which flag, bit 5 what it has to be */
+			bool is = code < 0x40 ? nz >> 31 : code < 0x80 ? vf : code < 0xc0 ? cf : !nz;
+
+			if ((is == (code >> 5 & 1)) != (p == last))
+				return false;
+			if (p == last)
+				break;
+			p += 2;
+			continue;
+		}
+		if (bytes == 3)
+			v = *(const uint8_t *)(uintptr_t)(cpu_block.rd[p[2]] + v);
+		else if (code & 4)
+			v = nes.ram[v];
+		p += bytes;
+		switch (code & (bytes == 1 ? 0xff : 0xe3)) {	/* the columns differ only in where the byte comes from */
+		case 0xa1: a = v; nz = a << 24; break;			/* LDA */
+		case 0x21: a &= v; nz = a << 24; break;			/* AND */
+		case 0x01: a |= v; nz = a << 24; break;			/* ORA */
+		case 0xa2: x = v; nz = x << 24; break;
+		case 0xa0: y = v; nz = y << 24; break;
+		case 0xc1: cf = a >= v; nz = (a - v) << 24; break;	/* CMP, CPX, CPY */
+		case 0xe0: cf = x >= v; nz = (x - v) << 24; break;
+		case 0xc0: cf = y >= v; nz = (y - v) << 24; break;
+		case 0x20:						/* BIT */
+			vf = v << 1 & 128;
+			nz = v << 24;
+			if (!(a & v)) {
+				if (nz >> 31)
+					return false;			/* N and Z at once: the assembly does not know that */
+				nz = 0;
+			}
+			break;
+		case 0x18: cf = 0; break;
+		case 0x38: cf = 1; break;
+		case 0xb8: vf = 0; break;
+		}
+	}
+	return a == st.a && x == st.x && y == st.y && cf == st.cf && vf == (st.vf & 128) && nz >> 31 == st.nz >> 31 && !nz == !st.nz;
+}
 /* The program goes back to the head of such a loop at pc, and st.cy clocks are left.  How many of them pass in rounds that
- * change nothing?  The last ones are done by the assembly */
-static uint32_t wait_pc;
-static int32_t wait_clock;			/* when it was here last: in clocks of until */
+ * change nothing?  The last ones are done by the assembly.  The first rounds may still change a flag or a register */
+static uint32_t wait_pc;			/* a head where it was not so, */
+static unsigned wait_n;				/* and how often */
 static uint32_t cpu_wait(uint32_t pc)
 {
-	int32_t cy = (int32_t)st.cy, clock = until - cy, n;
 	const uint8_t *last;
-	uint32_t round;
+	int32_t cy = (int32_t)st.cy, round = (int32_t)loop_at((const uint8_t *)(uintptr_t)pc, &last);
 
-	if (pc != wait_pc || clock - wait_clock > 40) {
+	if (round && cy > round && in_one_piece(pc) && same_again((const uint8_t *)(uintptr_t)pc, last))
+		return (uint32_t)((cy - 1) / round * round);
+	if (cy > 40) {
+		wait_n = pc == wait_pc ? wait_n + 1 : 0;
 		wait_pc = pc;
-		wait_clock = clock;
-		return 0;
+		if (wait_n > 8)
+			for (unsigned i = 0; i < 9; i++)		/* it does something in between: nothing to gain here */
+				if ((&st.wait0)[i] == pc)
+					(&st.wait0)[i] = 0;
 	}
-	round = (uint32_t)(clock - wait_clock);
-	wait_clock = clock;
-	if (cy <= (int32_t)round || loop_at((const uint8_t *)(uintptr_t)pc, &last) != round)
-		return 0;
-	n = (cy - 1) / (int32_t)round * (int32_t)round;
-	wait_clock += n;
-	return (uint32_t)n;
+	return 0;
 }
 
 /* The program reads 2002 at clock c, and v is the answer.  If it stands in a loop that asks again and again until a bit
@@ -454,8 +522,6 @@ static uint32_t cpu_out(uint32_t a, uint32_t v, uint32_t pc)
 	before(c);
 	maps_moved = false;
 	write_at((uint16_t)a, (uint8_t)v, c);
-	if (a == 0x4014)
-		over_e = 0;			/* the next instruction is one for cpu.h: bus_read().  go_on() asks again */
 	behind(c);
 	if (!maps_moved)
 		return 0;
@@ -732,6 +798,8 @@ static void cpu_c(unsigned why)
 	LOG(why == 0 ? "time" : why == 1 ? "rare" : why == 2 ? "branch" : "nz", nes.clk, nes.cpu.pc);
 	if (why == 1) {
 		nes.cpu.nmi_late = nmi_e < nes.clk;	/* in the last clock of the instruction before: this one sees it */
+		if (irq_cart < nes.clk && goes_off())
+			plan_cart(nes.clk - 1);		/* CLI, PLP, RTI: is it still there? */
 		if (!sequence_at_once())
 			cpu_step();
 	} else {
