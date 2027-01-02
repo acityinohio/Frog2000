@@ -101,16 +101,13 @@ static int32_t deadline(bool off)		/* off: interrupts are not allowed */
 
 /* ---------------------------------------------------------------- the map */
 
-static inline void pages_are(uint32_t *p, unsigned i, uint32_t less)
+static inline void pages_are(uint32_t *p, unsigned i, uint32_t less)	/* nothing stands at 4000: registers go to C */
 {
 	uint32_t at = less ? less + (i << 11) : 0, more = less ? 256 : 0;
 
-	if (*p == at && i != 8)
-		return;
-	for (unsigned k = 0; k < 8; k++, at += more)
-		p[k] = at;
-	if (i == 8)					/* 4000-40FF: registers, what stands behind them goes to C, too */
-		p[0] = 0;
+	if (*p != at)
+		for (unsigned k = 0; k < 8; k++, at += more)
+			p[k] = at;
 }
 static void remap(void)				/* what the board has changed, 8 KiB at once: cart.c says where */
 {
@@ -440,9 +437,9 @@ static unsigned wait_n;				/* and how often */
 static uint32_t cpu_wait(uint32_t pc)
 {
 	const uint8_t *last;
-	int32_t cy = (int32_t)st.cy, round = (int32_t)loop_at((const uint8_t *)(uintptr_t)pc, &last);
+	int32_t cy = (int32_t)st.cy, round = in_one_piece(pc) ? (int32_t)loop_at((const uint8_t *)(uintptr_t)pc, &last) : 0;
 
-	if (round && cy > round && in_one_piece(pc) && same_again((const uint8_t *)(uintptr_t)pc, last))
+	if (round && cy > round && same_again((const uint8_t *)(uintptr_t)pc, last))
 		return (uint32_t)((cy - 1) / round * round);
 	if (cy > 40) {
 		wait_n = pc == wait_pc ? wait_n + 1 : 0;

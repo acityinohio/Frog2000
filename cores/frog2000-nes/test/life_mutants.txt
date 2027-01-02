@@ -16,7 +16,7 @@ try asm-banks-stay cpu_mips.h '/^static void touched/,/^}/s/remap();/;/'
 try asm-the-program-stays-where-it-was cpu_mips.h 's/maps_moved = true;/;/'
 
 # sprites at once, the pads
-try asm-sprites-though-samples-come cpu_mips.h 's/dma_e < end + 4 || //'
+try asm-sprites-though-samples-come cpu_mips.h 's/while (dma_e <= end) {/while (0) {/'
 
 # loops that wait
 
