@@ -5,7 +5,7 @@
 # One a line, try NAME FILE SED-COMMAND: test/mutants.sh has the function try() and reads this file with ".".  FILE is
 # changed with GNU sed.  A command that changes nothing is a fault of the list.
 # So many cases find all of them; they take longer than the minute that mutants.sh gives, and then it would say "found" by itself.
-LINES_ARGS=${LINES_ARGS:-800} LIMIT=900; export LINES_ARGS LIMIT
+LINES_ARGS=${LINES_ARGS:-1200} LIMIT=900; export LINES_ARGS LIMIT
 
 # the blank, and all lines while nothing is drawn
 try 2006-has-seven-bits lines.c '/^static .*idle_write/,/^}/s/(v & 0x3f) << 8/(v \& 0x7f) << 8/'

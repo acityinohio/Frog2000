@@ -202,7 +202,7 @@ static void sprites(uint8_t *o)
 	}
 	if (!one_in(3)) {						/* sprite 0 is somewhere where it can be seen */
 		o[0] = (uint8_t)any(238);
-		o[3] = (uint8_t)(one_in(3) ? any(2) * 240 + any(16) : any(256));
+		o[3] = (uint8_t)(one_in(2) ? any(2) * 244 + any(12) : any(256));
 	}
 }
 static void memories(void)
@@ -418,6 +418,30 @@ static void board_write(uint16_t a, uint8_t v)
 	cart_write(a, v, clk);
 	put(BOARD, a, v, clk++);
 }
+/* The memory in the MMC5 is a map for some lines, then it is none, and then it is written where they were */
+static void mmc5_map(void)
+{
+	static const uint8_t maps[] = { 0xaa, 0x50, 0xa5, 0x5a };
+	uint16_t a;
+
+	board_write(0x5104, (uint8_t)any(3));
+	clk += 3;
+	board_write(0x5105, maps[any(4)]);
+	clk += 3 + (int32_t)any(3000);
+	if (any(4))
+		board_write(0x5105, one_in(2) ? 0x50 : maps[any(4)]);
+	clk += 3;
+	if (any(4))
+		board_write(0x5104, one_in(3) ? 0 : 2);
+	ref_ppu_to(clk);
+	a = (uint16_t)((nes.ppu.v & 0x3ff) - 32 * any(8));
+	for (unsigned n = any(20); n; n--) {
+		clk += 3;
+		board_write(0x5c00 | ((a + any(40)) & 0x3ff), (uint8_t)any(256));
+	}
+	if (one_in(3))
+		board_write(0x5105, maps[any(4)]);
+}
 static void board_does(void)
 {
 	static const uint16_t mmc5[] = { 0x5101, 0x5104, 0x5105, 0x5106, 0x5107, 0x5120, 0x5121, 0x5122, 0x5123, 0x5124, 0x5125,
@@ -445,7 +469,9 @@ static void board_does(void)
 			}
 		break;
 	case 5:
-		if (one_in(3)) {
+		if (one_in(12)) {
+			mmc5_map();
+		} else if (one_in(3)) {
 			ref_ppu_to(clk);
 			put(BOARD_READ, 0x5204, 0, clk)->answer = cart_read(0x5204, clk);
 			clk++;
@@ -651,6 +677,15 @@ static void something(bool calm)
 		clk += 2 + (int32_t)any(80);
 		if (any(3))
 			write(1, 0x1e);
+		return;
+	}
+	if (!blank && nes.ppu.line < 236 && nes.ppu.dot < 318 && one_in(25)) {	/* off when the sprites of a line are ready, and on in it */
+		uint8_t mask = nes.ppu.mask;
+
+		clk += clocks_for(316 + (int)any(22) - nes.ppu.dot);
+		write(1, mask & 0xe7);
+		clk += 8 + (int32_t)any(90);
+		write(1, mask | 0x10);
 		return;
 	}
 	if (counts && !blank && nes.ppu.line < 236 && nes.ppu.dot < 318 && one_in(12)) {	/* the table changes where its tiles begin */
