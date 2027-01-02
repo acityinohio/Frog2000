@@ -421,15 +421,14 @@ static bool mmc1_torn(void)
 }
 static uint8_t mmc1_chr_now(int32_t clock)
 {
-	ppu_to(clock);
-	return nes.ppu.address & 0x1000 ? R[M1_CHR1] : R[M1_CHR];
+	return ppu_address(clock) & 0x1000 ? R[M1_CHR1] : R[M1_CHR];
 }
 
 static void mmc1_prg(void)
 {
 	int ram = mmc1_ram(R[M1_CHR]);
 
-	if (mmc1_torn()) {
+	if ((cart.torn = mmc1_torn())) {
 		memset(nes_rd + 12, 0, 20 * sizeof nes_rd[0]);
 		memset(nes_wr + 12, 0, 20 * sizeof nes_wr[0]);
 		nes_map_new |= 0xf8;
@@ -468,15 +467,17 @@ static void mmc1_set(unsigned reg, uint8_t v, int32_t clock)
 		ppu_to(clock);
 	R[reg] = v;
 	if (reg == M1_CHR || reg == M1_CHR1) {
-		if (!ram_told && v & 0x0c && (!cart.chr || cart.chr_size <= 0x2000))
+		if (!ram_told && !R[M1_LARGE] && v & 0x0c && (!cart.chr || cart.chr_size <= 0x2000)) {
 			R[M1_LARGE] = 1;
+			other = 0xff;
+		}
 		mmc1_chr();
 		if (other & mmc1_others())
 			mmc1_prg();
 	} else if (reg == M1_PRG) {
 		unsigned mode = R[M1_CONTROL] >> 2 & 3;
 
-		if (other & 0x10 || cart.mapper == 155 || mmc1_torn()) {
+		if (other & 0x10 || cart.mapper == 155 || cart.torn) {
 			mmc1_prg();
 		} else {					/* the usual case, some hundred times a picture */
 			if (mode != 2)
@@ -500,7 +501,7 @@ static void mmc1_write(uint16_t a, uint8_t v, int32_t clock)
 	int ram;
 
 	if (a < 0x8000) {
-		if (a >= 0x6000 && mmc1_torn() && (ram = mmc1_ram(mmc1_chr_now(clock))) >= 0)
+		if (a >= 0x6000 && cart.torn && (ram = mmc1_ram(mmc1_chr_now(clock))) >= 0)
 			cart.prg_ram[bank_of(ram, cart.prg_ram_size >> 13) << 13 | (a & 0x1fff)] = v;
 		return;
 	}
@@ -522,7 +523,7 @@ static uint8_t mmc1_read(uint16_t a, int32_t clock)
 	uint8_t chr;
 	int ram;
 
-	if (a < 0x6000 || !mmc1_torn())
+	if (a < 0x6000 || !cart.torn)
 		return nes.cpu.bus;
 	chr = mmc1_chr_now(clock);
 	if (a >= 0x8000)

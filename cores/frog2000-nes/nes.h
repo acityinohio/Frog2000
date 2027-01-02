@@ -227,6 +227,7 @@ typedef struct {
 	uint8_t steps;				/* WATCH_A12: cart_steps() can do many steps at once */
 	uint8_t sound;				/* it has a sound chip: cart_sound() */
 	uint8_t conflicts;			/* a write to the program is joined with what lies there (AND) */
+	uint8_t torn;				/* an MMC1 in which A12 of the picture chip switches more than patterns: cart.c */
 	uint8_t *tiles;				/* FAST_PICTURE: room for the patterns of chr and behind them those of chr_ram, as the
 						 * painter wants them, and a byte more for each of them: painter_loaded() */
 	uint8_t tiles_made;
@@ -287,6 +288,7 @@ bool cart_sound_rests(void);			/* it will give 0 until the next write, for any n
 
 void ppu_power(void), ppu_reset(void);
 void ppu_to(int32_t clock);			/* does all dots before the access of this clock */
+unsigned ppu_address(int32_t clock);		/* the same, and what its address lines carry then: if cart.torn is set */
 void ppu_maps(int32_t clock);			/* the same for a board that changes only places of patterns and maps: its counter of
 						 * steps (cart_steps()) may stay behind */
 uint8_t ppu_read(unsigned reg, int32_t clock);	/* 0-7; calls ppu_to() by itself, and so does ppu_write() */
@@ -342,6 +344,7 @@ void apu_dmc_byte(uint8_t v, int32_t clock);	/* here it is; clock: of the access
 int32_t apu_irq_at(void);			/* for a fast version, behind apu_to(): the clock in which seq_irq becomes active if
 						 * nobody writes, or NEVER.  dmc_irq becomes so only in apu_dmc_byte() */
 int32_t apu_dma_at(void);			/* the same: the clock in which dmc_when will be, for the next byte, or NEVER */
+static inline bool apu_dmc_soon(const uint8_t *from, int32_t clock) { (void)from, (void)clock; return false; }	/* below */
 #else
 /* Asked very often, and mostly nothing is to be done: so the answers lie ready.  next: up to this clock nothing happens
  * that the program could notice.  irq: apu_irq_at().  dma: apu_dma_at() while dmc_want is 0 */

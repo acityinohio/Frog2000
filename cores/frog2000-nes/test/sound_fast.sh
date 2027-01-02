@@ -6,6 +6,7 @@
 # of the console, if there is a compiler for it (CROSS, the beginning of the names of its programs) and a program that runs
 # what it makes (QEMU).  If they are not in build/in and not given, the last line says that this was left out.
 # ONLY=c or ONLY=asm: one of the two.  CHECK: what the compiler checks, nothing if it is empty.
+# WARN: what the compiler warns of.  If something does not build, the script ends with 3.
 # COVER=1: also lists the lines of sound_fast.c and the instructions of sound_mips.S that no case came to.
 set -eu
 D=$(cd "$1" && pwd); shift
@@ -13,16 +14,17 @@ IN=${HERE:-$D}/../../build/in
 CROSS=${CROSS:-$IN/toolchain/mipsel-unknown-linux-uclibc/bin/mipsel-unknown-linux-uclibc-}
 QEMU=${QEMU:-$IN/qemu-pr/inst/bin/qemu-mipsel}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-CC=${CC:-gcc}; F="-std=gnu11 -g -Wall -Wextra -Werror"; C="-O1 ${CHECK--fsanitize=address,undefined -fno-sanitize-recover=all}"
+CC=${CC:-gcc}; F="-std=gnu11 -g ${WARN--Wall -Wextra -Werror}"; C="-O1 ${CHECK--fsanitize=address,undefined -fno-sanitize-recover=all}"
 # as the core is built: cores/common.sh, but without what only gcc's middle part wants to know
 M="-O2 -EL -march=mips32 -mtune=mips32 -mabi=32 -msoft-float -fPIC -mabicalls -fno-strict-aliasing -DSOUND_ASM -I$D"
 names=""
 for n in nes nes_sound nes_sounds cart_sound apu_power apu_reset apu_to apu_read apu_write apu_dmc_byte apu_irq_at apu_dma_at \
 	apu_rebase apu_fits; do names="$names -D$n=simple_$n"; done
+b() { "$@" || exit 3; }
 # shellcheck disable=SC2086
 if [ "${ONLY:-c}" = c ]; then
-	$CC $F $C $names -c -o "$T/simple.o" "$D/apu.c"
-	$CC $F $C -o "$T/t" "$D/test/sound_fast.c" "$T/simple.o"
+	b $CC $F $C $names -c -o "$T/simple.o" "$D/apu.c"
+	b $CC $F $C -o "$T/t" "$D/test/sound_fast.c" "$T/simple.o"
 	"$T/t" "$@"
 	if [ "${COVER:-0}" = 1 ]; then
 		(cd "$T" && $CC $F -O0 --coverage -c -o t.o "$D/test/sound_fast.c" && $CC --coverage -o cover t.o simple.o $C &&
@@ -34,10 +36,10 @@ fi
 # shellcheck disable=SC2086
 if [ "${ONLY:-asm}" = asm ]; then
 	if [ -x "${CROSS}gcc" ] && [ -x "$QEMU" ]; then
-		"${CROSS}gcc" $F $M $names -c -o "$T/simple.o" "$D/apu.c"
-		"${CROSS}gcc" $F $M -c -o "$T/fast.o" "$D/test/sound_fast.c"
-		"${CROSS}gcc" $M -c -o "$T/mips.o" "$D/sound_mips.S"
-		"${CROSS}gcc" -static -no-pie -Wl,-Ttext-segment=0x81000000 -o "$T/m" "$T/fast.o" "$T/mips.o" "$T/simple.o"
+		b "${CROSS}gcc" $F $M $names -c -o "$T/simple.o" "$D/apu.c"
+		b "${CROSS}gcc" $F $M -c -o "$T/fast.o" "$D/test/sound_fast.c"
+		b "${CROSS}gcc" $M -c -o "$T/mips.o" "$D/sound_mips.S"
+		b "${CROSS}gcc" -static -no-pie -Wl,-Ttext-segment=0x81000000 -o "$T/m" "$T/fast.o" "$T/mips.o" "$T/simple.o"
 		"$QEMU" -cpu 24Kc "$T/m" "$@"
 		if [ "${COVER:-0}" = 1 ]; then		# qemu writes down each instruction when it comes to it first
 			"$QEMU" -cpu 24Kc -d in_asm -D "$T/log" "$T/m" "$@" > /dev/null

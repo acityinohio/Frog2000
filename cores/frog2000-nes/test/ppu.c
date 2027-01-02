@@ -1487,6 +1487,7 @@ static void test_states(void)
 	other = *P; other.line = -1; check(!ppu_fits(&other), "line -1");
 	other = *P; other.dot = 341; check(!ppu_fits(&other), "dot 341");
 	other = *P; other.dot = -1; check(!ppu_fits(&other), "dot -1");
+	other = *P; other.pal[20] ^= 1; check(!ppu_fits(&other), "a colour that is two");
 	other = *P; other.v = 0x8000; check(!ppu_fits(&other), "v 8000");
 	other = *P; other.t = 0x8000; check(!ppu_fits(&other), "t 8000");
 	other = *P; other.dots = 100; check(!ppu_fits(&other), "100 dots");

@@ -611,6 +611,7 @@ static bool sample_soon(void)
 {
 	int32_t clock = until - (int32_t)st.cy, e = clock, wants = dma_e, stop, get;
 	uint32_t pc = st.pc - st.pcb, near = (uint32_t)clock + 30;
+	bool wrote = false;
 
 	if (saw_nmi | saw_irq | nobody_knows | nes.apu.seq_clear || nmi_e < (int32_t)near || over_e < (int32_t)near ||
 			(irq_e < (int32_t)near && (!(st.di & FLAG_I) || irq_e >= clock - 1)))
@@ -619,14 +620,18 @@ static bool sample_soon(void)
 		const uint8_t *p = (const uint8_t *)(uintptr_t)(cpu_block.rd[pc >> 8 & 255] + (pc & 255));
 		unsigned kind, writes, what, page;
 		uint32_t a;
+		bool in_memory = cpu_block.wr[pc >> 8 & 255];	/* an instruction before this one, or a CALL, may write into it */
 
-		if ((uintptr_t)p < 256 || (pc & 255) > 253 || (e != clock && cpu_block.wr[pc >> 8 & 255]))
-			break;				/* the last one: the one before may write here */
+		if ((uintptr_t)p < 256 || (pc & 255) > 253 || (wrote && in_memory))
+			break;
 		if (!(kind = kinds[*p]))
 			break;
 		stop = e + (kind & 7);
 		writes = kind >> 5 & 3;
 		what = kind >> 7;
+		if (what == CALL && in_memory)
+			break;
+		wrote |= writes || what == CALL;
 		a = p[1] | p[2] << 8;
 		page = a >> 8;
 		pc += kind >> 3 & 3;

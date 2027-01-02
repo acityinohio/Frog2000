@@ -636,6 +636,7 @@ static void run_to(int32_t dots)
 
 void ppu_to(int32_t clock) { run_to(dot_of(clock)); }
 void ppu_maps(int32_t clock) { ppu_to(clock); }
+unsigned ppu_address(int32_t clock) { ppu_to(clock); return nes.ppu.address; }
 
 bool ppu_nmi(int32_t clock)
 {
@@ -796,14 +797,16 @@ void ppu_loaded(void) { }				/* everything is in nes */
 
 bool ppu_fits(const ppu_t *p)
 {
-	unsigned i, colours = 0;
+	unsigned i, colours = 0, twins = 0;
 
 	for (i = 0; i < 32; i++)
 		colours |= p->pal[i];
+	for (i = 0; i < 16; i += 4)				/* 16.1: they are one and the same */
+		twins |= p->pal[i] ^ p->pal[i + 16];
 	colours |= p->waiting[0] | p->waiting[1];
 	return p->line >= 0 && p->line <= last_line() && p->dot >= 0 && p->dot <= 340 && p->dots >= -9 &&
 		p->dots <= 1 && !((p->v | p->t) & 0x8000) && p->fine < 8 && p->second < 2 && p->odd < 2 &&
-		colours < 64 && p->phase < 5 && !(p->phase && nes.region != PAL) && p->over < 2 && p->warm < 2 &&
+		colours < 64 && !twins && p->phase < 5 && !(p->phase && nes.region != PAL) && p->over < 2 && p->warm < 2 &&
 		p->no_flag < 2 && p->on < 2 && !(p->shown & ~RENDERING) && !(p->address & 0xc000) && p->attr < 4 &&
 		p->attr_next < 4 && p->looking < 2 && p->left < 4 && p->found_at < 32 && p->found_full < 2 &&
 		p->found_zero < 2 && p->zero < 2 && p->left_out < 2 && (p->shown_in || p->shown == (p->mask & RENDERING));
