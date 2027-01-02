@@ -1081,7 +1081,8 @@ window and backdrop. (Expected: at once, seen from the next cell that is fetched
 
 **18.9. DMA at its edges.** Answered: 14.15, 14.16. Still open: destinations from `$80` in CRAM (the core goes round);
 sources that are neither cartridge nor RAM; whether registers 21 and 22 are read again by a DMA for which only the
-length was written (14.15 says so, a belief).
+length was written (14.15 says so, a belief). (At the end of a DMA from memory the core lets the last four words wait
+at least until the last one is fetched: so they are in the queue together when the 68000 goes on.)
 
 **18.10. The line counter in all lines.** Answered: 7.12. Still open: how long an interrupt that waits needs from its
 switch to the 68000 (7.15), and what happens if it is switched on and off again before the 68000 has looked.

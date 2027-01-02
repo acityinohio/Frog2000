@@ -18,12 +18,12 @@
 /* ---------------------------------------------------------------- the stand-ins */
 
 enum { CART_W = 1, CART_PORT, VDP_R, VDP_W, TAKEN, PSG_W, FM_W, FM_R, FM_POWER, CART_POWER, VDP_POWER, SOUND_POWER,
-	SMS };
+	SMS, LOADED, LOADED4 };
 typedef struct { int what; uint32_t a, v; uint32_t clock, z80; } call_t;
 #define CALLS 4096
 static call_t call[CALLS];
 static unsigned calls;
-static uint32_t heard;			/* how far sound_to() was asked for */
+static uint32_t heard;			/* the clock that the sound was told last */
 
 static void note(int what, uint32_t a, uint32_t v)
 {
@@ -48,8 +48,14 @@ uint16_t cart_read(uint32_t a)
 }
 void cart_write(uint32_t a, uint16_t v, unsigned lanes) { note(CART_W, a | (uint32_t)lanes << 24, v); }
 void cart_port(uint32_t a, uint8_t v) { note(CART_PORT, a, v); }
+static uint32_t in_banks = 0xffffffff, wire;	/* 512 KiB of program behind cart.plain, and one word there that is none */
+const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
+{
+	*hole = wire;
+	return a >> 19 == in_banks >> 19 ? rom : NULL;
+}
 
-/* the picture chip: 262 lines, 224 shown.  The frame interrupt comes 40 clocks after line 224 begins */
+/* the picture chip: 262 lines (50 pictures a second: 313), 224 shown.  The frame interrupt comes 40 clocks after line 224 begins */
 static uint16_t vdp_word;		/* what it reads */
 static uint32_t vdp_wait;		/* so much an access takes longer */
 static uint32_t vdp_dma;		/* a write to port 4 is a DMA of so many clocks */
@@ -70,7 +76,7 @@ void vdp_to(uint32_t clock)
 	vdp_last = clock;
 	while (md_past(clock, md.vdp.line_at + MCLK_LINE)) {
 		md.vdp.line_at += MCLK_LINE;
-		md.vdp.line = (uint16_t)((md.vdp.line + 1) % 262);
+		md.vdp.line = (uint16_t)((md.vdp.line + 1) % (cart.pal ? 313 : 262));
 		md.vdp.event = 0;
 		if (md.vdp.line == 224)
 			md.vdp.frame_done = 1;
@@ -98,11 +104,13 @@ void vdp_write(unsigned port, uint16_t v)
 	note(VDP_W, port, v);
 	md.clock += vdp_wait;
 	if (port == 4 && vdp_dma) {
-		z80_to(md.clock);
+		bus_taken(md.clock, md.clock + vdp_dma);
 		md.clock += vdp_dma;
-		md.bus_end = md.clock;
+		vdp_to(md.clock);
 	}
 }
+void vdp_loaded(void) { note(LOADED, 0, 0); }
+void vdp4_loaded(void) { note(LOADED4, 0, 0); }
 unsigned vdp_level(void) { return flag6 && md.vdp.reg[1] & 0x20 ? 6 : flag4 && md.vdp.reg[0] & 0x10 ? 4 : 0; }
 void vdp_taken(unsigned level)
 {
@@ -113,11 +121,10 @@ void vdp_taken(unsigned level)
 		flag4 = 0;
 }
 
-void psg_write(uint8_t v) { note(PSG_W, heard, v); }
-void fm_power(void) { note(FM_POWER, heard, 0); }
-/* heard is 0 afterwards if the sound was brought up to the same clock before */
-void fm_write(unsigned port, uint8_t v, uint32_t now) { note(FM_W, port, v); heard -= now; }
-uint8_t fm_read(unsigned port, uint32_t now) { note(FM_R, port, 0); heard -= now; return (uint8_t)(0xf0 | port); }
+void sound_psg(uint8_t v, uint32_t now) { note(PSG_W, now, v); }
+void sound_fm_reset(uint32_t now) { note(FM_POWER, now, 0); }
+void sound_fm(unsigned port, uint8_t v, uint32_t now) { note(FM_W, port, v); heard = now; }
+uint8_t sound_fm_read(unsigned port, uint32_t now) { note(FM_R, port, 0); heard = now; return (uint8_t)(0xf0 | port); }
 void sound_power(void) { note(SOUND_POWER, 0, 0); }
 void sound_to(uint32_t clock) { heard = clock; }
 void sms_power(void) { note(SMS, 1, 0); }
@@ -194,6 +201,9 @@ static void sing(unsigned n, const uint8_t *program)
 	md.z80_clock = md.clock;
 }
 #define Z(...) sing(sizeof((uint8_t[]){ __VA_ARGS__ }), (uint8_t[]){ __VA_ARGS__ })
+
+/* what the 68000 wrote to the Z80's side waits until the Z80 is brought up: md.h */
+static void arrive(void) { z80_to(md.clock); }
 
 /* ---- the 68000's side ---- */
 
@@ -329,14 +339,18 @@ static void picture(void)
 	for (unsigned p = 0x11; p < 0x18; p += 2) {			/* 10.1, 2.8 */
 		calls = 0;
 		cpu_write8(0xc00000 + p, (uint8_t)(0x90 + p), 5);
+		check("it waits", calls, 0);
+		arrive();
 		check("the PSG", only().what == PSG_W && only().v == 0x90 + p, 1);
 		check("the sound was brought up before", call[0].a, md.clock);
 	}
 	calls = 0;
 	cpu_write(0xc00010, 0x1289, 3, 5);
+	arrive();
 	check("a word to the PSG is its lower byte", only().what == PSG_W && only().v == 0x89, 1);
 	calls = 0;
 	cpu_write8(0xc00010, 0x89, 5);
+	arrive();
 	check("no PSG at an even address", calls, 0);
 	cpu_write(0xc0001c, 0x89, 3, 5);
 	check("the test register is the picture chip's", only().what == VDP_W && only().a == 0x1c, 1);
@@ -375,6 +389,7 @@ static void side(void)
 	cpu_write8(0xa00010, 0x55, 5);
 	check("and nothing is written", z[0x10], 0x77);
 	cpu_write8(0xa04000, 0x55, 5);
+	arrive();
 	check("not to the FM chip either", calls, 0);
 	md.z80_bus = 1;
 	check("with the bus a byte", cpu_read8(0xa00010, 5), 0x77);			/* 4.6 */
@@ -382,37 +397,53 @@ static void side(void)
 	check("an odd one", cpu_read8(0xa00011, 5), 0x88);
 	check("a word is the even byte twice", cpu_read(0xa00010, 5), 0x7777);		/* 3.14 */
 	cpu_write(0xa00002, 0xbeef, 3, 5);						/* 3.13 */
-	check("a word: only the upper byte", z[2] << 8 | z[3], 0xbe00);
+	check("a word: only the upper byte, and at once if nothing waits", z[2] << 8 | z[3], 0xbe00);
+	calls = 0;
+	cpu_write8(0xc00011, 0x91, 5);
+	cpu_write8(0xa00002, 0xbf, 5);
+	check("it comes after what waits", z[2] << 8 | calls, 0xbe00);
+	arrive();
+	check("then it is there", z[2] << 8 | calls, 0xbf01);
+	md.z80_reset = 1;
+	cpu_write8(0xa00002, 0xc0, 5);
+	check("in reset with the bus", z[2], 0xc0);			/* 3.15 */
+	md.z80_reset = 0;
 	cpu_write8(0xa00003, 0x12, 5);
 	cpu_write8(0xa00004, 0x34, 5);
+	arrive();
 	check("bytes", z[3] << 8 | z[4], 0x1234);
 	cpu_write8(0xa03fff, 0x99, 5);
-	check("the memory a second time", z[0x1fff], 0x99);				/* head */
-	check("and read there", cpu_read8(0xa03fff, 5), 0x99);
+	check("the memory a second time, and what waits is there for a read", cpu_read8(0xa03fff, 5), 0x99);	/* head */
+	check("it is the same memory", z[0x1fff], 0x99);
 	for (unsigned a = 0x4000; a < 0x6000; a += 0x7fd) {				/* section 3, head */
 		calls = 0;
 		cpu_write8(0xa00000 + a, (uint8_t)a, 5);
+		arrive();
 		check("the FM chip", only().what == FM_W && only().a == (a & 3) && only().v == (a & 0xff), 1);
-		check("the sound was brought up before", heard, 0);
+		check("at the clock of the 68000", heard, md.clock);
 		calls = 0;
 		check("its status", cpu_read8(0xa00000 + a, 5), 0xf0 | (a & 3));
-		check("the sound was brought up before", heard, 0);
+		check("at the clock of the 68000", heard, md.clock);
 	}
 	calls = 0;
 	cpu_write8(0xa07f11, 0x99, 5);			/* section 3: the 68000 has C00011 for this */
 	check("behind it nothing: head", calls << 16 | cpu_read(0xa07f04, 5), 0xffff);
 	cpu_write8(0xa08012, 0x9a, 5);						/* 3.23 */
-	check("from A08000 on all of it again", z[0x12] << 8 | cpu_read8(0xa0a012, 5), 0x9a9a);
+	check("from A08000 on all of it again", cpu_read8(0xa0a012, 5) << 8 | z[0x12], 0x9a9a);
 	cpu_write8(0xa0c001, 0x28, 5);
+	arrive();
 	check("also the FM chip", only().what == FM_W && only().a == 1 && only().v == 0x28, 1);
 	check("and the end of it", cpu_read(0xa0ff04, 5), 0xffff);
 	/* 3.2: nine bits, A15 first; 3.5: the 68000 may do it, too */
 	for (unsigned i = 0; i < 9; i++)
 		cpu_write8(0xa06000 + (i & 1 ? 0xff : 0), 0xfe | (0x101 >> i & 1), 5);
+	arrive();
 	check("the bank register", md.z80_bank, 0x101);
 	cpu_write8(0xa06100, 0, 5);
+	arrive();
 	check("it ends at 60FF", md.z80_bank, 0x101);
 	cpu_write8(0xa06000, 1, 5);
+	arrive();
 	check("one write more moves all", md.z80_bank, 0x180);
 	group("the Z80's side for the 68000");
 }
@@ -439,18 +470,26 @@ static void lines(void)
 	cpu_write(0xa11200, 0x0100, 3, 5);
 	check("reset let go", md.z80_reset, 0);
 	check("A11200 then", cpu_read(0xa11200, 5), 0x5ba5);
+	arrive();
 	check("the FM chip is left alone", calls, 0);
 	md.z80.pc = 0x1234;
 	md.z80.i = 5;
 	md.zram[7] = 7;
 	calls = 0;
 	cpu_write8(0xa11200, 0, 5);							/* 4.7, 4.8 */
-	check("reset: the FM chip", only().what == FM_POWER && only().a == md.clock, 1);
+	check("reset: seen at once", cpu_read(0xa11200, 5) >> 8 & 1, 0);
+	{
+		uint32_t at = md.clock - 4 * 7;						/* less the look at it */
+
+		arrive();
+		check("reset: the FM chip", only().what == FM_POWER && only().a == at, 1);
+	}
 	check("reset: the Z80", md.z80.pc | md.z80.i, 0);
 	check("reset: not its memory", md.zram[7], 7);
 	calls = 0;
 	md.z80.pc = 1;
 	cpu_write8(0xa11200, 0, 5);
+	arrive();
 	check("once more: nothing new", calls | (md.z80.pc != 1), 0);
 	group("A11100 and A11200");
 }
@@ -476,11 +515,12 @@ static void loading(void)
 	  0x33fc, 0x0000, 0x00a1, 0x1100,
 	  0x33fc, 0x0100, 0x00a1, 0x1200);
 	step(10);
+	arrive();
 	check("the program is there", memcmp(md.zram, "\x21\x80\x00\x34\x18\xfd", 6) != 0, 0);
-	z80_to(md.clock);
 	check("in reset it stands", md.z80.pc, 0);
 	check("its clock goes on", md.z80_clock, md.clock);				/* head */
 	step(1);
+	z80_to(md.clock - 4 * 7);
 	before = md.z80_clock;
 	check("it starts with the write; one fetch follows", md.clock - before, 4 * 7);
 	md.clock += 1000 * 15;
@@ -491,12 +531,14 @@ static void loading(void)
 	cpu_write8(0xa11100, 1, 5);
 	md.clock += 100000;
 	cpu_write8(0xa11100, 0, 5);
+	arrive();
 	check("without the bus it stands", md.zram[0x80], seen);			/* section 4 */
 	md.clock += 23 * 15 * 10;
 	cpu_write8(0xa11100, 1, 5);
-	check("and then goes on", md.zram[0x80] >= seen + 9 && md.zram[0x80] <= seen + 11, 1);
-	seen = md.zram[0x80];
-	check("the 68000 reads it", cpu_read8(0xa00080, 5), seen);
+	before = md.zram[0x80];
+	check("nobody asked, so it is behind", before, seen);
+	seen = cpu_read8(0xa00080, 5);
+	check("it went on, and the 68000 reads it", seen >= before + 9 && seen <= before + 11 && seen == md.zram[0x80], 1);
 	group("starting and stopping the Z80");
 }
 
@@ -516,9 +558,9 @@ static void z80_side(void)
 	calls = 0;
 	z80_write(0x4002, 0x44);
 	check("the FM chip", only().what == FM_W && only().a == 2 && only().v == 0x44, 1);
-	check("at the clock of the Z80", heard, 0);
+	check("at the clock of the Z80", heard, md.z80_clock);
 	check("its status", z80_read(0x5ffd, 3), 0xf1);
-	check("at the clock of the Z80", heard, 0);
+	check("at the clock of the Z80", heard, md.z80_clock);
 	calls = 0;
 	t = md.z80_clock;
 	z80_write(0x7f11, 0x9f);						/* section 3 */
@@ -587,16 +629,96 @@ static void z80_side(void)
 
 	/* 3.17 */
 	md.z80_bank = 0;
-	md.bus_end = md.z80_clock + 5000;
 	t = md.z80_clock;
+	bus_taken(t, t + 5000);
+	bus_taken(t + 5010, t + 6000);
+	bus_taken(t + 9000, t + 9500);
 	(void)z80_read(0x1000, 3);
 	(void)z80_read(0x4000, 3);
 	check("a DMA does not stop it", md.z80_clock - t, 2 * 45);
 	(void)z80_read(0x8000, 3);
-	check("but at the window it waits", md.z80_clock - md.bus_end, 95);
+	check("but at the window it waits", md.z80_clock - t, 5095);
+	(void)z80_read(0x8000, 3);
+	check("for the next one, too", md.z80_clock - t, 6095);
+	(void)z80_read(0x8000, 3);
+	check("only as long as it lasts", md.z80_clock - t, 6190);
+	md.z80_clock = t + 8995;
+	(void)z80_read(0x8000, 3);
+	check("not before it begins", md.z80_clock - t, 9090);
+	(void)z80_read(0x8000, 3);
+	check("the last one", md.z80_clock - t, 9595);
+	check("the 68000 is told of the last one", md.bus_end - t, 9500);
+	/* the list is full: the Z80 comes up first */
+	start();
+	Z(0x18, 0xfe);
+	for (unsigned i = 0; i < 40; i++)
+		bus_taken(md.clock + i * 100, md.clock + i * 100 + 50);
+	check("many of them: the Z80 is brought up", md_past(md.z80_clock, md.clock + 3200), 1);
+	check("not further", md_past(md.clock + 3600, md.z80_clock), 1);
+	/* full, and the Z80 is behind all of them already */
+	start();
+	Z(0x18, 0xfe);
+	for (unsigned i = 0; i < 32; i++)
+		bus_taken(md.clock + i * 100, md.clock + i * 100 + 50);
+	z80_to(md.clock + 4000);
+	t = md.z80_clock;
+	bus_taken(t, t + 700);
+	(void)z80_read(0x8000, 3);
+	check("the next one is the only one", md.z80_clock - t, 700 + 95);
+	/* a state is loaded between two pictures: what there was in the time that it goes back does not count any
+	 * more */
+	start();
+	cart.plain = 0xa00000;			/* so the Z80 comes up only when the picture is over */
+	P(0x23fc, 0x0000, 0x0000, 0x00c0, 0x0004, 0x60fe);		/* move.l #0,c00004: two DMAs; bra to itself */
+	Z(0x18, 0xfe);
+	{
+		static md_t state;
+
+		memcpy(&state, &md, sizeof md);
+		vdp_dma = 3000;
+		md_frame();
+		check("there was a DMA", md_past(md.bus_end, state.clock + 3000), 1);
+		memcpy(&md, &state, sizeof md);
+	}
+	md.z80_clock += 1000;
 	t = md.z80_clock;
 	(void)z80_read(0x8000, 3);
-	check("only as long as it lasts", md.z80_clock - t, 95);
+	check("no DMA of a time that is not any more", md.z80_clock - t, 95);
+	/* the Z80 begins one itself when it is brought up at the end of the picture.  That one is not over then */
+	start();
+	cart.plain = 0xa00000;
+	P(0x60fe);
+	Z(0x32, 0x04, 0x7f, 0x18, 0xfe);						/* ld (7f04),a; jr to itself */
+	{
+		static md_t before, state;
+		uint32_t rest;
+
+		memcpy(&before, &md, sizeof md);
+		vdp_dma = 3000;
+		md_frame();
+		memcpy(&state, &md, sizeof md);
+		rest = md.bus_end - md.z80_clock;
+		check("a DMA of the Z80 at the end", rest > 1000 && rest <= 3000, 1);
+		(void)z80_read(0x8000, 3);
+		check("it waits for it", md.z80_clock - state.z80_clock, rest + 95);
+		vdp_dma = 0;
+		md_frame();
+		memcpy(&md, &state, sizeof md);
+		md_loaded();
+		(void)z80_read(0x8000, 3);
+		check("behind a loaded state, too", md.z80_clock - state.z80_clock, rest + 95);
+		memcpy(&md, &before, sizeof md);
+		md_loaded();
+		md.z80_clock = t = state.z80_clock + 10;
+		(void)z80_read(0x8000, 3);
+		check("but not behind one from before it", md.z80_clock - t, 95);
+		/* it lasts until behind the next picture: that one is still to be drawn */
+		memcpy(&md, &before, sizeof md);
+		md_loaded();
+		vdp_dma = 300 * MCLK_LINE;
+		md_frame();
+		check("the next picture is not over", md.vdp.frame_done, 0);
+	}
 	group("the Z80's own view");
 }
 
@@ -758,19 +880,26 @@ static void time(void)
 	check("before it", traced[0], 0x200);
 	check("and for the Z80", traced_z80 >= 224 * 19 - 2 && traced_z80 <= 224 * 19 + 2, 1);
 
-	/* not md_fine: only once in a line.  The loop writes the clock down in the stand-in of the FM chip */
-	for (unsigned fine = 0; fine < 2; fine++) {
-		unsigned far = 0;
+	/* not md_fine: only when the picture is over.  The loop writes the clock down in the stand-in of the FM chip.
+	 * In each line if the window shows more than the program (cart.plain) */
+	for (unsigned fine = 0; fine < 6; fine++) {
+		uint32_t most = 0;
 
 		start();
 		P(0x60fe);
 		Z(0x32, 0x00, 0x40, 0x18, 0xfb);				/* ld (4000),a; jr: 25 clocks */
-		md_fine = (uint8_t)fine;
+		md_fine = fine == 1;
+		cart.plain = 0x108000;
+		md.z80_bank = fine == 2 ? 0x20 : fine > 2 ? 0x21 : 0;
+		in_banks = fine > 3 ? 0x100000 : 0xffffffff;		/* 4 and 5: there is only the program all the same */
+		wire = fine == 5 ? 0x10fffe : 0x110000;			/* 5: but for a word of an EEPROM */
 		calls = 0;
 		md_frame();
 		for (unsigned i = 0; i < calls && i < CALLS; i++)
-			far += call[i].clock - call[i].z80 > 500 && call[i].clock - call[i].z80 < 0x80000000;
-		check(fine ? "md_fine: never far behind" : "else up to a line behind", !!far, !fine);
+			if (call[i].clock - call[i].z80 < 0x80000000 && call[i].clock - call[i].z80 > most)
+				most = call[i].clock - call[i].z80;
+		check("how far it may be behind", fine == 1 ? most < 500 :
+		      fine == 3 || fine == 5 ? most > 3000 && most < MCLK_LINE + 200 : most > 220 * MCLK_LINE, 1);
 	}
 	md_fine = 0;
 
@@ -808,6 +937,7 @@ static void trace_jump(void)
 	untold += vdp_last != md.clock;
 	if (took > 10 * 7 + 56) {				/* the longest instruction here, and 1.9 */
 		jumps++;
+		from = from < MCLK_LINE / 2 ? from + MCLK_LINE : from;
 		jump_from[0] = from < jump_from[0] ? from : jump_from[0];
 		jump_from[1] = from > jump_from[1] ? from : jump_from[1];
 	}
@@ -817,36 +947,43 @@ static void stolen(void)
 {
 	static const struct { uint16_t to; int what; unsigned price; } place[] = {
 		{ 0x8000, CART_W, 77 }, { 0xffff, CART_W, 77 }, { 0x7f11, PSG_W, 77 }, { 0x7f00, VDP_W, 77 },
-		{ 0x4000, FM_W, 0 },
+		{ 0x4000, FM_W, 0 }, { 0x8000, CART_W, 77 },			/* the last with 50 pictures a second */
 	};
 	static md_t slices;
-	uint32_t before, rest;
+	uint32_t before, rest, asked;
 
-	for (unsigned i = 0; i < 5; i++) {
+	for (unsigned i = 0; i < 6; i++) {
+		const unsigned lines = i == 5 ? 313 : 262;
+
 		start();
+		cart.pal = i == 5;
+		md_power();
 		org(0x500);
 		W(0x5287, 0x60fc);						/* addq.l #1,d7: 8; bra.s: 10 */
 		P(0x4ef9, 0, 0x0500);						/* jmp 500.l */
 		/* ld (to),a: 13; jr: 12 */
 		Z(0x32, (uint8_t)place[i].to, (uint8_t)(place[i].to >> 8), 0x18, 0xfb);
 		md_frame();
+		calls = 0;
+		md_frame();
+		asked = calls;							/* in one picture, which the next one pays */
 		md.cpu.d[7] = 0;
 		md_trace = trace_jump;
 		last_trace = before = md.clock;
 		calls = jumps = untold = jump_from[1] = 0;
-		jump_from[0] = MCLK_LINE;
+		jump_from[0] = 2 * MCLK_LINE;
 		md_frame();
 		md_trace = NULL;
 		check("the Z80 did that", calls > 2000 && calls < CALLS && call[9].what == place[i].what, 1);
-		/* a picture less 1.9 and the work.  The last accesses may be paid later, so 700 to both sides */
-		rest = md.clock - before - 262 * 56 - md.cpu.d[7] * 18 * 7;
-		check("11 clocks for each access", rest + 700 - calls * place[i].price < 1400, 1);
-		check("once in a line", place[i].price ? jumps >= 260 && jumps <= 262 : !jumps, 1);
-		if (place[i].price)			/* behind the first instruction that ends at 1000 or later */
-			check("when the picture of the line has begun",
-			      jump_from[0] >= 1000 - 70 && jump_from[1] < 1000, 1);
+		rest = md.clock - before - lines * 56 - md.cpu.d[7] * 18 * 7;	/* a picture less 1.9 and the work */
+		check("11 clocks for each access of the picture before",
+			rest + lines / 2 + 126 - asked * place[i].price < 2 * (lines / 2 + 126), 1);
+		check("once in a line", place[i].price ? jumps >= lines - 2 && jumps <= lines : !jumps, 1);
+		if (place[i].price)			/* behind the first instruction that ends in it */
+			check("at its start", jump_from[0] >= MCLK_LINE - 70 && jump_from[1] < MCLK_LINE, 1);
 		check("the picture chip hears of it at once", untold, 0);
 	}
+	cart.pal = 0;
 	/* md_fine changes when the Z80 runs, not what comes out: md.h */
 	for (unsigned fine = 0; fine < 2; fine++) {
 		start();
@@ -878,29 +1015,144 @@ static void stolen(void)
 	group("what the Z80 costs the 68000");
 }
 
-/* the Z80 is brought up before the 68000 touches what it can change */
-static void order(void)
+/* The list of what waits (md.h) must not be seen.  Both sides do something by chance; for w = 0 the Z80 is brought up
+ * at once behind each access of the 68000 */
+static uint32_t chance;
+static unsigned below(unsigned n)
 {
-	static const uint32_t place[] = { 0xa00080, 0xa04000, 0xa11100, 0xa10003, 0xc00011 };
+	chance = chance * 1103515245u + 12345;
+	return (chance >> 8) % n;
+}
+static void waiting(void)
+{
+	static md_t once;
+	static call_t first[CALLS];
+	static const char *const what[] = { "the same state", "the same calls" };
+	unsigned most = 0, differ[2] = { 0, 0 }, reads = 0, n[2];
 
-	for (unsigned i = 0; i < 5; i++)
+	for (unsigned round = 0; round < 300; round++) {
+		uint32_t sum[2] = { 0, 0 };
+
 		for (unsigned w = 0; w < 2; w++) {
 			start();
-			Z(0x18, 0xfe);
-			md.clock += 2000;
-			if (w)
-				cpu_write8(place[i], 0, 5);
-			else
-				(void)cpu_read8(place[i], 5);
-			/* the PSG is only written */
-			check("the Z80 first", md_past(md.z80_clock, md.clock), i < 4 || w);
+			cart.plain = 0xa00000;
+			chance = round;
+			md.z80_bank = round & 0xff;
+			/* ld hl,0100; inc (hl); ld a,(hl); ld (7f11),a; ld (4001),a; ld a,(8000); add a,(hl); inc l; inc hl; dec l; jr 3 */
+			Z(0x21, 0x00, 0x01, 0x34, 0x7e, 0x32, 0x11, 0x7f, 0x32, 0x01, 0x40, 0x3a, 0x00, 0x80, 0x86, 0x2c,
+			  0x7e, 0x77, 0x18, 0xef);
+			for (unsigned i = 0; i < 200; i++) {
+				unsigned k = below(20), v = below(256);
+
+				md.clock += below(round & 1 ? 100 : 3000);
+				if (k < 3)
+					cpu_write8(0xa11100, (uint8_t)v, 5);
+				else if (k == 3)
+					cpu_write8(0xa11200, (uint8_t)(below(4) != 0), 5);
+				else if (k < 10)
+					cpu_write8(0xa00100 + below(8), (uint8_t)v, 5);
+				else if (k < 12)
+					cpu_write8(0xa04000 + below(4), (uint8_t)v, 5);
+				else if (k < 14)
+					cpu_write8(0xa06000, 0, 5);
+				else if (k < 17)
+					cpu_write8(0xc00011, (uint8_t)v, 5);
+				else if (k == 17)
+					sum[w] += cpu_read8(0xa11100, 5) & 1;
+				else if (below(round % 20 + 1) == 0)
+					sum[w] = sum[w] * 5 + cpu_read8(0xa00100 + below(8), 5), reads++;
+				if (!w)
+					arrive();
+				most = later.n > most ? later.n : most;
+			}
+			vdp_to(md.clock);
+			arrive();
+			md.open_bus = 0;		/* as at the end of a picture: each access sets its own */
+			check("nothing waits then", later.n, 0);
+			check("this was all plain", md.z80_near, 0);
+			n[w] = calls;
+			for (unsigned i = 0; i < calls && i < CALLS; i++)	/* what it is about, not when it was done */
+				call[i].clock = call[i].z80 = 0;
+			if (!w) {
+				memcpy(&once, &md, sizeof md);
+				memcpy(first, call, sizeof first);
+			}
 		}
+		differ[0] += memcmp(&once, &md, sizeof md) != 0 || sum[0] != sum[1];
+		differ[1] += n[0] != n[1] || n[0] >= CALLS || memcmp(first, call, n[0] * sizeof *call);
+	}
+	for (unsigned i = 0; i < 2; i++)
+		check(what[i], differ[i], 0);
+	check("the list was full", most, LATER - 1);			/* when it is, it is emptied at once */
+	check("and the 68000 looked at it", reads > 500, 1);
+
+	/* once the Z80 has reached something else than program and PSG over the other bus, nothing waits: only then the
+	 * 68000 could see that the Z80 is late */
+	for (unsigned i = 0; i < 9; i++) {
+		static const struct { uint16_t to, bank; uint8_t op, near; } place[] = {
+			{ 0x8000, 0x000, 0x3a, 0 }, { 0x8000, 0x007, 0x3a, 0 }, { 0x7f11, 0x000, 0x32, 0 },
+			{ 0x8000, 0x008, 0x3a, 1 }, { 0x8000, 0x000, 0x32, 1 }, { 0x8000, 0x1fc, 0x32, 1 },
+			{ 0x7f08, 0x000, 0x3a, 1 }, { 0x7f00, 0x000, 0x32, 1 }, { 0x7f1c, 0x000, 0x32, 1 },
+		};
+
+		start();
+		cart.plain = 0x40000;
+		Z(place[i].op, (uint8_t)place[i].to, (uint8_t)(place[i].to >> 8), 0x18, 0xfb);
+		md.z80_bank = place[i].bank;
+		md.clock += 2000;
+		arrive();
+		check("near or not", md.z80_near, place[i].near);
+		md.clock += 2000;
+		cpu_write8(0xa11100, 1, 5);
+		check("then a write waits, or does not", md_past(md.z80_clock, md.clock), place[i].near);
+		check("and the list has it", later.n, !place[i].near);
+	}
+	group("what waits for the Z80");
+}
+
+/* the Z80 is brought up before the 68000 reads what it can change */
+static void order(void)
+{
+	static const struct { uint32_t a; uint8_t bus, first; } place[] = {
+		{ 0xa00080, 1, 1 }, { 0xa04000, 1, 1 }, { 0xa00080, 0, 0 }, { 0xa11100, 0, 0 }, { 0xa11200, 0, 0 }, { 0xa10003, 0, 0 }
+	};
+
+	for (unsigned i = 0; i < 6; i++) {
+		uint32_t from;
+
+		start();
+		Z(0x18, 0xfe);
+		from = md.z80_clock;
+		md.clock += 2000;
+		cpu_write8(0xa11100, place[i].bus, 5);
+		(void)cpu_read8(place[i].a, 5);
+		check("the Z80 first, if it matters", md_past(md.z80_clock, md.clock), place[i].first);
+		check("else it is where it was", md.z80_clock == from, !place[i].first);
+	}
+	/* the picture chip before it: it has the interrupt */
+	start();
+	cpu_write8(0xa11100, 1, 5);
+	vdp_last = 0;
+	(void)cpu_read8(0xa00080, 5);
+	check("the picture chip before the Z80", vdp_last, md.clock);
+	/* while it stands and nothing waits it does not have to come up again */
+	vdp_last = 0;
+	(void)cpu_read8(0xa00081, 5);
+	check("nor the picture chip for a second look", vdp_last, 0);
+	/* another piece of the cartridge: until then the Z80 reads what was there */
+	start();
+	Z(0x18, 0xfe);
+	md.clock += 2000;
+	calls = 0;
+	cpu_write8(0xa130f1, 1, 5);
+	check("the Z80 before the cartridge changes", only().what == CART_PORT && md_past(only().z80, only().clock), 1);
 	/* the PSG hears both in the right order */
 	start();
 	Z(0x3e, 0x9f, 0x32, 0x11, 0x7f, 0x18, 0xfe);					/* ld a,9f; ld (7f11),a */
 	md.clock += 2000;
 	calls = 0;
 	cpu_write8(0xc00011, 0xbf, 5);
+	arrive();
 	check("the PSG: first the Z80", calls == 2 && call[0].v == 0x9f && call[1].v == 0xbf, 1);
 	/* the Z80 writes to the picture chip, and that wants it brought up (md.h: before a DMA) */
 	start();
@@ -909,7 +1161,7 @@ static void order(void)
 	z80_to(md.clock + 2000);
 	check("z80_to() out of the Z80 itself does nothing", md.z80.pc, 3);
 	vdp_dma = 0;
-	/* a DMA in the middle of a line: the Z80 comes up to its begin first, so it does not wait too early */
+	/* a DMA in the middle of a line: the Z80 is behind, and does not wait too early */
 	start();
 	P(0x33fc, 0, 0x00c0, 0x0004);
 	Z(0x3a, 0x00, 0x80, 0x34, 0x18, 0xfd);						/* ld a,(8000); inc (hl); jr */
@@ -917,6 +1169,7 @@ static void order(void)
 	vdp_dma = 10000;
 	md.clock += 2000;
 	m68k_step(&md.cpu);
+	z80_to(md.clock - 5000);
 	check("it was over the window before the DMA", md.zram[0x100] >= 1 && !md_past(md.z80_clock, md.bus_end), 1);
 	group("who comes first");
 }
@@ -1204,10 +1457,10 @@ static void fits(void)
 	BAD(psg.volume[1], 16);
 	BAD(psg.volume[2], 16);
 	BAD(psg.volume[3], 16);
-	BAD(psg.now[0], -1);
-	BAD(psg.now[1], 0x10000);
-	BAD(psg.steady[0], -0x20000000);
-	BAD(psg.steady[1], 0x20000000);
+	BAD(psg.now, -1);
+	BAD(psg.now, 0x10000);
+	BAD(psg.steady, -0x20000000);
+	BAD(psg.steady, 0x20000000);
 	BAD(fm.channel[0].pitch, 0x4000);
 	BAD(fm.channel[5].pitch, 0x4000);
 	BAD(fm.channel[0].op[3].state, FM_RELEASE + 1);
@@ -1218,6 +1471,8 @@ static void fits(void)
 	BAD(fm.pitch3[2], 0x4000);
 	BAD(fm.lfo_step, 128);
 	BAD(fm.address, 0x200);
+	BAD(fm.a, 0x400);
+	BAD(fm.b, 0x100);
 	BAD(z80_clock, md.clock - 0x40000000);
 	BAD(bus_end, md.clock + 0x40000000);
 	BAD(sound_clock, md.clock + 0x40000000);
@@ -1229,7 +1484,13 @@ static void fits(void)
 	md.z80_clock = md.clock + 0x40000000;
 	cart.machine = MASTER_SYSTEM;			/* it has no second processor, and its clock stands at 0 */
 	check("the clock of the Z80 beside a 68000 does not matter there", md_fits(&md), 1);
+	calls = 0;
+	md_loaded();
+	check("the small picture chip is told of a state", only().what == LOADED4, 1);
 	cart.machine = GENESIS;
+	calls = 0;
+	md_loaded();
+	check("the large one, too", only().what == LOADED, 1);
 	group("states");
 }
 
@@ -1247,6 +1508,7 @@ int main(void)
 	levels();
 	time();
 	stolen();
+	waiting();
 	order();
 	others();
 	power();

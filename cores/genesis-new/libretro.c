@@ -8,12 +8,12 @@
  * A state is the block md, with as much battery memory as the cartridge has, behind a short head.  The player's file
  * around it knows game and core and has a checksum; the head is for a state that is not from this version.
  *
- * Sound: 53,267 samples a second (50 Hz: 52,781), one for each of the FM chip.  The player takes any rate: it adds left
- * and right, and draws straight lines from sample to sample to its own 44,100; only exactly 32,000 goes through a table
- * of weights that keeps the high tones (lib/include/frog_resample.h).  It would like 32,000 (GET_TARGET_SAMPLE_RATE),
- * but a fast version should give 53,267 as well: the lines lose only 1 dB at 10 kHz then; a filter down to 32,000 would
- * be work for the core; and a sample more costs the player
- * some twenty instructions (counted in its source, not measured).  Nobody hears it if both sides are (l + r) >> 1.
+ * Sound: 53,267 samples a second (50 Hz: 52,781), one for each of the FM chip, the same on both sides (sound.c).  The
+ * player takes any rate: it adds left and right, and draws straight lines from sample to sample to its own 44,100; only
+ * exactly 32,000 goes through a table of weights that keeps the high tones (lib/include/frog_resample.h).  It
+ * asks for 32,000 (GET_TARGET_SAMPLE_RATE) and does not get it: at this rate the lines lose only 1 dB at 10 kHz, a
+ * filter down to 32,000 would be work for the core, and a sample more costs the player some twenty instructions
+ * (counted in its source, not measured).
  */
 #include <stddef.h>
 #include <stdlib.h>
@@ -23,7 +23,7 @@
 #include "md.h"
 
 #define STATE_MAGIC 0x444d5246u		/* "FRMD" */
-#define STATE_VERSION 2u		/* one more whenever md_t changes: also "abi" in build.sh */
+#define STATE_VERSION 3u		/* one more whenever md_t changes: also "abi" in build.sh */
 #define ROUND 0x10000u
 #define ROOM_MORE 0x80000u		/* cart_load() may fill up behind the program */
 
@@ -39,8 +39,7 @@ static retro_input_poll_t poll;
 static retro_input_state_t pressed;
 static uint8_t *room;
 static uint32_t game;
-static uint16_t screen[LINES_MOST * 320];
-static uint16_t red[16], green[16], blue[16];
+uint16_t md_rgb[3][16];			/* the steps in RGB565 */
 
 void retro_set_environment(retro_environment_t f) { environment = f; }
 void retro_set_video_refresh(retro_video_refresh_t f) { video = f; }
@@ -109,14 +108,17 @@ bool retro_load_game(const struct retro_game_info *g)
 	uint16_t *at;
 
 	retro_unload_game();
-	if (!g || !g->data || !g->size || g->size > 0x1000000 ||
-	    !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
+	if (!g || !g->data || !g->size || !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
 		return false;
+	if (g->size > 0x1000000) {
+		no.msg = "The file is larger than any cartridge";
 	/* the player gives its copy back, and the words have to be turned round anyway */
-	if (!(room = calloc(1, g->size + ROOM_MORE + ROUND)))
-		return false;
-	at = (uint16_t *)(void *)(((uintptr_t)room + ROUND - 1) & ~(uintptr_t)(ROUND - 1));
-	no.msg = cart_load(g->data, (uint32_t)g->size, at, machine_of(g));
+	} else if (!(room = calloc(1, g->size + ROOM_MORE + ROUND))) {
+		no.msg = "There is not enough memory for this game";
+	} else {
+		at = (uint16_t *)(void *)(((uintptr_t)room + ROUND - 1) & ~(uintptr_t)(ROUND - 1));
+		no.msg = cart_load(g->data, (uint32_t)g->size, at, machine_of(g));
+	}
 	if (no.msg) {
 		environment(RETRO_ENVIRONMENT_SET_MESSAGE, &no);	/* why: for a player that shows it */
 		retro_unload_game();
@@ -126,10 +128,11 @@ bool retro_load_game(const struct retro_game_info *g)
 	for (uint32_t i = 0; i < cart.size / 2; i++)
 		game = (game ^ cart.rom[i]) * 16777619u;
 	for (unsigned i = 0; i < 16; i++) {
-		red[i] = (uint16_t)(part(i, 31) << 11);
-		green[i] = (uint16_t)(part(i, 63) << 5);
-		blue[i] = part(i, 31);
+		md_rgb[0][i] = (uint16_t)(part(i, 31) << 11);
+		md_rgb[1][i] = (uint16_t)(part(i, 63) << 5);
+		md_rgb[2][i] = part(i, 31);
 	}
+	memset(md_picture, 0, sizeof(md_picture));	/* nothing of the game before */
 	md_power();
 	md_sounds = 0;
 	return true;
@@ -148,15 +151,20 @@ void retro_reset(void)
 
 static void show(void)
 {
+#ifdef FAST_PICTURE		/* the dots are in the colours of the screen already (painter.c, painter4.c) */
+	video(md_picture, md_width, md_lines, sizeof(*md_picture));
+#else
+	static uint16_t screen[LINES_MOST * 320];
 	uint16_t *to = screen;
 
 	for (unsigned y = 0; y < md_lines; y++)
 		for (unsigned x = 0; x < md_width; x++) {
 			unsigned c = md_picture[y][x];
 
-			*to++ = red[c & 15] | green[c >> 4 & 15] | blue[c >> 8 & 15];
+			*to++ = md_rgb[0][c & 15] | md_rgb[1][c >> 4 & 15] | md_rgb[2][c >> 8 & 15];
 		}
 	video(screen, md_width, md_lines, md_width * sizeof(*screen));
+#endif
 }
 
 void retro_run(void)
@@ -224,7 +232,7 @@ bool retro_unserialize(const void *from, size_t n)
 	    h.size != retro_serialize_size() || n < h.size || !md_fits((const uint8_t *)from + sizeof(h)))
 		return false;
 	memcpy(&md, (const uint8_t *)from + sizeof(h), h.size - sizeof(h));
-	cart.machine == GENESIS ? vdp_loaded() : vdp4_loaded();
+	md_loaded();
 	md_sounds = 0;
 	return true;
 }

@@ -121,7 +121,7 @@ The parts for CD games are linked in too, although Frog2000 does not play those.
 | `cores/genesis-new`, our own emulator for Genesis, Master System and Game Gear, not finished | MIT |
 | Patches to QEMU's board and its user mode (`tools/qemu-*/*.patch`) | GPL-2.0-or-later |
 | `tools/plugins/allblocks.c`, `itrace.c` | GPL-2.0-or-later (from QEMU) |
-| `tools/pr-cost.c`, `cores/frog2000-snes/layout/lines.c`, `cores/frog2000-snes/step1/cost-by-function.c`: our own programs for QEMU's plugin interface | GPL-2.0-or-later, as that interface |
+| `tools/pr-cost.c`, `cores/frog2000-snes/layout/lines.c`, `cores/frog2000-snes/step1/cost-by-function.c`, `cores/genesis-new/layout/trace.c`: our own programs for QEMU's plugin interface | GPL-2.0-or-later, as that interface |
 | `bench/audiotest.c` | GPL-2.0 |
 | `tools/artpack/pictures.tsv` (names of games, from No-Intro) | CC BY-SA 4.0 |
 

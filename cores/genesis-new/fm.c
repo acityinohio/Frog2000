@@ -33,7 +33,7 @@
  * - SSG-EG: if a run ends while the volume is not turned over and the shape repeats, the attack starts from where the
  *   envelope is, not from silence (O18).  It matters only with an attack that Yamaha forbids there.
  * - Key on: the attack starts from the level that is there, not from silence (O6).
- * - After a reset all registers are 0, only L and R are on, and all is silent (O13).
+ * - After a reset all registers are 0, only L and R are on, the sample is in the middle, and all is silent (O13).
  * - The sum of the operators is limited once, at the end (O4).
  */
 #include <math.h>
@@ -456,11 +456,27 @@ uint8_t fm_read(unsigned port, uint32_t now)
 	return FM.flags | (md_past(now, FM.busy) ? 0 : 0x80);
 }
 
+/* until when it stays so: a flag comes with the sample in which its timer runs over, "busy" goes in between */
+uint32_t fm_same(uint32_t now)
+{
+	unsigned n = 0x8000, k;			/* samples; about half a second is far enough */
+	uint32_t until;
+
+	if ((FM.mode & 5) == 5 && !(FM.flags & 1))
+		n = 0x400u - FM.a_count;
+	k = 16u - FM.sixteenth + 16 * (0xffu - FM.b_count);
+	if ((FM.mode & 10) == 10 && !(FM.flags & 2) && k < n)
+		n = k;
+	until = md.sound_clock + n * MCLK_FM;
+	return !md_past(now, FM.busy) && md_past(until, FM.busy) ? FM.busy : until;
+}
+
 void fm_power(void)
 {
 	if (!power[1])
 		tables();
 	memset(&FM, 0, sizeof(FM));
+	FM.dac = 0x80;			/* the middle: no click when a game switches the samples on (O13) */
 	FM.busy = md.sound_clock;
 	for (unsigned n = 0; n < 6; n++) {
 		FM.channel[n].sides = 0xc0;

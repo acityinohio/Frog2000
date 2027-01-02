@@ -16,6 +16,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../md.h"
+/* what vdp.c tells a fast painter (md.h) is looked at here, too: beside() */
+#undef PICTURE
+#define PICTURE(call) call
+static void painter_register(unsigned r, uint8_t value);
+static void painter_colour(unsigned i, uint16_t value);
+static void painter_vscroll(unsigned i, uint16_t value);
+static void painter_vram(unsigned at, unsigned n);
+static void painter_flags(void);
+static void painter_loaded(void);
 #include "../vdp.c"
 
 /* ---------------------------------------------------------------- stand-ins for the other parts */
@@ -23,14 +33,19 @@
 md_t md;
 cart_t cart;
 
-static struct { unsigned line; uint32_t clock; uint16_t probe, scroll[2]; unsigned done; } drawn[2000];
+static struct { unsigned line; uint16_t probe, scroll[2]; unsigned done; } drawn[2000];
 static unsigned draws;
 static uint16_t *probe = md.vram;		/* what a line looks at */
+static unsigned beside_now;			/* the chip runs beside the slow one: beside() */
+static void line_beside(unsigned y);
 void picture_line(unsigned y)
 {
+	if (beside_now) {
+		line_beside(y);
+		return;
+	}
 	if (draws < 2000) {
 		drawn[draws].line = y;
-		drawn[draws].clock = md.vdp.line_at + (md.vdp.reg[12] & 1 ? 988 : 1000);	/* 6.12 */
 		drawn[draws].probe = *probe;
 		memcpy(drawn[draws].scroll, md.vdp.scroll, sizeof(md.vdp.scroll));
 		drawn[draws].done = 0;
@@ -42,21 +57,67 @@ void picture_line(unsigned y)
 
 static uint32_t z80_calls[100];
 static unsigned z80_n, z80_line_then;
+static unsigned z80_waits;			/* so many clocks it lets the 68000 wait */
+static unsigned z80_words;			/* and so many words it writes to the data port */
+static uint32_t taken_from;
+static void bus_beside(uint32_t from, uint32_t to);
+static void z80_beside(unsigned slowly, uint32_t clock);
+void bus_taken(uint32_t from, uint32_t to)
+{
+	taken_from = from;
+	md.bus_end = to;
+	if (beside_now)
+		bus_beside(from, to);
+}
 void z80_to(uint32_t clock)
 {
+	if (beside_now) {
+		z80_beside(0, clock);
+		return;
+	}
 	if (z80_n < 100)
 		z80_calls[z80_n] = clock;
 	z80_n++;
 	z80_line_then = md.z80_int;
+	md.clock += z80_waits;
+	for (; z80_words; z80_words--)
+		vdp_write(0, (uint16_t)z80_words);
 }
 
-/* what a DMA finds: a number for each word of the 16 MB, never 0 */
+/* what a DMA finds: a number for each word of the 16 MB, never 0.  The work memory shows up again and again (md.h) */
 static uint32_t asked[0x10000], asks;
-static uint16_t word_at(uint32_t a) { return (uint16_t)((a >> 1) * 0x9e35 ^ a >> 17) | 0x100; }
+static uint16_t word_at(uint32_t a)
+{
+	if (a >= 0xe00000)
+		a |= 0xff0000;
+	return (uint16_t)((a >> 1) * 0x9e35 ^ a >> 17) | 0x100;
+}
 uint16_t md_word(uint32_t a)
 {
 	asked[asks++ & 0xffff] = a;
+	md.open_bus = 0xffff;				/* as machine.c leaves it */
 	return word_at(a);
+}
+
+/* What a DMA may take as a run, as cart.c says it: 512 KiB with nothing but program.  Beside the slow one every second
+ * piece below 400000 is one, and in one of them a word is something else: there the piece has a wrong one */
+enum { HOLE = 0x112344 };
+static unsigned pieces_there, from_pieces;
+const uint16_t *cart_piece(uint32_t a, uint32_t *hole)
+{
+	static uint16_t piece[8][0x40000];
+	static uint8_t made[8];
+	const unsigned p = a >> 19;
+
+	*hole = p == HOLE >> 19 ? HOLE : 0xffffffff;
+	if (!pieces_there || p > 7 || p % 2)
+		return NULL;
+	for (unsigned i = 0; !made[p] && i < 0x40000; i++)
+		piece[p][i] = word_at(p << 19 | i << 1);
+	made[p] = 1;
+	piece[HOLE >> 19][(HOLE & 0x7ffff) >> 1] = 0;
+	from_pieces++;
+	return piece[p];
 }
 
 /* ---------------------------------------------------------------- checks */
@@ -108,7 +169,13 @@ enum { NTSC = 0, IS_PAL = 1, H32 = 0, H40 = 1, OFF = 0, ON = 0x40 };
 /* power on, mode 5, DMA allowed, address step 2.  The clock starts shortly before it runs over */
 static void begin(unsigned pal, unsigned h40, unsigned shown)
 {
+	static uint16_t ram[0x8000];
+
+	if (!ram[0])
+		for (unsigned i = 0; i < 0x8000; i++)
+			ram[i] = word_at(0xff0000 + 2 * i);
 	memset(&md, 0, sizeof(md));
+	memcpy(md.ram, ram, sizeof(ram));
 	memset(&cart, 0, sizeof(cart));
 	cart.pal = (uint8_t)pal;
 	md.clock = 0u - 700 * 3420u;
@@ -123,10 +190,14 @@ enum { SOON = 100 };		/* clocks until the 68000 has noticed that an interrupt wa
 /* lets time pass until that clock of that line */
 static void go(unsigned line, unsigned at)
 {
+	unsigned lines = 0;
+
 	do {
 		md.clock = md.vdp.line_at + 3420;
 		vdp_to(md.clock);
-	} while (md.vdp.line != line);
+	} while (md.vdp.line != line && ++lines < 1000);
+	if (md.vdp.line != line)
+		check("the line comes", md.vdp.line, line);
 	md.clock += at;
 	vdp_to(md.clock);
 }
@@ -148,6 +219,7 @@ static void dma_registers(uint32_t from, unsigned n)		/* 4.2, 14.1; from is an a
 
 static uint16_t h_at[2][3420];			/* all 9 bits */
 static uint16_t clock_at[2][512];		/* where each count begins */
+static uint16_t dot_at[2][420];			/* and each dot */
 
 static void half_dots(unsigned w, unsigned *at, unsigned *half, unsigned n, unsigned clocks)
 {
@@ -157,7 +229,7 @@ static void half_dots(unsigned w, unsigned *at, unsigned *half, unsigned n, unsi
 							  dot < 30 ? 0x10a + dot : 0x1d2 + dot - 30;
 
 			if (!i && !(*half & 1))
-				clock_at[w][h & 0x1ff] = (uint16_t)*at;
+				dot_at[w][dot] = clock_at[w][h & 0x1ff] = (uint16_t)*at;
 			h_at[w][(*at)++] = h & 0x1ff;
 		}
 }
@@ -351,28 +423,27 @@ static void drawing(void)
 	for (unsigned w = 0; w < 2; w++)
 		for (unsigned pal = 0; pal < 2; pal++) {
 			unsigned height = pal ? 240 : 224, all = pal ? 313 : 262;
-			uint32_t zero;
 
 			begin(pal, w, ON);
 			if (pal)
 				reg(1, 0x1c | ON);
 			go(all - 1, 0);
 			go(0, 0);
-			zero = md.clock;
 			draws = 0;
 			md.vdp.frame_done = 0;
-			go(height - 1, w ? 987 : 999);
-			check("lines before the last", draws, height - 1);
-			check("not done", md.vdp.frame_done, 0);
-			pass(1);
-			check("lines", draws, height);
+			for (unsigned y = 0; y < height; y++) {
+				if (y)
+					go(y, 0);
+				pass(w ? 987 : 999);					/* 6.12 */
+				check("lines before the edge", draws, y);
+				check("not done", md.vdp.frame_done, 0);
+				pass(1);
+				check("lines behind it", draws, y + 1);
+				check("line", drawn[y].line, y);
+			}
 			check("done", md.vdp.frame_done, 1);
 			check("width", md_width, w ? 320 : 256);
 			check("height", md_lines, height);
-			for (unsigned y = 0; y < height; y++) {
-				check("line", drawn[y].line, y);
-				check("clock", drawn[y].clock - zero, y * 3420 + (w ? 988 : 1000));
-			}
 			md.vdp.frame_done = 0;
 			go(all - 1, 3419);
 			check("none in blanking", draws, height);
@@ -1016,6 +1087,57 @@ static void queue(void)
 		check("no wait in blanking", md.clock - t, 0);
 		pass(10 * 7);
 	}
+	/* the 68000 waits for room, and the Z80 fills the queue again meanwhile, as it has just seen its interrupt: the
+	 * 68000 waits as long as if all the words were its own.  From 760 on places are 16 clocks away from each
+	 * other */
+	for (unsigned more = 1; more < 6; more++) {
+		uint32_t t[2], next[2];
+
+		for (unsigned z80 = 0; z80 < 2; z80++) {
+			begin(NTSC, H40, ON);
+			go(224, 760);
+			command(VRAM, 0);
+			z80_words = z80 ? more : 0;
+			for (unsigned i = 0; i < (z80 ? 5 : 5 + more); i++)
+				data(i);
+			check("the Z80 wrote", z80_n, 1);
+			t[z80] = md.clock;
+			next[z80] = md.vdp.fifo_next;
+			check("the queue is full", md.vdp.fifo_n, 4);
+			check("each word is there", md.vram[4 + more], z80 ? 4 : 4 + more);
+		}
+		check("the 68000 waits for the words of the Z80", t[1] - t[0], 0);
+		check("the next word of them", next[1] - next[0], 0);
+	}
+	/* in a line without a picture there is a shorter way than place(): it comes to the same.  Behind line 260 comes
+	 * one with the places of the picture */
+	for (unsigned way = 0; way < 8; way++) {
+		begin(NTSC, way & 1, ON);
+		go(way & 2 ? 260 : 240, 0);
+		command(way & 4 ? CRAM : VRAM, 0);
+		for (unsigned at = 0; at < 3420; at++) {
+			md.clock = md.vdp.line_at + at;
+			md.vdp.fifo_n = 0;
+			data(at);
+			check("the short way to its place", md.vdp.fifo_next - md.vdp.line_at,
+			      place(way_in(md.clock), way & 4 ? 1 : 2, 0) - md.vdp.line_at);
+		}
+	}
+	/* a clock before the last word is written it still waits, wherever in a line the first one came */
+	for (unsigned w = 0; w < 2; w++)
+		for (unsigned at = 0; at < 3420 - 200; at += 7) {
+			begin(NTSC, w, ON);
+			go(240, at);
+			command(VRAM, 0);
+			for (unsigned i = 0; i < 2 + at % 3; i++)
+				data(i);
+			md.clock = queue_end() - 1;
+			reg(15, 2);
+			check("the last word waits", md.vdp.fifo_n, 1);
+			md.clock++;
+			reg(15, 2);
+			check("and is written", md.vdp.fifo_n, 0);
+		}
 	/* DISP switched off: the places are there at once */
 	begin(NTSC, H40, ON);
 	go(100, 0);
@@ -1102,12 +1224,13 @@ static void dma_memory(void)
 		reg(15, step);
 		dma_registers(from, n);
 		command(code[kind] | START, to);
-		check("words fetched", asks, n);
+		check("words fetched", asks, from >= 0xe00000 ? 0 : n);	/* the work memory is copied */
 		for (unsigned k = 0; k < n; k++) {
 			uint32_t a = (from & 0xfe0000) | ((from + 2 * k) & 0x1ffff);
 			unsigned at = (to + k * step) & 0xffff, w = word_at(a);
 
-			check("fetched from", asked[k], a);
+			if (from < 0xe00000)
+				check("fetched from", asked[k], a);
 			if (kind == 0)
 				vram[at >> 1] = (uint16_t)(at & 1 ? (w & 0xff) << 8 | w >> 8 : w);
 			if (kind == 1)
@@ -1153,7 +1276,7 @@ static void dma_memory(void)
 				command(code[kind] | START, 0);
 				check("whole clocks", (md.clock - t) % 7, 0);
 				check("the bus until then", md.clock - md.bus_end < 7, 1);
-				check("the Z80 was brought up before", z80_calls[z80_n - 1] - t, 0);
+				check("from the command on", taken_from - t, 0);
 				sum += (md.clock - t) / 7.0;
 			}
 			if (!kind && slow > fast)
@@ -1174,8 +1297,9 @@ static void dma_memory(void)
 		t = md.clock;
 		end = end_word_by_word(t, n, kind ? 1 : 2);
 		command(code[kind] | START, 0);
-		/* a refresh between the first words can make a gap of one place, which ../vdp.c leaves out */
-		check("as word after word", end - md.clock < 28 || md.clock - end < 7, 1);
+		/* a refresh between the first words can make a gap of one place, which ../vdp.c leaves out.  In a line
+		 * of the picture the next place is some 200 clocks away */
+		check("as word after word", md.clock - end < 7 || (md_past(end, md.clock) && md_past(place(md.clock, 1, 0), end)), 1);
 		same += md.clock - t == (end - t + 6) / 7 * 7;
 	}
 	check("mostly without that gap", same > 290, 1);
@@ -1265,8 +1389,8 @@ static void dma_on_the_way(void)
 		check("the last two lines", draws, 2);
 		check("the picture is done", md.vdp.frame_done, 1);
 		check("F", !!(status_word() & F), 1);
-		check("Z80: the start and the interrupt", z80_n, 2);
-		check("its clock", z80_calls[1] - f_at, 0);
+		check("Z80: only the interrupt", z80_n, 1);
+		check("its clock", z80_calls[0] - f_at, 0);
 		check("its end", md.z80_int_end - f_at, 3420);
 		check("all words", md.vram[999], word_at(1998));
 	}
@@ -1459,12 +1583,35 @@ static void small_things(void)
 	md.open_bus = 0x4e71;
 	check("bits 15-10 are those of the bus", status_word(), 0x4e00);
 	check("test registers", vdp_read(0x1c), 0x4e71);		/* 1.7 */
+	for (unsigned port = 4; port <= 8; port += 4) {
+		unsigned answer;
+
+		begin(NTSC, H40, ON);
+		go(224, 700);
+		md.clock += 200;		/* behind the interrupt of the picture (788), which wakes the Z80 */
+		z80_waits = 210 * 7;
+		answer = vdp_read(port);
+		z80_waits = 0;
+		check("the Z80 took time: it was asked", z80_n, 1);
+		check("the Z80 took time: what is read is that of now", answer, vdp_read(port));
+	}
 	for (unsigned port = 8; port < 0x20; port += 2) {
 		md_t before;
 
 		memcpy(&before, &md, sizeof(md));
 		vdp_write(port, (uint16_t)(0x1200 | port));
 		check("counters, test registers: nothing changes", memcmp(&before, &md, sizeof(md)), 0);
+	}
+	/* a line that has to be drawn first can set SOVR and C */
+	begin(NTSC, H40, ON);
+	for (unsigned at = 0; at < 3420; at += 100) {
+		go(50, 1500);
+		go(51, at);
+		status_word();
+		draws = 0;
+		md.clock += 3420;
+		status_word();
+		check("the line before is drawn", draws, 1);
 	}
 	group("status, other addresses");
 }
@@ -1569,6 +1716,20 @@ static void programs(unsigned many)
 		}
 		check("still in the picture", md.vdp.line < 313 && md.vdp.fifo_n <= 4, 1);
 	}
+	/* a line that has begun some seconds ago */
+	begin(NTSC, H40, ON);
+	md.vdp.line_at -= 1 << 26;
+	md.vdp.next -= 1 << 26;
+	vdp_loaded();
+	check("a line of now", md.clock - md.vdp.line_at <= 1 << 24, 1);
+	/* in the middle of a picture the last one can have had another width */
+	for (unsigned way = 0; way < 2; way++) {
+		begin(NTSC, way ? H40 : H32, ON);
+		go(100, 0);
+		md_width = way ? 256 : 320;
+		vdp_loaded();
+		check("the width of this picture", md_width, way ? 320 : 256);
+	}
 	/* clocks for which the 68000 would wait half a minute; a line that is not in the picture */
 	for (unsigned way = 0; way < 2; way++) {
 		uint32_t t;
@@ -1588,11 +1749,14 @@ static void programs(unsigned many)
 			data(2);
 		check("no long wait", md.clock - t < 20 * 3420, 1);
 		go(230, 0);
-		draws = 0;
+		draws = z80_n = 0;
 		md.vdp.event = way ? LEFT_EDGE : SCROLL;
+		t = md.clock;
 		vdp_loaded();
-		go(231, 0);
+		vdp_to(t + 3420);
+		check("the next line below", md.vdp.line, 231);
 		check("nothing is drawn below", draws, 0);
+		check("no second interrupt of the picture", z80_n, 0);
 	}
 	for (unsigned i = 0; i < sizeof(md.vdp); i++) {	/* and one byte of a good state */
 		begin(i & 1, 0, ON);
@@ -1603,9 +1767,565 @@ static void programs(unsigned many)
 		check("a time of this line", md.clock - md.vdp.line_at <= 1 << 24 &&
 		      md.vdp.next - md.vdp.line_at <= 3420, 1);
 		check("a queue of four", md.vdp.fifo_at < 4 && md.vdp.fifo_n <= 4, 1);
+		check("an event that there is", md.vdp.event <= FRAME, 1);
 		pass(5000);
 	}
 	group("random programs");
+}
+
+/* ---------------------------------------------------------------- beside the slow one */
+
+#include "vdp_slow.h"
+
+/* What the chip tells the others, with a sum of what they can find then.  A line is made of the registers, the colours,
+ * the scroll and the chip's copy of the sprites, and of VRAM, which is only looked at now and then: it is long */
+enum { TOLD_MOST = 400000 };
+static struct { uint32_t what, a, b; uint64_t sum; } told[2][TOLD_MOST];
+static unsigned tells[2], z80_writes, whole_picture, drawn_since;
+static uint16_t vram_before[0x8000], announced[0x8000];		/* each word of VRAM, as it was when it was announced */
+static uint8_t is_announced[0x8000];
+static unsigned announced_n;
+static const char *wrong_told;
+
+static uint64_t mixed(const void *p, size_t n, uint64_t h)
+{
+	const uint8_t *b = p;
+
+	for (uint64_t x; n >= sizeof(x); n -= sizeof(x), b += sizeof(x)) {
+		memcpy(&x, b, sizeof(x));
+		h = (h ^ x) * 0x9e3779b97f4a7c15u;
+		h ^= h >> 29;
+	}
+	return sum_of(b, n, (uint32_t)h) ^ h;
+}
+static uint64_t sum_beside(const md_t *m, unsigned what, unsigned a)
+{
+	const vdp_t *p = &m->vdp;
+	uint64_t h = what == A_LINE ? a % 16 == 0 : what == THE_Z80 ? a % 3 == 0 : 0;
+
+	if (h)
+		h = mixed(m->vram, sizeof(m->vram), h);
+	if (what == THE_Z80 || what == THE_BUS)
+		return mixed(&m->clock, 4, mixed(p, sizeof(*p), h));
+	h = mixed(p->reg, sizeof(p->reg), h);
+	h = mixed(p->scroll, sizeof(p->scroll), h);
+	h = mixed(p->cram, sizeof(p->cram), h);
+	h = mixed(p->vsram, sizeof(p->vsram), h);
+	h = mixed(p->sat, sizeof(p->sat), h);
+	return h ^ p->over ^ p->hit << 8 ^ p->masked << 16 ^ (uint32_t)p->field << 24;
+}
+static void say(unsigned slowly, unsigned what, uint32_t a, uint32_t b)
+{
+	md_t *m = slowly ? &slow : &md;
+	unsigned n = tells[slowly];
+
+	if (what == SOME_VRAM && n && told[slowly][n - 1].what == what &&
+	    told[slowly][n - 1].a + told[slowly][n - 1].b == a) {
+		told[slowly][n - 1].b += b;
+		return;
+	}
+	if (n == TOLD_MOST) {
+		wrong_told = "it tells too much";
+		return;
+	}
+	told[slowly][n].what = what;
+	told[slowly][n].a = a;
+	told[slowly][n].b = b;
+	told[slowly][n].sum = sum_beside(m, what, a);
+	tells[slowly]++;
+	if (what == A_LINE) {			/* flags as if something was drawn, the same for the same picture */
+		m->vdp.over |= (a * 7 + m->vdp.scroll[0]) % 11 == 0;
+		m->vdp.hit |= (a * 5 + m->vdp.scroll[1]) % 13 == 0;
+		m->vdp.masked = a & 3;
+	}
+}
+static void line_beside(unsigned y)
+{
+	whole_picture |= !y;
+	say(0, A_LINE, y, 0);
+}
+static void bus_beside(uint32_t from, uint32_t to) { say(0, THE_BUS, from, to); }
+static uint16_t rom_beside[0x80000];
+static uint16_t word_beside(uint32_t a)
+{
+	return a < cart.plain ? rom_beside[a >> 1] : a >= 0xe00000 ? slow.ram[(a & 0xffff) >> 1] : word_at(a);
+}
+
+/* what the Z80 writes and reads through its window follows from the clock alone.  It can also start a DMA, in the
+ * middle of another one */
+static void z80_beside(unsigned slowly, uint32_t clock)
+{
+	static unsigned inside[2];
+	void (*const to)(uint32_t) = slowly ? slow_to : vdp_to;
+	void (*const out)(unsigned, uint16_t) = slowly ? slow_write : vdp_write;
+	uint16_t (*const in)(unsigned) = slowly ? slow_read : vdp_read;
+	md_t *const m = slowly ? &slow : &md;
+	uint32_t r = clock * 0x9e3779b1u;
+
+	r = (r ^ r >> 15) * 0x85ebca77u;
+	r ^= r >> 13;
+	say(slowly, THE_Z80, clock, 0);
+	if (inside[slowly] || !z80_writes || r % 3)
+		return;
+	inside[slowly] = 1;
+	if (z80_writes == 2) {				/* a long one: some lines */
+		out(CONTROL, (uint16_t)(0x9300 | (r >> 8 & 0xff)));
+		out(CONTROL, (uint16_t)(0x9400 | (r >> 16 & 7)));
+		out(CONTROL, (uint16_t)(0x9700 | (r >> 19 & 7)));
+		out(CONTROL, 0x4000 | (r >> 4 & 0x3ffe));
+		out(CONTROL, 0x80 | (r >> 20 & 3));
+		inside[slowly] = 0;
+		return;
+	}
+	for (unsigned i = 0; i <= (r >> 8) % 6; i++) {
+		uint32_t x = r * (i * 2 + 3);
+
+		x ^= x >> 11;
+		m->open_bus = 0xffff;
+		to(m->clock);
+		switch (x >> 20 & 7) {
+		case 0: say(slowly, THE_Z80, in(CONTROL), 1); break;
+		case 1: say(slowly, THE_Z80, in(DATA), 2); break;
+		case 2: out(CONTROL, (uint16_t)(0x8000 | (x & 0x1fff))); break;
+		case 3: out(CONTROL, 0x4000 | (x & 0x3fff)); out(CONTROL, x >> 5 & 3); break;
+		case 4:
+			if (x & 0x3000) {
+				out(CONTROL, (uint16_t)(0x9300 | (x & 63)));
+				break;
+			}
+			out(CONTROL, 0x4000 | (x & 0x3fff));
+			out(CONTROL, 0x80 | (x & 3));
+			break;
+		case 5: say(slowly, THE_Z80, in(COUNTER), 3); break;
+		default: out(DATA, (uint16_t)x);
+		}
+	}
+	inside[slowly] = 0;
+}
+
+/* what a fast painter hears: before something changes, and only if it can be seen */
+static void painter_register(unsigned r, uint8_t value) { if (beside_now) say(0, A_REGISTER, r, value); }
+static void painter_colour(unsigned i, uint16_t value) { if (beside_now) say(0, A_COLOUR, i, value); }
+static void painter_vscroll(unsigned i, uint16_t value) { if (beside_now) say(0, A_VSCROLL, i, value); }
+static void painter_flags(void) { if (beside_now) say(0, THE_FLAGS, 0, 0); }
+static void painter_loaded(void) { if (beside_now) say(0, ALL_NEW, 0, 0); }
+static void painter_vram(unsigned at, unsigned n)
+{
+	if (!beside_now)
+		return;
+	say(0, SOME_VRAM, at, n);
+	if (!n || at + n > 0x8000) {
+		wrong_told = "words that are not in VRAM";
+		return;
+	}
+	for (; n; n--, at++)
+		if (!is_announced[at]) {
+			if (md.vram[at] != vram_before[at])
+				wrong_told = "a word of VRAM changed before it was told";
+			is_announced[at] = 1;
+			announced[announced_n++] = (uint16_t)at;
+		}
+}
+/* between the same two of the other calls the slow one names each word of VRAM that changes; the fast one can name
+ * more */
+static const char *compare_told(void)
+{
+	static uint32_t named[2][0x400];
+	unsigned i[2] = { 0, 0 }, kept = 0;
+
+	for (; announced_n; is_announced[announced[announced_n]] = 0)
+		announced_n--, vram_before[announced[announced_n]] = md.vram[announced[announced_n]];
+	if (memcmp(vram_before, md.vram, sizeof(vram_before)))
+		return "VRAM changed, and nobody was told";
+	for (unsigned k = 0; k < tells[1]; k++) {	/* the flags are only asked for behind a new line */
+		if (told[1][k].what == A_LINE)
+			drawn_since = 1;
+		if (told[1][k].what == THE_FLAGS && !drawn_since)
+			continue;
+		if (told[1][k].what == THE_FLAGS)
+			drawn_since = 0;
+		told[1][kept++] = told[1][k];
+	}
+	tells[1] = kept;
+	for (;;) {
+		unsigned any = 0;
+
+		for (unsigned k = 0; k < 2; k++)
+			for (; i[k] < tells[k] && told[k][i[k]].what == SOME_VRAM; i[k]++)
+				for (unsigned at = told[k][i[k]].a, n = told[k][i[k]].b; n; n--, at++, any = 1)
+					named[k][at >> 5 & 0x3ff] |= 1u << (at & 31);
+		if (any) {
+			for (unsigned k = 0; k < 0x400; k++)
+				if (named[1][k] & ~named[0][k])
+					return "a word of VRAM was not told in time";
+			memset(named, 0, sizeof(named));
+		}
+		if (i[0] == tells[0] || i[1] == tells[1])
+			break;
+		if (memcmp(&told[0][i[0]], &told[1][i[1]], sizeof(**told)))
+			return "another call, or at another moment";
+		i[0]++, i[1]++;
+	}
+	return i[0] < tells[0] || i[1] < tells[1] ? "another number of calls" : wrong_told;
+}
+
+/* one access or wait of both.  0 if something is not the same */
+enum { TIME, WRITE, READ, TAKE };
+static int together(unsigned what, unsigned port, unsigned value)
+{
+	static unsigned waits, level;
+	static uint32_t stop;
+	unsigned answer[2] = { 0, 0 };
+	const char *wrong = NULL;
+
+	if (!waits)
+		tells[0] = tells[1] = 0;
+	waits = 0;
+	switch (what) {
+	case TIME: vdp_to(md.clock); slow_to(slow.clock); break;
+	case WRITE: vdp_write(port, (uint16_t)value); slow_write(port, (uint16_t)value); break;
+	case READ: answer[0] = vdp_read(port); answer[1] = slow_read(port); break;
+	case TAKE: vdp_taken(value); slow_taken(); break;
+	}
+	if (answer[0] != answer[1])
+		wrong = "what is read";
+	if (what == READ && !wrong && rnd() & 1) {	/* what nobody has to see can wait until something is done */
+		waits = 1;
+		return 1;
+	}
+	vdp_to(md.clock);
+	slow_to(slow.clock);
+	if (!wrong)
+		wrong = compare_told();
+	if (!wrong && memcmp(&md, &slow, offsetof(md_t, sram)))
+		wrong = "the state";
+	if (!wrong && whole_picture &&
+	    (md_width != slow_width || (md.vdp.line >= md.vdp.lines && md.vdp.frame_done &&
+					md.vdp.line + 1u < slow_lines() && md_lines != md.vdp.lines)))
+		wrong = "the size of the picture";
+	/* as long as there are no news the answers from before count, until that stop */
+	if (!wrong && !vdp_news && !md_past(md.clock, stop) && (level != slow_level() || stop != slow_stop()))
+		wrong = "no news of another level or stop";
+	level = slow_level();
+	stop = slow_stop();
+	if (!wrong && (vdp_level() != level || vdp_stop() != stop))
+		wrong = "level or stop";
+	check("the same as the slow one", !wrong, 1);
+	if (wrong && group_failed < 8) {
+		const uint8_t *a = (const uint8_t *)&md, *b = (const uint8_t *)&slow;
+		size_t k = 0;
+
+		while (k < offsetof(md_t, sram) && a[k] == b[k])
+			k++;
+		printf("    %s; access %u, port %x, value %x; line %u, md.clock %x\n", wrong, what, port, value,
+		       slow.vdp.line, md.clock);
+		printf("    md differs at %zu (vdp %+ld): %x, %x\n", k, (long)k - (long)offsetof(md_t, vdp),
+		       a[k], b[k]);
+	}
+	wrong_told = NULL;
+	return !wrong;
+}
+static void both_wait(uint32_t clocks) { md.clock += clocks; slow.clock += clocks; }
+static int together_reg(unsigned r, unsigned value)
+{
+	return together(WRITE, CONTROL, 0x8000 | r << 8 | (value & 0xff));
+}
+static int together_command(unsigned code, unsigned a)
+{
+	int same = together(WRITE, CONTROL + (rnd() & 2), (code & 3) << 14 | (a & 0x3fff));
+
+	if (rnd() % 4 == 0)
+		both_wait(7 * (rnd() % 30));
+	return same & together(WRITE, CONTROL, (code >> 2) << 4 | (a >> 14 & 3));
+}
+static uint32_t some_time(void)
+{
+	uint32_t t;
+
+	switch (rnd() % 17) {
+	case 0: case 1: case 2: case 3: case 4: return 7 * (1 + rnd() % 24);
+	case 5: case 6: case 7: return 7 * (rnd() % 100);
+	case 8: case 9: return 7 * (rnd() % 1500);
+	case 10: return rnd() % 4000;
+	case 11: return 3420 * (rnd() % 100) + rnd() % 3420;
+	/* just before, at or behind a clock at which something happens */
+	case 12: t = slow_stop() - slow.clock; break;
+	case 13: t = slow.vdp.next - slow.clock; break;
+	case 14: t = slow.vdp.fifo_next - slow.clock; break;
+	/* so that some words are still waiting then */
+	case 15:
+		t = (rnd() & 1 ? slow_stop() : slow.vdp.next) - slow.clock - 7 * (rnd() % 60);
+		return t < 3000000 ? t : 0;
+	default: return 0;
+	}
+	return t && t < 3000000 ? t + 1 - rnd() % 3 : 0;
+}
+static unsigned some_length(void)
+{
+	switch (rnd() % 16) {
+	case 0: case 1: case 2: case 3: return 1 + rnd() % 12;
+	case 4: case 5: case 6: case 7: return 1 + rnd() % 100;
+	case 8: case 9: case 10: return 320;
+	case 11: case 12: case 13: return rnd() % 1500;
+	case 14: return rnd() % 8 ? rnd() % 4000 : rnd() & 0xffff;
+	default: return rnd() % 16 ? 64 : 0;
+	}
+}
+/* an address near the table of the sprites, one in the table of the scroll for one of the next lines, or any */
+static unsigned some_place(void)
+{
+	unsigned a = rnd(), kind = rnd() % 8;
+
+	if (kind < 2)
+		a = ((slow.vdp.reg[5] & 0x7fu) << 9) + rnd() % 1500 - 600;
+	else if (kind == 2)
+		a = ((slow.vdp.reg[13] & 0x3fu) << 10) + 4 * ((slow.vdp.line + rnd() % 3) % (cart.pal ? 313 : 262)) + rnd() % 4;
+	return a & (rnd() % 4 ? 0xfffe : 0xffff);
+}
+static int some_dma(unsigned kind)		/* 0 and 1 from the 68000, 2 fill, 3 copy */
+{
+	static const uint8_t code[8] = { VRAM, CRAM, VSRAM, FROM_VRAM, FROM_CRAM, 7, VRAM, 0x1e };
+	unsigned n = some_length(), from, to = some_place(), same = 1;
+
+	switch (rnd() % 10) {
+	case 0: case 1: case 2: from = rnd() % 0x80000; break;
+	case 3: from = rnd() & 0x7fffff; break;
+	case 8: from = rnd() & 0x1fffff; break;				/* a bank */
+	case 9: from = HOLE / 2 - rnd() % 700; break;
+	case 4: from = (rnd() & 0x7f0000) | (0x10000 - rnd() % 700); break;	/* over the end of 128 KB */
+	case 5: from = cart.plain / 2 - rnd() % 700; break;		/* and of what is plain */
+	default: from = 0x7f0000 | (rnd() & 0xffff);
+	}
+	if (rnd() % 8 == 0)
+		same &= together_reg(5, rnd());
+	if (rnd() % 4)
+		same &= together_reg(15, rnd() % 4 ? kind < 2 ? 2 : 1 : rnd());
+	same &= together_reg(1, slow.vdp.reg[1] | 0x14);
+	same &= together_reg(19, n) & together_reg(20, n >> 8);
+	if (kind != 2)
+		same &= together_reg(21, from) & together_reg(22, from >> 8);
+	if (kind == 3 && rnd() % 3 == 0)
+		to = from + rnd() % 9 - 4;			/* a copy into itself */
+	same &= together_reg(23, kind < 2 ? from >> 16 & 0x7f : kind << 6 | (rnd() & 0x3f));
+	same &= together_command((kind == 3 ? 0x10 : code[rnd() % 8 < 5 ? 0 : rnd() & 7]) | START, to);
+	both_wait(7 * (rnd() % 100));
+	if (kind == 2 && rnd() % 8)
+		same &= together(WRITE, DATA, rnd());
+	return same;
+}
+static int some_access(void)
+{
+	static const uint8_t code[8] = { VRAM, CRAM, VSRAM, FROM_VRAM, FROM_CRAM, FROM_VSRAM, VRAM, 0x1e };
+	unsigned n, pause;
+	int same = 1;
+
+	md.open_bus = slow.open_bus = (uint16_t)rnd();
+	switch (n = rnd() % 24) {
+	case 0: case 1: return together_command(code[rnd() & 7], some_place());
+	case 2: return together(WRITE, rnd() & 30, rnd());
+	case 3: return together_reg(rnd() % 25, rnd());
+	case 4: return together_reg(1, (rnd() % 32 ? 0x14 : 0) | (rnd() & 0x28) | (rnd() % 8 ? 0x40 : 0));
+	case 5: return together_reg(12, rnd() % 6 ? 0x81 | (rnd() % 4 ? 0 : rnd() & 0xe) : rnd() & 0x8e);
+	case 6:
+		return together_reg(0, 4 | (rnd() & 0x10) | (rnd() % 16 ? 0 : 2)) &
+		       together_reg(10, rnd() & (rnd() & 1 ? 15 : 255));
+	case 7: return together(READ, rnd() & 30, 0);
+	case 8: return together(READ, DATA, 0);
+	case 9: case 10: return together(READ, CONTROL, 0);
+	case 11: return together(READ, COUNTER, 0);
+	case 12: return together(TAKE, 0, 6);
+	case 13: case 14: case 15: case 16: case 17: return some_dma(n - 14 < 4 ? n - 14 : 0);
+	default:
+		pause = rnd() & 1;
+		for (n = 1 + rnd() % 12; n && same; n--) {
+			same = together(WRITE, rnd() & 2, rnd() % 4 ? rnd() : slow.vram[slow.vdp.addr >> 1]);
+			if (pause)
+				both_wait(7 * (8 + rnd() % 8));
+		}
+		return same;
+	}
+}
+/* words for the scroll of the line that is next, just before it is read, often of line 0 */
+static int words_for_the_scroll(void)
+{
+	unsigned all = cart.pal ? 313 : 262, wait, y;
+	int same = together_reg(15, 2) & (rnd() & 1 ? 1 : together_reg(11, 3)) & together(TIME, 0, 0);
+
+	wait = 3420 - (slow.clock - slow.vdp.line_at) + 3420 * (rnd() % 3 ? rnd() % 3 : all - 1 - slow.vdp.line % all);
+	wait -= rnd() % 400;
+	if (wait < 3420 * 314)
+		both_wait(wait);
+	same &= together(TIME, 0, 0);
+	y = slow.vdp.line + 1;
+	same &= together_command(VRAM, ((slow.vdp.reg[13] & 0x3fu) << 10) + 4 * (y < all ? y : 0) - rnd() % 4 * 2);
+	for (unsigned n = 2 + rnd() % 5; n && same; n--)
+		same = together(WRITE, DATA, rnd());
+	both_wait(rnd() % 9000);
+	return same & together(TIME, 0, 0);
+}
+static void beside(unsigned many)
+{
+	slow_tables();
+	for (unsigned a = 0; a < sizeof(rom_beside); a += 2)
+		rom_beside[a >> 1] = word_at(a) ^ 0x5555;		/* what is behind cart.plain is not from here */
+	for (unsigned i = 0; i < many && group_failed < 4; i++) {
+		int same = 1;
+
+		begin(rnd() & 1, rnd() % 4 ? H40 : H32, rnd() % 4 ? ON : OFF);
+		reg(5, rnd() & 0xff);
+		reg(11, rnd() & 7);
+		reg(13, rnd() & 0xff);
+		cart.rom = rom_beside;
+		cart.plain = rnd() % 3 ? rnd() % 0x80000 * 2 : sizeof(rom_beside);
+		z80_writes = rnd() % 3 ? 0 : 1 + rnd() % 2;
+		pass(rnd() % 1000000);
+		status_word();
+		memcpy(&slow, &md, sizeof(md));
+		memcpy(vram_before, md.vram, sizeof(vram_before));
+		whole_picture = drawn_since = 0;
+		beside_now = pieces_there = 1;
+		if (!i)					/* each bit of the registers by itself */
+			for (unsigned k = 0; k < 19 * 8; k++)
+				same &= together_reg(1, slow.vdp.reg[1] | 4) &
+					together_reg(k / 8, slow.vdp.reg[k / 8] ^ 1u << k % 8);
+		for (unsigned k = 0; k < 300 && same; k++) {
+			both_wait(some_time());
+			if (rnd() % 3 == 0) {
+				same &= together(TIME, 0, 0);
+				md.vdp.frame_done = slow.vdp.frame_done = 0;
+			}
+			same &= rnd() % 32 ? some_access() : words_for_the_scroll();
+			if (rnd() % 100)
+				continue;
+			/* a state from a damaged file.  It comes with other memories */
+			same &= together(TIME, 0, 0);
+			if (rnd() & 1) {
+				((uint8_t *)&md.vdp)[rnd() % sizeof(md.vdp)] ^= (uint8_t)(1 + rnd() % 255);
+			} else if (rnd() & 1) {
+				for (unsigned at = 0; at < sizeof(md.vdp); at++)
+					((uint8_t *)&md.vdp)[at] = (uint8_t)rnd();
+				md.vdp.line_at = md.clock - (rnd() & 0x7fff);
+				md.vdp.fifo_next = md.vdp.ahead_at = md.clock + (rnd() & 0xffff);
+			}
+			vdp_loaded();
+			memcpy(&slow, &md, sizeof(md));
+			whole_picture = drawn_since = 0;
+			same &= together(TIME, 0, 0);
+		}
+		if (same)
+			together(TIME, 0, 0);
+		beside_now = pieces_there = 0;
+	}
+	check("runs from a bank", from_pieces > 0 || many < 10, 1);
+	group("beside the slow one");
+}
+
+/* vdp_stop(): nothing that the 68000 or the Z80 can notice comes before it, and something does come then */
+static void reg_with_news(unsigned r, unsigned value)
+{
+	unsigned level = vdp_level();
+	uint32_t stop = vdp_stop();
+
+	reg(r, value);
+	if (!vdp_news)
+		check("no news, so the answers stay", vdp_level() == level && next_stop() == stop, 1);
+}
+static void stops(void)
+{
+	for (unsigned i = 0; i < 20000; i++) {
+		unsigned pal = rnd() & 1, all = pal ? 313 : 262, level;
+		uint32_t stop;
+
+		begin(pal, rnd() & 1 ? H40 : H32, rnd() & 1 ? ON : OFF);
+		reg(1, 0x14 | (rnd() & 0x68));
+		reg(0, 4 | (rnd() & 0x10));
+		reg(10, rnd() & 1 ? rnd() & 15 : rnd() & 255);
+		go(rnd() % all, 1 + rnd() % 3419);
+		if (rnd() & 1) {			/* both were taken */
+			md.vdp.hint = md.vdp.vint = 0;
+			vdp_news = 1;
+		}
+		if (rnd() & 1)
+			reg_with_news(1, 0x14 | (rnd() & 0x68));
+		if (rnd() & 1)
+			reg_with_news(0, 4 | (rnd() & 0x10));
+		if (rnd() & 1)
+			reg_with_news(10, rnd() & 1 ? rnd() & 15 : rnd() & 255);
+		pass(SOON + rnd() % 3000);
+		if (rnd() & 1)
+			vdp_taken(0);
+		md.vdp.frame_done = 0;
+		for (unsigned k = 0; k < 5; k++) {
+			unsigned hint = md.vdp.hint, vint = md.vdp.vint, asked_z80 = z80_n;
+
+			level = vdp_level();
+			stop = vdp_stop();
+			check("it is still to come", stop - md.clock - 1 < 2 * 313 * 3420, 1);
+			md.clock = stop - 1;
+			vdp_to(md.clock);
+			check("nothing before it", vdp_level() == level && !md.vdp.frame_done && z80_n == asked_z80, 1);
+			md.clock = stop;
+			vdp_to(md.clock);
+			check("and something then", vdp_level() != level || md.vdp.frame_done || z80_n != asked_z80 ||
+			      (vint && level == 6 && md.vdp.hint != hint), 1);
+			check("which is news", vdp_news, 1);
+			md.vdp.frame_done = 0;
+			if (rnd() & 1)
+				vdp_taken(0);
+		}
+	}
+	group("when the 68000 has to look again");
+}
+
+/* the bits of the status that vdp_same() names stay until then */
+static void same_status(void)
+{
+	static const uint8_t some[] = { HB, VB, F, HB | VB, HB | F, VB | F, HB | VB | F };
+	vdp_t before;
+
+	for (unsigned i = 0; i < 6000; i++) {
+		unsigned pal = rnd() & 1, bits = some[rnd() % sizeof(some)], w = rnd() & 1, y, at;
+		uint32_t now_is, same;
+		uint16_t is;
+
+		begin(pal, w ? H40 : H32, rnd() % 8 ? ON : OFF);
+		if (pal && rnd() & 1)
+			reg(1, md.vdp.reg[1] | 8);
+		go(rnd() % 3 ? rnd() % (pal ? 313 : 262) : rnd() & 1 ? md.vdp.lines : pal ? 312 : 261,
+		   rnd() % (rnd() & 1 ? 1000 : 3420));
+		if (rnd() & 1)
+			md.vdp.vint = 0;
+		if (rnd() & 1)
+			status_word();
+		md.clock += rnd() % 3420;		/* the next line can be due, and need not be seen */
+		is = status_word();
+		now_is = md.clock;
+		same = vdp_same(bits);
+		check("not now", same - now_is - 1 < 313 * 3420, 1);
+		before = md.vdp;
+		for (unsigned k = 0; k < 10; k++) {
+			md.vdp = before;
+			follow();
+			md.clock = k ? now_is + rnd() % (same - now_is) : same - 1;
+			check("the same until then", (status_word() ^ is) & bits, 0);
+		}
+		/* and it does not stop too early: at an edge of HB, and where the picture ends */
+		md.vdp = before;
+		follow();
+		md.clock = same;
+		vdp_to(md.clock);
+		y = md.vdp.line;
+		at = md.clock - md.vdp.line_at;
+		if (bits & HB)
+			check("until HB, F or the line", at == 0 || at == (w ? 788 : 770) ||
+			      ((status_word() ^ is) & HB) != 0, 1);
+		else
+			check("until a line with another VB, or F", y == 0 || y == md.vdp.lines ||
+			      y == (pal ? 312 : 261), 1);
+	}
+	check("nothing of other bits", vdp_same(HB | EMPT) - md.clock, 0);
+	check("nothing of other bits", vdp_same(C) - md.clock, 0);
+	group("how long the status stays the same");
 }
 
 int main(int n, char **v)
@@ -1627,7 +2347,12 @@ int main(int n, char **v)
 	dma_on_the_way();
 	fill_and_copy();
 	small_things();
-	programs(n > 1 ? (unsigned)atoi(v[1]) : 400);
+	same_status();
+	if (!failed) {			/* the long ones only if the short ones have found nothing */
+		beside(n > 1 ? (unsigned)atoi(v[1]) / 8 : 50);
+		programs(n > 1 ? (unsigned)atoi(v[1]) : 400);
+		stops();
+	}
 	printf("%u checks, %u wrong\n", checks, failed);
 	return failed != 0;
 }

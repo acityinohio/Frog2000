@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+#
+# life_mutants.txt: small mistakes in a copy of the core: something outside of md that is not thrown away, or not made
+# anew, behind a loaded state, a reset or another game.  life.c has to find each of them.  One a line, try NAME FILE
+# SED-COMMAND, as in z80_mutants.txt; asm- in front: only the assembly uses it, so it is looked for in qemu.  How to run
+# them: test/life_mutants.sh [WORD].
+# The mistakes in one part alone stand in its own list.  Not here:
+# - what only costs time: the 68000's loops that are known, and where it read last (a loop proves itself each time);
+# - what changes nothing: the lines that painter4.c has noted, because none is left between two pictures, and the
+#   colours that painter.c has made (each stands beside the word that it is from, and the steps of md_rgb stay);
+# - one that no random life meets: `told.had = 0` in cpu_begin() of cpu_mips.h counts only if, behind a loaded state, the
+#   68000 writes to a chip at the very clock at which it read from one last before, in another program.
+
+# machine.c
+try nothing-made-anew machine.c '/^void md_loaded/,/^}/{s/^\t\tvdp_loaded();/\t\t;/;s/^\t\tvdp4_loaded();/\t\t;/}'
+try other-chip-told machine.c '/^void md_loaded/,/^}/s/cart.machine == GENESIS/cart.machine != GENESIS/'
+try dma-of-the-old-state machine.c '/^void md_loaded/,/^}/s/^\t\tdma_left();/\t\t;/'
+try picture-over-before-the-z80 machine.c '/^void genesis_frame/,/^}/{s/^\tz80_to(md.clock);/\tmd.vdp.frame_done = 0;\n\tz80_to(md.clock);/;s/^\tmd.vdp.frame_done = 0;\t.*/\t;/}'
+try power-leaves-the-old-memory machine.c '/^void genesis_power/,/^}/s/^\tmemset(&md, 0, offsetof(md_t, sram));.*/\tmemset(\&md.cpu, 0, offsetof(md_t, sram) - offsetof(md_t, cpu));/'
+try asm-old-cartridge-for-the-68000 machine.c '/^void genesis_power/,/^}/s/cpu_mips.regs = 0;/;/'
+
+# the picture chip of the Genesis
+try lines-of-the-old-state vdp.c '/vdp_loaded(void)$/,/^}/s/^\tfollow();/\t;/'
+try painter-not-told vdp.c '/vdp_loaded(void)$/,/^}/s/PICTURE(painter_loaded());/;/'
+try painter-not-told-of-power vdp.c '/vdp_power(void)$/,/^}/s/PICTURE(painter_loaded());/;/'
+try queue-of-another-kind vdp.c '/vdp_power(void)$/,/^}/s/\.places = 1;/.places = 0;/'
+try tiles-of-the-old-state painter.c '/^void painter_loaded/,/^}/s/p.all_changed = 1;/;/'
+
+# the one of the small machines
+try small-painter-not-told vdp4.c '/^void vdp4_loaded/,/^}/s/PICTURE(painter4_loaded());/;/'
+try small-painter-not-told-of-power vdp4.c '/^void vdp4_power/,/^}/s/PICTURE(painter4_loaded());/;/'
+try small-colours-of-the-old-state painter4.c '/^void painter4_loaded/,/^}/s/new_colours = ~0u;/;/'
+try small-tiles-of-the-old-state painter4.c '/^void painter4_loaded/,/^}/s/memset(part, 0, sizeof(part));/;/'
+try small-sprites-of-the-old-state painter4.c '/^void painter4_loaded/,/^}/s/sprites.valid = sprites.marks = 0;/;/'
+try small-colours-shown-before painter4.c '/^void painter4_loaded/,/^}/s/memcpy(shown, md.vdp.cram, sizeof(shown));/;/'
+
+# the sound
+try sound-of-the-old-state sound_fast.c '/^static void render/,/^}/s/^\tN.room = 0;/\t;/'
+
+# the processors in assembly
+try asm-pages-of-the-old-game sms.c 's/^\tsmall.there = 0;.*/\t;/'
+try asm-pages-of-the-old-state z80_small.h 's/small.there \&\& small.page\[w\] == b->page\[w\]/small.there/'
+try asm-memory-of-the-old-state z80_small.h 's/ \&\& (w < 4 || small.ram == ram)/ /'
+try asm-map-of-the-old-state cpu_mips.h '/^static void cpu_begin/,/^}/s/^\tcpu_banks(p);/\tif (!p->map[0]) cpu_banks(p);/'
+try asm-stolen-clocks-of-the-old-state cpu_mips.h '/^static void cpu_begin/,/^}/s/^\tp->net = .*/\tp->net = p->net ? p->net : MCLK_LINE - LOST;/'
+
+# the cartridge and the interface
+try battery-of-the-old-game cart.c 's/^\tfresh = 1;/\t;/'
+try battery-new-with-the-button cart.c 's/^\t\tfresh = 0;/\t\t;/'
+try pieces-of-the-old-game cart.c '/^static void lay_out/,/^}/s/^\t\tplace\[i\] = all > PIECE ? \(.*\) : 0;/\t\tif (all > PIECE) place[i] = \1;/'
+try old-memory-in-the-state libretro.c '/^bool retro_unserialize/,/^}/s/h.size - sizeof(h));$/h.size - sizeof(h) - cart.sram_size);/'
+try state-of-another-game libretro.c 's/ || h.game != game//'

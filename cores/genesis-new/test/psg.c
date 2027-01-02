@@ -26,7 +26,11 @@ cart_t cart;
 static int32_t fm_gives[2];
 static unsigned fm_samples, fm_powers;
 static uint32_t fm_clock;
+static uint32_t fm_asked, fm_when;
 void fm_power(void) { fm_powers++; }
+void fm_write(unsigned port, uint8_t v, uint32_t now) { fm_asked = port << 16 | v; fm_when = now; }
+uint8_t fm_read(unsigned port, uint32_t now) { fm_when = now; return (uint8_t)(0x40 | port); }
+uint32_t fm_same(uint32_t now) { return now + 5; }
 void fm_sample(int32_t out[2])
 {
 	out[0] = fm_gives[0];
@@ -365,6 +369,16 @@ static void clocks(void)
 	check("the clock is a multiple of samples", (long)(uint32_t)(md.sound_clock - 0xfffffff0), 21 * 1008);
 	/* 21 samples are 88.2 steps: 89 have begun */
 	check("the PSG is where its last step ends", (long)(uint32_t)(md.psg_clock - 0xfffffff0), 89 * 240);
+	/* who writes or reads finds the sound brought up to his clock */
+	begin(GENESIS, 1000);
+	sound_fm(1, 0x33, 1000 + 1008 * 3 + 7);
+	check("the FM chip is written at its clock", md_sounds == 3 && fm_asked == (1u << 16 | 0x33) && fm_when == 1000 + 1008 * 3 + 7, 1);
+	check("and read", sound_fm_read(2, 1000 + 1008 * 5) == 0x42 && md_sounds == 5 && fm_when == 1000 + 1008 * 5, 1);
+	sound_psg(0x9c, 1000 + 1008 * 6);
+	check("and the PSG", md_sounds == 6 && md.psg.volume[0] == 12, 1);
+	fm_powers = 0;
+	sound_fm_reset(1000 + 1008 * 8);
+	check("and the reset", md_sounds == 8 && fm_powers == 1, 1);
 	/* full (SOUND_MOST): the clocks go on, nothing is written behind the end */
 	begin(GENESIS, 0);
 	fm_gives[0] = 1000;
@@ -404,10 +418,10 @@ static void average(void)
 
 			for (unsigned u = 0; u < 42; u++)
 				sum[u % 2] += level[(i * 21 + u / 2) / 5][u % 2];
-			md.psg.steady[0] = md.psg.steady[1] = 0;	/* without the capacitor */
+			md.psg.steady = 0;	/* without the capacitor */
 			sound_to((i + 1) * 1008);
 			for (unsigned s = 0; s < 2; s++)
-				wrong += md_sound[i][s] != sum[s] / 21 * (gear ? 2 : 1);
+				wrong += md_sound[i][s] != (sum[0] + sum[1]) / 21 * (gear ? 2 : 1) >> 1;
 		}
 		check("average by time", wrong, 0);
 	}
@@ -416,24 +430,22 @@ static void average(void)
 
 static void mix(void)
 {
-	static const int32_t fm[5] = { 0, 1000, -1000, 49152, -49152 };
+	static const int32_t fm[5] = { 1000, 49152, 30000, -49152, -30000 };
 
 	for (unsigned machine = GENESIS; machine <= GAME_GEAR; machine++)
 		for (unsigned i = 0; i < 5; i++) {
-			long want = machine == GENESIS ? fm[i] + 4096 : 2 * 4096;
-			long right = machine == GENESIS ? fm[4 - i] + 4096 : 2 * 4096;
+			long want = machine == GENESIS ? (fm[i] + fm[(i + 1) % 5]) / 2 + 4096 : 2 * 4096;
 
 			begin(machine, 0);
 			volume(0, 0);
 			tone(0, 1);
 			fm_samples = 0;
 			fm_gives[0] = fm[i];
-			fm_gives[1] = fm[4 - i];
+			fm_gives[1] = fm[(i + 1) % 5];
 			sound_to(1008);
 			want = want > 32767 ? 32767 : want < -32768 ? -32768 : want;
-			right = right > 32767 ? 32767 : right < -32768 ? -32768 : right;
-			check("sum, limited: left", md_sound[0][0], want);
-			check("sum, limited: right", md_sound[0][1], right);
+			check("sum of both sides, limited: left", md_sound[0][0], want);
+			check("the same on the right", md_sound[0][1], want);
 			check("FM only in the Genesis", fm_samples, machine == GENESIS);
 		}
 	/* a small machine at its loudest just fits */
@@ -453,10 +465,9 @@ static void steady_part(void)
 	/* what stands still goes: after 1024 samples to 1/e, at the end to exactly 0; then a silence stays a silence */
 	for (int sign = -1; sign < 2; sign += 2) {
 		begin(GENESIS, 0);
-		fm_gives[0] = 20000 * sign;
+		fm_gives[0] = 40000 * sign;
 		sound_to(1008);
 		check("at first all", md_sound[0][0], 20000 * sign);
-		check("the other side is another", md_sound[0][1], 0);
 		md_sounds = 0;
 		sound_to(1008 * 1025);
 		check("1/e", abs(md_sound[1023][0] * sign - 7354) < 20, 1);	/* 20000 x (1 - 1/1024) ^ 1024 = 7354 */

@@ -68,6 +68,7 @@ static uint8_t *file, *all;		/* all: what malloc gave.  The room has a fence beh
 static uint32_t file_size;
 static uint16_t *room;
 enum { FENCE = 64 };
+#define NO_HOLE 0xffffffff
 
 /* what is at byte i of a program: neighbours and the same place in another chip differ.  Never 32 (LD (nn),A), and no
  * address that names() could take for one */
@@ -158,6 +159,16 @@ static void shows(uint32_t a, uint32_t at)
 		check(cart_read(a + i) == made_word(at + i), "%06x shows %04x and not the program at %06x", a + i,
 		      cart_read(a + i),
 		      at + i);
+}
+/* cart_piece(): 1: only the program lies in the 512 KiB around a, from byte at of it on; else 0 */
+static int piece(uint32_t a, uint32_t at, uint32_t want_hole)
+{
+	uint32_t hole = 0;
+	const uint16_t *p = cart_piece(a, &hole);
+
+	if (p)
+		is("the word that is something else", hole, want_hole);
+	return p && p[0x180] == made_word(at + 0x300) && p[0x3ffff] == made_word(at + 0x7fffe);
 }
 static void shows_bus(uint32_t a) { check(cart_read(a) == 0x5aa5, "%06x answers with %04x", a, cart_read(a)); }
 
@@ -368,6 +379,7 @@ static void chips(void)
 		}
 	cart_port(0xa130f3, 10);			/* 5 MiB are 4 and 1: page 10 is 8 again (2.3) */
 	shows(0x80200, 0x400200);
+	is("a piece in a bank", piece(0x80200, 0x400000, NO_HOLE), 1);
 	cart_port(0xa130f3, 1);
 	cart_port(0xa130f2, 5);				/* the registers are at the odd addresses */
 	shows(0x80200, 0x80200);
@@ -390,10 +402,14 @@ static void chips(void)
 	is("128 KiB with banks: only program", cart.plain, 0x20000);
 	shows(0x20200, 0x200);
 	shows(0x3a0200, 0x200);
+	is("smaller than a piece", piece(0x80000, 0, NO_HOLE), 0);
 	genesis(0x100000);				/* an ordinary cartridge has no such registers */
 	play();
 	cart_port(0xa130f3, 0);
 	shows(0x80200, 0x80200);
+	is("the second piece", piece(0xffffe, 0x80000, NO_HOLE), 1);
+	is("again behind the end", piece(0x1fffff, 0x80000, NO_HOLE), 1);
+	is("behind all pieces", piece(0x400000, 0, NO_HOLE) | piece(0x9fffff, 0, NO_HOLE), 0);
 	group("bank registers (2.5-2.7)");
 }
 
@@ -540,10 +556,14 @@ static void memory(void)
 	is("3 MiB: a switch", cart.switched, 1);
 	is("3 MiB: only program", cart.plain, 0x200000);
 	shows(0x200200, 0x200200);			/* at the start it is off */
+	is("off: only program", piece(0x200000, 0x200000, NO_HOLE), 1);
 	cart_write(0x200200, 0x77, 1);
 	is("nothing is written while it is off", md.sram[0x201], 0xff);
 	cart_port(0xa130f1, 1);
 	is("on", cart_read(0x200200), 0x5aff);
+	is("on: not only program", piece(0x27fffe, 0x200000, NO_HOLE), 0);
+	is("on: the piece before", piece(0x1ffffe, 0x180000, NO_HOLE), 1);
+	is("on: the piece behind", piece(0x280000, 0x280000, NO_HOLE), 1);
 	cart_write(0x200200, 0x77, 1);
 	is("on: written", cart_read(0x200200), 0x5a77);
 	shows(0x204200, 0x204200);
@@ -901,7 +921,10 @@ static void eeprom(void)
 	play();
 	is("a switch", cart.switched, 1);
 	shows(0x200000, 0x200000);
+	is("off: only program", piece(0x200000, 0x200000, NO_HOLE), 1);
 	cart_port(0xa130f1, 1);
+	is("on: but one word", piece(0x200000, 0x200000, w_acclaim.read_at), 1);
+	is("the next piece", piece(0x280000, 0x280000, NO_HOLE), 1);
 	use_eeprom("NBA Jam TE with the switch", &w_acclaim, 8, 0x100, 4);
 	shows(0x200020, 0x200020);
 	genesis(0x200000);
@@ -926,6 +949,8 @@ static void odd(void)
 	is("J-Cart: nobody presses", cart_read(0x380000) & 0x7f7f, 0x7f7f);
 	is("J-Cart: the rest is the bus", cart_read(0x3ffffe) & 0x8080, 0x5aa5 & 0x8080);
 	shows(0x300200, 0x200);
+	is("J-Cart: not only program", piece(0x380000, 0x80000, NO_HOLE), 0);
+	is("J-Cart: the piece before", piece(0x300000, 0, NO_HOLE), 1);
 	is("J-Cart: no memory", cart.sram_size, 0);
 	genesis(0x100000);
 	play();
@@ -943,6 +968,7 @@ static void odd(void)
 	is("alone: no memory", cart.sram_size, 0);
 	is("only program", cart.plain, 0x200000);
 	cart_port(0xa130f1, 1);
+	is("nobody there: no piece", piece(0x200000, 0x200000, NO_HOLE), 0);
 	shows_bus(0x200100);
 	shows_bus(0x300100);
 
@@ -1059,7 +1085,19 @@ static void small_boards(void)
 	small_play(MASTER_SYSTEM, NONE);
 	small_shows(0x100, 0x300);
 	is("a copier's 512 bytes are gone", cart.size, 0x4000);
-	group("small machines: up to 48 KiB (7.1, 8.1)");
+	for (uint32_t size = 0x2000; size <= 0xc000; size += 0x2000) {	/* but it can have battery memory (9.1) */
+		small(size);
+		ld(size - 3, 0xfffc, 1);
+		small_play(MASTER_SYSTEM, SEGA);
+		is("its memory", cart.sram_size, 0x8000);
+		small_shows(0x700, 0x700);
+		bank(0xfffc, 8);
+		bank(0x8123, 0x5a);
+		is("can be read", cart_sms_read(0x8123), 0x5a);
+		bank(0xfffc, 0);
+		small_shows(size - 0x100, size - 0x100);
+	}
+	group("small machines: up to 48 KiB (7.1, 8.1, 9.1)");
 
 	/* facts 8.2 to 8.6 */
 	small(0x80000);
@@ -1401,12 +1439,17 @@ static void anything(unsigned n)
 				case 1: cart_port(0xa13000 + (r >> 8 & 0xff), (uint8_t)(r >> 16)); break;
 				default: {
 					uint16_t v = cart_read(a);
-					uint32_t plain = cart.plain;
+					uint32_t plain = cart.plain, hole;
+					const uint16_t *p = cart_piece(a, &hole);
 
 					/* the short way and the long one say the same */
 					cart.plain = 0;
 					check(cart_read(a) == v, "%x: the two ways differ", a);
 					cart.plain = plain;
+					if (p && hole != (a & ~1u))
+						check(p[(a & 0x7ffff) >> 1] == v, "%x: the piece differs", a);
+					if (p && hole != NOWHERE)
+						is("the hole is in the piece", hole >> 19, a >> 19);
 				} }
 			else if (r % 3)
 				(void)cart_sms_read((uint16_t)(r >> 8));
@@ -1427,14 +1470,13 @@ uint8_t md_blind;
 int16_t md_sound[SOUND_MOST][2];
 unsigned md_sounds;
 static int damaged;			/* what md_fits() says */
-static unsigned loaded_md, loaded_small, resets;
+static unsigned loaded, resets;
 
 void md_power(void) { memset(&md, 0, offsetof(md_t, sram)); cart_power(); }
 void md_reset(void) { resets++; }
 int md_fits(const void *state) { (void)state; return !damaged; }
-void vdp_loaded(void) { loaded_md++; }
-void vdp4_loaded(void) { loaded_small++; }
-/* counts, and shows all codes: red in line 0, green in line 1, blue in line 2 */
+void md_loaded(void) { loaded++; }
+/* counts, and shows all codes: red in line 0, green in line 1, blue in line 2.  Below them anything */
 void md_frame(void)
 {
 	md.clock++;
@@ -1443,6 +1485,9 @@ void md_frame(void)
 	for (unsigned x = 0; x < 16; x++)
 		for (unsigned y = 0; y < 3; y++)
 			md_picture[y][x] = (uint16_t)(x << 4 * y);
+	for (unsigned y = 3; y < md_lines; y++)
+		for (unsigned x = 0; x < md_width; x++)
+			md_picture[y][x] = (uint16_t)((y * 256 + x) * 0x9e3779b1u >> 20);
 	md_sounds = 888;
 	for (int i = 0; i < 888; i++)
 		md_sound[i][0] = md_sound[i][1] = (int16_t)i;
@@ -1451,6 +1496,7 @@ void md_frame(void)
 static char said[100];
 static int enabled = 3, format = -1;
 static unsigned down[2], polled, shown, heard, heard_wrong, most_at_once, row;
+static unsigned dots_wrong;
 static uint16_t dots[3][16];
 static bool ask(unsigned c, void *d)
 {
@@ -1469,6 +1515,13 @@ static void look(const void *d, unsigned x, unsigned y, size_t bytes)
 	row = x;
 	for (unsigned i = 0; i < 3 && i < y; i++)
 		memcpy(dots[i], (const uint8_t *)d + i * bytes, sizeof(dots[i]));
+	for (unsigned i = 0; i < y; i++)
+		for (unsigned k = 0; k < x; k++) {
+			unsigned c = md_picture[i][k];
+
+			dots_wrong += ((const uint16_t *)(const void *)((const uint8_t *)d + i * bytes))[k] !=
+				      md_rgb[0][c & 15] + md_rgb[1][c >> 4 & 15] + md_rgb[2][c >> 8 & 15];
+		}
 }
 static size_t listen(const int16_t *d, size_t n)
 {
@@ -1524,6 +1577,7 @@ static void interface(void)
 	static const char *const other[4] = { "something else", "another version", "another size", "another game" };
 	struct retro_system_info info;
 	struct retro_system_av_info av;
+	const struct retro_game_info large = { "a.md", file, 0x1000001, NULL };
 	uint8_t *state;
 	size_t n;
 
@@ -1557,6 +1611,7 @@ static void interface(void)
 		is("565", (unsigned)format, RETRO_PIXEL_FORMAT_RGB565);
 		is("sound", heard * 10 + heard_wrong, 8880);
 		is("one picture, one question", shown * 10 + polled, 11);
+		is("all its dots", dots_wrong, 0);
 		is("its width", row, m[i].machine == GAME_GEAR ? 160 : 256);
 		for (unsigned x = 0; x < 16; x++) {
 			unsigned k = m[i].machine != GENESIS;
@@ -1604,11 +1659,11 @@ static void interface(void)
 	md.sram[7] = 0x78;
 	md.sram[0x4000] = 0x79;				/* behind the memory of this cartridge */
 	md_sounds = 5;
-	loaded_md = loaded_small = 0;
+	loaded = 0;
 	check(retro_unserialize(state, n), "its own state is refused");
 	is("as it was", md.ram[5] << 8 | md.sram[7], 0x77);
 	is("nothing behind the save memory", md.sram[0x4000], 0x79);
-	is("the picture chip is told", loaded_md * 10 + loaded_small, 10);
+	is("the machine is told", loaded, 1);
 	is("no old sound", md_sounds, 0);
 	md.ram[5] = 0x4321;
 	refuses("too short", state, n - 1);
@@ -1622,7 +1677,9 @@ static void interface(void)
 		state[4 * i] ^= 3;
 	}
 	file[0x1fffe] ^= 1;
+	memset(md_picture, 1, sizeof(md_picture));
 	start_core("a.md");
+	is("nothing is left of the picture before", md_picture[0][0] | md_picture[LINES_MOST - 1][319], 0);
 	refuses("a game with one other bit", state, n);
 	free(state);
 
@@ -1631,6 +1688,8 @@ static void interface(void)
 	check(!start_core("a.md") && strstr(said, "32X"), "32X: \"%s\"", said);
 	is("and nothing is left", retro_serialize_size() + (unsigned)memory_there(), 0);
 	check(!retro_load_game(NULL), "no game at all was loaded");
+	said[0] = 0;
+	check(!retro_load_game(&large) && strstr(said, "larger"), "too large: \"%s\"", said);	/* nobody reads it */
 	group("the interface: libretro.c");
 }
 #endif
