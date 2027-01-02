@@ -30,6 +30,7 @@ typedef struct {
 	int32_t (*sound)(unsigned clocks);	/* or NULL */
 	bool (*sound_rests)(void);		/* cart_sound_rests(); or NULL: it never says so */
 	uint8_t watch;				/* WATCH_... */
+	uint16_t calm, calm_end;		/* cart.calm, cart.calm_end */
 	uint8_t conflicts;			/* cart.conflicts, if the file (NES 2.0 submapper) does not say it */
 	uint32_t prg_ram;			/* how much of it there is if the file does not say it (old files): 0 for 8 KiB.
 						 * Less than 2 KiB: a memory in a chip; it is not put at 6000 by cart.c */

@@ -9,7 +9,9 @@ import sys
 CHANGES = {
     "near.py": [
         # small variables (up to 300 bytes, zeros at the beginning) that several files share
-        ('ELSEWHERE = {"snes_block", "chip"}', 'ELSEWHERE = {"cart", "nes_rd", "nes_wr", "nes_vrd", "nes_vwr", "nes_trace"}'),
+        ('ELSEWHERE = {"snes_block", "chip"}', 'ELSEWHERE = {"cart", "nes_rd", "nes_wr", "nes_vrd", "nes_vwr",'
+         ' "nes_vrd_new", "nes_more", "nes_more_size", "nes_blind", "nes_sounds", "nes_trace", "apu_soon",'
+         ' "lines_n", "lines_maps_written"}'),
         ("sltiu mul clz ", "sltiu mul clz clo "),
         ("self.next[i] += [labels[p] for p in self.places]", """if not self.places:
                         raise Odd("a jump without a table")

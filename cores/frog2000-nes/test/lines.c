@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../lines.h"
+#include "../boards.h"
 
 /* ---------------------------------------------------------------- both sides */
 
@@ -90,7 +91,7 @@ static bool loud, search;
 
 enum { WRITE, READ, BOARD, BOARD_READ, DMA, LAST_ACCESS = DMA, TO, NMI, NMI_AT, OVER_AT, FLAGS_AT, IRQ_AT, END, LOAD, RESET,
 	BLIND };
-static const char *const names[] = { "write", "read", "board", "board read", "dma", "to", "nmi", "nmi at", "over at",
+static const char *const op_names[] = { "write", "read", "board", "board read", "dma", "to", "nmi", "nmi at", "over at",
 	"flags at", "irq at", "end", "load", "reset", "blind" };
 typedef struct {
 	uint8_t kind, v;
@@ -120,13 +121,15 @@ static op_t *put(unsigned kind, uint16_t a, uint8_t v, int32_t clock)
 
 /* ---------------------------------------------------------------- a cartridge */
 
+enum { ANY_OTHER = 256 };					/* one that cart.c or boards.c has, whatever it is */
 static const struct { uint16_t mapper; uint8_t submapper, chr, often; } boards[] = {	/* chr: 8 KiB; 0: memory */
 	{ 0, 0, 1, 5 }, { 0, 0, 0, 3 }, { 1, 0, 4, 3 }, { 1, 0, 0, 2 }, { 2, 0, 0, 2 }, { 3, 0, 4, 2 }, { 7, 0, 0, 2 },
 	{ 66, 0, 4, 2 }, { 4, 0, 16, 10 }, { 4, 4, 16, 3 }, { 4, 0, 0, 4 }, { 64, 0, 16, 7 }, { 118, 0, 16, 1 }, { 119, 0, 8, 1 },
 	{ 5, 0, 16, 5 }, { 9, 0, 16, 4 }, { 10, 0, 16, 3 }, { 48, 0, 16, 2 }, { 91, 0, 16, 1 }, { 218, 0, 0, 1 }, { 69, 0, 16, 1 },
 	{ 19, 0, 16, 1 }, { 206, 0, 8, 1 }, { 30, 0, 0, 1 }, { 163, 0, 0, 1 }, { 77, 0, 4, 1 }, { 68, 0, 16, 1 },
+	{ ANY_OTHER, 0, 16, 5 }, { ANY_OTHER, 0, 0, 2 },
 };
-static unsigned board;
+static unsigned board, mapper;
 static uint8_t *file;
 
 static void tile(uint8_t *p)
@@ -147,17 +150,25 @@ static void cartridge(void)
 	for (board = 0; n >= boards[board].often; board++)
 		n -= boards[board].often;
 	size = 16 + 0x20000 + boards[board].chr * 0x2000u;
+	for (mapper = boards[board].mapper; mapper == ANY_OTHER; ) {
+		const board_kind_t *k = one_in(6) ? cart_common : board_rare;
+
+		n = 0;
+		while (k[n].maps)
+			n++;
+		mapper = k[any(n)].mapper;
+	}
 	memset(file, 0, size);
 	memcpy(file, "NES\x1a", 4);
 	file[4] = 8;
 	file[5] = boards[board].chr;
-	file[6] = (uint8_t)((boards[board].mapper & 15) << 4 | (any(3) ? any(2) : 8 + any(2)));
-	file[7] = (uint8_t)((boards[board].mapper & 0xf0) | 8);
+	file[6] = (uint8_t)((mapper & 15) << 4 | (any(3) ? any(2) : 8 + any(2)));
+	file[7] = (uint8_t)((mapper & 0xf0) | 8);
 	file[8] = (uint8_t)(boards[board].submapper << 4);
 	file[11] = boards[board].chr ? 0 : 7;
-	if (boards[board].mapper == 119 || boards[board].mapper == 77)
+	if (mapper == 119 || mapper == 77)
 		file[11] = 7;
-	if (boards[board].mapper == 30)
+	if (mapper == 30)
 		file[11] = 9;
 	file[12] = (uint8_t)region;
 	memset(file + 16, 0xff, 0x20000);				/* so that the program never pulls a bit to 0 */
@@ -165,7 +176,7 @@ static void cartridge(void)
 		tile(file + i);
 	why = cart_load(file, size);
 	if (why)
-		exit((fprintf(stderr, "case %u: mapper %u: %s\n", case_no, boards[board].mapper, why), 2));
+		exit((fprintf(stderr, "case %u: mapper %u: %s\n", case_no, mapper, why), 2));
 }
 
 /* ---------------------------------------------------------------- a state */
@@ -214,6 +225,45 @@ static void memories(void)
 static uint8_t usual_mask(void)
 {
 	return (uint8_t)(one_in(6) ? any(256) : one_in(4) ? 0x18 | any(8) : one_in(6) ? 0x0e : 0x1e);
+}
+
+/* A state from a file that is damaged: bytes by chance, as far as ppu_fits() and cart_fits() take them */
+static void spoil(void *at, size_t size, unsigned how_many)
+{
+	for (; how_many; how_many--)
+		((uint8_t *)at)[any((uint32_t)size)] = (uint8_t)(one_in(3) ? 255 * any(2) : any(256));
+}
+static void damaged(void)
+{
+	nes_t good = nes;
+
+	for (unsigned tries = 0; tries < 50; tries++) {			/* most of them are refused */
+		ppu_t *p = &nes.ppu;
+
+		spoil(p, sizeof(*p), 1 + any(60));
+		p->v &= 0x7fff, p->t &= 0x7fff, p->address &= 0x3fff;
+		p->second &= 1, p->odd &= 1, p->over = 0, p->warm &= 1, p->no_flag &= 1, p->on &= 1, p->shown &= 0x18;
+		p->fine &= 7, p->attr &= 3, p->attr_next &= 3, p->looking &= 1, p->left &= 3, p->found_at &= 31, p->found_full &= 1;
+		p->found_zero &= 1, p->zero &= 1, p->left_out &= 1, p->waiting[0] &= 63, p->waiting[1] &= 63, p->phase = good.ppu.phase;
+		for (unsigned i = 0; i < 32; i++)
+			p->pal[i] = i > 15 && !(i & 3) && !one_in(200) ? p->pal[i - 16] : p->pal[i] & 63;
+		p->line = (int16_t)any(nes.region == NTSC ? 262 : 312);
+		p->dot = (int16_t)any(341);
+		p->dots = (int32_t)any(11) - 9;
+		if (ref_ppu_fits(p))
+			break;
+		*p = good.ppu;
+	}
+	for (unsigned tries = 0; tries < 50; tries++) {
+		spoil(&nes.board, offsetof(board_t, exram), 1 + any(20));
+		for (unsigned i = 0; i < 4; i++)			/* a time that can be */
+			if (one_in(2))
+				nes.board.when[i] = one_in(3) ? NEVER : one_in(3) ? -1000000 + (int32_t)any(2000000) : (int32_t)any(30) - 15;
+		if (cart_fits(&nes.board))
+			break;
+		nes.board = good.board;
+	}
+	cart_maps();
 }
 
 static void state(void)
@@ -273,6 +323,8 @@ static void state(void)
 		p->begun = (uint8_t)any(256);
 	}
 	clk = 0;
+	if (one_in(12))
+		damaged();
 	ref_ppu_loaded();
 }
 
@@ -338,14 +390,17 @@ static int32_t true_flags(int32_t clock)
 }
 
 static bool counts;					/* the board has an interrupt that counts lines */
+/* As in machine.c, the chip is there before the board is: if a board forgets to call ppu_to(), lines.c does not know it */
 static void board_write(uint16_t a, uint8_t v)
 {
 	if (one_in(8)) {					/* as INC does */
 		uint8_t old = (uint8_t)any(256);
 
+		ref_ppu_to(clk);
 		cart_write(a, old, clk);
 		put(BOARD, a, old, clk++);
 	}
+	ref_ppu_to(clk);
 	cart_write(a, v, clk);
 	put(BOARD, a, v, clk++);
 }
@@ -353,7 +408,6 @@ static void board_does(void)
 {
 	static const uint16_t mmc5[] = { 0x5101, 0x5104, 0x5105, 0x5106, 0x5107, 0x5120, 0x5121, 0x5122, 0x5123, 0x5124, 0x5125,
 		0x5126, 0x5127, 0x5128, 0x5129, 0x512a, 0x512b, 0x5130, 0x5200, 0x5201, 0x5202, 0x5203, 0x5204 };
-	unsigned mapper = boards[board].mapper;
 	uint8_t v = (uint8_t)any(256);
 
 	switch (mapper) {
@@ -365,6 +419,7 @@ static void board_does(void)
 		break;
 	case 5:
 		if (one_in(3)) {
+			ref_ppu_to(clk);
 			put(BOARD_READ, 0x5204, 0, clk)->answer = cart_read(0x5204, clk);
 			clk++;
 		} else if (one_in(3))
@@ -392,7 +447,7 @@ static void board_does(void)
 			static const uint16_t irq48[] = { 0xc000, 0xc001, 0xe001, 0xe000, 0xc003, 0xc002 };
 
 			board_write(mapper == 48 ? irq48[any(6)] : irq[any(5)],
-				one_in(3) ? v : (uint8_t)(one_in(6) ? 234 + any(10) : any(40)));
+				one_in(3) ? v : (uint8_t)(one_in(6) ? 234 + any(10) : any(one_in(3) ? 3 : 40)));
 		} else if (one_in(6)) {
 			board_write(0xa000, v & 1);
 		} else {
@@ -401,7 +456,7 @@ static void board_does(void)
 			board_write(0x8001, v >> 2);
 		}
 		break;
-	default: board_write((uint16_t)(0x8000 + any(0x8000)), v);
+	default: board_write((uint16_t)(boards[board].mapper == ANY_OTHER && one_in(3) ? 0x4020 + any(0x3fe0) : 0x8000 + any(0x8000)), v);
 	}
 }
 
@@ -437,8 +492,12 @@ static int32_t gap(void)
 	}
 }
 
+static unsigned last_written;				/* 1000 times the clock, and the register */
 static void write(unsigned reg, uint8_t v)
 {
+	if (reg == 1 && last_written == (unsigned)clk * 1000 - 1000 + 6)
+		clk += 3;					/* no program can do that; lines.c would draw a pixel in the old grey */
+	last_written = (unsigned)clk * 1000 + reg;
 	ref_ppu_write(reg, v, clk);
 	put(WRITE, (uint16_t)reg, v, clk++);
 }
@@ -466,7 +525,9 @@ static void stream(void)				/* as a program fills memory */
 	address(some_address());
 	while (n--) {
 		if (one_in(40)) {
-			put(READ, 7, 0, clk)->answer = ref_ppu_read(7, clk);
+			uint8_t reg = one_in(4) ? 4 : 7;
+
+			put(READ, reg, 0, clk)->answer = ref_ppu_read(reg, clk);
 			clk++;
 		} else {
 			write(7, one_in(3) ? v : (uint8_t)any(256));
@@ -611,6 +672,80 @@ static void something(bool calm)
 	}
 }
 
+/* One register again and again, every few dots: lines in many parts, and more changes than lines.c has room for */
+static void hammer(void)
+{
+	unsigned which = any(8), n = any(one_in(3) ? 500 : 80), wait = 1 + any(one_in(3) ? 30 : 6);
+	uint8_t ctrl = nes.ppu.ctrl, mask = nes.ppu.mask;
+
+	while (n-- && ref_ppu_over_at() > clk + 40) {
+		ref_ppu_to(clk);
+		switch (which < 6 ? which : any(6)) {
+		case 0: write(0, one_in(8) ? (uint8_t)any(256) : ctrl ^ (uint8_t)(any(4) | any(2) << 4)); break;
+		case 1: write(1, one_in(9) ? mask : mask ^ (uint8_t)(1 << any(one_in(9) ? 8 : 3))); break;
+		case 2: write(1, mask ^ (uint8_t)(0x20 << any(3))); break;
+		case 3: write(5, (uint8_t)any(256)); break;
+		case 4: write(6, (uint8_t)any(256)); break;
+		case 5: board_does(); break;
+		}
+		if (one_in(20)) {
+			put(READ, 2, 0, clk)->answer = ref_ppu_read(2, clk);
+			clk++;
+		}
+		clk += (int32_t)any(wait);
+	}
+}
+/* Every line, or each second one and so on, has its own scroll or banks, which are set behind the line before */
+static void raster(void)
+{
+	unsigned which = any(6), n = any(240), lines = 1 + any(one_in(2) ? 2 : 20), at = 250 + any(70), wobble = any(20);
+
+	while (n-- && nes.ppu.line + lines < 236) {
+		int dot = (nes.ppu.line + (int)lines - (nes.ppu.dot < (int)at)) * 341 + (int)(at + any(wobble + 1));
+
+		clk += clocks_for(dot - nes.ppu.line * 341 - nes.ppu.dot);
+		switch (which) {
+		case 0: case 1:
+			write(5, (uint8_t)any(256));
+			clk += 3 + (int32_t)any(4);
+			write(5, (uint8_t)any(240));
+			break;
+		case 2: address((uint16_t)any(0x8000)); break;
+		case 3: write(0, nes.ppu.ctrl ^ (uint8_t)(any(4) | any(4) << 3)); break;
+		case 4: board_does(); break;
+		case 5:
+			address((uint16_t)any(0x8000));
+			clk += 3;
+			board_does();
+			break;
+		}
+		ref_ppu_to(clk);
+	}
+}
+/* Rendering goes off between two lines, colours change, and it goes on again: a picture with many colours */
+static void many_colours(void)
+{
+	unsigned n = any(70), lines = 1 + any(6), at = 250 + any(20), how = any(4);
+
+	while (n-- && nes.ppu.line < 230) {
+		int dot = (nes.ppu.line + (int)any(lines) + (nes.ppu.dot >= (int)at)) * 341 + (int)at;
+
+		clk += clocks_for(dot - nes.ppu.line * 341 - nes.ppu.dot);
+		if (how)
+			write(1, 0x06);
+		clk += 3;
+		address((uint16_t)(0x3f00 + any(32)));
+		clk += 3;
+		write(7, (uint8_t)any(64));
+		clk += 3;
+		address((uint16_t)any(0x3000));
+		clk += 1 + (int32_t)any(3);
+		if (how)
+			write(1, how == 1 ? 0x0e : 0x1e);
+		ref_ppu_to(clk);
+	}
+}
+
 static void first_time(unsigned pictures)
 {
 	static unsigned picture_style;
@@ -618,19 +753,29 @@ static void first_time(unsigned pictures)
 	fast = false;
 	memset(ref_nes_picture, 0, sizeof(seen[0]));
 	memset(nes_picture, 0, sizeof(seen[0]));
-	picture_style = any(4);						/* 0: much is done all the time; else little while it is drawn */
+	picture_style = any(11);						/* 0: much is done all the time; else little while it is drawn */
 	ref_nes_blind = 0;
 	for (unsigned k = 0; k < pictures; k++) {
 		if (one_in(5)) {
 			ref_nes_blind ^= 1;
 			put(BLIND, 0, ref_nes_blind, clk);
 		}
+		if (cart.watch && one_in(3))				/* the processor asks at the beginning of each picture */
+			ask_irq();
 		if (one_in(10))						/* nobody does anything */
 			clk = ref_ppu_over_at() + (int32_t)any(5);
 		if (picture_style && one_in(2)) {			/* as most programs: all is set in the blank */
 			clk += (int32_t)any(1200);
 			while (one_in(2))
 				stream();
+			if (counts && one_in(4)) {			/* an interrupt in one of the first lines */
+				board_write(0xc000, (uint8_t)any(3));
+				clk += 3;
+				board_write(0xc001, 0);
+				clk += 3;
+				board_write(0xe001, 0);
+				clk += 3;
+			}
 			address((uint16_t)any(0x3000));
 			if (one_in(2)) {
 				write(5, (uint8_t)any(256));
@@ -641,6 +786,8 @@ static void first_time(unsigned pictures)
 			write(0, one_in(2) ? 0x90 : (uint8_t)any(256));
 			clk += 3;
 			write(1, usual_mask());
+			if (counts && one_in(2))
+				ask_irq();
 		}
 		while (ref_ppu_over_at() > clk) {
 			int32_t d;
@@ -659,7 +806,10 @@ static void first_time(unsigned pictures)
 			clk += d;
 			if (ref_ppu_over_at() > clk || one_in(5)) {
 				ref_ppu_to(clk);
-				something(picture_style);
+				if (picture_style > 7 && nes.ppu.line < 230 && one_in(3))
+					picture_style == 8 ? hammer() : picture_style == 9 ? many_colours() : raster();
+				else
+					something(picture_style);
 			}
 		}
 		ref_ppu_to(clk);
@@ -669,6 +819,8 @@ static void first_time(unsigned pictures)
 		put(END, (uint16_t)k, 0, clk);
 		clk = 0;
 		after[k] = nes;
+		if (!ref_ppu_fits(&nes.ppu) || !cart_fits(&nes.board))
+			exit((printf("case %u: this state cannot be loaded\n", case_no), 1));
 		memcpy(more_after[k], nes_more, nes_more_size);
 		if (!ref_nes_blind)
 			memcpy(seen[k], ref_nes_picture, sizeof(seen[k]));
@@ -688,13 +840,13 @@ static void first_time(unsigned pictures)
 
 static void tell(const op_t *o)
 {
-	printf("  %6u %-9s %04x %02x  clock %6d  line %3d dot %3d  answer %d\n", (unsigned)(o - ops), names[o->kind], o->a, o->v,
+	printf("  %6u %-9s %04x %02x  clock %6d  line %3d dot %3d  answer %d\n", (unsigned)(o - ops), op_names[o->kind], o->a, o->v,
 		o->clock, o->line, o->dot, o->answer);
 }
 static bool wrong(unsigned i, const char *what, int32_t is)
 {
-	printf("case %u (mapper %u, region %u), step %u: %s: %d, not %d\n", case_no, boards[board].mapper, nes.region, i, what,
-		is, ops[i].answer);
+	printf("case %u (mapper %u, region %u), step %u: %s: %d, not %d\n", case_no, mapper, nes.region, i, what, is,
+		ops[i].answer);
 	for (unsigned k = i > 12 ? i - 12 : 0; k <= i; k++)
 		tell(&ops[k]);
 	return false;
@@ -798,7 +950,7 @@ static bool second_time(void)
 
 		if (is != o->answer)
 			return wrong(i, "the answer", is);
-		if (case_no & 1 && cart.watch && o->kind <= LAST_ACCESS) {	/* as the processor does: cpu_mips.h */
+		if (case_no & 1 && cart.watch && o->kind <= LAST_ACCESS && o[1].kind != FLAGS_AT) {	/* as cpu_mips.h does */
 			if (cart.counts)
 				cart_to(o->clock + (o->kind == DMA ? 511 : 1));
 			if (!nes.board.irq)
