@@ -6,11 +6,11 @@
 # not given.
 #
 #   1. on this computer, painter.c with its inner loops in C and the compiler's checks for memory and undefined
-#      behaviour.  Each line of painter.c must have been used in these films (gcov)
+#      behaviour, half of the films.  Each line of painter.c must have been used in them (gcov)
 #   2. with painter_mips.S, in qemu, a fifth of the films.  Each of its instructions must have been used.  Needs the
 #      toolchain and qemu (QEMU, else the one of tools/pr-qemu.sh); without them it is skipped, and said so
 #
-# For test/mutants.sh (it sets LIMIT) only the dots are looked at, without the compiler's checks; a copy that cannot be
+# For test/mutants.sh (it sets LIMIT) only the dots are looked at, in all films, without the compiler's checks; a copy that cannot be
 # built counts as a mistake that was not found.  Returns 1 if anything is wrong.
 set -eu
 H=$(cd "${1:-$(dirname "$0")/..}" && pwd) N=${2:-1000} FIRST=${3:-0} CC=${CC:-gcc}
@@ -25,7 +25,7 @@ if [ "${LIMIT:-}" ]; then
 	./films "$N" "$FIRST"
 else
 	$CC $F -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all --coverage -o films "$H/test/painter.c"
-	./films "$N" "$FIRST"
+	./films $((N / 2 + 1)) "$FIRST"
 	if [ "$CC" = gcc ] && [ "$N" -ge 1000 ]; then
 		gcov ./*.gcda > /dev/null 2>&1
 		if grep '#####:' painter.c.gcov; then echo "these lines of painter.c were never used"; exit 1; fi

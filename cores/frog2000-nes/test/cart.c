@@ -1487,13 +1487,15 @@ static void test_states(void)
 					CHECK(!fits, "a time that cannot be");
 					nes.board.when[i] = old.when[i];
 				}
-			if (!cart_fits(&nes.board))
-				nes.board.now = old.now, nes.board.count = old.count, nes.board.latch = old.latch, nes.board.when[0] = old.when[0];
-			if (k[0] == 64 || k[0] == 158)				/* it counts clocks, and there is no next one; or the other way round */
-				nes.board.reg[TENGEN_CLOCKS] = nes.board.when[2] != NEVER;
-			if (k[0] == 9 || k[0] == 10) {				/* which of two: cart_latches_are() */
+			if (k[0] == 9 || k[0] == 10)				/* which of two: cart_latches_are() */
 				CHECK(!((nes.board.reg[6] | nes.board.reg[7]) & ~1) || !cart_fits(&nes.board), "a latch that cannot be");
-				nes.board.reg[6] &= 1, nes.board.reg[7] &= 1;
+			if (!cart_fits(&nes.board)) {
+				nes.board.now = old.now, nes.board.count = old.count, nes.board.latch = old.latch;
+				memcpy(nes.board.when, old.when, sizeof old.when);
+				if (k[0] == 64 || k[0] == 158)
+					nes.board.reg[TENGEN_CLOCKS] = old.reg[TENGEN_CLOCKS];
+				if (k[0] == 9 || k[0] == 10)
+					nes.board.reg[6] = old.reg[6], nes.board.reg[7] = old.reg[7];
 			}
 			CHECK(cart_fits(&nes.board), "this fits");
 			cart_maps();
@@ -1506,6 +1508,31 @@ static void test_states(void)
 			CHECK(cart_fits(&nes.board), "behind it, too");
 		}
 	}
+}
+
+/* states with which the fast picture chip would go wrong */
+static void test_bad_states(void)
+{
+	board_t good;
+
+	make2(4, 0, 128, 128, 0, 0, 0);
+	start();
+	good = nes.board;
+	CHECK(cart_fits(&good), "MMC3");
+	nes.board.latch = -1; CHECK(!cart_fits(&nes.board), "a latch below 0");
+	nes.board = good; nes.board.count = 256; CHECK(!cart_fits(&nes.board), "9 bits count");
+	nes.board = good; nes.board.when[0] = 5; CHECK(!cart_fits(&nes.board), "A12 went down in the time to come");
+	make2(64, 0, 128, 128, 0, 0, 0);
+	start();
+	good = nes.board;
+	CHECK(cart_fits(&good), "Tengen");
+	nes.board.reg[TENGEN_CLOCKS] ^= 1; CHECK(!cart_fits(&nes.board), "clocks count, or not?");
+	make2(9, 0, 128, 128, 0, 0, 0);
+	start();
+	good = nes.board;
+	CHECK(cart_fits(&good), "MMC2");
+	nes.board.reg[6] = 2; CHECK(!cart_fits(&nes.board), "the first latch is 2");
+	nes.board = good; nes.board.reg[7] = 2; CHECK(!cart_fits(&nes.board), "the second latch is 2");
 }
 
 int main(void)
@@ -1529,6 +1556,7 @@ int main(void)
 	test_mmc5_rest();
 	test_chance();
 	test_states();
+	test_bad_states();
 	cart_unload();
 	cart_unload();
 	printf("cart: %u checks, %u wrong\n", checks, wrong);

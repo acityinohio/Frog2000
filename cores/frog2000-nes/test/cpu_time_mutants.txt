@@ -15,6 +15,7 @@ try a-late-nmi-is-lost cpu_mips.h '/^static void settle/,/^}/s/nes.cpu.nmi_late 
 try a-late-nmi-is-lost-before-a-rare-one cpu_mips.h '/^static void cpu_c/,/^}/s/nes.cpu.nmi_late = nmi_e < nes.clk;/;/'
 try 2000-changes-no-plan cpu_mips.h '/^static void touched/,/^}/{/case 0:/,/break;/s/plan_ppu(c);/;/}'
 try 2001-does-not-tell-the-board cpu_mips.h '/^static void touched/,/^}/{/case 1:/,/return;/s/plan_cart(c);/;/}'
+try 2003-does-not-tell-the-board cpu_mips.h '/^static void touched/,/^}/{/case 3:/,/return;/s/if (!write)/if (1)/;}'
 try 4015-changes-no-plan cpu_mips.h 's/r == 0x15 || (write/(write/'
 try 4017-changes-no-plan cpu_mips.h 's/r == 0x10 || r == 0x17/r == 0x10/'
 try 4010-changes-no-plan cpu_mips.h 's/r == 0x10 || r == 0x17/r == 0x17/'

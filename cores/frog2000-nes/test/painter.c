@@ -154,7 +154,7 @@ static struct {						/* how often, in percent, and how much */
 	unsigned scroll, down, far, jump, other_regions, split, map, maps_all, tile, tiles_many, colour, bank, sprite;
 	unsigned sprites_all, sprites_n, tall, behind, cells, drawn, off, parts, calls, rest, blind, again, mask, still;
 	unsigned only_sprites, function, edge, pieces, tile_kinds, crowd, riot, again_v, none, leave, swap, answer, pairs;
-	unsigned turn, back, shake, one_go, rim, small;
+	unsigned turn, back, shake, one_go, rim, small, calm, even;
 } f;
 typedef struct {
 	unsigned end, x, y;				/* y: 0-511, the lower map from 256 on */
@@ -171,7 +171,11 @@ static region_t regions[REGIONS];
 static unsigned regions_n;
 static unsigned long n_pictures, n_blind, n_calls, n_runs, n_cells, n_drawn, n_parts, n_loaded, n_dots, n_thrifty;
 
-static const uint8_t *chr_at(unsigned k) { return k < ROM / 1024 ? rom + 1024 * k : ram + 1024 * (k - ROM / 1024); }
+static const uint8_t *large[8];			/* NULL, or where the first banks are */
+static const uint8_t *chr_at(unsigned k)
+{
+	return k < 8 && large[k] ? large[k] : k < ROM / 1024 ? rom + 1024 * k : ram + 1024 * (k - ROM / 1024);
+}
 /* maps: in vram, in memory for patterns, in ROM */
 static uint8_t *map_at(unsigned k)
 {
@@ -677,21 +681,25 @@ static bool picture(void)
 			}
 			if (r->kind != RUN_DRAWN && ((g->parts && (!f.small || line == first)) || chance(f.parts))) {	/* a line in several parts */
 				bool plain = r->kind == RUN_COLOUR, odd = chance(20);	/* plain: of one colour, if not odd */
+				bool calm = chance(f.calm);		/* only the scroll is another one, as games do it */
 				unsigned from = 0;
 
 				while (from < 256) {
 					unsigned to = chance(40) ? 256 : from + 1 + below(256 - from);
 
+					if (calm && to - from == 256)
+						to = 128;
 					r = &lines_runs[lines_n];
 					memset(r, 0, sizeof(*r));
-					r->kind = (uint8_t)(chance(70) ? g->kind : chance(plain ? 0 : 50) ? RUN_COLOUR : RUN_DRAWN);
+					r->kind = (uint8_t)(chance(calm ? 100 : 70) ? g->kind :
+						chance(plain ? 0 : 50) ? RUN_COLOUR : RUN_DRAWN);
 					r->from = (uint8_t)from;
 					r->to = (uint8_t)(256 - to);
 					r->first = (uint8_t)line;
 					r->end = (uint8_t)(line + 1);
 					r->v = (uint16_t)v;
 					r->fine = (uint8_t)(chance(50) ? fine : below(8));
-					r->mask = (uint8_t)(chance(50) || plain ? g->mask : rnd());
+					r->mask = (uint8_t)(chance(calm ? 100 : 50) || plain ? g->mask : rnd());
 					r->ctrl = (uint8_t)g->ctrl;
 					r->banks = (uint8_t)note_banks(g->chr, g->map);
 					r->colours = (uint8_t)note_colours(g->pal);
@@ -706,7 +714,8 @@ static bool picture(void)
 					if (r->kind == RUN_DRAWN)
 						for (unsigned x = from; x < to; x++)
 							nes_picture[line][x] = plain && !(odd && chance(5)) ?
-								plain_rgb(g->backdrop, g->mask) : nes_rgb[rnd() & 511];
+								plain_rgb(g->backdrop, g->mask) : !odd ? plain_rgb(g->pal[0], g->mask) :
+								nes_rgb[rnd() & 511];
 					lines_n++;
 					from = to;
 					if (from < 256 && chance(rest))	/* the rest comes with the next call */
@@ -804,6 +813,7 @@ static void new_film(void)
 	f.function = chance(15) ? 1 + below(100) : 0, f.tile_kinds = 1 + below(12);
 	f.back = chance(30) ? 60 : 0, f.shake = chance(25) ? below(101) : 0, f.one_go = often(100);
 	f.rim = chance(20) ? often(100) : 0;
+	f.calm = often(100), f.even = chance(40) ? often(100) : 0;
 	if (chance(5)) {				/* more colours and banks than the painter has numbers */
 		f.riot = 10 + below(91), f.pieces = 30 + below(71), f.calls = chance(50) ? 0 : below(60);
 		f.tile = below(101);
@@ -857,8 +867,19 @@ static void new_memory(bool game)
 	}
 	for (unsigned i = 0; i < RAM; i += 16)
 		a_tile(ram + i);
+	for (unsigned k = 0; f.even && k < (game ? ROM + RAM : RAM) / 1024; k++) {	/* four tiles with even rows */
+		uint8_t *t = game ? k < ROM / 1024 ? rom + 1024 * k : ram + 1024 * k - ROM : ram + 1024 * k;
+
+		for (unsigned i = 0; i < 64; i++)
+			t[i] = i < 16 ? 0 : i < 32 ? i > 23 ? 0 : 0xff : i < 48 ? 0xff : chance(50) ? 0 : 0xff;
+	}
 	for (unsigned i = 0, same = chance(50) ? 90 : 0, t = below(256); i < sizeof(nes.vram); i++)
 		nes.vram[i] = (uint8_t)(chance(same) ? t : rnd());
+	for (unsigned i = 0; i < 4 * 30; i++)			/* and rows in the maps that have only one of them */
+		if (chance(f.even)) {
+			memset(nes.vram + i / 30 * 1024 + i % 30 * 32, chance(50) ? 0 : (int)(below(4) << 6 | below(4)), 32);
+			memset(nes.vram + i / 30 * 1024 + 0x3c0 + i % 30 / 4 * 8, chance(70) ? 0x55 : (int)rnd(), 8);
+		}
 	for (unsigned i = 0; i < 64; i++)
 		new_sprite(i);
 }
@@ -1064,6 +1085,56 @@ static bool thrifty(void)
 	regions_n = 1;
 	regions[0].end = 240;
 	good &= picture();
+	/* one line in parts, of tiles without a dot */
+	for (unsigned i = 0; i < ROM; i += 1024)
+		memset(rom + i, 0, 16);
+	memset(nes.vram, 0, 960);
+	memset(nes.vram + 1024, 0, 960);
+	regions[3] = regions[0];
+	regions[0].end = split;
+	regions[1] = regions[2] = regions[0];
+	regions[1].end = split + 1;
+	step_y(&regions[1], (int)split);
+	regions[1].parts = true;
+	regions[2].end = 240;
+	step_y(&regions[2], (int)split + 1);
+	regions_n = 3;
+	f.calm = 100;
+	cart.tiles_made = 0;
+	painter_loaded();
+	good &= picture() && picture();
+	good &= at_most(0, "a line in parts that are the same");
+	nes.ppu.oam[0] = (uint8_t)(split - 3), nes.ppu.oam[3] = (uint8_t)below(248);
+	good &= at_most(6 * 64, "a sprite comes over it");
+	nes.ppu.oam[0] = 255;
+	/* and of tiles that are full of dots */
+	for (unsigned i = 0; i < 6; i++) {
+		static const uint8_t masks[] = { 0x1e, 0x1e, 0x1c, 0x16 }, palettes[] = { 0, 0x50, 0x05, 0x55 };
+		unsigned mask = masks[below(4)];
+
+		for (unsigned k = 0; k < ROM; k += 1024)
+			memset(rom + k, k >> 10 & 1 ? 0 : 255, 8), memset(rom + k + 8, i & 1 ? 255 : 0, 8);
+		for (unsigned k = 0; k < 4; k++)
+			memset(nes.vram + 1024 * (k >> 1) + 0x3c0 + 32 * (k & 1), palettes[below(4)], 32);
+		for (unsigned k = 0; k < 3; k++)
+			regions[k].mask = mask;
+		lines_maps_written = 1;
+		cart.tiles_made = 0;
+		painter_loaded();
+		good &= picture() && picture();
+	}
+	/* one region without tiles and sprites, and then it gets another colour */
+	regions[2].mask = 2;
+	regions[1] = regions[2];
+	regions[0].mask = 0x1e;
+	for (unsigned i = 0; i < 4; i++) {
+		if (i > 1)
+			regions[1].pal[0] = regions[1].pal[16] ^= 1, regions[2] = regions[1];
+		good &= picture();
+	}
+	regions_n = 1;
+	regions[0] = regions[3];
+	f.calm = 0;
 	P.line0 = NULL;					/* in the middle again */
 	painter_loaded();
 	good &= picture() && picture();
@@ -1153,9 +1224,10 @@ static bool other_answers(void)
 	regions[0].end = 240;
 	regions[0].function = 1;
 	regions[0].mask = 0x1e;
-	for (unsigned i = 0; i < 6; i++) {
+	for (unsigned i = 0; i < 9; i++) {
 		good &= picture();
 		answer = 10 + (i & 2);
+		regions[0].parts = i > 5;
 	}
 	if (!good)
 		puts("the board says something else, and it is taken for the same picture");
@@ -1193,7 +1265,7 @@ static bool one_part(void)
 }
 static bool comes_back(void)
 {
-	static uint8_t rom_was[0x2000];
+	enum { most = 0x400000 };
 	region_t *up = &regions[0], *low = &regions[1], was;
 	bool good = true;
 
@@ -1283,7 +1355,6 @@ static bool comes_back(void)
 		up->x += 64;
 		good &= picture();
 	}
-	memcpy(rom_was, rom, sizeof(rom_was));
 	a_game(0x2000, 0);
 	for (unsigned i = 0; i < 8; i++)
 		up->chr[i] = up->sprite_chr[i] = (uint8_t)i;
@@ -1295,6 +1366,34 @@ static bool comes_back(void)
 	}
 	if (!good)
 		puts("a small game behind a large one");
+
+	/* as much memory for patterns as the head of a file can ask for; its last tiles are in use */
+	a_game(0, 0);
+	cart.chr = NULL;
+	cart.chr_ram = calloc(1, most);
+	cart.chr_ram_size = most;
+	cart.tiles = malloc(most / 16 * 17);
+	if (!cart.chr_ram || !cart.tiles)
+		exit(2);
+	painter_loaded();
+	for (unsigned i = 0; i < 8; i++)
+		large[i] = cart.chr_ram + most - 0x2000 + 1024 * i;
+	regions[0].ctrl = regions[0].sprite_ctrl = 0;
+	for (unsigned i = 0; i < 20; i++) {
+		unsigned at = most - 1 - below(0x1000);
+
+		up->kind = i < 10 ? RUN_TILES : RUN_CELLS;
+		cart.chr_ram[at] = (uint8_t)rnd();
+		tiles_changed(cart.chr_ram + at);
+		good &= picture();
+	}
+	for (unsigned i = 0; i < 8; i++)
+		large[i] = NULL;
+	free(cart.chr_ram);
+	free(cart.tiles);
+	a_game(ROM, RAM);
+	if (!good)
+		puts("a game with very much memory for patterns");
 	return good;
 }
 

@@ -303,6 +303,8 @@ static void sprites_move_the_interrupt(void)
 	poke(0xc001, board == 64 ? m(2) : 0);
 	poke(0xe001, 0);
 	C(0x58, 0xa9, PICK(((uint8_t[]){ 2, 2, 0x81, 0xa2, 0xe3, 0xe1 })), 0x8d, 0x14, 0x40);
+	if (m(2))
+		poke(0x2003, m(256));				/* then eight bytes of them are others when rendering begins */
 	delay(1000 + m(26000));
 	mix();
 }

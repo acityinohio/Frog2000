@@ -157,8 +157,9 @@ static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 			if (!write && c + 3 >= nmi_e)
 				plan_ppu(c);
 			return;
-		case 3:
-			return;
+		case 3:					/* sprites that are spoilt when rendering begins have other patterns */
+			if (!write)
+				return;
 		}
 		if (cart.watch)
 			plan_cart(c);
