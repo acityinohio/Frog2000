@@ -1123,6 +1123,14 @@ static bool thrifty(void)
 		painter_loaded();
 		good &= picture() && picture();
 	}
+	/* and of tiles in RAM, which get dots before the next picture and lose them again */
+	for (unsigned k = 0; k < 3; k++)
+		memset(regions[k].chr, ROM / 1024, 8), regions[k].mask = 0x1e;
+	for (unsigned i = 0; i < 6; i++) {
+		for (unsigned k = 0; k < 16; k++)
+			write_tile(k, i & 1 ? (uint8_t)(1 + below(254)) : 0);
+		good &= picture() && picture();
+	}
 	/* one region without tiles and sprites, and then it gets another colour */
 	regions[2].mask = 2;
 	regions[1] = regions[2];

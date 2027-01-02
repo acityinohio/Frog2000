@@ -1529,21 +1529,23 @@ static APART unsigned colour_of_part(const run_t *r)
 		return pal[0];
 	for (; k <= end; k++) {
 		unsigned v = (r->v & 31) + k, t, now = pal[0];
-		const uint8_t *map = b->map[(r->v >> 10 & 3) ^ (v >> 5 & 1)];
+		const uint8_t *map = b->map[(r->v >> 10 & 3) ^ (v >> 5 & 1)], *p;
 
 		v &= 31;
 		t = map[y << 5 | v];
 		if (t != was) {				/* mostly it is the same one again */
 			was = t;
-			w = ((const half_t *)tiles_of(b->chr[(r->ctrl >> 2 & 4) | t >> 6] + (t & 63) * 16))[r->v >> 12];
-			if (w != (w & 3) * 0x5555)
+			/* as it is in the cartridge: tiles that have changed are not made anew yet */
+			p = b->chr[(r->ctrl >> 2 & 4) | t >> 6] + (t & 63) * 16 + (r->v >> 12);
+			w = p[0] | (uint32_t)p[8] << 8;
+			if ((w & 0xfefe) >> 1 != (w & 0x7f7f))
 				return NO_COLOUR;
-			w &= 3;
+			w = (w & 1) | (w >> 7 & 2);
 		}
 		if (w) {
-			unsigned p = map[0x3c0 | (y & 0x1c) << 1 | v >> 2] >> ((y & 2) << 1 | (v & 2)) & 3;
+			unsigned palette = map[0x3c0 | (y & 0x1c) << 1 | v >> 2] >> ((y & 2) << 1 | (v & 2)) & 3;
 
-			now = pal[4 * p + w] | HIDES;
+			now = pal[4 * palette + w] | HIDES;
 		}
 		if (c == NO_COLOUR)
 			c = now;
