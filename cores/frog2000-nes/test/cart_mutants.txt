@@ -69,3 +69,7 @@ try mmc5-fill-mode-over-extended-colours cart.c 's/kind_of == LOOK_ATTR \&\& (R\
 try rebase-forgets-the-counter cart.c 's/^\tnes.board.now = earlier(nes.board.now, clocks);/\t;/'
 try long-ago-runs-away cart.c 's/when - clocks < LONG_AGO ? LONG_AGO : when - clocks/when - clocks/'
 try sound-always-rests cart.c 's/kind->sound_rests \&\& kind->sound_rests()/kind->sound_rests/'
+try a-state-with-a-latch-below-0-fits cart.c '/^bool cart_fits/,/^}/s/(b->count | b->latch) & ~255/b->count \& ~255/'
+try a-state-with-two-clocks-of-a-tengen-board-fits cart.c '/^bool cart_fits/,/^}/s/^\t\tgood = good && (b->when\[2\].*/;/'
+try a-state-with-a-third-place-of-a-latch-fits cart.c '/^bool cart_fits/,/^}/s/^\t\tgood = good && b->reg\[6\].*/;/'
+try a-state-in-which-a12-went-down-later-fits cart.c '/^bool cart_fits/,/^}/s/b->when\[0\] <= 0 ||/1 ||/'

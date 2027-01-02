@@ -1250,6 +1250,8 @@ static void test_random(void)
 						state[k] = (uint8_t)chance(256);
 					nes.board.count = (int32_t)chance(0x2000000) - 0x1000000 + 1;
 					nes.board.latch = (int32_t)chance(0x2000000) - 0x1000000 + 1;
+					if (cart.steps)				/* 8 bits that count lines */
+						nes.board.count &= 255, nes.board.latch &= 255;
 					nes.board.now = now - (int32_t)chance(1000);
 					for (unsigned k = 0; k < 4; k++)
 						nes.board.when[k] = chance(2) ? NEVER :
