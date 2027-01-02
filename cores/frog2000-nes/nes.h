@@ -344,6 +344,7 @@ void apu_dmc_byte(uint8_t v, int32_t clock);	/* here it is; clock: of the access
 int32_t apu_irq_at(void);			/* for a fast version, behind apu_to(): the clock in which seq_irq becomes active if
 						 * nobody writes, or NEVER.  dmc_irq becomes so only in apu_dmc_byte() */
 int32_t apu_dma_at(void);			/* the same: the clock in which dmc_when will be, for the next byte, or NEVER */
+static inline bool apu_dmc_soon(const uint8_t *from, int32_t clock) { (void)from, (void)clock; return false; }	/* below */
 #else
 /* Asked very often, and mostly nothing is to be done: so the answers lie ready.  next: up to this clock nothing happens
  * that the program could notice.  irq: apu_irq_at().  dma: apu_dma_at() while dmc_want is 0 */
