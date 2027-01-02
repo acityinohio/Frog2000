@@ -3,7 +3,7 @@
 # painter_mutants.txt: small mistakes in a copy of ../painter.c or ../painter_mips.S.  test/painter.sh has to find each of them: it must
 # return 1 with it.  One a line, try NAME FILE SED-COMMAND (test/mutants.sh).  A command that changes nothing is a fault of the list.
 #
-# One run without a mistake takes about 30 seconds of one processor: LIMIT=300 JOBS=2 sh test/mutants.sh painter
+# One run without a mistake takes about a minute of one processor: LIMIT=300 JOBS=2 sh test/mutants.sh painter
 
 # strips: what is there already
 try strips-of-an-old-window painter.c 's/fresh = s->picture < R.valid || /fresh = /'
