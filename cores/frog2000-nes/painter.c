@@ -151,6 +151,7 @@ static struct {
 	uint32_t set;			/* the last one that was used */
 	uint32_t listed, list_of;		/* find_sprites(): how many, and with which call of painter_draw() */
 	uint32_t tall_until, mixed_until;	/* pictures: there may be sprites of 16 lines, of more than one set */
+	uint8_t dotted[4];		/* lines in parts that were not of one colour: nobody asks for some pictures */
 	uint32_t epoch;
 	uint32_t changed_from, changed_to;	/* words of changed[] */
 	uint32_t redo[9];		/* lines whose sprites have changed since they were drawn */
@@ -166,7 +167,8 @@ static uint32_t epochs[EPOCHS][16];
  * nothing */
 typedef struct {
 	run_t run;
-	const look_t *look;			/* NULL: one colour */
+	const look_t *look;			/* NULL: no background, */
+	uint32_t rgb;				/* but this colour of the screen */
 	const bank_t *bank;
 	const set_t *set;			/* NULL: no sprites */
 } last_t;
@@ -281,6 +283,7 @@ void painter_loaded(void)
 	last_n = 0;
 	P.next_line = 255;
 	P.looks_n = P.banks_n = P.set = P.sets_n = 0;
+	memset(P.dotted, 0, sizeof(P.dotted));
 	memset(kept, 0, sizeof(kept));
 	memset(looks, 0, sizeof(looks));
 	memset(memos, 0, sizeof(memos));
@@ -976,12 +979,24 @@ static inline uint32_t uses_of(const half_t *tile) { return *(const uint8_t *)(j
 static APART bool hides(const strip_t *s, unsigned x)
 {
 	const half_t *tile[2];
-	unsigned palette[2];
+	unsigned palette[2], fine, at, place, a, b;
+	const uintptr_t *to;
 
 	if (KIND(s) == K_PLAIN)
 		return false;
-	behind(s, x, tile, palette);
-	return (uses_of(tile[0]) | uses_of(tile[1])) & 14;
+	if (RARE(KIND(s) == K_CELLS)) {
+		behind(s, x, tile, palette);
+		return (uses_of(tile[0]) | uses_of(tile[1])) & 14;
+	}
+	/* most of the time nothing else is needed: the same in short */
+	fine = (P.shift - SHIFT(s)) & 7;
+	at = x + fine;
+	place = COLUMN(s) - (P.shift < fine) + (at >> 3);
+	to = banks[s->how >> 16 & 255].tiles;
+	a = b = s->tiles[place & 63];
+	if (at & 7 && at >> 3 < 32)
+		b = s->tiles[(place + 1) & 63];
+	return (uses_of((const half_t *)(to[a >> 6] + 16 * a)) | uses_of((const half_t *)(to[b >> 6] + 16 * b))) & 14;
 }
 /* Eight rows of a sprite that lies behind the background: it is seen where the background has dots of value 0.  Where
  * the background has others, they come back (under), because this sprite hides those that come after it and are drawn
@@ -1076,8 +1091,8 @@ static void sprites_of(set_t *set)
 	n = P.listed;
 	while (n--) {
 		const uint8_t *o = nes.ppu.oam + 4 * list[n].i;
-		unsigned y = o[0] + 1u, x = o[3], tile = o[1], way = o[2], table = set->mode >> 1 & 4, a, b;
-		uint32_t rows = list[n].rows & lines_get(set->lines, y), keep = 0xffff, r = rows, under = 0;
+		unsigned y = o[0] + 1u, x = o[3], tile = o[1], way = o[2], table = set->mode >> 1 & 4, a, column;
+		uint32_t rows = list[n].rows & lines_get(set->lines, y), keep = 0xffff, r = rows, under = 0, two;
 		bool hidden = false;			/* some of it may be behind the background */
 		const uint16_t *colours = set->colours + (way & 3) * 4;
 		const uint8_t *t;
@@ -1096,20 +1111,24 @@ static void sprites_of(set_t *set)
 			keep = way & 0x40 ? 0xffffu << 2 * (8 - x) & 0xffff : 0xffffu >> 2 * (8 - x);
 		if (RARE(x > 248))
 			keep = way & 0x40 ? 0xffffu >> 2 * (x - 248) : 0xffffu << 2 * (x - 248) & 0xffff;
-		a = (P.shift + x) >> 3;			/* groups of the screen */
-		b = (P.shift + x + 7) >> 3;
-		if (RARE(b == GROUPS))
-			b = a;
+		a = P.shift + x;
+		two = (a & 7 && a >> 3 < GROUPS - 1) ? 3 : 1;	/* groups of the screen */
+		column = (a >> 3) + P.column0;
 		do {
 			strip_t *s = &strips[strip_of[y + (unsigned)__builtin_ctz(r)]];
-			unsigned i = (a + COLUMN(s)) & 63, j = (b + COLUMN(s)) & 63;
+			unsigned i = (column + s->shape) & 63;
+			uint32_t *over = &s->over.half[i >> 5], is = *over, m = two << (i & 31);
 
 			if (way & 0x20) {
 				hidden |= hides(s, x);
-				under |= (s->over.half[i >> 5] >> (i & 31) | s->over.half[j >> 5] >> (j & 31)) & 1;
+				under |= is & m;
 			}
-			s->over.half[i >> 5] |= 1u << (i & 31);
-			s->over.half[j >> 5] |= 1u << (j & 31);
+			*over = is | m;
+			if (RARE(i == 31 || i == 63) && two == 3) {	/* the other one is in the other half */
+				over = &s->over.half[~i >> 5 & 1];
+				under |= *over & 1;
+				*over |= 1;
+			}
 			r &= ~0u << (BOTTOM(s) - y);
 		} while (r);
 		if (tall && way & 0x80)
@@ -1278,7 +1297,7 @@ static inline unsigned y_of(const run_t *r) { return (r->v >> 2 & 0xf8) + (r->v 
 
 /* Another picture.  Most lines go the same way from picture to picture: the window goes with them.  kept[] is still the
  * last one */
-static void follow(void)
+static APART void follow(void)
 {
 	struct { int dx, dy, lines; } way[4], *best = way, *end = way, *w;
 	unsigned old = 0, most = 0, fine = P.shift;
@@ -1493,30 +1512,94 @@ static inline bool goes_on(const run_t *a, const run_t *b)
 		(a->colours == b->colours ||
 			same(&lines_colours[a->colours], &lines_colours[b->colours], sizeof(colours_t) / 4)));
 }
-/* r is the first part of a line.  Has the line one colour all over?  Then the last part becomes the whole line, and is
- * the answer; else it is r.  A program that fills the maps while the picture is off makes many such lines: lines.c
- * draws the dots where it writes */
+/* Is the background of this part of one colour?  Its number, and 64 more if it is not the one behind everything, for then
+ * it hides sprites.  Else NO_COLOUR */
+enum { HIDES = 64, NO_COLOUR = 255 };
+static APART unsigned colour_of_part(const run_t *r)
+{
+	const uint8_t *pal = lines_colours[r->colours].pal;
+	const banks_t *b = &lines_banks[r->banks];
+	unsigned k = (r->from + r->fine) >> 3, end = (255u - r->to + r->fine) >> 3, y = r->v >> 5 & 31, c = NO_COLOUR;
+	uint32_t was = 256, w = 0;
+
+	if (r->kind == RUN_COLOUR)
+		return r->backdrop;
+	if (!(r->mask & 8))
+		return pal[0];
+	for (; k <= end; k++) {
+		unsigned v = (r->v & 31) + k, t, now = pal[0];
+		const uint8_t *map = b->map[(r->v >> 10 & 3) ^ (v >> 5 & 1)];
+
+		v &= 31;
+		t = map[y << 5 | v];
+		if (t != was) {				/* mostly it is the same one again */
+			was = t;
+			w = ((const half_t *)tiles_of(b->chr[(r->ctrl >> 2 & 4) | t >> 6] + (t & 63) * 16))[r->v >> 12];
+			if (w != (w & 3) * 0x5555)
+				return NO_COLOUR;
+			w &= 3;
+		}
+		if (w) {
+			unsigned p = map[0x3c0 | (y & 0x1c) << 1 | v >> 2] >> ((y & 2) << 1 | (v & 2)) & 3;
+
+			now = pal[4 * p + w] | HIDES;
+		}
+		if (c == NO_COLOUR)
+			c = now;
+		else if (c != now)
+			return NO_COLOUR;
+	}
+	return c & HIDES && !(r->mask & 2) && r->from < 8 ? NO_COLOUR : c;	/* the first dots do not show it */
+}
+/* r is the first part of a line.  Has the line one colour all over, but for sprites?  Then the last part becomes the
+ * whole line, without a background, and is the answer; else it is r.  Most lines in parts are so: games split the
+ * picture where nobody can see it, and a program that fills the maps while the picture is off makes many of them
+ * (lines.c draws the dots where it writes) */
 static APART run_t *one_colour(run_t *r, const run_t *stop)
 {
-	const run_t *c = r->kind == RUN_COLOUR ? r : r + 1;
+	const run_t *c = r->kind == RUN_DRAWN ? r + 1 : r;
+	bool tiles = false, others = false;		/* others: sprites are not the same in all parts, or hidden */
+	unsigned colour;
 	uint16_t rgb;
+	run_t line;
 
-	if (c == stop || c->kind != RUN_COLOUR)
+	if (c == stop || c->kind >= RUN_DRAWN || c->kind == RUN_CELLS || (colour = colour_of_part(c)) == NO_COLOUR)
 		return r;
-	rgb = rgb_of(c->backdrop, c->mask);
+	rgb = rgb_of(colour & 63, c->mask);
+	line = *c;
+	line.backdrop = colour & 63;
+	line.v = line.fine = line.ctrl = line.from = line.to = 0;
+	line.mask &= ~0x0a;
 	for (run_t *p = r; p < stop; p++) {			/* the last part has 0 in `to' */
 		if (p->kind == RUN_DRAWN) {
 			for (unsigned x = p->from; x < 256u - p->to; x++)
 				if (nes_picture[p->first][x] != rgb)
 					return r;
-		} else if (p->kind != RUN_COLOUR || rgb_of(p->backdrop, p->mask) != rgb) {
-			return r;
+			others = true;
+		} else {
+			if (p != c)
+				colour = p->kind == RUN_CELLS ? NO_COLOUR : colour_of_part(p);
+			if (colour == NO_COLOUR || rgb_of(colour & 63, p->mask) != rgb)
+				return r;
+			tiles |= p->kind == RUN_TILES;
+			others |= colour & HIDES || p->kind != c->kind || (p->mask ^ c->mask) & 0xf5 ||
+				p->sprite_ctrl != c->sprite_ctrl || p->sprites != c->sprites ||
+				p->sprite_banks != c->sprite_banks || p->colours != c->colours ||
+				p->sprite_pattern != c->sprite_pattern;
 		}
-		if (!p->to) {
-			*p = *c;
-			p->from = p->to = 0;
-			return p;
+		if (p->to)
+			continue;
+		if (tiles && others) {				/* this line must have none */
+			for (const uint8_t *o = nes.ppu.oam; o < nes.ppu.oam + 256; o += 4)
+				if (p->first - 1u - o[0] < 16)
+					return r;
+			line.kind = RUN_COLOUR;
+			line.mask &= 0xe1;
+			line.sprites = line.sprite_ctrl = 0;
+			line.sprite_pattern = NULL;
 		}
+		*p = line;
+		return p;
 	}
 	return r;
 }
@@ -1541,8 +1624,12 @@ static inline void tidy(void)
 		}
 		if (r->end > SHOWN_END)
 			r->end = SHOWN_END;
-		if (RARE(r->to) && !r->from)
-			r = one_colour(r, stop);
+		if (RARE(r->to) && !r->from && (P.dotted[r->first & 3] != r->first || !(P.call & 15))) {
+			run_t *one = one_colour(r, stop);
+
+			P.dotted[r->first & 3] = one == r ? r->first : 0;
+			r = one;
+		}
 		if (b >= lines_runs && b->end == r->first && goes_on(b, r)) {
 			b->end = r->end;
 			continue;
@@ -1571,6 +1658,8 @@ static inline bool same_picture(void)
 			continue;
 		if (l == stop || l->run.first != r->first || l->run.end != r->end || l->run.v != r->v ||
 				!same_registers(&l->run, r))
+			return false;
+		if (!l->look && r->kind == RUN_TILES && rgb_of(pal[0] & 63, r->mask) != l->rgb)
 			return false;
 		if (l->look && !(same(l->look->key, pal, 4) &&
 				same(l->bank->raw, b->chr + (r->ctrl >> 2 & 4), sizeof(l->bank->raw) / 4) &&
@@ -1643,11 +1732,11 @@ static inline void note_picture(void)
 	for (const run_t *r = lines_runs; r < lines_runs + lines_n; r++) {
 		if (RARE(alone(r)))
 			continue;
-		if (r->kind == RUN_CELLS || r->sprite_pattern || l == last + sizeof(last) / sizeof(*last) ||
-				(r->kind == RUN_TILES && !(r->mask & 8)))
+		if (r->kind == RUN_CELLS || r->sprite_pattern || l == last + sizeof(last) / sizeof(*last))
 			return;
 		l->run = *r;
-		l->look = r->kind == RUN_TILES ? &looks[(k->how >> 24) % LOOKS] : NULL;
+		l->look = r->kind == RUN_TILES && r->mask & 8 ? &looks[(k->how >> 24) % LOOKS] : NULL;
+		l->rgb = k->how;
 		l->bank = &banks[k->how >> 16 & 255];
 		l->set = k->set ? &sets[k->set % SETS] : NULL;
 		/* a run below may have taken the place of its colours or sprites */
