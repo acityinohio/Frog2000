@@ -41,6 +41,7 @@
 	void n##ppu_sprites(const uint8_t *, int32_t); \
 	uint8_t n##ppu_read(unsigned, int32_t); \
 	bool n##ppu_nmi(int32_t), n##ppu_fits(const ppu_t *); \
+	unsigned n##ppu_address(int32_t); \
 	int32_t n##ppu_nmi_at(int32_t), n##ppu_over_at(void), n##ppu_irq_at(void), n##ppu_flags_at(int32_t);
 SIDE(ref_)
 extern uint16_t ref_nes_picture[240][256];
@@ -55,6 +56,7 @@ uint16_t nes_rgb[512];
 static bool fast;					/* lines.c has its turn */
 /* what cart.c and boards.c call */
 void side_to(int32_t clock), side_maps(int32_t clock), side_store(uint8_t *at, uint8_t v);
+unsigned side_address(int32_t clock);
 void side_to(int32_t clock)
 {
 	if (fast)
@@ -62,6 +64,7 @@ void side_to(int32_t clock)
 	else
 		ref_ppu_to(clock);
 }
+unsigned side_address(int32_t clock) { return fast ? ppu_address(clock) : ref_ppu_address(clock); }
 void side_maps(int32_t clock)
 {
 	if (fast)
@@ -173,6 +176,8 @@ static void cartridge(void)
 		file[11] = 7;
 	if (mapper == 30)
 		file[11] = 9;
+	if (mapper == 1)
+		file[10] = (uint8_t)(any(2) * 7);			/* memory that A12 can switch: cart.torn */
 	file[12] = (uint8_t)region;
 	memset(file + 16, 0xff, 0x20000);				/* so that the program never pulls a bit to 0 */
 	for (unsigned i = 16 + 0x20000; i < size; i += 16)
@@ -425,6 +430,19 @@ static void board_does(void)
 			board_write((uint16_t)a, (uint8_t)(v >> i & 1));
 			clk += 3;
 		}
+		if (cart.torn)						/* then it asks for the address of the chip */
+			for (unsigned i = any(4); i; i--) {
+				uint16_t a = (uint16_t)(0x6000 + any(0xa000));
+
+				if (one_in(4)) {
+					board_write(a, (uint8_t)any(256));
+				} else {
+					ref_ppu_to(clk);
+					put(BOARD_READ, a, 0, clk)->answer = cart_read(a, clk);
+					clk++;
+				}
+				clk += (int32_t)any(one_in(4) ? 200 : 8);
+			}
 		break;
 	case 5:
 		if (one_in(3)) {
