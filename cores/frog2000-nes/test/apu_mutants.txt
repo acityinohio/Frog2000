@@ -63,4 +63,6 @@ try loud apu.c 's/LOUD = 462/LOUD = 470/'
 # power, reset, time
 try power-knock apu.c 's/a->filter\[1\] = 2 \* v << 14;/;/'
 try reset-triangle apu.c 's/^\ta->step\[TRIANGLE\] = 0;/\t;/'				# 16.1
+try fits-without-chip apu.c 's/ \&\& (cart.sound || !a->sum\[SUM_CARTRIDGE\])//'
+try fits-silent apu.c 's/ \&\& a->dmc_silent < 2//'
 try rebase-until apu.c 's/a->dmc_until = later(a->dmc_until - clocks, 0);/;/'

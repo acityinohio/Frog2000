@@ -1088,6 +1088,8 @@ static void shift(void)				/* times count from the beginning of the window under
 	h.stepped = FAR;
 }
 
+static int32_t nearer(int32_t t, int32_t off) { return (uint32_t)t >> 28 ? t : t - off; }	/* not NEVER, and not -1 */
+
 /* All that is in the list, and the sound up to this clock; then all times count from the clock off on.  Gives era */
 static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 {
@@ -1125,13 +1127,10 @@ static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 	if (nes_sounds > SOUND_MOST)			/* nobody took them: what does not fit any more is lost */
 		nes_sounds = SOUND_MOST;
 	rebase(off);
-	apu_soon.next -= off;
-	if (h.e.clear != NEVER)
-		h.e.clear -= off;
-	if (apu_soon.irq != NEVER)
-		apu_soon.irq -= off;
-	if (apu_soon.dma != NEVER)
-		apu_soon.dma -= off;
+	apu_soon.next = nearer(apu_soon.next, off);
+	h.e.clear = nearer(h.e.clear, off);
+	apu_soon.irq = nearer(apu_soon.irq, off);
+	apu_soon.dma = nearer(apu_soon.dma, off);
 	h.e.bit -= off;
 	h.e.take -= off;
 	h.list = h.e.end = h.e.list;
@@ -1306,7 +1305,7 @@ void apu_loaded(void)
 	h.noise = a->noise;
 	h.shift = a->dmc_shift;
 	h.bits = a->dmc_bits;
-	h.silent = a->dmc_silent != 0;
+	h.silent = a->dmc_silent;
 	h.volume = a->dmc_level;
 	h.full = a->dmc_full;
 	h.buffer = a->dmc_buffer;
