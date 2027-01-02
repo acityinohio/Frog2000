@@ -810,7 +810,7 @@ static bool go_on(void)
 
 static void cpu_c(unsigned why)
 {
-	if (!why && until - (int32_t)st.cy + 6 >= dma_e && sample_soon())
+	if (!(why & 1) && until - (int32_t)st.cy + 6 >= dma_e && sample_soon())
 		return;
 	from_asm(why);
 	LOG(why == 0 ? "time" : why == 1 ? "rare" : why == 2 ? "branch" : "nz", nes.clk, nes.cpu.pc);

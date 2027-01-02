@@ -465,9 +465,62 @@ static void calculation(void)
 		}
 	mix();
 }
+/* one instruction that needs nothing but memory */
+static void plain(void)
+{
+	static const uint8_t sums[] = { 0x00, 0x20, 0x40, 0x60, 0xa0, 0xc0, 0xe0, 0x80 };
+	static const uint8_t odds[] = { 0xa4, 0xa6, 0x84, 0x86, 0xc4, 0xe4, 0x24, 0xa5, 0x85 };
+	static const uint8_t far[] = { 0xac, 0xae, 0x8c, 0x8e, 0xcc, 0xec, 0x2c, 0xbc, 0xbe };
+	static const uint8_t one[] = { 0x0a, 0x2a, 0x4a, 0x6a, 0xaa, 0xa8, 0x8a, 0x98, 0xe8, 0xc8, 0xca, 0x88, 0x18, 0x38, 0xb8, 0xea, 0xd8, 0xf8 };
+	unsigned a = 0x400 + m(0x280), c = PICK(sums);
+
+	switch (m(16)) {
+	case 0: case 1: C(c | 5, 0x10 + m(48)); break;
+	case 2: if (m(2)) C((c & 0x60) | 9, m(256)); else C(0xa2, m(16), c | 0x15, 0x10 + m(32)); break;
+	case 3: case 4: C(c | 0xd, LO(a), HI(a)); break;
+	case 5: C(c | 0x1d, LO(a), HI(a)); break;
+	case 6: C(c | 0x19, LO(a), HI(a)); break;
+	case 7: C(c | 0x11, 0x05); break;			/* 05 06 hold 04F8 */
+	case 8: a = 0xf0 + m(16); C(0xa2, LO(a), c | 1, LO(0x05 - a)); break;
+	case 9: C(PICK(odds), 0x10 + m(48)); break;
+	case 10: C(PICK(far), LO(a), HI(a)); break;
+	case 11: c = m(6), c = (c < 4 ? c : c + 2) << 5; a = m(4) ? a : 0x10 + m(48);
+		switch (m(4)) {
+		case 0: C(c | 6, 0x10 + m(48)); break;
+		case 1: C(c | 0xe, LO(a), HI(a)); break;
+		case 2: C(0xa2, m(16), c | 0x16, 0x10 + m(32)); break;
+		default: C(c | 0x1e, LO(a), HI(a));
+		}
+		break;
+	case 12: C(0x10 | m(8) << 5, m(4)); for (unsigned k = 3; k; k--) C(0xea); break;
+	case 13: C(0x20, LO(0xe000 + rts_at), HI(0xe000 + rts_at)); break;
+	case 14: if (m(2)) C(0x48, 0x68); else C(0x08, 0x28); break;
+	default: C(PICK(one));
+	}
+}
+/* a long calculation while samples play: each of their bytes stops the processor somewhere else */
+static void work(void)
+{
+	unsigned head;
+
+	poke(0x4010, 0x40 | (m(3) ? 12 + m(4) : m(16)));
+	poke(0x4012, m(256));
+	poke(0x4013, m(256));
+	poke(0x4015, 0x10 | m(16));
+	poke(0x0005, 0xf8);
+	poke(0x0006, 0x04);
+	poke(0x000f, 20 + m(230));
+	head = 0xe000 + at;
+	for (unsigned k = 3 + m(12); k; k--)
+		plain();
+	C(0xce, 0x0f, 0x00, 0xf0, 0x03, 0x4c, LO(head), HI(head));
+	mix();
+	if (m(2))
+		poke(0x4015, m(16));
+}
 static void something(bool short_one)
 {
-	switch (m(short_one ? 12 : 25)) {
+	switch (m(short_one ? 12 : 28)) {
 	case 0: case 12: touch(some_register()); break;
 	case 1: some_2000(); break;
 	case 2: some_2001(); break;
@@ -486,6 +539,7 @@ static void something(bool short_one)
 	case 20: polling(); break;
 	case 21: stack(); break;
 	case 22: in_memory(); break;
+	case 24: case 25: work(); break;
 	case 23:
 		if (board == 4 || board == 64)
 			sprites_move_the_interrupt();
