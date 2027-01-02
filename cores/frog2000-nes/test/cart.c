@@ -45,6 +45,7 @@ __attribute__((format(printf, 3, 4))) static void check(bool ok, int at, const c
 static int32_t ppu_was_at = -1, apu_was_at = -1;
 static uint8_t heard, sound_reg, sound_value, sound_line, listened[2];
 void ppu_to(int32_t clock) { ppu_was_at = clock; }
+unsigned ppu_address(int32_t clock) { ppu_to(clock); return nes.ppu.address; }
 void ppu_maps(int32_t clock) { ppu_to(clock); }
 void ppu_store(uint8_t *at, uint8_t v) { *at = v; }
 void apu_to(int32_t clock) { apu_was_at = clock; }
@@ -171,13 +172,40 @@ static void same_as_maps(const char *what, unsigned a)
 	CHECK(1, " ");
 }
 
+/* nes_map_new and nes_vrd_new say where the tables have changed */
+static void new_is_told(const uintptr_t *before, unsigned a)
+{
+	uintptr_t now[96];
+
+	copy_tables(now);
+	for (unsigned i = 0; i < 80; i++)
+		if (now[i] != before[i] && !(i < 64 ? nes_map_new >> (i >> 2 & 7) & 1 : nes_vrd_new)) {
+			CHECK(0, "write %X: entry %u has changed, and nobody was told", a, i);
+			return;
+		}
+	CHECK(1, " ");
+}
+
 static void write_at(uint16_t a, uint8_t v, int32_t clock)
 {
+	uintptr_t before[96];
+	board_t was;
+
 	cart_to(clock);
-	if (nes_wr[a >> 11])
+	if (nes_wr[a >> 11]) {
 		*(uint8_t *)(nes_wr[a >> 11] + a) = v;
-	else
-		cart_write(a, v, clock);
+		same_as_maps("write", a);
+		return;
+	}
+	copy_tables(before);
+	was = nes.board;
+	nes_map_new = nes_vrd_new = 0;
+	cart_write(a, v, clock);
+	new_is_told(before, a);
+	if (a >= cart.calm && a < cart.calm_end)
+		CHECK(was.irq == nes.board.irq && was.irq_on == nes.board.irq_on && was.count == nes.board.count && was.latch == nes.board.latch &&
+			!memcmp(was.when, nes.board.when, sizeof was.when) && (cart.mapper != 5 || !memcmp(was.reg + 19, nes.board.reg + 19, 2)),
+			"write %X changes something of the interrupt", a);
 	same_as_maps("write", a);
 }
 static void w(uint16_t a, uint8_t v) { write_at(a, v, clk); clk += 2; }
@@ -1458,7 +1486,13 @@ static void test_states(void)
 					nes.board.when[i] = old.when[i];
 				}
 			if (!cart_fits(&nes.board))
-				nes.board.now = old.now, nes.board.count = old.count, nes.board.latch = old.latch;
+				nes.board.now = old.now, nes.board.count = old.count, nes.board.latch = old.latch, nes.board.when[0] = old.when[0];
+			if (k[0] == 64 || k[0] == 158)				/* it counts clocks, and there is no next one; or the other way round */
+				nes.board.reg[TENGEN_CLOCKS] = nes.board.when[2] != NEVER;
+			if (k[0] == 9 || k[0] == 10) {				/* which of two: cart_latches_are() */
+				CHECK(!((nes.board.reg[6] | nes.board.reg[7]) & ~1) || !cart_fits(&nes.board), "a latch that cannot be");
+				nes.board.reg[6] &= 1, nes.board.reg[7] &= 1;
+			}
 			CHECK(cart_fits(&nes.board), "this fits");
 			cart_maps();
 			nothing_beside();

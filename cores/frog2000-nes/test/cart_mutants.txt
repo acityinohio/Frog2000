@@ -64,6 +64,21 @@ try mmc5-split-begins-a-tile-late cart.c 's/(tile < (split & 31))/(tile <= (spli
 try mmc5-split-goes-on-below-240 cart.c 's/R\[M5_Y\] == 239 ? 0 : R\[M5_Y\] + 1/R[M5_Y] + 1/'
 try mmc5-exram-written-outside-of-the-picture cart.c '/^static void mmc5_write/,/^}/s/^\t\t\tif (!R\[M5_IN\])/\t\t\tif (0)/'
 try mmc5-fill-mode-over-extended-colours cart.c 's/kind_of == LOOK_ATTR \&\& (R\[M5_COLOUR\] & IN_SPLIT || extra)/kind_of == LOOK_ATTR \&\& (R[M5_COLOUR] \& IN_SPLIT || (extra \&\& (R[M5_NAMES] >> (a >> 9 \& 6) \& 3) != 3))/'
+try mmc5-bank-of-16-moves-only-half cart.c '/^static void mmc5_program/,/^}/s/mmc5_reg\[R\[M5_PRG_MODE\] & 3\]\[i\] != which/i + 1 != which/'
+try mmc5-bank-at-6000-comes-with-the-next cart.c 's/^\tif (!which || which == ALL) {/\tif (which == ALL) {/'
+try mmc5-large-banks-of-patterns-move-only-one cart.c '/^static void mmc5_patterns/,/^}/s/(i | with\[R\[M5_CHR_MODE\] & 3\]) == which/i == which/'
+try mmc5-set-b-unnoticed cart.c 's/ \&\& R\[M5_SET_B\] == (a >= 0x5128))/)/'
+try mmc5-keys-work-with-the-next-bank cart.c '/^static void mmc5_write/,/^}/s/^\t\telse if (a < 0x5104)/\t\telse if (a < 0x5101)/'
+try mmc5-listens-from-the-next-bank-on cart.c 's/^\t\t\tR\[M5_LISTENS\] = v & 1;/&return;/'
+
+# what the fast versions are told
+try new-banks-are-not-told cart.c 's/nes_map_new |= (uint8_t)((nes_rd\[i\] != rd || nes_wr\[i\] != wr) << (i >> 2));/;/'
+try memory-that-can-be-written-now-is-not-told cart.c 's/(nes_rd\[i\] != rd || nes_wr\[i\] != wr)/(nes_rd[i] != rd)/'
+try torn-mmc1-is-not-told cart.c 's/^\t\tnes_map_new |= 0xf8;/\t\t;/'
+try mmc5-that-listens-is-not-told cart.c 's/^\t\tnes_map_new |= 0x30;/\t\t;/'
+try torn-mmc1-goes-on cart.c 's/(cart.torn = mmc1_torn())/mmc1_torn()/'
+try mmc3-calm-too-long cart.c 's/.calm = 0x8000, .calm_end = 0xc000/.calm = 0x8000, .calm_end = 0xd000/'
+try mmc5-calm-too-long cart.c 's/.calm = 0x5100, .calm_end = 0x5200/.calm = 0x5100, .calm_end = 0x5300/'
 
 # time
 try rebase-forgets-the-counter cart.c 's/^\tnes.board.now = earlier(nes.board.now, clocks);/\t;/'
