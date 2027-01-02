@@ -68,6 +68,7 @@ try pal-is-grey-as-early-as-ntsc ppu.c 's/^\t\tif (nes.region != PAL)$/\t\tif (t
 try emphasis-a-bit-too-low ppu.c 's/((mask) & 0xe0) << 1)/((mask) \& 0xe0))/'
 try leftovers-stay-in-line-240 ppu.c 's/^\tp->low = p->high = 0;//'
 try any-state-fits ppu.c '/^bool ppu_fits/,/^}/s/p->found_at < 32 && //'
+try a-state-with-a-colour-that-is-two-fits ppu.c '/^bool ppu_fits/,/^}/s/!twins/1/'
 try pal-has-the-bits-of-ntsc colours.c 's/pal_bits = cart.region != NTSC/pal_bits = false/'
 try the-emphasis-lets-its-own-hue-go colours.c 's/green && wave(4, step)/green \&\& wave(10, step)/'
 try the-hue-turns-the-other-way colours.c 's/(step + hue + 11)/(step + 12 - hue)/'
