@@ -586,8 +586,8 @@ static bool sample_soon(void)
 		unsigned kind, writes, what, page;
 		uint32_t a;
 
-		if ((uintptr_t)p < 256 || (pc & 255) > 253)
-			break;
+		if ((uintptr_t)p < 256 || (pc & 255) > 253 || (e != clock && cpu_block.wr[pc >> 8 & 255]))
+			break;				/* the last one: the one before may write here */
 		if (!(kind = kinds[*p]))
 			break;
 		stop = e + (kind & 7);
@@ -645,7 +645,7 @@ static bool sample_soon(void)
 				return false;
 		}
 		a = nes.apu.dmc_at | 0x8000;
-		if (!cpu_block.rd[a >> 8])
+		if (!cpu_block.rd[a >> 8] || cpu_block.wr[a >> 8])
 			return false;
 		e = get;
 		get += 2;
@@ -805,7 +805,7 @@ static bool go_on(void)
 
 static void cpu_c(unsigned why)
 {
-	if (!why && until - (int32_t)st.cy + 6 >= dma_e && sample_soon())
+	if (!(why & 1) && until - (int32_t)st.cy + 6 >= dma_e && sample_soon())
 		return;
 	from_asm(why);
 	LOG(why == 0 ? "time" : why == 1 ? "rare" : why == 2 ? "branch" : "nz", nes.clk, nes.cpu.pc);

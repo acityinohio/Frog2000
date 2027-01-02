@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 #
 # cpu_mips_mutants.txt: small mistakes in a copy of ../cpu_mips.py.  cpu_mips.sh has to find each of them: it must return 1
-# with it.  Those of cpu_mips.h, which joins it to the machine, are in life_mutants.txt.
+# with it.  Those of cpu_mips.h, which joins it to the machine, are in cpu_time_mutants.txt and life_mutants.txt.
 # One a line, try NAME FILE SED-COMMAND: test/mutants.sh has the function try() and reads this file with ".".  FILE is
 # changed with GNU sed.  A command that changes nothing is a fault of the list.
 
@@ -49,8 +49,12 @@ try branch-far-wrong-page cpu_mips.py "s/'subu r,PC,r', 'sw r,@PCB(BASE)'/'subu 
 try branch-looks-at-the-interrupts-like-others cpu_mips.py "s/('blez CY,outb', 'addu op,op,TAB')/('blez CY,out', 'addu op,op,TAB')/"
 try jmp-keeps-the-old-place cpu_mips.py "/^def jump/,/go()/s/'sw at,@PCB(BASE)'/'nop'/"
 try jmp-indirect-at-the-end-of-a-page cpu_mips.py "/op == 0x6c/,/jump/s/('beqz at,cstep', 'lbu t,2(PC)')/('nop', 'lbu t,2(PC)')/"
-try jsr-pushes-the-next-one cpu_mips.py "s/'addiu r,PC,2', 'subu r,r,w'/'addiu r,PC,3', 'subu r,r,w'/"
+try jsr-pushes-the-next-one cpu_mips.py "s/6, 'addiu r,PC,2')/6, 'addiu r,PC,3')/"
 try jsr-at-the-end-of-the-stack cpu_mips.py "s/'sltiu c,S,2'/'sltiu c,S,1'/"
+try jsr-does-not-look-again cpu_mips.py "s/('bne c,t,jsr2', 'sll t,t,8')/('nop', 'sll t,t,8')/"
+try jsr-again-from-the-wrong-place cpu_mips.py "/P('jsr2'/s/'addiu S,S,2'/'nop'/"
+try pha-and-php-do-not-look-again cpu_mips.py "s/^AGAIN = .*/AGAIN = []/"
+try rts-goes-on-behind-the-bank cpu_mips.py "/op == 0x60/,/jump/s/('bnez c,cstep', 'sll c,t,2')/('nop', 'sll c,t,2')/"
 try rts-goes-to-the-last-byte cpu_mips.py "/op == 0x60/,/jump/s/'addiu M,M,1'/'nop'/"
 try rts-at-the-end-of-the-stack cpu_mips.py "s/'sltiu c,S,254'/'sltiu c,S,255'/"
 try the-time-is-over-one-later cpu_mips.py "/^def go(/,/return/s/'blez CY,out'/'bltz CY,out'/"
@@ -60,4 +64,4 @@ try a-read-at-the-wrong-page cpu_mips.py "/P('io_rd'/s/'subu a0,t,BASE'/'addiu a
 try a-read-loses-v cpu_mips.py "/P('io_rd'/,/M,zero/s/'lw VF,@VF(BASE)'/'move VF,zero'/"
 try a-write-loses-its-clock cpu_mips.py "/P('io_wr'/,/M,zero/s/'lw CY,@CY(BASE)'/'addiu CY,CY,1'/"
 try a-write-of-x-is-a cpu_mips.py "s/'move a1,' + r/'move a1,A'/"
-try sta-abx-at-4015-reads-nothing cpu_mips.py "s/'sltiu at,a0,0x100'/'sltiu at,a0,0x80'/"
+try sta-abx-at-4015-reads-nothing cpu_mips.py "s/'sltu at,a0,at'/'sltiu at,a0,0x80'/"
