@@ -421,7 +421,7 @@ static uint8_t *make(unsigned number, size_t *size)
 {
 	static const uint16_t boards[] = { 0, 1, 2, 3, 4, 5, 7, 9, 64, 66, 4, 1, 10, 11, 13, 34, 69, 71, 118, 119, 155, 158, 206, 0, 2, 4, 5, 16, 18, 19, 21, 22,
 		23, 24, 25, 26, 28, 30, 32, 33, 36, 40, 42, 48, 50, 65, 67, 68, 72, 73, 75, 76, 80, 82, 85, 88, 92, 95, 105, 112, 117, 153, 159, 163, 207, 210, 243,
-		1, 4, 15, 41, 70, 78, 79, 87, 89, 93, 94, 97, 140, 180, 184, 200, 225, 228, 232, 240, 241, 242, 37, 45, 115, 189, 245, 90, 209, 35, 83 };
+		1, 4, 15, 41, 70, 78, 79, 87, 89, 93, 94, 97, 140, 180, 184, 200, 225, 228, 232, 240, 241, 242, 37, 45, 115, 189, 245, 91, 182, 192, 246 };
 	static const uint16_t plain[] = { 0, 1, 2, 3, 4, 5, 7, 9, 64, 66 };
 	uint32_t prg, chr, again, parts, list, nmi, irq, end;
 	unsigned many_parts = 0, region;
@@ -717,13 +717,11 @@ static void load_game(unsigned n)
 	uint8_t *p;
 	uint32_t now;
 
-	for (unsigned tries = 1; !retro_load_game(&games[n].info); tries++) {
-		say("cannot load %s", games[n].name);
-		if (step || tries == many)		/* the first one may have a board that is not built here */
-			exit(2);
-		n = (n + 1) % many;
-	}
 	here = n;
+	if (!retro_load_game(&games[n].info)) {
+		say("cannot load %s", games[n].name);
+		exit(2);
+	}
 	retro_get_system_av_info(&av);
 	say("%s: %ux%u %.3f %.0f region %u battery %zu", games[n].name, av.geometry.base_width, av.geometry.base_height,
 	    av.timing.fps, av.timing.sample_rate, retro_get_region(), retro_get_memory_size(RETRO_MEMORY_SAVE_RAM));
