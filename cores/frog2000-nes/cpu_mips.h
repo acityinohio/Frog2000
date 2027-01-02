@@ -16,13 +16,17 @@
  *			that clock counts, so cpu.h does all instructions that can last until then
  *	over_e		the picture is over with the first e that is not less
  *
+ * What comes often has a short way that gives the same as cpu.h: the copy of the sprites (sprites_at_once()), a byte for the
+ * samples between instructions that need only memory (sample_soon()), the beginning and the end of an interrupt
+ * (sequence_at_once()).  Each of them first looks whether anything else is near.
+ *
  * Loops that only wait.  learn() looks at the place where the assembly was when its time was over: is it a loop of a few
  * instructions that reads memory and changes nothing?  Then it remembers its head, and from then on the assembly calls
- * cpu_wait() when it goes back to this head.  If the round before was a whole one, all rounds that end before until are
- * over at once.  Loops that wait for a bit of 2002 are found when they read it: poll().
+ * cpu_wait() when it goes back to this head.  If one more round would leave all registers as they are, all rounds that end
+ * before until are over at once.  Loops that wait for a bit of 2002 are found when they read it: poll().
  *
- * Known differences to cpu.h: a program that runs over the end of a bank into the next one without a jump, where the two do
- * not lie one behind the other in the file: the assembly reads on in the file.  A JSR that writes over its own last byte.
+ * A known difference to cpu.h: a program that runs over the end of a bank into the next one without a jump, where the two do
+ * not lie one behind the other in the file: the assembly reads on in the file.  None of 65 games did it once in 900 pictures.
  *
  * No source of an emulator was read for it.
  */
@@ -97,16 +101,13 @@ static int32_t deadline(bool off)		/* off: interrupts are not allowed */
 
 /* ---------------------------------------------------------------- the map */
 
-static inline void pages_are(uint32_t *p, unsigned i, uint32_t less)
+static inline void pages_are(uint32_t *p, unsigned i, uint32_t less)	/* nothing stands at 4000: registers go to C */
 {
 	uint32_t at = less ? less + (i << 11) : 0, more = less ? 256 : 0;
 
-	if (*p == at && i != 8)
-		return;
-	for (unsigned k = 0; k < 8; k++, at += more)
-		p[k] = at;
-	if (i == 8)					/* 4000-40FF: registers, what stands behind them goes to C, too */
-		p[0] = 0;
+	if (*p != at)
+		for (unsigned k = 0; k < 8; k++, at += more)
+			p[k] = at;
 }
 static void remap(void)				/* what the board has changed, 8 KiB at once: cart.c says where */
 {
@@ -238,7 +239,10 @@ static void end_of_clock(void)
 	cpu_lines(clock == nmi_e, clock >= irq_e);
 }
 
-/* 256 bytes of plain memory go to the sprites, and no other unit comes in between: machine.c, dma() */
+/* 256 bytes of plain memory go to the sprites: machine.c, dma().  A byte for the samples takes the place of one of the reads, so
+ * that the rest comes two clocks later.  Nobody can tell that from all of them at once if the chip does not draw: in the blank
+ * at the beginning of a picture */
+enum { SURELY_BLANK = 2380 };
 static bool sprites_at_once(uint16_t a)
 {
 	int32_t first = nes.clk + 1, end;
@@ -246,8 +250,20 @@ static bool sprites_at_once(uint16_t a)
 
 	first += !is_get(first);
 	end = first + 512;
-	if (!from || !is_memory(a) || dma_e < end + 4 || nobody_knows || nes.apu.seq_clear)
+	if (!from || !is_memory(a) || nobody_knows || nes.apu.seq_clear)
 		return false;
+	if (dma_e <= end && (end > SURELY_BLANK - 8 || nes.apu.dmc_left < 4 || nes.apu.dmc_want == 3 ||
+			!is_memory(0x8000 | nes.apu.dmc_at) || !is_memory(0x8000 | (nes.apu.dmc_at + 3))))
+		return false;
+	while (dma_e <= end) {
+		int32_t get = (dma_e > nes.clk ? dma_e : nes.clk) + 2;
+
+		get += !is_get(get);
+		apu_to(get);
+		apu_dmc_byte(read_at(0x8000 | nes.apu.dmc_at, a, BY_SAMPLES, get), get);
+		plan_apu(get);
+		end = get < end ? end + 2 : get + 1;
+	}
 	nes.cpu.sprite_dma = 0;
 	ppu_sprites((const uint8_t *)(uintptr_t)from, first + 1);
 	nmi_waits |= nmi_e >= nes.clk && nmi_e < end;
@@ -343,19 +359,22 @@ static unsigned loop_at(const uint8_t *p, const uint8_t **last)
 	}
 	return 0;
 }
+static uint32_t known, known_last;		/* the loop that it found last */
 static void learn(void)				/* the time was over at st.pc: was the program in such a loop? */
 {
 	const uint8_t *here = (const uint8_t *)(uintptr_t)st.pc, *last;
 
-	if (!in_one_piece(st.pc))
+	if ((st.pc >= known && st.pc <= known_last) || !in_one_piece(st.pc))
 		return;
 	for (unsigned back = 0; back < 10; back++) {
 		if (((st.pc & 255) < back) || !loop_at(here - back, &last) || last < here)
 			continue;
+		known = st.pc - back;
+		known_last = (uint32_t)(uintptr_t)last;
 		if (*last == 0x4c)
-			st.waitj = st.pc - back;
+			st.waitj = known;
 		else
-			(&st.wait0)[*last >> 5] = st.pc - back;
+			(&st.wait0)[*last >> 5] = known;
 		return;
 	}
 }
@@ -418,9 +437,9 @@ static unsigned wait_n;				/* and how often */
 static uint32_t cpu_wait(uint32_t pc)
 {
 	const uint8_t *last;
-	int32_t cy = (int32_t)st.cy, round = (int32_t)loop_at((const uint8_t *)(uintptr_t)pc, &last);
+	int32_t cy = (int32_t)st.cy, round = in_one_piece(pc) ? (int32_t)loop_at((const uint8_t *)(uintptr_t)pc, &last) : 0;
 
-	if (round && cy > round && in_one_piece(pc) && same_again((const uint8_t *)(uintptr_t)pc, last))
+	if (round && cy > round && same_again((const uint8_t *)(uintptr_t)pc, last))
 		return (uint32_t)((cy - 1) / round * round);
 	if (cy > 40) {
 		wait_n = pc == wait_pc ? wait_n + 1 : 0;
@@ -428,7 +447,7 @@ static uint32_t cpu_wait(uint32_t pc)
 		if (wait_n > 8)
 			for (unsigned i = 0; i < 9; i++)		/* it does something in between: nothing to gain here */
 				if ((&st.wait0)[i] == pc)
-					(&st.wait0)[i] = 0;
+					(&st.wait0)[i] = known_last = 0;
 	}
 	return 0;
 }
@@ -818,7 +837,7 @@ static bool go_on(void)
 			if (nes.ppu.over)
 				return false;
 		}
-		if (nes.cpu.sprite_dma && !nes.cpu.take && !nes.cpu.nmi_late && !nes.cpu.jammed && least(nmi_e, over_e) > nes.clk + 514 &&
+		if (nes.cpu.sprite_dma && !nes.cpu.take && !nes.cpu.nmi_late && !nes.cpu.jammed && least(nmi_e, over_e) > nes.clk + 520 &&
 				sprites_at_once(nes.cpu.pc))
 			continue;			/* otherwise it belongs to the next instruction */
 		if (!nes.cpu.take && !nes.cpu.nmi_late && fits()) {
@@ -903,5 +922,6 @@ static void cpu_ready(void)			/* after power on, and when a state was loaded */
 	calm = cart.counts | cart.watch ? cart.calm : 0x4100;		/* all but the registers, if it has no interrupt */
 	calm_n = cart.counts | cart.watch ? cart.calm_end - cart.calm : 0xbf00;
 	memset(&st.wait0, 0, 9 * sizeof(st.wait0));
+	known_last = 0;
 }
 #undef st

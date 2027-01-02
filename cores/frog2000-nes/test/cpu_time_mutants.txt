@@ -2,7 +2,7 @@
 #
 # cpu_time_mutants.txt: small mistakes in cpu_mips.h, which has to know in advance what happens when, and in what cpu_mips.py,
 # machine.c and cart.c do for it.  cpu_time.sh has to find each of them.  One a line, try NAME FILE SED-COMMAND, as in
-# cpu_mutants.txt.  CPU_TIME_ARGS="CASES SEED": with fewer cases it is quicker (200 1).  KEEP=DIR saves most of the compiling.
+# cpu_mutants.txt.  Half a minute for each; KEEP=DIR saves half of it, and on a busy computer LIMIT has to be more than 60.
 
 # when does something happen?
 try nmi-seen-too-late cpu_mips.h 's/least(nmi_e + 2, dma_e - 6)/least(nmi_e + 4, dma_e - 6)/'
@@ -21,7 +21,8 @@ try 4010-changes-no-plan cpu_mips.h 's/r == 0x10 || r == 0x17/r == 0x17/'
 try 4014-near-the-end-of-the-picture cpu_mips.h 's/if (write \&\& r == 0x14)/if (0)/'
 try the-board-changes-no-plan cpu_mips.h '/a >= 0x4020/,/^\t}/s/if (cart.counts | cart.watch/if (0/'
 try 4015-and-its-flag-one-clock-later cpu_mips.h '/^static void end_of_clock/,/^}/s/if (nes.apu.seq_clear)/if (0)/'
-try what-it-saw-before-a-write cpu_mips.h '/^static uint32_t cpu_out/,/^}/s/^\tbefore(c);/\t;/'
+try nobody-asks-though-the-plan-changes cpu_mips.h 's/calm_n = cart.counts | cart.watch ? .*/calm_n = 0xbf00;/'
+try what-it-saw-before-a-write cpu_mips.h '/^static uint32_t cpu_out/,/^}/s/^\t*before(c);/\t;/'
 try an-interrupt-of-the-mmc5-stays cpu_mips.h 's/return cart.mapper == 5; }/return false; }/'
 try irq-with-i-on cpu_mips.h "s/irq_e <= last \&\& !(nes.cpu.p \& FLAG_I)/irq_e <= last/"
 try the-board-knows-its-interrupt cpu_mips.h 's/nobody_knows = !at;/nobody_knows = false;/'
@@ -33,17 +34,21 @@ try reading-changes-no-banks cpu_mips.h '/^static uint32_t cpu_in/,/^}/s/if (map
 try an-index-reads-nothing-before cpu_mips.h 's/cart.mapper == 234 ? 0x10000 >> 6 : 0x6000 >> 6/0x6000 >> 6/'
 try a-bank-that-nobody-told cart.c '/^static inline void piece_is/,/^}/s/<< (i >> 2)/<< (i >> 2 \& 6)/'
 try the-sound-chip-of-the-mmc5-listens cart.c 's/nes_map_new |= 0x30;/;/'
-try 4000-is-memory cpu_mips.h 's/if (i == 8)\t/if (0)\t/'
 
 # the program changes itself, and goes to the first byte of a bank
 try jsr-does-not-look-again cpu_mips.py "s/('bne c,t,jsr2', 'sll t,t,8')/('nop', 'sll t,t,8')/"
 try pha-does-not-look-again cpu_mips.py "s/^AGAIN = .*/AGAIN = []/"
 try rts-goes-on-behind-the-bank cpu_mips.py "/op == 0x60/,/jump/s/('bnez c,cstep', 'sll c,t,2')/('nop', 'sll c,t,2')/"
 
-# sprites at once, the pads
+# sprites at once, the pads, the registers of the sound with an index
+try an-index-across-4015 cpu_mips.py "s/'sltiu at,M,0x14'/'sltiu at,M,0x16'/"
+try an-index-from-the-page-before cpu_mips.py "s/'sltu c,M,c'/'move c,zero'/"
 try sprites-take-a-clock-more cpu_mips.h 's/end = first + 512;/end = first + 513;/'
 try sprites-begin-with-a-put cpu_mips.h 's/first += !is_get(first);/;/'
-try sprites-though-samples-come cpu_mips.h 's/dma_e < end + 4 || //'
+try sprites-though-samples-come cpu_mips.h 's/while (dma_e <= end) {/while (0) {/'
+try sprites-and-a-sample-take-too-little cpu_mips.h 's/end = get < end ? end + 2 : get + 1;/end += get < end ? 0 : 1;/'
+try sprites-and-a-sample-at-their-end cpu_mips.h 's/end = get < end ? end + 2 : get + 1;/end += 2;/'
+try sprites-at-once-beside-an-nmi cpu_mips.h 's/least(nmi_e, over_e) > nes.clk + 520/true/'
 try sprites-hide-an-nmi cpu_mips.h 's/nmi_waits |= nmi_e >= nes.clk \&\& nmi_e < end;/;/'
 try sprites-do-not-tell-the-board cpu_mips.h '/^static bool sprites_at_once/,/^}/s/if (cart.watch)/if (0)/'
 try pads-are-not-loaded cpu_mips.h '/^static void pads_to/,/^}/s/^\t\tmemcpy.*/\t\t;/'
@@ -56,7 +61,10 @@ try waits-a-round-too-long cpu_mips.h 's/((cy - 1) \/ round \* round)/(((cy - 1)
 try a-loop-whose-flags-change cpu_mips.h '/^static bool same_again/,/^}/s/return a == st.a.*/return true;/'
 try a-loop-that-goes-another-way cpu_mips.h "s/if ((is == (code >> 5 \& 1)) != (p == last))/if (0)/"
 try a-poll-too-many cpu_mips.h 's/left \/ (int32_t)round \* (int32_t)round;/(left \/ (int32_t)round + 1) * (int32_t)round;/'
-try bit-polls-bit-7 cpu_mips.h 's/case 0x50: if (p\[0\] != 0x2c || (v \& 0x40)) return 0; break;/case 0x50: if (p[0] != 0x2c) return 0; break;/'
+try bit-polls-for-zero cpu_mips.h 's/case 0xf0: again = !z; break;/case 0xf0: again = true; break;/'
+try bit-polls-without-a cpu_mips.h 's/z = v \& st.a;/;/'
+try asl-polls-bit-7 cpu_mips.h 's/n = z = v << 1 \& 255/n = z = v/'
+try bit-polls-bit-7 cpu_mips.h 's/again = bit \&\& !(v \& 0x40)/again = bit/'
 
 # a byte of a sample at once
 try a-sample-in-a-put-clock cpu_mips.h 's/get += !is_get(get);/;/'
@@ -73,6 +81,7 @@ try a-sample-beside-an-interrupt cpu_mips.h 's/near = (uint32_t)clock + 30;/near
 # interrupts at once
 try an-interrupt-beside-another cpu_mips.h 's/int32_t near = nes.clk + 10;/int32_t near = nes.clk;/'
 try an-interrupt-of-six-clocks cpu_mips.h 's/nes.clk += 7;/nes.clk += 6;/'
+try rts-to-the-first-byte-of-a-page-one-short cpu_mips.h 's/c->pc = to + 1;/c->pc = to;/'
 try rti-into-no-memory cpu_mips.h 's/c->bus = c->inner = stack\[c->s\];/;/'
 try rti-and-an-irq-that-waits cpu_mips.h 's/if (irq \&\& !(p \& FLAG_I))/if (0)/'
 try cli-does-not-look cpu_mips.h '/case 0x58:/,/break;/s/if (irq \&\& !(c->p \& FLAG_I))/if (0)/'

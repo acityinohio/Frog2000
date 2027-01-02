@@ -38,7 +38,7 @@ It needs the toolchain (`tools/fetch.sh`) and python3.
 
 | Word | Instead of | Fast | Its test | Mistakes that it must find |
 |---|---|---|---|---|
-| `CPU=asm` | `cpu.h` | `cpu_mips.py`, `cpu_mips.h` | `test/cpu_mips.sh` | `test/cpu_mips_mutants.txt` |
+| `CPU=asm` | `cpu.h` | `cpu_mips.py`, `cpu_mips.h` | `test/cpu_mips.sh`, `test/cpu_time.sh` | `test/cpu_mips_mutants.txt`, `test/cpu_time_mutants.txt` |
 | `PICTURE=fast` | `ppu.c` | `lines.c`; `painter.c`, `painter_mips.S` | `test/lines.sh`, `test/painter.sh` | `test/lines_mutants.txt`, `test/painter_mutants.txt` |
 | `SOUND=fast` | `apu.c` | `sound_fast.c`, `sound_mips.S` | `test/sound_fast.sh` | `test/sound_fast_mutants.txt` |
 
