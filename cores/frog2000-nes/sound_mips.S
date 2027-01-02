@@ -1323,7 +1323,7 @@ finished:
 	subu	v0, t2, off
 	srl	at, t2, 28
 	movz	t2, v0, at
-	sw	t2, 0(v1)			/* next, irq; -1 stays, too */
+	sw	t2, 0(v1)			/* next, irq */
 	subu	v0, t3, off
 	srl	at, t3, 28
 	movz	t3, v0, at

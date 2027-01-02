@@ -456,7 +456,7 @@ bool apu_dmc_soon(const uint8_t *from, int32_t clock)		/* both in one, from wher
 	int32_t next = least(h.e.clear, apu_soon.irq), take = h.e.take + (a->dmc_full ? 8 * h.e.period : 0);
 	unsigned left = a->dmc_left - 1u;
 
-	if (clock >= next || clock >= take || (int)left <= 0 || h.e.end == h.e.full || (!a->dmc_full && a->dmc_want != 2))
+	if (clock >= next || clock >= take || (int)left <= 0 || h.e.end == h.e.full || a->dmc_want != (a->dmc_full ? 0 : 2))
 		return false;
 	*h.e.end++ = (uint32_t)clock << 13 | BYTE << 8 | (a->dmc_buffer = *from);
 	a->dmc_want = 0;
@@ -1098,7 +1098,7 @@ static void rare(uint32_t what)			/* assembly does the others, and has done the 
 }
 uint32_t sound_late(struct ears *, int32_t clock, int32_t off);
 #else
-static int32_t nearer(int32_t t, int32_t off) { return (uint32_t)t >> 28 ? t : t - off; }	/* not NEVER, and not -1 */
+static int32_t nearer(int32_t t, int32_t off) { return (uint32_t)t >> 28 ? t : t - off; }	/* but not NEVER */
 
 /* All that is in the list, and the sound up to this clock; then the times of the picture count from the clock off on.
  * Gives end */

@@ -119,6 +119,19 @@ static void dma_to(int32_t clock)
 
 	while ((at = simple_apu_dma_at()) <= clock) {
 		from = at > clk ? at : clk;
+		if (one_in(3)) {			/* the processor knows it early, and nobody has told the sound */
+			uint8_t v = (uint8_t)roll(256);
+
+			at = from + 2 + (int32_t)(one_in(20) ? roll(600) : 0);
+			at += (at + nes.cpu.odd) & 1;
+			if (apu_dmc_soon(&v, at)) {
+				simple_apu_dmc_byte(v, at);
+				clk = at + 1;
+				if (one_in(2))
+					both_to(clk);
+				continue;
+			}
+		}
 		both_to(from);
 		if (!simple_nes.apu.dmc_want || simple_nes.apu.dmc_when > from) {
 			clk = from + 1;
@@ -199,6 +212,36 @@ static void sample_on(void)
 	if (one_in(3)) w(0x15, 0x0f);
 	w(0x15, 0x1f);
 }
+/* a length is counted to 0, and just there the next one is written; then the program looks */
+static void length_ends(int32_t length)
+{
+	const apu_t *a = &simple_nes.apu;
+	unsigned i = roll(4);
+
+	w(4 * i, roll(16));
+	w(0x15, 0x0f);
+	w(4 * i + 3, 0x18 | roll(8));
+	while (a->length[i]) {
+		const typeof(**turns[0]) *t;
+		int32_t at;
+
+		simple_apu_to(clk);
+		t = &turns[nes.region == PAL][a->seq_mode != 0][a->seq_step];
+		at = a->seq_from + t->at;
+		if (at < clk || at + 4 > length)
+			return;
+		dma_to(at);
+		if (clk > at)
+			continue;
+		clk = at + 1;
+		if (!(t->what & HALF) || a->length[i] != 1)
+			continue;
+		clk = at - one_in(4) + one_in(4);
+		w(4 * i + 3, 0x18 | roll(8));
+		r();
+		return;
+	}
+}
 enum { LONGEST = 72000 };
 static bool is_long;				/* this life has many pictures: for what only counts up slowly */
 static void picture(unsigned style, int32_t length, bool quiet)
@@ -211,6 +254,7 @@ static void picture(unsigned style, int32_t length, bool quiet)
 
 		if (cart.sound && one_in(10)) {		/* the program writes to the chip, which is right up to this clock */
 			both_to(clk);
+			chip_to(clk);
 			chip_loud = one_in(2) ? 0 : 1 + (int)roll(30);
 		}
 		switch (style) {
@@ -266,6 +310,7 @@ static void picture(unsigned style, int32_t length, bool quiet)
 				dma_to(at);
 				if (clk < at) clk = at;
 				if (one_in(3)) r();
+				if (one_in(10) && clk < length) length_ends(length);
 				while (n-- && clk < length) {
 					if (one_in(4)) r();
 					else if (one_in(3)) note_on(MUSIC);
