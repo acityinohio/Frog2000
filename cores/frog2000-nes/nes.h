@@ -196,6 +196,7 @@ extern uint32_t nes_more_size;
  * 0: there is no plain memory, somebody has to be asked.  cart_maps() makes all of them anew from nes.board; cart.c
  * changes some when a bank changes */
 extern uintptr_t nes_rd[32], nes_wr[32];
+extern uint8_t nes_map_new;			/* set to 1 when one of them may have changed: cpu_mips.h */
 extern uintptr_t nes_vrd[16], nes_vwr[16];	/* 3000-3FFF is the same as 2000-2FFF here; the colours are in nes.ppu.pal */
 extern uint8_t nes_vrd_new;			/* set to 1 when one of nes_vrd[] changes: lines.c */
 
@@ -221,6 +222,7 @@ typedef struct {
 	uint8_t mirror;				/* as the file says: DOWN, ACROSS or FOUR */
 	uint8_t watch;				/* WATCH_...: cart_look() is called for each access of the picture chip */
 	uint8_t counts;				/* its interrupt counts clocks of the processor: cart_to() */
+	uint16_t calm, calm_end;		/* writes from calm on and before calm_end never change when its interrupt comes */
 	uint8_t steps;				/* WATCH_A12: cart_steps() can do many steps at once */
 	uint8_t sound;				/* it has a sound chip: cart_sound() */
 	uint8_t conflicts;			/* a write to the program is joined with what lies there (AND) */
@@ -240,7 +242,7 @@ void cart_maps(void);				/* nes_rd ... nes_vwr from nes.board, also after a stat
 uint8_t cart_read(uint16_t a, int32_t clock);	/* 4020-FFFF where nes_rd has nothing; nobody answers: nes.cpu.bus */
 void cart_write(uint16_t a, uint8_t v, int32_t clock);	/* 4020-FFFF where nes_wr has nothing */
 	/* A board that changes patterns, name tables or how lines are counted brings the picture chip up first:
-	 * ppu_to(clock), and cart_to(clock) if its own counters are touched, apu_to(clock) if its sound is */
+	 * ppu_to(clock), and cart_to(clock) if its own counters are touched, chip_to(clock) if its sound is */
 void cart_to(int32_t clock);			/* counters that count clocks: nes.board.irq is right for the access before this
 						 * clock.  Nothing to do if !cart.counts */
 int32_t cart_irq_at(void);			/* for a fast version, behind cart_to(): the clock in which nes.board.irq becomes
@@ -324,6 +326,10 @@ extern uint8_t nes_blind;			/* nobody will see this picture: it need not be draw
 void apu_power(void), apu_reset(void);
 #ifndef FAST_SOUND
 void apu_to(int32_t clock);			/* does all clocks before this one */
+static inline void chip_to(int32_t clock) { apu_to(clock); }	/* the same for the sound chip of the cartridge: somebody reads or
+						 * writes something of it */
+#else
+void chip_to(int32_t clock);
 #endif
 uint8_t apu_read(int32_t clock);		/* 4015 */
 void apu_write(unsigned reg, uint8_t v, int32_t clock);	/* 0-23: 4000-4013, 4015, 4017 */
@@ -336,12 +342,15 @@ int32_t apu_irq_at(void);			/* for a fast version, behind apu_to(): the clock in
 int32_t apu_dma_at(void);			/* the same: the clock in which dmc_when will be, for the next byte, or NEVER */
 #else
 /* Asked very often, and mostly nothing is to be done: so the answers lie ready.  next: up to this clock nothing happens
- * that the program could notice, -1: nobody knows.  irq: apu_irq_at().  dma: apu_dma_at() while dmc_want is 0 */
+ * that the program could notice.  irq: apu_irq_at().  dma: apu_dma_at() while dmc_want is 0 */
 extern struct apu_soon { int32_t next, irq, dma; } apu_soon;
 void apu_happens(int32_t clock);
 static inline void apu_to(int32_t clock) { if (clock > apu_soon.next) apu_happens(clock); }
 static inline int32_t apu_irq_at(void) { return apu_soon.irq; }
 static inline int32_t apu_dma_at(void) { return nes.apu.dmc_want ? nes.apu.dmc_when : apu_soon.dma; }
+/* apu_to(), and apu_dmc_byte() for the byte at from, at once: for a processor that knows early in which clock it will read it, and
+ * does not touch the sound until then.  False: something is not as usual, and nothing was done */
+bool apu_dmc_soon(const uint8_t *from, int32_t clock);
 #endif
 void apu_rebase(int32_t clocks);
 bool apu_fits(const apu_t *a);			/* may these bytes become nes.apu?  Behind nes.region, which says how long a window is */

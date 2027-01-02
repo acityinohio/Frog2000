@@ -45,6 +45,7 @@ cart_t cart;
 uint8_t *nes_more;
 uint32_t nes_more_size;
 uintptr_t nes_rd[32], nes_wr[32], nes_vrd[16], nes_vwr[16];
+uint8_t nes_map_new;
 uint8_t nes_vrd_new;
 
 static const board_kind_t *kind;
@@ -88,6 +89,7 @@ static void program_at(unsigned first, int bank)
 {
 	uintptr_t less = (uintptr_t)cart.prg + (bank_of(bank, cart.prg_size >> 13) << 13) - (first << 11);
 
+	nes_map_new = 1;
 	for (unsigned i = first; i < first + 4; i++)
 		nes_rd[i] = less, nes_wr[i] = 0;
 }
@@ -103,6 +105,7 @@ static bool perhaps_no_ram(void)
 static void memory_at(unsigned first, int bank, int readable, int writable)
 {
 	readable = readable && !(first == 12 && perhaps_no_ram());
+	nes_map_new = 1;
 	for (unsigned i = 0; i < 4; i++) {
 		uintptr_t less = 0;
 
@@ -424,6 +427,7 @@ static void mmc1_prg(void)
 	int ram = mmc1_ram(R[M1_CHR]);
 
 	if (mmc1_torn()) {
+		nes_map_new = 1;
 		memset(nes_rd + 12, 0, 20 * sizeof nes_rd[0]);
 		memset(nes_wr + 12, 0, 20 * sizeof nes_wr[0]);
 		return;
@@ -1046,7 +1050,7 @@ static void fme7_write(uint16_t a, uint8_t v, int32_t clock)
 	unsigned reg = R[16] & 15;
 
 	if (a >= 0xc000) {
-		apu_to(clock);
+		chip_to(clock);
 		sunsoft5b_write(a >> 13 & 1, v);
 		return;
 	}
@@ -1107,23 +1111,29 @@ static int mmc5_ram(unsigned n)
 }
 
 /* M5.3: what is at 8000 + 2000 * place?  Program: its bank, and *ram = false */
+static const uint8_t mmc5_reg[4][4] = { { 4, 4, 4, 4 }, { 2, 2, 4, 4 }, { 2, 2, 3, 4 }, { 1, 2, 3, 4 } };	/* 5113 + this */
 static int mmc5_window(unsigned place, bool *ram)
 {
-	static const uint8_t reg[4][4] = { { 4, 4, 4, 4 }, { 2, 2, 4, 4 }, { 2, 2, 3, 4 }, { 1, 2, 3, 4 } };
 	static const uint8_t low[4][4] = { { 3, 3, 3, 3 }, { 1, 1, 1, 1 }, { 1, 1, 0, 0 }, { 0, 0, 0, 0 } };
-	unsigned mode = R[M5_PRG_MODE] & 3, r = reg[mode][place], n = R[M5_RAM + r];
+	unsigned mode = R[M5_PRG_MODE] & 3, r = mmc5_reg[mode][place], n = R[M5_RAM + r];
 
 	*ram = r < 4 && !(n & 0x80);
 	n = (n & 0x7f & ~(unsigned)low[mode][place]) | (place & low[mode][place]);
 	return *ram ? mmc5_ram(n) : (int)n;
 }
-static void mmc5_program(void)
+enum { ALL = 99 };
+static void mmc5_program(unsigned which)			/* what register 5113 + which changes, or ALL */
 {
-	int bank = mmc5_ram(R[M5_RAM]);
+	int bank;
 	bool ram;
 
-	ram6000(bank, bank >= 0, mmc5_writable());
+	if (!which || which == ALL) {
+		bank = mmc5_ram(R[M5_RAM]);
+		ram6000(bank, bank >= 0, mmc5_writable());
+	}
 	for (unsigned i = 0; i < 4; i++) {
+		if (which != ALL && mmc5_reg[R[M5_PRG_MODE] & 3][i] != which)
+			continue;
 		bank = mmc5_window(i, &ram);
 		if (!ram)
 			prg8(i, bank);
@@ -1154,11 +1164,14 @@ static bool mmc5_sets(unsigned which, const uint8_t *chr[8])
 		chr[i] = piece_of(mmc5_bank(which, (uint16_t)(i << 10)));
 	return (R[M5_EXRAM] & 3) != 1 && !(R[M5_SPLIT] & 0x80 && !(R[M5_EXRAM] & 2));	/* each tile has its own then */
 }
-static void mmc5_patterns(void)					/* set A is in the tables */
+static void mmc5_patterns(unsigned which)	/* what register 5120 + which changes, or ALL.  Set A is in the tables */
 {
+	static const uint8_t with[4] = { 7, 3, 1, 0 };
+
 	nes_vrd_new = 1;					/* set B counts, too */
 	for (unsigned i = 0; i < 8; i++)
-		chr1(i, mmc5_bank(0, (uint16_t)(i << 10)));
+		if (which == ALL || (i | with[R[M5_CHR_MODE] & 3]) == which)
+			chr1(i, mmc5_bank(0, (uint16_t)(i << 10)));
 }
 static uint8_t pages[2][0x400];			/* all 0; and M5.13: the same tile and colours everywhere */
 static void mmc5_fill(void)
@@ -1180,7 +1193,7 @@ static void mmc5_names(void)			/* M5.12, M5.14 */
 			table_at(i, pages[from == 3], false);
 	}
 }
-static void mmc5_maps(void) { mmc5_program(); mmc5_patterns(); mmc5_fill(); mmc5_names(); }
+static void mmc5_maps(void) { mmc5_program(ALL); mmc5_patterns(ALL); mmc5_fill(); mmc5_names(); }
 
 static void mmc5_reset(void)					/* M5.2, M5.30, S4.7 */
 {
@@ -1358,7 +1371,7 @@ static uint8_t mmc5_read(uint16_t a, int32_t clock)
 				cart.prg_ram_size];
 		else
 			v = cart.prg[bank_of(bank, cart.prg_size >> 13) << 13 | (a & 0x1fff)];
-		apu_to(clock);
+		chip_to(clock);
 		mmc5_sound_seen(v);
 		return v;
 	}
@@ -1367,7 +1380,7 @@ static uint8_t mmc5_read(uint16_t a, int32_t clock)
 	switch (a) {
 	case 0x5010:
 	case 0x5015:
-		apu_to(clock);
+		chip_to(clock);
 		v = mmc5_sound_read(a & 31);
 		mmc5_to(clock);
 		return v;
@@ -1402,33 +1415,41 @@ static void mmc5_write(uint16_t a, uint8_t v, int32_t clock)
 		}
 		nes.board.exram[a & 0x3ff] = v;
 	} else if (a < 0x5016) {
-		apu_to(clock);
+		chip_to(clock);
 		mmc5_sound_write(a & 31, v);
 		mmc5_to(clock);
 		if (a == 0x5010 && (v ^ R[M5_LISTENS]) & 1) {
 			R[M5_LISTENS] = v & 1;
-			mmc5_program();
+			mmc5_program(ALL);
 		}
 	} else if (a >= 0x5100 && a < 0x5108) {
+		if (R[a & 7] == v)
+			return;
 		if (a == 0x5101 || a > 0x5103)
 			ppu_to(clock);
 		R[a & 7] = v;
 		if (a == 0x5101)
-			mmc5_patterns();
+			mmc5_patterns(ALL);
 		else if (a < 0x5104)
-			mmc5_program();
+			mmc5_program(ALL);
 		else if (a < 0x5106)
 			mmc5_names();
 		else
 			mmc5_fill();
 	} else if (a >= 0x5113 && a < 0x5118) {
+		if (R[M5_RAM + a - 0x5113] == v)
+			return;
 		R[M5_RAM + a - 0x5113] = v;
-		mmc5_program();
+		mmc5_program(a - 0x5113);
 	} else if (a >= 0x5120 && a < 0x512c) {
+		unsigned bank = (R[M5_UPPER] & 3) << 8 | v;
+
+		if (nes.board.bank[a & 15] == bank && R[M5_SET_B] == (a >= 0x5128))
+			return;
 		ppu_to(clock);
-		nes.board.bank[a & 15] = (uint16_t)((R[M5_UPPER] & 3) << 8 | v);
+		nes.board.bank[a & 15] = (uint16_t)bank;
 		R[M5_SET_B] = a >= 0x5128;
-		mmc5_patterns();
+		mmc5_patterns(a & 15);
 	} else if (a == 0x5130) {
 		ppu_to(clock);
 		R[M5_UPPER] = v;
@@ -1453,15 +1474,15 @@ const board_kind_t cart_common[] = {
 	{ .mapper = 2, .maps = uxrom_maps, .write = uxrom_write },
 	{ .mapper = 3, .maps = cnrom_maps, .write = cnrom_write, .conflicts = 1 },
 	{ .mapper = 4, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12 },
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12, .calm = 0x8000, .calm_end = 0xc000 },
 	{ .mapper = 118, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12 },
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12, .calm = 0x8000, .calm_end = 0xc000 },
 	{ .mapper = 119, .power = mmc3_power, .maps = mmc3_maps, .write = mmc3_write, .read = mmc3_read, .to = mmc3_to,
-		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12,
+		.irq_at = mmc3_irq_at, .look = mmc3_look, .steps = mmc3_steps, .left = mmc3_left, .watch = WATCH_A12, .calm = 0x8000, .calm_end = 0xc000,
 		.chr_ram = 0x2000 },
 	{ .mapper = 5, .power = mmc5_power, .maps = mmc5_maps, .write = mmc5_write, .read = mmc5_read, .to = mmc5_to,
 		.irq_at = mmc5_irq_at, .look = mmc5_look, .left = mmc5_left, .sets = mmc5_sets, .sound = mmc5_sound,
-		.sound_rests = mmc5_sound_rests, .watch = WATCH_ALL, .prg_ram = 0x10000, .reset = mmc5_reset },
+		.sound_rests = mmc5_sound_rests, .watch = WATCH_ALL, .calm = 0x5100, .calm_end = 0x5200, .prg_ram = 0x10000, .reset = mmc5_reset },
 	{ .mapper = 7, .maps = axrom_maps, .write = axrom_write },
 	{ .mapper = 9, .power = mmc2_power, .maps = mmc2_maps, .write = mmc2_write, .look = mmc2_look, .sets = mmc2_sets,
 		.watch = WATCH_TILES },
@@ -1675,6 +1696,8 @@ const char *cart_load(const uint8_t *file, uint32_t size)
 	cart.wires = h.flags & 9;
 	cart.watch = kind->watch;
 	cart.counts = kind->to != NULL;
+	cart.calm = kind->calm;
+	cart.calm_end = kind->calm_end;
 	cart.steps = kind->steps != NULL;
 	cart.sound = kind->sound != NULL;
 	cart.crc = crc32_of(file + 16, size - 16);
@@ -1754,7 +1777,7 @@ void cart_maps(void)
 	memset(nes_wr, 0, sizeof nes_wr);
 	memset(nes_vrd, 0, sizeof nes_vrd);
 	memset(nes_vwr, 0, sizeof nes_vwr);
-	nes_vrd_new = 1;
+	nes_vrd_new = nes_map_new = 1;
 	if (!kind)
 		return;
 	for (unsigned i = 0; i < 4; i++)
