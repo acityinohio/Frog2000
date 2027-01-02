@@ -447,7 +447,7 @@ static void board_does(void)
 			static const uint16_t irq48[] = { 0xc000, 0xc001, 0xe001, 0xe000, 0xc003, 0xc002 };
 
 			board_write(mapper == 48 ? irq48[any(6)] : irq[any(5)],
-				one_in(3) ? v : (uint8_t)(one_in(6) ? 234 + any(10) : any(40)));
+				one_in(3) ? v : (uint8_t)(one_in(6) ? 234 + any(10) : any(one_in(3) ? 3 : 40)));
 		} else if (one_in(6)) {
 			board_write(0xa000, v & 1);
 		} else {
@@ -525,7 +525,9 @@ static void stream(void)				/* as a program fills memory */
 	address(some_address());
 	while (n--) {
 		if (one_in(40)) {
-			put(READ, 7, 0, clk)->answer = ref_ppu_read(7, clk);
+			uint8_t reg = one_in(4) ? 4 : 7;
+
+			put(READ, reg, 0, clk)->answer = ref_ppu_read(reg, clk);
 			clk++;
 		} else {
 			write(7, one_in(3) ? v : (uint8_t)any(256));
@@ -693,6 +695,33 @@ static void hammer(void)
 		clk += (int32_t)any(wait);
 	}
 }
+/* Every line, or each second one and so on, has its own scroll or banks, which are set behind the line before */
+static void raster(void)
+{
+	unsigned which = any(6), n = any(240), lines = 1 + any(one_in(2) ? 2 : 20), at = 250 + any(70), wobble = any(20);
+
+	while (n-- && nes.ppu.line + lines < 236) {
+		int dot = (nes.ppu.line + (int)lines - (nes.ppu.dot < (int)at)) * 341 + (int)(at + any(wobble + 1));
+
+		clk += clocks_for(dot - nes.ppu.line * 341 - nes.ppu.dot);
+		switch (which) {
+		case 0: case 1:
+			write(5, (uint8_t)any(256));
+			clk += 3 + (int32_t)any(4);
+			write(5, (uint8_t)any(240));
+			break;
+		case 2: address((uint16_t)any(0x8000)); break;
+		case 3: write(0, nes.ppu.ctrl ^ (uint8_t)(any(4) | any(4) << 3)); break;
+		case 4: board_does(); break;
+		case 5:
+			address((uint16_t)any(0x8000));
+			clk += 3;
+			board_does();
+			break;
+		}
+		ref_ppu_to(clk);
+	}
+}
 /* Rendering goes off between two lines, colours change, and it goes on again: a picture with many colours */
 static void many_colours(void)
 {
@@ -724,19 +753,29 @@ static void first_time(unsigned pictures)
 	fast = false;
 	memset(ref_nes_picture, 0, sizeof(seen[0]));
 	memset(nes_picture, 0, sizeof(seen[0]));
-	picture_style = any(9);						/* 0: much is done all the time; else little while it is drawn */
+	picture_style = any(11);						/* 0: much is done all the time; else little while it is drawn */
 	ref_nes_blind = 0;
 	for (unsigned k = 0; k < pictures; k++) {
 		if (one_in(5)) {
 			ref_nes_blind ^= 1;
 			put(BLIND, 0, ref_nes_blind, clk);
 		}
+		if (cart.watch && one_in(3))				/* the processor asks at the beginning of each picture */
+			ask_irq();
 		if (one_in(10))						/* nobody does anything */
 			clk = ref_ppu_over_at() + (int32_t)any(5);
 		if (picture_style && one_in(2)) {			/* as most programs: all is set in the blank */
 			clk += (int32_t)any(1200);
 			while (one_in(2))
 				stream();
+			if (counts && one_in(4)) {			/* an interrupt in one of the first lines */
+				board_write(0xc000, (uint8_t)any(3));
+				clk += 3;
+				board_write(0xc001, 0);
+				clk += 3;
+				board_write(0xe001, 0);
+				clk += 3;
+			}
 			address((uint16_t)any(0x3000));
 			if (one_in(2)) {
 				write(5, (uint8_t)any(256));
@@ -747,6 +786,8 @@ static void first_time(unsigned pictures)
 			write(0, one_in(2) ? 0x90 : (uint8_t)any(256));
 			clk += 3;
 			write(1, usual_mask());
+			if (counts && one_in(2))
+				ask_irq();
 		}
 		while (ref_ppu_over_at() > clk) {
 			int32_t d;
@@ -765,8 +806,8 @@ static void first_time(unsigned pictures)
 			clk += d;
 			if (ref_ppu_over_at() > clk || one_in(5)) {
 				ref_ppu_to(clk);
-				if (picture_style > 6 && nes.ppu.line < 230 && one_in(3))
-					picture_style == 7 ? hammer() : many_colours();
+				if (picture_style > 7 && nes.ppu.line < 230 && one_in(3))
+					picture_style == 8 ? hammer() : picture_style == 9 ? many_colours() : raster();
 				else
 					something(picture_style);
 			}
@@ -909,7 +950,7 @@ static bool second_time(void)
 
 		if (is != o->answer)
 			return wrong(i, "the answer", is);
-		if (case_no & 1 && cart.watch && o->kind <= LAST_ACCESS) {	/* as the processor does: cpu_mips.h */
+		if (case_no & 1 && cart.watch && o->kind <= LAST_ACCESS && o[1].kind != FLAGS_AT) {	/* as cpu_mips.h does */
 			if (cart.counts)
 				cart_to(o->clock + (o->kind == DMA ? 511 : 1));
 			if (!nes.board.irq)

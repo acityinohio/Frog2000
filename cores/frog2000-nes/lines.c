@@ -339,6 +339,7 @@ static void banks_take(void)
 	L.banks_used += L.sets;
 	L.group = (L.group + L.sets) % BANK_SETS;
 	L.simple = L.next_simple;
+	lines_maps_written |= L.next_in_chr & ~L.map_in_chr;	/* until now stored() did not say it */
 	L.map_in_chr |= L.next_in_chr;
 	nes_exram_seen |= L.exram = L.next_exram;
 	banks_of_now();
@@ -2306,6 +2307,8 @@ static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 			L.ninth_from = (int16_t)u;
 			slots_known = 0;
 		}
+		if (P->flags & d & 0x80)			/* the flag can be from before a reset */
+			nmi_to(clock - 1);
 		P->ctrl = v;
 		P->t = (t & ~0xc00) | (v & 3) << 10;
 		if (L.a12 && d & 0x18) {			/* between the first dot of a pattern and the last one of the next */
@@ -2326,9 +2329,8 @@ static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 			u2 = place(n + LATE_2001, &o2);
 			P->mask = v;
 			P->shown = v & RENDERING;
-			if (u2 != u)
-				open_unit(n + LATE_2001, u2, o2);
-			cut_dots(o2, P->fine, RENDERING, v);
+			if (u2 == u)				/* else they begin with the next line: close_lines() */
+				cut_dots(o2, P->fine, RENDERING, v);
 		}
 		break;
 	case 5:
