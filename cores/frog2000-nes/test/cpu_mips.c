@@ -32,7 +32,7 @@ static uint8_t whence[256];		/* which page is read there */
 static int goes_on(unsigned p) { return p < 255 && all.rd[p] && all.rd[p + 1] == all.rd[p] + 256; }
 typedef struct { uint32_t clk, a, v; } access_t;
 static access_t log1[64], log2[64];
-static unsigned n1, n2, last1, before1, n_wrote;
+static unsigned n1, n2, n_wrote;
 static uint16_t wrote[64];			/* by the simple one */
 static uint32_t end_clk;
 static uint32_t rnd_ = 1;
@@ -49,8 +49,6 @@ uint8_t bus_read(uint16_t a)
 		v = device(a, (uint32_t)nes.clk);
 		log1[n1++ & 63] = (access_t){ (uint32_t)nes.clk, a, 0x100 };
 	}
-	before1 = last1;
-	last1 = a;
 	nes.clk++;
 	cpu_lines(0, 0);
 	return v;
@@ -62,8 +60,6 @@ void bus_write(uint16_t a, uint8_t v)
 		wrote[n_wrote++ & 63] = (uint16_t)(where[a >> 8] << 8 | (a & 255));
 	} else
 		log1[n1++ & 63] = (access_t){ (uint32_t)nes.clk, a, v };
-	before1 = last1;
-	last1 = a;
 	nes.clk++;
 	cpu_lines(0, 0);
 }
@@ -180,6 +176,7 @@ int main(int argc, char **argv)
 		cpu_t start, c1;
 		int32_t clk1;
 		const char *what;
+		int in_stack;
 
 		if (!(k & 63))			/* 0 to 7: the work RAM, as in the console; the others by chance */
 			for (unsigned p = 0; p < 256; p++) {
@@ -196,6 +193,9 @@ int main(int argc, char **argv)
 			if (!(rnd() & 7))
 				pc = (pc & 0xff00) | 0xfc | (rnd() & 3);
 		} while (!(plain[pc >> 8] & 1) || ((pc & 255) > 0xf0 && !goes_on(pc >> 8)));
+		in_stack = !(rnd() & 63);
+		if (in_stack)
+			pc = 0x100 + rnd() % 0xf0;
 		for (unsigned i = 0; i < 16; i++) {
 			uint8_t v = (uint8_t)rnd();
 
@@ -214,6 +214,7 @@ int main(int argc, char **argv)
 		memset(&nes.cpu, 0, sizeof(nes.cpu));
 		nes.cpu.a = (uint8_t)rnd(); nes.cpu.x = (uint8_t)rnd(); nes.cpu.y = (uint8_t)rnd(); nes.cpu.s = (uint8_t)rnd();
 		if (!(rnd() & 7)) nes.cpu.s = (uint8_t)(0xfd + (rnd() & 7));
+		if (in_stack) nes.cpu.s = (uint8_t)(pc + rnd() % 10);		/* it may write over itself */
 		if (!(rnd() & 7)) nes.cpu.a = 0;
 		nes.cpu.p = (uint8_t)(rnd() & 0xcf);
 		if ((nes.cpu.p & 0x82) == 0x82)
@@ -232,7 +233,7 @@ int main(int argc, char **argv)
 			cpu_t c2;
 
 			int32_t upto = 0;
-			int runs_over = 0, branched = 0, touched = 0;
+			int runs_over = 0, branched = 0, touched = 0, changed_i = 0;
 
 			if (to_asm()) {
 				all.st.cy = end_clk;
@@ -254,15 +255,20 @@ int main(int argc, char **argv)
 				uint8_t code = slow[READS(from)];
 				unsigned needs = code == 0x60 || code == 0x40 ? 0 : code == 0x4c || code == 0x6c || code == 0x20 ? 2 : 3;
 				int32_t began = nes.clk;
+				uint8_t had_p = nes.cpu.p;
 
 				if (((from & 255) + needs) >> 8 && !goes_on(from >> 8))
 					runs_over = 1;
 				cpu_step();
 				/* taken, and in its page: that one looks at the interrupts earlier */
 				branched = (code & 0x1f) == 0x10 && nes.clk - began == 3;
-				/* STA with an index reads before it writes, and a register notices that: this is for C, but for 4000-4013 */
-				touched |= (code == 0x9d || code == 0x99 || code == 0x91) && last1 - 0x2000 < 0x4000 && !(plain[last1 >> 8] & 2) &&
-					(code == 0x91 || last1 - 0x4000 > 0x13 || before1 != last1);
+				/* an instruction that reads on its way where registers notice it is for C.  Nobody does in 4000-4013,
+				 * and behind 6000 only what all.st.odd says.  The byte behind a program at the end of a page can only
+				 * be that of 2000, and that changes nothing */
+				for (unsigned i = had; i < n1; i++)
+					touched |= log1[i].clk != (uint32_t)nes.clk - 1 && log1[i].a < 0x6000 && log1[i].a - 0x4000 > 0x13 &&
+						log1[i].a != from + 1u;
+				changed_i |= (had_p ^ nes.cpu.p) & FLAG_I;	/* then the interrupts are to be looked at */
 				asm_of[code]++;
 				in_asm++;
 				/* what was read on the way at a page that is no memory: only the last access counts */
@@ -282,6 +288,9 @@ int main(int argc, char **argv)
 				memcpy(fast, slow, 0x10000);
 				continue;
 			}
+			/* a JSR that hits itself is for C, which writes there what the assembly has written there already */
+			if (!done && slow[READS(c2.pc)] == 0x20)
+				slow[0x100 + c2.s] = fast[0x100 + c2.s] = (uint8_t)((c2.pc + 2) >> 8);
 			/* when the time is over: after an instruction that reached it, and not before */
 			what = bad(&c1, &c2, clk1, clk2, !(k & 127));
 			if (!what && done && why_ != 3 && clk2 < (int32_t)end_clk)
@@ -289,7 +298,9 @@ int main(int argc, char **argv)
 			if (!what && (why_ == 0 || why_ == 2) && done && branched != (why_ == 2))
 				what = "a branch and none are not told apart";
 			if (!what && touched)
-				what = "a store with an index at a register";
+				what = "a register was read on the way";
+			if (!what && changed_i)
+				what = "I is another one";
 			if (!what && !done) {
 				c_of[slow[READS(c2.pc)]]++;
 				in_c++;
