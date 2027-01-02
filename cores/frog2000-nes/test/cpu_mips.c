@@ -32,7 +32,7 @@ static uint8_t whence[256];		/* which page is read there */
 static int goes_on(unsigned p) { return p < 255 && all.rd[p] && all.rd[p + 1] == all.rd[p] + 256; }
 typedef struct { uint32_t clk, a, v; } access_t;
 static access_t log1[64], log2[64];
-static unsigned n1, n2, last1, n_wrote;
+static unsigned n1, n2, last1, before1, n_wrote;
 static uint16_t wrote[64];			/* by the simple one */
 static uint32_t end_clk;
 static uint32_t rnd_ = 1;
@@ -49,6 +49,7 @@ uint8_t bus_read(uint16_t a)
 		v = device(a, (uint32_t)nes.clk);
 		log1[n1++ & 63] = (access_t){ (uint32_t)nes.clk, a, 0x100 };
 	}
+	before1 = last1;
 	last1 = a;
 	nes.clk++;
 	cpu_lines(0, 0);
@@ -61,6 +62,7 @@ void bus_write(uint16_t a, uint8_t v)
 		wrote[n_wrote++ & 63] = (uint16_t)(where[a >> 8] << 8 | (a & 255));
 	} else
 		log1[n1++ & 63] = (access_t){ (uint32_t)nes.clk, a, v };
+	before1 = last1;
 	last1 = a;
 	nes.clk++;
 	cpu_lines(0, 0);
@@ -182,7 +184,7 @@ int main(int argc, char **argv)
 		if (!(k & 63))			/* 0 to 7: the work RAM, as in the console; the others by chance */
 			for (unsigned p = 0; p < 256; p++) {
 				plain[p] = p < 8 ? 3 : (rnd() & 7) ? (rnd() & 1 ? 3 : 1) : rnd() & 1 ? 2 : 0;
-				if (plain[p] == 2)
+				if (plain[p] == 2 || p == 0x3f || p == 0x40)	/* registers */
 					plain[p] = 0;
 				where[p] = (uint8_t)(p < 0x60 || (rnd() & 7) ? p : 0x60 + rnd() % 0xa0);
 				whence[p] = (uint8_t)(p < 0x60 || (rnd() & 3) ? p : 0x60 + rnd() % 0xa0);
@@ -202,6 +204,12 @@ int main(int argc, char **argv)
 			else if (!(rnd() & 3))
 				v = (uint8_t)(0xfc + (rnd() & 7));
 			slow[READS(pc + i)] = fast[READS(pc + i)] = v;
+		}
+		if ((slow[READS(pc)] == 0x9d || slow[READS(pc)] == 0x99) && !(rnd() & 3)) {		/* to 4000-401F, or just beside */
+			unsigned a = 0x3f00 + rnd() % 0x130;
+
+			slow[READS(pc + 1)] = fast[READS(pc + 1)] = (uint8_t)a;
+			slow[READS(pc + 2)] = fast[READS(pc + 2)] = (uint8_t)(a >> 8);
 		}
 		memset(&nes.cpu, 0, sizeof(nes.cpu));
 		nes.cpu.a = (uint8_t)rnd(); nes.cpu.x = (uint8_t)rnd(); nes.cpu.y = (uint8_t)rnd(); nes.cpu.s = (uint8_t)rnd();
@@ -252,8 +260,9 @@ int main(int argc, char **argv)
 				cpu_step();
 				/* taken, and in its page: that one looks at the interrupts earlier */
 				branched = (code & 0x1f) == 0x10 && nes.clk - began == 3;
-				/* STA with an index reads before it writes, and a register notices that: this is for C */
-				touched |= (code == 0x9d || code == 0x99 || code == 0x91) && last1 - 0x2000 < 0x4000 && !(plain[last1 >> 8] & 2);
+				/* STA with an index reads before it writes, and a register notices that: this is for C, but for 4000-4013 */
+				touched |= (code == 0x9d || code == 0x99 || code == 0x91) && last1 - 0x2000 < 0x4000 && !(plain[last1 >> 8] & 2) &&
+					(code == 0x91 || last1 - 0x4000 > 0x13 || before1 != last1);
 				asm_of[code]++;
 				in_asm++;
 				/* what was read on the way at a page that is no memory: only the last access counts */

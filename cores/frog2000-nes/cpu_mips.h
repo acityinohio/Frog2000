@@ -185,7 +185,7 @@ static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 static int32_t strobe_at;			/* the clock of the last write to 4016: its effect comes at the end of the next get clock */
 static void pads_to(int32_t clock)
 {
-	if (strobe_at == NEVER || (is_get(strobe_at) ? strobe_at : strobe_at + 1) >= clock)
+	if ((is_get(strobe_at) ? strobe_at : strobe_at + 1) >= clock)
 		return;
 	if (nes.cpu.strobe_line | nes.cpu.strobe)
 		memcpy(nes.cpu.shift, nes.cpu.pressed, 2);
@@ -194,14 +194,16 @@ static void pads_to(int32_t clock)
 }
 static void pads_strobe(uint8_t v, int32_t clock)
 {
-	pads_to(clock);
+	if (strobe_at != NEVER)
+		pads_to(clock);
 	nes.cpu.strobe = v;
 	strobe_at = clock;
 }
 static int32_t pad_at[2];			/* the clock of the last read */
 static uint8_t pad_read(unsigned port, int32_t clock)
 {
-	pads_to(clock);
+	if (strobe_at != NEVER)
+		pads_to(clock);
 	if (pad_at[port] != clock - 1) {
 		if (nes.cpu.strobe_line) {
 			pad_bit[port] = nes.cpu.pressed[port] & 1;
@@ -436,27 +438,32 @@ static uint32_t cpu_wait(uint32_t pc)
 static int32_t poll(uint32_t pc, uint8_t v, int32_t c)
 {
 	const uint8_t *p = (const uint8_t *)(uintptr_t)pc;
-	unsigned flags, round = 4, k = 3;
+	unsigned n = v, z = v, round = 4, k = 3;	/* what N and Z come from */
 	int32_t left;
+	bool bit = p[0] == 0x2c, again;
 
-	if ((v & 0x80) || (p[0] != 0xad && p[0] != 0x2c))	/* bit 7 goes off by the reading */
+	if ((v & 0x80) || !(bit || p[0] == 0xad))	/* bit 7 goes off by the reading */
 		return 0;
-	flags = v;					/* LDA: N from bit 7; BIT: V from bit 6, too */
-	if (p[0] == 0xad && p[3] == 0x29) {
-		flags &= p[4];
-		round += 2;
-		k = 5;
-	}
+	if (bit)
+		z = v & st.a;				/* BIT: V from bit 6, too */
+	else if (p[3] == 0x29)
+		n = z = v & p[4], round = 6, k = 5;
+	else if (p[3] == 0x0a)				/* ASL: N from bit 6 */
+		n = z = v << 1 & 255, round = 6, k = 4;
 	if (p[k + 1] != (uint8_t)-(k + 2))
 		return 0;
 	switch (p[k]) {
-	case 0x10: break;				/* BPL: N is 0 */
-	case 0x50: if (p[0] != 0x2c || (v & 0x40)) return 0; break;
-	case 0x70: if (p[0] != 0x2c || !(v & 0x40)) return 0; break;
-	case 0xf0: if (p[0] != 0xad || flags) return 0; break;
-	case 0xd0: if (p[0] != 0xad || !flags) return 0; break;
+	case 0x10: again = !(n & 0x80); break;
+	case 0x30: again = n & 0x80; break;
+	case 0x50: again = bit && !(v & 0x40); break;
+	case 0x70: again = bit && v & 0x40; break;
+	case 0x90: again = k == 4; break;		/* C from bit 7 */
+	case 0xf0: again = !z; break;
+	case 0xd0: again = z; break;
 	default: return 0;
 	}
+	if (!again)
+		return 0;
 	round += 3 + ((pc ^ (pc + k + 2)) >> 8 & 255 ? 1 : 0);
 	left = least(until - c - 1, ppu_flags_at(c) - c) - 1;	/* the last reading at most there */
 	return left < (int32_t)round ? 0 : left / (int32_t)round * (int32_t)round;
@@ -520,22 +527,30 @@ static uint32_t cpu_in(uint32_t a, uint32_t pc)
 	return v;
 }
 
+static uint32_t calm, calm_n;			/* n addresses from calm on: a write there never changes when something happens */
 static uint32_t cpu_out(uint32_t a, uint32_t v, uint32_t pc)
 {
 	int32_t c = until - (int32_t)st.cy - 1;
 
 	a &= 0xffff;
 	LOG("out", c, pc - st.pcb);
-	if ((a & 0xe000) == 0x2000 && !cart.watch && (a & 7) > 1) {
+	if (a - calm < calm_n) {
+		nes.cpu.bus = nes.cpu.inner = (uint8_t)v;
+		cart_write((uint16_t)a, (uint8_t)v, c);
+		if (!nes_map_new)
+			return 0;
+		remap();
+	} else if ((a & 0xe000) == 0x2000 && !cart.watch && (a & 7) > 1) {
 		ppu_write(a & 7, (uint8_t)v, c);
 		return 0;
+	} else {
+		before(c);
+		maps_moved = false;
+		write_at((uint16_t)a, (uint8_t)v, c);
+		behind(c);
+		if (!maps_moved)
+			return 0;
 	}
-	before(c);
-	maps_moved = false;
-	write_at((uint16_t)a, (uint8_t)v, c);
-	behind(c);
-	if (!maps_moved)
-		return 0;
 	pc = moved(pc);
 	if (!until)
 		st.cy = (uint32_t)(until - c - 1);
@@ -718,6 +733,7 @@ static bool sequence_at_once(void)
 	cpu_t *c = &nes.cpu;
 	int32_t near = nes.clk + 10;
 	uint8_t *stack = nes.ram + 0x100, p;
+	uint16_t to;
 	const uint8_t *from;
 	uint32_t at = cpu_block.rd[c->pc >> 8];
 	bool irq = irq_e < near;
@@ -747,6 +763,15 @@ static bool sequence_at_once(void)
 		c->p = p;
 		c->pc = (uint16_t)(stack[(c->s - 1) & 255] | stack[c->s] << 8);
 		c->bus = c->inner = stack[c->s];
+		nes.clk += 6;
+		return true;
+	case 0x60:					/* RTS to the first byte of a page: the assembly leaves it to C */
+		to = (uint16_t)(stack[(c->s + 1) & 255] | stack[(c->s + 2) & 255] << 8);
+		if ((irq && !(c->p & FLAG_I)) || !cpu_block.rd[to >> 8])
+			return false;
+		c->bus = c->inner = *(const uint8_t *)(uintptr_t)(cpu_block.rd[to >> 8] + (to & 255));
+		c->s += 2;
+		c->pc = to + 1;
 		nes.clk += 6;
 		return true;
 	case 0x28:					/* PLP, CLI, SEI look for an interrupt before they change the flag */
@@ -788,6 +813,9 @@ static bool go_on(void)
 			if (nes.ppu.over)
 				return false;
 		}
+		if (nes.cpu.sprite_dma && !nes.cpu.take && !nes.cpu.nmi_late && !nes.cpu.jammed && least(nmi_e, over_e) > nes.clk + 514 &&
+				sprites_at_once(nes.cpu.pc))
+			continue;			/* otherwise it belongs to the next instruction */
 		if (!nes.cpu.take && !nes.cpu.nmi_late && fits()) {
 			until = deadline(nes.cpu.p & FLAG_I);
 			if (until > nes.clk) {
@@ -847,7 +875,8 @@ void nes_frame(void)
 		st.stop = 0;
 		cpu_mips_run(&nes);
 	}
-	pads_to(nes.clk);
+	if (strobe_at != NEVER)
+		pads_to(nes.clk);
 	ppu_to(nes.clk);
 	apu_to(nes.clk);
 	cart_to(nes.clk);
@@ -866,7 +895,8 @@ static void cpu_ready(void)			/* after power on, and when a state was loaded */
 	st.f_wait = (uint32_t)(uintptr_t)cpu_wait;
 	/* With an index the processor reads before it writes.  Who notices that?  2000-5FFF; and the board 234 everywhere */
 	st.odd = cart.mapper == 234 ? 0x10000 >> 6 : 0x6000 >> 6;
+	calm = cart.counts | cart.watch ? cart.calm : 0x4100;		/* all but the registers, if it has no interrupt */
+	calm_n = cart.counts | cart.watch ? cart.calm_end - cart.calm : 0xbf00;
 	memset(&st.wait0, 0, 9 * sizeof(st.wait0));
-	nes_map_new = 0xff;
 }
 #undef st
