@@ -221,9 +221,9 @@ static inline uint32_t lines_get(const uint32_t *from, unsigned line)
 
 static inline uint32_t tile_of(const uint8_t *p)	/* where in cart.tiles */
 {
-	uint32_t at = (uint32_t)(p - cart.chr_ram);
+	uintptr_t at = (uintptr_t)(p - cart.chr_ram);		/* all of it: on other computers both can lie far apart */
 
-	return at < cart.chr_ram_size ? cart.chr_size + at : (uint32_t)(p - cart.chr);
+	return at < cart.chr_ram_size ? cart.chr_size + (uint32_t)at : (uint32_t)(p - cart.chr);
 }
 const uint8_t *tiles_of(const uint8_t *p) { return cart.tiles + tile_of(p); }
 /* What is known of a tile; these bytes lie behind all tiles.  Bits 1-3: it has dots of the colours 1-3; bit 4: all rows
@@ -430,11 +430,12 @@ static FAR const memo_t *other_tiles(uint32_t was, uint32_t is)
 	m->any = 0;
 	memset(m->tile, 0, sizeof(m->tile));
 	for (unsigned i = 0; i < 4; i++) {
-		uint32_t ram = (uint32_t)(n->raw[i] - cart.chr_ram), *to = &m->tile[2 * i];
+		uintptr_t ram = (uintptr_t)(n->raw[i] - cart.chr_ram);
+		uint32_t *to = &m->tile[2 * i];
 		bool in_ram = cart.chr_ram && ram < cart.chr_ram_size;
 
 		if (o->raw[i] != n->raw[i]) {
-			bool was_ram = cart.chr_ram && (uint32_t)(o->raw[i] - cart.chr_ram) < cart.chr_ram_size;
+			bool was_ram = cart.chr_ram && (uintptr_t)(o->raw[i] - cart.chr_ram) < cart.chr_ram_size;
 
 			for (unsigned t = 0; t < 64; t++)
 				if (in_ram || was_ram || memcmp(o->raw[i] + 16 * t, n->raw[i] + 16 * t, 16))
@@ -1233,7 +1234,7 @@ static FAR void new_tiles(void)
 	}
 	for (const word_t *o = P.oam; o < P.oam + 64; o++) {
 		unsigned y = *o & 255, tile = *o >> 8 & 255, table = s->mode >> 1 & 4;
-		uint32_t at;
+		uintptr_t at;
 
 		if (y >= SHOWN_END - 1)
 			continue;
@@ -1241,7 +1242,7 @@ static FAR void new_tiles(void)
 			table = tile << 2 & 4;
 			tile &= 0xfe;
 		}
-		at = (uint32_t)(s->chr[table | tile >> 6] - cart.chr_ram) + (tile & 63) * 16;
+		at = (uintptr_t)(s->chr[table | tile >> 6] - cart.chr_ram) + (tile & 63) * 16;
 		if (at >= cart.chr_ram_size)
 			continue;
 		at >>= 4;
@@ -1529,21 +1530,23 @@ static APART unsigned colour_of_part(const run_t *r)
 		return pal[0];
 	for (; k <= end; k++) {
 		unsigned v = (r->v & 31) + k, t, now = pal[0];
-		const uint8_t *map = b->map[(r->v >> 10 & 3) ^ (v >> 5 & 1)];
+		const uint8_t *map = b->map[(r->v >> 10 & 3) ^ (v >> 5 & 1)], *p;
 
 		v &= 31;
 		t = map[y << 5 | v];
 		if (t != was) {				/* mostly it is the same one again */
 			was = t;
-			w = ((const half_t *)tiles_of(b->chr[(r->ctrl >> 2 & 4) | t >> 6] + (t & 63) * 16))[r->v >> 12];
-			if (w != (w & 3) * 0x5555)
+			/* as it is in the cartridge: tiles that have changed are not made anew yet */
+			p = b->chr[(r->ctrl >> 2 & 4) | t >> 6] + (t & 63) * 16 + (r->v >> 12);
+			w = p[0] | (uint32_t)p[8] << 8;
+			if ((w & 0xfefe) >> 1 != (w & 0x7f7f))
 				return NO_COLOUR;
-			w &= 3;
+			w = (w & 1) | (w >> 7 & 2);
 		}
 		if (w) {
-			unsigned p = map[0x3c0 | (y & 0x1c) << 1 | v >> 2] >> ((y & 2) << 1 | (v & 2)) & 3;
+			unsigned palette = map[0x3c0 | (y & 0x1c) << 1 | v >> 2] >> ((y & 2) << 1 | (v & 2)) & 3;
 
-			now = pal[4 * p + w] | HIDES;
+			now = pal[4 * palette + w] | HIDES;
 		}
 		if (c == NO_COLOUR)
 			c = now;

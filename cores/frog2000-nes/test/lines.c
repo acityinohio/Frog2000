@@ -202,7 +202,7 @@ static void sprites(uint8_t *o)
 	}
 	if (!one_in(3)) {						/* sprite 0 is somewhere where it can be seen */
 		o[0] = (uint8_t)any(238);
-		o[3] = (uint8_t)(one_in(3) ? any(2) * 240 + any(16) : any(256));
+		o[3] = (uint8_t)(one_in(2) ? any(2) * 244 + any(12) : any(256));
 	}
 }
 static void memories(void)
@@ -418,6 +418,30 @@ static void board_write(uint16_t a, uint8_t v)
 	cart_write(a, v, clk);
 	put(BOARD, a, v, clk++);
 }
+/* The memory in the MMC5 is a map for some lines, then it is none, and then it is written where they were */
+static void mmc5_map(void)
+{
+	static const uint8_t maps[] = { 0xaa, 0x50, 0xa5, 0x5a };
+	uint16_t a;
+
+	board_write(0x5104, (uint8_t)any(3));
+	clk += 3;
+	board_write(0x5105, maps[any(4)]);
+	clk += 3 + (int32_t)any(3000);
+	if (any(4))
+		board_write(0x5105, one_in(2) ? 0x50 : maps[any(4)]);
+	clk += 3;
+	if (any(4))
+		board_write(0x5104, one_in(3) ? 0 : 2);
+	ref_ppu_to(clk);
+	a = (uint16_t)((nes.ppu.v & 0x3ff) - 32 * any(8));
+	for (unsigned n = any(20); n; n--) {
+		clk += 3;
+		board_write(0x5c00 | ((a + any(40)) & 0x3ff), (uint8_t)any(256));
+	}
+	if (one_in(3))
+		board_write(0x5105, maps[any(4)]);
+}
 static void board_does(void)
 {
 	static const uint16_t mmc5[] = { 0x5101, 0x5104, 0x5105, 0x5106, 0x5107, 0x5120, 0x5121, 0x5122, 0x5123, 0x5124, 0x5125,
@@ -445,7 +469,9 @@ static void board_does(void)
 			}
 		break;
 	case 5:
-		if (one_in(3)) {
+		if (one_in(12)) {
+			mmc5_map();
+		} else if (one_in(3)) {
 			ref_ppu_to(clk);
 			put(BOARD_READ, 0x5204, 0, clk)->answer = cart_read(0x5204, clk);
 			clk++;
@@ -577,7 +603,7 @@ static void question(void)
 
 	switch (any(5)) {
 	case 0:
-		if (nes.ppu.line >= 240 && one_in(3))		/* where a dot may be left out */
+		if (nes.ppu.line >= 240 && ref_ppu_over_at() > clk && one_in(3))	/* where a dot may be left out */
 			clk += clocks_for((last_line() - nes.ppu.line) * 341 + 337 + (int)any(7) - nes.ppu.dot);
 		ref_ppu_to(clk);
 		put(NMI_AT, 0, 0, clk - 1)->answer = ref_ppu_nmi_at(clk - 1);
@@ -590,6 +616,11 @@ static void question(void)
 		put(READ, 2, 0, clk)->answer = ref_ppu_read(2, clk);
 		o = put(FLAGS_AT, 0, 0, clk);
 		o->answer = true_flags(clk++);
+		if (o->answer > clk && o->answer < ref_ppu_over_at() && any(3)) {	/* look when they do */
+			clk = o->answer - 1 + (int32_t)any(2);
+			put(READ, 2, 0, clk)->answer = ref_ppu_read(2, clk);
+			clk++;
+		}
 		break;
 	case 3: case 4:
 		if (cart.watch)
@@ -602,6 +633,14 @@ static void interrupt_in(uint8_t lines)
 {
 	static const uint16_t at[] = { 0xc000, 0xc001, 0xe001 };
 
+	if (mapper == 5) {
+		board_write(0x5203, lines);
+		clk += 3;
+		board_write(0x5204, 0x80);
+		clk += 3;
+		ask_irq();
+		return;
+	}
 	for (unsigned i = 0; i < 3; i++) {
 		board_write(at[i], lines);
 		clk += 3;
@@ -638,6 +677,22 @@ static void something(bool calm)
 		clk += 2 + (int32_t)any(80);
 		if (any(3))
 			write(1, 0x1e);
+		return;
+	}
+	if (!blank && nes.ppu.line < 236 && nes.ppu.dot < 318 && one_in(25)) {	/* off when the sprites of a line are ready, and on in it */
+		uint8_t mask = nes.ppu.mask;
+
+		clk += clocks_for(316 + (int)any(22) - nes.ppu.dot);
+		write(1, mask & 0xe7);
+		clk += 8 + (int32_t)any(90);
+		write(1, mask | 0x10);
+		return;
+	}
+	if (counts && !blank && nes.ppu.line < 236 && nes.ppu.dot < 318 && one_in(12)) {	/* the table changes where its tiles begin */
+		clk += clocks_for(318 + (int)any(10) - nes.ppu.dot);
+		write(0, any(3) ? (nes.ppu.ctrl & 0xe7) | 0x10 : nes.ppu.ctrl ^ 0x18);
+		ref_ppu_to(clk);
+		ask_irq();
 		return;
 	}
 	switch (any(blank ? 18 : 16)) {
@@ -705,6 +760,10 @@ static void something(bool calm)
 
 			put(READ, reg, 0, clk)->answer = ref_ppu_read(reg, clk);
 			clk++;
+			if (reg == 7 && any(2)) {			/* again at once, as with an index that crosses a page */
+				put(READ, reg, 0, clk)->answer = ref_ppu_read(reg, clk);
+				clk++;
+			}
 		}
 		break;
 	case 16: stream(); break;
@@ -743,10 +802,10 @@ static void hammer(void)
 /* Every line, or each second one and so on, has its own scroll or banks, which are set behind the line before */
 static void raster(void)
 {
-	unsigned which = any(6), n = any(240), lines = 1 + any(one_in(2) ? 2 : 20), at = 250 + any(70), wobble = any(20);
+	unsigned which = any(6), n = any(240), lines = 1 + any(one_in(2) ? 2 : 20), at = 250 + any(80), wobble = any(20);
 
-	if (counts && one_in(2))
-		interrupt_in((uint8_t)any(60));
+	if ((counts && one_in(2)) || mapper == 5)
+		interrupt_in((uint8_t)any(mapper == 5 ? 240 : 60));
 	while (n-- && nes.ppu.line + lines < 236) {
 		int dot = (nes.ppu.line + (int)lines - (nes.ppu.dot < (int)at)) * 341 + (int)(at + any(wobble + 1));
 
@@ -767,7 +826,7 @@ static void raster(void)
 			break;
 		}
 		ref_ppu_to(clk);
-		if (counts && one_in(3))
+		if (counts && one_in(2))
 			ask_irq();
 	}
 }
@@ -854,8 +913,8 @@ static void first_time(unsigned pictures)
 			clk += (int32_t)any(1200);
 			while (one_in(2))
 				stream();
-			if (counts && one_in(4))			/* an interrupt in one of the first lines */
-				interrupt_in((uint8_t)any(3));
+			if (mapper == 5 ? one_in(2) : counts && one_in(4))	/* an interrupt in one of the first lines */
+				interrupt_in((uint8_t)any(mapper == 5 ? 30 : 3));
 			address((uint16_t)any(0x3000));
 			if (one_in(2)) {
 				write(5, (uint8_t)any(256));
