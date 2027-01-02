@@ -42,7 +42,7 @@ try rts-goes-on-behind-the-bank cpu_mips.py "/op == 0x60/,/jump/s/('bnez c,cstep
 
 # sprites at once, the pads, the registers of the sound with an index
 try an-index-across-4015 cpu_mips.py "s/'sltiu at,M,0x14'/'sltiu at,M,0x16'/"
-try an-index-from-the-page-before cpu_mips.py "s/'sltu c,M,c'/'move c,zero'/"
+try an-index-from-the-page-before cpu_mips.py "s/('bgez p,cstep', 'lw p,@WR+4(t)')/'lw p,@WR+4(t)'/"
 try sprites-take-a-clock-more cpu_mips.h 's/end = first + 512;/end = first + 513;/'
 try sprites-begin-with-a-put cpu_mips.h 's/first += !is_get(first);/;/'
 try sprites-though-samples-come cpu_mips.h 's/while (dma_e <= end) {/while (0) {/'
@@ -74,8 +74,8 @@ try a-sample-and-the-wrong-branch cpu_mips.h "s/if (a == (\*p >> 5 \& 1)) {/if (
 try a-sample-and-a-page-that-is-crossed cpu_mips.h 's/stop += !writes \&\& page != a >> 8;/;/'
 try a-sample-and-registers-of-before cpu_mips.h 's/if (what > AT \&\& what != JUMP \&\& what != CALL \&\& e != clock)/if (0)/'
 try a-sample-beside-a-register cpu_mips.h 's/if (!cpu_block.rd\[a >> 8 \& 255\] || !cpu_block.rd\[page\] || (writes \&\& !cpu_block.wr\[a >> 8 \& 255\]))/if (0)/'
-try a-sample-and-pha-with-two-writes cpu_mips.h 's/\[0x48\] = K(3, 1, IN, 1)/[0x48] = K(3, 1, IN, 2)/'
-try a-sample-and-inc-with-one-write cpu_mips.h 's/#define CHANGES(c) \[c\] = K(5, 2, IN, 2)/#define CHANGES(c) [c] = K(5, 2, IN, 1)/'
+try a-sample-and-pha-that-does-not-write cpu_mips.h 's/\[0x48\] = K(3, 1, IN, 1)/[0x48] = K(3, 1, IN, 0)/'
+try a-sample-and-inc-that-does-not-write cpu_mips.h 's/#define CHANGES(c) \[c\] = K(5, 2, IN, 2)/#define CHANGES(c) [c] = K(5, 2, IN, 0)/'
 try a-sample-beside-an-interrupt cpu_mips.h 's/near = (uint32_t)clock + 30;/near = (uint32_t)clock;/'
 
 # interrupts at once

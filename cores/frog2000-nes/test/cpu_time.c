@@ -153,15 +153,26 @@ static void samples(void)
 }
 static void frame_counter(void)
 {
+	if (m(2)) {						/* its interrupt, and 4015 is read in the very clock: no NMI before */
+		poke(0x2000, 0);
+		poke(0x4015, 0);
+		C(0xad, 0x15, 0x40, 0x58);
+		poke(0x4017, 0);
+		delay(29829 - 10 + m(16));
+		if (m(2))
+			C(PICK(((uint8_t[]){ 0xad, 0xae, 0x2c, 0x0d })), 0x15, 0x40);
+		else						/* reads it, and looks at the interrupts in this clock */
+			C(0x99, 0x15, 0x40);
+		mix();
+		poke(0x2000, 0x80);
+		return;
+	}
 	poke(0x4017, m(3) ? 0 : m(4) << 6);
 	if (m(2))
 		C(0x58);
-	if (m(3)) {						/* near its interrupt, or in the very clock */
-		delay(29829 - 30 + (m(2) ? 20 + m(12) : m(50)));
-		if (m(2))
-			C(0xad, 0x15, 0x40);
-		else
-			touch(m(4) ? 0x4015 : 0x4017);
+	if (m(3)) {						/* near it */
+		delay(29829 - 30 + m(50));
+		touch(m(4) ? 0x4015 : 0x4017);
 	}
 }
 static void interrupts_on_or_off(void)
@@ -170,7 +181,7 @@ static void interrupts_on_or_off(void)
 	case 0: case 1: C(0x58); break;
 	case 2: C(0x78); break;
 	case 3: C(0x08, 0x58, 0x28); break;
-	case 4: C(0x58, 0x78); break;
+	case 4: C(0x58, m(2) ? 0x78 : 0x58, 0xea); break;
 	default: C(0xa9, LO(m(256) & 0xfb), 0x48, 0x28);		/* with N and Z at once now and then */
 	}
 	if (m(2))
@@ -502,7 +513,7 @@ static void plain(void)
 	case 0: case 1: C(c | 5, 0x10 + m(48)); break;
 	case 2: if (m(2)) C((c & 0x60) | 9, m(256)); else C(0xa2, m(16), c | 0x15, 0x10 + m(32)); break;
 	case 3: case 4: C(c | 0xd, LO(a), HI(a)); break;
-	case 5: C(c | 0x1d, LO(a), HI(a)); break;
+	case 5: if (m(2)) C(0xa2, LO(roll())); C(c | 0x1d, LO(a), HI(a)); if (m(2)) C(0x85, 0x10 + m(48)); break;
 	case 6: C(c | 0x19, LO(a), HI(a)); break;
 	case 7: C(c | 0x11, 0x05); break;			/* 05 06 hold 04F8 */
 	case 8: a = 0xf0 + m(16); C(0xa2, LO(a), c | 1, LO(0x05 - a)); break;
@@ -516,7 +527,7 @@ static void plain(void)
 		default: C(c | 0x1e, LO(a), HI(a));
 		}
 		break;
-	case 12: C(0x10 | m(8) << 5, m(4)); for (unsigned k = 3; k; k--) C(0xea); break;
+	case 12: if (m(2)) C(m(2) ? 0xc9 : 0xa9, LO(roll())); C(0x10 | m(8) << 5, 2 * m(3)); for (unsigned k = 2; k; k--) C(m(3) ? 0x85 : 0xc6, 0x10 + m(48)); break;
 	case 13: C(0x20, LO(0xe000 + rts_at), HI(0xe000 + rts_at)); break;
 	case 14: if (m(2)) C(0x48, 0x68); else C(0x08, 0x28); break;
 	default: C(PICK(one));
@@ -542,9 +553,15 @@ static void work(void)
 	if (m(2))
 		poke(0x4015, m(16));
 }
+/* Half of the programs do a bit of all.  The others do few things again and again, so that rare cases meet: samples in long
+ * calculations; loops that wait; registers in any way; interrupts and sprites at the ends of pictures */
+static unsigned theme;
+static const uint8_t themes[][8] = {
+	{ 24, 24, 24, 25, 9, 26, 3, 5 }, { 18, 18, 19, 20, 20, 20, 0, 5 }, { 0, 0, 12, 6, 4, 14, 7, 16 }, { 17, 17, 3, 16, 16, 5, 9, 23 } };
+
 static void something(bool short_one)
 {
-	switch (m(short_one ? 12 : 28)) {
+	switch (!short_one && theme < COUNT(themes) ? PICK(themes[theme]) : m(short_one ? 12 : 28)) {
 	case 0: case 12: touch(some_register()); break;
 	case 1: some_2000(); break;
 	case 2: some_2001(); break;
@@ -587,10 +604,11 @@ static uint8_t *make(uint32_t *size)
 	unsigned again, nmi, irq;
 	uint8_t *file;
 
+	theme = m(2 * COUNT(themes));
 	board = PICK(boards);
 	prg = board == 0 ? 0x4000u << m(2) : PICK(sizes);
 	/* an MMC1 with only 8 KiB can let the picture chip switch its memory while it reads (M1.12).  No game does that, and lines.c
-	 * does not know it */
+	 * is not always right then: seed 41, case 143, with 8 KiB for half of them */
 	chr = board == 1 ? 0x8000 : 0x2000;
 	*size = 16 + prg + chr;
 	file = calloc(1, *size);

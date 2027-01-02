@@ -284,9 +284,9 @@ def shared_pieces(out):
     for r in 'XYA':
         P('io_w' + r, 'b io_wr', 'move a1,' + r)
     P('io_6A', 'lw at,@ODD(BASE)', 'subu a0,t,BASE', 'sltu at,a0,at', ('beqz at,io_wA', 'nop'), 'b cstep', 'addiu CY,CY,6')
-    # 4000-4013, and no page was crossed: nobody notices a read there
-    P('io_5A', 'lw at,@ODD(BASE)', 'subu a0,t,BASE', 'sltu at,a0,at', ('beqz at,io_wA', 'lbu c,1(PC)'), 'addiu a0,a0,-0x100', 'sltu c,M,c', 'or a0,a0,c',
-      'sltiu at,M,0x14', 'xori at,at,1', 'or a0,a0,at', ('beqz a0,io_wA', 'nop'), 'b cstep', 'addiu CY,CY,5')
+    # 4000-4013: nobody notices a read there.  Who comes from the page before, 3Fxx, has gone to C already: crossw
+    P('io_5A', 'lw at,@ODD(BASE)', 'subu a0,t,BASE', 'sltu at,a0,at', ('beqz at,io_wA', 'sltiu at,M,0x14'), 'xori at,at,1', 'addiu a0,a0,-0x100',
+      'or a0,a0,at', ('beqz a0,io_wA', 'nop'), 'b cstep', 'addiu CY,CY,5')
     P('io_wr', 'subu a0,t,BASE', 'sw ra,@RA(BASE)', 'sll a0,a0,6', 'sw VF,@VF(BASE)', 'lw $25,@F_OUT(BASE)', 'addu a0,a0,M', 'sw CY,@CY(BASE)', 'jalr $25',
       'move a2,PC', 'lw ra,@RA(BASE)', 'lw VF,@VF(BASE)', 'lw TAB,@TAB(BASE)', 'lw CY,@CY(BASE)', 'addu PC,PC,op', 'addiu p,BASE,@NONE', 'jr ra', 'move M,zero')
     # a loop that waits: C takes off the clocks of all rounds that change nothing
