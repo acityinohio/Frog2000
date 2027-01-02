@@ -227,6 +227,7 @@ typedef struct {
 	uint8_t steps;				/* WATCH_A12: cart_steps() can do many steps at once */
 	uint8_t sound;				/* it has a sound chip: cart_sound() */
 	uint8_t conflicts;			/* a write to the program is joined with what lies there (AND) */
+	uint8_t torn;				/* an MMC1 in which A12 of the picture chip switches more than patterns: cart.c */
 	uint8_t *tiles;				/* FAST_PICTURE: room for the patterns of chr and behind them those of chr_ram, as the
 						 * painter wants them, and a byte more for each of them: painter_loaded() */
 	uint8_t tiles_made;
@@ -287,6 +288,7 @@ bool cart_sound_rests(void);			/* it will give 0 until the next write, for any n
 
 void ppu_power(void), ppu_reset(void);
 void ppu_to(int32_t clock);			/* does all dots before the access of this clock */
+unsigned ppu_address(int32_t clock);		/* the same, and what its address lines carry then: if cart.torn is set */
 void ppu_maps(int32_t clock);			/* the same for a board that changes only places of patterns and maps: its counter of
 						 * steps (cart_steps()) may stay behind */
 uint8_t ppu_read(unsigned reg, int32_t clock);	/* 0-7; calls ppu_to() by itself, and so does ppu_write() */
