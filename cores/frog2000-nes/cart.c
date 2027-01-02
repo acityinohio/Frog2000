@@ -83,13 +83,20 @@ static uint32_t bank_of(int n, uint32_t count)
 	return from + at;
 }
 
+uint8_t nes_rd_new;
+static inline void piece_is(unsigned i, uintptr_t rd, uintptr_t wr)		/* 2 KiB */
+{
+	nes_rd_new |= (uint8_t)((nes_rd[i] != rd || nes_wr[i] != wr) << (i >> 2));
+	nes_rd[i] = rd;
+	nes_wr[i] = wr;
+}
 /* 8 KiB of program at 4 pieces of 2 KiB, beginning with number first */
 static void program_at(unsigned first, int bank)
 {
 	uintptr_t less = (uintptr_t)cart.prg + (bank_of(bank, cart.prg_size >> 13) << 13) - (first << 11);
 
 	for (unsigned i = first; i < first + 4; i++)
-		nes_rd[i] = less, nes_wr[i] = 0;
+		piece_is(i, less, 0);
 }
 
 /* 2.20: an old file does not say whether there is memory at 6000, and a game with an MMC3 wants that nobody answers
@@ -110,8 +117,7 @@ static void memory_at(unsigned first, int bank, int readable, int writable)
 			less = (uintptr_t)cart.prg_ram - ((first + i) << 11) +
 				(bank_of((int)(bank_of(bank, (cart.prg_ram_size + 0x1fff) >> 13) * 4 + i),
 				cart.prg_ram_size >> 11) << 11);
-		nes_rd[first + i] = less;
-		nes_wr[first + i] = writable ? less : 0;
+		piece_is(first + i, less, writable ? less : 0);
 	}
 }
 
@@ -426,6 +432,7 @@ static void mmc1_prg(void)
 	if (mmc1_torn()) {
 		memset(nes_rd + 12, 0, 20 * sizeof nes_rd[0]);
 		memset(nes_wr + 12, 0, 20 * sizeof nes_wr[0]);
+		nes_rd_new |= 0xf8;
 		return;
 	}
 	ram6000(ram, ram >= 0, ram >= 0);
@@ -1130,8 +1137,10 @@ static void mmc5_program(void)
 		else
 			memory_at(16 + i * 4, bank, bank >= 0, mmc5_writable());
 	}
-	if (R[M5_LISTENS] & 1)				/* S4.5: the converter takes what is read from 8000-BFFF */
+	if (R[M5_LISTENS] & 1) {			/* S4.5: the converter takes what is read from 8000-BFFF */
 		memset(nes_rd + 16, 0, 8 * sizeof nes_rd[0]);
+		nes_rd_new |= 0x30;
+	}
 }
 
 /* M5.7, M5.8: the number of the 1 KiB of patterns for address a, with set A or set B */
@@ -1754,6 +1763,7 @@ void cart_maps(void)
 	memset(nes_wr, 0, sizeof nes_wr);
 	memset(nes_vrd, 0, sizeof nes_vrd);
 	memset(nes_vwr, 0, sizeof nes_vwr);
+	nes_rd_new = 0xff;				/* boards may write into them by themselves then */
 	nes_vrd_new = 1;
 	if (!kind)
 		return;

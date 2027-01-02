@@ -110,7 +110,7 @@ static inline bool is_memory(uint16_t a)
 static uint8_t read_at(uint16_t a, uint16_t held, unsigned who, int32_t clock)
 {
 	uint8_t v = nes.cpu.bus, inside, outside;
-	uintptr_t there;
+	uintptr_t there = 0;
 
 	if (a < 0x2000)
 		v = nes.ram[a & 0x7ff];
@@ -130,7 +130,7 @@ static uint8_t read_at(uint16_t a, uint16_t held, unsigned who, int32_t clock)
 			break;
 		}
 	nes.cpu.bus = v;
-	if (a >= 0x2000)
+	if ((a >= 0x2000 && !there) || (held & 0xffe0) == 0x4000)		/* not where only memory was read */
 		touched(a, held, false, clock);
 	if (who == BY_SAMPLES)
 		return outside;						/* 19.11 */
@@ -148,10 +148,11 @@ static void write_at(uint16_t a, uint8_t v, int32_t clock)
 	} else if (a < 0x4000) {
 		ppu_write(a & 7, v, clock);
 	} else if (a >= 0x4020) {
-		if ((there = nes_wr[a >> 11]))
+		if ((there = nes_wr[a >> 11])) {
 			*(uint8_t *)(there + a) = v;
-		else
-			cart_write(a, v, clock);
+			return;
+		}
+		cart_write(a, v, clock);
 	} else if (a == 0x4014) {
 		nes.cpu.sprite_page = v;				/* 11.5: the last one counts */
 		nes.cpu.sprite_dma = 1;

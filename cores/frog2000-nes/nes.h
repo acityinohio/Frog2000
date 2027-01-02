@@ -197,6 +197,7 @@ extern uint32_t nes_more_size;
  * changes some when a bank changes */
 extern uintptr_t nes_rd[32], nes_wr[32];
 extern uintptr_t nes_vrd[16], nes_vwr[16];	/* 3000-3FFF is the same as 2000-2FFF here; the colours are in nes.ppu.pal */
+extern uint8_t nes_rd_new;			/* bit n: something between n * 2000 and n * 2000 + 1FFF is another one in nes_rd[] or nes_wr[]: cpu_mips.h */
 extern uint8_t nes_vrd_new;			/* set to 1 when one of nes_vrd[] changes: lines.c */
 
 /* ---------------------------------------------------------------- the cartridge (cart.c, boards.c) */

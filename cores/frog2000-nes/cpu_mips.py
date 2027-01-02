@@ -39,7 +39,7 @@ ST = -BEFORE + 0x808
 OFF = {}
 n = ST
 for f in ('PC', 'A', 'X', 'Y', 'S', 'NZ', 'CF', 'CY', 'VF', 'TAB', 'PCB', 'DI', 'RA', 'F_IN', 'F_OUT', 'F_C', 'F_WAIT', 'STOP',
-          'NONE', 'WAIT0', 'WAIT1', 'WAIT2', 'WAIT3', 'WAIT4', 'WAIT5', 'WAIT6', 'WAIT7', 'WAITJ'):
+          'NONE', 'WAIT0', 'WAIT1', 'WAIT2', 'WAIT3', 'WAIT4', 'WAIT5', 'WAIT6', 'WAIT7', 'WAITJ', 'ODD'):
     OFF[f] = n
     n += 4
 SLOT = 6
@@ -103,7 +103,7 @@ def store(mode, r):
     k, a, n, clk = ea(mode, True)
     if k == 'z':
         return a + ['sb %s,0(z)' % r] + end(n, clk)
-    # with an index the address is read before: registers notice that, so cpu.h does it
+    # with an index the address is read before: registers notice that, so cpu.h does it.  ODD says how far they go
     io = 'io_w' if mode == 'abs' or mode == 'izx' else 'io_%d' % clk
     return a + [('bgezal p,' + io + r, 'addiu CY,CY,-%d' % clk), 'addu p,p,M', 'sb %s,0(p)' % r, JOIN, 'lbu op,%d(PC)' % n, 'addiu PC,PC,%d' % n] + go()
 
@@ -284,7 +284,7 @@ def shared_pieces(out):
     for r in 'XYA':
         P('io_w' + r, 'b io_wr', 'move a1,' + r)
     for clk in (5, 6):
-        P('io_%dA' % clk, 'subu a0,t,BASE', 'addiu a0,a0,-0x80', 'sltiu at,a0,0x100', ('beqz at,io_wA', 'nop'), 'b cstep', 'addiu CY,CY,%d' % clk)
+        P('io_%dA' % clk, 'lw at,@ODD(BASE)', 'subu a0,t,BASE', 'sltu at,a0,at', ('beqz at,io_wA', 'nop'), 'b cstep', 'addiu CY,CY,%d' % clk)
     P('io_wr', 'subu a0,t,BASE', 'sw ra,@RA(BASE)', 'sll a0,a0,6', 'sw VF,@VF(BASE)', 'lw $25,@F_OUT(BASE)', 'addu a0,a0,M', 'sw CY,@CY(BASE)', 'jalr $25',
       'move a2,PC', 'lw ra,@RA(BASE)', 'lw VF,@VF(BASE)', 'lw TAB,@TAB(BASE)', 'lw CY,@CY(BASE)', 'addu PC,PC,op', 'addiu p,BASE,@NONE', 'jr ra', 'move M,zero')
     # a loop that waits: C takes off the clocks of all rounds that change nothing
