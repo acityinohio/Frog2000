@@ -198,6 +198,7 @@ extern uint32_t nes_more_size;
 extern uintptr_t nes_rd[32], nes_wr[32];
 extern uintptr_t nes_vrd[16], nes_vwr[16];	/* 3000-3FFF is the same as 2000-2FFF here; the colours are in nes.ppu.pal */
 extern uint8_t nes_vrd_new;			/* set to 1 when one of nes_vrd[] changes: lines.c */
+extern uint8_t nes_exram_seen;			/* lines.c: lines that are not drawn yet may have exram as a map, though it is none now */
 
 /* ---------------------------------------------------------------- the cartridge (cart.c, boards.c) */
 
@@ -257,7 +258,8 @@ bool cart_sets(unsigned which, const uint8_t *chr[8]);
 unsigned cart_latches(void);			/* the bits as they are */
 void cart_latches_are(unsigned latches);
 /* And the lines counter of the MMC5; a step for cart_steps_left() is dot 3 of a line here.  They are told where they are made */
-bool cart_lines_begin(int32_t dot), cart_lines_on(void);
+bool cart_lines_begin(int32_t dot);
+bool cart_lines_on(void);			/* it has not seen yet that the picture is over, and in the next one an interrupt can come */
 unsigned cart_line_tiles(void);
 void cart_lines(int from, int to, int32_t dot);
 void cart_line_is(unsigned tiles, uint16_t a, unsigned same, int32_t dot);

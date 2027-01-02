@@ -141,6 +141,7 @@ static struct {
 	uint8_t sets;				/* so many sets of banks belong together */
 	uint8_t simple;				/* the places of patterns as they are now need the dots one by one */
 	uint8_t map_in_chr;			/* a map lies in the memory for patterns, or once did */
+	uint8_t exram;				/* MMC5: a map lies in exram now: nes_exram_seen */
 	uint8_t needs;				/* noted lines need the memory and the sprites as they are */
 	uint8_t dirty;				/* there may be something under way in a line, though none is drawn */
 	uint8_t new_colours;			/* the colours have changed since the last set was made */
@@ -148,7 +149,7 @@ static struct {
 	uint8_t bank, sbank;			/* that of the background and that of sprites.  MMC2: group */
 	uint8_t cells_used;
 	uint8_t banks_used, colour, colours_used;	/* how many painter_draw() needs; the last set of colours that was made */
-	uint8_t next_simple, next_in_chr;	/* banks_next() */
+	uint8_t next_simple, next_in_chr, next_exram;	/* banks_next() */
 	/* lines with rendering off */
 	int32_t fill_from;			/* the dot behind the last one that is noted */
 	uint16_t fill;				/* its colour: backdrop() */
@@ -179,7 +180,7 @@ static struct {
 	int16_t log_unit;			/* the unit of the last one */
 	int16_t no_sprites;			/* nobody knows the sprites of this unit: resume_lines() */
 	tiles_t tiles[PIECES];
-	dots_t dots[PIECES];
+	dots_t dots[PIECES + 1];		/* one more for late_pixels() */
 	odd_t odd[ODDS];
 	log_t log[LOGGED];
 	ppu_t back;
@@ -304,7 +305,7 @@ static bool banks_next(void)
 	if (L.banks_used + L.sets > BANK_SETS)
 		draw();
 	b = &lines_banks[(L.group + L.sets) % BANK_SETS];
-	L.next_simple = L.next_in_chr = 0;
+	L.next_simple = L.next_in_chr = L.next_exram = 0;
 	for (unsigned n = 0; n < L.sets; n++) {
 		for (unsigned i = 0; i < 8; i++)
 			b[n].chr[i] = (const uint8_t *)(nes_vrd[i] + (i << 10));
@@ -314,8 +315,9 @@ static bool banks_next(void)
 			b[n].map[i] = nes_vrd[8 + i] ? (const uint8_t *)(nes_vrd[8 + i] + ((8 + i) << 10)) : nobody;
 		if (L.mmc5)				/* it was written while it was no map, and nobody said so */
 			for (unsigned i = 0; i < 4; i++)
-				lines_maps_written |= b[n].map[i] == nes.board.exram;
+				L.next_exram |= b[n].map[i] == nes.board.exram;
 	}
+	lines_maps_written |= L.next_exram;
 	if (!memcmp(b, &lines_banks[L.group], L.sets * sizeof(*b)) && L.next_simple == L.simple)
 		return false;
 	for (unsigned i = 0; i < 8; i++)			/* the painter knows patterns only there */
@@ -338,6 +340,7 @@ static void banks_take(void)
 	L.group = (L.group + L.sets) % BANK_SETS;
 	L.simple = L.next_simple;
 	L.map_in_chr |= L.next_in_chr;
+	nes_exram_seen |= L.exram = L.next_exram;
 	banks_of_now();
 }
 /* Before lines begin.  False: they have to be done dot by dot */
@@ -1713,7 +1716,7 @@ static bool cut_dots(int o, unsigned fine, unsigned bits, unsigned mask)
 	while (L.dots[i].x > x)
 		i--;
 	if (L.dots[i].x < x && (L.dots[L.nd - 1].fine != fine || (L.dots[L.nd - 1].mask ^ mask) & bits)) {
-		if (L.nd == PIECES)
+		if (L.nd == PIECES + (x > 253))
 			return false;
 		i++;
 		memmove(&L.dots[i + 1], &L.dots[i], (L.nd++ - i) * sizeof(*L.dots));
@@ -1990,6 +1993,7 @@ static void begin_lines(void)
 	if (L.dirty)
 		zero_line();
 	L.dirty = 0;
+	nes_exram_seen = L.exram;
 	L.phase = LINES;
 	L.end = -NEVER;
 	L.u0 = P->dots - P->dot + 257;
@@ -2233,7 +2237,7 @@ static COLD bool late_pixels(uint8_t v, int32_t n)
 		return true;
 	}
 	open_unit(n - late_grey(), u, o);
-	return L.nd + 3 <= PIECES && cut_dots(o, P->fine, GREY, v);
+	return (o + late_grey() >= UNIT || L.nd + 3 <= PIECES) && cut_dots(o, P->fine, GREY, v);	/* the next line has room */
 }
 
 /* 2000 gets v in offset o of unit u, and what it says of sprites is changed: is that too much for a short way? */
@@ -2824,7 +2828,7 @@ static COLD void find_phase(void)
 		nobody[i] = (uint8_t)i;
 	L.fill_from = P->dots;
 	L.known = clock_of(P->dots - 1);
-	L.group = L.odds = L.simple = L.map_in_chr = 0;
+	L.group = L.odds = L.simple = L.map_in_chr = L.exram = nes_exram_seen = 0;
 	memset(lines_banks, 0, sizeof(lines_banks));
 	be_exact();
 	leave_exact();
@@ -2871,7 +2875,7 @@ int32_t ppu_nmi_at(int32_t from)
 	if (!(P->ctrl & 0x80))
 		return NEVER;
 	if (L.phase == LINES)				/* in the next picture; in the pre-render line not yet, as in ppu.c */
-		return dot_of(from + 1) < dot_at(0, O_ZERO) ? NEVER : clock_at(L.over + flag - 240 * UNIT);
+		return dot_of(from + 1) < L.u0 + O_ZERO ? NEVER : clock_at(L.over + flag - 240 * UNIT);
 	return here > flag || (here == flag && P->no_flag) ? NEVER : clock_at(P->dots + flag - here);
 }
 
@@ -2920,7 +2924,7 @@ static bool one_in_each_unit(walk_t *w)
 		if (w->fell != NEVER && clock_of(dot_at(u, w->o + 7)) - w->fell >= 3)
 			return false;
 		u += w->o > 0;
-	} else if (w->o > 64) {
+	} else if (w->o > (b ? 68 : 64)) {
 		if (w->o > 320)
 			return false;
 		u++;
@@ -2948,6 +2952,8 @@ static COLD int32_t find_irq(unsigned left)
 
 	if (!(L.a12 | L.mmc5) || L.phase == EXACT || L.simple)
 		return 0;
+	if (L.mmc5 && L.phase == IDLE && P->line >= 240 && P->shown && cart_lines_on())
+		return L.irq_known = 0;				/* soon it will see that the picture is over */
 	L.irq_known = 1;
 	L.irq_tail = 0;
 	L.irq_left = left;
@@ -2964,10 +2970,8 @@ static COLD int32_t find_irq(unsigned left)
 	} else {
 		if (!P->shown || P->line < 240)
 			return NEVER;
-		if (L.mmc5 && (cart_lines_on() || !nothing_in_line_0(false))) {	/* it will notice soon that the picture is over */
-			L.irq_known = 0;
-			return 0;
-		}
+		if (L.mmc5 && !nothing_in_line_0(false))
+			return L.irq_known = 0;
 		L.u0 = P->dots + (last_line() - P->line) * UNIT + 257 - P->dot;
 		L.skip = nes.region == NTSC && P->odd;
 		L.over = dot_at(240, O_ZERO);

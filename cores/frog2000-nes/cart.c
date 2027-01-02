@@ -45,7 +45,7 @@ cart_t cart;
 uint8_t *nes_more;
 uint32_t nes_more_size;
 uintptr_t nes_rd[32], nes_wr[32], nes_vrd[16], nes_vwr[16];
-uint8_t nes_vrd_new;
+uint8_t nes_vrd_new, nes_exram_seen;
 
 static const board_kind_t *kind;
 static void *blocks[4];			/* what malloc() gave for program, patterns, memory and the painter's patterns */
@@ -1248,7 +1248,7 @@ bool cart_lines_begin(int32_t dot)
 	return true;
 }
 unsigned cart_line_tiles(void) { return R[M5_TILES]; }	/* not 0 before dot 257 of a line: cart_lines() can go on */
-bool cart_lines_on(void) { return R[M5_IN]; }
+bool cart_lines_on(void) { return R[M5_IN] && R[M5_IRQ] & 0x80 && R[M5_LINE]; }
 /* What happens in dot 257 of the line before line u has the number 2u (M5.17), what happens in dot 3 of line u has 2u
  * + 1 (M5.21).  These from .. to - 1 are over; dot belongs to number 1 */
 void cart_lines(int from, int to, int32_t dot)
@@ -1393,13 +1393,15 @@ static void mmc5_write(uint16_t a, uint8_t v, int32_t clock)
 
 		if (mode == 3)
 			return;
-		if (mode < 2) {
+		if (mode < 2 || nes_exram_seen)
 			ppu_to(clock);
+		if (mode < 2) {
 			mmc5_to(clock);
 			if (!R[M5_IN])
 				v = 0;
-			ppu_store(&nes.board.exram[a & 0x3ff], v);
 		}
+		if (mode < 2 || nes_exram_seen)
+			ppu_store(&nes.board.exram[a & 0x3ff], v);
 		nes.board.exram[a & 0x3ff] = v;
 	} else if (a < 0x5016) {
 		apu_to(clock);
@@ -1850,6 +1852,13 @@ bool cart_fits(const board_t *b)
 
 	for (unsigned i = 0; i < 4; i++)
 		good = good && b->when[i] >= LONG_AGO && b->when[i] <= NEVER;
+	/* 8 bits that count lines; with others steps_down() could divide by 0, and nothing could be foreseen */
+	if (cart.steps)
+		good = good && !((b->count | b->latch) & ~255) && (b->when[0] <= 0 || b->when[0] == NEVER);
+	if (kind && kind->maps == rambo_maps)
+		good = good && (b->when[2] == NEVER) == !b->reg[TENGEN_CLOCKS];
+	if (kind && kind->maps == mmc2_maps)
+		good = good && b->reg[6] < 2 && b->reg[7] < 2;
 	return good;
 }
 
