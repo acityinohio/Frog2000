@@ -717,11 +717,13 @@ static void load_game(unsigned n)
 	uint8_t *p;
 	uint32_t now;
 
-	here = n;
-	if (!retro_load_game(&games[n].info)) {
+	for (unsigned tries = 1; !retro_load_game(&games[n].info); tries++) {
 		say("cannot load %s", games[n].name);
-		exit(2);
+		if (step || tries == many)		/* the first one may have a board that is not built here */
+			exit(2);
+		n = (n + 1) % many;
 	}
+	here = n;
 	retro_get_system_av_info(&av);
 	say("%s: %ux%u %.3f %.0f region %u battery %zu", games[n].name, av.geometry.base_width, av.geometry.base_height,
 	    av.timing.fps, av.timing.sample_rate, retro_get_region(), retro_get_memory_size(RETRO_MEMORY_SAVE_RAM));
