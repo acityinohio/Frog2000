@@ -810,14 +810,20 @@ static void rambo_power(void)
 	memcpy(R, at_first, 16);
 	nes.board.when[0] = 0;
 }
+static void rambo_program(void)					/* M64.2 */
+{
+	unsigned other = R[TENGEN_SELECT] & 0x40;
+
+	prg8(0, R[other ? 15 : 6]);
+	prg8(1, R[7]);
+	prg8(2, R[other ? 6 : 15]);
+	prg8(3, -1);
+}
 static void rambo_maps(void)
 {
 	uint8_t select = R[TENGEN_SELECT];
 
-	prg8(0, R[select & 0x40 ? 15 : 6]);			/* M64.2 */
-	prg8(1, R[7]);
-	prg8(2, R[select & 0x40 ? 6 : 15]);
-	prg8(3, -1);
+	rambo_program();
 	for (unsigned i = 0; i < 8; i++) {			/* M64.3 */
 		unsigned at = select & 0x80 ? i ^ 4 : i, bank;
 
@@ -905,10 +911,16 @@ static void rambo_write(uint16_t a, uint8_t v, int32_t clock)
 		reg = a & 1 ? R[TENGEN_SELECT] & 15u : place[a >> 12 & 2];
 		if (R[reg] == v || (a & 0xe001) == 0xa001)
 			return;
-		if (reg != 6 && reg != 7 && reg != 15)		/* not only the program */
+		if (reg == 6 || reg == 7 || reg == 15) {	/* only the program */
+			R[reg] = v;
+			rambo_program();
+		} else if (reg == TENGEN_SELECT && !((R[reg] ^ v) & 0xe0)) {
+			R[reg] = v;				/* only which number comes next */
+		} else {
 			ppu_maps(clock);
-		R[reg] = v;
-		rambo_maps();
+			R[reg] = v;
+			rambo_maps();
+		}
 		return;
 	}
 	ppu_to(clock);

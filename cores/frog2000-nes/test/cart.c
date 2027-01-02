@@ -945,6 +945,11 @@ static void test_rambo(void)
 	w(0x8000, 0xe0); CHR(4, 1, 0x10); CHR(5, 1, 0x76); CHR(6, 1, 0x21); CHR(7, 1, 0x87); CHR(0, 1, 0x32);
 	CHR(3, 1, 0x65);
 	PRG8(0x8000, 5); PRG8(0xa000, 7); PRG8(0xc000, 6);
+	/* one bit of the select after the other, and the numbers of the program */
+	w(0x8000, 0xa6); PRG8(0x8000, 6); PRG8(0xc000, 5); w(0x8001, 9); PRG8(0x8000, 9); PRG8(0xc000, 5);
+	w(0x8000, 0xe7); PRG8(0x8000, 5); PRG8(0xc000, 9); w(0x8001, 3); PRG8(0xa000, 3); CHR(5, 1, 0x76);
+	w(0x8000, 0xcf); CHR(4, 2, 0x10); CHR(0, 1, 0x32); w(0x8001, 4); PRG8(0x8000, 4); PRG8(0xc000, 9);
+	w(0x8000, 0x4f); CHR(0, 2, 0x10); CHR(4, 1, 0x32); PRG8(0x8000, 4);
 	w(0xa000, 0); VM; w(0xa000, 1); HM; w(0xa001, 0); RAM8(0x6000, 0);
 
 	/* M64.6, M64.7: clocks.  The first step is 4 clocks behind the write to C001, the line one behind a step */

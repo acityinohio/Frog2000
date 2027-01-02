@@ -50,6 +50,8 @@ try mmc6-at-the-front-of-the-file cart.c 's/^\treturn 0x1000 | (a & 0x3ff);/\tre
 
 # the others
 try rambo-reloads-without-bit-0 cart.c '/^static void rambo_step/,/^}/s/nes.board.latch ? nes.board.latch | 1 : 0/nes.board.latch/'
+try rambo-one-select-bit-is-only-a-number cart.c '/^static void rambo_write/,/^}/s/& 0xe0/\& 0xc0/'
+try rambo-the-program-stays cart.c '/^static void rambo_write/,/^}/s/rambo_program();/;/'
 try mmc2-latch-before-the-byte cart.c '/^static uint8_t mmc2_look/,/^}/s/^\treturn v;/\treturn cart_byte(a);/'
 try fme7-one-clock-short cart.c '/^static void fme7_to/,/^}/s/nes.board.count < 0 \&\&/nes.board.count <= 0 \&\&/'
 try fme7-only-d-with-bit-0-acknowledges cart.c '/^\telse if (reg == 13)/,/;/s/nes.board.irq = 0;/nes.board.irq \&= ~v \& 1;/'
