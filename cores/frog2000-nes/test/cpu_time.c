@@ -71,7 +71,7 @@ static void some_clocks(void) { delay(m(3) ? m(60) : m(1500)); }
 static unsigned some_register(void)
 {
 	static const uint16_t often[] = { 0x2000, 0x2001, 0x2002, 0x2002, 0x2004, 0x2005, 0x2006, 0x2007, 0x4010, 0x4014, 0x4015, 0x4015, 0x4015,
-		0x4016, 0x4017, 0x4017, 0x4011, 0x4013 };
+		0x4016, 0x4017, 0x4017, 0x4011, 0x4013, 0x4002 };
 	unsigned a = m(8) ? PICK(often) : 0x4000 + m(0x18);
 
 	if (a < 0x4000 && !m(3))
@@ -89,6 +89,12 @@ static void touch(unsigned a)
 	static const uint8_t at_x[] = { 0xa1, 0x81, 0x01, 0xc1, 0xe1, 0x61, 0x43, 0xa3, 0x83 };
 	unsigned i = m(3) ? m(16) : m(256), base = a - i;
 
+	if (a < 0x4014 && a >= 0x4000 && m(2)) {		/* to the sound by way of the page before: 3F02 and 3F07 are 2002 and 2007 */
+		a = 0x4000 | PICK(((uint8_t[]){ 2, 7, 10, 15, 18 }));
+		i = m(4) ? LO(a) + 1 + m(0xe0) : m(LO(a));
+		C(0xa2, LO(i), 0xa4, 0x10, 0xa5, 0x00, 0x9d, LO(a - i), HI(a - i));
+		return;
+	}
 	switch (m(8)) {
 	case 0: C(0xa2, LO(i), 0xa5, m(2) ? 0 : 0x10 + m(32), PICK(by_x), LO(base), HI(base)); break;
 	case 1: C(0xa0, LO(i), 0xa5, 0x00, PICK(by_y), LO(base), HI(base)); break;
@@ -148,9 +154,14 @@ static void samples(void)
 static void frame_counter(void)
 {
 	poke(0x4017, m(3) ? 0 : m(4) << 6);
-	if (m(3)) {						/* near its interrupt */
-		delay(29829 - 30 + m(50));
-		touch(m(4) ? 0x4015 : 0x4017);
+	if (m(2))
+		C(0x58);
+	if (m(3)) {						/* near its interrupt, or in the very clock */
+		delay(29829 - 30 + (m(2) ? 20 + m(12) : m(50)));
+		if (m(2))
+			C(0xad, 0x15, 0x40);
+		else
+			touch(m(4) ? 0x4015 : 0x4017);
 	}
 }
 static void interrupts_on_or_off(void)
@@ -218,6 +229,13 @@ static void some_board_write(void)
 			0x5128, 0x512b, 0x5203, 0x5204, 0x5203, 0x5204, 0x5203, 0x5204, 0x5010, 0x5011, 0x5015 };
 
 		a = PICK(regs);
+		if (a == 0x5010 && m(3)) {			/* its converter takes what is read from 8000-BFFF */
+			poke(a, v | 1);
+			C(0xad, LO(m(256)), 0x80 + m(0x40), 0x2d, LO(m(256)), 0x80 + m(0x40), 0x8d, 0x01, 0x04);
+			if (m(2))
+				poke(a, v);
+			return;
+		}
 		if (a == 0x5203) { poke(a, m(240)); poke(0x5204, 0x80); if (m(2)) C(0x58); return; }
 		if (a == 0x5204 && m(2)) { touch(a); return; }
 		if (a >= 0x5114 && a < 0x5118) v |= 0x80;
@@ -241,8 +259,12 @@ static void some_board_write(void)
 		}
 		a = 0x8000 | m(8) << 12 | m(4);
 		break;
-	case 234:					/* it listens when it is read, too */
-		touch(m(2) ? 0xff80 + m(0x20) : 0xffe8 + m(0x10));
+	case 234:					/* it listens when it is read, too: also in the clock before a write with an index */
+		v = m(0x20);
+		if (m(2))
+			C(0xa2, v, 0xa5, 0x00, 0x9d, LO(0xff80 - v + m(0x20)), 0xff);
+		else
+			touch(m(2) ? 0xff80 + m(0x20) : 0xffe8 + m(0x10));
 		return;
 	case 18: case 16:
 		a = board == 16 ? 0x8000 + m(16) : 0x8000 + (m(8) << 12) + m(4);
@@ -559,14 +581,17 @@ static void something(bool short_one)
 enum { PARTS = 48 };
 static uint8_t *make(uint32_t *size)
 {
-	static const uint8_t boards[] = { 0, 0, 1, 2, 4, 4, 4, 5, 5, 7, 69, 64, 24, 18, 16, 66, 234 };
+	static const uint8_t boards[] = { 0, 0, 1, 2, 4, 4, 4, 5, 5, 7, 69, 64, 24, 18, 16, 66, 234, 234 };
 	static const uint32_t sizes[] = { 0x8000, 0x10000, 0x20000, 0x40000 };
-	uint32_t prg, chr = 0x2000;
+	uint32_t prg, chr;
 	unsigned again, nmi, irq;
 	uint8_t *file;
 
 	board = PICK(boards);
 	prg = board == 0 ? 0x4000u << m(2) : PICK(sizes);
+	/* an MMC1 with only 8 KiB can let the picture chip switch its memory while it reads (M1.12).  No game does that, and lines.c
+	 * does not know it */
+	chr = board == 1 ? 0x8000 : 0x2000;
 	*size = 16 + prg + chr;
 	file = calloc(1, *size);
 	memcpy(file, "NES\x1a", 4);
@@ -593,6 +618,8 @@ static uint8_t *make(uint32_t *size)
 	poke(0x2000, 0x80);
 	if (m(4))
 		poke(0x2001, 0x1e);
+	if (board == 234)
+		some_board_write();
 	for (unsigned part = 0; part < PARTS && at < 0x1b00; part++) {
 		unsigned note = at, next;
 

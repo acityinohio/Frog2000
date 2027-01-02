@@ -2303,7 +2303,7 @@ static void lines_write(unsigned reg, uint8_t v, int32_t clock, int32_t n)
 			L.ninth_from = (int16_t)u;
 			slots_known = 0;
 		}
-		if (P->flags & d & 0x80)			/* the flag can be from before a reset */
+		if (P->flags & d & 0x80)			/* only a state has it set here */
 			nmi_to(clock - 1);
 		P->ctrl = v;
 		P->t = (t & ~0xc00) | (v & 3) << 10;
@@ -2454,8 +2454,8 @@ static inline bool idle_store(uint8_t v, int32_t clock)
 	L.from = clock + 2;
 	return true;
 }
-/* OAM changes: a board's interrupt depends on it only if its patterns can be in both halves, or if line 0 may have one */
-static inline void other_sprites(void) { L.irq_known &= !(L.mmc5 || P->ctrl & 0x20); }
+/* OAM changes: the interrupt of a board depends on it only if sprites have their patterns in both halves */
+static inline void other_sprites(void) { L.irq_known &= !(P->ctrl & 0x20); }
 
 /* The same for the other registers */
 static __attribute__((noinline)) bool idle_write(unsigned reg, uint8_t v, int32_t clock)
@@ -2924,7 +2924,7 @@ int32_t ppu_flags_at(int32_t clock)
 static bool one_in_each_unit(walk_t *w)
 {
 	unsigned b = P->ctrl >> 4 & 1, m = slots_of(w->u);
-	int u = w->u, rise = b ? 68 : O_SPRITE, n = (int)w->most - 1;
+	int u = w->u, rise = b ? 68 : O_SPRITE, n = (int)(w->most - w->n) - 1;
 
 	if (m != (b ? 0 : 0xff) || (P->ctrl & 0x20 && !slots_all))
 		return false;
@@ -2984,8 +2984,6 @@ static COLD int32_t find_irq(unsigned left)
 	} else {
 		if (!P->shown || P->line < 240)
 			return NEVER;
-		if (L.mmc5 && !nothing_in_line_0(false))
-			return L.irq_known = 0;
 		L.u0 = P->dots + (last_line() - P->line) * UNIT + 257 - P->dot;
 		L.skip = nes.region == NTSC && P->odd;
 		L.over = dot_at(240, O_ZERO);

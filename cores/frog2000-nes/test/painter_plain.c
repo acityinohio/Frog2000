@@ -138,14 +138,21 @@ static void draw_line(const run_t *r, int line, uint16_t v)
 }
 
 #ifdef PLAIN_CHECKS
-/* What the maps and the tiles were behind the last painter_draw(), and which tiles lines.c has named since */
+/* What the maps and the tiles were behind the last painter_draw(), and which tiles lines.c has named since.  exram is a
+ * map only at times: what it was when it was one the last time */
 static uint8_t vram_was[sizeof(nes.vram)], exram_was[0x400], chr_was[0x8000], named[0x800];
 static bool remembers;
 static void remember(void)
 {
+	bool is_map = !remembers || lines_maps_written;
+
+	for (unsigned i = 0; i < lines_n; i++)
+		for (unsigned k = 0; k < 4 && lines_runs[i].kind == RUN_TILES; k++)
+			is_map |= lines_banks[lines_runs[i].banks].map[k] == nes.board.exram;
+	if (is_map)
+		memcpy(exram_was, nes.board.exram, sizeof(exram_was));
 	remembers = true;
 	memcpy(vram_was, nes.vram, sizeof(vram_was));
-	memcpy(exram_was, nes.board.exram, sizeof(exram_was));
 	if (cart.chr_ram_size <= sizeof(chr_was))
 		memcpy(chr_was, cart.chr_ram, cart.chr_ram_size);
 	memset(named, 0, sizeof(named));
