@@ -33,13 +33,13 @@ try mmc1-second-write-counts cart.c 's/^\tbool behind = nes.board.when\[0\] == c
 try mmc1-second-reset-is-ignored cart.c '/^static void mmc1_write/,/^}/s/^\tif (v & 0x80) {/\tif (v \& 0x80 \&\& behind) return; if (v \& 0x80) {/'
 try mmc1-battery-on-the-first-chip cart.c 's/return cart.battery_size == 0x2000 ? !bank : bank;/return bank;/'
 try mmc1-snrom-memory-always-on cart.c '/^static int mmc1_ram/,/^}/s/return small && chr & 0x10 && cart.prg_size <= 0x40000 ? -1 : 0;/return 0;/'
-try mmc1-torn-asks-the-wrong-half cart.c 's/nes.ppu.address & 0x1000 ? R\[M1_CHR1\] : R\[M1_CHR\]/nes.ppu.address \& 0x1000 ? R[M1_CHR] : R[M1_CHR1]/'
+try mmc1-torn-asks-the-wrong-half cart.c 's/ppu_address(clock) & 0x1000 ? R\[M1_CHR1\] : R\[M1_CHR\]/ppu_address(clock) \& 0x1000 ? R[M1_CHR] : R[M1_CHR1]/'
 try mmc1-program-stays-with-the-chr-bit cart.c '/^static void mmc1_set/,/^}/s/if (other & mmc1_others())/if (0)/'
 
 # MMC3
 try a12-filter-two-clocks cart.c 's/now - fell >= 3;/now - fell >= 2;/'
-try mmc3-old-kind-like-the-new-one cart.c 's/(was || !old)/true/'
-try mmc6-like-the-new-kind cart.c 's/old = cart.submapper == 4 || R\[M3_IS6\]/old = cart.submapper == 4/'
+try mmc3-old-kind-like-the-new-one cart.c 's/(change || !mmc3_old())/true/'
+try mmc6-like-the-new-kind cart.c 's/return cart.submapper == 4 || R\[M3_IS6\]/return cart.submapper == 4/'
 try mmc3-new-latch-at-once cart.c '/^\tcase 0xc000:\t\t\t\t\t\t\/\* M4.15/,/break;/s/nes.board.latch = v;/nes.board.latch = nes.board.count = v;/'
 try mmc3-off-leaves-what-is-pending cart.c '/^void mmc3_write/,/^}/s/nes.board.irq_on = nes.board.irq = 0;/nes.board.irq_on = 0;/'
 try mmc3-off-leaves-what-is-on-its-way cart.c '/^void mmc3_write/,/^}/s/^\t\tnes.board.when\[1\] = NEVER;/\t\t;/'

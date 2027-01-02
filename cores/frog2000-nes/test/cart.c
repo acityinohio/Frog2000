@@ -1123,6 +1123,8 @@ static void test_mmc5_banks(void)
 		}
 	w(0x5127, 0);
 	CHECK(v5(0x1c00, LOOK_2007) == (uint8_t)pattern(7), "2007: set A");
+	w(0x5127, 9), w(0x512b, 5), w(0x5127, 9);
+	CHECK(v5(0x1c00, LOOK_2007) == (uint8_t)pattern(7) && pattern(7) != pattern(3), "set A again, though the bank is the same as before");
 	nes.ppu.ctrl = 0;
 	CHECK(v5(0x1c00, LOOK_LOW) == (uint8_t)pattern(7), "8 x 8: set A for all");
 	nes.ppu.ctrl = 0x20, nes.ppu.mask = 0;
