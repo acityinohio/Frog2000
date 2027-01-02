@@ -906,7 +906,6 @@ static void draw_part(const run_t *r, uint16_t *to)		/* to: dot 0 of the line */
 		for (unsigned k = first; k <= last; k++)
 			taken[k] = 0;
 		taken[first] = (uint16_t)~(0xffff >> 2 * ((from + fine) & 7));
-		taken[last] |= 0x3fff >> 2 * ((end - 1 + fine) & 7);
 		part_sprites(r);
 	}
 	from = r->from;
