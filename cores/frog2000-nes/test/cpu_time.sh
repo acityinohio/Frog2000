@@ -24,9 +24,10 @@ if [ "$PICTURE" = fast ]; then fast="$fast lines painter" defs="$defs -DFAST_PIC
 if [ "$SOUND" = fast ]; then fast="$fast sound_fast" defs="$defs -DFAST_SOUND -DSOUND_ASM" S="$S sound_mips"; else fast="$fast apu"; fi
 W1="-std=gnu11 -Wall -Wextra -Werror -I$DIR"
 F="-O2 -EL -march=mips32 -msoft-float -mno-abicalls -G0 -fno-strict-aliasing $defs"
-# compiles $1 to $2 with the command $3; if nothing of it has changed since the last time, it is there
+# compiles $1 to $2 with the command $3; if nothing of it has changed since the last time, it is there.  $4: what it does not take in
 part() {
-	key=$( (echo "$3"; cat "$DIR/$1" $(ls "$DIR"/*.h "$DIR"/apu.c "$DIR"/ppu.c "$DIR"/test/cpu_time.c | grep -v "$4")) | md5sum | cut -c1-32)
+	key=$( (echo "$3" | sed "s,$DIR,,g;s,$W,,g"; cat "$W/cpu_mips_regs.h" "$DIR/$1" \
+		$(ls "$DIR"/*.h "$DIR"/apu.c "$DIR"/ppu.c "$DIR"/test/cpu_time.c | grep -v "$4")) | md5sum | cut -c1-32)
 	if [ -n "${KEEP:-}" ] && [ -f "$KEEP/$key" ]; then cp "$KEEP/$key" "$2"; return; fi
 	# shellcheck disable=SC2086
 	$3 -c "$DIR/$1" -o "$2"
@@ -43,7 +44,12 @@ for f in $S; do part "$f.S" "$W/o/${f}_S.o" "${X}gcc $F -I$DIR" cpu_mips; done
 # shellcheck disable=SC2086
 "${X}gcc" $F -c "$W/cpu_mips.S" -o "$W/o/cpu_mips_S.o"
 "${X}gcc" -EL -static -no-pie -Wl,-Ttext-segment=0x81000000 -o "$W/fast" "$W"/o/*.o 2>&1 | { grep -v abicalls || true; }
-nice "$W/simple" "$CASES" "$SEED" > "$W/simple.txt"
+was=${KEEP:-$W}/$(cat "$W"/o.simple/*.o | md5sum | cut -c1-32).$CASES.$SEED		# and what the simple one has printed
+if [ ! -f "$was" ]; then
+	nice "$W/simple" "$CASES" "$SEED" > "$was.$$"
+	mv "$was.$$" "$was"
+fi
+cp "$was" "$W/simple.txt"
 nice "$QEMU" -cpu 24Kc "$W/fast" "$CASES" "$SEED" > "$W/fast.txt" 2> "$W/fast.err" || { tail -n 3 "$W/fast.err"; echo "WRONG: it did not come to its end"; exit 1; }
 if cmp -s "$W/simple.txt" "$W/fast.txt"; then
 	echo "cpu_time: $CASES programs, $(wc -l < "$W/simple.txt") pictures: all the same"
