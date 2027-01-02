@@ -1235,7 +1235,14 @@ static bool other_answers(void)
 	for (unsigned i = 0; i < 9; i++) {
 		good &= picture();
 		answer = 10 + (i & 2);
-		regions[0].parts = i > 5;
+		if (i < 5)
+			continue;
+		regions[0].kind = RUN_TILES;
+		regions[0].parts = true;			/* and sprites of 16 lines everywhere */
+		regions[0].sprite_ctrl = 0x20;
+		f.sprites_n = 0;
+		for (unsigned k = 0; k < 64; k++)
+			new_sprite(k), nes.ppu.oam[4 * k] = (uint8_t)(k * 4);
 	}
 	if (!good)
 		puts("the board says something else, and it is taken for the same picture");
@@ -1323,6 +1330,30 @@ static bool comes_back(void)
 		}
 		if (!good)
 			printf("colours, banks or sprites (%u) that went in the picture that used them\n", what);
+	}
+
+	/* the lower part goes on where the upper one ends, but one thing is another */
+	for (unsigned what = 0; what < 6 && good; what++) {
+		good &= two_parts();
+		*low = *up;
+		low->end = 240;
+		step_y(low, 120);
+		for (unsigned i = 0; i < 64; i++)
+			new_sprite(i), nes.ppu.oam[4 * i] = (uint8_t)(i * 4);
+		for (unsigned i = 0; i < 8; i++)
+			if (what == 0)
+				low->chr[i] ^= 1;
+			else if (what == 1)
+				low->sprite_chr[i] ^= 1;
+			else if (what == 2)
+				low->map[i & 3] = up->map[i & 3] ^ 1;
+			else if (what < 5)
+				low->pal[1 + i % 3 + (what == 4 ? 16 : 0)] ^= 1 + i / 3;
+		if (what == 5)
+			low->x = (low->x + 8) & 511;
+		good &= picture() && picture();
+		if (!good)
+			printf("a part that goes on with another thing (%u)\n", what);
 	}
 
 	/* the picture goes down and up again, or the other way, and the sprite is not there any more */
