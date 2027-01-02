@@ -199,7 +199,7 @@ static void sample_on(void)
 	if (one_in(3)) w(0x15, 0x0f);
 	w(0x15, 0x1f);
 }
-enum { LONGEST = 76000 };
+enum { LONGEST = 72000 };
 static bool is_long;				/* this life has many pictures: for what only counts up slowly */
 static void picture(unsigned style, int32_t length, bool quiet)
 {
@@ -284,10 +284,11 @@ static void picture(unsigned style, int32_t length, bool quiet)
 	if (clk >= length && one_in(3)) {		/* beside the end: what is asked there works in the next picture */
 		static const uint8_t regs[] = { 0, 3, 6, 7, 0x0b, 0x0f, 0x10, 0x11, 0x15, 0x17, 0x17, 0x17 };
 
-		clk = length - 1 + (int32_t)roll(2);
+		clk = length + 1 - (int32_t)roll(6);
 		if (clk < nes.apu.now || clk < simple_nes.apu.now) clk = simple_nes.apu.now;
-		if (one_in(2)) r();
-		else w(regs[roll(sizeof(regs))], roll(256));
+		for (unsigned n = 1 + roll(3); n; n--)
+			if (one_in(2)) r();
+			else w(regs[roll(sizeof(regs))], roll(256));
 	}
 	dma_to(length > clk ? length : clk);
 	if (clk < length) clk = length;
