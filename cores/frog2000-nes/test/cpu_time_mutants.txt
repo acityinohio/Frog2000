@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: MIT
+#
+# cpu_time_mutants.txt: small mistakes in cpu_mips.h, which has to know in advance what happens when, and in what cpu_mips.py,
+# machine.c and cart.c do for it.  cpu_time.sh has to find each of them.  One a line, try NAME FILE SED-COMMAND, as in
+# cpu_mutants.txt.  CPU_TIME_ARGS="CASES SEED": with fewer cases it is quicker (200 1).  KEEP=DIR saves most of the compiling.
+
+# when does something happen?
+try nmi-seen-too-late cpu_mips.h 's/least(nmi_e + 2, dma_e - 6)/least(nmi_e + 4, dma_e - 6)/'
+try irq-seen-too-late cpu_mips.h 's/least(t, irq_e + 2)/least(t, irq_e + 4)/'
+try samples-in-the-middle-of-an-instruction cpu_mips.h 's/dma_e - 6/dma_e + 1/'
+try the-picture-is-longer cpu_mips.h 's/least(over_e, least/least(over_e + 8, least/'
+try branches-look-as-late-as-others cpu_mips.h 's/settle(nes.clk - (why == 2 ? 3 : 2))/settle(nes.clk - 2)/'
+try others-look-as-early-as-branches cpu_mips.h 's/settle(nes.clk - (why == 2 ? 3 : 2))/settle(nes.clk - 3)/'
+try a-late-nmi-is-lost cpu_mips.h '/^static void settle/,/^}/s/nes.cpu.nmi_late = .*/nes.cpu.nmi_late = false;/'
+try a-late-nmi-is-lost-before-a-rare-one cpu_mips.h '/^static void cpu_c/,/^}/s/nes.cpu.nmi_late = nmi_e < nes.clk;/;/'
+try 2000-changes-no-plan cpu_mips.h '/^static void touched/,/^}/{/case 0:/,/break;/s/plan_ppu(c);/;/}'
+try 2001-does-not-tell-the-board cpu_mips.h '/^static void touched/,/^}/{/case 1:/,/return;/s/plan_cart(c);/;/}'
+try 4015-changes-no-plan cpu_mips.h 's/r == 0x15 || (write/(write/'
+try 4017-changes-no-plan cpu_mips.h 's/r == 0x10 || r == 0x17/r == 0x10/'
+try 4010-changes-no-plan cpu_mips.h 's/r == 0x10 || r == 0x17/r == 0x17/'
+try 4014-near-the-end-of-the-picture cpu_mips.h 's/if (write \&\& r == 0x14)/if (0)/'
+try the-board-changes-no-plan cpu_mips.h '/a >= 0x4020/,/^\t}/s/if (cart.counts | cart.watch/if (0/'
+try 4015-and-its-flag-one-clock-later cpu_mips.h '/^static void end_of_clock/,/^}/s/if (nes.apu.seq_clear)/if (0)/'
+try what-it-saw-before-a-write cpu_mips.h '/^static uint32_t cpu_out/,/^}/s/^\tbefore(c);/\t;/'
+try an-interrupt-of-the-mmc5-stays cpu_mips.h 's/return cart.mapper == 5; }/return false; }/'
+
+# its map
+try banks-stay cpu_mips.h '/^static void touched/,/^}/s/remap();/;/'
+try the-program-stays-where-it-was cpu_mips.h 's/maps_moved = true;/;/'
+try reading-changes-no-banks cpu_mips.h '/^static uint32_t cpu_in/,/^}/s/if (maps_moved)/if (0)/'
+try an-index-reads-nothing-before cpu_mips.h 's/cart.mapper == 234 ? 0x10000 >> 6 : 0x6000 >> 6/0x6000 >> 6/'
+try a-bank-that-nobody-told cart.c '/^static inline void piece_is/,/^}/s/<< (i >> 2)/<< (i >> 2 \& 6)/'
+try the-sound-chip-of-the-mmc5-listens cart.c 's/nes_map_new |= 0x30;/;/'
+try 4000-is-memory cpu_mips.h 's/if (i == 8)\t/if (0)\t/'
+
+# the program changes itself, and goes to the first byte of a bank
+try jsr-does-not-look-again cpu_mips.py "s/('bne c,t,jsr2', 'sll t,t,8')/('nop', 'sll t,t,8')/"
+try pha-does-not-look-again cpu_mips.py "s/^AGAIN = .*/AGAIN = []/"
+try rts-goes-on-behind-the-bank cpu_mips.py "/op == 0x60/,/jump/s/('bnez c,cstep', 'sll c,t,2')/('nop', 'sll c,t,2')/"
+
+# sprites at once, the pads
+try sprites-take-a-clock-more cpu_mips.h 's/end = first + 512;/end = first + 513;/'
+try sprites-begin-with-a-put cpu_mips.h 's/first += !is_get(first);/;/'
+try sprites-though-samples-come cpu_mips.h 's/dma_e < end + 4 || //'
+try sprites-hide-an-nmi cpu_mips.h 's/nmi_waits |= nmi_e >= nes.clk \&\& nmi_e < end;/;/'
+try sprites-do-not-tell-the-board cpu_mips.h '/^static bool sprites_at_once/,/^}/s/if (cart.watch)/if (0)/'
+try pads-are-not-loaded cpu_mips.h '/^static void pads_to/,/^}/s/^\t\tmemcpy.*/\t\t;/'
+try pads-step-twice cpu_mips.h 's/if (pad_at\[port\] != clock - 1) {/if (1) {/'
+
+# loops that wait
+try a-loop-with-inx cpu_mips.h 's/case 0xea: case 0x18:/case 0xe8: case 0xea: case 0x18:/'
+try a-loop-that-reads-a-register cpu_mips.h 's/if ((h \& 3) == 3 \&\& !cpu_block.rd\[p\[2\]\])/if (0)/'
+try waits-a-round-too-long cpu_mips.h 's/((cy - 1) \/ round \* round)/(((cy - 1) \/ round + 1) * round)/'
+try a-loop-whose-flags-change cpu_mips.h '/^static bool same_again/,/^}/s/return a == st.a.*/return true;/'
+try a-loop-that-goes-another-way cpu_mips.h "s/if ((is == (code >> 5 \& 1)) != (p == last))/if (0)/"
+try a-poll-too-many cpu_mips.h 's/left \/ (int32_t)round \* (int32_t)round;/(left \/ (int32_t)round + 1) * (int32_t)round;/'
+try bit-polls-bit-7 cpu_mips.h 's/case 0x50: if (p\[0\] != 0x2c || (v \& 0x40)) return 0; break;/case 0x50: if (p[0] != 0x2c) return 0; break;/'
+
+# a byte of a sample at once
+try a-sample-in-a-put-clock cpu_mips.h 's/get += !is_get(get);/;/'
+try a-sample-while-it-writes cpu_mips.h 's/if (get >= stop - (int32_t)writes) {/if (0) {/'
+try a-sample-while-jsr-writes cpu_mips.h 's/if (what == CALL \&\& (get == e + 3 || get == e + 4))/if (0)/'
+try a-sample-and-the-wrong-branch cpu_mips.h "s/if (a == (\*p >> 5 \& 1)) {/if (a != (*p >> 5 \& 1)) {/"
+try a-sample-and-a-page-that-is-crossed cpu_mips.h 's/stop += !writes \&\& page != a >> 8;/;/'
+try a-sample-and-registers-of-before cpu_mips.h 's/if (what > AT \&\& what != JUMP \&\& what != CALL \&\& e != clock)/if (0)/'
+try a-sample-beside-a-register cpu_mips.h 's/if (!cpu_block.rd\[a >> 8 \& 255\] || !cpu_block.rd\[page\] || (writes \&\& !cpu_block.wr\[a >> 8 \& 255\]))/if (0)/'
+try a-sample-and-pha-with-two-writes cpu_mips.h 's/\[0x48\] = K(3, 1, IN, 1)/[0x48] = K(3, 1, IN, 2)/'
+try a-sample-and-inc-with-one-write cpu_mips.h 's/#define CHANGES(c) \[c\] = K(5, 2, IN, 2)/#define CHANGES(c) [c] = K(5, 2, IN, 1)/'
+try a-sample-beside-an-interrupt cpu_mips.h 's/near = (uint32_t)clock + 30;/near = (uint32_t)clock;/'
+
+# interrupts at once
+try an-interrupt-beside-another cpu_mips.h 's/int32_t near = nes.clk + 10;/int32_t near = nes.clk;/'
+try an-interrupt-of-six-clocks cpu_mips.h 's/nes.clk += 7;/nes.clk += 6;/'
+try rti-into-no-memory cpu_mips.h 's/c->bus = c->inner = stack\[c->s\];/;/'
+try rti-and-an-irq-that-waits cpu_mips.h 's/if (irq \&\& !(p \& FLAG_I))/if (0)/'
+try cli-does-not-look cpu_mips.h '/case 0x58:/,/break;/s/if (irq \&\& !(c->p \& FLAG_I))/if (0)/'
+try sei-does-not-look cpu_mips.h '/case 0x78:/,/break;/s/if (irq \&\& !(c->p \& FLAG_I))/if (0)/'
+try plp-does-not-look cpu_mips.h '/case 0x28:/,/break;/s/if (irq)$/if (0)/'
+try an-interrupt-pushes-bit-4 cpu_mips.h 's/stack\[c->s--\] = c->p | FLAG_U;/stack[c->s--] = c->p | FLAG_U | FLAG_B;/'
