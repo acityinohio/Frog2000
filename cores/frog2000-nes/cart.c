@@ -84,14 +84,19 @@ static uint32_t bank_of(int n, uint32_t count)
 	return from + at;
 }
 
+static inline void piece_is(unsigned i, uintptr_t rd, uintptr_t wr)		/* 2 KiB */
+{
+	nes_map_new |= (uint8_t)((nes_rd[i] != rd || nes_wr[i] != wr) << (i >> 2));
+	nes_rd[i] = rd;
+	nes_wr[i] = wr;
+}
 /* 8 KiB of program at 4 pieces of 2 KiB, beginning with number first */
 static void program_at(unsigned first, int bank)
 {
 	uintptr_t less = (uintptr_t)cart.prg + (bank_of(bank, cart.prg_size >> 13) << 13) - (first << 11);
 
-	nes_map_new = 1;
 	for (unsigned i = first; i < first + 4; i++)
-		nes_rd[i] = less, nes_wr[i] = 0;
+		piece_is(i, less, 0);
 }
 
 /* 2.20: an old file does not say whether there is memory at 6000, and a game with an MMC3 wants that nobody answers
@@ -105,7 +110,6 @@ static bool perhaps_no_ram(void)
 static void memory_at(unsigned first, int bank, int readable, int writable)
 {
 	readable = readable && !(first == 12 && perhaps_no_ram());
-	nes_map_new = 1;
 	for (unsigned i = 0; i < 4; i++) {
 		uintptr_t less = 0;
 
@@ -113,8 +117,7 @@ static void memory_at(unsigned first, int bank, int readable, int writable)
 			less = (uintptr_t)cart.prg_ram - ((first + i) << 11) +
 				(bank_of((int)(bank_of(bank, (cart.prg_ram_size + 0x1fff) >> 13) * 4 + i),
 				cart.prg_ram_size >> 11) << 11);
-		nes_rd[first + i] = less;
-		nes_wr[first + i] = writable ? less : 0;
+		piece_is(first + i, less, writable ? less : 0);
 	}
 }
 
@@ -418,18 +421,17 @@ static bool mmc1_torn(void)
 }
 static uint8_t mmc1_chr_now(int32_t clock)
 {
-	ppu_to(clock);
-	return nes.ppu.address & 0x1000 ? R[M1_CHR1] : R[M1_CHR];
+	return ppu_address(clock) & 0x1000 ? R[M1_CHR1] : R[M1_CHR];
 }
 
 static void mmc1_prg(void)
 {
 	int ram = mmc1_ram(R[M1_CHR]);
 
-	if (mmc1_torn()) {
-		nes_map_new = 1;
+	if ((cart.torn = mmc1_torn())) {
 		memset(nes_rd + 12, 0, 20 * sizeof nes_rd[0]);
 		memset(nes_wr + 12, 0, 20 * sizeof nes_wr[0]);
+		nes_map_new |= 0xf8;
 		return;
 	}
 	ram6000(ram, ram >= 0, ram >= 0);
@@ -465,15 +467,17 @@ static void mmc1_set(unsigned reg, uint8_t v, int32_t clock)
 		ppu_to(clock);
 	R[reg] = v;
 	if (reg == M1_CHR || reg == M1_CHR1) {
-		if (!ram_told && v & 0x0c && (!cart.chr || cart.chr_size <= 0x2000))
+		if (!ram_told && !R[M1_LARGE] && v & 0x0c && (!cart.chr || cart.chr_size <= 0x2000)) {
 			R[M1_LARGE] = 1;
+			other = 0xff;
+		}
 		mmc1_chr();
 		if (other & mmc1_others())
 			mmc1_prg();
 	} else if (reg == M1_PRG) {
 		unsigned mode = R[M1_CONTROL] >> 2 & 3;
 
-		if (other & 0x10 || cart.mapper == 155 || mmc1_torn()) {
+		if (other & 0x10 || cart.mapper == 155 || cart.torn) {
 			mmc1_prg();
 		} else {					/* the usual case, some hundred times a picture */
 			if (mode != 2)
@@ -497,7 +501,7 @@ static void mmc1_write(uint16_t a, uint8_t v, int32_t clock)
 	int ram;
 
 	if (a < 0x8000) {
-		if (a >= 0x6000 && mmc1_torn() && (ram = mmc1_ram(mmc1_chr_now(clock))) >= 0)
+		if (a >= 0x6000 && cart.torn && (ram = mmc1_ram(mmc1_chr_now(clock))) >= 0)
 			cart.prg_ram[bank_of(ram, cart.prg_ram_size >> 13) << 13 | (a & 0x1fff)] = v;
 		return;
 	}
@@ -519,7 +523,7 @@ static uint8_t mmc1_read(uint16_t a, int32_t clock)
 	uint8_t chr;
 	int ram;
 
-	if (a < 0x6000 || !mmc1_torn())
+	if (a < 0x6000 || !cart.torn)
 		return nes.cpu.bus;
 	chr = mmc1_chr_now(clock);
 	if (a >= 0x8000)
@@ -1140,8 +1144,10 @@ static void mmc5_program(unsigned which)			/* what register 5113 + which changes
 		else
 			memory_at(16 + i * 4, bank, bank >= 0, mmc5_writable());
 	}
-	if (R[M5_LISTENS] & 1)				/* S4.5: the converter takes what is read from 8000-BFFF */
+	if (R[M5_LISTENS] & 1) {			/* S4.5: the converter takes what is read from 8000-BFFF */
 		memset(nes_rd + 16, 0, 8 * sizeof nes_rd[0]);
+		nes_map_new |= 0x30;
+	}
 }
 
 /* M5.7, M5.8: the number of the 1 KiB of patterns for address a, with set A or set B */
@@ -1779,7 +1785,8 @@ void cart_maps(void)
 	memset(nes_wr, 0, sizeof nes_wr);
 	memset(nes_vrd, 0, sizeof nes_vrd);
 	memset(nes_vwr, 0, sizeof nes_vwr);
-	nes_vrd_new = nes_map_new = 1;
+	nes_map_new = 0xff;				/* boards may write into them by themselves then */
+	nes_vrd_new = 1;
 	if (!kind)
 		return;
 	for (unsigned i = 0; i < 4; i++)

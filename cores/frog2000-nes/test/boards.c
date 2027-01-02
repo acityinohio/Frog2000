@@ -45,6 +45,7 @@
 nes_t nes;
 static int32_t ppu_at, apu_at;
 void ppu_to(int32_t clock) { ppu_at = clock; }
+unsigned ppu_address(int32_t clock) { ppu_to(clock); return nes.ppu.address; }
 void ppu_maps(int32_t clock) { ppu_to(clock); }
 void ppu_store(uint8_t *at, uint8_t v) { *at = v; }
 void apu_to(int32_t clock) { apu_at = clock; }
@@ -214,6 +215,16 @@ static bool same_maps(void)
 	return same_patterns() && !memcmp(kept[0], nes_rd, sizeof nes_rd) && !memcmp(kept[1], nes_wr, sizeof nes_wr);
 }
 
+/* nes_map_new and nes_vrd_new say where the tables have changed */
+static bool new_is_told(void)
+{
+	bool good = nes_vrd_new || !memcmp(kept[2], nes_vrd, sizeof nes_vrd);
+
+	for (unsigned i = 0; i < 32; i++)
+		good = good && ((kept[0][i] == nes_rd[i] && kept[1][i] == nes_wr[i]) || nes_map_new >> (i >> 2) & 1);
+	return good;
+}
+
 static void put(unsigned a, unsigned v)
 {
 	board_t before;
@@ -226,7 +237,9 @@ static void put(unsigned a, unsigned v)
 	}
 	keep_maps();
 	ppu_at = -1;
+	nes_map_new = nes_vrd_new = 0;
 	cart_write((uint16_t)a, (uint8_t)v, now);
+	check(new_is_told(), "the tables have changed, and nobody was told");
 	check(same_patterns() || ppu_at == now, "the picture chip was not brought up to this write");
 	keep_maps();
 	before = nes.board;

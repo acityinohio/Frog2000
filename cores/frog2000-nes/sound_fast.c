@@ -20,14 +20,16 @@
  *
  * LATE, FROM EVENT TO EVENT.  An event is a turn of the frame counter or a write.  Before each of them walk() makes
  * all windows up to it; then the channels are told what has changed (X_set(): a "key" says if anything has).
- *   walk() goes from one change of a level to the next one.  at[] has for each channel when that is, in parts of a
- *   clock (WINDOWS of them are a clock; so a window has a whole number of them, clock_rate()).  A change adds its step
- *   to the sum of the window, times the clocks that are left of it.  A pulse only has its two edges, not its eight
- *   steps.  Windows in which nothing happens are all the same: they are counted and written in one go.
+ *   walk() goes from one change of a level to the next one.  at[] has for each channel when that is.  A change adds
+ *   its step to the sum of the window, times the clocks that are left of it.  A pulse only has its two edges, not its
+ *   eight steps.  Windows in which nothing happens are all the same: they are counted and written in one go.
+ *   A window has one of two lengths.  early says which: where in its first clock the next window begins.  It is the
+ *   only thing that is counted in parts of a clock.
  *   A channel that is not heard is not in the walk.  due[] says when its timer begins anew; its steps are made up for
  *   by a division when somebody wants to know (timer_now()).
  *   Noise of the periods 4, 8 and 16 and a triangle of less than 28 clocks would have steps in every window.  They
- *   "run": their sum in a whole window comes from tables (noise_runs_for(), triangle_runs_for()).
+ *   "run": their sum in a whole window comes from tables (noise_runs_for(), triangle_runs_for()).  For one that
+ *   begins to run in the middle of a window, sum gets less by what it would have given before (runs_now()).
  *   The two pulses share one sum, and so do triangle, noise and samples with their weights, for they share a curve of
  *   the converter: two sums and two curves a window.  If no pulse had an edge in it, one.
  *
@@ -43,10 +45,9 @@
  * STATES.  Behind a picture nes.apu does not have everything.  apu_saving() writes the rest into it and changes
  * nothing; apu_loaded() makes all of this from nes.apu.  Both may take their time.
  *
- * TIMES.  In the walk they have 32 bits and count from the beginning of the window under way, which is set back at the
- * end of each picture; of a longer one sound_late() does MOST_AT_ONCE clocks in one go.  nes_sound and chip.level have
- * room for about 78,000 clocks: a picture is never so long, it has 33,248 and what the last instruction takes.  due[]
- * counts from the last time that all was brought up to now; every ERA clocks that is done once more.
+ * TIMES.  What a program can notice is counted in clocks of the picture, as in nes.h.  What is heard has clocks that
+ * go on over all pictures: at[], due[], end and ends; every ERA clocks they are set back (era_ends()).  nes_sound and
+ * chip.level have room for 72,000 clocks: a picture is never so long, it has 33,248 and what the last instruction takes.
  *
  * Tests: test/sound_fast.c and .sh, test/sound_fast_mutants.txt.
  */
@@ -83,41 +84,38 @@ struct early {
 	const uint32_t *ahead_from;
 	uint32_t list[LIST + 1];		/* clock << 13 | register << 8 | byte; ~0 behind the last */
 };
-/* Time is in parts of a clock here: WINDOWS of them are a clock, clock_rate() of them a window */
-enum { FULL = 64, LONG = 32, ROOM = FULL + 2 + 20 };	/* windows: for the filter; for sound_still(); in v[] */
+/* windows: for the filter; for sound_still(); in v[]: they are only counted behind those that are all the same */
+enum { FULL = 64, LONG = 32, ROOM = FULL + LONG };
 enum { SPLIT_PULSES = 1, NOISE_RUNS = 2, TRIANGLE_RUNS = 4, RUNS = NOISE_RUNS | TRIANGLE_RUNS };
 enum { NOISE_RUNS_TO = 16, TRIANGLE_RUNS_TO = 27 };	/* periods */
 #define FAR 0xffffffffu
-enum { MOST_AT_ONCE = 38000 };			/* clocks from one shift() to the next: with the longest wave, 32,768,
-						 * and one window it has to be less than 2^32 / WINDOWS */
 enum { ERA = 1 << 20 };				/* clocks: so seldom everything is brought up to now */
 
 static struct ears {
 	/* the walk */
 	uint32_t at[5];				/* when something happens to this channel, FAR: nothing */
 	uint32_t end;				/* where the walk ends; else: now */
-	uint32_t last;				/* of the window under way */
+	uint32_t ends;				/* the window under way: the first clock of the next one */
 	uint32_t level, sum;			/* triangle, noise, samples with their weights: now; in the whole window if
 						 * nothing else happens in it */
-	uint32_t pulses, pulse_sum;		/* of both pulses; the sum only counts with SPLIT_PULSES */
-	uint32_t flags;
 	uint32_t clocks;			/* of this window */
 	uint32_t rest;				/* those of them behind end */
+	uint32_t flags;
 	uint32_t share;				/* 2^32 / clocks */
-	uint32_t gone;				/* those of them that are done for channels that run */
+	int32_t early;				/* so many parts of a clock behind the beginning of the next window its first
+						 * clock begins, less WINDOWS: below 0 */
 	int16_t *out, *limit;			/* where the next window goes, where the buffer is full */
-	uint32_t rate, most;			/* of a window: parts of a clock, clocks */
-	int32_t lesser;				/* what window_begins() compares with */
-	uint32_t over[2];			/* 2^32 / most, 2^32 / (most - 1) */
-	uint32_t windows;			/* 2^52 / rate */
+	uint32_t pulses, pulse_sum;		/* of both pulses; the sum only counts with SPLIT_PULSES */
 	uint32_t jump[2], wait[2], both[2];	/* pulses: the next edge, the time from then to the next, a wave */
-	uint32_t span[5];			/* a step; not for pulses */
+	uint32_t period[5];			/* a step of this channel */
 	uint32_t triangle, slope;		/* where it is; what a step changes */
 	uint32_t noise, noise_weight, tap;
 	uint32_t stepped;			/* when the sample channel did its last step */
 	uint8_t shift, bits, silent, full, buffer, volume, spare[2];	/* the sample channel */
-	uint32_t less;				/* so much a window is shorter than most clocks */
-	int32_t done[2];			/* triangle and noise if they run: clocks of this step that are over */
+	uint32_t most, less;			/* of a window: clocks; what it adds to early */
+	uint32_t over[2];			/* 2^32 / most, 2^32 / (most - 1) */
+	int32_t done[2];			/* triangle and noise if they run: clocks of this step that are over when the
+						 * window begins; below 0 if their timer still counts a longer period */
 	uint32_t triangle_by, noise_log;	/* 65536 / period; the period is 2 to this */
 	/* the filter */
 	int32_t filter[2], later[9];
@@ -128,12 +126,11 @@ static struct ears {
 	const void *turn, *turns;		/* the next turn of the frame counter, and all of this region */
 	const uint8_t *lengths;
 	const uint16_t *noise_clocks;		/* of this region */
-	uint32_t era;				/* clocks before the picture */
-	uint32_t due[5];			/* when the timer begins anew for the first time behind now, with era; but
-						 * not while at[] says it, or the channel runs */
-	uint32_t period[5];			/* in clocks */
+	uint32_t due[5];			/* when the timer begins anew for the first time behind now; but not while
+						 * at[] says it, or the channel runs */
 	uint32_t key[4];			/* what the walk was told about the channels */
-	void (*mixed)(void), (*over_c)(uint32_t), (*rare)(uint32_t), (*tell)(void);	/* what C does for assembly */
+	void (*mixed)(void), (*over_c)(uint32_t), (*same)(int32_t, uint32_t), (*rare)(uint32_t), (*tell)(void);
+						/* what C does for assembly */
 	unsigned *sounds;			/* nes_sounds, nes_sound */
 	struct apu_soon *soon;			/* apu_soon */
 	int16_t (*first)[2];
@@ -148,6 +145,7 @@ static struct ears {
 	uint8_t ones[128];			/* bits that are 1 */
 	struct early e;
 	/* not for assembly */
+	uint32_t rate;				/* of a window: parts of a clock */
 	int16_t v[ROOM];			/* the buffer */
 } h;
 
@@ -158,20 +156,19 @@ static struct ears {
 #define SAME(name, what) _Static_assert((name) == (int)(what), "sound_mips.h is wrong: see sound_mips.py")
 #endif
 #define PLACE(what, name) SAME(name, offsetof(struct ears, what))
-PLACE(at, E_AT); PLACE(end, E_END); PLACE(last, E_LAST); PLACE(level, E_LEVEL); PLACE(sum, E_SUM);
+PLACE(at, E_AT); PLACE(end, E_END); PLACE(ends, E_ENDS); PLACE(level, E_LEVEL); PLACE(sum, E_SUM);
 PLACE(pulses, E_PULSES); PLACE(pulse_sum, E_PULSE_SUM); PLACE(flags, E_FLAGS); PLACE(clocks, E_CLOCKS);
-PLACE(rest, E_REST); PLACE(share, E_SHARE); PLACE(gone, E_GONE); PLACE(out, E_OUT); PLACE(limit, E_LIMIT);
-PLACE(rate, E_RATE); PLACE(most, E_MOST); PLACE(lesser, E_LESSER); PLACE(over, E_OVER); PLACE(windows, E_WINDOWS);
-PLACE(jump, E_JUMP); PLACE(wait, E_WAIT); PLACE(both, E_BOTH); PLACE(span, E_SPAN); PLACE(triangle, E_TRIANGLE);
-PLACE(slope, E_SLOPE); PLACE(noise, E_NOISE); PLACE(noise_weight, E_NOISE_WEIGHT); PLACE(tap, E_TAP);
-PLACE(stepped, E_STEPPED); PLACE(shift, E_SHIFT); PLACE(bits, E_BITS); PLACE(silent, E_SILENT); PLACE(full, E_FULL);
-PLACE(buffer, E_BUFFER); PLACE(volume, E_VOLUME); PLACE(less, E_LESS); PLACE(done, E_DONE); PLACE(filter, E_FILTER);
-PLACE(later, E_LATER); PLACE(from, E_FROM); PLACE(to, E_TO); PLACE(apu, E_APU); PLACE(list, E_LIST);
-PLACE(turn, E_TURN); PLACE(turns, E_TURNS); PLACE(lengths, E_LENGTHS); PLACE(era, E_ERA); PLACE(due, E_DUE);
-PLACE(period, E_PERIOD); PLACE(key, E_KEY); PLACE(mixed, E_MIXED); PLACE(over_c, E_OVER_C); PLACE(rare, E_RARE);
-PLACE(tell, E_TELL); PLACE(sounds, E_SOUNDS); PLACE(first, E_FIRST); PLACE(even, E_EVEN); PLACE(start, E_START);
-PLACE(before, E_BEFORE); PLACE(old, E_OLD); PLACE(heard, E_HEARD); PLACE(dry, E_DRY); PLACE(noise_log, E_NOISE_LOG);
-PLACE(noise_clocks, E_NOISE_CLOCKS); PLACE(soon, E_SOON); PLACE(e.clear, E_CLEAR);
+PLACE(rest, E_REST); PLACE(share, E_SHARE); PLACE(early, E_EARLY); PLACE(out, E_OUT); PLACE(limit, E_LIMIT);
+PLACE(most, E_MOST); PLACE(over, E_OVER); PLACE(jump, E_JUMP); PLACE(wait, E_WAIT); PLACE(both, E_BOTH);
+PLACE(triangle, E_TRIANGLE); PLACE(slope, E_SLOPE); PLACE(noise, E_NOISE); PLACE(noise_weight, E_NOISE_WEIGHT);
+PLACE(tap, E_TAP); PLACE(stepped, E_STEPPED); PLACE(shift, E_SHIFT); PLACE(bits, E_BITS); PLACE(silent, E_SILENT);
+PLACE(full, E_FULL); PLACE(buffer, E_BUFFER); PLACE(volume, E_VOLUME); PLACE(less, E_LESS); PLACE(done, E_DONE);
+PLACE(filter, E_FILTER); PLACE(later, E_LATER); PLACE(from, E_FROM); PLACE(to, E_TO); PLACE(apu, E_APU);
+PLACE(list, E_LIST); PLACE(turn, E_TURN); PLACE(turns, E_TURNS); PLACE(lengths, E_LENGTHS); PLACE(due, E_DUE);
+PLACE(period, E_PERIOD); PLACE(key, E_KEY); PLACE(mixed, E_MIXED); PLACE(over_c, E_OVER_C); PLACE(same, E_SAME);
+PLACE(rare, E_RARE); PLACE(tell, E_TELL); PLACE(sounds, E_SOUNDS); PLACE(first, E_FIRST); PLACE(even, E_EVEN);
+PLACE(start, E_START); PLACE(before, E_BEFORE); PLACE(old, E_OLD); PLACE(heard, E_HEARD); PLACE(dry, E_DRY);
+PLACE(noise_log, E_NOISE_LOG); PLACE(noise_clocks, E_NOISE_CLOCKS); PLACE(soon, E_SOON); PLACE(e.clear, E_CLEAR);
 PLACE(e.take, E_TAKE); PLACE(e.bit, E_BIT); PLACE(e.list, E_THE_LIST); PLACE(e.end, E_LIST_END);
 PLACE(e.frame_right, E_RIGHT); PLACE(pulse_curve, E_PULSE_CURVE); PLACE(other_curve, E_OTHER_CURVE);
 PLACE(ones, E_ONES);
@@ -459,7 +456,7 @@ bool apu_dmc_soon(const uint8_t *from, int32_t clock)		/* both in one, from wher
 	int32_t next = least(h.e.clear, apu_soon.irq), take = h.e.take + (a->dmc_full ? 8 * h.e.period : 0);
 	unsigned left = a->dmc_left - 1u;
 
-	if (clock >= next || clock >= take || (int)left <= 0 || h.e.end == h.e.full || (!a->dmc_full && a->dmc_want != 2))
+	if (clock >= next || clock >= take || (int)left <= 0 || h.e.end == h.e.full || a->dmc_want != (a->dmc_full ? 0 : 2))
 		return false;
 	*h.e.end++ = (uint32_t)clock << 13 | BYTE << 8 | (a->dmc_buffer = *from);
 	a->dmc_want = 0;
@@ -492,9 +489,6 @@ uint8_t apu_read(int32_t clock)
 
 /* ================================================================ what is heard: at the end of the picture */
 
-/* x / WINDOWS, if nothing is left over; below 0, too */
-static OFTEN uint32_t clocks_of(uint32_t x) { return (uint32_t)((int32_t)x >> 9) * 0x26e978d5u; }
-static uint32_t clock_now(void) { return h.era + (uint32_t)nes.apu.now; }
 /* ---------------------------------------------------------------- a chip in the cartridge */
 
 static struct {
@@ -593,7 +587,7 @@ static void sound_flush(void)			/* the buffer is full */
 	h.from = h.start;
 }
 
-/* the next k windows are all v, LONG of them or more, and there is no chip */
+#ifndef SOUND_ASM
 static void sound_still(int32_t v, uint32_t k)
 {
 	int32_t f0, f1, s, c = 2 * v;
@@ -636,6 +630,23 @@ static void sound_still(int32_t v, uint32_t k)
 	if (k & 1)
 		*h.out++ = (int16_t)v;
 }
+#endif
+
+/* The next k windows are all v, LONG of them or more.  Assembly only asks for this if a chip is heard, too */
+static void sound_same(int32_t v, uint32_t k)
+{
+#ifndef SOUND_ASM
+	if (!h.heard) {
+		sound_still(v, k);
+		return;
+	}
+#endif
+	for (; k; k--) {
+		*h.out++ = (int16_t)v;
+		if (h.out >= h.limit)
+			sound_flush();
+	}
+}
 
 /* ---------------------------------------------------------------- the walk */
 
@@ -644,8 +655,7 @@ static uint32_t ring(uint32_t x, unsigned k, unsigned tap)	/* k steps of the noi
 	return x >> k | ((x ^ x >> tap) & ((1u << k) - 1)) << (15 - k);
 }
 
-/* the sum of a channel that runs in the next n clocks.  done: how much of its step is over; below 0 if the timer still
- * counts a longer period */
+/* the sum of a channel that runs in the first n clocks of the window; then done counts from there on */
 static uint32_t triangle_runs_for(int32_t n)
 {
 	int32_t at = h.done[0] + n, k = at < 0 ? 0 : (int32_t)((uint32_t)at * h.triangle_by >> 16);
@@ -687,56 +697,56 @@ static OFTEN int32_t mean(const int16_t *curve_, uint32_t sum, uint32_t by)
 	return curve(curve_, (uint32_t)((uint64_t)sum * by >> 32));
 }
 
-/* x lies behind the window under way: that one is over, and perhaps others */
-void sound_over(uint32_t x)
+static OFTEN void window_has(bool less)		/* the window that begins: is it a clock shorter than most? */
 {
-	uint32_t next = (x - h.last - 1) % WINDOWS, n;	/* so far behind this window its next clock begins */
-	int32_t v;
-
-	if (h.flags & RUNS)
-		h.sum += running(h.clocks - h.gone);
-	h.gone = 0;
-	*h.out++ = (int16_t)(mean(h.other_curve, h.sum, h.share) +
-		(h.flags & SPLIT_PULSES ? mean(h.pulse_curve, h.pulse_sum * 1024, h.share) : h.pulse_curve[h.pulses]));
-	h.last += h.rate;
-	h.flags &= ~(uint32_t)SPLIT_PULSES;
-	if (x > h.last && h.flags & RUNS) {
-		for (; x > h.last; h.last += h.rate) {
-			if (h.out >= h.limit)
-				sound_flush();
-			n = h.most;
-			next += h.less;
-			if (next >= WINDOWS)
-				next -= WINDOWS, n--;
-			*h.out++ = (int16_t)(mean(h.other_curve, h.level * n + running(n), h.over[h.most - n]) +
-				h.pulse_curve[h.pulses]);
-		}
-	} else if (x > h.last) {
-		uint32_t k = (x - h.last - 1) / h.rate + 1;
-
-		h.last += k * h.rate;
-		v = curve(h.other_curve, h.level) + h.pulse_curve[h.pulses];
-		if (k >= LONG && !h.heard)
-			sound_still(v, k);
-		else for (; k; k--) {
-			if (h.out >= h.limit)
-				sound_flush();
-			*h.out++ = (int16_t)v;
-		}
-	}
-	if (h.out >= h.limit)
-		sound_flush();
-}
-
-/* a window that x lies in: its clocks.  The next one begins with the first clock behind last; the later that is, the
- * fewer are in this one */
-static OFTEN void window_begins(uint32_t x)
-{
-	bool less = (int32_t)((h.rest - 1) * WINDOWS - (h.last - x)) < h.lesser;
-
 	h.clocks = h.most - less;
 	h.share = h.over[less];
 	h.sum = h.level * h.clocks;
+}
+static OFTEN void window_begins(void)		/* the next one */
+{
+	bool less;
+
+	h.early += (int32_t)h.less;
+	less = h.early >= 0;
+	h.early -= less ? WINDOWS : 0;
+	window_has(less);
+	h.ends += h.clocks;
+}
+
+#ifndef SOUND_ASM
+static void some_windows(uint32_t k)		/* so many windows are over in which nothing happened */
+{
+	uint32_t less = ((uint32_t)h.early + WINDOWS + k * h.less) / WINDOWS;	/* and so many of them were shorter */
+
+	h.early += (int32_t)(k * h.less - less * WINDOWS);
+	h.ends += k * h.most - less;
+}
+#endif
+
+/* The clock x does not belong to the window under way any more: that one is over, and perhaps others.  Assembly only
+ * asks for this if a triangle runs */
+void sound_over(uint32_t x)
+{
+	do {
+		if (h.flags & RUNS)
+			h.sum += running(h.clocks);
+		*h.out++ = (int16_t)(mean(h.other_curve, h.sum, h.share) +
+			(h.flags & SPLIT_PULSES ? mean(h.pulse_curve, h.pulse_sum * 1024, h.share) : h.pulse_curve[h.pulses]));
+		h.flags &= ~(uint32_t)SPLIT_PULSES;
+#ifndef SOUND_ASM
+		if (!(h.flags & RUNS) && x - h.ends >= LONG * h.most) {
+			uint32_t k = (x - h.ends) / h.most;
+
+			sound_same(curve(h.other_curve, h.level) + h.pulse_curve[h.pulses], k);
+			some_windows(k);
+		}
+#endif
+		if (h.out >= h.limit)
+			sound_flush();
+		window_begins();
+	} while (x >= h.ends);
+	h.rest = h.ends - x;
 }
 
 #ifndef SOUND_ASM
@@ -758,7 +768,7 @@ static void edge(unsigned i, uint32_t rest)	/* what happens to channel i, with s
 		h.pulse_sum += d * rest;
 		return;
 	case TRIANGLE:
-		h.at[i] += h.span[i];
+		h.at[i] += h.period[i];
 		h.triangle = (h.triangle + 1) & 31;
 		if (h.triangle & 15)
 			d = h.slope;
@@ -766,14 +776,14 @@ static void edge(unsigned i, uint32_t rest)	/* what happens to channel i, with s
 			h.slope = -h.slope;
 		break;
 	case NOISE:
-		h.at[i] += h.span[i];
+		h.at[i] += h.period[i];
 		if ((h.noise ^ h.noise >> 1) & 1)
 			d = h.noise & 1 ? h.noise_weight : -h.noise_weight;
 		h.noise = ring(h.noise, 1, h.tap);
 		break;
 	case SAMPLES:
 		h.stepped = h.at[i];
-		h.at[i] += h.span[i];
+		h.at[i] += h.period[i];
 		if (!h.silent && !(h.shift & 1 ? h.volume > 125 : h.volume < 2)) {
 			d = h.shift & 1 ? 2 : -2u;
 			h.volume = (uint8_t)(h.volume + d);
@@ -787,7 +797,7 @@ static void edge(unsigned i, uint32_t rest)	/* what happens to channel i, with s
 		if (h.full) {
 			h.shift = h.buffer;
 		} else {
-			h.due[i] = clock_now() + clocks_of(h.at[i] - h.end);
+			h.due[i] = h.at[i];
 			h.at[i] = FAR;
 		}
 		h.full = 0;
@@ -802,17 +812,13 @@ static void walk(void)
 	for (;;) {
 		uint32_t x = h.end;
 		unsigned which = 5;
-		bool over;
 
 		for (unsigned i = 0; i < 5; i++)
 			if (h.at[i] <= x)
 				x = h.at[i], which = i;
-		over = x > h.last;
-		if (over)
+		if (x >= h.ends)
 			sound_over(x);
-		h.rest = (h.last - x) / WINDOWS + 1;
-		if (over)
-			window_begins(x);
+		h.rest = h.ends - x;
 		if (which == 5)
 			break;
 		edge(which, h.rest);
@@ -831,21 +837,41 @@ static void others_get(uint32_t level, uint32_t before)		/* louder or softer fro
 /* Brings channel i up to now.  The answer: how often its timer began anew, if nobody counted it meanwhile */
 static uint32_t timer_now(unsigned i)
 {
-	uint32_t clock = clock_now(), k = 0;
+	uint32_t k = 0;
 
 	if (i >= TRIANGLE && h.at[i] != FAR) {
-		h.due[i] = clock + clocks_of(h.at[i] - h.end);
-	} else if ((int32_t)(clock - h.due[i]) >= 0) {
-		k = (clock - h.due[i]) / h.period[i] + 1;
+		h.due[i] = h.at[i];
+	} else if ((int32_t)(h.end - h.due[i]) >= 0) {
+		k = (h.end - h.due[i]) / h.period[i] + 1;
 		h.due[i] += k * h.period[i];
 	}
 	return k;
 }
+
+/* What runs is done up to now.  Then it is as if it had run since the window began as it does now: done says so, and
+ * sum has less than it should by what that would have been, runs_gave() */
+static uint32_t triangle_gave(void)
+{
+	return h.flags & TRIANGLE_RUNS ? levels[h.triangle] * LEVEL_TRIANGLE * (h.clocks - h.rest) : 0;
+}
+static uint32_t noise_gave(void) { return h.flags & NOISE_RUNS && !(h.noise & 1) ? h.noise_weight * (h.clocks - h.rest) : 0; }
+static uint32_t runs_gave(void) { return triangle_gave() + noise_gave(); }
 static void runs_now(void)
 {
-	if (h.flags & RUNS)
-		h.sum += running(h.clocks - h.rest - h.gone);
-	h.gone = h.clocks - h.rest;
+	int32_t gone = (int32_t)(h.clocks - h.rest);
+
+	h.sum += running((uint32_t)gone);
+	h.sum -= runs_gave();
+	h.done[0] -= gone;
+	h.done[1] -= gone;
+}
+static uint32_t runs_due(unsigned i, int32_t done)	/* when the timer of such a channel begins anew */
+{
+	return h.end - (h.clocks - h.rest) + h.period[i] - (uint32_t)done;
+}
+static int32_t runs_from(unsigned i)		/* and the other way round: done */
+{
+	return (int32_t)(h.end - (h.clocks - h.rest) + h.period[i] - h.due[i]);
 }
 
 static void pulse_now(unsigned i)
@@ -858,7 +884,7 @@ static void triangle_now(void)
 
 	runs_now();
 	if (h.flags & TRIANGLE_RUNS) {
-		h.due[TRIANGLE] = clock_now() + h.period[TRIANGLE] - (uint32_t)h.done[0];
+		h.due[TRIANGLE] = runs_due(TRIANGLE, h.done[0]);
 		return;
 	}
 	k = timer_now(TRIANGLE);
@@ -871,7 +897,7 @@ static void noise_now(void)
 
 	runs_now();
 	if (h.flags & NOISE_RUNS) {
-		h.due[NOISE] = clock_now() + h.period[NOISE] - (uint32_t)h.done[1];
+		h.due[NOISE] = runs_due(NOISE, h.done[1]);
 		return;
 	}
 	k = timer_now(NOISE);
@@ -897,7 +923,7 @@ static void samples_now(void)
 	if (k) {
 		h.bits = (uint8_t)(((h.bits - 1 - k) & 7) + 1);
 		h.shift = k > 7 ? 0 : h.shift >> k;
-		if (h.due[SAMPLES] - h.period[SAMPLES] == clock_now())
+		if (h.due[SAMPLES] - h.period[SAMPLES] == h.end)
 			h.stepped = h.end;
 	}
 }
@@ -913,12 +939,11 @@ static void pulse_set(unsigned i)
 		return;
 	h.key[i] = key;
 	pulse_now(i);
-	h.period[i] = 2 * (a->period[i] + 1u);
+	h.period[i] = span = 2 * (a->period[i] + 1u);
 	was = (int32_t)h.jump[i] < 0 ? -h.jump[i] : 0;
 	h.jump[i] = 0;
 	h.at[i] = FAR;
 	if (v) {
-		span = h.period[i] * WINDOWS;
 		h.both[i] = 8 * span;
 		h.wait[i] = high[duty] * span;
 		h.jump[i] = v;
@@ -929,7 +954,7 @@ static void pulse_set(unsigned i)
 			h.jump[i] = -v;
 			was -= v;
 		}
-		h.at[i] = h.end + (h.due[i] - clock_now()) * WINDOWS + (uint32_t)(__builtin_ctz(wave) - 1) * span;
+		h.at[i] = h.due[i] + (uint32_t)(__builtin_ctz(wave) - 1) * span;
 	}
 	if (!was)
 		return;
@@ -955,23 +980,22 @@ static void triangle_set(void)
 		return;
 	triangle_now();
 	was = triangle_level();
+	h.sum += triangle_gave();
 	h.key[TRIANGLE] = key;
 	h.period[TRIANGLE] = period;
 	h.flags &= ~(uint32_t)TRIANGLE_RUNS;
 	h.at[TRIANGLE] = FAR;
 	if (key >> 12 && period > 1) {
-		uint32_t to = h.due[TRIANGLE] - clock_now();
-
 		if (period <= TRIANGLE_RUNS_TO) {
 			h.flags |= TRIANGLE_RUNS;
-			h.done[0] = (int32_t)(period - to);
+			h.done[0] = runs_from(TRIANGLE);
 			h.triangle_by = 65536 / period + 1;
 		} else {
-			h.span[TRIANGLE] = period * WINDOWS;
 			h.slope = h.triangle < 16 ? -(uint32_t)LEVEL_TRIANGLE : LEVEL_TRIANGLE;
-			h.at[TRIANGLE] = h.end + to * WINDOWS;
+			h.at[TRIANGLE] = h.due[TRIANGLE];
 		}
 	}
+	h.sum -= triangle_gave();
 	others_get(triangle_level(), was);
 }
 
@@ -986,6 +1010,7 @@ static void noise_set(void)
 		return;
 	noise_now();
 	was = noise_level();
+	h.sum += noise_gave();
 	h.key[NOISE] = key;
 	h.period[NOISE] = period;
 	h.flags &= ~(uint32_t)NOISE_RUNS;
@@ -993,17 +1018,15 @@ static void noise_set(void)
 	h.tap = R[0x0e] & 0x80 ? 6 : 1;
 	h.noise_weight = v * LEVEL_NOISE;
 	if (v) {
-		uint32_t to = h.due[NOISE] - clock_now();
-
 		if (period <= NOISE_RUNS_TO && !(period & (period - 1))) {
 			h.flags |= NOISE_RUNS;
-			h.done[1] = (int32_t)(period - to);
+			h.done[1] = runs_from(NOISE);
 			h.noise_log = (uint32_t)__builtin_ctz(period);
 		} else {
-			h.span[NOISE] = period * WINDOWS;
-			h.at[NOISE] = h.end + to * WINDOWS;
+			h.at[NOISE] = h.due[NOISE];
 		}
 	}
+	h.sum -= noise_gave();
 	others_get(noise_level(), was);
 }
 
@@ -1011,7 +1034,7 @@ static void samples_go(void)			/* the sample channel has something to do */
 {
 	if (h.at[SAMPLES] == FAR) {
 		samples_now();
-		h.at[SAMPLES] = h.end + (h.due[SAMPLES] - clock_now()) * WINDOWS;
+		h.at[SAMPLES] = h.due[SAMPLES];
 	}
 }
 static void samples_period(void)		/* 4010 was written */
@@ -1020,11 +1043,10 @@ static void samples_period(void)		/* 4010 was written */
 
 	samples_now();
 	h.period[SAMPLES] = dmc_period();
-	h.span[SAMPLES] = h.period[SAMPLES] * WINDOWS;
 	if (h.stepped == h.end)				/* a timer that begins anew just now has the new one: 9.4 */
-		h.due[SAMPLES] = clock_now() + h.period[SAMPLES];
+		h.due[SAMPLES] = h.end + h.period[SAMPLES];
 	if (!rests)
-		h.at[SAMPLES] = h.end + (h.due[SAMPLES] - clock_now()) * WINDOWS;
+		h.at[SAMPLES] = h.due[SAMPLES];
 }
 static void samples_level(uint8_t v)		/* 4011 */
 {
@@ -1076,21 +1098,10 @@ static void rare(uint32_t what)			/* assembly does the others, and has done the 
 }
 uint32_t sound_late(struct ears *, int32_t clock, int32_t off);
 #else
-static void shift(void)				/* times count from the beginning of the window under way again */
-{
-	uint32_t base = h.last + 1 - h.rate;
+static int32_t nearer(int32_t t, int32_t off) { return (uint32_t)t >> 28 ? t : t - off; }	/* but not NEVER */
 
-	for (unsigned i = 0; i < 5; i++)
-		if (h.at[i] != FAR)
-			h.at[i] -= base;
-	h.end -= base;
-	h.last -= base;
-	h.stepped = FAR;
-}
-
-static int32_t nearer(int32_t t, int32_t off) { return (uint32_t)t >> 28 ? t : t - off; }	/* not NEVER, and not -1 */
-
-/* All that is in the list, and the sound up to this clock; then all times count from the clock off on.  Gives era */
+/* All that is in the list, and the sound up to this clock; then the times of the picture count from the clock off on.
+ * Gives end */
 static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 {
 	apu_t *a = &nes.apu;
@@ -1102,7 +1113,7 @@ static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 	for (;;) {
 		int32_t t = turn_at(a), n = least(least(t, (int32_t)(*h.list >> 13)), clock - 1);
 
-		h.end += (uint32_t)(n + 1 - a->now) * WINDOWS;
+		h.end += (uint32_t)(n + 1 - a->now);
 		a->now = n + 1;
 		walk();
 		if (n == clock - 1 && t != n && (int32_t)(*h.list >> 13) != n)
@@ -1120,7 +1131,6 @@ static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 			late_write(*h.list, before, n);
 		tell();
 	}
-	shift();
 	pairs();
 	h.even += (uint32_t)((char *)h.to - (char *)begin);
 	nes_sounds = (unsigned)(h.to - nes_sound);
@@ -1135,39 +1145,30 @@ static uint32_t sound_late(struct ears *unused, int32_t clock, int32_t off)
 	h.e.take -= off;
 	h.list = h.e.end = h.e.list;
 	h.e.frame_right = h.e.ahead_right = false;
-	return h.era += (uint32_t)off;
+	return h.end;
 }
 #endif
 
-static SELDOM uint32_t finish_otherwise(int32_t clock, int32_t off)
+static SELDOM uint32_t finish_with_chip(int32_t clock, int32_t off)
 {
-	const uint32_t *list = h.list;
-	uint32_t era;
+	uint32_t end;
 
-	if (h.e.chip) {
-		chip_to(clock);
-		chip.now -= off;
-		h.dry = h.out;
-	}
-	while (clock - nes.apu.now > MOST_AT_ONCE) {
-		sound_late(&h, nes.apu.now + MOST_AT_ONCE, 0);
-		while ((int32_t)(*list >> 13) < nes.apu.now)
-			list++;
-		h.list = list;
-	}
-	era = sound_late(&h, clock, off);
+	chip_to(clock);
+	chip.now -= off;
+	h.dry = h.out;
+	end = sound_late(&h, clock, off);
 	if (h.heard)
 		memset(chip.level, 0, chip.windows * sizeof(*chip.level));
 	chip.windows = chip.at = 0;
 	h.heard = false;
-	return era;
+	return end;
 }
 
 static OFTEN uint32_t finish(int32_t clock, int32_t off)
 {
 	*h.e.end = ~0u;
-	if (h.e.chip || clock > MOST_AT_ONCE)
-		return finish_otherwise(clock, off);
+	if (h.e.chip)
+		return finish_with_chip(clock, off);
 	return sound_late(&h, clock, off);
 }
 
@@ -1201,33 +1202,36 @@ static SELDOM void all_now(void)
 static SELDOM void era_ends(void)		/* so that no time grows without an end */
 {
 	all_now();
-	for (unsigned i = 0; i < 5; i++)
-		h.due[i] -= h.era;
-	h.era = 0;
+	for (unsigned i = 0; i < 5; i++) {
+		h.due[i] -= h.end;
+		h.at[i] -= h.at[i] != FAR ? h.end : 0;
+	}
+	h.ends -= h.end;
+	h.end = 0;
+	h.stepped = FAR;
 }
 
 /* Between two pictures: nes.apu as the simple version has it.  The sound goes on behind it as if nothing had been */
 void apu_saving(void)
 {
 	apu_t *a = &nes.apu;
-	uint32_t clock = clock_now();
 	int32_t m;
 
 	all_now();
 	for (unsigned i = 0; i < 4; i++)
-		a->timer[i] = (uint16_t)(h.due[i] - clock);
-	a->dmc_timer = (uint16_t)(h.due[SAMPLES] - clock);
+		a->timer[i] = (uint16_t)(h.due[i] - h.end);
+	a->dmc_timer = (uint16_t)(h.due[SAMPLES] - h.end);
 	a->step[TRIANGLE] = (uint8_t)h.triangle;
 	a->noise = (uint16_t)h.noise;
 	a->dmc_bits = h.bits;
 	a->dmc_shift = h.shift;
 	a->dmc_silent = h.silent;
 	a->dmc_level = h.volume;
-	a->phase = (int32_t)(h.end - (h.last + 1 - h.rate));
+	a->phase = (int32_t)(h.rate - h.rest * WINDOWS) + h.early + WINDOWS;
 	if (!(h.flags & SPLIT_PULSES))
 		h.pulse_sum = h.pulses * h.clocks;
 	a->sum[SUM_PULSES] = (int32_t)(h.pulse_sum - h.pulses * h.rest);
-	a->sum[SUM_OTHERS] = (int32_t)(h.sum - h.level * h.rest);
+	a->sum[SUM_OTHERS] = (int32_t)(h.sum + runs_gave() - h.level * h.rest);
 	a->sum[SUM_CARTRIDGE] = chip.sum;
 	memcpy(a->filter, h.filter, sizeof(a->filter));
 	a->window_at = (h.even / 2 + (unsigned)(h.out - h.from)) & 31;
@@ -1243,7 +1247,7 @@ void apu_loaded(void)
 	apu_t *a = &nes.apu;
 	unsigned odd = a->window_at & 1;
 	int16_t nowhere[16][2];
-	uint32_t x;
+	uint32_t parts;
 
 	for (unsigned i = 0; i < 64; i++) {
 		levels[i] = (uint8_t)(i & 16 ? i & 15 : 15 - (i & 15));
@@ -1264,6 +1268,7 @@ void apu_loaded(void)
 	memcpy(h.pulse_curve, pulse_curve, sizeof(pulse_curve));
 	memcpy(h.other_curve, other_curve, sizeof(other_curve));
 	h.mixed = chip_mixed;
+	h.same = sound_same;
 	h.over_c = sound_over;
 	h.sounds = &nes_sounds;
 	h.soon = &apu_soon;
@@ -1271,11 +1276,8 @@ void apu_loaded(void)
 	h.rate = (uint32_t)clock_rate();
 	h.most = h.rate / WINDOWS + 1;
 	h.less = h.most * WINDOWS - h.rate;
-	h.lesser = (int32_t)h.less - (WINDOWS - 1);
 	h.over[0] = (uint32_t)(0x100000000ull / h.most + 1);
 	h.over[1] = (uint32_t)(0x100000000ull / (h.most - 1) + 1);
-	h.windows = (uint32_t)((1ull << 52) / h.rate + 1);
-	h.last = h.rate - 1;
 	/* the last windows, and the filter once more over those that it still needs */
 	h.start = h.v;
 	h.limit = h.start + FULL;
@@ -1287,16 +1289,15 @@ void apu_loaded(void)
 	sound_filter(&h, h.out - odd);
 	sound_flush();
 	memcpy(h.filter, a->filter, sizeof(h.filter));
-	h.end = x = (uint32_t)a->phase;
-	h.rest = (h.last - x) / WINDOWS + 1;
-	window_begins(x);
-	h.gone = h.clocks - h.rest;
+	parts = h.rate - (uint32_t)a->phase;		/* of this window, that are left */
+	h.ends = h.rest = (parts + WINDOWS - 1) / WINDOWS;
+	h.early = (int32_t)(h.rest * WINDOWS - parts) - WINDOWS;
+	window_has(h.early < (int32_t)h.less - WINDOWS);
 	h.stepped = FAR;
 	h.even = 2 * (a->window_at - odd);
-	nes.apu.now = a->now;
 	for (unsigned i = 0; i < 5; i++) {
 		h.at[i] = FAR;
-		h.due[i] = (uint32_t)a->now + (i < 4 ? a->timer[i] : a->dmc_timer);
+		h.due[i] = i < 4 ? a->timer[i] : a->dmc_timer;
 		h.period[i] = 1;
 	}
 	h.key[PULSE1] = h.key[PULSE2] = h.key[NOISE] = FAR;
@@ -1310,7 +1311,6 @@ void apu_loaded(void)
 	h.full = a->dmc_full;
 	h.buffer = a->dmc_buffer;
 	h.period[SAMPLES] = dmc_period();
-	h.span[SAMPLES] = h.period[SAMPLES] * WINDOWS;
 	if (!h.silent || h.full)
 		samples_go();
 	h.pulse_sum = (uint32_t)a->sum[SUM_PULSES];

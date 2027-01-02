@@ -41,6 +41,7 @@ static uint8_t looked(uint16_t a, unsigned kind, int32_t dot);
 	do { if (dots_shown && (int)(x) >= drawn) nes_picture[line][x] = nes_rgb[(c) | ((mask) & 0xe0) << 1]; } while (0)
 #define STORE(at, v) stored(at, v)
 #define ppu_to simple_to
+#define ppu_address simple_address
 #define ppu_maps simple_maps
 #define ppu_nmi simple_nmi
 #define ppu_read simple_read
@@ -57,6 +58,7 @@ static uint8_t looked(uint16_t a, unsigned kind, int32_t dot);
 #define ppu_sprites simple_sprites
 #include "ppu.c"
 #undef ppu_to
+#undef ppu_address
 #undef ppu_maps
 #undef ppu_nmi
 #undef ppu_read
@@ -623,7 +625,7 @@ static COLD void leave_exact(void)
 {
 	bool lines = P->line < 240 || P->line == last_line();
 
-	if (P->v_in | P->shown_in | P->read_in | P->write_in | P->flags_in)
+	if (P->v_in | P->shown_in | P->read_in | P->write_in | P->flags_in | cart.torn)
 		return;
 	if (!P->shown || !lines || (P->line == last_line() && !P->dot)) {
 		if (P->on)
@@ -2760,6 +2762,18 @@ void ppu_maps(int32_t clock)
 {
 	if (SELDOM(clock < L.from || clock >= L.end))
 		L.asked = now_is(clock);
+}
+
+/* From here on the chip is done dot by dot: leave_exact() */
+COLD unsigned ppu_address(int32_t clock)
+{
+	int32_t n = now_is(clock);
+
+	if (L.phase == LINES)
+		replay(n);
+	else if (L.phase == IDLE)
+		idle_to_exact();
+	return P->address;
 }
 
 /* One clock: what the simple processor asks for in each of them */

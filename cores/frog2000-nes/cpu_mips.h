@@ -16,13 +16,17 @@
  *			that clock counts, so cpu.h does all instructions that can last until then
  *	over_e		the picture is over with the first e that is not less
  *
+ * What comes often has a short way that gives the same as cpu.h: the copy of the sprites (sprites_at_once()), a byte for the
+ * samples between instructions that need only memory (sample_soon()), the beginning and the end of an interrupt
+ * (sequence_at_once()).  Each of them first looks whether anything else is near.
+ *
  * Loops that only wait.  learn() looks at the place where the assembly was when its time was over: is it a loop of a few
  * instructions that reads memory and changes nothing?  Then it remembers its head, and from then on the assembly calls
- * cpu_wait() when it goes back to this head.  If the round before was a whole one, all rounds that end before until are
- * over at once.  Loops that wait for a bit of 2002 are found when they read it: poll().
+ * cpu_wait() when it goes back to this head.  If one more round would leave all registers as they are, all rounds that end
+ * before until are over at once.  Loops that wait for a bit of 2002 are found when they read it: poll().
  *
- * Known differences to cpu.h: a program that runs over the end of a bank into the next one without a jump, where the two do
- * not lie one behind the other in the file: the assembly reads on in the file.  A JSR that writes over its own last byte.
+ * A known difference to cpu.h: a program that runs over the end of a bank into the next one without a jump, where the two do
+ * not lie one behind the other in the file: the assembly reads on in the file.  None of 65 games did it once in 900 pictures.
  *
  * No source of an emulator was read for it.
  */
@@ -97,21 +101,25 @@ static int32_t deadline(bool off)		/* off: interrupts are not allowed */
 
 /* ---------------------------------------------------------------- the map */
 
-static uintptr_t seen_rd[32], seen_wr[32];
-static void remap(unsigned first)
+static inline void pages_are(uint32_t *p, unsigned i, uint32_t less)	/* nothing stands at 4000: registers go to C */
 {
-	for (unsigned i = first; i < 32; i++) {
-		if (seen_rd[i] != nes_rd[i]) {
-			seen_rd[i] = nes_rd[i];
-			for (unsigned p = 8 * i; p < 8 * i + 8; p++)
-				cpu_block.rd[p] = nes_rd[i] && p != 0x40 ? (uint32_t)(nes_rd[i] + (p << 8)) : 0;
-		}
-		if (seen_wr[i] != nes_wr[i]) {
-			seen_wr[i] = nes_wr[i];
-			for (unsigned p = 8 * i; p < 8 * i + 8; p++)
-				cpu_block.wr[p] = nes_wr[i] && p != 0x40 ? (uint32_t)(nes_wr[i] + (p << 8)) : 0;
-		}
-	}
+	uint32_t at = less ? less + (i << 11) : 0, more = less ? 256 : 0;
+
+	if (*p != at)
+		for (unsigned k = 0; k < 8; k++, at += more)
+			p[k] = at;
+}
+static void remap(void)				/* what the board has changed, 8 KiB at once: cart.c says where */
+{
+	unsigned which = nes_map_new;
+
+	nes_map_new = 0;
+	for (unsigned i = 0; which; which >>= 1, i += 4)
+		if (which & 1)
+			for (unsigned k = i; k < i + 4; k++) {
+				pages_are(cpu_block.rd + 8 * k, k, nes_rd[k]);
+				pages_are(cpu_block.wr + 8 * k, k, nes_wr[k]);
+			}
 }
 /* the program lies somewhere else now: what to add to its place */
 static uint32_t moved(uint32_t pc)
@@ -129,7 +137,7 @@ static uint32_t moved(uint32_t pc)
 
 /* ---------------------------------------------------------------- what an access can change: machine.c calls it behind each */
 
-static bool maps_moved;
+static bool maps_moved;				/* the program may lie somewhere else now */
 static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 {
 	if (a >= 0x2000 && a < 0x4000) {
@@ -155,10 +163,9 @@ static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 		if (cart.watch)
 			plan_cart(c);
 	} else if (a >= 0x4020) {
-		if (write && nes_map_new) {
-			remap(8);
+		if (nes_map_new) {		/* there is a board that changes them when it is read */
+			remap();
 			maps_moved = true;
-			nes_map_new = 0;
 		}
 		if (cart.counts | cart.watch && !(write && a >= cart.calm && a < cart.calm_end))
 			plan_cart(c);
@@ -179,7 +186,7 @@ static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 static int32_t strobe_at;			/* the clock of the last write to 4016: its effect comes at the end of the next get clock */
 static void pads_to(int32_t clock)
 {
-	if (strobe_at == NEVER || (is_get(strobe_at) ? strobe_at : strobe_at + 1) >= clock)
+	if ((is_get(strobe_at) ? strobe_at : strobe_at + 1) >= clock)
 		return;
 	if (nes.cpu.strobe_line | nes.cpu.strobe)
 		memcpy(nes.cpu.shift, nes.cpu.pressed, 2);
@@ -188,14 +195,16 @@ static void pads_to(int32_t clock)
 }
 static void pads_strobe(uint8_t v, int32_t clock)
 {
-	pads_to(clock);
+	if (strobe_at != NEVER)
+		pads_to(clock);
 	nes.cpu.strobe = v;
 	strobe_at = clock;
 }
 static int32_t pad_at[2];			/* the clock of the last read */
 static uint8_t pad_read(unsigned port, int32_t clock)
 {
-	pads_to(clock);
+	if (strobe_at != NEVER)
+		pads_to(clock);
 	if (pad_at[port] != clock - 1) {
 		if (nes.cpu.strobe_line) {
 			pad_bit[port] = nes.cpu.pressed[port] & 1;
@@ -230,7 +239,10 @@ static void end_of_clock(void)
 	cpu_lines(clock == nmi_e, clock >= irq_e);
 }
 
-/* 256 bytes of plain memory go to the sprites, and no other unit comes in between: machine.c, dma() */
+/* 256 bytes of plain memory go to the sprites: machine.c, dma().  A byte for the samples takes the place of one of the reads, so
+ * that the rest comes two clocks later.  Nobody can tell that from all of them at once if the chip does not draw: in the blank
+ * at the beginning of a picture */
+enum { SURELY_BLANK = 2380 };
 static bool sprites_at_once(uint16_t a)
 {
 	int32_t first = nes.clk + 1, end;
@@ -238,8 +250,20 @@ static bool sprites_at_once(uint16_t a)
 
 	first += !is_get(first);
 	end = first + 512;
-	if (!from || !is_memory(a) || dma_e < end + 4 || nobody_knows || nes.apu.seq_clear)
+	if (!from || !is_memory(a) || nobody_knows || nes.apu.seq_clear)
 		return false;
+	if (dma_e <= end && (end > SURELY_BLANK - 8 || nes.apu.dmc_left < 4 || nes.apu.dmc_want == 3 ||
+			!is_memory(0x8000 | nes.apu.dmc_at) || !is_memory(0x8000 | (nes.apu.dmc_at + 3))))
+		return false;
+	while (dma_e <= end) {
+		int32_t get = (dma_e > nes.clk ? dma_e : nes.clk) + 2;
+
+		get += !is_get(get);
+		apu_to(get);
+		apu_dmc_byte(read_at(0x8000 | nes.apu.dmc_at, a, BY_SAMPLES, get), get);
+		plan_apu(get);
+		end = get < end ? end + 2 : get + 1;
+	}
 	nes.cpu.sprite_dma = 0;
 	ppu_sprites((const uint8_t *)(uintptr_t)from, first + 1);
 	nmi_waits |= nmi_e >= nes.clk && nmi_e < end;
@@ -335,19 +359,22 @@ static unsigned loop_at(const uint8_t *p, const uint8_t **last)
 	}
 	return 0;
 }
+static uint32_t known, known_last;		/* the loop that it found last */
 static void learn(void)				/* the time was over at st.pc: was the program in such a loop? */
 {
 	const uint8_t *here = (const uint8_t *)(uintptr_t)st.pc, *last;
 
-	if (!in_one_piece(st.pc))
+	if ((st.pc >= known && st.pc <= known_last) || !in_one_piece(st.pc))
 		return;
 	for (unsigned back = 0; back < 10; back++) {
 		if (((st.pc & 255) < back) || !loop_at(here - back, &last) || last < here)
 			continue;
+		known = st.pc - back;
+		known_last = (uint32_t)(uintptr_t)last;
 		if (*last == 0x4c)
-			st.waitj = st.pc - back;
+			st.waitj = known;
 		else
-			(&st.wait0)[*last >> 5] = st.pc - back;
+			(&st.wait0)[*last >> 5] = known;
 		return;
 	}
 }
@@ -410,9 +437,9 @@ static unsigned wait_n;				/* and how often */
 static uint32_t cpu_wait(uint32_t pc)
 {
 	const uint8_t *last;
-	int32_t cy = (int32_t)st.cy, round = (int32_t)loop_at((const uint8_t *)(uintptr_t)pc, &last);
+	int32_t cy = (int32_t)st.cy, round = in_one_piece(pc) ? (int32_t)loop_at((const uint8_t *)(uintptr_t)pc, &last) : 0;
 
-	if (round && cy > round && in_one_piece(pc) && same_again((const uint8_t *)(uintptr_t)pc, last))
+	if (round && cy > round && same_again((const uint8_t *)(uintptr_t)pc, last))
 		return (uint32_t)((cy - 1) / round * round);
 	if (cy > 40) {
 		wait_n = pc == wait_pc ? wait_n + 1 : 0;
@@ -420,7 +447,7 @@ static uint32_t cpu_wait(uint32_t pc)
 		if (wait_n > 8)
 			for (unsigned i = 0; i < 9; i++)		/* it does something in between: nothing to gain here */
 				if ((&st.wait0)[i] == pc)
-					(&st.wait0)[i] = 0;
+					(&st.wait0)[i] = known_last = 0;
 	}
 	return 0;
 }
@@ -430,27 +457,32 @@ static uint32_t cpu_wait(uint32_t pc)
 static int32_t poll(uint32_t pc, uint8_t v, int32_t c)
 {
 	const uint8_t *p = (const uint8_t *)(uintptr_t)pc;
-	unsigned flags, round = 4, k = 3;
+	unsigned n = v, z = v, round = 4, k = 3;	/* what N and Z come from */
 	int32_t left;
+	bool bit = p[0] == 0x2c, again;
 
-	if ((v & 0x80) || (p[0] != 0xad && p[0] != 0x2c))	/* bit 7 goes off by the reading */
+	if ((v & 0x80) || !(bit || p[0] == 0xad))	/* bit 7 goes off by the reading */
 		return 0;
-	flags = v;					/* LDA: N from bit 7; BIT: V from bit 6, too */
-	if (p[0] == 0xad && p[3] == 0x29) {
-		flags &= p[4];
-		round += 2;
-		k = 5;
-	}
+	if (bit)
+		z = v & st.a;				/* BIT: V from bit 6, too */
+	else if (p[3] == 0x29)
+		n = z = v & p[4], round = 6, k = 5;
+	else if (p[3] == 0x0a)				/* ASL: N from bit 6 */
+		n = z = v << 1 & 255, round = 6, k = 4;
 	if (p[k + 1] != (uint8_t)-(k + 2))
 		return 0;
 	switch (p[k]) {
-	case 0x10: break;				/* BPL: N is 0 */
-	case 0x50: if (p[0] != 0x2c || (v & 0x40)) return 0; break;
-	case 0x70: if (p[0] != 0x2c || !(v & 0x40)) return 0; break;
-	case 0xf0: if (p[0] != 0xad || flags) return 0; break;
-	case 0xd0: if (p[0] != 0xad || !flags) return 0; break;
+	case 0x10: again = !(n & 0x80); break;
+	case 0x30: again = n & 0x80; break;
+	case 0x50: again = bit && !(v & 0x40); break;
+	case 0x70: again = bit && v & 0x40; break;
+	case 0x90: again = k == 4; break;		/* C from bit 7 */
+	case 0xf0: again = !z; break;
+	case 0xd0: again = z; break;
 	default: return 0;
 	}
+	if (!again)
+		return 0;
 	round += 3 + ((pc ^ (pc + k + 2)) >> 8 & 255 ? 1 : 0);
 	left = least(until - c - 1, ppu_flags_at(c) - c) - 1;	/* the last reading at most there */
 	return left < (int32_t)round ? 0 : left / (int32_t)round * (int32_t)round;
@@ -504,27 +536,40 @@ static uint32_t cpu_in(uint32_t a, uint32_t pc)
 	}
 	nes.cpu.bus = nes.cpu.inner = (uint8_t)(a >> 8);	/* what was on the bus last: the upper byte of the address */
 	before(c);
+	maps_moved = false;
 	v = read_at((uint16_t)a, (uint16_t)a, BY_PROCESSOR, c);
 	behind(c);
+	if (maps_moved) {
+		until = 0;				/* go_on() finds the program again */
+		st.cy = (uint32_t)(until - c - 1);
+	}
 	return v;
 }
 
+static uint32_t calm, calm_n;			/* n addresses from calm on: a write there never changes when something happens */
 static uint32_t cpu_out(uint32_t a, uint32_t v, uint32_t pc)
 {
 	int32_t c = until - (int32_t)st.cy - 1;
 
 	a &= 0xffff;
 	LOG("out", c, pc - st.pcb);
-	if ((a & 0xe000) == 0x2000 && !cart.watch && (a & 7) > 1) {
+	if (a - calm < calm_n) {
+		nes.cpu.bus = nes.cpu.inner = (uint8_t)v;
+		cart_write((uint16_t)a, (uint8_t)v, c);
+		if (!nes_map_new)
+			return 0;
+		remap();
+	} else if ((a & 0xe000) == 0x2000 && !cart.watch && (a & 7) > 1) {
 		ppu_write(a & 7, (uint8_t)v, c);
 		return 0;
+	} else {
+		before(c);
+		maps_moved = false;
+		write_at((uint16_t)a, (uint8_t)v, c);
+		behind(c);
+		if (!maps_moved)
+			return 0;
 	}
-	before(c);
-	maps_moved = false;
-	write_at((uint16_t)a, (uint8_t)v, c);
-	behind(c);
-	if (!maps_moved)
-		return 0;
 	pc = moved(pc);
 	if (!until)
 		st.cy = (uint32_t)(until - c - 1);
@@ -566,6 +611,7 @@ static bool sample_soon(void)
 {
 	int32_t clock = until - (int32_t)st.cy, e = clock, wants = dma_e, stop, get;
 	uint32_t pc = st.pc - st.pcb, near = (uint32_t)clock + 30;
+	bool wrote = false;
 
 	if (saw_nmi | saw_irq | nobody_knows | nes.apu.seq_clear || nmi_e < (int32_t)near || over_e < (int32_t)near ||
 			(irq_e < (int32_t)near && (!(st.di & FLAG_I) || irq_e >= clock - 1)))
@@ -574,14 +620,18 @@ static bool sample_soon(void)
 		const uint8_t *p = (const uint8_t *)(uintptr_t)(cpu_block.rd[pc >> 8 & 255] + (pc & 255));
 		unsigned kind, writes, what, page;
 		uint32_t a;
+		bool in_memory = cpu_block.wr[pc >> 8 & 255];	/* an instruction before this one, or a CALL, may write into it */
 
-		if ((uintptr_t)p < 256 || (pc & 255) > 253)
+		if ((uintptr_t)p < 256 || (pc & 255) > 253 || (wrote && in_memory))
 			break;
 		if (!(kind = kinds[*p]))
 			break;
 		stop = e + (kind & 7);
 		writes = kind >> 5 & 3;
 		what = kind >> 7;
+		if (what == CALL && in_memory)
+			break;
+		wrote |= writes || what == CALL;
 		a = p[1] | p[2] << 8;
 		page = a >> 8;
 		pc += kind >> 3 & 3;
@@ -634,7 +684,7 @@ static bool sample_soon(void)
 				return false;
 		}
 		a = nes.apu.dmc_at | 0x8000;
-		if (!cpu_block.rd[a >> 8])
+		if (!cpu_block.rd[a >> 8] || cpu_block.wr[a >> 8])
 			return false;
 		e = get;
 		get += 2;
@@ -707,11 +757,12 @@ static bool sequence_at_once(void)
 	cpu_t *c = &nes.cpu;
 	int32_t near = nes.clk + 10;
 	uint8_t *stack = nes.ram + 0x100, p;
+	uint16_t to;
 	const uint8_t *from;
 	uint32_t at = cpu_block.rd[c->pc >> 8];
 	bool irq = irq_e < near;
 
-	if (nmi_e < near || dma_e < near || over_e < near || !at || nobody_knows | nes.apu.seq_clear | c->nmi_late | c->sprite_dma | c->jammed)
+	if (nmi_e < near || dma_e < near || over_e < near || !at || !cpu_block.rd[(c->pc + 1) >> 8] || nobody_knows | nes.apu.seq_clear | c->nmi_late | c->sprite_dma | c->jammed)
 		return false;
 	if (c->take) {
 		if (c->take == TAKE_RESET || !cpu_block.rd[0xff])
@@ -722,6 +773,7 @@ static bool sequence_at_once(void)
 		stack[c->s--] = c->p | FLAG_U;
 		c->p |= FLAG_I;
 		c->pc = (uint16_t)(from[0] | from[1] << 8);
+		c->bus = c->inner = from[1];			/* and where it goes there may be no memory */
 		c->take = TAKE_NOTHING;
 		nes.clk += 7;
 		return true;
@@ -734,6 +786,16 @@ static bool sequence_at_once(void)
 		c->s += 3;
 		c->p = p;
 		c->pc = (uint16_t)(stack[(c->s - 1) & 255] | stack[c->s] << 8);
+		c->bus = c->inner = stack[c->s];
+		nes.clk += 6;
+		return true;
+	case 0x60:					/* RTS to the first byte of a page: the assembly leaves it to C */
+		to = (uint16_t)(stack[(c->s + 1) & 255] | stack[(c->s + 2) & 255] << 8);
+		if ((irq && !(c->p & FLAG_I)) || !cpu_block.rd[to >> 8])
+			return false;
+		c->bus = c->inner = *(const uint8_t *)(uintptr_t)(cpu_block.rd[to >> 8] + (to & 255));
+		c->s += 2;
+		c->pc = to + 1;
 		nes.clk += 6;
 		return true;
 	case 0x28:					/* PLP, CLI, SEI look for an interrupt before they change the flag */
@@ -775,6 +837,9 @@ static bool go_on(void)
 			if (nes.ppu.over)
 				return false;
 		}
+		if (nes.cpu.sprite_dma && !nes.cpu.take && !nes.cpu.nmi_late && !nes.cpu.jammed && least(nmi_e, over_e) > nes.clk + 520 &&
+				sprites_at_once(nes.cpu.pc))
+			continue;			/* otherwise it belongs to the next instruction */
 		if (!nes.cpu.take && !nes.cpu.nmi_late && fits()) {
 			until = deadline(nes.cpu.p & FLAG_I);
 			if (until > nes.clk) {
@@ -792,7 +857,7 @@ static bool go_on(void)
 
 static void cpu_c(unsigned why)
 {
-	if (!why && until - (int32_t)st.cy + 6 >= dma_e && sample_soon())
+	if (!(why & 1) && until - (int32_t)st.cy + 6 >= dma_e && sample_soon())
 		return;
 	from_asm(why);
 	LOG(why == 0 ? "time" : why == 1 ? "rare" : why == 2 ? "branch" : "nz", nes.clk, nes.cpu.pc);
@@ -826,7 +891,7 @@ void nes_frame(void)
 {
 	pad_at[0] = pad_at[1] = -2;
 	strobe_at = nes.cpu.strobe_line == nes.cpu.strobe && !nes.cpu.strobe ? NEVER : -1;
-	remap(0);
+	remap();
 	all_plans();
 	wait_pc = 0;
 	if (go_on()) {
@@ -834,7 +899,8 @@ void nes_frame(void)
 		st.stop = 0;
 		cpu_mips_run(&nes);
 	}
-	pads_to(nes.clk);
+	if (strobe_at != NEVER)
+		pads_to(nes.clk);
 	ppu_to(nes.clk);
 	apu_to(nes.clk);
 	cart_to(nes.clk);
@@ -851,8 +917,11 @@ static void cpu_ready(void)			/* after power on, and when a state was loaded */
 	st.f_out = (uint32_t)(uintptr_t)cpu_out;
 	st.f_c = (uint32_t)(uintptr_t)cpu_c;
 	st.f_wait = (uint32_t)(uintptr_t)cpu_wait;
+	/* With an index the processor reads before it writes.  Who notices that?  2000-5FFF; and the board 234 everywhere */
+	st.odd = cart.mapper == 234 ? 0x10000 >> 6 : 0x6000 >> 6;
+	calm = cart.counts | cart.watch ? cart.calm : 0x4100;		/* all but the registers, if it has no interrupt */
+	calm_n = cart.counts | cart.watch ? cart.calm_end - cart.calm : 0xbf00;
 	memset(&st.wait0, 0, 9 * sizeof(st.wait0));
-	memset(seen_rd, 0xff, sizeof(seen_rd));
-	memset(seen_wr, 0xff, sizeof(seen_wr));
+	known_last = 0;
 }
 #undef st
