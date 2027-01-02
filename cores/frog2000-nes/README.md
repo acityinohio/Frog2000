@@ -115,4 +115,11 @@ The console's two caches have 16 KiB each, and how often pieces of code push eac
 
 ## What a player would notice beside the present core
 
-NOTICE
+- **Save files** of the battery memory are the same, in both directions. Save states are not: this core cannot read those of the present one, and the other way round. The player shows such a slot as empty and leaves the file alone until somebody saves there.
+- **Shinobi and other games on rarer boards** play. The present core does not start the boards it does not know; the heads of `boards.c` and `cart.c` name those that this one knows.
+- **The colours and the loudness** are the same but for a hair.
+- **Where a program does something at the edge of a line**, as a split of the picture into parts that scroll on their own, a line can look different. This core goes by what the chip does dot by dot, and the lists of tests in `test/programs.txt` say where it was compared with a console.
+
+Not there: the Famicom Disk System, light guns, paddles, pads 3 and 4.
+
+**What the fast processor does otherwise than the simple one:** a program that runs over the end of a bank into the next one without a jump, where the two do not lie one behind the other in the file, and an instruction that writes over its own last byte. No game that we know does either.
