@@ -23,6 +23,8 @@ try the-board-changes-no-plan cpu_mips.h '/a >= 0x4020/,/^\t}/s/if (cart.counts 
 try 4015-and-its-flag-one-clock-later cpu_mips.h '/^static void end_of_clock/,/^}/s/if (nes.apu.seq_clear)/if (0)/'
 try what-it-saw-before-a-write cpu_mips.h '/^static uint32_t cpu_out/,/^}/s/^\tbefore(c);/\t;/'
 try an-interrupt-of-the-mmc5-stays cpu_mips.h 's/return cart.mapper == 5; }/return false; }/'
+try irq-with-i-on cpu_mips.h "s/irq_e <= last \&\& !(nes.cpu.p \& FLAG_I)/irq_e <= last/"
+try the-board-knows-its-interrupt cpu_mips.h 's/nobody_knows = !at;/nobody_knows = false;/'
 
 # its map
 try banks-stay cpu_mips.h '/^static void touched/,/^}/s/remap();/;/'

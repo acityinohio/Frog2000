@@ -362,11 +362,13 @@ static void polling(void)
 	static const uint8_t masks[] = { 0x80, 0x40, 0x20, 0xc0, 0x60, 0xe0, 0x1f, 0xff, 0x00 };
 
 	with_nmi();
-	C(0xa2, LO(m(256)));
+	C(0xa2, LO(m(256)), 0xa9, PICK(masks));
 	head = at;
 	C(!m(6) ? PICK(others) : m(2) ? 0xad : 0x2c, LO(a), HI(a));
 	if (m(2))
 		C(m(8) ? 0x29 : 0xc9, PICK(masks));
+	else if (!m(3))
+		C(m(4) ? 0x0a : 0x2a);
 	if (!m(4))
 		C(0xca, 0xf0, 0x02);
 	C(PICK(ends), LO(head - at - 2));
