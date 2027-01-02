@@ -246,7 +246,7 @@ static void damaged(void)
 		p->fine &= 7, p->attr &= 3, p->attr_next &= 3, p->looking &= 1, p->left &= 3, p->found_at &= 31, p->found_full &= 1;
 		p->found_zero &= 1, p->zero &= 1, p->left_out &= 1, p->waiting[0] &= 63, p->waiting[1] &= 63, p->phase = good.ppu.phase;
 		for (unsigned i = 0; i < 32; i++)
-			p->pal[i] &= 63;
+			p->pal[i] = i > 15 && !(i & 3) && !one_in(200) ? p->pal[i - 16] : p->pal[i] & 63;
 		p->line = (int16_t)any(nes.region == NTSC ? 262 : 312);
 		p->dot = (int16_t)any(341);
 		p->dots = (int32_t)any(11) - 9;
