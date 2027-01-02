@@ -10,8 +10,9 @@
  * and a few pictures in which registers are read and written, banks are changed and questions are asked at clocks that are
  * chosen by chance, often near the dots where something begins.  One state in twelve is damaged, as far as ppu_fits() and
  * cart_fits() take it.  Some pictures are all of one kind: one register again and again (hammer()), more colours than
- * lines.c can note, other scrolling for each line, lines with as many parts as there is room for.  First it is done with ppu.c, which is called ref_... here;
- * then the same is done again with lines.c and test/painter_plain.c, which calls nothing between the accesses.  The same
+ * lines.c can note, other scrolling for each line, lines with as many parts as there is room for.
+ * First it is done with ppu.c, which is called ref_... here; then the same is done again with lines.c and
+ * test/painter_plain.c, which calls nothing between the accesses.  The same
  * must be:
  *   - each byte that is read, and the interrupt line where it is asked for
  *   - at the end of each picture the whole block nes, the memory of the cartridge and the lines of the picture that are
@@ -803,7 +804,7 @@ static void many_colours(void)
 static void first_time(unsigned pictures)
 {
 	static unsigned picture_style;
-	bool below = false;
+	bool below = false, dark = mapper == 30 && one_in(2);
 
 	fast = false;
 	memset(ref_nes_picture, 0, sizeof(seen[0]));
@@ -852,6 +853,16 @@ static void first_time(unsigned pictures)
 				if (one_in(2))
 					copy_sprites(any(PAGES));
 			}
+		}
+		/* its maps can lie in the memory for patterns, and lines.c has not looked yet when they are written */
+		if (dark && !k && nes.ppu.line >= 240 && clk < ref_ppu_over_at()) {
+			write(1, 0);
+			clk = ref_ppu_over_at();
+		} else if (dark && k == 1) {
+			address((uint16_t)(0x2000 + any(0xf00)));
+			for (unsigned i = any(20); i; i--, clk += 3)
+				write(7, (uint8_t)any(256));
+			write(1, 0x1e);
 		}
 		while (ref_ppu_over_at() > clk) {
 			int32_t d;
