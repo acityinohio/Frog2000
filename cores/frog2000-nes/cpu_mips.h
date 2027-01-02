@@ -97,21 +97,28 @@ static int32_t deadline(bool off)		/* off: interrupts are not allowed */
 
 /* ---------------------------------------------------------------- the map */
 
-static uintptr_t seen_rd[32], seen_wr[32];
-static void remap(unsigned first)
+static inline void pages_are(uint32_t *p, unsigned i, uint32_t less)
 {
-	for (unsigned i = first; i < 32; i++) {
-		if (seen_rd[i] != nes_rd[i]) {
-			seen_rd[i] = nes_rd[i];
-			for (unsigned p = 8 * i; p < 8 * i + 8; p++)
-				cpu_block.rd[p] = nes_rd[i] && p != 0x40 ? (uint32_t)(nes_rd[i] + (p << 8)) : 0;
-		}
-		if (seen_wr[i] != nes_wr[i]) {
-			seen_wr[i] = nes_wr[i];
-			for (unsigned p = 8 * i; p < 8 * i + 8; p++)
-				cpu_block.wr[p] = nes_wr[i] && p != 0x40 ? (uint32_t)(nes_wr[i] + (p << 8)) : 0;
-		}
-	}
+	uint32_t at = less ? less + (i << 11) : 0, more = less ? 256 : 0;
+
+	if (*p == at && i != 8)
+		return;
+	for (unsigned k = 0; k < 8; k++, at += more)
+		p[k] = at;
+	if (i == 8)					/* 4000-40FF: registers, what stands behind them goes to C, too */
+		p[0] = 0;
+}
+static void remap(void)				/* what the board has changed, 8 KiB at once: cart.c says where */
+{
+	unsigned which = nes_map_new;
+
+	nes_map_new = 0;
+	for (unsigned i = 0; which; which >>= 1, i += 4)
+		if (which & 1)
+			for (unsigned k = i; k < i + 4; k++) {
+				pages_are(cpu_block.rd + 8 * k, k, nes_rd[k]);
+				pages_are(cpu_block.wr + 8 * k, k, nes_wr[k]);
+			}
 }
 /* the program lies somewhere else now: what to add to its place */
 static uint32_t moved(uint32_t pc)
@@ -129,7 +136,7 @@ static uint32_t moved(uint32_t pc)
 
 /* ---------------------------------------------------------------- what an access can change: machine.c calls it behind each */
 
-static bool maps_moved;
+static bool maps_moved;				/* the program may lie somewhere else now */
 static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 {
 	if (a >= 0x2000 && a < 0x4000) {
@@ -155,10 +162,9 @@ static void touched(uint16_t a, uint16_t held, bool write, int32_t c)
 		if (cart.watch)
 			plan_cart(c);
 	} else if (a >= 0x4020) {
-		if (write && nes_map_new) {
-			remap(8);
+		if (nes_map_new) {		/* there is a board that changes them when it is read */
+			remap();
 			maps_moved = true;
-			nes_map_new = 0;
 		}
 		if (cart.counts | cart.watch && !(write && a >= cart.calm && a < cart.calm_end))
 			plan_cart(c);
@@ -504,8 +510,13 @@ static uint32_t cpu_in(uint32_t a, uint32_t pc)
 	}
 	nes.cpu.bus = nes.cpu.inner = (uint8_t)(a >> 8);	/* what was on the bus last: the upper byte of the address */
 	before(c);
+	maps_moved = false;
 	v = read_at((uint16_t)a, (uint16_t)a, BY_PROCESSOR, c);
 	behind(c);
+	if (maps_moved) {
+		until = 0;				/* go_on() finds the program again */
+		st.cy = (uint32_t)(until - c - 1);
+	}
 	return v;
 }
 
@@ -711,7 +722,7 @@ static bool sequence_at_once(void)
 	uint32_t at = cpu_block.rd[c->pc >> 8];
 	bool irq = irq_e < near;
 
-	if (nmi_e < near || dma_e < near || over_e < near || !at || nobody_knows | nes.apu.seq_clear | c->nmi_late | c->sprite_dma | c->jammed)
+	if (nmi_e < near || dma_e < near || over_e < near || !at || !cpu_block.rd[(c->pc + 1) >> 8] || nobody_knows | nes.apu.seq_clear | c->nmi_late | c->sprite_dma | c->jammed)
 		return false;
 	if (c->take) {
 		if (c->take == TAKE_RESET || !cpu_block.rd[0xff])
@@ -722,6 +733,7 @@ static bool sequence_at_once(void)
 		stack[c->s--] = c->p | FLAG_U;
 		c->p |= FLAG_I;
 		c->pc = (uint16_t)(from[0] | from[1] << 8);
+		c->bus = c->inner = from[1];			/* and where it goes there may be no memory */
 		c->take = TAKE_NOTHING;
 		nes.clk += 7;
 		return true;
@@ -734,6 +746,7 @@ static bool sequence_at_once(void)
 		c->s += 3;
 		c->p = p;
 		c->pc = (uint16_t)(stack[(c->s - 1) & 255] | stack[c->s] << 8);
+		c->bus = c->inner = stack[c->s];
 		nes.clk += 6;
 		return true;
 	case 0x28:					/* PLP, CLI, SEI look for an interrupt before they change the flag */
@@ -826,7 +839,7 @@ void nes_frame(void)
 {
 	pad_at[0] = pad_at[1] = -2;
 	strobe_at = nes.cpu.strobe_line == nes.cpu.strobe && !nes.cpu.strobe ? NEVER : -1;
-	remap(0);
+	remap();
 	all_plans();
 	wait_pc = 0;
 	if (go_on()) {
@@ -851,8 +864,9 @@ static void cpu_ready(void)			/* after power on, and when a state was loaded */
 	st.f_out = (uint32_t)(uintptr_t)cpu_out;
 	st.f_c = (uint32_t)(uintptr_t)cpu_c;
 	st.f_wait = (uint32_t)(uintptr_t)cpu_wait;
+	/* With an index the processor reads before it writes.  Who notices that?  2000-5FFF; and the board 234 everywhere */
+	st.odd = cart.mapper == 234 ? 0x10000 >> 6 : 0x6000 >> 6;
 	memset(&st.wait0, 0, 9 * sizeof(st.wait0));
-	memset(seen_rd, 0xff, sizeof(seen_rd));
-	memset(seen_wr, 0xff, sizeof(seen_wr));
+	nes_map_new = 0xff;
 }
 #undef st

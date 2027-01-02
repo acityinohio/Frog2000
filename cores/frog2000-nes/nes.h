@@ -196,7 +196,7 @@ extern uint32_t nes_more_size;
  * 0: there is no plain memory, somebody has to be asked.  cart_maps() makes all of them anew from nes.board; cart.c
  * changes some when a bank changes */
 extern uintptr_t nes_rd[32], nes_wr[32];
-extern uint8_t nes_map_new;			/* set to 1 when one of them may have changed: cpu_mips.h */
+extern uint8_t nes_map_new;			/* bit n: one of them for an address from 2000 * n to 2000 * n + 1FFF has changed: cpu_mips.h */
 extern uintptr_t nes_vrd[16], nes_vwr[16];	/* 3000-3FFF is the same as 2000-2FFF here; the colours are in nes.ppu.pal */
 extern uint8_t nes_vrd_new;			/* set to 1 when one of nes_vrd[] changes: lines.c */
 extern uint8_t nes_exram_seen;			/* lines.c: lines that are not drawn yet may have exram as a map, though it is none now */

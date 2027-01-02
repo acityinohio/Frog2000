@@ -8,9 +8,8 @@
  * the same.  Operands are often made so that an address lies at the end of a page or an index crosses it.  The program has
  * its codes from a list in which the official ones are more frequent.
  *
- * Known differences, which are left out here: an instruction that writes over its own operand or the next code after the
- * assembly has read it (only JSR, with its stack over itself), and a program that runs over the end of a piece of memory
- * into another one that lies elsewhere.
+ * A known difference, which is left out here: a program that runs without a jump over the end of a piece of memory into another
+ * one that lies elsewhere.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +26,10 @@ void cpu_mips_run(nes_t *);
 static uint8_t *slow, *fast;		/* 64 KiB each, and a second copy of each page elsewhere */
 static uint8_t plain[256];		/* bit 0: may be read there, bit 1: written */
 static uint8_t where[256];		/* and into which page it is written: on some boards not the one that is read there */
+static uint8_t whence[256];		/* which page is read there */
+#define READS(a) ((unsigned)whence[(a) >> 8 & 255] << 8 | ((a) & 255))
+/* does the page behind p lie behind it in our memory, too? */
+static int goes_on(unsigned p) { return p < 255 && all.rd[p] && all.rd[p + 1] == all.rd[p] + 256; }
 typedef struct { uint32_t clk, a, v; } access_t;
 static access_t log1[64], log2[64];
 static unsigned n1, n2, last1, n_wrote;
@@ -40,7 +43,7 @@ static uint32_t rnd(void) { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_
 static uint8_t device(uint32_t a, uint32_t clk) { return (uint8_t)((a * 77 + clk * 13) >> 3); }
 uint8_t bus_read(uint16_t a)
 {
-	uint8_t v = slow[a];
+	uint8_t v = slow[READS(a)];
 
 	if (!(plain[a >> 8] & 1)) {
 		v = device(a, (uint32_t)nes.clk);
@@ -72,7 +75,7 @@ static uint32_t in(uint32_t a, uint32_t pc)
 	(void)pc;
 	a &= 0xffff;
 	if (plain[a >> 8] & 1)		/* behind FFFF */
-		return a < 0x800 ? nes.ram[a] : fast[a];
+		return a < 0x800 ? nes.ram[a] : fast[READS(a)];
 	log2[n2++ & 63] = (access_t){ clk, a, 0x100 };
 	return device(a, clk);
 }
@@ -167,6 +170,7 @@ int main(int argc, char **argv)
 	all.st.f_out = (uint32_t)(uintptr_t)out;
 	all.st.f_c = (uint32_t)(uintptr_t)c_;
 	all.st.f_wait = (uint32_t)(uintptr_t)waits;
+	all.st.odd = 0x6000 >> 6;
 	for (unsigned i = 0; i < 0x10000; i++)
 		slow[i] = fast[i] = (uint8_t)rnd();
 	for (unsigned long k = 0; k < cases; k++) {
@@ -181,14 +185,15 @@ int main(int argc, char **argv)
 				if (plain[p] == 2)
 					plain[p] = 0;
 				where[p] = (uint8_t)(p < 0x60 || (rnd() & 7) ? p : 0x60 + rnd() % 0xa0);
-				all.rd[p] = plain[p] & 1 ? (uint32_t)(uintptr_t)(p < 8 ? nes.ram + 256 * p : at_page(p)) : 0;
+				whence[p] = (uint8_t)(p < 0x60 || (rnd() & 3) ? p : 0x60 + rnd() % 0xa0);
+				all.rd[p] = plain[p] & 1 ? (uint32_t)(uintptr_t)(p < 8 ? nes.ram + 256 * p : at_page(whence[p])) : 0;
 				all.wr[p] = plain[p] & 2 ? (uint32_t)(uintptr_t)(p < 8 ? nes.ram + 256 * p : at_page(where[p])) : 0;
 			}
 		do {
 			pc = rnd() & 0xffff;
 			if (!(rnd() & 7))
 				pc = (pc & 0xff00) | 0xfc | (rnd() & 3);
-		} while (!(plain[pc >> 8] & 1) || !(plain[((pc >> 8) + 1) & 255] & 1) || pc > 0xff00 || (pc & 0xff00) == 0x0700 || (pc & 0xff00) == 0x0100);
+		} while (!(plain[pc >> 8] & 1) || ((pc & 255) > 0xf0 && !goes_on(pc >> 8)));
 		for (unsigned i = 0; i < 16; i++) {
 			uint8_t v = (uint8_t)rnd();
 
@@ -196,7 +201,7 @@ int main(int argc, char **argv)
 				v = rnd() & 31 ? official[rnd() % n_official] : v;
 			else if (!(rnd() & 3))
 				v = (uint8_t)(0xfc + (rnd() & 7));
-			slow[pc + i] = fast[pc + i] = v;
+			slow[READS(pc + i)] = fast[READS(pc + i)] = v;
 		}
 		memset(&nes.cpu, 0, sizeof(nes.cpu));
 		nes.cpu.a = (uint8_t)rnd(); nes.cpu.x = (uint8_t)rnd(); nes.cpu.y = (uint8_t)rnd(); nes.cpu.s = (uint8_t)rnd();
@@ -219,7 +224,7 @@ int main(int argc, char **argv)
 			cpu_t c2;
 
 			int32_t upto = 0;
-			int jsr_over = 0, runs_over = 0, branched = 0, touched = 0;
+			int runs_over = 0, branched = 0, touched = 0;
 
 			if (to_asm()) {
 				all.st.cy = end_clk;
@@ -238,12 +243,11 @@ int main(int argc, char **argv)
 			while (nes.clk < upto) {
 				uint16_t from = nes.cpu.pc;
 				unsigned had = n1;
-				uint8_t code = slow[from];
+				uint8_t code = slow[READS(from)];
+				unsigned needs = code == 0x60 || code == 0x40 ? 0 : code == 0x4c || code == 0x6c || code == 0x20 ? 2 : 3;
 				int32_t began = nes.clk;
 
-				if (code == 0x20 && from - 0x100u < 0x103u)
-					jsr_over = 1;
-				if ((uint16_t)(from & 0xff00) == 0x0700 || from > 0xfff0)
+				if (((from & 255) + needs) >> 8 && !goes_on(from >> 8))
 					runs_over = 1;
 				cpu_step();
 				/* taken, and in its page: that one looks at the interrupts earlier */
@@ -259,12 +263,12 @@ int main(int argc, char **argv)
 				}
 				if (n1 > had && log1[had].clk != (uint32_t)nes.clk - 1)
 					n1 = had;
-				if (!(plain[from >> 8] & 1) || !(plain[(uint16_t)(from + 2) >> 8] & 1))
+				if (!(plain[from >> 8] & 1))
 					runs_over = 1;
 			}
 			c1 = nes.cpu;
 			clk1 = nes.clk;
-			if (jsr_over || runs_over) {
+			if (runs_over) {
 				left_out++;
 				memcpy(fast, slow, 0x10000);
 				continue;
@@ -278,7 +282,7 @@ int main(int argc, char **argv)
 			if (!what && touched)
 				what = "a store with an index at a register";
 			if (!what && !done) {
-				c_of[slow[c2.pc]]++;
+				c_of[slow[READS(c2.pc)]]++;
 				in_c++;
 				if (clk2 >= (int32_t)end_clk && clk2)
 					what = "stopped too late";
@@ -287,7 +291,7 @@ int main(int argc, char **argv)
 				printf("case %lu: WRONG: %s.  At %04x, why %u, until %u\n", k, what, pc, why_, end_clk);
 				printf("  began   A %02x X %02x Y %02x S %02x P %02x:", start.a, start.x, start.y, start.s, start.p);
 				for (unsigned i = 0; i < 14; i++)
-					printf(" %02x", slow[pc + i]);
+					printf(" %02x", slow[READS(pc + i)]);
 				printf("\n  simple  PC %04x A %02x X %02x Y %02x S %02x P %02x clock %d\n", c1.pc, c1.a, c1.x, c1.y, c1.s, c1.p, clk1);
 				printf("  fast    PC %04x A %02x X %02x Y %02x S %02x P %02x clock %d\n", c2.pc, c2.a, c2.x, c2.y, c2.s, c2.p, clk2);
 				for (unsigned i = 0; i < 0x10000; i++)

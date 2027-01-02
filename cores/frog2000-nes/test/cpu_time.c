@@ -165,13 +165,14 @@ static void interrupts_on_or_off(void)
 	if (m(2))
 		C(0x10, 0x00, 0x30, 0x00, 0xd0, 0x00);			/* branches look at the interrupts earlier */
 }
+static void after_an_nmi(void) { C(0xa5, 0x01, 0xc5, 0x01, 0xf0, 0xfc); }
 /* to some clocks before something that comes once in each picture */
 static void near_the_picture(void)
 {
 	static const uint16_t behind[] = { 0, 0, 114, 2387, 20 };		/* the NMI, the end of the picture, of the blank */
 
 	with_nmi();
-	C(0xa5, 0x01, 0xc5, 0x01, 0xf0, 0xfc);			/* until an NMI */
+	after_an_nmi();
 	delay(29780 - 60 - PICK(behind) + m(80));
 	for (unsigned k = 1 + m(3); k; k--)
 		switch (m(7)) {
@@ -240,6 +241,9 @@ static void some_board_write(void)
 		}
 		a = 0x8000 | m(8) << 12 | m(4);
 		break;
+	case 234:					/* it listens when it is read, too */
+		touch(m(2) ? 0xff80 + m(0x20) : 0xffe8 + m(0x10));
+		return;
 	case 18: case 16:
 		a = board == 16 ? 0x8000 + m(16) : 0x8000 + (m(8) << 12) + m(4);
 		if (board == 16 && m(2)) {
@@ -253,6 +257,39 @@ static void some_board_write(void)
 		poke(a, v);
 	else
 		touch(a);
+}
+/* sprites come behind the last write to the board, and nobody touches anything until its interrupt comes: with sprites of 16
+ * lines the patterns that they choose decide when that is */
+static void sprites_move_the_interrupt(void)
+{
+	after_an_nmi();
+	poke(0x2001, m(4) ? 0x1e : 0x18);
+	poke(0x2000, 0x20 | m(4) << 3);
+	poke(0xe000, 0);
+	poke(0xc000, m(3) ? m(30) : m(200));
+	poke(0xc001, board == 64 ? m(2) : 0);
+	poke(0xe001, 0);
+	C(0x58, 0xa9, PICK(((uint8_t[]){ 2, 2, 0x81, 0xa2, 0xe3, 0xe1 })), 0x8d, 0x14, 0x40);
+	delay(1000 + m(26000));
+	mix();
+}
+/* the interrupt of an MMC5 that nobody answers is gone with the end of the picture */
+static void nobody_answers(void)
+{
+	with_nmi();
+	after_an_nmi();
+	C(0x78);
+	poke(0x2001, 0x1e);
+	poke(0x5203, 1 + m(238));
+	poke(0x5204, 0x80);
+	delay(29780 - 400 + m(300));
+	switch (m(3)) {
+	case 0: C(0x58, 0xea, 0xea); break;
+	case 1: C(0xa9, 0x00, 0x48, 0x28, 0xea); break;
+	default: interrupts_on_or_off();
+	}
+	C(0xa5, 0x07);
+	mix();
 }
 static void answer(void)				/* to the interrupt of the board */
 {
@@ -430,7 +467,7 @@ static void calculation(void)
 }
 static void something(bool short_one)
 {
-	switch (m(short_one ? 12 : 24)) {
+	switch (m(short_one ? 12 : 25)) {
 	case 0: case 12: touch(some_register()); break;
 	case 1: some_2000(); break;
 	case 2: some_2001(); break;
@@ -449,6 +486,14 @@ static void something(bool short_one)
 	case 20: polling(); break;
 	case 21: stack(); break;
 	case 22: in_memory(); break;
+	case 23:
+		if (board == 4 || board == 64)
+			sprites_move_the_interrupt();
+		else if (board == 5)
+			nobody_answers();
+		else
+			frame_counter();
+		break;
 	default: if (m(2)) to_the_first_byte(); else calculation();
 	}
 }
@@ -458,7 +503,7 @@ static void something(bool short_one)
 enum { PARTS = 48 };
 static uint8_t *make(uint32_t *size)
 {
-	static const uint8_t boards[] = { 0, 0, 1, 2, 4, 4, 4, 5, 5, 7, 69, 64, 24, 18, 16, 66 };
+	static const uint8_t boards[] = { 0, 0, 1, 2, 4, 4, 4, 5, 5, 7, 69, 64, 24, 18, 16, 66, 234 };
 	static const uint32_t sizes[] = { 0x8000, 0x10000, 0x20000, 0x40000 };
 	uint32_t prg, chr = 0x2000;
 	unsigned again, nmi, irq;
@@ -539,7 +584,7 @@ static uint8_t *make(uint32_t *size)
 	if (at > 0x1ff0)
 		abort();
 	while (at < 0x1ffa)
-		b1(0x02);
+		b1(at < 0x1f80 ? 0x02 : roll());
 	C(LO(nmi), HI(nmi), LO(0xe000 + again), HI(0xe000 + again), LO(irq), HI(irq));
 
 	for (uint32_t b = 0; b < prg; b += sizeof(image)) {	/* what differs: a routine at the first byte */
